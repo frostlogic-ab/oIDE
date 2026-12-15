@@ -4,12 +4,14 @@
  * it is measured locally by oIDE (`usage.stats`); see docs/wiki/pages/screen-usage.md.
  */
 import { useEffect, useId, useMemo, useState } from 'react';
-import { CHECKS_HASH_SHOWN, tokenSum, type ConflictHotspot, type FlowStage, type LandingState, type UsageFlow, type UsageRange, type UsageStats } from '@oide/protocol';
+import { CHECKS_HASH_SHOWN, tokenSum, type ConflictHotspot, type FlowStage, type LandingState, type SubscriptionUsage, type UsageFlow, type UsageRange, type UsageStats } from '@oide/protocol';
 import { Button, EmptyState, SegmentedControl, Spinner, cn } from '@oide/ui';
 import { ipcErrorMessage, oide } from '../../lib/bridge';
 import { formatTokens, plural } from '../../lib/format';
+import { trackUsageSubscriptionChart } from '../../lib/telemetry';
 import { navigate, useRouter } from '../../stores/router';
-import { RANGE_LABEL, ROUND_LABELS, batchFailedBars, batchRunBars, changeText, chartable, dayBars, facts, flakyBars, notBranchBars, setupBars, flowDuration, flowProjects, flowTiles, hourBars, landingRows, leadBars, stageRows, type LandingRow, type StageRow, niceMax, percent, runsPerSubmission, runsText, weekdayBars, yieldBars, type Bar } from './model';
+import { RANGE_LABEL, ROUND_LABELS, batchFailedBars, batchRunBars, changeText, chartable, dayBars, facts, flakyBars, notBranchBars, setupBars, flowDuration, flowProjects, flowTiles, hourBars, landingRows, leadBars, stageRows, type LandingRow, type StageRow, niceMax, percent, runsPerSubmission, runsText, weekdayBars, yieldBars, type Bar, planWindowName, subscriptionChart, subscriptionFootnote, windowKind } from './model';
+import { SubscriptionChart, SubscriptionLegend } from './SubscriptionChart';
 
 const RANGES: Array<{ value: UsageRange; label: string }> = [
   { value: '7d', label: '7 days' },
@@ -89,13 +91,13 @@ export default function UsageScreen() {
           </div>
         )}
         {/* Refetch keeps the frame: the previous range stays, dimmed, until the new one arrives. */}
-        {stats && <Stats stats={stats} stale={stale} onVersion={setOideVersion} />}
+        {stats && <Stats stats={stats} range={range} stale={stale} onVersion={setOideVersion} />}
       </div>
     </div>
   );
 }
 
-function Stats({ stats, stale, onVersion }: { stats: UsageStats; stale: boolean; onVersion: (v: string | undefined) => void }) {
+function Stats({ stats, range, stale, onVersion }: { stats: UsageStats; range: UsageRange; stale: boolean; onVersion: (v: string | undefined) => void }) {
   const total = tokenSum(stats.totals);
   const tokenBars = useMemo(() => dayBars(stats.range, stats.days, (d) => tokenSum(d.tokens)), [stats]);
   const sessionBars = useMemo(() => dayBars(stats.range, stats.days, (d) => d.sessions), [stats]);
@@ -131,6 +133,7 @@ function Stats({ stats, stale, onVersion }: { stats: UsageStats; stale: boolean;
           <Card title={`Tokens per ${per}`} aside={`${formatTokens(total)} total`}>
             <BarChart bars={tokenBars} name="Tokens" format={formatTokens} height={180} />
           </Card>
+          <PerSubscription range={range} />
           <Card title={`Agent sessions per ${per}`} aside={plural(stats.sessions.total, 'session')}>
             <BarChart bars={sessionBars} name="Sessions" format={String} height={120} />
           </Card>
@@ -202,6 +205,140 @@ function Stats({ stats, stale, onVersion }: { stats: UsageStats; stale: boolean;
         </Card>
       ) : null}
     </div>
+  );
+}
+
+function useSubscriptionUsage(range: UsageRange, key: string | undefined, window: string | undefined) {
+  const [state, setState] = useState<{ data?: SubscriptionUsage; loading: boolean; error?: string }>({ loading: true });
+  const [attempt, setAttempt] = useState(0);
+  useEffect(() => {
+    let live = true;
+    setState((s) => ({ data: s.data, loading: true }));
+    oide
+      .invoke('usage.subscriptions', { range, ...(key ? { key } : {}), ...(window ? { window } : {}) })
+      .then((data) => live && setState({ data, loading: false }))
+      .catch((err: unknown) => live && setState((s) => ({ ...s, loading: false, error: ipcErrorMessage(err) })));
+    return () => {
+      live = false;
+    };
+  }, [range, key, window, attempt]);
+  return { ...state, retry: () => setAttempt((n) => n + 1) };
+}
+
+/**
+ * Per subscription (`usage.subscriptions`): one subscription's tokens per active hour against the quota it burnt per
+ * active hour, both indexed to their range average, so the same work eating the plan faster stands out. Picking a
+ * subscription or a window refetches; the previous chart stays, dimmed, until the new one arrives.
+ */
+function PerSubscription({ range }: { range: UsageRange }) {
+  // Unset: main's defaults (the subscription with the most tokens, its weekly window). A new subscription resets the window.
+  const [pick, setPick] = useState<{ key?: string; window?: string }>({});
+  const { data, loading, error, retry } = useSubscriptionUsage(range, pick.key, pick.window);
+  const subId = useId();
+  const windowId = useId();
+  const model = useMemo(() => (data ? subscriptionChart(data) : undefined), [data]);
+  const sub = data?.subscriptions.find((s) => s.key === data.key);
+  // Main may fall back to another window (or default subscription), so only the range says what was asked.
+  const stale = loading || (!!data && data.range !== range);
+  const antigravity = sub?.provider === 'antigravity';
+  const windowName = data?.window ? planWindowName(data.window) : undefined;
+
+  const pickSubscription = (key: string) => {
+    const next = data?.subscriptions.find((s) => s.key === key);
+    if (!next) return;
+    setPick({ key });
+    trackUsageSubscriptionChart(next.provider, windowKind(next.windows.includes('seven_day') ? 'seven_day' : next.windows[0]), range);
+  };
+  const pickWindow = (window: string) => {
+    if (!sub) return;
+    setPick({ key: sub.key, window });
+    trackUsageSubscriptionChart(sub.provider, windowKind(window), range);
+  };
+
+  return (
+    <Card title="Per subscription" aside="Per active hour, range average = 100">
+      {!data && !error && (
+        <div className="flex justify-center py-10">
+          <Spinner size={18} label="Loading subscriptions" />
+        </div>
+      )}
+      {error && (
+        <div role="alert" className="flex items-center gap-3 px-3 py-2 mb-3 rounded-lg border border-bad-line bg-bad-bg text-[12.5px] text-ink">
+          <span className="flex-1 min-w-0">Couldn't load the subscription: {error}</span>
+          <Button size={28} onClick={retry}>
+            Try again
+          </Button>
+        </div>
+      )}
+      {data && model && (
+        <>
+          <div className="flex items-center gap-2 mb-3 flex-wrap">
+            <label htmlFor={subId} className="text-[12px] text-ink-3">
+              Subscription
+            </label>
+            <select
+              id={subId}
+              aria-label="Subscription"
+              className="h-[28px] px-2 rounded-md border border-line-3 bg-card text-ink text-[12.5px] outline-none focus:border-accent"
+              value={data.key ?? ''}
+              onChange={(e) => pickSubscription(e.target.value)}
+              data-testid="subscription-picker"
+            >
+              {!data.key && <option value="">None</option>}
+              {data.subscriptions.map((s) => (
+                <option key={s.key} value={s.key}>
+                  {s.label}
+                </option>
+              ))}
+            </select>
+            {sub && sub.windows.length > 0 && (
+              <>
+                <label htmlFor={windowId} className="ml-2 text-[12px] text-ink-3">
+                  Plan window
+                </label>
+                <select
+                  id={windowId}
+                  aria-label="Plan window"
+                  className="h-[28px] px-2 rounded-md border border-line-3 bg-card text-ink text-[12.5px] outline-none focus:border-accent"
+                  value={data.window ?? ''}
+                  onChange={(e) => pickWindow(e.target.value)}
+                  data-testid="subscription-window"
+                >
+                  {sub.windows.map((w) => (
+                    <option key={w} value={w}>
+                      {planWindowName(w)}
+                    </option>
+                  ))}
+                </select>
+              </>
+            )}
+            {loading && <Spinner size={14} label="Updating" />}
+          </div>
+
+          <div className={cn('transition-opacity', stale && 'opacity-60')} aria-busy={stale} data-testid="subscription-body">
+            {!model.hasTokens ? (
+              <EmptyState icon="agents" title="No tokens on this subscription in this range" description="Agents that run on it show their tokens and quota burn here." />
+            ) : (
+              <>
+                {antigravity ? (
+                  <p className="m-0 mb-2 text-[12px] text-ink-3">Antigravity does not report its quota: tokens only</p>
+                ) : (
+                  !model.hasBurn && <p className="m-0 mb-2 text-[12px] text-ink-3">No quota readings in this range</p>
+                )}
+                <SubscriptionChart model={model} windowName={windowName} tokensOnly={antigravity} />
+                <div className="mt-2">
+                  <SubscriptionLegend windowName={windowName} burn={!antigravity && model.hasBurn} />
+                </div>
+                <p className="m-0 mt-2 text-[11.5px] text-ink-3" data-testid="subscription-footnote">
+                  {subscriptionFootnote(data)}
+                  {data.range === '1y' ? '. Per-subscription history covers the last 90 days.' : ''}
+                </p>
+              </>
+            )}
+          </div>
+        </>
+      )}
+    </Card>
   );
 }
 

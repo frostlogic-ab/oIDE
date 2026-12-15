@@ -1,12 +1,15 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { tokenSum, type OideBridge, type UsageRange, type UsageStats } from '@oide/protocol';
+import { tokenSum, type AccountsSettings, type OideBridge, type SubscriptionUsage, type UsageRange, type UsageStats } from '@oide/protocol';
 import { installFallbackBridge } from '../../lib/bridge';
 import { useRouter } from '../../stores/router';
-import { mockUsageStats } from '../../lib/mock/usage';
+import { mockSubscriptionUsage, mockUsageStats } from '../../lib/mock/usage';
 import { formatTokens } from '../../lib/format';
+import { trackUsageSubscriptionChart } from '../../lib/telemetry';
 import UsageScreen, { BarChart } from './index';
+
+vi.mock('../../lib/telemetry', async (original) => ({ ...(await original<typeof import('../../lib/telemetry')>()), trackUsageSubscriptionChart: vi.fn() }));
 
 const NOW = new Date(2026, 10, 27, 12).getTime();
 const stats = (range: UsageRange): UsageStats => mockUsageStats(range, NOW);
@@ -33,8 +36,13 @@ function zeroStats(range: UsageRange): UsageStats {
 
 let invoke: ReturnType<typeof vi.fn>;
 
-function install(handler: (command: string, input: { range: UsageRange }) => Promise<unknown>) {
-  invoke = vi.fn(handler);
+const ACCOUNTS = { defaultLabel: 'Personal', list: [{ id: 'acc-work01', label: 'Work' }] } as AccountsSettings;
+type SubsInput = { range: UsageRange; key?: string; window?: string };
+const subs = ({ range, key, window }: SubsInput): SubscriptionUsage => mockSubscriptionUsage(ACCOUNTS, range, key, window, NOW);
+
+/** `handler` answers `usage.stats` (and anything else); `usage.subscriptions` goes to `subsHandler` (the browser mock by default). */
+function install(handler: (command: string, input: { range: UsageRange }) => Promise<unknown>, subsHandler: (input: SubsInput) => Promise<SubscriptionUsage> = async (i) => subs(i)) {
+  invoke = vi.fn((command: string, input: { range: UsageRange }) => (command === 'usage.subscriptions' ? subsHandler(input) : handler(command, input)));
   installFallbackBridge({ invoke, on: () => () => {}, platform: 'win32' } as unknown as OideBridge);
 }
 
@@ -161,7 +169,7 @@ describe('UsageScreen', () => {
     render(<UsageScreen />);
     await screen.findByRole('heading', { level: 1, name: /last 7 days/ });
     fireEvent.click(within(group()).getByRole('radio', { name: '30 days' }));
-    await waitFor(() => expect(invoke).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(invoke.mock.calls.filter(([c]) => c === 'usage.stats')).toHaveLength(2));
     expect(screen.queryByText('Usage could not be loaded')).toBeNull();
     expect(screen.getByRole('heading', { level: 1, name: /last 7 days/ })).toBeTruthy();
   });
@@ -382,5 +390,131 @@ describe('BarChart', () => {
   it('draws an empty chart without throwing', () => {
     render(<BarChart bars={[{ key: 'a', label: 'x', value: 0 }]} name="Sessions" format={String} height={100} />);
     expect(screen.getAllByTestId('bar')).toHaveLength(1);
+  });
+});
+
+describe('Per subscription', () => {
+  const card = () => screen.findByRole('region', { name: 'Per subscription' });
+  const subCalls = () => invoke.mock.calls.filter(([c]) => c === 'usage.subscriptions').map(([, input]) => input as SubsInput);
+
+  beforeEach(() => vi.mocked(trackUsageSubscriptionChart).mockClear());
+
+  it('loads usage.subscriptions for the screen range, and again when the range changes', async () => {
+    install(async (_c, { range }) => stats(range));
+    render(<UsageScreen />);
+    await waitFor(() => expect(invoke).toHaveBeenCalledWith('usage.subscriptions', { range: '7d' }));
+    await within(await card()).findByTestId('subscription-chart');
+
+    fireEvent.click(within(group()).getByRole('radio', { name: '30 days' }));
+    await waitFor(() => expect(invoke).toHaveBeenCalledWith('usage.subscriptions', { range: '30d' }));
+  });
+
+  it('refetches with the key or the window the person picks, keeping the previous chart dimmed', async () => {
+    let release: () => void = () => {};
+    install(
+      async (_c, { range }) => stats(range),
+      (input) => (input.key || input.window ? new Promise((r) => (release = () => r(subs(input)))) : Promise.resolve(subs(input))),
+    );
+    render(<UsageScreen />);
+    await within(await card()).findByTestId('subscription-chart');
+    const picker = within(await card()).getByRole('combobox', { name: 'Subscription' });
+    expect([...(picker as HTMLSelectElement).options].map((o) => o.text)).toEqual(['Personal', 'Work', 'Codex', 'Antigravity']);
+
+    fireEvent.change(picker, { target: { value: 'claude:acc-work01' } });
+    await waitFor(() => expect(subCalls().at(-1)).toEqual({ range: '7d', key: 'claude:acc-work01' }));
+    // The previous chart stays, dimmed, until the answer arrives.
+    expect(within(await card()).getByTestId('subscription-body').getAttribute('aria-busy')).toBe('true');
+    expect(within(await card()).getByTestId('subscription-chart')).toBeTruthy();
+    expect(trackUsageSubscriptionChart).toHaveBeenLastCalledWith('claude', 'seven_day', '7d');
+    release();
+    const region = await card();
+    await waitFor(() => expect(within(region).getByTestId('subscription-body').getAttribute('aria-busy')).toBe('false'));
+
+    const windowPicker = within(await card()).getByRole('combobox', { name: 'Plan window' });
+    expect([...(windowPicker as HTMLSelectElement).options].map((o) => o.text)).toEqual(['Weekly', '5-hour']);
+    fireEvent.change(windowPicker, { target: { value: 'five_hour' } });
+    await waitFor(() => expect(subCalls().at(-1)).toEqual({ range: '7d', key: 'claude:acc-work01', window: 'five_hour' }));
+    expect(trackUsageSubscriptionChart).toHaveBeenLastCalledWith('claude', 'five_hour', '7d');
+    release();
+  });
+
+  it('draws a total bar behind a cache-read bar per bucket, the cache-read bar never taller', async () => {
+    install(async (_c, { range }) => stats(range));
+    render(<UsageScreen />);
+    await within(await card()).findByTestId('subscription-chart');
+    const data = subs({ range: '7d' });
+    const buckets = within(await card()).getAllByTestId('subscription-bucket');
+    expect(buckets).toHaveLength(data.buckets.length);
+    for (const b of buckets) {
+      const [first, second] = [...b.children];
+      // SVG paints in document order: the total first (behind), the cache reads over it.
+      expect(first!.getAttribute('data-testid')).toBe('subscription-total');
+      expect(second!.getAttribute('data-testid')).toBe('subscription-cache');
+      expect(Number(second!.getAttribute('height'))).toBeLessThanOrEqual(Number(first!.getAttribute('height')));
+      expect(Number(second!.getAttribute('width'))).toBeLessThan(Number(first!.getAttribute('width')));
+    }
+    // Dashed average line, a reset tick, the legend and the footnote.
+    expect(within(await card()).getByTestId('subscription-average').getAttribute('stroke-dasharray')).toBeTruthy();
+    expect(within(await card()).getAllByTestId('subscription-reset')).toHaveLength(1);
+    expect(within(within(await card()).getByTestId('subscription-legend')).getByText('Weekly quota burn per hour')).toBeTruthy();
+    expect(within(await card()).getByTestId('subscription-footnote').textContent).toMatch(/^index: range average = 100; tokens [\d.]+M\/h, burn \d+\.\d{2}%\/h$/);
+  });
+
+  it('labels burn as x.xx%/h and tokens per hour at the bar foot', async () => {
+    install(async (_c, { range }) => stats(range));
+    render(<UsageScreen />);
+    await within(await card()).findByTestId('subscription-chart');
+    const labels = within(await card()).getAllByTestId('subscription-burn-label');
+    expect(labels.length).toBeGreaterThan(0);
+    for (const l of labels) expect(l.textContent).toMatch(/^\d+\.\d{2}%\/h$/);
+    for (const l of within(await card()).getAllByTestId('subscription-tokens-label')) expect(l.textContent).toMatch(/^[\d.]+[kMB]? tok\/h$/);
+  });
+
+  it('says Antigravity reports no quota and draws bars only', async () => {
+    install(
+      async (_c, { range }) => stats(range),
+      async (input) => subs({ ...input, key: 'antigravity' }),
+    );
+    render(<UsageScreen />);
+    expect(await within(await card()).findByText('Antigravity does not report its quota: tokens only')).toBeTruthy();
+    expect(within(await card()).queryByTestId('subscription-burn')).toBeNull();
+    expect(within(await card()).queryByRole('combobox', { name: 'Plan window' })).toBeNull();
+    expect(within(await card()).queryByText('No quota readings in this range')).toBeNull();
+  });
+
+  it('says when a subscription has no quota readings in the range', async () => {
+    install(
+      async (_c, { range }) => stats(range),
+      async (input) => {
+        const u = subs(input);
+        return { ...u, subscriptions: u.subscriptions.map((s) => ({ ...s, windows: [] })), window: undefined, buckets: u.buckets.map(({ burnPerHour: _b, ...b }) => b), averages: { tokensPerHour: u.averages.tokensPerHour, cacheReadPerHour: u.averages.cacheReadPerHour }, resets: [] };
+      },
+    );
+    render(<UsageScreen />);
+    expect(await within(await card()).findByText('No quota readings in this range')).toBeTruthy();
+    expect(within(await card()).queryByRole('combobox', { name: 'Plan window' })).toBeNull();
+    expect(within(await card()).queryByTestId('subscription-burn-dot')).toBeNull();
+  });
+
+  it('shows an empty state when the subscription has no tokens in the range', async () => {
+    install(
+      async (_c, { range }) => stats(range),
+      async (input) => subs({ ...input, key: 'claude:acc-nobody1' }),
+    );
+    render(<UsageScreen />);
+    expect(await within(await card()).findByText('No tokens on this subscription in this range')).toBeTruthy();
+    expect(within(await card()).queryByTestId('subscription-chart')).toBeNull();
+  });
+
+  it('lists every bucket in a screen-reader table, and the 90-day limit in the year view', async () => {
+    useRouter.setState({ route: { screen: 'usage', params: { range: '1y' } }, back: [], forward: [] });
+    install(async (_c, { range }) => stats(range));
+    render(<UsageScreen />);
+    const table = await within(await card()).findByTestId('subscription-table');
+    const data = subs({ range: '1y' });
+    const rows = within(table).getAllByRole('row').slice(1);
+    expect(rows.map((r) => within(r).getByRole('rowheader').textContent)).toEqual(data.buckets.map((b) => b.label));
+    expect(table.className).toContain('sr-only');
+    expect(within(await card()).getByTestId('subscription-footnote').textContent).toContain('Per-subscription history covers the last 90 days');
   });
 });

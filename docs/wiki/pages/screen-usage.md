@@ -5,7 +5,7 @@ you work with oIDE over the **last 7 days, 30 days or year** (a segmented contro
 the range is a route param, `usage { range? }`, so Back returns to it; 7 days by default). It has no rail item and no design screen in
 [raw/design](../raw/design/); it follows the [design system](design-system.md).
 
-Code: `apps/desktop/src/renderer/src/screens/Usage/` (`index.tsx`, pure helpers in `model.ts`),
+Code: `apps/desktop/src/renderer/src/screens/Usage/` (`index.tsx`, `SubscriptionChart.tsx`, pure helpers in `model.ts`),
 `apps/desktop/src/main/services/usage-stats.ts` (and `usage-flow.ts` for Flow), IPC `usage.stats { range }` → `UsageStats`
 (`packages/protocol/src/usage.ts`; its optional `flow` part is `UsageFlow`) and `usage.boardFlow { id }` → `BoardFlow`
 (the board header line).
@@ -26,6 +26,8 @@ Code: `apps/desktop/src/renderer/src/screens/Usage/` (`index.tsx`, pure helpers 
   typical (median) session length start to end, share served from cache, share in worktrees, merged
   and discarded, parallel attempts, subagents per session. A fact is left out when the range has no
   data for it.
+- **Per subscription**, under Tokens per day: one subscription's tokens per active hour against its quota burn
+  per active hour, on one indexed chart ([below](#per-subscription)).
 - **Flow**: what came out of the agents' work, not what they consumed (below). Shown whenever the range
   has any flow, even with no sessions started in it (a merge can land after its agent started).
 
@@ -176,7 +178,7 @@ Agents from before migration 6 have no trail; a merge without a `started` has no
 ## Per subscription
 
 Tokens against quota burn for one plan, per day (per week in the year view): is a subscription spending its
-plan faster than its token use explains? Data only so far (the chart is a later card): IPC
+plan faster than its token use explains? IPC
 `usage.subscriptions { range, key?, window? }` → `SubscriptionUsage` (`packages/protocol/src/usage.ts`), built in
 `apps/desktop/src/main/services/usage-subscriptions.ts` (pure `buildSubscriptionUsage`, store reader
 `usageSubscriptions`). The browser mock (`mockSubscriptionUsage`) has steady tokens and a burn jump after a reset.
@@ -207,12 +209,46 @@ plan faster than its token use explains? Data only so far (the chart is a later 
   buckets that have burn. The chart divides by them to index both series to 100.
 - **Resets**: the window's reset times (`resetsAt`) that fall in the range, one per reset.
 
-Local only, like the rest of the screen: no telemetry event carries these numbers.
+### The card
+
+`PerSubscription` in `index.tsx`, drawn by `SubscriptionChart.tsx` (hand-drawn SVG, no chart library), helpers in
+`model.ts` (`subscriptionChart`, `indexed`, `lineSegments`, `resetPositions`, `planWindowName`, `tokensPerHourText`,
+`burnText`, `subscriptionFootnote`, `windowKind`).
+
+- **Controls**: a **Subscription** picker (the labels main sends: Settings › Accounts names, then Codex and
+  Antigravity when present) and a **Plan window** picker (`Weekly`, `5-hour`, `Weekly Opus`, Codex's `10080m` and
+  `300m` as `Weekly` and `5-hour`, anything else as the CLI named it), hidden when the subscription has no window.
+  The card loads for the screen's range with main's defaults; a pick sends `key` (a new subscription drops the window
+  back to its default) or `key` and `window`. While it loads, the previous chart stays dimmed (`aria-busy`), like the
+  range switch.
+- **One scale, no second axis**: every series is divided by its range average ×100, so 100 (a dashed line) is "as
+  usual" for each. Both token series share the tokens average, so the cache-read bar is never taller than the total.
+  The y axis runs 0..`niceMax` of the highest index, never below 100.
+- **Marks**: per bucket a total tokens/h bar in an accent tint, and in front of it a narrower cache-read bar in the
+  accent (a 2px panel ring between them): the tint showing above it is the non-cache tokens. The burn line is the
+  status red, 2px, with dots, joined only across consecutive buckets with a reading (`lineSegments`); a bucket
+  without one is a gap, never 0. A small tick and "Reset" mark each window reset, placed inside its bucket by time.
+- **Labels** carry the real values, in text inks with a panel halo: tokens/h at the bar foot (`14.2M tok/h`) and
+  burn above the dot (`0.85%/h`), only when a column is wide enough (7 days and the year's weeks; in 30 days the
+  tooltip and table carry them). Hover or keyboard focus on a column shows a tooltip with all its values and active
+  hours.
+- **Legend** (total, cache read, `<Window> quota burn per hour`, the range average) and a **footnote** with the
+  averages (`index: range average = 100; tokens 15.3M/h, burn 0.69%/h`), plus "Per-subscription history covers the
+  last 90 days" in the year view.
+- **States**: no tokens in the range → an empty state; Antigravity → "Antigravity does not report its quota: tokens
+  only" and bars only; no bucket with burn → "No quota readings in this range".
+- **Accessibility**: a screen-reader table of every bucket (period, active hours, total, cache read, burn), labelled
+  pickers, each column focusable with an `aria-label` of its values.
+
+Local only, like the rest of the screen: no event carries these numbers. Picking a subscription or window sends
+`usage_subscription_chart` (provider, the window's kind, the range; never which one) when usage analytics is on
+([telemetry](telemetry.md)).
 
 ## Where the numbers come from
 
 Everything is local, from oIDE's own [storage](storage.md); nothing is asked of Anthropic and nothing
-is sent anywhere (only the `/usage` pageview, if telemetry is on; see [telemetry](telemetry.md)).
+is sent anywhere (only the `/usage` pageview and, on a Per subscription pick, `usage_subscription_chart` without
+any number, if telemetry is on; see [telemetry](telemetry.md)).
 
 - **Tokens** are the `usage_samples` the CLI's usage events produce (input + output + cache read +
   cache creation, the same sum as *Tokens today*). Each API request counts once: the CLI repeats a

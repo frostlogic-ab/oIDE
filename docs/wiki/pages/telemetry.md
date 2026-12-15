@@ -48,6 +48,8 @@ Claude account information, ids of custom or local extensions, setting values. S
 The Usage screen's flow numbers (`flow_events`: lead time, waiting time, first-pass yield, fix rounds,
 flaky checks per week, tokens per merged change, Verified to merged per project, waits for a running slot, review time and waits for a person's answer, the board header line) stay on this computer: no event carries them, and
 the `/usage` page view is the only thing sent about that screen (`local_landing_time` sends three coarse duration buckets per landing, from the queue itself) ([screen-usage](screen-usage.md#flow)).
+Usage › Per subscription's tokens, cache reads and quota burn stay local too: `usage_subscription_chart` says only that a
+subscription or window was picked (its provider, the window's kind and the range), never which one or any number.
 
 ### Allowed
 
@@ -112,7 +114,7 @@ extension names. Events carry the current screen as their `url`.
 
 The source of truth is `TELEMETRY_EVENTS` in `packages/protocol/src/telemetry/catalogue.ts`, which spreads the
 section files in `packages/protocol/src/telemetry/events/` (`app`, `agents`, `source-control`, `files`,
-`artifacts`, `design`, `boards`, `autopilot`, `workspace`); Settings › Privacy
+`artifacts`, `design`, `boards`, `autopilot`, `workspace`, `usage`); Settings › Privacy
 › See what's sent lists it in the app. Values in brackets are the only ones allowed.
 
 Below is one table per section file, in the order of `TELEMETRY_EVENT_SECTIONS`; each event is listed in
@@ -339,6 +341,12 @@ Session data (`identify`, once per run): `app_version`, `channel`, `os`, `os_ver
 | `tips_reset` | renderer | `seen` (0 to the number of `TIP_IDS`) | Do people ask to see the one-time teaching tips again (Settings › Appearance › Show tips again), and after seeing how many? One per click that saved. |
 | `spawn_dock_used` | renderer | `action` [minimize, restore, discard] | Do people minimize the Spawn dialog to the status bar dock while writing a goal, and do they come back to the draft or discard it? Never the goal. |
 | `command_palette_used` | renderer | `command` [built-in command ids] | Which built-in command bar commands are used? |
+
+### Usage (`events/usage.ts`)
+
+| Event | From | Properties | Product question |
+| --- | --- | --- | --- |
+| `usage_subscription_chart` | renderer | `provider` [claude, codex, antigravity], `window` [five_hour, seven_day, other, none] (Codex's 300 and 10080 minutes count as five_hour and seven_day; `seven_day_opus` and the like are other; none for a subscription without readings), `range` [7d, 30d, 1y]; once per pick in the Subscription or Plan window picker of Usage › Per subscription (`trackUsageSubscriptionChart`), never on load | Do people use Usage › Per subscription to compare tokens with quota burn ([screen-usage](screen-usage.md#per-subscription)), for which kind of subscription, on which plan window, over which range? Never the subscription, its label or id, nor any token count, rate or percentage. |
 
 ### Which version each user runs
 

@@ -13,6 +13,7 @@
  *   and Wall render time with the number of agents on it;
  * - built-in command bar commands (never extension commands);
  * - clicks on the Wall's promo card (which promo only);
+ * - Usage › Per subscription: a subscription or plan window picked (provider, window kind, range; never which one);
  * - one-time teaching tips closing (which tip, and closed, acted on, or its anchor went away);
  * - messages to an artifact agent (kind, number of preview comments, whether text was typed);
  * - a video take starting to play in Focus or from the Wall (its number as a bucket, where);
@@ -29,6 +30,7 @@ import {
   countBucket,
   memoryBucket,
   TELEMETRY_SCREENS,
+  type AgentProvider,
   type ArtifactKind,
   type ContextMenuSurface,
   type DesignCheckRule,
@@ -36,6 +38,7 @@ import {
   type TelemetryScreen,
   type TelemetryTrackInput,
   type TipId,
+  type UsageRange,
 } from '@oide/protocol';
 import { useAgents } from '../stores/agents';
 import { useRouter, type Route } from '../stores/router';
@@ -135,6 +138,12 @@ export function trackSketchAttached(surface: SketchSurface, elements: number, ed
 export function trackSketchDiscarded(surface: SketchSurface): void {
   if (!usageOn()) return;
   send({ type: 'event', name: 'sketch_discarded', props: { surface } });
+}
+
+/** Usage › Per subscription: the person picked a subscription or a plan window. Its provider and window kind only, never which one. */
+export function trackUsageSubscriptionChart(provider: AgentProvider, window: 'five_hour' | 'seven_day' | 'other' | 'none', range: UsageRange): void {
+  if (!usageOn()) return;
+  send({ type: 'event', name: 'usage_subscription_chart', props: { provider, window, range } });
 }
 
 /** An answer to an artifact preview's "Allow this site?" bar (ADR 0032). Never the host. */

@@ -8,7 +8,7 @@
  *
  * To add an event: add it to the section file for the feature it measures in `events/` (`app.ts`,
  * `agents.ts`, `source-control.ts`, `files.ts`, `artifacts.ts`, `design.ts`, `boards.ts`, `autopilot.ts`,
- * `workspace.ts`) with `def(...)` and the product question it answers, emit it from main (or list it as
+ * `workspace.ts`, `usage.ts`) with `def(...)` and the product question it answers, emit it from main (or list it as
  * `from: 'renderer'`), and add it to the wiki page in the same change. Shared buckets go in
  * `buckets.ts`, shared enums in `values.ts`. To add a section: create `events/<section>.ts` exporting
  * `<SECTION>_EVENTS = { ... } as const`, then add it to `TELEMETRY_EVENT_SECTIONS` and spread it into
