@@ -51,7 +51,10 @@ event sink with the agent's account:
 | `usage` | refreshes tokens today (throttled to one push per 2 s) |
 
 State is persisted in `ui_state` under `accounts:usage`. It is pushed as `accounts.usage` and can be
-read with the `accounts.usage` command. Tokens today per account come from
+read with the `accounts.usage` command. Every `plan-usage` reading with a utilization is also kept in the
+plan-usage history (`plan_usage_samples`, keyed `claude:<account>`, one row per window; a repeat within 10 minutes
+is skipped; kept 90 days; see [storage](storage.md)), so quota burn per hour can be worked out. Codex readings go
+there too, keyed `codex`. Tokens today per account come from
 `UsageRepo.totalsByAccount` (`usage_samples` joined to `agents.spec.accountId`). The default
 account's sign-in still also updates `CliInfo.signedIn` (the status bar's "Sign in to Claude Code
 CLI"). Agents on extra accounts no longer change it.
