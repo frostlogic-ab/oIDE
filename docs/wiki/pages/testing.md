@@ -273,6 +273,14 @@ summaries; builders answer with timers) and the check command.
 ## E2E (Playwright for Electron, `apps/desktop/e2e/`)
 
 `pnpm --filter @oide/desktop e2e` builds, then runs the built app with a temp `OIDE_USER_DATA`.
+
+**Run one spec by its path, never by a bare name.** From `apps/desktop`, `pnpm exec playwright test
+e2e/files-search.spec.ts` runs that file only (4 tests, 37 s). `playwright test files-search` does not: Playwright
+reads a bare filter as a regex on each spec's full path, and an oIDE worktree folder is named after its card
+(`…\e2e-files-search-ctrl-k-finds-a-file-by\…`), so the filter matched every spec and ran all 88 tests (14.3 min).
+Vitest's name filter is a substring of the path, with the same trap. The launch prompt's "a single test file" line
+(`gateChecksContract`, [verification](verification.md)) and the board planner's acceptance-criteria rule
+(`boardPlanBrief`, [kanban boards](kanban-boards.md)) both say to pass the path; so does CLAUDE.md. Card c_1l4lwpdlty.
 `launchApp(env)` takes extra env: `OIDE_CLAUDE_PATH` (CLI override; `FAKE_CLAUDE` is
 `tools/fake-claude/bin/fake-claude.cmd` on Windows, `.mjs` elsewhere) and `OIDE_E2E_TRUST=trust|untrusted`
 (answers the first-open trust dialog; honoured only by unpackaged builds).
@@ -305,6 +313,16 @@ must not click a toggle blindly: it would close what the last test opened, fail 
 pass on the retry. Bring the toggle to the state you need by its `aria-pressed` (`openLayers(viewer)` in
 `artifacts.spec.ts`: click only while it is not pressed, then expect it pressed). A test must also pass when
 run alone (`-g`), since a retry is.
+
+**Start a shortcut from a known state, never a click at fixed coordinates.** What sits at a point depends on
+the screen and on which empty state is showing (the Wall's "Start a project" or "No agents yet" buttons fill
+the middle of a 1440x900 window), so a click "to focus the page" can open Spawn or a dialog first. Wait until
+the app is ready, expect no open dialog (a modal keymap scope swallows Ctrl+K), dismiss toasts and blur to
+the body (`knownState(page)` in `files-search.spec.ts`). Command bar result sections are `role="group"`
+named by their heading: find a result as `bar.getByRole('group', { name: 'Files', exact: true }).getByRole('option', …)`,
+not by loose "Files" text. To run one spec, pass its path (`npx playwright test e2e/files-search.spec.ts`):
+a bare filter like `files-search` is matched against the full path, and an oIDE worktree folder named after
+the card matches every spec.
 
 - `smoke.spec.ts`: window and web preferences, isolation and CSP, error codes over real IPC, rail
   navigation by `aria-current`, Ctrl+K.
@@ -416,6 +434,7 @@ exercised end to end.
 | `video-export` | A video export agent ([ADR 0052](../../adr/0052-export-a-design-as-a-video-made-by.md)), for an agent whose contract is `videoExportContract` when its brief (which quotes the user's goal) has `[fake-scenario:video-export]`; it then runs every turn of the session, since a reply carries no tag. Without the tag a video agent's turns are ordinary ones, so `test/integration/artifact-video-export.test.ts` can deliver its own takes. First turn: reads the brief (length, frame size, `--voice <id> --speed <s>`), checks `tools/speak.mjs` is in its folder when there is a voice (`Glob`; never runs it: `ok: false` when it is missing), writes `video/storyboard.md`, `video/README.md`, `video/project/src/content.ts`, a 0.2 s 24 kHz WAV in `video/project/public/voice/`, `video/scenes.json` (3 scenes, `intro`, `features`, `closing`, from the same timings as `content.ts`) and `fixtures/video-sample.mp4` (a real 1.6 KB H.264 MP4, made once with `make-video-sample.mjs` in Electron) as `video/out/video.mp4`, then `video_export_finish { ok: true, note: 'First cut' }`. Later turns (`content.ts` is there, so after a restart too): the intro one second shorter and the revision up in `content.ts` and `video/scenes.json` (same ids), the "render" again, `video_export_finish { ok: true, note: 'Shorter intro' }` (`e2e/artifact-video-export.spec.ts`) |
 | `video-export-fail` | The same agent (`[fake-scenario:video-export-fail]` in its brief) when it cannot voice the video: `video_export_finish { ok: false, reason: "Couldn't download the voice model: no network." }` on every turn |
 | `reviewer-until-fixed` | a reviewer (`[fake-reviewer:reviewer-until-fixed]`): `review_diff`, then `submit_verdict` fail with a blocker until `review-fixed.txt` is in its worktree, pass after |
+| `reviewer-two-findings` | a reviewer (`[fake-reviewer:reviewer-two-findings]`): like `reviewer-until-fixed`, but fails with two findings (a major one on the first changed line, a blocker on the change as a whole): the gate's [follow-up review](verification.md#starting-a-review) quotes both |
 | `reviewer-criteria` | a reviewer (`[fake-reviewer:reviewer-criteria]`): `review_diff`, a `submit_verdict` that answers all but the last acceptance criterion (refused), then one answering each, the last unmet with a note, until `review-fixed.txt` is in its worktree (then all met) |
 | any + `/compact` | compacting status, `compact_boundary`, local-command stdout, result `local_command:"compact"` |
 

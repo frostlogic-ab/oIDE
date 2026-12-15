@@ -357,7 +357,10 @@ async function start(): Promise<void> {
     observe: (c, i, o, ms) => observers?.command(c, i, o, ms),
     observeFailure: (c, f) => observers?.commandFailed(c, f),
   });
-  const services = await createServices(ctx, { store });
+  // Settles on the first window's did-finish-load: the first automatic update check waits 15 s from then.
+  let markWindowLoaded!: () => void;
+  const windowLoaded = new Promise<void>((resolve) => (markWindowLoaded = resolve));
+  const services = await createServices(ctx, { store, windowLoaded });
   // Startup used the saved PATH: when the shell's late answer changed PATH (also while services
   // were starting), find the CLI again if it was not found with the saved one.
   if (startPath.saved) {
@@ -482,6 +485,7 @@ async function start(): Promise<void> {
       if (windows.size === 0) closeSnapshotWindows();
     });
     win.webContents.on('did-finish-load', () => {
+      markWindowLoaded();
       setTimeout(() => services.flushNotices(), 500);
       void reportStart();
     });

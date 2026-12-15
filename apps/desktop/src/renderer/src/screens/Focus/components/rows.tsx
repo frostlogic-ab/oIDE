@@ -47,6 +47,9 @@ export interface RowContext {
   now: number;
   onOpenSubagent(id: string): void;
   onOpenReview(): void;
+  /** Tool use id → background command id (ADR 0054): the launching Bash line gets an "Open" link. */
+  commandByToolUse?: Readonly<Record<string, string>>;
+  onOpenCommand?(id: string): void;
 }
 
 /** What most rows read: everything in `RowContext` except the fields that change every batch / tick. */
@@ -245,6 +248,8 @@ function ToolLineView({ line, first, ctx }: { line: ToolLine; first: boolean; ct
   const canExpand = output.trim() !== '' || detail !== undefined;
   const label = toolLineLabel(line);
   const fullLabel = toolLineLabel(line, Infinity);
+  // The Bash line that launched a background command opens that command's view (ADR 0054).
+  const commandId = ctx.onOpenCommand ? line.calls.map((c) => ctx.commandByToolUse?.[c.id]).find(Boolean) : undefined;
   return (
     <>
       <button
@@ -274,6 +279,7 @@ function ToolLineView({ line, first, ctx }: { line: ToolLine; first: boolean; ct
           <MetaText meta={meta} />
         ) : null}
       </button>
+      {commandId && <OpenCommandLink label={label} onOpen={() => ctx.onOpenCommand?.(commandId)} />}
       {shotId && <CaptureShot agentId={ctx.agentId} id={shotId} name={label} />}
       {take !== undefined && <TakePlayer agentId={ctx.agentId} n={take} />}
       {images.length > 0 && <ReadImages agentId={ctx.agentId} images={images} />}
@@ -285,6 +291,19 @@ function ToolLineView({ line, first, ctx }: { line: ToolLine; first: boolean; ct
         </pre>
       )}
     </>
+  );
+}
+
+/** Under a launching Bash line: it went on in the background; Open shows its view (output, Stop). */
+function OpenCommandLink({ label, onOpen }: { label: string; onOpen(): void }) {
+  return (
+    <div className="flex items-center gap-2 pl-[30px] pr-3 pb-[6px] -mt-[3px] text-[11.5px] text-ink-3">
+      <Icon name="terminal" size={12} className="shrink-0" />
+      <span>Running in the background</span>
+      <button type="button" onClick={onOpen} aria-label={`Open background command ${label}`} className="border-0 bg-transparent p-0 text-link text-[11.5px] hover:text-link-hover hover:underline">
+        Open
+      </button>
+    </div>
   );
 }
 

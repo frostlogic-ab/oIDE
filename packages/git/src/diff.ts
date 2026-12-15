@@ -136,6 +136,20 @@ async function mapLimit<T, R>(items: T[], limit: number, fn: (item: T) => Promis
   return out;
 }
 
+/**
+ * The committed change from `commit` to HEAD as one unified diff (a follow-up review, ADR 0034): undefined when
+ * `commit` is not a full commit id, is unknown to the repository, or is no longer an ancestor of HEAD (the branch was
+ * rewritten), so the caller falls back to a full review. Uncommitted changes are not included.
+ */
+export async function diffSince(repo: Repo, commit: string): Promise<string | undefined> {
+  if (!/^[0-9a-f]{40,64}$/.test(commit)) return undefined;
+  const git = toGit(repo);
+  const env = { GIT_OPTIONAL_LOCKS: '0' };
+  const ancestor = await git.run(['merge-base', '--is-ancestor', '--end-of-options', commit, 'HEAD'], { okExitCodes: [0, 1, 128], env });
+  if (ancestor.exitCode !== 0) return undefined;
+  return git.out(['diff', ...DIFF_FLAGS, '--end-of-options', commit, 'HEAD'], { env });
+}
+
 async function diffRange(git: Git, base: string, opts: DiffOptions): Promise<string[]> {
   const mb = await mergeBase(git, base);
   return opts.includeUncommitted === false ? [mb, 'HEAD'] : [mb];

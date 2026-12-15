@@ -3,10 +3,10 @@ import { rmdir } from 'node:fs/promises';
 import { extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { AGY_DEFAULT_MODEL, CODEX_DEFAULT_MODEL, type AgentDriver, type detectAntigravity, type detectCodex } from '@oide/agent-core';
-import { Git, WorktreeManager, changedFiles as gitChangedFiles, commit as gitCommit, isInside, mergedInOnly, onlyBaseMergedIn, resolvedBaseMerge, resolveTool, samePath, setRepoTrustResolver, status as gitStatus, worktreeFingerprint, type GhCli } from '@oide/git';
+import { Git, WorktreeManager, changedFiles as gitChangedFiles, commit as gitCommit, diffSince as gitDiffSince, isInside, mergedInOnly, onlyBaseMergedIn, resolvedBaseMerge, resolveTool, samePath, setRepoTrustResolver, status as gitStatus, worktreeFingerprint, type GhCli } from '@oide/git';
 import { ArtifactWriteConflict, OideMcpServer, type ArtifactsBackend as McpArtifactsBackend } from '@oide/mcp-server';
 import { z } from 'zod';
-import { forgeAutoMergeOn, landingModeOf, migrateLandingModes, appVersionValue, FLOW_CHECKS_HASH_LENGTH, shortCliVersion, BOARD_OIDE_AUTHOR, BOARD_OIDE_AUTHOR_NAME, BoardPlanError, boardDesignLinkActions, boardOpsArea, checkPlanningOps, planProposal, type ProposalPlan, type ProposedBy, type BoardPlanRefusal, countBucket, durationBucket, landingTotalMs, DEFAULT_ACCOUNT, reachCommands, parseBoard, PERMISSION_MODE_LABELS, autopilotAccountText, providerOf, resolveModel, serializeBoard, takesRunningSlot, type AgentArtifactFileInput, type ArtifactMeta, type BoardOp, type AgentProvider, type ModelStrategy, type PermissionMode } from '@oide/protocol';
+import { forgeAutoMergeOn, landingModeOf, migrateLandingModes, appVersionValue, FLOW_CHECKS_HASH_LENGTH, shortCliVersion, BOARD_OIDE_AUTHOR, BOARD_OIDE_AUTHOR_NAME, BoardPlanError, boardDesignLinkActions, boardOpsArea, checkPlanningOps, planProposal, type ProposalPlan, type ProposedBy, type BoardPlanRefusal, countBucket, durationBucket, landingTotalMs, DEFAULT_ACCOUNT, newAgentAccountId, reachCommands, parseBoard, PERMISSION_MODE_LABELS, autopilotAccountText, providerOf, resolveModel, serializeBoard, takesRunningSlot, type AgentArtifactFileInput, type ArtifactMeta, type BoardOp, type AgentProvider, type ModelStrategy, type PermissionMode } from '@oide/protocol';
 import { ArtifactError, ArtifactFolderError, ArtifactStore, SqliteSecretStore, type ArtifactFoldersRepo, openStore, readOideFile, type Store } from '@oide/store';
 import type { MainContext } from '../context.js';
 import { CleanupQueue, CleanupScheduler, folderName, isLockedFileError, isRetryableDeleteError } from '../reliability/cleanup-queue.js';
@@ -1082,8 +1082,10 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
   });
   agents.releaseFolder = (path) => lsp.stopUnder(path);
   extensions.registry.onChange(() => void lsp.recheck());
-  // What Spawn starts with for this project: its default mode (no bypass unless allowed) and preset.
-  const agentDefaults = async (projectId: string, provider: AgentProvider = 'claude'): Promise<{ mode: PermissionMode; strategy: ModelStrategy }> => {
+  // What Spawn starts with for this project: its default mode (no bypass unless allowed), preset and, for Claude
+  // Code, the "Default for new agents" account (`accountId`, none for the default account or a custom lead).
+  // Autopilot, agent-starter and the reviewer pick their own account and ignore `accountId`.
+  const agentDefaults = async (projectId: string, provider: AgentProvider = 'claude'): Promise<{ mode: PermissionMode; strategy: ModelStrategy; accountId?: string }> => {
     const p = projects.require(projectId);
     const eff = await settings.forProject(p.path, { trusted: p.trusted });
     if (provider === 'antigravity') {
@@ -1109,7 +1111,8 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     const pinned = Object.fromEntries(
       Object.entries(strategy).map(([k, v]) => [k, typeof v === 'object' && v && 'model' in v ? { ...v, model: resolveModel(v.model, versions) } : v]),
     ) as ModelStrategy;
-    return { mode, strategy: pinned };
+    const accountId = newAgentAccountId(settings.get().accounts, provider, pinned.lead.model);
+    return { mode, strategy: pinned, ...(accountId ? { accountId } : {}) };
   };
   const artifactAgents = new ArtifactAgentService({
     metaOf: (id) => artifacts.metaOf(id),
@@ -1685,8 +1688,15 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
         if (!s?.worktreePath || !s.baseRef || !existsSync(s.worktreePath)) return undefined;
         return resolvedBaseMerge(s.worktreePath, { reviewed, current, base: s.baseRef.replace(/^origin\//, '') });
       },
+      // Follow-up review (ADR 0034 amendment 2026-12-14): the change since the commit an earlier failed review judged.
+      since: async (id, commit) => {
+        const s = agents.supervisor.get(id);
+        if (!s?.worktreePath || !existsSync(s.worktreePath)) return undefined;
+        return gitDiffSince(s.worktreePath, commit);
+      },
     },
     addComments: (builderId, findings) => store.review.addReviewerComments(builderId, findings),
+    comments: (builderId) => store.review.comments(builderId),
     onCommentsChanged: (agentId) => ctx.emit('review.commentsChanged', { agentId }),
     // The board card that links the builder (the user started it from that card), in its own project.
     // The criteria the builder last received through Send the changes, if it was sent any.
