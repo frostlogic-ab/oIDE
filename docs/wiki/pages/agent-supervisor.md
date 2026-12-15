@@ -523,6 +523,11 @@ worktree from the builder's branch, a mode other than `default`, several attempt
 - `AgentsService`: no setup script for a reviewer; reviewers are not resumed after a restart
   (`ReviewerService.recover` archives them); a reviewer's turn ending raises no notification (only its
   errors do).
+- The slot after a verdict: `ReviewerService` tells the gate as soon as `submit_verdict` is accepted and archives
+  the reviewer moments later (see [verification](verification.md#life-of-a-review), step 3). A send-back
+  that reaches the builder meanwhile goes through `wake`: with no free slot the builder is queued
+  (`enqueueResume`) and the queue hands it the reviewer's slot when the archive frees it, before any card
+  Autopilot would start.
 - Tests: `packages/agent-core/src/args.test.ts`, `supervisor.test.ts`, `apps/desktop/src/main/services/reviewer.test.ts`.
 
 ## Verification gate

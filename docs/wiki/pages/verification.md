@@ -635,9 +635,17 @@ verdict records `criteriaChanged` (the card changed since the builder received i
    (`byBuilder` / `byReviewer`).
 2. The reviewer reads (`review_diff`, then Read, Grep, Glob, or agy's `read_file`) and calls `submit_verdict`. Main checks the
    caller against `reviewOf` on every call; a second verdict is refused.
-3. The review ends and the reviewer is archived (reason `completed`) with its worktree and branch
-   deleted; its transcript stays in Archived. That happens when the reviewer ends its turn after the
-   verdict, or 60 s after the verdict if it keeps going.
+3. An accepted verdict ends the review at once: the gate hears it (`onEnded`) while the reviewer still
+   holds its running slot, and goes on (Verified, or the send-back) without waiting for the reviewer's
+   closing words. A failed verdict's send-back then reaches the builder while the reviewer still runs, so
+   under a full Max running the builder is queued (Autopilot holds while anyone is queued) and gets the
+   reviewer's slot when it frees. The reviewer is archived (reason `completed`) with its worktree and branch
+   deleted, its transcript kept in Archived, 2 s after the verdict (`archiveAfterMs`, so the tool's answer
+   reaches the transcript) and once the gate acted on it (the listener's promise), or as soon as it ends its
+   turn; 60 s after the verdict at the latest (`cleanupAfterMs`, the backstop). A verdict refused (criteria
+   or design unanswered) ends nothing. A review asked for meanwhile (the gate's `verdictCounts` asks at once
+   when the verdict judged other work) is not refused as "already running": `ReviewerService.start` waits
+   for the earlier reviewer to be archived, then runs.
 4. A reviewer that ends its turn with no verdict gets one nudge (`NUDGE`); a second end is
    `no_verdict` and a warning toast "The review of … ended without a verdict."
 5. A message to the builder, or Stop on either agent, cancels the review (nothing recorded unless a
@@ -790,8 +798,42 @@ change anyway, waited Verified, conflicted at landing and went round again.
   and the debug log notes it.
 - Work that does not land on its own (landing Manual, or no Autopilot) has no pre-flight.
 
-Telemetry: `gate_preflight { outcome: clean | behind_clean | conflicts_sent | kept_both | error }` once per pass that
-looked ([telemetry](telemetry.md)).
+**Again when main moves.** With many runs waiting in the checks queue, main moves often while a pass waits or runs.
+Looking only at the start, a branch that started to conflict meanwhile paid for its whole run (and often a reviewer
+turn), ended Verified, conflicted at landing and ran the whole list again after its conflict round, while holding a
+slot others waited for. So the pre-flight looks again, for work that lands on its own, when:
+
+- **Main moved** (`GitService` `onBaseMoved`: a landing, a fetch, pull or push moved a branch agents land on;
+  `VerificationService.noteBaseMoved`). After a quiet time (`MAIN_MOVED_DEBOUNCE_MS`, 5 s: two landings seconds apart are
+  one look; moves that keep coming put it off at most `MAIN_MOVED_MAX_WAIT_MS`, 15 s after the first), every gated agent of that project whose pass waits in the queue, runs its checks or is with the reviewer is
+  looked at, one after another (never one `merge-tree` per agent at once). Each look first reads the head of what the
+  branch lands on (`GitService.landingSha`, cheap): when it is the head the pass already saw (`Gate.mainAt`; another ref
+  moved), it ends there.
+- **A queued run is about to take a slot** (`ChecksService` `beforeStart` → `VerificationService.beforeChecksStart`),
+  when what it lands on moved since the pass looked (a move the event missed, or one still in its quiet time). Only the
+  runs that take a free slot are looked at, one after another, and the slot is held for them meanwhile: no other run
+  takes it, and they start in it once the look settles (a run the gate cancelled gives it back).
+
+What a look finds:
+
+- **Clean, or behind but clean**: nothing changes; the run goes on.
+- **Conflicts that keeping both sides resolves** (`GitService.preflightKeepsBoth`, read-only: `keepBothWouldResolve` asks
+  `git merge-tree` and `git merge-file` on the blobs, the worktree is not touched while the checks may run there): the run
+  goes on; landing keeps both, as before.
+- **Other conflicts**: "Conflicts with main" is set from the prediction first (`GitService.markPreflightConflicts`,
+  nothing merged; when that fails, the run goes on). Then the pass stops. Its checks run is cancelled (`ChecksService.cancel`: a queued run leaves the queue
+  without starting; a running one is aborted; one in a gate batch leaves it, and the batch's other members go back to the
+  front of the queue to be batched again without it, as when a member changes). It is not a person's cancel: no
+  hand-over, no retry on the machine's account; the gate's token moves on, so the aborted run's end cannot finish the
+  pass. An early reviewer or the reviewer stops. Then, exactly as at the start of a pass, the conflicts go to the agent
+  as this gate's round (`fixing: conflicts`, `CONFLICTS_NOTE`,
+  counted against `maxRounds`, `mayAsk`). The card gets one line: "Main moved and this now conflicts with it: checks
+  stopped, conflicts sent to the agent" ("review stopped" when the reviewer was on it).
+- **The look cannot tell**: the run goes on (`error`).
+
+Telemetry: `gate_preflight { outcome: clean | behind_clean | conflicts_sent | kept_both | error, when: start | main_moved |
+dequeue, stopped?: queued | running | none }`, once per look ([telemetry](telemetry.md)). `stopped` is on a
+`conflicts_sent` after main moved, so Usage can count the check minutes a stopped run saved.
 
 ### What the builder is told: the gate runs the checks, not the builder
 
@@ -1679,7 +1721,7 @@ rerun by their failing test files only; `checks_run.carried` the checks a fix ro
 titles, check names, commands, output, findings or paths. `page_captured { outcome, source }` per capture and
 `review_agent_run.evidence` (how many screenshots the reviewer was shown); never a URL, caption or image.
 `review_design_compare_opened { mode }` when a person compares a screenshot with the linked design.
-`gate_preflight { outcome }` per pass of work that lands on its own ([pre-flight](#pre-flight-conflicts-with-main-before-the-checks)).
+`gate_preflight { outcome, when, stopped? }` per look of work that lands on its own ([pre-flight](#pre-flight-conflicts-with-main-before-the-checks)).
 
 ### Flow numbers
 
