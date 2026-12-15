@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { AgentSummary, ArtifactMeta, Project, type MessageAttachment, type OideBridge } from '@oide/protocol';
 import { installFallbackBridge } from '../../lib/bridge';
-import { DeleteDialog, MoveArtifactDialog, NewArtifactDialog, RenameDialog } from './Dialogs';
+import { DeleteDialog, MoveArtifactDialog, MoveToFolderDialog, NewArtifactDialog, RenameDialog } from './Dialogs';
 
 // Sketch (Start from): Excalidraw replaced with a stub whose "Draw a rectangle" adds an element (as in
 // components/SketchDialog.test.tsx).
@@ -701,5 +701,94 @@ describe('NewArtifactDialog › the Figma connector is checked before Retrieve',
     fireEvent.click(screen.getByRole('button', { name: 'A claude.ai or Figma link' }));
     fireEvent.change(screen.getByRole('textbox', { name: 'Link' }), { target: { value: 'https://claude.ai/public/artifacts/abc' } });
     expect(calls('artifacts.figmaConnector')).toEqual([]);
+  });
+});
+
+describe('MoveToFolderDialog', () => {
+  // Clients › Acme › Q3, and Sprint 2 at the top.
+  const f = (id: string, name: string, parentId?: string) => ({ id, name, createdAt: 1, ...(parentId ? { parentId } : {}) });
+  const folders = [f('f-clients', 'Clients'), f('f-acme', 'Acme', 'f-clients'), f('f-q3', 'Q3', 'f-acme'), f('f-s2', 'Sprint 2')];
+  const setup = (props: { current?: string; moving?: string; onMove?: (to: string | null) => Promise<void> } = {}) => {
+    const onMove = vi.fn(props.onMove ?? (async () => undefined));
+    const onClose = vi.fn();
+    const onCreateFolder = vi.fn(async (name: string, parentId: string | undefined) => f('f-made', name, parentId));
+    render(<MoveToFolderDialog open name="Checkout" folders={folders} current={props.current} moving={props.moving} onClose={onClose} onMove={onMove} onCreateFolder={onCreateFolder} />);
+    return { onMove, onClose, onCreateFolder, dialog: screen.getByRole('dialog', { name: 'Move Checkout to a folder' }) };
+  };
+  const options = () => screen.getAllByRole('option').map((o) => [o.textContent, o.getAttribute('aria-disabled') === 'true', o.getAttribute('aria-selected') === 'true']);
+
+  it('lists every folder as a tree under Artifacts (root), the current folder disabled, Move off until one is picked', () => {
+    setup({ current: 'f-acme' });
+    expect(options()).toEqual([
+      ['Artifacts (root)', false, false],
+      ['Clients', false, false],
+      ['Acme', true, false],
+      ['Q3', false, false],
+      ['Sprint 2', false, false],
+    ]);
+    expect((screen.getByRole('button', { name: 'Move' }) as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByText('Pick a folder.')).toBeTruthy();
+  });
+
+  it('filters by name, keeping the parents of a match, and picks the first match so Enter moves there', async () => {
+    const { onMove } = setup();
+    const search = screen.getByRole('combobox', { name: 'Search folders' });
+    fireEvent.change(search, { target: { value: 'q3' } });
+    expect(options()).toEqual([
+      ['Artifacts (root)', true, false],
+      ['Clients', false, false],
+      ['Acme', false, false],
+      ['Q3', false, true],
+    ]);
+    fireEvent.keyDown(search, { key: 'Enter' });
+    await waitFor(() => expect(onMove).toHaveBeenCalledWith('f-q3'));
+    fireEvent.change(search, { target: { value: 'nothing' } });
+    expect(screen.getByText('No folder matches.')).toBeTruthy();
+  });
+
+  it('for a folder, disables the folder itself and every folder below it', () => {
+    setup({ current: 'f-clients', moving: 'f-acme' });
+    expect(options().map(([name, off]) => [name, off])).toEqual([
+      ['Artifacts (root)', false],
+      ['Clients', true],
+      ['Acme', true],
+      ['Q3', true],
+      ['Sprint 2', false],
+    ]);
+    // The arrow keys skip what is disabled.
+    const search = screen.getByRole('combobox', { name: 'Search folders' });
+    fireEvent.keyDown(search, { key: 'ArrowDown' });
+    fireEvent.keyDown(search, { key: 'ArrowDown' });
+    expect(screen.getByRole('option', { name: 'Sprint 2' }).getAttribute('aria-selected')).toBe('true');
+  });
+
+  it('moves to the root', async () => {
+    const { onMove } = setup({ current: 'f-acme' });
+    fireEvent.click(screen.getByRole('option', { name: 'Artifacts (root)' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Move' }));
+    await waitFor(() => expect(onMove).toHaveBeenCalledWith(null));
+  });
+
+  it('New folder makes one inside the picked folder and picks it', async () => {
+    const { onCreateFolder, onMove } = setup();
+    fireEvent.click(screen.getByRole('option', { name: 'Sprint 2' }));
+    fireEvent.click(screen.getByRole('button', { name: 'New folder' }));
+    const name = screen.getByRole('textbox', { name: 'New folder name, in Sprint 2' }) as HTMLInputElement;
+    expect(name.value).toBe('New folder');
+    fireEvent.change(name, { target: { value: 'Drafts' } });
+    fireEvent.keyDown(name, { key: 'Enter' });
+    await waitFor(() => expect(onCreateFolder).toHaveBeenCalledWith('Drafts', 'f-s2'));
+    await waitFor(() => expect(screen.getByRole('option', { name: 'Drafts' }).getAttribute('aria-selected')).toBe('true'));
+    expect(screen.queryByRole('textbox', { name: /New folder name/ })).toBeNull();
+    expect(onMove).not.toHaveBeenCalled();
+  });
+
+  it('shows a refusal in the dialog and stays open; Esc closes', async () => {
+    const { onClose, dialog } = setup({ onMove: async () => Promise.reject(new Error('[conflict] There is already a folder named "Acme" here.')) });
+    fireEvent.click(screen.getByRole('option', { name: 'Sprint 2' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Move' }));
+    expect((await within(dialog).findByRole('alert')).textContent).toBe('There is already a folder named "Acme" here.');
+    fireEvent.keyDown(dialog, { key: 'Escape' });
+    expect(onClose).toHaveBeenCalled();
   });
 });

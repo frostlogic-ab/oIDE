@@ -19,6 +19,7 @@ import {
   type UserMessage,
 } from '@oide/protocol';
 import type { BaseConflictPreflight } from './git.js';
+import { CPU_THRESHOLD, MACHINE_POLL_MS } from './check-run.js';
 import { LineAlarms, type LineAlarm } from './line-alarm.js';
 import type { ReviewOutcome, ReviewTrigger } from './reviewer.js';
 
@@ -75,7 +76,8 @@ import type { ReviewOutcome, ReviewTrigger } from './reviewer.js';
  *
  * Overloaded machine: a check run that was cancelled under the gate, or that ChecksService marked
  * `environment` (timeouts, far slower than usual, load errors only, never an assertion failure), is not
- * the builder's fault. (So is work that gave no answer in a part of a failed gate batch, ADR 0050.) It is run again later (`ENV_RETRY_DELAYS_MS`: 2, 5, then 15 min), never sent to
+ * the builder's fault. (So is work that gave no answer in a part of a failed gate batch, ADR 0050.) It is run again later (`ENV_RETRY_DELAYS_MS`: 2, 5, then 15 min,
+ * or sooner, once the CPU has stayed under `CPU_THRESHOLD` for `QUIET_RETRY_MS`: `machine`), never sent to
  * the builder and never a round; after the last retry the work is handed over. When two or more agents'
  * gate runs fail in the same test files within an hour (`LineAlarms`), the work is held for one "The line
  * has a problem" under Needs you instead of a send-back to each builder. A person's Cancel in Review, or
@@ -95,11 +97,16 @@ const SETTLED: ReadonlySet<AgentStatus> = new Set(['ready-for-review', 'done']);
 /** The gate waits while the agent is in one of these (never resumes it). */
 const HOLD: ReadonlySet<AgentStatus> = new Set(['paused', 'rate-limited']);
 
-/** `retrying`: the checks failed because of the machine; they run again when the retry timer fires. */
+/** `retrying`: the checks failed because of the machine; they run again when the retry timer fires, or the machine is quiet. */
 type Phase = 'submitted' | 'turn-ended' | 'checking' | 'retrying' | 'reviewing' | 'fixing';
 
 /** Waits before the checks run again after a failure that looks like the machine; their count is the most retries. */
 export const ENV_RETRY_DELAYS_MS: readonly number[] = [2 * 60_000, 5 * 60_000, 15 * 60_000];
+/**
+ * A retry runs before its wait is over once the CPU has stayed under `CPU_THRESHOLD` this long in a row (looked at
+ * every `MACHINE_POLL_MS`), and never sooner than this after the failed run ended.
+ */
+export const QUIET_RETRY_MS = 30_000;
 
 /** Why a run looked like the machine, as the gate says it. */
 const ENV_WHY: Record<'cancelled' | 'batch-unanswered' | NonNullable<ChecksRun['environment']>, string> = {
@@ -140,6 +147,17 @@ export type ChecksMissing = NonNullable<AgentVerification['missing']>;
 export const CONFLICTS_NOTE = 'Main no longer merges cleanly into this branch, so oIDE asked the agent to resolve the conflicts.';
 /** What the gate's pre-flight found (telemetry `gate_preflight`). */
 export type PreflightOutcome = 'clean' | 'behind_clean' | 'conflicts_sent' | 'kept_both' | 'error';
+/**
+ * When the pre-flight looked: at the `start` of a pass, after main moved while the pass's checks waited, ran or the
+ * reviewer was on it (`main_moved`), or just before its queued run took a slot (`dequeue`).
+ */
+export type PreflightWhen = 'start' | 'main_moved' | 'dequeue';
+/** What a look after main moved stopped when it sent the conflicts: the run waiting in the queue, the running one, or no run (the reviewer). */
+export type PreflightStopped = 'queued' | 'running' | 'none';
+/** Quiet time after main moves before the gate looks again: two landings a few seconds apart are one look per agent. */
+export const MAIN_MOVED_DEBOUNCE_MS = 5_000;
+/** Moves that keep coming within the quiet time never put the look off longer than this after the first of them. */
+export const MAIN_MOVED_MAX_WAIT_MS = 15_000;
 
 /** A review started while the checks wait (`reviewWhileChecking`). */
 interface EarlyReview {
@@ -202,6 +220,8 @@ interface Gate {
   /** Check runs in a row that failed because of the machine (retried, not a round). */
   envRetries?: number;
   retryTimer?: ReturnType<typeof setTimeout>;
+  /** While a retry waits: the look at the CPU that runs it early once the machine is quiet. */
+  quietPoll?: ReturnType<typeof setInterval>;
   /** Started on changed work whose declared checks had not run (`checks-missing`). */
   afterMissing?: boolean;
   /** The fingerprint the work was last Verified on, before this gate: a merge-only change since is quiet. */
@@ -222,6 +242,10 @@ interface Gate {
   checkedOn?: string;
   /** Verdicts in a row that did not count because the work had changed. */
   missedVerdicts?: number;
+  /** The head of what the branch lands on, as this pass's pre-flight last saw it: a look after main moved skips while it is the same. */
+  mainAt?: string;
+  /** The pass (its token) whose run main's move stopped before ChecksService had it: cancelled as soon as it is queued. */
+  stopRun?: number;
 }
 
 type FailedCheck = { id: string; name: string; status: string; exitCode?: number };
@@ -303,7 +327,8 @@ export interface VerificationOptions {
     cancel(builderId: string): Promise<void>;
     /** The work a verdict judged (`ReviewVerdict.fingerprint`, a commit) as a worktree fingerprint (`fingerprint`, the commit's tree). */
     reviewedWork?(builderId: string, verdictFingerprint: string): Promise<string | undefined>;
-    onEnded(fn: (e: ReviewEnded) => void): () => void;
+    /** A listener's promise says when the gate acted on a verdict: the reviewer keeps its slot until then (ReviewerService). */
+    onEnded(fn: (e: ReviewEnded) => void | Promise<unknown>): () => void;
   };
   /**
    * Send the builder its unsent review comments as `review-feedback` and mark them sent: the same code
@@ -401,13 +426,46 @@ export interface VerificationOptions {
     resolve(agentId: string, pf: BaseConflictPreflight): Promise<'kept_both' | 'needs_agent'>;
     /** Send "Conflicts with main" to the agent (GitService.askToResolve 'keep-current'). */
     send(agentId: string): Promise<unknown>;
-    /** What the pre-flight found (telemetry `gate_preflight`; a card comment when the conflicts were sent). */
-    onOutcome?(agentId: string, outcome: PreflightOutcome): void;
+    /**
+     * GitService.markPreflightConflicts: set "Conflicts with main" from `pf` without merging anything (for `send`). A look
+     * while the checks run marks first and stops the run only once that worked. Not set: `resolve`, after the run stopped.
+     */
+    mark?(agentId: string, pf: BaseConflictPreflight): void | Promise<void>;
+    /**
+     * GitService.landingSha: the head of what the branch lands on now (cheap). A look after main moved, or before a
+     * queued run takes a slot, ends there when it is the head this pass already saw (no `merge-tree`). Not set: it looks.
+     */
+    target?(agentId: string): Promise<string | undefined>;
+    /**
+     * GitService.preflightKeepsBoth (read-only): keeping both sides would resolve every conflict. A look while the checks
+     * wait or run leaves such work alone (nothing is merged under a run): landing keeps both, as before.
+     */
+    keepsBoth?(agentId: string, pf: BaseConflictPreflight): Promise<boolean>;
+    /**
+     * What the pre-flight found and when it looked (telemetry `gate_preflight`; a card comment when the conflicts were
+     * sent). `stopped`: what a look after main moved stopped when it sent them.
+     */
+    onOutcome?(agentId: string, outcome: PreflightOutcome, at: { when: PreflightWhen; stopped?: PreflightStopped }): void;
   };
+  /** Tests: the quiet time after main moves before the gate looks again (default MAIN_MOVED_DEBOUNCE_MS). */
+  mainMovedDebounceMs?: number;
+  /** Tests: the longest a burst of moves puts that look off, from its first move (default MAIN_MOVED_MAX_WAIT_MS). */
+  mainMovedMaxWaitMs?: number;
   log?: { debug(...a: unknown[]): void; warn(...a: unknown[]): void };
   now?: () => number;
   /** Tests: the waits before a retry after a failure that looks like the machine (default ENV_RETRY_DELAYS_MS). */
   envRetryDelaysMs?: readonly number[];
+  /**
+   * The CPU load (0..1; the sampler ChecksService reads, undefined while not known): a retry after a failure that
+   * looks like the machine runs as soon as the machine has been quiet for `QUIET_RETRY_MS`. Not set: only the wait.
+   */
+  machine?: { cpuLoad(): number | undefined };
+  /** Tests: the CPU share under which the machine counts as quiet (default CPU_THRESHOLD). */
+  cpuThreshold?: number;
+  /** Tests: how often the CPU is looked at while a retry waits (default MACHINE_POLL_MS). */
+  machinePollMs?: number;
+  /** Tests: how long the machine stays quiet before a retry runs early (default QUIET_RETRY_MS). */
+  quietRetryMs?: number;
 }
 
 /**
@@ -553,6 +611,12 @@ export class VerificationService {
   private readonly heldLists = new Set<string>();
   /** Per agent: the early reviewer being cancelled (its worktree goes): no other review of it starts before that. */
   private readonly stopping = new Map<string, Promise<void>>();
+  /** Per project: the quiet time after main moved, before its gated agents are looked at again, and when its burst began. */
+  private readonly moveTimers = new Map<string, { timer: ReturnType<typeof setTimeout>; first: number }>();
+  /** Looks after main moved, one after another (never one `merge-tree` per gated agent at once). */
+  private looks: Promise<void> = Promise.resolve();
+  /** Agents with a look after main moved waiting its turn: a second move meanwhile adds none. */
+  private readonly lookQueued = new Set<string>();
   private closed = false;
 
   constructor(private readonly o: VerificationOptions) {
@@ -836,6 +900,8 @@ export class VerificationService {
     this.gates.clear();
     for (const t of this.reverifyTimers.values()) clearTimeout(t);
     this.reverifyTimers.clear();
+    for (const t of this.moveTimers.values()) clearTimeout(t.timer);
+    this.moveTimers.clear();
   }
 
   // ------------------------------------------------------------ re-verify on its own
@@ -1228,6 +1294,12 @@ export class VerificationService {
       const onlyFailed = sentBackChecks && v.rerunOnlyFailed !== false && !this.o.fixesMain?.(id) ? { onlyFailed: { round: g.round } } : {};
       try {
         await this.o.checks.run(id, 'submit', { rerunFailed: v.rerunFailedChecks, ...onlyFailed });
+        // Main moved and the branch conflicts with it now (`preflightAgain`) while this run was being queued: it never starts.
+        if (g.stopRun === token) {
+          delete g.stopRun;
+          this.o.checks.cancel(id);
+          return;
+        }
         if (token === g.token) this.startEarly(g);
         await this.o.checks.idle(id);
       } catch (err) {
@@ -1380,7 +1452,7 @@ export class VerificationService {
     if (g.early !== early) return false;
     delete g.early;
     g.phase = 'reviewing';
-    if (early.ended) this.settleReview(g, early.ended);
+    if (early.ended) void this.settleReview(g, early.ended);
     else this.publish(g, 'reviewing');
     return true;
   }
@@ -1408,12 +1480,21 @@ export class VerificationService {
       return false;
     }
     g.reviewer = 'pending';
-    if (checked !== undefined && now === checked) await this.review(g, token);
-    else await this.runPass(g);
+    // Not awaited: the reviewer that gave this verdict waits for the gate to act on it before it is archived, and the
+    // next review waits for that archive (ReviewerService.start).
+    const again = checked !== undefined && now === checked ? this.review(g, token) : this.runPass(g);
+    void again.catch((err: unknown) => {
+      this.o.log?.warn('verification gate failed', err instanceof Error ? err.name : 'error');
+      if (this.gates.get(id) === g) void this.fail(g, 'oIDE could not finish verifying this work.', 'error');
+    });
     return false;
   }
 
-  private onReviewEnded(e: ReviewEnded): void {
+  /**
+   * A review ended. A verdict arrives as soon as it is accepted, while its reviewer still runs: the gate goes on at
+   * once (Verified, or the send-back), and the promise settles once it did, so the reviewer keeps its slot until then.
+   */
+  private onReviewEnded(e: ReviewEnded): Promise<void> | undefined {
     if (e.trigger !== 'gate' || this.closed) return;
     const g = this.gates.get(e.builderId);
     if (!g) return;
@@ -1426,24 +1507,20 @@ export class VerificationService {
       return;
     }
     if (g.phase !== 'reviewing') return;
-    this.settleReview(g, e);
+    return this.settleReview(g, e);
   }
 
-  /** The reviewer's answer, once the checks have theirs. */
-  private settleReview(g: Gate, e: ReviewEnded): void {
+  /** The reviewer's answer, once the checks have theirs. Settles once the gate acted on it (never rejects). */
+  private settleReview(g: Gate, e: ReviewEnded): Promise<void> {
     const token = g.token;
-    if (!g.guardVerdict || (e.outcome !== 'pass' && e.outcome !== 'fail')) return this.applyReview(g, token, e);
-    void this.verdictCounts(g, token, e.verdict)
-      .then((counts) => {
-        if (counts && token === g.token) this.applyReview(g, token, e);
-      })
-      .catch((err: unknown) => {
-        this.o.log?.warn('verification gate failed', err instanceof Error ? err.name : 'error');
-        void this.fail(g, 'oIDE could not finish verifying this work.', 'error');
-      });
+    const acted = !g.guardVerdict || (e.outcome !== 'pass' && e.outcome !== 'fail') ? this.applyReview(g, token, e) : this.verdictCounts(g, token, e.verdict).then((counts) => (counts && token === g.token ? this.applyReview(g, token, e) : undefined));
+    return acted.catch((err: unknown) => {
+      this.o.log?.warn('verification gate failed', err instanceof Error ? err.name : 'error');
+      void this.fail(g, 'oIDE could not finish verifying this work.', 'error');
+    });
   }
 
-  private applyReview(g: Gate, token: number, e: ReviewEnded): void {
+  private applyReview(g: Gate, token: number, e: ReviewEnded): Promise<void> {
     // Only a reviewer that gave a verdict judged the work: no verdict or an error is not a judgement.
     if (e.provider && g.producedBy && (e.outcome === 'pass' || e.outcome === 'fail')) {
       const version = this.o.producedBy?.cliVersion?.(e.provider);
@@ -1454,16 +1531,17 @@ export class VerificationService {
       // A resolution review (ADR 0036): "Resolution reviewed (2 files); feature reviewed at 1a2b3c4."
       const scoped = resolutionLine(e.verdict);
       if (scoped) g.reason = [g.reason, `${scoped}.`].filter(Boolean).join(' ');
-      void this.finishPass(g, token);
-    } else if (e.outcome === 'fail') {
-      g.reviewer = 'fail';
-      void this.sendBackReview(g, token, e.verdict);
-    } else if (e.outcome === 'no_verdict' || e.outcome === 'error') {
-      g.reviewer = 'no_verdict';
-      void this.fail(g, e.outcome === 'error' ? 'The reviewer stopped with an error.' : 'The reviewer ended without a verdict.', 'no verdict');
-    } else {
-      void this.fail(g, 'The review was cancelled before it gave a verdict.', 'review cancelled');
+      return this.finishPass(g, token);
     }
+    if (e.outcome === 'fail') {
+      g.reviewer = 'fail';
+      return this.sendBackReview(g, token, e.verdict);
+    }
+    if (e.outcome === 'no_verdict' || e.outcome === 'error') {
+      g.reviewer = 'no_verdict';
+      return this.fail(g, e.outcome === 'error' ? 'The reviewer stopped with an error.' : 'The reviewer ended without a verdict.', 'no verdict');
+    }
+    return this.fail(g, 'The review was cancelled before it gave a verdict.', 'review cancelled');
   }
 
   /** Every step that ran passed: Verified, on this worktree. Nothing ran: the gate steps aside. */
@@ -1628,28 +1706,53 @@ export class VerificationService {
       );
     }
     const delay = delays[tries]!;
+    const quiet = this.o.machine;
     g.envRetries = tries + 1;
     g.phase = 'retrying';
     g.checks = 'pending';
-    g.reason = `The checks ${ENV_WHY[why]}, which looks like the machine, not the code. oIDE runs them again in ${minutes(delay)}; nothing was sent to the agent.`;
+    g.reason = `The checks ${ENV_WHY[why]}, which looks like the machine, not the code. oIDE runs them again ${quiet ? `when the machine is quiet, within ${minutes(delay)}` : `in ${minutes(delay)}`}; nothing was sent to the agent.`;
     this.publish(g, 'checking', { retry: { attempt: g.envRetries, at: this.now + delay } });
     this.o.log?.debug('verification gate: checks failed because of the machine, retrying later', { agent: g.agentId, why, attempt: g.envRetries });
     const token = g.token;
     this.clearRetry(g);
-    g.retryTimer = setTimeout(() => {
-      g.retryTimer = undefined;
+    const run = (early: boolean) => {
+      this.clearRetry(g);
       if (this.closed || this.gates.get(g.agentId) !== g || g.token !== token || g.phase !== 'retrying') return;
+      if (early) this.o.log?.debug('verification gate: the machine is quiet, retrying now', { agent: g.agentId, attempt: g.envRetries });
       g.phase = 'turn-ended';
       const a = this.o.agents.get(g.agentId);
       if (a) this.maybeStart(a);
-    }, delay);
+    };
+    g.retryTimer = setTimeout(() => run(false), delay);
     (g.retryTimer as { unref?: () => void }).unref?.();
+    if (quiet) {
+      // Counted from the failure: quiet looks in a row, so never sooner than `quietMs` after the run ended.
+      const poll = this.o.machinePollMs ?? MACHINE_POLL_MS;
+      const quietMs = this.o.quietRetryMs ?? QUIET_RETRY_MS;
+      const threshold = this.o.cpuThreshold ?? CPU_THRESHOLD;
+      let quietFor = 0;
+      g.quietPoll = setInterval(() => {
+        let cpu: number | undefined;
+        try {
+          cpu = quiet.cpuLoad();
+        } catch {
+          cpu = undefined;
+        }
+        // Not known (a fresh sampler window) counts as busy: the quiet time starts again.
+        quietFor = cpu !== undefined && cpu < threshold ? quietFor + poll : 0;
+        if (quietFor >= quietMs) run(true);
+      }, poll);
+      (g.quietPoll as { unref?: () => void }).unref?.();
+    }
     return Promise.resolve();
   }
 
+  /** Stop a retry's wait: its timer and its look at the CPU. */
   private clearRetry(g: Gate): void {
     if (g.retryTimer) clearTimeout(g.retryTimer);
+    if (g.quietPoll) clearInterval(g.quietPoll);
     delete g.retryTimer;
+    delete g.quietPoll;
   }
 
   /** Record this gate's failing test files; the line alarm it joins, if another agent failed in them too. */
@@ -1776,9 +1879,10 @@ export class VerificationService {
     if (!applies) return false;
     const error = (step: string, err: unknown): false => {
       this.o.log?.debug(`verification gate: pre-flight ${step} failed, running the checks`, { agent: id, error: err instanceof Error ? err.message.slice(0, 200) : 'error' });
-      this.preflightOutcome(id, 'error');
+      this.preflightOutcome(id, 'error', 'start');
       return false;
     };
+    delete g.mainAt;
     let pf: BaseConflictPreflight | undefined;
     try {
       pf = await p.check(id);
@@ -1787,8 +1891,9 @@ export class VerificationService {
     }
     if (token !== g.token) return true;
     if (!pf) return false;
+    if (pf.target) g.mainAt = pf.target.sha;
     if (!pf.conflicts) {
-      this.preflightOutcome(id, pf.behind ? 'behind_clean' : 'clean');
+      this.preflightOutcome(id, pf.behind ? 'behind_clean' : 'clean', 'start');
       return false;
     }
     let r: 'kept_both' | 'needs_agent';
@@ -1800,15 +1905,15 @@ export class VerificationService {
     if (token !== g.token) return true;
     if (r === 'kept_both') {
       this.o.log?.debug('verification gate: pre-flight kept both sides of conflicts with main, running the checks', { agent: id, files: pf.files.length });
-      this.preflightOutcome(id, 'kept_both');
+      this.preflightOutcome(id, 'kept_both', 'start');
       return false;
     }
-    await this.sendConflicts(g, token, pf.files.length);
+    await this.sendConflicts(g, token, pf.files.length, { when: 'start' });
     return true;
   }
 
   /** The pre-flight's conflicts with main go to the agent as this gate's round (Ask to resolve › keep-current). */
-  private async sendConflicts(g: Gate, token: number, files: number): Promise<void> {
+  private async sendConflicts(g: Gate, token: number, files: number, at: { when: PreflightWhen; stopped?: PreflightStopped }): Promise<void> {
     this.stopEarly(g);
     if (!(await this.mayAsk(g, 'conflicts')) || token !== g.token) return;
     g.phase = 'fixing';
@@ -1823,14 +1928,166 @@ export class VerificationService {
       await this.fail(g, 'oIDE could not send the conflicts with main to the agent. Ask to resolve, or merge it yourself.', err instanceof Error ? err.message : 'send failed');
       return;
     }
-    this.preflightOutcome(g.agentId, 'conflicts_sent');
-    this.o.log?.debug('verification gate: pre-flight sent the conflicts with main before the checks', { agent: g.agentId, round: g.round, files });
+    this.preflightOutcome(g.agentId, 'conflicts_sent', at.when, at.stopped);
+    this.o.log?.debug('verification gate: pre-flight sent the conflicts with main', { agent: g.agentId, round: g.round, files, when: at.when, stopped: at.stopped });
   }
 
-  private preflightOutcome(agentId: string, outcome: PreflightOutcome): void {
+  private preflightOutcome(agentId: string, outcome: PreflightOutcome, when: PreflightWhen, stopped?: PreflightStopped): void {
     try {
-      this.o.preflight?.onOutcome?.(agentId, outcome);
+      this.o.preflight?.onOutcome?.(agentId, outcome, { when, ...(stopped ? { stopped } : {}) });
     } catch {}
+  }
+
+  // ------------------------------------------------------------ pre-flight again: main moved while the work is in the gate
+
+  /**
+   * A branch agents land on moved (GitService `onBaseMoved`: a landing, a fetch, pull or push). Once the project has been
+   * quiet for `MAIN_MOVED_DEBOUNCE_MS` (two landings seconds apart are one look), and at the latest `MAIN_MOVED_MAX_WAIT_MS`
+   * after the first move of a burst (moves that keep coming never put it off for good), each of its agents whose pass waits
+   * in the checks queue, runs its checks or is with the reviewer is looked at again (`preflightAgain`), one after another.
+   */
+  noteBaseMoved(move: { projectId: string }): void {
+    if (this.closed || !this.o.preflight) return;
+    const { projectId } = move;
+    // Wall-clock time (not `now`, which tests pin): only how long this burst has waited.
+    const at = Date.now();
+    const t = this.moveTimers.get(projectId);
+    if (t) clearTimeout(t.timer);
+    const first = t?.first ?? at;
+    const wait = Math.max(0, Math.min(this.o.mainMovedDebounceMs ?? MAIN_MOVED_DEBOUNCE_MS, first + (this.o.mainMovedMaxWaitMs ?? MAIN_MOVED_MAX_WAIT_MS) - at));
+    const timer = setTimeout(() => {
+      this.moveTimers.delete(projectId);
+      for (const g of [...this.gates.values()]) {
+        if (this.o.agents.get(g.agentId)?.projectId !== projectId || !this.inFlight(g) || this.lookQueued.has(g.agentId)) continue;
+        this.lookQueued.add(g.agentId);
+        const id = g.agentId;
+        this.looks = this.looks
+          .then(() => {
+            this.lookQueued.delete(id);
+            return this.preflightAgain(id, 'main_moved');
+          })
+          .catch((err: unknown) => this.o.log?.warn('looking at gated work again after main moved failed', err instanceof Error ? err.name : 'error'));
+      }
+    }, wait);
+    (timer as { unref?: () => void }).unref?.();
+    this.moveTimers.set(projectId, { timer, first });
+  }
+
+  /**
+   * ChecksService, just before the agent's queued gate run takes a slot: the pre-flight looks again when what the branch
+   * lands on moved since the pass looked (a move the event missed, or one still in its quiet time). The run starts once
+   * this settles, unless the conflicts went to the agent (its run then left the queue). Undefined: nothing to look at.
+   */
+  beforeChecksStart(agentId: string): Promise<void> | undefined {
+    const g = this.gates.get(agentId);
+    if (this.closed || !g || !this.inFlight(g) || g.phase !== 'checking' || !this.preflightApplies(agentId)) return undefined;
+    return this.preflightAgain(agentId, 'dequeue').catch((err: unknown) => this.o.log?.warn('looking at gated work before its checks failed', err instanceof Error ? err.name : 'error'));
+  }
+
+  /** The pass's checks wait in the queue or run, or the reviewer is on it: what a look after main moved may stop. */
+  private inFlight(g: Gate): boolean {
+    return (g.phase === 'checking' && g.checks === 'running') || g.phase === 'reviewing';
+  }
+
+  private preflightApplies(agentId: string): boolean {
+    if (!this.o.preflight) return false;
+    try {
+      return this.o.preflight.applies(agentId);
+    } catch {
+      return false;
+    }
+  }
+
+  /**
+   * The pre-flight once more, for a pass already past its start (verification.md › Pre-flight). Clean, behind but clean, or
+   * conflicts that keeping both sides resolves (landing keeps both): nothing changes, the run goes on. Conflicts the agent
+   * must resolve: its checks run is cancelled (a queued one leaves the queue; one in a gate batch leaves it, and the
+   * others are batched again without it), an early reviewer or the reviewer stops, and the conflicts go to the agent as
+   * this gate's round (`sendConflicts`), as at the start of a pass. Not a person's cancel: no hand-over, no retry.
+   */
+  private async preflightAgain(agentId: string, when: Exclude<PreflightWhen, 'start'>): Promise<void> {
+    const g = this.gates.get(agentId);
+    const p = this.o.preflight;
+    if (this.closed || !g || !p || !this.inFlight(g) || !this.preflightApplies(agentId)) return;
+    const token = g.token;
+    const still = () => !this.closed && token === g.token && this.gates.get(agentId) === g && this.inFlight(g);
+    if (p.target && g.mainAt) {
+      const sha = await p.target(agentId).catch(() => undefined);
+      if (!still() || sha === g.mainAt) return;
+    }
+    let pf: BaseConflictPreflight | undefined;
+    try {
+      pf = await p.check(agentId);
+    } catch (err) {
+      if (!still()) return;
+      this.o.log?.debug('verification gate: pre-flight after main moved could not tell, the run goes on', { agent: agentId, when, error: err instanceof Error ? err.message.slice(0, 200) : 'error' });
+      return this.preflightOutcome(agentId, 'error', when);
+    }
+    if (!still() || !pf) return;
+    if (pf.target) g.mainAt = pf.target.sha;
+    if (!pf.conflicts) return this.preflightOutcome(agentId, pf.behind ? 'behind_clean' : 'clean', when);
+    const keepsBoth = p.keepsBoth ? await p.keepsBoth(agentId, pf).catch(() => false) : false;
+    if (!still()) return;
+    if (keepsBoth) return this.preflightOutcome(agentId, 'kept_both', when);
+    // "Conflicts with main" first, with nothing merged: when that fails, the run goes on and nothing was thrown away.
+    if (p.mark) {
+      try {
+        await p.mark(agentId, pf);
+      } catch (err) {
+        if (!still()) return;
+        this.o.log?.debug('verification gate: conflicts with main could not be set, the run goes on', { agent: agentId, when, error: err instanceof Error ? err.message.slice(0, 200) : 'error' });
+        return this.preflightOutcome(agentId, 'error', when);
+      }
+      if (!still()) return;
+      const stopped = this.stopForConflicts(g);
+      this.o.log?.debug('verification gate: main moved and the branch conflicts with it now, stopping its pass', { agent: agentId, when, stopped, files: pf.files.length });
+      return this.sendConflicts(g, g.token, pf.files.length, { when, stopped });
+    }
+    const stopped = this.stopForConflicts(g);
+    const now = g.token;
+    this.o.log?.debug('verification gate: main moved and the branch conflicts with it now, stopping its pass', { agent: agentId, when, stopped, files: pf.files.length });
+    let r: 'kept_both' | 'needs_agent';
+    try {
+      r = await p.resolve(agentId, pf);
+    } catch (err) {
+      if (now !== g.token || this.gates.get(agentId) !== g) return;
+      this.o.log?.debug('verification gate: conflicts with main could not be set, checking the work again', { agent: agentId, error: err instanceof Error ? err.message.slice(0, 200) : 'error' });
+      this.preflightOutcome(agentId, 'error', when);
+      return this.passAgain(g);
+    }
+    if (now !== g.token || this.gates.get(agentId) !== g) return;
+    // Nothing ran on the worktree any more, and keeping both resolved it after all: the pass starts again on the merged tree.
+    if (r === 'kept_both') {
+      this.preflightOutcome(agentId, 'kept_both', when);
+      return this.passAgain(g);
+    }
+    await this.sendConflicts(g, now, pf.files.length, { when, stopped });
+  }
+
+  /** Stop the pass for conflicts with main: its checks run and any reviewer. What was stopped, for telemetry and the card. */
+  private stopForConflicts(g: Gate): PreflightStopped {
+    const id = g.agentId;
+    const pass = g.token;
+    g.token++;
+    let stopped: PreflightStopped = 'none';
+    const reviewing = g.phase === 'reviewing';
+    if (!reviewing) stopped = this.o.agents.get(id)?.checksRun?.state === 'queued' ? 'queued' : 'running';
+    // Nothing of this pass shows as running any more (and no early reviewer starts on a run that is going).
+    g.phase = 'checking';
+    g.checks = 'pending';
+    this.stopEarly(g);
+    g.reviewer = this.settings.reviewer ? 'pending' : 'off';
+    if (reviewing) void this.o.reviewer.cancel(id).catch(() => undefined);
+    // Not queued yet (ChecksService still reads the list): cancelled as soon as it is (`runPass`).
+    else if (!this.o.checks.cancel(id)) g.stopRun = pass;
+    return stopped;
+  }
+
+  /** Run the pass again from its start (pre-flight included), as after a retry. */
+  private passAgain(g: Gate): void {
+    g.phase = 'turn-ended';
+    const a = this.o.agents.get(g.agentId);
+    if (a) this.maybeStart(a);
   }
 
   // ------------------------------------------------------------ not caused by this branch
