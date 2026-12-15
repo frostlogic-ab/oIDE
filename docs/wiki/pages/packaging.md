@@ -87,7 +87,8 @@ header Update button ([desktop-shell](desktop-shell.md)).
     Settings (`updates.install` with `consent: true` and `from: 'header' | 'settings'`), which runs
     `quitAndInstall(false, true)`: oIDE quits through the normal quit hooks (agents resume after the
     restart), the installer runs and oIDE starts again.
-- **Checks.** With Settings › Updates › Check automatically on (default), 15 s after startup and
+- **Checks.** With Settings › Updates › Check automatically on (default), 15 s after the window has
+  loaded (its first `did-finish-load`, so electron-updater is not even imported during start-up) and
   every 6 h; Check now at any time. `lastCheckedAt` is kept in `<userData>/updates.json`.
 - **Channels.** `settings.updates.channel`: `stable` → `channel = latest`, no prereleases; `beta` →
   `channel = beta`, `allowPrerelease`. `allowDowngrade` stays off on both, so moving from beta back to
