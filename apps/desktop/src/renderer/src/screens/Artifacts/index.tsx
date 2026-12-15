@@ -13,9 +13,11 @@
  * (useGridDrag.ts, dragMove.ts), with Undo on the toast.
  * Right-click menus (screen-artifacts.md › Folders › Context menus): a card's, a folder tile's and the empty grid's,
  * also from the Menu key and Shift+F10; F2 renames and Delete asks to delete the focused card or tile.
+ * Selecting several (screen-artifacts.md › Folders › Selecting several, selection.ts): Ctrl/Cmd-click, Shift-click and
+ * Ctrl/Cmd+A pick cards and tiles; the detail pane then sums them up, and a drag, Move to folder… or Delete… takes them all.
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEvent } from 'react';
-import type { AgentSummary, ArtifactFolder, ArtifactFolders, ArtifactMeta, ArtifactUse, ArtifactVersion, CommandOutput } from '@oide/protocol';
+import { ARTIFACT_FOLDER_LIMITS, type AgentSummary, type ArtifactFolder, type ArtifactFolders, type ArtifactMeta, type ArtifactUse, type ArtifactVersion, type CommandOutput } from '@oide/protocol';
 import { Badge, Button, EmptyState, Icon, IconButton, LinkButton, Spinner, StatusDot, agentStatusMeta, cn, isContextMenuKey, useContextMenu, type ContextMenuEntry } from '@oide/ui';
 import { HeaderSlot } from '../../components/frame/HeaderSlot';
 import { invokeOr, ipcErrorMessage, isNotImplemented, oide } from '../../lib/bridge';
@@ -26,8 +28,8 @@ import { useScope } from '../../stores/scope';
 import { toast } from '../../stores/ui';
 import { trackArtifactVersionRestored, trackContextMenuOpened } from '../../lib/telemetry';
 import { copyText } from '../Files/TreeActions';
-import { DeleteDialog, FolderDeleteDialog, MoveArtifactDialog, MoveToFolderDialog, NewArtifactDialog, RenameDialog } from './Dialogs';
-import { moveMenuItems, placeLabel } from './move';
+import { BulkDeleteDialog, DeleteDialog, FolderDeleteDialog, MoveArtifactDialog, MoveToFolderDialog, NewArtifactDialog, RenameDialog } from './Dialogs';
+import { moveBlocked, moveMenuItems, placeLabel } from './move';
 import { commitArtifact } from '../../components/ArtifactCommit';
 import { openArtifactAgent } from './openArtifactAgent';
 import { draftIdsKey, hasDesignEdits, useArtifactDrafts } from './draftStore';
@@ -43,6 +45,25 @@ import { DROP_OVER, FolderBreadcrumb, FolderTile } from './FolderTiles';
 import { artifactsIn, childrenOf, countIn, folderLabel, pathOf } from './folders';
 import { applyMove, applyOrigin, dragLabel, movesOnto, originOf, placeGroups, type DragItems, type MoveOrigin } from './dragMove';
 import { useGridDrag } from './useGridDrag';
+import {
+  artifactKey,
+  clear,
+  deletePlan,
+  deleteResult,
+  emptySelection,
+  folderKey,
+  inView,
+  itemsOf,
+  primaryAfter,
+  range,
+  selectAll,
+  selectOnly,
+  selectionSummary,
+  toggle,
+  visibleKeys,
+  type ItemKey,
+  type Selection,
+} from './selection';
 import { PlanBuildSection, usePlanBuild } from './PlanBuild';
 import { useArtifactsView } from './viewStore';
 import { OnceTip } from '../../components/OnceTip';
@@ -207,7 +228,16 @@ export default function ArtifactsScreen() {
     return kindCounts(searching ? any : artifactsIn(folderId, any, placement, folders));
   }, [list, scope, query, projectName, searching, folderId, placement, folders]);
   const subfolders = useMemo(() => (searching ? [] : childrenOf(folders, folderId)), [searching, folders, folderId]);
-  const [selectedFolder, setSelectedFolder] = useState<string | null>(null);
+  // Selecting several (selection.ts): cards and tiles picked by hand, made in this view (folder, kind, project, search);
+  // another view starts with none. With none picked, the route's artifact (the primary) is the one shown selected.
+  const view = `${folderId ?? ''}|${kind}|${scope}|${query.trim()}`;
+  const [rawSelection, setSelection] = useState<Selection>(() => emptySelection(view));
+  const selection = inView(rawSelection, view);
+  const viewRef = useRef(view);
+  viewRef.current = view;
+  const pick = useCallback((f: (s: Selection) => Selection) => setSelection((s) => f(inView(s, viewRef.current))), []);
+  // Dropped for good on a view change, so going back to the earlier view does not bring it back.
+  useEffect(() => setSelection((s) => inView(s, view)), [view]);
   /** The folder whose name is in inline rename (New folder). */
   const [renamingFolder, setRenamingFolder] = useState<string | null>(null);
   /** New folder inside (a tile's menu) steps into that folder: the new tile opens in rename there. */
@@ -215,9 +245,9 @@ export default function ArtifactsScreen() {
   useEffect(() => {
     const made = pendingRename.current;
     pendingRename.current = null;
-    setSelectedFolder(made);
+    pick((s) => (made ? selectOnly(s, folderKey(made)) : clear(s)));
     setRenamingFolder(made);
-  }, [folderId]);
+  }, [folderId, pick]);
   // A route to a folder deleted since (Back to it, another window): the root, without an error.
   const routeFolderGone = Boolean(routeFolder) && foldersLoaded && !folders.some((f) => f.id === routeFolder);
   // Back from the rail or Ctrl+K (a route naming no folder and no artifact, and not a step of Back or Forward): the
@@ -242,6 +272,35 @@ export default function ArtifactsScreen() {
   const selectedId = routeId && (list ?? []).some((a) => a.id === routeId) ? routeId : visible[0]?.id;
   const { detail, setDetail, reload } = useDetail(selectedId);
   const select = (id: string) => useRouter.getState().replace('artifacts', artifactGrid(id, folderId).params);
+  /** The grid's items in the order shown: folder tiles, then cards. */
+  const order = useMemo(() => [...subfolders.map((f) => folderKey(f.id)), ...visible.map((a) => artifactKey(a.id))], [subfolders, visible]);
+  const picked = visibleKeys(selection.keys, order);
+  /** What is shown selected: the items picked, else the primary card. */
+  const chosen = picked.length ? picked : selectedId && visible.some((a) => a.id === selectedId) ? [artifactKey(selectedId)] : [];
+  const chosenSet = new Set(chosen);
+  const multi = chosen.length > 1;
+  // The primary changed elsewhere (Show in folder, a new artifact, a delete): a selection without it is dropped.
+  const lastPrimary = useRef(selectedId);
+  useEffect(() => {
+    if (lastPrimary.current === selectedId) return;
+    lastPrimary.current = selectedId;
+    if (selectedId) pick((s) => (s.keys.includes(artifactKey(selectedId)) ? s : clear(s)));
+  }, [selectedId, pick]);
+  /** A click on a card or tile: alone, or with Ctrl/Cmd (toggle) or Shift (a range, added to with Ctrl/Cmd too). */
+  const clickItem = (key: ItemKey, e: { ctrlKey: boolean; metaKey: boolean; shiftKey: boolean }) => {
+    const add = e.ctrlKey || e.metaKey;
+    if (!add && !e.shiftKey) {
+      pick((s) => selectOnly(s, key));
+      if (key.startsWith('a:')) select(key.slice(2));
+      return;
+    }
+    // A Shift-click with nothing picked by hand ranges from the card shown selected.
+    const from = selection.anchor ?? (chosen.length === 1 ? chosen[0]! : null);
+    const next = e.shiftKey ? range({ ...selection, anchor: from }, key, order, add, chosen) : toggle(selection, key, chosen);
+    pick(() => next);
+    const primary = primaryAfter(next.keys, key, selectedId);
+    if (primary && primary !== selectedId) select(primary);
+  };
   /** Step into a folder (or up to one, or the root): a step in history, so Back comes back here. */
   const goToFolder = (id: string | undefined) => navigate('artifacts', id ? { folderId: id } : {});
   // The Viewer is open while the route says so (`open`), so Back and Forward step through it: opening is a
@@ -399,7 +458,7 @@ export default function ArtifactsScreen() {
         goToFolder(parent);
         return;
       }
-      setSelectedFolder(made.id);
+      pick((s) => selectOnly(s, folderKey(made.id)));
       setRenamingFolder(made.id);
     } catch (err) {
       toast(`Couldn't create the folder: ${ipcErrorMessage(err)}`, 'error');
@@ -453,10 +512,11 @@ export default function ArtifactsScreen() {
   };
 
   /**
-   * A drop (useGridDrag.ts): shown at once, then `artifacts.place` for the artifacts and `artifacts.folderMove` for each
-   * folder. The toast's Undo puts everything back where it was; a refusal says why and reads the folders again.
+   * A drop (useGridDrag.ts), or Move to folder… for a selection (`via: 'menu'`): shown at once, then one
+   * `artifacts.place` for the artifacts and `artifacts.folderMove` for each folder. The toast's Undo puts everything
+   * back where it was; a refusal reads the folders again and says why (a menu's move rejects, for its dialog to show).
    */
-  const moveTo = async (items: DragItems, target: string | undefined) => {
+  const moveTo = async (items: DragItems, target: string | undefined, via: 'drag' | 'menu' = 'drag') => {
     const moves = movesOnto(items, target, lib);
     if (!moves) return;
     const origin = originOf(moves, lib);
@@ -465,12 +525,21 @@ export default function ArtifactsScreen() {
     const where = target === undefined ? 'Artifacts' : (folders.find((f) => f.id === target)?.name ?? 'the folder');
     setFolders((f) => applyMove(f, moves, target));
     try {
-      if (moves.artifacts.length) await oide.invoke('artifacts.place', { ids: moves.artifacts, folderId: target ?? null, via: 'drag' });
-      for (const id of moves.folders) await oide.invoke('artifacts.folderMove', { id, parentId: target ?? null, via: 'drag' });
+      // One call for every artifact (main takes up to ARTIFACT_FOLDER_LIMITS.place at once; Ctrl+A may pick more).
+      for (let i = 0; i < moves.artifacts.length; i += ARTIFACT_FOLDER_LIMITS.place) {
+        await oide.invoke('artifacts.place', { ids: moves.artifacts.slice(i, i + ARTIFACT_FOLDER_LIMITS.place), folderId: target ?? null, via });
+      }
+      for (const id of moves.folders) await oide.invoke('artifacts.folderMove', { id, parentId: target ?? null, via });
     } catch (err) {
-      toast(`Couldn't move ${what} to ${where}: ${ipcErrorMessage(err)}`, 'error');
       void reloadFolders();
+      if (via === 'menu') throw err;
+      toast(`Couldn't move ${what} to ${where}: ${ipcErrorMessage(err)}`, 'error');
       return;
+    }
+    if (via === 'menu') {
+      pick(clear);
+      // The primary card left the folder shown: the grid stays here, as for one artifact.
+      if (selectedId && moves.artifacts.includes(selectedId) && target !== folderId) useRouter.getState().replace('artifacts', artifactGrid(undefined, folderId).params);
     }
     toast(`Moved ${what} to ${where}`, 'success', { action: { label: 'Undo', run: () => void undoMove(origin, what) } });
   };
@@ -524,8 +593,28 @@ export default function ArtifactsScreen() {
     select(a.id);
     setDialog('delete');
   };
+  /** Selecting several: the parent of the folder shown, when everything picked sits in it (not while searching). */
+  const upFrom = !searching && folderId ? (folders.find((f) => f.id === folderId)?.parentId ?? null) : undefined;
+  const [bulk, setBulk] = useState<{ kind: 'move' | 'delete'; keys: ItemKey[] } | null>(null);
+  const moveSelectionUp = (keys: ItemKey[]) => {
+    if (upFrom === undefined) return;
+    moveTo(itemsOf(keys), upFrom ?? undefined, 'menu').catch((err: unknown) => toast(`Couldn't move ${keys.length} items: ${ipcErrorMessage(err)}`, 'error'));
+  };
+  /** A selected card's or tile's menu while several are selected: only what acts on them all. */
+  const selectionItems = (): ContextMenuEntry[] => {
+    const keys = chosen;
+    return [
+      { id: 'move-folder', label: 'Move to folder…', onSelect: () => setBulk({ kind: 'move', keys }) },
+      ...(upFrom !== undefined ? [{ id: 'move-up', label: 'Move to parent folder', onSelect: () => moveSelectionUp(keys) }] : []),
+      { id: 'sep-delete', separator: true },
+      { id: 'delete', label: 'Delete…', danger: true, hint: 'Del', onSelect: () => setBulk({ kind: 'delete', keys }) },
+    ];
+  };
+  /** True when `key` is one of several selected: its menu, its Delete key and its drag act on them all. */
+  const inMulti = (key: ItemKey) => multi && chosenSet.has(key);
   const cardItems = (a: ArtifactMeta | undefined): ContextMenuEntry[] => {
     if (!a) return [];
+    if (inMulti(artifactKey(a.id))) return selectionItems();
     const at = folderOfArtifact(a.id);
     return [
       { id: 'open', label: 'Open', onSelect: () => openViewer(a.id) },
@@ -559,19 +648,21 @@ export default function ArtifactsScreen() {
     ];
   };
   const folderItems = (f: ArtifactFolder | undefined): ContextMenuEntry[] =>
-    f
-      ? [
-          { id: 'open', label: 'Open', onSelect: () => goToFolder(f.id) },
-          { id: 'new-inside', label: 'New folder inside', onSelect: () => void newFolder(f.id) },
-          { id: 'rename', label: 'Rename', hint: 'F2', onSelect: () => setRenamingFolder(f.id) },
-          { id: 'move-folder', label: 'Move to folder…', onSelect: () => setFolderDialog({ kind: 'move-folder', id: f.id }) },
-          ...(f.parentId
-            ? [{ id: 'move-up', label: 'Move to parent folder', onSelect: () => void moveFolder(f, folders.find((x) => x.id === f.parentId)?.parentId ?? null).catch(failed(f.name)) }]
-            : []),
-          { id: 'sep-delete', separator: true },
-          { id: 'delete', label: 'Delete folder…', danger: true, hint: 'Del', onSelect: () => setFolderDialog({ kind: 'delete-folder', id: f.id }) },
-        ]
-      : [];
+    f && inMulti(folderKey(f.id))
+      ? selectionItems()
+      : f
+        ? [
+            { id: 'open', label: 'Open', onSelect: () => goToFolder(f.id) },
+            { id: 'new-inside', label: 'New folder inside', onSelect: () => void newFolder(f.id) },
+            { id: 'rename', label: 'Rename', hint: 'F2', onSelect: () => setRenamingFolder(f.id) },
+            { id: 'move-folder', label: 'Move to folder…', onSelect: () => setFolderDialog({ kind: 'move-folder', id: f.id }) },
+            ...(f.parentId
+              ? [{ id: 'move-up', label: 'Move to parent folder', onSelect: () => void moveFolder(f, folders.find((x) => x.id === f.parentId)?.parentId ?? null).catch(failed(f.name)) }]
+              : []),
+            { id: 'sep-delete', separator: true },
+            { id: 'delete', label: 'Delete folder…', danger: true, hint: 'Del', onSelect: () => setFolderDialog({ kind: 'delete-folder', id: f.id }) },
+          ]
+        : [];
   const gridItems: ContextMenuEntry[] = [
     { id: 'new-artifact', label: 'New artifact…', onSelect: () => setDialog('new') },
     { id: 'new-folder', label: 'New folder', icon: 'folder-plus', onSelect: () => void newFolder() },
@@ -581,6 +672,7 @@ export default function ArtifactsScreen() {
     if (e.key === 'F2' || e.key === 'Delete') {
       e.preventDefault();
       e.stopPropagation();
+      if (e.key === 'Delete' && inMulti(artifactKey(a.id))) return setBulk({ kind: 'delete', keys: chosen });
       return e.key === 'F2' ? askRename(a) : askDelete(a);
     }
     if (isContextMenuKey(e)) {
@@ -593,11 +685,105 @@ export default function ArtifactsScreen() {
   const movingArtifact = folderDialog?.kind === 'move-artifact' ? (list ?? []).find((a) => a.id === folderDialog.id) : undefined;
   const dialogFolder = folderDialog && folderDialog.kind !== 'move-artifact' ? folders.find((f) => f.id === folderDialog.id) : undefined;
 
+  /**
+   * Delete… for several (BulkDeleteDialog): artifacts one by one through `artifacts.delete`, skipping any an agent works
+   * on (`moveBlocked`, as main refuses those), then each folder as its own menu does (what is in it moves up).
+   */
+  const deleteSelection = async (keys: ItemKey[]) => {
+    const items = itemsOf(keys);
+    const plan = deletePlan(items, (id) => (list ?? []).find((a) => a.id === id), (a) => moveBlocked(a, Object.values(agents)) !== undefined);
+    const deleted: string[] = [];
+    const gone = new Set<string>();
+    const failures: string[] = [];
+    for (const a of plan.artifacts) {
+      try {
+        await oide.invoke('artifacts.delete', { id: a.id });
+        deleted.push(a.title);
+        gone.add(a.id);
+        useArtifactDrafts.getState().clear(a.id);
+        useArtifactDrafts.getState().setDesign(a.id, null);
+      } catch (err) {
+        failures.push(`${a.title} (${ipcErrorMessage(err)})`);
+      }
+    }
+    for (const id of plan.folders) {
+      const f = folders.find((x) => x.id === id);
+      if (!f) continue;
+      try {
+        await oide.invoke('artifacts.folderDelete', { id });
+        deleted.push(f.name);
+      } catch (err) {
+        failures.push(`${f.name} (${ipcErrorMessage(err)})`);
+      }
+    }
+    if (plan.folders.length) void reloadFolders();
+    setBulk(null);
+    pick(clear);
+    if (deleted.length || plan.skipped.length) toast(deleteResult(deleted, plan.skipped.map((a) => a.title)), plan.skipped.length ? 'warning' : 'success', plan.skipped.length ? { duration: 10000 } : undefined);
+    if (failures.length) toast(`Couldn't delete ${failures.join(', ')}`, 'error');
+    if (selectedId && gone.has(selectedId)) {
+      setDetail(null);
+      const next = visible.find((a) => !gone.has(a.id));
+      useRouter.getState().replace('artifacts', artifactGrid(next?.id, folderId).params);
+    }
+  };
+  /** Where all of `items` sit now (undefined: the root), or null when they sit in different folders (a search). */
+  const commonParent = (items: DragItems): string | null | undefined => {
+    const at = new Set([...items.artifacts.map(folderOfArtifact), ...items.folders.map((id) => folders.find((f) => f.id === id)?.parentId ?? undefined)]);
+    return at.size === 1 ? [...at][0] : null;
+  };
+  const metaOf = (key: ItemKey) => (key.startsWith('a:') ? (list ?? []).find((a) => a.id === key.slice(2)) : undefined);
+  const bulkItems = bulk ? itemsOf(bulk.keys) : null;
+  const bulkDialogs =
+    bulk &&
+    bulkItems &&
+    (bulk.kind === 'move' ? (
+      <MoveToFolderDialog
+        open
+        name={`${bulk.keys.length} items`}
+        folders={folders}
+        current={commonParent(bulkItems)}
+        moving={bulkItems.folders}
+        onClose={() => setBulk(null)}
+        onMove={async (to) => {
+          await moveTo(bulkItems, to ?? undefined, 'menu');
+          setBulk(null);
+        }}
+        onCreateFolder={createFolder}
+      />
+    ) : (
+      <BulkDeleteDialog
+        open
+        items={bulk.keys.map((key) => {
+          const meta = metaOf(key);
+          const name = meta?.title ?? folders.find((f) => `f:${f.id}` === key)?.name ?? '';
+          return { key, name, folder: key.startsWith('f:'), busy: Boolean(meta && moveBlocked(meta, Object.values(agents))) };
+        })}
+        onClose={() => setBulk(null)}
+        onDelete={() => deleteSelection(bulk.keys)}
+      />
+    ));
+  /** Ctrl/Cmd+A selects everything shown and Esc clears, while the keyboard is in the grid (not in a field). */
+  const gridKey = (e: KeyboardEvent<HTMLElement>) => {
+    if (isContextMenuKey(e)) return onEmptySpace(e) && gridMenu.bind().onKeyDown(e);
+    if ((e.target as Element).closest('input, textarea, select, [contenteditable="true"]')) return;
+    if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'a') {
+      e.preventDefault();
+      pick((s) => selectAll(s, order));
+    } else if (e.key === 'Escape' && selection.keys.length) {
+      e.preventDefault();
+      e.stopPropagation();
+      pick(clear);
+    }
+  };
+
   const { dragging, dropProps } = useFileDrop((r) => {
     if ('error' in r) return toast(r.error, 'error');
     setDropped(r);
     setDialog('new');
   }, dialog !== null);
+  /** A card's or tile's drag: the whole selection when it is one of several selected. */
+  const dragOf = (key: ItemKey, title: string) => (inMulti(key) ? drag.source(itemsOf(chosen), `${chosen.length} items`) : drag.source(itemsOf([key]), title));
   // The folder shown takes a drop too (a drag that opened it by hovering lands here); not while searching.
   const here = searching ? null : drag.target('here', folderId);
   const mainDrop = {
@@ -680,7 +866,8 @@ export default function ArtifactsScreen() {
       <main
         {...mainDrop}
         onContextMenu={(e) => onEmptySpace(e) && gridMenu.bind().onContextMenu(e)}
-        onKeyDown={(e) => isContextMenuKey(e) && onEmptySpace(e) && gridMenu.bind().onKeyDown(e)}
+        onKeyDown={gridKey}
+        onClick={(e) => onEmptySpace(e) && !e.ctrlKey && !e.metaKey && !e.shiftKey && pick(clear)}
         data-drop-over={here?.over ? 'true' : undefined}
         className={cn('relative flex-1 min-w-[360px] overflow-auto flex flex-col gap-4 px-5 py-[18px] box-border', dragging && 'outline-2 outline-dashed outline-accent -outline-offset-4', here?.over && 'outline-2 outline-accent -outline-offset-4')}
       >
@@ -775,7 +962,7 @@ export default function ArtifactsScreen() {
             />
           )
         ) : (
-          <div id="artifact-grid" role="tabpanel" aria-label="Artifacts" className="flex flex-col gap-3">
+          <div id="artifact-grid" role="tabpanel" aria-label="Artifacts" aria-multiselectable="true" className="flex flex-col gap-3">
             {subfolders.length > 0 && (
               <div role="group" aria-label="Folders" className="grid gap-3 grid-cols-[repeat(auto-fill,minmax(220px,1fr))]">
                 {subfolders.map((f) => (
@@ -783,16 +970,17 @@ export default function ArtifactsScreen() {
                     key={f.id}
                     folder={f}
                     count={countIn(f.id, placement, matching, folders)}
-                    selected={selectedFolder === f.id}
+                    selected={chosenSet.has(folderKey(f.id))}
                     renaming={renamingFolder === f.id}
-                    onSelect={() => setSelectedFolder(f.id)}
+                    // A right-click or the Menu key on one of several selected keeps them; on another, it alone.
+                    onSelect={(e) => (e ? clickItem(folderKey(f.id), e) : inMulti(folderKey(f.id)) || pick((s) => selectOnly(s, folderKey(f.id))))}
                     onOpen={() => goToFolder(f.id)}
                     onRename={(name) => renameFolder(f.id, name)}
                     onCancelRename={() => setRenamingFolder(null)}
                     menu={folderMenu.bind(f)}
                     onRenameKey={() => setRenamingFolder(f.id)}
-                    onDeleteKey={() => setFolderDialog({ kind: 'delete-folder', id: f.id })}
-                    drag={drag.source({ artifacts: [], folders: [f.id] }, f.name)}
+                    onDeleteKey={() => (inMulti(folderKey(f.id)) ? setBulk({ kind: 'delete', keys: chosen }) : setFolderDialog({ kind: 'delete-folder', id: f.id }))}
+                    drag={dragOf(folderKey(f.id), f.name)}
                     drop={drag.target(`folder:${f.id}`, f.id, true)}
                   />
                 ))}
@@ -802,7 +990,7 @@ export default function ArtifactsScreen() {
               <div className="grid gap-3 grid-cols-[repeat(auto-fill,minmax(220px,1fr))]">
                 {visible.map((a) => {
                   const line = usageLine(uses[a.id], agents);
-                  const sel = a.id === selectedId;
+                  const sel = chosenSet.has(artifactKey(a.id));
                   // A search result says which folder it is in.
                   const where = searching ? folderLabel(folders, placement[a.id]) : '';
                   return (
@@ -810,7 +998,8 @@ export default function ArtifactsScreen() {
                       key={a.id}
                       type="button"
                       aria-pressed={sel}
-                      onClick={() => select(a.id)}
+                      aria-selected={sel}
+                      onClick={(e) => clickItem(artifactKey(a.id), e)}
                       onDoubleClick={() => {
                         select(a.id);
                         openViewer(a.id);
@@ -820,8 +1009,8 @@ export default function ArtifactsScreen() {
                         cardMenu.bind(a).onContextMenu(e);
                       }}
                       onKeyDown={(e) => cardKey(e, a)}
-                      {...(searching ? {} : drag.source({ artifacts: [a.id], folders: [] }, a.title))}
-                      className={cn('flex flex-col p-0 rounded-xl border bg-card overflow-hidden text-left text-ink', sel ? 'border-accent' : 'border-line-2 hover:border-line-hover')}
+                      {...(searching ? {} : dragOf(artifactKey(a.id), a.title))}
+                      className={cn('flex flex-col p-0 rounded-xl border overflow-hidden text-left text-ink', sel ? 'border-accent bg-selected' : 'border-line-2 bg-card hover:border-line-hover')}
                     >
                       <ArtifactThumbnail meta={a} placeholder={<KindThumb kind={a.kind} />} className="h-[120px] w-full bg-raised box-border" />
                       <div className="flex flex-col gap-[3px] px-3 py-2.5 w-full box-border">
@@ -858,23 +1047,35 @@ export default function ArtifactsScreen() {
         )}
       </main>
 
-      <DetailPane
-        key={selectedId ?? 'none'}
-        detail={shown}
-        selected={Boolean(selectedId)}
-        projectName={projectName}
-        agentTitle={(id) => agents[id]?.title}
-        agentStatus={(id) => agents[id]?.status}
-        onOpen={(o) => selectedId && openViewer(selectedId, o)}
-        onRestored={(d) => setDetail(d)}
-        onMeta={applyMeta}
-        onReplaced={created}
-        onRename={() => setDialog('rename')}
-        onDelete={() => setDialog('delete')}
-      />
+      {multi ? (
+        <SelectionPane
+          summary={selectionSummary(itemsOf(chosen))}
+          canMoveUp={upFrom !== undefined}
+          onMove={() => setBulk({ kind: 'move', keys: chosen })}
+          onMoveUp={() => moveSelectionUp(chosen)}
+          onDelete={() => setBulk({ kind: 'delete', keys: chosen })}
+          onClear={() => pick(clear)}
+        />
+      ) : (
+        <DetailPane
+          key={selectedId ?? 'none'}
+          detail={shown}
+          selected={Boolean(selectedId)}
+          projectName={projectName}
+          agentTitle={(id) => agents[id]?.title}
+          agentStatus={(id) => agents[id]?.status}
+          onOpen={(o) => selectedId && openViewer(selectedId, o)}
+          onRestored={(d) => setDetail(d)}
+          onMeta={applyMeta}
+          onReplaced={created}
+          onRename={() => setDialog('rename')}
+          onDelete={() => setDialog('delete')}
+        />
+      )}
       {actionDialogs}
-      {cardMenu.menu(cardItems, (a) => `Actions for ${a?.title ?? 'artifact'}`)}
-      {folderMenu.menu(folderItems, (f) => `Actions for the folder ${f?.name ?? ''}`)}
+      {cardMenu.menu(cardItems, (a) => (a && inMulti(artifactKey(a.id)) ? `Actions for ${chosen.length} items` : `Actions for ${a?.title ?? 'artifact'}`))}
+      {folderMenu.menu(folderItems, (f) => (f && inMulti(folderKey(f.id)) ? `Actions for ${chosen.length} items` : `Actions for the folder ${f?.name ?? ''}`))}
+      {bulkDialogs}
       {gridMenu.menu(gridItems, 'Artifacts')}
       {movingArtifact && (
         <MoveToFolderDialog
@@ -915,7 +1116,7 @@ export default function ArtifactsScreen() {
           onClose={() => setFolderDialog(null)}
           onDeleted={() => {
             setFolderDialog(null);
-            setSelectedFolder(null);
+            pick(clear);
             void reloadFolders();
             toast(`Deleted the folder ${dialogFolder.name}`, 'success');
           }}
@@ -1001,6 +1202,34 @@ function KindTabs({ value, counts, onChange }: { value: KindTab; counts: Record<
         );
       })}
     </div>
+  );
+}
+
+/** The detail pane while several are selected: what is selected, and what can be done to them all. */
+function SelectionPane({ summary, canMoveUp, onMove, onMoveUp, onDelete, onClear }: { summary: string; canMoveUp: boolean; onMove: () => void; onMoveUp: () => void; onDelete: () => void; onClear: () => void }) {
+  return (
+    <ResizableAside panel={PANELS.artifactsDetails} aria-label="Selection" className="flex flex-col gap-3.5 px-4 py-[18px] bg-panel border-l border-line box-border">
+      <h2 className="m-0 text-[16px] font-semibold" aria-live="polite">
+        {summary}
+      </h2>
+      <div className="flex flex-col items-start gap-2">
+        <Button size={32} icon="folder" className="rounded-md" onClick={onMove}>
+          Move to folder…
+        </Button>
+        {canMoveUp && (
+          <Button size={32} icon="arrow-up" className="rounded-md" onClick={onMoveUp}>
+            Move to parent folder
+          </Button>
+        )}
+        <Button size={32} variant="danger" icon="trash" className="rounded-md" onClick={onDelete}>
+          Delete…
+        </Button>
+        <Button size={32} variant="ghost" className="rounded-md" onClick={onClear}>
+          Clear selection
+        </Button>
+      </div>
+      <span className="text-[12px] text-ink-3">Ctrl-click or Shift-click to change the selection, Esc to clear it.</span>
+    </ResizableAside>
   );
 }
 

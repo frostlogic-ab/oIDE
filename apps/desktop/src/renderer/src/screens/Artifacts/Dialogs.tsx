@@ -37,6 +37,7 @@ import { isImageType } from '../../lib/attachments';
 import { ipcErrorMessage, modEnterLabel, oide } from '../../lib/bridge';
 import { toast } from '../../stores/ui';
 import { useFileDrop, type DropResult, type DroppedFiles, type DroppedImage } from './drop';
+import { firstNames } from './selection';
 import { KIND_LABEL, baseName, derivedDesignTitle, entryCandidates, hasReference, kindFromFiles, referenceBrief, referenceFrom, validateTitle, type DesignReference } from './model';
 import { startDesign } from './startDesign';
 import { moveTarget, type MoveTarget } from './move';
@@ -1126,10 +1127,13 @@ export interface MoveToFolderDialogProps {
   /** What moves, for the title ("Move Checkout to a folder"). */
   name: string;
   folders: readonly ArtifactFolder[];
-  /** The folder it sits in now (undefined: the root): disabled, it is already there. */
-  current: string | undefined;
-  /** A folder being moved: it and every folder below it are disabled. */
-  moving?: string;
+  /**
+   * The folder it sits in now (undefined: the root): disabled, it is already there. `null`: several things from
+   * different folders (a search's selection), so none is disabled for that.
+   */
+  current: string | null | undefined;
+  /** A folder being moved (or several): each and every folder below it are disabled. */
+  moving?: string | readonly string[];
   onClose: () => void;
   /** Move it there (`null`: the root). A rejection is shown in the dialog, which stays open. */
   onMove: (folderId: string | null) => Promise<void>;
@@ -1166,8 +1170,9 @@ export function MoveToFolderDialog({ open, name, folders, current, moving, onClo
 
   const all = useMemo(() => [...folders, ...made.filter((m) => !folders.some((f) => f.id === m.id))], [folders, made]);
   const blocked = useMemo(() => {
-    const out = moving ? subtreeOf(all, moving) : new Set<string>();
-    out.add(current ?? ROOT);
+    const out = new Set<string>();
+    for (const m of typeof moving === 'string' ? [moving] : (moving ?? [])) for (const id of subtreeOf(all, m)) out.add(id);
+    if (current !== null) out.add(current ?? ROOT);
     return out;
   }, [all, moving, current]);
   const rows = useMemo(() => [{ id: ROOT, name: 'Artifacts (root)', depth: 0 }, ...folderTree(all, query).map((r) => ({ id: r.folder.id, name: r.folder.name, depth: r.depth + 1 }))], [all, query]);
@@ -1418,6 +1423,69 @@ export function FolderDeleteDialog({ open, folder, artifacts, subfolders, parent
       }
     >
       {error && <ErrorLine>{error}</ErrorLine>}
+    </Dialog>
+  );
+}
+
+export interface BulkDeleteDialogProps {
+  open: boolean;
+  /** What is selected, in the grid's order: artifacts by title, folders by name. */
+  items: Array<{ key: string; name: string; folder: boolean; busy: boolean }>;
+  onClose: () => void;
+  /** Delete them; resolves once done (the screen toasts what was deleted and skipped). */
+  onDelete: () => Promise<void>;
+}
+
+/**
+ * Delete… for several selected items (screen-artifacts.md › Folders › Selecting several): names the first ten, then
+ * "and N more". Artifacts are deleted one by one (`artifacts.delete`), skipping any an agent is working on; a folder
+ * is deleted as from its own menu, so what is in it moves up.
+ */
+export function BulkDeleteDialog({ open, items, onClose, onDelete }: BulkDeleteDialogProps) {
+  const [busy, setBusy] = useState(false);
+  const close = () => {
+    if (!busy) onClose();
+  };
+  const remove = async () => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      await onDelete();
+    } finally {
+      setBusy(false);
+    }
+  };
+  const { shown, more } = firstNames(items);
+  const folders = items.some((i) => i.folder);
+  const skipped = items.filter((i) => i.busy).length;
+  return (
+    <Dialog
+      open={open}
+      onClose={close}
+      dismissOnScrim={!busy}
+      title={`Delete ${items.length} ${items.length === 1 ? 'item' : 'items'}?`}
+      description={`Artifacts are deleted with all their versions; this can't be undone.${folders ? ' A folder is removed and what is in it moves up; no artifact in it is deleted.' : ''}`}
+      footer={
+        <>
+          <Button size={32} onClick={close} disabled={busy}>
+            Cancel
+          </Button>
+          <Button size={32} variant="danger" onClick={() => void remove()} disabled={busy || skipped === items.length}>
+            {busy ? 'Deleting…' : 'Delete'}
+          </Button>
+        </>
+      }
+    >
+      <ul aria-label="To delete" className="m-0 p-0 list-none flex flex-col gap-1 text-[12.5px] text-ink-2">
+        {shown.map((i) => (
+          <li key={i.key} className="flex items-center gap-2 min-w-0">
+            <Icon name={i.folder ? 'folder' : 'artifacts'} size={14} className="text-ink-3 shrink-0" />
+            <span className="truncate">{i.name}</span>
+            {i.busy && <span className="shrink-0 text-[11.5px] text-ink-3">skipped: an agent is working on it</span>}
+          </li>
+        ))}
+        {more > 0 && <li className="text-ink-3">and {more} more</li>}
+      </ul>
     </Dialog>
   );
 }

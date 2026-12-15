@@ -1385,7 +1385,8 @@ manages them from right-click menus (below).
     (semibold, truncated) and "N artifacts" (12px, ink-3): the artifacts in it **and below** that match the kind,
     project and search filters (`countIn`), so switching project scope keeps every folder and changes its count.
     Sorted by name without case, numbers in order ("Sprint 2" before "Sprint 10", `childrenOf`). A click selects a
-    tile (accent border, `aria-pressed`); a double-click or Enter opens it. Then the artifacts placed directly in the
+    tile (selected `#1E2430` with an accent border, `aria-pressed` and `aria-selected`; Ctrl/Cmd and Shift select
+    several, [Selecting several](#selecting-several)); a double-click or Enter opens it. Then the artifacts placed directly in the
     current folder (`artifactsIn`; one placed in a folder that is gone is at the root).
   - **Search** looks through every folder: no tiles, every match, and each card's second line ends with its folder
     path (`Design · oide · Clients › Acme`, `folderLabel`). Kind and project filters apply inside the current folder.
@@ -1406,11 +1407,51 @@ manages them from right-click menus (below).
 - **Loading**: `useLibrary` reads `artifacts.folders` with the list and again on `artifacts.changed` (only the folders
   on `change: 'folders'`). A failed read keeps the last folders; the grid still lists every artifact.
 
+### Selecting several
+
+Filing or deleting a dozen artifacts at once (`index.tsx`, pure model in `selection.ts`):
+
+- **Picking**: the grid's items are its folder tiles and cards, in the order shown. A click picks one (a card also
+  becomes the route's `artifactId`, the **primary** the detail pane shows); **Ctrl/Cmd-click** toggles one in or out;
+  **Shift-click** picks the range from the last plain or Ctrl-clicked item (the anchor; with nothing picked, the card
+  shown selected), and Ctrl/Cmd+Shift adds the range; **Ctrl/Cmd+A** in the grid picks everything shown. **Esc** in the
+  grid or a click on empty space clears it, and so does another folder, kind tab, project or search (`inView`). With
+  nothing picked by hand, the primary card is the one shown selected. A Ctrl- or Shift-click makes the clicked card the
+  primary (`primaryAfter`); a primary changed elsewhere (Show in folder, a delete) drops a selection without it.
+- **Look**: a selected card or tile is `#1E2430` (`bg-selected`) with an accent border, `aria-pressed` and
+  `aria-selected`; the grid (`#artifact-grid`) has `aria-multiselectable="true"`.
+- **Summary**: with more than one picked, the detail pane becomes **Selection** ("4 artifacts, 1 folder selected",
+  `selectionSummary`) with **Move to folder…**, **Move to parent folder** (inside a folder, not while searching),
+  **Delete…** and **Clear selection**.
+- **Drag**: dragging any picked card or tile drags them all (`{ artifacts, folders }` in the grid's order, drag chip
+  "N items"); the drop rules are those of [Drag and drop](#drag-and-drop).
+- **Menu**: right-clicking (or the Menu key, Shift+F10) a picked item opens `Actions for N items` with only **Move to
+  folder…**, **Move to parent folder** and **Delete…** (Del); a right-click on an item not picked acts on it alone.
+  Delete on a picked card or tile opens the same bulk Delete.
+- **Move**: `MoveToFolderDialog` ("Move N items to a folder"; the folder they share disabled, none when a search's
+  items sit in different folders; every picked folder and its subtree disabled), then one `artifacts.place { ids,
+  folderId, via: 'menu' }` for every artifact and an `artifacts.folderMove { via: 'menu' }` per folder, with the drop's
+  Undo toast. A refusal shows in the dialog.
+- **Delete…** (`BulkDeleteDialog`, Dialogs.tsx): "Delete N items?" naming the first 10, then "and N more"
+  (`firstNames`). Artifacts go one by one through `artifacts.delete`; any an agent is working on or that is being
+  retrieved (`moveBlocked`, move.ts) is marked "skipped" in the list and skipped. Folders are deleted as from their own
+  menu (`artifacts.folderDelete`: what is in them moves up, no artifact in them is deleted). The result toast names
+  the skipped ones ("Deleted 4 items. Skipped Main window v2: an agent is working on it.", `deleteResult`); a failure
+  is an error toast naming it.
+- **Telemetry**: no new event. A selection's move is one `artifacts.place`, so `artifacts_filed { count }` carries how
+  many were filed at once ([telemetry.md](telemetry.md)); a folder's delete is still `artifact_folder_deleted`.
+- **Tests**: `selection.test.ts` (toggle, range both ways and added, select all, clearing on Esc and on a view change,
+  the summary, the first ten names, the delete plan and its toast) and `Artifacts.test.tsx` › "Selecting several"
+  (a Shift-click range then Move to folder… is one `artifacts.place` with every id, the selected card's menu, dragging
+  one picked card carries the whole selection, a bulk Delete skips a busy artifact and names it, Esc and an empty-space
+  click clear, a kind tab change clears).
+
 ### Drag and drop
 
 Filing by dragging (`useGridDrag.ts`, pure rules in `dragMove.ts`):
 
-- **Sources**: artifact cards (not while searching) and folder tiles are `draggable`. A drag carries the custom type
+- **Sources**: artifact cards (not while searching) and folder tiles are `draggable`; one of several selected drags
+  them all ([Selecting several](#selecting-several)). A drag carries the custom type
   `application/x-oide-artifacts` with `{ artifacts: id[], folders: id[] }`, `effectAllowed: move`, and a drag image: a
   small card chip (card `#15181D`, accent border, radius 8) with the title, or "N items".
 - **Targets**: a folder tile; every breadcrumb segment but the current folder (how things move up to a parent or to
