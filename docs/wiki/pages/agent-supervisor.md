@@ -273,6 +273,9 @@ Ready for review). Recorded shape: [cli-integration › Auto mode denials](cli-i
   message (a lead `user-text` that is not an oIDE notice) or a `mode-changed` (`agents.setMode`: the CLI echoes it as
   `status.permissionMode`, or the supervisor emits it when the process is down or relaunched) clears it. It does not
   change the status; showing it is the Agent panel / Focus and notification cards' job.
+- Main (`AgentsService`): the turn end it leaves (`waitsAfterAutoBlock`: ready for review or has a question with
+  `autoBlocked` set) is told once per block as a warning toast and desktop notification in place of the usual notice,
+  counts on the app icon badge, and is Needs you on the Wall and on the Artifacts rail ([desktop-shell](desktop-shell.md)).
 - Claude Code only: the Codex and Antigravity translators never emit `auto-denied` (neither has an Auto mode
   classifier). Tests: `parser.test.ts` and `reducer.test.ts` replay `real-auto-denied.jsonl` and
   `real-auto-denied-repeated.jsonl` (three blocks, two prompt denies, a rule deny).

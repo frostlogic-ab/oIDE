@@ -38,7 +38,8 @@ Code: `apps/desktop/src/renderer/src/screens/Artifacts/`.
   (`meta.brokenImport`: a link-only import made by an older oIDE) shows a red `Import has no
   content` badge. Icon plus text everywhere, never colour alone. Selected card = accent border.
   A dot after the title marks an artifact whose agent works (green, "Agent working": queued, starting,
-  running) or waits for a permission or an answer (amber, "Agent needs you"); the reason is its tooltip
+  running) or waits for a permission or an answer, or its turn ended on an action Auto mode blocked (`autoBlocked`, until
+  the person writes) (amber, "Agent needs you"; `artifactAgentWaits`); the reason is its tooltip
   and accessible name (`artifactAgentMarks` in `stores/agents.ts`). Artifact agents are not on the Wall,
   so this, the rail and notifications are where the person sees them (see *Where artifact agents live*).
   Double-click opens it. Dropping files on the grid opens New artifact on the Files import with

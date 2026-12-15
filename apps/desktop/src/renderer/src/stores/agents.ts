@@ -1,6 +1,6 @@
 import { useEffect, useMemo } from 'react';
 import { create } from 'zustand';
-import { NEEDS_YOU, isArtifactConversation, isOverBudget, needsPerson, type AgentEvent, type AgentSummary, type Scope } from '@oide/protocol';
+import { NEEDS_YOU, isArtifactConversation, isOverBudget, needsPerson, waitsAfterAutoBlock, type AgentEvent, type AgentSummary, type Scope } from '@oide/protocol';
 import { invokeOr, ipcErrorMessage, oide } from '../lib/bridge';
 
 /**
@@ -206,9 +206,12 @@ export function agentsInScope(byId: Record<string, AgentSummary>, order: string[
 /** What an artifact's agent is doing, for the mark on the Artifacts list and the rail. */
 export type ArtifactAgentMark = 'needs-you' | 'working';
 
-/** Waits for a permission or an answer: the Artifacts rail item and list mark it "Agent needs you". */
-export function artifactAgentWaits(a: Pick<AgentSummary, 'artifactId' | 'purpose' | 'archived' | 'status'>): boolean {
-  return isArtifactConversation(a) && !a.archived && (a.status === 'needs-permission' || a.status === 'has-question');
+/**
+ * Waits for a permission or an answer, or its turn ended on an action Auto mode blocked (`waitsAfterAutoBlock`,
+ * cleared when the person writes): the Artifacts rail item and list mark it "Agent needs you".
+ */
+export function artifactAgentWaits(a: Pick<AgentSummary, 'artifactId' | 'purpose' | 'archived' | 'status' | 'autoBlocked'>): boolean {
+  return isArtifactConversation(a) && !a.archived && (a.status === 'needs-permission' || a.status === 'has-question' || waitsAfterAutoBlock(a));
 }
 
 /**
@@ -279,11 +282,12 @@ export function needsAPerson(a: AgentSummary): boolean {
 /**
  * Waits on the user: the statuses in `NEEDS_YOU`, a failed verification gate (ADR 0036), work ready
  * for review that touches paths that always need a person (ADR 0035): it can never be merged without
- * someone reading it, and unattended work paused over its budget per card (ADR 0039). Needs you, Running and Review never overlap: an agent counts under one of them at
+ * someone reading it, unattended work paused over its budget per card (ADR 0039), and a turn Auto mode stopped
+ * (`waitsAfterAutoBlock`: it ended on an action Auto mode blocked, until the person writes). Needs you, Running and Review never overlap: an agent counts under one of them at
  * most (or none, e.g. paused or stopped).
  */
 export function isNeedsYou(a: AgentSummary): boolean {
-  return NEEDS_YOU.has(a.status) || isGateFailed(a) || waitsForChecksAccept(a) || needsAPerson(a) || isOverBudget(a);
+  return NEEDS_YOU.has(a.status) || isGateFailed(a) || waitsForChecksAccept(a) || needsAPerson(a) || isOverBudget(a) || waitsAfterAutoBlock(a);
 }
 
 export function isRunning(a: AgentSummary): boolean {
@@ -292,7 +296,7 @@ export function isRunning(a: AgentSummary): boolean {
 
 /** Ready for the user's review: submitted, and the verification gate (if any) is not verifying or failed. */
 export function isReview(a: AgentSummary): boolean {
-  return a.status === 'ready-for-review' && !isVerifying(a) && !isGateFailed(a) && !needsAPerson(a) && !waitsForChecksAccept(a);
+  return a.status === 'ready-for-review' && !isVerifying(a) && !isGateFailed(a) && !needsAPerson(a) && !waitsForChecksAccept(a) && !waitsAfterAutoBlock(a);
 }
 
 /** The line alarm a failed gate holds this agent for, if any (its agents count once under Needs you). */
