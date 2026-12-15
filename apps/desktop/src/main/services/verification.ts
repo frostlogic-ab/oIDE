@@ -19,6 +19,7 @@ import {
   type UserMessage,
 } from '@oide/protocol';
 import type { BaseConflictPreflight } from './git.js';
+import { CPU_THRESHOLD, MACHINE_POLL_MS } from './check-run.js';
 import { LineAlarms, type LineAlarm } from './line-alarm.js';
 import type { ReviewOutcome, ReviewTrigger } from './reviewer.js';
 
@@ -75,7 +76,8 @@ import type { ReviewOutcome, ReviewTrigger } from './reviewer.js';
  *
  * Overloaded machine: a check run that was cancelled under the gate, or that ChecksService marked
  * `environment` (timeouts, far slower than usual, load errors only, never an assertion failure), is not
- * the builder's fault. (So is work that gave no answer in a part of a failed gate batch, ADR 0050.) It is run again later (`ENV_RETRY_DELAYS_MS`: 2, 5, then 15 min), never sent to
+ * the builder's fault. (So is work that gave no answer in a part of a failed gate batch, ADR 0050.) It is run again later (`ENV_RETRY_DELAYS_MS`: 2, 5, then 15 min,
+ * or sooner, once the CPU has stayed under `CPU_THRESHOLD` for `QUIET_RETRY_MS`: `machine`), never sent to
  * the builder and never a round; after the last retry the work is handed over. When two or more agents'
  * gate runs fail in the same test files within an hour (`LineAlarms`), the work is held for one "The line
  * has a problem" under Needs you instead of a send-back to each builder. A person's Cancel in Review, or
@@ -95,11 +97,16 @@ const SETTLED: ReadonlySet<AgentStatus> = new Set(['ready-for-review', 'done']);
 /** The gate waits while the agent is in one of these (never resumes it). */
 const HOLD: ReadonlySet<AgentStatus> = new Set(['paused', 'rate-limited']);
 
-/** `retrying`: the checks failed because of the machine; they run again when the retry timer fires. */
+/** `retrying`: the checks failed because of the machine; they run again when the retry timer fires, or the machine is quiet. */
 type Phase = 'submitted' | 'turn-ended' | 'checking' | 'retrying' | 'reviewing' | 'fixing';
 
 /** Waits before the checks run again after a failure that looks like the machine; their count is the most retries. */
 export const ENV_RETRY_DELAYS_MS: readonly number[] = [2 * 60_000, 5 * 60_000, 15 * 60_000];
+/**
+ * A retry runs before its wait is over once the CPU has stayed under `CPU_THRESHOLD` this long in a row (looked at
+ * every `MACHINE_POLL_MS`), and never sooner than this after the failed run ended.
+ */
+export const QUIET_RETRY_MS = 30_000;
 
 /** Why a run looked like the machine, as the gate says it. */
 const ENV_WHY: Record<'cancelled' | 'batch-unanswered' | NonNullable<ChecksRun['environment']>, string> = {
@@ -202,6 +209,8 @@ interface Gate {
   /** Check runs in a row that failed because of the machine (retried, not a round). */
   envRetries?: number;
   retryTimer?: ReturnType<typeof setTimeout>;
+  /** While a retry waits: the look at the CPU that runs it early once the machine is quiet. */
+  quietPoll?: ReturnType<typeof setInterval>;
   /** Started on changed work whose declared checks had not run (`checks-missing`). */
   afterMissing?: boolean;
   /** The fingerprint the work was last Verified on, before this gate: a merge-only change since is quiet. */
@@ -409,6 +418,17 @@ export interface VerificationOptions {
   now?: () => number;
   /** Tests: the waits before a retry after a failure that looks like the machine (default ENV_RETRY_DELAYS_MS). */
   envRetryDelaysMs?: readonly number[];
+  /**
+   * The CPU load (0..1; the sampler ChecksService reads, undefined while not known): a retry after a failure that
+   * looks like the machine runs as soon as the machine has been quiet for `QUIET_RETRY_MS`. Not set: only the wait.
+   */
+  machine?: { cpuLoad(): number | undefined };
+  /** Tests: the CPU share under which the machine counts as quiet (default CPU_THRESHOLD). */
+  cpuThreshold?: number;
+  /** Tests: how often the CPU is looked at while a retry waits (default MACHINE_POLL_MS). */
+  machinePollMs?: number;
+  /** Tests: how long the machine stays quiet before a retry runs early (default QUIET_RETRY_MS). */
+  quietRetryMs?: number;
 }
 
 /**
@@ -1635,28 +1655,53 @@ export class VerificationService {
       );
     }
     const delay = delays[tries]!;
+    const quiet = this.o.machine;
     g.envRetries = tries + 1;
     g.phase = 'retrying';
     g.checks = 'pending';
-    g.reason = `The checks ${ENV_WHY[why]}, which looks like the machine, not the code. oIDE runs them again in ${minutes(delay)}; nothing was sent to the agent.`;
+    g.reason = `The checks ${ENV_WHY[why]}, which looks like the machine, not the code. oIDE runs them again ${quiet ? `when the machine is quiet, within ${minutes(delay)}` : `in ${minutes(delay)}`}; nothing was sent to the agent.`;
     this.publish(g, 'checking', { retry: { attempt: g.envRetries, at: this.now + delay } });
     this.o.log?.debug('verification gate: checks failed because of the machine, retrying later', { agent: g.agentId, why, attempt: g.envRetries });
     const token = g.token;
     this.clearRetry(g);
-    g.retryTimer = setTimeout(() => {
-      g.retryTimer = undefined;
+    const run = (early: boolean) => {
+      this.clearRetry(g);
       if (this.closed || this.gates.get(g.agentId) !== g || g.token !== token || g.phase !== 'retrying') return;
+      if (early) this.o.log?.debug('verification gate: the machine is quiet, retrying now', { agent: g.agentId, attempt: g.envRetries });
       g.phase = 'turn-ended';
       const a = this.o.agents.get(g.agentId);
       if (a) this.maybeStart(a);
-    }, delay);
+    };
+    g.retryTimer = setTimeout(() => run(false), delay);
     (g.retryTimer as { unref?: () => void }).unref?.();
+    if (quiet) {
+      // Counted from the failure: quiet looks in a row, so never sooner than `quietMs` after the run ended.
+      const poll = this.o.machinePollMs ?? MACHINE_POLL_MS;
+      const quietMs = this.o.quietRetryMs ?? QUIET_RETRY_MS;
+      const threshold = this.o.cpuThreshold ?? CPU_THRESHOLD;
+      let quietFor = 0;
+      g.quietPoll = setInterval(() => {
+        let cpu: number | undefined;
+        try {
+          cpu = quiet.cpuLoad();
+        } catch {
+          cpu = undefined;
+        }
+        // Not known (a fresh sampler window) counts as busy: the quiet time starts again.
+        quietFor = cpu !== undefined && cpu < threshold ? quietFor + poll : 0;
+        if (quietFor >= quietMs) run(true);
+      }, poll);
+      (g.quietPoll as { unref?: () => void }).unref?.();
+    }
     return Promise.resolve();
   }
 
+  /** Stop a retry's wait: its timer and its look at the CPU. */
   private clearRetry(g: Gate): void {
     if (g.retryTimer) clearTimeout(g.retryTimer);
+    if (g.quietPoll) clearInterval(g.quietPoll);
     delete g.retryTimer;
+    delete g.quietPoll;
   }
 
   /** Record this gate's failing test files; the line alarm it joins, if another agent failed in them too. */

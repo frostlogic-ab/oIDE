@@ -115,7 +115,13 @@ function CommandBarPanel({ mode, query }: { mode: 'commands' | 'sessions'; query
     document.getElementById(`${listId}-${current}`)?.scrollIntoView({ block: 'nearest' });
   }, [current, listId]);
 
-  let lastGroup = '';
+  // Consecutive rows of one group share a heading.
+  const sections: Array<{ group: string; start: number; end: number }> = [];
+  rows.forEach((row, i) => {
+    const last = sections[sections.length - 1];
+    if (last && last.group === row.group) last.end = i + 1;
+    else sections.push({ group: row.group, start: i, end: i + 1 });
+  });
   return (
     <div
       className="fixed inset-0 z-50 flex items-start justify-center pt-16 px-4 bg-scrim"
@@ -150,13 +156,17 @@ function CommandBarPanel({ mode, query }: { mode: 'commands' | 'sessions'; query
         </div>
         <div id={listId} role="listbox" aria-label="Results" className="max-h-[360px] overflow-y-auto py-1.5">
           {rows.length === 0 && <div className="px-4 py-6 text-center text-ink-3 text-[12.5px]">{emptyText}</div>}
-          {rows.map((row, i) => {
-            const header = row.group !== lastGroup ? row.group : null;
-            lastGroup = row.group;
-            return (
-              <div key={row.id}>
-                {header && <div className="px-4 pt-2 pb-1 text-[11px] font-semibold tracking-[0.08em] uppercase text-ink-3">{header}</div>}
+          {sections.map(({ group, start, end }) => (
+            // One listbox group per run of rows under a heading, named by it (tests find "Files" by role, never by loose text).
+            <div key={`${group}:${start}`} role="group" aria-labelledby={`${listId}-g${start}`}>
+              <div id={`${listId}-g${start}`} className="px-4 pt-2 pb-1 text-[11px] font-semibold tracking-[0.08em] uppercase text-ink-3">
+                {group}
+              </div>
+              {rows.slice(start, end).map((row, j) => {
+                const i = start + j;
+                return (
                 <div
+                  key={row.id}
                   id={`${listId}-${i}`}
                   role="option"
                   aria-selected={i === current}
@@ -183,9 +193,10 @@ function CommandBarPanel({ mode, query }: { mode: 'commands' | 'sessions'; query
                     </>
                   )}
                 </div>
-              </div>
-            );
-          })}
+                );
+              })}
+            </div>
+          ))}
         </div>
         <div className="flex items-center gap-4 px-4 h-8 border-t border-line text-[11px] text-ink-3">
           <span className="flex items-center gap-1.5">

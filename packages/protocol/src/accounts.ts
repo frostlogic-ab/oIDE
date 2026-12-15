@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import type { AgentProvider } from './agent.js';
 
 /**
  * Claude Code accounts (ADR 0021, wiki claude-accounts.md). Each extra account is a separate
@@ -83,6 +84,18 @@ export function accountLabel(s: AccountsSettings, key: AccountKey | undefined): 
 export function spawnDefaultAccount(s: AccountsSettings): AccountKey {
   const k = s.spawnDefault;
   return k && k !== DEFAULT_ACCOUNT && s.list.some((a) => a.id === k) ? k : DEFAULT_ACCOUNT;
+}
+
+/**
+ * The `accountId` a Claude Code agent that oIDE starts on its own (an artifact conversation, Plan with an
+ * agent, video export, retrieval) takes: "Default for new agents" when it is an extra account that still
+ * exists, else none (the default account). None for another agent CLI (Codex, Antigravity) or a "Your models"
+ * lead (`custom:<id>`): it has no Claude plan, as in Spawn.
+ */
+export function newAgentAccountId(s: AccountsSettings, provider: AgentProvider, leadModel: string): AccountId | undefined {
+  if (provider !== 'claude' || leadModel.startsWith('custom:')) return undefined;
+  const k = spawnDefaultAccount(s);
+  return k === DEFAULT_ACCOUNT ? undefined : k;
 }
 
 /** Windows still worth showing at `now`: a utilization whose reset time passed says nothing any more. */

@@ -90,6 +90,12 @@ export interface LaunchContext {
    * the gate. Empty or unset: the prompt is as without the gate.
    */
   gateChecks?: readonly GateCheck[];
+  /**
+   * The contract asks for a pull request draft (`pr` in submit_for_review) and how to write one
+   * (`prContract`). Default true. Main says false for a project whose How work lands is Merge into main
+   * (`SettingsProvider.prDraft`): oIDE opens no pull request there, so nobody reads the draft.
+   */
+  prDraft?: boolean;
 }
 
 /** One check the verification gate runs after a submit (from `.oide/checks.json`, as accepted). */
@@ -97,6 +103,11 @@ export interface GateCheck {
   id: string;
   name: string;
   command: string;
+  /**
+   * A quick check: its typical duration on this project is at most 60 s (main's `fastCheckIds`). The agent runs it
+   * itself right before it submits; the gate still runs it again after the submit. Unset: not quick.
+   */
+  fast?: boolean;
 }
 
 export interface LaunchPlan {
@@ -531,8 +542,8 @@ export function syncContract(opts: { branch?: string; baseRef?: string; gateChec
  * Pull requests follow the project's own rules: the agent looks them up and drafts the PR in
  * submit_for_review (`pr`), which oIDE uses when the user opens the PR. Only for agents on a branch.
  */
-export function prContract(opts: { branch?: string }): string[] {
-  if (!opts.branch) return [];
+export function prContract(opts: { branch?: string; prDraft?: boolean }): string[] {
+  if (!opts.branch || opts.prDraft === false) return [];
   return [
     "- Whenever you write a pull request title or description (in submit_for_review, or when the user asks you to open a pull request), first look in the project for how pull requests should look and follow it: a PR template (.github/pull_request_template.md, .github/PULL_REQUEST_TEMPLATE/, PULL_REQUEST_TEMPLATE.md, docs/pull_request_template.md), CONTRIBUTING.md, CLAUDE.md or AGENTS.md, title rules (Conventional Commits through commitlint, release-please or semantic-release config, a PR title check in .github/workflows), and the style of recent commits on the base branch. Keep the template's headings and checklists, fill in every section, and tick only the boxes you actually did.",
     '- In submit_for_review also pass `pr` with `title` and `body`: the pull request this branch would be opened with, written that way. Do not open a pull request yourself unless the user asks; oIDE opens it from your draft.',
@@ -580,17 +591,45 @@ export function gateChecksList(checks: readonly GateCheck[]): string {
 /**
  * The verification gate will run these checks after the agent submits (main decided: see
  * `LaunchContext.gateChecks`). The agent leaves the full run to the gate; it may run what it needs to make
- * progress. Commands the gate does not run are not covered. Empty: no lines.
+ * progress. Commands the gate does not run are not covered. The quick checks (`GateCheck.fast`) are listed apart:
+ * the agent runs those itself right before it submits, since a type or lint error it sees now saves a whole gate
+ * round; the gate still runs them again. No quick check: today's text, unchanged. Empty: no lines.
  */
 export function gateChecksContract(checks: readonly GateCheck[] | undefined): string[] {
   if (!checks?.length) return [];
+  const { quick, rest } = splitGateChecks(checks);
+  if (!quick.length) {
+    return [
+      `- After you submit, oIDE runs these checks on your work and sends back any failure with its output (the commands come from the project's .oide/checks.json):\n${gateChecksList(checks)}\n  Do not run these commands yourself as a final pass before submitting, and do not run the whole test suite. While you work you may run what you need to make progress: a single test file you wrote or changed (pass its path, e.g. \`e2e/login.spec.ts\`, not a bare name like \`login\`: test runners match a name against each file's full path, and this worktree's folder is named after your task, so a bare name can match every test file and run the whole suite), a typecheck of one package. Acceptance criteria that name these commands are met by oIDE's run. A check the task or the project asks for that is not in this list is not covered: run that one yourself. In submit_for_review, list under \`checks\` only what you actually ran.`,
+    ];
+  }
+  const tail = `A check the task or the project asks for that is not in these lists is not covered: run that one yourself. In submit_for_review, list under \`checks\` only what you actually ran.`;
+  const quickLine = `- These checks are quick: run them yourself right before you submit and fix what they report; oIDE runs them again after the submit and sends back any failure with its output (the commands come from the project's .oide/checks.json):\n${gateChecksList(quick)}`;
+  if (!rest.length) return [`${quickLine}\n  Do not run the whole test suite. ${tail}`];
   return [
-    `- After you submit, oIDE runs these checks on your work and sends back any failure with its output (the commands come from the project's .oide/checks.json):\n${gateChecksList(checks)}\n  Do not run these commands yourself as a final pass before submitting, and do not run the whole test suite. While you work you may run what you need to make progress: a single test file you wrote or changed (pass its path, e.g. \`e2e/login.spec.ts\`, not a bare name like \`login\`: test runners match a name against each file's full path, and this worktree's folder is named after your task, so a bare name can match every test file and run the whole suite), a typecheck of one package. Acceptance criteria that name these commands are met by oIDE's run. A check the task or the project asks for that is not in this list is not covered: run that one yourself. In submit_for_review, list under \`checks\` only what you actually ran.`,
+    quickLine,
+    `- After you submit, oIDE also runs these checks on your work and sends back any failure with its output:\n${gateChecksList(rest)}\n  Leave these to oIDE: do not run them yourself as a final pass before submitting, and do not run the whole test suite. While you work you may run what you need to make progress: a single test file you wrote or changed (pass its path, e.g. \`e2e/login.spec.ts\`, not a bare name like \`login\`: test runners match a name against each file's full path, and this worktree's folder is named after your task, so a bare name can match every test file and run the whole suite), a typecheck of one package. Acceptance criteria that name these commands are met by oIDE's run. ${tail}`,
   ];
+}
+
+/** The listed gate checks split into the quick ones (the agent runs them right before it submits) and the rest. */
+function splitGateChecks(checks: readonly GateCheck[]): { quick: GateCheck[]; rest: GateCheck[] } {
+  const listed = checks.slice(0, GATE_CHECKS_LISTED);
+  return { quick: listed.filter((c) => c.fast === true), rest: listed.filter((c) => c.fast !== true) };
+}
+
+/** The quick gate checks, as the "Quality gates must pass" technique says them. */
+function quickChecksText(quick: readonly GateCheck[]): string {
+  return `Run these quick ones yourself right before you submit and fix what they report; oIDE runs them again after the submit:\n${gateChecksList(quick)}`;
 }
 
 /** What the "Quality gates must pass" technique says when the gate runs the project's checks (shipped text only). */
 export function gatesTechniqueText(checks: readonly GateCheck[]): string {
+  const { quick, rest } = splitGateChecks(checks);
+  if (quick.length) {
+    const others = rest.length ? `\noIDE also runs these after you submit and sends back any failure:\n${gateChecksList(rest)}\nLeave those to oIDE's run: do not run them yourself as a final pass.` : '';
+    return `You are not done until the build, the test suite, lint, type checks and every other quality gate in this project pass. ${quickChecksText(quick)}${others}\nRun any other quality gate this project or the task asks for yourself, fix any failures, and report what you ran.`;
+  }
   return `You are not done until the build, the test suite, lint, type checks and every other quality gate in this project pass. oIDE runs these after you submit and sends back any failure:\n${gateChecksList(checks)}\nLeave those to oIDE's run: do not run them yourself as a final pass. Run any other quality gate this project or the task asks for yourself, fix any failures, and report what you ran.`;
 }
 
@@ -605,7 +644,10 @@ export function gateAwareTechniques(picked: readonly Technique[], checks: readon
   return picked.map((t) => {
     if (t.id !== GATES_TECHNIQUE_ID) return t;
     if (t.text.trim() === GATES_TECHNIQUE_TEXT) return { ...t, text: gatesTechniqueText(checks) };
-    return { ...t, text: `${t.text.trim()}\n\noIDE runs these after you submit and sends back any failure; they are met by its run, so do not run them yourself as a final pass:\n${gateChecksList(checks)}` };
+    const { quick, rest } = splitGateChecks(checks);
+    if (!quick.length) return { ...t, text: `${t.text.trim()}\n\noIDE runs these after you submit and sends back any failure; they are met by its run, so do not run them yourself as a final pass:\n${gateChecksList(checks)}` };
+    const others = rest.length ? `\n\noIDE also runs these after you submit and sends back any failure; they are met by its run, so do not run them yourself as a final pass:\n${gateChecksList(rest)}` : '';
+    return { ...t, text: `${t.text.trim()}\n\n${quickChecksText(quick)}${others}` };
   });
 }
 
@@ -632,7 +674,7 @@ export const PEERS_CONTRACT = [
   '- Use mcp__oide__message_agent only when you and a peer must agree on a shared file or name; keep it to one or two sentences.',
 ] as const;
 
-export function oideContract(opts: { agentName: string; agentId: string; cwd: string; branch?: string; baseRef?: string; routed: boolean; autoTitle?: boolean; startAgents?: boolean; capturePages?: boolean; linkedDesigns?: readonly string[]; gateChecks?: readonly GateCheck[] }): string {
+export function oideContract(opts: { agentName: string; agentId: string; cwd: string; branch?: string; baseRef?: string; routed: boolean; autoTitle?: boolean; startAgents?: boolean; capturePages?: boolean; linkedDesigns?: readonly string[]; gateChecks?: readonly GateCheck[]; prDraft?: boolean }): string {
   const lines = [
     `You are running inside oIDE as the agent "${opts.agentName}" (oIDE agent id ${opts.agentId}).`,
     `You work in ${opts.branch ? `your own git worktree on branch ${opts.branch}` : 'this directory'} (${opts.cwd}). Other agents work in parallel in their own worktrees; stay inside yours.`,
@@ -1194,7 +1236,7 @@ export function buildLaunch(spec: AgentSpec, ctx: LaunchContext): LaunchPlan {
       ? videoExportContract({ agentName, agentId: ctx.agentId, cwd: ctx.cwd, artifactId: spec.artifactId!, routed })
       : spec.artifactId
       ? artifactContract({ agentName, agentId: ctx.agentId, cwd: ctx.cwd, artifactId: spec.artifactId, routed, startAgents, ...(ctx.capturePages ? { capturePages: true } : {}), ...artifactRefOpts(ctx, spec.artifactId, !!projectRead), ...(projectRead ? { projectPath: ctx.projectPath!, ...(ctx.projectName ? { projectName: ctx.projectName } : {}) } : {}) })
-      : oideContract({ agentName, agentId: ctx.agentId, cwd: ctx.cwd, ...(ctx.branch ? { branch: ctx.branch } : {}), ...(ctx.baseRef ? { baseRef: ctx.baseRef } : {}), routed, startAgents, ...(spec.autoTitle ? { autoTitle: true } : {}), ...(ctx.capturePages ? { capturePages: true } : {}), ...(ctx.linkedDesigns?.length ? { linkedDesigns: ctx.linkedDesigns } : {}), ...(gateChecks?.length ? { gateChecks } : {}) }),
+      : oideContract({ agentName, agentId: ctx.agentId, cwd: ctx.cwd, ...(ctx.branch ? { branch: ctx.branch } : {}), ...(ctx.baseRef ? { baseRef: ctx.baseRef } : {}), routed, startAgents, ...(spec.autoTitle ? { autoTitle: true } : {}), ...(ctx.capturePages ? { capturePages: true } : {}), ...(ctx.linkedDesigns?.length ? { linkedDesigns: ctx.linkedDesigns } : {}), ...(gateChecks?.length ? { gateChecks } : {}), ...(ctx.prDraft === false ? { prDraft: false } : {}) }),
     ...picked.filter((t) => t.placement === 'system-prompt').map((t) => t.text.trim()),
   ];
   const appendSystemPrompt = systemParts.filter(Boolean).join('\n\n');

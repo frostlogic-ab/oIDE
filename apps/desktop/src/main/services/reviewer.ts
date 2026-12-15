@@ -48,6 +48,17 @@ import { IpcError } from '../ipc/router.js';
 export type ReviewTrigger = ReviewVerdict['trigger'];
 export type ReviewOutcome = 'pass' | 'fail' | 'no_verdict' | 'cancelled' | 'error';
 
+/** A review ended (`ReviewerService.onEnded`). */
+export interface ReviewEnded {
+  builderId: string;
+  trigger: ReviewTrigger;
+  outcome: ReviewOutcome;
+  verdict?: ReviewVerdict;
+  provider: AgentProvider;
+  /** Milliseconds from `start` (the first one, for a fallback review) to the verdict, or to the end without one. */
+  ms: number;
+}
+
 /** The parts of the agent service a review needs (a fake in tests). */
 export interface ReviewerAgents {
   spawn(spec: AgentSpecInput): Promise<AgentSummary[]>;
@@ -165,6 +176,10 @@ interface Review {
   /** It started before the gate's checks on this work finished (`reviewWhileChecking`). */
   parallel: boolean;
   startedAt: number;
+  /** When `start` was asked for this review (a fallback review keeps the first one's): Usage › Flow's `review_done`. */
+  askedAt: number;
+  /** When its verdict was recorded. */
+  verdictAt?: number;
   fingerprint: string;
   /** The builder's status when the review started: a change to working or stopped cancels it. */
   builderStatus: AgentStatus;
@@ -206,20 +221,12 @@ const TURN_ENDED: ReadonlySet<AgentStatus> = new Set(['has-question', 'ready-for
 /** The reviewer is still working on its turn. */
 const REVIEWER_WORKING: ReadonlySet<AgentStatus> = new Set(['queued', 'starting', 'running', 'needs-permission']);
 
-/** What `onEnded` hears: a review that gave its verdict is told at once, while its reviewer still holds its slot. */
-export interface ReviewEndedEvent {
-  builderId: string;
-  trigger: ReviewTrigger;
-  outcome: ReviewOutcome;
-  verdict?: ReviewVerdict;
-  provider: AgentProvider;
-}
-
 /**
- * A listener of `onEnded`. A promise it returns says when it acted on the verdict (the send-back went out): the
+ * A listener of `onEnded` (`ReviewEnded`: a review that gave its verdict is told at once, while its reviewer still
+ * holds its slot). A promise it returns says when it acted on the verdict (the send-back went out): the
  * reviewer is not archived before that (nor after `cleanupAfterMs`), so its slot goes to a builder queued meanwhile.
  */
-export type ReviewEndedListener = (e: ReviewEndedEvent) => void | Promise<unknown>;
+export type ReviewEndedListener = (e: ReviewEnded) => void | Promise<unknown>;
 
 /** A review cancelled while it was being started (commit, design renders, spawn): nothing is left running. */
 const CANCELLED_AT_START = 'The review was cancelled before it started.';
@@ -668,8 +675,9 @@ export class ReviewerService {
    * agent) in a worktree of the builder's branch. Refused with the reason when it cannot start. `parallel`: the
    * gate's checks on this work have not finished yet. `forced`: a fallback review.
    */
-  async start(builderId: string, trigger: ReviewTrigger, opts: { parallel?: boolean; forced?: { provider: AgentProvider; fallbackReason: string }; followUp?: boolean } = {}): Promise<AgentSummary> {
+  async start(builderId: string, trigger: ReviewTrigger, opts: { parallel?: boolean; forced?: { provider: AgentProvider; fallbackReason: string; askedAt?: number }; followUp?: boolean } = {}): Promise<AgentSummary> {
     const { forced } = opts;
+    const askedAt = forced?.askedAt ?? this.now;
     let parallel = opts.parallel === true;
     const reason = this.whyNot(builderId);
     if (reason) throw new IpcError(reason, this.o.agents.get(builderId) ? 'conflict' : 'not_found');
@@ -756,6 +764,7 @@ export class ReviewerService {
         trigger,
         parallel,
         startedAt: this.now,
+        askedAt,
         fingerprint,
         ...(commit ? { commit } : {}),
         ...(opts.followUp ? { followUpAsked: true as const } : {}),
@@ -966,6 +975,7 @@ export class ReviewerService {
       ...(design ? { design } : {}),
     };
     review.verdict = verdict;
+    review.verdictAt = this.now;
     if (design) this.o.track?.('reviewer_design_verdict', { result: design.result });
     const comments = placed.comments.length ? this.o.addComments(review.builderId, placed.comments) : [];
     this.o.agents.setVerdict(review.builderId, verdict);
@@ -1097,7 +1107,7 @@ export class ReviewerService {
         return;
       }
       try {
-        await this.start(review.builderId, review.trigger, { parallel: review.parallel, forced: { provider: target, fallbackReason: reasonText(reasons) }, ...(review.followUpAsked ? { followUp: true } : {}) });
+        await this.start(review.builderId, review.trigger, { parallel: review.parallel, forced: { provider: target, fallbackReason: reasonText(reasons), askedAt: review.askedAt }, ...(review.followUpAsked ? { followUp: true } : {}) });
       } catch (err) {
         if ((err as Error).message === CANCELLED_AT_START) {
           this.emitEnded(review, 'cancelled');
@@ -1119,7 +1129,7 @@ export class ReviewerService {
     const acting: Array<Promise<unknown>> = [];
     for (const fn of [...this.endedListeners]) {
       try {
-        const r = fn({ builderId: review.builderId, trigger: review.trigger, outcome, provider: review.provider, ...(review.verdict ? { verdict: review.verdict } : {}) });
+        const r = fn({ builderId: review.builderId, trigger: review.trigger, outcome, provider: review.provider, ...(review.verdict ? { verdict: review.verdict } : {}), ms: Math.max(0, (review.verdictAt ?? this.now) - review.askedAt) });
         if (r) acting.push(Promise.resolve(r).catch((err: unknown) => this.o.log?.warn('a review listener failed', err)));
       } catch (err) {
         this.o.log?.warn('a review listener failed', err);

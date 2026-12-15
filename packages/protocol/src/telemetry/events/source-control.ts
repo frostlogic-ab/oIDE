@@ -143,8 +143,10 @@ export const SOURCE_CONTROL_EVENTS = {
       /**
        * `merged`: main merged in cleanly. `conflicts`: conflicts offered to a person (Ask to resolve).
        * `conflicts_sent`: sent to the agent as a gated round. `conflicts_held`: the send could not happen yet (`reason`).
+       * `left_for_landing`: behind and clean in a Merge into main project, left to the merge queue (no merge, no
+       * re-verify); once per commit of main.
        */
-      outcome: z.enum(['merged', 'conflicts', 'conflicts_sent', 'conflicts_held']),
+      outcome: z.enum(['merged', 'conflicts', 'conflicts_sent', 'conflicts_held', 'left_for_landing']),
       /** The branch has an open pull request (merged with `origin/<base>`). */
       pr: z.boolean(),
       /** Conflicts only: the verification gate sent them to the agent as a round (else Ask to resolve is offered). */
@@ -314,6 +316,12 @@ export const SOURCE_CONTROL_EVENTS = {
     question:
       'Does the background retry finish removing worktree folders, and after how many tries? Which retry did it: the cleanup queue of folders a program held, or the archived-agent sweep (at start and every 5 minutes)?',
     props: z.object({ attempts: CountBucket, source: z.enum(['queue', 'sweep']).optional() }),
+  }),
+  worktree_orphans_swept: def({
+    from: 'main',
+    question:
+      'Does the automatic orphan sweep (ADR 0055) find worktree folders no agent owns any more, and how many per pass: folders git no longer lists, registered worktrees with nothing in them, and deletes that failed? Sent only for a pass that removed or failed to remove something.',
+    props: z.object({ removed: CountBucket, unregistered: CountBucket, failed: CountBucket }),
   }),
   worktree_pool: def({
     from: 'main',
