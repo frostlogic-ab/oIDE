@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { ArtifactFolder, ArtifactMeta } from '@oide/protocol';
-import { artifactCount, artifactsIn, childrenOf, countIn, folderDeleteSummary, folderLabel, folderTree, isDescendant, pathOf, subtreeOf } from './folders';
+import { artifactCount, artifactsIn, childrenOf, contentsPhrase, countIn, folderDeleteLabel, folderDeleteText, folderLabel, folderTree, isDescendant, pathOf, repoRemovalNote, subtreeOf } from './folders';
 import { filterArtifacts } from './model';
 
 const folder = (id: string, name: string, parentId?: string) => ArtifactFolder.parse({ id, name, parentId, createdAt: 1 });
@@ -119,10 +119,17 @@ describe('Move to folder… and Delete folder… helpers', () => {
     expect([...subtreeOf(tree, 's2')]).toEqual(['s2']);
   });
 
-  it('folderDeleteSummary names what moves and where', () => {
-    expect(folderDeleteSummary(3, 2, 'Clients')).toBe('The 3 artifacts and 2 folders in it move to Clients. No artifact is deleted.');
-    expect(folderDeleteSummary(1, 0, 'Artifacts')).toBe('The 1 artifact in it moves to Artifacts. No artifact is deleted.');
-    expect(folderDeleteSummary(0, 1, 'Artifacts')).toBe('The 1 folder in it moves to Artifacts. No artifact is deleted.');
-    expect(folderDeleteSummary(0, 0, 'Artifacts')).toBe('It is empty. No artifact is deleted.');
+  it('Delete folder… says what is deleted with it, in every project, and that it cannot be undone', () => {
+    expect(contentsPhrase(3, 2)).toBe('3 artifacts and 2 folders');
+    expect(folderDeleteText(3, 2)).toBe('This deletes 3 artifacts and 2 folders in it, in every project. This cannot be undone.');
+    expect(folderDeleteText(1, 0)).toBe('This deletes 1 artifact in it, in every project. This cannot be undone.');
+    expect(folderDeleteText(0, 1)).toBe('This deletes 1 folder in it. This cannot be undone.');
+    expect(folderDeleteText(0, 0)).toBeUndefined();
+    expect(repoRemovalNote(0)).toBeUndefined();
+    expect(repoRemovalNote(1)).toBe('1 is in a repository: its removal waits in Source Control until you commit it.');
+    expect(repoRemovalNote(2)).toBe('2 are in a repository: their removal waits in Source Control until you commit it.');
+    expect(folderDeleteLabel(3)).toBe('Delete folder and 3 artifacts');
+    expect(folderDeleteLabel(1)).toBe('Delete folder and 1 artifact');
+    expect(folderDeleteLabel(0)).toBe('Delete folder');
   });
 });

@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { AgentSummary, ArtifactMeta, Project, type MessageAttachment, type OideBridge } from '@oide/protocol';
 import { installFallbackBridge } from '../../lib/bridge';
-import { DeleteDialog, MoveArtifactDialog, MoveToFolderDialog, NewArtifactDialog, RenameDialog } from './Dialogs';
+import { DeleteDialog, DeleteFolderDialog, MoveArtifactDialog, MoveToFolderDialog, NewArtifactDialog, RenameDialog } from './Dialogs';
 
 // Sketch (Start from): Excalidraw replaced with a stub whose "Draw a rectangle" adds an element (as in
 // components/SketchDialog.test.tsx).
@@ -790,5 +790,69 @@ describe('MoveToFolderDialog', () => {
     expect((await within(dialog).findByRole('alert')).textContent).toBe('There is already a folder named "Acme" here.');
     fireEvent.keyDown(dialog, { key: 'Escape' });
     expect(onClose).toHaveBeenCalled();
+  });
+});
+
+describe('DeleteFolderDialog (ADR 0053 amendment 2026-12-15)', () => {
+  const clients = { id: 'f-clients', name: 'Clients', createdAt: 1 };
+  const contents = (over: Partial<{ artifacts: number; folders: number; repoArtifacts: number; titles: string[]; busy: Array<{ id: string; title: string; reason: string }> }> = {}) => ({
+    artifacts: 0,
+    folders: 0,
+    repoArtifacts: 0,
+    titles: [],
+    busy: [],
+    ...over,
+  });
+  const setup = (answer: ReturnType<typeof contents>) => {
+    invoke.mockImplementation(async (command: string) => {
+      if (command === 'artifacts.folderContents') return answer;
+      if (command === 'artifacts.folderDelete') return { deletedArtifacts: answer.artifacts, deletedFolders: answer.folders + 1, failed: [] };
+      throw new Error(`[not_implemented] ${command}`);
+    });
+    const onDeleted = vi.fn();
+    const onClose = vi.fn();
+    render(<DeleteFolderDialog open folder={clients} onClose={onClose} onDeleted={onDeleted} />);
+    return { onDeleted, onClose, dialog: screen.getByRole('dialog', { name: 'Delete Clients?' }) };
+  };
+  const button = (name: string | RegExp) => screen.getByRole('button', { name }) as HTMLButtonElement;
+
+  it('an empty folder gets a plain confirmation, and Delete folder deletes it', async () => {
+    const { dialog, onDeleted } = setup(contents());
+    await waitFor(() => expect(button('Delete folder').disabled).toBe(false));
+    expect(invoke).toHaveBeenCalledWith('artifacts.folderContents', { id: 'f-clients' });
+    expect(dialog.getAttribute('aria-describedby')).toBeNull();
+    expect(within(dialog).queryByRole('list')).toBeNull();
+    fireEvent.click(button('Delete folder'));
+    await waitFor(() => expect(onDeleted).toHaveBeenCalledWith({ deletedArtifacts: 0, deletedFolders: 1, failed: [] }));
+    expect(invoke).toHaveBeenCalledWith('artifacts.folderDelete', { id: 'f-clients' });
+  });
+
+  it('says how many artifacts and folders go, in every project, lists the first 10 titles and then how many more', async () => {
+    const titles = Array.from({ length: 10 }, (_, i) => `Spec ${i + 1}`);
+    const { dialog } = setup(contents({ artifacts: 14, folders: 3, titles }));
+    await waitFor(() => expect(within(dialog).queryByRole('list', { name: 'To delete' })).not.toBeNull());
+    expect(dialog.textContent).toContain('This deletes 14 artifacts and 3 folders in it, in every project. This cannot be undone.');
+    const items = within(within(dialog).getByRole('list', { name: 'To delete' })).getAllByRole('listitem').map((li) => li.textContent);
+    expect(items).toEqual([...titles, 'and 4 more']);
+    expect(button('Delete folder and 14 artifacts').disabled).toBe(false);
+    expect(dialog.textContent).not.toMatch(/repository/);
+  });
+
+  it('notes the repo artifacts whose removal waits in Source Control', async () => {
+    const { dialog } = setup(contents({ artifacts: 3, folders: 1, repoArtifacts: 2, titles: ['A', 'B', 'C'] }));
+    expect(await within(dialog).findByText('2 are in a repository: their removal waits in Source Control until you commit it.')).toBeTruthy();
+  });
+
+  it('keeps the button disabled while anything in it is busy, listing each with why', async () => {
+    const busy = [
+      { id: 'a-1', title: 'Checkout', reason: 'being retrieved' },
+      { id: 'a-2', title: 'Pricing', reason: 'Polish the design is working on it' },
+    ];
+    const { dialog } = setup(contents({ artifacts: 2, titles: ['Checkout', 'Pricing'], busy }));
+    const list = await within(dialog).findByRole('list', { name: 'Busy' });
+    expect(within(list).getAllByRole('listitem').map((li) => li.textContent)).toEqual(['Checkout: being retrieved', 'Pricing: Polish the design is working on it']);
+    expect(button('Delete folder and 2 artifacts').disabled).toBe(true);
+    fireEvent.click(button('Delete folder and 2 artifacts'));
+    expect(invoke.mock.calls.filter(([c]) => c === 'artifacts.folderDelete')).toEqual([]);
   });
 });

@@ -125,12 +125,30 @@ export function folderTree(folders: readonly ArtifactFolder[], query = ''): Fold
   return out;
 }
 
-/** "The 3 artifacts and 1 folder in it move to Clients." for Delete folder…'s confirmation. */
-export function folderDeleteSummary(artifacts: number, subfolders: number, parent: string): string {
-  if (artifacts === 0 && subfolders === 0) return 'It is empty. No artifact is deleted.';
-  const a = artifactCount(artifacts);
-  const f = `${subfolders} ${subfolders === 1 ? 'folder' : 'folders'}`;
-  const what = artifacts && subfolders ? `${a} and ${f}` : artifacts ? a : f;
-  const verb = artifacts + subfolders === 1 ? 'moves' : 'move';
-  return `The ${what} in it ${verb} to ${parent}. No artifact is deleted.`;
+/** "3 artifacts and 2 folders", "1 artifact", "2 folders" (what a folder holds, for Delete folder…). */
+export function contentsPhrase(artifacts: number, folders: number): string {
+  const f = `${folders} ${folders === 1 ? 'folder' : 'folders'}`;
+  return artifacts && folders ? `${artifactCount(artifacts)} and ${f}` : artifacts ? artifactCount(artifacts) : f;
+}
+
+/**
+ * Delete folder…'s text under its title "Delete <name>?" (ADR 0053 amendment 2026-12-15: what is in it is deleted, in
+ * every project, not only what the filters show). Nothing for an empty folder: the title alone asks.
+ */
+export function folderDeleteText(artifacts: number, folders: number): string | undefined {
+  if (!artifacts && !folders) return undefined;
+  return `This deletes ${contentsPhrase(artifacts, folders)} in it${artifacts ? ', in every project' : ''}. This cannot be undone.`;
+}
+
+/** "2 are in a repository: …" when some of what goes are repo artifacts. */
+export function repoRemovalNote(repoArtifacts: number): string | undefined {
+  if (!repoArtifacts) return undefined;
+  return repoArtifacts === 1
+    ? '1 is in a repository: its removal waits in Source Control until you commit it.'
+    : `${repoArtifacts} are in a repository: their removal waits in Source Control until you commit it.`;
+}
+
+/** The danger button: "Delete folder and 3 artifacts", or "Delete folder" when no artifact goes with it. */
+export function folderDeleteLabel(artifacts: number): string {
+  return artifacts ? `Delete folder and ${artifactCount(artifacts)}` : 'Delete folder';
 }
