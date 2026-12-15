@@ -165,6 +165,30 @@ so a custom or temp folder (`/tmp/…`, `/var/folders/…`) never appears as a r
 common under `%TEMP%`) are expanded with `realpathSync.native` first so they still match home. The
 general log redactor does not expand 8.3 names: a short-name home path in a log line is not caught.
 
+## Startup phases
+
+Every start writes one `startup phases` line to the main log (`main.log` in the logs folder, Help ›
+Open logs folder) when the first window has loaded. `StartupTimer` (`reliability/startup-timing.ts`)
+marks the end of each phase with `performance.now()`; a phase lasts from the previous mark (the first
+from the process's start), so the phases add up to `totalMs`. Names and whole ms only, never paths:
+
+```
+startup phases {"totalMs":4210,"createServicesMs":2900,"windowMs":620,"phases":"whenReady 410 · hardenApp 3 · db.open 35 · shellPath.apply 240 · services.build 180 · projects.restore 4 · cleanup.runPending 1900 · worktrees.prune/orphans 600 · …"}
+```
+
+| Phase | Ends when |
+| --- | --- |
+| `whenReady`, `hardenApp`, `db.open`, `shellPath.apply` | Electron is ready, the session is hardened, the database is open, the shell PATH is applied (`main/index.ts`) |
+| `services.build` | every service is constructed (start of the `// startup` block of `services/core.ts`) |
+| `projects.restore`, `cleanup.runPending`, `worktrees.prune/orphans`, `compact`, `artifacts.rescan`, `boardFollow.start`, `extensions.start`, `agents.restore`, `agents.afterRestore`, `retrieval.recover`, `videoExport.recover`, `reviewer.recover` | each await of that startup block (`worktrees.prune/orphans` is the loop over all projects) |
+| `services.finish` | `createServices` returned (protocol handlers, the updater) |
+| `window.create`, `window` | the first window is created; it fired `did-finish-load` (`loadApp` resolves then) |
+
+`createServicesMs` (from `shellPath.apply` to `services.finish`) and `windowMs` (from `services.finish`
+to `window`) are also sent on `app_started` as `services_ms` and `window_ms` when analytics is on
+([telemetry](telemetry.md)). Every await in the startup block holds up the first window, so the line
+shows which one makes a start slow.
+
 ## Tests
 
 - Unit: `reliability/*.test.ts` (redaction, logger rotation / retention / disk errors / unicode,

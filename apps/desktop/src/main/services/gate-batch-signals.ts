@@ -14,7 +14,8 @@ export const WORKING: ReadonlySet<AgentStatus> = new Set(['starting', 'running',
 
 /**
  * Holds under which a board's approved cards may still start within a minute: `no_slot` covers Autopilot's pace (one
- * start a minute), and the free agent slots are counted here. Any other hold: none of its cards is coming.
+ * start a minute), and the free agent slots are counted here. Any other hold: none of its cards is coming. `gate_reserve`
+ * is one of those: the free slot is kept for a gate's next turn, so its cards start only once that work is verified.
  */
 const STARTS_SOON: ReadonlySet<AutopilotBoardStatus['holding']> = new Set([undefined, 'no_slot']);
 

@@ -208,6 +208,8 @@ describe('pre-warming', () => {
   it('wanted: no_slot and unheld boards count every eligible card, other holds only up to the free slots', () => {
     const b = (holding: AutopilotHoldReason | undefined, eligible: number, extra: Partial<AutopilotBoardStatus> = {}) => ({ projectId: 'p1', enabled: true, eligible, ...(holding ? { holding } : {}), ...extra });
     expect(wanted([b('no_slot', 2)], 'p1', 0)).toBe(2);
+    // A slot kept free for work being verified (gate_reserve) counts like no_slot.
+    expect(wanted([b('gate_reserve', 2)], 'p1', 0)).toBe(2);
     expect(wanted([b(undefined, 2)], 'p1', 0)).toBe(2);
     expect(wanted([b('review_wip', 3)], 'p1', 1)).toBe(1);
     expect(wanted([b('review_wip', 3)], 'p1', -2)).toBe(0);

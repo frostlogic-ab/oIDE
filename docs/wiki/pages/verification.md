@@ -1228,7 +1228,7 @@ run alone: a batch runs the whole list).
   | Input | From |
   | --- | --- |
   | `buildersWorking` | The supervisor's agents of the project on a turn (`starting`, `running`, `needs-permission`), in a worktree of their own; not reviewers, archived agents or agents in the project or an artifact folder. |
-  | `cardsEligible` | `AutopilotService.current()` (what `status()` answers, without a new look): the `eligible` cards of every board with Autopilot on that works in the project, plus its started agents still queued (`running` beyond the builders at work). Only boards whose cards may start soon count: not paused, no hold but `no_slot` (it covers the one start a minute); while main fails, only its fixer. |
+  | `cardsEligible` | `AutopilotService.current()` (what `status()` answers, without a new look): the `eligible` cards of every board with Autopilot on that works in the project, plus its started agents still queued (`running` beyond the builders at work). Only boards whose cards may start soon count: not paused, no hold but `no_slot` (it covers the one start a minute; `gate_reserve`, a slot kept for a gate's next turn, does not count); while main fails, only its fixer. |
   | `agentSlots` | Max running, less the agents running on any account or CLI (`Supervisor.runningCount`), less the cards of **other** projects about to start. The project's cards count only up to this many. So another project's cards never make this one wait; they make its own cards less likely to come soon. |
   | `freeSlots` | Check slots free now (2, or 1 while 2 or more agents are busy, less the runs going). |
   | `typicalRunMs` | The sum of the project's typical check durations (`checks:typical:<projectId>`); unknown until every check has one. |
@@ -1516,7 +1516,8 @@ A **conflict fix** does not wait for the reviewer ([ADR 0036](../../adr/0036-ver
 amendment of 2026-12-02): once the gate's checks passed (or the project declares none) and the reviewer
 step is what is left, `prPush(agentId, 'conflicts')` answers `push`. A conflicting PR blocks its merge
 and its CI, and the reviewer waits for a free slot under Max running, often behind Autopilot's own
-agents, while main moves on. The reviewer still runs; Verified, auto-merge and landing still wait for it.
+agents, while main moves on (with the reviewer on, Autopilot keeps a slot free for work being checked:
+[autopilot › The governor](autopilot.md#the-governor-hard-rule-6), `gate_reserve`). The reviewer still runs; Verified, auto-merge and landing still wait for it.
 CI fixes still wait for Verified. Any fix pushed before Verified is first asked `landing.needsPerson`
 ([human-paths](human-paths.md)): touching paths that always need a person (or a check that cannot answer)
 hands it over with a warning ("…changes paths that always need a person, so oIDE did not push it to
