@@ -1,4 +1,4 @@
-import { FLOW_STAGES, LANDING_STATES, LOCAL_LANDING_HOLDS, localLandingHoldText, tokenSum, type FlowGateBatches, type FlowLandings, type FlowNumbers, type FlowStage, type FlowStages, type LandingState, type UsageFlow, type UsageFlowWeek, type UsageRange, type UsageStats, type UsageStatsDay } from '@oide/protocol';
+import { FLOW_STAGES, LANDING_STATES, LOCAL_LANDING_HOLDS, localLandingHoldText, tokenSum, type FlowGateBatches, type FlowLandings, type FlowNumbers, type FlowStage, type FlowStages, type LandingState, type UsageFlow, type UsageFlowWeek, type UsageRange, type UsageStats, type UsageStatsDay, type SubscriptionBucket, type SubscriptionUsage } from '@oide/protocol';
 import { flowDuration, formatDuration, formatTokens, plural } from '../../lib/format';
 
 export { flowDuration };
@@ -361,4 +361,148 @@ function stageRow(key: string, name: string, s: FlowStages): StageRow {
 /** The per-project rows, when more than one project has flow. */
 export function flowProjects(f: UsageFlow): UsageFlow['projects'] {
   return f.projects.length > 1 ? f.projects : [];
+}
+
+/* ------------------------------------------------------- per subscription */
+
+/** A rate against its range average, ×100: the average reads 100. 0 when the average is 0 (nothing to compare with). */
+export function indexed(value: number, average: number): number {
+  return average > 0 ? (value / average) * 100 : 0;
+}
+
+/** "14.2M tok/h". */
+export function tokensPerHourText(n: number): string {
+  return `${formatTokens(Math.round(n))} tok/h`;
+}
+
+/** "0.85%/h": percentage points of the plan window per active hour. */
+export function burnText(pointsPerHour: number): string {
+  return `${pointsPerHour.toFixed(2)}%/h`;
+}
+
+/** Length in minutes of a Codex window (`300m`), or undefined for a named one. */
+const windowMinutes = (w: string): number | undefined => (/^\d+m$/.test(w) ? Number(w.slice(0, -1)) : undefined);
+
+/**
+ * A plan window as the picker and legend name it: `seven_day` "Weekly", `five_hour` "5-hour", `seven_day_opus`
+ * "Weekly Opus", Codex's `10080m` "Weekly" and `300m` "5-hour"; anything else as the CLI gave it.
+ */
+export function planWindowName(window: string): string {
+  const minutes = windowMinutes(window);
+  if (minutes !== undefined) {
+    if (minutes === 10_080) return 'Weekly';
+    if (minutes > 0 && minutes % 1440 === 0) return `${minutes / 1440}-day`;
+    if (minutes > 0 && minutes % 60 === 0) return `${minutes / 60}-hour`;
+    return `${minutes}-minute`;
+  }
+  if (window === 'five_hour') return '5-hour';
+  if (window === 'seven_day') return 'Weekly';
+  const variant = /^seven_day_(.+)$/.exec(window)?.[1];
+  if (variant) return `Weekly ${variant.replace(/_/g, ' ').replace(/^./, (c) => c.toUpperCase())}`;
+  return window.replace(/_/g, ' ');
+}
+
+/** The window's kind for telemetry: never its name. */
+export function windowKind(window: string | undefined): 'five_hour' | 'seven_day' | 'other' | 'none' {
+  if (!window) return 'none';
+  const minutes = windowMinutes(window);
+  if (window === 'five_hour' || minutes === 300) return 'five_hour';
+  if (window === 'seven_day' || minutes === 10_080) return 'seven_day';
+  return 'other';
+}
+
+/**
+ * The runs of consecutive buckets that have a value: the burn line is drawn through each run and broken between
+ * them, so a bucket without a reading shows as a gap, never as 0. A run of one is a lone dot.
+ */
+export function lineSegments(values: ReadonlyArray<number | undefined>): number[][] {
+  const out: number[][] = [];
+  let run: number[] = [];
+  values.forEach((v, i) => {
+    if (v === undefined) {
+      if (run.length) out.push(run);
+      run = [];
+    } else run.push(i);
+  });
+  if (run.length) out.push(run);
+  return out;
+}
+
+/** Where each reset falls, in bucket units from the left edge (2.5: half-way through the third bucket). Resets outside the buckets are left out. */
+export function resetPositions(buckets: ReadonlyArray<Pick<SubscriptionBucket, 'start' | 'end'>>, resets: readonly number[]): number[] {
+  const out: number[] = [];
+  for (const t of resets) {
+    const i = buckets.findIndex((b) => t >= b.start && t < b.end);
+    if (i < 0) continue;
+    const b = buckets[i]!;
+    out.push(i + (b.end > b.start ? (t - b.start) / (b.end - b.start) : 0));
+  }
+  return out;
+}
+
+/**
+ * Top of the indexed axis: like `niceMax` with finer round steps (1, 1.5, 2, 2.5, 3, 4, 5, 6, 8 × 10^k), so a peak
+ * of 204 tops out at 250, not 500, and the bars keep their height. Never below 100 (the dashed average line).
+ */
+export function indexAxisMax(top: number): number {
+  const max = Math.max(100, top);
+  const p = 10 ** Math.floor(Math.log10(max));
+  for (const m of [1, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10]) if (m * p >= max - 1e-9) return m * p;
+  return 10 * p;
+}
+
+export interface SubscriptionColumn {
+  key: string;
+  label: string;
+  activeHours: number;
+  /** Indexed to the range's tokens per hour (both token series share it, so cache reads never stand above the total). */
+  total: number;
+  cache: number;
+  /** Indexed to the range's burn per hour; absent without a reading. */
+  burn?: number;
+  totalText: string;
+  cacheText: string;
+  burnText?: string;
+}
+
+export interface SubscriptionChartModel {
+  columns: SubscriptionColumn[];
+  /** Top of the y axis: `indexAxisMax` of the highest index. */
+  max: number;
+  /** Runs of columns with burn (`lineSegments`). */
+  segments: number[][];
+  /** Window resets, in column units (`resetPositions`). */
+  resets: number[];
+  hasTokens: boolean;
+  hasBurn: boolean;
+}
+
+/** The Per subscription chart: every series on one scale, each divided by its range average ×100. */
+export function subscriptionChart(u: SubscriptionUsage): SubscriptionChartModel {
+  const avg = u.averages;
+  const columns = u.buckets.map((b): SubscriptionColumn => ({
+    key: String(b.start),
+    label: b.label,
+    activeHours: b.activeHours,
+    total: indexed(b.tokensPerHour, avg.tokensPerHour),
+    cache: indexed(Math.min(b.cacheReadPerHour, b.tokensPerHour), avg.tokensPerHour),
+    totalText: tokensPerHourText(b.tokensPerHour),
+    cacheText: tokensPerHourText(b.cacheReadPerHour),
+    ...(b.burnPerHour !== undefined ? { burn: indexed(b.burnPerHour, avg.burnPerHour ?? 0), burnText: burnText(b.burnPerHour) } : {}),
+  }));
+  const top = Math.max(0, ...columns.map((c) => Math.max(c.total, c.burn ?? 0)));
+  return {
+    columns,
+    max: indexAxisMax(top),
+    segments: lineSegments(columns.map((c) => c.burn)),
+    resets: resetPositions(u.buckets, u.resets),
+    hasTokens: u.buckets.some((b) => b.tokensPerHour > 0),
+    hasBurn: columns.some((c) => c.burn !== undefined),
+  };
+}
+
+/** "index: range average = 100; tokens 15.3M/h, burn 0.69%/h" (no burn part without readings). */
+export function subscriptionFootnote(u: SubscriptionUsage): string {
+  const burn = u.averages.burnPerHour !== undefined && u.buckets.some((b) => b.burnPerHour !== undefined) ? `, burn ${burnText(u.averages.burnPerHour)}` : '';
+  return `index: range average = 100; tokens ${formatTokens(Math.round(u.averages.tokensPerHour))}/h${burn}`;
 }

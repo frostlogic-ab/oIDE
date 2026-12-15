@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { tokenSum, type UsageRange, type UsageStats } from '@oide/protocol';
+import { tokenSum, type SubscriptionUsage, type UsageRange, type UsageStats } from '@oide/protocol';
 import { mockUsageStats } from '../../lib/mock/usage';
-import { WEEKDAYS, change, changeText, dayBars, facts, niceMax, parseDay, percent } from './model';
+import { WEEKDAYS, burnText, change, changeText, dayBars, facts, indexAxisMax, indexed, lineSegments, niceMax, parseDay, percent, planWindowName, resetPositions, subscriptionChart, subscriptionFootnote, tokensPerHourText, windowKind } from './model';
 
 const NOW = new Date(2026, 10, 27, 12).getTime();
 
@@ -213,5 +213,118 @@ describe('facts', () => {
 
   it('is rich for a full payload', () => {
     expect(ids(stats('30d'))).toEqual(expect.arrayContaining(['peak-hour', 'peak-weekday', 'busiest-day', 'streak', 'per-session', 'median', 'cache', 'worktree', 'merged', 'parallel', 'subagents']));
+  });
+});
+
+describe('per subscription', () => {
+  const H = 3_600_000;
+  const bucket = (i: number, tokensPerHour: number, cacheReadPerHour: number, burnPerHour?: number) => ({
+    start: i * 24 * H,
+    end: (i + 1) * 24 * H,
+    label: `Day ${i}`,
+    activeHours: 4,
+    tokensPerHour,
+    cacheReadPerHour,
+    ...(burnPerHour !== undefined ? { burnPerHour } : {}),
+  });
+  const usage = (over: Partial<SubscriptionUsage> = {}): SubscriptionUsage => ({
+    range: '7d',
+    subscriptions: [{ key: 'claude:default', label: 'Default', provider: 'claude', windows: ['seven_day'] }],
+    key: 'claude:default',
+    window: 'seven_day',
+    buckets: [bucket(0, 10_000_000, 8_000_000, 0.5), bucket(1, 20_000_000, 16_000_000), bucket(2, 15_000_000, 12_000_000, 1.5), bucket(3, 15_000_000, 15_000_000, 2)],
+    averages: { tokensPerHour: 15_000_000, cacheReadPerHour: 12_750_000, burnPerHour: 1 },
+    resets: [2 * 24 * H + 6 * H],
+    ...over,
+  });
+
+  it('indexes a rate to its range average: the average maps to 100', () => {
+    expect(indexed(15, 15)).toBe(100);
+    expect(indexed(30, 15)).toBe(200);
+    expect(indexed(0.5, 1)).toBe(50);
+    expect(indexed(4, 0)).toBe(0);
+  });
+
+  it('scales both token series by the tokens average and burn by its own', () => {
+    const m = subscriptionChart(usage());
+    expect(m.columns.map((c) => c.total)).toEqual([(10 / 15) * 100, (20 / 15) * 100, 100, 100]);
+    expect(m.columns.map((c) => c.cache)).toEqual([(8 / 15) * 100, (16 / 15) * 100, 80, 100]);
+    expect(m.columns.map((c) => c.burn)).toEqual([50, undefined, 150, 200]);
+    // Cache reads are part of the total: never taller.
+    for (const c of m.columns) expect(c.cache).toBeLessThanOrEqual(c.total);
+    // Axis: a round number at or above the highest index (200).
+    expect(m.max).toBe(200);
+    expect(m.hasTokens).toBe(true);
+    expect(m.hasBurn).toBe(true);
+  });
+
+  it('tops the axis at a round number just above the highest index, never below 100', () => {
+    expect(indexAxisMax(0)).toBe(100);
+    expect(indexAxisMax(100)).toBe(100);
+    expect(indexAxisMax(101)).toBe(150);
+    expect(indexAxisMax(166)).toBe(200);
+    expect(indexAxisMax(204)).toBe(250);
+    expect(indexAxisMax(364)).toBe(400);
+    expect(indexAxisMax(1_100)).toBe(1_500);
+  });
+
+  it('keeps the axis at 100 or more so the average line is always on it', () => {
+    const flat = usage({ buckets: [bucket(0, 0, 0), bucket(1, 0, 0)], averages: { tokensPerHour: 0, cacheReadPerHour: 0 } });
+    const m = subscriptionChart(flat);
+    expect(m.max).toBe(100);
+    expect(m.hasTokens).toBe(false);
+    expect(m.hasBurn).toBe(false);
+  });
+
+  it('labels tokens and burn with their actual values', () => {
+    expect(tokensPerHourText(14_200_000)).toBe('14.2M tok/h');
+    expect(tokensPerHourText(850_400)).toBe('850k tok/h');
+    expect(burnText(0.85)).toBe('0.85%/h');
+    expect(burnText(2.5)).toBe('2.50%/h');
+    const m = subscriptionChart(usage());
+    expect(m.columns[0]!.totalText).toBe('10M tok/h');
+    expect(m.columns[0]!.cacheText).toBe('8M tok/h');
+    expect(m.columns[0]!.burnText).toBe('0.50%/h');
+    expect(m.columns[1]!.burnText).toBeUndefined();
+    for (const c of m.columns) if (c.burnText) expect(c.burnText).toMatch(/^\d+\.\d{2}%\/h$/);
+  });
+
+  it('breaks the burn line at buckets without a reading', () => {
+    expect(lineSegments([1, undefined, 2, 3])).toEqual([[0], [2, 3]]);
+    expect(lineSegments([undefined, 1, 2, undefined, undefined, 4])).toEqual([[1, 2], [5]]);
+    expect(lineSegments([undefined, undefined])).toEqual([]);
+    expect(lineSegments([])).toEqual([]);
+    expect(subscriptionChart(usage()).segments).toEqual([[0], [2, 3]]);
+  });
+
+  it('places resets inside their bucket and drops the ones outside the range', () => {
+    const buckets = usage().buckets;
+    expect(resetPositions(buckets, [2 * 24 * H + 6 * H])).toEqual([2.25]);
+    expect(resetPositions(buckets, [-H, 10 * 24 * H])).toEqual([]);
+  });
+
+  it('names plan windows as people say them', () => {
+    expect(planWindowName('seven_day')).toBe('Weekly');
+    expect(planWindowName('five_hour')).toBe('5-hour');
+    expect(planWindowName('seven_day_opus')).toBe('Weekly Opus');
+    expect(planWindowName('10080m')).toBe('Weekly');
+    expect(planWindowName('300m')).toBe('5-hour');
+    expect(planWindowName('43200m')).toBe('30-day');
+    expect(planWindowName('plan')).toBe('plan');
+  });
+
+  it('buckets windows for telemetry, never by name', () => {
+    expect(windowKind(undefined)).toBe('none');
+    expect(windowKind('five_hour')).toBe('five_hour');
+    expect(windowKind('300m')).toBe('five_hour');
+    expect(windowKind('seven_day')).toBe('seven_day');
+    expect(windowKind('10080m')).toBe('seven_day');
+    expect(windowKind('seven_day_opus')).toBe('other');
+  });
+
+  it('writes the averages in the footnote', () => {
+    expect(subscriptionFootnote(usage({ averages: { tokensPerHour: 15_300_000, cacheReadPerHour: 1, burnPerHour: 0.69 } }))).toBe('index: range average = 100; tokens 15.3M/h, burn 0.69%/h');
+    const noBurn = usage({ window: undefined, buckets: [bucket(0, 1_000_000, 0)], averages: { tokensPerHour: 1_000_000, cacheReadPerHour: 0 } });
+    expect(subscriptionFootnote(noBurn)).toBe('index: range average = 100; tokens 1M/h');
   });
 });
