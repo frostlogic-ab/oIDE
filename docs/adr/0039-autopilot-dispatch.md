@@ -276,3 +276,13 @@ them like `no_slot`.
 The line only holds starts back: Max running is never exceeded (hard rule 6). Its price is one builder fewer on a busy
 board while something is being checked; raising Max running by one gives the same number of builders and a gate that
 does not wait.
+
+## Amendment (2026-12-15): the pace ends once the last start is running
+
+The one-start-a-minute pace spaced good starts too: N free slots (a board switched on, a hold on main ending, Resume, a landing batch) took N − 1 minutes
+to fill. The next start on an account may now go at the earlier of the last start plus `AUTOPILOT_PACE_MS` (60 s)
+and `AUTOPILOT_PACE_RUNNING_MS` (10 s) after oIDE saw that start's agent reach `running` (its worktree, setup and
+CLI are up, so the start worked). Which agent the last start was is kept in memory only. The full minute stays
+after a spawn that failed, while that agent is `queued` or `starting`, when it ended in `error`, and after a
+restart. A failed start still counts toward the full pace, so hard rule 6 holds; one start per evaluation and every
+other governor line are unchanged. No new telemetry.

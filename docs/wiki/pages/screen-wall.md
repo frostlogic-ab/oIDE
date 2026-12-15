@@ -47,8 +47,8 @@ Tone (card colours) from `agentStatusMeta(status).tone`.
 
 **Right-click a tile** (or press the Menu key / Shift+F10 on the focused tile) for the agent's actions: a menu
 labelled "Actions for *title*", built by `agentMenuItems(agent, { surface: 'wall_tile' })` in
-`lib/agentMenu.ts`, the one list of agent actions the sidebar rows, the Focus agent list and the Archived list
-will reuse. Every item calls the action the Focus header calls, so a pick does what the header button does:
+`lib/agentMenu.ts`, the one list of agent actions every agent list uses (the sidebar rows, the Focus agent list and the
+Archived list below). Every item calls the action the Focus header calls, so a pick does what the header button does:
 Open in Focus; Review (ready for review); Rename… (opens Focus with the title as an input, through
 `useRenameRequest`, which the header takes once as it mounts); Resume (paused, stopped, error, rate-limited;
 disabled with the reason when `resumeBlocked`) or Pause (running, starting, needs permission; disabled while
@@ -62,6 +62,11 @@ permanently… (main asks natively). A right-click on a control inside the tile 
 default behaviour; the tile keeps a soft accent ring while its menu is open. The menu and the archive dialog render
 outside the tile, so nothing in them reaches the tile's click and key handlers. Opening it reports
 `context_menu_opened` with surface `wall_tile`.
+
+**Right-click a sidebar agent row** (or the Menu key / Shift+F10 on it) for the same menu (surface
+`wall_sidebar_agent`): the row turns `bg-selected` while it is open, Compact… asks first through the Wall's dialog
+like the tile's, and Archive asks first for a video export session (`useArchiveAgent`). The row subscribes to its
+title, status, purpose and video takes only; the menu reads the whole agent when it opens.
 
 The 92px body depends on `tileBodyKind(agent)`:
 
@@ -234,6 +239,10 @@ gone, `summary.resumeBlocked`), Delete permanently (`agents.deletePermanently`: 
 confirmation, then deletes the row, its events and any leftover worktree). Store:
 `stores/archive.ts` (`agents.archived` adds, an `agents.summary` for a held id means unarchived,
 `agents.removed` deletes).
+
+Right-click an Archived row, or press the Menu key / Shift+F10 on it or on one of its buttons (the row is focusable),
+for the archived agent menu (`agentMenuItems`, surface `wall_archived`): Open, Unarchive, Run again, Rename…, the copy
+and worktree items, then Delete permanently…; never Stop or Archive.
 
 **Interrupted.** Agents that were working when oIDE quit or crashed come back on the Wall as
 `stopped` with `summary.interrupted = { reason: 'restart' | 'crash' | 'mcp-down' }`: status label

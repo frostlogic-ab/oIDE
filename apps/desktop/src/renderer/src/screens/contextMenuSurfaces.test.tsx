@@ -37,6 +37,20 @@ describe('right-click menu surfaces', () => {
     ]);
   });
 
+  it('Wall sidebar agent rows report wall_sidebar_agent, by pointer and by key', async () => {
+    await setupMockApp();
+    render(<ProjectSidebar />);
+    const row = within(await screen.findByRole('group', { name: 'oide' })).getByRole('button', { name: 'Build the window shell layout' });
+    fireEvent.contextMenu(row);
+    expect(menu().getAttribute('aria-label')).toBe('Actions for Build the window shell layout');
+    closeMenu();
+    fireEvent.keyDown(row, { key: 'ContextMenu' });
+    expect(tracked.mock.calls).toEqual([
+      ['wall_sidebar_agent', 'pointer'],
+      ['wall_sidebar_agent', 'key'],
+    ]);
+  });
+
   it('Wall tiles report wall_tile, by pointer and by key', async () => {
     await setupMockApp();
     render(<WallScreen />);

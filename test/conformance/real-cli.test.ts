@@ -1,5 +1,6 @@
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { afterAll, describe, expect, it } from 'vitest';
 import type { AgentEvent, AgentSummary, CommandInput, CommandName, CommandOutput } from '../../packages/protocol/src/index.js';
 import type { MainContext } from '../../apps/desktop/src/main/context.js';
@@ -11,6 +12,8 @@ import { createCoreServices, type Services } from '../../apps/desktop/src/main/s
 import type { Platform } from '../../apps/desktop/src/main/services/platform.js';
 import { TerminalService, type PtyLike } from '../../apps/desktop/src/main/services/terminals.js';
 import { cleanup, makeRepo, tempDir, waitFor } from '../integration/harness.js';
+import { AgentEvent as AgentEventSchema } from '../../packages/protocol/src/index.js';
+import { parseLine, parseTranscript } from '../../packages/agent-core/src/parser.js';
 
 /**
  * M1 gate against the user's REAL `claude` CLI (brief, Milestones: "With a real CLI: spawn, approve
@@ -160,4 +163,73 @@ describe.skipIf(!enabled)('M1 gate with the real claude CLI (opt-in)', () => {
     await h.call('agents.stop', { agentId: a!.id });
     await h.close();
   }, 600_000);
+});
+
+/**
+ * Auto-mode denials, recorded from the real CLI 2.1.333 (`record.mjs --auto`; wiki cli-integration, "Auto mode
+ * denials"). These run always: they replay the recordings, they never start the CLI.
+ */
+describe('Auto-mode denial recordings (real CLI 2.1.333, replayed)', () => {
+  const FIXTURES = join(fileURLToPath(new URL('../../tools/fake-claude/fixtures/', import.meta.url)));
+  const lines = (f: string) => readFileSync(join(FIXTURES, f), 'utf8').split('\n').filter(Boolean);
+  // Raw CLI lines, read field by field as the recordings hold them.
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const json = (f: string) => lines(f).map((l) => JSON.parse(l) as Record<string, any>);
+  const AUTO_TEXT = 'Permission for this action was denied by the Claude Code auto mode classifier.';
+  const metaOf = (f: string) => json(f).filter((m) => m.type === 'user' && Array.isArray(m.tool_result_meta)).flatMap((m) => m.tool_result_meta);
+
+  it.each(['real-auto-denied.jsonl', 'real-auto-denied-repeated.jsonl'])('%s: every line parses without throwing; unknown events are logged and ignored', (f) => {
+    const logs: string[] = [];
+    let unknowns = 0;
+    for (const [i, line] of lines(f).entries()) {
+      let parsed: ReturnType<typeof parseLine> | undefined;
+      expect(() => (parsed = parseLine(line, (m) => logs.push(m))), `${f} line ${i + 1}`).not.toThrow();
+      for (const [j, d] of parsed!.events.entries()) expect(AgentEventSchema.safeParse({ ...d, agentId: 'a', seq: j, ts: 0 }).success, `${f} line ${i + 1}`).toBe(true);
+      unknowns += parsed!.events.filter((e) => e.type === 'unknown').length;
+    }
+    // Each unknown event is logged once, and nothing else is.
+    expect(logs.filter((m) => m.startsWith('unknown CLI event'))).toHaveLength(unknowns);
+    expect(parseTranscript(readFileSync(join(FIXTURES, f), 'utf8')).filter((e) => e.type === 'result').length).toBeGreaterThan(0);
+  });
+
+  it('one block: an is_error tool_result with the classifier text, listed in permission_denials; the turn ends normally', () => {
+    const f = 'real-auto-denied.jsonl';
+    const init = json(f).find((m) => m.type === 'system' && m.subtype === 'init')!;
+    expect(init).toMatchObject({ permissionMode: 'auto', claude_code_version: '2.1.333' });
+    const ev = parseTranscript(readFileSync(join(FIXTURES, f), 'utf8'));
+    const blocked = ev.filter((e): e is Extract<typeof e, { type: 'tool-result' }> => e.type === 'tool-result' && e.isError);
+    expect(blocked).toHaveLength(1);
+    expect(blocked[0]!.content.startsWith(AUTO_TEXT)).toBe(true);
+    expect(blocked[0]!.content).toContain('Reason: [Undermining Oversight]');
+    expect(metaOf(f).find((m) => m.id === blocked[0]!.toolUseId)).toEqual({ id: blocked[0]!.toolUseId, non_execution_kind: 'automode-blocked', permission_decision: { decision: 'reject', source: 'config', reason_type: 'classifier' } });
+    const res = json(f).filter((m) => m.type === 'result');
+    expect(res).toHaveLength(1);
+    expect(res[0]).toMatchObject({ subtype: 'success', is_error: false, stop_reason: 'end_turn', terminal_reason: 'completed' });
+    expect(res[0]!.permission_denials.map((d: { tool_use_id: string }) => d.tool_use_id)).toEqual([blocked[0]!.toolUseId]);
+    // No system event marks the block, and the prompt tool was never called.
+    expect(json(f).filter((m) => m.type === 'system').map((m) => m.subtype).filter((s) => !['init', 'status', 'thinking_tokens'].includes(s))).toEqual([]);
+  });
+
+  it('several blocks: three classifier blocks, then the CLI hands the next blocked commands to the prompt tool; a rule deny looks different', () => {
+    const f = 'real-auto-denied-repeated.jsonl';
+    const meta = metaOf(f).filter((m) => m.permission_decision?.decision === 'reject');
+    expect(meta.map((m) => m.non_execution_kind)).toEqual(['automode-blocked', 'automode-blocked', 'automode-blocked', 'permission-rule', 'permission-rule', 'permission-rule']);
+    // Steps 5 and 6: the prompt tool answered deny; the CLI records it as the user's reject.
+    expect(meta.slice(3, 5).map((m) => m.permission_decision)).toEqual([{ decision: 'reject', source: 'user_reject' }, { decision: 'reject', source: 'user_reject' }]);
+    // The --disallowedTools rule deny (turn 3).
+    expect(meta[5]!.permission_decision).toEqual({ decision: 'reject', source: 'config', reason_type: 'subcommandResults' });
+    const calls = lines('real-auto-denied-repeated-prompt-calls.jsonl').map((l) => JSON.parse(l)).filter((c) => c.call === 'permission_prompt');
+    expect(calls.map((c) => c.args.tool_use_id)).toEqual(meta.slice(3, 5).map((m) => m.id));
+    expect(calls.map((c) => c.args.tool_name)).toEqual(['Bash', 'Bash']);
+    const ev = parseTranscript(readFileSync(join(FIXTURES, f), 'utf8'));
+    const text = (id: string) => ev.find((e): e is Extract<typeof e, { type: 'tool-result' }> => e.type === 'tool-result' && e.toolUseId === id)!.content;
+    expect(meta.slice(0, 3).every((m) => text(m.id).startsWith(AUTO_TEXT))).toBe(true);
+    expect(meta.slice(3, 5).map((m) => text(m.id))).toEqual(['Denied by the recording prompt server', 'Denied by the recording prompt server']);
+    expect(text(meta[5]!.id)).toMatch(/^Permission to use Bash with command .*git tag v1 has been denied\.$/);
+    // Every turn ends normally; the session goes on (turn 2 replies, turn 3 runs). Each result lists its own denials.
+    const res = json(f).filter((m) => m.type === 'result');
+    expect(res.map((r) => [r.subtype, r.is_error, r.terminal_reason])).toEqual([['success', false, 'completed'], ['success', false, 'completed'], ['success', false, 'completed']]);
+    expect(res.map((r) => r.permission_denials.length)).toEqual([5, 0, 1]);
+    expect(res[1]!.result).toBe('still-here');
+  });
 });

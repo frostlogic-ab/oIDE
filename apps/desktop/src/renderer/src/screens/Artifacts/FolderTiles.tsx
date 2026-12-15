@@ -70,7 +70,8 @@ interface FolderTileProps {
   count: number;
   selected: boolean;
   renaming: boolean;
-  onSelect: () => void;
+  /** A click (with its Ctrl/Cmd and Shift keys, for selecting several), or a right-click or the Menu key (none). */
+  onSelect: (e?: { ctrlKey: boolean; metaKey: boolean; shiftKey: boolean }) => void;
   onOpen: () => void;
   /** Save a new name: resolves to why it was refused, or null once saved (or unchanged). */
   onRename: (name: string) => Promise<string | null>;
@@ -87,9 +88,12 @@ interface FolderTileProps {
   drop?: DropTarget;
 }
 
-const TILE = 'flex items-center gap-3 h-[60px] px-3 rounded-xl border bg-card text-left text-ink box-border';
+const TILE = 'flex items-center gap-3 h-[60px] px-3 rounded-xl border text-left text-ink box-border';
 
-/** A folder: double-click or Enter opens it; a click selects it; F2 renames, Delete asks to delete, right-click has the rest. */
+/**
+ * A folder: double-click or Enter opens it; a click selects it (Ctrl/Cmd and Shift select several); F2 renames, Delete
+ * asks to delete, right-click has the rest.
+ */
 export function FolderTile({ folder, count, selected, renaming, onSelect, onOpen, onRename, onCancelRename, menu, onRenameKey, onDeleteKey, drag, drop }: FolderTileProps) {
   const ref = useRef<HTMLButtonElement>(null);
   // Back on the tile once a rename ends, so the keyboard stays where it was.
@@ -113,7 +117,7 @@ export function FolderTile({ folder, count, selected, renaming, onSelect, onOpen
 
   if (renaming) {
     return (
-      <div className={cn(TILE, 'border-accent')} data-folder-id={folder.id}>
+      <div className={cn(TILE, 'border-accent bg-card')} data-folder-id={folder.id}>
         <Icon name="folder" size={22} className="text-ink-3 shrink-0" />
         <FolderNameField name={folder.name} onSave={onRename} onCancel={onCancelRename} />
       </div>
@@ -124,9 +128,10 @@ export function FolderTile({ folder, count, selected, renaming, onSelect, onOpen
       ref={ref}
       type="button"
       aria-pressed={selected}
+      aria-selected={selected}
       aria-label={`${folder.name}, folder, ${artifactCount(count)}`}
       data-folder-id={folder.id}
-      onClick={onSelect}
+      onClick={(e) => onSelect(e)}
       onDoubleClick={onOpen}
       onContextMenu={(e) => {
         // The grid's own menu (New artifact…, New folder) is for empty space only.
@@ -150,7 +155,7 @@ export function FolderTile({ folder, count, selected, renaming, onSelect, onOpen
       }}
       {...drag}
       {...drop?.props}
-      className={cn(TILE, selected ? 'border-accent' : 'border-line-2 hover:border-line-hover', drop?.over && DROP_OVER)}
+      className={cn(TILE, selected ? 'border-accent bg-selected' : 'border-line-2 bg-card hover:border-line-hover', drop?.over && DROP_OVER)}
     >
       {label}
     </button>

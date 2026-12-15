@@ -3,7 +3,7 @@ import { rmdir } from 'node:fs/promises';
 import { extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { AGY_DEFAULT_MODEL, CODEX_DEFAULT_MODEL, type AgentDriver, type detectAntigravity, type detectCodex } from '@oide/agent-core';
-import { Git, WorktreeManager, changedFiles as gitChangedFiles, commit as gitCommit, diffSince as gitDiffSince, isInside, mergedInOnly, onlyBaseMergedIn, resolvedBaseMerge, resolveTool, samePath, setRepoTrustResolver, status as gitStatus, worktreeFingerprint, type GhCli } from '@oide/git';
+import { Git, WorktreeManager, baseMergedInFiles, changedFiles as gitChangedFiles, commit as gitCommit, diffSince as gitDiffSince, isInside, mergedInOnly, onlyBaseMergedIn, resolvedBaseMerge, resolveTool, samePath, setRepoTrustResolver, status as gitStatus, worktreeFingerprint, type GhCli } from '@oide/git';
 import { ArtifactWriteConflict, OideMcpServer, type ArtifactsBackend as McpArtifactsBackend } from '@oide/mcp-server';
 import { z } from 'zod';
 import { forgeAutoMergeOn, landingModeOf, migrateLandingModes, appVersionValue, FLOW_CHECKS_HASH_LENGTH, shortCliVersion, BOARD_OIDE_AUTHOR, BOARD_OIDE_AUTHOR_NAME, BoardPlanError, boardDesignLinkActions, boardOpsArea, checkPlanningOps, planProposal, type ProposalPlan, type ProposedBy, type BoardPlanRefusal, countBucket, durationBucket, landingTotalMs, DEFAULT_ACCOUNT, newAgentAccountId, reachCommands, parseBoard, PERMISSION_MODE_LABELS, autopilotAccountText, providerOf, resolveModel, serializeBoard, takesRunningSlot, type AgentArtifactFileInput, type ArtifactMeta, type BoardOp, type AgentProvider, type ModelStrategy, type PermissionMode } from '@oide/protocol';
@@ -1844,6 +1844,12 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
       if (!s?.worktreePath || !s.baseRef || !existsSync(s.worktreePath)) return false;
       // The local branch too: local landing merges main as it is on this machine (ahead of origin without push).
       return onlyBaseMergedIn(s.worktreePath, { fromTree: from, currentTree: now, base: s.baseRef.replace(/^origin\//, '') });
+    },
+    // Local landing's recheck: the files each side of that clean merge changed (the related tests run for them).
+    mergedMainFiles: async (id, from, now) => {
+      const s = agents.supervisor.get(id);
+      if (!s?.worktreePath || !s.baseRef || !existsSync(s.worktreePath)) return undefined;
+      return baseMergedInFiles(s.worktreePath, { fromTree: from, currentTree: now, base: s.baseRef.replace(/^origin\//, '') });
     },
     // Card comments: Verified again with only main merged in since (conflicts resolved or not) is one line.
     // The fingerprint each agent was last Verified on, across a restart (merge-only needs it after a person's message).

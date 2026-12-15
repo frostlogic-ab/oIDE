@@ -346,8 +346,9 @@ describe('warm worktrees', { timeout: 120_000 }, () => {
     const clock = { now: Date.now() };
     const h = await harness({ autopilotNow: () => clock.now });
     const { p } = await project(h, { agents: { maxRunning: 1 } });
-    // The builder asks before running a command: it holds the slot until it is answered.
-    await h.call('settings.update', { patch: { claude: { extraFlags: '--fake-scenario permission' } } });
+    // The builder waits on the person: in Auto (Autopilot) that is a command the classifier blocks past its
+    // third block, which the CLI then leaves to the person (real-auto-denied-repeated.jsonl). It holds the slot.
+    await h.call('settings.update', { patch: { claude: { extraFlags: '--fake-scenario auto-denials' } } });
     const board = await h.call('artifacts.create', { title: 'Backlog', kind: 'board', projectId: p.id, location: 'app-data' });
     await h.call('artifacts.boardApply', { id: board.id, ops: ['One', 'Two', 'Three'].map((title) => ({ op: 'add_card' as const, title, column: 'Approved', body: 'hi' })) });
     await h.call('autopilot.setEnabled', { boardId: board.id, enabled: true });

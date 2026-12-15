@@ -22,7 +22,7 @@ export const STOPPABLE: ReadonlySet<AgentStatus> = new Set<AgentStatus>(['runnin
 export const RERUNNABLE: ReadonlySet<AgentStatus> = new Set<AgentStatus>(['error', 'stopped']);
 
 /** The surfaces an agent menu opens on (a subset of the `context_menu_opened` surfaces). */
-export type AgentMenuSurface = Extract<ContextMenuSurface, 'wall_tile'>;
+export type AgentMenuSurface = Extract<ContextMenuSurface, 'wall_tile' | 'wall_sidebar_agent' | 'focus_agent_list' | 'wall_archived'>;
 
 export interface AgentMenuOptions {
   surface: AgentMenuSurface;
@@ -104,9 +104,10 @@ export function agentMenuItems(agent: AgentSummary, { surface, archive }: AgentM
   }
   if (STOPPABLE.has(agent.status)) items.push({ id: 'stop', label: 'Stop', icon: 'stop', danger: true, onSelect: () => void stopAgent(agent.id) });
   if (agent.status !== 'queued' && agent.status !== 'starting') {
-    // The Wall asks first, like the tile's context ring; elsewhere /compact goes straight out.
-    const compact = surface === 'wall_tile' ? () => useWall.getState().openCompact(agent.id) : () => void compactAgent(agent.id, agent.title);
-    items.push({ id: 'compact', label: surface === 'wall_tile' ? 'Compact…' : 'Compact', icon: 'collapse-all', onSelect: compact });
+    // The Wall (its tiles and sidebar rows) asks first, like the tile's context ring; elsewhere /compact goes straight out.
+    const asks = surface === 'wall_tile' || surface === 'wall_sidebar_agent';
+    const compact = asks ? () => useWall.getState().openCompact(agent.id) : () => void compactAgent(agent.id, agent.title);
+    items.push({ id: 'compact', label: asks ? 'Compact…' : 'Compact', icon: 'collapse-all', onSelect: compact });
   }
   if (canOpenPr(agent)) items.push({ id: 'open-pr', label: 'Open pull request', icon: 'arrow-up', onSelect: () => void openPullRequest(agent.id) });
   if (RERUNNABLE.has(agent.status)) items.push({ id: 'run-again', label: 'Run again', icon: 'refresh', title: 'Start a new agent with this goal', onSelect: () => void runAgain(agent.id) });
