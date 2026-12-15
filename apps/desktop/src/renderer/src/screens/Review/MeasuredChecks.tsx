@@ -261,7 +261,8 @@ function carriedNote(c: NonNullable<ChecksRunCheck['carried']>): string {
 /**
  * One check of the run: icon, name, result detail and duration; View output for finished ones. A check
  * the gate ran a second time shows both outputs (first try, then rerun); a flaky one has a Flaky chip. A check a
- * fix round carried says "Passed in round N, not run again" beside that run's duration, and its output is that run's.
+ * fix round carried says "Passed in round N, not run again" beside that run's duration, and its output is that run's. A
+ * check that ran only its related tests on a recheck after main was merged in says "14 related files (main merged in)".
  */
 function RunRow({ agentId, check: c }: { agentId: string; check: ChecksRunCheck }) {
   const [output, setOutput] = useState<{ state: 'loading' } | { state: 'error'; message: string } | ({ state: 'ok'; first?: Output } & Output) | null>(null);
@@ -269,6 +270,7 @@ function RunRow({ agentId, check: c }: { agentId: string; check: ChecksRunCheck 
   const detail = [
     c.status === 'pending' ? 'waiting' : c.status === 'running' ? (c.firstTry ? undefined : 'running…') : c.status === 'timed-out' ? 'timed out' : c.status === 'cancelled' ? 'cancelled' : undefined,
     rerunNote(c),
+    c.related?.why === 'merged-in' ? `${c.related.files} related ${c.related.files === 1 ? 'file' : 'files'} (main merged in)` : undefined,
     c.status === 'failed' && c.exitCode !== undefined ? `exit code ${c.exitCode}` : undefined,
     c.durationMs !== undefined && c.status !== 'running' && c.status !== 'pending' && !c.carried ? formatDuration(c.durationMs) : undefined,
   ].filter(Boolean);

@@ -111,12 +111,14 @@ export async function runCheckFiles(run: typeof runShellCommand, cwd: string, c:
 
 /**
  * A check on some changed files only (its `relatedFiles.command`, `{files}` replaced by `list`), in one run within its
- * timeout. The output starts with what it ran on, so Review says why it was not the whole check.
+ * timeout. The output starts with what it ran on, so Review says why it was not the whole check. `why`: `merged-in` for
+ * local landing's recheck after main merged in cleanly (the files either side changed).
  */
-export async function runRelatedFiles(run: typeof runShellCommand, cwd: string, c: ProjectCheck, template: string, list: readonly string[], outer: AbortSignal): Promise<CheckRunResult> {
+export async function runRelatedFiles(run: typeof runShellCommand, cwd: string, c: ProjectCheck, template: string, list: readonly string[], outer: AbortSignal, why: 'delta' | 'merged-in' = 'delta'): Promise<CheckRunResult> {
   const tail = new Tail(CHECK_OUTPUT_MAX_BYTES + 16 * 1024);
   const shown = list.slice(0, 20).join(', ') + (list.length > 20 ? `, and ${list.length - 20} more` : '');
-  tail.push(`[oIDE] Running only on the ${list.length} file${list.length === 1 ? '' : 's'} changed since the checks last passed: ${shown}\n`);
+  const since = why === 'merged-in' ? 'either side changed (main was merged in cleanly since this work was Verified)' : 'changed since the checks last passed';
+  tail.push(`[oIDE] Running only on the ${list.length} file${list.length === 1 ? '' : 's'} ${since}: ${shown}\n`);
   return runCheckCommand(run, cwd, relatedCommand(template, list), c.timeoutSec, outer, { tail });
 }
 

@@ -8,6 +8,7 @@ import { oideFilePath, parseOideFile, writeOideFile } from '@oide/store';
 import { IpcError } from '../ipc/router.js';
 import { addSample, classifyFailure, failingTestFiles, fastCheckIds, isFastCheck, typicalMs, type FailedCheck } from './check-failures.js';
 import { filesToRerun, relatedFilesOf } from './check-report.js';
+import { relatedScope, type RelatedSides } from './checks-related.js';
 import type { CheckedTree } from './checked-trees.js';
 import { typicalSetup } from './setup-times.js';
 import { isDocFile, readsDocs, type DeltaSince, type RunPoint, type WholeListWhy } from './checks-carry.js';
@@ -76,6 +77,10 @@ import type { GateBatchPlan } from './gate-batch-plan.js';
  *   with this list runs only what the files changed since affect (`deltaSince`): prose only, the checks that read prose
  *   (the others `carried` with `unaffected`); code, every check, a slow one with `relatedFiles` on those files only
  *   (`related`). A lockfile, `.oide/setup`, the list or a config file: the whole list. It runs alone too (`'delta-round'`).
+ * - Local landing's recheck (wiki verification.md › Local landing, checks-related.ts): a gate run on Verified work whose
+ *   only change since is main merged in cleanly (`related`, the files either side changed) runs each check with
+ *   `relatedFiles` on those files only, the others whole (`carry.kind: 'merged-in'`, nothing carried). Alone too
+ *   (`'related'`), never a whole-list answer. Too many files, a lockfile, the setup, the list or a config file: the whole list.
  * - A check's typical duration (the median of its last passing runs) is kept per project in local state.
  * - A run is cancelled when the agent starts working again, is stopped, archived or removed, and on
  *   quit. Output (the last 64 KB, ANSI codes stripped) is kept in files, read on demand; it is
@@ -366,9 +371,10 @@ interface Entry {
   carry?: {
     hash: string;
     rows: Map<string, ChecksRunCheck>;
-    /** A delta round (after a review send-back or a conflict round): the checks that run on these changed files only. */
+    /** A delta round (after a review send-back or a conflict round), or local landing's recheck: the checks that run on these changed files only. */
     related?: Map<string, string[]>;
-    kind?: 'delta';
+    /** `merged-in`: local landing's recheck after main merged in cleanly (no row is carried). */
+    kind?: 'delta' | 'merged-in';
   };
   done: Promise<void>;
   resolveDone: () => void;
@@ -629,7 +635,7 @@ export class ChecksService {
       // A fix round's carried passes are of the list it was planned with: another list runs whole (and may be batched).
       if (e.carry && e.carry.hash !== list.hash) {
         delete e.carry;
-        if (e.alone === 'fix-round' || e.alone === 'delta-round') delete e.alone;
+        if (e.alone === 'fix-round' || e.alone === 'delta-round' || e.alone === 'related') delete e.alone;
       }
       const { waiting, waitingUntil, ...rest } = e.run;
       if (!list.accepted) e.heldSince ??= this.now();
@@ -717,7 +723,7 @@ export class ChecksService {
    * `delta`: a resubmit after a review send-back or a conflict round in round `round`: run only what the change since the
    * checks last passed can affect, when that is safe (`deltaOf`).
    */
-  async run(agentId: string, trigger: ChecksRun['trigger'], opts: { rerunFailed?: boolean; onlyFailed?: { round: number }; delta?: { round: number } } = {}): Promise<void> {
+  async run(agentId: string, trigger: ChecksRun['trigger'], opts: { rerunFailed?: boolean; onlyFailed?: { round: number }; delta?: { round: number }; related?: RelatedSides } = {}): Promise<void> {
     const gate = trigger === 'submit' && opts.rerunFailed !== undefined;
     // A cancelled run that has not ended yet (the gate batch it was in stops first, which takes git work): the new run
     // waits for it instead of being refused, so a quick submit after a person's message is checked, not `checks-missing`.
@@ -752,6 +758,7 @@ export class ChecksService {
       if (!plan.list.accepted) throw new IpcError("This project's checks changed. Accept them before they run.", 'forbidden');
       if (opts.onlyFailed) carry = await this.carryOf(agentId, plan, prev, opts.onlyFailed.round);
       else if (opts.delta && gate) carry = await this.deltaOf(agentId, plan, prev, opts.delta.round);
+      else if (opts.related && gate) carry = await this.mergedInOf(agentId, plan, opts.related);
     } finally {
       this.preparing.delete(agentId);
     }
@@ -769,7 +776,7 @@ export class ChecksService {
       queuedAt: this.now(),
       gate,
       // A fix round or a delta round checks only some of the list: never stacked into a whole-list gate batch.
-      ...(failedBatch ? { alone: 'failed' } : carry ? { alone: carry.kind === 'delta' ? 'delta-round' : 'fix-round' } : {}),
+      ...(failedBatch ? { alone: 'failed' } : carry ? { alone: carry.kind === 'delta' ? 'delta-round' : carry.kind === 'merged-in' ? 'related' : 'fix-round' } : {}),
       ...(carry ? { carry } : {}),
       done,
       resolveDone,
@@ -804,7 +811,7 @@ export class ChecksService {
     for (const c of plan.checks) {
       const r = before.get(c.id);
       // Only a pass on the first try: a flaky check (failed, then passed) runs again.
-      if (r?.status !== 'passed' || r.firstTry || r.rerunFiles) continue;
+      if (r?.status !== 'passed' || r.firstTry || r.rerunFiles || r.related) continue;
       rows.set(c.id, { id: c.id, name: c.name, status: 'passed', ...(r.durationMs !== undefined ? { durationMs: r.durationMs } : {}), carried: r.carried ?? { round: Math.min(99, Math.max(1, round)), at } });
     }
     if (!rows.size || rows.size >= plan.checks.length) return why('nothing-to-carry');
@@ -813,6 +820,29 @@ export class ChecksService {
     const changed = await carry.wholeListWhy(plan.cwd, { tree: prev.fingerprint, head }, now).catch((): WholeListWhy => 'unknown');
     if (changed) return why(changed);
     return { hash: plan.list.hash, rows };
+  }
+
+  /**
+   * Local landing's recheck (checks-related.ts): Verified work whose only change since is main merged in cleanly. Each
+   * check with `relatedFiles` runs on the files either side changed (`sides`) only; nothing is carried, the others run
+   * whole. Undefined (the whole list runs) when no check declares it, or that is not safe.
+   */
+  private async mergedInOf(agentId: string, plan: Plan, sides: RelatedSides): Promise<Entry['carry']> {
+    if (!plan.checks.some((c) => c.relatedFiles)) return undefined;
+    const scope = relatedScope(sides);
+    if ('whole' in scope) {
+      this.o.log?.debug('main merged in: every check runs whole', agentId, scope.whole);
+      return undefined;
+    }
+    const related = new Map<string, string[]>();
+    for (const c of plan.checks) {
+      if (!c.relatedFiles) continue;
+      const files = await relatedFilesOf(plan.cwd, scope.files, c.relatedFiles.command).catch(() => undefined);
+      if (files) related.set(c.id, files);
+      else this.o.log?.debug('main merged in: a check runs in full (its changed files do not fit a line)', agentId);
+    }
+    if (!related.size) return undefined;
+    return { hash: plan.list.hash, rows: new Map(), kind: 'merged-in', related };
   }
 
   /**
@@ -1559,11 +1589,12 @@ export class ChecksService {
       const c = plan.checks[i]!;
       if (ctrl.signal.aborted) break;
       if (carried?.has(c.id)) continue;
-      // A delta round: this check runs on the files changed since the checks last passed only.
+      // A delta round, or local landing's recheck after main merged in: this check runs on those changed files only.
       const rel = c.relatedFiles ? e.carry?.related?.get(c.id) : undefined;
-      const relRow = rel ? { related: { files: rel.length, why: 'delta' as const } } : {};
+      const why = e.carry?.kind === 'merged-in' ? ('merged-in' as const) : ('delta' as const);
+      const relRow = rel ? { related: { files: rel.length, why } } : {};
       this.setCheck(e, i, { status: 'running', ...relRow });
-      const r = rel && c.relatedFiles ? await runRelatedFiles(this.runCommand, plan.cwd, c, c.relatedFiles.command, rel, ctrl.signal) : await runCheckCommand(this.runCommand, plan.cwd, c.command, c.timeoutSec, ctrl.signal);
+      const r = rel && c.relatedFiles ? await runRelatedFiles(this.runCommand, plan.cwd, c, c.relatedFiles.command, rel, ctrl.signal, why) : await runCheckCommand(this.runCommand, plan.cwd, c.command, c.timeoutSec, ctrl.signal);
       await this.writeOutput(agentId, c.id, r);
       this.setCheck(e, i, { status: r.status, durationMs: r.durationMs, ...(r.exitCode !== undefined ? { exitCode: r.exitCode } : {}), ...relRow });
       if (c.rerunFiles && reports.has(i) && r.status === 'failed') {

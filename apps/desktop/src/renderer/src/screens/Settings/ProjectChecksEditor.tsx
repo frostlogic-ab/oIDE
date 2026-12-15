@@ -21,6 +21,8 @@ interface Draft {
   /** `rerunFiles` (wiki verification.md › Rerun only the failing test files): both empty means none. */
   rerunCommand: string;
   rerunReport: string;
+  /** Kept as on disk: the editor has no field for it (related tests only after main was merged in, wiki verification.md › Local landing). */
+  relatedFiles?: ProjectCheck['relatedFiles'];
 }
 
 const L = PROJECT_CHECK_LIMITS;
@@ -33,6 +35,7 @@ const toDraft = (c: ProjectCheck): Draft => ({
   timeout: String(c.timeoutSec),
   rerunCommand: c.rerunFiles?.command ?? '',
   rerunReport: c.rerunFiles?.report ?? '',
+  ...(c.relatedFiles ? { relatedFiles: c.relatedFiles } : {}),
 });
 
 /** The draft's rerun of failing test files, or none when both fields are empty. */
@@ -63,7 +66,7 @@ function toChecks(drafts: Draft[]): ProjectCheck[] {
       id = checkIdFromName(d.name, taken);
       taken.add(id);
     }
-    return { id, name: d.name.trim(), command: d.command, timeoutSec: Number(d.timeout), ...(hasRerun(d) ? { rerunFiles: { command: d.rerunCommand, report: d.rerunReport } } : {}) };
+    return { id, name: d.name.trim(), command: d.command, timeoutSec: Number(d.timeout), ...(hasRerun(d) ? { rerunFiles: { command: d.rerunCommand, report: d.rerunReport } } : {}), ...(d.relatedFiles ? { relatedFiles: d.relatedFiles } : {}) };
   });
 }
 
