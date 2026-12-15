@@ -635,9 +635,17 @@ verdict records `criteriaChanged` (the card changed since the builder received i
    (`byBuilder` / `byReviewer`).
 2. The reviewer reads (`review_diff`, then Read, Grep, Glob, or agy's `read_file`) and calls `submit_verdict`. Main checks the
    caller against `reviewOf` on every call; a second verdict is refused.
-3. The review ends and the reviewer is archived (reason `completed`) with its worktree and branch
-   deleted; its transcript stays in Archived. That happens when the reviewer ends its turn after the
-   verdict, or 60 s after the verdict if it keeps going.
+3. An accepted verdict ends the review at once: the gate hears it (`onEnded`) while the reviewer still
+   holds its running slot, and goes on (Verified, or the send-back) without waiting for the reviewer's
+   closing words. A failed verdict's send-back then reaches the builder while the reviewer still runs, so
+   under a full Max running the builder is queued (Autopilot holds while anyone is queued) and gets the
+   reviewer's slot when it frees. The reviewer is archived (reason `completed`) with its worktree and branch
+   deleted, its transcript kept in Archived, 2 s after the verdict (`archiveAfterMs`, so the tool's answer
+   reaches the transcript) and once the gate acted on it (the listener's promise), or as soon as it ends its
+   turn; 60 s after the verdict at the latest (`cleanupAfterMs`, the backstop). A verdict refused (criteria
+   or design unanswered) ends nothing. A review asked for meanwhile (the gate's `verdictCounts` asks at once
+   when the verdict judged other work) is not refused as "already running": `ReviewerService.start` waits
+   for the earlier reviewer to be archived, then runs.
 4. A reviewer that ends its turn with no verdict gets one nudge (`NUDGE`); a second end is
    `no_verdict` and a warning toast "The review of … ended without a verdict."
 5. A message to the builder, or Stop on either agent, cancels the review (nothing recorded unless a
@@ -790,8 +798,42 @@ change anyway, waited Verified, conflicted at landing and went round again.
   and the debug log notes it.
 - Work that does not land on its own (landing Manual, or no Autopilot) has no pre-flight.
 
-Telemetry: `gate_preflight { outcome: clean | behind_clean | conflicts_sent | kept_both | error }` once per pass that
-looked ([telemetry](telemetry.md)).
+**Again when main moves.** With many runs waiting in the checks queue, main moves often while a pass waits or runs.
+Looking only at the start, a branch that started to conflict meanwhile paid for its whole run (and often a reviewer
+turn), ended Verified, conflicted at landing and ran the whole list again after its conflict round, while holding a
+slot others waited for. So the pre-flight looks again, for work that lands on its own, when:
+
+- **Main moved** (`GitService` `onBaseMoved`: a landing, a fetch, pull or push moved a branch agents land on;
+  `VerificationService.noteBaseMoved`). After a quiet time (`MAIN_MOVED_DEBOUNCE_MS`, 5 s: two landings seconds apart are
+  one look; moves that keep coming put it off at most `MAIN_MOVED_MAX_WAIT_MS`, 15 s after the first), every gated agent of that project whose pass waits in the queue, runs its checks or is with the reviewer is
+  looked at, one after another (never one `merge-tree` per agent at once). Each look first reads the head of what the
+  branch lands on (`GitService.landingSha`, cheap): when it is the head the pass already saw (`Gate.mainAt`; another ref
+  moved), it ends there.
+- **A queued run is about to take a slot** (`ChecksService` `beforeStart` → `VerificationService.beforeChecksStart`),
+  when what it lands on moved since the pass looked (a move the event missed, or one still in its quiet time). Only the
+  runs that take a free slot are looked at, one after another, and the slot is held for them meanwhile: no other run
+  takes it, and they start in it once the look settles (a run the gate cancelled gives it back).
+
+What a look finds:
+
+- **Clean, or behind but clean**: nothing changes; the run goes on.
+- **Conflicts that keeping both sides resolves** (`GitService.preflightKeepsBoth`, read-only: `keepBothWouldResolve` asks
+  `git merge-tree` and `git merge-file` on the blobs, the worktree is not touched while the checks may run there): the run
+  goes on; landing keeps both, as before.
+- **Other conflicts**: "Conflicts with main" is set from the prediction first (`GitService.markPreflightConflicts`,
+  nothing merged; when that fails, the run goes on). Then the pass stops. Its checks run is cancelled (`ChecksService.cancel`: a queued run leaves the queue
+  without starting; a running one is aborted; one in a gate batch leaves it, and the batch's other members go back to the
+  front of the queue to be batched again without it, as when a member changes). It is not a person's cancel: no
+  hand-over, no retry on the machine's account; the gate's token moves on, so the aborted run's end cannot finish the
+  pass. An early reviewer or the reviewer stops. Then, exactly as at the start of a pass, the conflicts go to the agent
+  as this gate's round (`fixing: conflicts`, `CONFLICTS_NOTE`,
+  counted against `maxRounds`, `mayAsk`). The card gets one line: "Main moved and this now conflicts with it: checks
+  stopped, conflicts sent to the agent" ("review stopped" when the reviewer was on it).
+- **The look cannot tell**: the run goes on (`error`).
+
+Telemetry: `gate_preflight { outcome: clean | behind_clean | conflicts_sent | kept_both | error, when: start | main_moved |
+dequeue, stopped?: queued | running | none }`, once per look ([telemetry](telemetry.md)). `stopped` is on a
+`conflicts_sent` after main moved, so Usage can count the check minutes a stopped run saved.
 
 ### What the builder is told: the gate runs the checks, not the builder
 
@@ -803,7 +845,7 @@ asked it to), then the gate ran the same commands. The gate's run is the one tha
   agent (a resume too), whether its submit will be checked by oIDE: gate checks on (Settings › Agents),
   the project trusted, `.oide/checks.json` declares at least one check, the list is accepted on this
   machine, and the agent works in its own worktree (not the project folder, not an artifact folder). It
-  returns the declared checks (id, name, command) from the main checkout's accepted list (or the
+  returns the declared checks (id, name, command, and `fast` for a quick one) from the main checkout's accepted list (or the
   default branch's), never the worktree copy; [] otherwise. Reviewers, planners and artifact agents never ask.
 - **The contract** (`gateChecksContract` in `packages/agent-core/src/args.ts`, for Claude Code, Antigravity
   and Codex alike, Autopilot starts and ordinary worktree agents alike) then lists the commands and says:
@@ -819,6 +861,18 @@ asked it to), then the gate ran the same commands. The gate's run is the one tha
   `@oide/protocol`) becomes one that says the gate runs the listed checks and only the others are the
   agent's; an edited text keeps the person's words and gains a note that the listed commands are met by
   oIDE's run. Other techniques never change.
+- **Quick checks: the builder runs them first.** Leaving every check to the gate also covered the ones
+  that take seconds, and those fail often ([Fast checks first](#gate-batches)): a type error or a broken
+  wiki link cost a whole gate round (slot wait, send-back, running-slot wait, fix turn, second pass).
+  `gateChecksFor` marks a check `fast: true` when its typical duration on this project is at most 60 s
+  (`fastCheckIds` over `checks:typical:<projectId>`; one with no typical duration yet is not fast). The
+  contract then lists the quick ones apart ("run them yourself right before you submit and fix what they
+  report; oIDE runs them again after the submit") and the rest with the text above (leave them to oIDE,
+  never the whole test suite). "Quality gates must pass" gets the same split, shipped or edited text. No
+  quick check: the text is word for word as before. For oIDE itself: Typecheck, Lint and Wiki lint are
+  quick, Test and Build are not. The gate still runs the whole list after every submit, and a check
+  drifting across 60 s tells no working builder anything (the changed-list note compares names and
+  commands only). No new telemetry: first-pass yield and fix rounds (Usage › Flow) show the effect.
 - **Otherwise unchanged.** Gate checks off, an untrusted project, nothing declared, a list not accepted,
   or no own worktree: no text, and the agent runs its checks as before. The gate itself never changes.
 - **The list changes mid-work.** The agent gets a short note with the new list once a person saved or
@@ -1216,7 +1270,7 @@ run alone: a batch runs the whole list).
   | Input | From |
   | --- | --- |
   | `buildersWorking` | The supervisor's agents of the project on a turn (`starting`, `running`, `needs-permission`), in a worktree of their own; not reviewers, archived agents or agents in the project or an artifact folder. |
-  | `cardsEligible` | `AutopilotService.current()` (what `status()` answers, without a new look): the `eligible` cards of every board with Autopilot on that works in the project, plus its started agents still queued (`running` beyond the builders at work). Only boards whose cards may start soon count: not paused, no hold but `no_slot` (it covers the one start a minute); while main fails, only its fixer. |
+  | `cardsEligible` | `AutopilotService.current()` (what `status()` answers, without a new look): the `eligible` cards of every board with Autopilot on that works in the project, plus its started agents still queued (`running` beyond the builders at work). Only boards whose cards may start soon count: not paused, no hold but `no_slot` (it covers the one start a minute; `gate_reserve`, a slot kept for a gate's next turn, does not count); while main fails, only its fixer. |
   | `agentSlots` | Max running, less the agents running on any account or CLI (`Supervisor.runningCount`), less the cards of **other** projects about to start. The project's cards count only up to this many. So another project's cards never make this one wait; they make its own cards less likely to come soon. |
   | `freeSlots` | Check slots free now (2, or 1 while 2 or more agents are busy, less the runs going). |
   | `typicalRunMs` | The sum of the project's typical check durations (`checks:typical:<projectId>`); unknown until every check has one. |
@@ -1504,7 +1558,8 @@ A **conflict fix** does not wait for the reviewer ([ADR 0036](../../adr/0036-ver
 amendment of 2026-12-02): once the gate's checks passed (or the project declares none) and the reviewer
 step is what is left, `prPush(agentId, 'conflicts')` answers `push`. A conflicting PR blocks its merge
 and its CI, and the reviewer waits for a free slot under Max running, often behind Autopilot's own
-agents, while main moves on. The reviewer still runs; Verified, auto-merge and landing still wait for it.
+agents, while main moves on (with the reviewer on, Autopilot keeps a slot free for work being checked:
+[autopilot › The governor](autopilot.md#the-governor-hard-rule-6), `gate_reserve`). The reviewer still runs; Verified, auto-merge and landing still wait for it.
 CI fixes still wait for Verified. Any fix pushed before Verified is first asked `landing.needsPerson`
 ([human-paths](human-paths.md)): touching paths that always need a person (or a check that cannot answer)
 hands it over with a warning ("…changes paths that always need a person, so oIDE did not push it to
@@ -1666,7 +1721,7 @@ rerun by their failing test files only; `checks_run.carried` the checks a fix ro
 titles, check names, commands, output, findings or paths. `page_captured { outcome, source }` per capture and
 `review_agent_run.evidence` (how many screenshots the reviewer was shown); never a URL, caption or image.
 `review_design_compare_opened { mode }` when a person compares a screenshot with the linked design.
-`gate_preflight { outcome }` per pass of work that lands on its own ([pre-flight](#pre-flight-conflicts-with-main-before-the-checks)).
+`gate_preflight { outcome, when, stopped? }` per look of work that lands on its own ([pre-flight](#pre-flight-conflicts-with-main-before-the-checks)).
 
 ### Flow numbers
 

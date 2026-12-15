@@ -125,14 +125,19 @@ export const SOURCE_CONTROL_EVENTS = {
   gate_preflight: def({
     from: 'main',
     question:
-      'For work that lands on its own, how often is a submitted branch already conflicting with what it lands on when the verification gate starts (conflicts sent to the agent before any check or reviewer runs, or kept both with no agent turn), how often is it behind but clean, and how often can the pre-flight not tell?',
+      'For work that lands on its own, how often is a submitted branch already conflicting with what it lands on when the verification gate starts (conflicts sent to the agent before any check or reviewer runs, or kept both with no agent turn), how often is it behind but clean, and how often can the pre-flight not tell? And when main moves while the work waits for or runs its checks, how often does it conflict now, and was a queued or a running checks run stopped (the check minutes saved)?',
     props: z.object({
       /**
        * `clean`: current with what it lands on. `behind_clean`: behind, merges cleanly (the checks run as before).
        * `conflicts_sent`: the conflicts went to the agent as the gate's round. `kept_both`: both sides only added
-       * lines, kept both, then the checks ran. `error`: git could not tell (the checks ran as before).
+       * lines, kept both, then the checks ran (after main moved: keeping both would resolve them, left for landing).
+       * `error`: git could not tell (the checks ran as before).
        */
       outcome: z.enum(['clean', 'behind_clean', 'conflicts_sent', 'kept_both', 'error']),
+      /** `start`: at the start of a pass. `main_moved`: main moved while the checks waited, ran or the reviewer was on it. `dequeue`: before a queued run took a slot. */
+      when: z.enum(['start', 'main_moved', 'dequeue']).optional(),
+      /** `conflicts_sent` after main moved: the checks run stopped while `queued` or `running`, or `none` (the reviewer was on it). */
+      stopped: z.enum(['queued', 'running', 'none']).optional(),
     }),
   }),
   branch_kept_current: def({
@@ -143,8 +148,10 @@ export const SOURCE_CONTROL_EVENTS = {
       /**
        * `merged`: main merged in cleanly. `conflicts`: conflicts offered to a person (Ask to resolve).
        * `conflicts_sent`: sent to the agent as a gated round. `conflicts_held`: the send could not happen yet (`reason`).
+       * `left_for_landing`: behind and clean in a Merge into main project, left to the merge queue (no merge, no
+       * re-verify); once per commit of main.
        */
-      outcome: z.enum(['merged', 'conflicts', 'conflicts_sent', 'conflicts_held']),
+      outcome: z.enum(['merged', 'conflicts', 'conflicts_sent', 'conflicts_held', 'left_for_landing']),
       /** The branch has an open pull request (merged with `origin/<base>`). */
       pr: z.boolean(),
       /** Conflicts only: the verification gate sent them to the agent as a round (else Ask to resolve is offered). */

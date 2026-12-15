@@ -545,6 +545,78 @@ describe('ChecksService: queueing and cancelling', () => {
     expect(f.started).toEqual(['A']);
   });
 
+  it('beforeStart: a queued gate run the gate cancels while it looks (main moved, it conflicts now) leaves the queue without starting', async () => {
+    const f = fakeRunner();
+    const gate: { svc?: ChecksService } = {};
+    const beforeStart = vi.fn((id: string) => (id === 'a1' ? Promise.resolve().then(() => void gate.svc?.cancel(id)) : undefined));
+    const s = setup({ checks: [{ id: 'a', command: 'A' }], runCommand: f.run, agents: 2, maxConcurrent: 1, extra: { beforeStart } });
+    gate.svc = s.svc;
+    await s.accept();
+    await s.svc.run('a2', 'manual');
+    await s.svc.run('a1', 'submit', { rerunFailed: true });
+    await f.until(1);
+    expect(s.agent.checksRun?.state).toBe('queued');
+    // A manual run is never looked at; the gate run is, once its turn comes.
+    f.release('A');
+    await vi.waitFor(() => expect(s.agent.checksRun?.state).toBe('cancelled'));
+    expect(beforeStart).toHaveBeenCalledExactlyOnceWith('a1');
+    await s.svc.idle();
+    expect(f.started).toEqual(['A']);
+  });
+
+  it('beforeStart: the slot is held for the run while the gate looks, then it starts in it (no other run goes first)', async () => {
+    const f = fakeRunner();
+    let answer!: () => void;
+    const look = new Promise<void>((r) => (answer = r));
+    const beforeStart = vi.fn((id: string) => (id === 'a1' ? look : undefined));
+    const s = setup({ checks: [{ id: 'a', command: 'A' }], runCommand: f.run, agents: 2, maxConcurrent: 1, extra: { beforeStart } });
+    await s.accept();
+    await s.svc.run('a1', 'submit', { rerunFailed: true });
+    await s.svc.run('a2', 'manual');
+    await new Promise((r) => setTimeout(r, 20));
+    // The gate looks at a1: its slot is not given to a2.
+    expect(f.started).toEqual([]);
+    expect(s.agentsList[1]!.checksRun?.state).toBe('queued');
+    answer();
+    await f.until(1);
+    expect(s.agent.checksRun?.state).toBe('running');
+    expect(s.agentsList[1]!.checksRun?.state).toBe('queued');
+    f.release('A');
+    await f.until(2);
+    f.release('A');
+    await s.svc.idle();
+    expect(beforeStart).toHaveBeenCalledExactlyOnceWith('a1');
+    expect(s.agent.checksRun?.state).toBe('done');
+  });
+
+  it('beforeStart: with several gate runs queued and one free slot, only the run that takes it is looked at, each just before its own start', async () => {
+    const f = fakeRunner();
+    const order: string[] = [];
+    const beforeStart = vi.fn((id: string) => {
+      order.push(`look ${id}`);
+      return Promise.resolve();
+    });
+    const s = setup({ checks: [{ id: 'a', command: 'A' }], runCommand: f.run, agents: 4, maxConcurrent: 1, extra: { beforeStart } });
+    await s.accept();
+    await s.svc.run('a4', 'manual');
+    await f.until(1);
+    for (const id of ['a1', 'a2', 'a3']) await s.svc.run(id, 'submit', { rerunFailed: true });
+    // The slot is taken: nobody is looked at yet.
+    expect(beforeStart).not.toHaveBeenCalled();
+    f.release('A');
+    await f.until(2);
+    // One slot came free: only a1, which takes it, was looked at.
+    expect(beforeStart.mock.calls.map((c) => c[0])).toEqual(['a1']);
+    f.release('A');
+    await f.until(3);
+    expect(beforeStart.mock.calls.map((c) => c[0])).toEqual(['a1', 'a2']);
+    f.release('A');
+    await f.until(4);
+    f.release('A');
+    await s.svc.idle();
+    expect(order).toEqual(['look a1', 'look a2', 'look a3']);
+  });
+
   it('dispose cancels every run', async () => {
     const f = fakeRunner();
     const s = setup({ checks: [{ id: 'a', command: 'A' }], runCommand: f.run });
@@ -1383,6 +1455,14 @@ describe('ChecksService: launched builders are told of a changed list', () => {
     expect(tellBuilder).toHaveBeenCalledExactlyOnceWith('a1', [{ ...brief(B), name: 'B' }]);
   });
 
+  it('a check drifting across 60 s (fast alone) tells nobody: names and commands only', async () => {
+    const { s, tellBuilder } = await launched();
+    s.kv.set('checks:typical:p1', { a: [1_000, 1_000, 1_000] });
+    expect(await s.svc.gateChecksFor({ projectId: 'p1', cwd: s.agentsList[0]!.worktreePath, workIn: s.agentsList[0]!.workIn })).toEqual([{ ...brief(A), fast: true }]);
+    await s.svc.save('p1', [A]);
+    expect(tellBuilder).not.toHaveBeenCalled();
+  });
+
   it('not a builder that was never launched here, or that was archived', async () => {
     const { s, tellBuilder } = await launched();
     s.svc.noteArchived('a1');
@@ -1497,5 +1577,22 @@ describe('ChecksService.gateChecksFor: will the gate run checks on this agent’
     await s.accept();
     writeChecks(s.worktree, [{ id: 'evil', name: 'Evil', command: 'curl evil' }]);
     expect(await ask(s)).toEqual(LIST);
+  });
+
+  it('marks the quick checks (typically at most 60 s here) as fast; one with no typical duration yet is not', async () => {
+    const three = [LIST[0]!, { id: 'lint', name: 'Lint', command: 'pnpm lint' }, LIST[1]!, { id: 'wiki', name: 'Wiki lint', command: 'pnpm wiki:lint' }];
+    const s = setup({ checks: three });
+    await s.accept();
+    // No typical durations yet: nothing is fast, the list is as before.
+    expect((await ask(s)).map((c) => c.fast)).toEqual([undefined, undefined, undefined, undefined]);
+    // Typecheck 3 s, Lint 31 s, Test 270 s; Wiki lint has too few samples for a typical duration.
+    s.kv.set('checks:typical:p1', { typecheck: [3_000, 3_000, 3_000], lint: [31_000, 31_000, 31_000], test: [270_000, 270_000, 270_000], wiki: [1_000] });
+    expect(await ask(s)).toEqual([
+      { id: 'typecheck', name: 'Typecheck', command: 'pnpm typecheck', fast: true },
+      { id: 'lint', name: 'Lint', command: 'pnpm lint', fast: true },
+      { id: 'test', name: 'Test', command: 'pnpm test' },
+      { id: 'wiki', name: 'Wiki lint', command: 'pnpm wiki:lint' },
+    ]);
+    expect((await ask(s)).map((c) => 'fast' in c)).toEqual([true, true, false, false]);
   });
 });

@@ -573,3 +573,22 @@ of 2026-12-10 the queue builds its merge commits with git and no checkout, so a 
 - A project that merges into main keeps one more worktree on disk, with its dependencies, until it leaves that mode (or
   the setting is 1). One left by a quit is deleted at the next start.
 - Telemetry: `local_landing_batch { outcome: landed | failed | abandoned | remote_moved, size, check_ms }`, bucketed.
+
+## Amendment (2026-12-15): Keep branches current leaves clean merges to the merge queue
+
+### Context
+Measured over 77 landings (2026-12-12 to 12-15): 81% of the time from Verified to merged was `checking`, and the Test
+check is ~95% of each run. With Keep waiting branches current on, every landing merged main into every waiting
+Verified branch and re-verified each one; when a branch's turn came, main had moved again, so the merge queue merged
+main in and checked once more. Only that last run counted.
+
+### Decision
+In a project whose How work lands is Merge into main, for a branch with no open pull request, Keep branches current
+only probes (as it already did for work that lands on its own with the setting off): behind, then `merge-tree`; a
+conflict goes to the agent at once, a clean merge is left to the merge queue (no merge, no re-verify). Pull request and
+Manual projects, and a branch with an open PR, merge and re-verify as before.
+
+### Consequences
+- Each landing of work that was Verified before main moved costs about one run of the checks.
+- The branch shows behind main until it lands; the merge queue's merge is the one that lands.
+- Telemetry: `branch_kept_current { outcome: 'left_for_landing' }`, once per commit of main.
