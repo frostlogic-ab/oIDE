@@ -212,7 +212,7 @@ plan faster than its token use explains? IPC
 ### The card
 
 `PerSubscription` in `index.tsx`, drawn by `SubscriptionChart.tsx` (hand-drawn SVG, no chart library), helpers in
-`model.ts` (`subscriptionChart`, `indexed`, `lineSegments`, `resetPositions`, `planWindowName`, `tokensPerHourText`,
+`model.ts` (`subscriptionChart`, `indexed`, `indexAxisMax`, `lineSegments`, `resetPositions`, `planWindowName`, `tokensPerHourText`,
 `burnText`, `subscriptionFootnote`, `windowKind`).
 
 - **Controls**: a **Subscription** picker (the labels main sends: Settings › Accounts names, then Codex and
@@ -223,14 +223,17 @@ plan faster than its token use explains? IPC
   range switch.
 - **One scale, no second axis**: every series is divided by its range average ×100, so 100 (a dashed line) is "as
   usual" for each. Both token series share the tokens average, so the cache-read bar is never taller than the total.
-  The y axis runs 0..`niceMax` of the highest index, never below 100.
+  The y axis runs 0 to a round number at or above the highest index (`indexAxisMax`: `niceMax` with finer steps, 1, 1.5,
+  2, 2.5, 3, 4, 5, 6, 8 × 10^k, so a peak of 204 tops out at 250, not 500, and the bars keep their height), never
+  below 100.
 - **Marks**: per bucket a total tokens/h bar in an accent tint, and in front of it a narrower cache-read bar in the
   accent (a 2px panel ring between them): the tint showing above it is the non-cache tokens. The burn line is the
   status red, 2px, with dots, joined only across consecutive buckets with a reading (`lineSegments`); a bucket
   without one is a gap, never 0. A small tick and "Reset" mark each window reset, placed inside its bucket by time.
-- **Labels** carry the real values, in text inks with a panel halo: tokens/h at the bar foot (`14.2M tok/h`) and
-  burn above the dot (`0.85%/h`), only when a column is wide enough (7 days and the year's weeks; in 30 days the
-  tooltip and table carry them). Hover or keyboard focus on a column shows a tooltip with all its values and active
+- **Labels** carry the real values: tokens/h in the cache-read bar's foot, dark on the accent (`14.2M tok/h`, on two
+  lines in the year's narrower weeks, left out where the bar is too small), and burn above the dot (`0.85%/h`, text
+  ink with a panel halo); only when a column is wide enough (7 days and the year's weeks; in 30 days the tooltip and
+  table carry them). Hover or keyboard focus on a column shows a tooltip with all its values and active
   hours.
 - **Legend** (total, cache read, `<Window> quota burn per hour`, the range average) and a **footnote** with the
   averages (`index: range average = 100; tokens 15.3M/h, burn 0.69%/h`), plus "Per-subscription history covers the

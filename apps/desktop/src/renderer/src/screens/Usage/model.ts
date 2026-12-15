@@ -440,6 +440,17 @@ export function resetPositions(buckets: ReadonlyArray<Pick<SubscriptionBucket, '
   return out;
 }
 
+/**
+ * Top of the indexed axis: like `niceMax` with finer round steps (1, 1.5, 2, 2.5, 3, 4, 5, 6, 8 × 10^k), so a peak
+ * of 204 tops out at 250, not 500, and the bars keep their height. Never below 100 (the dashed average line).
+ */
+export function indexAxisMax(top: number): number {
+  const max = Math.max(100, top);
+  const p = 10 ** Math.floor(Math.log10(max));
+  for (const m of [1, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10]) if (m * p >= max - 1e-9) return m * p;
+  return 10 * p;
+}
+
 export interface SubscriptionColumn {
   key: string;
   label: string;
@@ -456,7 +467,7 @@ export interface SubscriptionColumn {
 
 export interface SubscriptionChartModel {
   columns: SubscriptionColumn[];
-  /** Top of the y axis: `niceMax` of the highest index, never below 100 (the dashed average line). */
+  /** Top of the y axis: `indexAxisMax` of the highest index. */
   max: number;
   /** Runs of columns with burn (`lineSegments`). */
   segments: number[][];
@@ -479,10 +490,10 @@ export function subscriptionChart(u: SubscriptionUsage): SubscriptionChartModel 
     cacheText: tokensPerHourText(b.cacheReadPerHour),
     ...(b.burnPerHour !== undefined ? { burn: indexed(b.burnPerHour, avg.burnPerHour ?? 0), burnText: burnText(b.burnPerHour) } : {}),
   }));
-  const top = Math.max(100, ...columns.map((c) => Math.max(c.total, c.burn ?? 0)));
+  const top = Math.max(0, ...columns.map((c) => Math.max(c.total, c.burn ?? 0)));
   return {
     columns,
-    max: niceMax(top),
+    max: indexAxisMax(top),
     segments: lineSegments(columns.map((c) => c.burn)),
     resets: resetPositions(u.buckets, u.resets),
     hasTokens: u.buckets.some((b) => b.tokensPerHour > 0),

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { tokenSum, type SubscriptionUsage, type UsageRange, type UsageStats } from '@oide/protocol';
 import { mockUsageStats } from '../../lib/mock/usage';
-import { WEEKDAYS, burnText, change, changeText, dayBars, facts, indexed, lineSegments, niceMax, parseDay, percent, planWindowName, resetPositions, subscriptionChart, subscriptionFootnote, tokensPerHourText, windowKind } from './model';
+import { WEEKDAYS, burnText, change, changeText, dayBars, facts, indexAxisMax, indexed, lineSegments, niceMax, parseDay, percent, planWindowName, resetPositions, subscriptionChart, subscriptionFootnote, tokensPerHourText, windowKind } from './model';
 
 const NOW = new Date(2026, 10, 27, 12).getTime();
 
@@ -252,10 +252,20 @@ describe('per subscription', () => {
     expect(m.columns.map((c) => c.burn)).toEqual([50, undefined, 150, 200]);
     // Cache reads are part of the total: never taller.
     for (const c of m.columns) expect(c.cache).toBeLessThanOrEqual(c.total);
-    // Axis: niceMax of the highest index (200).
+    // Axis: a round number at or above the highest index (200).
     expect(m.max).toBe(200);
     expect(m.hasTokens).toBe(true);
     expect(m.hasBurn).toBe(true);
+  });
+
+  it('tops the axis at a round number just above the highest index, never below 100', () => {
+    expect(indexAxisMax(0)).toBe(100);
+    expect(indexAxisMax(100)).toBe(100);
+    expect(indexAxisMax(101)).toBe(150);
+    expect(indexAxisMax(166)).toBe(200);
+    expect(indexAxisMax(204)).toBe(250);
+    expect(indexAxisMax(364)).toBe(400);
+    expect(indexAxisMax(1_100)).toBe(1_500);
   });
 
   it('keeps the axis at 100 or more so the average line is always on it', () => {

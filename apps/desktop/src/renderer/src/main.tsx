@@ -55,6 +55,12 @@ async function boot() {
       const { useRouter } = await import('./stores/router');
       useRouter.getState().replace('source-control');
     }
+    // `?screen=usage[&range=30d]` opens the Usage screen (dev screenshots).
+    if (screenName === 'usage') {
+      const { useRouter } = await import('./stores/router');
+      const range = q.get('range');
+      useRouter.getState().replace('usage', range === '30d' || range === '1y' ? { range } : {});
+    }
     // `?artifact=<id>[&card=<card id>]` opens that artifact (a board, say, on that card) in Artifacts; `&open=0`
     // selects it in the grid with its detail pane instead (dev screenshots).
     const artifactId = q.get('artifact');

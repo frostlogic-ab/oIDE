@@ -19,7 +19,7 @@ const BASE = PAD.top + PLOT_H;
 const LABEL_MIN_COLUMN = 60;
 
 /** Text in text inks with a panel-coloured halo, so it reads on a bar, a tint or the panel alike. */
-const HALO = { stroke: 'var(--color-panel)', strokeWidth: 3, strokeLinejoin: 'round' as const, paintOrder: 'stroke' as const };
+const HALO = { stroke: 'var(--color-panel)', strokeWidth: 4, strokeLinejoin: 'round' as const, paintOrder: 'stroke' as const };
 
 export interface SubscriptionChartProps {
   model: SubscriptionChartModel;
@@ -35,8 +35,11 @@ export function SubscriptionChart({ model, windowName, tokensOnly }: Subscriptio
   const { columns, max } = model;
   const n = Math.max(1, columns.length);
   const cw = PLOT_W / n;
-  const totalW = Math.min(cw * 0.78, 92);
-  const cacheW = totalW * 0.58;
+  const totalW = Math.min(cw * 0.8, 104);
+  const cacheW = totalW * 0.64;
+  // The tokens label sits in the cache-read bar's foot, dark on the accent: on one line ("14.2M tok/h") in a wide bar,
+  // on two ("14.2M" over "tok/h") in a narrow one, left out where it does not fit (the tooltip and table have it).
+  const labelLines = (c: { cache: number }): 0 | 1 | 2 => (cacheW >= 54 && h(c.cache) >= 18 ? 1 : cacheW >= 30 && h(c.cache) >= 30 ? 2 : 0);
   const labelled = cw >= LABEL_MIN_COLUMN;
   const tickEvery = Math.ceil(columns.length / 14);
   const x = (i: number) => PAD.left + cw * (i + 0.5);
@@ -59,9 +62,12 @@ export function SubscriptionChart({ model, windowName, tokensOnly }: Subscriptio
           {[max, max / 2, 0].map((t) => (
             <g key={t}>
               <line x1={PAD.left} x2={W - PAD.right} y1={y(t)} y2={y(t)} stroke={t === 0 ? 'var(--color-line-3)' : 'var(--color-line)'} strokeWidth={1} />
-              <text x={PAD.left - 6} y={y(t)} dy="0.32em" textAnchor="end" fontSize={10.5} className="font-mono" fill="var(--color-ink-3)">
-                {Math.round(t)}
-              </text>
+              {/* The 100 label wins over a tick label right next to it. */}
+              {(t === 100 || Math.abs(y(t) - y(100)) >= 14) && (
+                <text x={PAD.left - 6} y={y(t)} dy="0.32em" textAnchor="end" fontSize={10.5} className="font-mono" fill="var(--color-ink-3)">
+                  {Math.round(t)}
+                </text>
+              )}
             </g>
           ))}
           {/* The range average of every series. */}
@@ -97,13 +103,26 @@ export function SubscriptionChart({ model, windowName, tokensOnly }: Subscriptio
 
         {/* Tokens per hour at the foot of each bar. */}
         {labelled &&
-          columns.map((c, i) =>
-            c.total > 0 ? (
-              <text key={c.key} x={x(i)} y={BASE - 6} textAnchor="middle" fontSize={10} fontWeight={600} className="font-mono" fill="var(--color-ink)" {...HALO} aria-hidden="true" data-testid="subscription-tokens-label">
-                {c.totalText}
+          columns.map((c, i) => {
+            const lines = c.total > 0 ? labelLines(c) : 0;
+            if (!lines) return null;
+            return (
+              <text key={c.key} x={x(i)} y={BASE - 6} textAnchor="middle" fontSize={10} fontWeight={600} fill="var(--color-on-accent)" aria-hidden="true" data-testid="subscription-tokens-label">
+                {lines === 1 ? (
+                  c.totalText
+                ) : (
+                  <>
+                    <tspan x={x(i)} dy="-1.15em">
+                      {c.totalText.replace(/ tok\/h$/, '')}
+                    </tspan>
+                    <tspan x={x(i)} dy="1.15em">
+                      tok/h
+                    </tspan>
+                  </>
+                )}
               </text>
-            ) : null,
-          )}
+            );
+          })}
 
         {/* Burn: a line through each run of buckets with a reading, a gap where there was none. */}
         {showBurn && (
@@ -118,7 +137,7 @@ export function SubscriptionChart({ model, windowName, tokensOnly }: Subscriptio
                 <g key={c.key}>
                   <circle cx={x(i)} cy={y(c.burn)} r={4.5} fill="var(--color-bad)" stroke="var(--color-panel)" strokeWidth={2} data-testid="subscription-burn-dot" />
                   {labelled && (
-                    <text x={x(i)} y={y(c.burn) - 10} textAnchor="middle" fontSize={10.5} fontWeight={600} className="font-mono" fill="var(--color-ink)" {...HALO} data-testid="subscription-burn-label">
+                    <text x={x(i)} y={y(c.burn) - 10} textAnchor="middle" fontSize={11} fontWeight={600} fill="var(--color-ink)" {...HALO} data-testid="subscription-burn-label">
                       {c.burnText}
                     </text>
                   )}
