@@ -10,6 +10,76 @@ Conventional Commit titles of merged pull requests, in the release pull request 
 `main`. Do not add entries by hand; give your pull request a good title instead. The pipeline is
 described in [docs/wiki/pages/release-pipeline.md](docs/wiki/pages/release-pipeline.md).
 
+## [1.9.0](https://github.com/frostlogic-ab/oIDE/compare/v1.8.0...v1.9.0) (2026-12-15)
+
+
+### Added
+
+* **agent-core:** recognise Auto mode blocks and keep them on the summary ([a5bbaef](https://github.com/frostlogic-ab/oIDE/commit/a5bbaef9ff4614ab1f8cc00d4fd30272e0b43dd2))
+* **agent-core:** stop one background command (stop_task, Codex terminate, agy process tree) ([89c0f42](https://github.com/frostlogic-ab/oIDE/commit/89c0f4268d273f67f05d399fee03cc731389883c))
+* **agent-core:** track an agent's background commands in its summary ([a8be4a5](https://github.com/frostlogic-ab/oIDE/commit/a8be4a58e5a99fccba81178771cf736982421f9b))
+* **agents:** no pull request draft for builders in a Merge-into-main project ([d5ab201](https://github.com/frostlogic-ab/oIDE/commit/d5ab201ab9d642ebb92a85e6e6a6e6ef434d6913))
+* **artifacts:** agents see artifact folders and file what they create ([8c54b95](https://github.com/frostlogic-ab/oIDE/commit/8c54b95c19b40719d08b66f273e7a0c8b7b8b91b))
+* **artifacts:** artifact folders ADR, migration, store repo and protocol ([f763f50](https://github.com/frostlogic-ab/oIDE/commit/f763f501dcc1825d279f7ffa015d8b015f1bed13))
+* **artifacts:** browse folders with tiles, breadcrumb and New folder ([10981ae](https://github.com/frostlogic-ab/oIDE/commit/10981ae45e967d73e6950878d544420e4a9b12f0))
+* **artifacts:** compact composer puts its tools on a row under the prompt ([ddf9fe4](https://github.com/frostlogic-ab/oIDE/commit/ddf9fe42814ed1764e4f79d1f51ed5154f6b05d2))
+* **artifacts:** drag artifacts and folders into folders or up to a parent ([9ed9877](https://github.com/frostlogic-ab/oIDE/commit/9ed9877f11ebff173b8ab7200cad921a5960dbd3))
+* **artifacts:** folder handlers, telemetry and wiki ([37b3980](https://github.com/frostlogic-ab/oIDE/commit/37b39809147fca1ffedc3c408e8eae839a6b3a7c))
+* **artifacts:** right-click a design Canvas frame label or an Assets block for its actions ([796e449](https://github.com/frostlogic-ab/oIDE/commit/796e449842cd3e4ced540f2f9732f9c7b965f188))
+* **artifacts:** right-click menus for artifacts, folders and the grid, with Move to folder… ([8d7e78b](https://github.com/frostlogic-ab/oIDE/commit/8d7e78bdaf8a1fd915382771d5ef0e2d5b9c111e))
+* **artifacts:** select several artifacts and folders, move or delete them together ([d28a90f](https://github.com/frostlogic-ab/oIDE/commit/d28a90f6b197fabd079504a7b41c4ea784a8bb21))
+* **artifacts:** sort the grid and remember the last folder and sort ([f927883](https://github.com/frostlogic-ab/oIDE/commit/f927883174a533292229b31e9df455b6f12140b4))
+* **autopilot:** end the pace 10 s after the last start is running ([4cffdff](https://github.com/frostlogic-ab/oIDE/commit/4cffdffe5e1571f0bd9a205b9af38ba856542ff5))
+* **autopilot:** keep a running slot free for work in the gate ([788b2ae](https://github.com/frostlogic-ab/oIDE/commit/788b2ae8ebb7cfdbf5474eab601c89f39bc682a1))
+* **boards:** right-click a card or a column header for its actions menu ([bd8076a](https://github.com/frostlogic-ab/oIDE/commit/bd8076ab9a4444406ddb9e0181fbd24a79238340))
+* **desktop:** agents.stopBackgroundCommand handler, background_command_stopped telemetry, mock and wiki ([dbc82a7](https://github.com/frostlogic-ab/oIDE/commit/dbc82a7453fccf3e327d5d9e8a0309f58366ac1c))
+* **desktop:** native Cut / Copy / Paste and link menu on right-click ([1f8fc57](https://github.com/frostlogic-ab/oIDE/commit/1f8fc57814bbd8120bf9df4b467b238055de212b))
+* **flow:** record waits for a running slot, review time and waits for an answer ([1555fff](https://github.com/frostlogic-ab/oIDE/commit/1555fff044c4d011119de21bc5fe24862a520022))
+* **focus:** elapsed time, timeout and exit code on command tool lines ([0aa1c70](https://github.com/frostlogic-ab/oIDE/commit/0aa1c707d0d8211db642800c3695e310ebc27558))
+* **focus:** expanding a tool line shows the full command it ran ([8cdafde](https://github.com/frostlogic-ab/oIDE/commit/8cdafde470faba61f1538fde0ce8b9d21b8e5251))
+* **focus:** right-click a transcript tool line or message to copy it or open its file ([5495e41](https://github.com/frostlogic-ab/oIDE/commit/5495e41a9dda43310cbcf7f1630756da251bb0d1))
+* **focus:** show what Auto mode blocked, with Retry and ask me ([d3c68e7](https://github.com/frostlogic-ab/oIDE/commit/d3c68e78ae6c049ba888b0be4354283c5dc4ecf9))
+* **gate:** a fix round after a check failure reruns only the failed checks ([174d518](https://github.com/frostlogic-ab/oIDE/commit/174d51888fef5d84f9a67e5899361690f987e8e0))
+* **gate:** a review after a send-back starts from the earlier findings ([281dfe2](https://github.com/frostlogic-ab/oIDE/commit/281dfe2a66c39553af2ae739f3e5b975a6b66fbc))
+* **gate:** builders run the gate's quick checks before they submit ([4fdc9bc](https://github.com/frostlogic-ab/oIDE/commit/4fdc9bcea7b6aeb9d1d329d9d56a558b57d10648))
+* **gate:** delta rounds after a review send-back or a conflict round ([3b9e61b](https://github.com/frostlogic-ab/oIDE/commit/3b9e61b258e908c6ca6f75ef1fdad8b753a914a1))
+* **gate:** go on at the reviewer's verdict, archive the reviewer right after ([a1d61ad](https://github.com/frostlogic-ab/oIDE/commit/a1d61ad190e106a8419891f0cfea59cd93de44d7))
+* **gate:** rerun a machine-failed check run once the machine is quiet ([f2c9736](https://github.com/frostlogic-ab/oIDE/commit/f2c9736e783cb3d91a67a29717866961f3af350e))
+* **review:** right-click a changed file for Open in Files, Copy path and Mark as viewed ([7fa477c](https://github.com/frostlogic-ab/oIDE/commit/7fa477cb2aaa8f2d4b6cfe10a331ee5a68580ab7))
+* **settings:** edit a check's rerun of failing test files, flag a slow check without one ([ae0b3d0](https://github.com/frostlogic-ab/oIDE/commit/ae0b3d0de7f5ddedd9f5360dbdf68dde3f736e97))
+* **source-control:** right-click a worktree row for Review, Focus, copy and folder actions ([8588bdc](https://github.com/frostlogic-ab/oIDE/commit/8588bdcab93cf6b2999afa0a74779f34e8f74376))
+* **startup:** log how long each start-up phase takes ([4dc1e22](https://github.com/frostlogic-ab/oIDE/commit/4dc1e22a39cf3d45597d3b64629e9ee612041a24))
+* **subagents:** right-click a Wall chip or a Focus subagent row for Open, Stop subagent and Copy name ([d03f657](https://github.com/frostlogic-ab/oIDE/commit/d03f6578e0e96addd001176a5d89f7764030cb5c))
+* **ui:** shared useContextMenu hook, with a context_menu_opened event ([eba540f](https://github.com/frostlogic-ab/oIDE/commit/eba540fd3dd6d053998774bdd10c9d7a017f6566))
+* **usage:** Per subscription chart of tokens per hour against quota burn per hour ([5fb48ea](https://github.com/frostlogic-ab/oIDE/commit/5fb48ea42f7978ac3fde37bd0495b6257288e0b6))
+* **usage:** usage.subscriptions — tokens, cache reads and quota burn per active hour per subscription ([decada7](https://github.com/frostlogic-ab/oIDE/commit/decada72959d483c2354fa4e4c04c004e564189f))
+* **wall,focus:** agent menu on sidebar rows, the Focus agent list and Archived rows ([5239da9](https://github.com/frostlogic-ab/oIDE/commit/5239da9cbced14874b3620ae5385f30ff692b37b))
+* **wall:** right-click an agent tile for its actions (shared agent menu) ([af90ef2](https://github.com/frostlogic-ab/oIDE/commit/af90ef264e2f1078158999446479a018c875c167))
+* **worktrees:** sweep orphaned worktree folders automatically (ADR 0055) ([a77704a](https://github.com/frostlogic-ab/oIDE/commit/a77704a8f52930f7c1591cb79a1f27297ffdfb90))
+
+
+### Fixed
+
+* **agent-core:** a shell command left running no longer keeps an agent Running after its turn ([36dd1e0](https://github.com/frostlogic-ab/oIDE/commit/36dd1e009166f2e0dbc8b46101946f272820b31f))
+* **agents:** clean up the worktree of every archived agent, not only merged ones ([c6aca57](https://github.com/frostlogic-ab/oIDE/commit/c6aca57ba5610661a9e855e2aafb8723d12d1c8b))
+* **agents:** name a test file by its path, never a bare name ([f5ad7df](https://github.com/frostlogic-ab/oIDE/commit/f5ad7dfedc72b09eb0a8d6d39dc941115ea7b18d))
+* **artifacts:** artifact agents start on the "Default for new agents" account ([fb68335](https://github.com/frostlogic-ab/oIDE/commit/fb68335f9dcadae16d69b3b60aecc4475b7e9e52))
+* **artifacts:** reset rename on a folder change in a layout effect, so a late flush cannot end New folder's rename ([2a4b0b0](https://github.com/frostlogic-ab/oIDE/commit/2a4b0b0d57c94989ebf29f13cc4974399dc4d936))
+* **artifacts:** Variations counts the others without the variant just used ([3598893](https://github.com/frostlogic-ab/oIDE/commit/3598893a65590f1e64ce669a5fb81557f52fd25d))
+* **autopilot:** keep the gate's slot until its reviewer or fix turn is live ([b41990e](https://github.com/frostlogic-ab/oIDE/commit/b41990ed661269eb9e9b2a63faf61abb2a5fd9ef))
+* **gate:** type-only carry import and complete fix-round test harness ([6effb01](https://github.com/frostlogic-ab/oIDE/commit/6effb01bfb213e8ba431283a4d46d051a14a4d2f))
+* **git:** Combine diverged and Reconcile agents start on the default account for new agents ([8249164](https://github.com/frostlogic-ab/oIDE/commit/82491649de19f9f6bea67b0db6b879dd8b17afcf))
+* **protocol:** regenerate oide-checks.schema.json for relatedFiles ([a1fae5f](https://github.com/frostlogic-ab/oIDE/commit/a1fae5fb8793ec720f80491d153b0e64d69ab9a8))
+* **review:** a carried check's note goes on its own line; ?checks=carried mock demo ([2a2f571](https://github.com/frostlogic-ab/oIDE/commit/2a2f57127013e78792e8ce5b480210cf3c7e77c0))
+* **tests:** fast-first review test holds a1's fast checks until a2 waits ([8ba7f1d](https://github.com/frostlogic-ab/oIDE/commit/8ba7f1d981436ae217cda3ae5866b333e9a1c959))
+* **tests:** fast-first review test holds whichever submission's fast checks start first ([442ae9a](https://github.com/frostlogic-ab/oIDE/commit/442ae9a1ea2246f132d54b5af3b0dc308cc21e2d))
+* **ui:** useContextMenu lets the menu key bubble; test each surface's telemetry id ([3a6775a](https://github.com/frostlogic-ab/oIDE/commit/3a6775a31db5beac7e584c62117e240abfe5485b))
+* **usage:** Per subscription labels in the bar foot, finer axis top, ?screen=usage dev hook ([ada1dee](https://github.com/frostlogic-ab/oIDE/commit/ada1dee74a53539c74222b39e67e36109fb41c34))
+* **wall:** a subagent chip's menu remembers a stop it sent ([2a61b6e](https://github.com/frostlogic-ab/oIDE/commit/2a61b6ee393156d31df35841c57e848e39d8d8b2))
+* **worktrees:** a cleanup tick never drops the key of an archive in flight ([762d02a](https://github.com/frostlogic-ab/oIDE/commit/762d02ad20f24b11dbdafb23743ccbd6968716fc))
+* **worktrees:** a stale decided cleanup key never deletes a folder kept later ([24cee35](https://github.com/frostlogic-ab/oIDE/commit/24cee3587947efce0ea39c7c8555cd5fae836bb7))
+* **worktrees:** worktree cleanup never gets lost ([7c05231](https://github.com/frostlogic-ab/oIDE/commit/7c05231bc9943e25d3166e0127f4bab1f1629691))
+
 ## [1.8.0](https://github.com/frostlogic-ab/oIDE/compare/v1.7.0...v1.8.0) (2026-12-13)
 
 
