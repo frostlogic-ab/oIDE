@@ -545,6 +545,78 @@ describe('ChecksService: queueing and cancelling', () => {
     expect(f.started).toEqual(['A']);
   });
 
+  it('beforeStart: a queued gate run the gate cancels while it looks (main moved, it conflicts now) leaves the queue without starting', async () => {
+    const f = fakeRunner();
+    const gate: { svc?: ChecksService } = {};
+    const beforeStart = vi.fn((id: string) => (id === 'a1' ? Promise.resolve().then(() => void gate.svc?.cancel(id)) : undefined));
+    const s = setup({ checks: [{ id: 'a', command: 'A' }], runCommand: f.run, agents: 2, maxConcurrent: 1, extra: { beforeStart } });
+    gate.svc = s.svc;
+    await s.accept();
+    await s.svc.run('a2', 'manual');
+    await s.svc.run('a1', 'submit', { rerunFailed: true });
+    await f.until(1);
+    expect(s.agent.checksRun?.state).toBe('queued');
+    // A manual run is never looked at; the gate run is, once its turn comes.
+    f.release('A');
+    await vi.waitFor(() => expect(s.agent.checksRun?.state).toBe('cancelled'));
+    expect(beforeStart).toHaveBeenCalledExactlyOnceWith('a1');
+    await s.svc.idle();
+    expect(f.started).toEqual(['A']);
+  });
+
+  it('beforeStart: the slot is held for the run while the gate looks, then it starts in it (no other run goes first)', async () => {
+    const f = fakeRunner();
+    let answer!: () => void;
+    const look = new Promise<void>((r) => (answer = r));
+    const beforeStart = vi.fn((id: string) => (id === 'a1' ? look : undefined));
+    const s = setup({ checks: [{ id: 'a', command: 'A' }], runCommand: f.run, agents: 2, maxConcurrent: 1, extra: { beforeStart } });
+    await s.accept();
+    await s.svc.run('a1', 'submit', { rerunFailed: true });
+    await s.svc.run('a2', 'manual');
+    await new Promise((r) => setTimeout(r, 20));
+    // The gate looks at a1: its slot is not given to a2.
+    expect(f.started).toEqual([]);
+    expect(s.agentsList[1]!.checksRun?.state).toBe('queued');
+    answer();
+    await f.until(1);
+    expect(s.agent.checksRun?.state).toBe('running');
+    expect(s.agentsList[1]!.checksRun?.state).toBe('queued');
+    f.release('A');
+    await f.until(2);
+    f.release('A');
+    await s.svc.idle();
+    expect(beforeStart).toHaveBeenCalledExactlyOnceWith('a1');
+    expect(s.agent.checksRun?.state).toBe('done');
+  });
+
+  it('beforeStart: with several gate runs queued and one free slot, only the run that takes it is looked at, each just before its own start', async () => {
+    const f = fakeRunner();
+    const order: string[] = [];
+    const beforeStart = vi.fn((id: string) => {
+      order.push(`look ${id}`);
+      return Promise.resolve();
+    });
+    const s = setup({ checks: [{ id: 'a', command: 'A' }], runCommand: f.run, agents: 4, maxConcurrent: 1, extra: { beforeStart } });
+    await s.accept();
+    await s.svc.run('a4', 'manual');
+    await f.until(1);
+    for (const id of ['a1', 'a2', 'a3']) await s.svc.run(id, 'submit', { rerunFailed: true });
+    // The slot is taken: nobody is looked at yet.
+    expect(beforeStart).not.toHaveBeenCalled();
+    f.release('A');
+    await f.until(2);
+    // One slot came free: only a1, which takes it, was looked at.
+    expect(beforeStart.mock.calls.map((c) => c[0])).toEqual(['a1']);
+    f.release('A');
+    await f.until(3);
+    expect(beforeStart.mock.calls.map((c) => c[0])).toEqual(['a1', 'a2']);
+    f.release('A');
+    await f.until(4);
+    f.release('A');
+    await s.svc.idle();
+    expect(order).toEqual(['look a1', 'look a2', 'look a3']);
+  });
+
   it('dispose cancels every run', async () => {
     const f = fakeRunner();
     const s = setup({ checks: [{ id: 'a', command: 'A' }], runCommand: f.run });

@@ -852,6 +852,8 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     // Landed work reaches working agents: a moved base goes to the landed notice (created with the agents, below).
     onBaseMoved: (move) => {
       void late.landedNotices?.baseMoved(move);
+      // Work in the gate that lands on its own: the pre-flight looks again, and a branch that conflicts now stops its checks.
+      late.verification?.noteBaseMoved(move);
       // Main's dependencies may have changed: ready worktrees are refreshed.
       late.prewarmer?.poke();
     },
@@ -987,6 +989,8 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     passedBefore: async (e) => (MainFixService.isFixer(agents.supervisor.spec(e.agentId)) ? undefined : checkedTrees.find(e.projectId, e.tree, e.checks)),
     // Fix rounds rerun only the failed checks unless the setup, a lockfile or the history changed (checks-carry.ts).
     carry: { head: (cwd) => headOf(cwd), wholeListWhy: (cwd, from, now) => wholeListWhy(cwd, from, now), deltaSince: (cwd, from, now) => deltaSince(cwd, from, now) },
+    // Before a queued gate run takes a slot: the gate's pre-flight looks again when main moved since its pass looked.
+    beforeStart: (id) => late.verification?.beforeChecksStart(id),
     log: ctx.log,
   });
   agents.checks = checks;
@@ -1884,11 +1888,18 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
       check: (id) => git.baseConflictPreflight(id),
       resolve: (id, pf) => git.preflightConflicts(id, pf),
       send: (id) => git.askToResolve(id, 'keep-current'),
-      onOutcome: (id, outcome) => {
-        ctx.telemetry?.service.track('gate_preflight', { outcome });
+      mark: (id, pf) => git.markPreflightConflicts(id, pf),
+      target: (id) => git.landingSha(id),
+      keepsBoth: (id, pf) => git.preflightKeepsBoth(id, pf),
+      onOutcome: (id, outcome, at) => {
+        ctx.telemetry?.service.track('gate_preflight', { outcome, when: at.when, ...(at.stopped ? { stopped: at.stopped } : {}) });
         const s = agents.supervisor.get(id);
         if (outcome === 'conflicts_sent' && s && git.landing?.commentOnCard) {
-          void git.landing.commentOnCard(s, 'Conflicts with main before checks: sent to the agent').catch((err: unknown) => ctx.log.warn('could not comment on the board card', (err as Error).message));
+          const line =
+            at.when === 'start'
+              ? 'Conflicts with main before checks: sent to the agent'
+              : `Main moved and this now conflicts with it: ${at.stopped === 'none' ? 'review' : 'checks'} stopped, conflicts sent to the agent`;
+          void git.landing.commentOnCard(s, line).catch((err: unknown) => ctx.log.warn('could not comment on the board card', (err as Error).message));
         }
       },
     },
