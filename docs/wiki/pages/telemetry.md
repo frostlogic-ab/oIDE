@@ -46,7 +46,7 @@ inputs, commit messages, artifact contents, extension settings, env values, URLs
 Claude account information, ids of custom or local extensions, setting values. Session recording
 (`recorder.js`) is not used.
 The Usage screen's flow numbers (`flow_events`: lead time, waiting time, first-pass yield, fix rounds,
-flaky checks per week, tokens per merged change, Verified to merged per project, the board header line) stay on this computer: no event carries them, and
+flaky checks per week, tokens per merged change, Verified to merged per project, waits for a running slot, review time and waits for a person's answer, the board header line) stay on this computer: no event carries them, and
 the `/usage` page view is the only thing sent about that screen (`local_landing_time` sends three coarse duration buckets per landing, from the queue itself) ([screen-usage](screen-usage.md#flow)).
 
 ### Allowed
