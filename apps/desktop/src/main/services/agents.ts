@@ -4,7 +4,7 @@ import { isAbsolute, join, relative, resolve } from 'node:path';
 import { LaunchError, Supervisor, WORKTREE_GONE, type AgentDriver, type DesignRulesRef, type EventSink, type PermissionBroker, type SecretProvider, type SettingsProvider, type WorktreeProvider, type WorktreeResult } from '@oide/agent-core';
 import { BranchGoneError, Git, WorktreePathTakenError, isInside, pathKey, samePath, type CreatedWorktree, type CreateWorktreeOptions, type WorktreeManager } from '@oide/git';
 import type { OideMcpServer } from '@oide/mcp-server';
-import { ENTRY_FILES, entryFileOf, readOideFile, type SecretStore, type SettingsService, type Store } from '@oide/store';
+import { ENTRY_FILES, entryFileOf, readOideFile, type PlanUsageRepo, type SecretStore, type SettingsService, type Store } from '@oide/store';
 import { askedQuestions, budgetHeld, landingModeOf, cleanAgentTitle, DEFAULT_ACCOUNT, isArtifactConversation, isEmptyOideBoard, isOverBudget, overBudgetText, providerOf, isImportStubContent, modelFamilyOf, needsPerson, isSafeArtifactPath, LEGACY_IMPORT_STUB_MAX_BYTES, repairAgentSummary, type AgentEvent, type AgentSpec, type AgentSpecInput, type AgentStatus, type AgentSummary, type ArchiveReason, type ArtifactKind, type Effort, type FlowEventKind, type FlowGateBatch, type PermissionAnswer, type PermissionMode, type Project, type Settings, type UserMessage } from '@oide/protocol';
 import type { MainContext } from '../context.js';
 import { IpcError } from '../ipc/router.js';
@@ -162,6 +162,19 @@ export function showAgentFromNotification(ctx: Pick<MainContext, 'getWindow' | '
   w.focus();
   // A video export session (ADR 0052) is a Wall session: the window comes forward, nothing opens its design.
   if (s.artifactId && isArtifactConversation(s)) (ctx.emitActive ?? ctx.emit)('artifacts.openRequested', { id: s.artifactId, agentId: s.id });
+}
+
+/**
+ * Keep a Codex plan-usage reading in the plan-usage history (`codex`, window as the event names it: `<minutes>m`).
+ * Claude Code accounts record theirs in AccountsService; Antigravity reports none. Never throws.
+ */
+export function recordProviderPlanUsage(repo: PlanUsageRepo, provider: string, e: Extract<AgentEvent, { type: 'plan-usage' }>): void {
+  if (provider !== 'codex' || typeof e.utilization !== 'number') return;
+  try {
+    repo.add({ ts: e.ts, subscription: 'codex', window: (e.window || 'plan').slice(0, 64), utilization: Math.min(10, Math.max(0, e.utilization)), ...(e.resetsAt !== undefined ? { resetsAt: e.resetsAt } : {}) });
+  } catch {
+    /* a reading the store refuses (an odd value) is left out of the history */
+  }
 }
 
 /**
@@ -667,7 +680,10 @@ export class AgentsService {
         break;
       case 'plan-usage':
         // Codex reports its plan's usage windows (account/rateLimits/updated).
-        if (rpc) other?.noteUsage(e.window, e.utilization, e.resetsAt);
+        if (rpc) {
+          other?.noteUsage(e.window, e.utilization, e.resetsAt);
+          recordProviderPlanUsage(o.store.planUsage, providerOf(this.supervisor.spec(e.agentId)), e);
+        }
         break;
       case 'error':
         if (e.code === 'auth' && rpc) other?.noteSignedIn('no');

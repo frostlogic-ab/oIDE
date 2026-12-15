@@ -62,6 +62,7 @@ import { HumanPathsService } from './human-paths.js';
 import { ProjectsService } from './projects.js';
 import { ReviewerService, reviewerCliProblem } from './reviewer.js';
 import { cleanupNotices, runStartupCleanup } from './startup-cleanup.js';
+import { compactStoreHistory } from './store-compaction.js';
 import { sendReviewFeedback } from './review-feedback.js';
 import { checksPlan, RECHECKED_STATES, VerificationService, verifiedWithoutChecks } from './verification.js';
 import { CardBudgetService } from './card-budget.js';
@@ -760,6 +761,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     settings,
     kv: store.ui.kv,
     usage: store.usage,
+    planUsage: store.planUsage,
     emit: ctx.emit,
     userDataDir: ctx.userDataDir,
     agentsOn: (id): number => late.agents?.supervisor.list().filter((a) => late.agents?.supervisor.spec(a.id)?.accountId === id).length ?? 0,
@@ -2256,9 +2258,9 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
   // one of them runs in the background once agents are restored (startup-cleanup.ts).
   if (platform.background) cleanupScheduler.start();
   try {
-    store.events.compactOlderThan(30);
-    // Older samples are summed per day into usage_daily first (the Usage screen's year view).
-    store.usage.compactOlderThan(Date.now() - 90 * 24 * 60 * 60 * 1000);
+    // Older token samples are summed per day into usage_daily first (the Usage screen's year view); plan-usage
+    // readings older than 90 days go.
+    compactStoreHistory(store);
   } catch (err) {
     ctx.log.warn('event compaction failed', err);
   }
