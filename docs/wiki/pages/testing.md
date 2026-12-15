@@ -434,7 +434,7 @@ exercised end to end.
 | `video-export-fail` | The same agent (`[fake-scenario:video-export-fail]` in its brief) when it cannot voice the video: `video_export_finish { ok: false, reason: "Couldn't download the voice model: no network." }` on every turn |
 | `reviewer-until-fixed` | a reviewer (`[fake-reviewer:reviewer-until-fixed]`): `review_diff`, then `submit_verdict` fail with a blocker until `review-fixed.txt` is in its worktree, pass after |
 | `reviewer-two-findings` | a reviewer (`[fake-reviewer:reviewer-two-findings]`): like `reviewer-until-fixed`, but fails with two findings (a major one on the first changed line, a blocker on the change as a whole): the gate's [follow-up review](verification.md#starting-a-review) quotes both |
-| `reviewer-criteria` | a reviewer (`[fake-reviewer:reviewer-criteria]`): `review_diff`, a `submit_verdict` that answers all but the last acceptance criterion (refused), then one answering each, the last unmet with a note, until `review-fixed.txt` is in its worktree (then all met) |
+| `reviewer-criteria` | a reviewer (`[fake-reviewer:reviewer-criteria]`): `review_diff`, a `submit_verdict` that answers all but the last acceptance criterion (refused), then one answering each, the last unmet with a note, until `review-fixed.txt` is in its worktree (then all met); `[fake-linger:<ms>]` in its first message keeps it going that long after its verdict |
 | any + `/compact` | compacting status, `compact_boundary`, local-command stdout, result `local_command:"compact"` |
 
 A user message containing `[fake-scenario:<name>]` runs that scenario for its turn, whatever the list says
