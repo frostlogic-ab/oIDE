@@ -162,6 +162,12 @@ The whole services layer of `apps/desktop/src/main` runs in plain Node, no Elect
 `Platform.cliPathOverride`. Test files import the protocol by relative path (the root has no
 `node_modules/@oide`).
 
+After a remove, an archive or a pool drop, assert that a worktree folder went with `await deleted(h, path)`, never
+`expect(existsSync(path)).toBe(false)` at once: on Windows a folder can still be held for a moment after the call
+returns, and oIDE then queues the delete and retries it in the background ([git-worktrees](git-worktrees.md)). The
+helper waits, runs the queue's retry (or the cleanup tick for a `wtcleanup:` intent) every half second, and still fails
+after 30 s when the folder would stay for good; `worktree-cleanup-durable.test.ts` checks both with a stubbed delete.
+
 Nothing in a unit test may load the `electron` package unmocked: outside Electron its `index.js`
 downloads the binary when `node_modules/electron/dist` is missing (a fresh worktree), and two workers
 doing it at once fail with os error 183. `confirmNative` answers Cancel in plain Node before importing
