@@ -547,7 +547,96 @@ describe('waits for a running slot, for a review and for a person’s answer in 
     // Local only: no event in the telemetry catalogue has a property for them.
     const props = Object.values(TELEMETRY_EVENTS).flatMap((e) => Object.keys((e as { props: { shape: object } }).props.shape));
     expect(props.length).toBeGreaterThan(0);
-    for (const name of ['slot_wait', 'slotWaitMs', 'review_done', 'reviewMs', 'askedMs']) expect(props).not.toContain(name);
+    for (const name of ['slot_wait', 'slotWaitMs', 'review_done', 'reviewMs', 'askedMs', 'stages', 'leadMeanMs', 'meanMs']) expect(props).not.toContain(name);
     for (const kind of ['slot_wait', 'review_done', 'asked']) expect(Object.keys(TELEMETRY_EVENTS)).not.toContain(kind);
+  });
+});
+
+describe('where a merged card’s time went, stage by stage', () => {
+  /** Approved, set up, started, asked, waited for a slot, checked and reviewed, needed a person, checked again, Verified, landed. */
+  const full = (agentId: string, projectId: string, base: number) =>
+    trail(agentId, projectId, base, [
+      ['card_approved', 0],
+      ['setup', 1, 0.5 * H], // 0.5 → 1
+      ['started', 1],
+      ['asked', 2, 0.5 * H], // 1.5 → 2
+      ['slot_wait', 3, 0.25 * H], // 2.75 → 3
+      ['submitted', 4],
+      ['checks_done', 4.5], // 4 → 4.5
+      ['review_done', 5, 0.5 * H], // 4.5 → 5
+      ['gate_needs_person', 5, 0],
+      ['feedback_sent', 6], // waiting for you 5 → 6
+      ['submitted', 7],
+      ['checks_done', 7.25], // 7 → 7.25
+      ['review_done', 7.5, 0.25 * H], // 7.25 → 7.5
+      ['gate_verified', 7.5, 1],
+      ['merged', 9], // landing 7.5 → 9
+    ]);
+
+  it('the mean per merged card in each stage, adding up to the mean lead time', () => {
+    const events = [
+      ...full('a1', 'p1', now - 2 * DAY),
+      // Merged before the newer events existed: all of it is working time.
+      ...trail('a2', 'p1', now - 3 * DAY, [['started', 0], ['submitted', 2], ['merged', 4]]),
+    ];
+    const s = flow(events)!.projects.find((p) => p.name === 'alpha')!.stages!;
+    expect(s.n).toBe(2);
+    expect(s.leadMeanMs).toBe(6.5 * H);
+    expect(s.meanMs).toEqual({
+      before_start: 0.25 * H, // 0 → 1 less the setup
+      setup: 0.25 * H,
+      slot_wait: 0.125 * H,
+      working: 3.625 * H, // (3.25 h + 4 h) / 2
+      checks: 0.375 * H,
+      review: 0.375 * H,
+      waiting_for_you: 0.75 * H, // (0.5 h asked + 1 h after the gate) / 2
+      landing: 0.75 * H,
+    });
+    const sum = Object.values(s.meanMs).reduce((a, b) => a + b, 0);
+    expect(sum).toBeCloseTo(s.leadMeanMs);
+  });
+
+  it('an old merge is all working, never a negative part; a stage nobody was in is absent', () => {
+    const f = flow(trail('a1', 'p1', now - DAY, [['started', 0], ['merged', 3]]))!;
+    expect(f.projects[0]!.stages).toEqual({ n: 1, leadMeanMs: 3 * H, meanMs: { working: 3 * H } });
+    // A merge without a start or an approval has no lead time: no stages, and no error.
+    expect(flow(trail('a2', 'p1', now - DAY, [['merged', 3]]))!.projects[0]).not.toHaveProperty('stages');
+  });
+
+  it('an instant two stages share counts once, and spans are cut to the lead time', () => {
+    const events = trail('a1', 'p1', now - DAY, [
+      ['started', 0],
+      ['setup', 0, 2 * H], // before the start, without a card: outside the lead time
+      ['review_done', 3, 2 * H], // 1 → 3
+      ['slot_wait', 2, 0.5 * H], // the reviewer's wait for a slot, inside the review: 1.5 → 2
+      ['gate_verified', 3, 0],
+      ['asked', 4, 0.5 * H], // after Verified: part of the landing
+      ['merged', 5],
+    ]);
+    const s = flow(events)!.projects[0]!.stages!;
+    expect(s.meanMs).toEqual({ working: 1 * H, slot_wait: 0.5 * H, review: 1.5 * H, landing: 2 * H });
+    expect(Object.values(s.meanMs).every((ms) => ms > 0)).toBe(true);
+    expect(Object.values(s.meanMs).reduce((a, b) => a + b, 0)).toBe(s.leadMeanMs);
+  });
+
+  it('only merges in the range count; a project without one has no stages, and a range without merges no row', () => {
+    const events = [...full('a1', 'p1', now - 30 * DAY), ...trail('a2', 'p2', now - DAY, [['started', 0], ['submitted', 1]])];
+    const f = flow(events)!;
+    expect(f.projects.find((p) => p.name === 'beta')).not.toHaveProperty('stages');
+    expect(f.projects.find((p) => p.name === 'alpha')).toBeUndefined();
+    expect(flow(events, '1y')!.projects.find((p) => p.name === 'alpha')!.stages!.n).toBe(1);
+  });
+
+  it('a gate end that needed a person waits until the feedback or the merge; a new submit or Verified ends it unanswered', () => {
+    const events = trail('a1', 'p1', now - DAY, [
+      ['started', 0],
+      ['gate_failed', 1, 3], // handed over: waits for you 1 → 2
+      ['feedback_sent', 2],
+      ['gate_needs_person', 3, 0],
+      ['submitted', 4], // the person talked to the agent directly: not counted
+      ['gate_needs_person', 5, 0], // 5 → 6
+      ['merged', 6],
+    ]);
+    expect(flow(events)!.projects[0]!.stages!.meanMs).toEqual({ working: 4 * H, waiting_for_you: 2 * H });
   });
 });

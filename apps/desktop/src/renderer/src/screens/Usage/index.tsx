@@ -4,12 +4,12 @@
  * it is measured locally by oIDE (`usage.stats`); see docs/wiki/pages/screen-usage.md.
  */
 import { useEffect, useId, useMemo, useState } from 'react';
-import { CHECKS_HASH_SHOWN, tokenSum, type ConflictHotspot, type LandingState, type UsageFlow, type UsageRange, type UsageStats } from '@oide/protocol';
+import { CHECKS_HASH_SHOWN, tokenSum, type ConflictHotspot, type FlowStage, type LandingState, type UsageFlow, type UsageRange, type UsageStats } from '@oide/protocol';
 import { Button, EmptyState, SegmentedControl, Spinner, cn } from '@oide/ui';
 import { ipcErrorMessage, oide } from '../../lib/bridge';
 import { formatTokens, plural } from '../../lib/format';
 import { navigate, useRouter } from '../../stores/router';
-import { RANGE_LABEL, ROUND_LABELS, batchFailedBars, batchRunBars, changeText, chartable, dayBars, facts, flakyBars, notBranchBars, setupBars, flowDuration, flowProjects, flowTiles, hourBars, landingRows, leadBars, type LandingRow, niceMax, percent, runsPerSubmission, runsText, weekdayBars, yieldBars, type Bar } from './model';
+import { RANGE_LABEL, ROUND_LABELS, batchFailedBars, batchRunBars, changeText, chartable, dayBars, facts, flakyBars, notBranchBars, setupBars, flowDuration, flowProjects, flowTiles, hourBars, landingRows, leadBars, stageRows, type LandingRow, type StageRow, niceMax, percent, runsPerSubmission, runsText, weekdayBars, yieldBars, type Bar } from './model';
 
 const RANGES: Array<{ value: UsageRange; label: string }> = [
   { value: '7d', label: '7 days' },
@@ -225,6 +225,7 @@ function Flow({ flow, hotspots, onVersion }: { flow: UsageFlow; hotspots?: Confl
   const batchFailed = useMemo(() => (flow.gateBatches ? batchFailedBars(flow.weeks) : []), [flow]);
   const projects = flowProjects(flow);
   const landings = landingRows(flow);
+  const stages = stageRows(flow);
   if (!tiles.length && flow.gated === 0 && !flow.oideVersion) {
     return hotspots?.length ? (
       <Card title="Conflict hotspots" aside="Last 30 days">
@@ -396,6 +397,13 @@ function Flow({ flow, hotspots, onVersion }: { flow: UsageFlow; hotspots?: Confl
         </>
       )}
 
+      {stages.length > 0 && (
+        <>
+          <h3 className="mt-4 mb-2 text-[11px] font-semibold uppercase tracking-[0.04em] text-ink-3">Where the time went</h3>
+          <StageTimes rows={stages} />
+        </>
+      )}
+
       {landings.length > 0 && (
         <>
           <h3 className="mt-4 mb-2 text-[11px] font-semibold uppercase tracking-[0.04em] text-ink-3">Verified to merged, by the landing queue</h3>
@@ -464,6 +472,56 @@ function LandingTimes({ rows }: { rows: LandingRow[] }) {
             {r.holds && <> · {r.holds}</>}
             {r.checked && <> · {r.checked}</>}
           </p>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/** One hue per stage, from the same categorical steps as the landing states. Not the status colours: no stage is good or bad. */
+const STAGE_COLORS: Record<FlowStage, string> = {
+  before_start: '#9887ef',
+  setup: '#00a888',
+  slot_wait: '#e76624',
+  working: '#338ced',
+  checks: '#d28e05',
+  review: '#e24d8b',
+  waiting_for_you: '#0aac23',
+  landing: '#7d8a9c',
+};
+
+/**
+ * Where each project's lead time went (card approved, or agent started, → merged): one bar split by stage, the mean
+ * per merged card of each named and measured under it, drawn like Verified to merged.
+ */
+function StageTimes({ rows }: { rows: StageRow[] }) {
+  return (
+    <ul className="m-0 p-0 list-none flex flex-col gap-4" aria-label="Where the time went per project" data-testid="stage-times">
+      {rows.map((r) => (
+        <li key={r.key} className="min-w-0">
+          <div className="flex items-baseline gap-3 flex-wrap">
+            <span className="text-[12.5px] text-ink-2 truncate min-w-0" title={r.name}>
+              {r.name}
+            </span>
+            <span className="ml-auto text-[11.5px] font-mono text-ink-2">{r.time}</span>
+          </div>
+          {r.parts.length > 0 && (
+            <>
+              <div className="mt-1.5 h-2 flex gap-0.5 rounded-[4px] overflow-hidden" role="img" aria-label={r.label}>
+                {r.parts.map((p) => (
+                  <div key={p.stage} className="h-full min-w-[2px]" style={{ flexGrow: p.percent, flexBasis: 0, background: STAGE_COLORS[p.stage] }} title={`${p.label}: ${p.value}`} />
+                ))}
+              </div>
+              <ul className="m-0 mt-1.5 p-0 list-none flex flex-wrap gap-x-4 gap-y-1" aria-label={`Stages in ${r.name}, mean per merged card`}>
+                {r.parts.map((p) => (
+                  <li key={p.stage} className="flex items-center gap-1.5 text-[11.5px] text-ink-3">
+                    <span className="w-2 h-2 rounded-[2px] shrink-0" style={{ background: STAGE_COLORS[p.stage] }} aria-hidden="true" />
+                    {p.label} <span className="font-mono text-ink-2">{p.value}</span>
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
         </li>
       ))}
     </ul>
