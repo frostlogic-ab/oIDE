@@ -466,4 +466,21 @@ CREATE INDEX flow_events_at ON flow_events(at);
 CREATE INDEX flow_events_board ON flow_events(board_id) WHERE board_id IS NOT NULL;
 `,
   },
+  {
+    version: 17,
+    name: 'plan usage samples',
+    // The history of plan-usage readings per subscription (`claude:default`, `claude:acc-…`, `codex`: Autopilot's
+    // `poolMemberKey`), so quota burn per hour can be worked out. Readings only: no agent ids, no paths.
+    up: `
+CREATE TABLE plan_usage_samples (
+  ts INTEGER NOT NULL,
+  subscription TEXT NOT NULL,
+  window TEXT NOT NULL,
+  utilization REAL NOT NULL,
+  resets_at INTEGER
+);
+CREATE INDEX plan_usage_samples_key ON plan_usage_samples(subscription, window, ts);
+CREATE INDEX plan_usage_samples_ts ON plan_usage_samples(ts);
+`,
+  },
 ];

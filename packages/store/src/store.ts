@@ -7,6 +7,7 @@ import { AgentsRepo, SubagentsRepo } from './repos/agents.js';
 import { EventsRepo } from './repos/events.js';
 import { FlowRepo } from './repos/flow.js';
 import { CustomServersRepo, ExtensionsRepo, ReviewRepo, UiStateRepo, UsageRepo } from './repos/misc.js';
+import { PlanUsageRepo } from './repos/plan-usage.js';
 import { ProjectsRepo } from './repos/projects.js';
 import { SchedulesRepo } from './repos/schedules.js';
 import { SettingsService } from './settings.js';
@@ -19,6 +20,8 @@ export interface Store {
   subagents: SubagentsRepo;
   events: EventsRepo;
   usage: UsageRepo;
+  /** Readings of plan windows per subscription (quota burn over time); local only. */
+  planUsage: PlanUsageRepo;
   review: ReviewRepo;
   /** Moments of agents' flow (Usage › Flow); local only. */
   flow: FlowRepo;
@@ -49,6 +52,7 @@ export function createStore(database: Database): Store {
     subagents: new SubagentsRepo(database),
     events: new EventsRepo(database),
     usage: new UsageRepo(database),
+    planUsage: new PlanUsageRepo(database),
     review: new ReviewRepo(database),
     flow: new FlowRepo(database),
     ui,
