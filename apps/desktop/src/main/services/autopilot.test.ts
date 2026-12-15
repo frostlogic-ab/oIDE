@@ -67,6 +67,8 @@ interface Opts {
   defaultMode?: PermissionMode;
   provider?: 'claude' | 'antigravity';
   spawnFails?: boolean;
+  /** The status a spawned agent starts in (default `running`). */
+  spawnStatus?: AgentSummary['status'];
   confirm?: boolean;
   /** A check the gate found failing on main. */
   mainFailing?: string;
@@ -154,7 +156,7 @@ function harness(o: Opts = {}) {
       spawned.push(spec);
       const id = `agt-${++n}`;
       specs[id] = { ...spec } as AgentSpec;
-      const s = summary(id, { status: 'running', mode: spec.mode!, title: spec.title, ...(spec.autopilot ? { autopilot: spec.autopilot } : {}) });
+      const s = summary(id, { status: o.spawnStatus ?? 'running', mode: spec.mode!, title: spec.title, ...(spec.autopilot ? { autopilot: spec.autopilot } : {}) });
       live.push(s);
       return [s];
     },
@@ -430,6 +432,130 @@ describe('AutopilotService (ADR 0039)', () => {
     await new Promise((r) => setTimeout(r, 0));
     await h.svc.evaluate();
     expect(h.spawned).toHaveLength(2);
+  });
+
+  describe('the pace ends 10 s after the last agent reached running (AUTOPILOT_PACE_RUNNING_MS)', () => {
+    /** Fire the wake-up timers due by now, then let the evaluation finish. */
+    const fireDue = async (h: ReturnType<typeof harness>) => {
+      for (const t of h.timers.items.filter((i) => !i.every && i.at <= h.clock.now)) {
+        h.timers.clearTimeout(t.id);
+        t.fn();
+      }
+      await new Promise((r) => setTimeout(r, 0));
+      await h.svc.evaluate();
+    };
+
+    it('Max running 3, three approved cards, one account: the second start comes 10 s after the first agent is running', async () => {
+      const o: Opts = { titles: ['A', 'B', 'C'], spawnStatus: 'starting' };
+      const h = harness(o);
+      await ready(h, 'A', 'B', 'C');
+      expect(h.spawned).toHaveLength(1);
+      // Its worktree, setup and CLI are up 5 s later: the status change evaluates.
+      h.clock.now = T0 + 5_000;
+      h.live[0]!.status = 'running';
+      await h.svc.evaluate();
+      expect(h.spawned).toHaveLength(1);
+      expect((await h.status()).holding).toBe('no_slot');
+      // The wake-up comes at 15 s, not at a minute: one start, though two slots are free.
+      h.clock.now = T0 + 15_050;
+      await fireDue(h);
+      expect(h.spawned.map((s) => s.title)).toEqual(['A', 'B']);
+      // The second agent is still starting: the third waits the full minute after the second start.
+      h.clock.now = T0 + 40_000;
+      await h.svc.evaluate();
+      expect(h.spawned).toHaveLength(2);
+      h.clock.now = T0 + 15_050 + 60_001;
+      await h.svc.evaluate();
+      expect(h.spawned).toHaveLength(3);
+    });
+
+    it('while the first agent is still starting (a long setup), the second start waits the full minute', async () => {
+      const h = harness({ spawnStatus: 'starting' });
+      await ready(h, 'First', 'Second');
+      h.clock.now = T0 + 30_000;
+      await h.svc.evaluate();
+      h.clock.now = T0 + 59_000;
+      await h.svc.evaluate();
+      expect(h.spawned).toHaveLength(1);
+      h.clock.now = T0 + 60_100;
+      await fireDue(h);
+      expect(h.spawned).toHaveLength(2);
+    });
+
+    it('an agent that ends in error, before or after it ran, keeps the full minute', async () => {
+      const h = harness({ spawnStatus: 'starting' });
+      await ready(h, 'First', 'Second');
+      h.clock.now = T0 + 3_000;
+      h.live[0]!.status = 'error';
+      await h.svc.evaluate();
+      h.clock.now = T0 + 30_000;
+      await h.svc.evaluate();
+      expect(h.spawned).toHaveLength(1);
+
+      const r = harness({ spawnStatus: 'starting' });
+      await ready(r, 'First', 'Second');
+      r.clock.now = T0 + 2_000;
+      r.live[0]!.status = 'running';
+      await r.svc.evaluate();
+      r.clock.now = T0 + 5_000;
+      r.live[0]!.status = 'error';
+      await r.svc.evaluate();
+      r.clock.now = T0 + 30_000;
+      await r.svc.evaluate();
+      expect(r.spawned).toHaveLength(1);
+      r.clock.now = T0 + 60_100;
+      await r.svc.evaluate();
+      expect(r.spawned).toHaveLength(2);
+    });
+
+    it('after a spawn that throws, the next start waits the full minute', async () => {
+      const o: Opts = { titles: ['A', 'B', 'C'] };
+      const h = harness(o);
+      await ready(h, 'A', 'B', 'C');
+      expect(h.spawned).toHaveLength(1);
+      // A ran at once (seen running at T0): B may go 10 s later, and its spawn throws.
+      h.clock.now = T0 + 10_100;
+      o.spawnFails = true;
+      await h.svc.evaluate();
+      expect(h.notices.some((n) => n.includes('could not start an agent for "B"'))).toBe(true);
+      o.spawnFails = false;
+      h.clock.now = T0 + 30_000;
+      await h.svc.evaluate();
+      h.clock.now = T0 + 10_100 + 59_000;
+      await h.svc.evaluate();
+      expect(h.spawned).toHaveLength(1);
+      h.clock.now = T0 + 10_100 + 60_100;
+      await h.svc.evaluate();
+      expect(h.spawned.map((s) => s.title)).toEqual(['A', 'C']);
+    });
+
+    it('after a restart of oIDE nothing is remembered: the full minute holds', async () => {
+      const h = harness({ spawnStatus: 'starting' });
+      await ready(h, 'First', 'Second');
+      h.live[0]!.status = 'running';
+      h.svc.dispose();
+      const again = new AutopilotService(h.deps);
+      h.clock.now = T0 + 30_000;
+      await again.evaluate();
+      expect(h.spawned).toHaveLength(1);
+      h.clock.now = T0 + 60_100;
+      await again.evaluate();
+      expect(h.spawned).toHaveLength(2);
+      again.dispose();
+    });
+
+    it('Pause and Max running still hold a start the early pace would allow', async () => {
+      const h = harness({ maxRunning: 1 });
+      await ready(h, 'First', 'Second');
+      h.clock.now = T0 + 15_000;
+      await h.svc.evaluate();
+      expect((await h.status()).holding).toBe('no_slot');
+      h.settings.agents.maxRunning = 3;
+      await h.svc.setPaused(true);
+      expect(h.spawned).toHaveLength(1);
+      await h.svc.setPaused(false);
+      expect(h.spawned).toHaveLength(2);
+    });
   });
 
   it('a rate-limited account gets no start until two minutes after its reset', async () => {
