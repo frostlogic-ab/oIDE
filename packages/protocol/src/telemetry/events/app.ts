@@ -15,6 +15,10 @@ export const APP_EVENTS = {
     props: z.object({
       app_version: AppVersionValue,
       cold_start_ms: Ms,
+      /** Time spent in createServices: services built, projects, worktrees, extensions and agents restored (reliability.md › Startup phases). */
+      services_ms: Ms.optional(),
+      /** Time from services ready to the first window's did-finish-load. */
+      window_ms: Ms.optional(),
       cli_found: z.boolean(),
       cli_version: CliVersionBucket,
       /** A CLI path is set in Settings › Claude Code (instead of finding `claude` by itself). */
