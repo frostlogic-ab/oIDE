@@ -131,6 +131,19 @@ Main writes `flow_events` ([storage](storage.md)) where it already reacts; only 
   (not one marked changed since, ADR 0037). [Autopilot](autopilot.md), which spends the approval
   before starting the agent, reports the start and the approval time through its `onStarted`
   dependency (core wires it to `AgentsService.noteCardStarted`).
+- Three waits inside a session (migration 16), each with its milliseconds in `value`, timed in memory by
+  `FlowWaits` (`apps/desktop/src/main/services/flow-waits.ts`): a wait cut short by a restart is not written, and
+  one under a second is not either.
+  - `slot_wait`: the agent was `queued` for a Max running slot (a first start, a resume after a send-back),
+    written when it leaves the queue (`AgentsService.onSummary`). A reviewer's wait is written on its builder.
+  - `review_done`: a review of the agent ended, from `ReviewerService.start` (the first one, when a fallback review
+    took over) to its verdict, or to its end without one; written on the builder from the reviewer's `onEnded`
+    (core). A cancelled review is not written.
+  - `asked`: the agent left `needs-permission` or `has-question`: how long it waited for a person's answer
+    (`AgentsService.onSummary`).
+
+  `usage.stats` returns, overall and per project, the count, the median and the total of each in the range
+  (`slotWaitMs`, `reviewMs`, `askedMs`: `{ n, medianMs, totalMs }`, absent when none).
 
 Agents from before migration 6 have no trail; a merge without a `started` has no lead or working time.
 **Local only**: no telemetry event carries any of these numbers; the `/usage` page view is all that is sent.

@@ -40,11 +40,16 @@ const smallBtn = cn(btnBase, 'border-line-3 text-ink');
 /** Unmerged branch: deleting it loses commits. Not `cn(smallBtn, …)`: `cn` does not merge, `text-ink` would win. */
 const dangerBtn = cn(btnBase, 'border-bad-line text-bad');
 
+/** What oIDE removes here without a click (the orphan sweep, ADR 0055): folders only, never a branch. */
+export const AUTO_SWEEP_LINE =
+  'On its own, oIDE only removes worktree folders no agent uses any more: in its worktree folders, with nothing uncommitted, no open pull request and no lock, at most once an hour, and not while Clean up worktrees is Never. Their branches stay.';
+
 /**
  * Settings › Projects › Agent branches and worktrees: every `oide/*` branch and worktree folder of the
- * project, with its agent, last commit, merged or not, and size. Nothing is deleted on its own: each
- * delete is a person's click, unmerged commits and uncommitted files ask first, and main checks every
- * item again (live agents and open PRs are refused there too).
+ * project, with its agent, last commit, merged or not, and size. Branches are never deleted on its own: each
+ * delete here is a person's click, unmerged commits and uncommitted files ask first, and main checks every
+ * item again (live agents and open PRs are refused there too). The one automatic delete is the orphan sweep
+ * (`AUTO_SWEEP_LINE`): orphaned folders only.
  */
 export function ProjectLeftovers({ project }: { project: Project }) {
   // Opened on this block (`settings { anchor: 'leftovers', projectId }`, e.g. from the orphaned-worktrees notice): show it at once.
@@ -217,8 +222,8 @@ export function ProjectLeftovers({ project }: { project: Project }) {
         }
         info={
           <>
-            Every <span className="font-mono">oide/*</span> branch and worktree folder of this project, with its agent. oIDE never deletes them on its own; branches with a live agent or an open pull
-            request can't be deleted here.
+            Every <span className="font-mono">oide/*</span> branch and worktree folder of this project, with its agent. oIDE never deletes a branch on its own; branches with a live agent or an open pull
+            request can't be deleted here. {AUTO_SWEEP_LINE}
           </>
         }
       >
@@ -248,6 +253,7 @@ export function ProjectLeftovers({ project }: { project: Project }) {
                   {loading ? 'Reading…' : 'Refresh'}
                 </button>
               </div>
+              <Rd>{AUTO_SWEEP_LINE}</Rd>
               {data.prs !== 'checked' && data.prs !== 'no-remote' && (
                 <Rd className="text-warn">
                   {data.prs === 'unavailable'

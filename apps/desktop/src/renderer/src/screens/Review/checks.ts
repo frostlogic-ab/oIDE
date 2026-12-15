@@ -3,7 +3,19 @@
  * agent's worktree. Pure helpers shared by Review › Checks oIDE ran, the Wall review tile and
  * Settings › Projects › Checks.
  */
-import { gateBatchStepText, type AgentSummary, type ChecksRun, type ChecksRunCheck, type ProjectScript } from '@oide/protocol';
+import {
+  FAST_CHECK_MS,
+  PROJECT_CHECK_LIMITS,
+  ProjectCheckRerunFiles,
+  RERUN_FILES_PLACEHOLDER,
+  gateBatchStepText,
+  type AgentSummary,
+  type ChecksRun,
+  type ChecksRunCheck,
+  type ProjectCheck,
+  type ProjectScript,
+} from '@oide/protocol';
+import { setupDuration } from '../../lib/format';
 import { worksInProjectFolder } from '../Wall/logic';
 
 /** "0.4 s", "12.4 s", "3 min 05 s". */
@@ -73,6 +85,47 @@ export function checkIdFromName(name: string, taken: ReadonlySet<string>): strin
     const id = `${base.slice(0, ID_MAX - suffix.length).replace(/-+$/, '')}${suffix}`;
     if (!taken.has(id)) return id;
   }
+}
+
+/**
+ * Why a check's rerun of failing test files (`rerunFiles`, wiki verification.md) cannot be saved, per field, by the
+ * rules of `ProjectCheckRerunFiles`. Both fields empty means none: nothing wrong (Settings › Projects › Checks).
+ */
+export function rerunFilesErrors(command: string, report: string): { command?: string; report?: string } {
+  if (!command.trim() && !report.trim()) return {};
+  const L = PROJECT_CHECK_LIMITS;
+  const ph = RERUN_FILES_PLACEHOLDER;
+  const cmd = !command.trim()
+    ? `Enter a command with ${ph}`
+    : command.length > L.maxCommand
+      ? `At most ${L.maxCommand} characters`
+      : /[\r\n\0]/.test(command)
+        ? 'One line only'
+        : !command.includes(ph)
+          ? `Must contain ${ph}, where oIDE puts a failing test file`
+          : !ProjectCheckRerunFiles.shape.command.safeParse(command).success
+            ? 'One line, not empty'
+            : undefined;
+  const rep = !report.trim()
+    ? 'Enter the report file the check writes'
+    : report.length > L.maxReport
+      ? `At most ${L.maxReport} characters`
+      : report.split(/[\\/]/).includes('..')
+        ? 'Must stay inside the worktree: no ..'
+        : !ProjectCheckRerunFiles.shape.report.safeParse(report).success
+          ? 'A relative path inside the worktree: letters, digits, . _ - and /'
+          : undefined;
+  return { ...(cmd ? { command: cmd } : {}), ...(rep ? { report: rep } : {}) };
+}
+
+/**
+ * A check that typically takes over `FAST_CHECK_MS` and has no `rerunFiles`: a flaky test in it reruns the whole
+ * check. The hint Settings › Projects › Checks and the readiness panel show; undefined for a quick check, one with
+ * `rerunFiles`, or one whose typical duration is not known yet.
+ */
+export function slowCheckHint(check: Pick<ProjectCheck, 'rerunFiles'>, typicalMs: number | undefined): string | undefined {
+  if (check.rerunFiles || typicalMs === undefined || typicalMs <= FAST_CHECK_MS) return undefined;
+  return `A flaky test reruns this whole check (about ${setupDuration(typicalMs)})`;
 }
 
 /** Scripts Settings › Projects › Checks suggests, in this order. */

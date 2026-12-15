@@ -198,7 +198,8 @@ function setup(opts: { fixesMain?: boolean } = {}) {
   return { repo, wt, agents, checks, gate, track, verdicts, submit, ran, commit, reviewFailsFirst, ALL, list, run: () => agents.get('a1')!.checksRun!, ver: () => agents.get('a1')!.verification as AgentVerification };
 }
 
-describe('delta rounds: a resubmit after a review send-back or a conflict round checks only what changed since the checks passed', () => {
+// Real git, real processes and two gate passes per test: a few seconds each, more on a busy machine.
+describe('delta rounds: a resubmit after a review send-back or a conflict round checks only what changed since the checks passed', { timeout: 30_000 }, () => {
   it('a review fix touching one .ts file runs Typecheck, Lint, Build and Wiki lint in full, and Test on that file only', async () => {
     const s = setup();
     await s.reviewFailsFirst();
@@ -303,7 +304,7 @@ describe('delta rounds: a resubmit after a review send-back or a conflict round 
   });
 });
 
-describe('checks-carry: what a delta round reads', () => {
+describe('checks-carry: what a delta round reads', { timeout: 30_000 }, () => {
   it('touchesConfig, isDocFile and readsDocs', () => {
     for (const p of ['package.json', 'packages/x/package.json', 'tsconfig.json', 'apps/desktop/tsconfig.node.json', 'vitest.config.ts', 'eslint.config.js', 'electron.vite.config.ts', '.prettierrc', 'pnpm-workspace.yaml', 'turbo.json']) expect(touchesConfig(p)).toBe(true);
     for (const p of ['src/a.ts', 'src/config.ts', 'docs/wiki/page.md', 'README.md']) expect(touchesConfig(p)).toBe(false);

@@ -242,6 +242,9 @@ export function permissionCopy(req: PermissionRequest): { verb: string; detail: 
     case 'Write':
     case 'write_file':
       return { verb: 'wants to write a file', detail: toolPath(input) ?? req.summary };
+    case 'Read':
+    case 'read_file':
+      return { verb: 'wants to read a file', detail: toolPath(input) ?? req.summary };
     case 'WebFetch':
       return { verb: 'wants to fetch a page', detail: typeof url === 'string' ? url : req.summary };
     case EXIT_PLAN_TOOL:
@@ -256,6 +259,38 @@ export function permissionCopy(req: PermissionRequest): { verb: string; detail: 
       return { verb: m ? `wants to use ${m[1]}: ${m[2]}` : `wants to use ${req.toolName}`, detail: req.summary };
     }
   }
+}
+
+/**
+ * What a transcript tool call ran or touched, for the tool line's right-click menu: the command of a
+ * Bash / PowerShell / run_command call, or the file of a Read / Edit / Write call (and agy's
+ * read_file / edit_file / write_file; Codex reaches us as Bash / Edit / Write). Read through
+ * `permissionCopy`, so there is one parser for every CLI's tool names.
+ */
+export function toolCallTarget(toolName: string, input: unknown): { command?: string; path?: string } {
+  const { verb, detail } = permissionCopy({ requestId: '', agentId: '', toolName, input, summary: '', createdAt: 0 });
+  if (!detail) return {};
+  if (verb === 'wants to run a command') return { command: detail };
+  if (/^wants to (read|edit|write) a file$/.test(verb)) return { path: detail };
+  return {};
+}
+
+/**
+ * `path` as Files opens it: relative to the agent's worktree `root`, with `/` separators. A relative
+ * path is taken as already under the root; an absolute one outside the root gives undefined.
+ */
+export function worktreeRelativePath(path: string, root: string): string | undefined {
+  const p = path.replace(/\\/g, '/');
+  const r = root.replace(/\\/g, '/').replace(/\/+$/, '');
+  const absolute = p.startsWith('/') || /^[A-Za-z]:\//.test(p);
+  if (!absolute) {
+    const rel = p.replace(/^\.\//, '');
+    return rel && !rel.split('/').includes('..') ? rel : undefined;
+  }
+  // Windows paths compare without case (C:/Users vs c:/users); POSIX ones exactly.
+  const win = /^[A-Za-z]:\//.test(r);
+  const same = win ? p.toLowerCase().startsWith(`${r.toLowerCase()}/`) : p.startsWith(`${r}/`);
+  return same ? p.slice(r.length + 1) || undefined : undefined;
 }
 
 // ---------- subagents ----------

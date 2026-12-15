@@ -55,6 +55,30 @@ Route: `focus { agentId, subagentId?, commandId? }` (`commandId`: a [background 
 | `compact`, `mode-changed`, non-zero `exit` | Notices |
 | `init`, `usage`, `status`, `todos`, `subagent*`, `permission-*`, `plan-usage`, `stderr`, `unknown` | Hidden (they feed the header, inspector and prompt) |
 
+### Right-click a row
+
+Tool lines and messages have a right-click menu (`useContextMenu`, [design-system › Right-click
+menus](design-system.md#right-click-menus); `context_menu_opened` with surface `focus_tool_line` or
+`focus_message`). The row shows `bg-selected` while it is open.
+
+- **Tool line** (the line's button; the Menu key or Shift+F10 opens it from the keyboard). Items come from the
+  call's input through `toolCallTarget` in `model/focus.ts`, which reads it with `permissionCopy`, so one parser
+  covers Claude Code, agy and Codex tool names (Codex arrives as `Bash` / `Edit` / `Write`):
+  **Copy command** (Bash, PowerShell, `run_command`: exactly the command); **Copy path** and **Open in Files**
+  (Read, Edit, MultiEdit, NotebookEdit, Write and agy's `read_file` / `edit_file` / `write_file`): Files opens on
+  the agent's worktree with the path made relative to it (`worktreeRelativePath`; `\` becomes `/`, Windows paths
+  compare without case); a file outside the worktree leaves Open in Files disabled; **Copy output** (the result
+  text, when there is one); **Expand** / **Collapse** (when the line expands). Merged Reads offer only what applies
+  to the whole line.
+- **Message** (your message, the agent's text, a subagent's report): **Copy text** (your message as typed; the
+  agent's text as rendered) and **Copy as Markdown** (`rowToMarkdown` from `model/exportMarkdown.ts`, the same
+  block Copy transcript as Markdown writes; the agent's text is already Markdown). On your own message, **Put in
+  composer** fills the Composer draft through `composerDrafts.ts` (`setDraft(…, notify)`, so an open Composer
+  shows it; added after a draft already typed, never over it) and never sends. oIDE's own messages have no menu.
+- **Selected text and links win.** A right-click over text selected in the row, or on a link, does not open the
+  row menu and does not call `preventDefault`, so the native edit menu (Copy, Open link:
+  `main/edit-context-menu.ts`) opens instead.
+
 ### Images an agent reads
 
 Added 2026-12-13. When an agent Reads an image (a video export reading `assets/screens/*.png` and its own
@@ -366,7 +390,11 @@ subagent view and Stop subagent, background commands (sidebar rows and Finished 
 Esc cancels, a `conflict` closes the editor, an open edit survives switching agents and is dropped with a toast
 when the agent starts, model picker, paused before it started, not offered once it ran or for a reviewer). Virtualized rows do not render in jsdom;
 the Playwright check covers them. `components/CaptureShot.test.tsx` (capture screenshots; an image Read shows its
-image and opens the preview, `src/a.ts` none, merged Reads a strip).
+image and opens the preview, `src/a.ts` none, merged Reads a strip). `components/Transcript.test.tsx` also covers
+the row menus: Copy command on a Bash line, Copy path and Open in Files on an agy `write_file` line, Open in Files
+disabled outside the worktree, Put in composer (fills the draft, keeps one already typed), the agent's message
+menu, and a right-click over selected text left to the native menu; `model/focus.test.ts` covers
+`toolCallTarget` and `worktreeRelativePath`.
 
 Slash menu and attachments: `lib/slash.test.ts` (grouping, labels, scoring, filter order),
 `components/Attachments.test.tsx` (pending image preview from the tray and the Spawn context row),
