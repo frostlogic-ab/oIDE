@@ -11,6 +11,7 @@ export * from './logger.js';
 export * from './redact.js';
 export * from './renderer-watchdog.js';
 export * from './shutdown.js';
+export * from './startup-timing.js';
 export * from './storage-errors.js';
 
 /** Logs and crash reports, on `MainContext.reliability` (absent in plain-Node harnesses). */
