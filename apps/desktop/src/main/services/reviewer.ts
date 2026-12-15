@@ -621,16 +621,21 @@ export class ReviewerService {
   }
 
   /**
-   * Start watching agents, and settle what the last run left: a reviewer still on the Wall after a
-   * restart has no review any more, so it is archived and its worktree deleted.
+   * Start watching agents (at once), and settle what the last run left: a reviewer still on the Wall after a
+   * restart has no review any more, so it is archived and its worktree deleted. That runs in the background, one
+   * reviewer after another, and is not waited for: deleting worktrees must not hold up the start (failures are logged).
    */
   async recover(): Promise<void> {
     this.unsubscribe.push(this.o.agents.onSummary((s) => this.onSummary(s)));
     this.unsubscribe.push(this.o.agents.onGone((id) => this.onGone(id)));
-    for (const a of this.o.agents.list()) {
-      if (this.o.agents.spec(a.id)?.reviewOf === undefined || this.byReviewer.has(a.id)) continue;
-      await this.o.agents.cleanup(a.id).catch((err) => this.o.log?.warn('could not archive a reviewer left from the last run', err));
-    }
+    const leftover = this.o.agents.list().filter((a) => this.o.agents.spec(a.id)?.reviewOf !== undefined && !this.byReviewer.has(a.id));
+    if (!leftover.length) return;
+    void (async () => {
+      for (const a of leftover) {
+        if (this.closed) return;
+        await this.o.agents.cleanup(a.id).catch((err) => this.o.log?.warn('could not archive a reviewer left from the last run', err));
+      }
+    })().catch((err: unknown) => this.o.log?.warn('archiving reviewers left from the last run failed', err));
   }
 
   dispose(): void {

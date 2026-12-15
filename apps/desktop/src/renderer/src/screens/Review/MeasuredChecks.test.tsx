@@ -217,6 +217,27 @@ describe('Review › Checks oIDE ran', () => {
     expect(rows[1]!.textContent).not.toContain('not run again');
   });
 
+  it('says what a delta round carried and what it ran on the changed files only', async () => {
+    await setupMockApp();
+    panel(
+      agentWith({
+        checksRun: {
+          state: 'done',
+          trigger: 'submit',
+          startedAt: 1,
+          finishedAt: 2,
+          checks: [
+            { id: 'typecheck', name: 'Typecheck', status: 'passed', durationMs: 8_000, carried: { round: 1, at: 1, unaffected: true, on: '1a2b3c4d' } },
+            { id: 'test', name: 'Test', status: 'passed', exitCode: 0, durationMs: 12_000, related: { files: 3, why: 'delta' } },
+          ],
+        },
+      }),
+    );
+    const rows = within(await screen.findByRole('list', { name: 'Checks oIDE ran' })).getAllByRole('listitem');
+    expect(rows[0]!.textContent).toContain('Passed on 1a2b3c4, not affected by this change · 8.0 s');
+    expect(rows[1]!.textContent).toContain('Ran only on the 3 files changed since the checks last passed');
+  });
+
   it('says a check that ran only its related tests after main was merged in how many files it ran them for', async () => {
     await setupMockApp();
     panel(

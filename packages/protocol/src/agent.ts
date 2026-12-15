@@ -1146,11 +1146,22 @@ export const ChecksRunCheck = z.object({
    * `round` (1 = the first submit's checks), finished at `at` (ms), and keeps that result: `status` is `passed` and
    * `durationMs` that run's. Never in a whole-list answer (CheckedTrees); landing runs the full list again.
    */
-  carried: z.object({ round: z.number().int().min(1).max(99), at: z.number() }).optional(),
+  carried: z
+    .object({
+      round: z.number().int().min(1).max(99),
+      at: z.number(),
+      /**
+       * Delta rounds (wiki verification.md › Fix rounds): a resubmit after a review send-back or a conflict round did not
+       * run it because nothing that changed since it passed is something it reads. `on`: the commit it passed on (short).
+       */
+      unaffected: z.literal(true).optional(),
+      on: z.string().regex(/^[0-9a-f]{4,40}$/).optional(),
+    })
+    .optional(),
   /**
-   * Not run as a whole: only the tests related to `files` changed files ran (the check's `relatedFiles`, wiki
-   * verification.md › Local landing). `merged-in`: a recheck after main was merged in cleanly, the files either side
-   * changed. Never in a whole-list answer (CheckedTrees).
+   * Run on some changed files only (the check's `relatedFiles`), not in full: how many, and why. `delta`: a resubmit after a
+   * review send-back or a conflict round, on the files changed since the checks last passed; `merged-in`: local landing's
+   * recheck after main merged in cleanly. Never in a whole-list answer (CheckedTrees).
    */
   related: z.object({ files: z.number().int().min(0).max(1000), why: z.enum(['merged-in', 'delta']) }).optional(),
 });

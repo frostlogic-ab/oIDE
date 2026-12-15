@@ -8,7 +8,8 @@ import { defaultSettings, readOideFile } from '@oide/store';
 import type { AgentSummary, AgentVerification, Project } from '@oide/protocol';
 import { wholePass } from './checked-trees.js';
 import { headOf, wholeListWhy } from './checks-carry.js';
-import { needsWholeCheck, RELATED_MAX_FILES, relatedCommand, relatedScope } from './checks-related.js';
+import { MAX_RELATED_FILES } from './check-report.js';
+import { needsWholeCheck, relatedScope } from './checks-related.js';
 import { ChecksService } from './checks.js';
 import { checksPlan, VerificationService } from './verification.js';
 
@@ -202,8 +203,8 @@ describe('Local landing recheck: main merged in cleanly runs the related tests o
     // Never a whole-list answer: a related run is not kept in CheckedTrees.
     const list = (await s.checks.forProject('p1')).checks;
     expect(wholePass(list, rows)).toBe(false);
-    expect((await s.checks.output('a1', 'test')).text).toContain('only the tests related to the 2 files either side changed');
-    expect(s.track).toHaveBeenLastCalledWith(expect.objectContaining({ outcome: 'passed', related: '1' }));
+    expect((await s.checks.output('a1', 'test')).text).toContain('Running only on the 2 files either side changed');
+    expect(s.track).toHaveBeenLastCalledWith(expect.objectContaining({ outcome: 'passed', related_files: '1' }));
   });
 
   it('a lockfile changed on main: the whole Test runs', async () => {
@@ -232,30 +233,21 @@ describe('Local landing recheck: main merged in cleanly runs the related tests o
 });
 
 describe('checks-related: when the related tests are enough', () => {
-  const all = () => true;
-
-  it('the union of both sides, sorted, without files that are gone', () => {
-    expect(relatedScope({ branch: ['src/b.ts', 'src/a.ts'], base: ['lib/c.ts', 'src/a.ts', 'gone.ts'] }, (f) => f !== 'gone.ts')).toEqual({ files: ['lib/c.ts', 'src/a.ts', 'src/b.ts'] });
+  it('the union of both sides, sorted', () => {
+    expect(relatedScope({ branch: ['src/b.ts', 'src/a.ts'], base: ['lib/c.ts', 'src/a.ts'] })).toEqual({ files: ['lib/c.ts', 'src/a.ts', 'src/b.ts'] });
   });
 
-  it('a lockfile, the setup, the checks list or a test or build config on either side: the whole check', () => {
-    for (const f of ['pnpm-lock.yaml', 'packages/x/package-lock.json', '.oide/setup', '.oide/checks.json']) expect(relatedScope({ branch: ['src/a.ts'], base: [f] }, all)).toEqual({ whole: 'setup' });
+  it('a lockfile, the setup, the checks list or a build or test config on either side: the whole check', () => {
+    for (const f of ['pnpm-lock.yaml', 'packages/x/package-lock.json', '.oide/setup', '.oide/checks.json']) expect(relatedScope({ branch: ['src/a.ts'], base: [f] })).toEqual({ whole: 'setup' });
     for (const f of ['package.json', 'apps/desktop/package.json', 'tsconfig.json', 'packages/x/tsconfig.build.json', 'vitest.config.ts', 'apps/desktop/vitest.workspace.mts', 'vite.config.ts']) {
       expect(needsWholeCheck(f), f).toBe('config');
-      expect(relatedScope({ branch: [f], base: [] }, all)).toEqual({ whole: 'config' });
+      expect(relatedScope({ branch: [f], base: [] })).toEqual({ whole: 'config' });
     }
     for (const f of ['src/package.ts', 'docs/tsconfig.md', 'src/vitest.ts']) expect(needsWholeCheck(f), f).toBeUndefined();
   });
 
-  it(`more than ${RELATED_MAX_FILES} files, nothing left, or a path unsafe in a shell line: the whole check`, () => {
-    const many = Array.from({ length: RELATED_MAX_FILES + 1 }, (_, i) => `src/f${i}.ts`);
-    expect(relatedScope({ branch: many, base: [] }, all)).toEqual({ whole: 'too-many' });
-    expect(relatedScope({ branch: ['gone.ts'], base: [] }, () => false)).toEqual({ whole: 'none' });
-    expect(relatedScope({ branch: ['src/a b.ts'], base: [] }, all)).toEqual({ whole: 'unsafe' });
-    expect(relatedScope({ branch: ['src/a.ts;rm'], base: [] }, all)).toEqual({ whole: 'unsafe' });
-  });
-
-  it('relatedCommand puts the files, space-separated, where {files} is', () => {
-    expect(relatedCommand('pnpm vitest related --run {files}', ['a.ts', 'b/c.ts'])).toBe('pnpm vitest related --run a.ts b/c.ts');
+  it(`more than ${MAX_RELATED_FILES} files on both sides together: the whole check`, () => {
+    const half = Array.from({ length: MAX_RELATED_FILES / 2 + 1 }, (_, i) => `src/f${i}.ts`);
+    expect(relatedScope({ branch: half, base: half.map((f) => f.replace('src/', 'lib/')) })).toEqual({ whole: 'too-many' });
   });
 });

@@ -38,8 +38,10 @@ through `needsPerson(summary)` ([ADR 0035](../../adr/0035-paths-that-always-need
 - At most 20 checks. `id`: letters, digits, `-`, `_`, unique. `command`: one line, 1 to 2000
   characters. `timeoutSec`: default 900, at most 3600.
 - `relatedFiles` (optional, `ProjectCheckRelatedFiles`): `command`, one line with a `{files}` placeholder, run instead
-  of the whole check on [the landing recheck](#the-landing-recheck-related-tests-only-relatedfiles) with the files
-  either side changed, space-separated (`"pnpm vitest related --run --passWithNoTests {files}"`).
+  of the whole check with some changed files, space-separated (`"pnpm vitest related --run --passWithNoTests {files}"`):
+  in a [delta round](#delta-rounds-after-a-review-send-back-or-a-conflict-round) the files changed since the checks
+  last passed, on [the landing recheck](#the-landing-recheck-related-tests-only-relatedfiles) the files either side of
+  the clean merge of main changed.
 - `rerunFiles` (optional, `ProjectCheckRerunFiles`): how the gate's flaky rerun runs only the failing
   test files instead of the whole check ([below](#rerun-only-the-failing-test-files-rerunfiles)).
   `command`: one line with a `{files}` placeholder. `report`: the Vitest JSON or JUnit XML file the
@@ -203,7 +205,8 @@ runs the project's checks on the merged tree, and a PR's CI runs everything).
   A `flaky` check (failed, then passed) is not carried: it runs again. Review shows "Passed in round N, not run again"
   beside the duration.
 - **The whole list instead** when any of these holds: the setting is off; the last round was not a check failure (a
-  review send-back, conflicts with main, a fresh submit); the agent fixes a failing main (`fixesMain`); or, decided by
+  fresh submit; a review send-back or conflicts with main are [delta rounds](#delta-rounds-after-a-review-send-back-or-a-conflict-round)
+  instead); the agent fixes a failing main (`fixesMain`); or, decided by
   `ChecksService.carryOf` with `checks-carry.ts`: the agent's last run was not a finished gate run of its own work alone
   (a gate batch, a run that looked like the machine, a manual run, nothing since a restart), it ran another checks list
   (`checksHash` differs), or since the failed run `.oide/setup`, `.oide/checks.json` or a lockfile (any folder) changed
@@ -224,6 +227,49 @@ runs the project's checks on the merged tree, and a PR's CI runs everything).
 - Code: `apps/desktop/src/main/services/checks-carry.ts` (`wholeListWhy`, `headOf`; the commit HEAD was on is kept per
   agent in memory when a gate run starts), `checks.ts` (`carryOf`, `rowsOf`), `verification.ts` (`runPass`). Tests:
   `checks-fix-round.test.ts` (real git, the real runner and gate), `verification.test.ts` › fix rounds.
+
+#### Delta rounds: after a review send-back or a conflict round
+
+A resubmit after a **review send-back** (`fixing: review`) or a **conflict round** (`fixing: conflicts`, from pre-flight
+or Keep branches current) used to run the whole list again, about 7 minutes of Test each time, though the checks had
+passed on the work just before. oIDE's own numbers (952 submits): 4% of submits after a conflict round and 3% after a
+review send-back had a check failure sent back, against 12% for first submits, and most of those were stale
+`node_modules` or known flaky tests. So the gate now asks for a delta round (`ChecksService.run(id, 'submit',
+{ rerunFailed, delta: { round } })`) and `ChecksService.deltaOf` decides what runs:
+
+- **When.** The agent's last gate run ended `done` with every check of this same list (`checksHash`) passed or flaky,
+  alone or in a gate batch, and oIDE knows the commit HEAD was on then (kept in memory per agent when a gate run starts,
+  when a batch passes and when a kept answer is reused, while the worktree is still on that tree; none after a restart).
+  Never for a main fixer (`fixesMain`), a first submit, a check-failure round (that is a fix round, above), or with the
+  setting off. A person's message clears the gate's round, so the next submit is a first submit again.
+- **The delta** (`checks-carry.ts` › `deltaSince`, read-only git): the files changed since the checks passed, as far as
+  this branch's own work goes: files its own commits touched since (first parent only), what was not committed then or
+  is not now, and for each merge commit (main merged in, a conflict resolved) the files **both sides** changed since the
+  merge base plus those whose merge result differs from every parent (`diff-tree -c`). Main's own changes that merged
+  in cleanly are not part of it: main's checks ran on them, and landing runs the whole list on the merged tree.
+- **Prose only** (Markdown anywhere, anything under `docs/`, `.oide/artifacts/`; `isDocFile`), or nothing changed: only
+  the checks that read prose run (`readsDocs`: a wiki, docs, Markdown or spelling check, by its id, name and command;
+  for oIDE, Wiki lint). The others keep their pass: `carried = { round, at, unaffected: true, on }` (`on` the short
+  commit they passed on), and Review says "Passed on 1a2b3c4, not affected by this change". A flaky one runs again.
+- **Code changed**: every check runs. One that declares `relatedFiles` (`{ "command": "… {files}" }` in
+  `.oide/checks.json`, shared with the [landing recheck](#local-landing-a-merge-queue-for-verified-work)) and is not
+  fast (typical duration over 60 s, or none yet) runs `relatedFiles.command` once with the changed code files (existing,
+  plain paths, at most 200, the line at most 6000 characters; else in full). Its row has `related = { files, why:
+  'delta' }`, Review says "Ran only on the N files changed since the checks last passed", and its output starts with the
+  files. The others run in full (Typecheck, Lint, Build are cached and cheap).
+- **The whole list** when `.oide/setup`, `.oide/checks.json`, a lockfile or a config file (`touchesConfig`:
+  `package.json`, `tsconfig*.json`, `*.config.*`, workspace and tool rc files, any folder) differs anywhere between the
+  two trees (main's changes included: a stale `node_modules` is the commonest false failure), the passing run's commit
+  is no longer in the branch, an octopus merge, more than 200 commits or 1000 files, or git cannot tell.
+- Like a fix round: it runs alone (`alone: 'delta-round'`), a list that changes while it waits drops it, a related or
+  carried row is never a whole-list answer (`wholePass`), a related run's duration is not a typical-duration sample, and
+  Verified still needs every row passed, flaky or carried.
+- **Telemetry.** `checks_run.delta` (`prose` / `code`) and `checks_run.related_files` (count bucket).
+- Code: `checks-carry.ts` (`deltaSince`, `touchesConfig`, `isDocFile`, `readsDocs`), `check-report.ts`
+  (`relatedFilesOf`), `check-run.ts` (`runRelatedFiles`), `checks.ts` (`deltaOf`, `noteHead`), `verification.ts`
+  (`runPass`). Tests: `checks-delta-round.test.ts` (real git, the real runner and gate: one `.ts` file runs Test on it
+  only, a wiki-only fix runs Wiki lint only, a lockfile or config change runs everything, a conflict round runs Test on
+  the conflicted file and what came after), `verification.test.ts` › fix rounds.
 
 ### Rerun only the failing test files (`rerunFiles`)
 
@@ -2077,19 +2123,23 @@ tests that touch code either side changed.
 - **What runs.** Every check without `relatedFiles` runs whole (Typecheck, Lint, Build: cached, seconds). A check with
   it runs `relatedFiles.command` once, `{files}` replaced by the union of both sides (sorted, files that no longer exist
   dropped). Both directions are covered: a branch test importing something main changed, and a main test importing
-  something the branch changed. Its output starts with an `[oIDE]` line saying so. A failure there gets the usual flaky
-  rerun: its failing files when the report names them, else the related tests again.
-- **The whole check instead** (`apps/desktop/src/main/services/checks-related.ts`, `relatedScope`): more than 200 files
-  or a command line over 7000 characters (cmd.exe), a lockfile, `.oide/setup` or `.oide/checks.json` on either side
-  (`touchesSetup`), a test or build config on either side (`package.json`, `tsconfig*.json`, `vitest.config.*`,
-  `vitest.workspace.*`, `vite.config.*`, any folder), a path oIDE would not put into a shell line, or no file left.
+  something the branch changed. It uses the delta rounds' machinery (`carry.kind: 'merged-in'`, `relatedFilesOf`,
+  `runRelatedFiles`); its output starts with an `[oIDE]` line naming the files. A failure there gets the usual flaky
+  rerun: its failing files when the report names them, else the whole check.
+- **The whole check instead** (`apps/desktop/src/main/services/checks-related.ts`, `relatedScope`, then
+  `relatedFilesOf`): more than 200 files on both sides together, a lockfile, `.oide/setup` or `.oide/checks.json` on
+  either side (`touchesSetup`), a build, test or lint config on either side (`touchesConfig`: `package.json`,
+  `tsconfig*.json`, any `*.config.*`, workspace and rc files), a path oIDE would not put into a shell line, a command
+  line over 6000 characters (cmd.exe), or no file left in the worktree.
 - **Shown.** The row carries `related: { files, why: 'merged-in' }`; Review says "Test · 14 related files (main merged
   in) · 1m 2s" and the card's gate line "Verified · checks 4/4 · Test: 14 related files (main merged in)".
 - **Never a whole-list answer.** The run goes alone (`alone: 'related'`, never in a gate batch); `wholePass` is false
   for a related row, so the tree is not kept in `CheckedTrees`; a related row is not carried by a later fix round and
   is not a sample of the check's typical time. Landing still lands on this gate's Verified; the landing batch, when one
   runs, checks the whole list on its stacked tree.
-- **Telemetry.** `checks_run.related`: count bucket of checks that ran their related tests only.
+- **Telemetry.** `checks_run.related_files` counts the checks that ran on some changed files only (delta rounds and this
+  recheck alike).
 - **Tests.** `checks-related.test.ts` (real git, the real ChecksService and gate: Typecheck, Lint and Build whole, Test
-  through `relatedFiles` with the union; a lockfile on main, a fixer of main, or an edit of its own runs Test whole),
+  through `relatedFiles` with the union; a lockfile on main, a fixer of main, or an edit of its own runs Test whole;
+  the scope rules),
   `base-merge.test.ts` (`baseMergedInFiles`), `handlers/checks.test.ts` (the accept dialog lists every command).

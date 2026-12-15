@@ -161,3 +161,40 @@ describe('CleanupScheduler: the sweep on every tick', () => {
     }
   });
 });
+
+describe('CleanupScheduler: the start-up run', () => {
+  it('runAtStart tries every folder with no backoff, and never at the same time as a tick or Retry now', async () => {
+    const userData = tmp();
+    const folder = join(userData, 'wt');
+    mkdirSync(folder);
+    const q = new CleanupQueue(userData);
+    // Scheduled now: its first background try is 5 minutes away, the start-up run ignores that.
+    q.schedule(folder);
+    let active = 0;
+    let most = 0;
+    const calls: Array<{ dueOnly?: boolean; only?: string; withGaveUp?: boolean }> = [];
+    const finish: Array<() => void> = [];
+    vi.spyOn(q, 'runPending').mockImplementation(async (_after, opts = {}) => {
+      calls.push(opts);
+      active++;
+      most = Math.max(most, active);
+      await new Promise<void>((r) => finish.push(r));
+      active--;
+      return { removed: [], stillLocked: [], gaveUp: [] };
+    });
+    const s = new CleanupScheduler({ queue: q });
+    const atStart = s.runAtStart();
+    const tick = s.tick();
+    const retry = s.retryNow();
+    await vi.waitFor(() => expect(finish).toHaveLength(1));
+    expect(calls).toEqual([{}]);
+    for (let i = 0; i < 3; i++) {
+      await vi.waitFor(() => expect(finish.length).toBeGreaterThan(i));
+      finish[i]!();
+    }
+    await Promise.all([atStart, tick, retry]);
+    expect(calls).toHaveLength(3);
+    expect(calls[0]).toEqual({});
+    expect(most).toBe(1);
+  });
+});

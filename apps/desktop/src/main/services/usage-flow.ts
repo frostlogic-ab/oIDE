@@ -1,11 +1,11 @@
-import { GATE_BATCH_FAILED, landingTotalMs, LANDING_STATES, LOCAL_LANDING_HOLDS, type BoardFlow, type FlowGateBatch, type FlowGateBatches, type FlowLanding, type FlowLandings, type FlowNumbers, type FlowWaitTotal, type UsageFlow, type UsageFlowWeek } from '@oide/protocol';
+import { FLOW_STAGES, GATE_BATCH_FAILED, landingTotalMs, LANDING_STATES, LOCAL_LANDING_HOLDS, type BoardFlow, type FlowGateBatch, type FlowGateBatches, type FlowLanding, type FlowLandings, type FlowNumbers, type FlowStage, type FlowStages, type FlowWaitTotal, type UsageFlow, type UsageFlowWeek } from '@oide/protocol';
 import type { FlowEvent } from '@oide/store';
 
 /**
  * The Flow numbers of the Usage screen and the board header, from `flow_events` (FlowRepo): lead time,
  * working and waiting time, first-pass yield, fix rounds, outcome, tokens per merged change, submit → checks done,
  * what gate batches cost (check runs per submission, how often they failed), and per project how long Verified work
- * took to land through the merge queue. Pure:
+ * took to land through the merge queue, and where each project's lead time went, stage by stage. Pure:
  * the store is read by `usage-stats.ts`. Local only; nothing here is ever sent (wiki screen-usage.md).
  */
 
@@ -47,6 +47,8 @@ interface Trail {
   slotWaits: Array<{ at: number; ms: number }>;
   reviews: Array<{ at: number; ms: number }>;
   asks: Array<{ at: number; ms: number }>;
+  /** A gate end that needed a person (needs a person, or handed over) → the feedback or merge that answered it. */
+  personWaits: Array<{ from: number; to: number }>;
   boards: Set<string>;
 }
 
@@ -61,10 +63,12 @@ export function trails(events: readonly FlowEvent[]): Trail[] {
   const out: Trail[] = [];
   for (const [agentId, list] of by) {
     list.sort((a, b) => a.at - b.at);
-    const t: Trail = { agentId, projectId: list[0]!.projectId, waits: [], gateEnds: [], flaky: [], notBranch: [], budgetHits: [], setups: [], checked: [], batches: [], slotWaits: [], reviews: [], asks: [], boards: new Set() };
+    const t: Trail = { agentId, projectId: list[0]!.projectId, waits: [], gateEnds: [], flaky: [], notBranch: [], budgetHits: [], setups: [], checked: [], batches: [], slotWaits: [], reviews: [], asks: [], personWaits: [], boards: new Set() };
     let readyAt: number | undefined;
     /** The last submit no gate checks run answered yet. */
     let submitAt: number | undefined;
+    /** The first gate end that needed a person, not answered yet by feedback or a merge. */
+    let personAt: number | undefined;
     for (const e of list) {
       switch (e.kind) {
         case 'started':
@@ -86,12 +90,16 @@ export function trails(events: readonly FlowEvent[]): Trail[] {
         case 'gate_needs_person':
         case 'gate_failed':
           readyAt = e.at;
+          // Waits for a person from the first gate end that needed one until the feedback or the merge, whatever came between.
+          if (e.kind !== 'gate_verified') personAt ??= e.at;
           t.gateEnds.push({ at: e.at, verified: e.kind === 'gate_verified', rounds: e.value ?? 0, ...(e.oideVersion ? { version: e.oideVersion } : {}), ...(e.checksList ? { list: e.checksList } : {}) });
           break;
         case 'feedback_sent':
         case 'merged':
           if (readyAt !== undefined && e.at >= readyAt) t.waits.push({ end: e.at, ms: e.at - readyAt });
+          if (personAt !== undefined && e.at >= personAt) t.personWaits.push({ from: personAt, to: e.at });
           readyAt = undefined;
+          personAt = undefined;
           if (e.kind === 'merged' && t.mergedAt === undefined) {
             t.mergedAt = e.at;
             if (e.value !== undefined) t.tokens = e.value;
@@ -101,10 +109,12 @@ export function trails(events: readonly FlowEvent[]): Trail[] {
         case 'discarded':
           t.discardedAt ??= e.at;
           readyAt = undefined;
+          personAt = undefined;
           break;
         case 'archived':
           t.closedAt ??= e.at;
           readyAt = undefined;
+          personAt = undefined;
           break;
         case 'budget_hit':
           t.budgetHits.push(e.at);
@@ -278,6 +288,73 @@ export function landingNumbers(list: readonly Trail[], since: number, until: num
   return out;
 }
 
+/** Stages that win where two overlap, first first; `working` is what none of them holds. */
+const STAGE_PRIORITY: readonly Exclude<FlowStage, 'working'>[] = ['landing', 'waiting_for_you', 'slot_wait', 'setup', 'checks', 'review', 'before_start'];
+
+/**
+ * Where one merged trail's lead time went: milliseconds per stage, adding up to its lead time (absent: none in it).
+ * Every stage is a set of spans, cut to approval (or start) → merge; an instant two stages share counts once, for the
+ * first of `STAGE_PRIORITY`. An agent merged before the newer events existed simply has more under `working`.
+ */
+export function stagesOf(t: Trail): Partial<Record<FlowStage, number>> | undefined {
+  const lead = leadOf(t);
+  if (!lead) return undefined;
+  const to = t.mergedAt!;
+  const from = to - lead.ms;
+  const timed = (list: ReadonlyArray<{ at: number; ms: number }>) => list.map((x) => [x.at - x.ms, x.at] as const);
+  const firstVerified = t.gateEnds.find((g) => g.verified && g.at <= to)?.at;
+  const spans: Record<Exclude<FlowStage, 'working'>, ReadonlyArray<readonly [number, number]>> = {
+    before_start: t.approvedAt !== undefined && t.startedAt !== undefined ? [[t.approvedAt, t.startedAt]] : [],
+    setup: timed(t.setups),
+    slot_wait: timed(t.slotWaits),
+    checks: timed(t.checked),
+    review: timed(t.reviews),
+    waiting_for_you: [...timed(t.asks), ...t.personWaits.map((w) => [w.from, w.to] as const)],
+    landing: firstVerified !== undefined ? [[firstVerified, to]] : [],
+  };
+  // Cut every span to the lead time; the cut points split it into pieces each held by one stage at most.
+  const cut: Array<{ stage: Exclude<FlowStage, 'working'>; a: number; b: number }> = [];
+  const points = new Set([from, to]);
+  for (const stage of STAGE_PRIORITY) {
+    for (const [x, y] of spans[stage]) {
+      const a = Math.max(from, x);
+      const b = Math.min(to, y);
+      if (b <= a) continue;
+      cut.push({ stage, a, b });
+      points.add(a).add(b);
+    }
+  }
+  const sorted = [...points].sort((x, y) => x - y);
+  const out: Partial<Record<FlowStage, number>> = {};
+  for (let i = 1; i < sorted.length; i++) {
+    const a = sorted[i - 1]!;
+    const b = sorted[i]!;
+    // `cut` is in priority order: the first span over the piece holds it.
+    const stage = cut.find((c) => c.a <= a && c.b >= b)?.stage ?? 'working';
+    out[stage] = (out[stage] ?? 0) + (b - a);
+  }
+  return out;
+}
+
+/** Where the lead time of the merges in `[since, until]` went: the mean per merged card in each stage. */
+export function stageNumbers(list: readonly Trail[], since: number, until: number): FlowStages | undefined {
+  const sums: Partial<Record<FlowStage, number>> = {};
+  let n = 0;
+  let lead = 0;
+  for (const t of list) {
+    if (t.mergedAt === undefined || t.mergedAt < since || t.mergedAt > until) continue;
+    const parts = stagesOf(t);
+    if (!parts) continue;
+    n++;
+    lead += leadOf(t)!.ms;
+    for (const s of FLOW_STAGES) if (parts[s]) sums[s] = (sums[s] ?? 0) + parts[s];
+  }
+  if (!n) return undefined;
+  const meanMs: FlowStages['meanMs'] = {};
+  for (const s of FLOW_STAGES) if (sums[s]) meanMs[s] = sums[s] / n;
+  return { n, leadMeanMs: lead / n, meanMs };
+}
+
 /** Whether a scope has anything to show (a project row with nothing is left out). */
 function hasFlow(n: FlowNumbers): boolean {
   return n.shipped > 0 || n.gated > 0 || !!n.gateBatches || !!n.checkedMs || !!n.flaky || !!n.notBranch || !!n.budgetHits || n.outcome.merged + n.outcome.discarded + n.outcome.closed + n.outcome.open > 0 || !!n.waitingMs || !!n.slotWaitMs || !!n.reviewMs || !!n.askedMs;
@@ -438,7 +515,8 @@ export function buildUsageFlow(input: UsageFlowInput): UsageFlow | undefined {
     const n = flowNumbers(l, since, input.now);
     if (!hasFlow(n)) continue;
     const landings = landingNumbers(l, since, input.now);
-    const row = { ...n, ...(landings ? { landings } : {}) };
+    const stages = stageNumbers(l, since, input.now);
+    const row = { ...n, ...(landings ? { landings } : {}), ...(stages ? { stages } : {}) };
     projects.push(id === undefined ? { name: 'Removed or unknown project', ...row } : { projectId: id, name: names.get(id)!, ...row });
   }
   projects.sort((a, b) => b.shipped - a.shipped || b.gated - a.gated || a.name.localeCompare(b.name));

@@ -12,4 +12,4 @@ failing main; the run goes alone and is never kept in `CheckedTrees`. Review and
 hash covers `relatedFiles.command`.
 
 Pages: [verification](../pages/verification.md) (What a project declares, oIDE's own checks, Local landing › The
-landing recheck), [telemetry](../pages/telemetry.md) (`checks_run.related`).
+landing recheck), [telemetry](../pages/telemetry.md) (`checks_run.related_files`, shared with delta rounds).

@@ -3,7 +3,7 @@ import { rm } from 'node:fs/promises';
 import { isAbsolute, relative, resolve } from 'node:path';
 import type { runShellCommand } from '@oide/git';
 import type { ChecksRunCheck, ProjectCheck } from '@oide/protocol';
-import { rerunCommand } from './check-report.js';
+import { relatedCommand, rerunCommand } from './check-report.js';
 
 /**
  * Running one of a project's check commands (wiki verification.md): the pieces every run shares, whoever asks for
@@ -107,6 +107,19 @@ export async function runCheckFiles(run: typeof runShellCommand, cwd: string, c:
   }
   const out = tail.result();
   return { ...last, durationMs: Date.now() - start, output: out.text, truncated: out.truncated };
+}
+
+/**
+ * A check on some changed files only (its `relatedFiles.command`, `{files}` replaced by `list`), in one run within its
+ * timeout. The output starts with what it ran on, so Review says why it was not the whole check. `why`: `merged-in` for
+ * local landing's recheck after main merged in cleanly (the files either side changed).
+ */
+export async function runRelatedFiles(run: typeof runShellCommand, cwd: string, c: ProjectCheck, template: string, list: readonly string[], outer: AbortSignal, why: 'delta' | 'merged-in' = 'delta'): Promise<CheckRunResult> {
+  const tail = new Tail(CHECK_OUTPUT_MAX_BYTES + 16 * 1024);
+  const shown = list.slice(0, 20).join(', ') + (list.length > 20 ? `, and ${list.length - 20} more` : '');
+  const since = why === 'merged-in' ? 'either side changed (main was merged in cleanly since this work was Verified)' : 'changed since the checks last passed';
+  tail.push(`[oIDE] Running only on the ${list.length} file${list.length === 1 ? '' : 's'} ${since}: ${shown}\n`);
+  return runCheckCommand(run, cwd, relatedCommand(template, list), c.timeoutSec, outer, { tail });
 }
 
 /** One command in `cwd`, stopped at its timeout or when `outer` aborts. `opts.env` adds to `CHECK_RUN_ENV` (a setup: `SETUP_ENV`). */
