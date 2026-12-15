@@ -1088,6 +1088,7 @@ describe('Board teaching tips', () => {
   for (const [holding, line] of [
     ['usage_ceiling', 'Holding: plan usage above 80%'],
     ['no_slot', 'Next: Fix login · waiting for a free slot'],
+    ['gate_reserve', 'Next: Fix login · keeping a slot free for work being verified'],
     ['untrusted', 'Holding: the project is not trusted'],
   ] as const) {
     it(`board.autopilot-holding points at the state line when it reads "${line}"`, async () => {

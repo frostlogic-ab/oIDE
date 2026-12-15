@@ -2,7 +2,7 @@ import type { BrowserWindow } from 'electron';
 import type { AgentEvent, WindowOpenTrigger } from '@oide/protocol';
 import type { Emit, FrameBatcher } from './ipc/emit.js';
 import type { Logger } from './ipc/router.js';
-import type { ReliabilityContext } from './reliability/index.js';
+import type { ReliabilityContext, StartupTimer } from './reliability/index.js';
 import type { AllowedRoots } from './security/roots.js';
 import type { TelemetryObservers } from './telemetry/observers.js';
 import type { TelemetryService } from './telemetry/service.js';
@@ -42,4 +42,6 @@ export interface MainContext {
   reliability?: ReliabilityContext;
   /** Opt-in usage analytics and error reports (ADR 0011; absent in plain-Node tests). Main is the only sender. */
   telemetry?: { service: TelemetryService; observers: TelemetryObservers };
+  /** Start-up phase timings (reliability/startup-timing.ts); marked during the first start only. Absent in plain-Node tests. */
+  startup?: StartupTimer;
 }

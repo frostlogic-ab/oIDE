@@ -89,3 +89,48 @@ export function artifactsIn(folderId: string | null | undefined, list: readonly 
 export function artifactCount(n: number): string {
   return `${n} ${n === 1 ? 'artifact' : 'artifacts'}`;
 }
+
+/** The ids of `id` and every folder below it (Move to folder… disables them for a folder: it cannot go into itself). */
+export function subtreeOf(folders: readonly ArtifactFolder[], id: string): Set<string> {
+  const out = new Set<string>([id]);
+  for (const f of folders) if (isDescendant(folders, f.id, id)) out.add(f.id);
+  return out;
+}
+
+/** One row of Move to folder…'s tree: a folder and how deep it sits (0 at the top). */
+export interface FolderRow {
+  folder: ArtifactFolder;
+  depth: number;
+}
+
+/**
+ * Every folder as a tree, parents before children, siblings by name (`childrenOf`). With a `query`, only the folders
+ * whose name holds it (without case) and their parents, so a match is shown where it sits.
+ */
+export function folderTree(folders: readonly ArtifactFolder[], query = ''): FolderRow[] {
+  const q = query.trim().toLowerCase();
+  const keep = new Set<string>();
+  if (q) for (const f of folders) if (f.name.toLowerCase().includes(q)) for (const p of pathOf(folders, f.id)) keep.add(p.id);
+  const out: FolderRow[] = [];
+  const seen = new Set<string>();
+  const walk = (parentId: string | undefined, depth: number) => {
+    for (const f of childrenOf(folders, parentId)) {
+      if (seen.has(f.id) || (q && !keep.has(f.id))) continue;
+      seen.add(f.id);
+      out.push({ folder: f, depth });
+      walk(f.id, depth + 1);
+    }
+  };
+  walk(undefined, 0);
+  return out;
+}
+
+/** "The 3 artifacts and 1 folder in it move to Clients." for Delete folder…'s confirmation. */
+export function folderDeleteSummary(artifacts: number, subfolders: number, parent: string): string {
+  if (artifacts === 0 && subfolders === 0) return 'It is empty. No artifact is deleted.';
+  const a = artifactCount(artifacts);
+  const f = `${subfolders} ${subfolders === 1 ? 'folder' : 'folders'}`;
+  const what = artifacts && subfolders ? `${a} and ${f}` : artifacts ? a : f;
+  const verb = artifacts + subfolders === 1 ? 'moves' : 'move';
+  return `The ${what} in it ${verb} to ${parent}. No artifact is deleted.`;
+}

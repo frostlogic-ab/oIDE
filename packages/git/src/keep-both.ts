@@ -194,39 +194,13 @@ export async function mergeKeepingBothSides(repo: Repo, ref: string, opts: { mes
   if (conflicts.length > MAX_FILES) return abort('too_many', conflicts, 0);
   const stages = parseUnmerged(await git.out(['ls-files', '-u', '-z']));
   // Every conflicted path is a text conflict in a regular file all three sides have, in one mode.
-  for (const path of conflicts) {
-    const s = stages.get(path);
-    const [b, o, t] = [s?.get(1), s?.get(2), s?.get(3)];
-    if (!b || !o || !t || !REGULAR.has(o.mode) || o.mode !== t.mode || o.mode !== b.mode) return abort('not_text', conflicts, 0);
-  }
-  const attrs = await git.run(['check-attr', '-z', 'merge', 'text', '--', ...conflicts], { okExitCodes: [0, 1, 128] });
-  if (attrs.exitCode !== 0 || [...attrRefusals(attrs.stdout)].length) return abort('unsupported', conflicts, 0);
+  const refused = await textConflicts(git, conflicts, stages);
+  if (refused) return abort(refused, conflicts, 0);
 
-  const dir = await mkdtemp(join(tmpdir(), 'oide-keepboth-'));
+  const texts = await keepBothTexts(git, conflicts, stages);
+  if (!texts.ok) return await abort(texts.reason, conflicts, texts.hunks, texts.error);
+  const { resolved, total } = texts;
   try {
-    const resolved: Array<{ path: string; mode: string; text: string; hunks: KeptBothHunk[] }> = [];
-    let total = 0;
-    for (const path of conflicts) {
-      const s = stages.get(path)!;
-      const blobs: string[] = [];
-      for (const n of [2, 1, 3]) {
-        const oid = s.get(n)!.oid;
-        const size = Number((await git.out(['cat-file', '-s', oid])).trim());
-        if (!Number.isFinite(size) || size > MAX_BYTES) return await abort('unsupported', conflicts, total);
-        blobs.push(await git.out(['cat-file', 'blob', oid]));
-      }
-      // Text git can line-merge, that survives a round trip through a string, with a newline at the end.
-      if (blobs.some((t) => t.includes('\0') || t.includes('�') || (t.length > 0 && !t.endsWith('\n')) || hasMarkerLike(t))) return await abort('unsupported', conflicts, total);
-      const files = ['ours', 'base', 'theirs'].map((n) => join(dir, n));
-      await Promise.all(files.map((f, i) => writeFile(f, blobs[i]!, 'utf8')));
-      const m = await git.run(['merge-file', '-p', '--diff3', `--marker-size=${MARKER}`, '-L', OURS, '-L', BASE, '-L', THEIRS, ...files], { okExitCodes: range(0, 127) });
-      const k = keepBothSides(m.stdout);
-      if (!k.addAdd) return await abort('changed', conflicts, total + k.hunks);
-      // git saw a conflict merge-file does not: never guess.
-      if (!k.hunks.length) return await abort('changed', conflicts, total);
-      total += k.hunks.length;
-      resolved.push({ path, mode: s.get(2)!.mode, text: k.text, hunks: k.hunks });
-    }
     for (const f of resolved) {
       const oid = (await git.run(['hash-object', '-w', '--stdin', '--no-filters'], { input: f.text })).stdout.trim();
       await git.run(['update-index', '--cacheinfo', `${f.mode},${oid},${f.path}`]);
@@ -246,8 +220,87 @@ export async function mergeKeepingBothSides(repo: Repo, ref: string, opts: { mes
     return { outcome: 'resolved', sha, files: out, hunks: total };
   } catch (err) {
     return await abort('git_failed', conflicts, 0, (err as Error).message);
+  }
+}
+
+type Stages = ReturnType<typeof parseUnmerged>;
+type KeptText = { path: string; mode: string; text: string; hunks: KeptBothHunk[] };
+
+/** Every conflicted path is a text conflict in a regular file all three sides have, in one mode, with no merge attribute of its own. */
+async function textConflicts(git: ReturnType<typeof toGit>, conflicts: readonly string[], stages: Stages): Promise<KeepBothRefusal | undefined> {
+  for (const path of conflicts) {
+    const s = stages.get(path);
+    const [b, o, t] = [s?.get(1), s?.get(2), s?.get(3)];
+    if (!b || !o || !t || !REGULAR.has(o.mode) || o.mode !== t.mode || o.mode !== b.mode) return 'not_text';
+  }
+  const attrs = await git.run(['check-attr', '-z', 'merge', 'text', '--', ...conflicts], { okExitCodes: [0, 1, 128] });
+  if (attrs.exitCode !== 0 || [...attrRefusals(attrs.stdout)].length) return 'unsupported';
+  return undefined;
+}
+
+/**
+ * Each conflicted file's three blobs (`stages`) merged with `git merge-file --diff3` in a temporary folder, and resolved by
+ * keeping both sides when every hunk is add/add. Reads blobs only: the checkout and its index are not touched.
+ */
+async function keepBothTexts(
+  git: ReturnType<typeof toGit>,
+  conflicts: readonly string[],
+  stages: Stages,
+): Promise<{ ok: true; resolved: KeptText[]; total: number } | { ok: false; reason: KeepBothRefusal; hunks: number; error?: string }> {
+  const dir = await mkdtemp(join(tmpdir(), 'oide-keepboth-'));
+  const resolved: KeptText[] = [];
+  let total = 0;
+  try {
+    for (const path of conflicts) {
+      const s = stages.get(path)!;
+      const blobs: string[] = [];
+      for (const n of [2, 1, 3]) {
+        const oid = s.get(n)!.oid;
+        const size = Number((await git.out(['cat-file', '-s', oid])).trim());
+        if (!Number.isFinite(size) || size > MAX_BYTES) return { ok: false, reason: 'unsupported', hunks: total };
+        blobs.push(await git.out(['cat-file', 'blob', oid]));
+      }
+      // Text git can line-merge, that survives a round trip through a string, with a newline at the end.
+      if (blobs.some((t) => t.includes('\0') || t.includes('�') || (t.length > 0 && !t.endsWith('\n')) || hasMarkerLike(t))) return { ok: false, reason: 'unsupported', hunks: total };
+      const files = ['ours', 'base', 'theirs'].map((n) => join(dir, n));
+      await Promise.all(files.map((f, i) => writeFile(f, blobs[i]!, 'utf8')));
+      const m = await git.run(['merge-file', '-p', '--diff3', `--marker-size=${MARKER}`, '-L', OURS, '-L', BASE, '-L', THEIRS, ...files], { okExitCodes: range(0, 127) });
+      const k = keepBothSides(m.stdout);
+      if (!k.addAdd) return { ok: false, reason: 'changed', hunks: total + k.hunks };
+      // git saw a conflict merge-file does not: never guess.
+      if (!k.hunks.length) return { ok: false, reason: 'changed', hunks: total };
+      total += k.hunks.length;
+      resolved.push({ path, mode: s.get(2)!.mode, text: k.text, hunks: k.hunks });
+    }
+    return { ok: true, resolved, total };
+  } catch (err) {
+    return { ok: false, reason: 'git_failed', hunks: 0, error: (err as Error).message };
   } finally {
     await rm(dir, { recursive: true, force: true }).catch(() => undefined);
+  }
+}
+
+/**
+ * Read-only: would merging `theirs` into `ours` be resolved by keeping both sides (`mergeKeepingBothSides`, same rules)?
+ * True only when `git merge-tree --write-tree` predicts conflicts and every conflicted hunk is add/add. Nothing in the
+ * checkout, its index or its refs is touched: the verification gate asks it while the checks may run there. False when
+ * it merges cleanly, when a hunk is not add/add, and when git cannot tell (git older than 2.38).
+ */
+export async function keepBothWouldResolve(repo: Repo, ours: string, theirs: string): Promise<boolean> {
+  const git = toGit(repo);
+  try {
+    const r = await git.run(['merge-tree', '--write-tree', '-z', '--end-of-options', ours, theirs], { okExitCodes: [0, 1], env: { GIT_OPTIONAL_LOCKS: '0' } });
+    if (r.exitCode !== 1) return false;
+    // `<tree>\0`, then `<mode> <oid> <stage>\t<path>\0` per conflicted stage (as `git ls-files -u -z`), then an empty entry.
+    const parts = r.stdout.split('\0');
+    const end = parts.indexOf('', 1);
+    const stages = parseUnmerged(parts.slice(1, end < 0 ? parts.length : end).join('\0'));
+    const conflicts = [...stages.keys()].sort();
+    if (!conflicts.length || conflicts.length > MAX_FILES) return false;
+    if (await textConflicts(git, conflicts, stages)) return false;
+    return (await keepBothTexts(git, conflicts, stages)).ok;
+  } catch {
+    return false;
   }
 }
 

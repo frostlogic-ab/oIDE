@@ -9,8 +9,9 @@ import type { PrepareStop, WorktreePool } from './worktree-pool.js';
  * - **A new one** while a trusted project has fewer ready worktrees than the least of: the cards Autopilot will start
  *   next (`wanted`), and Settings › Projects › Keep up to N ready worktrees. Those cards are the eligible ones
  *   (`AutopilotService.status()`, over its boards with Autopilot on; none while Autopilot is paused): all of them on a
- *   board that holds on nothing or only on `no_slot`, as they start the moment a slot frees, whether or not one is free
- *   now; on a board held by anything else, only as many as there are free Max running slots.
+ *   board that holds on nothing, on `no_slot` or on `gate_reserve` (a slot kept free for work being verified, counted like
+ *   `no_slot`), as they start the moment a slot frees, whether or not one is free now; on a board held by anything else,
+ *   only as many as there are free Max running slots.
  * - **A refresh** of one whose dependencies are not those of main's tip (`setupKey`), whatever the cards say.
  * - One at a time per project, each started only while the CPU is under the checks' threshold. The machine getting busy,
  *   the project leaving oIDE or its trust, and the pool turned off stop it at once (`recheck`, and a look at the CPU
@@ -212,8 +213,8 @@ export class WorktreePrewarmer {
 }
 
 /**
- * How many of a project's cards Autopilot will start next: every eligible card of a board that holds on nothing or only
- * on `no_slot` (it starts as soon as a slot frees, so a slot taken now is no reason to wait), and on boards held by
+ * How many of a project's cards Autopilot will start next: every eligible card of a board that holds on nothing, on
+ * `no_slot` or on `gate_reserve` (it starts as soon as a slot frees, so a slot taken or kept now is no reason to wait), and on boards held by
  * anything else, as many as there are free slots. A board held by `paused` counts for nothing.
  */
 export function wanted(boards: ReadonlyArray<Pick<AutopilotBoardStatus, 'projectId' | 'enabled' | 'eligible' | 'holding'>>, projectId: string, freeSlots: number): number {
@@ -221,7 +222,7 @@ export function wanted(boards: ReadonlyArray<Pick<AutopilotBoardStatus, 'project
   let held = 0;
   for (const b of boards) {
     if (!b.enabled || b.projectId !== projectId || b.holding === 'paused') continue;
-    if (!b.holding || b.holding === 'no_slot') next += b.eligible;
+    if (!b.holding || b.holding === 'no_slot' || b.holding === 'gate_reserve') next += b.eligible;
     else held += b.eligible;
   }
   return next + Math.min(held, Math.max(0, freeSlots));

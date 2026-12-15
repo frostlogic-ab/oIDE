@@ -158,7 +158,11 @@ describe('the reviewer checks the built screens against the linked design (main 
     expect(designs[0]!.url).toMatch(/\/pages\/settings\.html\?oide-map=off$/);
 
     // The first reviewer got the screenshot and the design render as images, and answered a mismatch: recorded as fail.
-    const notes = await reviewerNotes(h);
+    // The gate goes on at the verdict: the second reviewer is archived a moment after Verified.
+    const notes = await waitFor(async () => {
+      const n = await reviewerNotes(h);
+      return n.length >= 2 && n;
+    }, 'both reviewers archived');
     expect(notes[0]).toMatch(/^images: 2 \| design renders: 1 \| verdict: ok/);
     expect(notes[0]).toContain('recorded as fail because it has a design mismatch');
     const failed = h.eventsOf('agents.summary').find((s) => s.id === id && s.reviewVerdict?.design?.result === 'mismatch')?.reviewVerdict;

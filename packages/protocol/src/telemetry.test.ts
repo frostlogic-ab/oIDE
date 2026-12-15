@@ -245,6 +245,9 @@ describe('telemetry helpers', () => {
     });
     expect(validateTelemetryEvent('app_started', { ...props, app_version: 'unknown' })).not.toBeNull();
     expect(validateTelemetryEvent('app_started', { ...props, app_version: 'C:/Users/me' })).toBeNull();
+    // Start-up phase timings are bounded ms (reliability.md › Startup phases).
+    expect(validateTelemetryEvent('app_started', { ...props, app_version: '0.5.1', services_ms: 1800, window_ms: 650 })?.props).toMatchObject({ services_ms: 1800, window_ms: 650 });
+    expect(validateTelemetryEvent('app_started', { ...props, app_version: '0.5.1', services_ms: -1 })).toBeNull();
     // How the shell PATH went is an enum: never the PATH itself.
     expect(validateTelemetryEvent('app_started', { ...props, app_version: '0.5.1', shell_path: '/Users/me/.local/bin' })).toBeNull();
   });

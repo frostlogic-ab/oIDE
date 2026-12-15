@@ -164,6 +164,44 @@ describe('reviewer agents (main services, fake-claude)', { timeout: 60_000 }, ()
     expect(await h.fails('review.sendFeedback', { agentId: b.id })).toBe('invalid_input');
   });
 
+  it('the gate goes on at the verdict: a reviewer that keeps going 30 s delays nothing, and the builder gets its slot (Max running 1)', async () => {
+    const { h, project } = await setup();
+    await h.call('settings.update', { patch: { agents: { maxRunning: 1, verification: { checks: false, reviewer: true, maxRounds: 3 } } } });
+    // Max running 1 is never exceeded, and the builder's fix turn waits for the reviewer's slot (queued).
+    let over = 0;
+    const statuses: Array<{ id: string; status: string }> = [];
+    const off = h.services.agents.supervisor.on('summary', (s) => {
+      statuses.push({ id: s.id, status: s.status });
+      if (h.services.agents.supervisor.runningCount() > 1) over++;
+    });
+    const goal = 'Add feature.txt [fake-scenario:review] [fake-reviewer:reviewer-criteria] [fake-linger:30000]\n\n## Acceptance criteria\n\n- [ ] feature.txt exists\n- [ ] A test covers it';
+    const [spawned] = await h.call('agents.spawn', { projectId: project.id, title: 'Add a feature', goal, mode: 'bypassPermissions', strategy });
+    const b = spawned!;
+    const first = await waitFor(async () => {
+      const s = await live(h, b.id);
+      return s?.reviewVerdict && s;
+    }, 'the first verdict', 40_000);
+    const verdictAt = Date.now();
+    const r1 = first.reviewVerdict!.reviewerId;
+    expect(first.reviewVerdict).toMatchObject({ result: 'fail', trigger: 'gate' });
+    const r1Worktree = h.services.agents.supervisor.get(r1)?.worktreePath;
+    // The send-back went out while the reviewer was still going on (it says its closing words 30 s later).
+    await until(h, b.id, (s) => s.verification?.state === 'fixing' || s.verification?.state === 'verified', 'the gate left reviewing');
+    expect(statuses.some((x) => x.id === b.id && x.status === 'queued')).toBe(true);
+    // The reviewer is archived within seconds, its worktree deleted.
+    await waitFor(async () => !(await live(h, r1)), 'the first reviewer archived', 15_000);
+    expect(Date.now() - verdictAt).toBeLessThan(20_000);
+    if (r1Worktree) await waitFor(() => !existsSync(r1Worktree), 'its worktree deleted', 15_000);
+    // The fix turn (review-fixed.txt), then a second reviewer (all criteria met): Verified, long before either reviewer's 30 s.
+    const done = await until(h, b.id, (s) => s.verification?.state === 'verified', 'Verified');
+    expect(Date.now() - verdictAt).toBeLessThan(28_000);
+    expect(done.reviewVerdict).toMatchObject({ result: 'pass' });
+    expect(done.reviewVerdict!.reviewerId).not.toBe(r1);
+    expect(done.verification?.reason ?? '').not.toMatch(/Review skipped/);
+    expect(over).toBe(0);
+    off();
+  }, 60_000);
+
   it('a message to the builder while its review runs cancels the review', async () => {
     const { h, project } = await setup();
     const b = await builder(h, project.id, 'reviewer-silent');

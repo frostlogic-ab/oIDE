@@ -28,7 +28,7 @@ const summary = (patch: Partial<AgentSummary> & { id: string }): AgentSummary =>
 const DIFF: FileDiff[] = [{ path: 'src/login.ts', status: 'modified', additions: 2, deletions: 1, binary: false, patch: '@@ -10,3 +10,4 @@\n ctx\n-old\n+new1\n+new2\n ctx2\n' }];
 
 /** A fake agent service: agents are summaries whose status the test drives. */
-function harness(opts: { trusted?: boolean; builder?: Partial<AgentSummary>; spec?: Partial<AgentSpec>; card?: { title: string; body: string }; reviewerCli?: ReviewerCli; order?: AgentProvider[]; problems?: Partial<Record<AgentProvider, string>>; /** Each spawn waits for this first. */ beforeSpawn?: (n: number) => Promise<void>; agyModel?: string; agyFiles?: string[]; codexFiles?: string[]; evidence?: ReviewerOptions['evidence']; designs?: ReviewerOptions['designs']; resolution?: ReviewerOptions['git']['resolution']; since?: ReviewerOptions['git']['since']; now?: () => number } = {}) {
+function harness(opts: { trusted?: boolean; builder?: Partial<AgentSummary>; spec?: Partial<AgentSpec>; card?: { title: string; body: string }; reviewerCli?: ReviewerCli; order?: AgentProvider[]; problems?: Partial<Record<AgentProvider, string>>; /** Each spawn waits for this first. */ beforeSpawn?: (n: number) => Promise<void>; agyModel?: string; agyFiles?: string[]; codexFiles?: string[]; evidence?: ReviewerOptions['evidence']; designs?: ReviewerOptions['designs']; resolution?: ReviewerOptions['git']['resolution']; since?: ReviewerOptions['git']['since']; now?: () => number; archiveAfterMs?: number; cleanupAfterMs?: number } = {}) {
   const agents = new Map<string, AgentSummary>();
   const specs = new Map<string, AgentSpec>();
   const spawned: AgentSpecInput[] = [];
@@ -114,7 +114,9 @@ function harness(opts: { trusted?: boolean; builder?: Partial<AgentSummary>; spe
     codexWorkspaceFiles: () => opts.codexFiles ?? [],
     notify: (_l, m) => void notes.push(m),
     track: (name, props) => void tracked.push({ name, ...props }),
-    cleanupAfterMs: 60_000,
+    // The tests that predate the early archive end the reviewer's turn themselves.
+    archiveAfterMs: opts.archiveAfterMs ?? 60_000,
+    cleanupAfterMs: opts.cleanupAfterMs ?? 60_000,
     ...(opts.now ? { now: opts.now } : {}),
   });
   return {
@@ -699,11 +701,16 @@ describe('ReviewerService (ADR 0034)', () => {
     expect(h2.svc.reviewerOf('agt-b')).toBeUndefined();
   });
 
-  it('onEnded tells listeners the outcome and verdict once the reviewer is gone (the verification gate, ADR 0036)', async () => {
-    const h = harness();
+  it('onEnded tells listeners a verdict at once, while the reviewer still runs; it is archived once they acted on it (ADR 0036)', async () => {
+    const h = harness({ archiveAfterMs: 5 });
     await h.svc.recover();
     const ended: Array<{ builderId: string; trigger: string; outcome: string; verdict?: ReviewVerdict; reviewerLeft: string[]; live: string | undefined }> = [];
-    const off = h.svc.onEnded((e) => ended.push({ ...e, reviewerLeft: [...h.cleaned], live: h.svc.reviewerOf(e.builderId) }));
+    let acted!: () => void;
+    const off = h.svc.onEnded((e) => {
+      ended.push({ ...e, reviewerLeft: [...h.cleaned], live: h.svc.reviewerOf(e.builderId) });
+      // The gate's send-back: the reviewer keeps its slot until it went out.
+      return e.verdict ? new Promise<void>((r) => (acted = r)) : undefined;
+    });
     // A listener that throws does not stop the others.
     h.svc.onEnded(() => {
       throw new Error('listener bug');
@@ -711,20 +718,29 @@ describe('ReviewerService (ADR 0034)', () => {
     const r = await h.svc.start('agt-b', 'gate');
     h.setStatus(r.id, 'running');
     await h.svc.submitVerdict(r.id, { verdict: 'fail', summary: 'Broken.', findings: [{ path: 'src/login.ts', line: 11, severity: 'blocker', body: 'Throws.' }] });
-    expect(ended).toEqual([]);
-    h.setStatus(r.id, 'has-question');
-    await tick();
     expect(ended).toHaveLength(1);
     expect(ended[0]).toMatchObject({ builderId: 'agt-b', trigger: 'gate', outcome: 'fail', verdict: { result: 'fail', trigger: 'gate', reviewerId: r.id } });
-    // After cleanup: the reviewer was archived and the builder has no live review, so a gate may start the next one.
-    expect(ended[0]!.reviewerLeft).toEqual([r.id]);
+    // Told before the reviewer is archived, and it no longer counts as a running review.
+    expect(ended[0]!.reviewerLeft).toEqual([]);
     expect(ended[0]!.live).toBeUndefined();
+    expect(h.svc.whyNot('agt-b')).toBeUndefined();
+    // The send-back puts the builder to work (queued for the reviewer's slot): that cancels nothing.
+    h.setStatus('agt-b', 'queued');
+    await new Promise((res) => setTimeout(res, 30));
+    expect(h.cleaned).toEqual([]);
+    acted();
+    await waitUntil(() => h.cleaned.length === 1);
+    expect(h.cleaned).toEqual([r.id]);
+    expect(h.tracked).toEqual([expect.objectContaining({ name: 'review_agent_run', outcome: 'fail' })]);
+    // Told once: the archive tells nobody again.
+    expect(ended).toHaveLength(1);
+    h.setStatus('agt-b', 'ready-for-review');
 
-    // No verdict: the outcome without one. Cancel: 'cancelled'.
+    // No verdict: the outcome without one, once the reviewer is gone. Cancel: 'cancelled'.
     const r2 = await h.svc.start('agt-b', 'manual');
     h.setStatus(r2.id, 'running');
     await h.svc.cancel('agt-b');
-    expect(ended[1]).toMatchObject({ builderId: 'agt-b', trigger: 'manual', outcome: 'cancelled' });
+    expect(ended[1]).toMatchObject({ builderId: 'agt-b', trigger: 'manual', outcome: 'cancelled', reviewerLeft: [r.id, r2.id] });
     expect(ended[1]!.verdict).toBeUndefined();
 
     // Unsubscribed: nothing more.
@@ -733,6 +749,77 @@ describe('ReviewerService (ADR 0034)', () => {
     h.setStatus(r3.id, 'stopped');
     await tick();
     expect(ended).toHaveLength(2);
+  });
+
+  it('archives the reviewer within moments of an accepted verdict, even while it keeps going; a refused verdict archives nothing', async () => {
+    const criteria = '## Acceptance criteria\n\n- [ ] Login works';
+    const h = harness({ archiveAfterMs: 5, spec: { goal: criteria } });
+    await h.svc.recover();
+    const ended: string[] = [];
+    h.svc.onEnded((e) => void ended.push(e.outcome));
+    const r = await h.svc.start('agt-b', 'gate');
+    h.setStatus(r.id, 'running');
+    await expect(h.svc.submitVerdict(r.id, { verdict: 'pass', summary: 'Fine.', findings: [] })).rejects.toThrow(/none is answered/);
+    await new Promise((res) => setTimeout(res, 30));
+    expect(h.cleaned).toEqual([]);
+    expect(ended).toEqual([]);
+    expect(h.svc.reviewerOf('agt-b')).toBe(r.id);
+    await h.svc.submitVerdict(r.id, { verdict: 'pass', summary: 'Fine.', findings: [], criteria: [{ index: 1, met: true }] });
+    expect(ended).toEqual(['pass']);
+    // Still running its closing words: archived anyway, its worktree and branch deleted (cleanup).
+    await waitUntil(() => h.cleaned.length === 1);
+    expect(h.cleaned).toEqual([r.id]);
+    expect(h.agents.get(r.id)).toBeUndefined();
+    expect(ended).toEqual(['pass']);
+  });
+
+  it('a listener that never settles holds the archive only until the backstop', async () => {
+    const h = harness({ archiveAfterMs: 1, cleanupAfterMs: 40 });
+    await h.svc.recover();
+    h.svc.onEnded(() => new Promise<void>(() => undefined));
+    const r = await h.svc.start('agt-b', 'gate');
+    h.setStatus(r.id, 'running');
+    await h.svc.submitVerdict(r.id, { verdict: 'pass', summary: 'Fine.', findings: [] });
+    await new Promise((res) => setTimeout(res, 15));
+    expect(h.cleaned).toEqual([]);
+    await waitUntil(() => h.cleaned.length === 1);
+    expect(h.cleaned).toEqual([r.id]);
+  });
+
+  it('a review started right after a verdict waits for the first reviewer to be archived, then runs', async () => {
+    const h = harness({ archiveAfterMs: 20 });
+    await h.svc.recover();
+    const r = await h.svc.start('agt-b', 'gate');
+    h.setStatus(r.id, 'running');
+    await h.svc.submitVerdict(r.id, { verdict: 'pass', summary: 'Fine.', findings: [] });
+    expect(h.svc.whyNot('agt-b')).toBeUndefined();
+    const next = h.svc.start('agt-b', 'gate');
+    // While it waits, a second one is refused as running.
+    expect(h.svc.whyNot('agt-b')).toMatch(/already running/);
+    await tick();
+    expect(h.spawned).toHaveLength(1);
+    const r2 = await next;
+    // The first reviewer was gone before the second was spawned.
+    expect(h.cleaned).toEqual([r.id]);
+    expect(h.spawned).toHaveLength(2);
+    expect(h.svc.reviewerOf('agt-b')).toBe(r2.id);
+    // Its verdict is accepted as usual.
+    h.setStatus(r2.id, 'running');
+    expect((await h.svc.submitVerdict(r2.id, { verdict: 'pass', summary: 'Still fine.', findings: [] })).result).toBe('pass');
+  });
+
+  it('Cancel right after a verdict archives the reviewer at once and leaves nothing running', async () => {
+    const h = harness();
+    await h.svc.recover();
+    const ended: string[] = [];
+    h.svc.onEnded((e) => void ended.push(e.outcome));
+    const r = await h.svc.start('agt-b', 'gate');
+    h.setStatus(r.id, 'running');
+    await h.svc.submitVerdict(r.id, { verdict: 'fail', summary: 'Broken.', findings: [] });
+    await h.svc.cancel('agt-b');
+    expect(h.cleaned).toEqual([r.id]);
+    expect(h.svc.reviewerOf('agt-b')).toBeUndefined();
+    expect(ended).toEqual(['fail']);
   });
 
   it('after a restart, a reviewer left on the Wall is archived', async () => {
