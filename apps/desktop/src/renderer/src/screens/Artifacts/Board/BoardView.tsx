@@ -7,12 +7,12 @@
  */
 import { useEffect, useLayoutEffect, useRef, useState, type DragEvent, type KeyboardEvent } from 'react';
 import { BOARD_COLORS, acceptanceCriteria, blockersOf, type AutopilotHoldReason, isBlocked, resolveRoles, type AgentSummary, type BoardCard, type BoardColumn, type BoardOp, type BoardOpResult, type KanbanBoard } from '@oide/protocol';
-import { Button, Dialog, Icon, Menu, Select, StatusDot, Tooltip, cn, type MenuItem } from '@oide/ui';
+import { Button, Dialog, Icon, Menu, Select, StatusDot, Tooltip, cn, useContextMenu, type ContextMenuBinding, type MenuItem } from '@oide/ui';
 import { plural } from '../../../lib/format';
 import { isImeComposing } from '../../../lib/ime';
 import { cardChips, cardStyle, chipStyle, COLOR_LABEL, dropIndex, laneStyle, type CardApproval } from './boardModel';
 import { OnceTip } from '../../../components/OnceTip';
-import { trackBoardColumnCollapsed } from '../../../lib/telemetry';
+import { trackBoardColumnCollapsed, trackContextMenuOpened } from '../../../lib/telemetry';
 import { DeleteCardDialog } from './DeleteCardDialog';
 import { useCollapsedColumns, useCollapsedOf } from './collapsedColumns';
 import { TIP_TRIGGER, TipLines } from '../../../components/TipLines';
@@ -368,6 +368,21 @@ function columnRole(board: KanbanBoard, columnId: string): 'queue' | 'in_progres
   return r.done.includes(columnId) ? 'done' : 'none';
 }
 
+/**
+ * A right-click binding that ignores events from React portals below the element (its `···` menu, a
+ * dialog): React bubbles them through the component tree, but they are not on the card or header.
+ */
+function inDom(b: ContextMenuBinding): ContextMenuBinding {
+  return {
+    onContextMenu: (e) => {
+      if (e.currentTarget.contains(e.target as Node)) b.onContextMenu(e);
+    },
+    onKeyDown: (e) => {
+      if (e.currentTarget.contains(e.target as Node)) b.onKeyDown(e);
+    },
+  };
+}
+
 function DropLine() {
   return <span aria-hidden="true" className="absolute -top-[5px] left-0 right-0 h-[2px] rounded bg-accent" />;
 }
@@ -433,6 +448,10 @@ function CardTile({ board, card, column, selected, dragging, draggable, pending,
   const blockedRef = useRef<HTMLLIElement>(null);
   const notApprovedRef = useRef<HTMLLIElement>(null);
   const nextRef = useRef<HTMLLIElement>(null);
+  // Right click on the card, or the Menu key / Shift+F10 on its title: the same items as its `···` menu.
+  // Not while it is being saved (no `···` menu then either).
+  const contextMenu = useContextMenu({ onOpen: (via) => trackContextMenuOpened('board_card', via) });
+  const cm = pending ? undefined : inDom(contextMenu.bind());
   return (
     <>
       {/* The first card on screen teaches the rest: open it to hand it to an agent. */}
@@ -445,9 +464,10 @@ function CardTile({ board, card, column, selected, dragging, draggable, pending,
         draggable={draggable}
         onDragStart={onDragStart}
         onDragEnd={onDragEnd}
+        onContextMenu={cm?.onContextMenu}
         className={cn(
           'group relative rounded-lg border px-3 py-2.5 flex flex-col gap-2 cursor-pointer',
-          selected ? 'border-accent' : 'border-line-2 hover:border-line-hover',
+          selected ? 'border-accent' : contextMenu.open ? 'border-line-hover' : 'border-line-2 hover:border-line-hover',
           dragging && 'opacity-40',
           pending && 'opacity-70 cursor-progress',
         )}
@@ -468,7 +488,11 @@ function CardTile({ board, card, column, selected, dragging, draggable, pending,
               if (!pending) onOpen();
             }}
             aria-disabled={pending || undefined}
-            onKeyDown={onKeyDown}
+            aria-haspopup={pending ? undefined : 'menu'}
+            onKeyDown={(e) => {
+              cm?.onKeyDown(e);
+              onKeyDown(e);
+            }}
             aria-keyshortcuts="Alt+ArrowLeft Alt+ArrowRight Alt+ArrowUp Alt+ArrowDown"
             aria-current={selected ? 'true' : undefined}
             className="flex-1 min-w-0 text-left text-[13px] font-semibold text-ink leading-[1.4] break-words outline-none focus-visible:underline"
@@ -580,6 +604,8 @@ function CardTile({ board, card, column, selected, dragging, draggable, pending,
           </div>
         )}
       </div>
+      {/* Outside the tile: a click in the menu must not reach the tile's click (which opens the card). */}
+      {!pending && contextMenu.menu(menu, `Actions for ${card.title}`)}
     </>
   );
 }
@@ -681,11 +707,16 @@ function ColumnHeader({ board, column, index, count, matches, collapsed, onColla
     ...BOARD_COLORS.map((c) => ({ id: `color-${c}`, label: `${COLOR_LABEL[c]}`, checked: column.color === c, onSelect: () => void apply([{ op: 'update_column', column: column.id, color: c }]) })),
     ...(board.columns.length > 1 ? [{ id: 'delete', label: 'Delete column', icon: 'trash' as const, danger: true, onSelect: () => setDeleting(true) }] : []),
   ];
+  // Right click on the header (or the Menu key / Shift+F10 on one of its buttons): the same items as its `···` menu.
+  const contextMenu = useContextMenu({ onOpen: (via) => trackContextMenuOpened('board_column', via) });
+  const cm = renaming ? undefined : inDom(contextMenu.bind());
+  const contextMenuEl = contextMenu.menu(items, `Column ${column.name} actions`);
   const menu = <Menu label={`Column ${column.name} actions`} align={collapsed ? 'start' : 'end'} portal trigger={<Icon name="more" size={14} />} triggerClassName="h-6 w-6 rounded-md text-ink-3 hover:bg-raised hover:text-ink" items={items} />;
   const deleteDialog = deleting && <DeleteColumnDialog board={board} column={column} count={count} apply={apply} announce={announce} onClose={() => setDeleting(false)} />;
   if (collapsed) {
     return (
-      <div draggable={draggable} onDragStart={onDragStart} onDragEnd={onDragEnd} className="flex-1 min-h-0 flex flex-col items-center gap-2 py-2 cursor-grab active:cursor-grabbing">
+      <>
+      <div draggable={draggable} onDragStart={onDragStart} onDragEnd={onDragEnd} {...cm} className="flex-1 min-h-0 flex flex-col items-center gap-2 py-2 cursor-grab active:cursor-grabbing">
         <button
           type="button"
           data-column-expand={column.id}
@@ -718,10 +749,13 @@ function ColumnHeader({ board, column, index, count, matches, collapsed, onColla
         {menu}
         {deleteDialog}
       </div>
+      {contextMenuEl}
+      </>
     );
   }
   return (
-    <div draggable={draggable && !renaming} onDragStart={onDragStart} onDragEnd={onDragEnd} className="flex items-center gap-1.5 px-2 pt-2 pb-1.5 shrink-0 cursor-grab active:cursor-grabbing">
+    <>
+    <div draggable={draggable && !renaming} onDragStart={onDragStart} onDragEnd={onDragEnd} {...cm} className="flex items-center gap-1.5 px-2 pt-2 pb-1.5 shrink-0 cursor-grab active:cursor-grabbing">
       {renaming ? (
         <input
           autoFocus
@@ -769,6 +803,8 @@ function ColumnHeader({ board, column, index, count, matches, collapsed, onColla
       {menu}
       {deleteDialog}
     </div>
+    {contextMenuEl}
+    </>
   );
 }
 

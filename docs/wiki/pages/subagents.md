@@ -36,6 +36,6 @@ Owner: [agent-supervisor](agent-supervisor.md).
 | "Subagents have used 38% of this agent's tokens" | `tracker.tokenShare(leadUsage)` → `supervisor.subagentTokenShare(agentId)` |
 | Chip counts ("2 of 3 running", "1 needs you") | `tracker.counts()` |
 | Permission attribution | The prompt's `tool_use_id` looked up in the tool ids seen inside each subagent (`ownerOfToolUse`) |
-| Stop subagent | `requestStop(id)`; the supervisor denies its pending and next prompts with a stop message |
+| Stop subagent | `requestStop(id)`; the supervisor denies its pending and next prompts with a stop message. Offered in the Focus subagent header and Inspector, and in the right-click menu of a subagent chip on a Wall tile or a subagent row in the Focus agent list (`lib/subagentMenu.ts`) |
 
 Every change is also emitted as a `subagent` event (persisted) so Focus can rebuild history.
