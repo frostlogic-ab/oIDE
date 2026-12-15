@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { useProjects } from '../../../stores/projects';
 import { useRouter } from '../../../stores/router';
 import { setupMockApp } from '../../SourceControl/testing';
+import { useWall } from '../wallState';
 import { ProjectSidebar } from './ProjectSidebar';
 
 afterEach(cleanup);
@@ -40,6 +41,36 @@ describe('Projects sidebar Pull button', () => {
       bridge.emit('git.changed', { projectId: 'billing-api' });
     });
     expect(await within(billing).findByRole('button', { name: 'Pull 1 new commit into billing-api' })).toBeTruthy();
+  });
+});
+
+describe('Projects sidebar agent rows: the agent menu', () => {
+  const agentRow = async (title: string) => within(await screen.findByRole('group', { name: 'oide' })).getByRole('button', { name: title });
+
+  it('a right-click opens the agent menu for that agent, and Stop stops it', async () => {
+    const { invoke } = await setupMockApp();
+    render(<ProjectSidebar />);
+    fireEvent.contextMenu(await agentRow('Build the window shell layout'));
+    const menu = screen.getByRole('menu', { name: 'Actions for Build the window shell layout' });
+    const labels = within(menu).getAllByRole('menuitem').map((b) => b.textContent);
+    expect(labels).toEqual(expect.arrayContaining(['Open in Focus', 'Rename…', 'Pause', 'Stop', 'Compact…']));
+    // A running agent cannot be archived, and the project's own actions are not here.
+    expect(labels).not.toContain('Archive');
+    expect(labels).not.toContain('New agent…');
+    await act(async () => {
+      fireEvent.click(within(menu).getByRole('menuitem', { name: 'Stop' }));
+    });
+    expect(invoke).toHaveBeenCalledWith('agents.stop', { agentId: 'a-shell' });
+    expect(screen.queryByRole('menu')).toBeNull();
+  });
+
+  it('opens from the keyboard (Menu key) and Compact… asks first through the Wall', async () => {
+    await setupMockApp();
+    render(<ProjectSidebar />);
+    fireEvent.keyDown(await agentRow('Draft the extension manifest schema'), { key: 'ContextMenu' });
+    const menu = screen.getByRole('menu', { name: 'Actions for Draft the extension manifest schema' });
+    fireEvent.click(within(menu).getByRole('menuitem', { name: 'Compact…' }));
+    expect(useWall.getState().compactFor).toBe('a-manifest');
   });
 });
 

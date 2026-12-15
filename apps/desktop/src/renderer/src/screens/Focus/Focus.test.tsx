@@ -608,6 +608,42 @@ describe('FocusScreen', () => {
   });
 });
 
+describe('Focus agent list: the agent menu', () => {
+  const other = AgentSummary.parse({ ...bridge, id: 'a-other', title: 'Other agent', status: 'stopped', pendingPermission: undefined, subagents: [], createdAt: bridge.createdAt + 1 });
+  const list = () => screen.getByRole('complementary', { name: 'Other agents' });
+
+  it('archives another agent from its card and stays on the current one', async () => {
+    useAgents.setState({ byId: { [bridge.id]: bridge, [other.id]: other }, order: [bridge.id, other.id] });
+    const impl = invoke.getMockImplementation()!;
+    invoke.mockImplementation(async (command: string, input?: unknown) =>
+      command === 'agents.archive' ? { ...other, archived: { at: Date.now(), reason: 'archived-by-user', worktreeRemoved: false } } : impl(command, input),
+    );
+    try {
+      render(<FocusScreen />);
+      fireEvent.contextMenu(within(list()).getByRole('button', { name: /^Other agent/ }));
+      const menu = screen.getByRole('menu', { name: 'Actions for Other agent' });
+      expect(within(menu).getByRole('menuitem', { name: 'Resume' })).toBeTruthy();
+      fireEvent.click(within(menu).getByRole('menuitem', { name: 'Archive' }));
+      await waitFor(() => expect(calls('agents.archive')).toEqual([{ agentId: 'a-other' }]));
+      expect(useRouter.getState().route).toEqual({ screen: 'focus', params: { agentId: 'a-bridge' } });
+      expect(screen.getByRole('heading', { level: 1, name: 'Wire the Claude Code CLI bridge' })).toBeTruthy();
+    } finally {
+      invoke.mockImplementation(impl);
+    }
+  });
+
+  it("the current agent's card is focusable and the Menu key opens its menu", async () => {
+    render(<FocusScreen />);
+    const card = list().querySelector('div[aria-current="true"]') as HTMLElement;
+    expect(card.tabIndex).toBe(0);
+    card.focus();
+    fireEvent.keyDown(card, { key: 'ContextMenu' });
+    const menu = screen.getByRole('menu', { name: 'Actions for Wire the Claude Code CLI bridge' });
+    fireEvent.click(within(menu).getByRole('menuitem', { name: 'Stop' }));
+    await waitFor(() => expect(calls('agents.stop')).toEqual([{ agentId: 'a-bridge' }]));
+  });
+});
+
 describe('Focus: background commands (ADR 0054)', () => {
   const startedAt = Date.now() - 4 * 60_000;
   const withCommands = AgentSummary.parse({
