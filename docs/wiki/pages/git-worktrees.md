@@ -156,7 +156,8 @@ make worktrees ready ahead of time (`WorktreePool.prepare`), so an agent Autopil
 - **A new one**, while a trusted project has fewer ready worktrees than the least of: the cards Autopilot will start
   next (`wanted`), and the project's Keep up to N. Those are the eligible cards of its boards with Autopilot on
   (`AutopilotService.status()`, `eligible`; none while Autopilot is paused, or on a board held by `paused`). A board
-  that holds on nothing or only on `no_slot` counts all of them, whether or not a running slot is free now: its next
+  that holds on nothing, on `no_slot` or on `gate_reserve` (a slot kept free for work being verified,
+  [autopilot › The governor](autopilot.md#the-governor-hard-rule-6)) counts all of them, whether or not a running slot is free now: its next
   card starts the moment a builder ends its turn, too soon for a worktree to be made then, so they are made while
   every slot is busy. A board held by anything else (`main_failing`, `review_wip`, `daily_cap`, `usage_ceiling`,
   `rate_limited`, `signed_out`, `untrusted`) counts only as many as there are free Max running slots (less the agents
@@ -585,6 +586,14 @@ first ([PR auto-fix](#pr-auto-fix)), so it does not hold the round back for good
   push queue, message `Merge <target> into <branch>` plus the `Oide-Agent` trailer. Never a rebase or a
   push. Then `onKeptCurrent` → [re-verify on its own](verification.md#re-verify-on-its-own-when-verified-work-changes)
   (checks only, the reviewer's pass is kept), and `pushKeptCurrent` pushes a PR branch once Verified again.
+- **Merge into main projects: a probe, no merge** ([ADR 0038 amendment 2026-12-15](../../adr/0038-landing-policy.md#amendment-2026-12-15-keep-branches-current-leaves-clean-merges-to-the-merge-queue)). Where the project's How work lands is Merge into main and no PR is
+  open for the branch (`landingMergesIn`), the setting does what work that lands on its own (below)
+  gets with it off: behind, then `merge-tree`; a conflict goes at once (below), a clean merge is left to the merge
+  queue (`behind`: no merge, no `onKeptCurrent`, no re-verify). Landing merges main in when the branch's turn comes
+  (`mergeMainIntoBranch`) and checks the merged tree once; every earlier re-verify of the same branch was a run
+  landing threw away (measured 2026-12-15: ~81% of Verified → merged was `checking`, Test ~95% of a run). Counted
+  once per commit of main as `branch_kept_current { outcome: 'left_for_landing' }`. Pull request projects (and Manual)
+  merge and re-verify as before: the PR branch must be current and checked before auto-merge.
 - **Conflict.** Nothing merged. `AgentSummary.baseConflict { target, targetSha, files, binary,
   submodules, at }` (`Supervisor.setBaseConflict`; cleared once current again, or on submit) shows
   "Conflicts with main" on the tile and a note with **Ask to resolve** in Review

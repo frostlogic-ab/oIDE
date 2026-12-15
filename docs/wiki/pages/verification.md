@@ -803,7 +803,7 @@ asked it to), then the gate ran the same commands. The gate's run is the one tha
   agent (a resume too), whether its submit will be checked by oIDE: gate checks on (Settings › Agents),
   the project trusted, `.oide/checks.json` declares at least one check, the list is accepted on this
   machine, and the agent works in its own worktree (not the project folder, not an artifact folder). It
-  returns the declared checks (id, name, command) from the main checkout's accepted list (or the
+  returns the declared checks (id, name, command, and `fast` for a quick one) from the main checkout's accepted list (or the
   default branch's), never the worktree copy; [] otherwise. Reviewers, planners and artifact agents never ask.
 - **The contract** (`gateChecksContract` in `packages/agent-core/src/args.ts`, for Claude Code, Antigravity
   and Codex alike, Autopilot starts and ordinary worktree agents alike) then lists the commands and says:
@@ -819,6 +819,18 @@ asked it to), then the gate ran the same commands. The gate's run is the one tha
   `@oide/protocol`) becomes one that says the gate runs the listed checks and only the others are the
   agent's; an edited text keeps the person's words and gains a note that the listed commands are met by
   oIDE's run. Other techniques never change.
+- **Quick checks: the builder runs them first.** Leaving every check to the gate also covered the ones
+  that take seconds, and those fail often ([Fast checks first](#gate-batches)): a type error or a broken
+  wiki link cost a whole gate round (slot wait, send-back, running-slot wait, fix turn, second pass).
+  `gateChecksFor` marks a check `fast: true` when its typical duration on this project is at most 60 s
+  (`fastCheckIds` over `checks:typical:<projectId>`; one with no typical duration yet is not fast). The
+  contract then lists the quick ones apart ("run them yourself right before you submit and fix what they
+  report; oIDE runs them again after the submit") and the rest with the text above (leave them to oIDE,
+  never the whole test suite). "Quality gates must pass" gets the same split, shipped or edited text. No
+  quick check: the text is word for word as before. For oIDE itself: Typecheck, Lint and Wiki lint are
+  quick, Test and Build are not. The gate still runs the whole list after every submit, and a check
+  drifting across 60 s tells no working builder anything (the changed-list note compares names and
+  commands only). No new telemetry: first-pass yield and fix rounds (Usage › Flow) show the effect.
 - **Otherwise unchanged.** Gate checks off, an untrusted project, nothing declared, a list not accepted,
   or no own worktree: no text, and the agent runs its checks as before. The gate itself never changes.
 - **The list changes mid-work.** The agent gets a short note with the new list once a person saved or
@@ -1216,7 +1228,7 @@ run alone: a batch runs the whole list).
   | Input | From |
   | --- | --- |
   | `buildersWorking` | The supervisor's agents of the project on a turn (`starting`, `running`, `needs-permission`), in a worktree of their own; not reviewers, archived agents or agents in the project or an artifact folder. |
-  | `cardsEligible` | `AutopilotService.current()` (what `status()` answers, without a new look): the `eligible` cards of every board with Autopilot on that works in the project, plus its started agents still queued (`running` beyond the builders at work). Only boards whose cards may start soon count: not paused, no hold but `no_slot` (it covers the one start a minute); while main fails, only its fixer. |
+  | `cardsEligible` | `AutopilotService.current()` (what `status()` answers, without a new look): the `eligible` cards of every board with Autopilot on that works in the project, plus its started agents still queued (`running` beyond the builders at work). Only boards whose cards may start soon count: not paused, no hold but `no_slot` (it covers the one start a minute; `gate_reserve`, a slot kept for a gate's next turn, does not count); while main fails, only its fixer. |
   | `agentSlots` | Max running, less the agents running on any account or CLI (`Supervisor.runningCount`), less the cards of **other** projects about to start. The project's cards count only up to this many. So another project's cards never make this one wait; they make its own cards less likely to come soon. |
   | `freeSlots` | Check slots free now (2, or 1 while 2 or more agents are busy, less the runs going). |
   | `typicalRunMs` | The sum of the project's typical check durations (`checks:typical:<projectId>`); unknown until every check has one. |
@@ -1504,7 +1516,8 @@ A **conflict fix** does not wait for the reviewer ([ADR 0036](../../adr/0036-ver
 amendment of 2026-12-02): once the gate's checks passed (or the project declares none) and the reviewer
 step is what is left, `prPush(agentId, 'conflicts')` answers `push`. A conflicting PR blocks its merge
 and its CI, and the reviewer waits for a free slot under Max running, often behind Autopilot's own
-agents, while main moves on. The reviewer still runs; Verified, auto-merge and landing still wait for it.
+agents, while main moves on (with the reviewer on, Autopilot keeps a slot free for work being checked:
+[autopilot › The governor](autopilot.md#the-governor-hard-rule-6), `gate_reserve`). The reviewer still runs; Verified, auto-merge and landing still wait for it.
 CI fixes still wait for Verified. Any fix pushed before Verified is first asked `landing.needsPerson`
 ([human-paths](human-paths.md)): touching paths that always need a person (or a check that cannot answer)
 hands it over with a warning ("…changes paths that always need a person, so oIDE did not push it to

@@ -1565,10 +1565,11 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     }
     return undefined;
   };
-  // Re-evaluate when an agent's status or gate state changes (not on every activity line), or it leaves the Wall.
+  // Re-evaluate when an agent's status or gate state changes (not on every activity line), or it leaves the Wall. A machine
+  // retry and a checks list waiting for an accept count too: they decide whether the gate keeps a slot free (gate_reserve).
   const autopilotSeen = new Map<string, string>();
   agents.supervisor.on('summary', (s) => {
-    const key = `${s.status}|${s.verification?.state ?? ''}`;
+    const key = `${s.status}|${s.verification?.state ?? ''}|${s.verification?.retry ? 'retry' : ''}|${s.checksRun?.waiting === 'accept' ? 'accept' : ''}`;
     if (autopilotSeen.get(s.id) === key) return;
     autopilotSeen.set(s.id, key);
     autopilot.poke();
@@ -1764,6 +1765,8 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     log: ctx.log,
   });
   late.reviewer = reviewer;
+  // Usage › Flow: how long each review took, asked → verdict, on its builder (`review_done`).
+  reviewer.onEnded((e) => agents.flowWaits.reviewEnded(e));
   const verification = new VerificationService({
     settings,
     agents: {
@@ -2224,8 +2227,12 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
   });
 
   // ---------------------------------------------------------------- startup
+  // Each await here holds up the first window: marked for the `startup phases` log line (reliability.md).
+  const startup = ctx.startup;
+  startup?.mark('services.build');
 
   const list = await projects.restore();
+  startup?.mark('projects.restore');
   // Ready worktrees from the last run: gone folders are dropped, what is over the limit is deleted (in the background).
   pool.restore();
   // Worktree folders a program kept us from deleting: every 5 minutes (backoff per folder); the start-up try of every
@@ -2238,12 +2245,17 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
   } catch (err) {
     ctx.log.warn('event compaction failed', err);
   }
+  startup?.mark('compact');
   await artifacts.rescan(list.map((p) => ({ id: p.id, path: p.path }))).catch((err) => ctx.log.warn('artifact rescan failed', err));
+  startup?.mark('artifacts.rescan');
   // The agent → card index, before agents are restored (their summaries are followed from here on).
   await boardFollow.start().catch((err) => ctx.log.warn('board follow index failed', err));
+  startup?.mark('boardFollow.start');
   late.boardFollow = boardFollow;
   await extensions.start().catch((err) => ctx.log.error('extensions failed to start', err));
+  startup?.mark('extensions.start');
   await agents.restore();
+  startup?.mark('agents.restore');
   // Before anything can archive an agent (the window, Autopilot, the reviewer recovery): keys of archives a quit cut short.
   git.dropStaleCleanupKeys();
   // In the background, not before the window opens (none of it is needed first): pending folder deletes, then each
@@ -2289,11 +2301,15 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     if (resets.length) svc.noteRateLimit(Math.max(...resets));
   }
   // After restore: retrievals whose agent is gone or ended fail; the rest keep going.
+  startup?.mark('agents.afterRestore');
   await retrieval.recover().catch((err) => ctx.log.warn('artifact retrieval recovery failed', err));
+  startup?.mark('retrieval.recover');
   // Video export sessions live on their agents (`videoExport`): watched from here, stale staging dropped.
   await videoExport.recover().catch((err) => ctx.log.warn('video export recovery failed', err));
+  startup?.mark('videoExport.recover');
   // Reviewers left from the last run have no review any more: archived, worktrees deleted (in the background).
   await reviewer.recover().catch((err) => ctx.log.warn('reviewer recovery failed', err));
+  startup?.mark('reviewer.recover');
   // A gate step that was running when oIDE quit has nobody to finish it: handed over with the reason.
   verification.recover();
   // After restore: agents that were running count, and cards they hold are not started again.
