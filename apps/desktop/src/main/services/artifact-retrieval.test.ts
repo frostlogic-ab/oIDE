@@ -23,7 +23,7 @@ const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 1, 2, 3]).toString('base64');
 const REAL_PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0x0d]);
 
 /** A fake agent service: spawned agents are summaries whose status the test drives. */
-function fakeAgents() {
+function fakeAgents(accountId?: string) {
   const agents = new Map<string, AgentSummary>();
   const spawned: AgentSpecInput[] = [];
   const summaryFns = new Set<(s: AgentSummary) => void>();
@@ -53,7 +53,7 @@ function fakeAgents() {
     },
     onSummary: (fn) => (summaryFns.add(fn), () => summaryFns.delete(fn)),
     onGone: (fn) => (goneFns.add(fn), () => goneFns.delete(fn)),
-    defaults: async () => ({ mode: 'auto', strategy: { kind: 'single', lead: { model: 'opus' } } }),
+    defaults: async () => ({ mode: 'auto', strategy: { kind: 'single', lead: { model: 'opus' } }, ...(accountId ? { accountId } : {}) }),
   };
   const setStatus = (id: string, status: AgentStatus) => {
     const s = { ...agents.get(id)!, status };
@@ -72,12 +72,12 @@ function fakeAgents() {
  * are not about that fallback get an hour, so a slow machine can never fire it mid-test; the test of
  * the fallback passes a short value on purpose.
  */
-function setup(opts: { cleanupAfterMs?: number } = {}) {
+function setup(opts: { cleanupAfterMs?: number; accountId?: string } = {}) {
   const db = openStore(':memory:');
   const appData = temp('oide-ret-');
   const p = db.projects.open(temp('oide-repo-'), { name: 'p' });
   const artifacts = new ArtifactStore({ db: db.database, appDataDir: appData, projectPath: (id) => db.projects.pathOf(id) });
-  const fake = fakeAgents();
+  const fake = fakeAgents(opts.accountId);
   const events: Array<{ name: string; props: unknown }> = [];
   const stagingRoot = join(appData, 'artifact-staging');
   const svc = new ArtifactRetrievalService({ artifacts, agents: fake.port, stagingRoot, track: (name, props) => void events.push({ name, props }), cleanupAfterMs: opts.cleanupAfterMs ?? 3_600_000 });
@@ -95,6 +95,19 @@ async function until(fn: () => boolean, ms = 5000): Promise<void> {
 }
 
 describe('ArtifactRetrievalService', () => {
+  it('start runs the agent on the "Default for new agents" account the defaults give, else on the default one', async () => {
+    const work = setup({ accountId: 'acc-work01' });
+    await work.svc.recover();
+    const art = await work.artifacts.createLinked({ url: LINK, projectId: work.projectId });
+    await work.svc.start(art.id, 'import', work.projectId);
+    expect(work.fake.spawned[0]!.accountId).toBe('acc-work01');
+    const own = setup();
+    await own.svc.recover();
+    const art2 = await own.artifacts.createLinked({ url: LINK, projectId: own.projectId });
+    await own.svc.start(art2.id, 'import', own.projectId);
+    expect(own.fake.spawned[0]!).not.toHaveProperty('accountId');
+  });
+
   it('start spawns a queued agent with the fixed goal and records retrieving', async () => {
     const { artifacts, fake, svc, events, projectId } = setup();
     await svc.recover();

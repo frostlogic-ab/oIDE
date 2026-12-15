@@ -203,6 +203,22 @@ describe('a tool line shows the full command it ran', () => {
   });
 });
 
+describe('the Bash line that launched a background command', () => {
+  it('has an Open link that opens the command view', () => {
+    const ev = mk([
+      { type: 'tool-use', toolUseId: 'bg1', name: 'Bash', input: { command: 'npm run dev', run_in_background: true } },
+      { type: 'tool-result', toolUseId: 'bg1', isError: false, content: 'Command running in background with ID: b7x' },
+      { type: 'tool-use', toolUseId: 'f1', name: 'Bash', input: { command: 'git status' } },
+    ]);
+    const onOpenCommand = vi.fn();
+    render(<Transcript rows={buildRows(ev)} ctx={ctxOf({ commandByToolUse: { bg1: 'b7x' }, onOpenCommand })} resetKey="bg" hasMore={false} loading={false} onLoadOlder={() => {}} label="Transcript" />);
+    const open = screen.getAllByRole('button', { name: /^Open background command/ });
+    expect(open).toHaveLength(1);
+    fireEvent.click(open[0]!);
+    expect(onOpenCommand).toHaveBeenCalledWith('b7x');
+  });
+});
+
 describe('right-click menus on transcript rows', () => {
   // The clipboard mock the block above installed.
   const writeText = vi.mocked(navigator.clipboard.writeText);

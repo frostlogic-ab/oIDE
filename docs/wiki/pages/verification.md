@@ -1700,6 +1700,8 @@ What happens after Verified is measured too when the landing queue merges the wo
   main: …"; [autopilot](autopilot.md)) and Review's summary panel, under the buttons ("Will land as a pull
   request", "Will merge into main once checks pass"; nothing under Manual; "Needs a person: oIDE will not land it
   on its own." for such work).
+- **Builders' prompt.** Under Merge into main a builder is not asked for a pull request draft (`prContract` left out,
+  `SettingsProvider.prDraft`, [agent-supervisor](agent-supervisor.md)); a change of mode reaches an agent at its next launch.
 - **Telemetry.** `landing_mode_changed { mode }` and the setting key `agents.landing.mode` ([telemetry](telemetry.md)).
 - **Tests.** `settings.test.ts` (mode, migration), `test/security/landing-mode.test.ts`,
   `ProjectLanding.test.tsx`, `readiness.test.ts`, `SummaryPanel.test.tsx`, `local-landing.test.ts`.
