@@ -1902,6 +1902,8 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
         });
       }
     },
+    // A retry after a failure that looks like the machine runs once the machine is quiet (the same CPU sampler).
+    machine: { cpuLoad },
     log: ctx.log,
   });
   agents.verification = verification;
