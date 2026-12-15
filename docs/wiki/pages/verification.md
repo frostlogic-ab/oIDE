@@ -803,7 +803,7 @@ asked it to), then the gate ran the same commands. The gate's run is the one tha
   agent (a resume too), whether its submit will be checked by oIDE: gate checks on (Settings › Agents),
   the project trusted, `.oide/checks.json` declares at least one check, the list is accepted on this
   machine, and the agent works in its own worktree (not the project folder, not an artifact folder). It
-  returns the declared checks (id, name, command) from the main checkout's accepted list (or the
+  returns the declared checks (id, name, command, and `fast` for a quick one) from the main checkout's accepted list (or the
   default branch's), never the worktree copy; [] otherwise. Reviewers, planners and artifact agents never ask.
 - **The contract** (`gateChecksContract` in `packages/agent-core/src/args.ts`, for Claude Code, Antigravity
   and Codex alike, Autopilot starts and ordinary worktree agents alike) then lists the commands and says:
@@ -819,6 +819,18 @@ asked it to), then the gate ran the same commands. The gate's run is the one tha
   `@oide/protocol`) becomes one that says the gate runs the listed checks and only the others are the
   agent's; an edited text keeps the person's words and gains a note that the listed commands are met by
   oIDE's run. Other techniques never change.
+- **Quick checks: the builder runs them first.** Leaving every check to the gate also covered the ones
+  that take seconds, and those fail often ([Fast checks first](#gate-batches)): a type error or a broken
+  wiki link cost a whole gate round (slot wait, send-back, running-slot wait, fix turn, second pass).
+  `gateChecksFor` marks a check `fast: true` when its typical duration on this project is at most 60 s
+  (`fastCheckIds` over `checks:typical:<projectId>`; one with no typical duration yet is not fast). The
+  contract then lists the quick ones apart ("run them yourself right before you submit and fix what they
+  report; oIDE runs them again after the submit") and the rest with the text above (leave them to oIDE,
+  never the whole test suite). "Quality gates must pass" gets the same split, shipped or edited text. No
+  quick check: the text is word for word as before. For oIDE itself: Typecheck, Lint and Wiki lint are
+  quick, Test and Build are not. The gate still runs the whole list after every submit, and a check
+  drifting across 60 s tells no working builder anything (the changed-list note compares names and
+  commands only). No new telemetry: first-pass yield and fix rounds (Usage › Flow) show the effect.
 - **Otherwise unchanged.** Gate checks off, an untrusted project, nothing declared, a list not accepted,
   or no own worktree: no text, and the agent runs its checks as before. The gate itself never changes.
 - **The list changes mid-work.** The agent gets a short note with the new list once a person saved or
