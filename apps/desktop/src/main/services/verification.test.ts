@@ -63,6 +63,9 @@ interface Opts {
   preflight?: VerificationOptions['preflight'];
   /** The check run waits in the queue or runs in a batch (ChecksService.waits). */
   waits?: boolean;
+  /** The quiet time after main moves before the gate looks again, and the longest a burst of moves puts it off. */
+  mainMovedDebounceMs?: number;
+  mainMovedMaxWaitMs?: number;
 }
 
 /**
@@ -198,6 +201,8 @@ function harness(opts: Opts = {}) {
     ...(opts.fixesMain ? { fixesMain: () => true } : {}),
     ...(opts.producedBy ? { producedBy: opts.producedBy } : {}),
     ...(opts.preflight ? { preflight: opts.preflight } : {}),
+    ...(opts.mainMovedDebounceMs !== undefined ? { mainMovedDebounceMs: opts.mainMovedDebounceMs } : {}),
+    ...(opts.mainMovedMaxWaitMs !== undefined ? { mainMovedMaxWaitMs: opts.mainMovedMaxWaitMs } : {}),
     onMainRetry,
     now: () => 1000,
   });
@@ -2472,7 +2477,7 @@ describe('VerificationService: pre-flight, conflicts with main before the checks
     expect(p.resolve).toHaveBeenCalledWith('a1', CONFLICTS);
     expect(p.send).toHaveBeenCalledWith('a1');
     expect(h.ver()).toMatchObject({ state: 'fixing', fixing: 'conflicts', round: 1, maxRounds: 3, reason: CONFLICTS_NOTE });
-    expect(p.onOutcome).toHaveBeenCalledWith('a1', 'conflicts_sent');
+    expect(p.onOutcome).toHaveBeenCalledWith('a1', 'conflicts_sent', { when: 'start' });
     expect(h.notifyReady).not.toHaveBeenCalled();
 
     // The agent resolves them and submits again: the pre-flight finds it current, the checks and the reviewer run.
@@ -2484,7 +2489,7 @@ describe('VerificationService: pre-flight, conflicts with main before the checks
     h.endReview('pass', verdict('pass'));
     await flush();
     expect(h.ver()).toMatchObject({ state: 'verified', round: 1, checks: 'passed', reviewer: 'pass' });
-    expect(p.onOutcome).toHaveBeenLastCalledWith('a1', 'clean');
+    expect(p.onOutcome).toHaveBeenLastCalledWith('a1', 'clean', { when: 'start' });
     expect(h.onEnded).toHaveBeenCalledWith('a1', expect.objectContaining({ outcome: 'verified', rounds: 1 }));
   });
 
@@ -2507,7 +2512,7 @@ describe('VerificationService: pre-flight, conflicts with main before the checks
     expect(h.sent).toEqual([]);
     expect(h.checks.run).toHaveBeenCalledTimes(1);
     expect(h.ver()).toMatchObject({ state: 'verified', round: 0, checks: 'passed' });
-    expect(p.onOutcome).toHaveBeenCalledWith('a1', 'kept_both');
+    expect(p.onOutcome).toHaveBeenCalledWith('a1', 'kept_both', { when: 'start' });
   });
 
   it('behind but clean runs the checks as today', async () => {
@@ -2518,7 +2523,7 @@ describe('VerificationService: pre-flight, conflicts with main before the checks
     expect(p.send).not.toHaveBeenCalled();
     expect(h.checks.run).toHaveBeenCalledTimes(1);
     expect(h.history).toEqual(['checking', 'checking', 'verified']);
-    expect(p.onOutcome).toHaveBeenCalledWith('a1', 'behind_clean');
+    expect(p.onOutcome).toHaveBeenCalledWith('a1', 'behind_clean', { when: 'start' });
   });
 
   it('with landing Manual (work that does not land on its own) the pre-flight does not run', async () => {
@@ -2538,7 +2543,7 @@ describe('VerificationService: pre-flight, conflicts with main before the checks
     await h.submit();
     expect(h.checks.run).toHaveBeenCalledTimes(1);
     expect(h.ver()).toMatchObject({ state: 'verified', checks: 'passed' });
-    expect(p.onOutcome).toHaveBeenCalledWith('a1', 'error');
+    expect(p.onOutcome).toHaveBeenCalledWith('a1', 'error', { when: 'start' });
     // Keeping both sides that throws is the same: the checks run.
     const q = preflight([CONFLICTS], { resolve: new Error('git merge failed') });
     const h2 = harness({ preflight: q });
@@ -2546,7 +2551,7 @@ describe('VerificationService: pre-flight, conflicts with main before the checks
     expect(q.send).not.toHaveBeenCalled();
     expect(h2.checks.run).toHaveBeenCalledTimes(1);
     expect(h2.ver()).toMatchObject({ state: 'verified' });
-    expect(q.onOutcome).toHaveBeenCalledWith('a1', 'error');
+    expect(q.onOutcome).toHaveBeenCalledWith('a1', 'error', { when: 'start' });
   });
 
   it('counted against maxRounds like any send-back, and never sent under a plan limit (hard rule 6)', async () => {
@@ -2576,7 +2581,248 @@ describe('VerificationService: pre-flight, conflicts with main before the checks
     await h.submit();
     expect(h.ver()).toMatchObject({ state: 'failed' });
     expect(h.ver()?.reason).toContain('could not send the conflicts with main');
-    expect(p.onOutcome).not.toHaveBeenCalledWith('a1', 'conflicts_sent');
+    expect(p.onOutcome).not.toHaveBeenCalledWith('a1', 'conflicts_sent', { when: 'start' });
+  });
+});
+
+describe('VerificationService: main moves while the work is in the gate (pre-flight again)', () => {
+  const MAIN_A = 'a'.repeat(40);
+  const MAIN_B = 'b'.repeat(40);
+  const HEAD = 'd'.repeat(40);
+  const clean = (sha: string) => ({ behind: false, conflicts: false, files: [], binary: [], submodules: [], target: { ref: 'main', sha } });
+  const behindClean = (sha: string) => ({ behind: true, conflicts: false, files: [], binary: [], submodules: [], target: { ref: 'main', sha }, head: HEAD });
+  const conflicts = (sha: string) => ({ behind: true, conflicts: true, files: ['shared.txt'], binary: [], submodules: [], target: { ref: 'main', sha }, head: HEAD });
+  type Look = ReturnType<typeof clean> | ReturnType<typeof conflicts>;
+
+  /** A pre-flight over fakes whose answer follows what main is now (`moveTo`). */
+  function moving(opts: { keepsBoth?: boolean; applies?: boolean } = {}) {
+    let main = MAIN_A;
+    let answer: (sha: string) => Look = clean;
+    const p = {
+      applies: vi.fn((_id: string) => opts.applies ?? true),
+      check: vi.fn(async (_id: string) => answer(main)),
+      resolve: vi.fn(async (_id: string, _pf: unknown): Promise<'kept_both' | 'needs_agent'> => 'needs_agent'),
+      mark: vi.fn((_id: string, _pf: unknown): void => undefined),
+      send: vi.fn(async (_id: string) => ({})),
+      target: vi.fn(async (_id: string) => main),
+      keepsBoth: vi.fn(async (_id: string, _pf: unknown) => opts.keepsBoth ?? false),
+      onOutcome: vi.fn(),
+    };
+    const moveTo = (sha: string, look: (sha: string) => Look) => {
+      main = sha;
+      answer = look;
+    };
+    return { p, moveTo };
+  }
+
+  it('checking, main moves to a conflicting commit: the checks run is cancelled and the conflicts go to the agent as this gate’s round', async () => {
+    const { p, moveTo } = moving();
+    const h = harness({ verification: { reviewer: true }, preflight: p, mainMovedDebounceMs: 0 });
+    const release = h.holdIdle();
+    await h.submit();
+    expect(h.ver()).toMatchObject({ state: 'checking', checks: 'running' });
+    expect(p.onOutcome).toHaveBeenCalledWith('a1', 'clean', { when: 'start' });
+
+    moveTo(MAIN_B, conflicts);
+    h.svc.noteBaseMoved({ projectId: 'p1' });
+    await flush();
+    expect(h.checks.cancel).toHaveBeenCalledExactlyOnceWith('a1');
+    // "Conflicts with main" is set from the prediction, nothing merged under the run.
+    expect(p.mark).toHaveBeenCalledWith('a1', conflicts(MAIN_B));
+    expect(p.mark.mock.invocationCallOrder[0]!).toBeLessThan(h.checks.cancel.mock.invocationCallOrder[0]!);
+    expect(p.resolve).toHaveBeenCalledTimes(0);
+    expect(p.send).toHaveBeenCalledWith('a1');
+    expect(h.ver()).toMatchObject({ state: 'fixing', fixing: 'conflicts', round: 1, reason: CONFLICTS_NOTE });
+    expect(p.onOutcome).toHaveBeenLastCalledWith('a1', 'conflicts_sent', { when: 'main_moved', stopped: 'running' });
+
+    // The aborted run's end cannot finish the pass: no Verified, no reviewer, nothing for a person.
+    release();
+    await flush();
+    expect(h.ver()).toMatchObject({ state: 'fixing', fixing: 'conflicts' });
+    expect(h.reviewer.start).not.toHaveBeenCalled();
+    expect(h.notifyReady).not.toHaveBeenCalled();
+
+    // The agent resolves them and submits: the pre-flight finds it current, the whole pass runs once.
+    h.work();
+    moveTo(MAIN_B, clean);
+    await h.submit();
+    expect(h.checks.run).toHaveBeenCalledTimes(2);
+    h.endReview('pass', verdict('pass'));
+    await flush();
+    expect(h.ver()).toMatchObject({ state: 'verified', round: 1 });
+  });
+
+  it('a clean move, or one that only behinds the branch cleanly, leaves the run alone', async () => {
+    const { p, moveTo } = moving();
+    const h = harness({ preflight: p, mainMovedDebounceMs: 0 });
+    const release = h.holdIdle();
+    await h.submit();
+    moveTo(MAIN_B, behindClean);
+    h.svc.noteBaseMoved({ projectId: 'p1' });
+    await flush();
+    expect(p.check).toHaveBeenCalledTimes(2);
+    expect(p.onOutcome).toHaveBeenLastCalledWith('a1', 'behind_clean', { when: 'main_moved' });
+    expect(h.checks.cancel).not.toHaveBeenCalled();
+    expect(p.send).not.toHaveBeenCalled();
+    expect(h.ver()).toMatchObject({ state: 'checking', checks: 'running' });
+
+    // Another ref moved (what this branch lands on did not): no merge-tree at all.
+    h.svc.noteBaseMoved({ projectId: 'p1' });
+    await flush();
+    expect(p.target).toHaveBeenCalledTimes(2);
+    expect(p.check).toHaveBeenCalledTimes(2);
+
+    release();
+    await flush();
+    expect(h.ver()).toMatchObject({ state: 'verified', round: 0 });
+  });
+
+  it('conflicts that keeping both sides resolves are left for landing: the run goes on', async () => {
+    const { p, moveTo } = moving({ keepsBoth: true });
+    const h = harness({ preflight: p, mainMovedDebounceMs: 0 });
+    const release = h.holdIdle();
+    await h.submit();
+    moveTo(MAIN_B, conflicts);
+    h.svc.noteBaseMoved({ projectId: 'p1' });
+    await flush();
+    expect(p.keepsBoth).toHaveBeenCalledWith('a1', conflicts(MAIN_B));
+    expect(p.resolve).not.toHaveBeenCalled();
+    expect(p.mark).not.toHaveBeenCalled();
+    expect(h.checks.cancel).not.toHaveBeenCalled();
+    expect(p.onOutcome).toHaveBeenLastCalledWith('a1', 'kept_both', { when: 'main_moved' });
+    release();
+    await flush();
+    expect(h.ver()).toMatchObject({ state: 'verified' });
+  });
+
+  it('with the reviewer on it: the reviewer stops and the conflicts are sent (nothing was running to stop)', async () => {
+    const { p, moveTo } = moving();
+    const h = harness({ verification: { reviewer: true }, preflight: p, mainMovedDebounceMs: 0 });
+    await h.submit();
+    expect(h.ver()).toMatchObject({ state: 'reviewing' });
+    moveTo(MAIN_B, conflicts);
+    h.svc.noteBaseMoved({ projectId: 'p1' });
+    await flush();
+    expect(h.reviewer.cancel).toHaveBeenCalledWith('a1');
+    expect(h.checks.cancel).not.toHaveBeenCalled();
+    // The reviewer's cancelled end does not hand the work over.
+    expect(h.ver()).toMatchObject({ state: 'fixing', fixing: 'conflicts', round: 1 });
+    expect(p.onOutcome).toHaveBeenLastCalledWith('a1', 'conflicts_sent', { when: 'main_moved', stopped: 'none' });
+  });
+
+  it('when "Conflicts with main" cannot be set, nothing is stopped: the run goes on', async () => {
+    const { p, moveTo } = moving();
+    p.mark.mockImplementation(() => {
+      throw new Error('git failed');
+    });
+    const h = harness({ preflight: p, mainMovedDebounceMs: 0 });
+    const release = h.holdIdle();
+    await h.submit();
+    moveTo(MAIN_B, conflicts);
+    h.svc.noteBaseMoved({ projectId: 'p1' });
+    await flush();
+    expect(h.checks.cancel).not.toHaveBeenCalled();
+    expect(p.send).not.toHaveBeenCalled();
+    expect(p.onOutcome).toHaveBeenLastCalledWith('a1', 'error', { when: 'main_moved' });
+    release();
+    await flush();
+    expect(h.ver()).toMatchObject({ state: 'verified' });
+    expect(h.checks.run).toHaveBeenCalledTimes(1);
+  });
+
+  it('moves that keep coming within the quiet time put the look off at most MAIN_MOVED_MAX_WAIT_MS', async () => {
+    vi.useFakeTimers();
+    try {
+      const { p, moveTo } = moving();
+      const h = harness({ preflight: p, mainMovedDebounceMs: 5000, mainMovedMaxWaitMs: 15000 });
+      h.holdIdle();
+      h.svc.noteSubmitted('a1');
+      h.publish({ status: 'ready-for-review' });
+      h.svc.noteTurnEnded('a1');
+      h.publish({});
+      await vi.advanceTimersByTimeAsync(10);
+      expect(p.check).toHaveBeenCalledTimes(1);
+      moveTo(MAIN_B, behindClean);
+      // A move every 4 s: each within the quiet time of the one before.
+      for (let i = 0; i < 4; i++) {
+        h.svc.noteBaseMoved({ projectId: 'p1' });
+        await vi.advanceTimersByTimeAsync(4000);
+      }
+      expect(p.check).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('two moves within the quiet time are one look per agent', async () => {
+    vi.useFakeTimers();
+    try {
+      const { p, moveTo } = moving();
+      const h = harness({ preflight: p, mainMovedDebounceMs: 5000 });
+      h.holdIdle();
+      h.svc.noteSubmitted('a1');
+      h.publish({ status: 'ready-for-review' });
+      h.svc.noteTurnEnded('a1');
+      h.publish({});
+      await vi.advanceTimersByTimeAsync(10);
+      expect(p.check).toHaveBeenCalledTimes(1);
+      moveTo(MAIN_B, behindClean);
+      h.svc.noteBaseMoved({ projectId: 'p1' });
+      await vi.advanceTimersByTimeAsync(2000);
+      h.svc.noteBaseMoved({ projectId: 'p1' });
+      await vi.advanceTimersByTimeAsync(4000);
+      expect(p.check).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(2000);
+      expect(p.check).toHaveBeenCalledTimes(2);
+      // Another project's move does not touch it.
+      moveTo(MAIN_A, conflicts);
+      h.svc.noteBaseMoved({ projectId: 'p2' });
+      await vi.advanceTimersByTimeAsync(6000);
+      expect(p.check).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('before a queued run takes a slot: a branch that conflicts now leaves the queue without starting', async () => {
+    const { p, moveTo } = moving();
+    const h = harness({ preflight: p, mainMovedDebounceMs: 0 });
+    h.setRunState('queued');
+    const release = h.holdIdle();
+    await h.submit();
+    expect(h.ver()).toMatchObject({ state: 'checking', checks: 'running' });
+    // Main did not move since the pass looked: nothing to look at, beyond the head of what it lands on.
+    await h.svc.beforeChecksStart('a1');
+    expect(p.check).toHaveBeenCalledTimes(1);
+    expect(h.checks.cancel).not.toHaveBeenCalled();
+
+    // A move the event missed.
+    moveTo(MAIN_B, conflicts);
+    await h.svc.beforeChecksStart('a1');
+    expect(h.checks.cancel).toHaveBeenCalledExactlyOnceWith('a1');
+    expect(h.ver()).toMatchObject({ state: 'fixing', fixing: 'conflicts', round: 1 });
+    expect(p.onOutcome).toHaveBeenLastCalledWith('a1', 'conflicts_sent', { when: 'dequeue', stopped: 'queued' });
+    release();
+    await flush();
+    expect(h.ver()).toMatchObject({ state: 'fixing' });
+    // Nothing in the gate any more: no look.
+    expect(h.svc.beforeChecksStart('a1')).toBeUndefined();
+  });
+
+  it('work that does not land on its own is never looked at again', async () => {
+    const { p, moveTo } = moving({ applies: false });
+    const h = harness({ preflight: p, mainMovedDebounceMs: 0 });
+    const release = h.holdIdle();
+    await h.submit();
+    moveTo(MAIN_B, conflicts);
+    h.svc.noteBaseMoved({ projectId: 'p1' });
+    await flush();
+    expect(h.svc.beforeChecksStart('a1')).toBeUndefined();
+    expect(p.check).not.toHaveBeenCalled();
+    expect(h.checks.cancel).not.toHaveBeenCalled();
+    release();
+    await flush();
+    expect(h.ver()).toMatchObject({ state: 'verified' });
   });
 });
 
