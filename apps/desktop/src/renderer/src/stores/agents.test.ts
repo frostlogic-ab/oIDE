@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { agents as fixtureAgents } from '../lib/mock/fixtures';
 import type { AgentVerification } from '@oide/protocol';
-import { agentsInScope, countAgents, heldForChecksList, isGateFailed, lineAlarms, isNeedsYou, isReview, isRunning, isVerifying, MAX_EVENTS_PER_AGENT, needsAPerson, nextNeedsYou, stepAgent, useAgents } from './agents';
+import { agentsInScope, artifactAgentMarks, artifactAgentWaits, countAgents, heldForChecksList, isGateFailed, lineAlarms, isNeedsYou, isReview, isRunning, isVerifying, MAX_EVENTS_PER_AGENT, needsAPerson, nextNeedsYou, stepAgent, useAgents } from './agents';
 
 describe('agent selectors (design fixtures)', () => {
   const byId = Object.fromEntries(fixtureAgents.map((a) => [a.id, a]));
@@ -68,6 +68,30 @@ describe('agent selectors (design fixtures)', () => {
       // A plain pause, or spend under the cap, is not.
       expect(isNeedsYou({ ...webhook, status: 'paused' })).toBe(false);
       expect(isNeedsYou({ ...webhook, status: 'paused', budget: { ...budget, over: undefined } })).toBe(false);
+    });
+
+    it('a turn Auto mode stopped (autoBlocked): Needs you, not Review, until the person writes; a running turn is not', () => {
+      const autoBlocked = { count: 1, last: { toolUseId: 't1', tool: 'Bash', summary: 'Run curl', at: 1 } };
+      for (const status of ['ready-for-review', 'has-question'] as const) {
+        const a = { ...webhook, status, autoBlocked };
+        expect([isNeedsYou(a), isRunning(a), isReview(a)]).toEqual([true, false, false]);
+      }
+      expect(isNeedsYou({ ...webhook, status: 'running', autoBlocked })).toBe(false);
+      // Cleared (the person wrote, or changed the mode): Review again.
+      const cleared = { ...webhook, status: 'ready-for-review' as const };
+      expect([isNeedsYou(cleared), isReview(cleared)]).toEqual([false, true]);
+    });
+
+    it('an artifact agent Auto mode stopped carries the needs-you mark (rail item, grid dots, tabs) until it is cleared', () => {
+      const autoBlocked = { count: 2, last: { toolUseId: 't2', tool: 'Bash', summary: 'Run curl', at: 1 } };
+      const art = { ...webhook, artifactId: 'art-1', workIn: 'artifact-folder' as const, status: 'ready-for-review' as const };
+      expect(artifactAgentWaits({ ...art, autoBlocked })).toBe(true);
+      expect(artifactAgentMarks([{ ...art, autoBlocked }]).get('art-1')).toBe('needs-you');
+      // Sending a message clears autoBlocked: no mark for a turn that is ready for review.
+      expect(artifactAgentWaits(art)).toBe(false);
+      expect(artifactAgentMarks([art]).has('art-1')).toBe(false);
+      // An archived conversation never marks the artifact.
+      expect(artifactAgentWaits({ ...art, autoBlocked, archived: { at: 1, reason: 'archived-by-user', worktreeRemoved: false } })).toBe(false);
     });
 
     it('counts and N follow the gate', () => {

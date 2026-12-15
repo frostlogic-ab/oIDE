@@ -214,8 +214,16 @@ commit/pull/push/merge/PR), `settings.changed`, `cli.changed`, `extensions.chang
 (plus a native `Notification` per Settings > Agents > Notifications for needs-permission,
 has-question, ready-for-review and error; clicking it focuses the window; none while Do not disturb is on,
 `agents.notifications.snoozedUntil` in the future, set from the status bar bell; in-app toasts still show).
+A turn that ends on an action Auto mode blocked (`AgentSummary.autoBlocked`, `waitsAfterAutoBlock` in `@oide/protocol`)
+is told like a permission prompt, in place of "ready for review" or "has a question": a warning toast "<title> stopped:
+Auto mode blocked <what>" (`autoBlockedText`; "(and N more)" past one) with `kind: 'needs-permission'`, so its Open (and
+the desktop notification "<title> stopped") goes through `showAgentFromNotification` and an artifact agent opens in its
+Agent panel. Same Needs permission setting and Do not disturb rules. Told once per block (`autoBlockTold`, by the last
+block's tool call id): a later turn that blocked nothing new (an oIDE notice) is not told again, nor an agent restored at
+start.
 **App icon badge** (`Platform.setAttention`, Settings › Agents › App icon badge, on by default): the number of
-Wall agents that need permission or have a question, on the dock (macOS) / launcher (Linux, Unity) icon; on
+Wall agents that need permission or have a question (or whose turn Auto mode stopped, until the person writes or
+changes the mode), on the dock (macOS) / launcher (Linux, Unity) icon; on
 Windows the taskbar button flashes when one starts to need you while the window is in the background (not during
 Do not disturb). Redrawn at restore and on every status change, archive, removal and settings change. Narrower
 than the Wall's Needs you chip on purpose (no error / rate-limited): it counts agents you can unblock now. Notices raised during startup (secure

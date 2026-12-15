@@ -1,7 +1,7 @@
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import type { AgentSummary } from '../../packages/protocol/src/index.js';
+import { waitsAfterAutoBlock, type AgentSummary } from '../../packages/protocol/src/index.js';
 import { cleanup, git, makeRepo, startHarness, waitFor, type Harness } from './harness.js';
 
 /**
@@ -279,6 +279,59 @@ describe('artifact agent (main services, fake-claude)', () => {
     expect(done.lastMessage).toBe('Ran mkdir deny-me-dir: done');
     // Nothing waits any more: the badge clears.
     await waitFor(() => attention.at(-1)?.count === 0, 'badge cleared');
+    expect(h.emitErrors).toEqual([]);
+  }, 60_000);
+
+  it('a turn Auto mode stopped (real-auto-denied.jsonl) tells the person: warning toast, desktop notice that opens the panel, the badge, until they write', async () => {
+    const desktop: Array<{ title: string; body: string; onClick?: () => void }> = [];
+    const attention: Array<{ count: number; flash: boolean }> = [];
+    const h = await startHarness({
+      confirm: 'accept',
+      platform: {
+        notify: (title, body, onClick) => void desktop.push({ title, body, ...(onClick ? { onClick } : {}) }),
+        setAttention: (count, flash) => void attention.push({ count, flash }),
+      },
+    });
+    open.push(h);
+    dirs.push(h.userData);
+    const focused: string[] = [];
+    h.ctx.getWindow = () => ({ isDestroyed: () => false, isMinimized: () => false, restore: () => undefined, focus: () => void focused.push('focus') }) as unknown as ReturnType<typeof h.ctx.getWindow>;
+    const p = await project(h);
+    const art = await h.call('artifacts.create', { title: 'Setup notes', kind: 'doc', projectId: p.id, location: 'app-data', content: '# Notes' });
+
+    // The real CLI's turn: Auto mode blocked a command and the model ended its turn explaining why.
+    const a = await h.call('artifacts.startAgent', { id: art.id, text: 'Set this folder up.\n[fake-scenario:replay:real-auto-denied.jsonl]', mode: 'auto' });
+    const stopped = await waitFor(async () => {
+      const s = await agentOf(h, a.id);
+      return s && (s.status === 'ready-for-review' || s.status === 'has-question') && s;
+    }, 'the turn ends');
+    expect(stopped.autoBlocked).toMatchObject({ count: 1 });
+    expect(waitsAfterAutoBlock(stopped)).toBe(true);
+
+    // The toast: a warning that opens the agent (kind needs-permission), in place of "ready for review".
+    const notices = h.eventsOf('notify').filter((n) => n.agentId === a.id);
+    expect(notices).toEqual([expect.objectContaining({ level: 'warning', kind: 'needs-permission', message: expect.stringMatching(/^Set this folder up\. stopped: Auto mode blocked /) })]);
+    expect(notices.some((n) => /ready for review/.test(n.message))).toBe(false);
+    // The badge counts it and the taskbar flashes.
+    expect(attention.at(-1)).toEqual({ count: 1, flash: true });
+    // The desktop notification; its click opens the artifact with this conversation.
+    expect(desktop.map((d) => d.title)).toEqual(['Set this folder up. stopped']);
+    expect(desktop[0]!.body).toMatch(/^Auto mode blocked /);
+    const opened = h.eventsOf('artifacts.openRequested').length;
+    desktop[0]!.onClick!();
+    expect(focused).toEqual(['focus']);
+    expect(h.eventsOf('artifacts.openRequested').slice(opened)).toEqual([{ id: art.id, agentId: a.id }]);
+
+    // The person writes: the block is answered, nothing waits any more.
+    await h.call('agents.send', { agentId: a.id, message: { kind: 'text', text: 'Leave that step out.' } });
+    const after = await waitFor(async () => {
+      const s = await agentOf(h, a.id);
+      return s && s.status === 'ready-for-review' && !s.autoBlocked && s;
+    }, 'the next turn ends');
+    expect(waitsAfterAutoBlock(after)).toBe(false);
+    await waitFor(() => attention.at(-1)?.count === 0, 'badge cleared');
+    // That turn blocked nothing: it ends with the ordinary notice.
+    expect(desktop.map((d) => d.title)).toEqual(['Set this folder up. stopped', 'Set this folder up. is ready for review']);
     expect(h.emitErrors).toEqual([]);
   }, 60_000);
 
