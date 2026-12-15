@@ -1808,9 +1808,16 @@ describe('Folders (screen-artifacts.md › Folders)', () => {
   let folders: Array<ReturnType<typeof folder>>;
   let placement: Record<string, string>;
   let placeFails = false;
+  /** Artifacts deleted with a folder (main's list leaves them out); busy ones, as main reports them. */
+  const removed = new Set<string>();
+  let busyInside: Array<{ id: string; title: string; reason: string }> = [];
   const base = invoke.getMockImplementation()!;
+  /** A folder and every folder below it. */
+  const treeOf = (id: string): string[] => [id, ...folders.filter((f) => f.parentId === id).flatMap((f) => treeOf(f.id))];
   beforeEach(() => {
     placeFails = false;
+    removed.clear();
+    busyInside = [];
     // Other tests add boards to the library: this one starts from the three artifacts.
     list.splice(3);
     folders = [folder('f-clients', 'Clients'), folder('f-acme', 'Acme', 'f-clients'), folder('f-s2', 'Sprint 2')];
@@ -1819,7 +1826,7 @@ describe('Folders (screen-artifacts.md › Folders)', () => {
       switch (command) {
         // A new array each time, as from main (the base answer is the one array other tests push to).
         case 'artifacts.list':
-          return [...list];
+          return list.filter((a) => !removed.has(a.id));
         case 'artifacts.folders':
           return { folders: [...folders], placement: { ...placement } };
         case 'artifacts.folderCreate': {
@@ -1853,26 +1860,30 @@ describe('Folders (screen-artifacts.md › Folders)', () => {
           folders[i] = folder(id, folders[i]!.name, parentId ?? undefined);
           return { ...folders[i] };
         }
+        case 'artifacts.folderContents': {
+          // As main: the whole subtree, in every project.
+          const tree = treeOf((input as { id: string }).id);
+          const inside = list.filter((a) => !removed.has(a.id) && tree.includes(placement[a.id] ?? ''));
+          return {
+            artifacts: inside.length,
+            folders: tree.length - 1,
+            repoArtifacts: inside.filter((a) => a.location === 'repo').length,
+            titles: inside.map((a) => a.title).slice(0, 10),
+            busy: busyInside,
+          };
+        }
         case 'artifacts.folderDelete': {
-          // As main: its artifacts and subfolders move to its parent.
-          const { id } = input as { id: string };
-          const gone = folders.find((x) => x.id === id)!;
-          let a = 0;
+          // As main: everything in it goes, its artifacts and its folders.
+          const tree = treeOf((input as { id: string }).id);
           let n = 0;
           for (const [art, at] of Object.entries(placement))
-            if (at === id) {
-              a++;
-              if (gone.parentId) placement[art] = gone.parentId;
-              else delete placement[art];
-            }
-          for (const f of folders)
-            if (f.parentId === id) {
+            if (tree.includes(at)) {
               n++;
-              if (gone.parentId) f.parentId = gone.parentId;
-              else delete f.parentId;
+              removed.add(art);
+              delete placement[art];
             }
-          folders = folders.filter((x) => x.id !== id);
-          return { ok: true, artifacts: a, folders: n };
+          folders = folders.filter((x) => !tree.includes(x.id));
+          return { deletedArtifacts: n, deletedFolders: tree.length, failed: [] };
         }
         default:
           return base(command, input);
@@ -2226,29 +2237,77 @@ describe('Folders (screen-artifacts.md › Folders)', () => {
       expect(move.getAttribute('title')).toBe('Polish the doc is still working on this artifact. Move it once its turn ends.');
     });
 
-    it("a folder's menu: Open, New folder inside, Rename, Move to folder…, and Delete folder… naming what moves to its parent", async () => {
+    it("a folder's menu: Open, New folder inside, Rename, Move to folder…, and Delete folder…", async () => {
       render(<ArtifactsScreen />);
       fireEvent.contextMenu(await tile('Clients'), { clientX: 10, clientY: 10 });
       expect(menu().getAttribute('aria-label')).toBe('Actions for the folder Clients');
       // A top-level folder has no parent folder to move to.
       expect(items()).toEqual(['Open', 'New folder inside', 'RenameF2', 'Move to folder…', 'Delete folder…Del']);
-      fireEvent.click(item('Delete folder…'));
-      const dialog = await screen.findByRole('dialog', { name: 'Delete the folder Clients?' });
-      expect(dialog.textContent).toContain('The 1 artifact and 1 folder in it move to Artifacts. No artifact is deleted.');
-      fireEvent.click(within(dialog).getByRole('button', { name: 'Delete folder' }));
-      await waitFor(() => expect(invoke).toHaveBeenCalledWith('artifacts.folderDelete', { id: 'f-clients' }));
-      await waitFor(() => expect(tiles()).toEqual(['folder:Acme', 'folder:Sprint 2', 'Main window v2', 'Session lifecycle']));
+      fireEvent.keyDown(menu(), { key: 'Escape' });
 
       // Rename (inline) and New folder inside.
-      fireEvent.contextMenu(await tile('Acme'));
+      fireEvent.contextMenu(await tile('Clients'));
       fireEvent.click(item('Rename'));
-      expect(((await screen.findByRole('textbox', { name: 'Folder name' })) as HTMLInputElement).value).toBe('Acme');
+      expect(((await screen.findByRole('textbox', { name: 'Folder name' })) as HTMLInputElement).value).toBe('Clients');
       fireEvent.keyDown(screen.getByRole('textbox', { name: 'Folder name' }), { key: 'Escape' });
-      fireEvent.contextMenu(await tile('Acme'));
+      fireEvent.contextMenu(await tile('Clients'));
       fireEvent.click(item('New folder inside'));
-      await waitFor(() => expect(router().route).toEqual({ screen: 'artifacts', params: { folderId: 'f-acme' } }));
-      expect(invoke).toHaveBeenCalledWith('artifacts.folderCreate', { name: 'New folder', parentId: 'f-acme' });
+      await waitFor(() => expect(router().route).toEqual({ screen: 'artifacts', params: { folderId: 'f-clients' } }));
+      expect(invoke).toHaveBeenCalledWith('artifacts.folderCreate', { name: 'New folder', parentId: 'f-clients' });
       expect(((await screen.findByRole('textbox', { name: 'Folder name' })) as HTMLInputElement).value).toBe('New folder');
+    });
+
+    it('Delete folder… deletes the folder with its artifacts and subfolders, saying how many, in every project', async () => {
+      render(<ArtifactsScreen />);
+      fireEvent.contextMenu(await tile('Clients'), { clientX: 10, clientY: 10 });
+      fireEvent.click(item('Delete folder…'));
+      const dialog = await screen.findByRole('dialog', { name: 'Delete Clients?' });
+      await waitFor(() => expect(dialog.textContent).toContain('This deletes 2 artifacts and 1 folder in it, in every project. This cannot be undone.'));
+      expect(dialog.textContent).toContain('2 are in a repository: their removal waits in Source Control until you commit it.');
+      expect(within(within(dialog).getByRole('list', { name: 'To delete' })).getAllByRole('listitem').map((li) => li.textContent)).toEqual(['Webhook retry design', 'Session lifecycle']);
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Delete folder and 2 artifacts' }));
+      await waitFor(() => expect(invoke).toHaveBeenCalledWith('artifacts.folderDelete', { id: 'f-clients' }));
+      await waitFor(() => expect(tiles()).toEqual(['folder:Sprint 2', 'Main window v2']));
+      expect(useUi.getState().toasts.map((t) => t.message)).toContain('Deleted Clients and 2 artifacts');
+    });
+
+    it('deleting the folder you are in (from its breadcrumb) goes to its parent', async () => {
+      act(() => router().replace('artifacts', { folderId: 'f-acme' }));
+      render(<ArtifactsScreen />);
+      await waitFor(() => expect(tiles()).toEqual(['Webhook retry design']));
+      const crumb = within(screen.getByRole('navigation', { name: 'Folder' })).getByRole('button', { name: 'Acme' });
+      fireEvent.contextMenu(crumb, { clientX: 10, clientY: 10 });
+      expect(menu().getAttribute('aria-label')).toBe('Actions for the folder Acme');
+      fireEvent.click(item('Delete folder…'));
+      const dialog = await screen.findByRole('dialog', { name: 'Delete Acme?' });
+      fireEvent.click(await within(dialog).findByRole('button', { name: 'Delete folder and 1 artifact' }));
+      await waitFor(() => expect(router().route).toEqual({ screen: 'artifacts', params: { folderId: 'f-clients' } }));
+      await waitFor(() => expect(tiles()).toEqual(['Session lifecycle']));
+      expect(useUi.getState().toasts.map((t) => t.message)).toContain('Deleted Acme and 1 artifact');
+    });
+
+    it("a deleted artifact's Viewer is forgotten: its draft and design edits are cleared and the route no longer names it", async () => {
+      act(() => router().replace('artifacts', { folderId: 'f-clients' }));
+      render(<ArtifactsScreen />);
+      await waitFor(() => expect(tiles()).toEqual(['folder:Acme', 'Session lifecycle']));
+      // The doc (in Acme) is the artifact shown, its Viewer was last open with unsaved edits (it would reopen on them).
+      act(() => {
+        const drafts = useArtifactDrafts.getState();
+        drafts.set('a-doc', { baseVersion: 1, baseContent: '# Retry', baseline: '# Retry', entry: 'x', draft: '# Retry, edited' });
+        drafts.setDesign('a-doc', { baseVersion: 1, steps: [], redo: [] } as unknown as Parameters<typeof drafts.setDesign>[1]);
+        drafts.setLastOpen('a-doc');
+        router().replace('artifacts', { artifactId: 'a-doc', folderId: 'f-clients' });
+      });
+      fireEvent.contextMenu(await tile('Acme'), { clientX: 10, clientY: 10 });
+      fireEvent.click(item('Delete folder…'));
+      const dialog = await screen.findByRole('dialog', { name: 'Delete Acme?' });
+      fireEvent.click(await within(dialog).findByRole('button', { name: 'Delete folder and 1 artifact' }));
+      await waitFor(() => expect(router().route).toEqual({ screen: 'artifacts', params: { folderId: 'f-clients' } }));
+      const after = useArtifactDrafts.getState();
+      expect(after.drafts['a-doc']).toBeUndefined();
+      expect(after.design['a-doc']).toBeUndefined();
+      expect(after.lastOpenId).toBeNull();
+      await waitFor(() => expect(tiles()).toEqual(['Session lifecycle']));
     });
 
     it('a subfolder moves to its parent folder, or anywhere but inside itself', async () => {
@@ -2307,8 +2366,10 @@ describe('Folders (screen-artifacts.md › Folders)', () => {
       expect(await screen.findByRole('textbox', { name: 'Folder name' })).toBeTruthy();
       fireEvent.keyDown(screen.getByRole('textbox', { name: 'Folder name' }), { key: 'Escape' });
       fireEvent.keyDown(await tile('Sprint 2'), { key: 'Delete' });
-      const dialog = await screen.findByRole('dialog', { name: 'Delete the folder Sprint 2?' });
-      expect(dialog.textContent).toContain('It is empty. No artifact is deleted.');
+      const dialog = await screen.findByRole('dialog', { name: 'Delete Sprint 2?' });
+      // An empty folder: the plain question, nothing listed.
+      expect(await within(dialog).findByRole('button', { name: 'Delete folder' })).toBeTruthy();
+      expect(within(dialog).queryByRole('list')).toBeNull();
     });
   });
 
@@ -2578,7 +2639,7 @@ describe('Folders (screen-artifacts.md › Folders)', () => {
       await waitFor(() => expect(calls('artifacts.folderMove')).toEqual([{ id: 'f-s2', parentId: 'f-clients', via: 'drag' }]));
     });
 
-    it('bulk Delete… lists them, skips an artifact an agent works on and names it; a folder goes as from its menu', async () => {
+    it('bulk Delete… lists them, skips an artifact an agent works on and names it; a folder goes with what is in it', async () => {
       useAgents.setState({ byId: { 'ag-w': agent('ag-w', 'running', { title: 'Polish the design', artifactId: 'a-design', workIn: 'artifact-folder' }) }, order: ['ag-w'], loaded: true });
       render(<ArtifactsScreen />);
       const card = await cardOf(/Main window v2/);
@@ -2590,6 +2651,8 @@ describe('Folders (screen-artifacts.md › Folders)', () => {
       const dialog = await screen.findByRole('dialog', { name: 'Delete 5 items?' });
       const names = within(within(dialog).getByRole('list', { name: 'To delete' })).getAllByRole('listitem').map((li) => li.textContent);
       expect(names).toEqual(['Clients', 'Sprint 2', 'Main window v2skipped: an agent is working on it', 'Webhook retry design', 'Session lifecycle']);
+      expect(dialog.textContent).not.toMatch(/moves? up|parent/);
+      await waitFor(() => expect((within(dialog).getByRole('button', { name: 'Delete' }) as HTMLButtonElement).disabled).toBe(false));
       fireEvent.click(within(dialog).getByRole('button', { name: 'Delete' }));
       await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
       expect(deleted).toEqual(['a-doc', 'a-board']);
@@ -2597,6 +2660,40 @@ describe('Folders (screen-artifacts.md › Folders)', () => {
       const result = useUi.getState().toasts.find((t) => t.message.startsWith('Deleted'))!;
       expect(result.message).toBe('Deleted 4 items. Skipped Main window v2: an agent is working on it.');
       expect(result.level).toBe('warning');
+    });
+
+    it("bulk Delete… of a selected folder counts what is in it in the confirmation, and deletes it with the folder", async () => {
+      placement['a-doc'] = 'f-acme';
+      render(<ArtifactsScreen />);
+      await waitFor(() => expect(tiles()).toEqual(['folder:Clients', 'folder:Sprint 2', 'Main window v2', 'Session lifecycle']));
+      fireEvent.click(await tile('Clients'));
+      fireEvent.click(await cardOf(/Main window v2/), { ctrlKey: true });
+      expect(picked()).toEqual(['folder:Clients', 'Main window v2']);
+      fireEvent.keyDown(await cardOf(/Main window v2/), { key: 'Delete' });
+      const dialog = await screen.findByRole('dialog', { name: 'Delete 2 items?' });
+      await waitFor(() =>
+        expect(dialog.textContent).toContain('Artifacts are deleted with all their versions. This also deletes 1 artifact and 1 folder in the selected folders, in every project. This cannot be undone.'),
+      );
+      // The selected design and the doc inside Clients › Acme are both repo artifacts.
+      expect(dialog.textContent).toContain('2 are in a repository: their removal waits in Source Control until you commit it.');
+      expect(invoke).toHaveBeenCalledWith('artifacts.folderContents', { id: 'f-clients' });
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Delete' }));
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+      expect(deleted).toEqual(['a-design']);
+      expect(calls('artifacts.folderDelete')).toEqual([{ id: 'f-clients' }]);
+      // (This mock's artifacts.delete keeps the card in the list; the folder is gone.)
+      await waitFor(() => expect(tiles()).not.toContain('folder:Clients'));
+    });
+
+    it('bulk Delete… skips a selected folder that holds a busy artifact, saying which', async () => {
+      placement['a-doc'] = 'f-acme';
+      busyInside = [{ id: 'a-doc', title: 'Webhook retry design', reason: 'being retrieved' }];
+      render(<ArtifactsScreen />);
+      fireEvent.click(await tile('Clients'));
+      fireEvent.click(await tile('Sprint 2'), { ctrlKey: true });
+      fireEvent.keyDown(await tile('Sprint 2'), { key: 'Delete' });
+      const dialog = await screen.findByRole('dialog', { name: 'Delete 2 items?' });
+      await waitFor(() => expect(within(dialog).getByRole('list', { name: 'To delete' }).textContent).toContain('Clientsskipped: Webhook retry design in it is busy'));
     });
 
     it('Esc or a click on empty space clears the selection; the route keeps its artifact', async () => {

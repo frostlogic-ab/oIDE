@@ -46,6 +46,12 @@ export function registerArtifactHandlers(router: IpcRouter, s: Services, ctx: Ma
       throw new IpcError(`Unknown artifact ${id}`, 'not_found');
     }
   };
+  /** Why an artifact may not move or go with its folder now: a retrieval runs, or one of its agents is on a turn. */
+  const busyOf = (meta: ArtifactMeta): { reason: 'busy_retrieval' | 'busy_agent'; text: string; agent?: string } | undefined => {
+    if (meta.retrieval?.status === 'retrieving') return { reason: 'busy_retrieval', text: 'being retrieved' };
+    const working = s.agents.list().find((x) => x.artifactId === meta.id && !x.archived && WORKING.has(x.status));
+    return working ? { reason: 'busy_agent', text: `${working.title} is working on it`, agent: working.title } : undefined;
+  };
   const needsRepoProject = (location: string | undefined, projectId: string | undefined) => {
     if (location === 'repo' && !projectId) throw new IpcError('Repo artifacts need a project', 'invalid_input');
   };
@@ -72,9 +78,9 @@ export function registerArtifactHandlers(router: IpcRouter, s: Services, ctx: Ma
     }
     const meta = metaOf(id);
     if (location === 'repo' && !meta.projectId && !projectId) throw new IpcError('Repo artifacts need a project: pick the project whose repository it moves into.', 'invalid_input', 'needs_project');
-    if (meta.retrieval?.status === 'retrieving') throw new IpcError(`${meta.title} is being retrieved. Move it once the retrieval ends.`, 'busy', 'busy_retrieval');
-    const working = s.agents.list().find((x) => x.artifactId === id && !x.archived && WORKING.has(x.status));
-    if (working) throw new IpcError(`${working.title} is still working on this artifact. Move it once its turn ends.`, 'busy', 'busy_agent');
+    const busy = busyOf(meta);
+    if (busy?.reason === 'busy_retrieval') throw new IpcError(`${meta.title} is being retrieved. Move it once the retrieval ends.`, 'busy', 'busy_retrieval');
+    if (busy) throw new IpcError(`${busy.agent} is still working on this artifact. Move it once its turn ends.`, 'busy', 'busy_agent');
     const moved = await wrap(a.move(id, { location, ...(projectId ? { projectId } : {}) }));
     registerRoot(moved);
     // Nothing serves the old folder: drafts were of its files, the snapshot is taken again from the new one.
@@ -120,7 +126,8 @@ export function registerArtifactHandlers(router: IpcRouter, s: Services, ctx: Ma
       { projectId, ...(designId ? { designId } : {}) },
     ),
   );
-  router.register('artifacts.delete', async ({ id }) => {
+  /** Delete one artifact (Delete…, and each artifact of a deleted folder): versions, pins and uses go; a repo artifact's removal waits in Source Control. */
+  const deleteArtifact = async (id: string) => {
     // A running retrieval stops first, so its agent does not hand files to an artifact that is gone.
     if (metaOf(id).retrieval?.status === 'retrieving') await s.retrieval.cancel(id).catch(() => undefined);
     if (!(await wrap(a.delete(id)))) throw new IpcError(`Unknown artifact ${id}`, 'not_found');
@@ -130,6 +137,9 @@ export function registerArtifactHandlers(router: IpcRouter, s: Services, ctx: Ma
       await s.agents.supervisor.stop(agent.id).catch(() => undefined);
       await s.agents.archiveAgent(agent.id, { reason: 'archived-by-user', deleteWorktree: true }).catch((err) => ctx.log.warn('could not archive the artifact agent', err));
     }
+  };
+  router.register('artifacts.delete', async ({ id }) => {
+    await deleteArtifact(id);
     return OK;
   });
   // Boards (ADR 0022): the user's changes are the same operations agents send through board_update,
@@ -235,7 +245,61 @@ export function registerArtifactHandlers(router: IpcRouter, s: Services, ctx: Ma
   router.register('artifacts.folderCreate', ({ name, parentId }) => folderChange(() => folders.create(name, parentId)));
   router.register('artifacts.folderRename', ({ id, name }) => folderChange(() => folders.rename(id, name)));
   router.register('artifacts.folderMove', ({ id, parentId }) => folderChange(() => folders.move(id, parentId)));
-  router.register('artifacts.folderDelete', ({ id }) => folderChange(() => ({ ok: true as const, ...folders.delete(id) })));
+  // Deleting a folder deletes what is in it (ADR 0053 amendment 2026-12-15): its whole subtree, in every project.
+  const folderContents = (id: string) => {
+    let tree: ReturnType<typeof folders.subtree>;
+    try {
+      tree = folders.subtree(id);
+    } catch (err) {
+      if (err instanceof ArtifactFolderError) throw new IpcError(err.message, err.code, err.reason);
+      throw err;
+    }
+    const metas = tree.artifacts.flatMap((x) => {
+      try {
+        return [a.metaOf(x)];
+      } catch {
+        return [];
+      }
+    });
+    metas.sort((x, y) => x.title.localeCompare(y.title));
+    const busy = metas.flatMap((m) => {
+      const b = busyOf(m);
+      return b ? [{ id: m.id, title: m.title, reason: b.text, code: b.reason }] : [];
+    });
+    return { metas, folders: tree.folders, busy };
+  };
+  router.register('artifacts.folderContents', ({ id }) => {
+    const { metas, folders: tree, busy } = folderContents(id);
+    return {
+      artifacts: metas.length,
+      folders: tree.length - 1,
+      repoArtifacts: metas.filter((m) => m.location === 'repo').length,
+      titles: metas.slice(0, 10).map((m) => m.title),
+      busy: busy.map(({ code: _code, ...b }) => b),
+    };
+  });
+  router.register('artifacts.folderDelete', async ({ id }) => {
+    const { metas, busy } = folderContents(id);
+    if (busy.length) {
+      const first = busy[0]!;
+      const who = busy.length === 1 ? `${first.title} is` : `${first.title} and ${busy.length - 1} more are`;
+      throw new IpcError(`Nothing was deleted: ${who} busy (${first.reason}). Delete the folder once they are done.`, 'busy', first.code);
+    }
+    const failed: Array<{ id: string; title: string; reason: string }> = [];
+    let deletedArtifacts = 0;
+    for (const m of metas) {
+      try {
+        await deleteArtifact(m.id);
+        deletedArtifacts++;
+      } catch (err) {
+        failed.push({ id: m.id, title: m.title, reason: (err as Error).message });
+      }
+    }
+    // Each deleted artifact sent `artifacts.changed { change: 'deleted' }` (the store's onChange); the folders, once.
+    const deletedFolders = folders.deleteEmpty(id);
+    ctx.emit('artifacts.changed', { change: 'folders' });
+    return { deletedArtifacts, deletedFolders, failed };
+  });
   // Unknown artifact ids refuse the lot with `invalid_input`; `via` is for telemetry only.
   router.register('artifacts.place', ({ ids, folderId }) =>
     folderChange(() => {

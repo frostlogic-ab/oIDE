@@ -18,12 +18,15 @@ export function FolderBreadcrumb({
   searching,
   onGo,
   dropFor,
+  menuFor,
 }: {
   path: ArtifactFolder[];
   searching: boolean;
   onGo: (folderId: string | undefined) => void;
   /** A segment as a drop target (every one but the current folder): how things move up. */
   dropFor?: (folderId: string | undefined) => DropTarget;
+  /** A folder segment's right-click menu (the folder's own, as on its tile: Delete folder… for the folder you are in). */
+  menuFor?: (folder: ArtifactFolder) => { onContextMenu: (e: MouseEvent<Element>) => void; onKeyDown: (e: KeyboardEvent<Element>) => void };
 }) {
   if (searching) {
     return (
@@ -33,13 +36,14 @@ export function FolderBreadcrumb({
       </nav>
     );
   }
-  const steps: Array<{ id: string | undefined; name: string }> = [{ id: undefined, name: 'Artifacts' }, ...path.map((f) => ({ id: f.id, name: f.name }))];
+  const steps: Array<{ id: string | undefined; name: string; folder?: ArtifactFolder }> = [{ id: undefined, name: 'Artifacts' }, ...path.map((f) => ({ id: f.id, name: f.name, folder: f }))];
   return (
     <nav aria-label="Folder" className="min-w-0">
       <ol className="m-0 -ml-1.5 p-0 list-none flex items-center gap-1 flex-wrap text-[12.5px]">
         {steps.map((s, i) => {
           const last = i === steps.length - 1;
           const drop = last ? undefined : dropFor?.(s.id);
+          const menu = s.folder && menuFor ? menuFor(s.folder) : undefined;
           return (
             <li key={s.id ?? 'root'} className="flex items-center gap-1 min-w-0">
               {i > 0 && (
@@ -52,6 +56,20 @@ export function FolderBreadcrumb({
                 aria-current={last ? 'page' : undefined}
                 onClick={() => !last && onGo(s.id)}
                 {...drop?.props}
+                {...(menu
+                  ? {
+                      onContextMenu: (e: MouseEvent<HTMLButtonElement>) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        menu.onContextMenu(e);
+                      },
+                      onKeyDown: (e: KeyboardEvent<HTMLButtonElement>) => {
+                        if (!isContextMenuKey(e)) return;
+                        e.stopPropagation();
+                        menu.onKeyDown(e);
+                      },
+                    }
+                  : {})}
                 className={cn('max-w-[220px] truncate h-6 px-1.5 rounded-md border-0 bg-transparent', last ? 'text-ink font-medium' : 'text-ink-3 hover:text-ink hover:bg-raised', drop?.over && cn(DROP_OVER, 'text-ink bg-raised'))}
               >
                 {s.name}

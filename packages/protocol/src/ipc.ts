@@ -75,6 +75,20 @@ const Ok = z.object({ ok: z.literal(true) });
 export const MAX_IMAGE_BYTES = 25 * 1024 * 1024;
 const MAX_IMAGE_BASE64 = Math.ceil(MAX_IMAGE_BYTES / 3) * 4;
 
+/** An artifact in a folder being deleted that is busy (`reason`: why, for the person) or could not be deleted. */
+export const ArtifactFolderItemIssue = z.object({ id: Id, title: z.string(), reason: z.string() });
+export type ArtifactFolderItemIssue = z.infer<typeof ArtifactFolderItemIssue>;
+
+/** `artifacts.folderContents`: what deleting a folder deletes. `folders` leaves out the folder itself. */
+export const ArtifactFolderContents = z.object({
+  artifacts: z.number().int().nonnegative(),
+  folders: z.number().int().nonnegative(),
+  repoArtifacts: z.number().int().nonnegative(),
+  titles: z.array(z.string()).max(10),
+  busy: z.array(ArtifactFolderItemIssue),
+});
+export type ArtifactFolderContents = z.infer<typeof ArtifactFolderContents>;
+
 /** One row of Settings › Diagnostics. Values are redacted (home folder → `~`, no tokens). */
 export const DiagnosticCheck = z.object({
   id: z.string(),
@@ -921,8 +935,22 @@ export const Commands = {
    * `via`: how, for telemetry only (`artifact_folder_moved`).
    */
   'artifacts.folderMove': cmd(z.object({ id: Id, parentId: Id.nullable(), via: ArtifactFiledVia.optional() }).strict(), ArtifactFolder),
-  /** Delete a folder. Never its artifacts: they and its subfolders move to its parent, in one transaction. */
-  'artifacts.folderDelete': cmd(z.object({ id: Id }).strict(), z.object({ ok: z.literal(true), artifacts: z.number().int().nonnegative(), folders: z.number().int().nonnegative() })),
+  /**
+   * What Delete folder… would delete (ADR 0053 amendment 2026-12-15), counted over the whole subtree in every project
+   * (not only what the screen's filters show): its artifacts, its folders under it, how many artifacts sit in a
+   * repository, the first 10 titles, and the artifacts that are busy (being retrieved, or an agent is working on them).
+   */
+  'artifacts.folderContents': cmd(z.object({ id: Id }).strict(), ArtifactFolderContents),
+  /**
+   * Delete a folder with everything in it: every artifact in its subtree goes as with `artifacts.delete` (a repo
+   * artifact's removal waits in Source Control), then its folders, deepest first. Refused with `busy`, deleting
+   * nothing, while any of them is busy. An artifact that fails is listed in `failed` and keeps its folder (and the
+   * folders above it); the ones already deleted stay deleted.
+   */
+  'artifacts.folderDelete': cmd(
+    z.object({ id: Id }).strict(),
+    z.object({ deletedArtifacts: z.number().int().nonnegative(), deletedFolders: z.number().int().nonnegative(), failed: z.array(ArtifactFolderItemIssue) }),
+  ),
   /**
    * File artifacts into a folder (`null`: back to the root). Unknown artifact ids are refused with `invalid_input`.
    * `via`: how, for telemetry only (`artifacts_filed`).

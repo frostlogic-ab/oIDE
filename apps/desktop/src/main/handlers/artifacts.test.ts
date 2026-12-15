@@ -1,7 +1,7 @@
 import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterAll, describe, expect, it } from 'vitest';
+import { afterAll, describe, expect, it, vi } from 'vitest';
 import type { AgentSummary } from '@oide/protocol';
 import { ArtifactStore, openStore } from '@oide/store';
 import type { MainContext } from '../context.js';
@@ -236,18 +236,126 @@ describe('artifact folders (ADR 0053)', () => {
     expect(await call('artifacts.folders', {})).toMatchObject({ ok: true, value: { placement: { [two.id]: folder.value.id } } });
   });
 
-  it('deletes a folder, moving its artifacts and subfolders up, and counting them', async () => {
-    const { artifacts, call } = setup();
-    const art = await artifacts.create({ title: 'One', kind: 'doc', content: '# One' });
-    const top = (await call('artifacts.folderCreate', { name: 'Top' })) as { value: { id: string } };
-    const mid = (await call('artifacts.folderCreate', { name: 'Mid', parentId: top.value.id })) as { value: { id: string } };
-    const low = (await call('artifacts.folderCreate', { name: 'Low', parentId: mid.value.id })) as { value: { id: string } };
-    await call('artifacts.place', { ids: [art.id], folderId: mid.value.id });
-    expect(await call('artifacts.folderDelete', { id: mid.value.id })).toEqual({ ok: true, value: { ok: true, artifacts: 1, folders: 1 } });
-    const list = (await call('artifacts.folders', {})) as { value: { folders: Array<{ id: string; parentId?: string }>; placement: Record<string, string> } };
-    expect(list.value.placement).toEqual({ [art.id]: top.value.id });
-    expect(list.value.folders.find((f) => f.id === low.value.id)?.parentId).toBe(top.value.id);
-    expect(artifacts.metaOf(art.id).id).toBe(art.id);
+  /** Clients › Acme › Q4, Clients › Old: Personal and repo artifacts of two projects, and one outside the folder. */
+  async function tree(t: ReturnType<typeof setup>) {
+    const { artifacts, db, project, call } = t;
+    const other = db.projects.open(tempDir('oide-folder-other-'), { name: 'other' });
+    const id = async (name: string, parentId?: string) => ((await call('artifacts.folderCreate', { name, ...(parentId ? { parentId } : {}) })) as { value: { id: string } }).value.id;
+    const clients = await id('Clients');
+    const acme = await id('Acme', clients);
+    const q4 = await id('Q4', acme);
+    const old = await id('Old', clients);
+    const keep = await id('Keep');
+    const personal = await artifacts.create({ title: 'Personal notes', kind: 'doc', content: '# Notes' });
+    const repoA = await artifacts.create({ title: 'Acme spec', kind: 'doc', content: '# Spec', location: 'repo', projectId: project.id });
+    const repoB = await artifacts.create({ title: 'Q4 design', kind: 'design', content: '<p>q4</p>', location: 'repo', projectId: other.id });
+    const outside = await artifacts.create({ title: 'Outside', kind: 'doc', content: '# Out' });
+    await call('artifacts.place', { ids: [personal.id], folderId: clients });
+    await call('artifacts.place', { ids: [repoA.id], folderId: acme });
+    await call('artifacts.place', { ids: [repoB.id], folderId: q4 });
+    await call('artifacts.place', { ids: [outside.id], folderId: keep });
+    const dirOf = (m: { location: string; projectId?: string; slug: string }) =>
+      m.location === 'repo' ? join(db.projects.pathOf(m.projectId!)!, '.oide', 'artifacts', m.slug) : join(t.appData, 'artifacts', m.slug);
+    return { other, clients, acme, q4, old, keep, personal, repoA, repoB, outside, dirOf };
+  }
+  const pin = { id: 'p1', n: 1, text: 'Hero', comment: 'Bigger', checked: false };
+
+  it('folderContents counts the whole subtree in every project, the repo artifacts, the first titles and the busy ones', async () => {
+    const t = setup();
+    const f = await tree(t);
+    expect(await t.call('artifacts.folderContents', { id: f.clients })).toEqual({
+      ok: true,
+      value: { artifacts: 3, folders: 3, repoArtifacts: 2, titles: ['Acme spec', 'Personal notes', 'Q4 design'], busy: [] },
+    });
+    expect(await t.call('artifacts.folderContents', { id: f.old })).toEqual({ ok: true, value: { artifacts: 0, folders: 0, repoArtifacts: 0, titles: [], busy: [] } });
+    // A screen filtered to one project still counts the other project's artifacts: the count does not take a project.
+    expect(await t.call('artifacts.folderContents', { id: f.acme, projectId: t.project.id })).toMatchObject({ ok: false, error: { code: 'invalid_input' } });
+    t.agents.push(agent({ status: 'running', artifactId: f.repoB.id }));
+    await t.artifacts.setRetrieval(f.personal.id, { status: 'retrieving', trigger: 'update', startedAt: Date.now() });
+    expect(await t.call('artifacts.folderContents', { id: f.clients })).toMatchObject({
+      ok: true,
+      value: {
+        busy: [
+          { id: f.personal.id, title: 'Personal notes', reason: 'being retrieved' },
+          { id: f.repoB.id, title: 'Q4 design', reason: 'Design helper is working on it' },
+        ],
+      },
+    });
+    // Only the first 10 titles.
+    for (let i = 0; i < 11; i++) {
+      const m = await t.artifacts.create({ title: `Note ${String(i).padStart(2, '0')}`, kind: 'doc', content: '# n' });
+      await t.call('artifacts.place', { ids: [m.id], folderId: f.old });
+    }
+    const many = (await t.call('artifacts.folderContents', { id: f.old })) as { value: { artifacts: number; titles: string[] } };
+    expect(many.value.artifacts).toBe(11);
+    expect(many.value.titles).toHaveLength(10);
+    expect(await t.call('artifacts.folderContents', { id: 'nope' })).toMatchObject({ ok: false, error: { code: 'not_found' } });
+  });
+
+  it('deletes a nested folder with its Personal and repo artifacts of two projects and all its subfolders', async () => {
+    const t = setup();
+    const f = await tree(t);
+    await t.call('artifacts.setPins', { id: f.repoA.id, pins: [pin] });
+    await t.call('artifacts.setPins', { id: f.personal.id, pins: [pin] });
+    const dirs = [f.personal, f.repoA, f.repoB].map((m) => f.dirOf(t.artifacts.metaOf(m.id)));
+    for (const d of dirs) expect(existsSync(join(d, 'artifact.json'))).toBe(true);
+    t.sent.length = 0;
+    t.emitted.length = 0;
+
+    expect(await t.call('artifacts.folderDelete', { id: f.clients })).toEqual({ ok: true, value: { deletedArtifacts: 3, deletedFolders: 4, failed: [] } });
+    // The artifact folders are gone from Personal and from both repositories (the removal waits in Source Control).
+    for (const d of dirs) expect(existsSync(d)).toBe(false);
+    expect((await t.artifacts.list()).map((m) => m.id)).toEqual([f.outside.id]);
+    // Their pins went with them.
+    for (const m of [f.repoA, f.personal]) expect(t.db.artifactPins.get(m.id)).toEqual([]);
+    const list = (await t.call('artifacts.folders', {})) as { value: { folders: Array<{ id: string }>; placement: Record<string, string> } };
+    expect(list.value.folders.map((x) => x.id)).toEqual([f.keep]);
+    expect(list.value.placement).toEqual({ [f.outside.id]: f.keep });
+    // `deleted` per artifact (the store's onChange), `folders` once.
+    expect(t.emitted.filter((e) => e.change === 'deleted').map((e) => e.id).sort()).toEqual([f.personal.id, f.repoA.id, f.repoB.id].sort());
+    expect(folderEvents(t.sent)).toHaveLength(1);
+  });
+
+  it('one busy artifact refuses the whole delete with busy, and nothing is deleted', async () => {
+    const t = setup();
+    const f = await tree(t);
+    t.agents.push(agent({ status: 'needs-permission', artifactId: f.repoB.id }));
+    t.sent.length = 0;
+    expect(await t.call('artifacts.folderDelete', { id: f.clients })).toMatchObject({ ok: false, error: { code: 'busy', message: expect.stringMatching(/^Nothing was deleted: Q4 design is busy \(Design helper is working on it\)/) } });
+    expect(t.failures.at(-1)).toMatchObject({ command: 'artifacts.folderDelete', code: 'busy', reason: 'busy_agent' });
+    expect((await t.artifacts.list()).length).toBe(4);
+    expect(((await t.call('artifacts.folders', {})) as { value: { folders: unknown[] } }).value.folders).toHaveLength(5);
+    expect(t.sent).toEqual([]);
+    // A retrieval refuses it too.
+    t.agents.pop();
+    await t.artifacts.setRetrieval(f.personal.id, { status: 'retrieving', trigger: 'update', startedAt: Date.now() });
+    expect(await t.call('artifacts.folderDelete', { id: f.clients })).toMatchObject({ ok: false, error: { code: 'busy' } });
+    expect(t.failures.at(-1)).toMatchObject({ reason: 'busy_retrieval' });
+    expect((await t.artifacts.list()).length).toBe(4);
+  });
+
+  it('an artifact that fails to delete is reported in failed and keeps its folder and the folders above it', async () => {
+    const t = setup();
+    const f = await tree(t);
+    const real = t.artifacts.delete.bind(t.artifacts);
+    vi.spyOn(t.artifacts, 'delete').mockImplementation(async (id: string) => {
+      if (id === f.repoA.id) throw new Error('EBUSY: resource busy or locked');
+      return real(id);
+    });
+    const res = await t.call('artifacts.folderDelete', { id: f.clients });
+    // Q4 and Old go; Acme holds the failed artifact, so Acme and Clients stay.
+    expect(res).toEqual({ ok: true, value: { deletedArtifacts: 2, deletedFolders: 2, failed: [{ id: f.repoA.id, title: 'Acme spec', reason: 'EBUSY: resource busy or locked' }] } });
+    expect((await t.artifacts.list()).map((m) => m.id).sort()).toEqual([f.repoA.id, f.outside.id].sort());
+    const list = (await t.call('artifacts.folders', {})) as { value: { folders: Array<{ id: string }>; placement: Record<string, string> } };
+    expect(list.value.folders.map((x) => x.id).sort()).toEqual([f.clients, f.acme, f.keep].sort());
+    expect(list.value.placement).toEqual({ [f.repoA.id]: f.acme, [f.outside.id]: f.keep });
+  });
+
+  it('an empty folder is deleted with its empty subfolders', async () => {
+    const t = setup();
+    const f = await tree(t);
+    expect(await t.call('artifacts.folderDelete', { id: f.old })).toEqual({ ok: true, value: { deletedArtifacts: 0, deletedFolders: 1, failed: [] } });
+    expect((await t.artifacts.list()).length).toBe(4);
   });
 
   it('a filed artifact moved to the repository keeps its folder, and artifact.json holds no folder field', async () => {

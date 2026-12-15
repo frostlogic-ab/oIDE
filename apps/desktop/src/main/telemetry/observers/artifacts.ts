@@ -120,14 +120,17 @@ export const artifacts: ObserverSection = {
       const images = (input as { images?: unknown[] }).images?.length ?? 0;
       if (images > 0) ctx.emit('board_card_images_added', { images: countBucket(images) });
     },
-    // Folders (ADR 0053): never a name or an id. Whether it is nested, what moved up, how many were filed and how.
+    // Folders (ADR 0053): never a name or an id. Whether it is nested, what a delete took with it, how many were filed and how.
     'artifacts.folderCreate': (ctx, { input }) => {
       ctx.emit('artifact_folder_created', { nested: typeof (input as { parentId?: unknown }).parentId === 'string' });
     },
     'artifacts.folderDelete': (ctx, { output }) => {
-      const out = output as { artifacts?: unknown; folders?: unknown };
+      // What was deleted with it, counted. With no failure the folder itself went too: it is not one of its subfolders.
+      const out = output as { deletedArtifacts?: unknown; deletedFolders?: unknown; failed?: unknown[] };
       const n = (v: unknown) => (typeof v === 'number' ? v : 0);
-      ctx.emit('artifact_folder_deleted', { artifacts: countBucket(n(out.artifacts)), subfolders: countBucket(n(out.folders)) });
+      const failed = (out.failed?.length ?? 0) > 0;
+      const subfolders = Math.max(0, n(out.deletedFolders) - (failed ? 0 : 1));
+      ctx.emit('artifact_folder_deleted', { artifacts: countBucket(n(out.deletedArtifacts)), subfolders: countBucket(subfolders), failed });
     },
     'artifacts.place': (ctx, { input }) => {
       // Only what the screen says it came from (a drop or a menu); a call without `via` sends nothing.

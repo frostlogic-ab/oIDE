@@ -1379,7 +1379,8 @@ manages them from right-click menus (below).
   - **Breadcrumb** above the grid (`<nav aria-label="Folder">`): `Artifacts › Clients › Acme`, every segment a real
     `<button>` (12.5px, ink-3, hover ink on raised), the current folder last in ink with `aria-current="page"`. Shown in
     a folder, while searching, and at the root once the library has a folder. A non-empty search says **Results in
-    all folders** instead.
+    all folders** instead. A right-click (or the Menu key) on a folder segment opens that folder's own menu (as on its
+    tile), so the folder you are in can be renamed, moved or deleted from there.
   - **Folder tiles** first, in their own grid row (same `minmax(220px, 1fr)` columns, `role="group"
     aria-label="Folders"`): card `#15181D`, radius 12, 60px tall, the stroke `folder` icon from `@oide/ui`, the name
     (semibold, truncated) and "N artifacts" (12px, ink-3): the artifacts in it **and below** that match the kind,
@@ -1435,7 +1436,10 @@ Filing or deleting a dozen artifacts at once (`index.tsx`, pure model in `select
 - **Delete…** (`BulkDeleteDialog`, Dialogs.tsx): "Delete N items?" naming the first 10, then "and N more"
   (`firstNames`). Artifacts go one by one through `artifacts.delete`; any an agent is working on or that is being
   retrieved (`moveBlocked`, move.ts) is marked "skipped" in the list and skipped. Folders are deleted as from their own
-  menu (`artifacts.folderDelete`: what is in them moves up, no artifact in them is deleted). The result toast names
+  menu, with everything in them ([Deleting a folder](#deleting-a-folder)): the dialog asks `artifacts.folderContents`
+  for each picked folder, its text adds "This also deletes N artifacts and M folders in the selected folders, in every
+  project." and the repo note counts the picked repo artifacts and those inside; a folder holding a busy artifact is
+  marked "skipped: <title> in it is busy" (main refuses it, deleting nothing). The result toast names
   the skipped ones ("Deleted 4 items. Skipped Main window v2: an agent is working on it.", `deleteResult`); a failure
   is an error toast naming it.
 - **Telemetry**: no new event. A selection's move is one `artifacts.place`, so `artifacts_filed { count }` carries how
@@ -1499,9 +1503,8 @@ the Menu key and Shift+F10, and gives focus back to its card or tile on Esc.
   `DeleteDialog` as the detail pane, for the right-clicked artifact (its list meta until its detail loads).
 - **Folder tile** (`Actions for the folder <name>`): **Open**, **New folder inside** (steps into it, the new tile in
   inline rename), **Rename** (inline, F2), **Move to folder…**, **Move to parent folder** (a subfolder only:
-  `artifacts.folderMove` to its grandparent), separator, **Delete folder…** (danger, Del): `FolderDeleteDialog`
-  says "The N artifacts and M folders in it move to <parent>. No artifact is deleted." (direct contents; "It is
-  empty." when there are none) and calls `artifacts.folderDelete`.
+  `artifacts.folderMove` to its grandparent), separator, **Delete folder…** (danger, Del): `DeleteFolderDialog`
+  ([Deleting a folder](#deleting-a-folder)). The breadcrumb's folder segments open the same menu.
 - **Empty grid space** (`Artifacts`; not over a card, tile or control): **New artifact…**, **New folder**.
 - **Move to folder…** (`MoveToFolderDialog`, Dialogs.tsx): a search field (`combobox`) over a tree (`listbox`
   "Folders", indented by depth) with **Artifacts (root)** first and a **New folder** button (a name field, made inside
@@ -1517,11 +1520,13 @@ the Menu key and Shift+F10, and gives focus back to its card or tile on Esc.
 - **Tests**: `Artifacts.test.tsx` › "Folders" › "Right-click menus" (the card menu's items and each one's dialog or
   command, Move to parent folder absent at the root, Show in folder only while searching, Move to folder… filing it,
   Move to repository disabled with its reason while an agent works, the folder menu with the Delete confirmation's
-  counts and `artifacts.folderDelete`, Rename and New folder inside, a subfolder's moves, the empty-space menu,
+  counts, repo note and titles and `artifacts.folderDelete`, deleting the folder you are in from its breadcrumb (goes to
+  its parent), a deleted artifact's draft, design edits and remembered Viewer cleared, Rename and New folder inside, a subfolder's moves, the empty-space menu,
   Shift+F10 and the Menu key, F2 and Delete on the focused card or tile and not in the search box),
   `Dialogs.test.tsx` › "MoveToFolderDialog" (the tree and the current folder disabled, filtering, disabled
-  descendants and arrow keys, the root, New folder, a refusal and Esc) and `folders.test.ts` (`folderTree`,
-  `subtreeOf`, `folderDeleteSummary`).
+  descendants and arrow keys, the root, New folder, a refusal and Esc), `Dialogs.test.tsx` › "DeleteFolderDialog" (an
+  empty folder, counts and the first 10 titles, the repo note, the button disabled while busy) and `folders.test.ts`
+  (`folderTree`, `subtreeOf`, `folderDeleteText`, `repoRemovalNote`, `folderDeleteLabel`).
 
 - **Data model** (migration 15, `packages/store/src/artifact-folders.ts`, `Store.artifactFolders`):
   `artifact_folders (id, name, parent_id → artifact_folders, created_at, updated_at)` and
@@ -1532,17 +1537,18 @@ the Menu key and Shift+F10, and gives focus back to its card or tile on Esc.
   shows every folder; counts follow the filters). At most 8 deep (a top-level folder is depth 1) and 500 folders.
   Names are trimmed, 1–100 characters and unique among siblings without case: `create` gives a taken name ` 2`,
   ` 3`, …; `rename` and `move` refuse it (`conflict`). `move` refuses a cycle and anything past the depth.
-  `delete` never deletes artifacts: in one transaction its artifacts and subfolders move to its parent (a subfolder
-  whose name is taken there gets a suffix) and it returns how many moved.
+  `subtree` lists a folder's folders (deepest first) and the artifacts placed in them; `deleteEmpty` deletes them
+  deepest first, keeping any that still hold something ([Deleting a folder](#deleting-a-folder)).
 - **Protocol** (`ArtifactFolder { id, name, parentId?, createdAt }`, `ArtifactFolders`, `ArtifactFiledVia`):
   `artifacts.folders` → `{ folders, placement: Record<artifactId, folderId> }`, `artifacts.folderCreate { name,
   parentId? }`, `artifacts.folderRename { id, name }`, `artifacts.folderMove { id, parentId | null }`,
-  `artifacts.folderDelete { id }` → `{ ok, artifacts, folders }` and `artifacts.place { ids (1–500), folderId | null,
+  `artifacts.folderContents { id }` and `artifacts.folderDelete { id }` → `{ deletedArtifacts, deletedFolders, failed }`
+  ([Deleting a folder](#deleting-a-folder)) and `artifacts.place { ids (1–500), folderId | null,
   via?: drag | menu }`. Each change sends `artifacts.changed { change: 'folders' }`; a refused one sends nothing.
   Unknown artifact ids refuse the whole `place` with `invalid_input`; an unknown folder is `not_found`. `ArtifactMeta`
   is unchanged.
 - **Telemetry** ([telemetry.md](telemetry.md)): `artifact_folder_created { nested }`, `artifact_folder_deleted
-  { artifacts, subfolders }` and `artifacts_filed { count, via, to }` (only when `via` is given), observed in main.
+  { artifacts, subfolders, failed }` (what a delete took with it) and `artifacts_filed { count, via, to }` (only when `via` is given), observed in main.
   Never names or ids.
 - **Tests**: `folders.test.ts` (sorting with numbers, paths, descendants, cycles, filtered counts, `artifactsIn`),
   `Artifacts.test.tsx` › "Folders" (tiles before artifacts and counts following the project, double-click and Enter
@@ -1555,6 +1561,45 @@ the Menu key and Shift+F10, and gives focus back to its card or tile on Esc.
 - **Agents** (ADR 0053 amendment 2026-12-14): `artifacts_list` shows each artifact's folder path and `artifacts_create`
   takes `folder` (made where missing with `ArtifactFoldersRepo.ensurePath`); agents never move, rename or delete
   folders. See [mcp-server.md](mcp-server.md) and [artifacts.md › MCP tools and agents](artifacts.md#mcp-tools-and-agents).
+
+### Deleting a folder
+
+[ADR 0053 amendment 2026-12-15](../../adr/0053-artifact-folders.md#amendment-2026-12-15-deleting-a-folder-deletes-what-is-in-it):
+deleting a folder deletes its subfolders and every artifact placed in any of them, **in every project**, not only
+what the screen's filters show. It cannot be undone, so the confirmation says exactly what goes.
+
+- **Preflight** (`artifacts.folderContents { id }` → `{ artifacts, folders, repoArtifacts, titles (first 10), busy:
+  [{ id, title, reason }] }`): main counts the whole subtree (`ArtifactFoldersRepo.subtree`) across every project. An
+  artifact is busy while it is being retrieved or one of its agents is on a turn (main's `WORKING` set, the rule of
+  `artifacts.move`).
+- **`DeleteFolderDialog`** (Dialogs.tsx), titled "Delete <name>?": an empty folder gets that question alone and a
+  **Delete folder** button. Otherwise "This deletes N artifacts and M folders in it, in every project. This cannot
+  be undone." (`folderDeleteText`), the first 10 titles (`To delete`), then "and N more"; with repo artifacts, "K are
+  in a repository: their removal waits in Source Control until you commit it." (`repoRemovalNote`). The danger
+  button reads **Delete folder and N artifacts** (`folderDeleteLabel`). While anything is busy the button is
+  disabled and the busy artifacts are listed (`Busy`) with why ("being retrieved", "<agent> is working on it"). A
+  refusal from main shows in the dialog and the counts are asked again.
+- **`artifacts.folderDelete { id }`** → `{ deletedArtifacts, deletedFolders, failed: [{ id, title, reason }] }`:
+  refused with `busy` (deleting nothing) while anything in the subtree is busy. Otherwise every artifact goes through
+  the same path as `artifacts.delete` (`ArtifactStore.delete`: versions, pins and uses go; its artifact agent is
+  stopped and archived; a repo artifact's folder removal waits in Source Control), then the folders, deepest first
+  (`ArtifactFoldersRepo.deleteEmpty`). An artifact that fails is reported in `failed`; the ones already deleted stay
+  deleted, and every folder that still holds something (the failed artifact's folder and those above it) is kept.
+  Each artifact sends `artifacts.changed { change: 'deleted' }`, the folders one `{ change: 'folders' }`.
+- **After a delete** (index.tsx, `afterFolderDelete`): each deleted artifact's drafts and Design panel edits are
+  cleared (`useArtifactDrafts.clear` / `setDesign(id, null)`, as `DeleteDialog` does), a remembered Viewer of one is
+  forgotten (`lastOpenId`) and a route naming one drops it (closing its Viewer). When the folder shown was inside the
+  deleted tree, the grid goes to the deleted folder's parent. The toast says "Deleted <name> and N artifacts", or an
+  error toast names each artifact that failed and why.
+- **Telemetry**: `artifact_folder_deleted { artifacts, subfolders, failed }`: count buckets of what went with it, and
+  whether an artifact failed ([telemetry.md](telemetry.md)). Never names, titles or ids.
+- **Tests**: `main/handlers/artifacts.test.ts` › artifact folders (`folderContents` counting the subtree in every
+  project, repo artifacts, the first 10 titles and the busy ones; a nested folder with Personal and repo artifacts of
+  two projects deleted with its subfolders, their `artifact.json` folders gone from both places and their pins
+  dropped; one busy artifact refusing the whole delete; a failed artifact keeping its folders and reported in
+  `failed`), `packages/store/test/artifact-folders.test.ts` (`subtree`, `deleteEmpty`), `Dialogs.test.tsx` ›
+  "DeleteFolderDialog" and `Artifacts.test.tsx` › "Folders" (the menu's delete, the folder you are in, the deleted
+  artifact's drafts, bulk delete counting a picked folder's contents and skipping one with a busy artifact).
 
 ### Sort and the last folder
 

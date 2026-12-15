@@ -1,7 +1,7 @@
 /**
  * New artifact (one dialog; it ends with the new artifact selected), the Rename and Delete confirms and
  * Move to repository… / Move to Personal… (MoveArtifactDialog); Move to folder… (MoveToFolderDialog, for an artifact or
- * a folder) and Delete folder… (FolderDeleteDialog), from the grid's right-click menus (screen-artifacts.md › Folders).
+ * a folder) and Delete folder… (DeleteFolderDialog), from the grid's right-click menus (screen-artifacts.md › Folders).
  *
  * Artifacts are mostly made in oIDE, so the dialog opens on creating one (`artifacts.create`): a
  * title, a kind, where it lives. Importing is the secondary path, behind "Import it from" at the
@@ -30,7 +30,7 @@
  * before any agent starts ("Retrieve anyway" skips it; a check that cannot answer never blocks).
  */
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEvent, type ReactNode } from 'react';
-import { classifyDesignLink, ARTIFACT_FOLDER_LIMITS, type AgentSummary, type ArtifactFolder, type ArtifactKind, type ArtifactMeta, type FigmaConnectorStatus, type MessageAttachment, type Project } from '@oide/protocol';
+import { classifyDesignLink, ARTIFACT_FOLDER_LIMITS, type AgentSummary, type ArtifactFolder, type ArtifactFolderContents, type ArtifactKind, type CommandOutput, type ArtifactMeta, type FigmaConnectorStatus, type MessageAttachment, type Project } from '@oide/protocol';
 import { Button, Dialog, Icon, IconButton, cn, SegmentedControl, Select, Spinner, TextArea, TextField } from '@oide/ui';
 import { AttachFileButton, AttachmentTray, SketchButton, useAttachments, type AttachmentsState } from '../../components/Attachments';
 import { isImageType } from '../../lib/attachments';
@@ -41,7 +41,7 @@ import { firstNames } from './selection';
 import { KIND_LABEL, baseName, derivedDesignTitle, entryCandidates, hasReference, kindFromFiles, referenceBrief, referenceFrom, validateTitle, type DesignReference } from './model';
 import { startDesign } from './startDesign';
 import { moveTarget, type MoveTarget } from './move';
-import { folderDeleteSummary, folderTree, subtreeOf } from './folders';
+import { contentsPhrase, folderDeleteLabel, folderDeleteText, folderTree, repoRemovalNote, subtreeOf } from './folders';
 
 type Location = 'repo' | 'app-data';
 /** 'blank' is creating a new artifact in oIDE (the default); 'link' and 'files' are the imports. */
@@ -1365,63 +1365,108 @@ export function MoveToFolderDialog({ open, name, folders, current, moving, onClo
   );
 }
 
-export interface FolderDeleteDialogProps {
+export type FolderDeleteResult = CommandOutput<'artifacts.folderDelete'>;
+
+export interface DeleteFolderDialogProps {
   open: boolean;
   folder: ArtifactFolder;
-  /** Artifacts placed directly in it, and folders directly in it: what moves to its parent. */
-  artifacts: number;
-  subfolders: number;
-  /** Where they go: the parent folder's name, or "Artifacts" at the top. */
-  parentName: string;
   onClose: () => void;
-  onDeleted: (moved: { artifacts: number; folders: number }) => void;
+  /** Main answered: what went and what failed (the screen clears drafts, leaves a deleted folder and toasts). */
+  onDeleted: (result: FolderDeleteResult) => void;
 }
 
-/** Delete folder…: never its artifacts. Main moves its artifacts and subfolders to its parent (`artifacts.folderDelete`). */
-export function FolderDeleteDialog({ open, folder, artifacts, subfolders, parentName, onClose, onDeleted }: FolderDeleteDialogProps) {
+/**
+ * Delete folder… (ADR 0053 amendment 2026-12-15): deletes the folder, its subfolders and every artifact in them, in
+ * every project. It asks main first what that is (`artifacts.folderContents`, the whole subtree, not only what the
+ * filters show): the counts, up to 10 titles, the repo artifacts whose removal waits in Source Control, and the busy
+ * artifacts, which keep the button disabled (main refuses too, deleting nothing).
+ */
+export function DeleteFolderDialog({ open, folder, onClose, onDeleted }: DeleteFolderDialogProps) {
+  const [contents, setContents] = useState<ArtifactFolderContents | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [asked, setAsked] = useState(0);
 
   useEffect(() => {
-    if (open) setError(null);
-  }, [open]);
+    if (!open) return;
+    let live = true;
+    setError(null);
+    oide
+      .invoke('artifacts.folderContents', { id: folder.id })
+      .then((c) => live && setContents(c))
+      .catch((err: unknown) => live && setError(ipcErrorMessage(err)));
+    return () => {
+      live = false;
+    };
+  }, [open, folder.id, asked]);
 
   const close = () => {
     if (!busy) onClose();
   };
 
   const remove = async () => {
-    if (busy) return;
+    if (busy || !contents) return;
     setBusy(true);
     setError(null);
     try {
-      const r = await oide.invoke('artifacts.folderDelete', { id: folder.id });
-      onDeleted({ artifacts: r.artifacts, folders: r.folders });
+      onDeleted(await oide.invoke('artifacts.folderDelete', { id: folder.id }));
     } catch (err) {
       setError(ipcErrorMessage(err));
+      // Something became busy since: show what main sees now.
+      setAsked((n) => n + 1);
     } finally {
       setBusy(false);
     }
   };
 
+  const c = contents;
+  const blocked = (c?.busy.length ?? 0) > 0;
+  const more = c ? c.artifacts - c.titles.length : 0;
+  const text = c ? folderDeleteText(c.artifacts, c.folders) : 'Counting what is in it…';
+  const repo = c ? repoRemovalNote(c.repoArtifacts) : undefined;
   return (
     <Dialog
       open={open}
       onClose={close}
       dismissOnScrim={!busy}
-      title={`Delete the folder ${folder.name}?`}
-      description={folderDeleteSummary(artifacts, subfolders, parentName)}
+      title={`Delete ${folder.name}?`}
+      {...(text ? { description: text } : {})}
       footer={
         <>
           <Button size={32} onClick={close} disabled={busy}>
             Cancel
           </Button>
-          <Button size={32} variant="danger" onClick={() => void remove()} disabled={busy}>
-            {busy ? 'Deleting…' : 'Delete folder'}
+          <Button size={32} variant="danger" onClick={() => void remove()} disabled={busy || !c || blocked}>
+            {busy ? 'Deleting…' : folderDeleteLabel(c?.artifacts ?? 0)}
           </Button>
         </>
       }
     >
+      {c && c.titles.length > 0 && (
+        <ul aria-label="To delete" className="m-0 p-0 list-none flex flex-col gap-1 text-[12.5px] text-ink-2">
+          {c.titles.map((t, i) => (
+            <li key={i} className="flex items-center gap-2 min-w-0">
+              <Icon name="artifacts" size={14} className="text-ink-3 shrink-0" />
+              <span className="truncate">{t}</span>
+            </li>
+          ))}
+          {more > 0 && <li className="text-ink-3">and {more} more</li>}
+        </ul>
+      )}
+      {repo && <p className="m-0 mt-2 text-[12.5px] text-ink-2">{repo}</p>}
+      {blocked && c && (
+        <div className="mt-2">
+          <p className="m-0 text-[12.5px] text-ink-2">Nothing can be deleted while these are busy:</p>
+          <ul aria-label="Busy" className="m-0 mt-1 p-0 list-none flex flex-col gap-1 text-[12.5px]">
+            {c.busy.map((b) => (
+              <li key={b.id} className="min-w-0 truncate">
+                <span className="text-ink">{b.title}</span>
+                <span className="text-ink-3">: {b.reason}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
       {error && <ErrorLine>{error}</ErrorLine>}
     </Dialog>
   );
@@ -1429,8 +1474,11 @@ export function FolderDeleteDialog({ open, folder, artifacts, subfolders, parent
 
 export interface BulkDeleteDialogProps {
   open: boolean;
-  /** What is selected, in the grid's order: artifacts by title, folders by name. */
-  items: Array<{ key: string; name: string; folder: boolean; busy: boolean }>;
+  /**
+   * What is selected, in the grid's order: artifacts by title, folders by name (`key` is `f:<folder id>`). `busy`: an
+   * artifact an agent works on (skipped); `repo`: an artifact in a project's repository.
+   */
+  items: Array<{ key: string; name: string; folder: boolean; busy: boolean; repo?: boolean }>;
   onClose: () => void;
   /** Delete them; resolves once done (the screen toasts what was deleted and skipped). */
   onDelete: () => Promise<void>;
@@ -1439,10 +1487,26 @@ export interface BulkDeleteDialogProps {
 /**
  * Delete… for several selected items (screen-artifacts.md › Folders › Selecting several): names the first ten, then
  * "and N more". Artifacts are deleted one by one (`artifacts.delete`), skipping any an agent is working on; a folder
- * is deleted as from its own menu, so what is in it moves up.
+ * goes with everything in it, as from its own menu (ADR 0053 amendment 2026-12-15), so the totals count what the
+ * selected folders hold (`artifacts.folderContents`), in every project. A folder holding a busy artifact is skipped.
  */
 export function BulkDeleteDialog({ open, items, onClose, onDelete }: BulkDeleteDialogProps) {
   const [busy, setBusy] = useState(false);
+  const folderIds = useMemo(() => items.filter((i) => i.folder).map((i) => i.key.slice(2)), [items]);
+  const [inside, setInside] = useState<Record<string, ArtifactFolderContents> | null>(folderIds.length ? null : {});
+  const [error, setError] = useState<string | null>(null);
+  const idsKey = folderIds.join(',');
+  useEffect(() => {
+    if (!open || !folderIds.length) return;
+    let live = true;
+    Promise.all(folderIds.map((id) => oide.invoke('artifacts.folderContents', { id }).then((c) => [id, c] as const)))
+      .then((all) => live && setInside(Object.fromEntries(all)))
+      .catch((err: unknown) => live && setError(ipcErrorMessage(err)));
+    return () => {
+      live = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the ids, not the array's identity
+  }, [open, idsKey]);
   const close = () => {
     if (!busy) onClose();
   };
@@ -1455,37 +1519,58 @@ export function BulkDeleteDialog({ open, items, onClose, onDelete }: BulkDeleteD
       setBusy(false);
     }
   };
+  const contentsOf = (i: { key: string; folder: boolean }) => (i.folder ? inside?.[i.key.slice(2)] : undefined);
+  /** A folder that holds a busy artifact: main refuses it, so it is skipped. */
+  const blocked = (i: { key: string; folder: boolean; busy: boolean }) => i.busy || (contentsOf(i)?.busy.length ?? 0) > 0;
   const { shown, more } = firstNames(items);
-  const folders = items.some((i) => i.folder);
-  const skipped = items.filter((i) => i.busy).length;
+  const going = items.filter((i) => !blocked(i));
+  const total = going.reduce(
+    (t, i) => {
+      const c = contentsOf(i);
+      return c ? { artifacts: t.artifacts + c.artifacts, folders: t.folders + c.folders, repo: t.repo + c.repoArtifacts } : { ...t, repo: t.repo + (i.repo ? 1 : 0) };
+    },
+    { artifacts: 0, folders: 0, repo: 0 },
+  );
+  const inFolders = total.artifacts || total.folders ? ` This also deletes ${contentsPhrase(total.artifacts, total.folders)} in the selected folders${total.artifacts ? ', in every project' : ''}.` : '';
+  const repo = repoRemovalNote(total.repo);
+  const skippedWhy = (i: (typeof items)[number]) => {
+    if (i.busy) return 'skipped: an agent is working on it';
+    const b = contentsOf(i)?.busy ?? [];
+    return b.length ? `skipped: ${b.length === 1 ? `${b[0]!.title} in it is busy` : `${b.length} artifacts in it are busy`}` : undefined;
+  };
   return (
     <Dialog
       open={open}
       onClose={close}
       dismissOnScrim={!busy}
       title={`Delete ${items.length} ${items.length === 1 ? 'item' : 'items'}?`}
-      description={`Artifacts are deleted with all their versions; this can't be undone.${folders ? ' A folder is removed and what is in it moves up; no artifact in it is deleted.' : ''}`}
+      description={`Artifacts are deleted with all their versions.${inFolders} This cannot be undone.`}
       footer={
         <>
           <Button size={32} onClick={close} disabled={busy}>
             Cancel
           </Button>
-          <Button size={32} variant="danger" onClick={() => void remove()} disabled={busy || skipped === items.length}>
+          <Button size={32} variant="danger" onClick={() => void remove()} disabled={busy || inside === null || going.length === 0}>
             {busy ? 'Deleting…' : 'Delete'}
           </Button>
         </>
       }
     >
       <ul aria-label="To delete" className="m-0 p-0 list-none flex flex-col gap-1 text-[12.5px] text-ink-2">
-        {shown.map((i) => (
-          <li key={i.key} className="flex items-center gap-2 min-w-0">
-            <Icon name={i.folder ? 'folder' : 'artifacts'} size={14} className="text-ink-3 shrink-0" />
-            <span className="truncate">{i.name}</span>
-            {i.busy && <span className="shrink-0 text-[11.5px] text-ink-3">skipped: an agent is working on it</span>}
-          </li>
-        ))}
+        {shown.map((i) => {
+          const why = skippedWhy(i);
+          return (
+            <li key={i.key} className="flex items-center gap-2 min-w-0">
+              <Icon name={i.folder ? 'folder' : 'artifacts'} size={14} className="text-ink-3 shrink-0" />
+              <span className="truncate">{i.name}</span>
+              {why && <span className="shrink-0 text-[11.5px] text-ink-3">{why}</span>}
+            </li>
+          );
+        })}
         {more > 0 && <li className="text-ink-3">and {more} more</li>}
       </ul>
+      {repo && <p className="m-0 mt-2 text-[12.5px] text-ink-2">{repo}</p>}
+      {error && <ErrorLine>{error}</ErrorLine>}
     </Dialog>
   );
 }

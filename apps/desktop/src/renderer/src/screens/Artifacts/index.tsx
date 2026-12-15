@@ -28,7 +28,7 @@ import { useScope } from '../../stores/scope';
 import { toast } from '../../stores/ui';
 import { trackArtifactVersionRestored, trackContextMenuOpened } from '../../lib/telemetry';
 import { copyText } from '../Files/TreeActions';
-import { BulkDeleteDialog, DeleteDialog, FolderDeleteDialog, MoveArtifactDialog, MoveToFolderDialog, NewArtifactDialog, RenameDialog } from './Dialogs';
+import { BulkDeleteDialog, DeleteDialog, DeleteFolderDialog, MoveArtifactDialog, MoveToFolderDialog, NewArtifactDialog, RenameDialog, type FolderDeleteResult } from './Dialogs';
 import { moveBlocked, moveMenuItems, placeLabel } from './move';
 import { commitArtifact } from '../../components/ArtifactCommit';
 import { openArtifactAgent } from './openArtifactAgent';
@@ -42,7 +42,7 @@ import { Viewer, type CompareSide, type ViewerMode } from './Viewer';
 import { BoardViewer } from './Board/BoardViewer';
 import { DesignCardsSection } from './DesignCards';
 import { DROP_OVER, FolderBreadcrumb, FolderTile } from './FolderTiles';
-import { artifactsIn, childrenOf, countIn, folderLabel, pathOf } from './folders';
+import { artifactCount, artifactsIn, childrenOf, countIn, folderLabel, pathOf, subtreeOf } from './folders';
 import { applyMove, applyOrigin, dragLabel, movesOnto, originOf, placeGroups, type DragItems, type MoveOrigin } from './dragMove';
 import { useGridDrag } from './useGridDrag';
 import {
@@ -688,8 +688,39 @@ export default function ArtifactsScreen() {
   const dialogFolder = folderDialog && folderDialog.kind !== 'move-artifact' ? folders.find((f) => f.id === folderDialog.id) : undefined;
 
   /**
+   * After a folder went with what is in it (ADR 0053 amendment 2026-12-15): the drafts and design edits of each deleted
+   * artifact go (as Delete… does), a Viewer open on one closes, and the folder shown, when it was inside the deleted
+   * tree, gives way to the deleted folder's parent. The ids deleted (from the placement shown, less what failed).
+   */
+  const afterFolderDelete = (f: ArtifactFolder, r: FolderDeleteResult): Set<string> => {
+    const tree = subtreeOf(folders, f.id);
+    const failed = new Set(r.failed.map((x) => x.id));
+    const gone = new Set(Object.entries(placement).flatMap(([id, at]) => (tree.has(at) && !failed.has(id) ? [id] : [])));
+    const drafts = useArtifactDrafts.getState();
+    for (const id of gone) {
+      drafts.clear(id);
+      drafts.setDesign(id, null);
+    }
+    if (drafts.lastOpenId && gone.has(drafts.lastOpenId)) drafts.setLastOpen(null);
+    const r0 = useRouter.getState().route;
+    const at = r0.screen === 'artifacts' ? r0.params : {};
+    // Only a folder that is gone: one that kept an artifact that failed stays where it is.
+    const leaveFolder = r.failed.length === 0 && folderId !== undefined && tree.has(folderId);
+    const closeIt = Boolean(at.artifactId && gone.has(at.artifactId));
+    if (closeIt) setDetail(null);
+    if (leaveFolder || closeIt) useRouter.getState().replace('artifacts', artifactGrid(closeIt ? undefined : at.artifactId, leaveFolder ? f.parentId : folderId).params);
+    return gone;
+  };
+  /** "Deleted Clients and 3 artifacts", or an error toast naming each artifact that failed and why. */
+  const folderDeleteToast = (f: ArtifactFolder, r: FolderDeleteResult) => {
+    if (!r.failed.length) return toast(r.deletedArtifacts ? `Deleted ${f.name} and ${artifactCount(r.deletedArtifacts)}` : `Deleted ${f.name}`, 'success');
+    const names = r.failed.map((x) => `${x.title} (${x.reason})`).join(', ');
+    toast(`Deleted ${artifactCount(r.deletedArtifacts)} from ${f.name}, but couldn't delete ${names}. ${f.name} keeps ${r.failed.length === 1 ? 'it' : 'them'}.`, 'error', { duration: 15000 });
+  };
+
+  /**
    * Delete… for several (BulkDeleteDialog): artifacts one by one through `artifacts.delete`, skipping any an agent works
-   * on (`moveBlocked`, as main refuses those), then each folder as its own menu does (what is in it moves up).
+   * on (`moveBlocked`, as main refuses those), then each folder as its own menu does (with everything in it).
    */
   const deleteSelection = async (keys: ItemKey[]) => {
     const items = itemsOf(keys);
@@ -712,13 +743,18 @@ export default function ArtifactsScreen() {
       const f = folders.find((x) => x.id === id);
       if (!f) continue;
       try {
-        await oide.invoke('artifacts.folderDelete', { id });
-        deleted.push(f.name);
+        const r = await oide.invoke('artifacts.folderDelete', { id });
+        for (const x of afterFolderDelete(f, r)) gone.add(x);
+        if (r.failed.length) failures.push(...r.failed.map((x) => `${x.title} in ${f.name} (${x.reason})`));
+        else deleted.push(f.name);
       } catch (err) {
         failures.push(`${f.name} (${ipcErrorMessage(err)})`);
       }
     }
-    if (plan.folders.length) void reloadFolders();
+    if (plan.folders.length) {
+      void reloadFolders();
+      void reloadList();
+    }
     setBulk(null);
     pick(clear);
     if (deleted.length || plan.skipped.length) toast(deleteResult(deleted, plan.skipped.map((a) => a.title)), plan.skipped.length ? 'warning' : 'success', plan.skipped.length ? { duration: 10000 } : undefined);
@@ -759,7 +795,7 @@ export default function ArtifactsScreen() {
         items={bulk.keys.map((key) => {
           const meta = metaOf(key);
           const name = meta?.title ?? folders.find((f) => `f:${f.id}` === key)?.name ?? '';
-          return { key, name, folder: key.startsWith('f:'), busy: Boolean(meta && moveBlocked(meta, Object.values(agents))) };
+          return { key, name, folder: key.startsWith('f:'), busy: Boolean(meta && moveBlocked(meta, Object.values(agents))), repo: meta?.location === 'repo' };
         })}
         onClose={() => setBulk(null)}
         onDelete={() => deleteSelection(bulk.keys)}
@@ -921,7 +957,7 @@ export default function ArtifactsScreen() {
           </Button>
         </div>
         {(folderId || searching || folders.length > 0) && (
-          <FolderBreadcrumb path={path} searching={searching} onGo={goToFolder} dropFor={(id) => drag.target(`crumb:${id ?? ''}`, id, true)} />
+          <FolderBreadcrumb path={path} searching={searching} onGo={goToFolder} dropFor={(id) => drag.target(`crumb:${id ?? ''}`, id, true)} menuFor={(f) => folderMenu.bind(f)} />
         )}
         {up && (
           <div
@@ -1109,18 +1145,17 @@ export default function ArtifactsScreen() {
         />
       )}
       {folderDialog?.kind === 'delete-folder' && dialogFolder && (
-        <FolderDeleteDialog
+        <DeleteFolderDialog
           open
           folder={dialogFolder}
-          artifacts={artifactsIn(dialogFolder.id, list ?? [], placement, folders).length}
-          subfolders={childrenOf(folders, dialogFolder.id).length}
-          parentName={folderName(dialogFolder.parentId)}
           onClose={() => setFolderDialog(null)}
-          onDeleted={() => {
+          onDeleted={(r) => {
             setFolderDialog(null);
             pick(clear);
+            afterFolderDelete(dialogFolder, r);
             void reloadFolders();
-            toast(`Deleted the folder ${dialogFolder.name}`, 'success');
+            void reloadList();
+            folderDeleteToast(dialogFolder, r);
           }}
         />
       )}

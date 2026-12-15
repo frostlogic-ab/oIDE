@@ -126,39 +126,44 @@ describe('ArtifactFoldersRepo (ADR 0053)', () => {
     refused(() => f.create('One more'), 'too_many', 'invalid_input');
   });
 
-  it('delete moves its artifacts and subfolders up to its parent, renaming a subfolder whose name is taken there', async () => {
-    const { f, store } = setup();
-    const parent = f.create('Parent');
-    const doomed = f.create('Doomed', parent.id);
-    f.create('Specs', parent.id);
-    const specs = f.create('Specs', doomed.id);
-    const other = f.create('Other', doomed.id);
-    const grandchild = f.create('Deep', specs.id);
+  it('subtree lists a folder and every folder under it deepest first, and the artifacts placed anywhere in it', async () => {
+    const { f, store, p } = setup();
+    const top = f.create('Top');
+    const mid = f.create('Mid', top.id);
+    const low = f.create('Low', mid.id);
+    const side = f.create('Side', top.id);
+    const elsewhere = f.create('Elsewhere');
     const one = await store.create({ title: 'One', kind: 'doc' });
-    const two = await store.create({ title: 'Two', kind: 'doc' });
-    f.place([one.id, two.id], doomed.id);
-
-    expect(f.delete(doomed.id)).toEqual({ artifacts: 2, folders: 2 });
-    expect(f.get(doomed.id)).toBeUndefined();
-    expect(f.get(specs.id)).toMatchObject({ name: 'Specs 2', parentId: parent.id });
-    expect(f.get(other.id)).toMatchObject({ name: 'Other', parentId: parent.id });
-    // Deeper folders keep their parent.
-    expect(f.get(grandchild.id)?.parentId).toBe(specs.id);
-    expect(f.list().placement).toEqual({ [one.id]: parent.id, [two.id]: parent.id });
-    // Nothing was deleted from the library.
-    expect((await store.list()).map((m) => m.id).sort()).toEqual([one.id, two.id].sort());
+    const two = await store.create({ title: 'Two', kind: 'doc', location: 'repo', projectId: p.id });
+    const out = await store.create({ title: 'Out', kind: 'doc' });
+    f.place([one.id], low.id);
+    f.place([two.id], top.id);
+    f.place([out.id], elsewhere.id);
+    const sub = f.subtree(top.id);
+    expect(sub.folders.at(-1)).toBe(top.id);
+    expect(sub.folders.indexOf(low.id)).toBeLessThan(sub.folders.indexOf(mid.id));
+    expect([...sub.folders].sort()).toEqual([top.id, mid.id, low.id, side.id].sort());
+    expect([...sub.artifacts].sort()).toEqual([one.id, two.id].sort());
+    refused(() => f.subtree('nope'), 'unknown_folder', 'not_found');
   });
 
-  it('delete of a top-level folder moves its artifacts to the root and its subfolders to the top', async () => {
+  it('deleteEmpty deletes the subtree deepest first, keeping every folder that still holds something', async () => {
     const { f, store } = setup();
     const top = f.create('Top');
-    const child = f.create('Child', top.id);
-    const art = await store.create({ title: 'Art', kind: 'doc' });
-    f.place([art.id], top.id);
-    expect(f.delete(top.id)).toEqual({ artifacts: 1, folders: 1 });
-    expect(f.get(child.id)?.parentId).toBeUndefined();
-    expect(f.list().placement).toEqual({});
-    refused(() => f.delete(top.id), 'unknown_folder', 'not_found');
+    const mid = f.create('Mid', top.id);
+    const low = f.create('Low', mid.id);
+    const side = f.create('Side', top.id);
+    const keep = await store.create({ title: 'Kept', kind: 'doc' });
+    f.place([keep.id], low.id);
+    // Low still holds an artifact: it, Mid and Top stay; Side goes.
+    expect(f.deleteEmpty(top.id)).toBe(1);
+    expect(f.get(side.id)).toBeUndefined();
+    expect([f.get(top.id), f.get(mid.id), f.get(low.id)].every(Boolean)).toBe(true);
+    // Once the artifact is gone (its placement cascades), the whole tree goes.
+    await store.delete(keep.id);
+    expect(f.deleteEmpty(top.id)).toBe(3);
+    expect(f.list().folders).toEqual([]);
+    refused(() => f.deleteEmpty(top.id), 'unknown_folder', 'not_found');
   });
 
   it('places and unplaces artifacts; an artifact sits in one folder at a time', async () => {
