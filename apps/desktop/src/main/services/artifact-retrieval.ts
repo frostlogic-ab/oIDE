@@ -50,8 +50,8 @@ export interface RetrievalAgents {
   onSummary(fn: (s: AgentSummary) => void): () => void;
   /** An agent left the Wall (archived or removed). */
   onGone(fn: (agentId: string) => void): () => void;
-  /** What Spawn would use for this project: the default permission mode and model strategy. */
-  defaults(projectId: string): Promise<{ mode: PermissionMode; strategy: ModelStrategy }>;
+  /** What Spawn would use for this project: the default permission mode and model strategy; `accountId`: Claude Code's "Default for new agents" account (none for the default account or a custom lead). */
+  defaults(projectId: string): Promise<{ mode: PermissionMode; strategy: ModelStrategy; accountId?: string }>;
 }
 
 export interface RetrievalOptions {
@@ -266,7 +266,7 @@ export class ArtifactRetrievalService {
       if (meta.retrieval?.status === 'retrieving') throw new IpcError(`${meta.title} is already being retrieved.`, 'busy');
       const link = meta.importedFrom ? classifyDesignLink(meta.importedFrom) : undefined;
       if (!link?.ok) throw new IpcError('This artifact has no claude.ai or Figma link to retrieve it from.', 'invalid_input', 'needs_link');
-      const { mode, strategy } = await this.o.agents.defaults(projectId);
+      const { mode, strategy, accountId } = await this.o.agents.defaults(projectId);
       const title = `Retrieve ${meta.title}`.replace(/\s+/g, ' ').trim().slice(0, 200);
       const goal =
         link.source === 'figma'
@@ -274,6 +274,7 @@ export class ArtifactRetrievalService {
           : retrievalGoal({ url: link.url, artifactId, title: meta.title });
       const [agent] = await this.o.agents.spawn({
         projectId,
+        ...(accountId ? { accountId } : {}),
         title,
         goal,
         workIn: 'worktree-from-main',

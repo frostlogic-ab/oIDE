@@ -96,6 +96,31 @@ const rawAgents = [
       { content: 'Parse stream-json events', status: 'pending' },
       { content: 'Route permission prompts to tiles', status: 'pending' },
     ],
+    // Background commands (ADR 0054): a dev server still running and a test run that failed.
+    backgroundCommands: [
+      {
+        id: 'bg-dev',
+        agentId: 'a-bridge',
+        toolUseId: 'tu-dev',
+        command: 'npm run dev -- --port 5173',
+        description: 'Start the dev server',
+        status: 'running',
+        startedAt: ago(6),
+        timeoutMs: 30 * 60_000,
+        outputTail: '> oide@0.1.0 dev\n> electron-vite dev --port 5173\n\n  VITE v5.4.2  ready in 412 ms\n\n  ➜  Local:   http://localhost:5173/\n[main] watching for file changes…\n[main] rebuilt in 184 ms',
+      },
+      {
+        id: 'bg-watch',
+        agentId: 'a-bridge',
+        toolUseId: 'tu-watch',
+        command: 'npx vitest run src/main/cli',
+        status: 'failed',
+        startedAt: ago(12),
+        endedAt: ago(11),
+        exitCode: 1,
+        outputTail: ' FAIL  src/main/cli/parser.test.ts > splits partial chunks\nAssertionError: expected 2 events, got 1\n\n Test Files  1 failed | 3 passed (4)',
+      },
+    ],
     createdAt: ago(19),
   },
   {

@@ -651,6 +651,8 @@ export class Supervisor {
       // The prompt says the list as it is now: a note about an earlier change is not needed any more.
       rec.riders = rec.riders.filter((m) => !isChecksNotice(m));
       const gateChecks = reviewer || planner || rec.spec.artifactId ? [] : await (async () => (await this.deps.settings.gateChecks?.(rec.spec, rec.id, agentCwd)) ?? [])().catch((): readonly GateCheck[] => []);
+      // A pull request draft only where oIDE may open one (How work lands is not Merge into main); a failure keeps it.
+      const prDraft = reviewer || planner || rec.spec.artifactId ? true : await (async () => (await this.deps.settings.prDraft?.(rec.spec, rec.id)) !== false)().catch(() => true);
       let firstAttachments: MessageAttachment[] | undefined;
       // ACP agents resend their goal (with its files) until agy reported a session, whatever the queue said.
       const sendsGoal = isRpcProvider(providerOf(rec.spec)) ? !rec.started : !(resume || rec.started);
@@ -697,6 +699,7 @@ export class Supervisor {
         // A planning agent and an artifact agent read the project folder (artifacts.md › Artifact agents).
         ...((planner || rec.spec.artifactId) && project?.path ? { projectPath: project.path, ...(project.name ? { projectName: project.name } : {}) } : {}),
         ...(gateChecks.length ? { gateChecks } : {}),
+        ...(prDraft ? {} : { prDraft: false }),
         ...(designRules ? { designRules } : {}),
       };
       const plan =
