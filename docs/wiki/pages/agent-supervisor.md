@@ -521,7 +521,8 @@ worktree from the builder's branch, a mode other than `default`, several attempt
   `REVIEWER_DENY` and a stderr line, never a prompt. `setReviewVerdict(agentId, verdict)` sets
   `AgentSummary.reviewVerdict` on the builder (publishes only on a change).
 - `AgentsService`: no setup script for a reviewer; reviewers are not resumed after a restart
-  (`ReviewerService.recover` archives them); a reviewer's turn ending raises no notification (only its
+  (`ReviewerService.recover` registers its listeners at once and archives them one after another in the background,
+  not awaited by the start); a reviewer's turn ending raises no notification (only its
   errors do).
 - The slot after a verdict: `ReviewerService` tells the gate as soon as `submit_verdict` is accepted and archives
   the reviewer moments later (see [verification](verification.md#life-of-a-review), step 3). A send-back
