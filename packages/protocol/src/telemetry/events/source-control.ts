@@ -143,8 +143,10 @@ export const SOURCE_CONTROL_EVENTS = {
       /**
        * `merged`: main merged in cleanly. `conflicts`: conflicts offered to a person (Ask to resolve).
        * `conflicts_sent`: sent to the agent as a gated round. `conflicts_held`: the send could not happen yet (`reason`).
+       * `left_for_landing`: behind and clean in a Merge into main project, left to the merge queue (no merge, no
+       * re-verify); once per commit of main.
        */
-      outcome: z.enum(['merged', 'conflicts', 'conflicts_sent', 'conflicts_held']),
+      outcome: z.enum(['merged', 'conflicts', 'conflicts_sent', 'conflicts_held', 'left_for_landing']),
       /** The branch has an open pull request (merged with `origin/<base>`). */
       pr: z.boolean(),
       /** Conflicts only: the verification gate sent them to the agent as a round (else Ask to resolve is offered). */
