@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AgentSummary, AgentVerification, ChecksRun, ChecksRunCheck, Settings, UserMessage } from '@oide/protocol';
-import { ENV_RETRY_DELAYS_MS, MAIN_MOVES_NOTE, VerificationService, type GateEnd } from './verification.js';
+import { CPU_THRESHOLD, MACHINE_POLL_MS } from './check-run.js';
+import { ENV_RETRY_DELAYS_MS, MAIN_MOVES_NOTE, QUIET_RETRY_MS, VerificationService, type GateEnd } from './verification.js';
 
 /**
  * The gate on an overloaded machine (wiki verification.md › Overloaded machine): failures that look like
@@ -8,8 +9,8 @@ import { ENV_RETRY_DELAYS_MS, MAIN_MOVES_NOTE, VerificationService, type GateEnd
  * line alarm. Several agents, fake checks, real (short) retry timers.
  */
 
-// The retry timers are fake (setTimeout only); the gate's async steps run on real immediates.
-beforeEach(() => void vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] }));
+// The retry timers (and the look at the CPU while a retry waits) are fake; the gate's async steps run on real immediates.
+beforeEach(() => void vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] }));
 afterEach(() => void vi.useRealTimers());
 
 const flush = async () => {
@@ -28,7 +29,7 @@ interface Result {
   end?: { why: 'person' } | { why: 'refused'; message: string };
 }
 
-function harness(opts: { agents?: number; delays?: number[]; projects?: string[] } = {}) {
+function harness(opts: { agents?: number; delays?: number[]; projects?: string[]; cpu?: () => number | undefined } = {}) {
   const n = opts.agents ?? 1;
   const settings = { agents: { verification: { checks: true, reviewer: false, maxRounds: 3, rerunFailedChecks: true } } } as unknown as Settings;
   const agents = new Map<string, AgentSummary>();
@@ -95,6 +96,7 @@ function harness(opts: { agents?: number; delays?: number[]; projects?: string[]
     notifyListHeld: (id) => void listHeld.push(id),
     now: () => now,
     envRetryDelaysMs: opts.delays ?? [300, 300, 300],
+    ...(opts.cpu ? { machine: { cpuLoad: opts.cpu } } : {}),
   });
 
   const submit = async (id: string) => {
@@ -368,5 +370,104 @@ describe('VerificationService: one alarm for the line', () => {
     expect(h.sent.map((s) => s.id)).toEqual(['a2']);
     expect(h.ver('a2')?.line).toBeUndefined();
     h.svc.dispose();
+  });
+});
+
+describe('VerificationService: a retry runs once the machine is quiet', () => {
+  /** Advance the fake clock and let the gate's async steps run. */
+  const after = async (ms: number) => {
+    await vi.advanceTimersByTimeAsync(ms);
+    await flush();
+  };
+
+  it('on a machine quiet from then on, the retry runs after about 30 s, not 2 minutes', async () => {
+    expect(QUIET_RETRY_MS).toBe(30_000);
+    const cpu = vi.fn(() => 0.1);
+    const h = harness({ delays: [...ENV_RETRY_DELAYS_MS], cpu });
+    h.results('a1', { checks: [{ ...FAILED[0]!, status: 'timed-out' }], environment: 'timeout' }, { checks: PASSED });
+    await h.submit('a1');
+    // While it waits: checking, with the attempt and the latest time; nothing sent, no round.
+    expect(h.ver()).toMatchObject({ state: 'checking', round: 0, checks: 'pending', retry: { attempt: 1, at: 1000 + 2 * 60_000 } });
+    expect(h.ver()?.reason).toContain('oIDE runs them again when the machine is quiet, within 2 min');
+    expect(h.sent).toEqual([]);
+    // Never sooner than 30 s after the failed run ended, however quiet the machine is.
+    await after(QUIET_RETRY_MS - MACHINE_POLL_MS);
+    expect(h.checks.run).toHaveBeenCalledTimes(1);
+    expect(h.ver()).toMatchObject({ state: 'checking', round: 0, retry: { attempt: 1 } });
+    await after(MACHINE_POLL_MS);
+    expect(h.checks.run).toHaveBeenCalledTimes(2);
+    expect(h.ver()).toMatchObject({ state: 'verified', round: 0, checks: 'passed' });
+    expect(h.sent).toEqual([]);
+    // The look at the CPU stopped with the wait: no more samples, no third run when the 2 minutes are up.
+    const looks = cpu.mock.calls.length;
+    await after(2 * 60_000);
+    expect(cpu.mock.calls.length).toBe(looks);
+    expect(h.checks.run).toHaveBeenCalledTimes(2);
+  });
+
+  it('on a machine that stays busy: 2, then 5, then 15 minutes, and the fourth failure hands the work over', async () => {
+    const h = harness({ delays: [...ENV_RETRY_DELAYS_MS], cpu: () => CPU_THRESHOLD + 0.05 });
+    h.results('a1', { checks: FAILED, environment: 'load-errors' });
+    await h.submit('a1');
+    for (const [i, delay] of ENV_RETRY_DELAYS_MS.entries()) {
+      expect(h.ver()).toMatchObject({ state: 'checking', round: 0, retry: { attempt: i + 1 } });
+      await after(delay - 1000);
+      expect(h.checks.run).toHaveBeenCalledTimes(i + 1);
+      await after(1000);
+      expect(h.checks.run).toHaveBeenCalledTimes(i + 2);
+    }
+    expect(h.ver()).toMatchObject({ state: 'failed', round: 0 });
+    expect(h.ver()?.reason).toContain('4 times in a row');
+    expect(h.sent).toEqual([]);
+    await after(30 * 60_000);
+    expect(h.checks.run).toHaveBeenCalledTimes(4);
+  });
+
+  it('the quiet time is in a row: a busy look, or a load not known yet, starts it again', async () => {
+    // Quiet for 20 s, one busy look, quiet for 10 s, one look not known yet, then quiet.
+    const looks = [0.1, 0.1, 0.1, 0.1, 0.95, 0.1, 0.1, undefined];
+    const h = harness({ delays: [...ENV_RETRY_DELAYS_MS], cpu: () => (looks.length ? looks.shift() : 0.1) });
+    h.results('a1', { state: 'cancelled' }, { checks: PASSED });
+    await h.submit('a1');
+    // The last look that was not quiet is at 40 s: the retry runs 30 s after it.
+    await after(70_000 - 1000);
+    expect(h.checks.run).toHaveBeenCalledTimes(1);
+    await after(1000);
+    expect(h.checks.run).toHaveBeenCalledTimes(2);
+  });
+
+  it('a new submit during the wait cancels it: no run starts from the cancelled wait', async () => {
+    const h = harness({ delays: [...ENV_RETRY_DELAYS_MS], cpu: () => 0.1 });
+    h.results('a1', { state: 'cancelled' }, { checks: PASSED });
+    await h.submit('a1');
+    await after(10_000);
+    await h.submit('a1');
+    expect(h.checks.run).toHaveBeenCalledTimes(2);
+    expect(h.ver()).toMatchObject({ state: 'verified' });
+    await after(3 * 60_000);
+    expect(h.checks.run).toHaveBeenCalledTimes(2);
+  });
+
+  it("a person's message during the wait stops the look at the CPU too", async () => {
+    const cpu = vi.fn(() => 0.1);
+    const h = harness({ delays: [...ENV_RETRY_DELAYS_MS], cpu });
+    h.results('a1', { state: 'cancelled' }, { checks: PASSED });
+    await h.submit('a1');
+    h.svc.noteUserAction('a1');
+    const looks = cpu.mock.calls.length;
+    await after(3 * 60_000);
+    expect(cpu.mock.calls.length).toBe(looks);
+    expect(h.checks.run).toHaveBeenCalledTimes(1);
+    expect(h.ver()).toBeUndefined();
+  });
+
+  it('a CPU sampler that throws counts as busy: the retry still runs when its wait is over', async () => {
+    const h = harness({ delays: [...ENV_RETRY_DELAYS_MS], cpu: () => { throw new Error('os.cpus failed'); } });
+    h.results('a1', { state: 'cancelled' }, { checks: PASSED });
+    await h.submit('a1');
+    await after(2 * 60_000 - 1000);
+    expect(h.checks.run).toHaveBeenCalledTimes(1);
+    await after(1000);
+    expect(h.checks.run).toHaveBeenCalledTimes(2);
   });
 });

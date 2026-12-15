@@ -5,7 +5,7 @@ import { LaunchError, Supervisor, WORKTREE_GONE, type AgentDriver, type DesignRu
 import { BranchGoneError, Git, WorktreePathTakenError, isInside, pathKey, samePath, type CreatedWorktree, type CreateWorktreeOptions, type WorktreeManager } from '@oide/git';
 import type { OideMcpServer } from '@oide/mcp-server';
 import { ENTRY_FILES, entryFileOf, readOideFile, type SecretStore, type SettingsService, type Store } from '@oide/store';
-import { askedQuestions, budgetHeld, cleanAgentTitle, DEFAULT_ACCOUNT, isArtifactConversation, isEmptyOideBoard, isOverBudget, overBudgetText, providerOf, isImportStubContent, modelFamilyOf, needsPerson, isSafeArtifactPath, LEGACY_IMPORT_STUB_MAX_BYTES, repairAgentSummary, type AgentEvent, type AgentSpec, type AgentSpecInput, type AgentStatus, type AgentSummary, type ArchiveReason, type ArtifactKind, type Effort, type FlowEventKind, type FlowGateBatch, type PermissionAnswer, type PermissionMode, type Project, type UserMessage } from '@oide/protocol';
+import { askedQuestions, budgetHeld, landingModeOf, cleanAgentTitle, DEFAULT_ACCOUNT, isArtifactConversation, isEmptyOideBoard, isOverBudget, overBudgetText, providerOf, isImportStubContent, modelFamilyOf, needsPerson, isSafeArtifactPath, LEGACY_IMPORT_STUB_MAX_BYTES, repairAgentSummary, type AgentEvent, type AgentSpec, type AgentSpecInput, type AgentStatus, type AgentSummary, type ArchiveReason, type ArtifactKind, type Effort, type FlowEventKind, type FlowGateBatch, type PermissionAnswer, type PermissionMode, type Project, type Settings, type UserMessage } from '@oide/protocol';
 import type { MainContext } from '../context.js';
 import { IpcError } from '../ipc/router.js';
 import { boundModelKey } from '../security/model-keys.js';
@@ -26,6 +26,7 @@ import type { VerificationService } from './verification.js';
 import type { CardBudgetService } from './card-budget.js';
 import type { AgyCliService, CliService, CodexCliService, ProviderCliService } from './cli.js';
 import type { ExtensionsService } from './extensions.js';
+import { FlowWaits } from './flow-waits.js';
 import type { GitService } from './git.js';
 import type { Platform } from './platform.js';
 import type { ProjectsService } from './projects.js';
@@ -189,6 +190,15 @@ export function notificationsSnoozed(n: { snoozedUntil?: number }, now = Date.no
 const PUSHED_TO_FROM: ReadonlySet<AgentSummary['status']> = new Set(['ready-for-review', 'has-question', 'done', 'stopped']);
 
 /**
+ * Builders are asked for a pull request draft (`LaunchContext.prDraft`) unless their project's How work lands
+ * is Merge into main: the local merge queue lands the work there and oIDE opens no pull request. Open PR by
+ * hand still works without a draft (`composePr` falls back to the project's template or a plain draft).
+ */
+export function prDraftFor(settings: Settings, projectId: string): boolean {
+  return landingModeOf(settings, projectId) !== 'merge_main';
+}
+
+/**
  * `AgentSpec.purpose` is set only by main's video export service (ADR 0052, `opts.videoExport`): never from
  * Spawn, the Agent panel (`artifacts.startAgent`) or an agent (`invalid_input`). Such an agent is one Claude Code
  * artifact agent of its design, in its scratch folder, never in Bypass and nothing else oIDE starts.
@@ -227,8 +237,8 @@ export class AgentsService {
   private readonly unarchiving = new Map<string, Promise<AgentSummary>>();
   /** Agents being archived as merged or discarded: their worktree may go to the pool instead of being deleted. */
   private readonly mayKeep = new Map<string, 'merged' | 'discarded'>();
-  /** Agents that started in a recycled worktree (their setup updates what is there). */
-  private readonly reused = new Set<string>();
+  /** Agents that started in a ready worktree (their setup updates what is there): a finished agent's, or one prepared ahead. */
+  private readonly reused = new Map<string, 'reused' | 'prewarmed'>();
   private readonly lastStatus = new Map<string, AgentStatus>();
   /** Agents whose summary failed the contract (logged once each; repaired or left out of `agents.list`). */
   private readonly contractWarned = new Set<string>();
@@ -246,6 +256,8 @@ export class AgentsService {
   private readonly bootAt = Date.now();
   /** Agents left out of the flow besides reviewers and artifact agents (retrieval agents, `excludeFromFlow`). */
   private readonly noFlow = new Set<string>();
+  /** Waits inside a session for Usage › Flow (a running slot, a person's answer, a review), timed in memory. */
+  readonly flowWaits = new FlowWaits({ note: (id, kind, ms, at) => this.noteFlow(id, kind, { at, value: ms }), bootAt: this.bootAt });
   /** The verification gate (set by core): checks, review, send back, until Verified (ADR 0036). */
   verification: VerificationService | undefined;
   /** Budget per card (set by core, ADR 0039): pauses unattended work that goes over after its turn. */
@@ -292,6 +304,7 @@ export class AgentsService {
       void this.checks?.forget(id);
       this.verification?.forget(id);
       this.flowStarted.delete(id);
+      this.flowWaits.forget(id);
       this.o.pool?.forgetAgent(id);
       this.reused.delete(id);
       this.lastStatus.delete(id);
@@ -376,7 +389,7 @@ export class AgentsService {
         // A builder of a trusted project starts in a finished one's worktree when one is ready (warm worktrees).
         if (isBuilder(spec)) o.pool?.noteSetup(agentId, 'running');
         const warm = p.trusted && isBuilder(spec) && !o.pool?.isThrowaway(agentId) ? await o.pool?.take(want) : undefined;
-        if (warm) this.reused.add(agentId);
+        if (warm) this.reused.set(agentId, warm.prewarmed ? 'prewarmed' : 'reused');
         const wt = warm ?? (await o.worktrees.create(want));
         o.ctx.roots.add(wt.path, 'worktree');
         return { path: wt.path, branch: wt.branch, baseRef: wt.baseRef };
@@ -392,8 +405,9 @@ export class AgentsService {
         // How it ended decides whether this worktree may be kept for another agent: never a failed or half-done one.
         const note = isBuilder(spec) ? o.pool : undefined;
         note?.noteSetup(agentId, 'running');
-        const reused = this.reused.has(agentId);
-        const r: Awaited<ReturnType<typeof runAgentSetup>> = await runAgentSetup(deps, { path, spec, ...(reused ? { how: 'reused' } : {}), ...(onStart ? { onStart } : {}), ...(onOutput ? { onOutput } : {}), ...(signal ? { signal } : {}) }).catch((err: unknown) => {
+        const how = this.reused.get(agentId);
+        const reused = !!how;
+        const r: Awaited<ReturnType<typeof runAgentSetup>> = await runAgentSetup(deps, { path, spec, ...(how ? { how } : {}), ...(onStart ? { onStart } : {}), ...(onOutput ? { onOutput } : {}), ...(signal ? { signal } : {}) }).catch((err: unknown) => {
           // A fresh worktree may still do (the folder was not fit to run in).
           if (!reused) throw err;
           return { ok: false, output: err instanceof Error ? err.message : String(err) };
@@ -746,6 +760,8 @@ export class AgentsService {
       linkedDesigns: (spec, agentId) => this.linkedDesigns?.(spec, agentId) ?? [],
       // What the verification gate will run on this agent's submit: its prompt leaves those to the gate.
       gateChecks: async (spec, agentId, cwd) => (this.checks ? this.checks.gateChecksAtLaunch(agentId, { projectId: spec.projectId, cwd, workIn: spec.workIn }) : []),
+      // Merge into main lands the work through the local merge queue: no pull request, so no draft (asked at every launch).
+      prDraft: (spec) => prDraftFor(o.settings.get(), spec.projectId),
       designRules: (artifactId) => o.designRules?.(artifactId),
       resolveArtifact: (id) => {
         const r = o.store.database.db.prepare('SELECT title, kind, dir, meta FROM artifacts WHERE id = ?').get(id) as { title: string; kind: string; dir: string; meta: string } | undefined;
@@ -846,6 +862,8 @@ export class AgentsService {
       return;
     }
     this.lastStatus.set(s.id, s.status);
+    // Flow: a wait for a running slot or for a person's answer ends (written when a second or more), another may begin.
+    this.flowWaits.status(s, prev);
     // Its turn is over: did it push its work to a pull request opened before it (asked to fix that PR)? Then Review
     // offers View pull request, never Open pull request or Merge into main, and landing leaves it alone.
     if (PUSHED_TO_FROM.has(s.status)) void this.git?.notePushedTo(s.id).catch(() => undefined);

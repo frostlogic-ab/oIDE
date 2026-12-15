@@ -3,7 +3,8 @@ import { dirname, join, sep } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { AgentSummary, Project } from '../../packages/protocol/src/index.js';
 import { samePath } from '../../packages/git/src/index.js';
-import { cleanup, git, makeRepo, startHarness, waitFor, type Harness } from './harness.js';
+import { SETUP_TYPICAL_KEY } from '../../apps/desktop/src/main/services/setup-times.js';
+import { cleanup, deleted, git, makeRepo, startHarness, waitFor, type Harness } from './harness.js';
 
 /**
  * Warm worktrees (docs/wiki/pages/git-worktrees.md › Warm worktrees) end to end: real repositories, the real services
@@ -116,7 +117,7 @@ describe('warm worktrees', { timeout: 120_000 }, () => {
     const [clean, dirty] = [await start(h, p, 'Clean'), await start(h, p, 'Dirty')];
     write(dirty.worktreePath!, 'half-done.txt', 'x');
     await h.call('agents.remove', { agentId: dirty.id, deleteWorktree: true });
-    expect(existsSync(dirty.worktreePath!)).toBe(false);
+    await deleted(h, dirty.worktreePath!);
     await h.call('agents.remove', { agentId: clean.id, deleteWorktree: true });
     expect(h.services.pool.paths(p.id).map((x) => samePath(x, clean.worktreePath!))).toEqual([true]);
   });
@@ -139,7 +140,7 @@ describe('warm worktrees', { timeout: 120_000 }, () => {
     expect(git(c.worktreePath!, 'branch', '--show-current')).toBe('oide/c');
     expect(setupLabels(h, c.id)).toEqual(['Setup: running .oide/setup']);
     await h.services.pool.idle();
-    expect(existsSync(b.worktreePath!)).toBe(false);
+    await deleted(h, b.worktreePath!);
     expect(h.services.pool.paths(p.id)).toEqual([]);
     expect(git(repo, 'worktree', 'list', '--porcelain').match(/^worktree /gm)).toHaveLength(2);
   });
@@ -161,7 +162,7 @@ describe('warm worktrees', { timeout: 120_000 }, () => {
     expect(runs(b.worktreePath!)).toBe(1);
     expect(h.services.store.events.list(b.id, { limit: 500 }).some((e) => e.type === 'stderr' && /Starting again in a fresh one/.test(e.text))).toBe(true);
     await h.services.pool.idle();
-    expect(existsSync(a.worktreePath!)).toBe(false);
+    await deleted(h, a.worktreePath!);
     expect(h.services.pool.paths(p.id)).toEqual([]);
     // B's only: the branch made in the reused folder went with it.
     expect(git(repo, 'branch', '--list', 'oide/*', '--format=%(refname:short)')).toBe(b.branch);
@@ -228,7 +229,7 @@ describe('warm worktrees', { timeout: 120_000 }, () => {
     await h.call('settings.update', { patch: { agents: { worktrees: { pool: { [p.id]: 0 } } } } });
     const a = await start(h, p, 'A');
     const archived = await mergeAndArchive(h, a);
-    expect(existsSync(a.worktreePath!)).toBe(false);
+    await deleted(h, a.worktreePath!);
     expect(same(archived.worktreePath, a.worktreePath)).toBe(true);
     const b = await start(h, p, 'B');
     expect(same(b.worktreePath, a.worktreePath)).toBe(false);
@@ -242,12 +243,14 @@ describe('warm worktrees', { timeout: 120_000 }, () => {
     for (const a of agents) await mergeAndArchive(h, a);
     // Two by default: the third had no room.
     const kept = agents.slice(0, 2).map((a) => a.worktreePath!);
-    expect(existsSync(agents[2]!.worktreePath!)).toBe(false);
+    await deleted(h, agents[2]!.worktreePath!);
     const { userData } = h;
     await open.pop()!.close();
 
     h = await harness({ userData });
     expect(h.services.pool.ready(p.id).map((e) => kept.some((k) => samePath(k, e.path)))).toEqual([true, true]);
+    // The orphan scan runs in the background after start: its notices are known once it is done.
+    await h.services.startupCleanup;
     expect(h.services.notices.filter((n) => /orphaned/.test(n.message))).toEqual([]);
     expect((await h.call('git.worktrees', { projectId: p.id })).filter((w) => w.orphaned)).toEqual([]);
     expect(await h.call('git.leftovers', { projectId: p.id })).toMatchObject({ rows: [], ready: 2 });
@@ -257,11 +260,12 @@ describe('warm worktrees', { timeout: 120_000 }, () => {
     // Lowered: the oldest goes.
     await h.call('settings.update', { patch: { agents: { worktrees: { pool: { [p.id]: 1 } } } } });
     await h.services.pool.idle();
-    expect(kept.map((k) => existsSync(k))).toEqual([false, true]);
+    await deleted(h, kept[0]!);
+    expect(existsSync(kept[1]!)).toBe(true);
     expect((await h.call('git.leftovers', { projectId: p.id })).ready).toBe(1);
 
     await h.call('projects.remove', { projectId: p.id });
-    expect(existsSync(kept[1]!)).toBe(false);
+    await deleted(h, kept[1]!);
     expect(h.services.pool.paths(p.id)).toEqual([]);
   });
 
@@ -274,7 +278,7 @@ describe('warm worktrees', { timeout: 120_000 }, () => {
       return s?.status === 'error' && s;
     }, 'setup failed');
     await h.call('agents.remove', { agentId: a!.id, deleteWorktree: true });
-    expect(existsSync(failed.worktreePath!)).toBe(false);
+    await deleted(h, failed.worktreePath!);
     expect(h.services.pool.paths(p.id)).toEqual([]);
   });
 
@@ -301,17 +305,17 @@ describe('warm worktrees', { timeout: 120_000 }, () => {
     expect(ready().some((x) => samePath(x, retrieval.worktreePath!))).toBe(false);
     for (const x of [reviewer, retrieval]) {
       await h.services.agents.archiveAgent(x.id, { reason: 'completed', deleteWorktree: true });
-      expect(existsSync(x.worktreePath!)).toBe(false);
+      await deleted(h, x.worktreePath!);
     }
     // Discarded with a clean tree, neither is a builder's.
     const [t2] = await h.services.agents.spawn({ ...builder, title: 'Retrieve Y' }, { throwaway: true });
     const retrieval2 = await waitFor(() => h.services.agents.supervisor.get(t2!.id)?.worktreePath && h.services.agents.supervisor.get(t2!.id), 'retrieval worktree');
     await h.services.agents.remove(t2!.id, true);
-    expect(existsSync(retrieval2.worktreePath!)).toBe(false);
+    await deleted(h, retrieval2.worktreePath!);
     const [r2] = await h.services.agents.spawn({ ...builder, reviewOf: a.id, baseRef: 'main' }, { reviewer: true });
     const second = await waitFor(() => h.services.agents.supervisor.get(r2!.id)?.worktreePath && h.services.agents.supervisor.get(r2!.id), 'reviewer worktree');
     await h.services.agents.remove(r2!.id, true);
-    expect(existsSync(second.worktreePath!)).toBe(false);
+    await deleted(h, second.worktreePath!);
     expect(ready()).toHaveLength(1);
   });
 
@@ -334,8 +338,41 @@ describe('warm worktrees', { timeout: 120_000 }, () => {
     expect(same(b.worktreePath, a.worktreePath)).toBe(false);
     expect(existsSync(join(b.worktreePath!, 'node_modules'))).toBe(false);
     await h.services.pool.idle();
-    expect(existsSync(a.worktreePath!)).toBe(false);
+    await deleted(h, a.worktreePath!);
     expect(h.services.pool.paths(p.id)).toEqual([]);
+  });
+
+  it('Max running 1, its one slot held by an Autopilot builder: the next cards still get ready worktrees, and the next start takes one, prewarmed', async () => {
+    const clock = { now: Date.now() };
+    const h = await harness({ autopilotNow: () => clock.now });
+    const { p } = await project(h, { agents: { maxRunning: 1 } });
+    // The builder asks before running a command: it holds the slot until it is answered.
+    await h.call('settings.update', { patch: { claude: { extraFlags: '--fake-scenario permission' } } });
+    const board = await h.call('artifacts.create', { title: 'Backlog', kind: 'board', projectId: p.id, location: 'app-data' });
+    await h.call('artifacts.boardApply', { id: board.id, ops: ['One', 'Two', 'Three'].map((title) => ({ op: 'add_card' as const, title, column: 'Approved', body: 'hi' })) });
+    await h.call('autopilot.setEnabled', { boardId: board.id, enabled: true });
+
+    const builder = await waitFor(async () => (await h.call('agents.list', undefined)).find((a) => a.status === 'needs-permission' && a.pendingPermission), 'the builder holds the only slot');
+    const ready = () => h.services.pool.ready(p.id);
+    await waitFor(() => ready().length === 2, 'two worktrees prepared without a free slot');
+    expect((await h.services.autopilot.status()).boards.find((b) => b.boardId === board.id)).toMatchObject({ holding: 'no_slot', eligible: 2 });
+    expect(h.services.agents.supervisor.runningCount()).toBe(1);
+    const first = ready()[0]!.path;
+
+    // The builder ends its turn: the next card starts in a ready worktree.
+    const before = new Set((await h.call('agents.list', undefined)).map((a) => a.id));
+    await h.call('agents.answerPermission', { agentId: builder.id, answer: { requestId: builder.pendingPermission!.requestId, behavior: 'deny' } });
+    await waitFor(async () => (await h.call('agents.list', undefined)).find((a) => a.id === builder.id)?.status === 'has-question', 'the builder ends its turn');
+    clock.now += 61_000;
+    await h.services.autopilot.evaluate();
+    const next = await waitFor(async () => (await h.call('agents.list', undefined)).find((a) => !before.has(a.id) && a.worktreePath), 'the next Autopilot agent');
+    expect(same(next.worktreePath, first)).toBe(true);
+    const hows = () => (h.services.store.ui.kv.get(SETUP_TYPICAL_KEY(p.id)) as { recent: Array<{ how: string }> } | undefined)?.recent.map((r) => r.how) ?? [];
+    await waitFor(() => hows().length === 2, 'its setup recorded');
+    expect(hows()).toEqual(['fresh', 'prewarmed']);
+    // Never more than Keep up to 2.
+    expect(h.services.pool.paths(p.id).length).toBeLessThanOrEqual(2);
+    expect(h.emitErrors).toEqual([]);
   });
 
   it('prepares worktrees ahead for the cards Autopilot will start: the next start takes one, and a lockfile change on main refreshes the rest', async () => {
@@ -396,7 +433,7 @@ describe('warm worktrees', { timeout: 120_000 }, () => {
     h = await harness({ userData, autopilotNow: () => clock.now });
     expect(ready().some((e) => samePath(e.path, half))).toBe(false);
     await h.services.pool.idle();
-    expect(existsSync(half)).toBe(false);
+    await deleted(h, half);
     expect(h.services.pool.paths(p.id).some((x) => samePath(x, half))).toBe(false);
     expect(h.emitErrors).toEqual([]);
   });

@@ -1,4 +1,4 @@
-import { BOARD_LIMITS, designMismatch, unmetCriteria } from '@oide/protocol';
+import { BOARD_LIMITS, DEFAULT_ACCOUNT, designMismatch, spawnDefaultAccount, unmetCriteria, type AccountsSettings, type ModelStrategy } from '@oide/protocol';
 import type { MainContext } from '../context.js';
 import { IpcError, type IpcRouter } from '../ipc/router.js';
 import type { Services } from '../services/index.js';
@@ -7,6 +7,17 @@ import { LeftoverError } from '../services/leftovers.js';
 import { DesignCompareError } from '../services/design-compare.js';
 
 const OK = { ok: true as const };
+
+/**
+ * The account an agent main starts for the user (Combine diverged, Reconcile) runs on: the default for new
+ * agents (Settings › Claude Code › Accounts) when it is an extra account that still exists, else none (the
+ * CLI's own config). None when the lead is a custom model (`custom:<id>`, "Your models"): no Claude plan, as in Spawn.
+ */
+function newAgentAccount(accounts: AccountsSettings, strategy: ModelStrategy): string | undefined {
+  if (strategy.lead.model.startsWith('custom:')) return undefined;
+  const key = spawnDefaultAccount(accounts);
+  return key === DEFAULT_ACCOUNT ? undefined : key;
+}
 
 /** git.* */
 export function registerGitHandlers(router: IpcRouter, s: Services, _ctx: MainContext): void {
@@ -77,6 +88,8 @@ export function registerGitHandlers(router: IpcRouter, s: Services, _ctx: MainCo
     if (!(sync.ahead > 0 && sync.behind > 0)) throw new IpcError(`${sync.branch} and ${sync.upstream} have not diverged any more. Pull or push instead.`, 'conflict');
     const files = conflicts.length ? conflicts.map((f) => `- ${f}`).join('\n') : '- (git will tell you when you merge)';
     const settings = s.store.settings.get();
+    const strategy = s.store.settings.strategyFor();
+    const accountId = newAgentAccount(settings.accounts, strategy);
     const goal = [
       `The user's ${sync.branch} and ${sync.upstream} have diverged: ${sync.ahead} local ${sync.ahead === 1 ? 'commit is' : 'commits are'} not on ${sync.upstream}, and ${sync.upstream} has ${sync.behind} ${sync.behind === 1 ? 'commit' : 'commits'} that ${sync.branch} lacks. Combining them in the main checkout conflicts.`,
       `Your worktree starts from the local ${sync.branch}. Run \`git fetch\`, then \`git merge ${sync.upstream}\`, and resolve each conflict keeping the intent of both sides.`,
@@ -90,7 +103,9 @@ export function registerGitHandlers(router: IpcRouter, s: Services, _ctx: MainCo
       workIn: 'worktree-from-main',
       baseRef: sync.branch,
       mode: settings.claude.defaultMode === 'bypassPermissions' && !settings.claude.allowBypass ? 'auto' : settings.claude.defaultMode,
-      strategy: s.store.settings.strategyFor(),
+      strategy,
+      // The default for new agents (Settings › Claude Code › Accounts), as Spawn preselects it.
+      ...(accountId ? { accountId } : {}),
     });
   });
 
@@ -107,6 +122,8 @@ export function registerGitHandlers(router: IpcRouter, s: Services, _ctx: MainCo
     const overlap = (await g.overlaps(projectId)).find((o) => o.agentIds.includes(a!.id) && o.agentIds.includes(b!.id));
     const files = overlap?.files.length ? overlap.files.map((f) => `- ${f}`).join('\n') : '- (no overlapping files detected right now)';
     const settings = s.store.settings.get();
+    const strategy = s.store.settings.strategyFor();
+    const accountId = newAgentAccount(settings.accounts, strategy);
     const goal = [
       `Two agents changed the same files in parallel. Reconcile their work into one branch.`,
       `Branch 1: ${a!.branch} ("${a!.title}"). Your worktree starts from this branch.`,
@@ -122,7 +139,9 @@ export function registerGitHandlers(router: IpcRouter, s: Services, _ctx: MainCo
       workIn: 'worktree-from-main',
       baseRef: a!.branch,
       mode: settings.claude.defaultMode === 'bypassPermissions' && !settings.claude.allowBypass ? 'auto' : settings.claude.defaultMode,
-      strategy: s.store.settings.strategyFor(),
+      strategy,
+      // The default for new agents (Settings › Claude Code › Accounts), as Spawn preselects it.
+      ...(accountId ? { accountId } : {}),
     });
   });
 }

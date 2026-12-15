@@ -172,9 +172,16 @@ describe('Settings screen', () => {
     await waitFor(() => expect(updates()).toContainEqual({ agents: { autopilot: { startsPerDay: 10 } } }));
     fireEvent.change(screen.getByRole('spinbutton', { name: 'Hold starts when agents wait for you' }), { target: { value: '3' } });
     await waitFor(() => expect(updates()).toContainEqual({ agents: { autopilot: { reviewWip: 3 } } }));
+    // Keep slots free for work being verified: 1 by default, 0 turns it off, at most 4.
+    const reserve = screen.getByRole('spinbutton', { name: 'Keep running slots free for work being verified' });
+    expect((reserve as HTMLInputElement).value).toBe('1');
+    fireEvent.change(reserve, { target: { value: '0' } });
+    await waitFor(() => expect(updates()).toContainEqual({ agents: { autopilot: { gateReserve: 0 } } }));
     invoke.mockClear();
     fireEvent.change(screen.getByRole('spinbutton', { name: 'Starts per board per day' }), { target: { value: '0' } });
     expect(screen.getByText('Choose between 1 and 200')).toBeTruthy();
+    fireEvent.change(screen.getByRole('spinbutton', { name: 'Keep running slots free for work being verified' }), { target: { value: '5' } });
+    expect(screen.getByText('Choose between 0 and 4')).toBeTruthy();
     expect(updates()).toEqual([]);
   });
 

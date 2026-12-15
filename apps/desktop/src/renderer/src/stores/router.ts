@@ -8,7 +8,8 @@ import type { ContextChip, UsageRange } from '@oide/protocol';
  */
 export interface ScreenParams {
   wall: Record<string, never>;
-  focus: { agentId: string; subagentId?: string };
+  /** `commandId`: one of the agent's background commands open in the main pane (`BackgroundCommandInfo.id`). */
+  focus: { agentId: string; subagentId?: string; commandId?: string };
   /**
    * `context`: chips to pre-fill (Artifacts › Give to an agent passes the artifact). `card`: the board
    * card the agent is started from (Start an agent): the new agents are linked to it on the board.

@@ -50,6 +50,7 @@ describe('badge tooltips: one source of wording', () => {
     expect(AUTOPILOT_HOLD_TIPS.daily_cap({ startsToday: 20, startsPerDay: 20 })[0]).toBe('20 of 20 starts used today.');
     expect(AUTOPILOT_HOLD_TIPS.review_wip({ reviewWip: 5 })[0]).toBe('5 or more Autopilot agents wait for you.');
     expect(AUTOPILOT_HOLD_TIPS.no_slot({ maxRunning: 3 })[0]).toContain('Max running 3');
+    expect(AUTOPILOT_HOLD_TIPS.gate_reserve({ maxRunning: 4 })[0]).toContain('kept free (Max running 4) for work whose checks are running');
     expect(AUTOPILOT_HOLD_TIPS.main_failing({ mainFailing: 'Test' })[0]).toBe("Main fails Test, one of the project's checks.");
     // No answer on main's tip twice: the hold is about the machine, not the code.
     expect(AUTOPILOT_HOLD_TIPS.main_failing({ mainFailing: 'Build', mainUnknown: 'setup' })).toEqual([
@@ -59,7 +60,7 @@ describe('badge tooltips: one source of wording', () => {
   });
 
   it('the Next chip promises a start only while a slot or the plan holds it', () => {
-    for (const reason of [undefined, 'no_slot', 'rate_limited', 'usage_ceiling'] as const) expect(nextChipTip(reason)).toBe(NEXT_CHIP_TIP.body);
+    for (const reason of [undefined, 'no_slot', 'gate_reserve', 'rate_limited', 'usage_ceiling'] as const) expect(nextChipTip(reason)).toBe(NEXT_CHIP_TIP.body);
     for (const reason of ['paused', 'untrusted', 'signed_out', 'daily_cap', 'review_wip', 'nothing_eligible'] as const) expect(nextChipTip(reason)).toBe(NEXT_CHIP_HELD_TIP);
   });
 
@@ -73,6 +74,9 @@ describe('badge tooltips: one source of wording', () => {
     expect(verdictTip({ result: 'pass', summary: '   ', provider: 'claude' })).toHaveLength(2);
     // A resolution review (ADR 0036) says what it covered.
     expect(verdictTip({ result: 'pass', summary: 'Both rows kept.', provider: 'claude', resolution: { files: ['a.md'], featureReviewedAt: 'abcdef1234567890abcdef1234567890abcdef12' } })[1]).toBe('Resolution reviewed (1 file); feature reviewed at abcdef1.');
+    // A follow-up review after a send-back (ADR 0034 amendment 2026-12-14) says how many earlier findings it checked.
+    expect(verdictTip({ result: 'pass', summary: 'Fixed.', provider: 'claude', followUp: { of: 'a'.repeat(40), findings: 3 } })[1]).toBe('Follow-up review: 3 earlier findings checked.');
+    expect(verdictTip({ result: 'pass', summary: 'Fixed.', provider: 'claude', followUp: { of: 'a'.repeat(40), findings: 1 } })[1]).toBe('Follow-up review: 1 earlier finding checked.');
     expect(startedByAutopilotTip('Dark mode')[0]).toBe('Started by Autopilot for the card Dark mode, which you approved.');
     // Budget per card (ADR 0039): the spend so far, on the Autopilot and schedule badges.
     const budget = { tokens: 1_234_567, workingMs: 40 * 60_000, maxTokens: 2_000_000, maxMs: 3 * 3_600_000, budgets: 1 };

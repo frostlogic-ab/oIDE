@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { boardFlowLine } from '../../lib/format';
-import { chartable, flakyBars, flowDuration, flowTiles, landingRows, leadBars, setupBars, yieldBars } from './model';
+import { chartable, flakyBars, flowDuration, flowTiles, landingRows, leadBars, setupBars, stageRows, yieldBars } from './model';
 
 const H = 3_600_000;
 const none = { outcome: { merged: 0, discarded: 0, closed: 0, open: 0 }, shipped: 0, gated: 0, firstPass: 0, rounds: [0, 0, 0, 0] };
@@ -36,6 +36,39 @@ describe('Verified → merged', () => {
       ['merging', '<1m'],
     ]);
     expect(rows[0]!.parts.reduce((n, p) => n + p.percent, 0)).toBeCloseTo(100);
+  });
+});
+
+describe('where the time went', () => {
+  it('one row per project with merges: each stage it had, in order, its mean and share; a stage with no time is left out', () => {
+    const rows = stageRows({
+      ...none,
+      weeks: [],
+      projects: [
+        { ...none, projectId: 'p1', name: 'alpha', stages: { n: 2, leadMeanMs: 6.5 * H, meanMs: { landing: 0.75 * H, working: 3.625 * H, before_start: 0.25 * H, setup: 0.25 * H, slot_wait: 0.125 * H, checks: 0.375 * H, review: 0.375 * H, waiting_for_you: 0.75 * H } } },
+        { ...none, projectId: 'p2', name: 'beta', stages: { n: 1, leadMeanMs: 3 * H, meanMs: { working: 3 * H, checks: 0 } } },
+        { ...none, name: 'gone' },
+      ],
+    });
+    expect(rows.map((r) => r.name)).toEqual(['alpha', 'beta']);
+    expect(rows[0]!.time).toBe('mean 6.5 h · 2 merged cards');
+    expect(rows[0]!.parts.map((p) => [p.label, p.value])).toEqual([
+      ['Before the start', '15m'],
+      ['Setup', '15m'],
+      ['Waiting for a slot', '8m'],
+      ['Working', '3.6 h'],
+      ['Checks', '23m'],
+      ['Review', '23m'],
+      ['Waiting for you', '45m'],
+      ['Landing', '45m'],
+    ]);
+    expect(rows[0]!.parts.reduce((n, p) => n + p.percent, 0)).toBeCloseTo(100);
+    expect(rows[0]!.label).toBe('Where the time went in alpha, mean per merged card: Before the start 15m, Setup 15m, Waiting for a slot 8m, Working 3.6 h, Checks 23m, Review 23m, Waiting for you 45m, Landing 45m');
+    expect(rows[1]).toMatchObject({ time: 'mean 3 h · 1 merged card', parts: [{ stage: 'working', label: 'Working', value: '3 h', percent: 100 }] });
+  });
+
+  it('a range without merges shows no row', () => {
+    expect(stageRows({ ...none, weeks: [], projects: [{ ...none, projectId: 'p1', name: 'alpha', gated: 2 }] })).toEqual([]);
   });
 });
 

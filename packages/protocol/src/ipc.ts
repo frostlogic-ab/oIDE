@@ -547,6 +547,12 @@ export const Commands = {
       setup: ProjectSetupInfo.optional(),
       /** How long an agent's setup typically takes in this project (trusted projects with a recorded setup only). */
       setupTypical: SetupTypical.optional(),
+      /**
+       * Each listed check's typical passing duration in ms (the median of its last runs, `checks:typical:<projectId>`),
+       * by check id; only checks with one known (trusted projects only). Settings and the readiness panel flag a slow
+       * one without `rerunFiles`.
+       */
+      typicalMs: z.record(z.string().max(40), z.number().int().nonnegative()).optional(),
     }),
   ),
   /** Accept the list whose hash is `hash` (refused when the file changed since it was shown). */

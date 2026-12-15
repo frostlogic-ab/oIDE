@@ -125,14 +125,19 @@ export const SOURCE_CONTROL_EVENTS = {
   gate_preflight: def({
     from: 'main',
     question:
-      'For work that lands on its own, how often is a submitted branch already conflicting with what it lands on when the verification gate starts (conflicts sent to the agent before any check or reviewer runs, or kept both with no agent turn), how often is it behind but clean, and how often can the pre-flight not tell?',
+      'For work that lands on its own, how often is a submitted branch already conflicting with what it lands on when the verification gate starts (conflicts sent to the agent before any check or reviewer runs, or kept both with no agent turn), how often is it behind but clean, and how often can the pre-flight not tell? And when main moves while the work waits for or runs its checks, how often does it conflict now, and was a queued or a running checks run stopped (the check minutes saved)?',
     props: z.object({
       /**
        * `clean`: current with what it lands on. `behind_clean`: behind, merges cleanly (the checks run as before).
        * `conflicts_sent`: the conflicts went to the agent as the gate's round. `kept_both`: both sides only added
-       * lines, kept both, then the checks ran. `error`: git could not tell (the checks ran as before).
+       * lines, kept both, then the checks ran (after main moved: keeping both would resolve them, left for landing).
+       * `error`: git could not tell (the checks ran as before).
        */
       outcome: z.enum(['clean', 'behind_clean', 'conflicts_sent', 'kept_both', 'error']),
+      /** `start`: at the start of a pass. `main_moved`: main moved while the checks waited, ran or the reviewer was on it. `dequeue`: before a queued run took a slot. */
+      when: z.enum(['start', 'main_moved', 'dequeue']).optional(),
+      /** `conflicts_sent` after main moved: the checks run stopped while `queued` or `running`, or `none` (the reviewer was on it). */
+      stopped: z.enum(['queued', 'running', 'none']).optional(),
     }),
   }),
   branch_kept_current: def({
@@ -143,8 +148,10 @@ export const SOURCE_CONTROL_EVENTS = {
       /**
        * `merged`: main merged in cleanly. `conflicts`: conflicts offered to a person (Ask to resolve).
        * `conflicts_sent`: sent to the agent as a gated round. `conflicts_held`: the send could not happen yet (`reason`).
+       * `left_for_landing`: behind and clean in a Merge into main project, left to the merge queue (no merge, no
+       * re-verify); once per commit of main.
        */
-      outcome: z.enum(['merged', 'conflicts', 'conflicts_sent', 'conflicts_held']),
+      outcome: z.enum(['merged', 'conflicts', 'conflicts_sent', 'conflicts_held', 'left_for_landing']),
       /** The branch has an open pull request (merged with `origin/<base>`). */
       pr: z.boolean(),
       /** Conflicts only: the verification gate sent them to the agent as a round (else Ask to resolve is offered). */
@@ -232,7 +239,7 @@ export const SOURCE_CONTROL_EVENTS = {
   checks_run: def({
     from: 'main',
     question:
-      "How often does oIDE run a project's own checks on an agent's work (on submit or by hand), how many checks do projects declare, how often do they pass, fail, time out or get cancelled, how often a failure looks like an overloaded machine rather than the code, how long runs wait for the machine, how many only passed on a rerun (flaky), how many reruns ran only the failing test files instead of the whole check, how many checks a fix round did not run again (carried), how often the fast checks run alone before a gate batch stop bad work from joining it, and how often oIDE had to install an agent worktree's dependencies again first (its lockfile changed since its setup) and whether that worked?",
+      "How often does oIDE run a project's own checks on an agent's work (on submit or by hand), how many checks do projects declare, how often do they pass, fail, time out or get cancelled, how often a failure looks like an overloaded machine rather than the code, how long runs wait for the machine, how many only passed on a rerun (flaky), how many reruns ran only the failing test files instead of the whole check, how many checks a fix round did not run again (carried), how often a resubmit after a review send-back or a conflict round ran only what its change affects (delta), how often the fast checks run alone before a gate batch stop bad work from joining it, and how often oIDE had to install an agent worktree's dependencies again first (its lockfile changed since its setup) and whether that worked?",
     props: z.object({
       trigger: z.enum(['submit', 'manual']),
       /** `environment`: it failed, but like the machine, not the code (timeouts, far slower than usual, load errors only). */
@@ -259,6 +266,14 @@ export const SOURCE_CONTROL_EVENTS = {
        * since the worktree's dependencies were installed, or `node_modules` was gone), and how it ended. Unset: none ran.
        */
       setup: z.enum(['passed', 'failed', 'cancelled']).optional(),
+      /**
+       * Delta rounds (a resubmit after a review send-back or a conflict round, verification.md › Fix rounds): `prose` only
+       * prose changed since the checks last passed (the checks that read it ran, the others were carried); `code` code
+       * changed (`related_files` checks ran on the changed files only). Unset: not a delta round, or the whole list ran.
+       */
+      delta: z.enum(['prose', 'code']).optional(),
+      /** Checks that ran on some changed files only (`relatedFiles`), not as a whole. Unset when none did. */
+      related_files: CountBucket.optional(),
     }),
   }),
   checks_list_changed: def({
@@ -319,6 +334,12 @@ export const SOURCE_CONTROL_EVENTS = {
     question:
       'Does the background retry finish removing worktree folders, and after how many tries? Which retry did it: the cleanup queue of folders a program held, or the archived-agent sweep (at start and every 5 minutes)?',
     props: z.object({ attempts: CountBucket, source: z.enum(['queue', 'sweep']).optional() }),
+  }),
+  worktree_orphans_swept: def({
+    from: 'main',
+    question:
+      'Does the automatic orphan sweep (ADR 0055) find worktree folders no agent owns any more, and how many per pass: folders git no longer lists, registered worktrees with nothing in them, and deletes that failed? Sent only for a pass that removed or failed to remove something.',
+    props: z.object({ removed: CountBucket, unregistered: CountBucket, failed: CountBucket }),
   }),
   worktree_pool: def({
     from: 'main',

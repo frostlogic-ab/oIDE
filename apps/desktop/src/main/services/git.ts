@@ -26,6 +26,7 @@ import {
   readPrConventions,
   mergeLocal as gitMergeLocal,
   mergeRefInto,
+  keepBothWouldResolve,
   mergeKeepingBothSides,
   type KeepBothResult,
   revertMerge as gitRevertMerge,
@@ -352,7 +353,7 @@ export interface BaseConflictPreflight {
   files: string[];
   binary: string[];
   submodules: string[];
-  /** What the branch lands on and the HEAD the prediction was made on (empty when not behind). */
+  /** What the branch lands on (also when not behind: the gate looks again when it moves) and the HEAD the prediction was made on (empty when not behind). */
   target?: { ref: string; sha: string };
   head?: string;
 }
@@ -496,6 +497,8 @@ export class GitService {
   private keepAgain = false;
   /** Agents whose branch got main merged in (or its conflicts sent): pushed to their open PR once Verified again. */
   private readonly keptCurrent = new Set<string>();
+  /** Keep branches current left a clean merge to the merge queue: the commit of main it was left on, per agent (counted once). */
+  private readonly leftForLanding = new Map<string, string>();
   /**
    * The agent's work is being checked, or landed, together with others (set by core to the local merge queue): keep
    * branches current, PR auto-fix and conflict rounds leave it alone until that is over.
@@ -1291,6 +1294,10 @@ export class GitService {
    * Work that lands on its own (`landsOnItsOwn`, ADR 0038 amendment 2026-12-09) is probed the same way with the
    * setting off: a conflict sets "Conflicts with main" and goes to the agent (`sendBaseConflict`); a clean merge
    * is left for landing (`behind`), except where both sides only added lines (kept both, as with it on).
+   *
+   * In a project whose How work lands is Merge into main (no open PR) the setting does the same: the merge queue
+   * merges main in and checks the merged tree when the branch's turn comes (`mergeMainIntoBranch`), so a merge
+   * here would only start a check run that landing throws away (`landingMergesIn`). Conflicts still go at once.
    */
   async keepBranchCurrent(agentId: string): Promise<KeepCurrentOutcome> {
     if (this.closed) return 'skipped';
@@ -1302,18 +1309,36 @@ export class GitService {
     // which merges and checks together: merged here while the retry waits (a plan limit), the head would be
     // in the branch and never checked.
     if (this.gateRetry && comesBackOnMain(sub.a.verification)) return 'skipped';
-    return this.mergeLandsOn(sub, {
+    const outcome = await this.mergeLandsOn(sub, {
       still: () => {
         const now = this.o.agents.get(agentId);
         return !!now && (this.keepCurrentOn() || this.landsOnItsOwn(now)) && !(this.gateRetry && comesBackOnMain(now.verification));
       },
-      // With the setting off this round is a probe: a clean merge is landing's to make.
-      merge: () => this.keepCurrentOn(),
+      // With the setting off, or where the merge queue merges main in and checks it (Merge into main), this round
+      // is a probe: a clean merge is landing's to make.
+      merge: () => this.keepCurrentOn() && !this.landingMergesIn(this.o.agents.get(agentId) ?? sub.a),
       onConflicts: async (a, isPr) => {
         await this.sendBaseConflict(a.id, { isPr });
       },
       onMerged: (isPr) => this.o.ctx.telemetry?.service.track('branch_kept_current', { outcome: 'merged', pr: isPr, gated: false }),
     });
+    if (outcome !== 'behind') this.leftForLanding.delete(agentId);
+    else if (this.keepCurrentOn() && this.leftForLanding.get(agentId) !== sub.target.sha) {
+      // Counted once per commit of main: the round runs on every fetch.
+      this.leftForLanding.set(agentId, sub.target.sha);
+      this.o.ctx.telemetry?.service.track('branch_kept_current', { outcome: 'left_for_landing', pr: false, gated: false });
+    }
+    return outcome;
+  }
+
+  /**
+   * The merge queue lands the agent's work (How work lands is Merge into main, and no pull request is open for it):
+   * it merges main into the branch and checks the merged tree when its turn comes, so keeping it current would only
+   * start a check run that landing throws away.
+   */
+  private landingMergesIn(a: AgentSummary): boolean {
+    const prOpen = !!a.pr && (a.pr.state === 'open' || a.pr.state === 'draft');
+    return !prOpen && landingModeOf(this.o.settings.get(), a.projectId) === 'merge_main';
   }
 
   /**
@@ -1612,10 +1637,31 @@ export class GitService {
     const head = await git.revParse('HEAD');
     if (!head) throw new Error('HEAD could not be read');
     const none = { conflicts: false, files: [], binary: [], submodules: [] };
-    if (await git.test(['merge-base', '--is-ancestor', '--end-of-options', target.sha, head], { env: { GIT_OPTIONAL_LOCKS: '0' } })) return { behind: false, ...none };
+    if (await git.test(['merge-base', '--is-ancestor', '--end-of-options', target.sha, head], { env: { GIT_OPTIONAL_LOCKS: '0' } })) return { behind: false, ...none, target: { ref: target.ref, sha: target.sha } };
     const f = await this.mergeTree(git, head, target.sha);
     if (!f) throw new Error('git merge-tree could not predict the merge');
     return { behind: true, ...f, files: f.files.slice(0, 1000), target: { ref: target.ref, sha: target.sha }, head };
+  }
+
+  /**
+   * The head of what the agent's branch lands on now (`landsOn`), undefined when there is none. Cheap (two rev-parses):
+   * the gate compares it with the head its pass's pre-flight saw before it looks again (verification.md).
+   */
+  async landingSha(agentId: string): Promise<string | undefined> {
+    const a = this.o.agents.get(agentId);
+    const p = a && this.o.projects.get(a.projectId);
+    return a && p ? (await this.landsOn(a, p))?.sha : undefined;
+  }
+
+  /**
+   * Read-only: the pre-flight predicted conflicts (`pf`), and keeping both sides would resolve every one of them
+   * (Resolve conflicts where both sides only added lines on, no binary or submodule conflict, every hunk add/add:
+   * `keepBothWouldResolve`). The gate asks it while the checks run, so it never merges: landing keeps both later.
+   */
+  async preflightKeepsBoth(agentId: string, pf: BaseConflictPreflight): Promise<boolean> {
+    const a = this.o.agents.get(agentId);
+    if (!a?.worktreePath || !pf.target || !pf.head || !this.keepBothOn(a.projectId) || pf.binary.length || pf.submodules.length) return false;
+    return keepBothWouldResolve(a.worktreePath, pf.head, pf.target.sha);
   }
 
   /**
@@ -1636,9 +1682,20 @@ export class GitService {
         if (r === 'merged') return 'kept_both';
       }
     }
+    this.markPreflightConflicts(agentId, pf);
+    return 'needs_agent';
+  }
+
+  /**
+   * "Conflicts with main" (`baseConflict`) from the pre-flight's prediction `pf`, for the gate to send (`askToResolve`
+   * 'keep-current'). Nothing is merged: the gate calls it while the checks may still run on the worktree.
+   */
+  markPreflightConflicts(agentId: string, pf: BaseConflictPreflight): void {
+    const a = this.o.agents.get(agentId);
+    const target = pf.target;
+    if (!a || !target) throw new Error('nothing to mark');
     this.o.agents.setBaseConflict?.(agentId, { target: target.ref, targetSha: target.sha, files: pf.files.slice(0, 1000), binary: pf.binary, submodules: pf.submodules, at: Date.now() });
     this.noteConflicts(a.projectId, pf.files, false);
-    return 'needs_agent';
   }
 
   /**
@@ -1892,8 +1949,21 @@ export class GitService {
   sweepArchived(now = Date.now(), opts: { dueOnly?: boolean; start?: boolean } = {}): Promise<string[]> {
     // Before anything else, and before the first await: no archive can have started yet at this point of the start.
     if (opts.start) this.dropStaleKeys();
+    return this.sweepArchivedOnce(now, opts.dueOnly === true);
+  }
+
+  /**
+   * At start, right after agents are restored and before anything can archive one (the window, Autopilot, the reviewer
+   * recovery): the keys of archives a quit cut short go (`dropStaleKeys`). The start-up sweep itself runs later, in the
+   * background (services/startup-cleanup.ts), when an archive may already be running.
+   */
+  dropStaleCleanupKeys(): void {
+    this.dropStaleKeys();
+  }
+
+  private sweepArchivedOnce(now: number, dueOnly: boolean): Promise<string[]> {
     if (this.sweeping) return this.sweeping;
-    const p = this.track(() => this.sweepArchivedNow(now, opts.dueOnly === true)).finally(() => {
+    const p = this.track(() => this.sweepArchivedNow(now, dueOnly)).finally(() => {
       if (this.sweeping === p) this.sweeping = undefined;
     });
     this.sweeping = p;

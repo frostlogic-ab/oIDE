@@ -7,9 +7,15 @@ import type { Services } from '../services/index.js';
 
 const OK = { ok: true as const };
 
-/** The commands as a confirmation shows them: one per line, escaped, long ones shortened. */
+/** The commands as a confirmation shows them: one per line, escaped, long ones shortened; a check's rerun of failing test files on a line of its own. */
 function commandList(checks: readonly ProjectCheck[]): string {
-  return checks.map((c) => `• ${safeDialogText(c.name, { max: 60 })}: ${safeDialogText(c.command, { max: 300 })} (${c.timeoutSec} s)`).join('\n');
+  return checks
+    .map((c) => {
+      const line = `• ${safeDialogText(c.name, { max: 60 })}: ${safeDialogText(c.command, { max: 300 })} (${c.timeoutSec} s)`;
+      if (!c.rerunFiles) return line;
+      return `${line}\n   Rerun of failing test files: ${safeDialogText(c.rerunFiles.command, { max: 300 })} (report ${safeDialogText(c.rerunFiles.report, { max: 120 })})`;
+    })
+    .join('\n');
 }
 
 /**

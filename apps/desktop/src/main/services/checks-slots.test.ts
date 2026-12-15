@@ -207,6 +207,8 @@ describe('what feeds the planner (gate batches, ADR 0050)', { timeout: 30_000 },
     const others = [agent('r', 'p1', { reviewOf: 'a' }), agent('x', 'p1', { archived: { at: 1, reason: 'completed', worktreeRemoved: true } }), agent('d', 'p1', { workIn: 'artifact-folder' }), agent('f', 'p1', { workIn: 'project-folder' }), agent('i', 'p1', { status: 'ready-for-review' }), agent('o', 'p2')];
     expect(at([], [...others, agent('b', 'p1'), agent('n', 'p1', { status: 'needs-permission' })]).buildersWorking).toBe(2);
     for (const holding of ['paused', 'daily_cap', 'review_wip', 'main_failing', 'rate_limited', 'usage_ceiling', 'signed_out', 'untrusted'] as const) expect(at([board('p1', { eligible: 3, holding })]).cardsEligible).toBe(0);
+    // A slot kept free for work being verified: its cards start only once that work is verified, not within the hold.
+    expect(at([board('p1', { eligible: 3, holding: 'gate_reserve' })]).cardsEligible).toBe(0);
     expect(at([board('p1', { eligible: 3 })], [], true).cardsEligible).toBe(0);
     // Main fails: only its fixer may start.
     expect(at([board('p1', { eligible: 3, mainFailing: 'Test' })]).cardsEligible).toBe(1);

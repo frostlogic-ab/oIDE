@@ -7,7 +7,7 @@
  * A tooltip is a list of lines: first the specifics of this badge (round, reason, file count, blockers,
  * a number), then the fixed sentence. Pure: no React, no stores.
  */
-import { AGENT_PROVIDER_LABELS, budgetSpendText, resolutionLine, reviewedByLine, type AgentBudget, type AgentProvider, type AgentVerification, type AutopilotHoldReason, type MainUnknownWhy, type ReviewVerdict, mainUnknownText } from '@oide/protocol';
+import { AGENT_PROVIDER_LABELS, budgetSpendText, followUpLine, resolutionLine, reviewedByLine, type AgentBudget, type AgentProvider, type AgentVerification, type AutopilotHoldReason, type MainUnknownWhy, type ReviewVerdict, mainUnknownText } from '@oide/protocol';
 import { roundText } from '../screens/Review/verification';
 
 /** A one-time tip's title and the fixed sentence it shares with the badge's tooltip. */
@@ -77,9 +77,9 @@ export const VERDICT_TIPS: Record<ReviewVerdict['result'], string> = {
 };
 
 /** A builder tile's verdict badge: who reviewed it and its summary, then what the verdict means. */
-export function verdictTip(v: Pick<ReviewVerdict, 'result' | 'summary' | 'provider' | 'builderProvider' | 'fallbackReason' | 'resolution'>): string[] {
+export function verdictTip(v: Pick<ReviewVerdict, 'result' | 'summary' | 'provider' | 'builderProvider' | 'fallbackReason' | 'resolution' | 'followUp'>): string[] {
   const summary = v.summary.trim().slice(0, 200);
-  const scoped = resolutionLine(v);
+  const scoped = resolutionLine(v) ?? followUpLine(v);
   return [`${reviewedByLine(v)}.`, ...(scoped ? [`${scoped}.`] : []), ...(summary ? [summary] : []), VERDICT_TIPS[v.result]];
 }
 
@@ -131,11 +131,12 @@ export const NEXT_CHIP_TIP: TipText = {
 export const NEXT_CHIP_HELD_TIP = 'Autopilot starts this card first once it can. The line beside the Autopilot switch says what it waits for.';
 
 /**
- * The Next chip's tooltip. It promises a start only while what holds the card is a slot or the plan
- * (or nothing); paused, untrusted, signed out, the day's starts or the review limit point at the line.
+ * The Next chip's tooltip. It promises a start only while what holds the card is a slot (a full computer, or one kept
+ * free for work being verified) or the plan (or nothing); paused, untrusted, signed out, the day's starts or the review
+ * limit point at the line.
  */
 export function nextChipTip(holding: AutopilotHoldReason | undefined): string {
-  return !holding || holding === 'no_slot' || holding === 'rate_limited' || holding === 'usage_ceiling' ? NEXT_CHIP_TIP.body : NEXT_CHIP_HELD_TIP;
+  return !holding || holding === 'no_slot' || holding === 'gate_reserve' || holding === 'rate_limited' || holding === 'usage_ceiling' ? NEXT_CHIP_TIP.body : NEXT_CHIP_HELD_TIP;
 }
 
 /** The board header's state line while Autopilot holds (`board.autopilot-holding`). */
@@ -170,6 +171,12 @@ export const AUTOPILOT_HOLD_TIPS: Record<AutopilotHoldReason, (n: HoldNumbers) =
   no_slot: (n) => [
     n.maxRunning !== undefined ? `Every running slot is in use (Max running ${n.maxRunning}), an agent is queued, or Autopilot started one less than a minute ago.` : 'Every running slot is in use, an agent is queued, or Autopilot started one less than a minute ago.',
     'It starts the next card when a slot frees up.',
+  ],
+  gate_reserve: (n) => [
+    n.maxRunning !== undefined
+      ? `A running slot is kept free (Max running ${n.maxRunning}) for work whose checks are running, so its reviewer or its fix starts at once instead of waiting behind a new card.`
+      : 'A running slot is kept free for work whose checks are running, so its reviewer or its fix starts at once instead of waiting behind a new card.',
+    'Autopilot starts the next card once that work is verified or sent back (Settings › Agents › Autopilot).',
   ],
   rate_limited: () => ['The plan is rate-limited.', 'Autopilot waits until two minutes after the reset; it never retries in a loop.'],
   usage_ceiling: (n) => {

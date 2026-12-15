@@ -3,13 +3,13 @@ import { rmdir } from 'node:fs/promises';
 import { extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { AGY_DEFAULT_MODEL, CODEX_DEFAULT_MODEL, type AgentDriver, type detectAntigravity, type detectCodex } from '@oide/agent-core';
-import { Git, WorktreeManager, changedFiles as gitChangedFiles, commit as gitCommit, isInside, mergedInOnly, onlyBaseMergedIn, resolvedBaseMerge, resolveTool, samePath, setRepoTrustResolver, status as gitStatus, worktreeFingerprint, type GhCli } from '@oide/git';
+import { Git, WorktreeManager, changedFiles as gitChangedFiles, commit as gitCommit, diffSince as gitDiffSince, isInside, mergedInOnly, onlyBaseMergedIn, resolvedBaseMerge, resolveTool, samePath, setRepoTrustResolver, status as gitStatus, worktreeFingerprint, type GhCli } from '@oide/git';
 import { ArtifactWriteConflict, OideMcpServer, type ArtifactsBackend as McpArtifactsBackend } from '@oide/mcp-server';
 import { z } from 'zod';
-import { forgeAutoMergeOn, landingModeOf, migrateLandingModes, appVersionValue, FLOW_CHECKS_HASH_LENGTH, shortCliVersion, BOARD_OIDE_AUTHOR, BOARD_OIDE_AUTHOR_NAME, BoardPlanError, boardDesignLinkActions, boardOpsArea, checkPlanningOps, planProposal, type ProposalPlan, type ProposedBy, type BoardPlanRefusal, countBucket, durationBucket, landingTotalMs, DEFAULT_ACCOUNT, reachCommands, parseBoard, PERMISSION_MODE_LABELS, autopilotAccountText, providerOf, resolveModel, serializeBoard, takesRunningSlot, type AgentArtifactFileInput, type ArtifactMeta, type BoardOp, type AgentProvider, type ModelStrategy, type PermissionMode } from '@oide/protocol';
+import { forgeAutoMergeOn, landingModeOf, migrateLandingModes, appVersionValue, FLOW_CHECKS_HASH_LENGTH, shortCliVersion, BOARD_OIDE_AUTHOR, BOARD_OIDE_AUTHOR_NAME, BoardPlanError, boardDesignLinkActions, boardOpsArea, checkPlanningOps, planProposal, type ProposalPlan, type ProposedBy, type BoardPlanRefusal, countBucket, durationBucket, landingTotalMs, DEFAULT_ACCOUNT, newAgentAccountId, reachCommands, parseBoard, PERMISSION_MODE_LABELS, autopilotAccountText, providerOf, resolveModel, serializeBoard, takesRunningSlot, type AgentArtifactFileInput, type ArtifactMeta, type BoardOp, type AgentProvider, type ModelStrategy, type PermissionMode } from '@oide/protocol';
 import { ArtifactError, ArtifactFolderError, ArtifactStore, SqliteSecretStore, type ArtifactFoldersRepo, openStore, readOideFile, type Store } from '@oide/store';
 import type { MainContext } from '../context.js';
-import { CleanupQueue, CleanupScheduler, folderName, isLockedFileError, isRetryableDeleteError } from '../reliability/cleanup-queue.js';
+import { CleanupQueue, CleanupScheduler, isLockedFileError, isRetryableDeleteError } from '../reliability/cleanup-queue.js';
 import { TreeDeleter } from '../reliability/tree-deleter.js';
 import { findFolderHolders, type FindHoldersOptions, type HolderResult } from '../reliability/folder-holders.js';
 import { redactSecretReads } from '../reliability/redact.js';
@@ -36,7 +36,7 @@ import { LanguageServerService, lspLanguageBucket, type LanguageServerDef } from
 import { ChecksService } from './checks.js';
 import { BaseChecksService } from './base-checks.js';
 import { CheckedTrees } from './checked-trees.js';
-import { headOf, wholeListWhy } from './checks-carry.js';
+import { deltaSince, headOf, wholeListWhy } from './checks-carry.js';
 import { LandingChecksService } from './landing-checks.js';
 import { GateBatchService } from './gate-batch.js';
 import { setupKeyAt } from './default-setup.js';
@@ -61,6 +61,7 @@ import type { Platform } from './platform.js';
 import { HumanPathsService } from './human-paths.js';
 import { ProjectsService } from './projects.js';
 import { ReviewerService, reviewerCliProblem } from './reviewer.js';
+import { cleanupNotices, runStartupCleanup } from './startup-cleanup.js';
 import { sendReviewFeedback } from './review-feedback.js';
 import { checksPlan, RECHECKED_STATES, VerificationService, verifiedWithoutChecks } from './verification.js';
 import { CardBudgetService } from './card-budget.js';
@@ -68,6 +69,7 @@ import type { TerminalService } from './terminals.js';
 import type { UpdaterService } from './updater.js';
 import { bundledChangelog, WhatsNewService } from './whats-new.js';
 import { WorktreePool } from './worktree-pool.js';
+import { OrphanSweep } from './orphan-sweep.js';
 import { WorktreePrewarmer } from './worktree-prewarm.js';
 
 /** ui_state key of the fingerprint an agent's work was last Verified on (VerificationService.verifiedStore). */
@@ -164,6 +166,8 @@ export interface Services {
   openFiles: OpenFiles;
   /** Notices raised before the window could show them (sent after load). */
   notices: Array<{ level: 'info' | 'warning' | 'error'; message: string }>;
+  /** Settles when the background start-up worktree cleanup is done (startup-cleanup.ts); never rejects. */
+  startupCleanup: Promise<void>;
   flushNotices(): void;
   dispose(): Promise<void>;
 }
@@ -497,6 +501,17 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
   const { ctx, platform } = opts;
   const store = opts.store ?? openStore(opts.dbFile ?? join(ctx.userDataDir, 'oide.db'), { backupDir: join(ctx.userDataDir, 'backups') });
   const notices: Services['notices'] = [];
+  // A notice of the background start-up cleanup known after the window flushed `notices` is sent at once; before, it waits.
+  let noticesFlushed = false;
+  // True while the start-up run of the cleanup queue runs: its notices may come before the window flushed.
+  let queueAtStart = false;
+  const notify = (n: Services['notices'][number]) => {
+    if (noticesFlushed) ctx.emit('notify', n);
+    else notices.push(n);
+  };
+  // The queue's own notices: a tick or Retry now sends them at once (as before); the start-up run's go through `notify`.
+  // Runs never overlap (CleanupScheduler), so the flag covers exactly the start-up run's callbacks.
+  const queueNotice = (n: Services['notices'][number]) => (queueAtStart ? notify(n) : ctx.emit('notify', n));
   const settings = store.settings;
   for (const e of settings.loadErrors) notices.push({ level: 'warning', message: e });
   const secrets = new SqliteSecretStore(store.database, platform.cipher);
@@ -797,16 +812,18 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     },
     onRemoved: (e) => {
       // A trashed folder's worktree was already gone for the person: no second "Finished removing".
-      if (!treeDeleter.isTrash(e.path)) ctx.emit('notify', { level: 'info', message: `Finished removing ${folderName(e.path)}` });
+      if (!treeDeleter.isTrash(e.path)) queueNotice(cleanupNotices.removed(e.path));
       ctx.telemetry?.service.track('worktree_delete_retried_ok', { attempts: countBucket(e.attempts), source: 'queue' });
     },
     // Every tick, after the queue: archived agents' worktrees (After 7 days comes without a restart; a failed or
-    // interrupted delete is finished), then what a helper exit left in the worktree trash (queued folders skipped).
+    // interrupted delete is finished), then what a helper exit left in the worktree trash (queued folders skipped),
+    // then orphaned worktree folders no agent owns (ADR 0055; at most once an hour per project).
     sweep: async () => {
       await git.sweepArchived(Date.now(), { dueOnly: true });
       await treeDeleter.sweepTrash((p) => cleanup.find(p) !== undefined);
+      await orphans.sweep();
     },
-    onGaveUp: (p) => ctx.emit('notify', { level: 'warning', message: `oIDE stopped trying to delete ${p}. Delete the folder yourself when no program is using it, or use Retry now in Settings › Diagnostics.` }),
+    onGaveUp: (p) => queueNotice(cleanupNotices.gaveUp(p)),
     log: ctx.log,
   });
   const git = new GitService({
@@ -849,6 +866,8 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     // Landed work reaches working agents: a moved base goes to the landed notice (created with the agents, below).
     onBaseMoved: (move) => {
       void late.landedNotices?.baseMoved(move);
+      // Work in the gate that lands on its own: the pre-flight looks again, and a branch that conflicts now stops its checks.
+      late.verification?.noteBaseMoved(move);
       // Main's dependencies may have changed: ready worktrees are refreshed.
       late.prewarmer?.poke();
     },
@@ -864,6 +883,25 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     watch: platform.background ? (opts.watch ?? parcelWatch) : opts.watch,
     background: platform.background,
     ...(opts.gh ? { gh: opts.gh } : {}),
+  });
+  // Orphaned worktree folders in oIDE's worktree roots (ADR 0055): folder only, never a branch, through the same
+  // delete as an archive (the cleanup queue when it fails). Untrusted projects too: deleting a folder runs no code.
+  const orphans = new OrphanSweep({
+    leftovers: git.leftovers,
+    projects: () => projects.list(),
+    cleanup: () => settings.get().agents.cleanup,
+    archivedKeeps: (agentId, path) => {
+      const s = store.agents.get(agentId)?.summary;
+      if (!s?.archived) return true;
+      return !s.archived.worktreeRemoved && !!s.worktreePath && samePath(s.worktreePath, path);
+    },
+    inUse: (projectId, path) =>
+      agents.supervisor.list().some((a) => !!a.worktreePath && samePath(a.worktreePath, path)) || pool.paths(projectId).some((r) => samePath(r, path)),
+    queued: (path) => cleanup.find(path) !== undefined,
+    deleteFolder: (projectPath, path) => agents.deleteWorktreeFolder(projectPath, path, false),
+    prune: (projectPath) => worktrees.prune(projectPath),
+    swept: (r) => ctx.telemetry?.service.track('worktree_orphans_swept', { removed: countBucket(r.removed.length), unregistered: countBucket(r.unregistered), failed: countBucket(r.failed) }),
+    log: ctx.log,
   });
   // One CPU sampler for gate check runs and base runs (it compares counters between calls).
   const cpuLoad = opts.cpuLoad ?? cpuLoadSampler();
@@ -964,7 +1002,9 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     // A gate run on a tree a batch already passed (the landing queue's recheck with main merged in); never a main fixer.
     passedBefore: async (e) => (MainFixService.isFixer(agents.supervisor.spec(e.agentId)) ? undefined : checkedTrees.find(e.projectId, e.tree, e.checks)),
     // Fix rounds rerun only the failed checks unless the setup, a lockfile or the history changed (checks-carry.ts).
-    carry: { head: (cwd) => headOf(cwd), wholeListWhy: (cwd, from, now) => wholeListWhy(cwd, from, now) },
+    carry: { head: (cwd) => headOf(cwd), wholeListWhy: (cwd, from, now) => wholeListWhy(cwd, from, now), deltaSince: (cwd, from, now) => deltaSince(cwd, from, now) },
+    // Before a queued gate run takes a slot: the gate's pre-flight looks again when main moved since its pass looked.
+    beforeStart: (id) => late.verification?.beforeChecksStart(id),
     log: ctx.log,
   });
   agents.checks = checks;
@@ -1082,8 +1122,10 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
   });
   agents.releaseFolder = (path) => lsp.stopUnder(path);
   extensions.registry.onChange(() => void lsp.recheck());
-  // What Spawn starts with for this project: its default mode (no bypass unless allowed) and preset.
-  const agentDefaults = async (projectId: string, provider: AgentProvider = 'claude'): Promise<{ mode: PermissionMode; strategy: ModelStrategy }> => {
+  // What Spawn starts with for this project: its default mode (no bypass unless allowed), preset and, for Claude
+  // Code, the "Default for new agents" account (`accountId`, none for the default account or a custom lead).
+  // Autopilot, agent-starter and the reviewer pick their own account and ignore `accountId`.
+  const agentDefaults = async (projectId: string, provider: AgentProvider = 'claude'): Promise<{ mode: PermissionMode; strategy: ModelStrategy; accountId?: string }> => {
     const p = projects.require(projectId);
     const eff = await settings.forProject(p.path, { trusted: p.trusted });
     if (provider === 'antigravity') {
@@ -1109,7 +1151,8 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     const pinned = Object.fromEntries(
       Object.entries(strategy).map(([k, v]) => [k, typeof v === 'object' && v && 'model' in v ? { ...v, model: resolveModel(v.model, versions) } : v]),
     ) as ModelStrategy;
-    return { mode, strategy: pinned };
+    const accountId = newAgentAccountId(settings.get().accounts, provider, pinned.lead.model);
+    return { mode, strategy: pinned, ...(accountId ? { accountId } : {}) };
   };
   const artifactAgents = new ArtifactAgentService({
     metaOf: (id) => artifacts.metaOf(id),
@@ -1526,10 +1569,11 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     }
     return undefined;
   };
-  // Re-evaluate when an agent's status or gate state changes (not on every activity line), or it leaves the Wall.
+  // Re-evaluate when an agent's status or gate state changes (not on every activity line), or it leaves the Wall. A machine
+  // retry and a checks list waiting for an accept count too: they decide whether the gate keeps a slot free (gate_reserve).
   const autopilotSeen = new Map<string, string>();
   agents.supervisor.on('summary', (s) => {
-    const key = `${s.status}|${s.verification?.state ?? ''}`;
+    const key = `${s.status}|${s.verification?.state ?? ''}|${s.verification?.retry ? 'retry' : ''}|${s.checksRun?.waiting === 'accept' ? 'accept' : ''}`;
     if (autopilotSeen.get(s.id) === key) return;
     autopilotSeen.set(s.id, key);
     autopilot.poke();
@@ -1685,8 +1729,15 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
         if (!s?.worktreePath || !s.baseRef || !existsSync(s.worktreePath)) return undefined;
         return resolvedBaseMerge(s.worktreePath, { reviewed, current, base: s.baseRef.replace(/^origin\//, '') });
       },
+      // Follow-up review (ADR 0034 amendment 2026-12-14): the change since the commit an earlier failed review judged.
+      since: async (id, commit) => {
+        const s = agents.supervisor.get(id);
+        if (!s?.worktreePath || !existsSync(s.worktreePath)) return undefined;
+        return gitDiffSince(s.worktreePath, commit);
+      },
     },
     addComments: (builderId, findings) => store.review.addReviewerComments(builderId, findings),
+    comments: (builderId) => store.review.comments(builderId),
     onCommentsChanged: (agentId) => ctx.emit('review.commentsChanged', { agentId }),
     // The board card that links the builder (the user started it from that card), in its own project.
     // The criteria the builder last received through Send the changes, if it was sent any.
@@ -1718,6 +1769,8 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     log: ctx.log,
   });
   late.reviewer = reviewer;
+  // Usage › Flow: how long each review took, asked → verdict, on its builder (`review_done`).
+  reviewer.onEnded((e) => agents.flowWaits.reviewEnded(e));
   const verification = new VerificationService({
     settings,
     agents: {
@@ -1849,11 +1902,18 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
       check: (id) => git.baseConflictPreflight(id),
       resolve: (id, pf) => git.preflightConflicts(id, pf),
       send: (id) => git.askToResolve(id, 'keep-current'),
-      onOutcome: (id, outcome) => {
-        ctx.telemetry?.service.track('gate_preflight', { outcome });
+      mark: (id, pf) => git.markPreflightConflicts(id, pf),
+      target: (id) => git.landingSha(id),
+      keepsBoth: (id, pf) => git.preflightKeepsBoth(id, pf),
+      onOutcome: (id, outcome, at) => {
+        ctx.telemetry?.service.track('gate_preflight', { outcome, when: at.when, ...(at.stopped ? { stopped: at.stopped } : {}) });
         const s = agents.supervisor.get(id);
         if (outcome === 'conflicts_sent' && s && git.landing?.commentOnCard) {
-          void git.landing.commentOnCard(s, 'Conflicts with main before checks: sent to the agent').catch((err: unknown) => ctx.log.warn('could not comment on the board card', (err as Error).message));
+          const line =
+            at.when === 'start'
+              ? 'Conflicts with main before checks: sent to the agent'
+              : `Main moved and this now conflicts with it: ${at.stopped === 'none' ? 'review' : 'checks'} stopped, conflicts sent to the agent`;
+          void git.landing.commentOnCard(s, line).catch((err: unknown) => ctx.log.warn('could not comment on the board card', (err as Error).message));
         }
       },
     },
@@ -1870,6 +1930,8 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
         });
       }
     },
+    // A retry after a failure that looks like the machine runs once the machine is quiet (the same CPU sampler).
+    machine: { cpuLoad },
     log: ctx.log,
   });
   agents.verification = verification;
@@ -2176,32 +2238,17 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
   });
 
   // ---------------------------------------------------------------- startup
+  // Each await here holds up the first window: marked for the `startup phases` log line (reliability.md).
+  const startup = ctx.startup;
+  startup?.mark('services.build');
 
   const list = await projects.restore();
+  startup?.mark('projects.restore');
   // Ready worktrees from the last run: gone folders are dropped, what is over the limit is deleted (in the background).
   pool.restore();
-  // Worktree folders a program kept us from deleting last time; then every 5 minutes (backoff per folder).
-  const pending = await cleanup.runPending(async (e) => {
-    if (e.projectPath && existsSync(e.projectPath)) await worktrees.prune(e.projectPath).catch(() => undefined);
-    ctx.telemetry?.service.track('worktree_delete_retried_ok', { attempts: countBucket(e.attempts), source: 'queue' });
-  });
-  if (pending.removed.length) ctx.log.debug('finished removing worktree folders from last run', pending.removed.length);
-  for (const p of pending.removed) if (!treeDeleter.isTrash(p)) notices.push({ level: 'info', message: `Finished removing ${folderName(p)}` });
-  // Folders a quit left in the worktree trash (their worktrees were already removed): deleted in the background.
-  void treeDeleter.sweepTrash((p) => cleanup.find(p) !== undefined).catch((err: unknown) => ctx.log.warn('sweeping the worktree trash failed', (err as Error).message));
-  for (const p of pending.stillLocked) notices.push({ level: 'warning', message: `Still could not delete ${p}: a program is using a file in it. Close programs using this folder; oIDE keeps trying in the background (Settings › Diagnostics shows which programs).` });
-  for (const p of pending.gaveUp) notices.push({ level: 'warning', message: `oIDE stopped trying to delete ${p}. Delete the folder yourself when no program is using it, or use Retry now in Settings › Diagnostics.` });
+  // Worktree folders a program kept us from deleting: every 5 minutes (backoff per folder); the start-up try of every
+  // one of them runs in the background once agents are restored (startup-cleanup.ts).
   if (platform.background) cleanupScheduler.start();
-  for (const p of list) {
-    if (!existsSync(p.path)) {
-      notices.push({ level: 'warning', message: `Project folder not found: ${p.path}` });
-      continue;
-    }
-    await worktrees.prune(p.path).catch(() => undefined);
-    const known = [...store.agents.list({ projectId: p.id }).flatMap((a) => (a.worktreePath ? [a.worktreePath] : [])), ...pool.paths(p.id)];
-    const orphans = await worktrees.orphans(p.path, p.id, known).catch(() => []);
-    if (orphans.length) notices.push({ level: 'info', message: `${p.name}: ${orphans.length} orphaned worktree${orphans.length === 1 ? '' : 's'} found. Clean them up in Settings › Projects › Agent branches and worktrees.` });
-  }
   try {
     store.events.compactOlderThan(30);
     // Older samples are summed per day into usage_daily first (the Usage screen's year view).
@@ -2209,12 +2256,50 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
   } catch (err) {
     ctx.log.warn('event compaction failed', err);
   }
+  startup?.mark('compact');
   await artifacts.rescan(list.map((p) => ({ id: p.id, path: p.path }))).catch((err) => ctx.log.warn('artifact rescan failed', err));
+  startup?.mark('artifacts.rescan');
   // The agent → card index, before agents are restored (their summaries are followed from here on).
   await boardFollow.start().catch((err) => ctx.log.warn('board follow index failed', err));
+  startup?.mark('boardFollow.start');
   late.boardFollow = boardFollow;
   await extensions.start().catch((err) => ctx.log.error('extensions failed to start', err));
+  startup?.mark('extensions.start');
   await agents.restore();
+  startup?.mark('agents.restore');
+  // Before anything can archive an agent (the window, Autopilot, the reviewer recovery): keys of archives a quit cut short.
+  git.dropStaleCleanupKeys();
+  // In the background, not before the window opens (none of it is needed first): pending folder deletes, then each
+  // project's `git worktree prune` and orphan scan (2 at a time), then the worktree trash and archived agents' worktrees.
+  // "Project folder not found" is reported at once. Nothing below needs the prune: a new worktree never takes a path or
+  // branch git still lists, and Unarchive prunes its project itself (WorktreeManager.restore).
+  const startupCleanup = runStartupCleanup({
+    runPendingAtStart: async () => {
+      queueAtStart = true;
+      try {
+        return await cleanupScheduler.runAtStart();
+      } finally {
+        queueAtStart = false;
+      }
+    },
+    projects: list,
+    exists: existsSync,
+    prune: (path) => worktrees.prune(path),
+    orphans: (p) => {
+      const known = [...store.agents.list({ projectId: p.id }).flatMap((a) => (a.worktreePath ? [a.worktreePath] : [])), ...pool.paths(p.id)];
+      return worktrees.orphans(p.path, p.id, known);
+    },
+    sweeps: [
+      // Folders a quit left in the worktree trash (their worktrees were already removed); queued folders are skipped.
+      { name: 'sweeping the worktree trash', run: () => treeDeleter.sweepTrash((p) => cleanup.find(p) !== undefined) },
+      // Archived agents' worktree deletes (cleanup "After 7 days", or one a quit interrupted).
+      { name: 'archived worktree sweep', run: () => git.sweepArchived(Date.now()) },
+    ],
+    notify,
+    log: ctx.log,
+    // Set first by dispose.
+    stopped: () => cleanupScheduler.stopped,
+  }).catch((err: unknown) => ctx.log.warn('start-up worktree cleanup failed', err));
   // Restored agents on a card: followed from where they are (agents from an older build are baselined).
   boardFollow.afterRestore();
   // Restored agents on a card: baselined (first seen) or compared with what they last received.
@@ -2227,16 +2312,17 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     if (resets.length) svc.noteRateLimit(Math.max(...resets));
   }
   // After restore: retrievals whose agent is gone or ended fail; the rest keep going.
+  startup?.mark('agents.afterRestore');
   await retrieval.recover().catch((err) => ctx.log.warn('artifact retrieval recovery failed', err));
+  startup?.mark('retrieval.recover');
   // Video export sessions live on their agents (`videoExport`): watched from here, stale staging dropped.
   await videoExport.recover().catch((err) => ctx.log.warn('video export recovery failed', err));
-  // Reviewers left from the last run have no review any more: archived, worktrees deleted.
+  startup?.mark('videoExport.recover');
+  // Reviewers left from the last run have no review any more: archived, worktrees deleted (in the background).
   await reviewer.recover().catch((err) => ctx.log.warn('reviewer recovery failed', err));
+  startup?.mark('reviewer.recover');
   // A gate step that was running when oIDE quit has nobody to finish it: handed over with the reason.
   verification.recover();
-  // In the background: archived agents' worktree deletes (cleanup "After 7 days", or one a quit interrupted) must not hold up the start.
-  // `start`: keys of agents restored on the Wall (an archive a quit cut short) are dropped first.
-  void git.sweepArchived(Date.now(), { start: true }).catch((err) => ctx.log.warn('archived worktree sweep failed', err));
   // After restore: agents that were running count, and cards they hold are not started again.
   autopilot.start();
   prewarmer.start();
@@ -2321,13 +2407,16 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
       onClosed: (e) => void ctx.telemetry?.service.track('whats_new_closed', { via: e.via, releases: countBucket(e.releases) }),
     }),
     notices,
+    startupCleanup,
     flushNotices() {
+      noticesFlushed = true;
       for (const n of notices.splice(0)) ctx.emit('notify', n);
     },
     async dispose() {
       if (disposed) return;
       disposed = true;
       cleanupScheduler.stop();
+      orphans.stop();
       // Trash folders not deleted yet are swept at the next start.
       treeDeleter.dispose();
       // First: nothing starts while oIDE shuts down.

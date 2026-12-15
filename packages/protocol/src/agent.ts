@@ -631,6 +631,11 @@ export const ReviewVerdict = z.object({
   fallbackReason: z.string().max(300).optional(),
   /** The builder's work the review saw (its branch tip and pending changes): "Changed since this review". */
   fingerprint: z.string().min(1).max(200),
+  /**
+   * The commit the review judged: the branch tip the reviewer's worktree was made from (oIDE commits the builder's
+   * pending files first). A later follow-up review (`followUp`) is shown the diff from it to the branch then.
+   */
+  commit: z.string().regex(/^[0-9a-f]{40,64}$/).optional(),
   /** What started the review: Request a review (`manual`) or the verification gate (`gate`). */
   trigger: z.enum(['manual', 'gate']).default('manual'),
   at: z.number(),
@@ -650,6 +655,12 @@ export const ReviewVerdict = z.object({
    * the conflicted files, and the commit the feature itself was reviewed at.
    */
   resolution: z.object({ files: z.array(z.string().min(1).max(4096)).max(500), featureReviewedAt: z.string().min(1).max(200) }).optional(),
+  /**
+   * A follow-up review (ADR 0034, amendment 2026-12-14): the gate sent an earlier failed verdict back, the builder fixed
+   * it, and this reviewer was shown that verdict's findings and the diff since the commit it judged (`of`), checking
+   * each finding first. `findings`: the earlier findings it was shown.
+   */
+  followUp: z.object({ of: z.string().regex(/^[0-9a-f]{40,64}$/), findings: z.number().int().nonnegative().max(1000) }).optional(),
   /** The built screens against the design linked on the card; absent when the card links none (or a resolution review). */
   design: ReviewDesignVerdict.optional(),
   /** A design mismatch went to the builder with Send feedback (it goes once). */
@@ -678,6 +689,16 @@ export function resolutionLine(v: Pick<ReviewVerdict, 'resolution'> | undefined)
   if (!r) return undefined;
   const at = /^[0-9a-f]{40,64}$/.test(r.featureReviewedAt) ? r.featureReviewedAt.slice(0, 7) : r.featureReviewedAt;
   return `Resolution reviewed (${r.files.length} file${r.files.length === 1 ? '' : 's'}); feature reviewed at ${at}`;
+}
+
+/**
+ * What a follow-up review covered, as Review and the tile's tooltip say it: "Follow-up review: 3 earlier findings
+ * checked". Undefined for any other review.
+ */
+export function followUpLine(v: Pick<ReviewVerdict, 'followUp'> | undefined): string | undefined {
+  const f = v?.followUp;
+  if (!f) return undefined;
+  return `Follow-up review: ${f.findings} earlier finding${f.findings === 1 ? '' : 's'} checked`;
 }
 
 /** The unmet criteria of a verdict, numbered as the reviewer saw them (1-based). */
@@ -1125,7 +1146,24 @@ export const ChecksRunCheck = z.object({
    * `round` (1 = the first submit's checks), finished at `at` (ms), and keeps that result: `status` is `passed` and
    * `durationMs` that run's. Never in a whole-list answer (CheckedTrees); landing runs the full list again.
    */
-  carried: z.object({ round: z.number().int().min(1).max(99), at: z.number() }).optional(),
+  carried: z
+    .object({
+      round: z.number().int().min(1).max(99),
+      at: z.number(),
+      /**
+       * Delta rounds (wiki verification.md › Fix rounds): a resubmit after a review send-back or a conflict round did not
+       * run it because nothing that changed since it passed is something it reads. `on`: the commit it passed on (short).
+       */
+      unaffected: z.literal(true).optional(),
+      on: z.string().regex(/^[0-9a-f]{4,40}$/).optional(),
+    })
+    .optional(),
+  /**
+   * Run on some changed files only (the check's `relatedFiles`), not in full: how many, and why. `delta`: a resubmit after a
+   * review send-back or a conflict round, on the files changed since the checks last passed; `merged-in`: local landing's
+   * recheck after main merged in cleanly. Never in a whole-list answer (CheckedTrees).
+   */
+  related: z.object({ files: z.number().int().min(0).max(1000), why: z.enum(['merged-in', 'delta']) }).optional(),
 });
 export type ChecksRunCheck = z.infer<typeof ChecksRunCheck>;
 
@@ -1589,6 +1627,12 @@ export const AgentSummary = z.object({
   interruptedPermission: z.object({ toolName: z.string(), summary: z.string().optional(), at: z.number() }).optional(),
   /** How many background tasks (subagents and commands) the CLI lists as live (`system/background_tasks_changed`). Kept for older readers; see `backgroundCommands`. */
   backgroundTasks: z.number().int().nonnegative().default(0),
+  /**
+   * Of `backgroundTasks`, the ones that are the agent still working (async subagents, any type other than a shell
+   * command, `local_bash`). A turn that ends while one of these is live stays running; a dev server or watcher left
+   * running does not. Every task when the CLI's list could not be read. Absent on summaries stored before.
+   */
+  workingBackgroundTasks: z.number().int().nonnegative().optional(),
   /** Commands the agent left running in the background, and how they ended (oldest first). */
   backgroundCommands: z.array(BackgroundCommandInfo).default([]),
   /** Archived agents only (Archived view); never set on the Wall. */

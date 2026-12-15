@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -190,6 +190,29 @@ export async function waitFor<T>(fn: () => T | undefined | false | Promise<T | u
     if (Date.now() - start > timeoutMs) throw new Error(`Timed out waiting for ${what}`);
     await new Promise((r) => setTimeout(r, 25));
   }
+}
+
+/**
+ * Resolves once the worktree folder `path` is gone. A delete can return with the folder still there (on Windows the CLI
+ * that just exited, an indexer or the tree deleter can hold a file for a moment); oIDE then keeps it in the cleanup
+ * queue, or as a `wtcleanup:` intent for an archive it decided, and retries in the background (docs/wiki/pages/git-worktrees.md,
+ * "How a worktree is deleted"). This runs that retry every half second instead of waiting for the 5-minute tick, so it
+ * still fails when the folder would stay for good: never deleted, and neither queued nor kept as an intent.
+ */
+export async function deleted(h: Harness, path: string, timeoutMs = 30_000): Promise<void> {
+  let lastTry = Date.now();
+  await waitFor(
+    async () => {
+      if (!existsSync(path)) return true;
+      if (Date.now() - lastTry < 500) return false;
+      lastTry = Date.now();
+      if (h.services.cleanup.queue.find(path)) await h.services.cleanup.retryNow(path);
+      else if (h.services.store.ui.kv.keys().some((k) => k.startsWith('wtcleanup:'))) await h.services.cleanup.tick();
+      return !existsSync(path);
+    },
+    `${path} to be deleted`,
+    timeoutMs,
+  );
 }
 
 export function cleanup(...dirs: string[]): void {

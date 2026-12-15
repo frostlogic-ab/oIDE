@@ -52,8 +52,14 @@ export type UsageStatsDay = z.infer<typeof UsageStatsDay>;
  *   reviewer could start: submit → checks done.
  * - `gate_batch`: a gate batch (ADR 0050) ended, its hunt for a culprit included; on its first member (oldest submit),
  *   with `gateBatch` (`FlowGateBatch`): how many it checked, the check runs it cost and how it ended.
+ * - `slot_wait`: it left `queued` after waiting for a Max running slot (a first start, a resume); `value` is how long, in
+ *   milliseconds. A reviewer's wait is written on its builder (reviewers stay out of the flow).
+ * - `review_done`: a review of it ended; `value` is the milliseconds from `ReviewerService.start` to the verdict, or to
+ *   the review's end without one (a fallback review included). Cancelled reviews are not written.
+ * - `asked`: it left `needs-permission` or `has-question`; `value` is the milliseconds it waited for a person's answer.
+ *   Waits are timed in memory (one cut short by a restart is not written) and only from one second up.
  */
-export const FLOW_EVENT_KINDS = ['started', 'submitted', 'gate_verified', 'gate_needs_person', 'gate_failed', 'feedback_sent', 'pr_opened', 'merged', 'discarded', 'archived', 'card_approved', 'card_started', 'checks_flaky', 'budget_hit', 'not_branch', 'setup', 'checks_done', 'gate_batch'] as const;
+export const FLOW_EVENT_KINDS = ['started', 'submitted', 'gate_verified', 'gate_needs_person', 'gate_failed', 'feedback_sent', 'pr_opened', 'merged', 'discarded', 'archived', 'card_approved', 'card_started', 'checks_flaky', 'budget_hit', 'not_branch', 'setup', 'checks_done', 'gate_batch', 'slot_wait', 'review_done', 'asked'] as const;
 export const FlowEventKind = z.enum(FLOW_EVENT_KINDS);
 export type FlowEventKind = z.infer<typeof FlowEventKind>;
 
@@ -113,6 +119,9 @@ export type FlowGateBatches = z.infer<typeof FlowGateBatches>;
 
 const Ms = z.number().nonnegative();
 const Spread = z.object({ median: Ms, p90: Ms, n: Count });
+/** Timed waits of one kind: how many, their median and their sum, in milliseconds. */
+export const FlowWaitTotal = z.object({ n: Count, medianMs: Ms, totalMs: Ms });
+export type FlowWaitTotal = z.infer<typeof FlowWaitTotal>;
 
 /** The flow numbers of one scope (overall, or one project). A spread is absent when the range has no data for it. */
 export const FlowNumbers = z.object({
@@ -143,8 +152,32 @@ export const FlowNumbers = z.object({
   checkedMs: Spread.optional(),
   /** Gate batches that ended in the range (`gate_batch`). Absent when none. */
   gateBatches: FlowGateBatches.optional(),
+  /** Waits for a Max running slot (`slot_wait`, reviewers' on their builders) that ended in the range. Absent when none. */
+  slotWaitMs: FlowWaitTotal.optional(),
+  /** Reviews that ended in the range, review asked → verdict (`review_done`). Absent when none. */
+  reviewMs: FlowWaitTotal.optional(),
+  /** Waits for a person's answer (`needs-permission`, `has-question`: `asked`) that ended in the range. Absent when none. */
+  askedMs: FlowWaitTotal.optional(),
 });
 export type FlowNumbers = z.infer<typeof FlowNumbers>;
+
+/**
+ * Stages of a merged card's lead time (Usage › Flow, "Where the time went"), in the order work goes through them:
+ * - `before_start`: the card approved → the agent's first run;
+ * - `setup`: its worktree setup (`setup`); `slot_wait`: waiting for a Max running slot (`slot_wait`);
+ * - `working`: what is left of the lead time (the agent at work, and any time no event accounts for);
+ * - `checks`: each submit → its gate checks done (`checks_done`); `review`: its reviews (`review_done`);
+ * - `waiting_for_you`: waits for a person's answer (`asked`), and each gate end that needed a person → feedback or merge;
+ * - `landing`: its first Verified → merged.
+ * Where two overlap, one instant counts once: landing first, then waiting for you, slot, setup, checks, review, before the start.
+ */
+export const FLOW_STAGES = ['before_start', 'setup', 'slot_wait', 'working', 'checks', 'review', 'waiting_for_you', 'landing'] as const;
+export const FlowStage = z.enum(FLOW_STAGES);
+export type FlowStage = z.infer<typeof FlowStage>;
+
+/** One project's merged cards in the range: how many, their mean lead time and the mean per card in each stage (absent: none in it). The stages add up to the mean lead time. */
+export const FlowStages = z.object({ n: Count, leadMeanMs: Ms, meanMs: z.partialRecord(FlowStage, Ms) });
+export type FlowStages = z.infer<typeof FlowStages>;
 
 /** The queue landings of one project in the range: Verified → merged, and its parts summed over those landings. */
 export const FlowLandings = z.object({ totalMs: Spread, ...landingParts });
@@ -181,6 +214,8 @@ export const UsageFlow = FlowNumbers.extend({
       name: z.string(),
       /** Merges the landing queue made in the range; absent when it made none. */
       landings: FlowLandings.optional(),
+      /** Where the lead time of its merges in the range went, stage by stage; absent when none merged. */
+      stages: FlowStages.optional(),
     }),
   ),
   /**

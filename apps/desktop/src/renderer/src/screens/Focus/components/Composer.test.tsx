@@ -72,3 +72,33 @@ describe('Composer: several artifacts in one message', () => {
     expect(chips()).toEqual(['Manifest RFC']);
   });
 });
+
+describe('Composer layout', () => {
+  function renderComposer(compact: boolean) {
+    installFallbackBridge({ invoke: async () => [], on: () => () => {}, platform: 'win32' } as unknown as OideBridge);
+    render(<Composer agentId="a1" projectId="p1" placeholder="Steer this agent" commands={[]} onCompact={() => {}} compact={compact} />);
+    return screen.getByLabelText('Message this agent');
+  }
+  const names = (el: HTMLElement) => within(el).getAllByRole('button').map((b) => b.getAttribute('aria-label') ?? b.textContent);
+
+  it('compact: the text has its own full-width row; the tools sit on a row beneath it, Send last', () => {
+    const textarea = renderComposer(true);
+    const tools = screen.getByRole('group', { name: 'Message tools' });
+    expect(tools.contains(textarea)).toBe(false);
+    expect(textarea.className).toContain('w-full');
+    // Below the text: same column, the textarea comes first.
+    expect(textarea.parentElement).toBe(tools.parentElement);
+    expect(textarea.parentElement?.className).toContain('flex-col');
+    expect(textarea.compareDocumentPosition(tools) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(names(tools)).toEqual(['Attach file', 'Sketch', 'Attach artifact', 'Send']);
+    expect(within(tools).getByRole('button', { name: 'Send' }).className).toContain('ml-auto');
+  });
+
+  it('Focus (not compact): the text and the controls share one row', () => {
+    const textarea = renderComposer(false);
+    expect(screen.queryByRole('group', { name: 'Message tools' })).toBeNull();
+    const row = textarea.parentElement as HTMLElement;
+    expect(row.className).not.toContain('flex-col');
+    expect(names(row)).toEqual(['Attach file', 'Sketch', 'Attach artifact', 'Send']);
+  });
+});

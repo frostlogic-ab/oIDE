@@ -165,6 +165,7 @@ export const TELEMETRY_SETTING_KEYS = [
   'agents.autopilot.fixMain',
   'agents.autopilot.pool',
   'agents.autopilot.pick',
+  'agents.autopilot.gateReserve',
   'agents.verification.reviewerCli',
   'agents.verification.reviewerOrder',
   'agents.verification.rerunFailedChecks',
@@ -223,5 +224,5 @@ export const AgentMessageRefusal = z.enum(['not_available', 'empty', 'too_long',
 export type AgentMessageRefusal = z.infer<typeof AgentMessageRefusal>;
 
 /** Surfaces with a right-click menu (`useContextMenu` in @oide/ui). Add one per new right-click menu. */
-export const CONTEXT_MENU_SURFACES = ['files_tab', 'files_tree', 'wall_project', 'review_file', 'wall_tile', 'source_control_worktree'] as const;
+export const CONTEXT_MENU_SURFACES = ['files_tab', 'files_tree', 'wall_project', 'review_file', 'wall_tile', 'source_control_worktree', 'design_frame', 'design_asset', 'focus_tool_line', 'focus_message', 'artifacts_card', 'artifacts_folder', 'artifacts_grid', 'subagent'] as const;
 export type ContextMenuSurface = (typeof CONTEXT_MENU_SURFACES)[number];

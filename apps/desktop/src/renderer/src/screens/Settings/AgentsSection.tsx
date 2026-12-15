@@ -198,7 +198,7 @@ function KeepCurrentSetting({ settings }: { settings: Settings }) {
   return (
     <Row
       title="Keep waiting branches current with main"
-      desc="After each background fetch, oIDE merges main (origin's, for a pull request) into the branch of every agent that waits for review, is Verified or has a pull request open, when the merge is clean. Then the checks run again, and a pull request branch is pushed only once it is Verified again. A conflict changes nothing: the agent shows Conflicts with main and Review offers Ask to resolve. Never a rebase or force-push, never while the agent works, never in an untrusted project."
+      desc="After each background fetch, oIDE merges main (origin's, for a pull request) into the branch of every agent that waits for review, is Verified or has a pull request open, when the merge is clean. Then the checks run again, and a pull request branch is pushed only once it is Verified again. A conflict changes nothing: the agent shows Conflicts with main and Review offers Ask to resolve. Never a rebase or force-push, never while the agent works, never in an untrusted project. In a project where work lands with Merge into main, a clean merge is left to the merge queue, which merges main in and checks it once when the work lands: no checks run again here; conflicts still go to the agent at once."
     >
       {({ titleId, descId }) => <Toggle aria-labelledby={titleId} aria-describedby={descId} checked={on} onChange={(v) => void savePatch({ agents: { landing: { keepCurrent: v } } })} />}
     </Row>
@@ -391,7 +391,7 @@ export function AgentsSection({ settings }: { settings: Settings }) {
       </Row>
       <Row
         title="After a fix, rerun only the checks that failed"
-        desc="When an agent submits again after its checks failed, oIDE runs only the checks that failed. The others keep their pass and show as not run again. The whole list runs when the checks list, the setup or a lockfile changed, the agent merged main, or the last round was a review. The full list always runs before work lands."
+        desc="When an agent submits again after its checks failed, oIDE runs only the checks that failed; the whole list runs if it merged main. After a review or a conflict round, oIDE runs only what the change since the checks last passed affects: a docs-only change runs only the checks that read docs, and a check that declares related files runs on the changed files only. The others keep their pass. The whole list runs when the checks list, the setup or a lockfile changed (after a review or conflicts, a config file too). The full list always runs before work lands."
       >
         {({ titleId, descId }) => (
           <Toggle
@@ -515,6 +515,16 @@ export function AgentsSection({ settings }: { settings: Settings }) {
         suffix="agents"
         validate={(n) => (n < 1 || n > 50 ? 'Choose between 1 and 50' : undefined)}
         onSave={(n) => void savePatch({ agents: { autopilot: { reviewWip: n } } })}
+      />
+      <NumberSetting
+        title="Keep running slots free for work being verified"
+        desc="While work waits for its checks with the reviewer on, Autopilot keeps this many running slots free, so the reviewer or the agent's fix starts at once instead of waiting behind a new card. Only with Max running 3 or more; 0 turns it off. A busy board runs one agent fewer: raise Max running by one to keep the same number."
+        value={a.autopilot?.gateReserve ?? 1}
+        min={0}
+        max={4}
+        suffix="slots"
+        validate={(n) => (n < 0 || n > 4 ? 'Choose between 0 and 4' : undefined)}
+        onSave={(n) => void savePatch({ agents: { autopilot: { gateReserve: n } } })}
       />
       <Row
         title="Hold starts while main fails a check"

@@ -11,7 +11,7 @@ Permission prompts and review: [mcp-server](mcp-server.md). Tests: [testing](tes
 | --- | --- |
 | `parser.ts` | `parseLine(line, log?) → { json, events: AgentEventDraft[], control?, controlRequest? }`. Loose Zod schemas of the verified raw shapes; unknown types → `unknown` event + log; never throws. `parseTranscript(text)` for fixtures. |
 | `messages.ts` | `toStreamJson(UserMessage)`: text, `/command` (plain string content), review feedback (bundled `path:line: comment` list plus "call submit_for_review again"), artifact (MCP id + path). |
-| `args.ts` | `buildLaunch(spec, ctx) → LaunchPlan { command, args, env, firstMessage, mcpConfig, agentsJson, appendSystemPrompt, model, mode, askRules, warnings }`. Env allow-list, custom model env, routed `--agents`, techniques, allowed/disallowed tools, extra flags (`shellSplit`, reserved flags removed), the oIDE system-prompt contract (with `syncContract`: worktree agents with a named `baseRef` merge it before starting and again right before `submit_for_review`, reporting an "Up to date with <base>" check; and `prContract`: branch agents look up the project's PR conventions (template, CONTRIBUTING, CLAUDE.md/AGENTS.md, Conventional Commits rules) whenever they write a PR, and pass a `pr` draft in `submit_for_review`; and `PEERS_CONTRACT`: agents on a branch, on every CLI, call `mcp__oide__peers` with a note once they know their files and again before `submit_for_review`, and keep edits small where a peer changes the same files, and use `mcp__oide__message_agent` only to agree with a peer on a shared file or name, [ADR 0049](../../adr/0049-agents-see-their-peers.md)). |
+| `args.ts` | `buildLaunch(spec, ctx) → LaunchPlan { command, args, env, firstMessage, mcpConfig, agentsJson, appendSystemPrompt, model, mode, askRules, warnings }`. Env allow-list, custom model env, routed `--agents`, techniques, allowed/disallowed tools, extra flags (`shellSplit`, reserved flags removed), the oIDE system-prompt contract (with `syncContract`: worktree agents with a named `baseRef` merge it before starting and again right before `submit_for_review`, reporting an "Up to date with <base>" check; and `prContract`: branch agents look up the project's PR conventions (template, CONTRIBUTING, CLAUDE.md/AGENTS.md, Conventional Commits rules) whenever they write a PR, and pass a `pr` draft in `submit_for_review`, except when `LaunchContext.prDraft` is false: main's `SettingsProvider.prDraft` port (`prDraftFor` in `services/agents.ts`, asked at every launch, a failure keeps the lines) says false for a project whose How work lands is Merge into main, where oIDE opens no pull request, so Claude Code, Antigravity and Codex builders there get neither line; reviewers, planners and artifact agents never had them, and Open PR by hand still drafts from the project's template or a plain draft (`composePr`); and `PEERS_CONTRACT`: agents on a branch, on every CLI, call `mcp__oide__peers` with a note once they know their files and again before `submit_for_review`, and keep edits small where a peer changes the same files, and use `mcp__oide__message_agent` only to agree with a peer on a shared file or name, [ADR 0049](../../adr/0049-agents-see-their-peers.md)). |
 | `cli.ts` | `detectCli(path?) → CliInfo` (`--version`, `--help` → `features`; Settings path, else PATH, else `knownCliPaths`: the installers' folders such as `~/.local/bin`), `findOnPath` (PATHEXT, prefers `.exe`), `resolveSpawn` (`.cmd` through `cmd.exe /d /s /c` with escaped args), `listMcpServers` / `parseMcpList` / `figmaConnectorFrom` (`claude mcp list` for the Figma connector check, ADR 0047). |
 | `driver.ts` | `ClaudeCliDriver implements AgentDriver`; `AgentHandle` with `events`, `send`, `interrupt` (control request, SIGINT fallback), `setMode` (control request), `dispose` (end stdin, then `taskkill /T /F` or process-group kill). `rawJsonOf(event)` gives the stdout line. `LineSplitter` splits stdout/stderr into lines, searching only each new chunk. |
 | `reducer.ts` | `AgentReducer.apply(event) → { summary, changed, subagents }`, `createSummary`, `describeToolUse`. `changed` is a per-key compare of the shallow copy (content compare for replaced objects), not a stringify of the whole summary. |
@@ -221,7 +221,7 @@ Injected interfaces (`ports.ts`):
 | Status | Rule |
 | --- | --- |
 | queued / starting / paused / stopped | Set by the supervisor (`status` events). |
-| running | A user message was sent (`status running`), or `init` while starting; still `running` after a `result` when `backgroundTasks > 0` (async subagents); back to `running` from has-question / ready-for-review when the lead thinks, writes or calls a tool in a turn the CLI started on its own (a subagent report woke it; no user message). The next `result` settles it again. |
+| running | A user message was sent (`status running`), or `init` while starting; still `running` after a `result` when `workingBackgroundTasks > 0` (live background tasks other than shell commands: async subagents, `local_agent`; a dev server or watcher left running, `local_bash`, does not count, so the turn still ends as has-question / ready-for-review; every task counts when the CLI's list could not be read, and a summary stored before falls back to `backgroundTasks`); back to `running` from has-question / ready-for-review when the lead thinks, writes or calls a tool in a turn the CLI started on its own (a subagent report woke it; no user message). The next `result` settles it again. |
 | needs-permission | A `permission-request` is pending; back to running on `permission-resolved` for that id. |
 | has-question | `result` and no `submit_for_review` since the last user message, unless the next row applies. |
 | ready-for-review | `review-submitted` since the last user message (kept through `/compact`); or a `result` after a review from an earlier turn whose final message asks nothing (`asksUser`: no `?` outside code and links, no "let me know"), [ADR 0016](../../adr/0016-follow-up-turns-return-to-ready-for-review.md). |
@@ -284,6 +284,8 @@ the last 4 KB of output seen (`outputTail`) and `stopRequested` (set by oIDE's s
   restart, unarchive) takes the summary's running entries as stopped at the summary's `updatedAt`. Nothing new is
   stored: the list lives in the summary, built from the events.
 - `backgroundTasks` (the CLI's count) stays for older readers.
+- `workingBackgroundTasks` is that count without `local_bash` entries; only it decides whether a turn's end keeps
+  the agent running (a command left running is not the agent working: it is shown in this list instead).
 
 ### Stopping one background command
 
@@ -519,8 +521,14 @@ worktree from the builder's branch, a mode other than `default`, several attempt
   `REVIEWER_DENY` and a stderr line, never a prompt. `setReviewVerdict(agentId, verdict)` sets
   `AgentSummary.reviewVerdict` on the builder (publishes only on a change).
 - `AgentsService`: no setup script for a reviewer; reviewers are not resumed after a restart
-  (`ReviewerService.recover` archives them); a reviewer's turn ending raises no notification (only its
+  (`ReviewerService.recover` registers its listeners at once and archives them one after another in the background,
+  not awaited by the start); a reviewer's turn ending raises no notification (only its
   errors do).
+- The slot after a verdict: `ReviewerService` tells the gate as soon as `submit_verdict` is accepted and archives
+  the reviewer moments later (see [verification](verification.md#life-of-a-review), step 3). A send-back
+  that reaches the builder meanwhile goes through `wake`: with no free slot the builder is queued
+  (`enqueueResume`) and the queue hands it the reviewer's slot when the archive frees it, before any card
+  Autopilot would start.
 - Tests: `packages/agent-core/src/args.test.ts`, `supervisor.test.ts`, `apps/desktop/src/main/services/reviewer.test.ts`.
 
 ## Verification gate

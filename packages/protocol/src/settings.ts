@@ -435,7 +435,10 @@ export const Settings = z.object({
      * worktree before anything goes back to the builder; one that passes then is `flaky` and counts as passed.
      * `rerunOnlyFailed` (on by default): when the builder submits again after a check-failure send-back, the gate runs
      * only the checks that failed; those that passed are carried (`ChecksRunCheck.carried`). The whole list runs when
-     * the list, the setup or a lockfile changed, the builder merged its base, or the round was not a check failure.
+     * the list, the setup or a lockfile changed, or the builder merged its base. After a review send-back or a conflict
+     * round it runs only what the change since the checks last passed affects (a delta round: prose only runs the checks
+     * that read prose, the others carried; code runs every check, one with `relatedFiles` on the changed files only); a
+     * config file changed runs the whole list.
      * `gateBatch`, per project id (ADR 0050, `gateBatchOf`): how many submissions the gate may check together on one
      * stacked tree. `auto` (every project not listed) lets oIDE pick up to `GATE_BATCH_AUTO_CAP` from the recent
      * failure rate; a number 1..10 is the most it takes, still shrunk by that rate; 1 turns batching off.
@@ -528,6 +531,11 @@ export const Settings = z.object({
      * CLI and account, as before; `round_robin` the next member after the last one used that the governor does
      * not hold; `least_usage` the member whose tightest plan window is the least used. Members whose account
      * was removed or whose CLI is not found are skipped; with none left (or no pool) Spawn's default is used.
+     *
+     * `gateReserve` (ADR 0039 amendment 2026-12-14): while builders that take a running slot are idle and their gate is
+     * checking (not waiting for a machine retry or a person's accept of the checks list), the reviewer is on and Max
+     * running is 3 or more, Autopilot keeps up to this many running slots free for the gate's next turn (the reviewer,
+     * or the builder's fix). 0 turns it off. Never more than Max running: it only holds starts back.
      */
     autopilot: z
       .object({
@@ -541,8 +549,9 @@ export const Settings = z.object({
         fixMain: z.record(Id, z.boolean()).default({}),
         pool: AutopilotPool.optional(),
         pick: AutopilotPick.default('spawn_default'),
+        gateReserve: z.number().int().min(0).max(4).default(1),
       })
-      .default({ usageCeiling: 0.8, startsPerDay: 20, reviewWip: 5, holdWhileMainFails: true, maxTokens: 2_000_000, maxHours: 3, budgetHandStarted: false, fixMain: {}, pick: 'spawn_default' }),
+      .default({ usageCeiling: 0.8, startsPerDay: 20, reviewWip: 5, holdWhileMainFails: true, maxTokens: 2_000_000, maxHours: 3, budgetHandStarted: false, fixMain: {}, pick: 'spawn_default', gateReserve: 1 }),
   }),
   techniques: z.array(Technique).default([]),
   /** Settings › Claude Code › Accounts: extra Claude Code sign-ins, each its own CLAUDE_CONFIG_DIR (ADR 0021). */
@@ -738,6 +747,12 @@ export const PROJECT_CHECK_LIMITS = {
   maxRerunFile: 300,
 } as const;
 
+/**
+ * Gate batches › Fast checks first (wiki verification.md): a check whose typical duration is at most this is *fast*.
+ * A slower one with no `rerunFiles` gets a hint (Settings › Projects › Checks, the readiness panel): a flaky test reruns it whole.
+ */
+export const FAST_CHECK_MS = 60_000;
+
 /** The placeholder a `rerunFiles.command` carries: oIDE puts one failing file's path there. */
 export const RERUN_FILES_PLACEHOLDER = '{files}';
 
@@ -761,6 +776,22 @@ export const ProjectCheckRerunFiles = z.object({
 });
 export type ProjectCheckRerunFiles = z.infer<typeof ProjectCheckRerunFiles>;
 
+/**
+ * How a check runs on some changed files only, instead of in full (wiki verification.md): `command` with `{files}`
+ * replaced by those files, space-separated, in one run (e.g. `pnpm vitest related --run --passWithNoTests {files}`).
+ * The gate uses it for a resubmit after a review send-back or a conflict round (the files changed since the checks last
+ * passed); local landing for a recheck after main merged in cleanly.
+ */
+export const ProjectCheckRelatedFiles = z.object({
+  command: z
+    .string()
+    .min(1)
+    .max(PROJECT_CHECK_LIMITS.maxCommand)
+    .refine((c) => c.trim().length > 0 && !/[\r\n\0]/.test(c), 'one line, not empty')
+    .refine((c) => c.includes(RERUN_FILES_PLACEHOLDER), `must contain ${RERUN_FILES_PLACEHOLDER}`),
+});
+export type ProjectCheckRelatedFiles = z.infer<typeof ProjectCheckRelatedFiles>;
+
 /** One check command a project declares: run by oIDE in an agent's worktree (wiki verification.md). */
 export const ProjectCheck = z.object({
   /** A plain word: letters, digits, `-` and `_` (also the output file name). */
@@ -771,6 +802,8 @@ export const ProjectCheck = z.object({
   timeoutSec: z.number().int().min(1).max(PROJECT_CHECK_LIMITS.maxTimeoutSec).default(PROJECT_CHECK_LIMITS.defaultTimeoutSec),
   /** Optional: a gate rerun runs only the failing test files, one at a time, instead of the whole check. */
   rerunFiles: ProjectCheckRerunFiles.optional(),
+  /** Optional: runs on some changed files only (`{files}`), when oIDE knows what changed since the check last passed. */
+  relatedFiles: ProjectCheckRelatedFiles.optional(),
 });
 export type ProjectCheck =z.infer<typeof ProjectCheck>;
 
