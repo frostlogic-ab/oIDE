@@ -18,6 +18,12 @@ const SEED: Record<string, ProjectCheck[]> = {
   'docs-site': [check('build', 'Build', 'pnpm build')],
 };
 
+/** Typical passing durations by check id (main keeps them in `checks:typical:<projectId>`): oIDE's Tests are slow. */
+const TYPICAL: Record<string, Record<string, number>> = {
+  oide: { typecheck: 25_000, lint: 18_000, tests: 5 * 60_000 },
+  'billing-api': { typecheck: 9_000, tests: 40_000 },
+};
+
 /** A made-up but stable 64-hex hash of the list (main hashes the file's canonical JSON). */
 export function mockChecksHash(checks: readonly ProjectCheck[]): string {
   const text = JSON.stringify(checks);
@@ -105,7 +111,18 @@ export function checksHandlers({ agents, updateAgent, getProjects }: ChecksMockD
       const hash = mockChecksHash(checks);
       // A mock project installs from its lockfile, like a pnpm repository.
       const setup = { kind: 'lockfile' as const, lockfile: 'pnpm-lock.yaml', command: 'pnpm install --frozen-lockfile --prefer-offline' };
-      return { checks, trusted: p.trusted, accepted: checks.length === 0 || accepted.get(projectId) === hash, hash, exists: lists.has(projectId), errors: [], ...(p.trusted ? { setup } : {}) };
+      const known = Object.entries(TYPICAL[projectId] ?? {}).filter(([id]) => checks.some((c) => c.id === id));
+      const typicalMs = p.trusted && known.length ? Object.fromEntries(known) : undefined;
+      return {
+        checks,
+        trusted: p.trusted,
+        accepted: checks.length === 0 || accepted.get(projectId) === hash,
+        hash,
+        exists: lists.has(projectId),
+        errors: [],
+        ...(p.trusted ? { setup } : {}),
+        ...(typicalMs ? { typicalMs } : {}),
+      };
     },
     'checks.accept': ({ projectId, hash }) => {
       if (!project(projectId).trusted) throw new Error('[forbidden] Checks never run in untrusted projects.');

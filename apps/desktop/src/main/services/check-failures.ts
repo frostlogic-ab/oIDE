@@ -1,4 +1,4 @@
-import type { ChecksRun, ChecksRunCheck } from '@oide/protocol';
+import { FAST_CHECK_MS, type ChecksRun, type ChecksRunCheck } from '@oide/protocol';
 
 /**
  * Overloaded machine (wiki verification.md): is a failed check run the code's fault, or the machine's?
@@ -99,9 +99,9 @@ export function typicalMs(samples: readonly number[] | undefined): number | unde
 
 /**
  * Gate batches › Fast checks first (wiki verification.md): a check whose typical duration is at most this is *fast*;
- * the gate runs those on each submission alone before it may join a batch.
+ * the gate runs those on each submission alone before it may join a batch. Shared with the renderer (@oide/protocol).
  */
-export const FAST_CHECK_MS = 60_000;
+export { FAST_CHECK_MS };
 
 /** A fast check: its typical duration is known and at most `FAST_CHECK_MS`. One with no typical duration yet is slow. */
 export function isFastCheck(samples: readonly number[] | undefined): boolean {

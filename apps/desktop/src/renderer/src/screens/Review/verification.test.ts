@@ -10,7 +10,8 @@ describe('the gate on an overloaded machine (verification.md)', () => {
     expect(verificationSteps(v({}), { state: 'queued', waiting: 'machine' })[0]).toEqual({ name: 'Checks', text: 'waiting for the machine', tone: 'muted' });
     expect(verificationSteps(v({}), { state: 'queued', waiting: 'accept' })[0]).toEqual({ name: 'Checks', text: 'changed, accept them', tone: 'warn' });
     expect(verificationSteps(v({}), { state: 'queued' })[0]).toMatchObject({ text: 'running' });
-    expect(verificationSteps(v({ checks: 'pending', retry: { attempt: 1, at: 120_000 } }), undefined, 0)[0]).toMatchObject({ text: 'retry in 2 min' });
+    expect(verificationSteps(v({ checks: 'pending', retry: { attempt: 1, at: 120_000 } }), undefined, 0)[0]).toMatchObject({ text: 'retry when the machine is quiet, within 2 min' });
+    expect(verificationSteps(v({ checks: 'pending', retry: { attempt: 1, at: 120_000 } }), undefined, 200_000)[0]).toMatchObject({ text: 'retry soon' });
     expect(retryIn(10, 20)).toBe('soon');
     expect(retryIn(30_000, 0)).toBe('in 30 s');
   });
