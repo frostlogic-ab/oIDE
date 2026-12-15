@@ -1658,9 +1658,20 @@ export class GitService {
         if (r === 'merged') return 'kept_both';
       }
     }
+    this.markPreflightConflicts(agentId, pf);
+    return 'needs_agent';
+  }
+
+  /**
+   * "Conflicts with main" (`baseConflict`) from the pre-flight's prediction `pf`, for the gate to send (`askToResolve`
+   * 'keep-current'). Nothing is merged: the gate calls it while the checks may still run on the worktree.
+   */
+  markPreflightConflicts(agentId: string, pf: BaseConflictPreflight): void {
+    const a = this.o.agents.get(agentId);
+    const target = pf.target;
+    if (!a || !target) throw new Error('nothing to mark');
     this.o.agents.setBaseConflict?.(agentId, { target: target.ref, targetSha: target.sha, files: pf.files.slice(0, 1000), binary: pf.binary, submodules: pf.submodules, at: Date.now() });
     this.noteConflicts(a.projectId, pf.files, false);
-    return 'needs_agent';
   }
 
   /**

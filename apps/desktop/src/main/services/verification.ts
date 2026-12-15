@@ -149,6 +149,8 @@ export type PreflightWhen = 'start' | 'main_moved' | 'dequeue';
 export type PreflightStopped = 'queued' | 'running' | 'none';
 /** Quiet time after main moves before the gate looks again: two landings a few seconds apart are one look per agent. */
 export const MAIN_MOVED_DEBOUNCE_MS = 5_000;
+/** Moves that keep coming within the quiet time never put the look off longer than this after the first of them. */
+export const MAIN_MOVED_MAX_WAIT_MS = 15_000;
 
 /** A review started while the checks wait (`reviewWhileChecking`). */
 interface EarlyReview {
@@ -415,6 +417,11 @@ export interface VerificationOptions {
     /** Send "Conflicts with main" to the agent (GitService.askToResolve 'keep-current'). */
     send(agentId: string): Promise<unknown>;
     /**
+     * GitService.markPreflightConflicts: set "Conflicts with main" from `pf` without merging anything (for `send`). A look
+     * while the checks run marks first and stops the run only once that worked. Not set: `resolve`, after the run stopped.
+     */
+    mark?(agentId: string, pf: BaseConflictPreflight): void | Promise<void>;
+    /**
      * GitService.landingSha: the head of what the branch lands on now (cheap). A look after main moved, or before a
      * queued run takes a slot, ends there when it is the head this pass already saw (no `merge-tree`). Not set: it looks.
      */
@@ -432,6 +439,8 @@ export interface VerificationOptions {
   };
   /** Tests: the quiet time after main moves before the gate looks again (default MAIN_MOVED_DEBOUNCE_MS). */
   mainMovedDebounceMs?: number;
+  /** Tests: the longest a burst of moves puts that look off, from its first move (default MAIN_MOVED_MAX_WAIT_MS). */
+  mainMovedMaxWaitMs?: number;
   log?: { debug(...a: unknown[]): void; warn(...a: unknown[]): void };
   now?: () => number;
   /** Tests: the waits before a retry after a failure that looks like the machine (default ENV_RETRY_DELAYS_MS). */
@@ -581,8 +590,8 @@ export class VerificationService {
   private readonly heldLists = new Set<string>();
   /** Per agent: the early reviewer being cancelled (its worktree goes): no other review of it starts before that. */
   private readonly stopping = new Map<string, Promise<void>>();
-  /** Per project: the quiet time after main moved, before its gated agents are looked at again. */
-  private readonly moveTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  /** Per project: the quiet time after main moved, before its gated agents are looked at again, and when its burst began. */
+  private readonly moveTimers = new Map<string, { timer: ReturnType<typeof setTimeout>; first: number }>();
   /** Looks after main moved, one after another (never one `merge-tree` per gated agent at once). */
   private looks: Promise<void> = Promise.resolve();
   /** Agents with a look after main moved waiting its turn: a second move meanwhile adds none. */
@@ -870,7 +879,7 @@ export class VerificationService {
     this.gates.clear();
     for (const t of this.reverifyTimers.values()) clearTimeout(t);
     this.reverifyTimers.clear();
-    for (const t of this.moveTimers.values()) clearTimeout(t);
+    for (const t of this.moveTimers.values()) clearTimeout(t.timer);
     this.moveTimers.clear();
   }
 
@@ -1881,14 +1890,19 @@ export class VerificationService {
 
   /**
    * A branch agents land on moved (GitService `onBaseMoved`: a landing, a fetch, pull or push). Once the project has been
-   * quiet for `MAIN_MOVED_DEBOUNCE_MS` (two landings seconds apart are one look), each of its agents whose pass waits in
-   * the checks queue, runs its checks or is with the reviewer is looked at again (`preflightAgain`), one after another.
+   * quiet for `MAIN_MOVED_DEBOUNCE_MS` (two landings seconds apart are one look), and at the latest `MAIN_MOVED_MAX_WAIT_MS`
+   * after the first move of a burst (moves that keep coming never put it off for good), each of its agents whose pass waits
+   * in the checks queue, runs its checks or is with the reviewer is looked at again (`preflightAgain`), one after another.
    */
   noteBaseMoved(move: { projectId: string }): void {
     if (this.closed || !this.o.preflight) return;
     const { projectId } = move;
+    // Wall-clock time (not `now`, which tests pin): only how long this burst has waited.
+    const at = Date.now();
     const t = this.moveTimers.get(projectId);
-    if (t) clearTimeout(t);
+    if (t) clearTimeout(t.timer);
+    const first = t?.first ?? at;
+    const wait = Math.max(0, Math.min(this.o.mainMovedDebounceMs ?? MAIN_MOVED_DEBOUNCE_MS, first + (this.o.mainMovedMaxWaitMs ?? MAIN_MOVED_MAX_WAIT_MS) - at));
     const timer = setTimeout(() => {
       this.moveTimers.delete(projectId);
       for (const g of [...this.gates.values()]) {
@@ -1902,9 +1916,9 @@ export class VerificationService {
           })
           .catch((err: unknown) => this.o.log?.warn('looking at gated work again after main moved failed', err instanceof Error ? err.name : 'error'));
       }
-    }, this.o.mainMovedDebounceMs ?? MAIN_MOVED_DEBOUNCE_MS);
+    }, wait);
     (timer as { unref?: () => void }).unref?.();
-    this.moveTimers.set(projectId, timer);
+    this.moveTimers.set(projectId, { timer, first });
   }
 
   /**
@@ -1963,6 +1977,20 @@ export class VerificationService {
     const keepsBoth = p.keepsBoth ? await p.keepsBoth(agentId, pf).catch(() => false) : false;
     if (!still()) return;
     if (keepsBoth) return this.preflightOutcome(agentId, 'kept_both', when);
+    // "Conflicts with main" first, with nothing merged: when that fails, the run goes on and nothing was thrown away.
+    if (p.mark) {
+      try {
+        await p.mark(agentId, pf);
+      } catch (err) {
+        if (!still()) return;
+        this.o.log?.debug('verification gate: conflicts with main could not be set, the run goes on', { agent: agentId, when, error: err instanceof Error ? err.message.slice(0, 200) : 'error' });
+        return this.preflightOutcome(agentId, 'error', when);
+      }
+      if (!still()) return;
+      const stopped = this.stopForConflicts(g);
+      this.o.log?.debug('verification gate: main moved and the branch conflicts with it now, stopping its pass', { agent: agentId, when, stopped, files: pf.files.length });
+      return this.sendConflicts(g, g.token, pf.files.length, { when, stopped });
+    }
     const stopped = this.stopForConflicts(g);
     const now = g.token;
     this.o.log?.debug('verification gate: main moved and the branch conflicts with it now, stopping its pass', { agent: agentId, when, stopped, files: pf.files.length });

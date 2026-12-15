@@ -1860,6 +1860,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
       check: (id) => git.baseConflictPreflight(id),
       resolve: (id, pf) => git.preflightConflicts(id, pf),
       send: (id) => git.askToResolve(id, 'keep-current'),
+      mark: (id, pf) => git.markPreflightConflicts(id, pf),
       target: (id) => git.landingSha(id),
       keepsBoth: (id, pf) => git.preflightKeepsBoth(id, pf),
       onOutcome: (id, outcome, at) => {

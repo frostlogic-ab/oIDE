@@ -548,7 +548,7 @@ describe('ChecksService: queueing and cancelling', () => {
     expect(f.started).toEqual(['A']);
   });
 
-  it('beforeStart: the run waits for the look without a slot (another run goes first), then starts, looked at once', async () => {
+  it('beforeStart: the slot is held for the run while the gate looks, then it starts in it (no other run goes first)', async () => {
     const f = fakeRunner();
     let answer!: () => void;
     const look = new Promise<void>((r) => (answer = r));
@@ -557,18 +557,48 @@ describe('ChecksService: queueing and cancelling', () => {
     await s.accept();
     await s.svc.run('a1', 'submit', { rerunFailed: true });
     await s.svc.run('a2', 'manual');
-    await f.until(1);
-    // a1 was first in the queue, but the gate still looks: a2 took the slot.
-    expect(s.agentsList[1]!.checksRun?.state).toBe('running');
-    expect(s.agent.checksRun?.state).toBe('queued');
+    await new Promise((r) => setTimeout(r, 20));
+    // The gate looks at a1: its slot is not given to a2.
+    expect(f.started).toEqual([]);
+    expect(s.agentsList[1]!.checksRun?.state).toBe('queued');
     answer();
+    await f.until(1);
+    expect(s.agent.checksRun?.state).toBe('running');
+    expect(s.agentsList[1]!.checksRun?.state).toBe('queued');
     f.release('A');
     await f.until(2);
-    expect(s.agent.checksRun?.state).toBe('running');
     f.release('A');
     await s.svc.idle();
-    expect(beforeStart).toHaveBeenCalledTimes(1);
+    expect(beforeStart).toHaveBeenCalledExactlyOnceWith('a1');
     expect(s.agent.checksRun?.state).toBe('done');
+  });
+
+  it('beforeStart: with several gate runs queued and one free slot, only the run that takes it is looked at, each just before its own start', async () => {
+    const f = fakeRunner();
+    const order: string[] = [];
+    const beforeStart = vi.fn((id: string) => {
+      order.push(`look ${id}`);
+      return Promise.resolve();
+    });
+    const s = setup({ checks: [{ id: 'a', command: 'A' }], runCommand: f.run, agents: 4, maxConcurrent: 1, extra: { beforeStart } });
+    await s.accept();
+    await s.svc.run('a4', 'manual');
+    await f.until(1);
+    for (const id of ['a1', 'a2', 'a3']) await s.svc.run(id, 'submit', { rerunFailed: true });
+    // The slot is taken: nobody is looked at yet.
+    expect(beforeStart).not.toHaveBeenCalled();
+    f.release('A');
+    await f.until(2);
+    // One slot came free: only a1, which takes it, was looked at.
+    expect(beforeStart.mock.calls.map((c) => c[0])).toEqual(['a1']);
+    f.release('A');
+    await f.until(3);
+    expect(beforeStart.mock.calls.map((c) => c[0])).toEqual(['a1', 'a2']);
+    f.release('A');
+    await f.until(4);
+    f.release('A');
+    await s.svc.idle();
+    expect(order).toEqual(['look a1', 'look a2', 'look a3']);
   });
 
   it('dispose cancels every run', async () => {

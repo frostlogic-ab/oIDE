@@ -778,13 +778,14 @@ slot others waited for. So the pre-flight looks again, for work that lands on it
 
 - **Main moved** (`GitService` `onBaseMoved`: a landing, a fetch, pull or push moved a branch agents land on;
   `VerificationService.noteBaseMoved`). After a quiet time (`MAIN_MOVED_DEBOUNCE_MS`, 5 s: two landings seconds apart are
-  one look), every gated agent of that project whose pass waits in the queue, runs its checks or is with the reviewer is
+  one look; moves that keep coming put it off at most `MAIN_MOVED_MAX_WAIT_MS`, 15 s after the first), every gated agent of that project whose pass waits in the queue, runs its checks or is with the reviewer is
   looked at, one after another (never one `merge-tree` per agent at once). Each look first reads the head of what the
   branch lands on (`GitService.landingSha`, cheap): when it is the head the pass already saw (`Gate.mainAt`; another ref
   moved), it ends there.
 - **A queued run is about to take a slot** (`ChecksService` `beforeStart` → `VerificationService.beforeChecksStart`),
-  when what it lands on moved since the pass looked (a move the event missed, or one still in its quiet time). The run
-  waits for the look without a slot (the next run takes it meanwhile), and it is looked at once per run.
+  when what it lands on moved since the pass looked (a move the event missed, or one still in its quiet time). Only the
+  runs that take a free slot are looked at, one after another, and the slot is held for them meanwhile: no other run
+  takes it, and they start in it once the look settles (a run the gate cancelled gives it back).
 
 What a look finds:
 
@@ -792,12 +793,13 @@ What a look finds:
 - **Conflicts that keeping both sides resolves** (`GitService.preflightKeepsBoth`, read-only: `keepBothWouldResolve` asks
   `git merge-tree` and `git merge-file` on the blobs, the worktree is not touched while the checks may run there): the run
   goes on; landing keeps both, as before.
-- **Other conflicts**: the pass stops. Its checks run is cancelled (`ChecksService.cancel`: a queued run leaves the queue
+- **Other conflicts**: "Conflicts with main" is set from the prediction first (`GitService.markPreflightConflicts`,
+  nothing merged; when that fails, the run goes on). Then the pass stops. Its checks run is cancelled (`ChecksService.cancel`: a queued run leaves the queue
   without starting; a running one is aborted; one in a gate batch leaves it, and the batch's other members go back to the
   front of the queue to be batched again without it, as when a member changes). It is not a person's cancel: no
   hand-over, no retry on the machine's account; the gate's token moves on, so the aborted run's end cannot finish the
-  pass. An early reviewer or the reviewer stops. Then, exactly as at the start of a pass, `preflightConflicts` sets
-  "Conflicts with main" and the conflicts go to the agent as this gate's round (`fixing: conflicts`, `CONFLICTS_NOTE`,
+  pass. An early reviewer or the reviewer stops. Then, exactly as at the start of a pass, the conflicts go to the agent
+  as this gate's round (`fixing: conflicts`, `CONFLICTS_NOTE`,
   counted against `maxRounds`, `mayAsk`). The card gets one line: "Main moved and this now conflicts with it: checks
   stopped, conflicts sent to the agent" ("review stopped" when the reviewer was on it).
 - **The look cannot tell**: the run goes on (`error`).

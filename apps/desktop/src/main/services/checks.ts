@@ -147,8 +147,8 @@ export interface ChecksServiceOptions {
   batches?: GateBatcher;
   /**
    * Just before a queued gate run takes its first slot (VerificationService.beforeChecksStart): the gate looks once more
-   * whether the branch conflicts with what it lands on, when that moved since its pass looked. A promise: the run waits
-   * (no slot taken) until it settles, then starts, unless the gate cancelled it meanwhile. Undefined: it starts now.
+   * whether the branch conflicts with what it lands on, when that moved since its pass looked. A promise: the run holds the
+   * slot until it settles, then starts in it, unless the gate cancelled it meanwhile. Undefined: it starts now.
    */
   beforeStart?: (agentId: string) => Promise<unknown> | undefined;
   /** A kept passed answer for this list on worktree tree `tree` (checked-trees.ts): the gate run need not run. */
@@ -346,7 +346,7 @@ interface Entry {
   reused?: boolean;
   /** It runs in a gate batch now, not in its own worktree. */
   inBatch?: boolean;
-  /** `beforeStart`: the gate looks at it before it takes a slot (`vetting`), and once it did (`vetted`), never again. */
+  /** `beforeStart`: the gate looks at it while it holds the slot it is about to take (`vetting`); `vetted` once that start was looked at. */
   vetting?: boolean;
   vetted?: boolean;
   /**
@@ -889,8 +889,8 @@ export class ChecksService {
       holds = new Map();
       const next = this.nextUp(this.waitingByProject().flatMap(([id, entries]) => this.readyOf(id, entries, limit, cpu, holds) ?? []));
       if (!next) break;
-      // The gate looks first: those runs wait for its answer (no slot taken), and the slot goes to the next one meanwhile.
-      if (this.vetFirst(next.entries)) continue;
+      // The gate looks first: the slot is held for these runs while it does, and they start in it.
+      if (this.lookThenStart(next)) continue;
       this.startReady(next);
     }
     // With every slot taken nothing is held: those runs wait for a slot like the others.
@@ -909,33 +909,42 @@ export class ChecksService {
   }
 
   /**
-   * `beforeStart` for the gate runs about to take a slot that were not looked at yet. True when one of them waits for the
-   * gate's answer: nothing of `entries` starts now, and the queue is looked at again once it settles.
+   * `beforeStart` for the gate runs of `r`, the runs about to take the free slot, that the gate has not looked at for this
+   * start. True when it looks: the slot is held for them meanwhile (no other run takes it, and no other waiting run is looked
+   * at for it), they are looked at one after another, and they start in it once that settles, unless the gate cancelled one
+   * (main moved and it conflicts now): the slot is then given back. Only runs that take a slot are ever looked at.
    */
-  private vetFirst(entries: readonly Entry[]): boolean {
+  private lookThenStart(r: Ready): boolean {
     const hook = this.o.beforeStart;
     if (!hook) return false;
-    let waits = false;
-    for (const e of entries) {
-      if (!e.gate || e.vetted || e.vetting) continue;
+    const todo = r.entries.filter((e) => e.gate && !e.vetted);
+    if (!todo.length) return false;
+    for (const e of todo) {
       e.vetted = true;
-      let look: Promise<unknown> | undefined;
-      try {
-        look = hook(e.agentId);
-      } catch (err) {
-        this.o.log?.debug('looking at a gate run before it starts failed', err instanceof Error ? err.name : 'error');
-      }
-      if (!look) continue;
-      waits = true;
       e.vetting = true;
-      void look
-        .catch(() => undefined)
-        .finally(() => {
-          e.vetting = false;
-          this.pump();
-        });
     }
-    return waits;
+    this.running++;
+    const live = (e: Entry) => this.entries.get(e.agentId) === e && !e.ctrl.signal.aborted && this.queue.includes(e.agentId);
+    const looks = async () => {
+      for (const e of todo) {
+        if (!live(e)) continue;
+        try {
+          await hook(e.agentId);
+        } catch (err) {
+          this.o.log?.debug('looking at a gate run before it starts failed', err instanceof Error ? err.name : 'error');
+        }
+      }
+    };
+    void looks().finally(() => {
+      for (const e of todo) e.vetting = false;
+      this.running--;
+      if (this.disposed) return;
+      if (r.entries.every(live) && (r.entries.length < 2 || !this.batching.has(r.projectId))) this.startReady(r);
+      // Not started (one was cancelled, or its batch cannot go now): the rest are looked at again when their turn comes.
+      else for (const e of todo) e.vetted = false;
+      this.pump();
+    });
+    return true;
   }
 
   /** The waiting gate run may be checked with others of its project now. */
