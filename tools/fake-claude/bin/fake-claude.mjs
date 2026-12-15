@@ -19,7 +19,9 @@
 //   "Acceptance criteria not met" when the reviewer left a criterion unmet, "The built screens do not match" for a
 //   design mismatch)
 //   reviewer-until-fixed (a reviewer: fails the work with a blocker until review-fixed.txt is in its worktree, then passes)
-//   reviewer-criteria (a reviewer: answers each acceptance criterion, the last unmet until review-fixed.txt is there)
+//   reviewer-two-findings (a reviewer: fails the work with two findings, one on a changed line and one on the change as a whole, until review-fixed.txt is there)
+//   reviewer-criteria (a reviewer: answers each acceptance criterion, the last unmet until review-fixed.txt is there;
+//   `[fake-linger:<ms>]` in its first message: it keeps going that long after its verdict before it ends its turn)
 //   reviewer-design (a reviewer: counts the images and design renders on its first message; with renders, a design
 //   mismatch until review-fixed.txt is there, then a match; without, a plain pass)
 //   build-with-evidence (writes feature.txt, then as capture-evidence: captures each loopback URL and submits with them)
@@ -643,6 +645,29 @@ const SCENARIOS = {
   },
 
   /**
+   * A reviewer for a follow-up review (ADR 0034 amendment 2026-12-14): like reviewer-until-fixed, but fails with two
+   * findings, a major one on the first changed line and a blocker on the change as a whole.
+   */
+  async 'reviewer-two-findings'() {
+    const d = await useTool('mcp__oide__review_diff', {});
+    const file = firstDiffFile(d.text);
+    const fixed = existsSync(cwdFile('review-fixed.txt'));
+    const r = fixed
+      ? await useTool('mcp__oide__submit_verdict', { verdict: 'pass', summary: 'Both findings are resolved.', findings: [] })
+      : await useTool('mcp__oide__submit_verdict', {
+          verdict: 'fail',
+          summary: 'Two problems.',
+          findings: [
+            { ...(file ? { path: file.path, ...(file.line ? { line: file.line, side: 'new' } : {}) } : {}), severity: 'major', body: 'The first line is wrong.' },
+            { severity: 'blocker', body: 'Add review-fixed.txt.' },
+          ],
+        });
+    const text = r.ok ? `Verdict submitted (${fixed ? 'pass' : 'fail'}).` : `Could not submit the verdict: ${r.text}`;
+    await assistant([{ type: 'text', text }]);
+    await result(text);
+  },
+
+  /**
    * A reviewer of work with acceptance criteria: counts the numbered criteria its first message lists,
    * first answers all but the last (refused with the reason), then answers each, the last one unmet
    * with a note (the verdict is stored as fail), until review-fixed.txt is in its worktree (the builder's
@@ -656,6 +681,9 @@ const SCENARIOS = {
     const answers = Array.from({ length: n }, (_, i) => (fixed || i < n - 1 ? { index: i + 1, met: true, note: 'Done in the change.' } : { index: i + 1, met: false, note: 'No test covers it.' }));
     const first = await useTool('mcp__oide__submit_verdict', { verdict: 'pass', summary: 'Meets most of what was asked.', findings: [], criteria: answers.slice(0, -1) });
     const r = await useTool('mcp__oide__submit_verdict', { verdict: 'pass', summary: 'Meets most of what was asked.', findings: [], criteria: answers });
+    // Closing words that take a while: oIDE goes on at the verdict and archives the reviewer meanwhile.
+    const linger = Number(/\[fake-linger:(\d+)\]/.exec(String(userText ?? ''))?.[1] ?? 0);
+    if (linger) await sleep(Math.min(linger, 120_000));
     const text = `criteria: ${n} | first: ${first.ok ? 'ok' : 'refused'} (${first.text}) | verdict: ${r.ok ? 'ok' : 'refused'} (${r.text})`;
     await assistant([{ type: 'text', text }]);
     await result(text);

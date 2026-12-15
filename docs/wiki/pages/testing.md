@@ -314,6 +314,16 @@ pass on the retry. Bring the toggle to the state you need by its `aria-pressed` 
 `artifacts.spec.ts`: click only while it is not pressed, then expect it pressed). A test must also pass when
 run alone (`-g`), since a retry is.
 
+**Start a shortcut from a known state, never a click at fixed coordinates.** What sits at a point depends on
+the screen and on which empty state is showing (the Wall's "Start a project" or "No agents yet" buttons fill
+the middle of a 1440x900 window), so a click "to focus the page" can open Spawn or a dialog first. Wait until
+the app is ready, expect no open dialog (a modal keymap scope swallows Ctrl+K), dismiss toasts and blur to
+the body (`knownState(page)` in `files-search.spec.ts`). Command bar result sections are `role="group"`
+named by their heading: find a result as `bar.getByRole('group', { name: 'Files', exact: true }).getByRole('option', …)`,
+not by loose "Files" text. To run one spec, pass its path (`npx playwright test e2e/files-search.spec.ts`):
+a bare filter like `files-search` is matched against the full path, and an oIDE worktree folder named after
+the card matches every spec.
+
 - `smoke.spec.ts`: window and web preferences, isolation and CSP, error codes over real IPC, rail
   navigation by `aria-current`, Ctrl+K.
 - `agents.spec.ts`: `projects.open({ path })` at the IPC level (the native picker can't be driven),
@@ -423,7 +433,8 @@ exercised end to end.
 | `video-export` | A video export agent ([ADR 0052](../../adr/0052-export-a-design-as-a-video-made-by.md)), for an agent whose contract is `videoExportContract` when its brief (which quotes the user's goal) has `[fake-scenario:video-export]`; it then runs every turn of the session, since a reply carries no tag. Without the tag a video agent's turns are ordinary ones, so `test/integration/artifact-video-export.test.ts` can deliver its own takes. First turn: reads the brief (length, frame size, `--voice <id> --speed <s>`), checks `tools/speak.mjs` is in its folder when there is a voice (`Glob`; never runs it: `ok: false` when it is missing), writes `video/storyboard.md`, `video/README.md`, `video/project/src/content.ts`, a 0.2 s 24 kHz WAV in `video/project/public/voice/`, `video/scenes.json` (3 scenes, `intro`, `features`, `closing`, from the same timings as `content.ts`) and `fixtures/video-sample.mp4` (a real 1.6 KB H.264 MP4, made once with `make-video-sample.mjs` in Electron) as `video/out/video.mp4`, then `video_export_finish { ok: true, note: 'First cut' }`. Later turns (`content.ts` is there, so after a restart too): the intro one second shorter and the revision up in `content.ts` and `video/scenes.json` (same ids), the "render" again, `video_export_finish { ok: true, note: 'Shorter intro' }` (`e2e/artifact-video-export.spec.ts`) |
 | `video-export-fail` | The same agent (`[fake-scenario:video-export-fail]` in its brief) when it cannot voice the video: `video_export_finish { ok: false, reason: "Couldn't download the voice model: no network." }` on every turn |
 | `reviewer-until-fixed` | a reviewer (`[fake-reviewer:reviewer-until-fixed]`): `review_diff`, then `submit_verdict` fail with a blocker until `review-fixed.txt` is in its worktree, pass after |
-| `reviewer-criteria` | a reviewer (`[fake-reviewer:reviewer-criteria]`): `review_diff`, a `submit_verdict` that answers all but the last acceptance criterion (refused), then one answering each, the last unmet with a note, until `review-fixed.txt` is in its worktree (then all met) |
+| `reviewer-two-findings` | a reviewer (`[fake-reviewer:reviewer-two-findings]`): like `reviewer-until-fixed`, but fails with two findings (a major one on the first changed line, a blocker on the change as a whole): the gate's [follow-up review](verification.md#starting-a-review) quotes both |
+| `reviewer-criteria` | a reviewer (`[fake-reviewer:reviewer-criteria]`): `review_diff`, a `submit_verdict` that answers all but the last acceptance criterion (refused), then one answering each, the last unmet with a note, until `review-fixed.txt` is in its worktree (then all met); `[fake-linger:<ms>]` in its first message keeps it going that long after its verdict |
 | any + `/compact` | compacting status, `compact_boundary`, local-command stdout, result `local_command:"compact"` |
 
 A user message containing `[fake-scenario:<name>]` runs that scenario for its turn, whatever the list says

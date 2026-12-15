@@ -6,7 +6,7 @@ import { readFileOnDefaultBranch, runShellCommand, samePath, worktreeFingerprint
 import { countBucket, gateBatchResult, worktreePoolOf, type AgentStatus, type AgentSummary, type ChecksRun, type ChecksRunCheck, type Project, type ProjectCheck, type ProjectSetupInfo, type Settings, type SetupTypical } from '@oide/protocol';
 import { oideFilePath, parseOideFile, writeOideFile } from '@oide/store';
 import { IpcError } from '../ipc/router.js';
-import { addSample, classifyFailure, failingTestFiles, typicalMs, type FailedCheck } from './check-failures.js';
+import { addSample, classifyFailure, failingTestFiles, fastCheckIds, typicalMs, type FailedCheck } from './check-failures.js';
 import { filesToRerun } from './check-report.js';
 import type { CheckedTree } from './checked-trees.js';
 import { typicalSetup } from './setup-times.js';
@@ -145,6 +145,12 @@ export interface ChecksServiceOptions {
   };
   /** Gate batches (ADR 0050, gate-batch.ts). Unset: every gate run runs alone, as before. */
   batches?: GateBatcher;
+  /**
+   * Just before a queued gate run takes its first slot (VerificationService.beforeChecksStart): the gate looks once more
+   * whether the branch conflicts with what it lands on, when that moved since its pass looked. A promise: the run holds the
+   * slot until it settles, then starts in it, unless the gate cancelled it meanwhile. Undefined: it starts now.
+   */
+  beforeStart?: (agentId: string) => Promise<unknown> | undefined;
   /** A kept passed answer for this list on worktree tree `tree` (checked-trees.ts): the gate run need not run. */
   passedBefore?: (e: { agentId: string; projectId: string; tree: string; checks: readonly ProjectCheck[] }) => Promise<CheckedTree | undefined>;
   /** Runs at once in the app (default 2). */
@@ -184,6 +190,8 @@ export interface ProjectChecksInfo {
   setup?: ProjectSetupInfo;
   /** How long an agent's setup typically takes in this project (setup-times.ts; trusted projects with one recorded). */
   setupTypical?: SetupTypical;
+  /** Each listed check's typical passing duration in ms, by id (`checks:typical:<projectId>`; only those known). */
+  typicalMs?: Record<string, number>;
 }
 
 /**
@@ -340,6 +348,9 @@ interface Entry {
   reused?: boolean;
   /** It runs in a gate batch now, not in its own worktree. */
   inBatch?: boolean;
+  /** `beforeStart`: the gate looks at it while it holds the slot it is about to take (`vetting`); `vetted` once that start was looked at. */
+  vetting?: boolean;
+  vetted?: boolean;
   /**
    * A fix round (`onlyFailed`): the checks of list `hash` that keep their earlier pass, by id, as their rows show. Dropped
    * when the list changes before the run starts (the whole list runs then).
@@ -349,8 +360,8 @@ interface Entry {
   resolveDone: () => void;
 }
 
-/** One check the verification gate will run after a submit (what the agent's prompt lists). */
-export type GateCheck = Pick<ProjectCheck, 'id' | 'name' | 'command'>;
+/** One check the verification gate will run after a submit (what the agent's prompt lists); `fast`: typically at most 60 s here (`fastCheckIds`), so the builder runs it itself before it submits. */
+export type GateCheck = Pick<ProjectCheck, 'id' | 'name' | 'command'> & { fast?: boolean };
 
 /** The identity of a list a person accepts: every field that changes what runs, in order. */
 export function checksHash(checks: readonly ProjectCheck[]): string {
@@ -374,7 +385,7 @@ function rowsOf(checks: readonly ProjectCheck[], carry: Entry['carry']): ChecksR
 /** A builder whose launch still reads the list (`gateChecksAtLaunch`). */
 const LAUNCHING = 'launching';
 
-/** What a builder's prompt says about the gate's checks: a new timeout alone changes nothing in it. */
+/** What a builder's prompt says about the gate's checks: a new timeout alone changes nothing in it, nor a check drifting across 60 s (`fast`). */
 function promptKey(checks: readonly GateCheck[]): string {
   return JSON.stringify(checks.map((c) => [c.name, c.command]));
 }
@@ -496,6 +507,8 @@ export class ChecksService {
     // How long an agent's setup typically takes here (setup-times.ts), and whether warm worktrees are on for the project.
     const typical = p.trusted ? typicalSetup(this.o.kv, p.id) : undefined;
     const setupTypical = typical ? { ...typical, warm: worktreePoolOf(this.o.settings.get(), p.id) > 0 } : undefined;
+    // How long each check typically takes: Settings and the readiness panel flag a slow one without `rerunFiles`.
+    const checkTimes = p.trusted ? this.typicalByCheck(p.id, checks) : undefined;
     return {
       checks,
       trusted: p.trusted,
@@ -507,7 +520,27 @@ export class ChecksService {
       declared: checks.length > 0 || errors.length > 0,
       ...(setup ? { setup } : {}),
       ...(setupTypical ? { setupTypical } : {}),
+      ...(checkTimes ? { typicalMs: checkTimes } : {}),
     };
+  }
+
+  /** The typical passing duration of each of `checks` with enough samples (`check-failures.ts` › typicalMs); undefined when none. */
+  private typicalByCheck(projectId: string, checks: readonly ProjectCheck[]): Record<string, number> | undefined {
+    let stored: unknown;
+    try {
+      stored = this.o.kv.get<unknown>(TYPICAL_KEY(projectId));
+    } catch {
+      return undefined;
+    }
+    if (!stored || typeof stored !== 'object') return undefined;
+    const out: Record<string, number> = {};
+    for (const c of checks) {
+      const samples = Object.hasOwn(stored, c.id) ? (stored as Record<string, unknown>)[c.id] : undefined;
+      if (!Array.isArray(samples) || !samples.every((n) => typeof n === 'number' && Number.isFinite(n) && n >= 0)) continue;
+      const t = typicalMs(samples as number[]);
+      if (t !== undefined) out[c.id] = Math.round(t);
+    }
+    return Object.keys(out).length ? out : undefined;
   }
 
   /**
@@ -880,6 +913,8 @@ export class ChecksService {
       holds = new Map();
       const next = this.nextUp(this.waitingByProject().flatMap(([id, entries]) => this.readyOf(id, entries, limit, cpu, holds) ?? []));
       if (!next) break;
+      // The gate looks first: the slot is held for these runs while it does, and they start in it.
+      if (this.lookThenStart(next)) continue;
       this.startReady(next);
     }
     // With every slot taken nothing is held: those runs wait for a slot like the others.
@@ -895,6 +930,45 @@ export class ChecksService {
       }
     }
     if (this.queue.length || this.slotWaiters.length) this.lookAgainSoon();
+  }
+
+  /**
+   * `beforeStart` for the gate runs of `r`, the runs about to take the free slot, that the gate has not looked at for this
+   * start. True when it looks: the slot is held for them meanwhile (no other run takes it, and no other waiting run is looked
+   * at for it), they are looked at one after another, and they start in it once that settles, unless the gate cancelled one
+   * (main moved and it conflicts now): the slot is then given back. Only runs that take a slot are ever looked at.
+   */
+  private lookThenStart(r: Ready): boolean {
+    const hook = this.o.beforeStart;
+    if (!hook) return false;
+    const todo = r.entries.filter((e) => e.gate && !e.vetted);
+    if (!todo.length) return false;
+    for (const e of todo) {
+      e.vetted = true;
+      e.vetting = true;
+    }
+    this.running++;
+    const live = (e: Entry) => this.entries.get(e.agentId) === e && !e.ctrl.signal.aborted && this.queue.includes(e.agentId);
+    const looks = async () => {
+      for (const e of todo) {
+        if (!live(e)) continue;
+        try {
+          await hook(e.agentId);
+        } catch (err) {
+          this.o.log?.debug('looking at a gate run before it starts failed', err instanceof Error ? err.name : 'error');
+        }
+      }
+    };
+    void looks().finally(() => {
+      for (const e of todo) e.vetting = false;
+      this.running--;
+      if (this.disposed) return;
+      if (r.entries.every(live) && (r.entries.length < 2 || !this.batching.has(r.projectId))) this.startReady(r);
+      // Not started (one was cancelled, or its batch cannot go now): the rest are looked at again when their turn comes.
+      else for (const e of todo) e.vetted = false;
+      this.pump();
+    });
+    return true;
   }
 
   /** The waiting gate run may be checked with others of its project now. */
@@ -941,14 +1015,14 @@ export class ChecksService {
    * slot is held, so the batch is planned from every run that may join it.
    */
   private readyOf(projectId: string, waiting: readonly Entry[], limit: number, cpu: CpuCheck, holds: Map<string, number>): Ready | undefined {
-    // Not the members of a failed batch that wait while others of it are checked.
-    const may = waiting.filter((e) => !this.waitsForBatch(e) && cpu(e) !== 'holds');
+    // Not the members of a failed batch that wait while others of it are checked, nor runs the gate looks at first.
+    const may = waiting.filter((e) => !e.vetting && !this.waitsForBatch(e) && cpu(e) !== 'holds');
     const fast = may.find((e) => this.fastDue(e));
     if (fast) return { projectId, entries: [fast], fast: true, gated: cpu(fast) === 'ok' };
     const single = may.find((e) => !this.joins(e));
     const asks = may.find((e) => this.joins(e));
     if (asks) {
-      const plan = this.planBatch(asks, waiting.filter((e) => this.joins(e)), limit);
+      const plan = this.planBatch(asks, waiting.filter((e) => !e.vetting && this.joins(e)), limit);
       if ('until' in plan) holds.set(projectId, plan.until);
       else if (plan.start.length) {
         const first = !single || (plan.start.length > 1 ? !this.turns.get(projectId)?.batch : may.indexOf(asks) < may.indexOf(single));
@@ -1296,7 +1370,9 @@ export class ChecksService {
     const p = this.o.projects.get(agent.projectId);
     if (!p?.trusted || samePath(p.path, agent.cwd) || !existsSync(agent.cwd)) return [];
     if (!list.checks.length || !list.accepted) return [];
-    return list.checks.map((c) => ({ id: c.id, name: c.name, command: c.command }));
+    // Quick checks (typically at most 60 s here; none without a typical duration yet): the builder runs them before it submits.
+    const fast = new Set(fastCheckIds(list.checks.map((c) => c.id), this.o.kv.get<unknown>(TYPICAL_KEY(agent.projectId))));
+    return list.checks.map((c) => ({ id: c.id, name: c.name, command: c.command, ...(fast.has(c.id) ? { fast: true } : {}) }));
   }
 
   /** `gateChecksFor` at a launch: what the builder's prompt will say, remembered so a later change is told (`tellBuilders`). */

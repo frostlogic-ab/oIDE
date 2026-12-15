@@ -123,7 +123,7 @@ describe('ArtifactAgentService.plan (Plan with an agent)', () => {
   });
   const PAGES = ['<button>Pay</button>\n<p>Total</p>\n', '<button>Pay now</button>\n<p>Total</p>\n', '<button>Pay now</button>\n<p>Total due</p>\n'];
 
-  function planner(opts: { coveredTotal?: number; agents?: AgentSummary[]; board?: KanbanBoard; mode?: 'default' | 'bypassPermissions'; pages?: string[] } = {}) {
+  function planner(opts: { coveredTotal?: number; agents?: AgentSummary[]; board?: KanbanBoard; mode?: 'default' | 'bypassPermissions'; pages?: string[]; accountId?: string } = {}) {
     const project = mkdtempSync(join(tmpdir(), 'oide-plan-svc-'));
     const order: string[] = [];
     const spawn = vi.fn(async (spec: AgentSpecInput) => {
@@ -140,7 +140,7 @@ describe('ArtifactAgentService.plan (Plan with an agent)', () => {
       agents: () => opts.agents ?? [],
       spawn,
       hasProject: (id) => id === 'p1',
-      defaults: async () => ({ mode: opts.mode ?? 'default', strategy: { kind: 'single', lead: { model: 'sonnet' } } }),
+      defaults: async () => ({ mode: opts.mode ?? 'default', strategy: { kind: 'single', lead: { model: 'sonnet' } }, ...(opts.accountId ? { accountId: opts.accountId } : {}) }),
       track,
       plan: {
         readBoard: async () => ({ board: opts.board ?? defaultBoard() }),
@@ -176,6 +176,19 @@ describe('ArtifactAgentService.plan (Plan with an agent)', () => {
     // No images: no attachments and no line about screenshots.
     expect(spec).not.toHaveProperty('attachments');
     expect(spec.goal).not.toMatch(/screenshot/);
+  });
+
+  it('starts on the "Default for new agents" account the defaults give, and on none without one', async () => {
+    const work = planner({ accountId: 'acc-work01' });
+    await work.svc.plan({ id: 'board-1', goal: 'Add SSO' });
+    expect(work.spawn.mock.calls[0]![0].accountId).toBe('acc-work01');
+    const own = planner();
+    await own.svc.plan({ id: 'board-1', goal: 'Add SSO' });
+    expect(own.spawn.mock.calls[0]![0]).not.toHaveProperty('accountId');
+    // A "Your models" model picked for the planner has no Claude plan: no account.
+    const custom = planner({ accountId: 'acc-work01' });
+    await custom.svc.plan({ id: 'board-1', goal: 'Add SSO', model: { model: 'custom:local1' } });
+    expect(custom.spawn.mock.calls[0]![0]).not.toHaveProperty('accountId');
   });
 
   it("runs the planner on the model picked in Plan with an agent instead of the project's strategy, and says which family", async () => {
@@ -359,7 +372,7 @@ describe('ArtifactAgentService.plan (Plan with an agent)', () => {
 });
 
 describe('ArtifactAgentService.start (the Agent panel)', () => {
-  function starter(agents: AgentSummary[]) {
+  function starter(agents: AgentSummary[], accountId?: string) {
     const spawn = vi.fn(async (spec: AgentSpecInput) => [agent({ id: 'new', title: spec.title })]);
     const track = vi.fn();
     const svc = new ArtifactAgentService({
@@ -367,7 +380,7 @@ describe('ArtifactAgentService.start (the Agent panel)', () => {
       agents: () => agents,
       spawn,
       hasProject: (id) => id === 'p1',
-      defaults: async () => ({ mode: 'auto', strategy: { kind: 'single', lead: { model: 'sonnet' } } }),
+      defaults: async () => ({ mode: 'auto', strategy: { kind: 'single', lead: { model: 'sonnet' } }, ...(accountId ? { accountId } : {}) }),
       track,
     });
     return { svc, spawn, track };
@@ -381,6 +394,22 @@ describe('ArtifactAgentService.start (the Agent panel)', () => {
       expect(spawn.mock.calls[0]![0]).toMatchObject({ title: 'Make the header blue', artifactId: 'art-1', workIn: 'artifact-folder' });
       expect(track).toHaveBeenCalledWith('artifact_agent_started', { kind: 'design', mode: 'auto', alongside: '1' });
     }
+  });
+
+  it('starts on the "Default for new agents" account the defaults give; none without one, nor on another CLI or a custom model', async () => {
+    const work = starter([], 'acc-work01');
+    await work.svc.start({ id: 'art-1', text: 'Make the header blue' });
+    expect(work.spawn.mock.calls[0]![0].accountId).toBe('acc-work01');
+    const own = starter([]);
+    await own.svc.start({ id: 'art-1', text: 'Make the header blue' });
+    expect(own.spawn.mock.calls[0]![0]).not.toHaveProperty('accountId');
+    const codex = starter([], 'acc-work01');
+    await codex.svc.start({ id: 'art-1', text: 'Make the header blue', provider: 'codex' });
+    expect(codex.spawn.mock.calls[0]![0]).toMatchObject({ provider: 'codex' });
+    expect(codex.spawn.mock.calls[0]![0]).not.toHaveProperty('accountId');
+    const custom = starter([], 'acc-work01');
+    await custom.svc.start({ id: 'art-1', text: 'Make the header blue', model: { model: 'custom:local1' } });
+    expect(custom.spawn.mock.calls[0]![0]).not.toHaveProperty('accountId');
   });
 
   it(`is refused with busy at ${MAX_LIVE_ARTIFACT_CONVERSATIONS} live conversations`, async () => {

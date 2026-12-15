@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
-import { attrRefusals, hasMarkerLike, keepBothSides, KEEP_BOTH_MARKER_SIZE, mergeKeepingBothSides, parseUnmerged, resolvedBaseMerge } from '../src/index.js';
+import { attrRefusals, hasMarkerLike, keepBothSides, keepBothWouldResolve, KEEP_BOTH_MARKER_SIZE, mergeKeepingBothSides, parseUnmerged, resolvedBaseMerge } from '../src/index.js';
 import { cleanup, commitAll, makeRepo, sh, write } from './helpers.js';
 
 afterAll(cleanup);
@@ -160,5 +160,25 @@ describe('mergeKeepingBothSides', () => {
     const r = await mergeKeepingBothSides(wt, 'main', { message: 'Merge main' });
     expect(r.outcome).toBe('clean');
     expect(readFileSync(join(wt, 'b.txt'), 'utf8')).toBe('B\n');
+  });
+});
+
+describe('keepBothWouldResolve', () => {
+  it('says whether keeping both sides would resolve the merge, touching nothing', async () => {
+    const addAdd = setup({ 'docs/table.md': TABLE }, { 'docs/table.md': `${TABLE}| 2 | from the branch |\n` }, { 'docs/table.md': `${TABLE}| 3 | from main |\n` });
+    const status = sh(addAdd.wt, 'status', '--porcelain');
+    expect(await keepBothWouldResolve(addAdd.wt, addAdd.head, 'main')).toBe(true);
+    // Read-only: HEAD, the index and the files are as they were, and no merge is in progress.
+    expect(sh(addAdd.wt, 'rev-parse', 'HEAD').trim()).toBe(addAdd.head);
+    expect(sh(addAdd.wt, 'status', '--porcelain')).toBe(status);
+    expect(readFileSync(join(addAdd.wt, 'docs/table.md'), 'utf8')).toBe(`${TABLE}| 2 | from the branch |\n`);
+
+    // A line both sides changed: the agent's to resolve.
+    const changed = setup({ 'a.txt': 'one\ntwo\n' }, { 'a.txt': 'one\nTWO (branch)\n' }, { 'a.txt': 'one\nTWO (main)\n' });
+    expect(await keepBothWouldResolve(changed.wt, changed.head, 'main')).toBe(false);
+
+    // A clean merge: nothing to keep both of.
+    const clean = setup({ 'a.txt': 'A\n', 'b.txt': 'b\n' }, { 'a.txt': 'A2\n' }, { 'b.txt': 'B\n' });
+    expect(await keepBothWouldResolve(clean.wt, clean.head, 'main')).toBe(false);
   });
 });

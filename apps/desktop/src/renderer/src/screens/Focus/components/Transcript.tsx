@@ -44,7 +44,8 @@ export function Transcript({ rows, ctx, resetKey, hasMore, loading, onLoadOlder,
   useLayoutEffect(() => {
     ctxRef.current = ctx;
   });
-  const { agentId, subagents, pendingToolUseId } = ctx;
+  const { agentId, subagents, pendingToolUseId, commandByToolUse } = ctx;
+  const canOpenCommand = !!ctx.onOpenCommand;
   const stableCtx = useMemo<StableRowContext>(
     () => ({
       agentId,
@@ -52,8 +53,10 @@ export function Transcript({ rows, ctx, resetKey, hasMore, loading, onLoadOlder,
       pendingToolUseId,
       onOpenSubagent: (id) => ctxRef.current.onOpenSubagent(id),
       onOpenReview: () => ctxRef.current.onOpenReview(),
+      commandByToolUse,
+      onOpenCommand: canOpenCommand ? (id) => ctxRef.current.onOpenCommand?.(id) : undefined,
     }),
-    [agentId, subagents, pendingToolUseId],
+    [agentId, subagents, pendingToolUseId, commandByToolUse, canOpenCommand],
   );
   const { subEvents, now } = ctx;
   const live = useMemo<RowLive>(() => ({ subEvents, now }), [subEvents, now]);

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { ArtifactFolder, ArtifactMeta } from '@oide/protocol';
-import { artifactCount, artifactsIn, childrenOf, countIn, folderLabel, isDescendant, pathOf } from './folders';
+import { artifactCount, artifactsIn, childrenOf, countIn, folderDeleteSummary, folderLabel, folderTree, isDescendant, pathOf, subtreeOf } from './folders';
 import { filterArtifacts } from './model';
 
 const folder = (id: string, name: string, parentId?: string) => ArtifactFolder.parse({ id, name, parentId, createdAt: 1 });
@@ -101,5 +101,28 @@ describe('artifactsIn', () => {
     const stale = { ...placement, d5: 'gone' };
     expect(artifactsIn(null, list, stale).map((a) => a.id)).toEqual([]);
     expect(artifactsIn(null, list, stale, folders).map((a) => a.id)).toEqual(['d5']);
+  });
+});
+
+describe('Move to folder… and Delete folder… helpers', () => {
+  const f = (id: string, name: string, parentId?: string) => ArtifactFolder.parse({ id, name, createdAt: 1, ...(parentId ? { parentId } : {}) });
+  const tree = [f('s10', 'Sprint 10'), f('c', 'Clients'), f('a', 'Acme', 'c'), f('q', 'Q3', 'a'), f('s2', 'Sprint 2')];
+
+  it('folderTree lists parents before children, siblings by name, and a search keeps the parents of a match', () => {
+    expect(folderTree(tree).map((r) => `${r.depth}:${r.folder.name}`)).toEqual(['0:Clients', '1:Acme', '2:Q3', '0:Sprint 2', '0:Sprint 10']);
+    expect(folderTree(tree, ' Q ').map((r) => r.folder.name)).toEqual(['Clients', 'Acme', 'Q3']);
+    expect(folderTree(tree, 'zzz')).toEqual([]);
+  });
+
+  it('subtreeOf is the folder and every folder below it', () => {
+    expect([...subtreeOf(tree, 'c')].sort()).toEqual(['a', 'c', 'q']);
+    expect([...subtreeOf(tree, 's2')]).toEqual(['s2']);
+  });
+
+  it('folderDeleteSummary names what moves and where', () => {
+    expect(folderDeleteSummary(3, 2, 'Clients')).toBe('The 3 artifacts and 2 folders in it move to Clients. No artifact is deleted.');
+    expect(folderDeleteSummary(1, 0, 'Artifacts')).toBe('The 1 artifact in it moves to Artifacts. No artifact is deleted.');
+    expect(folderDeleteSummary(0, 1, 'Artifacts')).toBe('The 1 folder in it moves to Artifacts. No artifact is deleted.');
+    expect(folderDeleteSummary(0, 0, 'Artifacts')).toBe('It is empty. No artifact is deleted.');
   });
 });

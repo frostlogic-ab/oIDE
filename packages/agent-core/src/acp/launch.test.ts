@@ -27,6 +27,15 @@ describe('buildAntigravityLaunch', () => {
     expect(plan.acp.resumeSessionId).toBeUndefined();
   });
 
+  it('asks for a pull request draft unless prDraft is false (Merge into main)', () => {
+    const cwd = dir();
+    const asked = buildAntigravityLaunch(spec(), { ...base(cwd), branch: 'oide/x', baseRef: 'main' }).acp.systemPromptAppend;
+    const merged = buildAntigravityLaunch(spec(), { ...base(cwd), branch: 'oide/x', baseRef: 'main', prDraft: false }).acp.systemPromptAppend;
+    expect(asked).toContain('In submit_for_review also pass `pr`');
+    expect(merged).not.toContain('pull request');
+    expect(merged).toMatch(/mcp_oide_submit_for_review/);
+  });
+
   it('keeps Claude Code and unknown variables out of the env, and passes Google’s sign-in variables', () => {
     const { env } = buildAntigravityLaunch(spec(), base());
     expect(env).toMatchObject({ PATH: '/bin', HOME: '/home/u', GEMINI_API_KEY: 'g', OIDE_AGENT_ID: 'agt-1' });

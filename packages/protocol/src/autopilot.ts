@@ -20,8 +20,11 @@ import { AGENT_PROVIDER_LABELS, AgentProvider } from './agent.js';
  * - `main_failing`: the verification gate found one of the project's declared checks failing on main (its
  *   base comparison), so a new agent would start from a broken base (Settings › Agents › Autopilot › Hold
  *   starts while main fails a check, on by default).
+ * - `gate_reserve`: a running slot is free, but Settings › Agents › Autopilot keeps it for work being verified (ADR 0039
+ *   amendment 2026-12-14): while builders wait for their gate's checks with the reviewer on, that many slots (at most
+ *   `gateReserve`) stay free so the reviewer or the builder's fix starts at once. The fixer of a failing main starts past it.
  */
-export const AUTOPILOT_HOLD_REASONS = ['no_slot', 'rate_limited', 'usage_ceiling', 'daily_cap', 'review_wip', 'paused', 'nothing_eligible', 'untrusted', 'signed_out', 'main_failing'] as const;
+export const AUTOPILOT_HOLD_REASONS = ['no_slot', 'rate_limited', 'usage_ceiling', 'daily_cap', 'review_wip', 'paused', 'nothing_eligible', 'untrusted', 'signed_out', 'main_failing', 'gate_reserve'] as const;
 export const AutopilotHoldReason = z.enum(AUTOPILOT_HOLD_REASONS);
 export type AutopilotHoldReason = z.infer<typeof AutopilotHoldReason>;
 
@@ -241,5 +244,7 @@ export function autopilotHoldText(reason: AutopilotHoldReason, opts: { usageCeil
       return 'the Claude Code CLI is not signed in (sign in from Settings › Claude Code)';
     case 'main_failing':
       return opts.mainFailing ? `main fails ${opts.mainFailing}` : 'main fails a check';
+    case 'gate_reserve':
+      return 'keeping a slot free for work being verified';
   }
 }
