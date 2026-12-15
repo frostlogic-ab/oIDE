@@ -5,7 +5,7 @@ import { LaunchError, Supervisor, WORKTREE_GONE, type AgentDriver, type DesignRu
 import { BranchGoneError, Git, WorktreePathTakenError, isInside, pathKey, samePath, type CreatedWorktree, type CreateWorktreeOptions, type WorktreeManager } from '@oide/git';
 import type { OideMcpServer } from '@oide/mcp-server';
 import { ENTRY_FILES, entryFileOf, readOideFile, type PlanUsageRepo, type SecretStore, type SettingsService, type Store } from '@oide/store';
-import { askedQuestions, budgetHeld, landingModeOf, cleanAgentTitle, DEFAULT_ACCOUNT, isArtifactConversation, isEmptyOideBoard, isOverBudget, overBudgetText, providerOf, isImportStubContent, modelFamilyOf, needsPerson, isSafeArtifactPath, LEGACY_IMPORT_STUB_MAX_BYTES, repairAgentSummary, type AgentEvent, type AgentSpec, type AgentSpecInput, type AgentStatus, type AgentSummary, type ArchiveReason, type ArtifactKind, type Effort, type FlowEventKind, type FlowGateBatch, type PermissionAnswer, type PermissionMode, type Project, type Settings, type UserMessage } from '@oide/protocol';
+import { askedQuestions, budgetHeld, landingModeOf, cleanAgentTitle, DEFAULT_ACCOUNT, isArtifactConversation, isEmptyOideBoard, isOverBudget, overBudgetText, providerOf, waitsAfterAutoBlock, isImportStubContent, modelFamilyOf, needsPerson, isSafeArtifactPath, LEGACY_IMPORT_STUB_MAX_BYTES, repairAgentSummary, type AgentEvent, type AgentSpec, type AgentSpecInput, type AgentStatus, type AgentSummary, type ArchiveReason, type ArtifactKind, type AutoBlocked, type Effort, type FlowEventKind, type FlowGateBatch, type PermissionAnswer, type PermissionMode, type Project, type Settings, type UserMessage } from '@oide/protocol';
 import type { MainContext } from '../context.js';
 import { IpcError } from '../ipc/router.js';
 import { boundModelKey } from '../security/model-keys.js';
@@ -188,6 +188,16 @@ export function quietGateEnd(end: { outcome: string; again?: boolean; mergeOnly?
   return !!end.mergeOnly && end.outcome === 'verified';
 }
 
+/**
+ * What Auto mode blocked, for its notice: "Auto mode blocked run curl … | python" (the prompt's summary, its first
+ * word lower-cased when it is a plain word), and how many more when it blocked several.
+ */
+export function autoBlockedText(b: AutoBlocked): string {
+  const s = b.last.summary.replace(/\s+/g, ' ').trim().slice(0, 200);
+  const what = /^[A-Z][a-z]/.test(s) ? s[0]!.toLowerCase() + s.slice(1) : s || `a ${b.last.tool} call`;
+  return `Auto mode blocked ${what}${b.count > 1 ? ` (and ${b.count - 1} more)` : ''}`;
+}
+
 /** Do not disturb is on (Settings › agents.notifications.snoozedUntil is in the future). */
 export function notificationsSnoozed(n: { snoozedUntil?: number }, now = Date.now()): boolean {
   return (n.snoozedUntil ?? 0) > now;
@@ -253,6 +263,8 @@ export class AgentsService {
   /** Agents that started in a ready worktree (their setup updates what is there): a finished agent's, or one prepared ahead. */
   private readonly reused = new Map<string, 'reused' | 'prewarmed'>();
   private readonly lastStatus = new Map<string, AgentStatus>();
+  /** The last Auto-mode block each agent's notice told the person about (`autoBlocked.last.toolUseId`): told once. */
+  private readonly autoBlockTold = new Map<string, string>();
   /** Agents whose summary failed the contract (logged once each; repaired or left out of `agents.list`). */
   private readonly contractWarned = new Set<string>();
   /** Agents restore() did not resume because the MCP server was down: still resumed on the next start. */
@@ -321,6 +333,7 @@ export class AgentsService {
       this.o.pool?.forgetAgent(id);
       this.reused.delete(id);
       this.lastStatus.delete(id);
+      this.autoBlockTold.delete(id);
       this.editing.clear(id);
       this.extensions?.revokeAgent(id);
       o.ctx.emit('agents.removed', { agentId: id });
@@ -336,6 +349,7 @@ export class AgentsService {
       this.verification?.forget(s.id);
       this.reused.delete(s.id);
       this.lastStatus.delete(s.id);
+      this.autoBlockTold.delete(s.id);
       this.editing.clear(s.id);
       this.extensions?.revokeAgent(s.id);
       const safe = this.contractSafe(s);
@@ -878,6 +892,8 @@ export class AgentsService {
       return;
     }
     this.lastStatus.set(s.id, s.status);
+    // Its turn ended with an action Auto mode blocked (one the person has not heard about yet): it needs them.
+    const autoBlock = this.newAutoBlock(s, prev);
     // Flow: a wait for a running slot or for a person's answer ends (written when a second or more), another may begin.
     this.flowWaits.status(s, prev);
     // Its turn is over: did it push its work to a pull request opened before it (asked to fix that PR)? Then Review
@@ -893,7 +909,7 @@ export class AgentsService {
     if (s.status === 'stopped' && prev !== undefined) this.checkLeftovers(s);
     // Finished agents go to the Archived view (after this publish completes).
     if (s.status === 'done' && prev !== undefined) setTimeout(() => void this.archiveAgent(s.id, { reason: 'completed' }).catch((err) => o.ctx.log.warn('auto-archive failed', s.id, err)), 0);
-    this.updateAttention(prev === undefined ? undefined : s.status);
+    this.updateAttention(prev === undefined ? undefined : s.status, autoBlock);
     if (prev === undefined && s.status !== 'needs-permission' && s.status !== 'error') return;
     // A reviewer's turn ending is the review's business (ADR 0034): only its errors notify.
     const reviewerSpec = this.supervisor.spec(s.id);
@@ -901,8 +917,21 @@ export class AgentsService {
     // A cross-vendor reviewer's error hands the review to the builder's own CLI (ReviewerService.fallBack): no toast.
     if (reviewerSpec?.reviewOf !== undefined && providerOf(reviewerSpec) !== providerOf(this.supervisor.spec(reviewerSpec.reviewOf))) return;
     // With the gate on, "ready for review" fires when the gate ends (notifyGateEnded), not on the submit.
-    if (s.status === 'ready-for-review' && gateHolds) return;
-    this.notifyFor(s);
+    // A turn Auto mode stopped is told now, in place of that notice (the gate's own notice still follows).
+    if (s.status === 'ready-for-review' && gateHolds && !autoBlock) return;
+    this.notifyFor(s, autoBlock);
+  }
+
+  /**
+   * Whether this turn end is one Auto mode stopped that the person has not been told about: its turn ended
+   * (`waitsAfterAutoBlock`) with a block newer than the last one told. The first summary seen of an agent (oIDE
+   * started, an agent restored) only records its block: that turn ended before, and was told then.
+   */
+  private newAutoBlock(s: AgentSummary, prev: AgentStatus | undefined): boolean {
+    const id = s.autoBlocked?.last.toolUseId;
+    if (id === undefined || !waitsAfterAutoBlock(s) || this.autoBlockTold.get(s.id) === id) return false;
+    this.autoBlockTold.set(s.id, id);
+    return prev !== undefined;
   }
 
   /**
@@ -1003,7 +1032,7 @@ export class AgentsService {
    * agent just started to (`changed` is its new status), unless Do not disturb is on. Off in Settings
    * › Agents › Notifications clears the badge.
    */
-  updateAttention(changed?: AgentStatus): void {
+  updateAttention(changed?: AgentStatus, autoBlocked = false): void {
     const { o } = this;
     if (!o.platform.setAttention) return;
     const n = o.settings.get().agents.notifications;
@@ -1015,6 +1044,7 @@ export class AgentsService {
     const waits = (a: AgentSummary) =>
       AgentsService.WAITS_ON_USER.has(a.status) ||
       isOverBudget(a) ||
+      waitsAfterAutoBlock(a) ||
       (a.status === 'ready-for-review' && needsPerson(a) && !verifying(a)) ||
       ((a.verification?.state === 'failed' || a.verification?.state === 'checks-missing' || listHeld(a)) && (a.status === 'ready-for-review' || a.status === 'done'));
     // Agents held for one line alarm count once, and so do a project's runs that wait for its changed list.
@@ -1027,13 +1057,13 @@ export class AgentsService {
       return true;
     };
     const count = n.badge ? this.supervisor.list().filter((a) => waits(a) && once(a)).length : 0;
-    const flash = changed !== undefined && AgentsService.WAITS_ON_USER.has(changed) && !notificationsSnoozed(n);
+    const flash = changed !== undefined && (AgentsService.WAITS_ON_USER.has(changed) || autoBlocked) && !notificationsSnoozed(n);
     if (count === this.attentionCount && !flash) return;
     this.attentionCount = count;
     o.platform.setAttention(count, flash);
   }
 
-  private notifyFor(s: AgentSummary): void {
+  private notifyFor(s: AgentSummary, autoBlock = false): void {
     const n = this.o.settings.get().agents.notifications;
     // Do not disturb: in-app toasts still show, the desktop notification does not.
     const snoozed = notificationsSnoozed(n);
@@ -1041,6 +1071,15 @@ export class AgentsService {
       if (!snoozed) this.o.platform.notify(title, body, onClick);
     };
     const focus = () => showAgentFromNotification(this.o.ctx, s);
+    // Auto mode blocked an action and the agent ended its turn: it needs the person, like a permission prompt (same
+    // setting), in place of "ready for review" or "has a question". Open goes to the agent (an artifact's Agent panel).
+    if (autoBlock && s.autoBlocked) {
+      if (!n.needsPermission) return;
+      const what = autoBlockedText(s.autoBlocked);
+      this.o.ctx.emit('notify', { level: 'warning', message: `${s.title} stopped: ${what}`, agentId: s.id, kind: 'needs-permission' });
+      desktop(`${s.title} stopped`, what, focus);
+      return;
+    }
     if (s.status === 'needs-permission' && n.needsPermission) {
       const what = s.pendingPermission?.summary ?? 'a tool call';
       // An AskUserQuestion waits for answers, not a permission.
@@ -1683,6 +1722,7 @@ export class AgentsService {
     this.o.store.agents.remove(agentId);
     this.o.pool?.forgetAgent(agentId);
     this.lastStatus.delete(agentId);
+    this.autoBlockTold.delete(agentId);
     await this.checks?.forget(agentId);
     this.o.ctx.emit('agents.removed', { agentId });
   }

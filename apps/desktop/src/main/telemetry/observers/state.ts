@@ -75,6 +75,8 @@ export interface ObserverState {
   readonly archived: Map<string, ArchiveReason>;
   /** Mode per agent from its summaries, and the one before it (the summary may change before setMode returns). */
   readonly modes: Map<string, { now: PermissionMode; before?: PermissionMode }>;
+  /** The last Auto-mode block seen per agent (`autoBlocked.last.toolUseId`, '' for none), so each stop is reported once. */
+  readonly autoBlocked: Map<string, string>;
   /** Merge predictions already reported (agent + both commits), so re-opening the dialog counts once. */
   readonly predicted: Set<string>;
   /** Agents resolving merge conflicts oIDE sent them, and since when. */
@@ -99,6 +101,7 @@ export function createObserverState(): ObserverState {
     prChecks: new Map(),
     archived: new Map(),
     modes: new Map(),
+    autoBlocked: new Map(),
     predicted: new Set(),
     resolving: new Map(),
   };
