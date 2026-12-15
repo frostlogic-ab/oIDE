@@ -68,6 +68,7 @@ import type { TerminalService } from './terminals.js';
 import type { UpdaterService } from './updater.js';
 import { bundledChangelog, WhatsNewService } from './whats-new.js';
 import { WorktreePool } from './worktree-pool.js';
+import { OrphanSweep } from './orphan-sweep.js';
 import { WorktreePrewarmer } from './worktree-prewarm.js';
 
 /** ui_state key of the fingerprint an agent's work was last Verified on (VerificationService.verifiedStore). */
@@ -801,10 +802,12 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
       ctx.telemetry?.service.track('worktree_delete_retried_ok', { attempts: countBucket(e.attempts), source: 'queue' });
     },
     // Every tick, after the queue: archived agents' worktrees (After 7 days comes without a restart; a failed or
-    // interrupted delete is finished), then what a helper exit left in the worktree trash (queued folders skipped).
+    // interrupted delete is finished), then what a helper exit left in the worktree trash (queued folders skipped),
+    // then orphaned worktree folders no agent owns (ADR 0055; at most once an hour per project).
     sweep: async () => {
       await git.sweepArchived(Date.now(), { dueOnly: true });
       await treeDeleter.sweepTrash((p) => cleanup.find(p) !== undefined);
+      await orphans.sweep();
     },
     onGaveUp: (p) => ctx.emit('notify', { level: 'warning', message: `oIDE stopped trying to delete ${p}. Delete the folder yourself when no program is using it, or use Retry now in Settings › Diagnostics.` }),
     log: ctx.log,
@@ -864,6 +867,25 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     watch: platform.background ? (opts.watch ?? parcelWatch) : opts.watch,
     background: platform.background,
     ...(opts.gh ? { gh: opts.gh } : {}),
+  });
+  // Orphaned worktree folders in oIDE's worktree roots (ADR 0055): folder only, never a branch, through the same
+  // delete as an archive (the cleanup queue when it fails). Untrusted projects too: deleting a folder runs no code.
+  const orphans = new OrphanSweep({
+    leftovers: git.leftovers,
+    projects: () => projects.list(),
+    cleanup: () => settings.get().agents.cleanup,
+    archivedKeeps: (agentId, path) => {
+      const s = store.agents.get(agentId)?.summary;
+      if (!s?.archived) return true;
+      return !s.archived.worktreeRemoved && !!s.worktreePath && samePath(s.worktreePath, path);
+    },
+    inUse: (projectId, path) =>
+      agents.supervisor.list().some((a) => !!a.worktreePath && samePath(a.worktreePath, path)) || pool.paths(projectId).some((r) => samePath(r, path)),
+    queued: (path) => cleanup.find(path) !== undefined,
+    deleteFolder: (projectPath, path) => agents.deleteWorktreeFolder(projectPath, path, false),
+    prune: (projectPath) => worktrees.prune(projectPath),
+    swept: (r) => ctx.telemetry?.service.track('worktree_orphans_swept', { removed: countBucket(r.removed.length), unregistered: countBucket(r.unregistered), failed: countBucket(r.failed) }),
+    log: ctx.log,
   });
   // One CPU sampler for gate check runs and base runs (it compares counters between calls).
   const cpuLoad = opts.cpuLoad ?? cpuLoadSampler();
@@ -2338,6 +2360,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
       if (disposed) return;
       disposed = true;
       cleanupScheduler.stop();
+      orphans.stop();
       // Trash folders not deleted yet are swept at the next start.
       treeDeleter.dispose();
       // First: nothing starts while oIDE shuts down.

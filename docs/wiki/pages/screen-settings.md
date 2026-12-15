@@ -115,7 +115,13 @@ agent instead), *PR #N open* (a link to the PR), *Pushed; PR not checked* (gh mi
 and the branch is on `origin`; an amber line above the table says so), *Checked out elsewhere* (the main
 checkout or a worktree outside oIDE's folders), *Worktree locked*.
 
-Actions, all a person's click (nothing runs on its own):
+Under the buttons, one line says what oIDE removes **on its own** (`AUTO_SWEEP_LINE`): worktree folders no agent
+uses any more, in its worktree folders, with nothing uncommitted, no open pull request and no lock, at most once an
+hour, not while Clean up worktrees is Never; their branches stay. The same sentence ends the info tip. That is the
+[automatic orphan sweep](git-worktrees.md#the-automatic-orphan-sweep)
+([ADR 0055](../../adr/0055-sweep-orphaned-worktree-folders-automatically.md)); everything below is a person's.
+
+Actions, all a person's click (branches are never deleted on their own):
 
 - **Delete branch** (deletes the folder too, since git can't delete a checked-out branch). A merged, clean
   branch goes on the click; an unmerged one opens a danger dialog naming the commits that will be lost
