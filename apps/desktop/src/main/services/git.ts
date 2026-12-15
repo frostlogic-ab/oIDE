@@ -26,6 +26,7 @@ import {
   readPrConventions,
   mergeLocal as gitMergeLocal,
   mergeRefInto,
+  keepBothWouldResolve,
   mergeKeepingBothSides,
   type KeepBothResult,
   revertMerge as gitRevertMerge,
@@ -352,7 +353,7 @@ export interface BaseConflictPreflight {
   files: string[];
   binary: string[];
   submodules: string[];
-  /** What the branch lands on and the HEAD the prediction was made on (empty when not behind). */
+  /** What the branch lands on (also when not behind: the gate looks again when it moves) and the HEAD the prediction was made on (empty when not behind). */
   target?: { ref: string; sha: string };
   head?: string;
 }
@@ -1636,10 +1637,31 @@ export class GitService {
     const head = await git.revParse('HEAD');
     if (!head) throw new Error('HEAD could not be read');
     const none = { conflicts: false, files: [], binary: [], submodules: [] };
-    if (await git.test(['merge-base', '--is-ancestor', '--end-of-options', target.sha, head], { env: { GIT_OPTIONAL_LOCKS: '0' } })) return { behind: false, ...none };
+    if (await git.test(['merge-base', '--is-ancestor', '--end-of-options', target.sha, head], { env: { GIT_OPTIONAL_LOCKS: '0' } })) return { behind: false, ...none, target: { ref: target.ref, sha: target.sha } };
     const f = await this.mergeTree(git, head, target.sha);
     if (!f) throw new Error('git merge-tree could not predict the merge');
     return { behind: true, ...f, files: f.files.slice(0, 1000), target: { ref: target.ref, sha: target.sha }, head };
+  }
+
+  /**
+   * The head of what the agent's branch lands on now (`landsOn`), undefined when there is none. Cheap (two rev-parses):
+   * the gate compares it with the head its pass's pre-flight saw before it looks again (verification.md).
+   */
+  async landingSha(agentId: string): Promise<string | undefined> {
+    const a = this.o.agents.get(agentId);
+    const p = a && this.o.projects.get(a.projectId);
+    return a && p ? (await this.landsOn(a, p))?.sha : undefined;
+  }
+
+  /**
+   * Read-only: the pre-flight predicted conflicts (`pf`), and keeping both sides would resolve every one of them
+   * (Resolve conflicts where both sides only added lines on, no binary or submodule conflict, every hunk add/add:
+   * `keepBothWouldResolve`). The gate asks it while the checks run, so it never merges: landing keeps both later.
+   */
+  async preflightKeepsBoth(agentId: string, pf: BaseConflictPreflight): Promise<boolean> {
+    const a = this.o.agents.get(agentId);
+    if (!a?.worktreePath || !pf.target || !pf.head || !this.keepBothOn(a.projectId) || pf.binary.length || pf.submodules.length) return false;
+    return keepBothWouldResolve(a.worktreePath, pf.head, pf.target.sha);
   }
 
   /**
@@ -1660,9 +1682,20 @@ export class GitService {
         if (r === 'merged') return 'kept_both';
       }
     }
+    this.markPreflightConflicts(agentId, pf);
+    return 'needs_agent';
+  }
+
+  /**
+   * "Conflicts with main" (`baseConflict`) from the pre-flight's prediction `pf`, for the gate to send (`askToResolve`
+   * 'keep-current'). Nothing is merged: the gate calls it while the checks may still run on the worktree.
+   */
+  markPreflightConflicts(agentId: string, pf: BaseConflictPreflight): void {
+    const a = this.o.agents.get(agentId);
+    const target = pf.target;
+    if (!a || !target) throw new Error('nothing to mark');
     this.o.agents.setBaseConflict?.(agentId, { target: target.ref, targetSha: target.sha, files: pf.files.slice(0, 1000), binary: pf.binary, submodules: pf.submodules, at: Date.now() });
     this.noteConflicts(a.projectId, pf.files, false);
-    return 'needs_agent';
   }
 
   /**

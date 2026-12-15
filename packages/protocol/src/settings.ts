@@ -528,6 +528,11 @@ export const Settings = z.object({
      * CLI and account, as before; `round_robin` the next member after the last one used that the governor does
      * not hold; `least_usage` the member whose tightest plan window is the least used. Members whose account
      * was removed or whose CLI is not found are skipped; with none left (or no pool) Spawn's default is used.
+     *
+     * `gateReserve` (ADR 0039 amendment 2026-12-14): while builders that take a running slot are idle and their gate is
+     * checking (not waiting for a machine retry or a person's accept of the checks list), the reviewer is on and Max
+     * running is 3 or more, Autopilot keeps up to this many running slots free for the gate's next turn (the reviewer,
+     * or the builder's fix). 0 turns it off. Never more than Max running: it only holds starts back.
      */
     autopilot: z
       .object({
@@ -541,8 +546,9 @@ export const Settings = z.object({
         fixMain: z.record(Id, z.boolean()).default({}),
         pool: AutopilotPool.optional(),
         pick: AutopilotPick.default('spawn_default'),
+        gateReserve: z.number().int().min(0).max(4).default(1),
       })
-      .default({ usageCeiling: 0.8, startsPerDay: 20, reviewWip: 5, holdWhileMainFails: true, maxTokens: 2_000_000, maxHours: 3, budgetHandStarted: false, fixMain: {}, pick: 'spawn_default' }),
+      .default({ usageCeiling: 0.8, startsPerDay: 20, reviewWip: 5, holdWhileMainFails: true, maxTokens: 2_000_000, maxHours: 3, budgetHandStarted: false, fixMain: {}, pick: 'spawn_default', gateReserve: 1 }),
   }),
   techniques: z.array(Technique).default([]),
   /** Settings › Claude Code › Accounts: extra Claude Code sign-ins, each its own CLAUDE_CONFIG_DIR (ADR 0021). */
