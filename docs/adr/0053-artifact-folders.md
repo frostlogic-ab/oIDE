@@ -33,6 +33,7 @@ folders the teammate never made.
   past depth 8.
 - **Deleting a folder never deletes artifacts.** In one transaction its artifacts and subfolders move to its
   parent (the root for a top-level folder); a subfolder whose name is taken there gets ` 2`, ` 3`, ….
+  *Superseded by the amendment of 2026-12-15: deleting a folder deletes what is in it.*
 - **Contract**: `artifacts.folders` → `{ folders, placement: Record<artifactId, folderId> }`,
   `artifacts.folderCreate`, `artifacts.folderRename`, `artifacts.folderMove`, `artifacts.folderDelete` and
   `artifacts.place { ids (≤ 500), folderId | null, via? }`. Each change sends `artifacts.changed { change: 'folders' }`.
@@ -67,3 +68,31 @@ and the person files it by hand.
 - Artifact agents still create no artifacts (ADR 0017): the inheritance is in place for them, but `create` still
   refuses them today. Whether a design or doc conversation may create artifacts is a separate decision.
 - Telemetry: `agent_artifact_filed { how: named | inherited, made_folders }`. Never a path, a name or an id.
+
+## Amendment (2026-12-15): deleting a folder deletes what is in it
+
+The person decided that deleting a folder should delete what is in it, not move it up. This replaces the "Deleting
+a folder never deletes artifacts" rule above, on every path (the folder's menu and a bulk Delete… of selected items).
+
+- **What goes**: the folder, every folder under it, and every artifact placed in any of them, **in every project**,
+  not only what the screen's project, kind or search filters show. Folders are library-wide, so their contents are too.
+- **Preflight**: `artifacts.folderContents { id }` → `{ artifacts, folders, repoArtifacts, titles (first 10), busy:
+  [{ id, title, reason }] }`, counted over the whole subtree. The confirmation says exactly what goes, because it cannot
+  be undone: the counts, the first titles, and how many are repo artifacts whose removal waits in Source Control.
+- **Busy refuses the lot**: while any artifact in the subtree is being retrieved or one of its agents is on a turn (the
+  rule of `artifacts.move`), `artifacts.folderDelete` refuses with `busy` and deletes nothing. The dialog disables its
+  button and lists them with why.
+- **Each artifact goes as a single Delete does** (`ArtifactStore.delete`: versions, pins and uses go; its artifact agent
+  is stopped and archived; a repo artifact's folder removal waits in Source Control until the person commits it).
+  Then the folders go, deepest first.
+- **Partial failure**: if an artifact fails, the ones already deleted stay deleted (they are gone from disk), and every
+  folder that still holds something is kept, so nothing is left without a folder. `artifacts.folderDelete` returns
+  `{ deletedArtifacts, deletedFolders, failed: [{ id, title, reason }] }` and sends `artifacts.changed` (`deleted` per
+  artifact, `folders` once).
+- **The move-up path is removed** from `ArtifactFoldersRepo` (nothing else used it); `subtree` and `deleteEmpty` take
+  its place.
+- **Telemetry**: `artifact_folder_deleted { artifacts, subfolders, failed }`: count buckets of what went with it and
+  whether an artifact failed. Never names, titles, ids or reasons.
+
+Consequence: a folder is no longer a safe thing to delete for tidying up. The confirmation, which counts the whole
+subtree in every project and names what goes, is what keeps that from surprising anyone.
