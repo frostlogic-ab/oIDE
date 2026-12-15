@@ -391,7 +391,7 @@ export function AgentsSection({ settings }: { settings: Settings }) {
       </Row>
       <Row
         title="After a fix, rerun only the checks that failed"
-        desc="When an agent submits again after its checks failed, oIDE runs only the checks that failed. The others keep their pass and show as not run again. The whole list runs when the checks list, the setup or a lockfile changed, the agent merged main, or the last round was a review. The full list always runs before work lands."
+        desc="When an agent submits again after its checks failed, oIDE runs only the checks that failed; the whole list runs if it merged main. After a review or a conflict round, oIDE runs only what the change since the checks last passed affects: a docs-only change runs only the checks that read docs, and a check that declares related files runs on the changed files only. The others keep their pass. The whole list runs when the checks list, the setup or a lockfile changed (after a review or conflicts, a config file too). The full list always runs before work lands."
       >
         {({ titleId, descId }) => (
           <Toggle
@@ -515,6 +515,16 @@ export function AgentsSection({ settings }: { settings: Settings }) {
         suffix="agents"
         validate={(n) => (n < 1 || n > 50 ? 'Choose between 1 and 50' : undefined)}
         onSave={(n) => void savePatch({ agents: { autopilot: { reviewWip: n } } })}
+      />
+      <NumberSetting
+        title="Keep running slots free for work being verified"
+        desc="While work waits for its checks with the reviewer on, Autopilot keeps this many running slots free, so the reviewer or the agent's fix starts at once instead of waiting behind a new card. Only with Max running 3 or more; 0 turns it off. A busy board runs one agent fewer: raise Max running by one to keep the same number."
+        value={a.autopilot?.gateReserve ?? 1}
+        min={0}
+        max={4}
+        suffix="slots"
+        validate={(n) => (n < 0 || n > 4 ? 'Choose between 0 and 4' : undefined)}
+        onSave={(n) => void savePatch({ agents: { autopilot: { gateReserve: n } } })}
       />
       <Row
         title="Hold starts while main fails a check"

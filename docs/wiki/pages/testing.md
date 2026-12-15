@@ -162,6 +162,12 @@ The whole services layer of `apps/desktop/src/main` runs in plain Node, no Elect
 `Platform.cliPathOverride`. Test files import the protocol by relative path (the root has no
 `node_modules/@oide`).
 
+After a remove, an archive or a pool drop, assert that a worktree folder went with `await deleted(h, path)`, never
+`expect(existsSync(path)).toBe(false)` at once: on Windows a folder can still be held for a moment after the call
+returns, and oIDE then queues the delete and retries it in the background ([git-worktrees](git-worktrees.md)). The
+helper waits, runs the queue's retry (or the cleanup tick for a `wtcleanup:` intent) every half second, and still fails
+after 30 s when the folder would stay for good; `worktree-cleanup-durable.test.ts` checks both with a stubbed delete.
+
 Nothing in a unit test may load the `electron` package unmocked: outside Electron its `index.js`
 downloads the binary when `node_modules/electron/dist` is missing (a fresh worktree), and two workers
 doing it at once fail with os error 183. `confirmNative` answers Cancel in plain Node before importing
@@ -435,7 +441,7 @@ exercised end to end.
 | `video-export-fail` | The same agent (`[fake-scenario:video-export-fail]` in its brief) when it cannot voice the video: `video_export_finish { ok: false, reason: "Couldn't download the voice model: no network." }` on every turn |
 | `reviewer-until-fixed` | a reviewer (`[fake-reviewer:reviewer-until-fixed]`): `review_diff`, then `submit_verdict` fail with a blocker until `review-fixed.txt` is in its worktree, pass after |
 | `reviewer-two-findings` | a reviewer (`[fake-reviewer:reviewer-two-findings]`): like `reviewer-until-fixed`, but fails with two findings (a major one on the first changed line, a blocker on the change as a whole): the gate's [follow-up review](verification.md#starting-a-review) quotes both |
-| `reviewer-criteria` | a reviewer (`[fake-reviewer:reviewer-criteria]`): `review_diff`, a `submit_verdict` that answers all but the last acceptance criterion (refused), then one answering each, the last unmet with a note, until `review-fixed.txt` is in its worktree (then all met) |
+| `reviewer-criteria` | a reviewer (`[fake-reviewer:reviewer-criteria]`): `review_diff`, a `submit_verdict` that answers all but the last acceptance criterion (refused), then one answering each, the last unmet with a note, until `review-fixed.txt` is in its worktree (then all met); `[fake-linger:<ms>]` in its first message keeps it going that long after its verdict |
 | any + `/compact` | compacting status, `compact_boundary`, local-command stdout, result `local_command:"compact"` |
 
 A user message containing `[fake-scenario:<name>]` runs that scenario for its turn, whatever the list says

@@ -159,3 +159,34 @@ export async function filesToRerun(worktree: string, report: string): Promise<st
 export function rerunCommand(template: string, file: string): string {
   return template.split(RERUN_FILES_PLACEHOLDER).join(file);
 }
+
+/** At most this many changed files go into one `relatedFiles.command`, and its line at most this long; more runs the whole check. */
+export const MAX_RELATED_FILES = 200;
+export const MAX_RELATED_LINE = 6000;
+
+/**
+ * The changed files a `relatedFiles.command` (`template`) runs on, from `files` (repository-relative, `/`): those that still
+ * exist as files in the worktree (a deleted one is dropped). Undefined, and the whole check runs, when none is left, more
+ * than `MAX_RELATED_FILES`, any of them is not a plain path (it goes into a shell line), or the line would be too long
+ * (cmd.exe takes about 8000 characters).
+ */
+export async function relatedFilesOf(worktree: string, files: readonly string[], template: string): Promise<string[] | undefined> {
+  const out: string[] = [];
+  for (const f of files) {
+    if (!f || f.length > PROJECT_CHECK_LIMITS.maxRerunFile || !SAFE_FILE.test(f)) return undefined;
+    try {
+      if (!(await stat(resolve(worktree, f))).isFile()) continue;
+    } catch {
+      continue;
+    }
+    if (!out.includes(f)) out.push(f);
+    if (out.length > MAX_RELATED_FILES) return undefined;
+  }
+  if (!out.length || relatedCommand(template, out).length > MAX_RELATED_LINE) return undefined;
+  return out;
+}
+
+/** `relatedFiles.command` for these files, space-separated (plain paths: no quoting needed). */
+export function relatedCommand(template: string, files: readonly string[]): string {
+  return template.split(RERUN_FILES_PLACEHOLDER).join(files.join(' '));
+}
