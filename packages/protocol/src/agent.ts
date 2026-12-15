@@ -1196,10 +1196,24 @@ export const ChecksRun = z.object({
    * `done` with failures that look like the machine, not the code (wiki verification.md › Overloaded
    * machine): `timeout` a check hit its own timeout, `slow` it took more than twice its typical time, and
    * `load-errors` every failure is a timeout, EPERM/EBUSY or a worker that could not start. Never set
-   * when any failed check shows an assertion failure. The gate retries such a run later instead of
+   * when any failed check shows an assertion failure. `setup`: the dependencies oIDE installed again before the checks
+   * (`setup` below) could not be installed, so no check ran. The gate retries such a run later instead of
    * sending it to the builder.
    */
-  environment: z.enum(['timeout', 'slow', 'load-errors']).optional(),
+  environment: z.enum(['timeout', 'slow', 'load-errors', 'setup']).optional(),
+  /**
+   * oIDE ran the worktree's setup before the checks (wiki verification.md › Dependencies before checks): `lockfile` the
+   * setup command or the lockfiles changed since the worktree's dependencies were installed (a merge of main, say),
+   * `modules` its `node_modules` is gone. Its output: `checks.setupOutput`. Unset when no setup ran in this run.
+   */
+  setup: z
+    .object({
+      why: z.enum(['lockfile', 'modules']),
+      status: z.enum(['running', 'passed', 'failed', 'timed-out', 'cancelled']),
+      exitCode: z.number().int().optional(),
+      durationMs: z.number().int().nonnegative().optional(),
+    })
+    .optional(),
   /**
    * Set when the gate checked this work together with other submissions (ADR 0050, gate batches): the rows above are
    * the batch's, run once on a tree that stacks every member's pinned commit onto what they land on. `members`: the

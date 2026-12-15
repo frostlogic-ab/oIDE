@@ -19,6 +19,7 @@ import { titleFromGoal } from './agent-starter.js';
 import { assertArtifactConversationRoom, liveArtifactAgents } from './artifact-agent.js';
 import { copyAttachments, validateAttachments } from './attachments.js';
 import { setupKeyAt } from './default-setup.js';
+import { noteSetupRecord } from './setup-record.js';
 import type { AccountsService } from './accounts.js';
 import type { ChecksService } from './checks.js';
 import type { VerificationService } from './verification.js';
@@ -429,11 +430,11 @@ export class AgentsService {
           note?.noteSetup(agentId, retryIn ? 'running' : 'failed');
           return { ...r, ...(retryIn ? { retryIn } : {}) };
         }
-        if (note) {
-          const p = o.projects.get(spec.projectId);
-          const key = p?.trusted ? await deps.effective(p.path).then((eff) => setupKeyAt(path, 'HEAD', eff)).catch(() => UNKNOWN_SETUP_KEY) : undefined;
-          note.noteSetup(agentId, 'done', key);
-        }
+        const p = note || r.ran ? o.projects.get(spec.projectId) : undefined;
+        const key = p?.trusted ? await deps.effective(p.path).then((eff) => setupKeyAt(path, 'HEAD', eff)).catch(() => UNKNOWN_SETUP_KEY) : undefined;
+        note?.noteSetup(agentId, 'done', key);
+        // What the gate's checks compare with: a merge that changes the lockfile installs again first (checks.ts).
+        if (r.ran && key && key !== UNKNOWN_SETUP_KEY) noteSetupRecord(o.store.ui.kv, agentId, { path, key, modules: existsSync(join(path, 'node_modules')) });
         return r;
       },
       remove: async ({ agentId, path, projectId, branch, deleteBranch }) => {

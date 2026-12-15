@@ -565,6 +565,8 @@ export const Commands = {
   /** The last 64 KB of one check's output (ANSI codes stripped): plain text, never HTML. */
   // `first`: the first try's output when the gate ran the check a second time (`ChecksRunCheck.firstTry`).
   'checks.output': cmd(z.object({ agentId: Id, checkId: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_-]{0,39}$/) }), z.object({ text: z.string(), truncated: z.boolean(), first: z.object({ text: z.string(), truncated: z.boolean() }).optional() })),
+  /** The last 64 KB of the setup oIDE ran before the checks (`ChecksRun.setup`): plain text, never HTML. */
+  'checks.setupOutput': cmd(z.object({ agentId: Id }), z.object({ text: z.string(), truncated: z.boolean() })),
   /** Whether the worktree changed since the last run (tracked edits and untracked files count). */
   'checks.changed': cmd(z.object({ agentId: Id }), z.object({ changed: z.boolean() })),
   /** The verification gate (ADR 0036): whether the worktree changed since the agent was Verified ("Changed since verified"). */

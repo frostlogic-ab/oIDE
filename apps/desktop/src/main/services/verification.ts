@@ -115,6 +115,7 @@ const ENV_WHY: Record<'cancelled' | 'batch-unanswered' | NonNullable<ChecksRun['
   slow: 'took more than twice their usual time',
   'batch-unanswered': 'gave no answer when oIDE checked this work together with other submissions',
   'load-errors': 'failed only with timeouts, locked files or test workers that could not start',
+  setup: 'could not start: installing the dependencies again first (the lockfile changed) failed',
 };
 
 /** What started a gate: a submit, a change to Verified work, or a restart in the middle of checks. */
@@ -1352,7 +1353,8 @@ export class VerificationService {
       if (failed.length) g.failedChecks = failed.map((c) => c.id.slice(0, 100)).slice(0, 20);
       // Checked together with other submissions (ADR 0050): those rows are never this member's own failure.
       if (run.batch && (run.environment || failed.length)) return this.afterBatch(g, token, run.batch, failed, run.fingerprint);
-      if (failed.length && run.environment) return this.retryLater(g, run.environment);
+      // A failed setup before the checks (`setup`) ran no check at all: the machine too, never the builder's.
+      if (run.environment && (failed.length || run.environment === 'setup')) return this.retryLater(g, run.environment);
       g.envRetries = 0;
       if (failed.length) {
         g.checks = 'failed';

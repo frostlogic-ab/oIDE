@@ -164,6 +164,28 @@ Then:
 - On submit: with `agents.verification.checks` on (default; Settings › Agents), a run (trigger
   `submit`) starts as soon as the agent stops working on the turn where it called `submit_for_review`.
 
+### Dependencies before checks
+
+oIDE reinstalls an agent worktree's dependencies before its checks when the lockfile changed since its setup ran.
+An agent's worktree installs its dependencies once, when it is made ([agent setup](agent-supervisor.md)); a merge of
+main (oIDE's own "Merge origin/main into …" or the agent's) can add a dependency and change `pnpm-lock.yaml`, and the
+stale `node_modules` then fails the checks for nothing to do with the branch (TS2307 Cannot find module).
+
+- When the agent's setup finishes, `agents.ts` records the key it installed for (`setupKeyAt(path, 'HEAD', …)`: the
+  setup command and the committed lockfiles' blob ids) and whether it left a `node_modules`, in local state
+  (`setup-record.ts`, `agentSetupKey:<agentId>`; it outlives a restart, deleted with the agent's run state).
+- Each check run (`execute`, in its slot and after the usual machine wait) first reads the worktree's key now
+  (`setupKeyOfWorktree`: the same format, the lockfiles in the working tree through `git hash-object`). When it differs
+  from the record (or there is none, or it is for another folder), or the recorded `node_modules` is gone, the
+  worktree setup (`.oide/setup`, else the lockfile install, with `OIDE_SETUP=1` and the 30 min setup timeout) runs
+  before the checks, shown as the run's `setup` step ("Updating dependencies (lockfile changed)", its output through
+  `checks.setupOutput`). Passed: the new key is recorded, the checks run. Failed, timed out or stopped: no check runs
+  and the run ends `environment: 'setup'`, which the gate retries later like a run cut short by the machine and never
+  sends to the builder.
+- Nothing runs when the project needs no setup in that worktree (no `.oide/setup` and no lockfile, or
+  `installDependencies: false`), when the key cannot be read, or in an untrusted project (no checks run there). The
+  agent's own commands in its worktree are left alone. Tests: `checks-setup.test.ts` (a real worktree and merge).
+
 ### Flaky checks: one rerun before a send-back
 
 A run the [verification gate](#the-verification-gate) starts (`ChecksService.run(id, 'submit',
@@ -418,7 +440,8 @@ up on all of them.
 
 `checks.forProject { projectId }` → `{ checks, trusted, accepted, hash, exists, errors }`,
 `checks.accept { projectId, hash }`, `checks.save { projectId, checks }`, `checks.run { agentId }`,
-`checks.cancel { agentId }`, `checks.output { agentId, checkId }`, `checks.changed { agentId }`.
+`checks.cancel { agentId }`, `checks.output { agentId, checkId }`, `checks.setupOutput { agentId }` (the
+[setup before the checks](#dependencies-before-checks)), `checks.changed { agentId }`.
 
 ### Out of scope (later gate cards)
 

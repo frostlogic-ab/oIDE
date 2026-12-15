@@ -13,7 +13,9 @@ import type { CheckedTree } from './checked-trees.js';
 import { typicalSetup } from './setup-times.js';
 import { isDocFile, readsDocs, type DeltaSince, type RunPoint, type WholeListWhy } from './checks-carry.js';
 import { CHECK_OUTPUT_MAX_BYTES, CPU_THRESHOLD, MACHINE_POLL_MS, MAX_MACHINE_WAIT_MS, removeReport, runCheckCommand, runCheckFiles, runRelatedFiles, tailBytes } from './check-run.js';
-import { defaultInstall, type DefaultInstall } from './default-setup.js';
+import { AGENT_SETUP_TIMEOUT_MS } from './agent-setup.js';
+import { SETUP_ENV, defaultInstall, setupCommandOfKey, setupKeyOfWorktree, type DefaultInstall } from './default-setup.js';
+import { forgetSetupRecord, noteSetupRecord, setupRecordOf } from './setup-record.js';
 import type { GateBatchPlan } from './gate-batch-plan.js';
 
 /**
@@ -70,6 +72,11 @@ import type { GateBatchPlan } from './gate-batch-plan.js';
  *   batch already passed with this list and setup (`passedBefore`; main fixers never) does not run: it ends `done` with
  *   those rows, each output saying so. That is the landing queue's recheck of work with main merged in, when main is
  *   what the batch stacked it onto.
+ * - Dependencies before checks (wiki verification.md): an agent's worktree installs its dependencies once, when it is
+ *   made. A run first compares the key its setup last ran for (setup-record.ts) with the worktree's key now (the setup
+ *   command and its lockfiles, `setupKeyOfWorktree`): a merge of main that changed the lockfile, or `node_modules` gone,
+ *   runs the setup again first, in the same slot (`ChecksRun.setup`). A setup that fails ends the run `environment`
+ *   (`setup`): no check ran, and the gate retries it later instead of sending it to the builder.
  * - Fix rounds (wiki verification.md › Fix rounds): a gate run after a check-failure send-back (`onlyFailed`) runs only
  *   the checks that did not pass in the agent's last gate run alone, when that run used this same list and nothing that
  *   prepares a check changed since (`carryOf`, checks-carry.ts: setup, checks.json and lockfiles; no merge commit; the
@@ -130,6 +137,7 @@ export interface ChecksServiceOptions {
     fast_first?: 'ended' | 'passed';
     delta?: 'prose' | 'code';
     related_files?: ReturnType<typeof countBucket>;
+    setup?: 'passed' | 'failed' | 'cancelled';
   }) => void;
   /** Queued runs wait because the project's list changed and is not accepted: once per project and list. */
   onAcceptNeeded?: (projectId: string, agentId: string) => void;
@@ -1289,7 +1297,7 @@ export class ChecksService {
     e.waitedBefore = e.waitedMs ?? 0;
     // A fresh wait: the machine wait and `waited_ms` count from here.
     e.queuedAt = this.now();
-    const { fastOnly: _f, finishedAt: _fin, fingerprint: _fp, environment: _env, waitedMs: _w, ...rest } = e.run;
+    const { fastOnly: _f, finishedAt: _fin, fingerprint: _fp, environment: _env, waitedMs: _w, setup: _s, ...rest } = e.run;
     e.run = { ...rest, state: 'queued', pre: e.run.checks.slice(0, 20), checks: pendingChecks(list.checks) };
     this.publish(e);
     if (!this.queue.includes(e.agentId)) this.queue.unshift(e.agentId);
@@ -1585,7 +1593,7 @@ export class ChecksService {
       }
     }
     this.lastList.set(agentId, plan.list);
-    const { waiting: _waiting, waitingUntil: _until, pre: _pre, fastOnly: _fastOnly, ...queued } = e.run;
+    const { waiting: _waiting, waitingUntil: _until, pre: _pre, fastOnly: _fastOnly, setup: _setup, ...queued } = e.run;
     e.run = {
       ...queued,
       state: 'running',
@@ -1602,6 +1610,12 @@ export class ChecksService {
     if (carried) await Promise.all(plan.checks.filter((c) => !carried.has(c.id)).map((c) => this.removeOutput(agentId, c.id)));
     else await rm(dir, { recursive: true, force: true }).catch(() => undefined);
     await mkdir(dir, { recursive: true });
+    // Dependencies before checks: a lockfile changed since the worktree's setup ran (a merge of main) installs again first.
+    if ((await this.dependencies(e, plan)) === 'failed') {
+      e.fastRunning = false;
+      if (!ctrl.signal.aborted) e.run = { ...e.run, environment: 'setup' };
+      return this.finish(e, ctrl.signal.aborted);
+    }
     // A report left by an earlier run must never name this run's failures: remove it first. One that
     // cannot be removed is not read.
     const reports = new Set<number>();
@@ -1655,6 +1669,45 @@ export class ChecksService {
     }
     e.fastRunning = false;
     this.finish(e, ctrl.signal.aborted);
+  }
+
+  /**
+   * Dependencies before checks (wiki verification.md): the worktree's setup (`.oide/setup`, else the lockfile install)
+   * runs again when the key it last ran for (setup-record.ts) differs from the worktree's key now, or the `node_modules`
+   * it made is gone. Nothing when the project needs no setup here (no `.oide/setup` and no lockfile, or the install
+   * turned off) or the key cannot be read. `failed`: it failed, timed out or was stopped; the checks do not run.
+   */
+  private async dependencies(e: Entry, plan: Plan): Promise<'ok' | 'failed'> {
+    const p = this.o.projects.get(plan.projectId);
+    if (!p?.trusted) return 'ok';
+    let key: string | undefined;
+    try {
+      const eff = await this.o.settings.forProject(p.path, { trusted: true });
+      key = await setupKeyOfWorktree(plan.cwd, { ...(eff.setup ? { setup: eff.setup } : {}), installDependencies: eff.installDependencies !== false });
+    } catch (err) {
+      this.o.log?.debug('checks: the setup key could not be read, no setup before the checks', e.agentId, err instanceof Error ? err.name : 'error');
+      return 'ok';
+    }
+    if (!key || e.ctrl.signal.aborted) return 'ok';
+    const modules = () => existsSync(join(plan.cwd, 'node_modules'));
+    const rec = setupRecordOf(this.o.kv, e.agentId);
+    const same = !!rec && rec.key === key && samePath(rec.path, plan.cwd);
+    if (same && (!rec.modules || modules())) return 'ok';
+    const why = same ? ('modules' as const) : ('lockfile' as const);
+    this.o.log?.debug('checks: installing the dependencies again before the checks', { agent: e.agentId, why });
+    e.run = { ...e.run, setup: { why, status: 'running' } };
+    this.publish(e);
+    const r = await runCheckCommand(this.runCommand, plan.cwd, setupCommandOfKey(key), AGENT_SETUP_TIMEOUT_MS / 1000, e.ctrl.signal, { env: SETUP_ENV });
+    await writeFile(this.setupOutputFile(e.agentId), r.output, 'utf8').catch(() => undefined);
+    // A fix round keeps the output folder: an earlier setup's marker must not stay.
+    await rm(this.setupTruncatedMarker(e.agentId), { force: true }).catch(() => undefined);
+    if (r.truncated) await writeFile(this.setupTruncatedMarker(e.agentId), '', 'utf8').catch(() => undefined);
+    const status = r.status === 'passed' || r.status === 'failed' || r.status === 'timed-out' ? r.status : 'cancelled';
+    e.run = { ...e.run, setup: { why, status, durationMs: r.durationMs, ...(r.exitCode !== undefined ? { exitCode: r.exitCode } : {}) } };
+    this.publish(e);
+    if (status !== 'passed') return 'failed';
+    noteSetupRecord(this.o.kv, e.agentId, { path: plan.cwd, key, modules: modules() });
+    return 'ok';
   }
 
   /**
@@ -1863,6 +1916,7 @@ export class ChecksService {
         ...(e.run.fastOnly ? { fast_first: 'ended' as const } : e.fastPassed ? { fast_first: 'passed' as const } : {}),
         ...(delta ? { delta } : {}),
         ...(relatedCount ? { related_files: countBucket(relatedCount) } : {}),
+        ...(e.run.setup ? { setup: e.run.setup.status === 'passed' ? ('passed' as const) : e.run.setup.status === 'running' || e.run.setup.status === 'cancelled' ? ('cancelled' as const) : ('failed' as const) } : {}),
       });
     } catch {}
     if (flaky) {
@@ -1975,6 +2029,7 @@ export class ChecksService {
     this.lastList.delete(agentId);
     this.lastHead.delete(agentId);
     this.told.delete(agentId);
+    forgetSetupRecord(this.o.kv, agentId);
     if (e) await e.done;
     await rm(this.outputDir(agentId), { recursive: true, force: true }).catch(() => undefined);
   }
@@ -2012,6 +2067,25 @@ export class ChecksService {
 
   private truncatedMarker(agentId: string, checkId: string, attempt?: 'first'): string {
     return join(this.outputDir(agentId), `check-${safeSegment(checkId)}${attempt ? '.first' : ''}.truncated`);
+  }
+
+  private setupOutputFile(agentId: string): string {
+    return join(this.outputDir(agentId), 'setup.log');
+  }
+
+  private setupTruncatedMarker(agentId: string): string {
+    return join(this.outputDir(agentId), 'setup.truncated');
+  }
+
+  /** The output of the setup oIDE ran before the agent's last run's checks (`ChecksRun.setup`; empty when none). */
+  async setupOutput(agentId: string): Promise<{ text: string; truncated: boolean }> {
+    if (!this.o.agents.get(agentId)) throw new IpcError('Unknown agent', 'not_found');
+    try {
+      const text = await readFile(this.setupOutputFile(agentId), 'utf8');
+      return { ...tailBytes(text), truncated: existsSync(this.setupTruncatedMarker(agentId)) || Buffer.byteLength(text) > CHECK_OUTPUT_MAX_BYTES };
+    } catch {
+      return { text: '', truncated: false };
+    }
   }
 
   /**

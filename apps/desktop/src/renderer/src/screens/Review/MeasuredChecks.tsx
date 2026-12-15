@@ -129,12 +129,17 @@ export function MeasuredChecks({ agent }: { agent: AgentSummary }) {
             ))}
           <GateBatchNote agent={agent} run={run} />
           {run.state === 'cancelled' && <span className={NOTE}>This run was cancelled.</span>}
-          {run.state === 'done' && run.environment && (
+          {run.state === 'done' && run.environment === 'setup' ? (
+            <span className={NOTE}>
+              oIDE could not install this worktree's dependencies again before the checks, so none ran. That looks like the machine, not the code: the gate runs them again later.
+            </span>
+          ) : run.state === 'done' && run.environment && (
             <span className={NOTE}>
               These failures look like an overloaded machine, not the code ({run.environment === 'timeout' ? 'a check hit its timeout' : run.environment === 'slow' ? 'it took more than twice its usual time' : 'only timeouts, locked files or test workers that could not start'}).
             </span>
           )}
           <ul className="list-none m-0 p-0 flex flex-col gap-2" aria-label="Checks oIDE ran">
+            {run.setup && <RunRow key={`${run.startedAt}-setup`} agentId={agent.id} check={setupRow(run.setup)} load={() => oide.invoke('checks.setupOutput', { agentId: agent.id })} />}
             {run.checks.map((c) => (
               <RunRow key={`${run.startedAt}-${c.id}`} agentId={agent.id} check={c} />
             ))}
@@ -234,6 +239,17 @@ function StatusIcon({ status }: { status: ChecksRunCheck['status'] }) {
 
 type Output = { text: string; truncated: boolean };
 
+/** Dependencies before checks: the setup oIDE ran first, shown as a row above the checks. */
+function setupRow(s: NonNullable<ChecksRun['setup']>): ChecksRunCheck {
+  return {
+    id: 'setup',
+    name: s.why === 'modules' ? 'Updating dependencies (node_modules missing)' : 'Updating dependencies (lockfile changed)',
+    status: s.status,
+    ...(s.exitCode !== undefined ? { exitCode: s.exitCode } : {}),
+    ...(s.durationMs !== undefined ? { durationMs: s.durationMs } : {}),
+  };
+}
+
 /**
  * What the gate's rerun of a failed check showed ("Failed, then passed on a rerun"), when it ran one;
  * a rerun of only the failing test files says how many ("Failed, then its 3 failing files passed on their own").
@@ -264,7 +280,7 @@ function carriedNote(c: NonNullable<ChecksRunCheck['carried']>): string {
  * fix round carried says "Passed in round N, not run again" beside that run's duration, and its output is that run's. A
  * check that ran only its related tests on a recheck after main was merged in says "14 related files (main merged in)".
  */
-function RunRow({ agentId, check: c }: { agentId: string; check: ChecksRunCheck }) {
+function RunRow({ agentId, check: c, load }: { agentId: string; check: ChecksRunCheck; load?: () => Promise<Output> }) {
   const [output, setOutput] = useState<{ state: 'loading' } | { state: 'error'; message: string } | ({ state: 'ok'; first?: Output } & Output) | null>(null);
   const finished = checkFinished(c);
   const detail = [
@@ -278,7 +294,7 @@ function RunRow({ agentId, check: c }: { agentId: string; check: ChecksRunCheck 
   // pass (on its own line, so the name keeps its room).
   const carried = c.carried ? [carriedNote(c.carried), ...(c.durationMs !== undefined ? [formatDuration(c.durationMs)] : [])].join(' · ') : undefined;
   const related = c.related?.why === 'delta' ? `Ran only on the ${c.related.files} file${c.related.files === 1 ? '' : 's'} changed since the checks last passed` : undefined;
-  const outputId = `check-output-${agentId}-${c.id}`;
+  const outputId = `check-output-${agentId}-${load ? 'setup-step' : c.id}`;
 
   const toggle = async () => {
     if (output) {
@@ -287,7 +303,7 @@ function RunRow({ agentId, check: c }: { agentId: string; check: ChecksRunCheck 
     }
     setOutput({ state: 'loading' });
     try {
-      const r = await oide.invoke('checks.output', { agentId, checkId: c.id });
+      const r: Output & { first?: Output } = load ? await load() : await oide.invoke('checks.output', { agentId, checkId: c.id });
       setOutput({ state: 'ok', text: r.text, truncated: r.truncated, ...(r.first ? { first: r.first } : {}) });
     } catch (err) {
       setOutput({ state: 'error', message: ipcErrorMessage(err) });

@@ -154,6 +154,19 @@ describe('VerificationService: overloaded machine (retries that are not a round)
     expect(h.ver()).toMatchObject({ state: 'fixing', round: 1 });
   });
 
+  it('a setup that failed before the checks (`setup`: no check ran) is retried later, never sent to the builder', async () => {
+    const h = harness();
+    h.results('a1', { checks: [{ id: 'test', name: 'pnpm test', status: 'cancelled' }], environment: 'setup' }, { checks: PASSED });
+    await h.submit('a1');
+    expect(h.sent).toEqual([]);
+    expect(h.ver()).toMatchObject({ state: 'checking', round: 0, checks: 'pending', retry: { attempt: 1 } });
+    expect(h.ver()?.reason).toContain('installing the dependencies again first');
+    await waitRetry();
+    expect(h.checks.run).toHaveBeenCalledTimes(2);
+    expect(h.ver()).toMatchObject({ state: 'verified', round: 0, checks: 'passed' });
+    expect(h.sent).toEqual([]);
+  });
+
   it('after 3 retries, a 4th failure that looks like the machine is handed over: still no round, nothing sent', async () => {
     const h = harness();
     h.results('a1', { checks: FAILED, environment: 'load-errors' });

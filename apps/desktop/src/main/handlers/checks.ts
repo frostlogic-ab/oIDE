@@ -74,5 +74,6 @@ export function registerChecksHandlers(router: IpcRouter, s: Services, ctx: Main
     return OK;
   });
   router.register('checks.output', ({ agentId, checkId }) => c.output(agentId, checkId));
+  router.register('checks.setupOutput', ({ agentId }) => c.setupOutput(agentId));
   router.register('checks.changed', async ({ agentId }) => ({ changed: await c.changed(agentId) }));
 }

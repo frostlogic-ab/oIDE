@@ -133,6 +133,19 @@ describe('Review › Checks oIDE ran', () => {
     expect(await screen.findByText(/look like an overloaded machine, not the code \(it took more than twice its usual time\)/)).toBeTruthy();
   });
 
+  it('shows the setup oIDE ran before the checks (lockfile changed) with its output, and a failed one as the machine', async () => {
+    const { invoke } = await setupMockApp();
+    const running = panel(agentWith({ checksRun: { state: 'running', trigger: 'submit', startedAt: 1, setup: { why: 'lockfile', status: 'running' }, checks: [{ id: 'tests', name: 'Tests', status: 'pending' }] } }));
+    expect(await screen.findByText('Updating dependencies (lockfile changed)')).toBeTruthy();
+    running.unmount();
+    const setup = { why: 'lockfile' as const, status: 'failed' as const, exitCode: 1, durationMs: 4200 };
+    panel(agentWith({ checksRun: { state: 'done', trigger: 'submit', startedAt: 1, finishedAt: 2, environment: 'setup', setup, checks: [{ id: 'tests', name: 'Tests', status: 'cancelled' }] } }));
+    expect(await screen.findByText(/could not install this worktree's dependencies again before the checks, so none ran/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'View output of Updating dependencies (lockfile changed)' }));
+    expect((await screen.findByLabelText('Output of Updating dependencies (lockfile changed)')).textContent).toContain('pnpm install --frozen-lockfile');
+    expect(invoke).toHaveBeenCalledWith('checks.setupOutput', { agentId: 'a-webhook' });
+  });
+
   it('a list that changes while the run waits: the open panel asks to accept it', async () => {
     const { invoke, real } = await setupMockApp();
     let accepted = true;
