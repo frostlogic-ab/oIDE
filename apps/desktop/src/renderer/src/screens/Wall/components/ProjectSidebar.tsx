@@ -11,7 +11,9 @@ import { tileDomId } from './AgentTile';
 import { ResizableAside } from '../../../components/ResizableAside';
 import { OnceTip } from '../../../components/OnceTip';
 import { PANELS } from '../../../lib/panels';
+import { agentMenuItems, agentMenuLabel } from '../../../lib/agentMenu';
 import { trackContextMenuOpened } from '../../../lib/telemetry';
+import { useArchiveAgent } from './VideoTakes';
 import { useGit, useSyncStates } from '../../SourceControl/gitStore';
 import { runSync } from '../../SourceControl/actions';
 import { CommitDialog } from '../../SourceControl/CommitDialog';
@@ -175,10 +177,20 @@ function PullButton({ project }: { project: Project }) {
   );
 }
 
+/**
+ * One agent under its project. Click selects its tile; a right-click, or the Menu key / Shift+F10, opens the
+ * agent's menu (`agentMenuItems`, the tile's). Subscribes to a few fields only; the menu reads the whole agent.
+ */
 const SidebarAgent = memo(function SidebarAgent({ agentId }: { agentId: string }) {
   const title = useAgents((s) => s.byId[agentId]?.title ?? '');
   const status = useAgents((s) => s.byId[agentId]?.status);
+  const purpose = useAgents((s) => s.byId[agentId]?.purpose);
+  const videoExport = useAgents((s) => s.byId[agentId]?.videoExport);
   const focused = useWall((s) => s.focusedId === agentId);
+  const menu = useContextMenu({ keyOffset: 32, onOpen: (via) => trackContextMenuOpened('wall_sidebar_agent', via) });
+  // Archive from the menu asks first for a video export session, like the tile's.
+  const { archive, dialog: archiveDialog } = useArchiveAgent({ id: agentId, title, purpose, videoExport });
+  const agent = menu.open ? useAgents.getState().byId[agentId] : undefined;
   const select = () => {
     const el = document.getElementById(tileDomId(agentId));
     if (el) {
@@ -193,19 +205,24 @@ const SidebarAgent = memo(function SidebarAgent({ agentId }: { agentId: string }
     }
   };
   return (
-    <button
-      type="button"
-      onClick={select}
-      aria-current={focused ? 'true' : undefined}
-      title={title}
-      className={cn(
-        'flex items-start gap-2 py-[5px] pr-1.5 pl-8 rounded-sm border-0 text-left text-[13px] leading-[1.3]',
-        focused ? 'bg-selected text-ink' : 'bg-transparent text-ink-2 hover:bg-raised',
-      )}
-    >
-      {/* Full titles wrap to two lines (the canvas lists short names; ours are the agent's goal). */}
-      {status && <StatusDot status={status} size={7} className="mt-[5px]" />}
-      <span className="line-clamp-2 min-w-0 break-words">{title}</span>
-    </button>
+    <>
+      <button
+        type="button"
+        onClick={select}
+        {...menu.bind()}
+        aria-current={focused ? 'true' : undefined}
+        title={title}
+        className={cn(
+          'flex items-start gap-2 py-[5px] pr-1.5 pl-8 rounded-sm border-0 text-left text-[13px] leading-[1.3]',
+          focused || menu.open ? 'bg-selected text-ink' : 'bg-transparent text-ink-2 hover:bg-raised',
+        )}
+      >
+        {/* Full titles wrap to two lines (the canvas lists short names; ours are the agent's goal). */}
+        {status && <StatusDot status={status} size={7} className="mt-[5px]" />}
+        <span className="line-clamp-2 min-w-0 break-words">{title}</span>
+      </button>
+      {agent && menu.menu(agentMenuItems(agent, { surface: 'wall_sidebar_agent', archive: () => void archive() }), agentMenuLabel(agent))}
+      {archiveDialog}
+    </>
   );
 });

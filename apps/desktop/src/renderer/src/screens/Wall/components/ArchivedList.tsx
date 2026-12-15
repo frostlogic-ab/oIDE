@@ -1,10 +1,12 @@
 import { memo, useEffect, useRef, useState, type MouseEvent } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import type { AgentSummary, ArchiveReason, Scope } from '@oide/protocol';
-import { Badge, Button, DiffStat, EmptyState, IconButton, LinkButton, Spinner, type BadgeTone } from '@oide/ui';
+import { Badge, Button, DiffStat, EmptyState, IconButton, LinkButton, Spinner, cn, useContextMenu, type BadgeTone } from '@oide/ui';
 import { projectName, useProjects } from '../../../stores/projects';
 import { navigate } from '../../../stores/router';
 import { ARCHIVE_REASON_LABEL, deleteAgentPermanently, formatCost, formatEnded, unarchiveAgent, useArchive } from '../../../stores/archive';
+import { agentMenuItems, agentMenuLabel } from '../../../lib/agentMenu';
+import { trackContextMenuOpened } from '../../../lib/telemetry';
 import { branchLabel } from '../logic';
 import { useWall } from '../wallState';
 
@@ -117,7 +119,12 @@ export function ArchivedList({ scope }: { scope: Scope }) {
   );
 }
 
+/**
+ * One archived agent. A right-click, or the Menu key / Shift+F10 on the row or one of its buttons, opens the
+ * agent's menu: the archived set (Open, Unarchive, Run again, copy, Delete permanently…), never Stop or Archive.
+ */
 const ArchivedRow = memo(function ArchivedRow({ agent }: { agent: AgentSummary }) {
+  const menu = useContextMenu({ onOpen: (via) => trackContextMenuOpened('wall_archived', via) });
   const project = useProjects((s) => projectName(s.list, agent.projectId));
   const [busy, setBusy] = useState(false);
   const info = agent.archived!;
@@ -127,79 +134,87 @@ const ArchivedRow = memo(function ArchivedRow({ agent }: { agent: AgentSummary }
     navigate('focus', { agentId: agent.id });
   };
   return (
-    <article
-      aria-label={`${agent.title}, ${ARCHIVE_REASON_LABEL[info.reason]}`}
-      data-agent-id={agent.id}
-      className="h-full box-border flex items-center gap-3 px-3.5 rounded-[10px] border border-line bg-card min-w-0"
-    >
-      <div className="flex flex-col gap-1 flex-1 min-w-0">
-        <div className="flex items-center gap-2 min-w-0">
-          <h2 className="m-0 text-[13.5px] font-semibold truncate min-w-0" title={agent.title}>
-            {agent.title}
-          </h2>
-          <Badge tone={REASON_TONE[info.reason]} title={info.mergeCommit ? `Merge commit ${info.mergeCommit}` : undefined}>
-            {ARCHIVE_REASON_LABEL[info.reason]}
-          </Badge>
-        </div>
-        <div className="flex items-center gap-2 text-[11.5px] text-ink-3 min-w-0 whitespace-nowrap overflow-hidden">
-          <span className="font-mono truncate min-w-[6ch]" title={agent.branch ?? 'project folder'}>
-            {project} · {branchLabel(agent)}
-          </span>
-          <span aria-hidden="true">·</span>
-          <span className="shrink-0" title={new Date(info.at).toLocaleString()}>
-            Ended {formatEnded(info.at)}
-          </span>
-          {info.mergeCommit && (
-            <>
-              <span aria-hidden="true">·</span>
-              <span className="font-mono shrink-0" title={`Merge commit ${info.mergeCommit}`}>
-                {info.mergeCommit.slice(0, 7)}
-              </span>
-            </>
-          )}
-          {info.worktreeRemoved && (
-            <>
-              <span aria-hidden="true">·</span>
-              <span className="shrink-0">worktree deleted</span>
-            </>
-          )}
-        </div>
-      </div>
-      <div className="flex items-center gap-3 shrink-0 text-[12px] text-ink-3">
-        {agent.diff ? <DiffStat additions={agent.diff.additions} deletions={agent.diff.deletions} files={agent.diff.files} /> : <span>No changes</span>}
-        {cost && (
-          <span className="font-mono text-ink-2 min-w-[5ch] text-right" title="Cost the Claude Code CLI reported for this agent">
-            {cost}
-          </span>
+    <>
+      <article
+        aria-label={`${agent.title}, ${ARCHIVE_REASON_LABEL[info.reason]}`}
+        data-agent-id={agent.id}
+        tabIndex={0}
+        {...menu.bind()}
+        className={cn(
+          'h-full box-border flex items-center gap-3 px-3.5 rounded-[10px] border min-w-0 outline-none focus-visible:ring-2 focus-visible:ring-accent',
+          menu.open ? 'border-line-3 bg-selected' : 'border-line bg-card',
         )}
-      </div>
-      <div className="flex items-center gap-1.5 shrink-0">
-        <LinkButton href={`#focus/${agent.id}`} onClick={open} aria-label={`Open ${agent.title}`}>
-          Open
-        </LinkButton>
-        <Button
-          disabled={busy}
-          onClick={async () => {
-            setBusy(true);
-            await unarchiveAgent(agent.id, agent.title);
-            setBusy(false);
-          }}
-          aria-label={`Unarchive ${agent.title}`}
-        >
-          Unarchive
-        </Button>
-        <IconButton
-          icon="trash"
-          aria-label={`Delete ${agent.title} permanently`}
-          title="Delete permanently"
-          disabled={busy}
-          onClick={async () => {
-            setBusy(true);
-            await deleteAgentPermanently(agent.id);
-            setBusy(false);
-          }}
-        />
-      </div>
-    </article>
+      >
+        <div className="flex flex-col gap-1 flex-1 min-w-0">
+          <div className="flex items-center gap-2 min-w-0">
+            <h2 className="m-0 text-[13.5px] font-semibold truncate min-w-0" title={agent.title}>
+              {agent.title}
+            </h2>
+            <Badge tone={REASON_TONE[info.reason]} title={info.mergeCommit ? `Merge commit ${info.mergeCommit}` : undefined}>
+              {ARCHIVE_REASON_LABEL[info.reason]}
+            </Badge>
+          </div>
+          <div className="flex items-center gap-2 text-[11.5px] text-ink-3 min-w-0 whitespace-nowrap overflow-hidden">
+            <span className="font-mono truncate min-w-[6ch]" title={agent.branch ?? 'project folder'}>
+              {project} · {branchLabel(agent)}
+            </span>
+            <span aria-hidden="true">·</span>
+            <span className="shrink-0" title={new Date(info.at).toLocaleString()}>
+              Ended {formatEnded(info.at)}
+            </span>
+            {info.mergeCommit && (
+              <>
+                <span aria-hidden="true">·</span>
+                <span className="font-mono shrink-0" title={`Merge commit ${info.mergeCommit}`}>
+                  {info.mergeCommit.slice(0, 7)}
+                </span>
+              </>
+            )}
+            {info.worktreeRemoved && (
+              <>
+                <span aria-hidden="true">·</span>
+                <span className="shrink-0">worktree deleted</span>
+              </>
+            )}
+          </div>
+        </div>
+        <div className="flex items-center gap-3 shrink-0 text-[12px] text-ink-3">
+          {agent.diff ? <DiffStat additions={agent.diff.additions} deletions={agent.diff.deletions} files={agent.diff.files} /> : <span>No changes</span>}
+          {cost && (
+            <span className="font-mono text-ink-2 min-w-[5ch] text-right" title="Cost the Claude Code CLI reported for this agent">
+              {cost}
+            </span>
+          )}
+        </div>
+        <div className="flex items-center gap-1.5 shrink-0">
+          <LinkButton href={`#focus/${agent.id}`} onClick={open} aria-label={`Open ${agent.title}`}>
+            Open
+          </LinkButton>
+          <Button
+            disabled={busy}
+            onClick={async () => {
+              setBusy(true);
+              await unarchiveAgent(agent.id, agent.title);
+              setBusy(false);
+            }}
+            aria-label={`Unarchive ${agent.title}`}
+          >
+            Unarchive
+          </Button>
+          <IconButton
+            icon="trash"
+            aria-label={`Delete ${agent.title} permanently`}
+            title="Delete permanently"
+            disabled={busy}
+            onClick={async () => {
+              setBusy(true);
+              await deleteAgentPermanently(agent.id);
+              setBusy(false);
+            }}
+          />
+        </div>
+      </article>
+      {menu.open && menu.menu(agentMenuItems(agent, { surface: 'wall_archived' }), agentMenuLabel(agent))}
+    </>
   );
 });

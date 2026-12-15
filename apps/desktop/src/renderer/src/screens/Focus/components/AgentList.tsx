@@ -6,9 +6,11 @@ import { commandElapsed, commandLabel, commandStatusMeta, isCommandRunning, spli
 import { clockText } from '../model/transcript';
 import { useSecondClock } from './BackgroundCommand';
 import { ResizableAside } from '../../../components/ResizableAside';
+import { agentMenuItems, agentMenuLabel } from '../../../lib/agentMenu';
 import { PANELS } from '../../../lib/panels';
 import { subagentMenuItems, subagentMenuLabel } from '../../../lib/subagentMenu';
 import { trackContextMenuOpened } from '../../../lib/telemetry';
+import { useArchiveAgent } from '../../Wall/components/VideoTakes';
 
 export interface AgentListProps {
   /** Already in list order (sortAgentList). */
@@ -82,6 +84,10 @@ function AgentCard({ agent, current, project, warnAt, dangerAt, onSelect }: { ag
   const line = agentListLine(agent);
   const needs = meta.tone === 'needs' || meta.tone === 'error';
   const used = contextFraction(agent.contextUsed, agent.contextWindow);
+  // Right-click or the Menu key: the agent's menu, so another agent can be stopped or archived without leaving this one.
+  const menu = useContextMenu({ onOpen: (via) => trackContextMenuOpened('focus_agent_list', via) });
+  // Archive asks first for a video export session, like the tile's.
+  const { archive, dialog: archiveDialog } = useArchiveAgent(agent);
   const body = (
     <>
       {/* Titles wrap to two lines (as on the canvas) so every agent stays identifiable at 216px. */}
@@ -100,21 +106,41 @@ function AgentCard({ agent, current, project, warnAt, dangerAt, onSelect }: { ag
       <span className="sr-only">, {meta.label}</span>
     </>
   );
+  // Outside the card: a pick or a key in the menu or the dialog must not reach the card's own handlers.
+  const extras = (
+    <>
+      {menu.open && menu.menu(agentMenuItems(agent, { surface: 'focus_agent_list', archive: () => void archive() }), agentMenuLabel(agent))}
+      {archiveDialog}
+    </>
+  );
   if (current) {
+    // Focusable, so the Menu key reaches it like the other cards.
     return (
-      <div aria-current="true" className="p-2 rounded-md bg-selected border border-line-3 flex flex-col gap-[3px]">
-        {body}
-      </div>
+      <>
+        <div
+          tabIndex={0}
+          aria-current="true"
+          {...menu.bind()}
+          className="p-2 rounded-md bg-selected border border-line-3 flex flex-col gap-[3px] outline-none focus-visible:ring-2 focus-visible:ring-accent"
+        >
+          {body}
+        </div>
+        {extras}
+      </>
     );
   }
   return (
-    <button
-      type="button"
-      onClick={() => onSelect(agent.id)}
-      className={`p-2 rounded-md border flex flex-col gap-[3px] text-left text-ink ${needs ? 'bg-warn-bg border-warn-line hover:bg-warn-bg-2' : 'bg-transparent border-line-2 hover:bg-raised'}`}
-    >
-      {body}
-    </button>
+    <>
+      <button
+        type="button"
+        onClick={() => onSelect(agent.id)}
+        {...menu.bind()}
+        className={`p-2 rounded-md border flex flex-col gap-[3px] text-left text-ink ${menu.open ? 'bg-selected border-line-3' : needs ? 'bg-warn-bg border-warn-line hover:bg-warn-bg-2' : 'bg-transparent border-line-2 hover:bg-raised'}`}
+      >
+        {body}
+      </button>
+      {extras}
+    </>
   );
 }
 
