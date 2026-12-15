@@ -1,4 +1,4 @@
-import { memo, useId, useRef, type KeyboardEvent, type MouseEvent, type PointerEvent, type RefObject } from 'react';
+import { memo, useId, useRef, useState, type KeyboardEvent, type MouseEvent, type PointerEvent, type RefObject } from 'react';
 import { AGENT_PROVIDER_LABELS, baseConflictHeldLine, needsPersonPathsText, providerOf, type AgentSummary } from '@oide/protocol';
 import { Badge, Card, ContextRingButton, Icon, ModelLetterChip, StatusLabel, Tooltip, agentStatusMeta, cn, contextFraction, contextTooltip, useContextMenu, type UseContextMenu } from '@oide/ui';
 import { isGateFailed, needsAPerson, useAgent, useAgents } from '../../../stores/agents';
@@ -17,6 +17,7 @@ import { agentMenuItems, agentMenuLabel } from '../../../lib/agentMenu';
 import { subagentMenuItems, subagentMenuLabel } from '../../../lib/subagentMenu';
 import { trackContextMenuOpened } from '../../../lib/telemetry';
 import { useArchiveAgent } from './VideoTakes';
+import { stopSubagent } from '../../Focus/actions';
 
 export const tileDomId = (agentId: string) => `wall-tile-${agentId}`;
 
@@ -80,6 +81,14 @@ function TileView({ agent, projectName, focused, highlighted }: TileViewProps) {
   // One menu for every subagent chip; its target is the subagent's id.
   const subMenu = useContextMenu<string>({ onOpen: (via) => trackContextMenuOpened('subagent', via) });
   const subMenuFor = subMenu.target ? agent.subagents.find((s) => s.id === subMenu.target) : undefined;
+  // Subagents a stop was sent to: their menu shows "Stopping at next tool call…", disabled, like Focus.
+  const [stopRequested, setStopRequested] = useState<ReadonlySet<string>>(new Set());
+  const stopSub = (sub: { id: string; name: string }) => {
+    setStopRequested((s) => new Set([...s, sub.id]));
+    void stopSubagent(agent.id, sub).then((ok) => {
+      if (!ok) setStopRequested((s) => new Set([...s].filter((x) => x !== sub.id)));
+    });
+  };
   // Archive from the menu asks first for a video export session, like the footer's Archive button.
   const { archive, dialog: archiveDialog } = useArchiveAgent(agent);
   const onContextMenu = (e: MouseEvent<HTMLElement>) => {
@@ -281,7 +290,14 @@ function TileView({ agent, projectName, focused, highlighted }: TileViewProps) {
       {menu.open && menu.menu(agentMenuItems(agent, { surface: 'wall_tile', archive: () => void archive() }), agentMenuLabel(agent))}
       {subMenu.open &&
         subMenuFor &&
-        subMenu.menu(subagentMenuItems(agent.id, subMenuFor, { open: () => navigate('focus', { agentId: agent.id, subagentId: subMenuFor.id }) }), subagentMenuLabel(subMenuFor))}
+        subMenu.menu(
+          subagentMenuItems(agent.id, subMenuFor, {
+            open: () => navigate('focus', { agentId: agent.id, subagentId: subMenuFor.id }),
+            stop: () => stopSub(subMenuFor),
+            stopRequested: stopRequested.has(subMenuFor.id),
+          }),
+          subagentMenuLabel(subMenuFor),
+        )}
       {archiveDialog}
     </>
   );

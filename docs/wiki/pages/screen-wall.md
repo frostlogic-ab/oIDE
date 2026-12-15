@@ -94,7 +94,7 @@ Clicking a chip opens Focus on that subagent. "No subagents" when there are none
 `lib/subagentMenu.ts`, shared with the Focus agent list): **Open subagent**; **Stop subagent**, only while it is
 active (`isSubagentActive`: running, needs permission or queued), the same `agents.stopSubagent` call and toast as
 the Focus header's button (`stopSubagent` in `screens/Focus/actions.ts`; its title says it takes effect at the
-subagent's next tool call); and **Copy name**. The chip's menu stops the right-click there, so the tile's agent menu
+subagent's next tool call; once sent, the tile remembers it and the item reads "Stopping at next tool call…", disabled, as in Focus; a failed stop offers it again); and **Copy name**. The chip's menu stops the right-click there, so the tile's agent menu
 does not open too; one `useContextMenu` per tile (target = the subagent id) renders it outside the card, like
 the agent menu, so a pick never reaches the tile's click handler. Reported as `context_menu_opened` surface `subagent`.
 The chip list is capped at about three and a half rows (95px) and scrolls past that, so an agent that ran

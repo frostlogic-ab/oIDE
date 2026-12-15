@@ -1221,6 +1221,37 @@ describe('Wall subagent chip: right-click menu', () => {
     await waitFor(() => expect(useUi.getState().toasts.at(-1)?.message).toBe('Grid tests stops at its next tool call and reports back to the lead agent.'));
   });
 
+  it('remembers a stop it sent: the menu then offers "Stopping at next tool call…", disabled, and sends nothing more', async () => {
+    render(<WallScreen />);
+    fireEvent.contextMenu(chip('Grid tests'));
+    await pick('Stop subagent');
+    await waitFor(() => expect(useUi.getState().toasts.at(-1)?.message).toMatch(/^Grid tests stops/));
+    fireEvent.contextMenu(chip('Grid tests'));
+    expect(items()).toEqual(['Open subagent', 'Stopping at next tool call…', 'Copy name']);
+    const stopping = within(screen.getByRole('menu')).getByRole('menuitem', { name: 'Stopping at next tool call…' }) as HTMLButtonElement;
+    expect(stopping.disabled || stopping.getAttribute('aria-disabled') === 'true').toBe(true);
+    fireEvent.click(stopping);
+    expect(invoke.mock.calls.filter(([c]) => c === 'agents.stopSubagent')).toHaveLength(1);
+  });
+
+  it('offers Stop again when the stop failed', async () => {
+    const impl = invoke.getMockImplementation()!;
+    invoke.mockImplementation(async (command, input) => {
+      if (command === 'agents.stopSubagent') throw new Error('[not_found] Unknown or finished subagent sa-grid');
+      return impl(command, input);
+    });
+    try {
+      render(<WallScreen />);
+      fireEvent.contextMenu(chip('Grid tests'));
+      await pick('Stop subagent');
+      await waitFor(() => expect(useUi.getState().toasts.at(-1)?.level).toBe('error'));
+      fireEvent.contextMenu(chip('Grid tests'));
+      expect(items()).toContain('Stop subagent');
+    } finally {
+      invoke.mockImplementation(impl);
+    }
+  });
+
   it('Open subagent opens it in Focus', async () => {
     render(<WallScreen />);
     fireEvent.contextMenu(chip('Grid tests'));
