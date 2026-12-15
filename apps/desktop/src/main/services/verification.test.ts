@@ -97,7 +97,7 @@ function harness(opts: Opts = {}) {
   /** The worktree the checks run on as they report it; unset: the fingerprint when they started. */
   let checkedOn: string | undefined;
   let waits = opts.waits ?? false;
-  const listeners = new Set<(e: ReviewEnded) => void>();
+  const listeners = new Set<(e: ReviewEnded) => void | Promise<unknown>>();
   const mergedInFn = vi.fn(async (_id: string, _from: string, _now: string) => opts.mergedIn);
 
   const publish = (patch: Partial<AgentSummary>) => {
@@ -123,9 +123,9 @@ function harness(opts: Opts = {}) {
     cancel: vi.fn((_id: string) => true),
     output: vi.fn(async (_id: string, checkId: string) => ({ text: outputs.get(checkId) ?? '' })),
   };
-  const endReview = (outcome: ReviewOutcome, ver?: ReviewVerdict, trigger: 'gate' | 'manual' = 'gate') => {
-    for (const fn of [...listeners]) fn({ builderId: 'a1', trigger, outcome, ...(ver ? { verdict: ver } : {}), ...(opts.reviewerCli ? { provider: opts.reviewerCli } : {}) });
-  };
+  /** Like ReviewerService.emitEnded: settles once the listeners acted on it (the reviewer is archived after that). */
+  const endReview = (outcome: ReviewOutcome, ver?: ReviewVerdict, trigger: 'gate' | 'manual' = 'gate'): Promise<unknown> =>
+    Promise.all([...listeners].map((fn) => fn({ builderId: 'a1', trigger, outcome, ...(ver ? { verdict: ver } : {}), ...(opts.reviewerCli ? { provider: opts.reviewerCli } : {}) })));
   const reviewer = {
     whyNot: vi.fn((_id: string) => whyNot),
     start: vi.fn(async (_id: string, _trigger: 'gate', _opts?: { parallel?: boolean }): Promise<unknown> => ({ id: 'agt-r' })),
@@ -136,7 +136,7 @@ function harness(opts: Opts = {}) {
       await Promise.resolve();
       endReview('cancelled');
     }),
-    onEnded: vi.fn((fn: (e: ReviewEnded) => void) => {
+    onEnded: vi.fn((fn: (e: ReviewEnded) => void | Promise<unknown>) => {
       listeners.add(fn);
       return () => void listeners.delete(fn);
     }),
@@ -827,6 +827,21 @@ describe('VerificationService: the reviewer step', () => {
     await flush();
     expect(h.ver()).toMatchObject({ state: 'verified', round: 1 });
     expect(h.track).toHaveBeenCalledWith({ outcome: 'verified', rounds: '1', checks: 'passed', reviewer: 'pass', trigger: 'submit', review_kept: false, base_failing: false, merge_only: false });
+  });
+
+  it('goes on at the verdict: its promise settles once the send-back went out or Verified is published, so the reviewer keeps its slot until then', async () => {
+    const h = harness({ verification: { reviewer: true } });
+    await h.submit();
+    expect(h.ver()?.state).toBe('reviewing');
+    // The reviewer still runs (its closing words): the gate does not wait for it to end or be archived.
+    await h.endReview('fail', verdict('fail'));
+    expect(h.sendFeedback).toHaveBeenCalledTimes(1);
+    expect(h.ver()).toMatchObject({ state: 'fixing', fixing: 'review', reviewer: 'fail' });
+    h.work();
+    await h.submit();
+    await h.endReview('pass', verdict('pass'));
+    expect(h.ver()?.state).toBe('verified');
+    expect(h.onVerified).toHaveBeenCalledTimes(1);
   });
 
   it('failed checks go back before the reviewer runs', async () => {
@@ -2649,6 +2664,26 @@ describe('VerificationService: review while the checks wait (reviewWhileChecking
     expect(h.reviewer.start.mock.calls.map((c) => c[2])).toEqual([{ parallel: true }, undefined]);
     h.endReview('pass', judged('pass'));
     await flush();
+    expect(h.ver()?.state).toBe('verified');
+  });
+
+  it('a verdict that does not count asks for a new review at once without holding the reviewer, and never reads its wait as Review skipped', async () => {
+    const h = on();
+    await h.submit();
+    // The next review waits for the first reviewer to be archived (ReviewerService.start), which waits for the gate.
+    const archived = deferred();
+    h.reviewer.start.mockImplementationOnce(async () => {
+      await archived.promise;
+      return { id: 'agt-r2' };
+    });
+    await h.endReview('pass', judged('pass', 'commit:fp-0'));
+    expect(h.reviewer.start).toHaveBeenCalledTimes(2);
+    expect(h.ver()).toMatchObject({ state: 'reviewing', reviewer: 'running' });
+    archived.resolve();
+    await flush();
+    expect(h.ver()).toMatchObject({ state: 'reviewing', reviewer: 'running' });
+    expect(h.ver()?.reason ?? '').not.toMatch(/Review skipped/);
+    await h.endReview('pass', judged('pass'));
     expect(h.ver()?.state).toBe('verified');
   });
 

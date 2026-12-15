@@ -635,9 +635,17 @@ verdict records `criteriaChanged` (the card changed since the builder received i
    (`byBuilder` / `byReviewer`).
 2. The reviewer reads (`review_diff`, then Read, Grep, Glob, or agy's `read_file`) and calls `submit_verdict`. Main checks the
    caller against `reviewOf` on every call; a second verdict is refused.
-3. The review ends and the reviewer is archived (reason `completed`) with its worktree and branch
-   deleted; its transcript stays in Archived. That happens when the reviewer ends its turn after the
-   verdict, or 60 s after the verdict if it keeps going.
+3. An accepted verdict ends the review at once: the gate hears it (`onEnded`) while the reviewer still
+   holds its running slot, and goes on (Verified, or the send-back) without waiting for the reviewer's
+   closing words. A failed verdict's send-back then reaches the builder while the reviewer still runs, so
+   under a full Max running the builder is queued (Autopilot holds while anyone is queued) and gets the
+   reviewer's slot when it frees. The reviewer is archived (reason `completed`) with its worktree and branch
+   deleted, its transcript kept in Archived, 2 s after the verdict (`archiveAfterMs`, so the tool's answer
+   reaches the transcript) and once the gate acted on it (the listener's promise), or as soon as it ends its
+   turn; 60 s after the verdict at the latest (`cleanupAfterMs`, the backstop). A verdict refused (criteria
+   or design unanswered) ends nothing. A review asked for meanwhile (the gate's `verdictCounts` asks at once
+   when the verdict judged other work) is not refused as "already running": `ReviewerService.start` waits
+   for the earlier reviewer to be archived, then runs.
 4. A reviewer that ends its turn with no verdict gets one nudge (`NUDGE`); a second end is
    `no_verdict` and a warning toast "The review of … ended without a verdict."
 5. A message to the builder, or Stop on either agent, cancels the review (nothing recorded unless a

@@ -312,7 +312,8 @@ export interface VerificationOptions {
     cancel(builderId: string): Promise<void>;
     /** The work a verdict judged (`ReviewVerdict.fingerprint`, a commit) as a worktree fingerprint (`fingerprint`, the commit's tree). */
     reviewedWork?(builderId: string, verdictFingerprint: string): Promise<string | undefined>;
-    onEnded(fn: (e: ReviewEnded) => void): () => void;
+    /** A listener's promise says when the gate acted on a verdict: the reviewer keeps its slot until then (ReviewerService). */
+    onEnded(fn: (e: ReviewEnded) => void | Promise<unknown>): () => void;
   };
   /**
    * Send the builder its unsent review comments as `review-feedback` and mark them sent: the same code
@@ -1400,7 +1401,7 @@ export class VerificationService {
     if (g.early !== early) return false;
     delete g.early;
     g.phase = 'reviewing';
-    if (early.ended) this.settleReview(g, early.ended);
+    if (early.ended) void this.settleReview(g, early.ended);
     else this.publish(g, 'reviewing');
     return true;
   }
@@ -1428,12 +1429,21 @@ export class VerificationService {
       return false;
     }
     g.reviewer = 'pending';
-    if (checked !== undefined && now === checked) await this.review(g, token);
-    else await this.runPass(g);
+    // Not awaited: the reviewer that gave this verdict waits for the gate to act on it before it is archived, and the
+    // next review waits for that archive (ReviewerService.start).
+    const again = checked !== undefined && now === checked ? this.review(g, token) : this.runPass(g);
+    void again.catch((err: unknown) => {
+      this.o.log?.warn('verification gate failed', err instanceof Error ? err.name : 'error');
+      if (this.gates.get(id) === g) void this.fail(g, 'oIDE could not finish verifying this work.', 'error');
+    });
     return false;
   }
 
-  private onReviewEnded(e: ReviewEnded): void {
+  /**
+   * A review ended. A verdict arrives as soon as it is accepted, while its reviewer still runs: the gate goes on at
+   * once (Verified, or the send-back), and the promise settles once it did, so the reviewer keeps its slot until then.
+   */
+  private onReviewEnded(e: ReviewEnded): Promise<void> | undefined {
     if (e.trigger !== 'gate' || this.closed) return;
     const g = this.gates.get(e.builderId);
     if (!g) return;
@@ -1446,24 +1456,20 @@ export class VerificationService {
       return;
     }
     if (g.phase !== 'reviewing') return;
-    this.settleReview(g, e);
+    return this.settleReview(g, e);
   }
 
-  /** The reviewer's answer, once the checks have theirs. */
-  private settleReview(g: Gate, e: ReviewEnded): void {
+  /** The reviewer's answer, once the checks have theirs. Settles once the gate acted on it (never rejects). */
+  private settleReview(g: Gate, e: ReviewEnded): Promise<void> {
     const token = g.token;
-    if (!g.guardVerdict || (e.outcome !== 'pass' && e.outcome !== 'fail')) return this.applyReview(g, token, e);
-    void this.verdictCounts(g, token, e.verdict)
-      .then((counts) => {
-        if (counts && token === g.token) this.applyReview(g, token, e);
-      })
-      .catch((err: unknown) => {
-        this.o.log?.warn('verification gate failed', err instanceof Error ? err.name : 'error');
-        void this.fail(g, 'oIDE could not finish verifying this work.', 'error');
-      });
+    const acted = !g.guardVerdict || (e.outcome !== 'pass' && e.outcome !== 'fail') ? this.applyReview(g, token, e) : this.verdictCounts(g, token, e.verdict).then((counts) => (counts && token === g.token ? this.applyReview(g, token, e) : undefined));
+    return acted.catch((err: unknown) => {
+      this.o.log?.warn('verification gate failed', err instanceof Error ? err.name : 'error');
+      void this.fail(g, 'oIDE could not finish verifying this work.', 'error');
+    });
   }
 
-  private applyReview(g: Gate, token: number, e: ReviewEnded): void {
+  private applyReview(g: Gate, token: number, e: ReviewEnded): Promise<void> {
     // Only a reviewer that gave a verdict judged the work: no verdict or an error is not a judgement.
     if (e.provider && g.producedBy && (e.outcome === 'pass' || e.outcome === 'fail')) {
       const version = this.o.producedBy?.cliVersion?.(e.provider);
@@ -1474,16 +1480,17 @@ export class VerificationService {
       // A resolution review (ADR 0036): "Resolution reviewed (2 files); feature reviewed at 1a2b3c4."
       const scoped = resolutionLine(e.verdict);
       if (scoped) g.reason = [g.reason, `${scoped}.`].filter(Boolean).join(' ');
-      void this.finishPass(g, token);
-    } else if (e.outcome === 'fail') {
-      g.reviewer = 'fail';
-      void this.sendBackReview(g, token, e.verdict);
-    } else if (e.outcome === 'no_verdict' || e.outcome === 'error') {
-      g.reviewer = 'no_verdict';
-      void this.fail(g, e.outcome === 'error' ? 'The reviewer stopped with an error.' : 'The reviewer ended without a verdict.', 'no verdict');
-    } else {
-      void this.fail(g, 'The review was cancelled before it gave a verdict.', 'review cancelled');
+      return this.finishPass(g, token);
     }
+    if (e.outcome === 'fail') {
+      g.reviewer = 'fail';
+      return this.sendBackReview(g, token, e.verdict);
+    }
+    if (e.outcome === 'no_verdict' || e.outcome === 'error') {
+      g.reviewer = 'no_verdict';
+      return this.fail(g, e.outcome === 'error' ? 'The reviewer stopped with an error.' : 'The reviewer ended without a verdict.', 'no verdict');
+    }
+    return this.fail(g, 'The review was cancelled before it gave a verdict.', 'review cancelled');
   }
 
   /** Every step that ran passed: Verified, on this worktree. Nothing ran: the gate steps aside. */
