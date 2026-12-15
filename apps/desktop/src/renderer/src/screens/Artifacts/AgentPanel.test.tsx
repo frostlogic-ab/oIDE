@@ -538,9 +538,11 @@ describe('With an agent', () => {
     withAgent();
     await open(/Pricing page/);
     const bypass = () => within(within(panel()).getByRole('combobox', { name: 'Permission mode' })).getByRole('option', { name: /Bypass/ }) as HTMLOptionElement;
+    // Let the panel finish loading the agent's transcript first: on a slow CI runner the switch to Allow Bypass raced it.
+    await waitFor(() => expect(calls('agents.events')).toHaveLength(1));
     expect(bypass().disabled).toBe(true);
     act(() => useSettings.setState({ settings: { ...settingsFixture, claude: { ...settingsFixture.claude, allowBypass: true } } }));
-    expect(bypass().disabled).toBe(false);
+    await waitFor(() => expect(bypass().disabled).toBe(false));
   });
 
   it('hides the model picker for an agent on a custom model, and offers Stop while it works', async () => {
