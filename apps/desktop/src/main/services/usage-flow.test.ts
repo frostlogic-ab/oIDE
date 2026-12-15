@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { FlowLanding } from '@oide/protocol';
+import { TELEMETRY_EVENTS, type FlowLanding } from '@oide/protocol';
 import { openStore, type FlowEvent } from '@oide/store';
 import { buildBoardFlow, buildUsageFlow, flowNumbers, trails } from './usage-flow';
 import { boardFlow, rangeStart, usageStats } from './usage-stats';
@@ -502,5 +502,52 @@ describe('gate batches and submit → checks done in the flow', () => {
     const stats = usageStats(s, '7d', at).flow!;
     expect(stats.gateBatches).toEqual({ batches: 1, submissions: 3, runs: 1, answered: 1, failed: 0 });
     expect(stats.checkedMs).toEqual({ median: H, p90: H, n: 1 });
+  });
+});
+
+describe('waits for a running slot, for a review and for a person’s answer in the flow', () => {
+  it('per project and overall: how many, their median and their sum, of the waits that ended in the range', () => {
+    const S = 1_000;
+    const events = [
+      ...trail('a1', 'p1', now - 2 * DAY, [['started', 0], ['slot_wait', 0, 90 * S], ['asked', 1, 120 * S], ['asked', 2, 30 * S], ['review_done', 3, 300 * S], ['slot_wait', 4, 30 * S], ['asked', 5, 60 * S]]),
+      ...trail('a2', 'p2', now - 2 * DAY, [['started', 0], ['slot_wait', 0, 10 * S], ['review_done', 3, 100 * S]]),
+      // Before the range: not counted.
+      ...trail('a3', 'p1', now - 30 * DAY, [['started', 0], ['slot_wait', 0, 999 * S]]),
+    ];
+    const f = flow(events)!;
+    expect(f.slotWaitMs).toEqual({ n: 3, medianMs: 30 * S, totalMs: 130 * S });
+    expect(f.reviewMs).toEqual({ n: 2, medianMs: 100 * S, totalMs: 400 * S });
+    expect(f.askedMs).toEqual({ n: 3, medianMs: 60 * S, totalMs: 210 * S });
+    const by = Object.fromEntries(f.projects.map((p) => [p.name, [p.slotWaitMs, p.reviewMs, p.askedMs]]));
+    expect(by).toEqual({
+      alpha: [
+        { n: 2, medianMs: 30 * S, totalMs: 120 * S },
+        { n: 1, medianMs: 300 * S, totalMs: 300 * S },
+        { n: 3, medianMs: 60 * S, totalMs: 210 * S },
+      ],
+      beta: [{ n: 1, medianMs: 10 * S, totalMs: 10 * S }, { n: 1, medianMs: 100 * S, totalMs: 100 * S }, undefined],
+    });
+    // None in the range: no field.
+    const none = flow(trail('a4', 'p1', now - DAY, [['started', 0], ['submitted', 1]]))!;
+    expect([none.slotWaitMs, none.reviewMs, none.askedMs]).toEqual([undefined, undefined, undefined]);
+  });
+
+  it('usage.stats reads them from flow_events, and no telemetry event carries them', () => {
+    const at = new Date(2026, 11, 14, 15).getTime();
+    const s = openStore(':memory:');
+    const p = s.projects.open('/code/a', { name: 'alpha' });
+    s.agents.insert({ id: 'a1', projectId: p.id, spec: { projectId: p.id, title: 'Fix it', goal: 'Make it green', strategy: { kind: 'single' as const, lead: { model: 'opus' } } }, status: 'ready-for-review' });
+    const add = (kind: FlowEvent['kind'], hAgo: number, value?: number) => s.flow.add({ agentId: 'a1', projectId: p.id, kind, at: at - hAgo * H, ...(value !== undefined ? { value } : {}) });
+    add('started', 5);
+    add('slot_wait', 5, 90_000);
+    add('asked', 4, 120_000);
+    add('review_done', 2, 240_000);
+    const stats = usageStats(s, '7d', at).flow!;
+    expect(stats.projects).toEqual([expect.objectContaining({ projectId: p.id, slotWaitMs: { n: 1, medianMs: 90_000, totalMs: 90_000 }, reviewMs: { n: 1, medianMs: 240_000, totalMs: 240_000 }, askedMs: { n: 1, medianMs: 120_000, totalMs: 120_000 } })]);
+    // Local only: no event in the telemetry catalogue has a property for them.
+    const props = Object.values(TELEMETRY_EVENTS).flatMap((e) => Object.keys((e as { props: { shape: object } }).props.shape));
+    expect(props.length).toBeGreaterThan(0);
+    for (const name of ['slot_wait', 'slotWaitMs', 'review_done', 'reviewMs', 'askedMs']) expect(props).not.toContain(name);
+    for (const kind of ['slot_wait', 'review_done', 'asked']) expect(Object.keys(TELEMETRY_EVENTS)).not.toContain(kind);
   });
 });

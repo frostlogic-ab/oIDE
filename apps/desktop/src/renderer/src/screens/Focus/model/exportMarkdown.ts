@@ -48,7 +48,8 @@ function toolLineToMarkdown(l: ToolLine): string {
   return [`> - Tool: ${call.name === 'run_command' ? 'Run' : call.name}${failed}`, '>', `>   ${fence}${lang}`, ...lines.map((x) => `>   ${x}`.trimEnd()), `>   ${fence}`].join('\n');
 }
 
-function rowToMarkdown(row: TranscriptRow): string | null {
+/** One transcript row as Markdown (what Copy transcript as Markdown writes for it); null for rows it leaves out. */
+export function rowToMarkdown(row: TranscriptRow): string | null {
   switch (row.kind) {
     case 'user': {
       const who = row.origin === 'oide' ? 'oIDE' : 'You';

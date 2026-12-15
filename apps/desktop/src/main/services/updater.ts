@@ -99,6 +99,13 @@ export interface UpdaterOptions {
   isMacSigned?: () => Promise<boolean>;
   /** Run background checks (startup + every 6 h) when Settings allow. Default true. */
   background?: boolean;
+  /**
+   * Settles when start-up is over (main: the first window's `did-finish-load`). The first background
+   * check is armed 15 s after it settles, so loading electron-updater, the GitHub request and a
+   * possible download never compete with the window loading. Absent: 15 s after `start()`. Manual
+   * checks (`check()`) never wait for it.
+   */
+  afterStartup?: Promise<void>;
   /** Called once per finished check (telemetry `update_checked`; main decides whether to send). */
   onChecked?: (e: { outcome: UpdateCheckOutcome; channel: UpdateChannel }) => void;
   /** Called when an install starts (telemetry `update_install_started`). */
@@ -199,6 +206,7 @@ export class UpdaterService {
   private loading: Promise<AppUpdaterLike | null> | null = null;
   private timers: Array<ReturnType<typeof setTimeout>> = [];
   private offSettings: (() => void) | null = null;
+  private disposed = false;
   private checking: Promise<UpdateStatus> | null = null;
   private appliedChannel: UpdateChannel;
   /** electron-updater registered its install-on-quit handler (it does so right after a download). */
@@ -258,11 +266,17 @@ export class UpdaterService {
     const tick = () => {
       if (this.opts.settings.get().updates.checkAutomatically) void this.check().catch(() => undefined);
     };
-    this.timers.push(setTimeout(tick, FIRST_CHECK_DELAY_MS));
+    const armFirst = () => {
+      if (!this.disposed) this.timers.push(setTimeout(tick, FIRST_CHECK_DELAY_MS));
+    };
+    const { afterStartup } = this.opts;
+    if (afterStartup) void afterStartup.then(armFirst, armFirst);
+    else armFirst();
     this.timers.push(setInterval(tick, CHECK_INTERVAL_MS));
   }
 
   dispose(): void {
+    this.disposed = true;
     for (const t of this.timers.splice(0)) clearTimeout(t);
     this.offSettings?.();
     this.offSettings = null;

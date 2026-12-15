@@ -136,6 +136,29 @@ describe('readinessStations (autopilot.md › Setup)', () => {
       expect(timed(undefined).text).toBe('Worktrees install with `pnpm install` (from pnpm-lock.yaml)');
     });
 
+    it('a check typically over a minute with no rerun of failing test files: the hint; a quick one, or one with it, none', () => {
+      const tests = { id: 'test', name: 'Tests', command: 'pnpm test', timeoutSec: 600 };
+      const lint = { id: 'lint', name: 'Lint', command: 'pnpm lint', timeoutSec: 600 };
+      const station = (checks: Array<typeof tests & { rerunFiles?: { command: string; report: string } }>, typicalMs: Record<string, number> | undefined, more: Partial<NonNullable<ReadinessInput['checks']>> = {}) =>
+        byId(
+          readinessStations(
+            input({ checks: { checks, trusted: true, accepted: true, hash: 'abc', exists: true, errors: [], setup: { kind: 'lockfile', lockfile: 'pnpm-lock.yaml', command: 'pnpm install' }, ...(typicalMs ? { typicalMs } : {}), ...more } }),
+          ),
+          'checks',
+        );
+      const slow = station([lint, tests], { lint: 20_000, test: 5 * 60_000 });
+      expect(slow.state).toBe('ready');
+      expect(slow.hint).toBe('Tests: A flaky test reruns this whole check (about 5 min).');
+      // Exactly a minute is quick; unknown is not flagged; with rerunFiles, none.
+      expect(station([tests], { test: 60_000 }).hint).toBeUndefined();
+      expect(station([tests], undefined).hint).toBeUndefined();
+      expect(station([{ ...tests, rerunFiles: { command: 'pnpm vitest run {files}', report: 'r.json' } }], { test: 5 * 60_000 }).hint).toBeUndefined();
+      // Beside the warm worktrees hint, and from an older main with no setup.
+      expect(station([tests], { test: 5 * 60_000 }, { setupTypical: { ms: 6 * 60_000, n: 3, warm: false } }).hint).toMatch(/^Tests: A flaky test reruns this whole check \(about 5 min\)\. Warm worktrees/);
+      const old = byId(readinessStations(input({ checks: { checks: [tests], trusted: true, accepted: true, hash: 'abc', exists: true, errors: [], typicalMs: { test: 5 * 60_000 } } })), 'checks');
+      expect(old.hint).toBe('Tests: A flaky test reruns this whole check (about 5 min).');
+    });
+
     it('declared but not accepted still asks to Accept first, whatever the setup', () => {
       const s = readinessStations(input({ checks: { checks: [{ id: 'test', name: 'Tests', command: 'pnpm test', timeoutSec: 600 }], trusted: true, accepted: false, hash: 'abc', exists: true, errors: [], setup: { kind: 'none', reason: 'no-lockfile' } } }));
       expect(byId(s, 'checks')).toMatchObject({ state: 'missing', action: { do: { kind: 'accept-checks' } } });

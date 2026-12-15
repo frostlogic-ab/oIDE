@@ -18,6 +18,11 @@ transcripts there. oIDE only chooses the folder and never reads what the CLI wri
   ([protocol](protocol.md), `packages/protocol/src/accounts.ts`). At most 16 extra accounts.
 - **Spec:** `AgentSpec.accountId` (unset = default). It is fixed for the agent's life: its session
   is in that account's folder, so a resume must use the same one.
+- **Default for new agents** (`spawnDefault`): Spawn preselects it, and agents main starts for the user
+  run on it too: Autopilot's Claude Code starts (from its pool), and the **Combine diverged** and
+  **Reconcile** agents of [source control](screen-source-control.md) (`git.resolveDiverged`, `git.reconcile`
+  in `handlers/git.ts`). An account that was removed, or a custom-model lead (no Claude plan), means no
+  `accountId`: the CLI's own account.
 - **Launch:** `SettingsProvider.accountConfigDir(id)` → `LaunchContext.claudeConfigDir` →
   `buildLaunch` sets `env.CLAUDE_CONFIG_DIR` after extension env, so an extension cannot pick another
   sign-in ([agent-supervisor](agent-supervisor.md)). A removed account fails spawn and resume with a
@@ -71,6 +76,14 @@ reset time has passed is hidden (`liveWindows`). oIDE has no other source: no AP
   (`accountOptions` in `spawnModel.ts`). The hint below it gives the picked account's reset times
   ("Session resets 16:00 · Week resets Mon 7 Dec, 09:00", `accountResetHint`). The first pick is
   `spawnDefault` while it exists.
+- **Agents oIDE starts from an artifact** (no Account select): a new conversation in an artifact's Agent
+  panel, Plan with an agent…, Export video… and a design's retrieval start on "Default for new agents"
+  too. `agentDefaults` in `core.ts` returns its `accountId` (`newAgentAccountId` in `accounts.ts`: none for
+  the default account, a removed one, Codex, Antigravity or a custom-model lead) and `ArtifactAgentService`
+  (`start`, `plan`), `ArtifactVideoExportService` and `ArtifactRetrievalService` put it on the spec; an Agent
+  panel start on another CLI, or on a custom model picked there, takes none. A conversation already on an
+  artifact keeps its account on resume. Autopilot (its pool), agents started by agents (the parent's account)
+  and the reviewer (the builder's) choose their own account and ignore it.
 - **Status bar** (`components/frame/AccountsUsage.tsx`):
   - One account: the default account's Session and Week meters (`AccountChip` with `label={false}`,
     clicking opens Usage), and the status bar's own rate-limit notice. Before main has any window it

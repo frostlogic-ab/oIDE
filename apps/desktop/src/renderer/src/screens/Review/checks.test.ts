@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { ChecksRun, ProjectScript } from '@oide/protocol';
-import { checkIdFromName, checksRunLine, formatDuration, suggestChecks } from './checks';
+import { checkIdFromName, checksRunLine, formatDuration, rerunFilesErrors, slowCheckHint, suggestChecks } from './checks';
 
 const run = (state: ChecksRun['state'], statuses: Array<ChecksRun['checks'][number]['status']>): ChecksRun => ({
   state,
@@ -51,5 +51,29 @@ describe('measured checks helpers', () => {
       { name: 'Typecheck', command: 'pnpm run typecheck' },
       { name: 'Build', command: 'pnpm run build' },
     ]);
+  });
+});
+
+describe('rerun of failing test files (Settings › Projects › Checks)', () => {
+  it('rerunFilesErrors: both empty is none; else each field by the rules of ProjectCheckRerunFiles', () => {
+    expect(rerunFilesErrors('', '  ')).toEqual({});
+    expect(rerunFilesErrors('pnpm vitest run {files}', 'test-results/v.json')).toEqual({});
+    expect(rerunFilesErrors('pnpm vitest run', 'r.json').command).toMatch(/^Must contain \{files\}/);
+    expect(rerunFilesErrors('pnpm vitest run {files}', '').report).toBe('Enter the report file the check writes');
+    expect(rerunFilesErrors('', 'r.json').command).toBe('Enter a command with {files}');
+    expect(rerunFilesErrors('{files}', '../r.json').report).toBe('Must stay inside the worktree: no ..');
+    expect(rerunFilesErrors('{files}', 'a/../r.json').report).toBe('Must stay inside the worktree: no ..');
+    expect(rerunFilesErrors('{files}', 'r'.repeat(301)).report).toBe('At most 300 characters');
+    expect(rerunFilesErrors('{files}', 'r'.repeat(300)).report).toBeUndefined();
+    expect(rerunFilesErrors('{files}', '/abs/r.json').report).toMatch(/^A relative path inside the worktree/);
+    expect(rerunFilesErrors('{files}', './r.json').report).toMatch(/^A relative path inside the worktree/);
+    expect(rerunFilesErrors('{files}', 'has space.json').report).toMatch(/^A relative path inside the worktree/);
+  });
+
+  it('slowCheckHint: over a minute and no rerunFiles', () => {
+    expect(slowCheckHint({}, 5 * 60_000)).toBe('A flaky test reruns this whole check (about 5 min)');
+    expect(slowCheckHint({}, 60_000)).toBeUndefined();
+    expect(slowCheckHint({}, undefined)).toBeUndefined();
+    expect(slowCheckHint({ rerunFiles: { command: '{files}', report: 'r.json' } }, 5 * 60_000)).toBeUndefined();
   });
 });

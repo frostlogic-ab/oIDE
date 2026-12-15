@@ -328,7 +328,14 @@ describe('the Autopilot line, end to end (main services, fake-claude, fake gh)',
     await waitFor(() => kinds(h, id).includes('merged'), 'the merged flow event');
     const trail = h.services.store.flow.forAgent(id);
     // One `checks_done` per gate run that answered: two send-backs and the pass.
-    expect(trail.map((e) => e.kind).sort()).toEqual(['card_approved', 'card_started', 'checks_done', 'checks_done', 'checks_done', 'gate_verified', 'merged', 'pr_opened', 'started', 'submitted', 'submitted', 'submitted'].sort());
+    // Waits timed in memory (`slot_wait`, `review_done`, `asked`) are written only from one second up, so how many
+    // there are depends on the machine: checked apart, below.
+    const timed = new Set(['slot_wait', 'review_done', 'asked']);
+    expect(trail.filter((e) => !timed.has(e.kind)).map((e) => e.kind).sort()).toEqual(['card_approved', 'card_started', 'checks_done', 'checks_done', 'checks_done', 'gate_verified', 'merged', 'pr_opened', 'started', 'submitted', 'submitted', 'submitted'].sort());
+    // At most one `review_done` per review the gate asked for (its two reviews), each a second or more.
+    const reviews = trail.filter((e) => e.kind === 'review_done');
+    expect(reviews.length).toBeLessThanOrEqual(2);
+    for (const e of trail.filter((x) => timed.has(x.kind))) expect(e.value).toBeGreaterThanOrEqual(1_000);
     expect(trail.filter((e) => e.kind === 'card_approved')).toEqual([expect.objectContaining({ boardId: board.id, cardId, at: approval.at })]);
     expect(trail.find((e) => e.kind === 'gate_verified')!.value).toBe(2);
     // Each step after the one before it.

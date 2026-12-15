@@ -45,7 +45,11 @@ through `needsPerson(summary)` ([ADR 0035](../../adr/0035-paths-that-always-need
   `command`: one line with a `{files}` placeholder. `report`: the Vitest JSON or JUnit XML file the
   check's own `command` writes, a plain path relative to the worktree (letters, digits, `.`, `_`,
   `-`, `/`; no `..`, at most 300 characters). Keep it in a git-ignored folder: a new untracked file
-  changes the worktree fingerprint, and the gate never reruns on changed work.
+  changes the worktree fingerprint, and the gate never reruns on changed work. Set it in
+  [Settings › Projects › Checks](screen-settings.md#project-panels) (each row's collapsed "Rerun only the
+  failing test files": Rerun command and Report file, checked by the same rules; clearing both removes it)
+  or by hand. It is part of the list's hash, so a change is accepted again, and the accept dialog shows
+  the rerun command under its check.
 
   ```json
   { "id": "test", "name": "Test", "command": "npx vitest run --reporter=default --reporter=json --outputFile.json=test-results/report.json",
@@ -247,6 +251,14 @@ alone"); the gate now does the same (`apps/desktop/src/main/services/check-repor
   rerun's output heads each file's part with `[oIDE] Running failing file 1 of 3 again on its own: <path>`,
   and the first try's output is kept as before.
 - `checks_run.file_reruns` counts the checks rerun this way (count bucket).
+- **A slow check without it is flagged.** `checks.forProject` answers each listed check's typical passing
+  duration (`typicalMs`, by id: the median of its last runs in `checks:typical:<projectId>`, known after 3;
+  trusted projects only). A check over `FAST_CHECK_MS` (60 s, `@oide/protocol`) with no `rerunFiles` says
+  "A flaky test reruns this whole check (about 5 min)" on its row in Settings › Projects › Checks, and the
+  readiness panel's Checks station shows the same sentence, after the check's name, as its hint
+  ([autopilot](autopilot.md#setup-readiness)). A quick check, one not timed yet, or one with `rerunFiles`
+  shows none. Before the editor had fields for it, a row added again in Settings dropped `rerunFiles` with
+  no word; this hint is how a missing one shows now.
 
 ### Overloaded machine: capacity before a run, retries, and the line alarm
 
@@ -302,14 +314,21 @@ typecheck, another runner) is read whole, as before. The same rule holds for the
 fixer card's excerpt below.
 
 **Retry later, never a round** (`VerificationService`). A gate run that was cancelled while the gate
-still held it (the agent started working again, a quit) or that is `environment` is run again **later**: after 2, then 5, then 15 min
-(`ENV_RETRY_DELAYS_MS`, at most 3 times). Meanwhile the verification stays `checking` with
-`retry: { attempt, at }` and a reason ("The checks hit their timeout, which looks like the machine, not
-the code. oIDE runs them again in 2 min; nothing was sent to the agent."); the Wall badge says "Checks
-retry later" and the steps "retry in 2 min". Nothing goes to the builder and the round does not change.
-A retry that fails in the code goes back as usual; a 4th failure that looks like the machine is handed
-over (`failed`, "… 4 times in a row, which looks like the machine, not the code"), still without a
-send-back. A new submit, a message from the person, Stop, or a question clears the wait.
+still held it (the agent started working again, a quit) or that is `environment` is run again **later**:
+as soon as the machine is quiet, at the latest after 2, then 5, then 15 min (`ENV_RETRY_DELAYS_MS`, at
+most 3 times). Quiet: the CPU (the sampler ChecksService reads, `VerificationOptions.machine`, looked at
+every `MACHINE_POLL_MS`) has stayed under `CPU_THRESHOLD` for `QUIET_RETRY_MS` (30 s) in a row; a busy
+look, a load not known yet or a sampler that throws starts that time again. So a retry never runs sooner
+than 30 s after the failed run ended, and on a machine that stays busy it waits the full delay as before.
+Meanwhile the verification stays `checking` with `retry: { attempt, at }` (`at` the latest time) and a
+reason ("The checks hit their timeout, which looks like the machine, not the code. oIDE runs them again
+when the machine is quiet, within 2 min; nothing was sent to the agent."); the Wall badge says "Checks
+retry later" and the steps "retry when the machine is quiet, within 2 min". Nothing goes to the builder
+and the round does not change. A retry that fails in the code goes back as usual; a 4th failure that
+looks like the machine is handed over (`failed`, "… 4 times in a row, which looks like the machine, not
+the code"), still without a send-back. A new submit, a message from the person, Stop, or a question
+clears the wait: its timer and its look at the CPU both stop (`clearRetry`). No telemetry of its own:
+`checks_run.waited_ms` shows the wait before a run.
 
 Not the machine, so never retried (`ChecksService.endReason`): a person's **Cancel** in Review
 (`checks.cancel` → `cancel(id, 'person')`) is handed over at once ("The checks were cancelled in Review
@@ -790,7 +809,7 @@ asked it to), then the gate ran the same commands. The gate's run is the one tha
   agent (a resume too), whether its submit will be checked by oIDE: gate checks on (Settings › Agents),
   the project trusted, `.oide/checks.json` declares at least one check, the list is accepted on this
   machine, and the agent works in its own worktree (not the project folder, not an artifact folder). It
-  returns the declared checks (id, name, command) from the main checkout's accepted list (or the
+  returns the declared checks (id, name, command, and `fast` for a quick one) from the main checkout's accepted list (or the
   default branch's), never the worktree copy; [] otherwise. Reviewers, planners and artifact agents never ask.
 - **The contract** (`gateChecksContract` in `packages/agent-core/src/args.ts`, for Claude Code, Antigravity
   and Codex alike, Autopilot starts and ordinary worktree agents alike) then lists the commands and says:
@@ -806,6 +825,18 @@ asked it to), then the gate ran the same commands. The gate's run is the one tha
   `@oide/protocol`) becomes one that says the gate runs the listed checks and only the others are the
   agent's; an edited text keeps the person's words and gains a note that the listed commands are met by
   oIDE's run. Other techniques never change.
+- **Quick checks: the builder runs them first.** Leaving every check to the gate also covered the ones
+  that take seconds, and those fail often ([Fast checks first](#gate-batches)): a type error or a broken
+  wiki link cost a whole gate round (slot wait, send-back, running-slot wait, fix turn, second pass).
+  `gateChecksFor` marks a check `fast: true` when its typical duration on this project is at most 60 s
+  (`fastCheckIds` over `checks:typical:<projectId>`; one with no typical duration yet is not fast). The
+  contract then lists the quick ones apart ("run them yourself right before you submit and fix what they
+  report; oIDE runs them again after the submit") and the rest with the text above (leave them to oIDE,
+  never the whole test suite). "Quality gates must pass" gets the same split, shipped or edited text. No
+  quick check: the text is word for word as before. For oIDE itself: Typecheck, Lint and Wiki lint are
+  quick, Test and Build are not. The gate still runs the whole list after every submit, and a check
+  drifting across 60 s tells no working builder anything (the changed-list note compares names and
+  commands only). No new telemetry: first-pass yield and fix rounds (Usage › Flow) show the effect.
 - **Otherwise unchanged.** Gate checks off, an untrusted project, nothing declared, a list not accepted,
   or no own worktree: no text, and the agent runs its checks as before. The gate itself never changes.
 - **The list changes mid-work.** The agent gets a short note with the new list once a person saved or
@@ -1706,6 +1737,8 @@ What happens after Verified is measured too when the landing queue merges the wo
   main: …"; [autopilot](autopilot.md)) and Review's summary panel, under the buttons ("Will land as a pull
   request", "Will merge into main once checks pass"; nothing under Manual; "Needs a person: oIDE will not land it
   on its own." for such work).
+- **Builders' prompt.** Under Merge into main a builder is not asked for a pull request draft (`prContract` left out,
+  `SettingsProvider.prDraft`, [agent-supervisor](agent-supervisor.md)); a change of mode reaches an agent at its next launch.
 - **Telemetry.** `landing_mode_changed { mode }` and the setting key `agents.landing.mode` ([telemetry](telemetry.md)).
 - **Tests.** `settings.test.ts` (mode, migration), `test/security/landing-mode.test.ts`,
   `ProjectLanding.test.tsx`, `readiness.test.ts`, `SummaryPanel.test.tsx`, `local-landing.test.ts`.
