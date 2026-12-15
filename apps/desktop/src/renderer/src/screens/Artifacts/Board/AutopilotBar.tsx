@@ -84,6 +84,7 @@ function autopilotLineFrom(status: AutopilotBoardStatus, { nextTitle, queueName 
   const pool = status.poolSize !== undefined ? { pool: status.poolSize } : {};
   if (!reason) return `Next: ${nextTitle} · starting${status.nextAccount ? ` on ${autopilotAccountText(status.nextAccount)}` : ''}`;
   if (reason === 'no_slot') return `Next: ${nextTitle} · ${autopilotHoldText('no_slot', pool)}`;
+  if (reason === 'gate_reserve') return `Next: ${nextTitle} · ${autopilotHoldText('gate_reserve')}`;
   return `Holding: ${autopilotHoldText(reason, { ...opts, ...pool, ...(status.mainFailing ? { mainFailing: status.mainFailing } : {}) })}`;
 }
 
@@ -125,7 +126,8 @@ const POOL_HOLDS: ReadonlySet<string> = new Set(['no_slot', 'rate_limited', 'usa
 /**
  * The state line gives a reason Autopilot is holding back (a slot, the plan, the day's starts, the review
  * queue, trust, sign-in), not "Paused" (the person resumes) nor "nothing to start".
- * Mirrors `autopilotLine`: only the lines that read "Holding: …" or "Next: … · waiting for a free slot".
+ * Mirrors `autopilotLine`: only the lines that read "Holding: …", "Next: … · waiting for a free slot" or "Next: … · keeping a
+ * slot free for work being verified".
  */
 export function autopilotHolding(status: AutopilotBoardStatus, board: KanbanBoard, paused = false): boolean {
   if (!status.enabled || paused || !status.holding || status.holding === 'paused' || status.holding === 'nothing_eligible') return false;
