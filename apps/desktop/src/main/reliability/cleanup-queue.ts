@@ -15,7 +15,7 @@ const { rm } = plainFsPromises;
  * terminal, a dev server, Docker Desktop keeping it as its current directory) or one Windows denied
  * for now, or any other error that left the folder on disk (a git timeout, `worktree prune` failing).
  * The path is written to `<userData>/pending-cleanup.json`; `CleanupScheduler` retries it at every
- * start and every 5 minutes while oIDE runs, with backoff. After MAX_ATTEMPTS tries (OTHER_ERROR_TRIES
+ * start (in the background, once the window is open) and every 5 minutes while oIDE runs, with backoff. After MAX_ATTEMPTS tries (OTHER_ERROR_TRIES
  * for an error that is no lock or denial) it stops trying on its own: the entry is kept, marked
  * `gaveUp`, and stays listed in Settings › Diagnostics, where Retry now still tries it.
  */
@@ -241,9 +241,14 @@ export class CleanupScheduler {
   private timer: ReturnType<typeof setInterval> | undefined;
   private running: Promise<RunResult> | undefined;
   private sweeping: Promise<void> | undefined;
-  private stopped = false;
+  private isStopped = false;
 
   constructor(private readonly o: CleanupSchedulerOptions) {}
+
+  /** `stop` was called (oIDE quits): the start-up cleanup starts no further step. */
+  get stopped(): boolean {
+    return this.isStopped;
+  }
 
   get queue(): CleanupQueue {
     return this.o.queue;
@@ -256,7 +261,7 @@ export class CleanupScheduler {
   }
 
   stop(): void {
-    this.stopped = true;
+    this.isStopped = true;
     if (this.timer) clearInterval(this.timer);
     this.timer = undefined;
   }
@@ -269,7 +274,7 @@ export class CleanupScheduler {
   }
 
   private sweepOnce(): Promise<void> {
-    if (!this.o.sweep || this.stopped) return Promise.resolve();
+    if (!this.o.sweep || this.isStopped) return Promise.resolve();
     if (this.sweeping) return this.sweeping;
     const p = this.o
       .sweep()
@@ -284,13 +289,22 @@ export class CleanupScheduler {
     return p;
   }
 
+  /**
+   * The start-up try (services/startup-cleanup.ts, in the background after the window opens): every queued folder
+   * with no backoff, those oIDE gave up on left for Retry now. Waits for, and is waited for by, a tick or Retry now.
+   */
+  runAtStart(): Promise<RunResult> {
+    return this.run({});
+  }
+
   /** Every queued folder now, those oIDE gave up on included (or just `path`). */
   retryNow(path?: string): Promise<RunResult> {
     return this.run(path !== undefined ? { only: path } : { withGaveUp: true });
   }
 
   private async run(opts: { dueOnly?: boolean; only?: string; withGaveUp?: boolean }): Promise<RunResult> {
-    if (this.running) await this.running.catch(() => undefined);
+    // A loop, not one wait: two runs waiting for the same one must not both start when it ends.
+    while (this.running) await this.running.catch(() => undefined);
     if (!this.o.queue.list().length) return { removed: [], stillLocked: [], gaveUp: [] };
     const removedEntries: PendingCleanup[] = [];
     const p = this.o.queue.runPending(async (e) => {

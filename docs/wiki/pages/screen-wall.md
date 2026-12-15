@@ -95,6 +95,13 @@ Subagent chips: `ModelLetterChip` per subagent (dot = status, letter = model fam
 from `subagentSummary()` ("2 of 3 running", "1 needs you", "1 running, 1 queued", "3 done"), tooltip from
 `subagentDetail()` ("Sonnet, medium effort · routed as standard · needs permission · asking to run …").
 Clicking a chip opens Focus on that subagent. "No subagents" when there are none.
+**Right-click a chip** (or the Menu key / Shift+F10 on it) for the subagent's menu (`subagentMenuItems` in
+`lib/subagentMenu.ts`, shared with the Focus agent list): **Open subagent**; **Stop subagent**, only while it is
+active (`isSubagentActive`: running, needs permission or queued), the same `agents.stopSubagent` call and toast as
+the Focus header's button (`stopSubagent` in `screens/Focus/actions.ts`; its title says it takes effect at the
+subagent's next tool call; once sent, the tile remembers it and the item reads "Stopping at next tool call…", disabled, as in Focus; a failed stop offers it again); and **Copy name**. The chip's menu stops the right-click there, so the tile's agent menu
+does not open too; one `useContextMenu` per tile (target = the subagent id) renders it outside the card, like
+the agent menu, so a pick never reaches the tile's click handler. Reported as `context_menu_opened` surface `subagent`.
 The chip list is capped at about three and a half rows (95px) and scrolls past that, so an agent that ran
 dozens of subagents does not stretch its tile and, through the grid row, every tile beside it. Clicks on
 that scrollbar do not open the agent. Chip tooltips use `Tooltip`'s `portal` mode (a fixed bubble in
@@ -195,7 +202,9 @@ Max running and stream activity.
 `screens/Wall/logic.test.ts` (summaries, activity parsing, permission view, filters, body kinds) and
 `screens/Wall/Wall.test.tsx` (jsdom: tile statuses, rate-limit/error tiles, live store updates,
 filters, Allow / Always / Deny and Y / D send the exact request id, reply, compact confirm, J / K / N /
-Enter / Esc; the tile's right-click menu (status-dependent items, Stop, Archive with Undo, Copy branch name); artifact agents get no tile, count nowhere and are skipped by J / K / N, while a worktree agent an
+Enter / Esc; the tile's right-click menu (status-dependent items, Stop, Archive with Undo, Copy branch name); a subagent chip's
+right-click menu (Open and Stop subagent while it runs, no Stop once it is done, `agents.stopSubagent` with the agent and subagent ids,
+Copy name, never the tile's menu as well); artifact agents get no tile, count nowhere and are skipped by J / K / N, while a worktree agent an
 artifact agent started stays).
 
 ## Archived agents

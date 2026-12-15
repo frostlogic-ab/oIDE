@@ -118,7 +118,8 @@ anything; there is no crash server. When on:
   installed modules never slow it down, typically 1-2 s): "Docker Desktop
   (com.docker.backend.exe) still has this folder open. Quit it, and oIDE will finish removing the
   folder." Without holders the notice stays generic. `CleanupScheduler` retries every 5 minutes
-  (per-folder backoff 5 min × 2ⁿ, at most 2 h) and at every start (then `git worktree prune`); a
+  (per-folder backoff 5 min × 2ⁿ, at most 2 h) and at every start, in the background once the window is open (then
+  `git worktree prune`; [git-worktrees › Start-up cleanup](git-worktrees.md#start-up-cleanup)); a
   success says "Finished removing <name>". Any other error that leaves a worktree folder on disk inside oIDE's
   worktree roots is queued too (`lastError: 'other'`: a git timeout, `worktree prune` failing). After 20 tries (3 for
   an `other` error) oIDE stops trying on its own and says so, but the entry is **kept**, marked `gaveUp`: the
@@ -173,14 +174,14 @@ marks the end of each phase with `performance.now()`; a phase lasts from the pre
 from the process's start), so the phases add up to `totalMs`. Names and whole ms only, never paths:
 
 ```
-startup phases {"totalMs":4210,"createServicesMs":2900,"windowMs":620,"phases":"whenReady 410 · hardenApp 3 · db.open 35 · shellPath.apply 240 · services.build 180 · projects.restore 4 · cleanup.runPending 1900 · worktrees.prune/orphans 600 · …"}
+startup phases {"totalMs":4210,"createServicesMs":2900,"windowMs":620,"phases":"whenReady 410 · hardenApp 3 · db.open 35 · shellPath.apply 240 · services.build 180 · projects.restore 4 · compact 12 · artifacts.rescan 90 · …"}
 ```
 
 | Phase | Ends when |
 | --- | --- |
 | `whenReady`, `hardenApp`, `db.open`, `shellPath.apply` | Electron is ready, the session is hardened, the database is open, the shell PATH is applied (`main/index.ts`) |
 | `services.build` | every service is constructed (start of the `// startup` block of `services/core.ts`) |
-| `projects.restore`, `cleanup.runPending`, `worktrees.prune/orphans`, `compact`, `artifacts.rescan`, `boardFollow.start`, `extensions.start`, `agents.restore`, `agents.afterRestore`, `retrieval.recover`, `videoExport.recover`, `reviewer.recover` | each await of that startup block (`worktrees.prune/orphans` is the loop over all projects) |
+| `projects.restore`, `compact`, `artifacts.rescan`, `boardFollow.start`, `extensions.start`, `agents.restore`, `agents.afterRestore`, `retrieval.recover`, `videoExport.recover`, `reviewer.recover` | each await of that startup block (the pending worktree deletes, `git worktree prune` and the orphan scan are not in it: they run in the background after `agents.restore`, [git-worktrees › Start-up cleanup](git-worktrees.md#start-up-cleanup)) |
 | `services.finish` | `createServices` returned (protocol handlers, the updater) |
 | `window.create`, `window` | the first window is created; it fired `did-finish-load` (`loadApp` resolves then) |
 
