@@ -31,7 +31,7 @@ import * as fx from './fixtures';
 import { focusDiffs, focusEvents, focusHandlers, patchFocusAgent, startFocusDemo } from './focus';
 import { libraryHandlers, seedLibrarySettings } from './library';
 import { createScmHandlers } from './scm';
-import { mockUsageStats } from './usage';
+import { mockSubscriptionUsage, mockUsageStats } from './usage';
 import { seedAgents, seedArchived, seedArtifactConversations, seedLiveArtifactConversations, seedProjects, seedVideoEvents, seedVideoSessions, wallHandlers, wallMockMode } from './wall';
 
 type Listener = (payload: unknown) => void;
@@ -478,6 +478,7 @@ export function createMockBridge(opts: MockBridgeOptions = {}): OideBridge & { e
     },
     'accounts.openSignIn': () => ({ terminalId: 'term-signin' }),
     'usage.stats': ({ range, oideVersion }) => mockUsageStats(range, Date.now(), oideVersion),
+    'usage.subscriptions': ({ range, key, window }) => mockSubscriptionUsage(settings.accounts, range, key, window),
     'usage.boardFlow': () => ({ shipped: 14, medianLeadMs: 5 * 3_600_000, leadFrom: 'approval' as const }),
     // The backlog board reads GitHub issues (the board header's sync line). `?issues=error`: its last sync failed.
     'issues.status': ({ boardId }) => issueStatus(boardId),

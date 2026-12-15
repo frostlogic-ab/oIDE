@@ -173,6 +173,42 @@ Main writes `flow_events` ([storage](storage.md)) where it already reacts; only 
 Agents from before migration 6 have no trail; a merge without a `started` has no lead or working time.
 **Local only**: no telemetry event carries any of these numbers; the `/usage` page view is all that is sent.
 
+## Per subscription
+
+Tokens against quota burn for one plan, per day (per week in the year view): is a subscription spending its
+plan faster than its token use explains? Data only so far (the chart is a later card): IPC
+`usage.subscriptions { range, key?, window? }` → `SubscriptionUsage` (`packages/protocol/src/usage.ts`), built in
+`apps/desktop/src/main/services/usage-subscriptions.ts` (pure `buildSubscriptionUsage`, store reader
+`usageSubscriptions`). The browser mock (`mockSubscriptionUsage`) has steady tokens and a burn jump after a reset.
+
+- **Subscriptions** (`SubscriptionKey`): `claude:default`, `claude:acc-…` (a Claude Code account), `codex`, `antigravity`,
+  the same mapping as the status bar's tokens per account (`UsageRepo.totalsByAccount`): an agent's `spec.accountId`
+  or `default`, and the CLI's own sign-in for Codex and Antigravity agents. Listed: every configured Claude account
+  (labels from Settings, `accountLabel`), then any other with tokens or plan readings in the range (a removed account
+  under its id, Codex, Antigravity). Each lists the plan windows it has readings of in the range, longest first;
+  Antigravity has none (its CLI reports no plan usage), so it gets tokens and no burn.
+- **Defaults**: the subscription with the most tokens in the range; the window `seven_day` when it has one, else its
+  longest (`five_hour`, `seven_day_opus`, Codex's `<minutes>m`). A window it lacks falls back to that default. A key
+  oIDE knows nothing of gets empty buckets, not an error.
+- **Buckets**: local days (real local midnights, so a DST change moves no edge) for 7 and 30 days; for the year,
+  weeks from Monday over the **last 90 days only**: token samples are kept per agent (so per subscription) for 90
+  days, then rolled up into `usage_daily` without one. The payload says where they start (`historyFrom`).
+- **Active hours**: the hour slots (whole local hours, `UsageRepo.hourlyBySubscription(sinceTs, key)`) in the bucket
+  with any tokens on that subscription. Every rate is the bucket's sum over its active hours, so a half-used day or a
+  quiet day does not look cheap. **Tokens per hour** is input + output + cache read + cache creation over active hours;
+  **cache read per hour** is the cache reads alone, so it never exceeds tokens per hour.
+- **Burn per hour**: the window's readings from `plan_usage_samples` ([storage](storage.md)), oldest first, one from
+  the day before the range included as a base. Each reading adds `max(0, uᵢ − uᵢ₋₁)`. When its reset time moved (by
+  more than a minute) or its utilization dropped, the window was reset: it adds its whole `uᵢ`, counted from 0. The
+  first reading has no base and adds 0. Each delta goes to the bucket of the later reading, ×100 (percentage points of
+  the window), over the bucket's active hours. A bucket with no reading, or with readings but no active hour, has no
+  `burnPerHour` (never 0).
+- **Averages** over the range: summed tokens (cache reads) over summed active hours; burn over the active hours of the
+  buckets that have burn. The chart divides by them to index both series to 100.
+- **Resets**: the window's reset times (`resetsAt`) that fall in the range, one per reset.
+
+Local only, like the rest of the screen: no telemetry event carries these numbers.
+
 ## Where the numbers come from
 
 Everything is local, from oIDE's own [storage](storage.md); nothing is asked of Anthropic and nothing

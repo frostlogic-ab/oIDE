@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
+import { Commands } from '@oide/protocol';
 import { agents } from './fixtures';
 import { diffsByAgent, worktrees } from './scm';
+import { mockSubscriptionUsage } from './usage';
 
 /**
  * The Wall tile, Source control row and Ready to review read `AgentSummary.diff` / `WorktreeInfo.diff`;
@@ -19,5 +21,21 @@ describe('mock diff totals', () => {
         .find((w) => w.agentId === agent.id);
       expect(wt?.diff).toEqual(sum);
     }
+  });
+});
+
+describe('mock usage.subscriptions', () => {
+  it('passes the IPC schema in every range, and jumps in burn after the reset', () => {
+    const accounts = { defaultLabel: 'Default', list: [{ id: 'acc-work01', label: 'Work' }] };
+    for (const range of ['7d', '30d', '1y'] as const) {
+      const u = Commands['usage.subscriptions'].output.parse(mockSubscriptionUsage(accounts, range));
+      expect(u.buckets.length).toBeGreaterThan(0);
+      const burn = u.buckets.map((b) => b.burnPerHour ?? 0);
+      expect(Math.max(...burn.slice(-2))).toBeGreaterThan(Math.max(...burn.slice(0, 2)));
+    }
+    const ag = mockSubscriptionUsage(accounts, '7d', 'antigravity');
+    expect(ag.window).toBeUndefined();
+    expect(ag.buckets.every((b) => b.burnPerHour === undefined)).toBe(true);
+    expect(mockSubscriptionUsage(accounts, '7d', 'claude:acc-nobody1').buckets).toEqual([]);
   });
 });

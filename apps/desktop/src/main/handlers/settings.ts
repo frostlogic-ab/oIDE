@@ -10,6 +10,7 @@ import { confirmNative, dialogOrigin, safeDialogText } from '../security/confirm
 import { boundModelKey, deleteModelKey, hasBoundKey, modelBinding, storeModelKey } from '../security/model-keys.js';
 import type { Services } from '../services/index.js';
 import { usageStats } from '../services/usage-stats.js';
+import { usageSubscriptions } from '../services/usage-subscriptions.js';
 import { describeDesignRules, saveProjectDesignRules } from '../services/design-rules.js';
 
 const OK = { ok: true as const };
@@ -213,6 +214,7 @@ export function registerSettingsHandlers(router: IpcRouter, s: Services, ctx: Ma
     };
   });
   router.register('usage.stats', ({ range, oideVersion }) => usageStats(s.store, range, Date.now(), oideVersion ? { oideVersion } : {}));
+  router.register('usage.subscriptions', ({ range, key, window }) => usageSubscriptions(s.store, range, { ...(key ? { key } : {}), ...(window ? { window } : {}) }));
 }
 
 /**

@@ -54,6 +54,30 @@ export class UsageRepo {
   }
 
   /**
+   * Token sums per hour slot since `sinceTs` for one subscription (Usage › Per subscription): `claude:<accountId>`
+   * (`claude:default` for agents without one and samples without an agent), `codex` or `antigravity`, the same
+   * mapping as `totalsByAccount`. Slots are whole local hours at `offsetMs`; `ts` is a slot's start (epoch ms).
+   * Only hours with samples are returned, oldest first. Each agent's spec is read once (`ag`), not once per sample.
+   */
+  hourlyBySubscription(sinceTs: number, key: string, offsetMs = localOffsetMs()): Array<{ ts: number; usage: TokenUsage }> {
+    const rows = cachedStatement(
+      this.d.db,
+      `WITH ag AS MATERIALIZED (
+         SELECT id, CASE WHEN json_extract(spec, '$.provider') IN ('antigravity', 'codex') THEN json_extract(spec, '$.provider')
+                ELSE 'claude:' || COALESCE(json_extract(spec, '$.accountId'), 'default') END AS k FROM agents
+       )
+       SELECT CAST((u.ts + ?) / ${HOUR_MS} AS INTEGER) AS h, SUM(u.input) AS i, SUM(u.output) AS o, SUM(u.cache_read) AS cr, SUM(u.cache_creation) AS cc
+       FROM usage_samples u LEFT JOIN ag ON ag.id = u.agent_id
+       WHERE u.ts >= ? AND COALESCE(ag.k, 'claude:default') = ?
+       GROUP BY h ORDER BY h`,
+    ).all(offsetMs, sinceTs, key) as Row[];
+    return rows.map((r) => ({
+      ts: (num(r.h) ?? 0) * HOUR_MS - offsetMs,
+      usage: { input: num(r.i) ?? 0, output: num(r.o) ?? 0, cacheRead: num(r.cr) ?? 0, cacheCreation: num(r.cc) ?? 0 },
+    }));
+  }
+
+  /**
    * Tokens one card has used (budget per card, ADR 0039): the builder's own (its subagents included)
    * and those of its reviewers (agents whose `spec.reviewOf` is the builder, ADR 0034), archived ones
    * too. Input, output and cache writes; cache reads are not counted.
@@ -130,6 +154,7 @@ export class UsageRepo {
 }
 
 const DAY_MS = 86_400_000;
+const HOUR_MS = 3_600_000;
 
 /** The local UTC offset in ms (east positive), as `daily` and `compactOlderThan` bucket days. */
 export function localOffsetMs(at = Date.now()): number {
