@@ -46,6 +46,77 @@ describe('LocalLandingService (local landing, ADR 0038)', { timeout: 360_000 }, 
     await t.dispose();
   });
 
+  /** Main moved since the agents branched (a commit in the project folder, push off): the oldest is merged with it and checked again. */
+  const moveMain = (t: Awaited<ReturnType<typeof setup>>) => {
+    writeFileSync(join(t.main, 'release.txt'), 'released\n');
+    run(t.main, 'add', '-A');
+    run(t.main, 'commit', '-q', '-m', 'release');
+  };
+  /** a1's first gate run waits until `release()` (its re-check is held up by a busy machine). */
+  const holdFirstRun = () => {
+    let release!: () => void;
+    const held = new Promise<void>((r) => (release = r));
+    let first = true;
+    const checksWait = (id: string) => {
+      if (id !== 'a1' || !first) return undefined;
+      first = false;
+      return held;
+    };
+    return { checksWait, release: () => release() };
+  };
+
+  it('acceptance: a fixer Verified while the queue waits on another agent’s re-check lands at once; that re-check is stale, so the agent is merged with the new main and checked again', async () => {
+    const h = holdFirstRun();
+    const t = await setup({ fixers: ['a2'], checksWait: h.checksWait });
+    // a2 is the Fix main agent, still at work.
+    t.live.set('a2', { ...t.live.get('a2')!, status: 'running' } as AgentSummary);
+    moveMain(t);
+    t.landing.start();
+    await vi.waitFor(() => expect(t.landing.status().projects[0]?.current).toMatchObject({ agentId: 'a1', step: 'checking', since: expect.any(Number) }), WAIT);
+    expect(t.landing.rechecking('a1')).toBe(true);
+    // The fixer is Verified, started from main as it is now.
+    const wt2 = t.live.get('a2')!.worktreePath!;
+    run(wt2, 'merge', '-q', '--no-edit', 'main');
+    const a2 = t.live.get('a2')!;
+    t.live.set('a2', { ...a2, status: 'ready-for-review', verification: { ...a2.verification!, fingerprint: (await worktreeFingerprint(wt2)).slice(0, 100) } } as AgentSummary);
+    t.landing.poke();
+    await vi.waitFor(() => expect(t.merged).toEqual(['a2']), WAIT);
+    expect(t.tracked).toEqual(['merged', 'fixer_passed']);
+    // The queue still waits on a1's re-check; it never ran its checks yet.
+    expect(t.landing.status().projects[0]?.current).toMatchObject({ agentId: 'a1', step: 'checking' });
+    expect(t.checkedTrees).toEqual([]);
+    h.release();
+    await vi.waitFor(() => expect(t.merged).toEqual(['a2', 'a1']), WAIT);
+    // Verified on the old main first: not landed; merged with the new main (with a2) and checked again.
+    expect(t.checkedTrees).toEqual([
+      { agent: 'a1', files: ['a1'] },
+      { agent: 'a1', files: ['a1', 'a2'] },
+    ]);
+    expect(t.mainLog().slice(0, 3)).toEqual(['Merge oide/a1 (Agent a1)', 'Merge oide/a2 (Agent a2)', 'release']);
+    expect(t.tracked).toEqual(['merged', 'fixer_passed', 'merged']);
+    expect(t.logs.filter((l) => l.msg.startsWith('Landing: a fixer of main went ahead')).map((l) => l.msg)).toEqual(['Landing: a fixer of main went ahead of a re-check and landed']);
+    // main.log: a1's wait said once when it started and once when it ended, for each of its two re-checks.
+    const waits = t.logs.filter((l) => l.msg === 'Landing waits on a re-check with main merged in' || l.msg === 'Landing re-check wait ended').map((l) => l.msg);
+    expect(waits).toEqual(['Landing waits on a re-check with main merged in', 'Landing re-check wait ended', 'Landing waits on a re-check with main merged in', 'Landing re-check wait ended']);
+    await t.dispose();
+  });
+
+  it('without a fixer the queue still waits on the re-check and lands nothing else meanwhile', async () => {
+    const h = holdFirstRun();
+    const t = await setup({ checksWait: h.checksWait });
+    moveMain(t);
+    t.landing.start();
+    await vi.waitFor(() => expect(t.landing.status().projects[0]?.current).toMatchObject({ agentId: 'a1', step: 'checking' }), WAIT);
+    for (let i = 0; i < 3; i++) await t.landing.evaluate();
+    expect(t.merged).toEqual([]);
+    expect(t.tracked).toEqual([]);
+    expect(t.landing.status().projects[0]).toMatchObject({ current: { agentId: 'a1', step: 'checking' }, queued: ['a2'] });
+    h.release();
+    await vi.waitFor(() => expect(t.merged).toEqual(['a1', 'a2']), WAIT);
+    expect(t.tracked).toEqual(['merged', 'merged']);
+    await t.dispose();
+  });
+
   it('a check that fails on the merged tree stops the queue for that agent, sends it back as a gate round, and the queue moves on', async () => {
     const t = await setup({ agents: ['a1', 'a2', 'a3'], failWhen: { agent: 'a2', file: 'a1.txt' } });
     t.landing.start();
@@ -798,7 +869,7 @@ describe('baseBranchOf', () => {
  */
 describe('LocalLandingService holds explain themselves', () => {
   function stub(
-    over: { git?: Partial<LocalLandingServiceOptions['git']>; verified?: LocalLandingServiceOptions['verified']; reverify?: LocalLandingServiceOptions['reverify']; push?: boolean } = {},
+    over: { git?: Partial<LocalLandingServiceOptions['git']>; verified?: LocalLandingServiceOptions['verified']; reverify?: LocalLandingServiceOptions['reverify']; push?: boolean; fixesMain?: LocalLandingServiceOptions['fixesMain'] } = {},
   ) {
     let now = 1_000_000;
     let check: Awaited<ReturnType<LocalLandingServiceOptions['git']['mainCheck']>> = { ok: false, hold: 'main_dirty', detail: { files: ['.oide/config.json'] } };
@@ -829,6 +900,7 @@ describe('LocalLandingService holds explain themselves', () => {
       needsPerson: async () => false,
       cardClosed: async () => false,
       hasChecks: async () => true,
+      ...(over.fixesMain ? { fixesMain: over.fixesMain } : {}),
       git: {
         mainCheck: async () => check,
         branchHas: async () => true,
@@ -920,6 +992,109 @@ describe('LocalLandingService holds explain themselves', () => {
     await s.landing.evaluate();
     expect(s.notices).toHaveLength(2);
     expect(s.held).toHaveLength(2);
+  });
+
+  it('a wait on a re-check shows: the status names the agent and since when, main.log says its start and end once, and a person is told once after ten minutes', async () => {
+    // Each worktree's tree: merging the target in changes it, so the gate checks it again.
+    const tree: Record<string, string> = { a1: 'fp', a2: 'fp2' };
+    const merged = new Set<string>();
+    const ref: { s?: ReturnType<typeof stub> } = {};
+    const agent = (id: string, fp: string, at: number, state: 'verified' | 'checking' = 'verified') =>
+      ({ id, projectId: 'p1', title: `Agent ${id}`, status: 'ready-for-review', branch: `oide/${id}`, baseRef: 'main', worktreePath: `/wt/${id}`, verification: { state, round: 0, maxRounds: 3, checks: 'passed', reviewer: 'off', fingerprint: fp, startedAt: at, finishedAt: at + 1 } }) as AgentSummary;
+    let list = [agent('a1', 'fp', 1), agent('a2', 'fp2', 3)];
+    const setState = (id: string, a: AgentSummary) => {
+      list = list.map((x) => (x.id === id ? a : x));
+      ref.s!.setAgents(list);
+    };
+    const s = stub({
+      verified: async (id) => {
+        const v = list.find((a) => a.id === id)?.verification;
+        return v?.state === 'verified' && v.fingerprint === tree[id] ? v.fingerprint : undefined;
+      },
+      reverify: async (id) => {
+        setState(id, agent(id, tree[id]!, 10, 'checking'));
+        return true;
+      },
+      git: {
+        branchHas: async (id) => merged.has(id),
+        mergeMainIn: async (id) => {
+          merged.add(id);
+          tree[id] = `${id}-m`;
+          return { ok: true, conflicts: [], merged: true };
+        },
+        land: async () => ({ ok: true, sha: 'c'.repeat(40), pushed: false }),
+      },
+    });
+    ref.s = s;
+    s.setAgents(list);
+    s.setCheck({ ok: true, head: 'h'.repeat(40) });
+    const waits = () => s.logs.filter((l) => l.msg.startsWith('Landing waits on a re-check') || l.msg === 'Landing re-check wait ended');
+    await s.landing.evaluate();
+    expect(s.landing.status().projects[0]).toMatchObject({ current: { agentId: 'a1', step: 'checking', since: 1_000_000 }, queued: ['a2'] });
+    expect(s.landing.rechecking('a1')).toBe(true);
+    expect(s.landing.rechecking('a2')).toBe(false);
+    for (let i = 0; i < 9; i++) {
+      s.advance(60_000);
+      await s.landing.evaluate();
+    }
+    // Nothing else landed meanwhile, nothing was told yet, and the start was said once.
+    expect(s.tracked).toEqual([]);
+    expect(s.notices).toEqual([]);
+    expect(waits()).toEqual([{ msg: 'Landing waits on a re-check with main merged in', data: { project: 'p1', agent: 'a1', queued: 1 } }]);
+    for (let i = 0; i < 5; i++) {
+      s.advance(60_000);
+      await s.landing.evaluate();
+    }
+    expect(s.notices).toEqual([
+      expect.objectContaining({ level: 'warning', message: 'Landing waits in Proj: Agent a1 is being checked again with main merged in, for 10 min now. 1 Verified agent waits behind it. Its checks wait for the machine; they go first once it has room.' }),
+    ]);
+    expect(s.landing.status().projects[0]?.current).toEqual({ agentId: 'a1', step: 'checking', since: 1_000_000 });
+    // Verified again with main merged in: the wait ends, said once, and it lands.
+    setState('a1', agent('a1', 'a1-m', 20));
+    await s.landing.evaluate();
+    expect(waits().filter((l) => l.msg === 'Landing re-check wait ended')).toEqual([{ msg: 'Landing re-check wait ended', data: { project: 'p1', agent: 'a1', ended: 'verified', after_ms: 840_000 } }]);
+    expect(s.tracked[0]).toBe('merged');
+    expect(s.landing.rechecking('a1')).toBe(false);
+  });
+
+  it('a fixer the queue turns away while it waits on a re-check (its worktree changed since it was Verified) is neither counted nor logged, however often it is looked at', async () => {
+    const agent = (id: string, fp: string, at: number, state: 'verified' | 'checking' = 'verified') =>
+      ({ id, projectId: 'p1', title: `Agent ${id}`, status: 'ready-for-review', branch: `oide/${id}`, baseRef: 'main', worktreePath: `/wt/${id}`, verification: { state, round: 0, maxRounds: 3, checks: 'passed', reviewer: 'off', fingerprint: fp, startedAt: at, finishedAt: at + 1 } }) as AgentSummary;
+    let list = [agent('a1', 'fp', 1)];
+    const merged = new Set<string>();
+    const ref: { s?: ReturnType<typeof stub> } = {};
+    const s = stub({
+      fixesMain: (id) => id === 'a2',
+      // a1 is the verified tree until main is merged in; a2's worktree changed since it was Verified.
+      verified: async (id) => (id === 'a1' && !merged.has(id) ? 'fp' : undefined),
+      reverify: async (id) => {
+        list = list.map((x) => (x.id === id ? agent(id, 'fp', 10, 'checking') : x));
+        ref.s!.setAgents(list);
+        return true;
+      },
+      git: {
+        branchHas: async (id) => merged.has(id),
+        mergeMainIn: async (id) => {
+          merged.add(id);
+          return { ok: true, conflicts: [], merged: true };
+        },
+      },
+    });
+    ref.s = s;
+    s.setAgents(list);
+    s.setCheck({ ok: true, head: 'h'.repeat(40) });
+    await s.landing.evaluate();
+    expect(s.landing.status().projects[0]?.current).toMatchObject({ agentId: 'a1', step: 'checking' });
+    list = [...list, agent('a2', 'fp2', 5)];
+    s.setAgents(list);
+    for (let i = 0; i < 5; i++) {
+      s.advance(60_000);
+      await s.landing.evaluate();
+    }
+    expect(s.tracked).toEqual([]);
+    expect(s.logs.filter((l) => l.msg.includes('fixer'))).toEqual([]);
+    // The queue still waits on a1's re-check.
+    expect(s.landing.status().projects[0]?.current).toMatchObject({ agentId: 'a1', step: 'checking' });
   });
 
   it('says nothing while Paused, and no warning without work waiting', async () => {
@@ -1115,7 +1290,7 @@ describe('LocalLandingService holds explain themselves', () => {
     await s.landing.evaluate();
     expect(s.calls).toEqual({ mergeMainIn: [H1, H2], reverify: 2, merge: 0 });
     expect(s.tracked).toEqual(['retried']);
-    expect(s.status()?.current).toEqual({ agentId: 'a1', step: 'checking' });
+    expect(s.status()?.current).toEqual({ agentId: 'a1', step: 'checking', since: expect.any(Number) });
     // Never merged into main on a tree the gate has not seen.
     expect(s.calls.merge).toBe(0);
   });

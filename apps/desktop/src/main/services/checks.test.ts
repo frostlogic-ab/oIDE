@@ -1132,6 +1132,107 @@ describe('ChecksService: overloaded machine (capacity before a run)', () => {
     expect(s.agent.checksRun?.state).toBe('done');
   });
 
+  describe('landing’s re-check and a Fix main agent’s run go first', () => {
+    /** Agents a1..a5; the runs started, by agent, in order. */
+    function firstSetup(goesFirst: Set<string>, extra: Partial<ChecksServiceOptions> = {}) {
+      const f = fakeRunner();
+      const order: string[] = [];
+      const ref: { s?: ReturnType<typeof setup> } = {};
+      const runCommand: RunCommand = (cwd, command, o) => {
+        order.push(ref.s!.agentsList.find((a) => a.worktreePath === cwd)?.id ?? '?');
+        return f.run(cwd, command, o);
+      };
+      // Agents at work: one run at a time, as on the evening this was seen.
+      const m = machine(0.95, 2);
+      const s = setup({ checks: [{ id: 'a', command: 'A' }], runCommand, agents: 5, extra: { machine: m, machinePollMs: 10, goesFirst: (id) => goesFirst.has(id), ...extra } });
+      ref.s = s;
+      return { s, f, m, order };
+    }
+    const gate = (s: ReturnType<typeof setup>, id: string) => s.svc.run(id, 'submit', { rerunFailed: true });
+
+    it('with 3 new submissions queued, the run landing asked for starts before them once the CPU allows; a fixer’s run too; two of them keep their order', async () => {
+      // a4: landing's re-check with main merged in; a5: a Fix main agent (both go first, in the order they came).
+      const { s, f, m, order } = firstSetup(new Set(['a4', 'a5']));
+      await s.accept();
+      for (const id of ['a1', 'a2', 'a3', 'a4', 'a5']) await gate(s, id);
+      await new Promise((r) => setTimeout(r, 40));
+      expect(order).toEqual([]);
+      m.cpu = 0.2;
+      for (let n = 1; n <= 5; n++) {
+        await f.until(n);
+        f.releaseAll();
+      }
+      expect(order).toEqual(['a4', 'a5', 'a1', 'a2', 'a3']);
+      await s.svc.idle();
+    });
+
+    it('while it waits for the CPU, a person’s Run checks still takes the free slot; the gate runs wait behind it', async () => {
+      const { s, f, m, order } = firstSetup(new Set(['a4']));
+      await s.accept();
+      await gate(s, 'a1');
+      await gate(s, 'a4');
+      await s.svc.run('a2', 'manual');
+      await f.until(1);
+      expect(order).toEqual(['a2']);
+      f.releaseAll();
+      await new Promise((r) => setTimeout(r, 40));
+      expect(order).toEqual(['a2']);
+      m.cpu = 0.2;
+      for (let n = 2; n <= 3; n++) {
+        await f.until(n);
+        f.releaseAll();
+      }
+      expect(order).toEqual(['a2', 'a4', 'a1']);
+      await s.svc.idle();
+    });
+
+    it('the gate still looks at it before it starts (beforeStart), with two slots free: it starts once, after the look, in one slot', async () => {
+      let answer!: () => void;
+      const look = new Promise<void>((r) => (answer = r));
+      const beforeStart = vi.fn((id: string) => (id === 'a1' ? look : undefined));
+      const { s, f, m, order } = firstSetup(new Set(['a1']), { beforeStart });
+      // Nobody at work: two slots.
+      m.working = 0;
+      m.cpu = 0.2;
+      await s.accept();
+      await gate(s, 'a1');
+      await new Promise((r) => setTimeout(r, 40));
+      expect(order).toEqual([]);
+      expect(s.agent.checksRun?.state).toBe('queued');
+      // A manual run still finds the other slot free.
+      await s.svc.run('a2', 'manual');
+      await f.until(1);
+      expect(order).toEqual(['a2']);
+      answer();
+      await f.until(2);
+      expect(order).toEqual(['a2', 'a1']);
+      f.releaseAll();
+      await s.svc.idle();
+      expect(beforeStart).toHaveBeenCalledExactlyOnceWith('a1');
+    });
+
+    it('while it waits for the CPU, an older run past its machine wait does not take the slot before it', async () => {
+      let clock = 0;
+      const { s, f, m, order } = firstSetup(new Set(['a4']), { now: () => clock, maxMachineWaitMs: 1_000 });
+      await s.accept();
+      await gate(s, 'a1');
+      // a1 waited past the most the CPU may hold it: on its own it would start now, however busy the CPU.
+      clock = 2_000;
+      await gate(s, 'a4');
+      await new Promise((r) => setTimeout(r, 40));
+      expect(order).toEqual([]);
+      expect(s.agentsList[3]!.checksRun).toMatchObject({ state: 'queued', waiting: 'machine' });
+      m.cpu = 0.2;
+      await f.until(1);
+      expect(order).toEqual(['a4']);
+      f.releaseAll();
+      await f.until(2);
+      expect(order).toEqual(['a4', 'a1']);
+      f.releaseAll();
+      await s.svc.idle();
+    });
+  });
+
   it('cancelling a run that waits for the machine finishes it without running anything', async () => {
     const f = fakeRunner();
     const s = setup({ checks: [{ id: 'a', command: 'A' }], runCommand: f.run, extra: { machine: machine(0.99), machinePollMs: 10 } });

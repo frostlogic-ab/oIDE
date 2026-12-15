@@ -260,7 +260,10 @@ also shown under Limits in the [readiness](#setup-readiness) panel.
   nothing else can fix it, then revert the one merge that broke it and say so; do not change or loosen the checks.
 - **Gate.** Checks and reviewer as usual, but its failed checks are always its own (no base comparison): it never
   ends `base-failing` ([verification](verification.md#not-caused-by-this-branch-the-base-comparison)).
-- **Landing.** The project's landing mode. Local landing merges it before older Verified work; the forge's
+- **Landing.** The project's landing mode. Local landing merges it before older Verified work, and does not make it
+  wait behind another agent's re-check with main merged in: a Verified fixer lands while that re-check runs, which is
+  then checked again on the new main; the fixer's own gate runs go first in the checks queue
+  ([verification › Local landing](verification.md#local-landing-a-merge-queue-for-verified-work), 2026-12-15); the forge's
   auto-merge is asked for it even while main's CI is red ([Main stays green](#main-stays-green)). Landing through a
   person (Manual, or Pull request without auto-merge): it waits Verified in In review, the status bar says
   "Autopilot · <project>: main fails Build · fix waiting for you", and the person is told once.

@@ -999,6 +999,8 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
       workingAgents: () => agents.supervisor.list().filter((a) => a.status === 'running' || a.status === 'starting').length,
     },
     batches: gateBatches,
+    // The landing queue's re-check with main merged in (the whole queue waits on it) and a Fix main agent's runs go first.
+    goesFirst: (id) => late.localLanding?.rechecking(id) === true || MainFixService.isFixer(agents.supervisor.spec(id)),
     // A gate run on a tree a batch already passed (the landing queue's recheck with main merged in); never a main fixer.
     passedBefore: async (e) => (MainFixService.isFixer(agents.supervisor.spec(e.agentId)) ? undefined : checkedTrees.find(e.projectId, e.tree, e.checks)),
     // Fix rounds rerun only the failed checks unless the setup, a lockfile or the history changed (checks-carry.ts).

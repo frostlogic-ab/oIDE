@@ -118,7 +118,7 @@ describe('time from Verified to merged', () => {
     t.g.merge = 1;
     t.g.duringMerge = () => {};
     await t.landing.evaluate();
-    expect(t.landing.status().projects[0]!.current).toEqual({ agentId: 'a2', step: 'checking' });
+    expect(t.landing.status().projects[0]!.current).toEqual({ agentId: 'a2', step: 'checking', since: expect.any(Number) });
     t.wait(5);
     t.pass('a2', 'a2-2');
     await t.landing.evaluate();

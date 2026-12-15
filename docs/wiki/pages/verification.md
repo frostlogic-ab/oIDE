@@ -1916,7 +1916,24 @@ own **Merge** and a push instead of a forge (oIDE's own: main is a row of `Merge
      worktree's tree, so its fingerprint, as it was: the verified tree is the merged tree, there is no recheck,
      and it goes straight to step 4 (before, the gate published nothing new and the queue warned it "could not
      check" the work again). On that recheck a check that declares `relatedFiles` (Test) runs only the tests related
-     to the files either side changed, the others whole ([below](#the-landing-recheck-related-tests-only-relatedfiles));
+     to the files either side changed, the others whole ([below](#the-landing-recheck-related-tests-only-relatedfiles)).
+     **The re-check goes first and the wait shows** (2026-12-15, after landing merged nothing for 1 h 45 min while a
+     re-check queued behind a dozen gate runs of new work): the gate run landing asked for goes to the front of
+     `ChecksService`'s queue (`goesFirst`, wired to `LocalLandingService.rechecking`; a Fix main agent's runs too,
+     `MainFixService.isFixer`), ahead of runs for new submissions, in the order they came. It still waits for a slot
+     and the CPU threshold, but no other gate run starts while it waits for the CPU (not even one past its
+     `maxMachineWaitMs`; a person's Run checks, which never waits for the CPU, still may), the gate's `beforeStart` look
+     still comes first, and it runs its whole list, never in a gate batch. While the queue waits, the status names
+     the agent and since when (`current: { agentId, step: 'checking', since }`), the status bar reads "Landing:
+     checking <card> with main merged in (since 22:00) · 4 waiting", main.log gets one info line when the wait starts
+     ("Landing waits on a re-check with main merged in") and one when it ends ("Landing re-check wait ended", with how
+     it ended and `after_ms`), and after `HOLD_NOTIFY_MS` (10 min) with other Verified work waiting a person is told
+     once. **A Verified fixer of a failing main does not wait behind another agent's re-check** (`passFixer`): it lands
+     at once (the usual target checks and `mayLand`; or it is merged with the target and checked itself, and the queue
+     waits on that instead), counted `fixer_passed` and logged once it did (a fixer turned away, its worktree changed
+     since it was Verified, is neither, however often the queue looks at it). The re-check it passed is then stale: the queue still waits on it
+     (ordinary work keeps its one-at-a-time order), and once it ends Verified on the old target the agent is merged
+     with the new target and checked again (step 3: the target must be in the branch before it lands);
   4. Verified again on the merged tree: `GitService.landCommit`, described next.
 - **Landing does not go through the project folder** (ADR 0038 amendment 2026-12-10). The merge commit is built
   with git, with no checkout: under the agent's `serialPush`, leftovers are committed (`commitPending`), the branch
