@@ -158,12 +158,12 @@ test('a full bar (three CLIs, plan meter, Rate limited, Autopilot holding, Landi
   await expect(page.getByText(/CLI connected/)).toHaveCount(0);
   await expect(autopilot.getByTestId('autopilot-status')).toHaveText(`Autopilot · ${project.name}: main fails ${CHECK_NAME}`, { timeout: 30_000 });
   await expect.poll(() => stateOf(feature.id), { timeout: 90_000, intervals: [250] }).toBe('checking');
-  await expect(landing.getByTestId('landing-status')).toContainText('Landing · checking', { timeout: 30_000 });
+  await expect(landing.getByTestId('landing-status')).toContainText('Landing: checking Add the feature with main merged in (since ', { timeout: 30_000 });
   await expect(planMeter).toBeVisible({ timeout: 30_000 });
   await spawn('Hit the limit', 'Go on [fake-scenario:rate-limit]');
   await expect(rateLimited).toBeVisible({ timeout: 30_000 });
   await expect(autopilot.getByTestId('autopilot-status')).toHaveText(`Autopilot · ${project.name}: main fails ${CHECK_NAME}`);
-  await expect(landing.getByTestId('landing-status')).toContainText('Landing · checking');
+  await expect(landing.getByTestId('landing-status')).toContainText('Landing: checking Add the feature with main merged in (since ');
 
   // 1280px: the right side, every Pause and the CLI chip are whole, inside the footer, and nothing overflows.
   const bell = footer.getByRole('button', { name: /^Notifications/ });
