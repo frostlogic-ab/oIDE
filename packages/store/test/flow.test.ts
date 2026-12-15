@@ -67,6 +67,45 @@ describe('migration 9: budget_hit', () => {
   });
 });
 
+describe('migration 16: slot_wait, review_done and asked', () => {
+  it('rebuilds flow_events with the three waits allowed, keeping every row, column, index and the agent foreign key', () => {
+    const file = join(tempDir(), 'oide.db');
+    const old = openDatabase(file, { migrations: MIGRATIONS.filter((m) => m.version <= 15) });
+    old.db.prepare("INSERT INTO projects (id, path, path_key, name, created_at, last_opened_at) VALUES ('p1', '/code/x', '/code/x', 'x', 1, 1)").run();
+    old.db.prepare("INSERT INTO agents (id, project_id, title, spec, status, created_at, updated_at) VALUES ('a1', 'p1', 't', '{}', 'running', 1, 1)").run();
+    const insert = old.db.prepare('INSERT INTO flow_events (id, agent_id, project_id, kind, at, value, board_id, card_id, oide_version, checks_list, landing, gate_batch) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
+    insert.run(3, 'a1', 'p1', 'card_started', 2, null, 'b1', 'c1', null, null, null, null);
+    insert.run(4, 'a1', 'p1', 'gate_verified', 3, 0, null, null, '0.42.1', 'abcdef123456', null, null);
+    insert.run(5, 'a1', 'p1', 'merged', 4, 900, null, null, null, null, '{"ms":{},"holds":{},"checkRuns":0}', null);
+    insert.run(6, 'a1', 'p1', 'gate_batch', 5, null, null, null, null, null, null, '{"size":2,"runs":1,"outcome":"passed"}');
+    for (const kind of ['slot_wait', 'review_done', 'asked']) expect(() => old.db.prepare("INSERT INTO flow_events (agent_id, project_id, kind, at) VALUES ('a1', 'p1', ?, 6)").run(kind)).toThrow(/CHECK/);
+    const before = old.db.prepare('SELECT * FROM flow_events ORDER BY id').all();
+    old.close();
+    const d = openDatabase(file);
+    expect(d.version).toBeGreaterThanOrEqual(16);
+    expect(d.db.prepare('SELECT * FROM flow_events ORDER BY id').all()).toEqual(before);
+    for (const kind of ['slot_wait', 'review_done', 'asked']) d.db.prepare("INSERT INTO flow_events (agent_id, project_id, kind, at, value) VALUES ('a1', 'p1', ?, 7, 90000)").run(kind);
+    expect(() => d.db.prepare("INSERT INTO flow_events (agent_id, project_id, kind, at) VALUES ('a1', 'p1', 'title', 8)").run()).toThrow(/CHECK/);
+    const idx = (d.db.prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'flow_events' ORDER BY name").all() as Array<{ name: string }>).map((r) => r.name);
+    expect(idx).toEqual(['flow_events_agent', 'flow_events_at', 'flow_events_board']);
+    const fk = d.db.prepare('PRAGMA foreign_key_list(flow_events)').all() as Array<{ table: string; on_delete: string }>;
+    expect(fk).toEqual([expect.objectContaining({ table: 'agents', on_delete: 'CASCADE' })]);
+    d.close();
+  });
+
+  it('FlowRepo records and reads the three waits with their milliseconds', () => {
+    const { s, p } = setup();
+    expect(s.flow.add({ agentId: 'a1', projectId: p.id, kind: 'slot_wait', at: 10, value: 90_000 })).toBe(true);
+    expect(s.flow.add({ agentId: 'a1', projectId: p.id, kind: 'review_done', at: 20, value: 300_000 })).toBe(true);
+    expect(s.flow.add({ agentId: 'a1', projectId: p.id, kind: 'asked', at: 30, value: 120_000 })).toBe(true);
+    expect(s.flow.forAgent('a1').map((e) => [e.kind, e.value])).toEqual([
+      ['slot_wait', 90_000],
+      ['review_done', 300_000],
+      ['asked', 120_000],
+    ]);
+  });
+});
+
 describe('FlowRepo', () => {
   it('records moments in order and reads an agent trail', () => {
     const { s, p } = setup();

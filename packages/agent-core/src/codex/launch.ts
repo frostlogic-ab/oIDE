@@ -233,7 +233,7 @@ export function buildCodexLaunch(spec: AgentSpec, ctx: LaunchContext & { acpServ
     ? reviewerContract({ agentName, agentId: ctx.agentId, cwd: ctx.cwd, ...(ctx.branch ? { branch: ctx.branch } : {}), builderId: spec.reviewOf!, cli: 'codex' })
     : spec.artifactId
     ? artifactContract({ agentName, agentId: ctx.agentId, cwd: ctx.cwd, artifactId: spec.artifactId, routed: false, startAgents, ...(ctx.capturePages ? { capturePages: true } : {}), ...artifactRefOpts(ctx, spec.artifactId) })
-    : oideContract({ agentName, agentId: ctx.agentId, cwd: ctx.cwd, ...(ctx.branch ? { branch: ctx.branch } : {}), ...(ctx.baseRef ? { baseRef: ctx.baseRef } : {}), routed: false, startAgents, ...(spec.autoTitle ? { autoTitle: true } : {}), ...(gateChecks?.length ? { gateChecks } : {}) });
+    : oideContract({ agentName, agentId: ctx.agentId, cwd: ctx.cwd, ...(ctx.branch ? { branch: ctx.branch } : {}), ...(ctx.baseRef ? { baseRef: ctx.baseRef } : {}), routed: false, startAgents, ...(spec.autoTitle ? { autoTitle: true } : {}), ...(gateChecks?.length ? { gateChecks } : {}), ...(ctx.prDraft === false ? { prDraft: false } : {}) });
   const developerInstructions = [codexContract(contract), ...picked.filter((t) => t.placement === 'system-prompt').map((t) => t.text.trim())].filter(Boolean).join('\n\n');
 
   const ext = reviewer ? [] : (ctx.extensionTools ?? []);

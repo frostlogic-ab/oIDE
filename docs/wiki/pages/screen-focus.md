@@ -5,7 +5,7 @@ screen" and "Subagents" in the [build brief](../raw/build-brief.md). Data: [agen
 [subagents](subagents.md), [cli-integration](cli-integration.md). Frame and stores: [desktop-shell](desktop-shell.md).
 Tokens and kit: [design-system](design-system.md).
 
-Route: `focus { agentId, subagentId? }`. Code: `apps/desktop/src/renderer/src/screens/Focus/`.
+Route: `focus { agentId, subagentId?, commandId? }` (`commandId`: a [background command](#background-commands) open in the main pane). Code: `apps/desktop/src/renderer/src/screens/Focus/`.
 
 ```
 [Agents 216px] [header · transcript · permission prompt · composer] [Inspector 320px basis, max 340]
@@ -27,7 +27,9 @@ Route: `focus { agentId, subagentId? }`. Code: `apps/desktop/src/renderer/src/sc
 | `components/TakeScenes.tsx` | [Step through a take's scenes](#step-through-a-takes-scenes): `SceneStrip` (chips, Previous / Next scene), `ScenesView` (a row per scene with its frame, copy, narration, screen and comment box), `useSceneFrames` (each scene's middle frame from a hidden second `<video>`) |
 | `components/Streaming.tsx` | "Writing…" from `partial` deltas: listens to `agents.batch` itself (partials are not stored), flushes once per frame, re-renders only itself |
 | `components/Markdown.tsx` | `marked` → DOMPurify (no style/iframe/img/forms) → cached HTML; links open via `shell.openLink` (http/https; main confirms a site off the allow-list first, see [security](security.md#window-hardening)); a refused link shows a toast |
-| `components/AgentList.tsx` | Mini wall: needs permission first, then other needs-you, review, running; current agent shows its lead + subagent tree. **Right-click a subagent row** (or the Menu key / Shift+F10) for its menu (`subagentMenuItems`, shared with the Wall's subagent chips): Open subagent; Stop subagent while it is active (the header's `stopSub`, so the header's button turns into "Stopping at next tool call…" too, and the item shows that, disabled, once sent); Copy name. `context_menu_opened` surface `subagent` |
+| `components/AgentList.tsx` | Mini wall: needs permission first, then other needs-you, review, running; current agent shows its lead + subagent tree, then its [background commands](#background-commands) (finished ones in a "Finished" disclosure). **Right-click a subagent row** (or the Menu key / Shift+F10) for its menu (`subagentMenuItems`, shared with the Wall's subagent chips): Open subagent; Stop subagent while it is active (the header's `stopSub`, so the header's button turns into "Stopping at next tool call…" too, and the item shows that, disabled, once sent); Copy name. `context_menu_opened` surface `subagent` |
+| `components/BackgroundCommand.tsx` | One background command's view (`BackgroundCommandView`: command, folder, started at, timeout countdown, status, exit code, output tail, Stop) and the shared `StopCommandDialog` |
+| `model/background.ts` | Background command helpers: label, status colour and text, elapsed / timeout left, running vs finished split, tool use id → command id |
 | `components/SessionHeader.tsx` | Lead header (project, worktree, "started by <agent>" for an agent another agent started (`AgentSummary.startedBy`, ADR 0027; hidden below 700px), mode menu (any mode at any time, e.g. Plan → Manual → Auto or Bypass; portalled `Menu` so the clipping meta line does not cut it; a streaming transcript does not close it; Bypass offered to project-folder agents too (ADR 0043); Allow Bypass and Auto follow the agent's own CLI, ADR 0030), model (for Antigravity agents "Antigravity ·" and a menu of agy's models, switched live with `agents.setModel`), running time, context ring → compact, Raw terminal, Pause/Resume, Run again (error / stopped), Archive, More actions, Stop; the title is renamable: pencil or double-click, see [Header extras](#header-extras)) and subagent header (breadcrumb, model/effort/route/status/tokens, own context ring, Stop subagent) |
 | `components/PermissionPrompt.tsx` | Pinned prompt; Y / Always in &lt;project&gt; / D answer the exact `requestId` once (`answerPermission`); an `agents_start` prompt (ADR 0027) reads "wants to start a new agent" with labelled rows (title, mode, starts from, model, card; `startAgentPrompt` in `model/focus.ts`, the title one clean line) and the whole goal in a scrollable box (never cut), never with Always. A plan (`ExitPlanMode`) is a plan approval, not a tool to allow: "This agent has a plan ready: approve it to start implementing", the whole plan as markdown in a scrollable box, then **Start, edit automatically** (Y; `implementIn: 'acceptEdits'`), **Start, ask before edits** (`implementIn: 'default'`) and **Keep planning** (D; denies with `KEEP_PLANNING_MESSAGE`, the agent stays in plan mode and waits for feedback in the composer). Answers are built by `permissionAnswer` in `model/focus.ts` (shared with the Wall). An `AskUserQuestion` gets `QuestionPrompt.tsx` instead: each question with its header, options (radio, or checkboxes for a multi-select) and an "Other" text field; Send answer(s) (enabled once every question has one) returns them as `updatedInput.answers` (`model/questions.ts`), Skip denies with `SKIPPED_QUESTIONS` (a note to carry on); no Allow/Always and no Y / D keys |
 | `components/Composer.tsx` | Enter or Ctrl/Cmd+Enter sends (the Send button's title names the platform's keys, `modEnterLabel()` in `lib/bridge.ts`), Shift+Enter newline, Shift+Tab switches mode (as in the CLI); `/` menu (shared `components/SlashMenu.tsx`); pasted screenshots, dropped files and Attach file (paperclip) as removable chips (shared `components/Attachments.tsx`); Attach artifact picker (shared `components/ArtifactPicker.tsx`, `artifacts.list`): ticks several at once, each a removable chip (the chips wrap and scroll past two lines), all sent as one `artifact` message with `artifactIds` in the order picked, up to `MESSAGE_ARTIFACT_LIMIT`; the agent's own artifact is never offered; disabled while queued. Unsent text is a per-agent draft (`composerDrafts.ts`, module-level, in memory only): switching agents or leaving Focus keeps it and coming back restores it; a successful `agents.send` removes the sent text and keeps only what was typed after it while the send was in flight (`afterSent`, so Enter can't send it twice; a composer mounted again for that agent meanwhile is told through `onDraftChange`), a failed one keeps it, and removing or archiving the agent drops it. The picked artifacts and attachments are still cleared on agent change and after a send |
@@ -35,7 +37,7 @@ Route: `focus { agentId, subagentId? }`. Code: `apps/desktop/src/renderer/src/sc
 | `components/WorktreeRecreatedNote.tsx` (shared) | Above the composer while `summary.worktreeRecreated` is set: "Worktree recreated from oide/&lt;slug&gt;; setup runs before the next turn" (Unarchive made the cleaned-up worktree again from its kept branch; the line goes once the setup ran, see [agent-supervisor](agent-supervisor.md)). An archived agent's read-only line (`archivedResumeNote`) promises a new worktree ("Unarchive makes it again from oide/&lt;slug&gt; when that branch is still there and its old folder is free") only when Unarchive may make one: worktree deleted, a session, a branch, its own old folder (not one the pool handed on) and a trusted project; otherwise "Its worktree was deleted, so it cannot be resumed." |
 | `components/QueuedGoal.tsx` | While the agent waits in the queue and never launched (`goalEditable`: queued or paused while queued, no worktree, not a reviewer): a "Waiting for a free slot" (or "Paused before it started") card above the composer with the goal it will start with (`agents.goal`), the model and effort it starts on (shared `components/ModelPickers.tsx`, `agents.setModel`) and Edit goal: a textarea, Ctrl/Cmd+Enter or Save goal saves through `agents.setGoal`, Esc or Cancel closes without a call. An open editor is kept per agent in memory, so switching agents or leaving Focus does not lose it. A `conflict` (it started meanwhile) closes the editor with the error toast; if it starts while an edit is unsaved (card on screen or not), the edit is dropped and a toast says to send the change as a message |
 | `components/CompactDialog.tsx` | "Compact this session?" → `agents.compact`; modal keymap scope |
-| `components/Inspector.tsx` | Tabs Plan (todos, plan text with [comments](#comment-on-the-plan), changed files, artifacts in use, as drawn), Subagents (counts, routing, timeline, cards with Open/Stop, token share), Changes (`git.diff` → Review; clicking a changed file opens Review on that file), Artifacts (`artifacts.list` + `artifacts.uses` filtered to this agent, plus its `mcp__oide__artifacts_*` calls), Terminal; Agent tools footer (`extensions.installed`) |
+| `components/Inspector.tsx` | Tabs Plan (todos, plan text with [comments](#comment-on-the-plan), changed files, artifacts in use, as drawn), Subagents (counts, routing, timeline, cards with Open/Stop, token share, then a Background commands section with Open/Stop; the tab label counts subagents and background commands), Changes (`git.diff` → Review; clicking a changed file opens Review on that file), Artifacts (`artifacts.list` + `artifacts.uses` filtered to this agent, plus its `mcp__oide__artifacts_*` calls), Terminal; Agent tools footer (`extensions.installed`) |
 | `components/terminal/TerminalTabs.tsx` (shared with Files) | Terminal tab: several shells in the agent's worktree (group `agent:<id>` in `stores/terminals.ts`), a tab per shell with close ×, New terminal; the first shell opens by itself. xterm (`TerminalView.tsx`) is lazy-loaded with the first one shown. Shells keep running when you switch agents or screens and close when the agent is archived or removed. See [Files › Run scripts and terminals](screen-files.md#run-scripts-and-terminals) |
 | `components/frame/PlanUsage.tsx` (frame) | Status-bar plan meter, see [desktop-shell](desktop-shell.md) |
 
@@ -52,6 +54,30 @@ Route: `focus { agentId, subagentId? }`. Code: `apps/desktop/src/renderer/src/sc
 | `error`, `rate-limit`, `review-submitted` | Callouts / review card (Review changes) |
 | `compact`, `mode-changed`, non-zero `exit` | Notices |
 | `init`, `usage`, `status`, `todos`, `subagent*`, `permission-*`, `plan-usage`, `stderr`, `unknown` | Hidden (they feed the header, inspector and prompt) |
+
+### Right-click a row
+
+Tool lines and messages have a right-click menu (`useContextMenu`, [design-system › Right-click
+menus](design-system.md#right-click-menus); `context_menu_opened` with surface `focus_tool_line` or
+`focus_message`). The row shows `bg-selected` while it is open.
+
+- **Tool line** (the line's button; the Menu key or Shift+F10 opens it from the keyboard). Items come from the
+  call's input through `toolCallTarget` in `model/focus.ts`, which reads it with `permissionCopy`, so one parser
+  covers Claude Code, agy and Codex tool names (Codex arrives as `Bash` / `Edit` / `Write`):
+  **Copy command** (Bash, PowerShell, `run_command`: exactly the command); **Copy path** and **Open in Files**
+  (Read, Edit, MultiEdit, NotebookEdit, Write and agy's `read_file` / `edit_file` / `write_file`): Files opens on
+  the agent's worktree with the path made relative to it (`worktreeRelativePath`; `\` becomes `/`, Windows paths
+  compare without case); a file outside the worktree leaves Open in Files disabled; **Copy output** (the result
+  text, when there is one); **Expand** / **Collapse** (when the line expands). Merged Reads offer only what applies
+  to the whole line.
+- **Message** (your message, the agent's text, a subagent's report): **Copy text** (your message as typed; the
+  agent's text as rendered) and **Copy as Markdown** (`rowToMarkdown` from `model/exportMarkdown.ts`, the same
+  block Copy transcript as Markdown writes; the agent's text is already Markdown). On your own message, **Put in
+  composer** fills the Composer draft through `composerDrafts.ts` (`setDraft(…, notify)`, so an open Composer
+  shows it; added after a draft already typed, never over it) and never sends. oIDE's own messages have no menu.
+- **Selected text and links win.** A right-click over text selected in the row, or on a link, does not open the
+  row menu and does not call `preventDefault`, so the native edit menu (Copy, Open link:
+  `main/edit-context-menu.ts`) opens instead.
 
 ### Images an agent reads
 
@@ -74,6 +100,33 @@ hides it there.
 Subagent view = events whose `parentToolUseId` is the subagent's Task id, between an intro (info banner,
 "Task from the lead agent") and the closing note or its report. Messages typed there go to the lead,
 prefixed `About the subagent "<name>":`.
+
+## Background commands
+
+Commands the agent left running (`AgentSummary.backgroundCommands`, ADR 0054: Claude Code's Bash
+`run_in_background` or one moved there past its timeout, Codex background terminals, agy `run_command` past
+`WaitMsBeforeAsync`) show like subagents:
+
+- **Sidebar** (`AgentList` `SubTree`): after the lead and its subagents, one row per running command: terminal
+  icon, status dot, its description or the start of its command, elapsed time (only running rows tick, each on
+  its own once-a-second clock). Finished ones (done, failed, timed out, stopped) fade and fold into a
+  "Finished" disclosure, which stays open while one of them is on screen. Rows are buttons with
+  `aria-current`.
+- **Command view** (route `commandId`; an id the agent does not have falls back to the lead view): breadcrumb
+  back to the lead, the label as the heading, status text and timeout countdown; the full command, the agent's
+  working folder (the summary has no per-command cwd), started at, running for, timeout, status, exit code once
+  finished, and the output tail (last ~4 KB oIDE has seen: the agent's reads of its output or the final result)
+  in a scrolling mono block that stays pinned to the bottom while you read the bottom. Stop (running only;
+  `aria-label` "Stop background command <label>") asks "Stop this command? The agent keeps running." and then
+  calls `agents.stopBackgroundCommand { agentId, commandId }`. A `failed` outcome or an IPC error shows inline
+  (`role="alert"`) and as a toast; `already_ended` and `stopped` toast. The transcript is not mounted there; the
+  composer still talks to the lead.
+- **Inspector › Subagents**: a "Background commands" section with the same entries (running first), each with
+  Open and, while running, Stop (same confirm). Shown even when the agent has no subagents.
+- **Transcript**: the Bash line that launched one (`toolUseId`) gets a "Running in the background · Open" line
+  under it (`RowContext.commandByToolUse` / `onOpenCommand`, keyed only on the launch ids so a new output tail
+  does not re-render rows).
+- The Wall tile keeps its background count; nothing else on the Wall changes.
 
 ## Header extras
 
@@ -211,7 +264,7 @@ scrubbing (`components/TakeScenes.tsx`, wired in `TakePlayer`). Without scenes (
   text above one row of buttons.
 - Agent list titles wrap to two lines (canvas: "Getting-started rewrite"); the list scrolls and the
   J / K / N hints stay pinned at the bottom.
-- A subagent id the agent does not have falls back to the lead view (the route is replaced).
+- A subagent id the agent does not have falls back to the lead view (the route is replaced); so does a background command id.
 - The lead header adds the model family ("Opus"), which the brief asks for and the canvas omits.
 - The routing line is derived from the tiers seen ("Opus leads and routes each task. Simple goes to Haiku,
   standard to Sonnet."); the canvas's "Balanced focus" preset name is not in `AgentSummary`.
@@ -303,7 +356,7 @@ Focus composer, Wall question reply and Spawn's goal share `components/Attachmen
 `a-bridge` reports `MOCK_SLASH_COMMANDS` (96 commands, mostly MCP prompts) for the `/` menu; `agents.send`
 echoes text messages (with attachments) into the transcript; `dialog.pickFiles` returns a pretend PDF.
 `a-bridge` reproduces the canvas (lead, three subagents with tagged events, todos, pending prompt with
-`toolUseId`, plan usage 38% weekly); `a-shell` has ~5,000 generated events for virtualization and
+`toolUseId`, plan usage 38% weekly, a running dev server and a failed test run as background commands with the dev server's launching Bash line); `a-shell` has ~5,000 generated events for virtualization and
 paging, and streams a demo reply every 20 s; `a-invoice` and `a-webhook` cover question and review.
 A pretend shell answers `terminal.*`; `scripts.list` returns six pnpm scripts and `terminal.runScript` echoes the command.
 
@@ -333,11 +386,15 @@ A pretend shell answers `terminal.*`; `scripts.list` returns six pnpm scripts an
 5k events < 200 ms), `model/focus.test.ts` (composer shapes, mode cycle, list order, token share,
 timeline, history merge), `Focus.test.tsx` (jsdom: permission answers use the exact id, Y/D once,
 composer sends text / command / artifact, suggested actions above the composer (Review diff, Open PR only once the work waits for review), composer drafts (kept across agent switches and remounts, cleared by a successful send, kept on failure, dropped with the agent), /compact asks, queued disables, Shift+Tab and the header mode menu → `agents.setMode`,
-subagent view and Stop subagent, a subagent row's right-click menu (no Stop once done; Stop marks the header's button), compact confirm, J and Esc, the queued goal card: shows and saves an edited goal,
+subagent view and Stop subagent, a subagent row's right-click menu (no Stop once done; Stop marks the header's button), background commands (sidebar rows and Finished disclosure, the command view with output and Stop through the confirm, a finished one's exit code and no Stop, a failed Stop's error, the Subagents tab section and count, unknown id), compact confirm, J and Esc, the queued goal card: shows and saves an edited goal,
 Esc cancels, a `conflict` closes the editor, an open edit survives switching agents and is dropped with a toast
 when the agent starts, model picker, paused before it started, not offered once it ran or for a reviewer). Virtualized rows do not render in jsdom;
 the Playwright check covers them. `components/CaptureShot.test.tsx` (capture screenshots; an image Read shows its
-image and opens the preview, `src/a.ts` none, merged Reads a strip).
+image and opens the preview, `src/a.ts` none, merged Reads a strip). `components/Transcript.test.tsx` also covers
+the row menus: Copy command on a Bash line, Copy path and Open in Files on an agy `write_file` line, Open in Files
+disabled outside the worktree, Put in composer (fills the draft, keeps one already typed), the agent's message
+menu, and a right-click over selected text left to the native menu; `model/focus.test.ts` covers
+`toolCallTarget` and `worktreeRelativePath`.
 
 Slash menu and attachments: `lib/slash.test.ts` (grouping, labels, scoring, filter order),
 `components/Attachments.test.tsx` (pending image preview from the tray and the Spawn context row),

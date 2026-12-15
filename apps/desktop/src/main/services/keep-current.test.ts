@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { onlyBaseMergedIn, worktreeFingerprint } from '@oide/git';
 import type { AgentSummary, AgentVerification, MergeConflictsMessage, Settings, UserMessage } from '@oide/protocol';
 import { GitService } from './git.js';
+import { cleanUp, setup, WAIT } from './local-landing-testkit.js';
 import { REVIEW_KEPT_NOTE, VerificationService } from './verification.js';
 
 /**
@@ -939,6 +940,93 @@ describe('GitService: work that lands on its own sends its conflicts with main t
     expect(run(wt, 'rev-parse', 'HEAD')).toBe(head);
     expect(t.tracked).toEqual([]);
     await t.svc.dispose();
+  });
+
+  it('acceptance: keep-current on, Merge into main, two Verified agents and main moves; the clean one is left to landing with no gate, the conflicting one gets its conflict round', async () => {
+    const t = repo();
+    t.landing.mode = { p1: 'merge_main' } as never;
+    const wt1 = t.agent('a1', 'a.txt', 'a\n');
+    const wt2 = t.agent('a2', 'shared.txt', 'line one from a2\nline 2\n');
+    t.update('a1', { verification: await verifiedOn(wt1) });
+    t.update('a2', { verification: await verifiedOn(wt2) });
+    const v1 = t.agents.get('a1')!.verification!;
+    const head1 = run(wt1, 'rev-parse', 'HEAD');
+    const head2 = run(wt2, 'rev-parse', 'HEAD');
+    const g = gate(t);
+    const kept1 = vi.fn();
+    const onKept = t.svc.onKeptCurrent!;
+    t.svc.onKeptCurrent = (id) => (kept1(id), onKept(id));
+
+    const mainSha = t.landOnMain('shared.txt', 'line one from main\nline 2\n');
+    await t.svc.keepCurrent();
+
+    // a1: nothing merged, no re-verify; still Verified on the same fingerprint (the merge queue merges and checks it).
+    expect(run(wt1, 'rev-parse', 'HEAD')).toBe(head1);
+    expect(kept1).not.toHaveBeenCalled();
+    expect(t.agents.get('a1')?.verification).toEqual(v1);
+    // a2: its conflicts went to it as a gated round at once.
+    expect(run(wt2, 'rev-parse', 'HEAD')).toBe(head2);
+    expect(t.sent).toEqual([{ id: 'a2', msg: expect.objectContaining({ kind: 'merge-conflicts', target: 'main', targetSha: mainSha, keepCurrent: true }) }]);
+    expect(t.agents.get('a2')?.verification).toMatchObject({ state: 'fixing', fixing: 'conflicts', round: 1 });
+    expect(kept(t)).toEqual([
+      { outcome: 'left_for_landing', pr: false, gated: false },
+      { outcome: 'conflicts_sent', pr: false, gated: true },
+    ]);
+    // The next round on the same commit of main counts nothing again.
+    await t.svc.keepCurrent();
+    expect(kept(t)).toHaveLength(2);
+    expect(t.agents.get('a1')?.verification).toEqual(v1);
+    await g.close();
+  });
+
+  it('keep-current on, Merge into main, but a PR is open for the branch: origin/main is merged in as before', async () => {
+    const t = repo();
+    t.landing.mode = { p1: 'merge_main' } as never;
+    const kept1 = vi.fn();
+    t.svc.onKeptCurrent = kept1;
+    const wt = t.agent('a1', 'a.txt', 'a\n', { pr: PR });
+    const originMain = t.landOnMain('m.txt', 'm\n', true);
+    expect(await t.svc.keepBranchCurrent('a1')).toBe('merged');
+    expect(t.parents(wt)[1]).toBe(originMain);
+    expect(kept1).toHaveBeenCalledWith('a1');
+    await t.svc.dispose();
+  });
+
+  it('keep-current on, Pull request: a clean branch behind main is still merged and re-verified', async () => {
+    const t = repo({ openPr: 'verified' });
+    const kept1 = vi.fn();
+    t.svc.onKeptCurrent = kept1;
+    const wt = t.agent('a1', 'a.txt', 'a\n');
+    const originMain = t.landOnMain('m.txt', 'm\n', true);
+    expect(await t.svc.keepBranchCurrent('a1')).toBe('merged');
+    expect(t.parents(wt)[1]).toBe(originMain);
+    expect(kept1).toHaveBeenCalledWith('a1');
+    expect(kept(t)).toEqual([{ outcome: 'merged', pr: false, gated: false }]);
+    await t.svc.dispose();
+  });
+});
+
+// The merge queue end to end (local-landing-testkit: real repositories, GitService, gate and queue; fake checks).
+describe('Keep branches current with Merge into main: the merge queue checks each landing once', { timeout: 360_000 }, () => {
+  afterEach(cleanUp);
+
+  it('acceptance: three Verified agents land one after another with keep-current on; each later one is merged up and checked once, by landing', async () => {
+    const t = await setup({ agents: ['a1', 'a2', 'a3'], keepCurrent: true });
+    // As core wires it: a branch keep-current merged main into re-verifies on its own.
+    const keptCurrent = vi.fn();
+    t.git.onKeptCurrent = (id) => {
+      keptCurrent(id);
+      t.verification.noteWorkChanged(id);
+    };
+    t.landing.start();
+    await vi.waitFor(() => expect(t.merged).toEqual(['a1', 'a2', 'a3']), WAIT);
+    // a1 held main already; a2 and a3 each got main merged in by landing and were checked once, on the tree they landed.
+    expect(t.checkedTrees).toEqual([
+      { agent: 'a2', files: ['a1', 'a2'] },
+      { agent: 'a3', files: ['a1', 'a2', 'a3'] },
+    ]);
+    expect(keptCurrent).not.toHaveBeenCalled();
+    await t.dispose();
   });
 });
 

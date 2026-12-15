@@ -1,7 +1,10 @@
-import { memo } from 'react';
-import type { AgentSummary } from '@oide/protocol';
+import { memo, useState } from 'react';
+import type { AgentSummary, BackgroundCommandInfo } from '@oide/protocol';
 import { ContextMeter, Icon, Kbd, agentStatusMeta, contextFraction, modelLetter, subagentStatusMeta, useContextMenu } from '@oide/ui';
 import { agentListLine } from '../model/focus';
+import { commandElapsed, commandLabel, commandStatusMeta, isCommandRunning, splitCommands } from '../model/background';
+import { clockText } from '../model/transcript';
+import { useSecondClock } from './BackgroundCommand';
 import { ResizableAside } from '../../../components/ResizableAside';
 import { PANELS } from '../../../lib/panels';
 import { subagentMenuItems, subagentMenuLabel } from '../../../lib/subagentMenu';
@@ -13,12 +16,15 @@ export interface AgentListProps {
   currentId: string;
   /** Selected subagent of the current agent, or undefined for the lead. */
   subagentId?: string;
+  /** Selected background command of the current agent (ADR 0054). */
+  commandId?: string;
   projectName(id: string): string;
   warnAt?: number;
   dangerAt?: number;
   onBack(): void;
   onSelect(agentId: string): void;
   onSelectSubagent(subagentId: string | undefined): void;
+  onSelectCommand(commandId: string): void;
   /** Stop subagent from a subagent row's right-click menu (the header's Stop subagent). */
   onStopSubagent?(subagentId: string): void;
   /** Subagents a stop was already sent to. */
@@ -27,7 +33,7 @@ export interface AgentListProps {
 }
 
 /** Mini wall (Focus.dc.html, 216px): the other agents stay visible; the current one shows its tree. */
-export const AgentList = memo(function AgentList({ agents, currentId, subagentId, projectName, warnAt, dangerAt, onBack, onSelect, onSelectSubagent, onStopSubagent, stopRequested, labels }: AgentListProps) {
+export const AgentList = memo(function AgentList({ agents, currentId, subagentId, commandId, projectName, warnAt, dangerAt, onBack, onSelect, onSelectSubagent, onSelectCommand, onStopSubagent, stopRequested, labels }: AgentListProps) {
   return (
     // The list scrolls; the keyboard hints stay pinned at the bottom (visible at 700px tall).
     <ResizableAside panel={PANELS.focusAgents} aria-label="Other agents" className="flex flex-col bg-panel border-r border-line box-border min-h-0">
@@ -49,7 +55,9 @@ export const AgentList = memo(function AgentList({ agents, currentId, subagentId
         {agents.map((a) => (
           <li key={a.id} className="flex flex-col">
             <AgentCard agent={a} current={a.id === currentId} project={projectName(a.projectId)} warnAt={warnAt} dangerAt={dangerAt} onSelect={onSelect} />
-            {a.id === currentId && <SubTree agent={a} subagentId={subagentId} onSelect={onSelectSubagent} onStop={onStopSubagent} stopRequested={stopRequested} />}
+            {a.id === currentId && (
+              <SubTree agent={a} subagentId={subagentId} commandId={commandId} onSelect={onSelectSubagent} onSelectCommand={onSelectCommand} onStop={onStopSubagent} stopRequested={stopRequested} />
+            )}
           </li>
         ))}
       </ul>
@@ -113,23 +121,30 @@ function AgentCard({ agent, current, project, warnAt, dangerAt, onSelect }: { ag
 interface SubTreeProps {
   agent: AgentSummary;
   subagentId?: string;
+  commandId?: string;
   onSelect(id: string | undefined): void;
+  onSelectCommand(id: string): void;
   onStop?(id: string): void;
   stopRequested?: ReadonlySet<string>;
 }
 
-/** The lead and its subagents; a right-click on a subagent row opens its menu (`subagentMenuItems`). */
-function SubTree({ agent, subagentId, onSelect, onStop, stopRequested }: SubTreeProps) {
+/** The lead, its subagents and background commands; a right-click on a subagent row opens its menu (`subagentMenuItems`). */
+function SubTree({ agent, subagentId, commandId, onSelect, onSelectCommand, onStop, stopRequested }: SubTreeProps) {
+  const lead = !subagentId && !commandId;
+  const { running, finished } = splitCommands(agent.backgroundCommands);
+  // Finished commands fold away so the list stays short; the one on screen keeps it open.
+  const [showFinished, setShowFinished] = useState(false);
+  const finishedOpen = showFinished || finished.some((c) => c.id === commandId);
   const menu = useContextMenu<string>({ onOpen: (via) => trackContextMenuOpened('subagent', via) });
   const menuFor = menu.target ? agent.subagents.find((s) => s.id === menu.target) : undefined;
   return (
     <>
-      <div role="group" aria-label="Lead agent and its subagents" className="flex flex-col gap-px mt-1 mb-1.5 ml-3 pl-2 border-l border-line-3">
+      <div role="group" aria-label="Lead agent, its subagents and background commands" className="flex flex-col gap-px mt-1 mb-1.5 ml-3 pl-2 border-l border-line-3">
         <button
           type="button"
-          aria-current={subagentId ? undefined : 'true'}
+          aria-current={lead ? 'true' : undefined}
           onClick={() => onSelect(undefined)}
-          className={`h-[26px] flex items-center gap-1.5 px-1.5 border-0 rounded-sm text-ink text-[11.5px] text-left ${subagentId ? 'bg-transparent hover:bg-raised' : 'bg-selected'}`}
+          className={`h-[26px] flex items-center gap-1.5 px-1.5 border-0 rounded-sm text-ink text-[11.5px] text-left ${lead ? 'bg-selected' : 'bg-transparent hover:bg-raised'}`}
         >
           <span className="flex-1">Lead agent</span>
           <span className="font-mono text-[9.5px] text-ink-3">{modelLetter(agent.model)}</span>
@@ -154,6 +169,24 @@ function SubTree({ agent, subagentId, onSelect, onStop, stopRequested }: SubTree
             </button>
           );
         })}
+        {running.map((c) => (
+          <CommandRow key={c.id} command={c} current={c.id === commandId} onSelect={onSelectCommand} />
+        ))}
+        {finished.length > 0 && (
+          <>
+            <button
+              type="button"
+              aria-expanded={finishedOpen}
+              onClick={() => setShowFinished(!finishedOpen)}
+              className="h-[22px] flex items-center gap-1 px-1.5 border-0 rounded-sm bg-transparent text-ink-3 text-[10.5px] text-left hover:bg-raised hover:text-ink-2"
+            >
+              <Icon name={finishedOpen ? 'chevron-down' : 'chevron-right'} size={12} />
+              <span className="flex-1">Finished</span>
+              <span className="font-mono text-[9.5px]">{finished.length}</span>
+            </button>
+            {finishedOpen && finished.map((c) => <CommandRow key={c.id} command={c} current={c.id === commandId} onSelect={onSelectCommand} />)}
+          </>
+        )}
       </div>
       {menu.open &&
         menuFor &&
@@ -166,5 +199,29 @@ function SubTree({ agent, subagentId, onSelect, onStop, stopRequested }: SubTree
           subagentMenuLabel(menuFor),
         )}
     </>
+  );
+}
+
+/** One background command under the lead: terminal icon, status dot, its name, how long it ran. Finished ones fade. */
+function CommandRow({ command: c, current, onSelect }: { command: BackgroundCommandInfo; current: boolean; onSelect(id: string): void }) {
+  const running = isCommandRunning(c);
+  // Only a running row ticks (its own clock), so the rest of the list stays still.
+  const now = useSecondClock(running);
+  const meta = commandStatusMeta(c.status);
+  const label = commandLabel(c);
+  return (
+    <button
+      type="button"
+      aria-current={current ? 'true' : undefined}
+      onClick={() => onSelect(c.id)}
+      title={c.command}
+      className={`h-[26px] flex items-center gap-1.5 px-1.5 border-0 rounded-sm text-[11.5px] text-left ${current ? 'bg-selected text-ink' : 'bg-transparent text-ink-2 hover:bg-raised'} ${running || current ? '' : 'opacity-60'}`}
+    >
+      <Icon name="terminal" size={12} className="shrink-0 text-ink-3" />
+      <span aria-hidden="true" className="w-1.5 h-1.5 rounded-full shrink-0" style={{ background: meta.color }} />
+      <span className="flex-1 truncate">{label}</span>
+      <span className="sr-only">, background command, {meta.label}</span>
+      <span className="font-mono text-[9.5px] text-ink-3 shrink-0">{clockText(commandElapsed(c, now))}</span>
+    </button>
   );
 }

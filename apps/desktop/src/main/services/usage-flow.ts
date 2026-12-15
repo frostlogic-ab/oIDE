@@ -1,4 +1,4 @@
-import { GATE_BATCH_FAILED, landingTotalMs, LANDING_STATES, LOCAL_LANDING_HOLDS, type BoardFlow, type FlowGateBatch, type FlowGateBatches, type FlowLanding, type FlowLandings, type FlowNumbers, type UsageFlow, type UsageFlowWeek } from '@oide/protocol';
+import { GATE_BATCH_FAILED, landingTotalMs, LANDING_STATES, LOCAL_LANDING_HOLDS, type BoardFlow, type FlowGateBatch, type FlowGateBatches, type FlowLanding, type FlowLandings, type FlowNumbers, type FlowWaitTotal, type UsageFlow, type UsageFlowWeek } from '@oide/protocol';
 import type { FlowEvent } from '@oide/store';
 
 /**
@@ -43,6 +43,10 @@ interface Trail {
   checked: Array<{ at: number; ms: number }>;
   /** Gate batches it was the first member of (`gate_batch`). */
   batches: Array<FlowGateBatch & { at: number }>;
+  /** Timed waits inside its sessions: for a running slot (`slot_wait`), for a review (`review_done`), for a person's answer (`asked`). */
+  slotWaits: Array<{ at: number; ms: number }>;
+  reviews: Array<{ at: number; ms: number }>;
+  asks: Array<{ at: number; ms: number }>;
   boards: Set<string>;
 }
 
@@ -57,7 +61,7 @@ export function trails(events: readonly FlowEvent[]): Trail[] {
   const out: Trail[] = [];
   for (const [agentId, list] of by) {
     list.sort((a, b) => a.at - b.at);
-    const t: Trail = { agentId, projectId: list[0]!.projectId, waits: [], gateEnds: [], flaky: [], notBranch: [], budgetHits: [], setups: [], checked: [], batches: [], boards: new Set() };
+    const t: Trail = { agentId, projectId: list[0]!.projectId, waits: [], gateEnds: [], flaky: [], notBranch: [], budgetHits: [], setups: [], checked: [], batches: [], slotWaits: [], reviews: [], asks: [], boards: new Set() };
     let readyAt: number | undefined;
     /** The last submit no gate checks run answered yet. */
     let submitAt: number | undefined;
@@ -122,6 +126,15 @@ export function trails(events: readonly FlowEvent[]): Trail[] {
         case 'gate_batch':
           if (e.gateBatch) t.batches.push({ ...e.gateBatch, at: e.at });
           break;
+        case 'slot_wait':
+          t.slotWaits.push({ at: e.at, ms: e.value ?? 0 });
+          break;
+        case 'review_done':
+          t.reviews.push({ at: e.at, ms: e.value ?? 0 });
+          break;
+        case 'asked':
+          t.asks.push({ at: e.at, ms: e.value ?? 0 });
+          break;
         case 'pr_opened':
           break;
       }
@@ -162,6 +175,12 @@ function leadOf(t: Trail): { ms: number; fromApproval: boolean } | undefined {
   return { ms: t.mergedAt - from, fromApproval: t.approvedAt !== undefined };
 }
 
+/** How many waits, their median and their sum; undefined for none. */
+function waitTotal(values: number[]): FlowWaitTotal | undefined {
+  const s = spread(values);
+  return s && { n: s.n, medianMs: s.median, totalMs: values.reduce((a, b) => a + b, 0) };
+}
+
 /** The numbers of a set of trails over `[since, until]`. */
 export function flowNumbers(list: readonly Trail[], since: number, until: number): FlowNumbers {
   const inRange = (ts: number | undefined): ts is number => ts !== undefined && ts >= since && ts <= until;
@@ -180,8 +199,14 @@ export function flowNumbers(list: readonly Trail[], since: number, until: number
   let budgetHits = 0;
   const checked: number[] = [];
   const batches = noBatches();
+  const slotWaits: number[] = [];
+  const reviews: number[] = [];
+  const asks: number[] = [];
   for (const t of list) {
     for (const c of t.checked) if (inRange(c.at)) checked.push(c.ms);
+    for (const w of t.slotWaits) if (inRange(w.at)) slotWaits.push(w.ms);
+    for (const w of t.reviews) if (inRange(w.at)) reviews.push(w.ms);
+    for (const w of t.asks) if (inRange(w.at)) asks.push(w.ms);
     for (const b of t.batches) if (inRange(b.at)) addBatch(batches, b);
     if (t.budgetHits.some(inRange)) budgetHits++;
     if (inRange(t.startedAt)) {
@@ -215,6 +240,9 @@ export function flowNumbers(list: readonly Trail[], since: number, until: number
   const waitingSpread = spread(waiting);
   const tokenSpread = spread(tokens);
   const checkedSpread = spread(checked);
+  const slotWaitMs = waitTotal(slotWaits);
+  const reviewMs = waitTotal(reviews);
+  const askedMs = waitTotal(asks);
   return {
     outcome,
     shipped,
@@ -230,6 +258,9 @@ export function flowNumbers(list: readonly Trail[], since: number, until: number
     ...(notBranch ? { notBranch } : {}),
     ...(checkedSpread ? { checkedMs: checkedSpread } : {}),
     ...(batches.batches ? { gateBatches: batches } : {}),
+    ...(slotWaitMs ? { slotWaitMs } : {}),
+    ...(reviewMs ? { reviewMs } : {}),
+    ...(askedMs ? { askedMs } : {}),
   };
 }
 
@@ -249,7 +280,7 @@ export function landingNumbers(list: readonly Trail[], since: number, until: num
 
 /** Whether a scope has anything to show (a project row with nothing is left out). */
 function hasFlow(n: FlowNumbers): boolean {
-  return n.shipped > 0 || n.gated > 0 || !!n.gateBatches || !!n.checkedMs || !!n.flaky || !!n.notBranch || !!n.budgetHits || n.outcome.merged + n.outcome.discarded + n.outcome.closed + n.outcome.open > 0 || !!n.waitingMs;
+  return n.shipped > 0 || n.gated > 0 || !!n.gateBatches || !!n.checkedMs || !!n.flaky || !!n.notBranch || !!n.budgetHits || n.outcome.merged + n.outcome.discarded + n.outcome.closed + n.outcome.open > 0 || !!n.waitingMs || !!n.slotWaitMs || !!n.reviewMs || !!n.askedMs;
 }
 
 /** `YYYY-MM-DD` of a local day number. */

@@ -547,7 +547,7 @@ describe('FocusScreen', () => {
 
   it("a subagent row in the agent list has a right-click menu: Stop subagent only while it works, and the header's button follows", async () => {
     render(<FocusScreen />);
-    const tree = screen.getByRole('group', { name: 'Lead agent and its subagents' });
+    const tree = screen.getByRole('group', { name: 'Lead agent, its subagents and background commands' });
     const row = (name: string) => within(tree).getByRole('button', { name: new RegExp(`^${name}`) });
     const items = () => within(screen.getByRole('menu')).getAllByRole('menuitem').map((b) => b.textContent);
     // A finished subagent has nothing to stop.
@@ -605,6 +605,98 @@ describe('FocusScreen', () => {
     expect(useRouter.getState().route).toEqual({ screen: 'focus', params: { agentId: 'a-other' } });
     fireEvent.keyDown(window, { key: 'Escape' });
     expect(useRouter.getState().route.screen).toBe('wall');
+  });
+});
+
+describe('Focus: background commands (ADR 0054)', () => {
+  const startedAt = Date.now() - 4 * 60_000;
+  const withCommands = AgentSummary.parse({
+    ...bridge,
+    backgroundCommands: [
+      {
+        id: 'bg-dev',
+        agentId: 'a-bridge',
+        toolUseId: 'tu-dev',
+        command: 'npm run dev',
+        description: 'Start the dev server',
+        status: 'running',
+        startedAt,
+        timeoutMs: 600_000,
+        outputTail: 'VITE v5.4 ready in 312 ms\n  Local: http://localhost:5173/',
+      },
+      { id: 'bg-test', agentId: 'a-bridge', toolUseId: 'tu-test', command: 'pnpm test --run', status: 'failed', startedAt, endedAt: startedAt + 30_000, exitCode: 2, outputTail: '1 failed' },
+    ],
+  });
+  beforeEach(() => {
+    useAgents.setState({ byId: { [withCommands.id]: withCommands }, order: [withCommands.id] });
+  });
+  const tree = () => screen.getByRole('group', { name: 'Lead agent, its subagents and background commands' });
+
+  it('lists both in the sidebar, opens the running one with its output and stops it after the confirm', async () => {
+    render(<FocusScreen />);
+    const running = within(tree()).getByRole('button', { name: /^Start the dev server, background command, running/ });
+    // The finished one sits behind the "Finished" disclosure.
+    expect(within(tree()).queryByRole('button', { name: /^pnpm test --run/ })).toBeNull();
+    fireEvent.click(within(tree()).getByRole('button', { name: /Finished/ }));
+    expect(within(tree()).getByRole('button', { name: /^pnpm test --run, background command, failed/ })).toBeTruthy();
+
+    fireEvent.click(running);
+    expect(useRouter.getState().route).toEqual({ screen: 'focus', params: { agentId: 'a-bridge', commandId: 'bg-dev' } });
+    expect(within(tree()).getByRole('button', { name: /^Start the dev server/ }).getAttribute('aria-current')).toBe('true');
+    const main = screen.getByRole('main', { name: 'Background command Start the dev server' });
+    expect(within(main).getByRole('heading', { level: 1, name: 'Start the dev server' })).toBeTruthy();
+    expect(within(main).getByText('npm run dev')).toBeTruthy();
+    expect(within(main).getByLabelText('Output tail').textContent).toContain('Local: http://localhost:5173/');
+    expect(within(main).getByText(/times out in/)).toBeTruthy();
+
+    fireEvent.click(within(main).getByRole('button', { name: 'Stop background command Start the dev server' }));
+    const dialog = screen.getByRole('dialog', { name: 'Stop this command? The agent keeps running.' });
+    expect(calls('agents.stopBackgroundCommand')).toHaveLength(0);
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Stop command' }));
+    await waitFor(() => expect(calls('agents.stopBackgroundCommand')).toEqual([{ agentId: 'a-bridge', commandId: 'bg-dev' }]));
+  });
+
+  it('shows a finished command with its exit code and no Stop', () => {
+    act(() => useRouter.setState({ route: { screen: 'focus', params: { agentId: 'a-bridge', commandId: 'bg-test' } }, back: [], forward: [] }));
+    render(<FocusScreen />);
+    const main = screen.getByRole('main', { name: 'Background command pnpm test --run' });
+    expect(within(main).getByText('Exit code')).toBeTruthy();
+    expect(within(main).getByText('2')).toBeTruthy();
+    expect(within(main).queryByRole('button', { name: /Stop/ })).toBeNull();
+    // The one on screen keeps the Finished disclosure open.
+    expect(within(tree()).getByRole('button', { name: /^pnpm test --run/ }).getAttribute('aria-current')).toBe('true');
+  });
+
+  it('shows the error when the CLI does not stop it', async () => {
+    act(() => useRouter.setState({ route: { screen: 'focus', params: { agentId: 'a-bridge', commandId: 'bg-dev' } }, back: [], forward: [] }));
+    render(<FocusScreen />);
+    await waitFor(() => expect(calls('agents.events')).toHaveLength(1));
+    invoke.mockImplementationOnce(async () => ({ ok: true, outcome: 'failed', cli: 'claude', ranForMs: 1000, message: 'No such task' }));
+    fireEvent.click(within(screen.getByRole('main')).getByRole('button', { name: 'Stop background command Start the dev server' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Stop command' }));
+    expect(await screen.findByRole('alert')).toBeTruthy();
+    expect(screen.getByRole('alert').textContent).toContain('No such task');
+  });
+
+  it('lists them in the Subagents tab with Open and Stop, and counts them in its label', async () => {
+    render(<FocusScreen />);
+    // 2 subagents + 2 background commands.
+    fireEvent.click(screen.getByRole('tab', { name: 'Subagents 4' }));
+    const section = screen.getByRole('region', { name: 'Background commands' });
+    expect(within(section).getByRole('button', { name: 'Stop background command Start the dev server' })).toBeTruthy();
+    expect(within(section).queryByRole('button', { name: 'Stop background command pnpm test --run' })).toBeNull();
+    fireEvent.click(within(section).getByRole('button', { name: 'Open background command pnpm test --run' }));
+    expect(useRouter.getState().route).toEqual({ screen: 'focus', params: { agentId: 'a-bridge', commandId: 'bg-test' } });
+    fireEvent.click(within(section).getByRole('button', { name: 'Stop background command Start the dev server' }));
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Stop command' }));
+    await waitFor(() => expect(calls('agents.stopBackgroundCommand')).toEqual([{ agentId: 'a-bridge', commandId: 'bg-dev' }]));
+  });
+
+  it('falls back to the lead view when the command id is unknown', async () => {
+    act(() => useRouter.setState({ route: { screen: 'focus', params: { agentId: 'a-bridge', commandId: 'nope' } }, back: [], forward: [] }));
+    render(<FocusScreen />);
+    expect(screen.getByRole('heading', { level: 1, name: 'Wire the Claude Code CLI bridge' })).toBeTruthy();
+    await waitFor(() => expect(useRouter.getState().route).toEqual({ screen: 'focus', params: { agentId: 'a-bridge' } }));
   });
 });
 
