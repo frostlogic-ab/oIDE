@@ -419,6 +419,57 @@ it('is off unless the build was given a release feed (no default org), and never
     expect(updater.checkForUpdates).toHaveBeenCalledTimes(1);
   });
 
+  it('afterStartup: the first background check waits 15 s after it settles, and electron-updater is not loaded before', async () => {
+    vi.useFakeTimers();
+    let windowLoaded!: () => void;
+    const afterStartup = new Promise<void>((r) => (windowLoaded = r));
+    const load = vi.fn(async () => updater);
+    const { svc } = make({ background: true, load, afterStartup }, settingsStub({ checkAutomatically: true, downloadAutomatically: false }));
+    svc.start();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(load).not.toHaveBeenCalled();
+    expect(updater.checkForUpdates).not.toHaveBeenCalled();
+    windowLoaded();
+    await vi.advanceTimersByTimeAsync(14_000);
+    expect(updater.checkForUpdates).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(load).toHaveBeenCalledTimes(1);
+    expect(updater.checkForUpdates).toHaveBeenCalledTimes(1);
+    // The 6-hour interval keeps running from start().
+    await vi.advanceTimersByTimeAsync(6 * 60 * 60 * 1000);
+    expect(updater.checkForUpdates).toHaveBeenCalledTimes(2);
+  });
+
+  it('afterStartup: Check now while it is still pending checks at once', async () => {
+    vi.useFakeTimers();
+    const afterStartup = new Promise<void>(() => undefined);
+    const { svc } = make({ background: true, afterStartup }, settingsStub({ checkAutomatically: true, downloadAutomatically: false }));
+    svc.start();
+    expect(await svc.check()).toMatchObject({ state: 'not-available' });
+    expect(updater.checkForUpdates).toHaveBeenCalledTimes(1);
+  });
+
+  it('afterStartup settling after dispose arms nothing', async () => {
+    vi.useFakeTimers();
+    let windowLoaded!: () => void;
+    const afterStartup = new Promise<void>((r) => (windowLoaded = r));
+    const { svc } = make({ background: true, afterStartup }, settingsStub({ checkAutomatically: true }));
+    svc.start();
+    svc.dispose();
+    windowLoaded();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(updater.checkForUpdates).not.toHaveBeenCalled();
+  });
+
+  it('start() never loads electron-updater (it is not imported on the startup path)', async () => {
+    vi.useFakeTimers();
+    const load = vi.fn(async () => updater);
+    const { svc } = make({ background: true, load }, settingsStub({ checkAutomatically: true }));
+    svc.start();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(load).not.toHaveBeenCalled();
+  });
+
   it('concurrent checks share one request', async () => {
     const { svc } = make();
     await Promise.all([svc.check(), svc.check(), svc.check()]);

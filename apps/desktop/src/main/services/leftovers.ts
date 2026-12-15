@@ -81,8 +81,9 @@ const { readdir } = plainFsPromises;
 
 /**
  * Settings › Projects › Agent branches and worktrees: every local `oide/*` branch and every folder in
- * oIDE's worktree folders for a project, and a person's cleanup of them. Nothing here runs on its own:
- * `list` only reads, `remove` runs only for the rows a person picked, and checks each one again.
+ * oIDE's worktree folders for a project, and a person's cleanup of them. `list` only reads; `remove` runs only
+ * for the rows a person picked, and checks each one again. The one automatic delete is the orphan sweep
+ * (orphan-sweep.ts, ADR 0055): folders only, inside `roots`, classified by `list`.
  */
 export class LeftoversService {
   /** One remove at a time per project (a double click must not delete twice or race the list). */
@@ -238,9 +239,14 @@ export class LeftoversService {
     return folderSize(path);
   }
 
-  async remove(projectId: string, items: LeftoverRemoveItem[]): Promise<LeftoverRemoveResult[]> {
+  remove(projectId: string, items: LeftoverRemoveItem[]): Promise<LeftoverRemoveResult[]> {
+    return this.exclusive(projectId, () => this.removeUnlocked(projectId, items));
+  }
+
+  /** Run `fn` while no other remove of the project runs (a person's, or the automatic orphan sweep: orphan-sweep.ts). */
+  async exclusive<T>(projectId: string, fn: () => Promise<T>): Promise<T> {
     const prev = this.locks.get(projectId) ?? Promise.resolve();
-    const run = prev.catch(() => undefined).then(() => this.removeUnlocked(projectId, items));
+    const run = prev.catch(() => undefined).then(fn);
     this.locks.set(projectId, run);
     try {
       return await run;

@@ -41,11 +41,13 @@ async function boot() {
       if (review) useRouter.getState().replace('review', { agentId: review });
       else useRouter.getState().replace('usage', { range: usage as import('@oide/protocol').UsageRange });
     }
-    // `?focus=<agentId>` opens that agent in Focus (dev screenshots; `&video=demo` for a video export session).
+    // `?focus=<agentId>` opens that agent in Focus (dev screenshots; `&video=demo` for a video export session,
+    // `&command=<id>` for one of its background commands).
     const focusAgent = q.get('focus');
     if (focusAgent) {
       const { useRouter } = await import('./stores/router');
-      useRouter.getState().replace('focus', { agentId: focusAgent });
+      const commandId = q.get('command');
+      useRouter.getState().replace('focus', commandId ? { agentId: focusAgent, commandId } : { agentId: focusAgent });
     }
     // `?screen=source-control` opens Source control (dev screenshots).
     const screenName = q.get('screen');
