@@ -77,7 +77,8 @@ function setup(opts: { fixesMain?: boolean } = {}) {
       get: () => settings,
       forProject: async (path, { trusted }) => {
         const r = await readOideFile(path, 'checks');
-        return { checks: trusted ? r.value.checks : [], errors: r.errors };
+        // The worktree's dependency install before checks is checks-setup.test.ts's subject: off here.
+        return { checks: trusted ? r.value.checks : [], errors: r.errors, installDependencies: false };
       },
     },
     projects: { get: (id) => (id === 'p1' ? project : undefined) },
