@@ -63,8 +63,8 @@ export interface VideoExportAgents {
   setState(agentId: string, state: VideoExportState): void;
   /** An agent was archived (its last summary). */
   onArchived(fn: (s: AgentSummary) => void): () => void;
-  /** What Spawn would use for this project: the default permission mode and model strategy. */
-  defaults(projectId: string): Promise<{ mode: PermissionMode; strategy: ModelStrategy }>;
+  /** What Spawn would use for this project: the default permission mode and model strategy; `accountId`: Claude Code's "Default for new agents" account (none for the default account or a custom lead). */
+  defaults(projectId: string): Promise<{ mode: PermissionMode; strategy: ModelStrategy; accountId?: string }>;
 }
 
 export interface VideoExportDeps {
@@ -233,7 +233,7 @@ export class ArtifactVideoExportService {
     const staging = join(this.d.stagingRoot, `pending-${randomUUID()}`);
     try {
       const { pages, assets } = await this.stage(meta, options, staging);
-      const { mode, strategy } = await this.d.agents.defaults(projectId);
+      const { mode, strategy, accountId } = await this.d.agents.defaults(projectId);
       const title = `Video of ${meta.title}`.replace(/\s+/g, ' ').trim().slice(0, 200);
       // From the spawn to the staging's hand-over a launch waits (`prepareFolder`): it may make the folder first.
       let handedOver!: () => void;
@@ -243,6 +243,7 @@ export class ArtifactVideoExportService {
       try {
         [agent] = await this.d.agents.spawn({
           projectId,
+          ...(accountId ? { accountId } : {}),
           title,
           goal: videoExportBrief({ artifactId: meta.id, title: meta.title, options, pages, assets }),
           workIn: 'artifact-folder',

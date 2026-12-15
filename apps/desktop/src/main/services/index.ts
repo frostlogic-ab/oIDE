@@ -28,8 +28,10 @@ function e2eCpuLoad(): (() => number) | undefined {
  * safeStorage, dialogs, notifications, utility processes, the artifact preview protocol and the
  * auto-updater (`updater.ts`, off in dev builds).
  * `opts.store` is the database main opened with recovery prompts (reliability/db-recovery.ts).
+ * `opts.windowLoaded` settles when the first window has loaded; the first automatic update check
+ * waits for it (plus 15 s), so it stays clear of start-up.
  */
-export async function createServices(ctx: MainContext, opts: { store?: Store } = {}): Promise<Services> {
+export async function createServices(ctx: MainContext, opts: { store?: Store; windowLoaded?: Promise<void> } = {}): Promise<Services> {
   const terminals = new TerminalService({ emit: ctx.emit });
   ctx.onQuit(() => terminals.disposeAll(), 'terminals');
   const cpuLoad = e2eCpuLoad();
@@ -55,6 +57,7 @@ export async function createServices(ctx: MainContext, opts: { store?: Store } =
     stateFile: join(ctx.userDataDir, 'updates.json'),
     onChecked: (e) => void ctx.telemetry?.service.track('update_checked', e),
     onInstall: (e) => void ctx.telemetry?.service.track('update_install_started', e),
+    ...(opts.windowLoaded ? { afterStartup: opts.windowLoaded } : {}),
   });
   services.updates.start();
   // Install when oIDE closes: electron-updater installs on the app's `quit` event, which fires after

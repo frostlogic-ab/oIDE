@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 import { launchApp, type LaunchedApp } from './app';
 
 /**
@@ -35,6 +35,24 @@ function gitIn(cwd: string, ...args: string[]): void {
   execFileSync('git', args, { cwd, stdio: 'ignore' });
 }
 
+/**
+ * A known state before a shortcut: the app is up, no dialog is open (a modal keymap scope would
+ * swallow Ctrl+K), no toast is showing, and focus is on the page itself, so the key reaches the
+ * app's keymap. Never a click at fixed coordinates: what sits there depends on which screen and
+ * which empty state happen to be showing.
+ */
+async function knownState(page: Page): Promise<void> {
+  await expect(page.getByRole('navigation', { name: 'Primary' })).toBeVisible();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  const toasts = page.getByRole('region', { name: 'Notifications' }).getByRole('button', { name: /^Dismiss: / });
+  for (let n = await toasts.count(); n > 0; n--) {
+    await toasts.first().click();
+    await expect(toasts).toHaveCount(n - 1);
+  }
+  await page.evaluate(() => (document.activeElement instanceof HTMLElement ? document.activeElement.blur() : undefined));
+  await expect(page.locator('body')).toBeFocused();
+}
+
 test.beforeAll(async () => {
   repo = mkdtempSync(join(tmpdir(), 'oide-e2e-files-'));
   gitIn(repo, 'init', '-q', '-b', 'main');
@@ -57,6 +75,8 @@ test.beforeAll(async () => {
   const win = await ctx.app.browserWindow(ctx.page);
   await win.evaluate((w) => w.setContentSize(1440, 900));
   await ctx.page.evaluate((path) => (window as unknown as { oide: { invoke: Invoke } }).oide.invoke('projects.open', { path }), repo);
+  // The Wall knows the project ("No agents yet", not "Start a project" with its Open folder button) before any test starts.
+  await expect(ctx.page.getByRole('main', { name: 'Agents' }).getByText('No agents yet', { exact: true })).toBeVisible({ timeout: 15_000 });
   mkdirSync(shots, { recursive: true });
 });
 
@@ -67,23 +87,24 @@ test.afterAll(async () => {
 
 test('Ctrl+K finds a file by name and opens it in Files, revealed in the tree', async () => {
   const { page } = ctx;
-  await page.locator('body').click({ position: { x: 700, y: 400 } });
+  await knownState(page);
   await page.keyboard.press(`${mod}+K`);
   const bar = page.getByRole('dialog', { name: 'Command bar' });
   await expect(bar).toBeVisible();
   await page.keyboard.type('whkretry');
   const option = bar.getByRole('option', { name: /webhookRetry\.ts/ });
   await expect(option).toBeVisible();
-  await expect(bar.getByText('Files', { exact: true })).toBeVisible();
+  // The result sits under the Files heading: the one group that holds it (never loose "Files" text).
+  await expect(bar.getByRole('group', { name: 'Files', exact: true }).getByRole('option', { name: /webhookRetry\.ts/ })).toBeVisible();
   await expect(bar.getByRole('option').first()).toContainText('webhookRetry.ts');
   await page.screenshot({ path: join(shots, 'files-quick-open.png') });
   await page.keyboard.press('Enter');
   await expect(bar).toBeHidden();
 
-  await expect(page.getByRole('tab', { name: /webhookRetry\.ts/ })).toHaveAttribute('aria-selected', 'true');
+  await expect(page.getByRole('tablist', { name: 'Open files' }).getByRole('tab', { name: /webhookRetry\.ts/ })).toHaveAttribute('aria-selected', 'true');
   const tree = page.getByRole('tree', { name: /\(main\)/ });
-  await expect(tree.getByRole('treeitem', { name: 'webhookRetry.ts' })).toHaveAttribute('aria-selected', 'true');
-  await expect(page.locator('.monaco-editor .view-lines')).toContainText('MAX_ATTEMPTS');
+  await expect(tree.getByRole('treeitem', { name: 'webhookRetry.ts', exact: true })).toHaveAttribute('aria-selected', 'true');
+  await expect(page.getByTestId('monaco-host').locator('.view-lines')).toContainText('MAX_ATTEMPTS');
 
   // ":line" opens at a line; ignored files are not indexed.
   await page.keyboard.press(`${mod}+K`);
@@ -132,7 +153,7 @@ test('Ctrl+Shift+F finds text in files and replaces one match after the preview'
 
 test('the minimap shows the file and scrolls the editor when its slider is dragged', async () => {
   const { page } = ctx;
-  await page.locator('body').click({ position: { x: 700, y: 400 } });
+  await knownState(page);
   await page.keyboard.press(`${mod}+K`);
   await page.keyboard.type('long.ts');
   await page.getByRole('dialog', { name: 'Command bar' }).getByRole('option', { name: /long\.ts/ }).click();
