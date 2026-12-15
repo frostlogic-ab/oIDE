@@ -730,13 +730,17 @@ export class LocalLandingService {
     if (push && this.pushRefused.get(projectId) === main.head) return;
     const b = this.blocked.get(f.id);
     if (b && b.fp === f.verification?.fingerprint) return;
-    this.info('Landing: a fixer of main goes ahead of a re-check', { project: projectId, agent: f.id, waits_on: cur.agentId });
-    this.o.track('fixer_passed');
     this.current.delete(projectId);
     this.lastHead.set(projectId, main.head);
     this.noteRetry(projectId, f, main.head);
     try {
-      await this.land(projectId, f, base, main.head, main.ref ?? base, push, new Set());
+      const done = await this.land(projectId, f, base, main.head, main.ref ?? base, push, new Set());
+      // Said and counted only when it went ahead: it landed, or the gate checks it with the target merged in. Turned
+      // away (its worktree changed since it was Verified, conflicts...), nothing is said, however often that is looked at.
+      if (done === 'landed' || (done === 'wait' && this.current.get(projectId)?.agentId === f.id)) {
+        this.info(done === 'landed' ? 'Landing: a fixer of main went ahead of a re-check and landed' : 'Landing: a fixer of main went ahead of a re-check; it is checked with main merged in', { project: projectId, agent: f.id, waits_on: cur.agentId });
+        this.o.track('fixer_passed');
+      }
     } finally {
       const now = this.current.get(projectId);
       // The fixer landed, or did not and waits on nothing: the wait on the other agent's re-check goes on.
@@ -865,8 +869,11 @@ export class LocalLandingService {
     return !no;
   }
 
-  /** One agent: keep its branch current (then wait for the gate), or land it on the target (`ref` at `head`). */
-  private async land(projectId: string, a: AgentSummary, base: string, head: string, ref: string, push: boolean, passed: Set<string>): Promise<'wait' | 'next'> {
+  /**
+   * One agent: keep its branch current (then wait for the gate), or land it on the target (`ref` at `head`). `landed`:
+   * it was merged (the queue goes on to the next one, as with `next`).
+   */
+  private async land(projectId: string, a: AgentSummary, base: string, head: string, ref: string, push: boolean, passed: Set<string>): Promise<'wait' | 'next' | 'landed'> {
     let fp = await this.o.verified(a.id).catch(() => undefined);
     const vfp = a.verification?.fingerprint;
     // Changed since verified: the gate's own re-verify looks at it; not this round.
@@ -954,7 +961,7 @@ export class LocalLandingService {
    * Land the verified work on the target (`head`) with no checkout: the merge commit built from the verified tree,
    * the target advanced as a fast-forward (pushed with "and push"), the checkout of `base` following.
    */
-  private async landOnTarget(projectId: string, a: AgentSummary, base: string, head: string, push: boolean, fp: string, passed: Set<string>): Promise<'next'> {
+  private async landOnTarget(projectId: string, a: AgentSummary, base: string, head: string, push: boolean, fp: string, passed: Set<string>): Promise<'next' | 'landed'> {
     this.current.set(projectId, { agentId: a.id, step: 'merging' });
     this.emitIfChanged();
     const mergingSince = this.now;
@@ -1012,7 +1019,7 @@ export class LocalLandingService {
     }
     if (push && res.checkout) this.noteCheckout(projectId, base, res.sha, res.checkout);
     this.noteLanded(projectId, a, base, res.sha, res.pushed, mergingSince);
-    return 'next';
+    return 'landed';
   }
 
   /** A refused push (a protected branch, no rights): nothing landed, and this project's queue stops, said once here. */

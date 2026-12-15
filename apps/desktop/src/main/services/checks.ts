@@ -45,7 +45,7 @@ import type { GateBatchPlan } from './gate-batch-plan.js';
  *   run that started keeps its list. Working builders whose prompt lists other checks are told (`tellBuilders`).
  * - Who gets a free slot (`pump`): landing batches first, then a run that goes first (`goesFirst`: landing's re-check
  *   with the target merged in, a Fix main agent's run; in queue order, whole list, never batched; while one waits for the
- *   CPU nothing else starts), then a gate batch that is ready, then single runs. Projects
+ *   CPU no other gate run starts, a person's run still may), then a gate batch that is ready, then single runs. Projects
  *   take turns: one that had a slot while others waited lets them go first, so a busy project cannot starve another.
  *   A slot the planner holds for more submissions is only left unused: any other run that is ready takes it.
  * - Gate batches (ADR 0050, `batches`, gate-batch.ts): when a gate run is next and a slot is free, the batcher may take
@@ -170,7 +170,8 @@ export interface ChecksServiceOptions {
   /**
    * The agent's queued run goes first (asked on every look at the queue): the landing queue's re-check of its work with
    * the target merged in (LocalLandingService.rechecking), or a Fix main agent's run (MainFixService.isFixer). It still
-   * waits for a slot and the CPU, but never behind other runs: while it waits for the CPU nothing else starts.
+   * waits for a slot and the CPU, but never behind other gate runs: while it waits for the CPU none of them starts (a
+   * person's Run checks, which never waits for the CPU, still may).
    */
   goesFirst?: (agentId: string) => boolean;
   now?: () => number;
@@ -919,10 +920,13 @@ export class ChecksService {
     let holds = new Map<string, number>();
     while (this.running < limit) {
       holds = new Map();
-      // Landing's re-check and a main fixer's run: first in line, and nothing passes one that waits for the CPU.
+      // Landing's re-check and a main fixer's run: first in line. While one waits for the CPU no other gate run passes it;
+      // a run that never waits for the CPU (a person's Run checks) may still take a free slot.
       const first = this.firstInLine(cpu);
-      if (first === 'held') break;
-      const next = first ?? this.nextUp(this.waitingByProject().flatMap(([id, entries]) => this.readyOf(id, entries, limit, cpu, holds) ?? []));
+      const held = first === 'held';
+      const next =
+        (held ? undefined : first) ??
+        this.nextUp(this.waitingByProject().flatMap(([id, entries]) => this.readyOf(id, held ? entries.filter((e) => e.run.trigger !== 'submit') : entries, limit, cpu, holds) ?? []));
       if (!next) break;
       // The gate looks first: the slot is held for these runs while it does, and they start in it.
       if (this.lookThenStart(next)) continue;
@@ -984,14 +988,15 @@ export class ChecksService {
 
   /**
    * The oldest queued run that goes first (`goesFirst`), as a run on its own with its whole list; `held` when it waits
-   * for the CPU (nothing else may start before it then); undefined when none waits.
+   * for the CPU (no other gate run may start before it then); undefined when none waits. Not one the gate looks at before
+   * it starts (`vetting`: it holds its slot already), nor one its failed batch holds while others are checked.
    */
   private firstInLine(cpu: CpuCheck): Ready | 'held' | undefined {
     const ask = this.o.goesFirst;
     if (!ask) return undefined;
     for (const id of this.queue) {
       const e = this.entries.get(id);
-      if (!e || e.run.waiting === 'accept') continue;
+      if (!e || e.run.waiting === 'accept' || e.vetting || this.waitsForBatch(e)) continue;
       let first = false;
       try {
         first = ask(id);

@@ -1166,6 +1166,51 @@ describe('ChecksService: overloaded machine (capacity before a run)', () => {
       await s.svc.idle();
     });
 
+    it('while it waits for the CPU, a person’s Run checks still takes the free slot; the gate runs wait behind it', async () => {
+      const { s, f, m, order } = firstSetup(new Set(['a4']));
+      await s.accept();
+      await gate(s, 'a1');
+      await gate(s, 'a4');
+      await s.svc.run('a2', 'manual');
+      await f.until(1);
+      expect(order).toEqual(['a2']);
+      f.releaseAll();
+      await new Promise((r) => setTimeout(r, 40));
+      expect(order).toEqual(['a2']);
+      m.cpu = 0.2;
+      for (let n = 2; n <= 3; n++) {
+        await f.until(n);
+        f.releaseAll();
+      }
+      expect(order).toEqual(['a2', 'a4', 'a1']);
+      await s.svc.idle();
+    });
+
+    it('the gate still looks at it before it starts (beforeStart), with two slots free: it starts once, after the look, in one slot', async () => {
+      let answer!: () => void;
+      const look = new Promise<void>((r) => (answer = r));
+      const beforeStart = vi.fn((id: string) => (id === 'a1' ? look : undefined));
+      const { s, f, m, order } = firstSetup(new Set(['a1']), { beforeStart });
+      // Nobody at work: two slots.
+      m.working = 0;
+      m.cpu = 0.2;
+      await s.accept();
+      await gate(s, 'a1');
+      await new Promise((r) => setTimeout(r, 40));
+      expect(order).toEqual([]);
+      expect(s.agent.checksRun?.state).toBe('queued');
+      // A manual run still finds the other slot free.
+      await s.svc.run('a2', 'manual');
+      await f.until(1);
+      expect(order).toEqual(['a2']);
+      answer();
+      await f.until(2);
+      expect(order).toEqual(['a2', 'a1']);
+      f.releaseAll();
+      await s.svc.idle();
+      expect(beforeStart).toHaveBeenCalledExactlyOnceWith('a1');
+    });
+
     it('while it waits for the CPU, an older run past its machine wait does not take the slot before it', async () => {
       let clock = 0;
       const { s, f, m, order } = firstSetup(new Set(['a4']), { now: () => clock, maxMachineWaitMs: 1_000 });
