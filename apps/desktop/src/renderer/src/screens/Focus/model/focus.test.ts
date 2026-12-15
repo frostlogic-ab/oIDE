@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { AgentEvent, AgentSummary, type AgentEventDraft } from '@oide/protocol';
-import { agentListLine, composeMessage, modeChoices, nextMode, permissionCopy, sortAgentList, subagentStatusText, subagentSummary, subagentTokenShare, timeline } from './focus';
+import { agentListLine, composeMessage, modeChoices, nextMode, permissionCopy, sortAgentList, subagentStatusText, subagentSummary, subagentTokenShare, timeline, toolCallTarget, worktreeRelativePath } from './focus';
 import { mergeOlder, mergeTail } from './history';
 
 const agent = (over: Partial<AgentSummary> & { id: string }) =>
@@ -155,5 +155,48 @@ describe('transcript history merge', () => {
     const held = ev([1, 2, 3]);
     expect(mergeTail(held, ev([2, 3, 4, 5])).map((e) => e.seq)).toEqual([1, 2, 3, 4, 5]);
     expect(mergeTail(held, ev([2, 3]))).toBe(held);
+  });
+});
+
+describe('toolCallTarget (tool line right-click menu)', () => {
+  it('reads the command of Claude Code, agy and Codex command calls', () => {
+    expect(toolCallTarget('Bash', { command: 'pnpm test', description: 'Run tests' })).toEqual({ command: 'pnpm test' });
+    expect(toolCallTarget('PowerShell', { command: 'Get-ChildItem' })).toEqual({ command: 'Get-ChildItem' });
+    expect(toolCallTarget('run_command', { CommandLine: 'git status', toolSummary: 'Status' })).toEqual({ command: 'git status' });
+  });
+
+  it('reads the file of Read, Edit and Write calls and their agy equivalents', () => {
+    expect(toolCallTarget('Read', { file_path: '/wt/a.ts' })).toEqual({ path: '/wt/a.ts' });
+    expect(toolCallTarget('Edit', { file_path: '/wt/a.ts', old_string: 'a', new_string: 'b' })).toEqual({ path: '/wt/a.ts' });
+    expect(toolCallTarget('MultiEdit', { file_path: '/wt/a.ts', edits: [] })).toEqual({ path: '/wt/a.ts' });
+    expect(toolCallTarget('Write', { file_path: '/wt/b.ts', content: '' })).toEqual({ path: '/wt/b.ts' });
+    const a = String.raw`C:\wt\a.ts`;
+    const notes = String.raw`C:\wt\notes.txt`;
+    expect(toolCallTarget('read_file', { Path: a })).toEqual({ path: a });
+    expect(toolCallTarget('edit_file', { Path: a, Target: 'a', Replacement: 'b' })).toEqual({ path: a });
+    expect(toolCallTarget('write_file', { Path: notes, Content: 'hello' })).toEqual({ path: notes });
+  });
+
+  it('gives nothing for other tools or a call without its command or path', () => {
+    expect(toolCallTarget('Grep', { pattern: 'x' })).toEqual({});
+    expect(toolCallTarget('WebFetch', { url: 'https://example.com' })).toEqual({});
+    expect(toolCallTarget('Bash', {})).toEqual({});
+    expect(toolCallTarget('Edit', {})).toEqual({});
+  });
+});
+
+describe('worktreeRelativePath', () => {
+  it('makes an absolute path under the worktree relative, with / separators', () => {
+    expect(worktreeRelativePath('/wt/agent/src/a.ts', '/wt/agent')).toBe('src/a.ts');
+    expect(worktreeRelativePath(String.raw`C:\wt\agent\docs\notes.txt`, String.raw`C:\wt\agent`)).toBe('docs/notes.txt');
+    expect(worktreeRelativePath('c:/WT/agent/a.ts', 'C:/wt/agent/')).toBe('a.ts');
+  });
+
+  it('keeps a relative path, and gives undefined for a path outside the worktree', () => {
+    expect(worktreeRelativePath('./src/a.ts', '/wt/agent')).toBe('src/a.ts');
+    expect(worktreeRelativePath('/etc/hosts', '/wt/agent')).toBeUndefined();
+    expect(worktreeRelativePath('/wt/agent-2/a.ts', '/wt/agent')).toBeUndefined();
+    expect(worktreeRelativePath('../a.ts', '/wt/agent')).toBeUndefined();
+    expect(worktreeRelativePath('/WT/agent/a.ts', '/wt/agent')).toBeUndefined();
   });
 });

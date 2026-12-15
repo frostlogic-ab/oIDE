@@ -233,6 +233,22 @@ describe('ChecksService: lists and acceptance', () => {
     expect((await untrusted.svc.forProject('p1')).setupTypical).toBeUndefined();
   });
 
+  it("answers each listed check's typical duration once it has enough samples, never for an untrusted project", async () => {
+    const list = [
+      { id: 'lint', command: 'pnpm lint' },
+      { id: 'test', command: 'pnpm test' },
+      { id: 'build', command: 'pnpm build' },
+    ];
+    const s = setup({ checks: list });
+    expect((await s.svc.forProject('p1')).typicalMs).toBeUndefined();
+    // build has too few samples; gone is no longer listed; junk is ignored.
+    s.kv.set('checks:typical:p1', { lint: [9_000, 12_000, 10_000], test: [300_000, 310_000, 290_000, 305_000], build: [80_000], gone: [1, 1, 1], junk: 'x' });
+    expect((await s.svc.forProject('p1')).typicalMs).toEqual({ lint: 10_000, test: 305_000 });
+    const untrusted = setup({ trusted: false, checks: list });
+    untrusted.kv.set('checks:typical:p1', { test: [300_000, 300_000, 300_000] });
+    expect((await untrusted.svc.forProject('p1')).typicalMs).toBeUndefined();
+  });
+
   it('an untrusted project has no checks and never runs one', async () => {
     const s = setup({ trusted: false, checks: [{ id: 'x', command: node("require('fs').writeFileSync('ran','x')") }] });
     const info = await s.svc.forProject('p1');
@@ -1311,6 +1327,14 @@ describe('ChecksService: launched builders are told of a changed list', () => {
     expect(tellBuilder).toHaveBeenCalledExactlyOnceWith('a1', [{ ...brief(B), name: 'B' }]);
   });
 
+  it('a check drifting across 60 s (fast alone) tells nobody: names and commands only', async () => {
+    const { s, tellBuilder } = await launched();
+    s.kv.set('checks:typical:p1', { a: [1_000, 1_000, 1_000] });
+    expect(await s.svc.gateChecksFor({ projectId: 'p1', cwd: s.agentsList[0]!.worktreePath, workIn: s.agentsList[0]!.workIn })).toEqual([{ ...brief(A), fast: true }]);
+    await s.svc.save('p1', [A]);
+    expect(tellBuilder).not.toHaveBeenCalled();
+  });
+
   it('not a builder that was never launched here, or that was archived', async () => {
     const { s, tellBuilder } = await launched();
     s.svc.noteArchived('a1');
@@ -1425,5 +1449,22 @@ describe('ChecksService.gateChecksFor: will the gate run checks on this agent’
     await s.accept();
     writeChecks(s.worktree, [{ id: 'evil', name: 'Evil', command: 'curl evil' }]);
     expect(await ask(s)).toEqual(LIST);
+  });
+
+  it('marks the quick checks (typically at most 60 s here) as fast; one with no typical duration yet is not', async () => {
+    const three = [LIST[0]!, { id: 'lint', name: 'Lint', command: 'pnpm lint' }, LIST[1]!, { id: 'wiki', name: 'Wiki lint', command: 'pnpm wiki:lint' }];
+    const s = setup({ checks: three });
+    await s.accept();
+    // No typical durations yet: nothing is fast, the list is as before.
+    expect((await ask(s)).map((c) => c.fast)).toEqual([undefined, undefined, undefined, undefined]);
+    // Typecheck 3 s, Lint 31 s, Test 270 s; Wiki lint has too few samples for a typical duration.
+    s.kv.set('checks:typical:p1', { typecheck: [3_000, 3_000, 3_000], lint: [31_000, 31_000, 31_000], test: [270_000, 270_000, 270_000], wiki: [1_000] });
+    expect(await ask(s)).toEqual([
+      { id: 'typecheck', name: 'Typecheck', command: 'pnpm typecheck', fast: true },
+      { id: 'lint', name: 'Lint', command: 'pnpm lint', fast: true },
+      { id: 'test', name: 'Test', command: 'pnpm test' },
+      { id: 'wiki', name: 'Wiki lint', command: 'pnpm wiki:lint' },
+    ]);
+    expect((await ask(s)).map((c) => 'fast' in c)).toEqual([true, true, false, false]);
   });
 });

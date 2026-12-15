@@ -124,6 +124,12 @@ export interface SettingsProvider {
    * the prompt then says nothing about them. `cwd`: the agent's folder (its worktree, or the project).
    */
   gateChecks?(spec: AgentSpec, agentId: string, cwd: string): readonly GateCheck[] | Promise<readonly GateCheck[]>;
+  /**
+   * The contract asks this agent for a pull request draft (`pr` in submit_for_review), asked at every launch.
+   * Main says false when the agent's project lands with Merge into main (oIDE opens no pull request there).
+   * Unset or a failure: true, the prompt as before.
+   */
+  prDraft?(spec: AgentSpec, agentId: string): boolean | Promise<boolean>;
 }
 
 /**

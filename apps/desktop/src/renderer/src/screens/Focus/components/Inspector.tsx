@@ -1,11 +1,13 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import type { AgentEvent, AgentSummary, ArtifactMeta, ArtifactUse, FileDiff, InstalledExtension } from '@oide/protocol';
+import type { AgentEvent, AgentSummary, ArtifactMeta, ArtifactUse, BackgroundCommandInfo, FileDiff, InstalledExtension } from '@oide/protocol';
 import { Button, ContextMeter, EmptyState, Icon, Spinner, Tabs, contextFraction, modelFamily, subagentStatusMeta, tabPanelProps } from '@oide/ui';
 import { invokeOr, ipcErrorMessage, oide } from '../../../lib/bridge';
 import { formatDuration, formatTokens } from '../../../lib/format';
 import { navigate } from '../../../stores/router';
 import { isSubagentActive, modelEffort, routeLabel, routingLine, subagentStatusText, subagentSummary, subagentTokenShare, timeline, tokenCount } from '../model/focus';
-import { subagentFiles } from '../model/transcript';
+import { clockText, subagentFiles } from '../model/transcript';
+import { commandElapsed, commandLabel, commandStatusMeta, commandStatusText, isCommandRunning, splitCommands } from '../model/background';
+import { useSecondClock, type CommandStopState } from './BackgroundCommand';
 import { InspectorPanelFrames, useInspectorPanels } from '../../../extensions/InspectorPanels';
 import { PlanWithComments } from './PlanComments';
 import { ResizableAside } from '../../../components/ResizableAside';
@@ -28,11 +30,15 @@ export interface InspectorProps {
   stopRequested: ReadonlySet<string>;
   onOpenSubagent(id: string): void;
   onStopSubagent(id: string): void;
+  /** Background commands (ADR 0054): Stop state per command id, Open and Stop (Stop asks first). */
+  commandStops?: Readonly<Record<string, CommandStopState>>;
+  onOpenCommand?(id: string): void;
+  onStopCommand?(id: string): void;
 }
 
 const ID = 'focus-insp';
 
-export function Inspector({ agent, events, subEvents, tab, onTab, now, stopRequested, onOpenSubagent, onStopSubagent }: InspectorProps) {
+export function Inspector({ agent, events, subEvents, tab, onTab, now, stopRequested, onOpenSubagent, onStopSubagent, commandStops, onOpenCommand, onStopCommand }: InspectorProps) {
   const [termMounted, setTermMounted] = useState(tab === 'term');
   useEffect(() => {
     if (tab === 'term') setTermMounted(true);
@@ -41,9 +47,11 @@ export function Inspector({ agent, events, subEvents, tab, onTab, now, stopReque
   const tabsRef = useRef<HTMLDivElement>(null);
   const extTabs = useInspectorPanels(agent, onTab, ID);
   const isExt = tab.startsWith('ext:');
+  const subsCount = agent.subagents.length + agent.backgroundCommands.length;
   const tabs: Array<{ id: InspectorTab; label: string }> = [
     { id: 'plan', label: 'Plan' },
-    { id: 'subs', label: `Subagents${agent.subagents.length ? ` ${agent.subagents.length}` : ''}` },
+    // Counts the subagents and the background commands both (the tab lists them together).
+    { id: 'subs', label: `Subagents${subsCount ? ` ${subsCount}` : ''}` },
     { id: 'changes', label: 'Changes' },
     { id: 'artifacts', label: 'Artifacts' },
     { id: 'term', label: 'Terminal' },
@@ -73,7 +81,19 @@ export function Inspector({ agent, events, subEvents, tab, onTab, now, stopReque
       </OnceTip>
       <div className="flex-1 min-h-0 overflow-y-auto flex flex-col" hidden={tab === 'term' || isExt}>
         {tab === 'plan' && <PlanPanel agent={agent} events={events} />}
-        {tab === 'subs' && <SubagentsPanel agent={agent} subEvents={subEvents} now={now} stopRequested={stopRequested} onOpen={onOpenSubagent} onStop={onStopSubagent} />}
+        {tab === 'subs' && (
+          <SubagentsPanel
+            agent={agent}
+            subEvents={subEvents}
+            now={now}
+            stopRequested={stopRequested}
+            onOpen={onOpenSubagent}
+            onStop={onStopSubagent}
+            commandStops={commandStops}
+            onOpenCommand={onOpenCommand}
+            onStopCommand={onStopCommand}
+          />
+        )}
         {tab === 'changes' && <ChangesPanel agent={agent} />}
         {tab === 'artifacts' && <ArtifactsPanel agent={agent} events={events} />}
       </div>
@@ -150,6 +170,9 @@ function SubagentsPanel({
   stopRequested,
   onOpen,
   onStop,
+  commandStops,
+  onOpenCommand,
+  onStopCommand,
 }: {
   agent: AgentSummary;
   subEvents: ReadonlyMap<string, AgentEvent[]>;
@@ -157,12 +180,18 @@ function SubagentsPanel({
   stopRequested: ReadonlySet<string>;
   onOpen(id: string): void;
   onStop(id: string): void;
+  commandStops?: Readonly<Record<string, CommandStopState>>;
+  onOpenCommand?(id: string): void;
+  onStopCommand?(id: string): void;
 }) {
   const subs = agent.subagents;
+  const commands = agent.backgroundCommands.length ? (
+    <BackgroundCommandsSection commands={agent.backgroundCommands} stops={commandStops} onOpen={onOpenCommand} onStop={onStopCommand} />
+  ) : null;
   if (!subs.length) {
     return (
-      <Panel id="subs">
-        <EmptyState icon="subagents" title="No subagents" description="When this agent hands a task to a subagent, it shows here with its own transcript and context." className="py-10" />
+      <Panel id="subs" className={commands ? 'gap-3 px-4 py-3.5' : undefined}>
+        {commands ?? <EmptyState icon="subagents" title="No subagents" description="When this agent hands a task to a subagent, it shows here with its own transcript and context." className="py-10" />}
       </Panel>
     );
   }
@@ -245,7 +274,66 @@ function SubagentsPanel({
         );
       })}
       <span className="text-[11.5px] text-ink-3">Subagents have used {share}% of this agent's tokens so far.</span>
+      {commands}
     </Panel>
+  );
+}
+
+/** The commands the agent left running in the background (ADR 0054), running first, with Open and Stop. */
+function BackgroundCommandsSection({
+  commands,
+  stops,
+  onOpen,
+  onStop,
+}: {
+  commands: readonly BackgroundCommandInfo[];
+  stops?: Readonly<Record<string, CommandStopState>>;
+  onOpen?(id: string): void;
+  onStop?(id: string): void;
+}) {
+  const { running, finished } = splitCommands(commands);
+  const now = useSecondClock(running.length > 0);
+  return (
+    <section aria-label="Background commands" className="flex flex-col gap-2">
+      <h3 className="m-0 pt-1 text-[11px] font-semibold tracking-[0.08em] uppercase text-ink-3">Background commands</h3>
+      {[...running, ...finished].map((c) => {
+        const meta = commandStatusMeta(c.status);
+        const label = commandLabel(c);
+        const live = isCommandRunning(c);
+        const stopping = stops?.[c.id]?.pending || c.stopRequested;
+        return (
+          <div key={c.id} className={`flex flex-col gap-1.5 p-2.5 rounded-[10px] border border-line-2 bg-card ${live ? '' : 'opacity-70'}`}>
+            <div className="flex items-center gap-2 min-w-0">
+              <Icon name="terminal" size={13} className="text-ink-3 shrink-0" />
+              <span aria-hidden="true" className="w-[7px] h-[7px] rounded-full shrink-0" style={{ background: meta.color }} />
+              <span className="flex-1 font-semibold text-[12.5px] truncate" title={c.command}>
+                {label}
+              </span>
+              <span className="font-mono text-[10.5px] text-ink-3 shrink-0">{clockText(commandElapsed(c, now))}</span>
+            </div>
+            <span className="font-mono text-[11px] text-ink-3 truncate" title={c.command}>
+              {c.command}
+            </span>
+            <span className="text-[11.5px]" style={{ color: meta.color }}>
+              {commandStatusText(c, now)}
+            </span>
+            {stops?.[c.id]?.error && <span className="text-[11.5px] text-bad">{stops[c.id]!.error}</span>}
+            <div className="flex gap-1.5">
+              {onOpen && (
+                <Button size={28} className="!h-[26px] !px-[9px] !text-[11.5px]" onClick={() => onOpen(c.id)} aria-label={`Open background command ${label}`}>
+                  Open
+                </Button>
+              )}
+              {live && onStop && (
+                <Button size={28} variant="danger" className="!h-[26px] !px-[9px] !text-[11.5px]" disabled={stopping} onClick={() => onStop(c.id)} aria-label={`Stop background command ${label}`}>
+                  {stopping ? 'Stopping…' : 'Stop'}
+                </Button>
+              )}
+            </div>
+          </div>
+        );
+      })}
+    </section>
   );
 }
 
