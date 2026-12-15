@@ -42,7 +42,11 @@ through `needsPerson(summary)` ([ADR 0035](../../adr/0035-paths-that-always-need
   `command`: one line with a `{files}` placeholder. `report`: the Vitest JSON or JUnit XML file the
   check's own `command` writes, a plain path relative to the worktree (letters, digits, `.`, `_`,
   `-`, `/`; no `..`, at most 300 characters). Keep it in a git-ignored folder: a new untracked file
-  changes the worktree fingerprint, and the gate never reruns on changed work.
+  changes the worktree fingerprint, and the gate never reruns on changed work. Set it in
+  [Settings › Projects › Checks](screen-settings.md#project-panels) (each row's collapsed "Rerun only the
+  failing test files": Rerun command and Report file, checked by the same rules; clearing both removes it)
+  or by hand. It is part of the list's hash, so a change is accepted again, and the accept dialog shows
+  the rerun command under its check.
 
   ```json
   { "id": "test", "name": "Test", "command": "npx vitest run --reporter=default --reporter=json --outputFile.json=test-results/report.json",
@@ -241,6 +245,14 @@ alone"); the gate now does the same (`apps/desktop/src/main/services/check-repor
   rerun's output heads each file's part with `[oIDE] Running failing file 1 of 3 again on its own: <path>`,
   and the first try's output is kept as before.
 - `checks_run.file_reruns` counts the checks rerun this way (count bucket).
+- **A slow check without it is flagged.** `checks.forProject` answers each listed check's typical passing
+  duration (`typicalMs`, by id: the median of its last runs in `checks:typical:<projectId>`, known after 3;
+  trusted projects only). A check over `FAST_CHECK_MS` (60 s, `@oide/protocol`) with no `rerunFiles` says
+  "A flaky test reruns this whole check (about 5 min)" on its row in Settings › Projects › Checks, and the
+  readiness panel's Checks station shows the same sentence, after the check's name, as its hint
+  ([autopilot](autopilot.md#setup-readiness)). A quick check, one not timed yet, or one with `rerunFiles`
+  shows none. Before the editor had fields for it, a row added again in Settings dropped `rerunFiles` with
+  no word; this hint is how a missing one shows now.
 
 ### Overloaded machine: capacity before a run, retries, and the line alarm
 
