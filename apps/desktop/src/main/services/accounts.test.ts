@@ -16,6 +16,7 @@ function setup(opts: { agentsOn?: (id: string) => number } = {}) {
       settings: store.settings,
       kv: store.ui.kv,
       usage: store.usage,
+      planUsage: store.planUsage,
       emit: ((name: string, payload: AccountUsage[]) => {
         if (name === 'accounts.usage') emitted.push(payload);
         return true;
@@ -106,10 +107,31 @@ describe('AccountsService', () => {
     expect(svc.limited(a.id)).toBe(false);
   });
 
+  it('keeps a history of plan readings with utilization, keyed claude:<account>, one row per window', () => {
+    const { svc, store, tick, now } = setup();
+    const a = svc.add('Work');
+    const t0 = now();
+    svc.observe(a.id, ev({ type: 'plan-usage', status: 'allowed', window: 'five_hour', utilization: 0.42, resetsAt: t0 + 3_600_000 }));
+    svc.observe(a.id, ev({ type: 'plan-usage', status: 'allowed', window: 'seven_day', utilization: 0.1, resetsAt: t0 + 86_400_000 }));
+    // The same reading again a minute later is not written twice.
+    tick(60_000);
+    svc.observe(a.id, ev({ type: 'plan-usage', status: 'allowed', window: 'five_hour', utilization: 0.42, resetsAt: t0 + 3_600_000 }));
+    // An event without utilization (status only) writes nothing, nor does one on another window.
+    svc.observe(a.id, ev({ type: 'plan-usage', status: 'allowed', window: 'seven_day_opus' }));
+    svc.observe('default', ev({ type: 'plan-usage', status: 'allowed' }));
+    expect(store.planUsage.since(0)).toEqual([
+      { ts: t0, subscription: `claude:${a.id}`, window: 'five_hour', utilization: 0.42, resetsAt: t0 + 3_600_000 },
+      { ts: t0, subscription: `claude:${a.id}`, window: 'seven_day', utilization: 0.1, resetsAt: t0 + 86_400_000 },
+    ]);
+    // The default account's readings are keyed claude:default.
+    svc.observe('default', ev({ type: 'plan-usage', status: 'allowed', window: 'five_hour', utilization: 0.5 }));
+    expect(store.planUsage.since(0, { subscription: 'claude:default' }).map((r) => [r.window, r.utilization])).toEqual([['five_hour', 0.5]]);
+  });
+
   it('opening the sign-in terminal clears an old "not signed in", keeps the rest, and tells Autopilot', () => {
     const { store, userDataDir } = setup();
     let changes = 0;
-    const svc = new AccountsService({ settings: store.settings, kv: store.ui.kv, usage: store.usage, emit: (() => true) as never, userDataDir, onChange: () => void changes++ });
+    const svc = new AccountsService({ settings: store.settings, kv: store.ui.kv, usage: store.usage, planUsage: store.planUsage, emit: (() => true) as never, userDataDir, onChange: () => void changes++ });
     svc.observe('default', ev({ type: 'error', code: 'auth', message: 'Not logged in' } as never));
     expect(svc.snapshot()[0]!.signedIn).toBe('no');
     const before = changes;

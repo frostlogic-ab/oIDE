@@ -14,7 +14,7 @@ import {
   type ClaudeAccount,
   type Settings,
 } from '@oide/protocol';
-import type { KvRepo, SettingsService, UsageRepo } from '@oide/store';
+import type { KvRepo, PlanUsageRepo, SettingsService, UsageRepo } from '@oide/store';
 import type { Emit } from '../ipc/emit.js';
 import { IpcError } from '../ipc/router.js';
 
@@ -37,6 +37,8 @@ export interface AccountsServiceOptions {
   settings: SettingsService;
   kv: KvRepo;
   usage: UsageRepo;
+  /** The history of plan-window readings (`claude:<account>` rows), for quota burn over time. */
+  planUsage: PlanUsageRepo;
   emit: Emit;
   userDataDir: string;
   /** Agents still on the Wall (not archived) per account, so a used account cannot be removed. */
@@ -125,6 +127,15 @@ export class AccountsService {
     this.usageTimer = undefined;
   }
 
+  /** Keep a reading of a plan window in the history (repeats within 10 minutes are skipped there); never throws. */
+  private record(key: AccountKey, window: string, utilization: number, resetsAt: number | undefined): void {
+    try {
+      this.o.planUsage.add({ ts: this.now, subscription: `claude:${key}`, window, utilization, ...(resetsAt !== undefined ? { resetsAt } : {}) });
+    } catch {
+      /* a reading the store refuses (an odd value) is left out of the history */
+    }
+  }
+
   /** Feed an agent event of an agent on `key` (agents.ts eventSink). */
   observe(key: AccountKey, e: AgentEvent): void {
     if (this.disposed) return;
@@ -151,6 +162,7 @@ export class AccountsService {
           seenAt: this.now,
         };
         st.windows = [...st.windows.filter((w) => w.window !== window), next].slice(-16);
+        if (next.utilization !== undefined) this.record(key, window, next.utilization, next.resetsAt);
         // An allowed event means requests go through again.
         if (st.rateLimitedUntil !== undefined && /^allowed/.test(e.status)) delete st.rateLimitedUntil;
         changed = true;
