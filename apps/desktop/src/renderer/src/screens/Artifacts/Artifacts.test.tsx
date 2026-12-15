@@ -2506,4 +2506,124 @@ describe('Folders (screen-artifacts.md › Folders)', () => {
       await waitFor(() => expect(tiles()).toEqual(['folder:Clients', 'folder:Sprint 2', 'Main window v2']));
     });
   });
+
+  describe('Selecting several (screen-artifacts.md › Folders › Selecting several)', () => {
+    const calls = (name: string) => invoke.mock.calls.filter(([c]) => c === name).map(([, input]) => input);
+    const picked = () =>
+      within(grid())
+        .getAllByRole('button')
+        .filter((b) => b.getAttribute('aria-selected') === 'true')
+        .map((b) => (b.dataset.folderId ? `folder:${b.querySelector('.font-semibold')?.textContent}` : b.querySelector('span')?.textContent));
+    const pane = () => screen.getByRole('complementary', { name: 'Selection' });
+    const deleted: string[] = [];
+    beforeEach(() => {
+      // Everything at the root: Clients and Sprint 2, then the three cards.
+      placement = {};
+      deleted.length = 0;
+      const folderImpl = invoke.getMockImplementation()!;
+      invoke.mockImplementation(async (command: string, input: unknown) => {
+        if (command !== 'artifacts.delete') return folderImpl(command, input);
+        deleted.push((input as { id: string }).id);
+        return { ok: true };
+      });
+    });
+
+    it('a Shift-click range then Move to folder… files them all with one artifacts.place', async () => {
+      render(<ArtifactsScreen />);
+      await waitFor(() => expect(tiles()).toEqual(['folder:Clients', 'folder:Sprint 2', 'Main window v2', 'Webhook retry design', 'Session lifecycle']));
+      expect(grid().getAttribute('aria-multiselectable')).toBe('true');
+      fireEvent.click(await cardOf(/Main window v2/));
+      fireEvent.click(await cardOf(/Session lifecycle/), { shiftKey: true });
+      expect(picked()).toEqual(['Main window v2', 'Webhook retry design', 'Session lifecycle']);
+      expect((await cardOf(/Webhook retry design/)).className).toContain('bg-selected');
+      // The detail pane sums the selection up.
+      expect(within(pane()).getByRole('heading').textContent).toBe('3 artifacts selected');
+      expect(screen.queryByRole('complementary', { name: 'Artifact details' })).toBeNull();
+
+      // A selected card's menu acts on them all, with only what fits several.
+      fireEvent.contextMenu(await cardOf(/Webhook retry design/), { clientX: 40, clientY: 40 });
+      expect(screen.getByRole('menu').getAttribute('aria-label')).toBe('Actions for 3 items');
+      expect(within(screen.getByRole('menu')).getAllByRole('menuitem').map((m) => m.textContent)).toEqual(['Move to folder…', 'Delete…Del']);
+      fireEvent.click(within(screen.getByRole('menu')).getByRole('menuitem', { name: /^Move to folder/ }));
+      const dialog = await screen.findByRole('dialog', { name: 'Move 3 items to a folder' });
+      fireEvent.click(within(dialog).getByRole('option', { name: 'Sprint 2' }));
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Move' }));
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+      expect(calls('artifacts.place')).toEqual([{ ids: ['a-design', 'a-doc', 'a-board'], folderId: 'f-s2', via: 'menu' }]);
+      expect(tiles()).toEqual(['folder:Clients', 'folder:Sprint 2']);
+      expect((await tile('Sprint 2')).textContent).toContain('3 artifacts');
+      expect(useUi.getState().toasts.map((t) => t.message)).toContain('Moved 3 items to Sprint 2');
+    });
+
+    it('dragging one selected card carries the whole selection', async () => {
+      render(<ArtifactsScreen />);
+      fireEvent.click(await cardOf(/Main window v2/));
+      fireEvent.click(await cardOf(/Session lifecycle/), { ctrlKey: true });
+      fireEvent.click(await tile('Sprint 2'), { metaKey: true });
+      expect(picked()).toEqual(['folder:Sprint 2', 'Main window v2', 'Session lifecycle']);
+      expect(within(pane()).getByRole('heading').textContent).toBe('2 artifacts, 1 folder selected');
+
+      const data: Record<string, string> = {};
+      const dt = { types: [] as string[], setData: (t: string, v: string) => void ((data[t] = v), dt.types.push(t)), getData: (t: string) => data[t] ?? '', setDragImage: vi.fn(), dropEffect: 'none', effectAllowed: 'all', files: [] };
+      const card = await cardOf(/Session lifecycle/);
+      fireEvent.dragStart(card, { dataTransfer: dt });
+      expect(JSON.parse(data['application/x-oide-artifacts']!)).toEqual({ artifacts: ['a-design', 'a-board'], folders: ['f-s2'] });
+      expect((dt.setDragImage.mock.calls[0]![0] as HTMLElement).textContent).toBe('3 items');
+      const clients = await tile('Clients');
+      fireEvent.dragEnter(clients, { dataTransfer: dt });
+      fireEvent.dragOver(clients, { dataTransfer: dt });
+      fireEvent.drop(clients, { dataTransfer: dt });
+      fireEvent.dragEnd(card, { dataTransfer: dt });
+      await waitFor(() => expect(calls('artifacts.place')).toEqual([{ ids: ['a-design', 'a-board'], folderId: 'f-clients', via: 'drag' }]));
+      await waitFor(() => expect(calls('artifacts.folderMove')).toEqual([{ id: 'f-s2', parentId: 'f-clients', via: 'drag' }]));
+    });
+
+    it('bulk Delete… lists them, skips an artifact an agent works on and names it; a folder goes as from its menu', async () => {
+      useAgents.setState({ byId: { 'ag-w': agent('ag-w', 'running', { title: 'Polish the design', artifactId: 'a-design', workIn: 'artifact-folder' }) }, order: ['ag-w'], loaded: true });
+      render(<ArtifactsScreen />);
+      const card = await cardOf(/Main window v2/);
+      fireEvent.keyDown(card, { key: 'a', ctrlKey: true });
+      expect(picked()).toEqual(['folder:Clients', 'folder:Sprint 2', 'Main window v2', 'Webhook retry design', 'Session lifecycle']);
+      expect(within(pane()).getByRole('heading').textContent).toBe('3 artifacts, 2 folders selected');
+      // Delete on a selected card asks about them all.
+      fireEvent.keyDown(card, { key: 'Delete' });
+      const dialog = await screen.findByRole('dialog', { name: 'Delete 5 items?' });
+      const names = within(within(dialog).getByRole('list', { name: 'To delete' })).getAllByRole('listitem').map((li) => li.textContent);
+      expect(names).toEqual(['Clients', 'Sprint 2', 'Main window v2skipped: an agent is working on it', 'Webhook retry design', 'Session lifecycle']);
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Delete' }));
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+      expect(deleted).toEqual(['a-doc', 'a-board']);
+      expect(calls('artifacts.folderDelete')).toEqual([{ id: 'f-clients' }, { id: 'f-s2' }]);
+      const result = useUi.getState().toasts.find((t) => t.message.startsWith('Deleted'))!;
+      expect(result.message).toBe('Deleted 4 items. Skipped Main window v2: an agent is working on it.');
+      expect(result.level).toBe('warning');
+    });
+
+    it('Esc or a click on empty space clears the selection; the route keeps its artifact', async () => {
+      render(<ArtifactsScreen />);
+      fireEvent.click(await cardOf(/Main window v2/));
+      fireEvent.click(await cardOf(/Webhook retry design/), { ctrlKey: true });
+      expect(picked()).toEqual(['Main window v2', 'Webhook retry design']);
+      expect(useRouter.getState().route.params).toEqual({ artifactId: 'a-doc' });
+      fireEvent.keyDown(await cardOf(/Webhook retry design/), { key: 'Escape' });
+      expect(screen.queryByRole('complementary', { name: 'Selection' })).toBeNull();
+      // The primary stays the one shown, in the detail pane.
+      expect(picked()).toEqual(['Webhook retry design']);
+      expect(screen.getByRole('complementary', { name: 'Artifact details' })).toBeTruthy();
+
+      fireEvent.click(await cardOf(/Session lifecycle/), { shiftKey: true });
+      expect(picked()).toEqual(['Webhook retry design', 'Session lifecycle']);
+      fireEvent.click(grid());
+      expect(picked()).toEqual(['Session lifecycle']);
+      // Ctrl-click toggles one back out; another kind tab starts with nothing picked.
+      fireEvent.click(await cardOf(/Main window v2/), { ctrlKey: true });
+      fireEvent.click(await cardOf(/Main window v2/), { ctrlKey: true });
+      expect(picked()).toEqual(['Session lifecycle']);
+      fireEvent.click(await cardOf(/Main window v2/), { ctrlKey: true });
+      expect(picked()).toHaveLength(2);
+      fireEvent.click(screen.getByRole('tab', { name: /^Docs/ }));
+      fireEvent.click(screen.getByRole('tab', { name: /^All/ }));
+      expect(screen.queryByRole('complementary', { name: 'Selection' })).toBeNull();
+    });
+  });
 });
