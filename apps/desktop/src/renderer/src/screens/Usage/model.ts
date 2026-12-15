@@ -1,4 +1,4 @@
-import { LANDING_STATES, LOCAL_LANDING_HOLDS, localLandingHoldText, tokenSum, type FlowGateBatches, type FlowLandings, type FlowNumbers, type LandingState, type UsageFlow, type UsageFlowWeek, type UsageRange, type UsageStats, type UsageStatsDay } from '@oide/protocol';
+import { FLOW_STAGES, LANDING_STATES, LOCAL_LANDING_HOLDS, localLandingHoldText, tokenSum, type FlowGateBatches, type FlowLandings, type FlowNumbers, type FlowStage, type FlowStages, type LandingState, type UsageFlow, type UsageFlowWeek, type UsageRange, type UsageStats, type UsageStatsDay } from '@oide/protocol';
 import { flowDuration, formatDuration, formatTokens, plural } from '../../lib/format';
 
 export { flowDuration };
@@ -313,6 +313,48 @@ function landingRow(key: string, name: string, l: FlowLandings): LandingRow {
     mostly: `${most ? `Mostly ${most.label.toLowerCase()}: ${most.value} of ${landingDuration(sum / n)} on average · ` : ''}${runs} check ${runs === 1 ? 'run' : 'runs'} each`,
     parts: parts.map(({ ms: _ms, ...part }) => part),
     ...(holds.length ? { holds: `Queue held: ${holds.map(({ h, ms }) => `${localLandingHoldText(h)} ${landingDuration(ms / n)}`).join(', ')}` } : {}),
+  };
+}
+
+const STAGE_LABELS: Record<FlowStage, string> = {
+  before_start: 'Before the start',
+  setup: 'Setup',
+  slot_wait: 'Waiting for a slot',
+  working: 'Working',
+  checks: 'Checks',
+  review: 'Review',
+  waiting_for_you: 'Waiting for you',
+  landing: 'Landing',
+};
+
+export interface StageRow {
+  key: string;
+  name: string;
+  /** "mean 6.5 h · 2 merged cards". */
+  time: string;
+  /** The stages its cards spent time in, in the order work goes through them: the mean per card, and the share of the whole. */
+  parts: Array<{ stage: FlowStage; label: string; value: string; percent: number }>;
+  /** The bar's accessible name: "Where the time went in alpha, mean per merged card: Working 3.6 h, …". */
+  label: string;
+}
+
+/** Where each project's lead time went, stage by stage, for the projects with merges in the range. */
+export function stageRows(f: UsageFlow): StageRow[] {
+  return f.projects.flatMap((p) => (p.stages ? [stageRow(p.projectId ?? 'unknown', p.name, p.stages)] : []));
+}
+
+function stageRow(key: string, name: string, s: FlowStages): StageRow {
+  const sum = FLOW_STAGES.reduce((t, st) => t + (s.meanMs[st] ?? 0), 0);
+  const parts = FLOW_STAGES.flatMap((stage) => {
+    const ms = s.meanMs[stage] ?? 0;
+    return ms > 0 ? [{ stage, label: STAGE_LABELS[stage], value: landingDuration(ms), percent: (ms / sum) * 100 }] : [];
+  });
+  return {
+    key,
+    name,
+    time: `mean ${landingDuration(s.leadMeanMs)} · ${plural(s.n, 'merged card')}`,
+    parts,
+    label: `Where the time went in ${name}, mean per merged card: ${parts.length ? parts.map((p) => `${p.label} ${p.value}`).join(', ') : 'no time'}`,
   };
 }
 

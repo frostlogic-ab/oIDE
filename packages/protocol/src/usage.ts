@@ -161,6 +161,24 @@ export const FlowNumbers = z.object({
 });
 export type FlowNumbers = z.infer<typeof FlowNumbers>;
 
+/**
+ * Stages of a merged card's lead time (Usage › Flow, "Where the time went"), in the order work goes through them:
+ * - `before_start`: the card approved → the agent's first run;
+ * - `setup`: its worktree setup (`setup`); `slot_wait`: waiting for a Max running slot (`slot_wait`);
+ * - `working`: what is left of the lead time (the agent at work, and any time no event accounts for);
+ * - `checks`: each submit → its gate checks done (`checks_done`); `review`: its reviews (`review_done`);
+ * - `waiting_for_you`: waits for a person's answer (`asked`), and each gate end that needed a person → feedback or merge;
+ * - `landing`: its first Verified → merged.
+ * Where two overlap, one instant counts once: landing first, then waiting for you, slot, setup, checks, review, before the start.
+ */
+export const FLOW_STAGES = ['before_start', 'setup', 'slot_wait', 'working', 'checks', 'review', 'waiting_for_you', 'landing'] as const;
+export const FlowStage = z.enum(FLOW_STAGES);
+export type FlowStage = z.infer<typeof FlowStage>;
+
+/** One project's merged cards in the range: how many, their mean lead time and the mean per card in each stage (absent: none in it). The stages add up to the mean lead time. */
+export const FlowStages = z.object({ n: Count, leadMeanMs: Ms, meanMs: z.partialRecord(FlowStage, Ms) });
+export type FlowStages = z.infer<typeof FlowStages>;
+
 /** The queue landings of one project in the range: Verified → merged, and its parts summed over those landings. */
 export const FlowLandings = z.object({ totalMs: Spread, ...landingParts });
 export type FlowLandings = z.infer<typeof FlowLandings>;
@@ -196,6 +214,8 @@ export const UsageFlow = FlowNumbers.extend({
       name: z.string(),
       /** Merges the landing queue made in the range; absent when it made none. */
       landings: FlowLandings.optional(),
+      /** Where the lead time of its merges in the range went, stage by stage; absent when none merged. */
+      stages: FlowStages.optional(),
     }),
   ),
   /**
