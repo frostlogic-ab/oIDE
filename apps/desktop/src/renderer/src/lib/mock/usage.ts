@@ -1,4 +1,4 @@
-import { USAGE_RANGE_DAYS, type FlowStages, type UsageFlow, type UsageRange, type UsageStats } from '@oide/protocol';
+import { accountKeys, accountLabel, USAGE_RANGE_DAYS, type AccountsSettings, type FlowStages, type SubscriptionUsage, type UsageFlow, type UsageRange, type UsageStats } from '@oide/protocol';
 import { projects } from './fixtures';
 
 /** Where a project's lead time went, mean per merged card: a queue project has every stage, the other no approval and no landing. */
@@ -154,5 +154,62 @@ function mockFlow(dates: string[], merged: number, rand: () => number, oideVersi
       { list: '9f8e7d6c5b4a', gated: scaled.gated - Math.round(scaled.gated * 0.75), firstPass: scaled.firstPass - Math.round(scaled.firstPass * 0.8) },
     ],
     ...(oideVersion ? { oideVersion } : {}),
+  };
+}
+
+/**
+ * Plausible, deterministic `usage.subscriptions` for the browser mock: steady tokens per active hour, burn that runs
+ * low until the plan window resets a third of the way from the end, then jumps (a new week of quota spent faster).
+ * Every configured Claude account, then Codex and Antigravity (no windows: its CLI reports no plan usage).
+ */
+export function mockSubscriptionUsage(accounts: AccountsSettings, range: UsageRange, key?: string, window?: string, now = Date.now()): SubscriptionUsage {
+  const subscriptions: SubscriptionUsage['subscriptions'] = [
+    ...accountKeys(accounts).map((a) => ({ key: `claude:${a}`, label: accountLabel(accounts, a) ?? a, provider: 'claude' as const, windows: ['seven_day', 'five_hour'] })),
+    { key: 'codex', label: 'Codex', provider: 'codex', windows: ['10080m', '300m'] },
+    { key: 'antigravity', label: 'Antigravity', provider: 'antigravity', windows: [] },
+  ];
+  const k = key ?? 'claude:default';
+  const sub = subscriptions.find((s) => s.key === k);
+  const w = sub && window && sub.windows.includes(window) ? window : sub?.windows.includes('seven_day') ? 'seven_day' : sub?.windows[0];
+  const head = { range, subscriptions, key: k, ...(w ? { window: w } : {}), ...(range === '1y' ? { historyFrom: 0 } : {}) };
+  const today = new Date(now);
+  const day = (n: number) => new Date(today.getFullYear(), today.getMonth(), today.getDate() + n).getTime();
+  const days = range === '1y' ? 90 : USAGE_RANGE_DAYS[range];
+  if (range === '1y') head.historyFrom = day(1 - days);
+  if (!sub) return { ...head, buckets: [], averages: { tokensPerHour: 0, cacheReadPerHour: 0 }, resets: [] };
+
+  let seed = 11 + k.length;
+  const rand = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+  const WD = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+  const MO = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  const resetIndex = Math.floor((days * 2) / 3);
+  const buckets: SubscriptionUsage['buckets'] = [];
+  for (let i = 0; i < days; ) {
+    let n = 1;
+    if (range === '1y') while (i + n < days && new Date(day(1 - days + i + n)).getDay() !== 1) n++;
+    const start = day(1 - days + i);
+    const d = new Date(start);
+    const activeHours = Math.round(n * (2 + rand() * 6));
+    const tokensPerHour = Math.round(1_400_000 * (0.85 + rand() * 0.3));
+    const afterReset = i + n > resetIndex;
+    const hasBurn = !!w && activeHours > 0;
+    buckets.push({
+      start,
+      end: day(1 - days + i + n),
+      label: range === '1y' ? `${d.getDate()} ${MO[d.getMonth()]}` : `${WD[d.getDay()]} ${d.getDate()}`,
+      activeHours,
+      tokensPerHour,
+      cacheReadPerHour: Math.round(tokensPerHour * (0.82 + rand() * 0.08)),
+      ...(hasBurn ? { burnPerHour: Math.round((afterReset ? 1.9 : 0.7) * (0.8 + rand() * 0.4) * 100) / 100 } : {}),
+    });
+    i += n;
+  }
+  const hours = buckets.reduce((n, b) => n + b.activeHours, 0);
+  const avg = (f: (b: SubscriptionUsage['buckets'][number]) => number | undefined) => buckets.reduce((n, b) => n + (f(b) ?? 0) * b.activeHours, 0) / Math.max(1, hours);
+  return {
+    ...head,
+    buckets,
+    averages: { tokensPerHour: avg((b) => b.tokensPerHour), cacheReadPerHour: avg((b) => b.cacheReadPerHour), ...(w ? { burnPerHour: avg((b) => b.burnPerHour) } : {}) },
+    resets: w ? [day(1 - days + resetIndex) + 9 * 3_600_000] : [],
   };
 }

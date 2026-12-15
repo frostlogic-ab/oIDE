@@ -188,6 +188,35 @@ describe('usage, review, ui state', () => {
     expect(Object.fromEntries(s.usage.totalsByAccount(5))).toEqual({ default: 101, 'acc-work01': 33 });
   });
 
+  it('sums usage per local hour slot for one subscription (hourlyBySubscription)', () => {
+    const { s, p } = setup();
+    const H = 3_600_000;
+    const off = 2 * H; // UTC+2
+    const at = (hour: number, min = 0) => 1000 * H - off + hour * H + min * 60_000; // local slot 1000 + hour
+    s.agents.insert({ id: 'd', projectId: p.id, spec: spec(p.id), status: 'running' });
+    s.agents.insert({ id: 'x', projectId: p.id, spec: { ...spec(p.id), accountId: 'acc-work01' }, status: 'running' });
+    s.agents.insert({ id: 'c', projectId: p.id, spec: { ...spec(p.id), provider: 'codex', accountId: 'acc-work01' }, status: 'running' });
+    s.agents.insert({ id: 'g', projectId: p.id, spec: { ...spec(p.id), provider: 'antigravity' }, status: 'running' });
+    s.usage.add({ agentId: 'd', ts: at(0, 5), usage: { input: 10, cacheRead: 90 } });
+    s.usage.add({ agentId: 'd', ts: at(0, 55), usage: { output: 5 } });
+    s.usage.add({ ts: at(2), usage: { input: 1 } }); // no agent: the default account
+    s.usage.add({ agentId: 'x', ts: at(0, 30), usage: { input: 7, cacheCreation: 3 } });
+    s.usage.add({ agentId: 'c', ts: at(1), usage: { input: 40 } });
+    s.usage.add({ agentId: 'g', ts: at(1), usage: { input: 8 } });
+    s.usage.add({ agentId: 'd', ts: at(-5), usage: { input: 999 } }); // before sinceTs
+
+    const since = at(-1);
+    expect(s.usage.hourlyBySubscription(since, 'claude:default', off)).toEqual([
+      { ts: at(0), usage: { input: 10, output: 5, cacheRead: 90, cacheCreation: 0 } },
+      { ts: at(2), usage: { input: 1, output: 0, cacheRead: 0, cacheCreation: 0 } },
+    ]);
+    expect(s.usage.hourlyBySubscription(since, 'claude:acc-work01', off)).toEqual([{ ts: at(0), usage: { input: 7, output: 0, cacheRead: 0, cacheCreation: 3 } }]);
+    // A Codex agent counts on Codex's own sign-in, never on the Claude account its spec may still name.
+    expect(s.usage.hourlyBySubscription(since, 'codex', off)).toEqual([{ ts: at(1), usage: { input: 40, output: 0, cacheRead: 0, cacheCreation: 0 } }]);
+    expect(s.usage.hourlyBySubscription(since, 'antigravity', off)).toEqual([{ ts: at(1), usage: { input: 8, output: 0, cacheRead: 0, cacheCreation: 0 } }]);
+    expect(s.usage.hourlyBySubscription(since, 'claude:acc-nobody1', off)).toEqual([]);
+  });
+
   it('rolls old samples up per day, project and model, and reads days across both (Usage screen)', () => {
     const { s, p } = setup();
     s.agents.insert({ id: 'a1', projectId: p.id, spec: spec(p.id), status: 'done' });

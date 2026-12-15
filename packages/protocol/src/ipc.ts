@@ -49,7 +49,7 @@ import {
 import { DependencyVersions, DependencyVersionsInput } from './dependencies.js';
 import { TelemetryConsentInput, TelemetryStatus, TelemetryTrackInput } from './telemetry/index.js';
 import { VideoExportOptions } from './video-export.js';
-import { BoardFlow, FlowOideVersion, UsageRange, UsageStats } from './usage.js';
+import { BoardFlow, FlowOideVersion, SubscriptionKey, SubscriptionUsage, UsageRange, UsageStats } from './usage.js';
 import { WindowOpenTrigger } from './windows.js';
 import { AppMenuWindowItem } from './menu.js';
 import { WebBrowseResult, WebDialogAnswer, WebDialogRequest } from './web.js';
@@ -807,6 +807,12 @@ export const Commands = {
   /** The Usage screen (status bar › Tokens today): tokens, sessions and habits over the last 7 days, 30 days or year. */
   /** `oideVersion`: Flow counts only the gates that oIDE version ran (and the agents they ran on). */
   'usage.stats': cmd(z.object({ range: UsageRange, oideVersion: FlowOideVersion.optional() }), UsageStats),
+  /**
+   * Usage › Per subscription: per day (per week in the year view) tokens, cache reads and plan-window burn per active
+   * hour of one subscription (`key`, default the one with most tokens) and window (default `seven_day`). An unknown
+   * key gets empty buckets.
+   */
+  'usage.subscriptions': cmd(z.object({ range: UsageRange, key: SubscriptionKey.optional(), window: z.string().max(64).optional() }), SubscriptionUsage),
   /**
    * The board header's flow line: the board's cards merged in the last 30 days and their median lead
    * time (from `flow_events`, local only; never sent).

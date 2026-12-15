@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { Id, TokenUsage } from './agent.js';
+import { AgentProvider, Id, TokenUsage } from './agent.js';
 import { GateBatchEnd } from './gate-batch.js';
 import { LocalLandingHold } from './local-landing.js';
 
@@ -303,3 +303,62 @@ export type UsageStats = z.infer<typeof UsageStats>;
 export function tokenSum(u: TokenUsage): number {
   return u.input + u.output + u.cacheRead + u.cacheCreation;
 }
+
+/* ------------------------------------------------------- per subscription */
+
+/**
+ * A plan a token or a plan-usage reading counts against (Usage › Per subscription): a Claude Code account
+ * (`claude:default`, `claude:acc-…`, ADR 0021), or the sign-in of another agent CLI (`codex`, `antigravity`).
+ * The same mapping as `UsageRepo.totalsByAccount` and `plan_usage_samples.subscription`.
+ */
+export const SubscriptionKey = z.string().regex(/^(claude:(default|acc-[a-z0-9]{6,32})|codex|antigravity)$/, 'Not a valid subscription');
+export type SubscriptionKey = z.infer<typeof SubscriptionKey>;
+
+const Rate = z.number().nonnegative();
+
+/** One day (one week in the year view) of one subscription. Rates are per active hour. */
+export const SubscriptionBucket = z.object({
+  /** Epoch ms the bucket starts at (a local midnight) and ends at (the next bucket's start). */
+  start: z.number(),
+  end: z.number(),
+  /** Short label for the axis: `Tue 15` for a day, `14 Dec` (the first day) for a week. */
+  label: z.string().max(32),
+  /** Hour slots in the bucket with any tokens on this subscription. */
+  activeHours: Count,
+  /** Input + output + cache read + cache creation, over `activeHours` (0 when none). */
+  tokensPerHour: Rate,
+  /** Cache-read tokens over `activeHours`; never above `tokensPerHour`. */
+  cacheReadPerHour: Rate,
+  /**
+   * Percentage points of the selected plan window used in the bucket, over `activeHours`. Absent (never 0) when the
+   * bucket has no reading of that window, or no active hour.
+   */
+  burnPerHour: Rate.optional(),
+});
+export type SubscriptionBucket = z.infer<typeof SubscriptionBucket>;
+
+export const SubscriptionUsage = z.object({
+  range: UsageRange,
+  /**
+   * Subscriptions with any tokens or plan readings in the range, plus every configured Claude Code account (default
+   * first, Settings order), then removed accounts, Codex and Antigravity. `windows`: plan windows with readings in the
+   * range (none for Antigravity, whose CLI reports no plan usage).
+   */
+  subscriptions: z.array(z.object({ key: SubscriptionKey, label: z.string(), provider: AgentProvider, windows: z.array(z.string().max(64)) })),
+  /** The subscription the series are for: the one asked for, else the one with the most tokens in the range. */
+  key: SubscriptionKey.optional(),
+  /** The plan window burn is measured on: the one asked for when the subscription has it, else `seven_day`, else its longest. */
+  window: z.string().max(64).optional(),
+  /** Oldest first, the last one today's (this week's). Empty for a subscription oIDE knows nothing of. */
+  buckets: z.array(SubscriptionBucket),
+  /** Over the whole range: summed tokens (burn) over summed active hours; `burnPerHour` over the buckets that have one. */
+  averages: z.object({ tokensPerHour: Rate, cacheReadPerHour: Rate, burnPerHour: Rate.optional() }),
+  /** Reset times (epoch ms) of the window that fall in the range, oldest first. */
+  resets: z.array(z.number()),
+  /**
+   * Per-subscription samples are kept 90 days (older ones are rolled up without an account): in the year view the
+   * buckets start here (epoch ms of a local midnight), not a year ago.
+   */
+  historyFrom: z.number().optional(),
+});
+export type SubscriptionUsage = z.infer<typeof SubscriptionUsage>;
