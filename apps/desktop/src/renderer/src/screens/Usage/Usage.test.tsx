@@ -205,6 +205,36 @@ describe('Flow section', () => {
     expect(screen.queryByText(/Verified to merged/)).toBeNull();
   });
 
+  it('shows where the time went per project with merges: a named bar, and a label and a value per stage; no row without merges', async () => {
+    install(async (_c, { range }) => stats(range));
+    const { unmount } = render(<UsageScreen />);
+    const list = await screen.findByRole('list', { name: 'Where the time went per project' });
+    const bars = within(list).getAllByRole('img', { name: /^Where the time went in .*, mean per merged card: / });
+    expect(bars).toHaveLength(2);
+    const [first] = stats('30d').flow!.projects;
+    const stages = within(list).getByRole('list', { name: `Stages in ${first!.name}, mean per merged card` });
+    const items = within(stages).getAllByRole('listitem').map((li) => li.textContent);
+    expect(items).toEqual(['Before the start 52m', 'Setup 3m', 'Waiting for a slot 11m', 'Working 1.6 h', 'Checks 14m', 'Review 9m', 'Waiting for you 47m', 'Landing 26m']);
+    // No stage uses a status colour (running, needs you, review, error).
+    const status = ['rgb(127, 200, 169)', 'rgb(242, 192, 120)', 'rgb(157, 187, 250)', 'rgb(240, 138, 138)'];
+    const colours = [...bars[0]!.children].map((c) => (c as HTMLElement).style.background);
+    expect(colours).toHaveLength(8);
+    for (const c of colours) expect(c).toMatch(/^rgb/);
+    for (const c of colours) expect(status).not.toContain(c);
+    // The other project had no approval and no landing: those stages are left out.
+    const other = within(list).getByRole('list', { name: `Stages in ${stats('30d').flow!.projects[1]!.name}, mean per merged card` });
+    expect(within(other).queryByText('Landing')).toBeNull();
+    expect(within(other).queryByText('Before the start')).toBeNull();
+    unmount();
+    install(async (_c, { range }) => {
+      const s = stats(range);
+      return { ...s, flow: { ...s.flow!, projects: s.flow!.projects.map(({ stages: _s, ...p }) => p) } };
+    });
+    render(<UsageScreen />);
+    await screen.findByRole('region', { name: 'Flow' });
+    expect(screen.queryByText('Where the time went')).toBeNull();
+  });
+
   it('splits gate yield by oIDE version and by checks list, and filters the numbers to one version', async () => {
     install(async (_c, input) => mockUsageStats(input.range, NOW, (input as { oideVersion?: string }).oideVersion));
     render(<UsageScreen />);

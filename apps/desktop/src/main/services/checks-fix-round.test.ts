@@ -166,7 +166,8 @@ function setup(opts: { rerunOnlyFailed?: boolean; fixesMain?: boolean } = {}) {
   return { repo, wt, agents, checks, gate, sent, track, settings, submit, ran, commit, failFirst, fix, run: () => agents.get('a1')!.checksRun!, ver: () => agents.get('a1')!.verification as AgentVerification };
 }
 
-describe('fix rounds: after a check-failure send-back the gate reruns only the checks that failed', () => {
+// Real git, real processes and two or three gate passes per test: a few seconds each, more on a busy machine.
+describe('fix rounds: after a check-failure send-back the gate reruns only the checks that failed', { timeout: 30_000 }, () => {
   it('lint, typecheck and test declared, test fails: the fix round runs only test, the others are carried, Verified', async () => {
     const s = setup();
     await s.failFirst();

@@ -1,5 +1,14 @@
-import { USAGE_RANGE_DAYS, type UsageFlow, type UsageRange, type UsageStats } from '@oide/protocol';
+import { USAGE_RANGE_DAYS, type FlowStages, type UsageFlow, type UsageRange, type UsageStats } from '@oide/protocol';
 import { projects } from './fixtures';
+
+/** Where a project's lead time went, mean per merged card: a queue project has every stage, the other no approval and no landing. */
+function mockStages(n: number, queue: boolean): FlowStages {
+  const M = 60_000;
+  const meanMs: FlowStages['meanMs'] = queue
+    ? { before_start: 52 * M, setup: 3 * M, slot_wait: 11 * M, working: 98 * M, checks: 14 * M, review: 9 * M, waiting_for_you: 47 * M, landing: 26 * M }
+    : { setup: 2 * M, working: 71 * M, checks: 9 * M, waiting_for_you: 95 * M };
+  return { n, leadMeanMs: Object.values(meanMs).reduce((a, b) => a + b, 0), meanMs };
+}
 
 /** Plausible, deterministic `usage.stats` for the browser mock (`pnpm dev:web`). */
 export function mockUsageStats(range: UsageRange, now = Date.now(), oideVersion?: string): UsageStats {
@@ -135,7 +144,10 @@ function mockFlow(dates: string[], merged: number, rand: () => number, oideVersi
   return {
     ...scaled,
     weeks,
-    projects: projects.slice(0, 2).map((p, i) => ({ ...scaled, projectId: p.id, name: p.name, shipped: Math.round(merged * (i ? 0.35 : 0.65)), ...(i ? {} : { landings: mockLandings(Math.max(1, Math.round(merged * 0.5))) }) })),
+    projects: projects.slice(0, 2).map((p, i) => {
+      const shipped = Math.round(merged * (i ? 0.35 : 0.65));
+      return { ...scaled, projectId: p.id, name: p.name, shipped, ...(i ? {} : { landings: mockLandings(Math.max(1, Math.round(merged * 0.5))) }), ...(shipped ? { stages: mockStages(shipped, !i) } : {}) };
+    }),
     versions,
     checksLists: [
       { list: 'a1b2c3d4e5f6', gated: Math.round(scaled.gated * 0.75), firstPass: Math.round(scaled.firstPass * 0.8) },

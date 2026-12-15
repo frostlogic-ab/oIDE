@@ -50,6 +50,7 @@ empty tiles); a week without data reads "No data" in its chart and its table, ne
 | **Submit to checks done** | Median and 90th percentile from each submit to the end of the gate's checks run that answered it (alone or in a gate batch): how long work waits before its reviewer can start. Shown per project too, next to its landing time. | `submitted` → `checks_done` |
 | **Check runs per submission** | Gate batches ([verification › Gate batches](verification.md#gate-batches)) that ended in the range: every check run they cost (the hunt for a culprit included, and one run alone per member of a batch that fell back) over the submissions they checked. Below 1.0, batching saved runs. A cancelled batch counts its runs but not its members (they are batched again). Per week and per project. | `gate_batch` `{ size, runs }` |
 | **Gate batches that failed** | Of the gate batches that answered in the range (not cancelled, not fallen back): how many failed (culprit found, main failing too, or failing only together). Per week and per project. | `gate_batch` `outcome` |
+| **Where the time went** | Per project with merges in the range: the mean lead time split by stage, from the card's approval (or the agent's start) to the merge ([below](#where-the-time-went)). Absent without merges. | every timed event of the merged agents |
 | **Verified to merged** | Per project whose work the landing queue merged in the range: median and 90th percentile from the agent's first Verified to its merge (and push), and where that time went ([below](#verified-to-merged)). Absent without queue landings. | `merged` with a `landing` |
 
 Charts: **Lead time per week** (median of that week's merges), **First-pass yield per week** and, when
@@ -71,6 +72,30 @@ the card (shown once a version is recorded) filters the whole Flow card to one v
 `usage.stats { range, oideVersion }` counts only the gate ends that version ran, and only the agents it
 gated (their merges, waits and lead times), and says so under the select. The filter is not part of the
 route; the version list always offers every version in the range.
+
+### Where the time went
+
+The whole lead time, the way Verified to merged splits a landing: to choose what to speed up next in the Autopilot
+line, and to see whether a change helped. One row per project with merges in the range: "mean 6.5 h · 2 merged
+cards", a bar split by stage (its accessible name lists every stage and its value) and each stage's mean per merged
+card under it. The stages, in bar order (a stage nobody was in is left out):
+
+- **Before the start**: the card approved → the agent's first run (`card_approved` → `started`; cards with an approval);
+- **Setup**: its worktree setups (`setup`); **Waiting for a slot**: its waits for a Max running slot (`slot_wait`);
+- **Working**: what is left of the lead time: the agent at work, and any time no event accounts for;
+- **Checks**: each submit → its gate checks done (`submitted` → `checks_done`); **Review**: its reviews (`review_done`);
+- **Waiting for you**: its waits for a person's answer (`asked`), and each gate end that needed a person
+  (`gate_needs_person`, `gate_failed`) → the feedback or merge that answered it, whatever came between (a person who
+  answers in the terminal and has the agent submit again is still counted until then; a later Verified's part is Landing);
+- **Landing**: the first `gate_verified` → `merged` (the queue's own split is in Verified to merged below).
+
+Each stage is a set of spans, cut to approval (or start) → merge; where two overlap, an instant counts once, for
+the first of: landing, waiting for you, slot, setup, checks, review, before the start (a reviewer's wait for a slot
+inside a review counts as waiting for a slot; a question after Verified as landing). So per card the stages add up
+to its lead time, and their means to the mean lead time (not the median of **Lead time**). An agent merged before
+these events existed has that time under Working, never a negative part. Means, not medians, so the parts add up.
+Each stage keeps its colour; none of them is a status colour. From `UsageFlow.projects[].stages` (`stageNumbers` and
+`stagesOf` in `usage-flow.ts`, `stageRows` in the screen's `model.ts`). Local only: nothing is sent but the page view.
 
 ### Verified to merged
 
