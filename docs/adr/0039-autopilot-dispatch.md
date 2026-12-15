@@ -255,3 +255,24 @@ The governor's slot line no longer counts per account: `no_slot` holds every sta
 slot on every account and CLI reach Max running, or while any agent is queued for one. A pool of two accounts with
 Max running 5 therefore runs at most 5 agents, not 10, whatever the pick; a pool never walks past a full account onto
 the next for a slot. Rate limit, signed out, usage ceiling and the one-start-a-minute pace stay per pool member.
+
+## Amendment (2026-12-14): keep a running slot free for work in the gate
+
+Finishing work waited behind starting work. When a builder submits, its turn ends and its slot frees; Autopilot
+evaluated 250 ms later and started the next card in it. Minutes later the submission's checks ended and the gate needed
+an agent turn (the reviewer, or the builder's fix), and by then every slot was held by a builder in a long turn. With a
+full queue that happened at every gate step of every card.
+
+Autopilot gains its own line, like the pace (`AccountGovernor` and Schedules do not change): `gate_reserve`. It counts
+the live builders that take a running slot, are idle, and whose gate needs a turn that is not live yet: `checking` with
+no reviewer of it on the Wall, `reviewing` while the reviewer is still being prepared (the gate publishes `reviewing`
+before ReviewerService spawns it, so the slot must stay kept until it is on the Wall), or `fixing` until the builder's fix
+turn resumes. A gate that waits for a machine retry or for a person to accept the checks list counts for nothing. Only while the reviewer is on and with Max running 3 or more,
+`reserve = min(agents.autopilot.gateReserve, count)` (setting 0 to 4, default 1, local settings only), and a card
+starts only while `maxRunning - runningCount() > reserve`. The fixer of a failing main starts past it; Pause and the
+account lines still hold it. The batch planner does not count cards held by it as about to start; pre-warming counts
+them like `no_slot`.
+
+The line only holds starts back: Max running is never exceeded (hard rule 6). Its price is one builder fewer on a busy
+board while something is being checked; raising Max running by one gives the same number of builders and a gate that
+does not wait.

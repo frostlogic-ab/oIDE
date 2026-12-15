@@ -155,7 +155,8 @@ make worktrees ready ahead of time (`WorktreePool.prepare`), so an agent Autopil
 - **A new one**, while a trusted project has fewer ready worktrees than the least of: the cards Autopilot will start
   next (`wanted`), and the project's Keep up to N. Those are the eligible cards of its boards with Autopilot on
   (`AutopilotService.status()`, `eligible`; none while Autopilot is paused, or on a board held by `paused`). A board
-  that holds on nothing or only on `no_slot` counts all of them, whether or not a running slot is free now: its next
+  that holds on nothing, on `no_slot` or on `gate_reserve` (a slot kept free for work being verified,
+  [autopilot › The governor](autopilot.md#the-governor-hard-rule-6)) counts all of them, whether or not a running slot is free now: its next
   card starts the moment a builder ends its turn, too soon for a worktree to be made then, so they are made while
   every slot is busy. A board held by anything else (`main_failing`, `review_wip`, `daily_cap`, `usage_ceiling`,
   `rate_limited`, `signed_out`, `untrusted`) counts only as many as there are free Max running slots (less the agents
