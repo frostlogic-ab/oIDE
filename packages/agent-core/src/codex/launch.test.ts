@@ -21,6 +21,14 @@ const spec = (over: Partial<AgentSpecInput> = {}) => AgentSpec.parse({ provider:
 const ctx = (over: Record<string, unknown> = {}) => ({ agentId: 'agt-1', sessionId: 'new', cwd: mkdtempSync(join(tmpdir(), 'codex-launch-')), cli, settings: settings(), trusted: true, baseEnv: { PATH: '/bin', HOME: '/h', ANTHROPIC_API_KEY: 'x', CLAUDE_CONFIG_DIR: '/c', CODEX_HOME: '/codex-home', SECRET: 's' }, ...over });
 
 describe('buildCodexLaunch', () => {
+  it('asks for a pull request draft unless prDraft is false (Merge into main)', () => {
+    const asked = buildCodexLaunch(spec(), { ...ctx({ branch: 'oide/x', baseRef: 'main' }), acpServers: [] }).codex.developerInstructions;
+    const merged = buildCodexLaunch(spec(), { ...ctx({ branch: 'oide/x', baseRef: 'main', prDraft: false }), acpServers: [] }).codex.developerInstructions;
+    expect(asked).toContain('In submit_for_review also pass `pr`');
+    expect(merged).not.toContain('pull request');
+    expect(merged).toContain('mcp__oide__submit_for_review');
+  });
+
   it('runs `codex app-server` with the contract, oIDE’s MCP server and the mode as thread settings', () => {
     const plan = buildCodexLaunch(spec(), { ...ctx(), acpServers: [{ type: 'http', name: 'oide', url: 'http://127.0.0.1:1/mcp/agt-1', headers: [{ name: 'X-Oide-Secret', value: 'sek' }] }] });
     expect(plan.args.at(-1)).toBe('app-server');

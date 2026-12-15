@@ -21,7 +21,7 @@ import { resumeNotifications, snoozeNotifications, snoozedUntilOf } from './snoo
 /** The agent on screen in Focus (its lead view; a subagent's view has no title to edit). */
 function focusedAgentId(): string | undefined {
   const route = useRouter.getState().route;
-  return route.screen === 'focus' && !route.params.subagentId ? route.params.agentId : undefined;
+  return route.screen === 'focus' && !route.params.subagentId && !route.params.commandId ? route.params.agentId : undefined;
 }
 
 /** Core commands. Registered once at boot; returns an unregister. */
