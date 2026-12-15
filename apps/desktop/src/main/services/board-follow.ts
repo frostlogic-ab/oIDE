@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { BOARD_CHANGED_LEAD as CHANGED_LEAD, BOARD_LIMITS, BOARD_MAIN_MOVED_LEAD as MAIN_MOVED_LEAD, BOARD_MERGED_IN_LEAD as MERGED_IN_LEAD, gateBatchCardLine, gateBatchKey, gateBatchResult, gateLineVerified, isGateBatchCardLine, latestGateComment, BOARD_OIDE_AUTHOR, BOARD_OIDE_AUTHOR_NAME, gateProducedByLine, needsPersonPathsText, resolveRoles, type AgentSummary, type AgentVerification, type ArtifactMeta, type BoardCard, type BoardOp, type BoardOpContext, type KanbanBoard } from '@oide/protocol';
+import { BOARD_CHANGED_LEAD as CHANGED_LEAD, BOARD_LIMITS, BOARD_MAIN_MOVED_LEAD as MAIN_MOVED_LEAD, BOARD_MERGED_IN_LEAD as MERGED_IN_LEAD, gateBatchCardLine, gateBatchKey, gateBatchResult, gateLineVerified, isGateBatchCardLine, latestGateComment, BOARD_OIDE_AUTHOR, BOARD_OIDE_AUTHOR_NAME, gateProducedByLine, needsPersonPathsText, resolveRoles, type AgentSummary, type AgentVerification, type ArtifactMeta, type BoardCard, type BoardOp, type BoardOpContext, type ChecksRunCheck, type KanbanBoard } from '@oide/protocol';
 
 /**
  * Cards follow their agents (kanban-boards.md › Cards follow their agents). When an agent linked to a
@@ -178,10 +178,16 @@ export function gateLine(s: Pick<AgentSummary, 'verification' | 'checksRun' | 'n
   const flaky = list.filter((c) => c.status === 'flaky').length;
   if (v.checks === 'passed') parts.push(list.length ? `checks ${list.filter((c) => c.status === 'passed' || c.status === 'flaky').length}/${list.length}${flaky ? ` (${flaky} flaky)` : ''}` : 'checks passed');
   else if (v.checks === 'skipped') parts.push('checks skipped');
+  if (v.checks === 'passed') parts.push(...relatedParts(list));
   if (v.reviewer === 'pass') parts.push('reviewer pass');
   else if (v.reviewer === 'skipped') parts.push('reviewer skipped');
   if (v.round > 0) parts.push(`after ${rounds(v.round)} of fixes`);
   return parts.join(' · ');
+}
+
+/** "Test: 14 related files (main merged in)": each check that ran only its related tests on a recheck (`relatedFiles`). */
+function relatedParts(list: readonly ChecksRunCheck[]): string[] {
+  return list.flatMap((c) => (c.related?.why === 'merged-in' ? [`${cut(c.name, 60)}: ${c.related.files} related ${c.related.files === 1 ? 'file' : 'files'} (main merged in)`] : []));
 }
 
 /** " in docs": the top folder every conflicted file shares (or the one file at the root); empty when they differ. */

@@ -7,14 +7,19 @@ import type { Services } from '../services/index.js';
 
 const OK = { ok: true as const };
 
-/** The commands as a confirmation shows them: one per line, escaped, long ones shortened; a check's rerun of failing test files on a line of its own. */
-function commandList(checks: readonly ProjectCheck[]): string {
+/**
+ * The commands as a confirmation shows them: one per line, escaped, long ones shortened. Every command that may run is
+ * shown: a check's own, its rerun of failing test files and its related tests only (`relatedFiles`), each on its own line.
+ */
+export function commandList(checks: readonly ProjectCheck[]): string {
   return checks
-    .map((c) => {
-      const line = `• ${safeDialogText(c.name, { max: 60 })}: ${safeDialogText(c.command, { max: 300 })} (${c.timeoutSec} s)`;
-      if (!c.rerunFiles) return line;
-      return `${line}\n   Rerun of failing test files: ${safeDialogText(c.rerunFiles.command, { max: 300 })} (report ${safeDialogText(c.rerunFiles.report, { max: 120 })})`;
-    })
+    .map((c) =>
+      [
+        `• ${safeDialogText(c.name, { max: 60 })}: ${safeDialogText(c.command, { max: 300 })} (${c.timeoutSec} s)`,
+        ...(c.rerunFiles ? [`   Rerun of failing test files: ${safeDialogText(c.rerunFiles.command, { max: 300 })} (report ${safeDialogText(c.rerunFiles.report, { max: 120 })})`] : []),
+        ...(c.relatedFiles ? [`   Related tests only: ${safeDialogText(c.relatedFiles.command, { max: 300 })}`] : []),
+      ].join('\n'),
+    )
     .join('\n');
 }
 

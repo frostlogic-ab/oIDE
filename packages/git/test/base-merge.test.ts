@@ -1,6 +1,6 @@
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
-import { branchDiffKey, changedLinesKey, matchResolution, mergedInOnly, onlyBaseMergedIn, parseConflicts, resolvedBaseMerge, worktreeFingerprint } from '../src/index.js';
+import { baseMergedInFiles, branchDiffKey, changedLinesKey, matchResolution, mergedInOnly, onlyBaseMergedIn, parseConflicts, resolvedBaseMerge, worktreeFingerprint } from '../src/index.js';
 import { cleanup, commitAll, makeRepo, sh, write } from './helpers.js';
 
 afterAll(cleanup);
@@ -18,6 +18,24 @@ async function setup() {
   const verified = await worktreeFingerprint(wt);
   return { repo, wt, verified };
 }
+
+describe('baseMergedInFiles', () => {
+  it('a clean merge: the files the branch changed and the files main changed since the verified merge base', async () => {
+    const { repo, wt, verified } = await setup();
+    write(wt, 'src/new.ts', 'export const x = 1;\n');
+    commitAll(wt, 'branch adds a file');
+    const verified2 = await worktreeFingerprint(wt);
+    write(repo, 'b.txt', 'b from main\n');
+    write(repo, 'lib/main.ts', 'export const y = 2;\n');
+    commitAll(repo, 'main moves on');
+    sh(wt, 'merge', '-q', '--no-edit', 'main');
+    const now = await worktreeFingerprint(wt);
+    const files = await baseMergedInFiles(wt, { fromTree: verified2, currentTree: now, base: 'main' });
+    expect(files && { branch: [...files.branch].sort(), base: [...files.base].sort() }).toEqual({ branch: ['a.txt', 'src/new.ts'], base: ['b.txt', 'lib/main.ts'] });
+    // Not a clean merge from the verified tree (the branch's own commit came after it): undefined.
+    expect(await baseMergedInFiles(wt, { fromTree: verified, currentTree: now, base: 'main' })).toBeUndefined();
+  });
+});
 
 describe('onlyBaseMergedIn', () => {
   it('a clean merge of main that leaves the branch diff alone: true', async () => {

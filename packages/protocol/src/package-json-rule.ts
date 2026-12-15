@@ -106,15 +106,16 @@ export interface CheckCommand {
 export const SETUP_REACH_NAME = 'Setup';
 
 /**
- * What the reach starts from: each accepted check's `command` and `rerunFiles.command`, and the
+ * What the reach starts from: each accepted check's `command`, `rerunFiles.command` and `relatedFiles.command`, and the
  * project's setup line (main checkout). Setup runs unattended in every new worktree once the branch
  * lands, so a script it reaches is as sensitive as one a check reaches.
  */
-export function reachCommands(checks: ReadonlyArray<{ name: string; command: string; rerunFiles?: { command: string } | undefined }>, setup: string | undefined): CheckCommand[] {
+export function reachCommands(checks: ReadonlyArray<{ name: string; command: string; rerunFiles?: { command: string } | undefined; relatedFiles?: { command: string } | undefined }>, setup: string | undefined): CheckCommand[] {
   const out: CheckCommand[] = [];
   for (const c of checks) {
     out.push({ check: c.name, command: c.command });
     if (c.rerunFiles) out.push({ check: c.name, command: c.rerunFiles.command });
+    if (c.relatedFiles) out.push({ check: c.name, command: c.relatedFiles.command });
   }
   if (setup?.trim()) out.push({ check: SETUP_REACH_NAME, command: setup });
   return out;

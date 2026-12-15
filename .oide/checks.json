@@ -9,7 +9,8 @@
       "name": "Test",
       "command": "pnpm test:check",
       "timeoutSec": 1200,
-      "rerunFiles": { "command": "pnpm vitest run --maxWorkers=1 {files}", "report": "test-results/oide-check-test.json" }
+      "rerunFiles": { "command": "pnpm vitest run --maxWorkers=1 {files}", "report": "test-results/oide-check-test.json" },
+      "relatedFiles": { "command": "pnpm vitest related --run --passWithNoTests {files}" }
     },
     { "id": "wiki-lint", "name": "Wiki lint", "command": "pnpm wiki:lint", "timeoutSec": 120 }
   ]

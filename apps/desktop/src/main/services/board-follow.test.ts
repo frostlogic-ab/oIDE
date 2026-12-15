@@ -720,6 +720,18 @@ describe('mergedInLine and reverifiedLine', () => {
     expect(mergedInLine({ verification: { ...v, mergedIn: { commit: 'abcdef0123', merges: 1, conflicts: [] } } })).toBe('Main merged in (abcdef0) · Verified again · checks passed · reviewer pass');
     expect(mergedInLine({ verification: { ...v, mergedIn: { commit: 'abcdef0123', merges: 2, conflicts: ['README.md'] } } })).toBe('Main merged in 2 times (abcdef0), 1 conflict in README.md resolved · Verified again · checks passed · reviewer pass');
     expect(mergedInLine({ verification: { ...v, mergedIn: { commit: 'abcdef0123', merges: 1, conflicts: ['docs/a.md', 'src/b.ts'] } } })).toBe('Main merged in (abcdef0), 2 conflicts resolved · Verified again · checks passed · reviewer pass');
+    // The landing recheck ran Test on its related tests only: the card says so.
+    const checksRun = {
+      state: 'done' as const,
+      trigger: 'submit' as const,
+      startedAt: 1,
+      finishedAt: 2,
+      checks: [
+        { id: 'typecheck', name: 'Typecheck', status: 'passed' as const },
+        { id: 'test', name: 'Test', status: 'passed' as const, related: { files: 14, why: 'merged-in' as const } },
+      ],
+    };
+    expect(mergedInLine({ verification: { ...v, mergedIn: { commit: 'abcdef0123', merges: 1, conflicts: [] } }, checksRun })).toBe('Main merged in (abcdef0) · Verified again · checks 2/2 · Test: 14 related files (main merged in) · reviewer pass');
     // Not Verified: no merge-only line.
     expect(mergedInLine({ verification: { ...v, state: 'failed', reason: 'x', mergedIn: { commit: 'abcdef0123', merges: 1, conflicts: [] } } })).toBeUndefined();
     // Verified again after a change that is not a main merge (a person's edit): nothing to add.
