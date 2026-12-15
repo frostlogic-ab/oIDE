@@ -165,6 +165,8 @@ export interface Services {
   openFiles: OpenFiles;
   /** Notices raised before the window could show them (sent after load). */
   notices: Array<{ level: 'info' | 'warning' | 'error'; message: string }>;
+  /** Settles when the background start-up worktree cleanup is done (startup-cleanup.ts); never rejects. */
+  startupCleanup: Promise<void>;
   flushNotices(): void;
   dispose(): Promise<void>;
 }
@@ -498,12 +500,17 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
   const { ctx, platform } = opts;
   const store = opts.store ?? openStore(opts.dbFile ?? join(ctx.userDataDir, 'oide.db'), { backupDir: join(ctx.userDataDir, 'backups') });
   const notices: Services['notices'] = [];
-  // A notice known after the window flushed `notices` (the background start-up cleanup) is sent at once; before, it waits.
+  // A notice of the background start-up cleanup known after the window flushed `notices` is sent at once; before, it waits.
   let noticesFlushed = false;
+  // True while the start-up run of the cleanup queue runs: its notices may come before the window flushed.
+  let queueAtStart = false;
   const notify = (n: Services['notices'][number]) => {
     if (noticesFlushed) ctx.emit('notify', n);
     else notices.push(n);
   };
+  // The queue's own notices: a tick or Retry now sends them at once (as before); the start-up run's go through `notify`.
+  // Runs never overlap (CleanupScheduler), so the flag covers exactly the start-up run's callbacks.
+  const queueNotice = (n: Services['notices'][number]) => (queueAtStart ? notify(n) : ctx.emit('notify', n));
   const settings = store.settings;
   for (const e of settings.loadErrors) notices.push({ level: 'warning', message: e });
   const secrets = new SqliteSecretStore(store.database, platform.cipher);
@@ -804,7 +811,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     },
     onRemoved: (e) => {
       // A trashed folder's worktree was already gone for the person: no second "Finished removing".
-      if (!treeDeleter.isTrash(e.path)) notify(cleanupNotices.removed(e.path));
+      if (!treeDeleter.isTrash(e.path)) queueNotice(cleanupNotices.removed(e.path));
       ctx.telemetry?.service.track('worktree_delete_retried_ok', { attempts: countBucket(e.attempts), source: 'queue' });
     },
     // Every tick, after the queue: archived agents' worktrees (After 7 days comes without a restart; a failed or
@@ -813,7 +820,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
       await git.sweepArchived(Date.now(), { dueOnly: true });
       await treeDeleter.sweepTrash((p) => cleanup.find(p) !== undefined);
     },
-    onGaveUp: (p) => notify(cleanupNotices.gaveUp(p)),
+    onGaveUp: (p) => queueNotice(cleanupNotices.gaveUp(p)),
     log: ctx.log,
   });
   const git = new GitService({
@@ -2216,8 +2223,15 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
   // project's `git worktree prune` and orphan scan (2 at a time), then the worktree trash and archived agents' worktrees.
   // "Project folder not found" is reported at once. Nothing below needs the prune: a new worktree never takes a path or
   // branch git still lists, and Unarchive prunes its project itself (WorktreeManager.restore).
-  void runStartupCleanup({
-    runPendingAtStart: () => cleanupScheduler.runAtStart(),
+  const startupCleanup = runStartupCleanup({
+    runPendingAtStart: async () => {
+      queueAtStart = true;
+      try {
+        return await cleanupScheduler.runAtStart();
+      } finally {
+        queueAtStart = false;
+      }
+    },
     projects: list,
     exists: existsSync,
     prune: (path) => worktrees.prune(path),
@@ -2339,6 +2353,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
       onClosed: (e) => void ctx.telemetry?.service.track('whats_new_closed', { via: e.via, releases: countBucket(e.releases) }),
     }),
     notices,
+    startupCleanup,
     flushNotices() {
       noticesFlushed = true;
       for (const n of notices.splice(0)) ctx.emit('notify', n);

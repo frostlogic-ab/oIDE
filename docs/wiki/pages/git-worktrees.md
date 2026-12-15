@@ -290,8 +290,10 @@ runs, in order, so the git and disk work at start never runs all at once:
    ("<project>: N orphaned worktrees found").
 3. The worktree trash (`sweepTrash`), then the archived agents' worktrees (`sweepArchived`).
 
-A notice found before the window flushed its start-up notices waits in `Services.notices`; after, it is sent at once
-(`notify`). A failing step is logged (`ctx.log.warn`) and the next one still runs; after dispose no further step starts.
+A notice of this job found before the window flushed its start-up notices waits in `Services.notices`; after, it is
+sent at once (`notify`). Only the start-up queue run holds its notices that way: a tick or Retry now sends "Finished
+removing" and "oIDE stopped trying" at once. `Services.startupCleanup` settles when the job is done (tests wait on it
+before they look for its notices). A failing step is logged (`ctx.log.warn`) and the next one still runs; after dispose no further step starts.
 Nothing awaited at start needs the prune: `create` and `prepare` never take a path or branch git still lists, and
 Unarchive (`restore`) prunes its project itself when a stale entry holds the branch. Leftover reviewers are archived in
 the background too (`ReviewerService.recover`). Tests: `startup-cleanup.test.ts`, `cleanup-queue.test.ts`.
