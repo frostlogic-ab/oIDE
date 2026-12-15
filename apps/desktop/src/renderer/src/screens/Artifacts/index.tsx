@@ -16,7 +16,7 @@
  * Selecting several (screen-artifacts.md › Folders › Selecting several, selection.ts): Ctrl/Cmd-click, Shift-click and
  * Ctrl/Cmd+A pick cards and tiles; the detail pane then sums them up, and a drag, Move to folder… or Delete… takes them all.
  */
-import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEvent } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEvent } from 'react';
 import { ARTIFACT_FOLDER_LIMITS, type AgentSummary, type ArtifactFolder, type ArtifactFolders, type ArtifactMeta, type ArtifactUse, type ArtifactVersion, type CommandOutput } from '@oide/protocol';
 import { Badge, Button, EmptyState, Icon, IconButton, LinkButton, Spinner, StatusDot, agentStatusMeta, cn, isContextMenuKey, useContextMenu, type ContextMenuEntry } from '@oide/ui';
 import { HeaderSlot } from '../../components/frame/HeaderSlot';
@@ -242,7 +242,9 @@ export default function ArtifactsScreen() {
   const [renamingFolder, setRenamingFolder] = useState<string | null>(null);
   /** New folder inside (a tile's menu) steps into that folder: the new tile opens in rename there. */
   const pendingRename = useRef<string | null>(null);
-  useEffect(() => {
+  // A layout effect: it lands with the folder change itself, so a passive one flushed late cannot end a rename that New
+  // folder started in the meantime (the first load resolving the route's folder, then a quick click).
+  useLayoutEffect(() => {
     const made = pendingRename.current;
     pendingRename.current = null;
     pick((s) => (made ? selectOnly(s, folderKey(made)) : clear(s)));
