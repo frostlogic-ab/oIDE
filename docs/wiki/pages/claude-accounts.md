@@ -71,6 +71,14 @@ reset time has passed is hidden (`liveWindows`). oIDE has no other source: no AP
   (`accountOptions` in `spawnModel.ts`). The hint below it gives the picked account's reset times
   ("Session resets 16:00 · Week resets Mon 7 Dec, 09:00", `accountResetHint`). The first pick is
   `spawnDefault` while it exists.
+- **Agents oIDE starts from an artifact** (no Account select): a new conversation in an artifact's Agent
+  panel, Plan with an agent…, Export video… and a design's retrieval start on "Default for new agents"
+  too. `agentDefaults` in `core.ts` returns its `accountId` (`newAgentAccountId` in `accounts.ts`: none for
+  the default account, a removed one, Codex, Antigravity or a custom-model lead) and `ArtifactAgentService`
+  (`start`, `plan`), `ArtifactVideoExportService` and `ArtifactRetrievalService` put it on the spec; an Agent
+  panel start on another CLI, or on a custom model picked there, takes none. A conversation already on an
+  artifact keeps its account on resume. Autopilot (its pool), agents started by agents (the parent's account)
+  and the reviewer (the builder's) choose their own account and ignore it.
 - **Status bar** (`components/frame/AccountsUsage.tsx`):
   - One account: the default account's Session and Week meters (`AccountChip` with `label={false}`,
     clicking opens Usage), and the status bar's own rate-limit notice. Before main has any window it
