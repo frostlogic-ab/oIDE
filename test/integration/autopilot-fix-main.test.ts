@@ -215,7 +215,10 @@ async function untilFixerStarts(t: Awaited<ReturnType<typeof project>>) {
   expect(b.cards.filter((c) => c.title.startsWith('Fix main:'))).toHaveLength(1);
   expect(b.cards.filter((c) => c.column === b.roles!.queue)[0]!.id).toBe(fixer.id);
   expect(fixer.body).toContain('AssertionError: fixed.txt is missing');
-  expect((await h.call('artifacts.boardApprovals', { id: board.id })).cards[fixer.id]).toMatchObject({ state: 'approved', by: 'setting' });
+  // The card is on the board a moment before oIDE records its ticket (the board write comes first, the ticket needs
+  // its card id), so the setting's approval is waited for, not read on the same tick as the card.
+  const approval = await waitFor(async () => (await h.call('artifacts.boardApprovals', { id: board.id })).cards[fixer.id], 'the setting approves the fixer card');
+  expect(approval).toMatchObject({ state: 'approved', by: 'setting' });
 
   // Autopilot starts it within a minute (the pace), while the second card stays held.
   await nextMinute(h, clock);
