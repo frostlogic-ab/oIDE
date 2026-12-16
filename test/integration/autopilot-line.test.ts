@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { GhCli, type GhRun } from '../../packages/git/src/index.js';
 import type { AgentEvent, AgentSummary, KanbanBoard } from '../../packages/protocol/src/index.js';
-import { cleanup, git, makeRepo, startHarness, tempDir, waitFor, type Harness } from './harness.js';
+import { cleanup, git, makeRepo, startHarness, tempDir, waitFor as waitForUpTo, type Harness } from './harness.js';
 
 /**
  * The Autopilot line, end to end (autopilot.md › The line, end to end). Ten cards built the stations
@@ -27,9 +27,19 @@ import { cleanup, git, makeRepo, startHarness, tempDir, waitFor, type Harness } 
 const open: Harness[] = [];
 const dirs: string[] = [];
 afterEach(async () => {
+  deadline = Infinity;
   while (open.length) await open.pop()!.close().catch(() => undefined);
   cleanup(...dirs.splice(0));
 });
+
+/**
+ * The running test's own time budget. No wait outlives it, so a station that stalls fails with its name
+ * ("Timed out waiting for …") instead of an anonymous test timeout: a 45-second wait started late in a
+ * 60-second test used to hit the test's limit first and leave no trace of where the line stopped.
+ */
+let deadline = Infinity;
+const waitFor = <T>(fn: () => T | undefined | false | Promise<T | undefined | false>, what: string, timeoutMs = 20_000): Promise<T> =>
+  waitForUpTo(fn, what, Math.max(0, Math.min(timeoutMs, deadline - Date.now())));
 
 /** Fails until fixed.txt is in the worktree (the builder's fix-checks turn writes it). */
 const FIXED_CHECK = {
@@ -221,6 +231,8 @@ const STATIONS = ['approved', 'started', 'checks', 'reviewer', 'published', 'aut
 describe('the Autopilot line, end to end (main services, fake-claude, fake gh)', () => {
   it('an approved card goes to Shipped through every station with no click', async () => {
     const t0 = Date.now();
+    // Two seconds short of the test's 60: a stalled wait throws with its station's name first.
+    deadline = t0 + 58_000;
     const passed: string[] = [];
     const station = (s: (typeof STATIONS)[number]) => passed.push(s);
     const { h, bare, forge, clock, project, board } = await line({ checks: [FIXED_CHECK], reviewer: true });
