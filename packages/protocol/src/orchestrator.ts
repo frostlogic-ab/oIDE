@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { AgentProvider, Effort } from './agent.js';
 import { Id } from './id.js';
+import { UI_OPEN_TOOL } from './ui-open.js';
 import { DEFAULT_VIDEO_VOICE, VideoVoiceId, VideoVoiceSpeed } from './video-voices.js';
 
 /**
@@ -176,7 +177,7 @@ export function orchestratorContract(input: OrchestratorContractInput): string {
     '',
     '## Drive or background',
     `- By default you work in ${input.presentation} mode.`,
-    '- Drive: route the window to where the person would act, so they can watch each change. When the person uses the window themselves, you are paused: wait until they hand it back.',
+    `- Drive: route the window to where the person would act, so they can watch each change: \`${UI_OPEN_TOOL}\` opens a screen, an artifact, a card on its board, an agent or a Settings block. When the person uses the window themselves, you are paused: wait until they hand it back.`,
     '- Background: work without moving the window.',
     `- Honour the mode the person asks for in a request: "in the background" means background for that request, "show me" means drive for that request. The next request goes back to ${input.presentation} unless they ask for ${other} again.`,
     '',

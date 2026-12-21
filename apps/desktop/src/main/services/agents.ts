@@ -225,11 +225,37 @@ export function prDraftFor(settings: Settings, projectId: string): boolean {
  * `AgentSpec.purpose` is set only by main's video export service (ADR 0052, `opts.videoExport`): never from
  * Spawn, the Agent panel (`artifacts.startAgent`) or an agent (`invalid_input`). Such an agent is one Claude Code
  * artifact agent of its design, in its scratch folder, never in Bypass and nothing else oIDE starts.
+ * `purpose: 'research'` (ADR 0056) likewise only from main's research paths (`opts.research`: `artifacts.startResearch`
+ * and a new conversation on a research record): one Claude Code artifact agent of its record, never in Bypass.
  */
-export function assertSpawnPurpose(input: AgentSpecInput, opts: { artifactAgent?: boolean; videoExport?: boolean; boardTriage?: boolean }): void {
+export function assertSpawnPurpose(input: AgentSpecInput, opts: { artifactAgent?: boolean; videoExport?: boolean; boardTriage?: boolean; research?: boolean }): void {
   assertSpawnTriage(input, opts);
   // `AgentSpec.kind` (the orchestrator, ADR 0059) is set only by main's orchestrator service, which does not spawn through here.
   if (input.kind !== undefined) throw new IpcError('The orchestrator starts only from Settings › Orchestrator.', 'invalid_input');
+  if (input.purpose === 'research' || opts.research) {
+    if (
+      !opts.research ||
+      opts.videoExport ||
+      input.purpose !== 'research' ||
+      !opts.artifactAgent ||
+      input.workIn !== 'artifact-folder' ||
+      !input.artifactId ||
+      providerOf(input) !== 'claude' ||
+      input.mode === 'bypassPermissions' ||
+      (input.attempts ?? 1) > 1 ||
+      input.boardPlan !== undefined ||
+      input.startedBy !== undefined ||
+      input.autopilot !== undefined ||
+      input.schedule !== undefined ||
+      input.reviewOf !== undefined
+    ) {
+      throw new IpcError(
+        opts.research ? 'A research agent is one Claude Code agent in its record’s scratch folder, never in Bypass.' : 'A research agent starts only from Research with an agent….',
+        'invalid_input',
+      );
+    }
+    return;
+  }
   if (input.purpose !== undefined && !opts.videoExport) throw new IpcError('A video export agent starts only from a design’s Export video….', 'invalid_input');
   if (
     opts.videoExport &&
@@ -1173,9 +1199,10 @@ export class AgentsService {
    * `byAgent` only by AgentStarterService (`mcp__oide__agents_start`). `reviewer` only by
    * ReviewerService (ADR 0034): a reviewer is never spawned from the renderer. `autopilot` only by
    * AutopilotService (ADR 0039). `schedule` only by ScheduleService (ADR 0039, Schedules). `videoExport`
-   * only by the video export service (ADR 0052): an artifact agent with `purpose: 'video-export'`.
+   * only by the video export service (ADR 0052): an artifact agent with `purpose: 'video-export'`. `research`
+   * only by main's research paths (ADR 0056): an artifact agent of a research record with `purpose: 'research'`.
    */
-  async spawn(input: AgentSpecInput, opts: { artifactAgent?: boolean; byAgent?: boolean; reviewer?: boolean; autopilot?: boolean; schedule?: boolean; throwaway?: boolean; videoExport?: boolean; boardTriage?: boolean } = {}): Promise<AgentSummary[]> {
+  async spawn(input: AgentSpecInput, opts: { artifactAgent?: boolean; byAgent?: boolean; reviewer?: boolean; autopilot?: boolean; schedule?: boolean; throwaway?: boolean; videoExport?: boolean; boardTriage?: boolean; research?: boolean } = {}): Promise<AgentSummary[]> {
     const p = this.o.projects.require(input.projectId);
     assertSpawnPurpose(input, opts);
     // `reviewOf` is set only by main's reviewer service, never from Spawn or by an agent.

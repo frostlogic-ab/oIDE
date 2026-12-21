@@ -1,0 +1,65 @@
+import { isArtifactConversation, UI_PER_PROJECT_ANCHORS, UI_SETTINGS_ANCHOR_SECTION, type AgentKind, type AgentPurpose, type UiOpenInput, type UiOpenOutcome, type UiOpenRequest, type UiOpenResult, type UiOpenTarget } from '@oide/protocol';
+
+/**
+ * The orchestrator's `ui_open` (ADR 0059, wiki orchestrator.md › Showing the person something): main checks every
+ * id against live state, then the window the user used last opens it with its router (`ui.open`). The MCP server
+ * has already refused any agent but the orchestrator and parsed the input (`UiOpenInput`).
+ */
+export interface UiOpenDeps {
+  /** A live agent (on the Wall, or an artifact's conversation); undefined when unknown or archived. */
+  agent(id: string): { kind?: AgentKind | undefined; artifactId?: string | undefined; purpose?: AgentPurpose | undefined } | undefined;
+  /** Whether an artifact with this id exists. */
+  artifactExists(id: string): boolean;
+  /** The card ids of a board artifact; undefined when it is not a board oIDE knows. */
+  boardCards(id: string): Promise<string[] | undefined>;
+  projectExists(id: string): boolean;
+  /** Bring the window the user used last forward and send it the request; false when no window is open. */
+  show(request: UiOpenRequest): boolean;
+  /** Telemetry: the target kind and outcome only, never an id. */
+  track?(target: UiOpenTarget, outcome: UiOpenOutcome): void;
+}
+
+type Resolved = { request: UiOpenRequest } | { reason: string };
+
+async function resolve(deps: UiOpenDeps, input: UiOpenInput): Promise<Resolved> {
+  switch (input.target) {
+    case 'screen':
+      return { request: { to: 'screen', screen: input.id } };
+    case 'artifact':
+      return deps.artifactExists(input.id) ? { request: { to: 'artifact', artifactId: input.id } } : { reason: 'No artifact with that id. Find it with artifacts_list.' };
+    case 'card': {
+      const cards = await deps.boardCards(input.boardId);
+      if (!cards) return { reason: 'No board with that id. Find it with artifacts_list (kind board).' };
+      if (!cards.includes(input.id)) return { reason: 'That board has no card with that id. Find it with board_read.' };
+      return { request: { to: 'artifact', artifactId: input.boardId, cardId: input.id } };
+    }
+    case 'agent': {
+      const a = deps.agent(input.id);
+      if (!a) return { reason: 'No live agent with that id (it may be archived or removed).' };
+      if (a.kind === 'orchestrator') return { reason: 'The orchestrator has no screen of its own: its chat is behind the top bar button.' };
+      return { request: { to: 'agent', agentId: input.id, ...(a.artifactId && isArtifactConversation(a) ? { artifactId: a.artifactId } : {}) } };
+    }
+    case 'settings': {
+      const home = input.anchor ? UI_SETTINGS_ANCHOR_SECTION[input.anchor] : undefined;
+      if (home && input.section && input.section !== home) return { reason: `The ${input.anchor} block is in the ${home} section, not ${input.section}.` };
+      if (input.projectId && !deps.projectExists(input.projectId)) return { reason: 'No open project with that id.' };
+      if (input.anchor && UI_PER_PROJECT_ANCHORS.has(input.anchor) && !input.projectId) return { reason: `The ${input.anchor} block is per project: give projectId.` };
+      const section = input.section ?? home;
+      return { request: { to: 'settings', ...(section ? { section } : {}), ...(input.anchor ? { anchor: input.anchor } : {}), ...(input.projectId ? { projectId: input.projectId } : {}) } };
+    }
+  }
+}
+
+export async function uiOpen(deps: UiOpenDeps, input: UiOpenInput): Promise<UiOpenResult> {
+  const r = await resolve(deps, input);
+  if ('reason' in r) {
+    deps.track?.(input.target, 'refused');
+    return { ok: false, reason: r.reason };
+  }
+  if (!deps.show(r.request)) {
+    deps.track?.(input.target, 'no-window');
+    return { ok: false, reason: 'No oIDE window is open to show it in.' };
+  }
+  deps.track?.(input.target, 'opened');
+  return { ok: true };
+}

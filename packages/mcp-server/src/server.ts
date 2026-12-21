@@ -6,7 +6,7 @@ import { isAbsolute, join } from 'node:path';
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { CallToolRequestSchema, ListResourcesRequestSchema, ListToolsRequestSchema, ReadResourceRequestSchema } from '@modelcontextprotocol/sdk/types.js';
-import { AGENT_START_LIMITS, AgentArtifactFileInput, answeredQuestionInput, ASK_USER_QUESTION_TOOL, cleanAgentTitle, ARTIFACT_FOLDER_LIMITS, ARTIFACT_LIMITS, ArtifactKind, ArtifactPath, boardForAgent, BoardOps, CARD_IMAGE_LIMITS, cardImageMime, cardImageProblem, cardImageRefs, EVIDENCE_LIMITS, isSafeArtifactPath, loopbackPageUrl, normalizeVerdict, PEER_MESSAGE_LIMITS, PermissionAnswer, PROPOSE_CARD_LIMITS, ProposeCardInput, REVIEW_LIMITS, ReviewVerdictInput, TRIAGE_CARD_NOTE_MAX, TriageCardInput, VIDEO_EXPORT_FINISH_TOOL, VIDEO_EXPORT_LIMITS, VideoExportFinish, type ArtifactMeta, type ArtifactUse, type CheckResult, type PermissionRequest } from '@oide/protocol';
+import { AGENT_START_LIMITS, AgentArtifactFileInput, answeredQuestionInput, ASK_USER_QUESTION_TOOL, cleanAgentTitle, ARTIFACT_FOLDER_LIMITS, ARTIFACT_LIMITS, ArtifactKind, ArtifactPath, boardForAgent, BoardOps, CARD_IMAGE_LIMITS, cardImageMime, cardImageProblem, cardImageRefs, EVIDENCE_LIMITS, isSafeArtifactPath, loopbackPageUrl, normalizeVerdict, PEER_MESSAGE_LIMITS, PermissionAnswer, PROPOSE_CARD_LIMITS, ProposeCardInput, REVIEW_LIMITS, ReviewVerdictInput, TRIAGE_CARD_NOTE_MAX, TriageCardInput, UI_OPEN_TOOL, UI_SCREENS, UI_SETTINGS_ANCHORS, UI_SETTINGS_SECTIONS, UiOpenInput, VIDEO_EXPORT_FINISH_TOOL, VIDEO_EXPORT_LIMITS, VideoExportFinish, type ArtifactMeta, type ArtifactUse, type CheckResult, type PermissionRequest } from '@oide/protocol';
 import { z } from 'zod';
 import { AGENT_SECRET_ENV, LAUNCHER_FILE, LAUNCHER_SOURCE, expandKnownPlaceholders, expandPlaceholders, placeholders } from './launcher.js';
 import { artifactChangedMessage, ArtifactWriteConflict } from './conflict.js';
@@ -489,6 +489,23 @@ const TOOLS = {
       required: ['agentId', 'text'],
     },
   },
+  ui_open: {
+    name: UI_OPEN_TOOL,
+    description:
+      "Only for oIDE's orchestrator: show the person something by moving the oIDE window there (drive mode, or when they ask to see it). target: screen (id: the screen, e.g. wall, artifacts, autopilot, settings), artifact (id: the artifact), card (id: the card, boardId: its board; the board opens on it), agent (id: the agent; it opens in Focus, or an artifact agent in its artifact's Agent panel) or settings (section, and anchor for a block of it; projectId for a project's own block). Answers { ok: true }, or { ok: false, reason } when an id is unknown or no oIDE window is open: say so, never claim it is shown.",
+    inputSchema: {
+      type: 'object',
+      properties: {
+        target: { type: 'string', enum: ['screen', 'artifact', 'card', 'agent', 'settings'] },
+        id: { type: 'string', description: `The screen (${UI_SCREENS.join(', ')}), artifact, card or agent id. Not for settings.` },
+        boardId: { type: 'string', description: 'target card only: the board the card is on.' },
+        section: { type: 'string', enum: [...UI_SETTINGS_SECTIONS], description: 'target settings only: the Settings section.' },
+        anchor: { type: 'string', enum: [...UI_SETTINGS_ANCHORS], description: 'target settings only: the block of the section to scroll to.' },
+        projectId: { type: 'string', description: 'target settings only: the project whose own block (project, checks, landing, keep-both, leftovers) to open.' },
+      },
+      required: ['target'],
+    },
+  },
   agents_list: {
     name: 'agents_list',
     description:
@@ -717,6 +734,7 @@ interface Pending {
 const START_AGENT_TOOL = 'mcp__oide__agents_start';
 const PEERS_UNAVAILABLE = 'peers is only for an oIDE agent working in its own worktree of a project.';
 const MESSAGES_UNAVAILABLE = 'message_agent is only for an oIDE agent working in its own worktree of a trusted project.';
+const ORCHESTRATOR_ONLY = `${UI_OPEN_TOOL} is only for oIDE's orchestrator. Tell the user what to open instead.`;
 const AGENTS_UNAVAILABLE = 'Starting agents is not available to you: it is off in Settings › Agents, or you were started by another agent. Tell the user instead.';
 
 type ToolResult = { content: Array<{ type: 'text'; text: string } | { type: 'image'; data: string; mimeType: string }>; isError?: boolean };
@@ -1054,6 +1072,8 @@ export class OideMcpServer {
             ...(this.peersFor(agent) ? [TOOLS.peers] : []),
             // A note to a peer (ADR 0049 amendment 2026-12-09): branch agents of trusted projects only.
             ...(this.messagesFor(agent) ? [TOOLS.message_agent] : []),
+            // Only for the orchestrator (ADR 0059): it moves the window for the person.
+            ...(this.isOrchestrator(agent) ? [TOOLS.ui_open] : []),
             // Desktop only (ADR 0041): web mode has no capture backend, so the tool is not offered.
             ...(this.opts.capture ? [TOOLS.capture_page] : []),
             // Only for the artifact agent of a design, on the desktop (ADR 0041, amendment 2026-12-08).
@@ -1132,6 +1152,8 @@ export class OideMcpServer {
           case 'agent_read':
             if (!this.orchestratorAgentsFor(agent)) return text(ORCHESTRATOR_AGENTS_ONLY, true);
             return await this.orchestratorAgentTool(agent, req.params.name, args);
+          case UI_OPEN_TOOL:
+            return await this.uiOpen(agent, args);
           case 'artifact_retrieval_add_files':
           case 'artifact_retrieval_finish':
             if (!backend?.retrievalAddFiles || !backend.retrievalFinish) return text('Artifact retrieval is not available', true);
@@ -1571,6 +1593,24 @@ export class OideMcpServer {
   }
 
   /** A research agent (ADR 0056): set only for an agent main started for a research record. */
+  private isOrchestrator(agent: AgentEntry): boolean {
+    try {
+      return this.opts.orchestrator?.isOrchestrator(agent.agentId) === true;
+    } catch (err) {
+      this.opts.log?.('orchestrator.isOrchestrator threw', err);
+      return false;
+    }
+  }
+
+  /** `ui_open` (ADR 0059): checked here (orchestrator only, input parsed), then main checks the ids and the window. */
+  private async uiOpen(agent: AgentEntry, args: unknown): Promise<ToolResult> {
+    if (!this.opts.orchestrator || !this.isOrchestrator(agent)) return text(ORCHESTRATOR_ONLY, true);
+    const r = UiOpenInput.safeParse(args);
+    if (!r.success) return text(JSON.stringify({ ok: false, reason: `Invalid input: ${r.error.issues.map((i) => `${i.path.join('.') || 'input'}: ${i.message}`).join('; ')}` }), true);
+    const out = await this.opts.orchestrator.uiOpen(this.ctx(agent), r.data);
+    return text(JSON.stringify(out), !out.ok);
+  }
+
   private isResearch(agent: AgentEntry): boolean {
     try {
       return this.opts.research?.isResearch(agent.agentId) === true;
