@@ -32,6 +32,14 @@ export const settings: ObserverSection = {
         ctx.emit('extension_installed', { extension: ext.name, source: ext.source });
       }
     },
+    'extensions.setEnabled': (ctx, { input, output }) => {
+      // Built-ins only (they ship with oIDE, so their names are known): never a marketplace, folder or git extension's.
+      const ext = output as InstalledExtension;
+      const { enabled, projectId } = input as { enabled: boolean; projectId?: string };
+      if (ext.source === 'builtin' && MarketplaceExtensionId.safeParse(ext.name).success) {
+        ctx.emit('builtin_extension_toggled', { extension: ext.name, enabled, scope: projectId ? 'project' : 'global' });
+      }
+    },
   },
   emitted: {
     'extensions.hostState': (ctx, payload) => {

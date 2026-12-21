@@ -25,13 +25,27 @@ describe('ExtensionRegistry', () => {
     const repo = memoryExtensionRepo();
     const reg = new ExtensionRegistry({ repo, builtinDirs: [repoExtensions] });
     const list = await reg.load();
-    expect(list.map((e) => e.name).sort()).toEqual(['@oide/ext-browser-preview', '@oide/ext-git', '@oide/ext-languages', '@oide/ext-themes']);
+    expect(list.map((e) => e.name).sort()).toEqual(['@oide/ext-browser-preview', '@oide/ext-git', '@oide/ext-languages', '@oide/ext-spannercg', '@oide/ext-themes']);
     expect(list.every((e) => e.source === 'builtin' && e.reviewed)).toBe(true);
-    // Every built-in that does not opt out with `defaultEnabled: false` starts on; the shipped four all do.
+    // Every built-in that does not opt out with `defaultEnabled: false` starts on; of the shipped five only spannercg opts out.
     expect(list.filter((e) => e.manifest.oide.defaultEnabled).every((e) => e.enabledGlobally)).toBe(true);
     expect(list.filter((e) => e.enabledGlobally).map((e) => e.name).sort()).toEqual(['@oide/ext-browser-preview', '@oide/ext-git', '@oide/ext-languages', '@oide/ext-themes']);
     expect(reg.resolved('@oide/ext-browser-preview')?.tools[0]?.tool).toBe('preview_url');
     await expect(reg.remove('@oide/ext-git')).rejects.toThrow(/built in/);
+  });
+
+  it('ships spannercg off: its MCP server reaches only the projects it is turned on for', async () => {
+    const repo = memoryExtensionRepo();
+    const reg = new ExtensionRegistry({ repo, builtinDirs: [repoExtensions] });
+    await reg.load();
+    const id = '@oide/ext-spannercg';
+    expect(reg.get(id)?.enabledGlobally).toBe(false);
+    expect((await reg.enabledFor('p1')).map((e) => e.name)).not.toContain(id);
+    expect(reg.resolved(id)?.mcpServers.spannercg?.command).toBe('spannercg');
+
+    await reg.setEnabled(id, true, 'p1');
+    expect((await reg.enabledFor('p1')).map((e) => e.name)).toContain(id);
+    expect((await reg.enabledFor('p2')).map((e) => e.name)).not.toContain(id);
   });
 
   it('starts a built-in with defaultEnabled: false off, and keeps it on once turned on', async () => {

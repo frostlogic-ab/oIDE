@@ -54,7 +54,7 @@ packages/mcp-server/     oIDE's own MCP server (permission prompt, submit_for_re
 packages/extension-api/  Public API for extension authors
 packages/extension-host/ Extension loader, registry, installer, custom tools, host process
 packages/ui/             Shared React components, icons and design tokens
-extensions/              Built-in extensions (git, browser-preview, themes)
+extensions/              Built-in extensions (git, browser-preview, languages, themes, spannercg)
 tools/fake-claude/       Fake CLI for tests
 tools/marketplace-index/ Marketplace index builder and validator
 docs/wiki/               The product wiki (internals); docs/adr/ holds decisions

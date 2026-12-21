@@ -1,0 +1,65 @@
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { type BuildMcpConfigInput, buildMcpConfig, loadManifest, requireBundled } from '@oide/extension-host';
+import { describe, expect, it } from 'vitest';
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+
+// Every tool `spannercg serve --mcp` defines (upstream src/mcp/tools.ts, 0.1.19). Upstream marks them
+// all readOnlyHint: true; none writes or runs DDL/DML, so none is `ask`.
+const TOOLS = [
+  'spannercg_explore',
+  'spannercg_list_repos',
+  'spannercg_search',
+  'spannercg_callers',
+  'spannercg_callees',
+  'spannercg_impact',
+  'spannercg_node',
+  'spannercg_status',
+  'spannercg_files',
+];
+
+describe('spannercg extension', () => {
+  it('has a valid manifest that ships off and needs nothing bundled', () => {
+    const l = loadManifest(root);
+    expect(requireBundled(l)).toEqual([]);
+    expect(l.main).toBeUndefined();
+    expect(l.manifest.name).toBe('@oide/ext-spannercg');
+    expect(l.manifest.oide.displayName).toBe('spannercg');
+    expect(l.manifest.oide.defaultEnabled).toBe(false);
+    expect(l.manifest.oide.categories).toEqual(['agent-tools']);
+    expect(l.manifest.oide.capabilities.spawn).toBe(true);
+    expect(l.manifest.oide.capabilities.network).toContain('spanner.googleapis.com');
+  });
+
+  it('starts the spannercg MCP server from PATH, as upstream configures it', () => {
+    const s = loadManifest(root).mcpServers.spannercg;
+    expect(s).toMatchObject({ command: 'spannercg', args: ['serve', '--mcp'], env: {} });
+  });
+
+  it('declares every upstream tool, each read-only', () => {
+    const l = loadManifest(root);
+    expect(l.tools.map((t) => t.tool)).toEqual(TOOLS);
+    for (const t of l.tools) {
+      expect(t.server).toBe('spannercg');
+      expect(t.risk).toBe('read');
+      expect(t.description).toBeTruthy();
+    }
+  });
+
+  it('has a non-secret path setting and nothing secret', () => {
+    const settings = loadManifest(root).manifest.oide.contributes.settings;
+    expect(settings['spannercg.path']).toMatchObject({ type: 'string', default: 'spannercg', secret: false });
+    expect(Object.values(settings).some((s) => s.secret)).toBe(false);
+  });
+
+  it('gives an agent mcp__spannercg__* tools only where it is on', () => {
+    const loaded = loadManifest(root);
+    const record = { name: loaded.manifest.name, source: 'builtin', disabledTools: [] } as unknown as BuildMcpConfigInput['extensions'][number]['record'];
+    const on = buildMcpConfig({ projectId: 'p', extensions: [{ record, loaded }], customServers: [] });
+    expect(on.mcpServers.spannercg).toMatchObject({ type: 'stdio', command: 'spannercg', args: ['serve', '--mcp'] });
+    expect(on.allowedTools).toEqual(TOOLS.map((t) => `mcp__spannercg__${t}`).sort());
+    const off = buildMcpConfig({ projectId: 'p', extensions: [], customServers: [] });
+    expect(off.mcpServers.spannercg).toBeUndefined();
+  });
+});

@@ -1,0 +1,122 @@
+# spannercg (built-in, off by default)
+
+Gives oIDE agents [SpannerCG](https://github.com/cloudspannerecosystem/spannercg): one shared code
+graph, served from Google Cloud Spanner (or a local Spanner Omni container), that answers "how does
+X work" with the verbatim source, the call paths and the blast radius in one tool call, for repos
+you cloned and repos you never did.
+
+The extension is manifest only. It does not bundle or install spannercg: it starts the `spannercg`
+program you installed, as an MCP server, for every agent in a project where the extension is on.
+It ships turned off (`oide.defaultEnabled: false`); turn it on in Marketplace, globally or for one
+project.
+
+Everything below comes from the upstream repository (version **0.1.19**, read on 2026-12-21):
+[README.md](https://github.com/cloudspannerecosystem/spannercg/blob/main/README.md),
+[using-spannercg.md](https://github.com/cloudspannerecosystem/spannercg/blob/main/using-spannercg.md),
+[src/bin/codegraph.ts](https://github.com/cloudspannerecosystem/spannercg/blob/main/src/bin/codegraph.ts) (the CLI),
+[src/mcp/tools.ts](https://github.com/cloudspannerecosystem/spannercg/blob/main/src/mcp/tools.ts) (the MCP tools),
+[src/installer/targets/shared.ts](https://github.com/cloudspannerecosystem/spannercg/blob/main/src/installer/targets/shared.ts) (the MCP config it writes for agents) and
+[plugin/skills/](https://github.com/cloudspannerecosystem/spannercg/tree/main/plugin/skills).
+
+## Install
+
+spannercg needs Node.js 22.16 or later (`^22.16.0 || >=24.0.0`).
+
+```bash
+npm i -g @google-cloud/spannercg
+spannercg --version
+```
+
+`npm uninstall -g @google-cloud/spannercg` removes it.
+
+## Connect this machine (once)
+
+Two roles use spannercg. An **engineer** reads a graph the platform team published; a **platform
+team** publishes graphs. Both connect the machine first; the result is saved to
+`~/.config/spannercg/config.json` (cloud coordinates only, never credentials), which the MCP server
+reloads on its next tool call.
+
+- Engineer, shared Cloud Spanner instance (needs `roles/spanner.databaseReader` on the instance):
+
+  ```bash
+  gcloud auth application-default login
+  spannercg connect                                  # asks for project, instance, registry database
+  spannercg connect --project <id> --instance <id>   # non-interactive; --registry-db <name> only if not codegraph-registry
+  ```
+
+- Platform team, provisioning the shared instance: `gcloud auth application-default login`, then
+  `spannercg setup` (`--provision` creates or verifies a Spanner Enterprise instance).
+- Local Spanner Omni, no Google Cloud project: start the container from the upstream README, then
+  `spannercg setup --backend omni` (`--endpoint localhost:15001` for another port).
+
+`spannercg connect` and `spannercg setup` end by offering to add the server to your coding agents
+(`spannercg install`). You do not need that for oIDE agents: this extension adds the server to them.
+
+## Per-project setup
+
+- **Engineer:** nothing. A repo the platform team onboarded carries a committed `spannercg.json`
+  with its `repoId`; the server attaches to it automatically (or matches the git origin to an
+  indexed repo name).
+- **Platform team, per repo** (run in the repo):
+
+  | Command | What it does | Files it writes |
+  | --- | --- | --- |
+  | `spannercg census` (`--yes` in CI) | Classifies the repo's files and recommends exclude patterns (test fixtures, generated code). | `spannercg.json` (exclude patterns) |
+  | `spannercg index [--scip <file>...]` | Builds the graph and publishes it to the instance. `--scip` takes SCIP artifacts from your CI build for compiler-exact references. `--store-source` stores verbatim source so agents can read repos they have not cloned. | `spannercg.json` (`repoId` added: commit it), and a local `.spannercg/` index folder unless `--no-local-state` |
+  | `spannercg sync` | After changes merge, sends only the changed files. | `.spannercg/` |
+  | `spannercg uninit` | Removes spannercg from the project. | deletes `.spannercg/` |
+
+  `spannercg.json` holds only the repo id and corpus settings, never a project, instance or database
+  name. `spannercg repos` lists what the instance serves; `spannercg drop-repo <repoId>` deletes a
+  repo's graph.
+
+## What agents get
+
+The MCP server the upstream installer configures for Claude Code, which this extension declares as
+`oide.mcpServers.spannercg`:
+
+```json
+{ "command": "spannercg", "args": ["serve", "--mcp"] }
+```
+
+`spannercg serve` without `--mcp` prints the same config. The server runs in
+the agent's working folder (its worktree) and uses the nearest `.spannercg/` or `spannercg.json`.
+It needs a connected machine (above); Google credentials come from Application Default Credentials
+in your home folder (`gcloud auth application-default login`). oIDE builds each agent's environment
+from an allow-list, so `GOOGLE_APPLICATION_CREDENTIALS` is not passed to the server.
+
+Tools, as Claude Code names them `mcp__spannercg__<tool>`. Upstream marks **every** tool read-only
+(`readOnlyHint: true`, `destructiveHint: false`): they only query the published graph, and indexing is
+always a CLI command a person runs. So every tool is labelled `read` here and none asks first; the
+server has no tool that writes or runs DDL or DML.
+
+| Tool | Risk | What it does |
+| --- | --- | --- |
+| `spannercg_explore` | read | Primary tool: verbatim source of the symbols relevant to a question or a list of names, grouped by file, plus the call paths among them. |
+| `spannercg_list_repos` | read | Repos indexed on the shared instance; pass one as `repo` to any tool. |
+| `spannercg_search` | read | Symbol search by name; locations only. |
+| `spannercg_callers` | read | Functions that call a symbol. |
+| `spannercg_callees` | read | Functions a symbol calls. |
+| `spannercg_impact` | read | Symbols affected by changing a symbol. |
+| `spannercg_node` | read | One file with line numbers (like Read), or one symbol's source and caller/callee trail. |
+| `spannercg_status` | read | Index health (files, nodes, edges). |
+| `spannercg_files` | read | Indexed file tree with language and symbol counts. |
+
+By default the server lists only `spannercg_explore`, plus `spannercg_list_repos` when the machine is
+connected to a shared instance; upstream found one explore call answers best. The others appear only
+when the `SPANNERCG_MCP_TOOLS` environment variable names them (for example
+`explore,node,search,callers`). This extension declares all nine so that each has a risk label and can
+be turned off per tool in Marketplace; declaring a tool the server does not list does not make it
+appear.
+
+When the MCP tools are not available, the CLI offers the same queries: `spannercg explore "<names or
+question>"`, `spannercg query <name>`, `spannercg node`, `spannercg callers`, `spannercg callees`,
+`spannercg impact`, `spannercg files`, `spannercg affected`, `spannercg repos`.
+
+## Settings and capabilities
+
+- `spannercg.path` (default `spannercg`): path to the spannercg program, for oIDE commands that run
+  the CLI. Agents start the MCP server as `spannercg` from PATH.
+- Capabilities: `spawn` (the `spannercg` program), network `spanner.googleapis.com` and
+  `oauth2.googleapis.com` (Cloud Spanner and Google sign-in tokens), and `localhost` (Spanner Omni,
+  default `localhost:15000`).
