@@ -3,8 +3,7 @@
 An oIDE extension is an **npm package with an `oide` manifest** in its `package.json`. Its main
 job is to give agents new tools through [MCP](https://modelcontextprotocol.io) servers. It can also
 add commands to the command bar (Ctrl/Cmd+K), settings (including secrets kept in the OS keychain),
-panels, themes, techniques, artifact types and deploy targets (language servers can be declared but
-are not started yet).
+panels, themes, techniques, artifact types, deploy targets and language servers for the Files editor.
 
 oIDE's own Git, Browser preview and Accent themes features ship as extensions
 ([`extensions/`](https://github.com/frostlogic-ab/oIDE/tree/main/extensions) in the repo), so the API is
@@ -20,7 +19,7 @@ used by oIDE itself.
 | Settings | `oide.contributes.settings` | Read and written by your host code; `secret` ones live in the OS keychain |
 | Panels | `oide.contributes.panels` | An HTML page in a sandboxed iframe, talking to host code through `postMessage` |
 | Themes, techniques, deploy targets, artifact types | `oide.contributes.*` | Settings › Appearance, Spawn, Review and Artifacts; see [what is wired](#what-works-today) |
-| Languages | `oide.contributes.languages` | Parsed and shown in the consent dialog; not started in v1 |
+| Language servers | `oide.contributes.languages` | A stdio process oIDE starts when a file of that language opens in Files (trusted projects only) |
 
 An extension with only MCP servers needs no host code at all. That is the most common and most
 useful kind.
@@ -41,7 +40,7 @@ oIDE is in preview and the extension API is at version `1.0.0`. Honest status:
 | Panels in a sandboxed `oide-ext://` iframe: a Focus inspector tab or a full screen, with `ctx.panels.open` / `postMessage` / `onMessage` | Built |
 | Contributed settings in **Settings › Extensions** (secrets as password fields, kept in the OS keychain) | Built |
 | `themes` (Settings › Appearance), `techniques` (Spawn › Advanced techniques), `deployTargets` (Review), `artifactTypes` (Artifacts › Open) | Built |
-| `languages` (language servers for the Files editor) | Parsed and validated, **not started** in v1 (ADR 0008) |
+| `languages` (language servers for the Files editor: hover, completion, Go to Definition, diagnostics and more), started in **trusted** projects only | Built |
 | Capability enforcement | **Not enforced**: declared for consent only (see [Capabilities](/extensions/capabilities)) |
 | `@oide/extension-api` on npm | **Not published.** The npm scope `@oide` belongs to an unrelated maintainer, so the package will be published under a different scope (an open question). Until then, copy the types or depend on the repo; see [Host API](/extensions/api#getting-the-types) |
 

@@ -70,7 +70,7 @@ See [MCP tools and risk labels](/extensions/tools-and-risk).
 | `themes` | `[{ id, label, tokens: { "<token>": "<colour>" } }]` | Offered in **Settings › Appearance**. Only the tokens `accent`, `accent-contrast`, `link` and `link-hover` are applied, and only as `#rrggbb` colours. |
 | `techniques` | `[{ id, name, text, placement: "first-message" \| "system-prompt" }]` | Offered (off by default) in Spawn › Advanced techniques; listed read-only in Settings › Techniques. |
 | `artifactTypes` | `[{ id, label, entry }]` | `entry` must exist. Shows artifacts tagged `type: "<your name>:<id>"` in Artifacts › Open, in a sandboxed iframe; storage stays one of the built-in kinds. |
-| `languages` | `[{ id, extensions: string[], command, args? }]` | A language server command for the Files editor. Parsed and shown in the consent dialog; not started in v1. |
+| `languages` | `[{ id, extensions: string[], command, args?, name?, install?, initializationOptions? }]` | A language server (stdio) for the Files editor, started for the first open file of a matching extension, in trusted projects only. `name` labels it in the editor; `install` is the command oIDE offers to run when `command` is not found; `initializationOptions` is sent on `initialize`. The command line is shown in the consent dialog. |
 | `deployTargets` | `[{ id, title }]` | A button in Review's summary column; runs the host command registered under the target id. |
 
 ### `capabilities`
