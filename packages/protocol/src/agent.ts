@@ -2051,11 +2051,22 @@ export const DriveNotice = z.object({
 export type DriveNotice = z.infer<typeof DriveNotice>;
 
 /**
+ * `waiting` (to the orchestrator, wiki orchestrator.md › A dispatcher, not a worker): its turn has run past
+ * `ORCHESTRATOR_TURN_NUDGE_MS` while the person's next request waits for it to end. Sent once per turn, mid-turn.
+ */
+export const WaitingNotice = z.object({
+  kind: z.literal('oide-notice'),
+  notice: z.literal('waiting'),
+});
+export type WaitingNotice = z.infer<typeof WaitingNotice>;
+
+/**
  * Short notes oIDE delivers itself (Focus shows each as one small oIDE line): an overlap heads-up, a landed
- * notice, a changed checks list, a peer's note or (to the orchestrator) what happened and its drive paused or resumed.
+ * notice, a changed checks list, a peer's note or (to the orchestrator) what happened, its drive paused or resumed, and
+ * that the person's next request waits.
  * Built in main only: `agents.send` refuses them.
  */
-export const OideNoticeMessage = z.discriminatedUnion('notice', [OverlapNoticeMessage, LandedNoticeMessage, ChecksNoticeMessage, PeerMessageNotice, HeardEventsNotice, DriveNotice]);
+export const OideNoticeMessage = z.discriminatedUnion('notice', [OverlapNoticeMessage, LandedNoticeMessage, ChecksNoticeMessage, PeerMessageNotice, HeardEventsNotice, DriveNotice, WaitingNotice]);
 export type OideNoticeMessage = z.infer<typeof OideNoticeMessage>;
 
 /** At most this many artifacts ride on one `artifact` message (Focus and the artifact agent chat). */
