@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { LINE_NODES, Settings, lineGraph, type LineNode } from '@oide/protocol';
+import { AutopilotRuns, LINE_NODES, Settings, lineGraph, type LineNode } from '@oide/protocol';
 import { settings as fxSettings } from '../../lib/mock/fixtures';
 import { BYPASS_GAP, LANE_GAP, SIDE_TURN, edgeSentence, flowOrder, laneRoom, routeEdges, stepNode, type Box } from './graph';
+import { UNRECORDED_EDGE, edgesWithRuns, lineStats } from './runs';
 
 const withReviewer = (on: boolean) => {
   const s = structuredClone(fxSettings);
@@ -52,22 +53,55 @@ describe('Autopilot graph helpers', () => {
     expect(routed.find((r) => r.edge.id === 'build-checks')!.d).toBe('M230 348V412');
   });
 
-  it('loops a send-back edge up a lane on the left with its label', () => {
+  it('loops each send-back edge up its own lane on the left with its label', () => {
     const g = lineGraph(withReviewer(true));
     const routed = routeEdges(g.edges, BOXES);
     const back = routed.find((r) => r.edge.id === 'checks-build')!;
-    // Two lanes on the left: send-backs inside (shorter), the landing retry outside.
-    const lane = 100 - LANE_GAP;
-    // Out of Checks' left side, along the lane, into Build's left side (below the retry's entry).
-    expect(back.d).toBe(`M112 442H${lane}V328H100`);
-    expect(routed.find((r) => r.edge.id === 'review-build')!.d).toBe(`M112 538H${lane}V328H100`);
-    expect(back.label).toEqual({ x: lane - 5, y: (328 + 538) / 2, text: 'at most 3 rounds' });
-    // The second send-back shares the lane, and the label is drawn once.
-    expect(routed.find((r) => r.edge.id === 'review-build')!.label).toBeUndefined();
+    // Three lanes on the left, shortest inside: Checks' send-back, Review's, then the landing retry outermost.
+    const lane = (i: number) => 100 - LANE_GAP * i;
+    // Out of Checks' left side, along its lane, into Build's left side (below the outer lanes' entries).
+    expect(back.d).toBe(`M112 442H${lane(1)}V333H100`);
+    expect(back.label).toEqual({ x: lane(1) - 5, y: (333 + 442) / 2, text: 'at most 3 rounds', rotate: true });
+    const review = routed.find((r) => r.edge.id === 'review-build')!;
+    expect(review.d).toBe(`M112 538H${lane(2)}V318H100`);
+    expect(review.label?.text).toBe('at most 3 rounds');
     const retry = routed.find((r) => r.edge.id === 'landing-build')!;
-    expect(retry.d).toBe(`M100 742H${100 - 2 * LANE_GAP}V308H100`);
+    expect(retry.d).toBe(`M100 742H${lane(3)}V303H100`);
     expect(retry.label?.text).toBe('Conflicts or a failed re-check');
-    expect(laneRoom(g.edges)).toBe(LANE_GAP * 3 + 14);
+    expect(laneRoom(g.edges)).toBe(LANE_GAP * 4 + 14);
+  });
+
+  it('puts past runs’ counts on the edges, and the unrecorded rounds on a lane of their own', () => {
+    const g = lineGraph(withReviewer(true));
+    const runs = AutopilotRuns.parse({
+      from: 0,
+      to: 1,
+      nodes: {},
+      edges: [
+        { id: 'build-checks', n: 3 },
+        { id: 'checks-build', n: 2 },
+      ],
+      outcomes: { merged: 1, discarded: 0, archived: 0, open: 0 },
+      runs: [],
+      more: false,
+    });
+    const stats = lineStats(runs);
+    stats.edges[UNRECORDED_EDGE] = 4;
+    const edges = edgesWithRuns(g, stats);
+    const routed = routeEdges(edges, BOXES);
+    const at = (id: string) => routed.find((r) => r.edge.id === id)!;
+    expect(at('checks-build').label?.text).toBe('Sent back · 2');
+    // A flow edge's count sits to the right of its vertical run.
+    expect(at('build-checks').label).toEqual({ x: 236, y: (348 + 412) / 2 + 4, text: '3 runs', anchor: 'start' });
+    // Not taken: no count; a loop keeps its settings label.
+    expect(at('approved-dispatch').label).toBeUndefined();
+    expect(at('review-build').label?.text).toBe('at most 3 rounds');
+    expect(at(UNRECORDED_EDGE).label?.text).toBe('Sent back (step not recorded) · 4');
+    // Below Checks' own send-back on its left side, out to the next lane, so the two never cross.
+    expect(at(UNRECORDED_EDGE).d.startsWith(`M112 452H${100 - 2 * LANE_GAP}V`)).toBe(true);
+    expect(at('checks-build').d.startsWith(`M112 432H${100 - LANE_GAP}V`)).toBe(true);
+    expect(laneRoom(edges)).toBe(LANE_GAP * 5 + 14);
+    expect(edgeSentence(edges.find((e) => e.id === UNRECORDED_EDGE)!, g.nodes)).toBe('The gate sends work back to Build, step not recorded');
   });
 
   it('goes around an off stage and turns across to the side column', () => {
