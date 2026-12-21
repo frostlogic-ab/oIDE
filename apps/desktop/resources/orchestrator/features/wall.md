@@ -1,0 +1,42 @@
+---
+id: wall
+title: The Wall
+summary: Every agent across every open project as a tile, with Needs you, Running and Review counts, inline answers and the Max running queue.
+areas: [agents]
+screens: [wall]
+commands: [agents.list, agents.answerPermission, agents.archive, agents.unarchive, agents.listArchived, agents.compact]
+tools: [agents_list, agent_read, prompts_list, prompt_answer, project_status, ui_open]
+stations: []
+guide: [screens/wall.md, agents-and-permissions.md]
+---
+
+# The Wall
+
+## What it is
+The Wall is oIDE's main screen: one tile per agent across every open project, a projects sidebar, filter chips All, Needs you, Running and Review with counts, Next that needs you, and Spawn agent. A tile shows project and branch, status (Running, Needs permission, Has a question, Ready for review, Paused by plan limit, Queued, Error), the context ring, a mode badge when the mode differs from the default (Bypass in red), subagent chips, and actions that fit its state: Allow once, Always in the project, Deny, an inline reply, Review diff, Open PR, Resume.
+
+It is where the person sees the whole fleet at once and works the Needs you queue. It is the best answer to "what is going on" and "what needs me".
+
+## When not to use it
+- One agent in depth (transcript, diff, terminal): Focus.
+- A finished diff to read and comment on: Review.
+- Branches, sync and overlaps between worktrees: Source control.
+- Artifact agents do not appear as tiles; they live in their artifact's Agent panel.
+
+## Needs and produces
+Needs open projects; with no agents it is empty. It produces nothing itself, but answers given here reach the exact pending request, and Archive moves finished agents to the Archived view (Unarchive brings one back when its session and worktree still exist).
+
+## Feeds and is fed by
+Fed by every way an agent starts: Spawn, `agents_start`, board cards, Autopilot, schedules. Feeds Focus, Review and the verification gate (Ready for review tiles show the gate's result, such as Verified or Gate failed).
+
+## Cost
+Agents that work take a slot of Settings › Agents › Max running (default 3, one limit for the whole computer across every account and CLI); the rest show as Queued, "Waiting for a free slot", and start in order as slots free. Agents with a question or ready for review hold no slot, so replying to them works at the cap. Changing Max running takes effect at once. A tile Paused by plan limit shows the reset time; oIDE never retries on its own, the person resumes.
+
+## How to drive it
+- `agents_list` or `agents.list`: every live agent with status, project, branch, pending prompt and review.
+- `project_status`: live state of a project when deciding what to do next.
+- `agent_read`: one agent's status and last messages.
+- `prompts_list` and `prompt_answer`: work through Needs you; an allow runs after the person's countdown, never approving the orchestrator itself. `agents.answerPermission` is the window's own path.
+- `agents.compact`: compact an agent whose context ring is red, after the person confirms.
+- `agents.archive`, `agents.unarchive`, `agents.listArchived`: tidy finished agents and bring one back.
+- `ui_open` with the wall screen, or with an agent id to open it in Focus.

@@ -1,0 +1,46 @@
+---
+id: landing-and-merge
+title: Landing and merging work
+summary: How finished or Verified work reaches main: by hand, as a pull request oIDE opens, or merged into main by oIDE's local queue, with GitHub auto-merge and main CI watched.
+areas: [landing, git]
+screens: [review, settings]
+commands: [git.mergeLocal, git.predictMerge, git.askToResolve, git.openPr, git.pushToPr, git.prAvailable, git.autoMergeGuard, git.autoMergeOff, git.mainCi, landing.status, landing.pause, landing.revert]
+tools: [oide_invoke, agent_read, ui_open]
+stations: [landing, merge, main-ci]
+guide: [worktrees-and-review.md, screens/review.md]
+---
+
+# Landing and merging work
+
+## What it is
+Each trusted project has one choice in Settings › Projects › How work lands, kept on this computer only:
+- Manual (default): nothing lands without a click. From Review the person opens a pull request through `gh`, or merges the worktree into main locally (`git merge --no-ff`; a predicted conflict is sent back to the agent to resolve).
+- Pull request: once work is Verified and unchanged since, oIDE opens the pull request itself, or pushes to the open one. Optionally it asks GitHub to auto-merge verified pull requests, only when the base branch requires a check or review, and turns that off again if unverified commits reach the branch.
+- Merge into main: no pull request. Oldest first, oIDE merges main into the Verified work, runs the project's checks on that merged tree, and merges into main (and pushes, if chosen) only if they pass. It never force-pushes or rebases, can check several Verified changes together, and each merge offers Revert this merge.
+
+oIDE also watches the default branch's CI through `gh` (main stays green): a red workflow adds one card to a board, and auto-merge can hold while main is red.
+
+## When not to use it
+- Work that is not Verified, failed, needs a person (protected paths), changed since verification, or sits in Won't do never lands on its own.
+- Merge into main is wrong for a protected branch or a team that reviews pull requests: use Pull request.
+- Under Manual, never merge or push unasked; show Review.
+
+## Needs and produces
+Needs a trusted project. Pull request needs `gh` installed and signed in, and a git remote. Merge into main needs declared, accepted checks. Produces pull requests, merge commits on main, revert commits, and archived agents once merged.
+
+## Feeds and is fed by
+Fed by the verification gate (Verified work) and by the person's choice in Review. Feeds main, which every working agent merges in again before it submits. Main CI failures feed a board card.
+
+## Cost
+A PR or a local merge costs no agent; the local queue runs the project's checks on this computer. Sending conflicts back wakes the agent: a Max running slot (default 3, one limit for the whole computer) and plan quota.
+
+## How to drive it
+- `git.predictMerge`: would merging this agent's branch conflict.
+- `git.mergeLocal`: merge it into the main checkout; waits for the person's confirmation.
+- `git.askToResolve`: send the agent its merge conflicts to resolve on its own branch.
+- `git.prAvailable`, `git.openPr`, `git.pushToPr`: check `gh`, open a pull request or push follow-up work; both confirmed.
+- `git.autoMergeGuard` and `git.autoMergeOff`: the base branch rules for auto-merge, and turn it off for one PR.
+- `git.mainCi`: main's last seen CI.
+- `landing.status`: what the local merge queue works on and why it holds.
+- `landing.pause`: pause or resume the local queue for every project.
+- `landing.revert`: revert a merge the queue made; confirmed by the person.
