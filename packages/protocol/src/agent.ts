@@ -1640,6 +1640,8 @@ export const AgentSummary = z.object({
   schedule: Id.optional(),
   /** A reviewer: the builder agent whose work it reviews (from its spec, ADR 0034). */
   reviewOf: Id.optional(),
+  /** What kind of agent oIDE runs for itself (from its spec): `orchestrator` (ADR 0059), never on the Wall. */
+  kind: AgentKind.optional(),
   /** The lead's effort (from its spec), when one was picked; else the CLI's default applies. */
   effort: Effort.optional(),
   attemptGroup: Id.optional(),

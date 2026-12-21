@@ -399,6 +399,10 @@ export class Supervisor {
       }
       if (spec.mode === 'bypassPermissions') throw new LaunchError('A research agent never runs in Bypass.');
     }
+    // The orchestrator (ADR 0059): one agent in its own scratch folder, on no artifact, never in Bypass.
+    if (spec.kind === 'orchestrator' && (spec.workIn !== 'artifact-folder' || spec.artifactId !== undefined || spec.purpose !== undefined || spec.boardPlan || spec.boardTriage || spec.reviewOf !== undefined || spec.startedBy !== undefined || n > 1 || spec.mode === 'bypassPermissions')) {
+      throw new LaunchError('The orchestrator is one agent in its own scratch folder, never in Bypass.');
+    }
     if (spec.mode === 'bypassPermissions') {
       if (!bypassSetting(settings, spec)) throw new LaunchError('Bypass mode is off in Settings');
     }
@@ -435,6 +439,7 @@ export class Supervisor {
         ...(s.autopilot ? { autopilot: s.autopilot } : {}),
         ...(s.schedule ? { schedule: s.schedule } : {}),
         ...(s.reviewOf ? { reviewOf: s.reviewOf } : {}),
+        ...(s.kind ? { kind: s.kind } : {}),
         ...(s.strategy.lead.effort ? { effort: s.strategy.lead.effort } : {}),
       });
       const rec = this.newRecord(s, summary, 0, false);
@@ -645,8 +650,10 @@ export class Supervisor {
       const reviewer = rec.spec.reviewOf !== undefined;
       // A board's planning or triage agent works on the board only: no extension or custom server either.
       const planner = rec.spec.boardPlan === true || rec.spec.boardTriage === true;
-      const extra = reviewer || planner ? {} : ((await this.deps.settings.extraMcpServers?.(rec.spec, rec.id)) ?? {});
-      const secretEnv = reviewer || planner ? {} : ((await this.deps.settings.extraEnv?.(rec.spec, rec.id)) ?? {});
+      // The orchestrator (ADR 0059) belongs to no project: oIDE's MCP server only, no project rules or trust, no gate.
+      const orchestrator = rec.spec.kind === 'orchestrator';
+      const extra = reviewer || planner || orchestrator ? {} : ((await this.deps.settings.extraMcpServers?.(rec.spec, rec.id)) ?? {});
+      const secretEnv = reviewer || planner || orchestrator ? {} : ((await this.deps.settings.extraEnv?.(rec.spec, rec.id)) ?? {});
       const reg = await this.deps.broker.registerAgent(
         rec.id,
         {
@@ -660,7 +667,7 @@ export class Supervisor {
       );
       rec.mcpConfigPath = reg.mcpConfigPath;
       const agentEnv = reg.env ?? secretEnv;
-      const project = await this.deps.settings.project?.(rec.spec.projectId);
+      const project = orchestrator ? undefined : await this.deps.settings.project?.(rec.spec.projectId);
       const customModel = rec.spec.customModel ? await this.deps.settings.customModel?.(rec.spec.customModel.id) : undefined;
       // A removed custom model must not fall through to the user's Claude plan with its model name.
       if (rec.spec.customModel && this.deps.settings.customModel && !customModel) {
@@ -676,9 +683,9 @@ export class Supervisor {
       const agentCwd = rec.worktree.path;
       // The prompt says the list as it is now: a note about an earlier change is not needed any more.
       rec.riders = rec.riders.filter((m) => !isChecksNotice(m));
-      const gateChecks = reviewer || planner || rec.spec.artifactId ? [] : await (async () => (await this.deps.settings.gateChecks?.(rec.spec, rec.id, agentCwd)) ?? [])().catch((): readonly GateCheck[] => []);
+      const gateChecks = reviewer || planner || orchestrator || rec.spec.artifactId ? [] : await (async () => (await this.deps.settings.gateChecks?.(rec.spec, rec.id, agentCwd)) ?? [])().catch((): readonly GateCheck[] => []);
       // A pull request draft only where oIDE may open one (How work lands is not Merge into main); a failure keeps it.
-      const prDraft = reviewer || planner || rec.spec.artifactId ? true : await (async () => (await this.deps.settings.prDraft?.(rec.spec, rec.id)) !== false)().catch(() => true);
+      const prDraft = reviewer || planner || orchestrator || rec.spec.artifactId ? true : await (async () => (await this.deps.settings.prDraft?.(rec.spec, rec.id)) !== false)().catch(() => true);
       let firstAttachments: MessageAttachment[] | undefined;
       // ACP agents resend their goal (with its files) until agy reported a session, whatever the queue said.
       const sendsGoal = isRpcProvider(providerOf(rec.spec)) ? !rec.started : !(resume || rec.started);
@@ -689,7 +696,7 @@ export class Supervisor {
       const launchedMode = rec.spec.mode;
       // A design's rules (artifacts.md › Design rules), asked at every launch so a change applies on the next one.
       // Designs linked on the card this agent builds (ADR 0041 amendment): asked at every launch, a failure says nothing.
-      const capturePages = !reviewer && !planner && this.deps.settings.capturePages?.() === true;
+      const capturePages = !reviewer && !planner && !orchestrator && this.deps.settings.capturePages?.() === true;
       const linkedDesigns = capturePages && !rec.spec.artifactId ? await Promise.resolve(this.deps.settings.linkedDesigns?.(rec.spec, rec.id)).catch(() => undefined) : undefined;
       const designRules = !reviewer && !planner && rec.spec.artifactId ? await Promise.resolve(this.deps.settings.designRules?.(rec.spec.artifactId)).catch(() => undefined) : undefined;
       const provider = providerOf(rec.spec);
@@ -710,7 +717,7 @@ export class Supervisor {
         techniques: (await this.deps.settings.techniques?.(rec.spec.projectId)) ?? settings.techniques,
         ...(project?.rules ? { projectRules: project.rules } : {}),
         trusted: project?.trusted ?? false,
-        extensionTools: reviewer || planner ? [] : ((await this.deps.settings.extensionTools?.(rec.spec, rec.id)) ?? []),
+        extensionTools: reviewer || planner || orchestrator ? [] : ((await this.deps.settings.extensionTools?.(rec.spec, rec.id)) ?? []),
         extraEnv: agentEnv,
         mcpConfigPath: rec.mcpConfigPath,
         ...(customModel ? { customModel } : {}),
@@ -718,7 +725,7 @@ export class Supervisor {
         ...(claudeConfigDir ? { claudeConfigDir } : {}),
         ...(this.deps.baseEnv ? { baseEnv: this.deps.baseEnv } : {}),
         ...(this.deps.settings.resolveArtifact ? { resolveArtifact: this.deps.settings.resolveArtifact } : {}),
-        ...(reviewer || planner ? { startAgents: false } : this.deps.settings.startAgents ? { startAgents: this.deps.settings.startAgents(rec.spec, rec.id) } : {}),
+        ...(reviewer || planner || orchestrator ? { startAgents: false } : this.deps.settings.startAgents ? { startAgents: this.deps.settings.startAgents(rec.spec, rec.id) } : {}),
         ...(firstAttachments ? { firstAttachments } : {}),
         ...(capturePages ? { capturePages: true } : {}),
         ...(linkedDesigns?.length ? { linkedDesigns: linkedDesigns.slice(0, 10) } : {}),
