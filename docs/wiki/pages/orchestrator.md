@@ -10,8 +10,8 @@ Related: [constraints](constraints.md) (the cloud voice exception), [protocol](p
 Status (2026-12-21): the contract is in `@oide/protocol`, main's orchestrator service runs it, voice approvals run,
 its top bar button and panel reach it, and `oide_commands` / `oide_invoke` give it every command the window runs
 (below). Settings › Orchestrator ([screen-settings](screen-settings.md#settings--orchestrator)) holds every option, and
-`orchestrator.setRealtimeKey` stores the person's own cloud voice key (below). Voice in and out, the feature map and the
-cloud realtime voice model are later cards that build on it.
+`orchestrator.setRealtimeKey` stores the person's own cloud voice key (below). The cloud realtime voice runs in front
+of it when chosen ([realtime voice](realtime-voice.md)). Voice out and the feature map are later cards that build on it.
 
 ## The service (`apps/desktop/src/main/services/orchestrator.ts`)
 
@@ -316,7 +316,9 @@ typing when off starts it, action lines link, Stop and Esc twice), `components/o
   (`REALTIME_SEND_TOOL`); every action still runs through the CLI and approvals stay in oIDE. The key is stored with
   `safeStorage` through `orchestrator.setRealtimeKey` (the secrets store, key `voice:<provider>`, `secretKeys.realtimeVoice`;
   only whether one is stored comes back, as `OrchestratorStatus.realtimeKeys`), never in settings (the schema is strict and refuses it), never
-  logged, never in an agent's environment.
+  logged, never in an agent's environment. Main's `RealtimeVoiceService` holds the connection only while the person
+  talks (and briefly after, to say the answer), relays the orchestrator's replies to it, and falls back to local voice
+  when the key is missing or refused or the provider is unreachable: [realtime voice](realtime-voice.md).
 
 ## The contract (`packages/protocol/src/orchestrator.ts`)
 

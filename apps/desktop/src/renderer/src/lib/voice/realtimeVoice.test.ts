@@ -36,7 +36,7 @@ function fakeAudio() {
   return { audio, sources };
 }
 
-const b64 = (n: number) => Buffer.from(floatToPcm16(new Float32Array(n).fill(0.25))).toString('base64');
+const b64 = (n: number) => btoa(String.fromCharCode(...floatToPcm16(new Float32Array(n).fill(0.25))));
 
 function setup() {
   const { audio, sources } = fakeAudio();

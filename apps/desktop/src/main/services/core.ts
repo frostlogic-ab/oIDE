@@ -1531,13 +1531,13 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
   agents.supervisor.on('archived', (s) => agentMessages.forget(s.id));
   // The orchestrator (ADR 0059): one long-lived conversation main owns, filed under the most recently opened project.
   // While the cloud realtime voice is connected, it says the replies in its own words, so local voice stays quiet.
-  let realtimeVoice: VoiceInSetup['realtime'] | undefined;
+  const realtimeVoice: { current?: VoiceInSetup['realtime'] } = {};
   const orchestrator = new OrchestratorService({
     supervisor: agents.supervisor,
     spawn: (spec) => agents.spawnOrchestrator(spec),
     settings: () => settings.get(),
     homeProject: () => projects.list()[0]?.id,
-    emit: (e) => ctx.emit('orchestrator.event', e.kind === 'reply' && e.speak && realtimeVoice?.relay(e.text) ? { ...e, speak: false } : e),
+    emit: (e) => ctx.emit('orchestrator.event', e.kind === 'reply' && e.speak && realtimeVoice.current?.relay(e.text) ? { ...e, speak: false } : e),
     track: (name, props) => void ctx.telemetry?.service.track(name, props as never),
     log: (m, d) => ctx.log.warn('[orchestrator]', m, d ?? ''),
     confirmations,
@@ -1570,7 +1570,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     trackMode: (mode) => void ctx.telemetry?.service.track('orchestrator_voice_mode', { mode }),
     trackFallback: (props) => void ctx.telemetry?.service.track('orchestrator_realtime_fallback', props),
   });
-  realtimeVoice = voice.realtime;
+  realtimeVoice.current = voice.realtime;
   agents.supervisor.on('summary', (s) => orchestrator.onSummary(s));
   agents.supervisor.on('event', (e) => orchestrator.onEvent(e));
   agents.supervisor.on('removed', (id) => orchestrator.forget(id));

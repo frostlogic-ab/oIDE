@@ -102,3 +102,20 @@ The voice approvals card created `CONFIRM_COMMANDS` (`packages/protocol/src/orch
 orchestrator-only tools `prompts_list` / `prompt_answer`. A cancelled countdown on a permission Allow (and one nobody
 could see, `denied-no-ui`) denies the prompt rather than leaving it open, so a misheard "yes" ends as the person meant.
 The orchestrator's own prompts stay with the person. Details: [orchestrator](../wiki/pages/orchestrator.md#voice-approvals-mainservicesorchestrator-approvalsts).
+
+## Amendment 2026-12-21: the cloud realtime voice
+
+The cloud realtime card built Decision 10 (`main/voice/realtime/`, wiki [realtime voice](../wiki/pages/realtime-voice.md)).
+Details the decision did not settle:
+
+- **Connection lifetime.** "Open only while listening" includes saying the answer: after the person stops talking, the
+  connection stays until the model and the orchestrator are done and 10 s pass with nothing new (at most 2 minutes).
+  No audio is sent in that time. Esc closes it at once.
+- **The wake word stays on the device** in every voice mode; only what follows it goes to the provider.
+- **Telling a refused key from an unreachable provider.** A failed WebSocket handshake gives no status, so main asks
+  the same provider's model list (`GET /v1/models` on the same key) once to classify it. It is the only other call,
+  to the same provider, on the same key, with no content; it decides only which fallback toast to show.
+- **Auth on the socket.** OpenAI's key travels in the WebSocket subprotocol (`openai-insecure-api-key.<key>`), as main's
+  WHATWG WebSocket cannot set headers; Gemini's in the URL. Neither is ever logged (the service scrubs both forms).
+- **Only one reader.** The key is read by `RealtimeVoiceService` alone; `test/realtime-voice-key.test.ts` fails the
+  build otherwise.
