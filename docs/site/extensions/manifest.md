@@ -72,6 +72,7 @@ See [MCP tools and risk labels](/extensions/tools-and-risk).
 | `artifactTypes` | `[{ id, label, entry }]` | `entry` must exist. Shows artifacts tagged `type: "<your name>:<id>"` in Artifacts › Open, in a sandboxed iframe; storage stays one of the built-in kinds. |
 | `languages` | `[{ id, extensions: string[], command, args?, name?, install?, initializationOptions? }]` | A language server (stdio) for the Files editor, started for the first open file of a matching extension, in trusted projects only. `name` labels it in the editor; `install` is the command oIDE offers to run when `command` is not found; `initializationOptions` is sent on `initialize`. The command line is shown in the consent dialog. |
 | `deployTargets` | `[{ id, title }]` | A button in Review's summary column; runs the host command registered under the target id. |
+| `menus` | `[{ command, context: "project" }]` | Puts a command on a context menu. `project`: the Projects sidebar's right-click menu, in projects where the extension is on; the command gets `{ projectId, projectPath, projectName }`. `command` must be an id from `commands`, or the manifest is refused. See [Menus](contributions.md#menus). |
 
 ### `capabilities`
 

@@ -1,7 +1,10 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { ExtensionManifest, InstalledExtension } from '@oide/protocol';
+import { useExtensions } from '../../../extensions/store';
 import { useProjects } from '../../../stores/projects';
+import { useUi } from '../../../stores/ui';
 import { useRouter } from '../../../stores/router';
 import { setupMockApp } from '../../SourceControl/testing';
 import { useWall } from '../wallState';
@@ -130,6 +133,43 @@ describe('Projects sidebar right-click menu', () => {
       fireEvent.click(within(dialog).getByRole('button', { name: 'Commit' }));
     });
     expect(invoke).toHaveBeenCalledWith('git.commit', { projectId: 'oide', message: 'Update notes', files: undefined });
+  });
+
+  it('lists a project menu command of an extension on for the project under a separator, runs it and toasts its result', async () => {
+    const { bridge, real, invoke } = await setupMockApp();
+    const manifest = ExtensionManifest.parse({
+      name: '@acme/spanner',
+      version: '1.0.0',
+      oide: {
+        engine: '^1.0.0',
+        displayName: 'Spanner',
+        contributes: { commands: [{ id: 'spanner.setup', title: 'Set up spanner' }], menus: [{ command: 'spanner.setup', context: 'project' }] },
+      },
+    });
+    const spanner = InstalledExtension.parse({ id: 'spanner', name: '@acme/spanner', version: '1.0.0', displayName: 'Spanner', source: 'folder', path: '/x', enabledProjects: ['oide'], manifest });
+    vi.mocked(bridge.invoke).mockImplementation(((cmd: string, input: unknown) =>
+      cmd === 'extensions.runProjectCommand'
+        ? Promise.resolve({ message: 'Spanner is set up', url: 'https://example.dev/s' })
+        : cmd === 'extensions.installed'
+          ? Promise.resolve([spanner])
+          : real(cmd as never, input as never)) as never);
+    useExtensions.setState({ installed: [spanner], loaded: true });
+    render(<ProjectSidebar />);
+
+    // Off for billing-api: its menu has no extension items.
+    expect(within(await openMenu('billing-api')).queryByRole('menuitem', { name: 'Set up spanner' })).toBeNull();
+    fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' });
+
+    const menu = await openMenu('oide');
+    const labels = within(menu).getAllByRole('menuitem').map((b) => b.textContent);
+    expect(labels.slice(-3)).toEqual(['Set up spanner', 'Remove from oIDE…', 'Remove & delete folder…']);
+    expect(within(menu).getAllByRole('separator').length).toBe(4);
+    await act(async () => {
+      fireEvent.click(item(menu, 'Set up spanner'));
+    });
+    expect(invoke).toHaveBeenCalledWith('extensions.runProjectCommand', { commandId: 'spanner.setup', projectId: 'oide' });
+    await waitFor(() => expect(useUi.getState().toasts.some((t) => t.message === 'Spanner is set up' && t.action?.label === 'Open')).toBe(true));
+    useExtensions.setState({ installed: [] });
   });
 
   it('New agent opens Spawn on the project', async () => {
