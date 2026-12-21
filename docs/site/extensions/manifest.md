@@ -30,6 +30,7 @@ scripts and never installs dependencies. Bundle what you need into `dist/`.
 | `categories` | string[] | `[]` | Any of `agent-tools`, `review-testing`, `deploy-targets`, `artifact-types`, `views-panels`, `themes`, `languages`. |
 | `activation` | string[] | `[]` | When to start host code: `onStartup`, `onAgentSpawn`, `onCommand:<id>`, or `*` (any event). Other values are refused. Every contributed command adds `onCommand:<id>` for you. |
 | `main` | string | | Host code entry (an ES module exporting `activate`), relative to the package. Omit it if you have no host code. |
+| `defaultEnabled` | boolean | `true` | Built-ins only: `false` makes the extension start off until turned on in Marketplace (and it then stays on across restarts). Ignored for Marketplace and folder extensions, which always start off. |
 | `mcpServers` | object | `{}` | Agent tools; see below. |
 | `contributes` | object | all empty | UI and other contributions; see below. |
 | `capabilities` | object | `{ network: [], spawn: false, fs: [] }` | What your code does, shown for consent; see [Capabilities](/extensions/capabilities). |

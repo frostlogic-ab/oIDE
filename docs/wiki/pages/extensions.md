@@ -32,7 +32,10 @@ commands imply `onCommand:<id>` activation.
 `ExtensionRegistry` keeps the installed list through an injected `ExtensionRepository` (the
 store's SQLite repo) and discovers built-ins from `builtinDirs` (the repo's `extensions/` in dev,
 `<resources>/extensions` when packaged). Built-ins are on globally by default, reviewed, cannot be
-removed; their enable state is persisted like any other record.
+removed; their enable state is persisted like any other record. A built-in whose manifest sets
+`oide.defaultEnabled: false` is discovered off (for one that starts an MCP server or needs a CLI most
+people lack); once turned on, the stored record keeps it on across restarts. The field is ignored
+for Marketplace and folder extensions, which always start off.
 
 Enable state per extension: `enabledGlobally`, `enabledProjects`, `disabledProjects` and
 `disabledTools`. For a project the order is: turned off in the project → on in the project → the
