@@ -3,6 +3,7 @@ import { AgentProvider } from '../../agent.js';
 import { OrchestratorConfirmFor, OrchestratorConfirmOutcome, OrchestratorPresentation, OrchestratorSource, OrchestratorVoiceMode } from '../../orchestrator.js';
 import { CountBucket } from '../buckets.js';
 import { def } from '../define.js';
+import { UiOpenOutcome, UiOpenTargetValue } from '../../ui-open.js';
 
 /**
  * The shape of an IPC command name (`agents.spawn`, `artifacts.exportVideo`): an identifier, never free text. Main
@@ -38,5 +39,11 @@ export const ORCHESTRATOR_EVENTS = {
     question:
       "How do the orchestrator's approval countdowns end: allowed (the countdown ran out or Now), cancelled by the person, or denied because no window or voice session could show them? For permission prompts or risky commands. Never the prompt, the command or its input.",
     props: z.object({ outcome: OrchestratorConfirmOutcome, for: OrchestratorConfirmFor }),
+  }),
+  orchestrator_ui_open: def({
+    from: 'main',
+    question:
+      'Does the orchestrator show people what they ask to see (a screen, an artifact, a card, an agent or Settings), and how often is it refused (an unknown id) or finds no open window? One per ui_open call; the target kind and outcome only, never an id.',
+    props: z.object({ target: UiOpenTargetValue, outcome: UiOpenOutcome }),
   }),
 } as const;
