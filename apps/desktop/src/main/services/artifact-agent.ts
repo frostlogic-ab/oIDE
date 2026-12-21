@@ -261,7 +261,20 @@ function triageRound(cardIds: readonly string[]): string[] {
 }
 
 export class ArtifactAgentService {
+  /**
+   * Main's own record of each triage conversation's current round (ADR 0057): agent id → the card ids it was
+   * last given (`triage`, then `sendTriageRound`, which replaces it). Its board rights and `triage_card` reach
+   * only these cards (`triageRoundOf`); never the agent's word. In memory: a conversation restored after a
+   * restart has no round until Autopilot sends it one, and until then changes nothing.
+   */
+  private readonly triageRounds = new Map<string, readonly string[]>();
+
   constructor(private readonly d: ArtifactAgentDeps) {}
+
+  /** The card ids of a triage agent's current round (main's record); undefined when it has none. */
+  triageRoundOf(agentId: string): readonly string[] | undefined {
+    return this.triageRounds.get(agentId);
+  }
 
   /**
    * Start the artifact's agent with the user's first direction (its first message, as typed). The
@@ -469,6 +482,7 @@ export class ArtifactAgentService {
       extensions: [],
     });
     if (!agent) throw new IpcError('The triage agent could not be started.', 'internal');
+    this.triageRounds.set(agent.id, cardIds);
     this.d.track?.('board_triage_started', { cards: countBucket(cardIds.length), round: 'first', outcome: 'started' });
     return { status: 'started', agent };
   }
@@ -485,6 +499,8 @@ export class ArtifactAgentService {
     if (!agent) throw new IpcError('That triage conversation has ended.', 'not_found');
     if (!agent.boardTriage || !agent.artifactId) throw new IpcError('That agent does not triage a board.', 'invalid_input');
     const board = await this.d.plan?.readBoard(agent.artifactId).then((r) => r.board, () => undefined);
+    // The new round replaces the last one before the message goes: its cards are the ones it may change now.
+    this.triageRounds.set(agent.id, round);
     await triage.send(agent.id, boardTriageRoundMessage(round, board));
     this.d.track?.('board_triage_started', { cards: countBucket(round.length), round: 'next', outcome: 'started' });
   }

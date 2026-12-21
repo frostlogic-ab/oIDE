@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { applyBoardOps, defaultBoard, type KanbanBoard } from './board.js';
-import { boardTriageBrief, boardTriageRoundMessage, boardTriageTitle, TRIAGE_CARD_TOOL } from './board-triage.js';
+import { applyBoardOps, defaultBoard, type BoardOp, type KanbanBoard } from './board.js';
+import { BoardTriageError, boardTriageBrief, boardTriageRoundMessage, boardTriageTitle, checkTriageOps, TRIAGE_CARD_NOTE_MAX, TRIAGE_CARD_TOOL, TriageCardInput, triageNeedsPersonComment } from './board-triage.js';
 
 let n = 0;
 const ids = (prefix: string) => `${prefix}_${String(++n).padStart(10, '0')}`;
@@ -88,5 +88,118 @@ describe('boardTriageTitle', () => {
   it('counts the approved cards', () => {
     expect(boardTriageTitle(1)).toBe('Triage: 1 approved card');
     expect(boardTriageTitle(3)).toBe('Triage: 3 approved cards');
+  });
+});
+
+describe('checkTriageOps', () => {
+  /** Three approved cards in the queue (two in the round), one in progress (in the round), one proposed. */
+  function setup() {
+    const { board: b0, cardIds } = board();
+    const col = (name: string) => b0.columns.find((c) => c.name === name)!.id;
+    const added = applyBoardOps(b0, [{ op: 'add_card', title: 'Started already', column: 'In progress' }, { op: 'add_card', title: 'Proposed idea', column: 'Proposed' }], { author: 'user' }).board;
+    const [a, b, c] = cardIds as [string, string, string];
+    const started = added.cards.find((x) => x.title === 'Started already')!.id;
+    const proposed = added.cards.find((x) => x.title === 'Proposed idea')!.id;
+    const ctx = { author: 'agent:t', cardIds: [a, b, started], queue: col('Approved') };
+    return { b: added, a, b2: b, c, started, proposed, ctx };
+  }
+  const reason = (f: () => unknown): string => {
+    try {
+      f();
+    } catch (e) {
+      return e instanceof BoardTriageError ? e.reason : `other: ${(e as Error).message}`;
+    }
+    return 'passed';
+  };
+  const message = (f: () => unknown): string => {
+    try {
+      f();
+    } catch (e) {
+      return (e as Error).message;
+    }
+    return '';
+  };
+
+  it('passes edits of round cards in the queue: title, body, existing options, blockers and comments', () => {
+    const { b, a, b2, c, ctx } = setup();
+    const ops = checkTriageOps(
+      b,
+      [
+        { op: 'update_card', cardId: a, title: 'Add SSO (SAML)', body: '## Why\n\nBecause.', props: { Priority: 'P1', Effort: 'M' }, blockedBy: [c] },
+        { op: 'add_comment', cardId: b2, text: 'Dropped the second criterion: the API is gone.' },
+      ],
+      ctx,
+    );
+    const after = applyBoardOps(b, ops, { author: ctx.author }).board;
+    const card = after.cards.find((x) => x.id === a)!;
+    expect(card.title).toBe('Add SSO (SAML)');
+    expect(card.blockedBy).toEqual([c]);
+    expect(after.cards.find((x) => x.id === b2)!.comments.map((m) => m.author)).toEqual(['agent:t']);
+  });
+
+  it('refuses a move, an add_card and a delete with reason op', () => {
+    const { b, a, ctx } = setup();
+    expect(reason(() => checkTriageOps(b, [{ op: 'move_card', cardId: a, column: 'In progress' }], ctx))).toBe('op');
+    expect(message(() => checkTriageOps(b, [{ op: 'move_card', cardId: a, column: 'In progress' }], ctx))).toMatch(/Never move a card/);
+    expect(reason(() => checkTriageOps(b, [{ op: 'add_card', title: 'Split part 2', column: 'Approved' }], ctx))).toBe('op');
+    expect(message(() => checkTriageOps(b, [{ op: 'add_card', title: 'Split part 2' }], ctx))).toMatch(/needs_person/);
+    expect(reason(() => checkTriageOps(b, [{ op: 'delete_card', cardId: a }], ctx))).toBe('op');
+    expect(reason(() => checkTriageOps(b, [{ op: 'delete_comment', cardId: a, commentId: 'm_1' }], ctx))).toBe('op');
+    expect(reason(() => checkTriageOps(b, [{ op: 'update_card', cardId: a, designs: [] }], ctx))).toBe('op');
+  });
+
+  it('refuses the board itself: columns, properties, roles, sources', () => {
+    const { b, ctx } = setup();
+    const ops: BoardOp[] = [
+      { op: 'add_column', name: 'Triaged' },
+      { op: 'delete_column', column: 'Proposed' },
+      { op: 'add_property', name: 'Risk', type: 'text' },
+      { op: 'add_option', property: 'Effort', name: 'XL' },
+      { op: 'set_roles', queue: null },
+      { op: 'set_sources', sources: [] },
+    ];
+    for (const op of ops) {
+      expect(reason(() => checkTriageOps(b, [op], ctx)), op.op).toBe('op');
+    }
+  });
+
+  it('refuses a card outside the round, even in the queue, with reason not_round', () => {
+    const { b, a, c, proposed, ctx } = setup();
+    expect(reason(() => checkTriageOps(b, [{ op: 'update_card', cardId: c, body: 'x' }], ctx))).toBe('not_round');
+    expect(message(() => checkTriageOps(b, [{ op: 'update_card', cardId: c, body: 'x' }], ctx))).toMatch(/is not in your triage round/);
+    expect(reason(() => checkTriageOps(b, [{ op: 'add_comment', cardId: proposed, text: 'hi' }], ctx))).toBe('not_round');
+    // One bad op refuses the whole batch.
+    expect(reason(() => checkTriageOps(b, [{ op: 'update_card', cardId: a, body: 'ok' }, { op: 'update_card', cardId: c, body: 'x' }], ctx))).toBe('not_round');
+    // A round the agent has not got: nothing is its own.
+    expect(reason(() => checkTriageOps(b, [{ op: 'update_card', cardId: a, body: 'x' }], { ...ctx, cardIds: [] }))).toBe('not_round');
+  });
+
+  it('refuses a round card that left the queue with reason not_queue', () => {
+    const { b, a, started, ctx } = setup();
+    expect(reason(() => checkTriageOps(b, [{ op: 'update_card', cardId: started, body: 'x' }], ctx))).toBe('not_queue');
+    expect(message(() => checkTriageOps(b, [{ op: 'update_card', cardId: started, body: 'x' }], ctx))).toMatch(/no longer in "Approved"/);
+    // A board without a queue: no card is in it.
+    expect(reason(() => checkTriageOps(b, [{ op: 'update_card', cardId: a, body: 'x' }], { ...ctx, queue: undefined }))).toBe('not_queue');
+  });
+
+  it('refuses a new option name in props with reason board, naming the options there are', () => {
+    const { b, a, ctx } = setup();
+    expect(reason(() => checkTriageOps(b, [{ op: 'update_card', cardId: a, props: { Effort: 'XL' } }], ctx))).toBe('board');
+    expect(message(() => checkTriageOps(b, [{ op: 'update_card', cardId: a, props: { Effort: 'XL' } }], ctx))).toMatch(/Effort: S, M, L/);
+  });
+});
+
+describe('TriageCardInput and the needs_person comment', () => {
+  it('takes a verdict and a note of at most 500 characters', () => {
+    expect(TRIAGE_CARD_NOTE_MAX).toBe(500);
+    expect(TriageCardInput.safeParse({ cardId: 'c_1', verdict: 'ready' }).success).toBe(true);
+    expect(TriageCardInput.safeParse({ cardId: 'c_1', verdict: 'needs_person', note: 'Too big.' }).success).toBe(true);
+    expect(TriageCardInput.safeParse({ cardId: 'c_1', verdict: 'approved' }).success).toBe(false);
+    expect(TriageCardInput.safeParse({ cardId: 'c_1', verdict: 'ready', note: 'x'.repeat(501) }).success).toBe(false);
+  });
+
+  it('puts the note on one line after a fixed lead', () => {
+    expect(triageNeedsPersonComment('Duplicates\n\nthe SSO card.')).toBe('Triage: this card needs a person before Autopilot can start it. Duplicates the SSO card.');
+    expect(triageNeedsPersonComment(undefined)).toBe('Triage: this card needs a person before Autopilot can start it.');
   });
 });

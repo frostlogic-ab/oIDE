@@ -5,10 +5,117 @@
  * `triage_card` tool. Main builds its first message (`boardTriageBrief`) from the board as it is, and sends a live
  * triage conversation the next round (`boardTriageRoundMessage`).
  */
-import { resolveRoles, type KanbanBoard } from './board.js';
+import { z } from 'zod';
+import { applyBoardOps, BoardOpError, resolveRoles, type BoardCard, type BoardOp, type KanbanBoard } from './board.js';
 
 /** The oIDE tool the triage agent gives a card its verdict with (`ready` or `needs_person`). */
 export const TRIAGE_CARD_TOOL = 'triage_card';
+
+/** A `triage_card` note is untrusted text from an agent: at most this many characters, shown as plain text. */
+export const TRIAGE_CARD_NOTE_MAX = 500;
+
+/** What the triage agent gives `triage_card`: the card of its round and its verdict (main checks the round). */
+export const TriageCardInput = z.object({
+  cardId: z.string().trim().min(1).max(64),
+  verdict: z.enum(['ready', 'needs_person']),
+  note: z.string().max(TRIAGE_CARD_NOTE_MAX).optional(),
+});
+export type TriageCardInput = z.infer<typeof TriageCardInput>;
+
+/** The oIDE comment a `needs_person` verdict adds to the card, so the person sees why on the card itself. */
+export function triageNeedsPersonComment(note: string | undefined): string {
+  const text = note?.replace(/\s+/g, ' ').trim().slice(0, TRIAGE_CARD_NOTE_MAX);
+  return `Triage: this card needs a person before Autopilot can start it.${text ? ` ${text}` : ''}`;
+}
+
+/**
+ * What a triage agent's refused `board_update` tried (telemetry `board_triage_refused`, never the text):
+ * an operation other than editing or commenting (`op`), a card outside its round (`not_round`), a card no
+ * longer in the queue (`not_queue`), the board's properties, options or columns (`board`), or a call made
+ * by one of its subagents (`subagent`).
+ */
+export const BOARD_TRIAGE_REFUSALS = ['op', 'not_round', 'not_queue', 'board', 'subagent'] as const;
+export const BoardTriageRefusal = z.enum(BOARD_TRIAGE_REFUSALS);
+export type BoardTriageRefusal = z.infer<typeof BoardTriageRefusal>;
+
+/** A triage agent's batch that oIDE refuses; `reason` says which rule it broke. */
+export class BoardTriageError extends BoardOpError {
+  // A plain field, not a constructor parameter property: `gen:schemas` loads this file with Node's
+  // strip-only TypeScript, which cannot run parameter properties.
+  readonly reason: BoardTriageRefusal;
+
+  constructor(message: string, reason: BoardTriageRefusal) {
+    super(message);
+    this.reason = reason;
+    this.name = 'BoardTriageError';
+  }
+}
+
+/** The card fields a triage agent may change (with its comments); anything else on a round card must stay. */
+const TRIAGE_EDITABLE = ['title', 'body', 'props', 'blockedBy', 'comments', 'updatedAt'] as const satisfies readonly (keyof BoardCard)[];
+
+/**
+ * Check a triage agent's batch against the board as it is (under the board's lock; ADR 0057, autopilot.md ›
+ * Triage before dispatch). Allowed: `update_card` (title, body, props with the board's existing options only,
+ * blockedBy) and `add_comment` on a card of this round (`cardIds`, main's own record of the round, never the
+ * agent's word) that is still in the queue column (`queue`: its id). Everything else is refused with a
+ * `BoardTriageError` the agent can act on: moves, adds, deletes, designs, columns, properties, roles, sources,
+ * new options, and any card outside the round. The batch is also applied to a copy and compared with the
+ * board, so an operation that changes more than it says is refused too. Returns the batch unchanged.
+ */
+export function checkTriageOps(board: KanbanBoard, ops: readonly BoardOp[], ctx: { author: string; cardIds: readonly string[]; queue: string | undefined }): BoardOp[] {
+  const { queue } = ctx;
+  const queueName = board.columns.find((c) => c.id === queue)?.name;
+  const where = queueName ? `"${queueName}"` : 'the queue';
+  const round = new Set(ctx.cardIds);
+  const allowed = 'As the triage agent you only edit the cards of your round (update_card: title, body, props, blockedBy) and comment on them (add_comment)';
+  const mine = (cardId: string): void => {
+    const card = board.cards.find((c) => c.id === cardId);
+    if (!round.has(cardId)) {
+      throw new BoardTriageError(`${card ? `"${card.title}" (card ${cardId})` : `Card ${cardId}`} is not in your triage round. Change only the cards of your round: ${round.size ? [...round].join(', ') : 'you have none right now'}.`, 'not_round');
+    }
+    if (!queue || card?.column !== queue) {
+      throw new BoardTriageError(`${card ? `"${card.title}"` : `Card ${cardId}`} is no longer in ${where}: it left triage (a person or Autopilot moved it). Leave it as it is and carry on with the other cards.`, 'not_queue');
+    }
+  };
+  for (const op of ops) {
+    switch (op.op) {
+      case 'update_card':
+        if (op.designs !== undefined) throw new BoardTriageError(`${allowed}. Linked designs are the person's: leave designs out of update_card.`, 'op');
+        mine(op.cardId);
+        break;
+      case 'add_comment':
+        mine(op.cardId);
+        break;
+      default: {
+        const tail = op.op === 'move_card' ? ' Never move a card: a person approved it where it is, and Autopilot starts it after your verdict.' : op.op === 'add_card' ? ' To split a card that is too big, give it the verdict needs_person and say how in the note.' : '';
+        throw new BoardTriageError(`${allowed}; ${op.op} is not allowed.${tail}`, 'op');
+      }
+    }
+  }
+  // The batch as applied: only the round's cards may differ, in the fields triage may change.
+  const after = applyBoardOps(board, ops, { author: ctx.author }).board;
+  const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+  if (!same(after.properties, board.properties)) {
+    const selects = board.properties.filter((p) => p.options?.length).map((p) => `${p.name}: ${p.options!.map((o) => o.name).join(', ')}`);
+    throw new BoardTriageError(`Triage does not change the board's properties or add options. Use the options there are${selects.length ? ` (${selects.join(' · ')})` : ''}.`, 'board');
+  }
+  if (!same(after.columns, board.columns) || !same(after.roles, board.roles) || !same(after.sources, board.sources)) {
+    throw new BoardTriageError('Triage does not change the board itself (columns, roles, sources): only the cards of your round.', 'board');
+  }
+  const fixed = (c: BoardCard | undefined) => {
+    if (!c) return null;
+    const rest: Partial<BoardCard> = { ...c };
+    for (const k of TRIAGE_EDITABLE) delete rest[k];
+    return rest;
+  };
+  if (!same(after.cards.map((c) => c.id), board.cards.map((c) => c.id))) throw new BoardTriageError(`${allowed}: never add, delete or reorder cards.`, 'op');
+  for (const c of board.cards) {
+    const now = after.cards.find((x) => x.id === c.id);
+    if (round.has(c.id) ? !same(fixed(now), fixed(c)) : !same(now, c)) throw new BoardTriageError(`${allowed}. Nothing else on the board may change.`, round.has(c.id) ? 'op' : 'not_round');
+  }
+  return [...ops];
+}
 
 /** A triage agent's title: "Triage: <n> approved cards". */
 export function boardTriageTitle(cards: number): string {
