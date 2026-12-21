@@ -20,10 +20,12 @@ export interface VoiceOutView {
   model: VoiceOutModelStatus | null;
   /** A line was not spoken for lack of the Kokoro model: the orchestrator panel offers the download. */
   needsModel: boolean;
+  /** Not now on that offer: it is not offered again this session (voice setup asked first, this was the once-more). */
+  declined: boolean;
   error: string | null;
 }
 
-export const useVoiceOut = create<VoiceOutView>()(() => ({ speaking: false, model: null, needsModel: false, error: null }));
+export const useVoiceOut = create<VoiceOutView>()(() => ({ speaking: false, model: null, needsModel: false, declined: false, error: null }));
 
 /** What the controller needs of Web Audio (a fake in tests). */
 export interface AudioOut {
@@ -127,7 +129,7 @@ export class VoiceOutController {
         useVoiceOut.setState({ model: e.status, ...(e.status.installed ? { needsModel: false } : {}) });
         return;
       case 'needs-model':
-        useVoiceOut.setState({ model: e.status, needsModel: true });
+        useVoiceOut.setState({ model: e.status, needsModel: !useVoiceOut.getState().declined });
         return;
       case 'error':
         useVoiceOut.setState({ error: e.message });
@@ -177,7 +179,7 @@ export class VoiceOutController {
   }
 
   dismissModelPrompt(): void {
-    useVoiceOut.setState({ needsModel: false });
+    useVoiceOut.setState({ needsModel: false, declined: true });
   }
 
   dispose(): void {

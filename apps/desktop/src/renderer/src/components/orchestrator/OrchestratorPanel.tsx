@@ -9,6 +9,7 @@
  * - A text box: the first message starts it when it is off (main's `orchestrator.send`).
  * - Stop interrupts the running turn, as does Esc twice.
  * - Show me / In the background: drive or background for the next request only.
+ * - Voice setup: once it is on with local voice and a model missing, the one offer to download both (`VoiceSetupLine`).
  */
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { Button, Icon, IconButton, SegmentedControl, Spinner, cn } from '@oide/ui';
@@ -20,6 +21,7 @@ import { openUiRequest } from '../../lib/uiOpen';
 import { trackOrchestratorPanel } from '../../lib/telemetry';
 import { transcriptLines, type TranscriptLine } from './transcript';
 import { PlanStepper } from './PlanStepper';
+import { VoiceSetupHost } from './VoiceSetupLine';
 import { useRealtimeVoice } from '../../lib/voice/realtimeVoice';
 
 /** Events of its transcript loaded when the panel opens (newest). */
@@ -168,6 +170,8 @@ export function OrchestratorPanel({ variant }: { variant: 'popover' | 'sidebar' 
       </ol>
 
       <div className="shrink-0 border-t border-line p-3 flex flex-col gap-2">
+        {/* Turned on (or started by the first message): the one voice setup offer, its progress and "Voice is ready". */}
+        <VoiceSetupHost offer={state !== 'off'} />
         <div className="flex items-center gap-2">
           <SegmentedControl
             label="Next request"

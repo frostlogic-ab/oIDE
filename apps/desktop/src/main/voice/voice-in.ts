@@ -69,8 +69,15 @@ export function latencyBucket(msTaken: number): LatencyBucket {
 export interface VoiceInDeps {
   /** Settings › Orchestrator. */
   settings(): OrchestratorSettings;
-  /** The model of Settings › Orchestrator is downloaded; its files. */
-  model: { isInstalled(id: OrchestratorSettings['sttModel']): Promise<boolean>; paths(id: OrchestratorSettings['sttModel']): SttModelPaths };
+  /**
+   * The model of Settings › Orchestrator is downloaded; its files; and its download under way, if any (a push or a tap
+   * during it is kept and sent once the model is ready).
+   */
+  model: {
+    isInstalled(id: OrchestratorSettings['sttModel']): Promise<boolean>;
+    paths(id: OrchestratorSettings['sttModel']): SttModelPaths;
+    downloading?(id: OrchestratorSettings['sttModel']): Promise<void> | undefined;
+  };
   /** The engine with this model loaded (the speech helper process). */
   transcriber(paths: SttModelPaths): Promise<Transcriber>;
   /** `orchestrator.send(text, 'voice')`. */
@@ -139,6 +146,11 @@ class Session {
   cloudEnding = false;
   /** The wake word and the request came in one breath: transcribe here, hand the words to this provider as text. */
   ask: OrchestratorRealtimeProvider | undefined;
+  /**
+   * Opened while the speech model downloads (voice setup): no partial transcripts, and the utterance is kept until the
+   * model is ready, then transcribed and sent.
+   */
+  waitingForModel = false;
 
   constructor(
     readonly id: string,
@@ -201,9 +213,19 @@ export class VoiceInService {
     const o = this.d.settings();
     // A push or a tap talks to the cloud voice when one is chosen and available; the wake word is spotted locally.
     const cloud = trigger === 'wake' ? undefined : this.d.realtime?.provider();
-    if (!cloud && !(await this.d.model.isInstalled(o.sttModel))) throw new IpcError('Download the speech model first.', 'needs_model');
+    // The model is downloading (voice setup): a push or a tap is kept and sent once it is ready, with no second press.
+    let download: Promise<void> | undefined;
+    if (!cloud && !(await this.d.model.isInstalled(o.sttModel))) {
+      download = trigger === 'wake' ? undefined : this.d.model.downloading?.(o.sttModel);
+      if (!download) throw new IpcError('Download the speech model first.', 'needs_model');
+    }
     for (const s of [...this.sessions.values()]) this.drop(s, 'replaced');
-    const s = new Session(`v${(this.nextId++).toString(36)}`, trigger, cloud ? undefined : this.engine());
+    const s = new Session(`v${(this.nextId++).toString(36)}`, trigger, cloud ? undefined : download ? this.engineAfter(download) : this.engine());
+    if (download) {
+      s.waitingForModel = true;
+      const ready = () => (s.waitingForModel = false);
+      download.then(ready, ready);
+    }
     this.sessions.set(s.id, s);
     this.d.listening?.(true);
     this.state(s, s.phase === 'spotting' ? 'spotting' : 'listening');
@@ -240,9 +262,23 @@ export class VoiceInService {
       if (!s.cloudEnding) this.endCloud(s, cancel);
       return;
     }
-    if (!cancel && s.phase === 'listening' && s.heard && !s.done) await this.finish(s, false);
-    else if (cancel && s.phase === 'listening' && s.heard && !s.done) this.d.track?.({ trigger: s.trigger, outcome: 'cancelled', early: false, latency: '<300ms' });
+    if (!cancel && s.phase === 'listening' && s.heard && !s.done) {
+      const sent = this.finish(s, false);
+      // Kept for the speech model (voice setup): the session ends now, its utterance is sent once the model is ready.
+      if (!s.waitingForModel) await sent;
+      else void sent;
+    } else if (cancel && s.phase === 'listening' && s.heard && !s.done) this.d.track?.({ trigger: s.trigger, outcome: 'cancelled', early: false, latency: '<300ms' });
     this.drop(s, 'ended');
+  }
+
+  /**
+   * Load the speech model ahead of the first utterance (voice setup finished), so the first press is not slowed by
+   * it. Local voice only, and only once the model is on this computer.
+   */
+  async prewarm(): Promise<void> {
+    const o = this.d.settings();
+    if (o.voiceMode !== 'local' || (this.d.available && !this.d.available()) || !(await this.d.model.isInstalled(o.sttModel))) return;
+    await this.engine().catch((err: unknown) => this.d.log?.('speech prewarm failed', (err as Error).message));
   }
 
   /** Quit: every session ends without sending. */
@@ -398,6 +434,12 @@ export class VoiceInService {
     const heard = s.heard;
     const started = this.d.now?.() ?? Date.now();
     this.state(s, 'transcribing');
+    if (s.waitingForModel && heard) {
+      // The speech model is still downloading: keep this utterance and send it once it is ready. The microphone
+      // closes now (a tap, or the key let go); only this utterance's audio is kept, in memory.
+      this.d.emit({ kind: 'waiting', sessionId: s.id });
+      if (s.trigger !== 'push' || s.closing) this.drop(s, 'ended');
+    }
     let outcome: VoiceOutcome = 'empty';
     try {
       const raw = text ?? (heard ? await this.decode(s, audio, false) : '');
@@ -449,7 +491,7 @@ export class VoiceInService {
 
   /** Decode in order; `optional` decodes (partials, wake checks) are skipped when one is already running. */
   private decode(s: Session, audio: Float32Array, optional: boolean): Promise<string> {
-    if (optional && this.busy) return Promise.resolve('');
+    if (optional && (this.busy || s.waitingForModel)) return Promise.resolve('');
     const run = async () => {
       this.busy = true;
       try {
@@ -495,6 +537,18 @@ export class VoiceInService {
     const o = this.d.settings();
     const engine = this.d.transcriber(this.d.model.paths(o.sttModel));
     // A failed load is reported once, when the session first needs the engine.
+    engine.catch(() => undefined);
+    return engine;
+  }
+
+  /** The engine once the download under way has installed the model (a failed download fails the utterance). */
+  private engineAfter(download: Promise<void>): Promise<Transcriber> {
+    const engine = download.then(
+      () => this.engine(),
+      (err: unknown) => {
+        throw new Error(`The speech model did not download: ${String((err as Error)?.message ?? err).slice(0, 300)}`);
+      },
+    );
     engine.catch(() => undefined);
     return engine;
   }

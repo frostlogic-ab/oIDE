@@ -33,6 +33,13 @@ export interface VoiceInView {
   model: VoiceModelStatus | null;
   /** A press found no speech model on this computer: the pill offers the download. */
   needsModel: boolean;
+  /**
+   * Not now on that offer: it is not offered again this session (voice setup asked first, this was the once-more).
+   * A later press says where to set voice up instead.
+   */
+  declined: boolean;
+  /** What was said is kept while the speech model downloads (voice setup); it is sent once the model is ready. */
+  waiting: boolean;
   error: string | null;
 }
 
@@ -43,8 +50,13 @@ export const useVoiceIn = create<VoiceInView>()(() => ({
   level: 0,
   model: null,
   needsModel: false,
+  declined: false,
+  waiting: false,
   error: null,
 }));
+
+/** A press after the person said Not now to both offers: no third offer, only where to set voice up. */
+export const VOICE_NOT_SET_UP = 'Voice is not set up. Set it up in Settings › Orchestrator; typing works now.';
 
 type Bridge = Pick<OideBridge, 'invoke' | 'on'>;
 
@@ -180,7 +192,7 @@ export class VoiceInController {
   }
 
   dismissModelPrompt(): void {
-    useVoiceIn.setState({ needsModel: false });
+    useVoiceIn.setState({ needsModel: false, declined: true });
   }
 
   /** Open or close the wake word's always-open session to match settings (on settings change). */
@@ -209,9 +221,10 @@ export class VoiceInController {
     const o = this.d.settings();
     if (!o?.enabled) return;
     const model = useVoiceIn.getState().model;
-    // A push or a tap with a cloud voice needs no local model (main falls back to it, and says so, if it must).
-    if (model && !model.installed && (trigger === 'wake' || o.voiceMode === 'local')) {
-      if (trigger !== 'wake') useVoiceIn.setState({ needsModel: true });
+    // A push or a tap with a cloud voice needs no local model (main falls back to it, and says so, if it must). While
+    // the model downloads (voice setup), a push or a tap is kept by main and sent once it is ready.
+    if (model && !model.installed && (trigger === 'wake' || o.voiceMode === 'local') && !(trigger !== 'wake' && model.download)) {
+      if (trigger !== 'wake') this.offerModel();
       return;
     }
     // One session at a time: a push takes over from the wake word's session (same microphone).
@@ -237,10 +250,16 @@ export class VoiceInController {
     } catch (err) {
       if (this.session === s) this.session = undefined;
       const message = String((err as Error)?.message ?? err);
-      if (message.startsWith('[needs_model]')) useVoiceIn.setState({ needsModel: true });
+      if (message.startsWith('[needs_model]')) this.offerModel();
       else useVoiceIn.setState({ error: micError(message) });
       if (!this.session) this.closeMic();
     }
+  }
+
+  /** The first-use offer of the speech model, once a session: after Not now, only where to set voice up. */
+  private offerModel(): void {
+    if (useVoiceIn.getState().declined) useVoiceIn.setState({ error: VOICE_NOT_SET_UP });
+    else useVoiceIn.setState({ needsModel: true });
   }
 
   /** End the session (sending what was heard unless `cancel`); with the wake word on, go back to its session. */
@@ -313,6 +332,11 @@ export class VoiceInController {
         return;
       case 'final':
         if (s || e.sent) useVoiceIn.setState({ last: { text: e.text, sent: e.sent }, partial: '' });
+        useVoiceIn.setState({ waiting: false });
+        return;
+      case 'waiting':
+        // Kept for the speech model: the pill says it goes out once the model is ready (no second press).
+        if (s?.id === e.sessionId || !s) useVoiceIn.setState({ waiting: true, partial: '' });
         return;
       case 'model':
         useVoiceIn.setState({ model: e.status, ...(e.status.error ? { error: e.status.error } : {}) });
@@ -333,7 +357,7 @@ export class VoiceInController {
         this.toggle();
         return;
       case 'error':
-        if (s) useVoiceIn.setState({ error: e.message });
+        if (s || useVoiceIn.getState().waiting) useVoiceIn.setState({ error: e.message, waiting: false });
         return;
       case 'speech':
         return;

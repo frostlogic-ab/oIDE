@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { Settings, type OideBridge, type OrchestratorStatus, type UiSettingsSection } from '@oide/protocol';
+import { KOKORO_MODEL, STT_MODELS, Settings, formatModelSize, type OideBridge, type OrchestratorStatus, type UiSettingsSection, type VoiceSetupStatus } from '@oide/protocol';
+import { useVoiceSetup } from '../../lib/voice/voiceSetup';
 import { installFallbackBridge } from '../../lib/bridge';
 import { useOrchestrator } from '../../stores/orchestrator';
 import { useRouter } from '../../stores/router';
@@ -21,8 +22,25 @@ function deepMerge(base: unknown, patch: unknown): unknown {
   return out;
 }
 
+/** The settings store's own update (a test below swaps it for a spy). */
+const realUpdate = useSettings.getState().update;
 let current: Settings;
 let keys: OrchestratorStatus['realtimeKeys'];
+/** Which models are on this computer (voice setup): speech models by id, and the Kokoro voice. */
+let have: { stt: Set<string>; tts: boolean };
+function setupStatus(): VoiceSetupStatus {
+  const id = current.orchestrator.sttModel;
+  const sttIn = have.stt.has(id);
+  const local = current.orchestrator.voiceMode === 'local';
+  return {
+    available: true,
+    offer: local && (!sttIn || !have.tts),
+    stt: { model: id, label: STT_MODELS[id].label, bytes: STT_MODELS[id].bytes, installed: sttIn },
+    tts: { model: 'kokoro-v1', label: KOKORO_MODEL.label, bytes: KOKORO_MODEL.bytes, installed: have.tts },
+    bytes: (sttIn ? 0 : STT_MODELS[id].bytes) + (have.tts ? 0 : KOKORO_MODEL.bytes),
+    ready: false,
+  };
+}
 const status = (state: OrchestratorStatus['state']): OrchestratorStatus => ({ state, voiceMode: current.orchestrator.voiceMode, presentation: current.orchestrator.presentation, realtimeKeys: { ...keys } });
 
 const invoke = vi.fn(async (command: string, input: unknown): Promise<unknown> => {
@@ -40,6 +58,17 @@ const invoke = vi.fn(async (command: string, input: unknown): Promise<unknown> =
       return status('idle');
     case 'orchestrator.stop':
       return status('off');
+    case 'voiceSetup.status':
+      return setupStatus();
+    case 'voice.downloadModel':
+    case 'voiceOut.downloadModel':
+      return {};
+    case 'voice.removeModel':
+      have.stt.delete(current.orchestrator.sttModel);
+      return {};
+    case 'voiceOut.removeModel':
+      have.tts = false;
+      return {};
     case 'orchestrator.setRealtimeKey': {
       const { provider, key } = input as { provider: keyof typeof keys; key: string | null };
       keys = { ...keys, [provider]: key !== null };
@@ -69,6 +98,8 @@ beforeEach(() => {
   installFallbackBridge(bridge);
   invoke.mockClear();
   keys = { 'openai-realtime': false, 'gemini-live': false };
+  have = { stt: new Set(), tts: false };
+  useVoiceSetup.setState({ status: null });
   useOrchestrator.setState({ status: null });
   seed();
 });
@@ -256,5 +287,63 @@ describe('Settings › Orchestrator', () => {
     expect(toggle.getAttribute('aria-checked')).toBe('true');
     fireEvent.click(toggle);
     expect(update).toHaveBeenCalledWith({ orchestrator: { announceEvents: false } });
+  });
+});
+
+describe('Settings › Orchestrator › voice setup', () => {
+  // "renders on its own" above swaps the store's update for a spy: these save through the bridge again.
+  beforeEach(() => useSettings.setState({ update: realUpdate }));
+
+  it('on, with local voice and both models missing: the one offer under the switch, sized from the model tables', async () => {
+    seed({ enabled: true });
+    await open();
+    const offer = await screen.findByRole('group', { name: 'Set up voice' });
+    expect(offer.textContent).toContain(`Set up voice: speech recognition and speech, about ${formatModelSize(STT_MODELS['whisper-base'].bytes + KOKORO_MODEL.bytes)}, downloaded once.`);
+    expect(calls('voiceSetup.start')).toEqual([]);
+  });
+
+  it('off: no offer, but each model still shows Not downloaded · Download (size)', async () => {
+    seed({ enabled: false });
+    await open();
+    await waitFor(() => expect(useVoiceSetup.getState().status).not.toBeNull());
+    expect(screen.queryByRole('group', { name: 'Set up voice' })).toBeNull();
+    expect(screen.getByRole('button', { name: `Download the Whisper base (${formatModelSize(STT_MODELS['whisper-base'].bytes)})` }).textContent).toBe(`Download (${formatModelSize(STT_MODELS['whisper-base'].bytes)})`);
+    fireEvent.click(screen.getByRole('button', { name: `Download the ${KOKORO_MODEL.label} (${formatModelSize(KOKORO_MODEL.bytes)})` }));
+    await waitFor(() => expect(calls('voiceOut.downloadModel')).toEqual([{ source: 'settings' }]));
+  });
+
+  it('Downloaded with Remove under Listening and Speaking; Remove frees the space', async () => {
+    have = { stt: new Set(['whisper-base']), tts: true };
+    seed({ enabled: true });
+    await open();
+    await waitFor(() => expect(screen.getAllByText('Downloaded')).toHaveLength(2));
+    expect(screen.queryByRole('group', { name: 'Set up voice' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: `Remove the Whisper base (${formatModelSize(STT_MODELS['whisper-base'].bytes)})` }));
+    await waitFor(() => expect(calls('voice.removeModel')).toHaveLength(1));
+    await screen.findByRole('button', { name: `Download the Whisper base (${formatModelSize(STT_MODELS['whisper-base'].bytes)})` });
+    expect(screen.getAllByText('Downloaded')).toHaveLength(1);
+  });
+
+  it('choosing a speech model size that is not downloaded offers its download right there', async () => {
+    have = { stt: new Set(['whisper-base']), tts: true };
+    seed({ enabled: true });
+    await open();
+    await waitFor(() => expect(screen.getAllByText('Downloaded')).toHaveLength(2));
+    fireEvent.change(screen.getByRole('combobox', { name: 'Speech model' }), { target: { value: 'whisper-small' } });
+    await waitFor(() => expect(patches().at(-1)).toEqual({ sttModel: 'whisper-small' }));
+    const size = formatModelSize(STT_MODELS['whisper-small'].bytes);
+    const download = await screen.findByRole('button', { name: `Download the Whisper small (${size})` });
+    fireEvent.click(download);
+    await waitFor(() => expect(calls('voice.downloadModel')).toEqual([{ source: 'settings' }]));
+  });
+
+  it('a cloud voice mode shows neither the offer nor the model rows', async () => {
+    keys = { 'openai-realtime': true, 'gemini-live': false };
+    seed({ enabled: true, voiceMode: 'openai-realtime' });
+    await open();
+    await waitFor(() => expect(useVoiceSetup.getState().status).not.toBeNull());
+    expect(screen.queryByRole('group', { name: 'Set up voice' })).toBeNull();
+    expect(screen.queryByText('Speech model on this computer')).toBeNull();
+    expect(screen.queryByText('Voice model on this computer')).toBeNull();
   });
 });

@@ -24,6 +24,7 @@ import { connectArtifactOpenRequests, openArtifactAgent } from '../screens/Artif
 import { connectVideoTakeToasts } from '../screens/Artifacts/exportDesign';
 import { connectUiOpenRequests } from './uiOpen';
 import { connectOrchestrator } from '../stores/orchestrator';
+import { connectVoiceSetup } from './voice/voiceSetup';
 
 /**
  * Dev only (Vite HMR). A hot update that re-runs a store module (an edit to it or to anything it
@@ -123,6 +124,8 @@ export function startStores(): () => void {
     connectUiOpenRequests(),
     // The orchestrator's top bar button and panel (ADR 0059): its status, countdowns and drive state.
     connectOrchestrator(),
+    // Voice setup: the one offer of both on-device models and its progress line (wiki voice-in.md).
+    connectVoiceSetup(),
     connectKeybindings(),
     connectUsage(() => Promise.all([quiet(useCli.getState().refreshUsage()), quiet(useAccounts.getState().refresh())])),
     // A needs-permission toast goes as soon as its prompt is answered (here, on the tile, or in Focus).

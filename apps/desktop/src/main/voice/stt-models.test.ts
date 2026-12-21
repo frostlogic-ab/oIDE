@@ -62,7 +62,7 @@ describe('SttModelStore', () => {
     expect(statuses.some((st) => st.download && st.download.received > 0)).toBe(true);
     expect(statuses[statuses.length - 1]).toMatchObject({ installed: true });
     expect(statuses[statuses.length - 1]!.download).toBeUndefined();
-    expect(track).toHaveBeenCalledWith({ model: 'whisper-tiny', outcome: 'done' });
+    expect(track).toHaveBeenCalledWith({ model: 'whisper-tiny', outcome: 'done', source: 'prompt' });
     expect(s.paths('whisper-tiny').encoder).toBe(join(dir, 'whisper-tiny', 'tiny-encoder.int8.onnx'));
   });
 
@@ -73,7 +73,7 @@ describe('SttModelStore', () => {
     expect(await s.isInstalled('whisper-tiny')).toBe(false);
     expect(readdirSync(join(dir, 'whisper-tiny')).some((n) => n.endsWith('.part'))).toBe(false);
     expect(statuses[statuses.length - 1]!.error).toMatch(/did not download/);
-    expect(track).toHaveBeenCalledWith({ model: 'whisper-tiny', outcome: 'failed' });
+    expect(track).toHaveBeenCalledWith({ model: 'whisper-tiny', outcome: 'failed', source: 'prompt' });
   });
 
   it('cancel stops it and removes the partial files', async () => {
@@ -86,6 +86,26 @@ describe('SttModelStore', () => {
     release();
     await p;
     expect(await s.isInstalled('whisper-tiny')).toBe(false);
-    expect(track).toHaveBeenCalledWith({ model: 'whisper-tiny', outcome: 'cancelled' });
+    expect(track).toHaveBeenCalledWith({ model: 'whisper-tiny', outcome: 'cancelled', source: 'prompt' });
+  });
+
+  it('remove deletes the model to free the space; it is refused while that model downloads', async () => {
+    const contents = useSmallModel();
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const { s, dir, statuses, track } = store(fakeHub(contents, { delayFirst: gate }) as never);
+    const p = s.download('whisper-tiny', 'settings');
+    expect(s.downloading('whisper-tiny')).toBe(p);
+    expect(s.downloading('whisper-base')).toBeUndefined();
+    await expect(s.remove('whisper-tiny')).rejects.toThrow(/downloading/);
+    release();
+    await p;
+    expect(track).toHaveBeenCalledWith({ model: 'whisper-tiny', outcome: 'done', source: 'settings' });
+    expect(s.downloading('whisper-tiny')).toBeUndefined();
+    expect(await s.isInstalled('whisper-tiny')).toBe(true);
+    await s.remove('whisper-tiny');
+    expect(await s.isInstalled('whisper-tiny')).toBe(false);
+    expect(readdirSync(dir)).not.toContain('whisper-tiny');
+    expect(statuses[statuses.length - 1]).toMatchObject({ model: 'whisper-tiny', installed: false });
   });
 });

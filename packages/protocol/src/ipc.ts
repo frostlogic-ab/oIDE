@@ -41,6 +41,7 @@ import { VoiceAudioInput, VoiceCloseInput, VoiceEvent, VoiceOpenInput, VoiceOpen
 // The cloud realtime voice (ADR 0059 Decision 10). Its own line, so the lists above merge cleanly.
 import { RealtimeVoiceEvent } from './realtime-voice.js';
 import { VoiceOutEvent, VoiceOutPlayedInput, VoiceOutStatus } from './voice-out.js';
+import { VoiceModelDownloadInput, VoiceSetupDismissInput, VoiceSetupEvent, VoiceSetupStatus } from './voice-setup.js';
 import { ProjectScript } from './scripts.js';
 import {
   LspAt,
@@ -1714,9 +1715,11 @@ export const Commands = {
   /** The speech model of Settings › Orchestrator: installed, its size, a download under way. */
   'voice.status': cmd(Void, VoiceStatus),
   /** Download the speech model of Settings › Orchestrator (once; progress on `voice.event`). */
-  'voice.downloadModel': cmd(Void, VoiceStatus),
+  'voice.downloadModel': cmd(VoiceModelDownloadInput, VoiceStatus),
   /** Stop a download under way; the partial files are removed. */
   'voice.cancelDownload': cmd(Void, VoiceStatus),
+  /** Delete the speech model of Settings › Orchestrator from this computer (Settings › Orchestrator › Remove). */
+  'voice.removeModel': cmd(Void, VoiceStatus),
   /** Start a voice session (push-to-talk held or tapped, or the wake word's always-open microphone). */
   'voice.open': cmd(VoiceOpenInput, VoiceOpenOutput),
   /** One chunk of the session's microphone stream (16 kHz mono 16-bit). Never stored. */
@@ -1729,13 +1732,24 @@ export const Commands = {
   /** The Kokoro model (installed, its size, a download under way) and whether a line is being spoken. */
   'voiceOut.status': cmd(Void, VoiceOutStatus),
   /** Download the Kokoro model (once; progress on `voiceOut.event`). */
-  'voiceOut.downloadModel': cmd(Void, VoiceOutStatus),
+  'voiceOut.downloadModel': cmd(VoiceModelDownloadInput, VoiceOutStatus),
   /** Stop a download under way; the partial files are removed. */
   'voiceOut.cancelDownload': cmd(Void, VoiceOutStatus),
+  /** Delete the Kokoro model from this computer (Settings › Orchestrator › Remove). */
+  'voiceOut.removeModel': cmd(Void, VoiceOutStatus),
   /** The window finished (or stopped) playing a spoken line. */
   'voiceOut.played': cmd(VoiceOutPlayedInput, Ok),
   /** Stop speaking now (the turn goes on). */
   'voiceOut.stop': cmd(Void, Ok),
+  // Voice setup (wiki voice-in.md › Setting up voice): one offer that downloads both on-device models. Desktop only.
+  /** Both models, whether to offer the setup, and a setup under way. */
+  'voiceSetup.status': cmd(Void, VoiceSetupStatus),
+  /** Set up (or Retry): download the missing models one after the other (progress on `voiceSetup.event`). */
+  'voiceSetup.start': cmd(Void, VoiceSetupStatus),
+  /** Stop the setup; the partial files are removed. */
+  'voiceSetup.cancel': cmd(Void, VoiceSetupStatus),
+  /** Not now (no offer again this session), or close the ready or error line. */
+  'voiceSetup.dismiss': cmd(VoiceSetupDismissInput, VoiceSetupStatus),
   /** Stop speaking and interrupt the orchestrator's running turn (Esc twice, or its Stop button). */
   'orchestrator.interrupt': cmd(z.object({ by: z.enum(['esc', 'button']) }).strict(), Ok),
   /**
@@ -1855,6 +1869,8 @@ export const Events = {
   'realtime.event': RealtimeVoiceEvent,
   /** Voice out (ADR 0061): spoken audio, stop, the "heard you" earcon and the Kokoro model download. To the window used last. */
   'voiceOut.event': VoiceOutEvent,
+  /** Voice setup: both models' state and the setup's combined progress. To every window. */
+  'voiceSetup.event': VoiceSetupEvent,
 } as const;
 
 export type EventName = keyof typeof Events;

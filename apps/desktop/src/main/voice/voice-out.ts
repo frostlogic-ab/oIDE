@@ -35,7 +35,13 @@ export type NotSpoken = 'no-voice' | 'cloud-voice' | 'unavailable' | 'needs-mode
 
 export interface VoiceOutDeps {
   settings(): OrchestratorSettings;
-  model: { isInstalled(): Promise<boolean>; paths(): KokoroPaths; status(): Promise<VoiceOutModelStatus> };
+  model: {
+    isInstalled(): Promise<boolean>;
+    paths(): KokoroPaths;
+    status(): Promise<VoiceOutModelStatus>;
+    /** The download under way (voice setup), if any: a reply that comes meanwhile is spoken when it ends. */
+    downloading?(): Promise<void> | undefined;
+  };
   /** The voice helper with Kokoro loaded for this accent. */
   synthesizer(paths: KokoroPaths, accent: LexiconAccent): Promise<Synthesizer>;
   /** `voiceOut.event` to the window the person used last. */
@@ -70,6 +76,10 @@ export class VoiceOutService {
   private pumping = false;
   private nextId = 1;
   private disposed = false;
+  /** Bumped when a new turn starts (`turnStarted`): a reply held for the model is spoken only if none did. */
+  private turn = 0;
+  /** A reply that came while the Kokoro model downloaded: spoken when it is ready, unless a newer turn started. */
+  private held: { words: string; turn: number } | undefined;
 
   constructor(private readonly d: VoiceOutDeps) {}
 
@@ -92,7 +102,8 @@ export class VoiceOutService {
     if (why === 'cloud-voice' && this.d.relay?.(text)) return { spoken: true };
     if (why) return { spoken: false, reason: why };
     if (!(await this.d.model.isInstalled())) {
-      await this.offerModel('say');
+      // While it downloads (voice setup) the progress line is already showing: no second offer.
+      if (!this.d.model.downloading?.()) await this.offerModel('say');
       return { spoken: false, reason: 'needs-model' };
     }
     this.enqueue(text, 'say');
@@ -104,8 +115,25 @@ export class VoiceOutService {
     if (!this.d.settings().speakReplies || this.notSpoken()) return;
     const words = firstSentences(text, REPLY_SENTENCES);
     if (!words) return;
-    if (!(await this.d.model.isInstalled())) return void (await this.offerModel('reply'));
+    if (!(await this.d.model.isInstalled())) {
+      const download = this.d.model.downloading?.();
+      if (!download) return void (await this.offerModel('reply'));
+      // The model is downloading (voice setup): this reply is spoken once it is ready, if no newer turn started.
+      const held = { words, turn: this.turn };
+      this.held = held;
+      download.then(
+        () => this.speakHeld(held),
+        () => this.held === held && (this.held = undefined),
+      );
+      return;
+    }
     this.enqueue(words, 'reply');
+  }
+
+  /** The orchestrator started a new turn: a reply still held for the model is no longer the latest one. */
+  turnStarted(): void {
+    this.turn++;
+    this.held = undefined;
   }
 
   /** A voice request reached the orchestrator: the window plays its short "heard you" earcon. */
@@ -123,6 +151,7 @@ export class VoiceOutService {
   stop(reason: VoiceOutStopReason): boolean {
     const was = this.speaking;
     this.gen++;
+    this.held = undefined;
     // The line being made may already be playing its first sentences: count it once.
     const dropped = new Set([...this.queue, ...(this.current ? [this.current] : []), ...this.playing.values()]);
     this.queue = [];
@@ -153,6 +182,7 @@ export class VoiceOutService {
   dispose(): void {
     this.disposed = true;
     this.gen++;
+    this.held = undefined;
     this.queue = [];
     this.current = undefined;
     this.playing.clear();
@@ -167,6 +197,13 @@ export class VoiceOutService {
     if (o.voiceMode !== 'local') return 'cloud-voice';
     if (!o.voice) return 'no-voice';
     return undefined;
+  }
+
+  private speakHeld(held: { words: string; turn: number }): void {
+    if (this.held !== held) return;
+    this.held = undefined;
+    if (held.turn !== this.turn || this.notSpoken() || !this.d.settings().speakReplies) return;
+    this.enqueue(held.words, 'reply');
   }
 
   private async offerModel(source: VoiceOutSource): Promise<void> {

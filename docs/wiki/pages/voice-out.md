@@ -43,7 +43,11 @@ Main sends `voiceOut.event` to the window the person used last (`emitActive`), s
 Kokoro-82M v1.0 (hexgrad, Apache-2.0) as sherpa-onnx's int8 export `csukuangfj/kokoro-int8-multi-lang-v1_0`
 (Apache-2.0), pinned to revision `57adb37f…`: `model.int8.onnx` (114 MB), `voices.bin` (28 MB, 54 voices),
 `tokens.txt`, `lexicon-us-en.txt` and `lexicon-gb-en.txt` (6 MB each): about 155 MB, downloaded once on the person's
-click. The catalogue voices map to the model's own `speaker2id` (`af_heart` 3, `af_bella` 2, `af_nicole` 6,
+click: with the speech model by the one voice setup offer when the orchestrator is turned on
+([voice in › Setting up voice](voice-in.md#setting-up-voice)), from Settings › Orchestrator › Voice model on this computer
+(Download, Remove), or by the offer on the first line that could not be spoken. A reply that comes while it downloads
+is not offered again: it is held and its first two sentences are spoken once the model is in, unless a newer turn
+started (`turnStarted`, from the orchestrator service) or speech was stopped. A `say` line meanwhile is not spoken. The catalogue voices map to the model's own `speaker2id` (`af_heart` 3, `af_bella` 2, `af_nicole` 6,
 `am_michael` 16, `am_fenrir` 14, `am_puck` 18, `bf_emma` 21, `bf_isabella` 22, `bm_george` 26, `bm_fable` 25). An
 American voice reads with the US lexicon, a British one with the GB lexicon.
 
@@ -73,7 +77,8 @@ A stop drops every waiting line and the one being made; audio made after the sto
 | Command / event | Input → output |
 | --- | --- |
 | `voiceOut.status` | none → `VoiceOutStatus { available, model, speaking }` |
-| `voiceOut.downloadModel` / `voiceOut.cancelDownload` | none → `VoiceOutStatus` (progress on `voiceOut.event { model }`) |
+| `voiceOut.downloadModel` | `{ source?: settings \| prompt }` (telemetry) → `VoiceOutStatus` (progress on `voiceOut.event { model }`) |
+| `voiceOut.cancelDownload` / `voiceOut.removeModel` | none → `VoiceOutStatus` |
 | `voiceOut.played` | `{ id }` → ok: the window played the line to its end |
 | `voiceOut.stop` | none → ok: stop speaking (the turn goes on) |
 | `orchestrator.interrupt` | `{ by: 'esc' \| 'button' }` → ok: stop speaking and interrupt the running turn (never starts it) |
@@ -87,7 +92,8 @@ Web mode: `voiceOut.status` says `available: false`; every other `voiceOut.*` an
 - `main/voice/voice-out.test.ts`: `say` queues lines in order (a slow line does not let a later one overtake it),
   sentence by sentence; the voice, speed and accent; barge-in stops playback (the stop goes out, waiting lines are
   dropped, late audio is not sent); a line after a stop; a reply cut to two sentences; **`speakReplies` off speaks only
-  `say` lines**; no voice or a cloud voice; the model offer; Markdown read as speech; the earcon.
+  `say` lines**; no voice or a cloud voice; the model offer; Markdown read as speech; the earcon; **a reply during the
+  Kokoro download is spoken when it ends, not after a newer turn or a stop**, with no offer meanwhile.
 - `main/voice/voice-in.test.ts`: barge-in end to end: a recorded WAV streamed while it speaks stops its voice, and the
   utterance is still sent.
 - `main/services/orchestrator.test.ts` (fake CLI): the final reply of a person's turn is spoken (never the hello) and a
@@ -114,3 +120,6 @@ From `pnpm dev` and a packaged build, the orchestrator on, a voice picked:
 4. Say "stop" while it speaks and works: both stop. Esc, Esc while it speaks: it stops, and the turn ends.
 5. Switch to a British voice and a faster pace: the next line uses them.
 6. Turn Speak replies off: replies are silent, `say` lines still speak.
+7. Fresh user data, the whole setup in one step: [voice in › Manual checks](voice-in.md#manual-checks-real-microphone)
+   7a to 7f (turn it on, Set up, type during the download, then talk once it is ready and hear the reply). Ask
+   something that gets a spoken reply while only the speech model is in: the reply is spoken when Kokoro finishes.

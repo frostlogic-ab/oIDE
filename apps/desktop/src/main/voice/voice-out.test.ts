@@ -6,7 +6,7 @@ import { VoiceOutService, type VoiceOutDeps } from './voice-out.js';
 const PATHS: KokoroPaths = { model: 'm', voices: 'v', tokens: 't', lexicons: { us: 'us', gb: 'gb' }, dir: 'd' };
 
 /** A scripted Kokoro: each sentence becomes one sample per character (its text is kept to check the order). */
-function harness(opts: { settings?: Partial<OrchestratorSettings>; installed?: boolean; delays?: Record<string, number>; relay?: (text: string) => boolean } = {}) {
+function harness(opts: { settings?: Partial<OrchestratorSettings>; installed?: boolean; delays?: Record<string, number>; relay?: (text: string) => boolean; downloading?: () => Promise<void> | undefined; isInstalled?: () => boolean } = {}) {
   let settings: OrchestratorSettings = { ...DEFAULT_ORCHESTRATOR_SETTINGS, enabled: true, ...opts.settings };
   const events: VoiceOutEvent[] = [];
   const spoken: Array<{ text: string; speaker: number; speed: number }> = [];
@@ -26,9 +26,10 @@ function harness(opts: { settings?: Partial<OrchestratorSettings>; installed?: b
   const deps: VoiceOutDeps = {
     settings: () => settings,
     model: {
-      isInstalled: async () => opts.installed ?? true,
+      isInstalled: async () => opts.isInstalled?.() ?? opts.installed ?? true,
       paths: () => PATHS,
-      status: async () => ({ model: 'kokoro-v1', label: 'Kokoro voice', bytes: 1, installed: opts.installed ?? true }),
+      status: async () => ({ model: 'kokoro-v1', label: 'Kokoro voice', bytes: 1, installed: opts.isInstalled?.() ?? opts.installed ?? true }),
+      ...(opts.downloading ? { downloading: opts.downloading } : {}),
     },
     synthesizer: async (_p, accent) => {
       loads.push(accent);
@@ -190,5 +191,54 @@ describe('VoiceOutService', () => {
     const h = harness();
     h.service.ack();
     expect(h.events).toEqual([{ kind: 'ack' }]);
+  });
+
+  describe('a reply while the Kokoro model downloads (voice setup)', () => {
+    function downloading() {
+      let installed = false;
+      let finish!: () => void;
+      const download = new Promise<void>((r) => (finish = r));
+      const h = harness({ isInstalled: () => installed, downloading: () => (installed ? undefined : download) });
+      return {
+        ...h,
+        done: async () => {
+          installed = true;
+          finish();
+          await download;
+          await new Promise((r) => setImmediate(r));
+        },
+      };
+    }
+
+    it('is spoken (its first two sentences) once the model is ready, with no download offer meanwhile', async () => {
+      const h = downloading();
+      await h.service.reply('The design is ready. I opened it for you. Want me to start an agent on it?');
+      expect(h.events.some((e) => e.kind === 'needs-model')).toBe(false);
+      expect(h.audio()).toEqual([]);
+      // A say line mid-download is not spoken and offers nothing either: the setup line shows the progress.
+      await expect(h.service.say('Working on it.')).resolves.toEqual({ spoken: false, reason: 'needs-model' });
+      expect(h.events.some((e) => e.kind === 'needs-model')).toBe(false);
+      await h.done();
+      await h.settle();
+      expect(h.spoken.map((s) => s.text)).toEqual(['The design is ready.', 'I opened it for you.']);
+    });
+
+    it('is not spoken when a newer turn started before the model was ready', async () => {
+      const h = downloading();
+      await h.service.reply('The design is ready. I opened it for you.');
+      h.service.turnStarted();
+      await h.done();
+      await h.settle();
+      expect(h.spoken).toEqual([]);
+    });
+
+    it('is not spoken after a stop (barge-in, Esc twice) either', async () => {
+      const h = downloading();
+      await h.service.reply('The design is ready.');
+      h.service.bargeIn();
+      await h.done();
+      await h.settle();
+      expect(h.spoken).toEqual([]);
+    });
   });
 });

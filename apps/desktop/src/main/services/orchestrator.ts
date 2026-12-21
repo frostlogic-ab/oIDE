@@ -97,7 +97,7 @@ export interface OrchestratorDeps {
   /** Drive or background: each request from the person starts in the default mode; a turn's end ends the drive. */
   drive?: { newRequest(): void; turnEnded(): void };
   /** Voice out: speaks turn replies, the earcon for a voice request, and stops speaking on "stop" or Esc twice. */
-  voice?: Pick<VoiceOutService, 'reply' | 'ack' | 'stop' | 'prewarm'>;
+  voice?: Pick<VoiceOutService, 'reply' | 'ack' | 'stop' | 'prewarm'> & Partial<Pick<VoiceOutService, 'turnStarted'>>;
   /** Wait before starting an exited CLI again (default 2 s; tests pass 0). */
   restartDelayMs?: number;
   /** How long a turn runs, with the person's words waiting, before its one nudge (default `ORCHESTRATOR_TURN_NUDGE_MS`). */
@@ -320,6 +320,7 @@ export class OrchestratorService {
       this.lastReply = '';
       this.speakTurn = true;
       this.observe();
+      this.d.voice?.turnStarted?.();
       return 'woke';
     } catch (err) {
       this.turnOver = over;
@@ -502,6 +503,8 @@ export class OrchestratorService {
     const over = this.turnOver;
     // Before the send: the status it publishes on the way must read as a turn under way (drive mode keeps its drive).
     this.turnOver = false;
+    // A reply still held for the voice model (voice setup) is no longer the latest: it is not spoken.
+    this.d.voice?.turnStarted?.();
     try {
       // An idle orchestrator wakes at once (it takes no running slot); one with no process resumes its session. One
       // whose turn ended with background subagents still running reads them at once as its next turn.

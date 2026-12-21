@@ -8,6 +8,7 @@ import { useOrchestrator } from '../../stores/orchestrator';
 import { connectVoiceIn, useVoiceIn, voiceIn, type VoiceInView } from '../../lib/voice/voiceIn';
 import { connectRealtimeVoice } from '../../lib/voice/realtimeVoice';
 import { toast } from '../../stores/ui';
+import { useVoiceSetup } from '../../lib/voice/voiceSetup';
 
 /**
  * Voice in (ADR 0060, wiki voice-in.md): the line at the bottom of the window while the person talks to the
@@ -35,12 +36,23 @@ export interface VoicePillProps {
   onCancelDownload(): void;
   onDismiss(): void;
   onDismissError(): void;
+  /** Voice setup runs: its own line (panel, Settings) shows the progress, so this pill does not repeat it. */
+  setup?: boolean;
 }
 
 /** The pill itself (what it shows comes from `useVoiceIn`). */
-export function VoicePill({ view, shortcut, onDownload, onCancelDownload, onDismiss, onDismissError }: VoicePillProps) {
+export function VoicePill({ view, shortcut, onDownload, onCancelDownload, onDismiss, onDismissError, setup = false }: VoicePillProps) {
   const { model } = view;
-  if (model?.download) {
+  if (model?.download && view.waiting) {
+    const pct = model.download.total ? Math.floor((model.download.received / model.download.total) * 100) : 0;
+    return (
+      <div role="status" aria-live="polite" aria-label="Voice" className={`${SHELL} border-accent`}>
+        <MicIcon className="text-accent" />
+        <span className="min-w-0">Heard you. It goes to the orchestrator as soon as the speech model is ready ({pct}%), no need to say it again.</span>
+      </div>
+    );
+  }
+  if (model?.download && !setup) {
     const pct = model.download.total ? Math.floor((model.download.received / model.download.total) * 100) : 0;
     return (
       <div role="status" aria-label="Speech model download" className={`${SHELL} border-line-2`}>
@@ -120,6 +132,7 @@ export function VoicePill({ view, shortcut, onDownload, onCancelDownload, onDism
  */
 export function VoicePillHost() {
   const view = useVoiceIn();
+  const setup = useVoiceSetup((s) => !!s.status?.download);
   const orchestrator = useSettings((s) => s.settings?.orchestrator ?? null);
   const isMac = oide.platform === 'darwin';
 
@@ -185,7 +198,7 @@ export function VoicePillHost() {
   }, [view.last]);
 
   if (!orchestrator?.enabled) return null;
-  if (view.last && view.state !== 'listening' && view.state !== 'transcribing' && !view.needsModel && !view.model?.download && !view.error) {
+  if (view.last && view.state !== 'listening' && view.state !== 'transcribing' && !view.needsModel && !view.waiting && !view.model?.download && !view.error) {
     return (
       <div role="status" aria-live="polite" aria-label="Voice" className={`${SHELL} border-line-2`}>
         <MicIcon className="text-ink-3" />
@@ -196,6 +209,7 @@ export function VoicePillHost() {
   return (
     <VoicePill
       view={view}
+      setup={setup}
       shortcut={comboLabel(orchestrator.pushToTalk, isMac)}
       onDownload={() => void voiceIn?.downloadModel().catch((err: unknown) => useVoiceIn.setState({ error: String((err as Error).message) }))}
       onCancelDownload={() => void voiceIn?.cancelDownload()}
