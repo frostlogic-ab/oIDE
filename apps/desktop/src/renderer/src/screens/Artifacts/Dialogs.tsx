@@ -59,8 +59,8 @@ const LINK_KIND_OPTIONS = KIND_OPTIONS.filter((o) => o.value !== 'board');
 /** Where a new artifact lives unless the user picks: a blank one in the project's repo, others personal. */
 const defaultLocation = (from: StartFrom, projectId: string): Location => (from === 'blank' && projectId ? 'repo' : 'app-data');
 
-/** "Where it lives": repo (.oide/artifacts, shared through git) or personal (app data). */
-function LocationField({ value, onChange, hasProject }: { value: Location; onChange: (l: Location) => void; hasProject: boolean }) {
+/** "Where it lives": repo (.oide/artifacts, shared through git) or personal (app data). `legend`: Research's "Keep it in". */
+export function LocationField({ value, onChange, hasProject, legend = 'Where it lives' }: { value: Location; onChange: (l: Location) => void; hasProject: boolean; legend?: string }) {
   const name = useId();
   const opts: Array<{ v: Location; label: string; desc: string; disabled?: boolean }> = [
     { v: 'repo', label: "In the project's repo", desc: 'Saved in .oide/artifacts/ and shared with your team through git.', disabled: !hasProject },
@@ -68,7 +68,7 @@ function LocationField({ value, onChange, hasProject }: { value: Location; onCha
   ];
   return (
     <fieldset className="m-0 p-0 border-0 flex flex-col gap-2">
-      <legend className="text-[12px] font-semibold text-ink-2 mb-2">Where it lives</legend>
+      <legend className="text-[12px] font-semibold text-ink-2 mb-2">{legend}</legend>
       {opts.map((o) => (
         <label key={o.v} className={`flex items-start gap-2 text-[13px] ${o.disabled ? 'opacity-50' : 'cursor-pointer'}`}>
           <input type="radio" name={name} value={o.v} checked={value === o.v} disabled={o.disabled} onChange={() => onChange(o.v)} className="accent-accent mt-[3px]" />

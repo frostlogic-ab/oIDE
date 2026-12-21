@@ -2130,6 +2130,37 @@ describe('Folders (screen-artifacts.md › Folders)', () => {
     expect(router().route).toEqual({ screen: 'artifacts', params: { artifactId: 'b-created', folderId: 'f-s2' } });
   });
 
+  it("Research… next to New artifact opens Research with an agent in the current folder and the scope's project, then opens the record on its research conversation", async () => {
+    const base = invoke.getMockImplementation()!;
+    const record = meta('r-sso', 'Research: Should we add SSO?', 'doc', 'oide', { research: { question: 'Should we add SSO?' } });
+    invoke.mockImplementation(async (command: string, input: unknown) => {
+      if (command === 'settings.forProject') return { defaultMode: 'auto', presetId: 'preset-none', techniques: [] };
+      if (command === 'artifacts.startResearch') {
+        list.push(record);
+        placement['r-sso'] = (input as { folderId: string }).folderId;
+        return { meta: record, agent: agent('ag-research', 'running', { title: record.title, artifactId: 'r-sso', purpose: 'research', workIn: 'artifact-folder' }) };
+      }
+      return base(command, input);
+    });
+    useScope.setState({ scope: 'oide' });
+    useRouter.setState({ route: { screen: 'artifacts', params: { folderId: 'f-s2' } }, back: [], forward: [] });
+    render(<ArtifactsScreen />);
+    await screen.findByText('This folder is empty.');
+    fireEvent.click(screen.getByRole('button', { name: 'Research…' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Research with an agent' });
+    // The scope's project: no Project field; the line says which project it reads.
+    expect(within(dialog).queryByLabelText('Project')).toBeNull();
+    expect(within(dialog).getByTestId('research-reach').textContent).toMatch(/^It reads oide read-only/);
+    fireEvent.change(within(dialog).getByLabelText('Question'), { target: { value: 'Should we add SSO?' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Start research' }));
+    await waitFor(() =>
+      expect(invoke).toHaveBeenCalledWith('artifacts.startResearch', expect.objectContaining({ projectId: 'oide', question: 'Should we add SSO?', folderId: 'f-s2', source: 'artifacts' })),
+    );
+    await waitFor(() => expect(router().route).toMatchObject({ screen: 'artifacts', params: { artifactId: 'r-sso', open: true } }));
+    expect(useArtifactFeedback.getState().conversation['r-sso']).toBe('ag-research');
+    expect(screen.queryByRole('dialog', { name: 'Research with an agent' })).toBeNull();
+  });
+
   describe('Right-click menus (screen-artifacts.md › Folders › Context menus)', () => {
     const menu = () => screen.getByRole('menu');
     const items = () => within(menu()).getAllByRole('menuitem').map((m) => m.textContent);

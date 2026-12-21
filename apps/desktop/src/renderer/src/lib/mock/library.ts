@@ -9,6 +9,9 @@
  */
 import {
   artifactConversationCapMessage,
+  RESEARCH_FILES,
+  researchSkeleton,
+  researchTitle,
   AGENT_PROVIDER_LABELS,
   MAX_LIVE_ARTIFACT_CONVERSATIONS,
   AgentSummary,
@@ -1055,6 +1058,64 @@ function createHandlers(ctx: LibraryMockContext): ParsedHandlers {
       for (const d of designs) designPlans.set(d, { version: getArt(d).meta.version, boardId: id, at: now });
       runPlanningAgent(a, agentId, goal, designs);
       return summary;
+    },
+    // Research with an agent (ADR 0056), as main's ResearchService: a doc marked `research`, filed where asked
+    // (else beside `from`), and its research conversation, which a moment later writes a short report.
+    'artifacts.startResearch': ({ projectId, question, title, location, folderId, from, context, attachments, mode, model, depth }) => {
+      if (!projects.some((p) => p.id === projectId)) fail('not_found', `No project ${projectId}`);
+      if (folderId) getFolder(folderId);
+      const on = from ? getArt(from) : undefined;
+      if (on?.meta.projectId && on.meta.projectId !== projectId) fail('invalid_input', `${on.meta.title} belongs to another project.`);
+      for (const c of context) if (c.kind === 'artifact') getArt(c.id);
+      const q = question.trim();
+      const a = art(
+        { id: newId('art-research'), title: title?.trim() || researchTitle(q), kind: 'doc', projectId, location, research: { question: q, ...(from ? { from } : {}) }, version: 1, updatedAt: 0 },
+        researchSkeleton(q),
+        [['user', 0, 'Created']],
+      );
+      artifacts.set(a.meta.id, a);
+      const where = folderId ?? (from ? folderPlacement[from] : undefined);
+      if (where) folderPlacement[a.meta.id] = where;
+      ctx.emit('artifacts.changed', { id: a.meta.id });
+      if (where) foldersChanged();
+      const agentId = newId('a-research');
+      const now = Date.now();
+      const agent = AgentSummary.parse({
+        id: agentId,
+        projectId,
+        title: researchTitle(q),
+        status: 'running',
+        mode: mode ?? 'auto',
+        model: model?.model ?? 'opus',
+        ...(model?.effort ? { effort: model.effort } : {}),
+        workIn: 'artifact-folder',
+        artifactId: a.meta.id,
+        purpose: 'research',
+        activity: ['Reading the question…'],
+        contextUsed: 16_000,
+        createdAt: now,
+        updatedAt: now,
+      });
+      addConversation(a.meta.id, agentId);
+      putAgent(agent);
+      ctx.addEvents?.(agentId, [{ type: 'user-text', text: q, ...(attachments?.length ? { attachments } : {}) }]);
+      setTimeout(() => {
+        const cur = ctx.getAgent?.(agentId) ?? agentFor.get(agentId);
+        if (!cur || artifacts.get(a.meta.id) !== a) return;
+        const threads = depth === 'quick' ? 'one thread' : 'two threads in parallel, then a checking pass';
+        ctx.addEvents?.(agentId, [{ type: 'assistant-text', text: `I'll research this in ${threads}: how the project works today, and what others do.` }]);
+        const set = { ...filesAt(a, a.meta.version) };
+        const entry = set[a.meta.entry];
+        if (entry?.encoding === 'utf8') {
+          set[a.meta.entry] = { encoding: 'utf8', data: entry.data.replace('## Summary\n', '## Summary\n\nA first answer, from the project and two sources [S1] [S2]. (Simulated research.)\n') };
+          set[RESEARCH_FILES.sources] = { encoding: 'utf8', data: '# Sources\n\n[S1] https://example.com/prior-art (prior art)\n\n[S2] README.md:1 (how the project works today)\n' };
+          writeVersion(a, set, a.meta.entry, `agent:${agentId}`, 'Research report');
+        }
+        const report = 'The report has a first answer and its sources. Ask me what cards to create, or for a design or a doc.';
+        ctx.addEvents?.(agentId, [{ type: 'assistant-text', text: report }]);
+        putAgent({ ...(ctx.getAgent?.(agentId) ?? cur), status: 'ready-for-review', lastMessage: report, updatedAt: Date.now() });
+      }, 1500);
+      return { meta: a.meta, agent };
     },
     // As main: only a Read / read_file call of this agent, of an image file; the mock draws a labelled placeholder.
     'agents.readImage': ({ agentId, toolUseId }) => {

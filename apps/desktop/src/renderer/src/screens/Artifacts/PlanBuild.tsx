@@ -93,7 +93,7 @@ export interface PlanBuild {
 }
 
 /** The boards of `projectId`, most recently changed first (null until main answers). */
-function useProjectBoards(projectId: string | undefined, on: boolean): [ArtifactMeta[] | null, () => Promise<void>] {
+export function useProjectBoards(projectId: string | undefined, on: boolean): [ArtifactMeta[] | null, () => Promise<void>] {
   const [boards, setBoards] = useState<ArtifactMeta[] | null>(null);
   const load = useCallback(async () => {
     if (!on || !projectId) return setBoards([]);
