@@ -83,7 +83,7 @@ offers the download (the pill states the size); `voice.downloadModel` / `voice.c
 | --- | --- |
 | `voice.status` | none → `VoiceStatus { available, model: VoiceModelStatus }` |
 | `voice.downloadModel` / `voice.cancelDownload` | none → `VoiceStatus` |
-| `voice.open` | `{ trigger: push \| toggle \| wake }` → `{ sessionId }`; `needs_model` before the download, `unavailable` in a cloud voice mode (the cloud card) or web mode |
+| `voice.open` | `{ trigger: push \| toggle \| wake }` → `{ sessionId }`; `needs_model` before the download (not for a push or tap with a cloud voice, which streams to the provider: [realtime voice](realtime-voice.md)), `unavailable` in web mode |
 | `voice.audio` | `{ sessionId, pcm }` (base64 16-bit 16 kHz mono, at most 1 s) → ok |
 | `voice.tap` | `{ sessionId }` → ok (a held session becomes a toggle) |
 | `voice.close` | `{ sessionId, cancel }` → ok |

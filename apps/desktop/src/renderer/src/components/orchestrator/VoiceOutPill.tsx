@@ -3,6 +3,7 @@ import { Button } from '@oide/ui';
 import { formatModelSize } from '@oide/protocol';
 import { oide } from '../../lib/bridge';
 import { connectVoiceOut, useVoiceOut, voiceOut, webAudioOut, type VoiceOutView } from '../../lib/voice/voiceOut';
+import { useRealtimeVoice } from '../../lib/voice/realtimeVoice';
 import { orchestratorBusy, useOrchestrator } from '../../stores/orchestrator';
 
 /**
@@ -110,7 +111,8 @@ export function VoiceOutHost() {
       connectVoiceOut({
         bridge: oide,
         audio: webAudioOut(),
-        busy: () => orchestratorBusy(useOrchestrator.getState().status),
+        // Esc twice counts while a turn runs, and while the cloud realtime voice is connected (wiki realtime-voice.md).
+        busy: () => orchestratorBusy(useOrchestrator.getState().status) || useRealtimeVoice.getState().active,
         // The orchestrator button's speaking look (listening wins: the person is talking).
         setSpeaking: (speaking) => {
           const o = useOrchestrator.getState();

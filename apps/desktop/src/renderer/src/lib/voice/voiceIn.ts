@@ -12,7 +12,8 @@ import { openMicrophone, type MicrophoneStream } from './microphone';
  *   focus, main's global shortcut sends `toggle` (a tap).
  * - **Wake word** (off by default). Only while it is on does the microphone stay open between pushes; with it off,
  *   the microphone opens on a press and closes when the session ends.
- * - The microphone is one stream (`openMicrophone`); here it goes to main (`voice.audio`) and nowhere else.
+ * - The microphone is one stream (`openMicrophone`); here it goes to main (`voice.audio`) and nowhere else. With a
+ *   cloud realtime voice, main forwards it to the provider (wiki realtime-voice.md).
  */
 
 /** What `onKey` reads of a keyboard event. */
@@ -185,7 +186,8 @@ export class VoiceInController {
   /** Open or close the wake word's always-open session to match settings (on settings change). */
   async syncWake(): Promise<void> {
     const o = this.d.settings();
-    const want = !!o && o.enabled && o.wakeWord && o.voiceMode === 'local' && useVoiceIn.getState().model?.installed === true;
+    // The wake word is spotted on the device in every voice mode (with a cloud voice, only what follows it is sent).
+    const want = !!o && o.enabled && o.wakeWord && useVoiceIn.getState().model?.installed === true;
     this.wakeWanted = want;
     const s = this.session;
     if (want && !s) await this.start('wake');
@@ -207,7 +209,8 @@ export class VoiceInController {
     const o = this.d.settings();
     if (!o?.enabled) return;
     const model = useVoiceIn.getState().model;
-    if (model && !model.installed) {
+    // A push or a tap with a cloud voice needs no local model (main falls back to it, and says so, if it must).
+    if (model && !model.installed && (trigger === 'wake' || o.voiceMode === 'local')) {
       if (trigger !== 'wake') useVoiceIn.setState({ needsModel: true });
       return;
     }

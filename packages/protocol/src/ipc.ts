@@ -31,11 +31,13 @@ import { AccountId, AccountKey, AccountLabel, AccountUsage, ClaudeAccount } from
 import { UpdateInstallTrigger, UpdateStatus, WhatsNew, WhatsNewClose } from './updates.js';
 import { FindByNameInput, FindByNameOutput, ReplaceInput, ReplaceOutput, SearchContentInput, SearchResultsEvent } from './search.js';
 // The orchestrator (ADR 0059). Its own line, so the lists above merge cleanly.
-import { OrchestratorEvent, OrchestratorSendInput, OrchestratorSetRealtimeKeyInput, OrchestratorStatus } from './orchestrator.js';
+import { OrchestratorDriveInput, OrchestratorEvent, OrchestratorSendInput, OrchestratorSetRealtimeKeyInput, OrchestratorStatus } from './orchestrator.js';
 import { OrchestratorConfirmAnswerInput } from './orchestrator-approvals.js';
 import { UiOpenRequest } from './ui-open.js';
 // Voice in (ADR 0060). Its own line, so the lists above merge cleanly.
 import { VoiceAudioInput, VoiceCloseInput, VoiceEvent, VoiceOpenInput, VoiceOpenOutput, VoiceStatus, VoiceTapInput } from './voice-in.js';
+// The cloud realtime voice (ADR 0059 Decision 10). Its own line, so the lists above merge cleanly.
+import { RealtimeVoiceEvent } from './realtime-voice.js';
 import { VoiceOutEvent, VoiceOutPlayedInput, VoiceOutStatus } from './voice-out.js';
 import { ProjectScript } from './scripts.js';
 import {
@@ -1721,6 +1723,11 @@ export const Commands = {
    * Only the exact open countdown id is accepted (`not_found` otherwise).
    */
   'orchestrator.confirmAnswer': cmd(OrchestratorConfirmAnswerInput, Ok),
+  /**
+   * The person's controls over a drive (drive mode): `pause` (their own click, key or scroll in the window while it
+   * drives), `resume` (Go on) and `stop` (Stop, or Esc twice: the drive ends and the running turn stops).
+   */
+  'orchestrator.drive': cmd(OrchestratorDriveInput, Ok),
 } as const;
 
 export type CommandName = keyof typeof Commands;
@@ -1816,6 +1823,8 @@ export const Events = {
   'ui.open': UiOpenRequest,
   /** Voice in (ADR 0060): session state, partial and final transcripts, voice activity and the model download. */
   'voice.event': VoiceEvent,
+  /** The cloud realtime voice (ADR 0059 Decision 10): the model's voice to play, barge-in, its connection and a fallback. */
+  'realtime.event': RealtimeVoiceEvent,
   /** Voice out (ADR 0061): spoken audio, stop, the "heard you" earcon and the Kokoro model download. To the window used last. */
   'voiceOut.event': VoiceOutEvent,
 } as const;

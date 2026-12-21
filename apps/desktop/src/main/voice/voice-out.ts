@@ -45,6 +45,8 @@ export interface VoiceOutDeps {
   trackLine?(props: { source: VoiceOutSource; outcome: VoiceOutLineOutcome; latency: LatencyBucket }): void;
   trackStop?(props: { by: VoiceOutStopReason }): void;
   log?(message: string, detail?: unknown): void;
+  /** A cloud realtime voice mode: the cloud voice says the line in its own words when it is connected (true). */
+  relay?(text: string): boolean;
   now?(): number;
 }
 
@@ -86,6 +88,8 @@ export class VoiceOutService {
    */
   async say(text: string): Promise<{ spoken: boolean; reason?: NotSpoken }> {
     const why = this.notSpoken();
+    // A cloud realtime voice says it in its own words while it is connected (wiki realtime-voice.md).
+    if (why === 'cloud-voice' && this.d.relay?.(text)) return { spoken: true };
     if (why) return { spoken: false, reason: why };
     if (!(await this.d.model.isInstalled())) {
       await this.offerModel('say');

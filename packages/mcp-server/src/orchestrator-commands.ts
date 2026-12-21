@@ -35,6 +35,7 @@ export const ORCHESTRATOR_COMMAND_TOOL_DEFS = [
       properties: {
         command: { type: 'string', description: `A command name from ${commands}, e.g. "artifacts.boardApply".` },
         input: { description: 'The command input, as its schema says. Leave it out for a command that takes none.' },
+        mode: { type: 'string', enum: ['drive', 'background'], description: 'drive ("show me": the window goes where the person would do it and what changed pulses) or background ("in the background": the window stays). Leave it out to follow the request’s mode.' },
       },
       required: ['command'],
     },

@@ -6,7 +6,7 @@ import { AGY_DEFAULT_MODEL, CODEX_DEFAULT_MODEL, ToolUseOrigins, type AgentDrive
 import { Git, WorktreeManager, baseMergedInFiles, changedFiles as gitChangedFiles, commit as gitCommit, diffSince as gitDiffSince, isInside, mergedInOnly, onlyBaseMergedIn, resolvedBaseMerge, resolveTool, samePath, setRepoTrustResolver, status as gitStatus, worktreeFingerprint, type GhCli } from '@oide/git';
 import { ArtifactWriteConflict, OideMcpServer, type ArtifactsBackend as McpArtifactsBackend } from '@oide/mcp-server';
 import { z } from 'zod';
-import { forgeAutoMergeOn, landingModeOf, migrateLandingModes, appVersionValue, FLOW_CHECKS_HASH_LENGTH, shortCliVersion, BOARD_OIDE_AUTHOR, BOARD_OIDE_AUTHOR_NAME, BoardPlanError, BoardTriageError, boardDesignLinkActions, boardOpsArea, checkPlanningOps, checkProposedTriageOps, checkTriageOps, resolveRoles, triageNeedsPersonComment, planProposal, type ProposalPlan, type ProposedBy, type BoardPlanRefusal, type BoardTriageRefusal, type BoardTriageScope, PROPOSED_TRIAGE_NO_VERDICT, countBucket, durationBucket, landingTotalMs, DEFAULT_ACCOUNT, newAgentAccountId, reachCommands, parseBoard, PERMISSION_MODE_LABELS, autopilotAccountText, providerOf, resolveModel, serializeBoard, takesRunningSlot, type AgentArtifactFileInput, type ArtifactMeta, type BoardOp, type AgentProvider, type ModelStrategy, type PermissionMode } from '@oide/protocol';
+import { forgeAutoMergeOn, landingModeOf, migrateLandingModes, appVersionValue, FLOW_CHECKS_HASH_LENGTH, shortCliVersion, BOARD_OIDE_AUTHOR, BOARD_OIDE_AUTHOR_NAME, BoardPlanError, BoardTriageError, boardDesignLinkActions, boardOpsArea, checkPlanningOps, checkTriageOps, resolveRoles, triageNeedsPersonComment, planProposal, type ProposalPlan, type ProposedBy, type BoardPlanRefusal, type BoardTriageRefusal, countBucket, durationBucket, landingTotalMs, DEFAULT_ACCOUNT, newAgentAccountId, reachCommands, parseBoard, PERMISSION_MODE_LABELS, autopilotAccountText, providerOf, resolveModel, serializeBoard, takesRunningSlot, isArtifactConversation, type UiOpenRequest, type AgentArtifactFileInput, type ArtifactMeta, type BoardOp, type AgentProvider, type ModelStrategy, type PermissionMode, checkProposedTriageOps, type BoardTriageScope, PROPOSED_TRIAGE_NO_VERDICT } from '@oide/protocol';
 import { ArtifactError, ArtifactFolderError, ArtifactStore, SqliteSecretStore, secretKeys, type ArtifactFoldersRepo, openStore, readOideFile, type Store } from '@oide/store';
 import type { MainContext } from '../context.js';
 import { CleanupQueue, CleanupScheduler, isLockedFileError, isRetryableDeleteError } from '../reliability/cleanup-queue.js';
@@ -19,6 +19,7 @@ import { OrchestratorService } from './orchestrator.js';
 import { createVoiceIn, createVoiceOut, type VoiceInSetup, type VoiceOutSetup } from '../voice/index.js';
 import { OrchestratorAgentsService } from './orchestrator-agents.js';
 import { OrchestratorCommandsService } from './orchestrator-commands.js';
+import { OrchestratorDriveService } from './orchestrator-drive.js';
 import { OrchestratorGuideService } from './orchestrator-guide.js';
 import { OrchestratorHeardService } from './orchestrator-heard.js';
 import { designRulesRef } from './design-rules.js';
@@ -174,6 +175,8 @@ export interface Services {
   orchestrator: OrchestratorService;
   /** Voice approvals: the countdowns in front of the orchestrator's risky steps (the pill's Cancel and Now). */
   confirmations: ConfirmationService;
+  /** Drive or background: the orchestrator's drive and the person's Pause, Go on and Stop. */
+  drive: OrchestratorDriveService;
   /** Voice in (ADR 0060): on-device speech-to-text in front of the orchestrator. */
   voice: VoiceInSetup;
   /** Voice out (ADR 0061): the orchestrator speaks with Kokoro in its voice helper process. */
@@ -809,6 +812,40 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     // The outcome and what it was for only: never the prompt, the label or an id.
     track: (props) => void ctx.telemetry?.service.track('orchestrator_confirmation', props),
   });
+  // Drive or background (ADR 0059): drive mode routes the window before each orchestrator command and pulses what
+  // changed; the person's own input pauses it. The orchestrator service is made later (its notices and Stop).
+  const orchestratorLate: { current?: OrchestratorService } = {};
+  const showWindow = (request: UiOpenRequest): boolean => {
+    const w = ctx.getWindow();
+    if (!w || w.isDestroyed()) return false;
+    if (w.isMinimized()) w.restore();
+    w.focus();
+    return (ctx.emitActive ?? ctx.emit)('ui.open', request);
+  };
+  const drive = new OrchestratorDriveService({
+    settings: () => settings.get().orchestrator,
+    show: (request) => {
+      if (request.to !== 'agent') return showWindow(request);
+      // An agent opens in Focus, or an artifact conversation in its artifact's Agent panel; never the orchestrator.
+      const a = late.agents?.supervisor.get(request.agentId);
+      if (!a || late.agents?.supervisor.spec(request.agentId)?.kind === 'orchestrator') return false;
+      return showWindow({ to: 'agent', agentId: a.id, ...(a.artifactId && isArtifactConversation(a) ? { artifactId: a.artifactId } : {}) });
+    },
+    focus: () => {
+      const w = ctx.getWindow();
+      if (!w || w.isDestroyed()) return;
+      if (w.isMinimized()) w.restore();
+      w.focus();
+    },
+    emit: (e) => ctx.emit('orchestrator.event', e),
+    notify: (msg) => void orchestratorLate.current?.notify(msg),
+    interrupt: async () => {
+      // Drive mode's Stop (or Esc twice on its banner): stop speaking and end the running turn, as the panel's Stop.
+      await orchestratorLate.current?.interruptTurn('button');
+    },
+    // The action only: never what it drove to.
+    track: (props) => void ctx.telemetry?.service.track('orchestrator_drive', props),
+  });
   const promptApprovals = new PromptApprovals({
     supervisor: {
       list: () => late.agents?.supervisor.list() ?? [],
@@ -906,18 +943,15 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
             },
             boardCards: async (id) => (await artifacts.readBoard(id).catch(() => undefined))?.board.cards.map((c) => c.id),
             projectExists: (id) => store.projects.get(id) !== undefined,
-            show: (request) => {
-              const w = ctx.getWindow();
-              if (!w || w.isDestroyed()) return false;
-              if (w.isMinimized()) w.restore();
-              w.focus();
-              return (ctx.emitActive ?? ctx.emit)('ui.open', request);
-            },
+            // Background mode, or the person has the window (drive paused): the window stays.
+            refuse: () => drive.open(drive.modeFor(input.mode)),
+            show: showWindow,
             // The target kind and outcome only: never an id.
             track: (target, outcome) => void ctx.telemetry?.service.track('orchestrator_ui_open', { target, outcome }),
           },
           input,
         ),
+      setPresentation: (_c, mode) => drive.setPresentation(mode),
       // Voice approvals: the other agents' pending prompts, and answers to them through the countdown.
       listPrompts: () => promptApprovals.list(),
       answerPrompt: (_c, input, signal) => promptApprovals.answer(input, signal),
@@ -949,6 +983,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
       confirm: (label, signal) => confirmations.confirm({ for: 'command', label, ...(signal ? { signal } : {}) }),
       // The registered command name and the outcome only: never the input or output.
       track: (props) => void ctx.telemetry?.service.track('orchestrator_invoke', props),
+      drive,
     }),
     // The orchestrator's knowledge (ADR 0059): the bundled feature map and user guide, and a project's live state read
     // through the window's own commands (the readiness panel's, and its readinessStations).
@@ -1552,6 +1587,9 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
   agents.supervisor.on('archived', (s) => overlapNotices.forget(s.id));
   agents.supervisor.on('removed', (id) => agentMessages.forget(id));
   agents.supervisor.on('archived', (s) => agentMessages.forget(s.id));
+  // The cloud realtime voice (set once voice in is made, below): while it is connected it says the orchestrator's
+  // replies and `say` lines in its own words, so local voice stays quiet.
+  const realtimeVoice: { current?: VoiceInSetup['realtime'] } = {};
   // Voice out (ADR 0061): the orchestrator's `say` lines and turn replies, spoken with Kokoro in the voice helper; the
   // audio goes to the window the person used last.
   const voiceOut = createVoiceOut({
@@ -1566,6 +1604,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     trackStop: (props) => void ctx.telemetry?.service.track('voice_out_stopped', props),
     trackDownload: (outcome) => void ctx.telemetry?.service.track('voice_out_model_download', { outcome }),
     log: (m, d) => ctx.log.warn('[voice-out]', m, d ?? ''),
+    relay: (text) => realtimeVoice.current?.relay(text) ?? false,
   });
   // The orchestrator (ADR 0059): one long-lived conversation main owns, filed under the most recently opened project.
   const orchestrator = new OrchestratorService({
@@ -1573,14 +1612,16 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     spawn: (spec) => agents.spawnOrchestrator(spec),
     settings: () => settings.get(),
     homeProject: () => projects.list()[0]?.id,
-    emit: (e) => ctx.emit('orchestrator.event', e),
+    emit: (e) => ctx.emit('orchestrator.event', e.kind === 'reply' && e.speak && realtimeVoice.current?.relay(e.text) ? { ...e, speak: false } : e),
     track: (name, props) => void ctx.telemetry?.service.track(name, props as never),
     log: (m, d) => ctx.log.warn('[orchestrator]', m, d ?? ''),
     confirmations,
     // Whether a cloud realtime voice key is stored (Settings › Orchestrator); never the key.
     realtimeKeys: () => ({ 'openai-realtime': secrets.has(secretKeys.realtimeVoice('openai-realtime')), 'gemini-live': secrets.has(secretKeys.realtimeVoice('gemini-live')) }),
+    drive,
     voice: voiceOut.service,
   });
+  orchestratorLate.current = orchestrator;
   // A prompt answered elsewhere (the window, a rule, its agent stopped) ends its countdown at once.
   agents.supervisor.on('event', (e) => {
     if (e.type === 'permission-resolved') promptApprovals.resolved(e.requestId);
@@ -1601,7 +1642,14 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     // Barge-in: the person speaking stops the orchestrator's voice at once.
     speechStarted: () => voiceOut.service.bargeIn(),
     log: (m, d) => ctx.log.warn('[voice]', m, d ?? ''),
+    // The cloud realtime voice (ADR 0059 Decision 10): its key is read from the secrets store by it alone.
+    secrets,
+    orchestratorBusy: () => orchestrator.busy(),
+    emitRealtime: (e) => ctx.emit('realtime.event', e),
+    trackMode: (mode) => void ctx.telemetry?.service.track('orchestrator_voice_mode', { mode }),
+    trackFallback: (props) => void ctx.telemetry?.service.track('orchestrator_realtime_fallback', props),
   });
+  realtimeVoice.current = voice.realtime;
   agents.supervisor.on('summary', (s) => orchestrator.onSummary(s));
   agents.supervisor.on('event', (e) => orchestrator.onEvent(e));
   agents.supervisor.on('removed', (id) => orchestrator.forget(id));
@@ -2755,6 +2803,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     humanPaths,
     orchestrator,
     confirmations,
+    drive,
     voice,
     voiceOut,
     cleanup: cleanupScheduler,

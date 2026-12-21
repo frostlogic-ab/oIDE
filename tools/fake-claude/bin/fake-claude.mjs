@@ -8,6 +8,7 @@
 //   commit-work | address-feedback | commit-all | mcp-tool | artifacts   (milestone gate tests, test/gates)
 //   mcp-permission-call (asks the prompt tool for the exact tool and input of the real CLI's recorded call in
 //   fixtures/real-mcp-permission-calls.jsonl: Bash `mkdir deny-me-dir`; reports what it was told)
+//   oide-invoke (the orchestrator: each `fake-invoke: {json}` line of the message is one mcp__oide__oide_invoke call)
 //   name-task (calls mcp__oide__set_title twice when the contract asks for a title; replies with both results)
 //   artifact-update (reads the {"id":"…"} artifact in the message and writes a new version)
 //   research-handoff (a research agent: calls mcp__oide__research_handoff with the JSON on the message's
@@ -879,6 +880,27 @@ const SCENARIOS = {
     await assistant([{ type: 'text', text: reply }], { streamText: reply });
     await rateLimitAllowed();
     await result(reply);
+  },
+
+  /**
+   * The orchestrator runs oIDE commands (ADR 0059): each line `fake-invoke: {"command": …, "input": …, "mode"?: …}` of
+   * the message becomes one `mcp__oide__oide_invoke` call, in order; the reply lists each outcome.
+   */
+  async 'oide-invoke'(userText) {
+    const calls = String(userText ?? '')
+      .split(/\r?\n/)
+      .map((l) => /^fake-invoke:\s*(\{.*\})\s*$/.exec(l.trim())?.[1])
+      .filter(Boolean)
+      .map((j) => safeJson(j))
+      .filter(Boolean);
+    const outcomes = [];
+    for (const call of calls) {
+      const r = await useTool('mcp__oide__oide_invoke', call);
+      outcomes.push(`${call.command}: ${r.ok ? 'ok' : `refused (${r.text.replace(/\s+/g, ' ').slice(0, 200)})`}`);
+    }
+    const text = outcomes.length ? `Done. ${outcomes.join(' | ')}` : 'Nothing to run.';
+    await assistant([{ type: 'text', text }]);
+    await result(text);
   },
 
   /** The plan was approved: the CLI leaves plan mode on its own and says so (as after ExitPlanMode). */

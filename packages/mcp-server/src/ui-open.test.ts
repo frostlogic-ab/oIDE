@@ -20,8 +20,10 @@ describe('ui_open (orchestrator only)', () => {
 
   async function setup(opts: { backend?: boolean } = {}) {
     const calls: Array<{ agentId: string; input: UiOpenInput }> = [];
+    const modes: string[] = [];
     const orchestrator: OrchestratorBackend = {
       isOrchestrator: (id) => id === 'agt-orch',
+      setPresentation: (_ctx, mode) => void modes.push(mode),
       uiOpen: (ctx, input): UiOpenResult => {
         calls.push({ agentId: ctx.agentId, input });
         return input.target === 'agent' && input.id === 'agt-gone' ? { ok: false, reason: 'No agent with that id is on the Wall.' } : { ok: true };
@@ -37,7 +39,7 @@ describe('ui_open (orchestrator only)', () => {
       await client.connect(new StreamableHTTPClientTransport(new URL(reg.url), { requestInit: { headers: { 'X-Oide-Secret': reg.secret } } }));
       clients[id] = client;
     }
-    return { clients: clients as Record<'agt-orch' | 'agt-plain', Client>, calls };
+    return { clients: clients as Record<'agt-orch' | 'agt-plain', Client>, calls, modes };
   }
   const names = async (c: Client) => (await c.listTools()).tools.map((t) => t.name);
 
@@ -92,5 +94,23 @@ describe('ui_open (orchestrator only)', () => {
     expect(res.isError).toBe(true);
     expect(textOf(res)).toMatch(/only for oIDE's orchestrator/);
     expect(calls).toEqual([]);
+  });
+
+  it('hands the per-call mode ("show me" / "in the background") to main', async () => {
+    const { clients, calls } = await setup();
+    const res = await clients['agt-orch'].callTool({ name: 'ui_open', arguments: { target: 'screen', id: 'wall', mode: 'background' } });
+    expect(res.isError).toBeFalsy();
+    expect(calls).toEqual([{ agentId: 'agt-orch', input: { target: 'screen', id: 'wall', mode: 'background' } }]);
+  });
+
+  it('set_presentation: listed for the orchestrator only, sets the mode in main, refuses anything but drive or background', async () => {
+    const { clients, modes } = await setup();
+    expect(await names(clients['agt-orch'])).toContain('set_presentation');
+    expect(await names(clients['agt-plain'])).not.toContain('set_presentation');
+    const ok = await clients['agt-orch'].callTool({ name: 'set_presentation', arguments: { mode: 'background' } });
+    expect(JSON.parse(textOf(ok))).toEqual({ ok: true, mode: 'background' });
+    expect((await clients['agt-orch'].callTool({ name: 'set_presentation', arguments: { mode: 'loud' } })).isError).toBe(true);
+    expect((await clients['agt-plain'].callTool({ name: 'set_presentation', arguments: { mode: 'drive' } })).isError).toBe(true);
+    expect(modes).toEqual(['background']);
   });
 });
