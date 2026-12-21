@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { BoardPlanDesignSince, BoardPlanSource } from '../../board-plan.js';
+import { BoardTriageRefusal } from '../../board-triage.js';
 import { CountBucket } from '../buckets.js';
 import { ModelFamilyValue } from '../values.js';
 import { def } from '../define.js';
@@ -89,5 +90,11 @@ export const BOARD_EVENTS = {
     question:
       "How often does oIDE refuse a planning agent's board change, and which rule did it break (an operation other than adding cards, a column other than the plan column, a card it did not add, the board's columns or properties, or a call made by one of its subagents)?",
     props: z.object({ reason: z.enum(['op', 'column', 'not_own', 'board', 'subagent']) }),
+  }),
+  board_triage_refused: def({
+    from: 'main',
+    question:
+      "How often does oIDE refuse an Autopilot triage agent's board change (ADR 0057), and which rule did it break (an operation other than editing or commenting on a card, a card outside its round, a round card no longer in the queue, the board's properties, options or columns, or a call made by one of its subagents)?",
+    props: z.object({ reason: BoardTriageRefusal }),
   }),
 } as const;

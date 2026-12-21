@@ -1,4 +1,4 @@
-import type { AgentArtifactFileInput, ArtifactFile, ArtifactFileContent, ArtifactKind, ArtifactMeta, ArtifactUse, BoardOp, BoardOpResult, CheckResult, FileDiff, KanbanBoard, PermissionRequest, ProposeCardInput, ProposedBy, ReviewEvidence, ReviewVerdictInput, VideoExportFinish } from '@oide/protocol';
+import type { AgentArtifactFileInput, ArtifactFile, ArtifactFileContent, ArtifactKind, ArtifactMeta, ArtifactUse, BoardOp, BoardOpResult, CheckResult, FileDiff, KanbanBoard, PermissionRequest, ProposeCardInput, ProposedBy, ReviewEvidence, ReviewVerdictInput, TriageCardInput, VideoExportFinish } from '@oide/protocol';
 
 /**
  * Types shared with @oide/agent-core. They are declared here structurally (no dependency on
@@ -113,12 +113,31 @@ export interface ArtifactsBackend {
    * column; the agent gives only the text.
    */
   proposeCard?(ctx: ArtifactContext, input: ProposeCardInput): Promise<ProposeCardResult>;
+  /**
+   * Autopilot triage (ADR 0057): whether this agent is a board's triage agent (`AgentSpec.boardTriage`). Only
+   * then is `triage_card` offered (and accepted).
+   */
+  isTriageAgent?(agentId: string): boolean;
+  /**
+   * `triage_card`: record the triage agent's verdict on a card. Main checks the card is in the agent's round
+   * (its own record, never the agent's word) and still approved, then records it; a `needs_person` verdict
+   * also adds an oIDE comment with the note on the card. Refused with a reason the agent can act on.
+   */
+  triageCard?(ctx: ArtifactContext, input: TriageCardInput): Promise<TriageCardResult>;
   /** True when this agent was started by oIDE to retrieve an artifact (it then sees the retrieval tools). */
   isRetrievalAgent?(agentId: string): boolean;
   /** Stage files of a running retrieval. Refused unless `ctx.agentId` is that retrieval's agent. */
   retrievalAddFiles?(ctx: ArtifactContext, id: string, files: AgentArtifactFileInput[]): Promise<{ files: number; bytes: number }>;
   /** Finish a running retrieval: commit the staged files as one new version, or record why it failed. */
   retrievalFinish?(ctx: ArtifactContext, id: string, result: RetrievalResult): Promise<{ status: 'ready' | 'failed'; version: number; entry?: string; error?: string }>;
+}
+
+/** What `triage_card` recorded: the verdict on the card (its title as it is now) of the agent's board. */
+export interface TriageCardResult {
+  boardId: string;
+  cardId: string;
+  title: string;
+  verdict: TriageCardInput['verdict'];
 }
 
 /**

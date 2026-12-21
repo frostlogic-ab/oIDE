@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { ToolUseOrigins } from '@oide/agent-core';
 import { ArtifactWriteConflict } from '@oide/mcp-server';
-import type { AgentEvent } from '@oide/protocol';
+import { BOARD_OIDE_AUTHOR, cardContentHash, type AgentEvent } from '@oide/protocol';
 import { ArtifactStore, openStore } from '@oide/store';
 import { mcpArtifacts, PLANNER_SUBAGENT_REFUSED } from './core.js';
 
@@ -86,6 +86,84 @@ describe("mcpArtifacts: a planning agent's subagents read only (kanban-boards.md
     expect(refusals).toEqual(['subagent', 'subagent']);
     await add('toolu_lead');
     expect((await store.readBoard(board.id)).board.cards.map((c) => c.title)).toEqual(['From a subagent']);
+  });
+});
+
+describe("mcpArtifacts: a triage agent's board rights (ADR 0057)", () => {
+  /** A board with two cards a person approved in its queue; `triage` is the triage agent of a round of the first. */
+  async function triageSetup() {
+    const s = openStore(':memory:');
+    const p1 = s.projects.open(mkdtempSync(join(tmpdir(), 'oide-p1-')), { name: 'p1', trusted: true });
+    const store = new ArtifactStore({ db: s.database, appDataDir: mkdtempSync(join(tmpdir(), 'oide-core-art-')), projectPath: (id) => s.projects.pathOf(id), approvals: s.boardApprovals });
+    const board = await store.create({ title: 'Backlog', kind: 'board', projectId: p1.id });
+    // The user's own batch adds both cards to the queue: approved (ADR 0037).
+    const added = await store.updateBoard(board.id, [{ op: 'add_card', title: 'Add SSO', column: 'Approved' }, { op: 'add_card', title: 'Fix the redirect', column: 'Approved' }], { author: 'user' }, { approve: { seen: {} } });
+    const [inRound, other] = added.results.map((r) => r.cardId!) as [string, string];
+    const refusals: string[] = [];
+    const rounds: Record<string, string[]> = { triage: [inRound] };
+    const backend = mcpArtifacts(store, () => true, {
+      artifactOf: (id) => (id === 'triage' || id === 'board-agent' ? board.id : undefined),
+      boardTriageOf: (id) => (id === 'triage' ? { cardIds: rounds[id] ?? [] } : undefined),
+      onBoardTriageRefused: (reason) => void refusals.push(reason),
+    });
+    return { store, backend, boardId: board.id, inRound, other, refusals, rounds, ctx: (agentId: string) => ({ agentId, projectId: p1.id }) };
+  }
+
+  it("keeps the approval of a round card the triage agent edits; the same edit by an ordinary board agent voids it", async () => {
+    const t = await triageSetup();
+    expect(await t.store.boardApprovalOf(t.boardId, t.inRound)).toBe('approved');
+    await t.backend.updateBoard!(t.ctx('triage'), t.boardId, [{ op: 'update_card', cardId: t.inRound, body: '## Acceptance criteria\n\n- [ ] `pnpm test` passes' }]);
+    expect(await t.store.boardApprovalOf(t.boardId, t.inRound)).toBe('approved');
+    // The approval now covers the triaged content, and records where the person's version is.
+    const approvals = await t.store.boardApprovals(t.boardId);
+    expect(approvals[t.inRound]).toMatchObject({ state: 'approved', triage: { approvedVersion: 2 } });
+    expect(approvals[t.inRound]!.triage!.verdict).toBeUndefined();
+    // An ordinary board agent's same edit (here: on the other approved card) still voids it.
+    expect(await t.store.boardApprovalOf(t.boardId, t.other)).toBe('approved');
+    await t.backend.updateBoard!(t.ctx('board-agent'), t.boardId, [{ op: 'update_card', cardId: t.other, body: '## Acceptance criteria\n\n- [ ] `pnpm test` passes' }]);
+    expect(await t.store.boardApprovalOf(t.boardId, t.other)).toBe('changed');
+    // And the ordinary agent's edit of the triaged card voids it too.
+    await t.backend.updateBoard!(t.ctx('board-agent'), t.boardId, [{ op: 'update_card', cardId: t.inRound, title: 'Add SSO now' }]);
+    expect(await t.store.boardApprovalOf(t.boardId, t.inRound)).toBe('changed');
+  });
+
+  it('refuses a card outside its round and a move, writing nothing and counting the refusal', async () => {
+    const t = await triageSetup();
+    const before = (await t.store.readBoard(t.boardId)).meta.version;
+    await expect(t.backend.updateBoard!(t.ctx('triage'), t.boardId, [{ op: 'update_card', cardId: t.other, body: 'x' }])).rejects.toThrow(/is not in your triage round/);
+    await expect(t.backend.updateBoard!(t.ctx('triage'), t.boardId, [{ op: 'move_card', cardId: t.inRound, column: 'In progress' }])).rejects.toThrow(/move_card is not allowed/);
+    expect(t.refusals).toEqual(['not_round', 'op']);
+    expect((await t.store.readBoard(t.boardId)).meta.version).toBe(before);
+    expect(await t.store.boardApprovalOf(t.boardId, t.other)).toBe('approved');
+    // A triage agent with no round yet (restored after a restart) changes nothing.
+    t.rounds.triage = [];
+    await expect(t.backend.updateBoard!(t.ctx('triage'), t.boardId, [{ op: 'update_card', cardId: t.inRound, body: 'x' }])).rejects.toThrow(/you have none right now/);
+  });
+
+  it('triage_card: offered only to a triage agent, refused outside the round or once the approval is gone, recorded otherwise', async () => {
+    const t = await triageSetup();
+    expect(t.backend.isTriageAgent!('triage')).toBe(true);
+    expect(t.backend.isTriageAgent!('board-agent')).toBe(false);
+    await expect(t.backend.triageCard!(t.ctx('board-agent'), { cardId: t.inRound, verdict: 'ready' })).rejects.toThrow(/only for the triage agent/);
+    await expect(t.backend.triageCard!(t.ctx('triage'), { cardId: t.other, verdict: 'ready' })).rejects.toThrow(/is not in your triage round/);
+    expect(await t.store.boardTriageOf(t.boardId, t.other)).toBe('pending');
+    // needs_person: the verdict, and an oIDE comment with the note as plain text.
+    const out = await t.backend.triageCard!(t.ctx('triage'), { cardId: t.inRound, verdict: 'needs_person', note: 'Duplicates\n"Fix the redirect".' });
+    expect(out).toEqual({ boardId: t.boardId, cardId: t.inRound, title: 'Add SSO', verdict: 'needs_person' });
+    expect(await t.store.boardTriageOf(t.boardId, t.inRound)).toBe('needs_person');
+    const card = (await t.store.readBoard(t.boardId)).board.cards.find((c) => c.id === t.inRound)!;
+    expect(card.comments.map((m) => [m.author, m.text])).toEqual([[BOARD_OIDE_AUTHOR, 'Triage: this card needs a person before Autopilot can start it. Duplicates "Fix the redirect".']]);
+    // The comment keeps the approval (comments are not what a person approves).
+    expect(await t.store.boardApprovalOf(t.boardId, t.inRound)).toBe('approved');
+    await t.backend.triageCard!(t.ctx('triage'), { cardId: t.inRound, verdict: 'ready' });
+    expect(await t.store.boardTriageOf(t.boardId, t.inRound)).toBe('ready');
+    // A person edits the card: no longer approved, so no verdict.
+    await t.store.updateBoard(t.boardId, [{ op: 'update_card', cardId: t.inRound, title: 'Add SSO (later)' }], { author: 'agent:someone' });
+    await expect(t.backend.triageCard!(t.ctx('triage'), { cardId: t.inRound, verdict: 'ready' })).rejects.toThrow(/no longer holds a person's approval/);
+    // Re-approved by the person: the triage agent may give it a verdict again.
+    const now = (await t.store.readBoard(t.boardId)).board.cards.find((c) => c.id === t.inRound)!;
+    await t.store.approveBoardCard(t.boardId, t.inRound, cardContentHash(now));
+    await expect(t.backend.triageCard!(t.ctx('triage'), { cardId: t.inRound, verdict: 'ready' })).resolves.toMatchObject({ verdict: 'ready' });
   });
 });
 
