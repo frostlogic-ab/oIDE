@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { AgentProvider } from '../../agent.js';
 import { AUTOPILOT_HOLD_REASONS } from '../../autopilot.js';
+import { LINE_SETTING_KEYS, LINE_SETTING_PARTS } from '../../autopilot-line.js';
 import { AUTOPILOT_PICKS, AUTOPILOT_POOL_BUCKETS } from '../../autopilot-pool.js';
 import { CountBucket } from '../buckets.js';
 import { AgentMessageRefusal } from '../values.js';
@@ -62,6 +63,12 @@ export const AUTOPILOT_EVENTS = {
     from: 'renderer',
     question: 'Which station of Autopilot readiness do people fix from the panel (its action: trust, roles, a card, checks, the gate, human paths, landing, merge, main CI, the accounts Autopilot uses, limits)?',
     props: z.object({ station: z.enum(['project', 'board', 'cards', 'checks', 'gate', 'human-paths', 'landing', 'merge', 'main-ci', 'accounts', 'limits']) }),
+  }),
+  autopilot_line_setting_changed: def({
+    from: 'renderer',
+    question:
+      "Do people change the line where they see it (screen-autopilot.md › Changing the line): from which part of the Autopilot screen's inspector (a stage, or the send-back edges) and which setting? Sent once per saved change; never the value, the project, the board or a technique.",
+    props: z.object({ node: z.enum(LINE_SETTING_PARTS), setting: z.enum(LINE_SETTING_KEYS) }),
   }),
   pool_saved: def({
     from: 'main',
