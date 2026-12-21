@@ -10,6 +10,7 @@ import {
   type CardImageUpload,
   isBoardContent,
   ArtifactMeta,
+  ResearchInfo,
   defaultBoard,
   describeBoardOps,
   parseBoard,
@@ -189,6 +190,8 @@ export interface CreateArtifactInput {
   content?: string;
   /** Set by importUrl: the claude.ai link this came from. */
   importedFrom?: string;
+  /** Marks a doc as a research record (ADR 0056). Main only (`artifacts.startResearch`): `createForAgent` never passes it. */
+  research?: ResearchInfo;
 }
 
 export interface ArtifactDetail extends ArtifactContent {
@@ -870,7 +873,7 @@ export class ArtifactStore {
   /* -------------------------------------------------------------- write */
 
   /** A new folder (unique slug) with `artifact.json` at version 0 and no files; not indexed yet. */
-  private async newFolder(input: { title: string; kind: ArtifactKind; projectId?: string; location?: 'repo' | 'app-data'; importedFrom?: string; entry?: string }, internal?: Internal): Promise<{ dir: string; meta: ArtifactMeta }> {
+  private async newFolder(input: { title: string; kind: ArtifactKind; projectId?: string; location?: 'repo' | 'app-data'; importedFrom?: string; entry?: string; research?: ResearchInfo }, internal?: Internal): Promise<{ dir: string; meta: ArtifactMeta }> {
     const location = input.location ?? 'app-data';
     const title = cleanTitle(input.title) ?? 'Untitled';
     const root = this.root(location, input.projectId);
@@ -894,6 +897,7 @@ export class ArtifactStore {
       createdAt: ts,
       updatedAt: ts,
       importedFrom: input.importedFrom,
+      ...(input.research ? { research: input.research } : {}),
     });
     await writeAtomic(join(dir, VERSIONS_DIR, 'versions.json'), '[]\n');
     await this.writeMeta(dir, meta, internal ?? null);
@@ -901,6 +905,11 @@ export class ArtifactStore {
   }
 
   async create(input: CreateArtifactInput, author = 'user'): Promise<ArtifactMeta> {
+    if (input.research !== undefined) {
+      if (input.kind !== 'doc') throw new ArtifactError('Only a doc can be a research record.', 'invalid_input', 'wrong_kind');
+      const r = ResearchInfo.safeParse(input.research);
+      if (!r.success) throw new ArtifactError('That research question is not valid.', 'invalid_input');
+    }
     const title = cleanTitle(input.title) ?? 'Untitled';
     let content = input.content ?? defaultContent(input.kind, title);
     if (input.kind === 'doc') content = withFrontMatter(content, { title, ...(input.importedFrom ? { importedFrom: input.importedFrom } : {}) });
@@ -913,7 +922,7 @@ export class ArtifactStore {
 
   /** A new artifact whose first version is `plan` (checked before anything is created). */
   private async createFromPlan(
-    input: { title: string; kind: ArtifactKind; projectId?: string; location?: 'repo' | 'app-data'; importedFrom?: string },
+    input: { title: string; kind: ArtifactKind; projectId?: string; location?: 'repo' | 'app-data'; importedFrom?: string; research?: ResearchInfo },
     plan: Plan,
     entry: string,
     author: string,

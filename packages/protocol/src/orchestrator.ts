@@ -29,6 +29,21 @@ export const REALTIME_SEND_TOOL = 'orchestrator_send';
  */
 export const ORCHESTRATOR_CANCEL_WORDS = ['cancel', 'stop', 'wait', 'no'] as const;
 
+/**
+ * What the person says to end the orchestrator's running turn instead of queueing it for the next one: the whole
+ * request is one of these words (case and end punctuation ignored). The voice-out card adds barge-in on top.
+ */
+export const ORCHESTRATOR_INTERRUPT_WORDS = ['stop', 'cancel'] as const;
+
+/** True when a request only says to stop the running turn (`ORCHESTRATOR_INTERRUPT_WORDS`). */
+export function isOrchestratorInterrupt(text: string): boolean {
+  const word = text.trim().toLowerCase().replace(/[\s.!?,;:]+$/u, '');
+  return (ORCHESTRATOR_INTERRUPT_WORDS as readonly string[]).includes(word);
+}
+
+/** Longest `activity` line (one tool call) in an `orchestrator.event`. */
+export const ORCHESTRATOR_ACTIVITY_MAX = 200;
+
 /** The approval countdown (seconds): a risky action goes ahead when it ends unless the person cancels. */
 export const ORCHESTRATOR_CONFIRM_SECONDS = { min: 3, max: 15, default: 5 } as const;
 
@@ -241,6 +256,8 @@ export const OrchestratorEvent = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('status'), status: OrchestratorStatus }),
   /** A reply line; `speak` when it should be spoken (speak replies on, or a cloud voice mode). */
   z.object({ kind: z.literal('reply'), text: z.string().max(ORCHESTRATOR_SEND_MAX), speak: z.boolean() }),
+  /** One tool call of the running turn, as a short line ("oide_invoke agents.spawn"); never its input. */
+  z.object({ kind: z.literal('activity'), text: z.string().max(ORCHESTRATOR_ACTIVITY_MAX) }),
   /** Show the countdown pill (Cancel / Now). `label` says in a few words what goes ahead. */
   z.object({
     kind: z.literal('confirm'),

@@ -94,7 +94,7 @@ export const BOARD_EVENTS = {
   board_triage_refused: def({
     from: 'main',
     question:
-      "How often does oIDE refuse an Autopilot triage agent's board change (ADR 0057), and which rule did it break (an operation other than editing or commenting on a card, a card outside its round, a round card no longer in the queue, the board's properties, options or columns, or a call made by one of its subagents)?",
+      "How often does oIDE refuse an Autopilot triage agent's board change (ADR 0057), and which rule did it break (an operation other than editing or commenting on a card, a card outside its round, a round card no longer in the queue, or in a proposed round no longer in the plan column, the board's properties, options or columns, or a call made by one of its subagents)?",
     props: z.object({ reason: BoardTriageRefusal }),
   }),
 } as const;

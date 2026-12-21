@@ -6,6 +6,7 @@ import { AccountsSettings } from './accounts.js';
 import { LOCAL_LANDING_BATCH_MAX } from './local-landing.js';
 import { AutopilotPick, AutopilotPool } from './autopilot-pool.js';
 import { ArtifactHost, DesignRulesSource, lenientOptional } from './artifacts.js';
+import { DEFAULT_ORCHESTRATOR_SETTINGS, OrchestratorSettings } from './orchestrator.js';
 
 /** Settings › Projects › Keep up to N ready worktrees (warm worktrees, `worktreePoolOf`): the most, and the default. */
 export const WORKTREE_POOL_MAX = 8;
@@ -682,6 +683,11 @@ export const Settings = z.object({
    * Only changed actions are stored; a missing action uses the built-in default, `[]` unbinds it.
    */
   keybindings: z.record(z.string().min(1).max(100), z.array(z.string().min(1).max(40)).max(4)).default({}),
+  /**
+   * Settings › Orchestrator (ADR 0059, wiki orchestrator.md): the agent the person talks to. Off by default; the
+   * orchestrator service reads its CLI, model and effort from here. Defaulted as a whole so older settings files parse.
+   */
+  orchestrator: OrchestratorSettings.default(DEFAULT_ORCHESTRATOR_SETTINGS),
 });
 export type Settings = z.infer<typeof Settings>;
 
