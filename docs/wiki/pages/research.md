@@ -8,9 +8,10 @@ a design or a doc. Decision: [ADR 0056](../../adr/0056-research-records-made-by-
 [protocol](protocol.md), [telemetry](telemetry.md), [security](security.md).
 
 Status (2026-12-21): the contract is in `@oide/protocol` (`research.ts`, `artifacts.startResearch`, this page).
-Main has no handler yet (the router answers `not_implemented`). The research agent's launch, contract and
-permissions are in `@oide/agent-core` and `@oide/mcp-server` ([below](#the-launch-and-its-rules)); main's service,
-the dialog and the record's view, its subagents, and the hand-over buttons and tool are later cards.
+Main's `ResearchService` ([below](#mains-service-researchservice)) creates the record and starts its agent, on the
+desktop and in web mode. The research agent's launch, contract and permissions are in `@oide/agent-core` and
+`@oide/mcp-server` ([below](#the-launch-and-its-rules)); the dialog and the record's view, its subagents, and the
+hand-over buttons and tool are later cards.
 
 ## The record
 
@@ -32,8 +33,11 @@ The record's title is `researchTitle(question)`: "Research: " and the start of t
 
 The record's artifact agent with `AgentSpec.purpose: 'research'`:
 
-- **Started by main only**, by `artifacts.startResearch` (which creates the record and starts the agent); Spawn,
-  `artifacts.startAgent` and agents refuse the purpose.
+- **Started by main only**, by `artifacts.startResearch` (which creates the record and starts the agent); Spawn and
+  agents refuse the purpose (`invalid_input`), and `artifacts.startAgent`'s input has no `purpose`. A new
+  conversation on a research record (`artifacts.startAgent` on a doc with `meta.research`) is a research agent too:
+  `purpose: 'research'`, the mode capped at Auto, the person's text as its first message; another CLI than Claude
+  Code is `invalid_input` ("Research runs on Claude Code.").
 - **Claude Code only**, in the mode the person picks or the project's default, **capped at Auto and never in
   Bypass** (it reads web pages; the IPC input refuses `bypassPermissions`).
 - **One of the record's conversations** (`isArtifactConversation`): a tab in the Agent panel, counted toward
@@ -119,6 +123,36 @@ context (artifact, file and url chips, at most 10), attachments?, mode? (never b
 ('thorough' by default), source }` → `{ meta: ArtifactMeta, agent: AgentSummary }`. `source` is `ResearchSource`
 (`artifacts`, `board_header`, `board_panel`, `command_bar`), for telemetry only.
 
+## Main's service (`ResearchService`)
+
+`apps/desktop/src/main/services/research.ts`, behind the `artifacts.startResearch` handler
+(`handlers/artifacts.ts`). It shares `startContext` and `accountOf` with `ArtifactAgentService`.
+
+1. **Checks, before anything is created**: the project exists (`not_found`); `folderId` is a folder (`not_found`);
+   `from` is an artifact (`not_found`) of that project (`invalid_input`); artifact chips follow `startContext`'s
+   rules (this project, no repo artifact of an untrusted project); file chips are relative and inside the project
+   (`assertInside`, as Plan with an agent) and reach the agent as absolute paths; url chips are http(s) only and
+   the brief lists them too.
+2. **The record**: kind `doc`, titled `title` or `researchTitle(question)`, version 1 `researchSkeleton(question)`,
+   `research: { question, from }`, in `location` and the project, filed in `folderId`, else in the folder of `from`
+   (ADR 0053).
+3. **The agent**, through `AgentsService.spawn(…, { artifactAgent: true, research: true })`: `workIn:
+   'artifact-folder'`, the record's id, `purpose: 'research'`, titled `researchTitle(question)`, its goal
+   `researchBrief(…)` (the project's path and name, the depth, the screenshots, the links, `from`), the project's
+   default mode with Bypass turned into Auto, the project's model strategy with only its lead replaced when a model
+   was picked (`single` for a custom lead), the default account, the context chips and attachments, no techniques or
+   extensions.
+4. If the agent cannot start, **the record is deleted** and the error returned. Else `{ meta, agent }` and
+   `research_started`.
+
+`AgentsService.spawn` accepts `purpose: 'research'` only with `opts.research` (`assertSpawnPurpose`): an artifact
+agent in its scratch folder, on Claude Code, never Bypass, one attempt, with none of `boardPlan`, `startedBy`,
+`autopilot`, `schedule` or `reviewOf`. `core.ts` hands the MCP server `research.isResearch` (from the spec's
+`purpose`), so the server's research rules apply to it.
+
+The store keeps `research` in `artifact.json` through save, `writeFiles`, rename, move, restore and `rescan`;
+`create` takes it for a doc only (`invalid_input` otherwise) and `createForAgent` never passes it.
+
 ## Telemetry
 
 `research_started` (`source`, `depth`, count buckets for `context`, `urls` and `images`, `mode`, `model` family,
@@ -128,6 +162,14 @@ a source.
 
 ## Tests
 
+`apps/desktop/src/main/services/research.test.ts`: the checks refuse before anything is created; the record's title,
+skeleton, marker and folder; a failed spawn deletes it; Bypass becomes Auto; a picked model replaces only the lead.
+`test/integration/research.test.ts` (fake-claude): the record and an agent with the research contract whose first
+message is the brief, with no Max running slot; `artifacts.startAgent` on the record starts another research agent;
+`agents.spawn` with the purpose is refused; the agent's `board_update` and `artifacts_create` are refused and the
+board does not change. `agents-purpose.test.ts`: `assertSpawnPurpose` with and without `opts.research`.
+`packages/store/test/artifacts-editing.test.ts`: `research` survives save, `writeFiles`, rename, move, restore and
+rescan, is refused on a design or a board, and an agent cannot set it.
 `packages/protocol/src/research.test.ts`: the `artifacts.startResearch` input refuses an empty or over-long question,
 an 11th context chip, an unknown depth, an extra key and Bypass, and accepts artifact, file and url chips;
 `ArtifactMeta` keeps a valid `research` and drops an invalid one while still parsing; the brief names the record id,
