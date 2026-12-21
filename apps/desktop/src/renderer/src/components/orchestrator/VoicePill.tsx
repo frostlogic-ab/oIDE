@@ -6,6 +6,8 @@ import { comboLabel } from '../../lib/keymap';
 import { useSettings } from '../../stores/settings';
 import { useOrchestrator } from '../../stores/orchestrator';
 import { connectVoiceIn, useVoiceIn, voiceIn, type VoiceInView } from '../../lib/voice/voiceIn';
+import { connectRealtimeVoice } from '../../lib/voice/realtimeVoice';
+import { toast } from '../../stores/ui';
 
 /**
  * Voice in (ADR 0060, wiki voice-in.md): the line at the bottom of the window while the person talks to the
@@ -124,6 +126,16 @@ export function VoicePillHost() {
   useEffect(() => {
     const settings = (): OrchestratorSettings | null => useSettings.getState().settings?.orchestrator ?? null;
     const off = connectVoiceIn({ bridge: oide, settings, isMac, now: () => performance.now() });
+    // The cloud realtime voice's speech, barge-in and fallback toast (main holds the connection).
+    const offRealtime = connectRealtimeVoice({
+      bridge: oide,
+      toast: (message) => toast(message, 'warning'),
+      speaking: (on) => {
+        const o = useOrchestrator.getState();
+        if (on) o.setVoice('speaking');
+        else if (o.voice === 'speaking') o.setVoice(null);
+      },
+    });
     const onKey = (e: KeyboardEvent) => {
       if (voiceIn?.onKey(e)) {
         e.preventDefault();
@@ -140,6 +152,7 @@ export function VoicePillHost() {
       window.removeEventListener('keyup', onKey, true);
       window.removeEventListener('blur', onBlur);
       off();
+      offRealtime();
     };
   }, [isMac]);
 

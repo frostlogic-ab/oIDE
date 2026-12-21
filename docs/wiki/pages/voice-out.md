@@ -21,7 +21,8 @@ Related: [orchestrator](orchestrator.md), [voice-in](voice-in.md), [video-voices
   a turn that was interrupted, nor a `NOTHING_TO_SAY` reply.
 - **"Heard you"**: right after a voice request reaches the orchestrator (not a cancel word), the window plays a
   two-note earcon (Web Audio, about 0.2 s), before the model answers.
-- In a cloud voice mode the realtime model speaks instead: nothing is spoken here (`cloud-voice`).
+- In a cloud voice mode the realtime model speaks instead: nothing is spoken here (`cloud-voice`); a `say` line goes to
+  the cloud voice while it is connected (`relay`, [realtime voice](realtime-voice.md)).
 
 ## How it fits together
 

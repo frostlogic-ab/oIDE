@@ -9,6 +9,7 @@ import {
   OrchestratorSettings,
   STT_MODELS,
   formatModelSize,
+  realtimeVoiceNotice,
   type AgentProvider,
   type CliModel,
   type Effort,
@@ -340,8 +341,8 @@ function CloudVoice({ provider, stored, o, onKeySaved, onKeyRemoved }: { provide
   return (
     <div className="mt-2 flex flex-col">
       <div role="note" className="mt-1 p-3 rounded-lg border border-warn-line bg-warn-bg text-[12.5px] leading-[1.45] text-ink-2">
-        With {name}, your voice audio and the orchestrator&apos;s replies go to {vendor}, and usage is billed to your own API key. {name} only talks: every action still runs through
-        your agent CLI, and approvals stay in oIDE.
+        {realtimeVoiceNotice(provider)} The connection is open only while you talk. {name} only talks: every action still runs through your agent CLI, and approvals
+        stay in oIDE. If the key is missing or refused, oIDE uses local voice.
       </div>
       <Row
         title={`${name} API key`}

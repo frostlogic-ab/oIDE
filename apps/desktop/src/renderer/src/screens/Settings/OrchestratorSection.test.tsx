@@ -201,7 +201,7 @@ describe('Settings › Orchestrator', () => {
     expect(screen.queryByLabelText('OpenAI Realtime API key')).toBeNull();
     fireEvent.click(screen.getByRole('radio', { name: /OpenAI Realtime/ }));
     const field = screen.getByLabelText('OpenAI Realtime API key');
-    expect(screen.getByRole('note').textContent).toMatch(/your voice audio and the orchestrator's replies go to OpenAI, and usage is billed to your own API key/);
+    expect(screen.getByRole('note').textContent).toMatch(/Your voice and the orchestrator's replies are sent to OpenAI Realtime while you talk\. Usage is billed to your key\./);
     expect(field.getAttribute('type')).toBe('password');
     expect(calls('settings.update')).toEqual([]);
     expect(current.orchestrator.voiceMode).toBe('local');
