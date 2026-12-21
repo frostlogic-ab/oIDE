@@ -226,7 +226,8 @@ export function prDraftFor(settings: Settings, projectId: string): boolean {
  * Spawn, the Agent panel (`artifacts.startAgent`) or an agent (`invalid_input`). Such an agent is one Claude Code
  * artifact agent of its design, in its scratch folder, never in Bypass and nothing else oIDE starts.
  */
-export function assertSpawnPurpose(input: AgentSpecInput, opts: { artifactAgent?: boolean; videoExport?: boolean }): void {
+export function assertSpawnPurpose(input: AgentSpecInput, opts: { artifactAgent?: boolean; videoExport?: boolean; boardTriage?: boolean }): void {
+  assertSpawnTriage(input, opts);
   if (input.purpose !== undefined && !opts.videoExport) throw new IpcError('A video export agent starts only from a design’s Export video….', 'invalid_input');
   if (
     opts.videoExport &&
@@ -244,6 +245,33 @@ export function assertSpawnPurpose(input: AgentSpecInput, opts: { artifactAgent?
       input.reviewOf !== undefined)
   ) {
     throw new IpcError('A video export agent is one Claude Code agent in its design’s scratch folder, never in Bypass.', 'invalid_input');
+  }
+}
+
+/**
+ * `AgentSpec.boardTriage` (ADR 0057): only main's board triage starts a triage agent (`opts.boardTriage`); from
+ * Spawn, the Agent panel, an agent or an extension it is `forbidden`. Such an agent is one Claude Code artifact
+ * agent of its board, in the board's artifact folder, never in Bypass and nothing else oIDE starts.
+ */
+export function assertSpawnTriage(input: AgentSpecInput, opts: { artifactAgent?: boolean; boardTriage?: boolean }): void {
+  if (input.boardTriage !== undefined && !opts.boardTriage) throw new IpcError('Only Autopilot triage starts a triage agent.', 'forbidden');
+  if (
+    opts.boardTriage &&
+    (input.boardTriage !== true ||
+      !opts.artifactAgent ||
+      input.workIn !== 'artifact-folder' ||
+      !input.artifactId ||
+      providerOf(input) !== 'claude' ||
+      input.mode === 'bypassPermissions' ||
+      (input.attempts ?? 1) > 1 ||
+      input.boardPlan !== undefined ||
+      input.purpose !== undefined ||
+      input.startedBy !== undefined ||
+      input.autopilot !== undefined ||
+      input.schedule !== undefined ||
+      input.reviewOf !== undefined)
+  ) {
+    throw new IpcError("A triage agent is one Claude Code agent in its board's artifact folder, never in Bypass.", 'invalid_input');
   }
 }
 
@@ -1129,7 +1157,7 @@ export class AgentsService {
    * AutopilotService (ADR 0039). `schedule` only by ScheduleService (ADR 0039, Schedules). `videoExport`
    * only by the video export service (ADR 0052): an artifact agent with `purpose: 'video-export'`.
    */
-  async spawn(input: AgentSpecInput, opts: { artifactAgent?: boolean; byAgent?: boolean; reviewer?: boolean; autopilot?: boolean; schedule?: boolean; throwaway?: boolean; videoExport?: boolean } = {}): Promise<AgentSummary[]> {
+  async spawn(input: AgentSpecInput, opts: { artifactAgent?: boolean; byAgent?: boolean; reviewer?: boolean; autopilot?: boolean; schedule?: boolean; throwaway?: boolean; videoExport?: boolean; boardTriage?: boolean } = {}): Promise<AgentSummary[]> {
     const p = this.o.projects.require(input.projectId);
     assertSpawnPurpose(input, opts);
     // `reviewOf` is set only by main's reviewer service, never from Spawn or by an agent.
