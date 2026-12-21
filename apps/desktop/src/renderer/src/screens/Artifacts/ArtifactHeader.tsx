@@ -12,7 +12,7 @@
  * header has, not the window's, with `@max-[…]` variants. Tailwind needs the classes spelled out, so
  * the widths (px) at which a board's header gives way are listed here and written literally where used:
  * - below 1040: the flow line hides (its text moves into the strip's info icon);
- * - below 900: Plan with an agent… shows its icon only;
+ * - below 900: Plan with an agent… and Research… show their icons only;
  * - below 820: the sync line hides (Sync now's tooltip says it);
  * - below 760: Search cards becomes an icon button that opens the field.
  */

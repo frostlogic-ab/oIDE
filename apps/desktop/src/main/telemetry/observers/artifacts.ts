@@ -39,8 +39,14 @@ export const artifacts: ObserverSection = {
       ctx.emit('artifact_created', {
         kind,
         location: out.location === 'repo' ? 'repo' : 'app_data',
-        from: from === 'reference' || from === 'sketch' || from === 'whiteboard' ? from : 'blank',
+        from: from === 'reference' || from === 'sketch' || from === 'whiteboard' || from === 'research' ? from : 'blank',
       });
+      // A research record's Create design… / Write doc… (research.md › Hand-over): the hand-over from its buttons.
+      if (from === 'research' && (kind === 'design' || kind === 'doc')) ctx.emit('research_handoff', { to: kind, via: 'button', outcome: 'started' });
+    },
+    'artifacts.planBoard': (ctx, { input }) => {
+      // A research record's Plan cards… (`source: 'research'`); board_plan_started is sent by the service.
+      if ((input as { source?: unknown }).source === 'research') ctx.emit('research_handoff', { to: 'cards', via: 'button', outcome: 'started' });
     },
     'artifacts.import': (ctx, { input, output }) => {
       // Never the link, title or content: how it came in, the kind and the format only.

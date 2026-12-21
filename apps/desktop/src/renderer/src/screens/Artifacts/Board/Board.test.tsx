@@ -2,7 +2,7 @@
 import { useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { AgentSummary, applyBoardOps, ArtifactMeta, cardContentHash, cardImagePath, defaultBoard, parseBoard, serializeBoard, Settings, TIP_IDS, type BoardOp, type CommandOutput, type KanbanBoard, type OideBridge, type TipId } from '@oide/protocol';
+import { AgentSummary, applyBoardOps, type AutopilotBoardStatus, ArtifactMeta, cardContentHash, cardImagePath, defaultBoard, parseBoard, serializeBoard, Settings, TIP_IDS, type BoardOp, type CommandOutput, type KanbanBoard, type OideBridge, type TipId } from '@oide/protocol';
 import { installFallbackBridge } from '../../../lib/bridge';
 import { settings as fxSettings } from '../../../lib/mock/fixtures';
 import { useSettings } from '../../../stores/settings';
@@ -18,8 +18,8 @@ import { useRouter } from '../../../stores/router';
 import { BoardViewer } from './BoardViewer';
 import { BoardView } from './BoardView';
 import { useArtifactFeedback } from '../feedbackStore';
-import { APPROVAL_TIPS, BLOCKED_TIP, NEXT_CHIP_HELD_TIP, NEXT_CHIP_TIP } from '../../../lib/badgeTips';
-import { autopilotLine } from './AutopilotBar';
+import { APPROVAL_TIPS, BLOCKED_TIP, NEEDS_YOU_CHIP_TIP, NEXT_CHIP_HELD_TIP, NEXT_CHIP_TIP, TRIAGING_CHIP_TIP } from '../../../lib/badgeTips';
+import { autopilotLine, nothingEligibleText } from './AutopilotBar';
 import { useReadinessPanel } from './ReadinessPanel';
 import { keymap } from '../../../lib/keymap';
 import { COLLAPSED_COLUMNS_KEY, readCollapsedColumns, useCollapsedColumns } from './collapsedColumns';
@@ -36,12 +36,14 @@ let version: number;
 const calls: BoardOp[][] = [];
 let refuse: string | null = null;
 /** Main's approvals (ADR 0037), as `artifacts.boardApprovals` returns them. */
-let approvals: Record<string, { at: number; state: 'approved' | 'changed' }>;
+let approvals: Record<string, { at: number; state: 'approved' | 'changed'; triage?: { at: number; verdict?: 'ready' | 'needs_person'; note?: string; approvedVersion: number } }>;
+/** Earlier versions of the board main keeps (`artifacts.readVersion`): What triage changed reads the approved one. */
+let history: Record<number, KanbanBoard>;
 const approveCalls: unknown[] = [];
 /** Main's flow line for the board (`usage.boardFlow`). */
 let boardFlow: { shipped: number; medianLeadMs?: number; leadFrom?: 'approval' | 'start' | 'mixed' };
 /** Main's Autopilot state for this board (ADR 0039), as `autopilot.status` returns it. */
-let autopilot: { enabled: boolean; next?: string; holding?: string; eligible: number; waiting: number; unapproved: number; running: number; startsToday: number };
+let autopilot: { enabled: boolean; next?: string; holding?: string; eligible: number; waiting: number; unapproved: number; running: number; startsToday: number; untriaged?: number; needsPerson?: number; triageAgentId?: string; triageProblem?: 'busy' | 'error' | 'no_verdict' };
 const autopilotCalls: unknown[] = [];
 const seenCalls: Array<Record<string, string>> = [];
 /** Images sent with `artifacts.boardApply` (kanban-boards.md › Images). */
@@ -59,6 +61,8 @@ const stopCalls: unknown[] = [];
 const settingsPatches: unknown[] = [];
 /** rtifacts.planBoard calls (Plan with an agent…). */
 const planCalls: unknown[] = [];
+/** artifacts.startResearch calls (Research with an agent…). */
+const researchCalls: unknown[] = [];
 /** The artifacts main lists (`artifacts.list`): the designs a card may link (kanban-boards.md › Designs). */
 let artifactList: ArtifactMeta[];
 const designMeta = (id: string, title: string, extra: Partial<ArtifactMeta> = {}) =>
@@ -89,6 +93,13 @@ const invoke = vi.fn(async (command: string, input: unknown): Promise<unknown> =
     planCalls.push(input);
     return AgentSummary.parse({ id: 'a-plan', projectId: 'oide', title: 'Plan: Add SSO', status: 'running', mode: 'auto', model: 'opus', workIn: 'artifact-folder', artifactId: 'art-b', boardPlan: true, createdAt: now, updatedAt: now });
   }
+  if (command === 'artifacts.startResearch') {
+    researchCalls.push(input);
+    const record = ArtifactMeta.parse({ id: 'art-r', slug: 'research', title: 'Research: SSO?', kind: 'doc', projectId: 'oide', location: 'app-data', version: 1, entry: 'doc.md', research: { question: 'SSO?', from: 'art-b' }, createdAt: now, updatedAt: now });
+    const agent = AgentSummary.parse({ id: 'a-research', projectId: 'oide', title: 'Research: SSO?', status: 'running', mode: 'auto', model: 'opus', workIn: 'artifact-folder', artifactId: 'art-r', purpose: 'research', createdAt: now, updatedAt: now });
+    return { meta: record, agent };
+  }
+  if (command === 'settings.forProject') return { defaultMode: 'auto', presetId: 'preset-none', techniques: [] };
   if (command === 'agents.stopForCard') {
     stopCalls.push(input);
     return { ok: true };
@@ -120,6 +131,17 @@ const invoke = vi.fn(async (command: string, input: unknown): Promise<unknown> =
     delete (autopilot as { mainFailing?: string }).mainFailing;
     return { status: { paused: false, boards: [{ boardId: 'art-b', ...autopilot }] }, outcome: { state: 'passing', sha: 'abc1234def' } };
   }
+  if (command === 'autopilot.triageAgain') {
+    autopilotCalls.push({ triageAgain: input });
+    autopilot = { ...autopilot, holding: 'triaging' };
+    delete autopilot.triageProblem;
+    return { paused: false, boards: [{ boardId: 'art-b', ...autopilot }] };
+  }
+  if (command === 'artifacts.readVersion') {
+    const old = history[(input as { version: number }).version];
+    if (!old) throw new Error('[not_found] No such version.');
+    return { content: serializeBoard(old) };
+  }
   if (command === 'autopilot.setEnabled') {
     autopilotCalls.push(input);
     autopilot = { ...autopilot, enabled: (input as { enabled: boolean }).enabled };
@@ -127,8 +149,8 @@ const invoke = vi.fn(async (command: string, input: unknown): Promise<unknown> =
   }
   if (command === 'artifacts.boardApprove') {
     approveCalls.push(input);
-    const { cardId } = input as { cardId: string };
-    approvals[cardId] = { at: now, state: 'approved' };
+    const { cardId, ready } = input as { cardId: string; ready?: true };
+    approvals[cardId] = { at: now, state: 'approved', ...(ready ? { triage: { at: now, verdict: 'ready' as const, approvedVersion: version } } : {}) };
     return { at: now };
   }
   if (command === 'settings.update') {
@@ -165,6 +187,7 @@ beforeEach(() => {
   seenCalls.length = 0;
   imageCalls.length = 0;
   approvals = {};
+  history = {};
   boardFlow = { shipped: 0 };
   autopilot = { enabled: false, eligible: 0, waiting: 0, unapproved: 0, running: 0, startsToday: 0 };
   autopilotCalls.length = 0;
@@ -183,6 +206,7 @@ beforeEach(() => {
   useAgy.setState({ info: null, detected: true });
   useAccounts.setState({ usage: [] });
   planCalls.length = 0;
+  researchCalls.length = 0;
   artifactList = [];
   invoke.mockClear();
   useAgents.setState({ byId: {} });
@@ -995,6 +1019,127 @@ describe('BoardViewer (ADR 0022)', () => {
   });
 });
 
+describe('Triage on the board (ADR 0057, autopilot.md › Triage before dispatch)', () => {
+  const tile = (title: string) => within(column(/^Approved/)).getByRole('button', { name: title }).closest('li')!;
+  const line = () => screen.getByTestId('autopilot-line');
+  const status = (over: Partial<typeof autopilot>) => act(() => useAutopilot.getState().apply({ paused: false, boards: [{ boardId: 'art-b', ...autopilot, ...over } as AutopilotBoardStatus] }));
+
+  it('shows Triaging on an approved card waiting for triage and Needs you on one triage sent back; Next only on a card triaged ready', async () => {
+    const [fix, dark] = board.cards.map((c) => c.id) as [string, string];
+    approvals = { [fix]: { at: now, state: 'approved' }, [dark]: { at: now, state: 'approved', triage: { at: now, verdict: 'needs_person', note: 'Which theme?', approvedVersion: version } } };
+    // Main names a card that triage has not marked ready (an older status): the Next chip stays off it.
+    autopilot = { ...autopilot, enabled: true, next: fix, holding: 'triaging', eligible: 0, untriaged: 1, needsPerson: 1 };
+    const { unmount } = render(<Harness />);
+    const triaging = await within(tile('Fix login')).findByText('Triaging');
+    expect(tipOf(triaging)).toBe(TRIAGING_CHIP_TIP.body);
+    expect(triaging.tabIndex).toBe(0);
+    expect(within(tile('Fix login')).queryByText('Next')).toBeNull();
+    const needsYou = within(tile('Dark mode')).getByText('Needs you');
+    expect(tipOf(needsYou)).toBe(NEEDS_YOU_CHIP_TIP.body);
+    expect(needsYou.tabIndex).toBe(0);
+    expect(needsYou.className).toContain('text-warn');
+    // The chip's tooltip opens on keyboard focus, as on hover.
+    const bubble = document.getElementById(needsYou.getAttribute('aria-describedby')!)!;
+    expect(bubble.className).toContain('hidden');
+    act(() => needsYou.focus());
+    expect(bubble.className).not.toContain('hidden');
+    unmount();
+    // Triaged ready: no triage chip, and the Next chip.
+    approvals = { [fix]: { at: now, state: 'approved', triage: { at: now, verdict: 'ready', approvedVersion: version } } };
+    autopilot = { ...autopilot, holding: undefined, eligible: 1, untriaged: 0, needsPerson: 0 };
+    render(<Harness />);
+    await waitFor(() => expect(within(tile('Fix login')).getByText('Next')).toBeTruthy());
+    expect(within(tile('Fix login')).queryByText('Triaging')).toBeNull();
+  });
+
+  it('with Triage approved cards off, no triage chips and the line never mentions triage', async () => {
+    const [fix] = board.cards.map((c) => c.id) as [string];
+    approvals = { [fix]: { at: now, state: 'approved' } };
+    autopilot = { ...autopilot, enabled: true, next: fix, eligible: 1, untriaged: 0, needsPerson: 2 };
+    const s = Settings.parse(structuredClone(fxSettings));
+    s.agents.autopilot.triage = false;
+    useSettings.setState({ settings: s });
+    render(<Harness />);
+    await waitFor(() => expect(within(tile('Fix login')).getByText('Next')).toBeTruthy());
+    expect(within(tile('Fix login')).queryByText('Triaging')).toBeNull();
+    // A status main sent before the switch: still no word of triage.
+    status({ next: undefined, holding: 'triaging', eligible: 0, untriaged: 2, needsPerson: 1, triageProblem: 'error', triageAgentId: 'a-tri' });
+    expect(line().textContent).not.toMatch(/triag/i);
+    expect(screen.queryByRole('button', { name: 'Triage again' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Open triage' })).toBeNull();
+  });
+
+  it('the line reads "Triaging 3 approved cards…" and opens the triage conversation in the Agent panel', async () => {
+    autopilot = { ...autopilot, enabled: true, holding: 'triaging', eligible: 0, untriaged: 3, triageAgentId: 'a-tri' };
+    useArtifactFeedback.setState({ panelOpen: false });
+    render(<Harness />);
+    await waitFor(() => expect(line().textContent).toBe('Triaging 3 approved cards…'));
+    expect(tipOf(line())).toMatch(/triage agent to check them/);
+    fireEvent.click(line());
+    expect(useArtifactFeedback.getState().panelOpen).toBe(true);
+    expect(useArtifactFeedback.getState().conversation['art-b']).toBe('a-tri');
+    // From the keyboard: a real button does the same.
+    act(() => useArtifactFeedback.setState({ panelOpen: false }));
+    fireEvent.click(screen.getByRole('button', { name: 'Open triage' }));
+    expect(useArtifactFeedback.getState().panelOpen).toBe(true);
+    // No live conversation: nothing to open.
+    status({ triageAgentId: undefined });
+    expect(screen.queryByRole('button', { name: 'Open triage' })).toBeNull();
+  });
+
+  it('a triage problem reads "Triage stopped: <reason>" with Triage again, which asks main and clears it', async () => {
+    autopilot = { ...autopilot, enabled: true, holding: 'triaging', eligible: 0, untriaged: 2, needsPerson: 1, triageProblem: 'no_verdict' };
+    render(<Harness />);
+    await waitFor(() => expect(line().textContent).toBe('Triage stopped: the triage agent ended without a verdict for every card'));
+    expect(line().className).toContain('text-warn');
+    expect(tipOf(line())).toMatch(/press Triage again\. It never retries in a loop\./);
+    const again = screen.getByRole('button', { name: 'Triage again' });
+    expect(again.tagName).toBe('BUTTON');
+    fireEvent.click(again);
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Triage again' })).toBeNull());
+    expect(autopilotCalls).toContainEqual({ triageAgain: { boardId: 'art-b' } });
+    expect(line().textContent).toBe('Triaging 2 approved cards…');
+    // Paused: no Triage again (nothing would start).
+    status({ triageProblem: 'busy' });
+    expect(screen.getByRole('button', { name: 'Triage again' })).toBeTruthy();
+    act(() => useAutopilot.getState().apply({ paused: true, boards: [{ boardId: 'art-b', ...autopilot, triageProblem: 'busy' } as AutopilotBoardStatus] }));
+    expect(screen.queryByRole('button', { name: 'Triage again' })).toBeNull();
+  });
+
+  it('nothing to start counts the cards waiting for triage and those that need you after it', () => {
+    const base = { boardId: 'art-b', enabled: true, holding: 'nothing_eligible' as const, eligible: 0, waiting: 0, unapproved: 0, running: 0, startsToday: 0 };
+    expect(nothingEligibleText({ ...base, needsPerson: 1 }, board)).toBe('1 card needs you after triage');
+    expect(nothingEligibleText({ ...base, untriaged: 2 }, board)).toBe('2 approved cards wait for triage');
+    expect(nothingEligibleText({ ...base, untriaged: 2, needsPerson: 1, unapproved: 3 }, board)).toBe('Nothing to start: 2 wait for triage · 1 needs you after triage · 3 not approved');
+    expect(autopilotLine({ ...base, untriaged: 2, needsPerson: 1, unapproved: 3 }, board, { triage: false })).toBe('3 cards are not approved by a person');
+  });
+
+  it('the card panel: the triage line, the note as plain text, Approve as it is, and What triage changed', async () => {
+    const fix = board.cards[0]!;
+    // The board as the person approved it (version 2), before triage rewrote the description.
+    history[2] = applyBoardOps(board, [{ op: 'update_card', cardId: fix.id, body: 'Users get logged out.\nSomewhere.' }], { author: 'user' }).board;
+    approvals = { [fix.id]: { at: now, state: 'approved', triage: { at: now, verdict: 'needs_person', note: 'Which <b>login</b> page?', approvedVersion: 2 } } };
+    autopilot = { ...autopilot, enabled: true, holding: 'nothing_eligible', needsPerson: 1 };
+    render(<Harness />);
+    fireEvent.click(screen.getByRole('button', { name: 'Fix login' }));
+    const panel = screen.getByRole('complementary', { name: 'Card' });
+    const row = await within(panel).findByRole('region', { name: 'Triage' });
+    expect(within(panel).getByRole('region', { name: 'Approval' }).textContent).toMatch(/Approved by you · /);
+    expect(within(row).getByTestId('triage-note').textContent).toBe('Triage: needs you — Which <b>login</b> page?');
+    expect(row.querySelector('b')).toBeNull();
+    // What triage changed: the description as approved against now.
+    const changed = await within(panel).findByRole('region', { name: 'What triage changed' });
+    const body = within(changed).getByRole('list', { name: 'Description changes' });
+    expect(body.textContent).toContain('Removed: Users get logged out.');
+    expect(body.textContent).toContain('Removed: Somewhere.');
+    expect(body.textContent).toContain('Added: Users are logged out.');
+    expect(within(changed).queryByText('Title')).toBeNull();
+    fireEvent.click(within(row).getByRole('button', { name: 'Approve as it is' }));
+    await waitFor(() => expect(within(panel).getByRole('region', { name: 'Triage' }).textContent).toMatch(/^Triaged: ready · /));
+    expect(approveCalls).toEqual([{ id: 'art-b', cardId: fix.id, seen: cardContentHash(fix), ready: true }]);
+  });
+});
+
 describe('Board teaching tips', () => {
   /** Settings loaded with every tip seen but `id`, so only that one can show. */
   const only = (id: TipId) => useSettings.setState({ settings: Settings.parse({ ...structuredClone(fxSettings), ui: { ...fxSettings.ui, tipsSeen: TIP_IDS.filter((t) => t !== id) } }) });
@@ -1507,6 +1652,37 @@ describe('Plan with an agent (kanban-boards.md)', () => {
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Plan with an agent' })).toBeNull());
   });
 
+  it("the header's Research… (beside Plan with an agent…, its label its name and tooltip) opens Research with an agent with the board as `from`", async () => {
+    render(<Harness />);
+    const actions = screen.getByTestId('artifact-header-actions');
+    const research = within(actions).getByRole('button', { name: 'Research…' });
+    expect(tipOf(research)).toBe('Research…');
+    fireEvent.click(research);
+    const dialog = await screen.findByRole('dialog', { name: 'Research with an agent' });
+    expect(within(dialog).getByText(/Started on/).textContent).toContain('Product Backlog');
+    // The board's project: no Project field.
+    expect(within(dialog).queryByLabelText('Project')).toBeNull();
+    fireEvent.change(within(dialog).getByLabelText('Question'), { target: { value: 'Should we add SSO?' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Start research' }));
+    await waitFor(() =>
+      expect(researchCalls).toEqual([expect.objectContaining({ projectId: 'oide', question: 'Should we add SSO?', from: 'art-b', source: 'board_header', depth: 'thorough', context: [] })]),
+    );
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Research with an agent' })).toBeNull());
+    // It writes a record, not cards: the board is not changed.
+    expect(calls).toEqual([]);
+  });
+
+  it("the Agent panel's intro offers Research with an agent… for open questions, which opens the same dialog", async () => {
+    render(<Harness />);
+    const panel = screen.getByRole('complementary', { name: 'Agent' });
+    expect(panel.textContent).toContain('Not sure yet what to build? Research with an agent… studies the question first and keeps what it finds in a record, not in cards.');
+    fireEvent.click(within(panel).getByRole('button', { name: 'Research with an agent…' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Research with an agent' });
+    fireEvent.change(within(dialog).getByLabelText('Question'), { target: { value: 'Should we add SSO?' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Start research' }));
+    await waitFor(() => expect(researchCalls).toEqual([expect.objectContaining({ from: 'art-b', source: 'board_panel' })]));
+  });
+
   it('plans alongside an idle or working chat: no busy, both stay live, the Agent panel selects the plan and the dialog says the chat keeps going', async () => {
     const chat = (
       id: string,
@@ -1632,18 +1808,18 @@ describe('The board header (kanban-boards.md › The header)', () => {
     // One meta line under the title; the flow line is not in it.
     expect(within(row).getByText('Board · oide · in the repo · v3 · 2 cards · last change by you just now', { exact: false })).toBeTruthy();
     const actions = screen.getByTestId('artifact-header-actions');
-    for (const name of ['Search cards', 'Plan with an agent…', 'New card', 'Columns and properties', 'More actions for Product Backlog']) {
+    for (const name of ['Search cards', 'Plan with an agent…', 'Research…', 'New card', 'Columns and properties', 'More actions for Product Backlog']) {
       expect(within(actions).getAllByRole('button', { name }).length + within(actions).queryAllByRole('searchbox', { name }).length).toBeGreaterThan(0);
     }
     // Columns and properties is an icon button: its name is its label, its tooltip says the same.
     const gear = within(actions).getByRole('button', { name: 'Columns and properties' });
     expect(gear.textContent).toBe('');
     expect(tipOf(gear)).toBe('Columns and properties');
-    // Order on the right: Search, Plan with an agent…, New card, the gear, ⋯.
+    // Order on the right: Search, Plan with an agent…, Research…, New card, the gear, ⋯.
     const order = within(actions)
       .getAllByRole('button')
       .map((b) => b.getAttribute('aria-label') ?? b.textContent);
-    expect(order.filter((n) => n !== 'Search cards')).toEqual(['Plan with an agent…', 'New card', 'Columns and properties', 'More actions for Product Backlog']);
+    expect(order.filter((n) => n !== 'Search cards')).toEqual(['Plan with an agent…', 'Research…', 'New card', 'Columns and properties', 'More actions for Product Backlog']);
     const strip = screen.getByRole('group', { name: 'Board status' });
     expect(within(strip).getByRole('switch', { name: /Autopilot/ })).toBeTruthy();
     await waitFor(() => expect(within(strip).getByText('12 issues · synced 3m ago')).toBeTruthy());

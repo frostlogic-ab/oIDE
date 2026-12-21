@@ -9,13 +9,14 @@
  * changes the board, `artifacts.changed` reloads `detail` and the board follows.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { applyBoardOps, cardContentHash, parseBoard, resolveRoles, serializeBoard, type ArtifactMeta, type BoardOp, type CardImageUpload, type BoardOpResult, type BoardPlanSource, type CommandOutput, type KanbanBoard } from '@oide/protocol';
+import { applyBoardOps, cardContentHash, parseBoard, resolveRoles, serializeBoard, type AgentSummary, type ArtifactMeta, type ResearchSource, type BoardOp, type CardImageUpload, type BoardOpResult, type BoardPlanSource, type CommandOutput, type KanbanBoard } from '@oide/protocol';
 import { Button, Dialog, Icon, IconButton, Menu, Tooltip } from '@oide/ui';
 import { ipcErrorMessage, oide } from '../../../lib/bridge';
 import { boardFlowLine, plural } from '../../../lib/format';
 import { useKeymapScope } from '../../../lib/useKeymap';
 import { useAgents } from '../../../stores/agents';
 import { useAutopilot } from '../../../stores/autopilot';
+import { useSettings } from '../../../stores/settings';
 import { toast } from '../../../stores/ui';
 import { AgentPanel, AgentPanelStrip } from '../AgentPanel';
 import { ArtifactHeader, ArtifactHeaderStrip } from '../ArtifactHeader';
@@ -33,6 +34,7 @@ import { readyCount } from './readiness';
 import { trackReadinessOpened } from '../../../lib/telemetry';
 import { mergeClosed, StopAgentsDialog, type ClosedCard } from './StopAgentsDialog';
 import { PlanDialog } from './PlanDialog';
+import { ResearchDialog } from '../Research/ResearchDialog';
 import { moveMenuItems, placeLabel } from '../move';
 
 type Detail = CommandOutput<'artifacts.get'>;
@@ -48,9 +50,11 @@ export interface BoardViewerProps {
   onDelete: () => void;
   /** Open this card at once (a design's "On cards" link, kanban-boards.md › Designs). */
   initialCardId?: string | undefined;
+  /** Research with an agent… started from this board: show its record (default: openArtifactAgent). */
+  onResearchStarted?: (meta: ArtifactMeta, agent: AgentSummary) => void | Promise<void>;
 }
 
-export function BoardViewer({ detail, projectName, onClose, onSaved, onRename, onMove, onDelete, initialCardId }: BoardViewerProps) {
+export function BoardViewer({ detail, projectName, onClose, onSaved, onRename, onMove, onDelete, initialCardId, onResearchStarted }: BoardViewerProps) {
   const { meta } = detail;
   const agents = useAgents((s) => s.byId);
   const agentTitle = (id: string) => agents[id]?.title;
@@ -58,6 +62,10 @@ export function BoardViewer({ detail, projectName, onClose, onSaved, onRename, o
   /** With Autopilot on: the queue card that starts first (ADR 0039). */
   const nextCardId = useAutopilot((s) => (s.boards[meta.id]?.enabled ? s.boards[meta.id]?.next : undefined));
   const nextHolding = useAutopilot((s) => (s.paused ? 'paused' : s.boards[meta.id]?.holding));
+  /** Triage gates dispatch here (ADR 0057): Autopilot on for the board and Triage approved cards on. */
+  const autopilotOn = useAutopilot((s) => !!s.boards[meta.id]?.enabled);
+  const triageSetting = useSettings((s) => s.settings?.agents.autopilot.triage !== false);
+  const triageOn = autopilotOn && triageSetting;
   const nextStarts = useAutopilot((s) => {
     const holding = s.boards[meta.id]?.holding;
     return !s.paused && holding !== 'paused' && holding !== 'untrusted' && holding !== 'signed_out';
@@ -100,6 +108,8 @@ export function BoardViewer({ detail, projectName, onClose, onSaved, onRename, o
   const [settings, setSettings] = useState<false | 'properties' | 'columns' | 'sources'>(false);
   /** Plan with an agent… is open, and where it was opened from (the header or the Agent panel). */
   const [planning, setPlanning] = useState<false | BoardPlanSource>(false);
+  /** Research with an agent… is open (research.md), and where it was opened from (the header or the Agent panel's intro). */
+  const [researching, setResearching] = useState<false | ResearchSource>(false);
   /** Cards this person closed or deleted while an agent still works on them: "Stop the agent working on this card?". */
   const [closedCards, setClosedCards] = useState<ClosedCard[]>([]);
   /** GitHub issues as cards (kanban-boards.md › Sources): the sync status, Sync now, Refresh from issue. */
@@ -165,14 +175,15 @@ export function BoardViewer({ detail, projectName, onClose, onSaved, onRename, o
     };
   }, [meta.id, meta.version, flowTick]);
   const approve = useCallback(
-    async (cardId: string): Promise<boolean> => {
+    /** `ready`: Approve as it is (ADR 0057): the card triage sent back is approved with the verdict ready. */
+    async (cardId: string, ready = false): Promise<boolean> => {
       // What the user is looking at: main refuses if the card changed since.
       const seenCard = ('board' in saved ? saved.board : null)?.cards.find((c) => c.id === cardId);
       try {
         if (!seenCard) throw new Error('The card is not saved yet.');
-        const out = await oide.invoke('artifacts.boardApprove', { id: meta.id, cardId, seen: cardContentHash(seenCard) });
+        const out = await oide.invoke('artifacts.boardApprove', { id: meta.id, cardId, seen: cardContentHash(seenCard), ...(ready ? { ready: true as const } : {}) });
         approvalsSeq.current++;
-        setApprovals((a) => ({ ...(a ?? {}), [cardId]: { at: out.at, state: 'approved' } }));
+        setApprovals((a) => ({ ...(a ?? {}), [cardId]: { at: out.at, state: 'approved', ...(ready ? { triage: { at: out.at, verdict: 'ready' as const, approvedVersion: meta.version } } : {}) } }));
         return true;
       } catch (err) {
         toast(`Couldn't approve the card: ${ipcErrorMessage(err)}`, 'error');
@@ -180,7 +191,7 @@ export function BoardViewer({ detail, projectName, onClose, onSaved, onRename, o
         return false;
       }
     },
-    [meta.id, saved, loadApprovals],
+    [meta.id, meta.version, saved, loadApprovals],
   );
 
   const apply = useCallback(
@@ -292,6 +303,11 @@ export function BoardViewer({ detail, projectName, onClose, onSaved, onRename, o
                 <span className="@max-[900px]:sr-only">Plan with an agent…</span>
               </Button>
             </Tooltip>
+            <Tooltip content="Research…" placement="bottom" className="@min-[900px]:hidden!">
+              <Button size={32} icon="research" onClick={() => setResearching('board_header')} aria-label="Research…" className="@max-[900px]:w-8 @max-[900px]:px-0">
+                <span className="@max-[900px]:sr-only">Research…</span>
+              </Button>
+            </Tooltip>
             <Button size={32} variant="primary" icon="plus" onClick={() => void addCard()} disabled={!board}>
               New card
             </Button>
@@ -333,7 +349,7 @@ export function BoardViewer({ detail, projectName, onClose, onSaved, onRename, o
       </div>
       <div className="flex-1 min-h-0 flex">
         {panelOpen ? (
-          <AgentPanel meta={meta} version={meta.version} versions={detail.versions} board={board} onPlan={() => setPlanning('agent_panel')} onCollapse={() => useArtifactFeedback.getState().setPanelOpen(false)} />
+          <AgentPanel meta={meta} version={meta.version} versions={detail.versions} board={board} onPlan={() => setPlanning('agent_panel')} onResearch={() => setResearching('board_panel')} onCollapse={() => useArtifactFeedback.getState().setPanelOpen(false)} />
         ) : (
           <AgentPanelStrip meta={meta} onExpand={() => useArtifactFeedback.getState().setPanelOpen(true)} />
         )}
@@ -351,6 +367,7 @@ export function BoardViewer({ detail, projectName, onClose, onSaved, onRename, o
               nextCardId={nextCardId}
               nextStarts={nextStarts}
               nextHolding={nextHolding}
+              triageOn={triageOn}
               onOpenCard={goTo}
               apply={apply}
               announce={announce}
@@ -381,6 +398,7 @@ export function BoardViewer({ detail, projectName, onClose, onSaved, onRename, o
             agents={agents}
             approval={approvals ? (approvals[card.id] ?? null) : undefined}
             onApprove={approve}
+            triageOn={triageOn}
             onOpenCard={goTo}
             apply={apply}
             announce={announce}
@@ -440,6 +458,15 @@ export function BoardViewer({ detail, projectName, onClose, onSaved, onRename, o
               'success',
             );
           }}
+        />
+      )}
+      {researching && (
+        <ResearchDialog
+          source={researching}
+          projectId={meta.projectId}
+          from={{ id: meta.id, title: meta.title }}
+          onClose={() => setResearching(false)}
+          {...(onResearchStarted ? { onStarted: onResearchStarted } : {})}
         />
       )}
       {closedCards.length > 0 && <StopAgentsDialog boardId={meta.id} items={closedCards} onClose={(done) => setClosedCards((list) => list.filter((c) => !done.some((d) => d.cardId === c.cardId)))} />}

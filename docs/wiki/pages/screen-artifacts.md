@@ -15,7 +15,11 @@ Code: `apps/desktop/src/renderer/src/screens/Artifacts/`.
   `role="tab"`, arrow keys, each with its count of matches here: "Designs 4"), Project select, Sort select (see
   [Sort and the last folder](#sort-and-the-last-folder)), and one accent **+ New artifact** (the design's
   "Import from claude.ai" button is gone: importing is a secondary path inside New artifact), with
-  **New folder** (folder-plus icon) just before it (see [Folders](#folders)).
+  **New folder** (folder-plus icon) just before it (see [Folders](#folders)) and **Research…** (the `research`
+  icon) between them: it opens [Research with an agent…](research.md#the-dialog-research-with-an-agent) with the
+  folder shown as `folderId` and the project scope as the project (on All projects the dialog asks for one).
+  The record opens with its Agent panel on the research conversation once the list has it. The Command bar's
+  "Research with an agent…" opens the same dialog on any screen (`researchStore.ts`, `ResearchDialogHost`).
   The search field sits in the header's actions slot (`<HeaderSlot name="actions">`), because a
   fifth control would wrap the designed toolbar at 1440px.
 - **Grid**: `repeat(auto-fill, minmax(220px, 1fr))`, 12px gap. Each card is a `<button>` with a
@@ -1165,8 +1169,8 @@ warning never moves the actions or changes the height of row 1. Only boards use 
 
 The wrapper is a container (`@container`), and its parts give way by the header's own width (container
 queries, as `AgentPanel.tsx` uses), never the window's. For a board: below 1040px the flow line becomes
-an info icon; below 900px **Plan with an agent…** shows its icon only (name and tooltip keep the
-label); below 820px the sync line hides; below 760px **Search cards** becomes an icon button that opens
+an info icon; below 900px **Plan with an agent…** and **Research…** show their icons only (name and tooltip
+keep the label); below 820px the sync line hides; below 760px **Search cards** becomes an icon button that opens
 the field (`/` opens and focuses it too; it closes again when empty and it loses focus). The open
 artifact's canvas ([Artifacts.dc.html](../raw/design/Artifacts.dc.html)) draws only the library, not an
 open artifact's header, so this layout adds to the design rather than departing from it.
@@ -1263,6 +1267,43 @@ off with "<design> is no longer in the context, so the planner would not get the
 on. Add it back, or choose Plan the whole design again." A failed read of the cards counts as none (the
 dialog opens as for a design on no card). Telemetry: `board_plan_started { covered: none | missing | all }`.
 
+### Research hand-over
+
+A [research record](research.md) (a doc marked `ArtifactMeta.research`) hands itself over to the work it calls for
+in one step, the record going to the agent that does it, as a design's [Plan the build](#plan-the-build) does
+(`Research/handoff.tsx`, `useResearchHandoff(meta, edits?)`, `ResearchHandoffSection`). Three actions, on research
+records only (never a plain doc, a design or a board): in the open view's header before **Save**, in its **More
+actions** menu, and in the details pane under **Open**.
+
+- **Plan cards…**: the board's [Plan with an agent](kanban-boards.md#plan-with-an-agent) dialog on a board of the
+  record's project (a **Board** select with several, the most recently changed first, the board in
+  `research.from` preselected), the record as an Artifact context chip and `researchPlanGoal({ title })` as the
+  goal, both editable, `source: 'research'`. Start opens the board with its Agent panel on the planning agent.
+  No board: off with "<project> has no kanban board to plan on. Create one with New board." and **New board**
+  (creates "Backlog" in the repository and opens the dialog on it). No project: off, with the reason as its
+  `title` (and under the buttons in the details pane).
+- **Create design…**: a small dialog: **Title** (prefilled "<record title> design"), **Where it lives** (the
+  project's repository or Personal; the record's own place by default; New artifact's `LocationField`). **Create
+  design** calls `artifacts.create { kind: 'design', from: 'research' }`, files it in the record's folder
+  (`artifacts.place`, when the record sits in one), then `artifacts.startAgent { text: researchDesignBrief({ id,
+  title }), context: [the record] }`, and opens the design on its Agent panel (`openArtifactAgent`). An agent that
+  can't start leaves the design made and says so in a toast.
+- **Write doc…**: the same for a doc, with a **Type** select (Spec, PRD, ADR draft, Summary; `ResearchDocType`)
+  that goes into `researchDocBrief({ id, title, docType })` and the title ("<record title> Spec" until edited).
+
+**Save first.** The agents read the saved record. In the open view, unsaved edits turn each action into **Save and
+plan cards…**, **Save and create design…**, **Save and write doc…**: it runs the view's Save, then goes on; a failed
+save opens nothing. With a newer version to settle they are off: "Save the record first: the agents read the saved
+version. Settle the newer version first (Keep mine or Use theirs)."; in the details pane a kept draft turns them off
+with "… Open it to save or discard your edits." New board follows the same rule.
+
+**A record still changing.** While a research conversation of the record is on a turn (queued, starting, running,
+or waiting on a permission or a question), or the record is still at version 1 (only the skeleton), the dialogs say
+so in one line, "The research agent is still writing: the record may change." / "The record is still empty.",
+without blocking. Telemetry: `research_handoff { to, via: 'button', outcome: 'started' }`, observed in main from
+`artifacts.planBoard { source: 'research' }` and `artifacts.create { from: 'research' }`, next to
+`board_plan_started { source: 'research' }` and `artifact_created { from: 'research' }`.
+
 ### Boards (kanban, [ADR 0022](../../adr/0022-kanban-boards.md))
 
 Model, operations and agent tools: [kanban-boards.md](kanban-boards.md). Code: `Board/`.
@@ -1283,7 +1324,8 @@ Model, operations and agent tools: [kanban-boards.md](kanban-boards.md). Code: `
   button, title, "Board · project · vN · N cards · last change by <you / agent> <time>", then
   **Search cards** (200px; `filterCards`: every word of the query, in any order, in the title,
   description or property values, `-` and `_` read as spaces, `lib/search.ts`; drag and drop is off while
-  searching; `/` focuses it, action `board.search`), **Plan with an agent…**, **New card** (primary;
+  searching; `/` focuses it, action `board.search`), **Plan with an agent…**, **Research…** (Research with an
+  agent… with the board as `from`, [kanban-boards](kanban-boards.md#plan-with-an-agent)), **New card** (primary;
   adds "Untitled" at the top of the first column and opens it), a gear icon button **Columns and
   properties** (its name and tooltip), and More actions (Sources, Autopilot readiness, Rename,
   Move to repository… or Move to Personal…, Delete). A moved board keeps its id, so its cards, approvals

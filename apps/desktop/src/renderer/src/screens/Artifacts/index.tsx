@@ -40,6 +40,8 @@ import { ArtifactThumbnail } from './Thumbnail';
 import { ProjectPrompt, RetrievalCardLine, RetrievalStatus, useRetrieval } from './Retrieval';
 import { Viewer, type CompareSide, type ViewerMode } from './Viewer';
 import { BoardViewer } from './Board/BoardViewer';
+import { ResearchDialog } from './Research/ResearchDialog';
+import { openResearch, useResearchDialog } from './Research/researchStore';
 import { DesignCardsSection } from './DesignCards';
 import { DROP_OVER, FolderBreadcrumb, FolderTile } from './FolderTiles';
 import { artifactCount, artifactsIn, childrenOf, countIn, folderLabel, pathOf, subtreeOf } from './folders';
@@ -65,6 +67,7 @@ import {
   type Selection,
 } from './selection';
 import { PlanBuildSection, usePlanBuild } from './PlanBuild';
+import { ResearchHandoffSection, useResearchHandoff } from './Research/handoff';
 import { useArtifactsView } from './viewStore';
 import { OnceTip } from '../../components/OnceTip';
 import {
@@ -577,6 +580,14 @@ export default function ArtifactsScreen() {
     await reloadList();
     openArtifactAgent(meta.id, agent?.id);
   };
+  /**
+   * Research with an agent… (research.md) from the header or the Command bar, hosted here while the screen
+   * is on (researchStore.ts): the record opens with its Agent panel on the research conversation.
+   */
+  const researchRequest = useResearchDialog((s) => s.request);
+  const researchDialog = researchRequest && (
+    <ResearchDialog {...researchRequest} onClose={() => useResearchDialog.getState().close()} onStarted={(meta, agent) => startedWithAgent(meta, agent)} />
+  );
 
   // Right-click menus (screen-artifacts.md › Folders › Context menus). Opening a card's selects it first.
   const cardMenu = useContextMenu<ArtifactMeta>({
@@ -860,8 +871,10 @@ export default function ArtifactsScreen() {
           onRename={() => setDialog('rename')}
           onMove={() => setDialog('move')}
           onDelete={() => setDialog('delete')}
+          onResearchStarted={(meta, agent) => startedWithAgent(meta, agent)}
         />
         {actionDialogs}
+        {researchDialog}
       </>
     );
   }
@@ -888,6 +901,7 @@ export default function ArtifactsScreen() {
           onDelete={() => setDialog('delete')}
         />
         {actionDialogs}
+        {researchDialog}
       </>
     );
   }
@@ -951,6 +965,14 @@ export default function ArtifactsScreen() {
           </select>
           <Button size={32} icon="folder-plus" className="rounded-md px-3" onClick={() => void newFolder()}>
             New folder
+          </Button>
+          <Button
+            size={32}
+            icon="research"
+            className="rounded-md px-3"
+            onClick={() => openResearch({ source: 'artifacts', projectId: scope === 'all' ? undefined : scope, folderId: searching ? undefined : folderId })}
+          >
+            Research…
           </Button>
           <Button size={32} variant="primary" className="rounded-md px-3.5" onClick={() => setDialog('new')}>
             + New artifact
@@ -1111,6 +1133,7 @@ export default function ArtifactsScreen() {
         />
       )}
       {actionDialogs}
+      {researchDialog}
       {cardMenu.menu(cardItems, (a) => (a && inMulti(artifactKey(a.id)) ? `Actions for ${chosen.length} items` : `Actions for ${a?.title ?? 'artifact'}`))}
       {folderMenu.menu(folderItems, (f) => (f && inMulti(folderKey(f.id)) ? `Actions for ${chosen.length} items` : `Actions for the folder ${f?.name ?? ''}`))}
       {bulkDialogs}
@@ -1303,6 +1326,7 @@ function DetailContent({ detail, projectName, agentTitle, agentStatus, onOpen, o
   const { meta, versions } = detail;
   const retrieval = useRetrieval(meta, onMeta);
   const planBuild = usePlanBuild(meta);
+  const handoff = useResearchHandoff(meta);
 
   const users = agentsUsing(detail.uses);
   // Open in claude.ai or Open in Figma (ADR 0047), for a link main lets the system browser open.
@@ -1430,6 +1454,7 @@ function DetailContent({ detail, projectName, agentTitle, agentStatus, onOpen, o
         )}
       </div>
       {!noFiles && !meta.brokenImport && <PlanBuildSection plan={planBuild} />}
+      {!noFiles && !meta.brokenImport && <ResearchHandoffSection handoff={handoff} />}
       {meta.importedFrom && !noFiles && !meta.brokenImport && (
         <span className="text-[11.5px] text-ink-3 -mt-1.5">
           {retrievedAt ? `Retrieved ${relativeTime(retrievedAt)}. ` : ''}

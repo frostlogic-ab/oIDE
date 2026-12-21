@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { applyBoardOps, boardHasWorkRoles, CRITERIA_LINE, defaultBoard, FOUND_ON_THE_WAY_LINE, goalForCard } from '@oide/protocol';
-import { approvalsAfterUserMove, approvalText, blockerCandidates, cardChips, cardsByColumn, commentAuthorLabel, dropIndex, filterCards, roleOfColumn, setRoleOp, typeChangeLoss, withAcceptanceCriteria } from './boardModel';
+import { approvalsAfterUserMove, approvalText, blockerCandidates, cardChips, cardsByColumn, commentAuthorLabel, diffLines, dropIndex, filterCards, roleOfColumn, setRoleOp, triageChanges, triageStateOf, typeChangeLoss, withAcceptanceCriteria } from './boardModel';
+import { foldDiff } from './CardPanel';
 
 function sample() {
   let n = 0;
@@ -203,5 +204,49 @@ ${FOUND_ON_THE_WAY_LINE}`);
     expect(dropIndex(30, boxes)).toBe(1);
     expect(dropIndex(80, boxes)).toBe(2);
     expect(dropIndex(5, [])).toBe(0);
+  });
+});
+
+describe('triage on the board (ADR 0057)', () => {
+  it('triageStateOf: pending, ready or needs_person only on an approved card while triage is on', () => {
+    expect(triageStateOf({ at: 1, state: 'approved' }, true)).toBe('pending');
+    expect(triageStateOf({ at: 1, state: 'approved', triage: { at: 2, verdict: 'needs_person', approvedVersion: 3 } }, true)).toBe('needs_person');
+    expect(triageStateOf({ at: 1, state: 'approved', triage: { at: 2, approvedVersion: 3 } }, true)).toBe('pending');
+    expect(triageStateOf({ at: 1, state: 'changed' }, true)).toBeUndefined();
+    expect(triageStateOf({ at: 1, state: 'approved', by: 'setting' }, true)).toBeUndefined();
+    expect(triageStateOf({ at: 1, state: 'approved' }, false)).toBeUndefined();
+    expect(triageStateOf(null, true)).toBeUndefined();
+  });
+
+  it('diffLines keeps common lines and marks the rest removed or added', () => {
+    expect(diffLines('a\nb\nc', 'a\nB\nc\nd')).toEqual([
+      { kind: 'same', text: 'a' },
+      { kind: 'removed', text: 'b' },
+      { kind: 'added', text: 'B' },
+      { kind: 'same', text: 'c' },
+      { kind: 'added', text: 'd' },
+    ]);
+    expect(diffLines('', 'x')).toEqual([{ kind: 'added', text: 'x' }]);
+  });
+
+  it('foldDiff folds unchanged runs of two or more lines away from a change', () => {
+    const lines = diffLines(['1', '2', '3', '4', '5', '6', '7'].join('\n'), ['1', '2', '3', '4', '5', '6', '7!'].join('\n'));
+    expect(foldDiff(lines)).toEqual([{ kind: 'fold', count: 4 }, { kind: 'same', text: '5' }, { kind: 'same', text: '6' }, { kind: 'removed', text: '7' }, { kind: 'added', text: '7!' }]);
+    const one = diffLines(['1', '2', '3', '4'].join('\n'), ['1', '2', '3', '4!'].join('\n'));
+    expect(foldDiff(one)[0]).toEqual({ kind: 'same', text: '1' });
+  });
+
+  it('triageChanges lists title, body and blockers by title, or nothing when they are the same', () => {
+    let n = 0;
+    const newId = (p: string) => `${p}_${++n}`;
+    const b = applyBoardOps(defaultBoard(newId), [{ op: 'add_card', title: 'A', body: 'x' }, { op: 'add_card', title: 'Blocker' }], { author: 'user', newId }).board;
+    const [a, blocker] = b.cards as [(typeof b.cards)[0], (typeof b.cards)[0]];
+    expect(triageChanges({ board: b, card: a }, { board: b, card: a })).toBeUndefined();
+    const after = applyBoardOps(b, [{ op: 'update_card', cardId: a.id, title: 'A, triaged', body: 'x\ny', blockedBy: [blocker.id] }], { author: 'user' }).board;
+    expect(triageChanges({ board: b, card: a }, { board: after, card: after.cards[0]! })).toEqual({
+      title: { before: 'A', after: 'A, triaged' },
+      body: [{ kind: 'same', text: 'x' }, { kind: 'added', text: 'y' }],
+      blockers: { added: ['Blocker'], removed: [] },
+    });
   });
 });

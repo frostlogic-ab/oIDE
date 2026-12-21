@@ -10,13 +10,13 @@ import { BOARD_COLORS, acceptanceCriteria, blockersOf, type AutopilotHoldReason,
 import { Button, Dialog, Icon, Menu, Select, StatusDot, Tooltip, cn, useContextMenu, type ContextMenuBinding, type MenuItem } from '@oide/ui';
 import { plural } from '../../../lib/format';
 import { isImeComposing } from '../../../lib/ime';
-import { cardChips, cardStyle, chipStyle, COLOR_LABEL, dropIndex, laneStyle, type CardApproval } from './boardModel';
+import { cardChips, cardStyle, chipStyle, COLOR_LABEL, dropIndex, laneStyle, triageStateOf, type CardApproval } from './boardModel';
 import { OnceTip } from '../../../components/OnceTip';
 import { trackBoardColumnCollapsed, trackContextMenuOpened } from '../../../lib/telemetry';
 import { DeleteCardDialog } from './DeleteCardDialog';
 import { useCollapsedColumns, useCollapsedOf } from './collapsedColumns';
 import { TIP_TRIGGER, TipLines } from '../../../components/TipLines';
-import { APPROVAL_TIPS, BLOCKED_TIP, NEXT_CHIP_TIP, NO_CRITERIA_TIP, approvalTip, blockedTip, nextChipTip } from '../../../lib/badgeTips';
+import { APPROVAL_TIPS, BLOCKED_TIP, NEEDS_YOU_CHIP_TIP, NEXT_CHIP_TIP, NO_CRITERIA_TIP, TRIAGING_CHIP_TIP, approvalTip, blockedTip, nextChipTip } from '../../../lib/badgeTips';
 
 const CARD_TYPE = 'application/x-oide-board-card';
 const COLUMN_TYPE = 'application/x-oide-board-column';
@@ -40,6 +40,11 @@ export interface BoardViewProps {
   nextStarts?: boolean;
   /** Why Autopilot holds right now (`paused` while paused everywhere), for the Next chip's tooltip. */
   nextHolding?: AutopilotHoldReason | undefined;
+  /**
+   * Triage gates dispatch on this board (ADR 0057: Autopilot on and Settings › Agents › Autopilot › Triage approved
+   * cards on): approved queue cards show Triaging or Needs you, and the Next chip only on a card triaged ready.
+   */
+  triageOn?: boolean;
   onOpenCard: (id: string) => void;
   apply: (ops: BoardOp[]) => Promise<BoardOpResult[] | null>;
   /** Says something to screen readers (a card moved). */
@@ -48,7 +53,14 @@ export interface BoardViewProps {
 
 type Drag = { kind: 'card'; id: string } | { kind: 'column'; id: string } | null;
 
-export function BoardView({ boardId, board, cards, searching, pendingIds, selectedCardId, agents, approvals = null, nextCardId, nextStarts = false, nextHolding, onOpenCard, apply, announce }: BoardViewProps) {
+/** With triage on, only a card triaged ready (or oIDE's own fixer card, which triage skips) may show the Next chip. */
+function triageLetsStart(approvals: Record<string, CardApproval> | null, cardId: string, triageOn: boolean): boolean {
+  if (!triageOn || !approvals) return true;
+  const t = triageStateOf(approvals[cardId], true);
+  return t !== 'pending' && t !== 'needs_person';
+}
+
+export function BoardView({ boardId, board, cards, searching, pendingIds, selectedCardId, agents, approvals = null, nextCardId, nextStarts = false, nextHolding, triageOn = false, onOpenCard, apply, announce }: BoardViewProps) {
   const queue = resolveRoles(board).queue;
   const [drag, setDrag] = useState<Drag>(null);
   /** Where a dragged card would land: column and index among the other cards. */
@@ -237,7 +249,9 @@ export function BoardView({ boardId, board, cards, searching, pendingIds, select
                           draggable={!searching && !pendingIds.has(card.id)}
                           pending={pendingIds.has(card.id)}
                           agents={agents}
-                          next={col.id === queue && nextCardId === card.id}
+                          // Triage on: the Next chip only on a card triaged ready (main never names another).
+                          next={col.id === queue && nextCardId === card.id && triageLetsStart(approvals, card.id, triageOn)}
+                          triage={!!approvals && col.id === queue ? triageStateOf(approvals[card.id], triageOn) : undefined}
                           nextStarts={nextStarts}
                           nextHolding={nextHolding}
                           notApproved={!!approvals && col.id === queue && approvals[card.id]?.state !== 'approved' ? (approvals[card.id]?.state === 'changed' ? 'changed' : 'none') : null}
@@ -425,6 +439,8 @@ interface CardTileProps {
   nextStarts?: boolean;
   /** Why Autopilot holds right now (`paused` while paused everywhere), for the Next chip's tooltip. */
   nextHolding?: AutopilotHoldReason | undefined;
+  /** Triage of an approved queue card (ADR 0057): `pending` shows Triaging, `needs_person` shows Needs you. */
+  triage?: 'pending' | 'ready' | 'needs_person' | undefined;
   menu: MenuItem[];
   onOpen: () => void;
   onKeyDown: (e: KeyboardEvent) => void;
@@ -432,7 +448,7 @@ interface CardTileProps {
   onDragEnd: () => void;
 }
 
-function CardTile({ board, card, column, selected, dragging, draggable, pending, agents, notApproved, noCriteria = false, next = false, nextStarts = false, nextHolding, menu, onOpen, onKeyDown, onDragStart, onDragEnd }: CardTileProps) {
+function CardTile({ board, card, column, selected, dragging, draggable, pending, agents, notApproved, noCriteria = false, next = false, nextStarts = false, nextHolding, triage, menu, onOpen, onKeyDown, onDragStart, onDragEnd }: CardTileProps) {
   const chips = cardChips(board, card);
   const blocked = isBlocked(board, card);
   const done = new Set(resolveRoles(board).done);
@@ -510,7 +526,7 @@ function CardTile({ board, card, column, selected, dragging, draggable, pending,
             />
           </span>}
         </div>
-        {(blocked || notApproved || noCriteria || next) && (
+        {(blocked || notApproved || noCriteria || next || triage === 'pending' || triage === 'needs_person') && (
           <ul aria-label="Status" className="list-none m-0 p-0 flex flex-wrap gap-1">
             {next && (
               <li ref={nextRef} className="flex max-w-full min-w-0">
@@ -533,6 +549,24 @@ function CardTile({ board, card, column, selected, dragging, draggable, pending,
                   >
                     <Icon name="alert-circle" size={11} />
                     Blocked
+                  </span>
+                </Tooltip>
+              </li>
+            )}
+            {triage === 'needs_person' && (
+              <li className="flex max-w-full min-w-0">
+                <Tooltip content={<TipLines lines={[NEEDS_YOU_CHIP_TIP.body]} />} placement="bottom-start" portal>
+                  <span tabIndex={0} className={cn(TIP_TRIGGER, 'h-5 px-1.5 rounded-[4px] border border-warn-line bg-warn-bg text-warn text-[11px] leading-[18px] max-w-full truncate')}>
+                    Needs you<span className="sr-only"> after triage</span>
+                  </span>
+                </Tooltip>
+              </li>
+            )}
+            {triage === 'pending' && (
+              <li className="flex max-w-full min-w-0">
+                <Tooltip content={<TipLines lines={[TRIAGING_CHIP_TIP.body]} />} placement="bottom-start" portal>
+                  <span tabIndex={0} className={cn(TIP_TRIGGER, 'h-5 px-1.5 rounded-[4px] border border-line-3 text-ink-2 text-[11px] leading-[18px] max-w-full truncate')}>
+                    Triaging<span className="sr-only">: waits for the triage agent</span>
                   </span>
                 </Tooltip>
               </li>
