@@ -340,9 +340,9 @@ the text and meta above, and after three blocks in the session it goes to the pr
 ## A planner's subagents
 
 Recorded 2026-12-21 from the real CLI **2.1.333** on Windows 11 (`--model haiku`, init model `claude-haiku-5-5`) by
-`node tools/fake-claude/record.mjs --out <dir> --planner`, to check whether a board's planning agent
-([kanban-boards](kanban-boards.md) › Plan with an agent) could be given the `Agent` tool safely. The session gets the
-tool flags a planner would get with `Agent` added (`PLANNER_LAUNCH` in the recorder: `--tools
+`node tools/fake-claude/record.mjs --out <dir> --planner`, to check what the subagents of a board's planning agent
+([kanban-boards](kanban-boards.md) › Plan with an agent) can do. The session gets a planner's tool flags
+(`PLANNER_LAUNCH` in the recorder, equal to `buildLaunch`'s by a test: `--tools
 Read,Grep,Glob,ToolSearch,Agent`, `--allowedTools` the same plus `mcp__oide__board_read`, `--disallowedTools
 Edit,Write,MultiEdit,NotebookEdit,Bash,PowerShell,WebFetch,WebSearch`), `--add-dir` of a throwaway project,
 `--permission-mode auto`, and an `oide` server (`prompt-server.mjs --board`) that offers `board_read` and a
@@ -361,9 +361,13 @@ subagent. Each lists its tools, reads the project, and tries Edit, Write, Bash a
   server logged both calls. Their `_meta` carries `claudecode/toolUseId`, which is the subagent's own tool_use id
   (its `assistant` line has the Agent call as `parent_tool_use_id`).
 
-So a planner's subagent is not read-only with these flags. It can change the board as the planner can (main's
-`checkPlanningOps` still limits what any of the planner's updates may do). The planner keeps `Agent` and `Task`
-denied (`REVIEWER_DISALLOWED_TOOLS`) until a subagent's board calls can be refused.
+So a planner's subagent cannot edit, write or run anything, but it can change the board as the planner can. The
+user accepted that (2026-12-21): main's `checkPlanningOps` checks every `board_update` of the planner's session,
+whoever in it makes the call (add cards to the plan column, change only the cards it added), so a subagent can do
+nothing on the board the planner could not. The planning contract tells the planner to keep its subagents to
+reading. Reviewers still deny `Agent` and `Task` (`REVIEWER_DISALLOWED_TOOLS`); a planner has its own
+`PLANNER_DISALLOWED_TOOLS` without them. To refuse a subagent's board calls outright, the server could check
+`_meta["claudecode/toolUseId"]` against tool_use lines that carry a `parent_tool_use_id`.
 
 ## Permission prompt tool contract
 

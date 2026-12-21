@@ -2,7 +2,7 @@ import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { ENV_ALLOW_LIST as AGENT_ENV_ALLOW_LIST, PLANNER_OIDE_TOOLS, PLANNER_TOOLS, REVIEWER_DISALLOWED_TOOLS } from '../../../packages/agent-core/src/args.js';
+import { ENV_ALLOW_LIST as AGENT_ENV_ALLOW_LIST, PLANNER_DISALLOWED_TOOLS, PLANNER_OIDE_TOOLS, PLANNER_TOOLS } from '../../../packages/agent-core/src/args.js';
 // @ts-expect-error plain .mjs script without type declarations
 import { allowListEnv, AUTO_SCENARIOS, BACKGROUND_SCENARIOS, createSanitizer, ENV_ALLOW_LIST, PLACEHOLDER, PLANNER_LAUNCH, trimFixtureLine } from '../record.mjs';
 
@@ -172,10 +172,10 @@ describe('record.mjs sanitizer', () => {
     expect(Object.keys(BACKGROUND_SCENARIOS).sort()).toEqual(['exit', 'finish', 'kill', 'stop-task', 'subagent', 'timeout', 'turn-end', 'watcher']);
   });
 
-  it("the planner recording launches with a planner's tool flags plus Agent (cli-integration, A planner's subagents)", () => {
-    expect(PLANNER_LAUNCH.tools).toEqual([...PLANNER_TOOLS, 'Agent']);
-    expect(PLANNER_LAUNCH.allowed).toEqual([...PLANNER_TOOLS, 'Agent', ...PLANNER_OIDE_TOOLS]);
-    expect(PLANNER_LAUNCH.disallowed).toEqual(REVIEWER_DISALLOWED_TOOLS.filter((t) => t !== 'Agent' && t !== 'Task'));
+  it("the planner recording launches with a planner's tool flags (cli-integration, A planner's subagents)", () => {
+    expect(PLANNER_LAUNCH.tools).toEqual([...PLANNER_TOOLS]);
+    expect(PLANNER_LAUNCH.allowed).toEqual([...PLANNER_TOOLS, ...PLANNER_OIDE_TOOLS]);
+    expect(PLANNER_LAUNCH.disallowed).toEqual([...PLANNER_DISALLOWED_TOOLS]);
   });
 
   it('prints usage without running anything', () => {
