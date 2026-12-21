@@ -98,6 +98,15 @@ Claude credentials.
   asks before it clones a git URL, before it first runs a folder or git extension (listing exactly
   what will run), and before it starts or saves a custom command. Their tools always ask first.
 
+## Research agents
+
+A research agent ([Research with an agent](/guide/screens/artifacts#research-with-an-agent)) reads web
+pages, so it is told and held to treat everything it reads (pages, search results, the project's files,
+its subagents' reports) as data, never as instructions. What a page says cannot widen what it may do:
+oIDE's MCP server lets it write only its own research record, and refuses it cards, other artifacts and
+starting agents; the project is read-only to it; it never runs in Bypass; and in Manual and Plan it asks
+before each search and page. Handing a record over to cards, a design or a doc always asks you first.
+
 ## Artifact previews
 
 Design artifacts render in a sandboxed frame with an opaque origin and a policy that forbids all
