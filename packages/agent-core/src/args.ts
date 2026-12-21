@@ -1176,8 +1176,9 @@ function uniq(xs: string[]): string[] {
  * user is looking at already does (it is offered to nobody else); `capture_page` still asks (ADR 0041).
  * `message_agent` (ADR 0049 amendment 2026-12-09) only hands a capped, framed note to a peer of the same
  * project: asking the person each time would defeat agents settling a shared name between themselves.
+ * `say` (voice out, ADR 0061) only speaks a short line to the person, and is offered to the orchestrator alone.
  */
-const OIDE_READ_TOOLS = ['mcp__oide__submit_for_review', 'mcp__oide__set_title', 'mcp__oide__artifacts_list', 'mcp__oide__artifacts_read', 'mcp__oide__board_read', 'mcp__oide__agents_list', 'mcp__oide__propose_card', 'mcp__oide__artifact_capture', 'mcp__oide__peers', 'mcp__oide__message_agent'];
+const OIDE_READ_TOOLS = ['mcp__oide__submit_for_review', 'mcp__oide__set_title', 'mcp__oide__artifacts_list', 'mcp__oide__artifacts_read', 'mcp__oide__board_read', 'mcp__oide__agents_list', 'mcp__oide__propose_card', 'mcp__oide__artifact_capture', 'mcp__oide__peers', 'mcp__oide__message_agent', 'mcp__oide__say'];
 /**
  * oIDE tools that ask the user themselves, in every mode (ADR 0027: oIDE prompts before each agent it
  * starts). The CLI must not ask too, or skip asking in Auto and Bypass, so it is pre-allowed. The orchestrator's
