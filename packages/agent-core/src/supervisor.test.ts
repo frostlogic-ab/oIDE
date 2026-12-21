@@ -1351,6 +1351,28 @@ describe('a research agent (AgentSpec.purpose research, ADR 0056)', () => {
     await waitFor(() => asked(h, m!.id).length === 1, 5000, 'WebFetch asked in Manual');
   }, 60_000);
 
+  it('its mcp__oide__web_capture ask goes without a prompt in Edit automatically and Auto, and is shown to the person in Manual and Plan (ADR 0062)', async () => {
+    const h = await harness({ extraFlags: '--fake-scenario basic' });
+    const page = { url: 'https://example.com/pricing' };
+    const webAsked = (id: string) => h.events.filter((e) => e.agentId === id && e.type === 'permission-request' && e.request.toolName === 'mcp__oide__web_capture');
+    for (const mode of ['acceptEdits', 'auto'] as const) {
+      const [a] = await h.sup.spawn(research({ mode }));
+      await idle(h, a!.id);
+      expect(await h.mcp.requestPermission(a!.id, 'mcp__oide__web_capture', page, 'tu-w1')).toEqual({ behavior: 'allow' });
+      expect(webAsked(a!.id)).toHaveLength(0);
+    }
+    for (const mode of ['default', 'plan'] as const) {
+      const [m] = await h.sup.spawn(research({ mode }));
+      await idle(h, m!.id);
+      const pending = h.mcp.requestPermission(m!.id, 'mcp__oide__web_capture', page, 'tu-w2');
+      await waitFor(() => webAsked(m!.id).length === 1, 5000, `web_capture asked in ${mode}`);
+      const req = h.get(m!.id).pendingPermission!;
+      expect(req.toolName).toBe('mcp__oide__web_capture');
+      expect(await h.sup.answerPermission(m!.id, { requestId: req.requestId, behavior: 'allow' })).toBe(true);
+      expect((await pending).behavior).toBe('allow');
+    }
+  }, 60_000);
+
   it("an ordinary artifact agent's WebFetch ask in Edit automatically still reaches the person", async () => {
     const h = await harness({ extraFlags: '--fake-scenario basic' });
     const [a] = await h.sup.spawn(spec({ artifactId: 'doc-1', workIn: 'artifact-folder', mode: 'acceptEdits' }));
@@ -1368,6 +1390,13 @@ describe('a research agent (AgentSpec.purpose research, ADR 0056)', () => {
     expect(researchWebRead(rec('acceptEdits', 'research'), { toolName: 'Bash' })).toBe(false);
     expect(researchWebRead(rec('acceptEdits'), { toolName: 'WebFetch' })).toBe(false);
     expect(researchWebRead(rec('acceptEdits', 'video-export'), { toolName: 'WebFetch' })).toBe(false);
+    // oIDE's research browser (ADR 0062): like a WebFetch, and only for a research agent.
+    expect(researchWebRead(rec('acceptEdits', 'research'), { toolName: 'mcp__oide__web_capture' })).toBe(true);
+    expect(researchWebRead(rec('auto', 'research'), { toolName: 'mcp__oide__web_capture' })).toBe(true);
+    expect(researchWebRead(rec('default', 'research'), { toolName: 'mcp__oide__web_capture' })).toBe(false);
+    expect(researchWebRead(rec('plan', 'research'), { toolName: 'mcp__oide__web_capture' })).toBe(false);
+    expect(researchWebRead(rec('acceptEdits'), { toolName: 'mcp__oide__web_capture' })).toBe(false);
+    expect(researchWebRead(rec('acceptEdits', 'research'), { toolName: 'mcp__oide__capture_page' })).toBe(false);
   });
 });
 

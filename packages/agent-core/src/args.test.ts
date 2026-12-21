@@ -1019,7 +1019,7 @@ describe('research agent launch (ADR 0056)', () => {
   it('its --append-system-prompt is the research contract: the record, artifacts_write, the web, the data rule, no cards and no agents', () => {
     const launch = buildLaunch(researchSpec(), ctx(record));
     const p = flagValue(launch.args, '--append-system-prompt')!;
-    expect(p).toBe(researchContract({ agentName: 'Research sync engines', agentId: 'agt-1', cwd: '/app/artifact-agents/agt-1', artifactId: 'art-r', projectPath: '/repos/web', projectName: 'Web', subagents: true }));
+    expect(p).toBe(researchContract({ agentName: 'Research sync engines', agentId: 'agt-1', cwd: '/app/artifact-agents/agt-1', artifactId: 'art-r', projectPath: '/repos/web', projectName: 'Web', subagents: true, webCapture: true }));
     expect(p).toContain('research agent');
     expect(p).toContain('"art-r"');
     expect(p).toContain('mcp__oide__artifacts_write { id: "art-r", ... }');
@@ -1082,6 +1082,17 @@ describe('research agent launch (ADR 0056)', () => {
     expect(buildLaunch(spec({ artifactId: 'art-r', workIn: 'artifact-folder', mode: 'acceptEdits' }), ctx({ ...record, researchHandoff: true })).appendSystemPrompt).not.toContain('research_handoff');
   });
 
+  it('says when to open a page in the research browser only when web_capture is offered (desktop, ADR 0062)', () => {
+    const line = "- To see a page as a person does (an app's interface, a page WebFetch cannot read), call mcp__oide__web_capture { url }; follow a link by calling it again with that link.";
+    expect(buildLaunch(researchSpec(), ctx({ ...record, capturePages: true })).appendSystemPrompt).toContain(line);
+    expect(buildLaunch(researchSpec(), ctx({ ...record, capturePages: false })).appendSystemPrompt).not.toContain('web_capture');
+    // Never pre-allowed: Manual and Plan ask for each page; Edit automatically and Auto answer it in the supervisor.
+    const allowed = flagValue(buildLaunch(researchSpec({ mode: 'default' }), ctx({ ...record, capturePages: true })).args, '--allowedTools')!.split(',');
+    expect(allowed).not.toContain('mcp__oide__web_capture');
+    // An ordinary doc agent never gets the line.
+    expect(buildLaunch(spec({ artifactId: 'art-r', workIn: 'artifact-folder', mode: 'acceptEdits' }), ctx({ ...record, capturePages: true })).appendSystemPrompt).not.toContain('web_capture');
+  });
+
   it("an ordinary doc agent's launch is unchanged", () => {
     const docSpec = spec({ artifactId: 'art-r', workIn: 'artifact-folder', title: 'Research sync engines', mode: 'acceptEdits' });
     const launch = buildLaunch(docSpec, ctx(record));
@@ -1141,7 +1152,7 @@ describe('research agent launch (ADR 0056)', () => {
 
     it('the contract gains the delegation lines when the agents are offered', () => {
       const p = buildLaunch(researchSpec(), ctx(record)).appendSystemPrompt;
-      expect(p).toBe(researchContract({ agentName: 'Research sync engines', agentId: 'agt-1', cwd: '/app/artifact-agents/agt-1', artifactId: 'art-r', projectPath: '/repos/web', projectName: 'Web', subagents: true }));
+      expect(p).toBe(researchContract({ agentName: 'Research sync engines', agentId: 'agt-1', cwd: '/app/artifact-agents/agt-1', artifactId: 'art-r', projectPath: '/repos/web', projectName: 'Web', subagents: true, webCapture: true }));
       expect(p).toMatch(/Split the question into threads/);
       expect(p).toMatch(/in parallel, in one message, with the Agent tool: subagent_type "code-researcher" .* "web-researcher"/);
       expect(p).toMatch(/self-contained brief: the question, where to look, what to return/);
