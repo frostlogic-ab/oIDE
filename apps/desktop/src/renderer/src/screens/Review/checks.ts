@@ -4,7 +4,6 @@
  * Settings › Projects › Checks.
  */
 import {
-  FAST_CHECK_MS,
   PROJECT_CHECK_LIMITS,
   ProjectCheckRerunFiles,
   RERUN_FILES_PLACEHOLDER,
@@ -12,10 +11,8 @@ import {
   type AgentSummary,
   type ChecksRun,
   type ChecksRunCheck,
-  type ProjectCheck,
   type ProjectScript,
 } from '@oide/protocol';
-import { setupDuration } from '../../lib/format';
 import { worksInProjectFolder } from '../Wall/logic';
 
 /** "0.4 s", "12.4 s", "3 min 05 s". */
@@ -119,15 +116,8 @@ export function rerunFilesErrors(command: string, report: string): { command?: s
   return { ...(cmd ? { command: cmd } : {}), ...(rep ? { report: rep } : {}) };
 }
 
-/**
- * A check that typically takes over `FAST_CHECK_MS` and has no `rerunFiles`: a flaky test in it reruns the whole
- * check. The hint Settings › Projects › Checks and the readiness panel show; undefined for a quick check, one with
- * `rerunFiles`, or one whose typical duration is not known yet.
- */
-export function slowCheckHint(check: Pick<ProjectCheck, 'rerunFiles'>, typicalMs: number | undefined): string | undefined {
-  if (check.rerunFiles || typicalMs === undefined || typicalMs <= FAST_CHECK_MS) return undefined;
-  return `A flaky test reruns this whole check (about ${setupDuration(typicalMs)})`;
-}
+/** A slow check without `rerunFiles` (Settings › Projects › Checks, the readiness panel): shared with main's readiness. */
+export { slowCheckHint } from '@oide/protocol';
 
 /** Scripts Settings › Projects › Checks suggests, in this order. */
 export const SUGGESTED_SCRIPTS = ['typecheck', 'lint', 'test', 'build'] as const;

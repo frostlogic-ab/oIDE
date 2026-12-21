@@ -19,6 +19,7 @@ import { OrchestratorService } from './orchestrator.js';
 import { createVoiceIn, createVoiceOut, type VoiceInSetup, type VoiceOutSetup } from '../voice/index.js';
 import { OrchestratorAgentsService } from './orchestrator-agents.js';
 import { OrchestratorCommandsService } from './orchestrator-commands.js';
+import { OrchestratorGuideService } from './orchestrator-guide.js';
 import { OrchestratorHeardService } from './orchestrator-heard.js';
 import { designRulesRef } from './design-rules.js';
 import { runAgentSetup } from './agent-setup.js';
@@ -948,6 +949,15 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
       confirm: (label, signal) => confirmations.confirm({ for: 'command', label, ...(signal ? { signal } : {}) }),
       // The registered command name and the outcome only: never the input or output.
       track: (props) => void ctx.telemetry?.service.track('orchestrator_invoke', props),
+    }),
+    // The orchestrator's knowledge (ADR 0059): the bundled feature map and user guide, and a project's live state read
+    // through the window's own commands (the readiness panel's, and its readinessStations).
+    orchestratorGuide: new OrchestratorGuideService({
+      isOrchestrator: (agentId) => {
+        const a = late.agents?.supervisor.get(agentId);
+        return !!a && !a.archived && late.agents?.supervisor.spec(agentId)?.kind === 'orchestrator';
+      },
+      dispatch: (request) => (ctx.invoke ? ctx.invoke(request) : Promise.resolve({ ok: false as const, error: { code: 'unavailable', message: 'oIDE is still starting. Try again in a moment.' } })),
     }),
     onArtifactUse: (u) => ctx.emit('artifacts.changed', u.artifactId && u.artifactId !== '*' ? { id: u.artifactId, change: 'used' } : {}),
     log: (m, d) => ctx.log.debug('[mcp]', m, d ?? ''),
