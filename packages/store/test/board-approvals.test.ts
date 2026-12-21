@@ -193,6 +193,127 @@ describe('board approvals (ADR 0037)', () => {
     expect(t.approvals.records(id)).toEqual({});
   });
 
+  describe('Autopilot triage (ADR 0056)', () => {
+    /** The triage agent's batch, as main runs it: through updateBoardFrom with its round's card ids. */
+    const asTriage = (t: ReturnType<typeof setup>, id: string, ops: BoardOp[], cardIds: string[]) => t.store.updateBoardFrom(id, () => ops, { author: 'agent:triage' }, { triage: { cardIds } });
+
+    it('a triage batch that edits an approved card of its round keeps it approved, with the new hash and the approved version', async () => {
+      const t = setup();
+      const { id, cardId } = await withCard(t);
+      await t.asUser(id, toQueue(cardId));
+      const approvedVersion = (await t.store.readBoard(id)).meta.version;
+      expect(t.approvals.records(id)[cardId]?.triage).toBeUndefined();
+      expect(await t.store.boardTriageOf(id, cardId)).toBe('pending');
+      await asTriage(t, id, [{ op: 'update_card', cardId, body: 'Spec: make test/login.spec.ts pass', props: { Priority: 'P1' } }], [cardId]);
+      expect(await t.stateOf(id, cardId)).toBe('approved');
+      const card = (await t.board(id)).cards.find((c) => c.id === cardId)!;
+      const record = t.approvals.records(id)[cardId]!;
+      expect(record.contentHash).toBe(cardContentHash(card));
+      expect(record.triage).toMatchObject({ approvedVersion });
+      expect(record.triage?.verdict).toBeUndefined();
+      expect(await t.store.boardTriageOf(id, cardId)).toBe('pending');
+      // A second triage edit keeps the version the person approved, not the one triage made.
+      await asTriage(t, id, [{ op: 'update_card', cardId, title: 'Fix login (test/login.spec.ts)' }], [cardId]);
+      expect(await t.stateOf(id, cardId)).toBe('approved');
+      expect(t.approvals.records(id)[cardId]!.triage?.approvedVersion).toBe(approvedVersion);
+      // The verdict, then what boardApprovals returns.
+      const triage = await t.store.setBoardTriage(id, cardId, 'ready', '  Paths fixed.  ');
+      expect(triage).toMatchObject({ verdict: 'ready', note: 'Paths fixed.', approvedVersion });
+      expect(await t.store.boardTriageOf(id, cardId)).toBe('ready');
+      expect((await t.store.boardApprovals(id))[cardId]).toMatchObject({ state: 'approved', triage: { verdict: 'ready', approvedVersion } });
+      // The approved version still shows the card as the person approved it.
+      const v = await t.store.readVersion(id, approvedVersion);
+      expect(v).toContain('"body": "Spec"');
+    });
+
+    it('the same edit by any other author leaves it changed', async () => {
+      for (const author of ['agent:a1', 'agent:triage', 'oide', 'user'] as const) {
+        const t = setup();
+        const { id, cardId } = await withCard(t);
+        await t.asUser(id, toQueue(cardId));
+        // Not through the triage path: an ordinary updateBoard / updateBoardFrom (a user batch without approve is main's own write).
+        if (author === 'user') await t.store.updateBoardFrom(id, () => [{ op: 'update_card', cardId, body: 'Spec: make test/login.spec.ts pass' }], { author });
+        else await t.store.updateBoard(id, [{ op: 'update_card', cardId, body: 'Spec: make test/login.spec.ts pass' }], { author });
+        expect(await t.stateOf(id, cardId), author).toBe('changed');
+        expect(t.approvals.records(id)[cardId]!.triage, author).toBeUndefined();
+      }
+    });
+
+    it('a triage edit of a card not in its round voids that approval', async () => {
+      const t = setup();
+      const { id, cardId } = await withCard(t);
+      const other = (await t.asUser(id, [{ op: 'add_card', title: 'Other', column: 'Approved' }])).results[0]!.cardId!;
+      await t.asUser(id, toQueue(cardId));
+      expect(await t.stateOf(id, other)).toBe('approved');
+      await asTriage(t, id, [{ op: 'update_card', cardId: other, body: 'rewritten' }, { op: 'update_card', cardId, body: 'Spec, sharper' }], [cardId]);
+      expect(await t.stateOf(id, other)).toBe('changed');
+      expect(await t.stateOf(id, cardId)).toBe('approved');
+      // A verdict is refused on a card that no longer holds an approval.
+      await expect(t.store.setBoardTriage(id, other, 'ready')).rejects.toThrow(/approved/);
+      expect(await t.store.boardTriageOf(id, other)).toBe('pending');
+    });
+
+    it('a card moved out of the queue in a triage batch loses its approval, even if it comes back', async () => {
+      const t = setup();
+      const { id, cardId } = await withCard(t);
+      await t.asUser(id, toQueue(cardId));
+      await asTriage(t, id, [{ op: 'move_card', cardId, column: 'Proposed' }, { op: 'update_card', cardId, body: 'x' }, ...toQueue(cardId)], [cardId]);
+      expect(await t.stateOf(id, cardId)).toBe('none');
+      expect(t.approvals.records(id)).toEqual({});
+      await t.asUser(id, [{ op: 'move_card', cardId, column: 'Proposed' }]);
+      await t.asUser(id, toQueue(cardId));
+      await asTriage(t, id, [{ op: 'move_card', cardId, column: 'In progress' }], [cardId]);
+      expect(t.approvals.records(id)).toEqual({});
+    });
+
+    it('a triage batch never approves a card that was not approved, nor revives a changed one', async () => {
+      const t = setup();
+      const { id, cardId } = await withCard(t);
+      await asTriage(t, id, [...toQueue(cardId), { op: 'update_card', cardId, body: 'x' }], [cardId]);
+      expect(await t.stateOf(id, cardId)).toBe('none');
+      await t.asUser(id, [{ op: 'move_card', cardId, column: 'Proposed' }]);
+      await t.asUser(id, toQueue(cardId));
+      await t.store.updateBoard(id, [{ op: 'update_card', cardId, body: 'agent edit' }], { author: 'agent:a1' });
+      await asTriage(t, id, [{ op: 'update_card', cardId, body: 'triage edit' }], [cardId]);
+      expect(await t.stateOf(id, cardId)).toBe('changed');
+    });
+
+    it("a person's own edit keeps the verdict and moves the approved version; a fresh approval starts with none", async () => {
+      const t = setup();
+      const { id, cardId } = await withCard(t);
+      await t.asUser(id, toQueue(cardId));
+      await asTriage(t, id, [{ op: 'update_card', cardId, body: 'Spec, triaged' }], [cardId]);
+      await t.store.setBoardTriage(id, cardId, 'needs_person', 'Which login page?');
+      const first = t.approvals.records(id)[cardId]!.triage!.approvedVersion;
+      // An edit of another card by the person changes nothing on this one.
+      await t.asUser(id, [{ op: 'add_card', title: 'Unrelated' }]);
+      expect(t.approvals.records(id)[cardId]!.triage).toMatchObject({ verdict: 'needs_person', approvedVersion: first });
+      const out = await t.asUser(id, [{ op: 'update_card', cardId, body: 'Spec, the SSO login page' }]);
+      expect(await t.stateOf(id, cardId)).toBe('approved');
+      expect(t.approvals.records(id)[cardId]!.triage).toMatchObject({ verdict: 'needs_person', note: 'Which login page?', approvedVersion: out.meta.version });
+      expect(await t.store.boardTriageOf(id, cardId)).toBe('needs_person');
+      // Approve after a change, or a new move into the queue: no triage.
+      await t.store.updateBoard(id, [{ op: 'update_card', cardId, body: 'agent edit' }], { author: 'agent:a1' });
+      expect(await t.store.boardTriageOf(id, cardId)).toBe('pending');
+      await t.store.approveBoardCard(id, cardId, cardContentHash((await t.board(id)).cards.find((c) => c.id === cardId)!));
+      expect(t.approvals.records(id)[cardId]!.triage).toBeUndefined();
+      await t.store.setBoardTriage(id, cardId, 'ready');
+      await t.asUser(id, [{ op: 'move_card', cardId, column: 'Proposed' }]);
+      await t.asUser(id, toQueue(cardId));
+      expect(t.approvals.records(id)[cardId]!.triage).toBeUndefined();
+    });
+
+    it('setTriage caps the note and refuses cards outside the queue', async () => {
+      const t = setup();
+      const { id, cardId } = await withCard(t);
+      await expect(t.store.setBoardTriage(id, cardId, 'ready')).rejects.toThrow(/approved/);
+      await t.asUser(id, toQueue(cardId));
+      const triage = await t.store.setBoardTriage(id, cardId, 'needs_person', 'x'.repeat(2_000));
+      expect(triage.note).toHaveLength(500);
+      expect(triage.approvedVersion).toBe((await t.store.readBoard(id)).meta.version);
+    });
+  });
+
   it('records that do not parse are ignored', () => {
     const t = setup();
     t.s.ui.kv.set('boardapproval:b1', { c_1: { columnId: 'x', contentHash: 'not-a-hash', approvedAt: 1 } });

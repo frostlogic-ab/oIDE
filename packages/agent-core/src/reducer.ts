@@ -178,6 +178,8 @@ export interface NewSummaryInput {
   purpose?: AgentPurpose;
   /** A board's planning agent (kanban-boards.md › Plan with an agent). */
   boardPlan?: true;
+  /** A board's triage agent (ADR 0056). */
+  boardTriage?: true;
   startedBy?: string;
   /** Started by Autopilot for a board card (ADR 0039). */
   autopilot?: AutopilotMark;
@@ -205,6 +207,7 @@ export function createSummary(input: NewSummaryInput): AgentSummary {
     ...(input.artifactId ? { artifactId: input.artifactId } : {}),
     ...(input.purpose ? { purpose: input.purpose } : {}),
     ...(input.boardPlan ? { boardPlan: true as const } : {}),
+    ...(input.boardTriage ? { boardTriage: true as const } : {}),
     ...(input.startedBy ? { startedBy: input.startedBy } : {}),
     ...(input.autopilot ? { autopilot: input.autopilot } : {}),
     ...(input.schedule ? { schedule: input.schedule } : {}),

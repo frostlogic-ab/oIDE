@@ -54,7 +54,7 @@ import { ArtifactPathError, foldPath, isTextBytes, isTextFile, kindOfEntry, pick
 import { fromJson, type Database } from './db.js';
 import { newId, num, pathKey, renameReplacing, type Row } from './util.js';
 import { DesignRulesPathError, resolveProjectFile } from './design-rules.js';
-import type { BoardApprovalRecord, BoardApprovals, BoardApprovalState } from './board-approvals.js';
+import type { BoardApprovalRecord, BoardApprovals, BoardApprovalState, BoardTriageRecord, BoardTriageState, TriageVerdict } from './board-approvals.js';
 import { artifactPinsKey } from './artifact-pins.js';
 
 /**
@@ -1655,8 +1655,17 @@ export class ArtifactStore {
    * current board and returns the batch (empty: nothing is written, null is returned). Main's own
    * moves use it (a card following its agent), so a change the user made a moment before is seen.
    */
-  async updateBoardFrom(id: string, make: (board: KanbanBoard) => BoardOp[], ctx: BoardOpContext): Promise<{ meta: ArtifactMeta; board: KanbanBoard; results: BoardOpResult[] } | null> {
-    return this.withLock(id, () => this.applyBoardLocked(id, make, ctx, { skipEmpty: true }));
+  async updateBoardFrom(
+    id: string,
+    make: (board: KanbanBoard) => BoardOp[],
+    ctx: BoardOpContext,
+    /**
+     * `triage`: the batch is the board's triage agent's (ADR 0056; main only, never from an agent's word):
+     * approved cards of `cardIds` it edits keep their approval (`BoardApprovals.afterTriage`).
+     */
+    opts: { triage?: { cardIds: readonly string[] } } = {},
+  ): Promise<{ meta: ArtifactMeta; board: KanbanBoard; results: BoardOpResult[] } | null> {
+    return this.withLock(id, () => this.applyBoardLocked(id, make, ctx, { skipEmpty: true, ...(opts.triage ? { triage: opts.triage } : {}) }));
   }
 
   /** The body of `updateBoard` (the caller holds the lock). */
@@ -1664,7 +1673,7 @@ export class ArtifactStore {
     id: string,
     make: (board: KanbanBoard) => readonly BoardOp[],
     ctx: BoardOpContext,
-    opts: { approve?: { seen: Readonly<Record<string, string>> }; images?: readonly CardImageUpload[]; skipEmpty?: boolean },
+    opts: { approve?: { seen: Readonly<Record<string, string>> }; images?: readonly CardImageUpload[]; skipEmpty?: boolean; triage?: { cardIds: readonly string[] } },
   ): Promise<{ meta: ArtifactMeta; board: KanbanBoard; results: BoardOpResult[]; approved: string[]; before: KanbanBoard; moves: BoardCardMove[] } | null> {
     const cur = this.metaFromIndex(id);
     if (cur.kind !== 'board') throw new ArtifactError(`${cur.title} is a ${cur.kind}, not a board.`, 'invalid_input', 'wrong_kind');
@@ -1694,7 +1703,8 @@ export class ArtifactStore {
     // only the user's own batch (main's artifacts.boardApply) approves the cards it put into the queue.
     let approved: string[] = [];
     if (this.approvals) {
-      if (opts.approve && ctx.author === 'user') approved = this.approvals.afterUserApply(id, before, after.board, after.moves, opts.approve.seen);
+      if (opts.approve && ctx.author === 'user') approved = this.approvals.afterUserApply(id, before, after.board, after.moves, opts.approve.seen, meta.version);
+      else if (opts.triage) this.approvals.afterTriage(id, before, after.board, after.moves, opts.triage.cardIds, cur.version);
       else this.approvals.prune(id, after.board, after.moves);
     }
     return { meta, board: after.board, results: after.results, approved, before, moves: after.moves };
@@ -1790,11 +1800,41 @@ export class ArtifactStore {
     return card ? this.approvals.stateOf(id, board, card) : 'none';
   }
 
-  /** The approvals of a board's cards in the queue (cards without one are left out). */
-  async boardApprovals(id: string): Promise<Record<string, { at: number; state: 'approved' | 'changed' }>> {
+  /** The approvals of a board's cards in the queue (cards without one are left out), with their triage (ADR 0056). */
+  async boardApprovals(id: string): Promise<Record<string, { at: number; state: 'approved' | 'changed'; triage?: BoardTriageRecord }>> {
     if (!this.approvals) return {};
     const { board } = await this.readBoard(id);
-    return this.approvals.states(id, board);
+    const states: Record<string, { at: number; state: 'approved' | 'changed'; triage?: BoardTriageRecord }> = this.approvals.states(id, board);
+    for (const [cardId, triage] of Object.entries(this.approvals.triages(id, board))) if (states[cardId]) states[cardId] = { ...states[cardId], triage };
+    return states;
+  }
+
+  /** Where Autopilot triage stands on a card (ADR 0056): its verdict, or `pending` (also for a card not approved). */
+  async boardTriageOf(id: string, cardId: string): Promise<BoardTriageState> {
+    if (!this.approvals) return 'pending';
+    const { board } = await this.readBoard(id);
+    const card = board.cards.find((c) => c.id === cardId);
+    return card ? this.approvals.triageOf(id, board, card) : 'pending';
+  }
+
+  /**
+   * Record the triage agent's verdict on a card (ADR 0056), under the board's lock. Main calls this only
+   * for the triage agent of the card's round, after checking the round; refused (`invalid_input`) unless the
+   * card holds a valid approval. Sends `artifacts.changed` with `change: 'approval'`.
+   */
+  async setBoardTriage(id: string, cardId: string, verdict: TriageVerdict, note?: string): Promise<BoardTriageRecord> {
+    const approvals = this.approvals;
+    if (!approvals) throw new ArtifactError('Card approvals are not available.', 'invalid_input');
+    const triage = await this.withLock(id, async () => {
+      const { board } = await this.readBoard(id);
+      try {
+        return approvals.setTriage(id, board, cardId, verdict, note, this.metaFromIndex(id).version);
+      } catch (e) {
+        throw new ArtifactError((e as Error).message, 'invalid_input');
+      }
+    });
+    this.onChange?.(id, { change: 'approval' });
+    return triage;
   }
 
   /**

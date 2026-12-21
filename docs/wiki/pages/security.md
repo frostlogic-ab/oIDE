@@ -460,6 +460,19 @@ the user's plan without a click, so:
 - **Never Bypass**, always its own worktree; `AgentSpec.autopilot` is set by main only (refused from
   Spawn and from agents). An Autopilot agent cannot start agents, and Autopilot answers no permission
   prompt or question.
+- **Triage before dispatch** ([ADR 0056](../../adr/0056-autopilot-triages-approved-cards-before-dispatch.md);
+  `agents.autopilot.triage`, on by default, local settings only): an approved card starts only after the
+  board's triage agent gave it a verdict (hold reason `triaging`). That agent's edits of the approved cards of
+  its round keep their approval, the one exception to "only the person's own edit keeps it"
+  ([kanban-boards › Approval by a person](kanban-boards.md#approval-by-a-person)). Main alone decides which
+  batches are the triage agent's and which cards are in its round (`updateBoardFrom` with `triage.cardIds`)
+  and writes verdicts (`setBoardTriage`); no MCP path, extension or file can (`test/security/board-approval.test.ts`).
+  `AgentSpec.boardTriage` is set by main only: from Spawn, an agent or an extension it is `forbidden`
+  (`assertSpawnTriage`); the supervisor refuses it outside a board's artifact folder, on another CLI or in
+  Bypass, gives it no extension or custom MCP server, and it cannot start agents. Read-only on the project, no
+  web, no subagents. Risk accepted: injected text could make triage rewrite a card; the approved version is kept
+  (`triage.approvedVersion`) so the person sees what triage changed, and the gate's reviewer judges the work
+  against the triaged criteria.
 - **Schedules** ([schedules](schedules.md)) follow the same rules: saved and switched only through the
   user's IPC path (`schedules.*`; the first switch-on asks in a native dialog), stored in oIDE's database
   and never read from a repository or `.oide/`, trusted projects only, never Bypass (refused when saved

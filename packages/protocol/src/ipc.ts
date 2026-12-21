@@ -1047,11 +1047,23 @@ export const Commands = {
    * never in board.json. Cards without an approval are left out; `changed` means the title, body or
    * blockers changed after the approval (it no longer holds until the person approves again). `by: 'setting'`:
    * oIDE's own fixer card for a failing main, approved by the person's Fix main on its own setting, not by a
-   * move (ADR 0037 amendment 2026-12-07); unset means a person.
+   * move (ADR 0037 amendment 2026-12-07); unset means a person. `triage` (ADR 0056): Autopilot triage of the
+   * approval: when it last edited the card or decided, its verdict (unset while pending), its note (plain text,
+   * from the agent) and the board version that shows the card as the person approved it.
    */
   'artifacts.boardApprovals': cmd(
     z.object({ id: Id }),
-    z.object({ cards: z.record(z.string(), z.object({ at: z.number(), state: z.enum(['approved', 'changed']), by: z.enum(['person', 'setting']).optional() })) }),
+    z.object({
+      cards: z.record(
+        z.string(),
+        z.object({
+          at: z.number(),
+          state: z.enum(['approved', 'changed']),
+          by: z.enum(['person', 'setting']).optional(),
+          triage: z.object({ at: z.number(), verdict: z.enum(['ready', 'needs_person']).optional(), note: z.string().max(500).optional(), approvedVersion: z.number().int().nonnegative() }).optional(),
+        }),
+      ),
+    }),
   ),
   /**
    * The Approve button: the user approves a card in the queue column as it is now (refused unless the
