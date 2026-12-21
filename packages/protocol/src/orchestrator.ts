@@ -218,6 +218,35 @@ export const OrchestratorSendInput = z.object({ text: z.string().trim().min(1).m
 export type OrchestratorSendInput = z.infer<typeof OrchestratorSendInput>;
 
 /**
+ * The orchestrator's tools for other agents (offered to `kind: 'orchestrator'` only; every other agent is refused):
+ * open a conversation on an artifact as the person would from its Agent panel, write into any live agent's chat as
+ * the person, and read an agent's last messages and status.
+ */
+export const ORCHESTRATOR_AGENT_TOOLS = {
+  start: 'artifact_agent_start',
+  send: 'agent_send',
+  read: 'agent_read',
+} as const;
+export const OrchestratorAgentTool = z.enum([ORCHESTRATOR_AGENT_TOOLS.start, ORCHESTRATOR_AGENT_TOOLS.send, ORCHESTRATOR_AGENT_TOOLS.read]);
+export type OrchestratorAgentTool = z.infer<typeof OrchestratorAgentTool>;
+
+/** Limits of the orchestrator's agent tools: the text it sends, and how much of an agent `agent_read` hands back. */
+export const ORCHESTRATOR_AGENT_LIMITS = {
+  /** Characters of one `artifact_agent_start` / `agent_send` text (the same as a request to the orchestrator). */
+  text: ORCHESTRATOR_SEND_MAX,
+  /** `agent_read` `last`: how many of the agent's last messages, by default and at most. */
+  last: { default: 6, max: 20 },
+  /** `agent_read`: characters of one message (longer ones keep their end, where the question usually is). */
+  message: 2_000,
+  /** `agent_read`: characters of all messages together. */
+  total: 12_000,
+} as const;
+
+/** The permission modes the orchestrator may start an artifact agent in: never Bypass (an agent started by an agent). */
+export const OrchestratorArtifactMode = z.enum(['default', 'acceptEdits', 'plan', 'auto']);
+export type OrchestratorArtifactMode = z.infer<typeof OrchestratorArtifactMode>;
+
+/**
  * `orchestrator.setRealtimeKey`: store (or with `key: null`, remove) the person's own API key for a cloud realtime
  * provider. Main keeps it with `safeStorage`, never logs it, never puts it in an agent's environment, and sends it
  * only to that provider. It is never a CLI's credentials.
