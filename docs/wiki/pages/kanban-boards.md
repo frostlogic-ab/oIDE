@@ -818,6 +818,10 @@ wraps and nothing moves when a status comes or goes:
   .oide/config.json · 27 waiting"), with **Show changes** (Source control on the project); nothing while it moves
   or is paused (`LandingHoldBar.tsx`, [verification](verification.md#local-landing-a-merge-queue-for-verified-work)). The right side gives way first on a narrow header (flow line, then sync line).
   A board with no project, no source and no shipped cards shows row 1 only.
+- **Triage** (ADR 0057, with Autopilot on and Triage approved cards on): the state line says "Triaging 3 approved
+  cards…" or "Triage stopped: <reason>" with **Triage again**; queue cards show **Triaging** or **Needs you**; the open
+  card shows the verdict under its approval, **Approve as it is** for a card sent back, and **What triage changed**
+  since the person approved it ([autopilot › UI](autopilot.md#ui)).
 
 Code: `apps/desktop/src/renderer/src/screens/Artifacts/Board/`.
 Search cards (`boardModel.ts` `filterCards`) matches every word of the query in any order across a card's

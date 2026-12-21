@@ -1,4 +1,4 @@
-import type { AgentArtifactFileInput, ArtifactFile, ArtifactFileContent, ArtifactKind, ArtifactMeta, ArtifactUse, BoardOp, BoardOpResult, CheckResult, FileDiff, KanbanBoard, PermissionRequest, ProposeCardInput, ProposedBy, ReviewEvidence, ReviewVerdictInput, TriageCardInput, UiOpenInput, UiOpenResult, VideoExportFinish, ListedPrompt, PromptAnswerInput, PromptAnswerOutcome } from '@oide/protocol';
+import type { AgentArtifactFileInput, ArtifactFile, ArtifactFileContent, ArtifactKind, ArtifactMeta, ArtifactUse, BoardOp, BoardOpResult, CheckResult, FileDiff, KanbanBoard, PermissionRequest, ProposeCardInput, ProposedBy, ReviewEvidence, ReviewVerdictInput, TriageCardInput, UiOpenInput, UiOpenResult, VideoExportFinish, ListedPrompt, ResearchDocType, ResearchHandoffTo, PromptAnswerInput, PromptAnswerOutcome } from '@oide/protocol';
 
 /**
  * Types shared with @oide/agent-core. They are declared here structurally (no dependency on
@@ -308,10 +308,52 @@ export interface VideoExportBackend {
   finish?(ctx: ArtifactContext, id: string, result: VideoExportFinish): Promise<VideoExportFinishResult>;
 }
 
+/** What a research agent gives `research_handoff` (ADR 0056, research.md › Hand-over by the agent). */
+export interface ResearchHandoffRequest {
+  to: ResearchHandoffTo;
+  /** What to make from the record, self-contained (the agent that does it sees nothing of the research chat). */
+  brief: string;
+  /** A design's or doc's title; else main makes one from the record's. */
+  title?: string;
+  /** Cards only: the board; else the record's `research.from` board, else the project's most recently changed one. */
+  boardId?: string;
+  /** A doc only: which doc; `spec` when left out. */
+  docType?: ResearchDocType;
+}
+
+/** What main resolved and the person saw in the prompt: the board's title, or the new design's or doc's. */
+export interface ResearchHandoffApproval {
+  title: string;
+  /** Cards: the board the planning agent will plan on. */
+  boardId?: string;
+}
+
+/** A hand-over that started: the board, design or doc, its agent, and where the work continues. */
+export interface ResearchHandoffResult {
+  to: ResearchHandoffTo;
+  artifactId: string;
+  agentId: string;
+  title: string;
+  next: string;
+}
+
+/**
+ * Implemented in main (`ResearchService`): the flow of `agents_start` (ADR 0027). `check` resolves and checks
+ * everything without creating or starting anything, and throws with the reason for the agent; then oIDE asks the
+ * person; then `start` (after Allow) or `release` (Deny, or the prompt went away).
+ */
+export interface ResearchHandoffBackend {
+  check(ctx: ArtifactContext, request: ResearchHandoffRequest): Promise<ResearchHandoffApproval>;
+  release(ctx: ArtifactContext, request: ResearchHandoffRequest, outcome: 'denied' | 'abandoned'): void;
+  start(ctx: ArtifactContext, request: ResearchHandoffRequest, approved: ResearchHandoffApproval): Promise<ResearchHandoffResult>;
+}
+
 /** Implemented in main (research mode, ADR 0056): which agents are research agents. */
 export interface ResearchBackend {
   /** True for an agent started as the research agent of a research record (`AgentSpec.purpose: 'research'`). */
   isResearch(agentId: string): boolean;
+  /** `research_handoff`: offered to research agents only when given. */
+  handoff?: ResearchHandoffBackend;
 }
 
 /**

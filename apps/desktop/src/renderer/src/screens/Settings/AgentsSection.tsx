@@ -8,6 +8,7 @@ import {
   BudgetHandStartedSetting,
   GateReserveSetting,
   HoldWhileMainFailsSetting,
+  TriageSetting,
   KeepCurrentSetting,
   MaxRoundsSetting,
   NumberSetting,
@@ -202,6 +203,7 @@ export function AgentsSection({ settings }: { settings: Settings }) {
       <ReviewWipSetting settings={settings} />
       <GateReserveSetting settings={settings} />
       <HoldWhileMainFailsSetting settings={settings} />
+      <TriageSetting settings={settings} />
       <FixMainSetting settings={settings} />
       <Rd className="block mt-3">
         <span className="text-ink-2 font-semibold">Per card.</span> What one agent started by Autopilot or a schedule may use, its

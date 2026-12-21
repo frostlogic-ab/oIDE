@@ -17,6 +17,7 @@ import {
   BudgetHandStartedSetting,
   GateReserveSetting,
   HoldWhileMainFailsSetting,
+  TriageSetting,
   KeepCurrentSetting,
   MaxRoundsSetting,
   PoolSetting,
@@ -112,6 +113,7 @@ export function LineSettings({ part }: { part: LineSettingPart }) {
           <ReviewWipSetting {...p} onSaved={on('review_wip')} />
           <GateReserveSetting {...p} onSaved={on('gate_reserve')} />
           <HoldWhileMainFailsSetting {...p} onSaved={on('hold_while_main_fails')} />
+          <TriageSetting {...p} onSaved={on('triage')} />
           <PoolSetting settings={settings} />
           <PauseSetting onSaved={on('pause')} />
         </>
