@@ -90,26 +90,24 @@ through `needsPerson(summary)` ([ADR 0035](../../adr/0035-paths-that-always-need
 
 ### oIDE's own checks (this repository)
 
-oIDE gates its own agents. The repository declares four checks in `.oide/checks.json`:
+oIDE gates its own agents. The repository declares three checks in `.oide/checks.json`:
 
 | Check | Command | Timeout | Measured (2026-12-02, 32-thread Windows machine) |
 |---|---|---|---|
 | Typecheck | `pnpm typecheck` | 600 s | 3 s with the turbo cache, 44 s cold |
 | Lint | `pnpm lint` | 600 s | 31 s alone, up to about 120 s next to two test runs |
-| Test | `pnpm test:check` (`vitest run` that also writes `test-results/oide-check-test.json`) | 1200 s | 230 to 270 s with two runs and four other agents going |
 | Wiki lint | `pnpm wiki:lint` | 120 s | 5 s |
 
-- Timeouts are about four times the slowest time measured under load. The slowest check (Test) took
-  about 270 s with two suites running at once (the most `ChecksService` allows) and four other agents
-  at work, well under its 1200 s.
+- **No Test check (2026-12-21).** The unit suite left the gate: CI runs it on every pull request
+  (Linux, Windows and macOS), so the gate stays quick. A Test check (`pnpm test:check`, 1200 s, with
+  `rerunFiles` and `relatedFiles`) can come back the day the gate should run the suite again.
+- Timeouts are about four times the slowest time measured under load.
 - A new worktree has no `node_modules`, so `.oide/config.json` sets `setup` to
   `pnpm install --frozen-lockfile --prefer-offline` (about 50 s from a warm pnpm store). Without it
   every check would fail at once.
-- Test declares `rerunFiles`: `pnpm vitest run --maxWorkers=1 {files}` with the report
-  `test-results/oide-check-test.json` (git-ignored). A flake under load then costs seconds (the failing
-  files alone) instead of another six-minute suite.
-- Test declares `relatedFiles`: `pnpm vitest related --run --passWithNoTests {files}`, so the landing recheck after main
-  merged in cleanly costs the tests that import what changed, not the whole suite.
+- When it had a Test check, it declared `rerunFiles` (`pnpm vitest run --maxWorkers=1 {files}` with the
+  git-ignored report `test-results/oide-check-test.json`) and `relatedFiles`
+  (`pnpm vitest related --run --passWithNoTests {files}`); `pnpm test:check` still writes that report.
 - `test/oide-own-checks.test.ts` keeps both files valid and in step with the root `package.json`
   scripts: a bad file reads as "no checks" and would quietly turn the gate off.
 - **Accept once per machine.** The list runs only after a person accepts it: Review (or Settings ›

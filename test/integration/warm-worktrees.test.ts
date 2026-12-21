@@ -345,7 +345,7 @@ describe('warm worktrees', { timeout: 120_000 }, () => {
   it('Max running 1, its one slot held by an Autopilot builder: the next cards still get ready worktrees, and the next start takes one, prewarmed', async () => {
     const clock = { now: Date.now() };
     const h = await harness({ autopilotNow: () => clock.now });
-    const { p } = await project(h, { agents: { maxRunning: 1 } });
+    const { p } = await project(h, { agents: { maxRunning: 1, autopilot: { triage: false } } });
     // The builder waits on the person: in Auto (Autopilot) that is a command the classifier blocks past its
     // third block, which the CLI then leaves to the person (real-auto-denied-repeated.jsonl). It holds the slot.
     await h.call('settings.update', { patch: { claude: { extraFlags: '--fake-scenario auto-denials' } } });
@@ -383,7 +383,7 @@ describe('warm worktrees', { timeout: 120_000 }, () => {
     const hang = join(h.userData, 'hang-setup');
     const js = `'${hang.split(sep).join('/')}'`;
     const setup = SETUP.replace("const f=", `if(fs.existsSync(${js})){fs.writeFileSync(${js}+'.seen',process.cwd());setTimeout(()=>{},60000)}const f=`);
-    const { repo, p } = await project(h, { setup, agents: { maxRunning: 3 } });
+    const { repo, p } = await project(h, { setup, agents: { maxRunning: 3, autopilot: { triage: false } } });
     write(repo, 'yarn.lock', 'one\n');
     git(repo, 'add', '-A');
     git(repo, 'commit', '-q', '-m', 'lockfile');

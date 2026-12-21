@@ -33,8 +33,8 @@ async function setup(onEvent?: (h: Harness, event: string, payload: unknown) => 
   dirs.push(repo);
   h.allowOpen(repo);
   const project = (await h.call('projects.open', { path: repo }))!;
-  // The smallest token cap, so one injected sample takes the card over it.
-  await h.call('settings.update', { patch: { agents: { autopilot: { maxTokens: 100_000 } } } });
+  // The smallest token cap, so one injected sample takes the card over it. No triage (ADR 0057): the card starts at once.
+  await h.call('settings.update', { patch: { agents: { autopilot: { maxTokens: 100_000, triage: false } } } });
   return { h, clock, project };
 }
 

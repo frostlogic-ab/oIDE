@@ -185,6 +185,8 @@ async function line(opts: { checks?: unknown[]; reviewer?: boolean } = {}) {
       claude: { allowBypass: true, defaultMode: 'bypassPermissions' },
       agents: {
         maxRunning: 1,
+        // Triage before dispatch (ADR 0057, on by default) is off: an approved card starts without a triage agent's verdict.
+        autopilot: { triage: false },
         verification: { checks: true, reviewer: opts.reviewer ?? false, maxRounds: 3 },
         landing: { mode: { [project.id]: 'pull_request' }, autoMerge: { [project.id]: { on: true, method: 'squash', withoutRequiredChecks: false } } },
       },

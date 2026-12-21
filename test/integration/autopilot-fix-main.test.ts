@@ -168,6 +168,8 @@ async function project(landing: 'merge_main' | 'pull_request', check: typeof MAI
     patch: {
       agents: {
         maxRunning: 3,
+        // Triage before dispatch (ADR 0057, on by default) is off: an approved card starts without a triage agent's verdict.
+        autopilot: { triage: false },
         verification: { checks: true, reviewer: false, maxRounds: 3 },
         landing:
           landing === 'merge_main'
