@@ -13,6 +13,8 @@ export interface UiOpenDeps {
   /** The card ids of a board artifact; undefined when it is not a board oIDE knows. */
   boardCards(id: string): Promise<string[] | undefined>;
   projectExists(id: string): boolean;
+  /** Drive or background: the reason the window must stay (background mode, or the person has it), else undefined. */
+  refuse?(): string | undefined;
   /** Bring the window the user used last forward and send it the request; false when no window is open. */
   show(request: UiOpenRequest): boolean;
   /** Telemetry: the target kind and outcome only, never an id. */
@@ -52,6 +54,11 @@ async function resolve(deps: UiOpenDeps, input: UiOpenInput): Promise<Resolved> 
 
 export async function uiOpen(deps: UiOpenDeps, input: UiOpenInput): Promise<UiOpenResult> {
   const r = await resolve(deps, input);
+  const stay = 'reason' in r ? undefined : deps.refuse?.();
+  if (stay) {
+    deps.track?.(input.target, 'refused');
+    return { ok: false, reason: stay };
+  }
   if ('reason' in r) {
     deps.track?.(input.target, 'refused');
     return { ok: false, reason: r.reason };

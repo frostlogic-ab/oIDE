@@ -78,7 +78,7 @@ export function OrchestratorButton() {
   const tip = `Orchestrator (${LOOK_LABEL[look]}).${plan ? ` Plan: ${planProgressLine(plan)}.` : ''} Click for its chat; hold to talk, or hold ${shortcut}.`;
 
   return (
-    <div ref={wrapRef} className="relative shrink-0">
+    <div ref={wrapRef} data-orchestrator-ui="" className="relative shrink-0">
       <Tooltip content={tip} placement="bottom-end" disabled={panel === 'open'}>
         <button
           type="button"

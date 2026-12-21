@@ -20,9 +20,11 @@ function setup(web: boolean, secrets = new MemorySecretStore()) {
   };
   const answered: Array<[string, string]> = [];
   const confirmations = { answer: (id: string, action: string) => id === 'confirm-1' && answered.push([id, action]) > 0 };
+  const closed: string[] = [];
+  const voice = { realtime: { closeAll: () => closed.push('closeAll'), keyChanged: (p: string) => closed.push(`keyChanged:${p}`) } };
   const router = new IpcRouter();
-  registerOrchestratorHandlers(router, { platform: { web }, orchestrator, confirmations, secrets } as unknown as Services, {} as MainContext);
-  return { sent, answered, secrets, call: (command: string, input: unknown) => router.dispatch({ command, input }, meta) };
+  registerOrchestratorHandlers(router, { platform: { web }, orchestrator, confirmations, secrets, voice } as unknown as Services, {} as MainContext);
+  return { sent, answered, secrets, closed, call: (command: string, input: unknown) => router.dispatch({ command, input }, meta) };
 }
 
 /** The orchestrator's commands (ADR 0059) on main's orchestrator service; `unavailable` in web mode. */
@@ -39,6 +41,15 @@ describe('orchestrator handlers', () => {
     expect(await call('orchestrator.send', { text: ' Create a design for this brief ', source: 'voice' })).toMatchObject({ ok: true });
     expect(sent).toEqual([['Create a design for this brief', 'voice']]);
     expect(await call('orchestrator.send', { text: 'hi', source: 'agent' })).toMatchObject({ ok: false, error: { code: 'invalid_input' } });
+  });
+
+  it('"stop" (Esc twice, the Stop button) also closes the cloud realtime voice; other requests do not', async () => {
+    const { call, closed, sent } = setup(false);
+    await call('orchestrator.send', { text: 'Open the board', source: 'text' });
+    expect(closed).toEqual([]);
+    await call('orchestrator.send', { text: 'stop', source: 'text' });
+    expect(closed).toEqual(['closeAll']);
+    expect(sent.at(-1)).toEqual(['stop', 'text']);
   });
 
   it("setRealtimeKey stores the person's own key in the secrets store and Remove deletes it; the key never comes back", async () => {

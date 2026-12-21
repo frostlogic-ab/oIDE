@@ -19,6 +19,7 @@ import { openUiRequest } from '../../lib/uiOpen';
 import { trackOrchestratorPanel } from '../../lib/telemetry';
 import { transcriptLines, type TranscriptLine } from './transcript';
 import { PlanStepper } from './PlanStepper';
+import { useRealtimeVoice } from '../../lib/voice/realtimeVoice';
 
 /** Events of its transcript loaded when the panel opens (newest). */
 const HISTORY_LIMIT = 300;
@@ -84,8 +85,9 @@ export function OrchestratorPanel({ variant }: { variant: 'popover' | 'sidebar' 
   const onKeyDown = (e: KeyboardEvent<HTMLElement>) => {
     if (e.key !== 'Escape') return;
     const now = Date.now();
-    // Esc twice within a second stops its speech and its turn (voice out, ADR 0061).
-    if (busy || useOrchestrator.getState().voice === 'speaking') {
+    // Esc twice within a second stops its speech and its turn (voice out, ADR 0061), and the cloud realtime voice
+    // while it is connected (wiki realtime-voice.md).
+    if (busy || useOrchestrator.getState().voice === 'speaking' || useRealtimeVoice.getState().active) {
       e.preventDefault();
       e.stopPropagation();
       if (now - lastEsc.current <= ESC_TWICE_MS) {
@@ -105,6 +107,7 @@ export function OrchestratorPanel({ variant }: { variant: 'popover' | 'sidebar' 
     <section
       role={variant === 'popover' ? 'dialog' : 'complementary'}
       aria-label="Orchestrator"
+      data-orchestrator-ui=""
       onKeyDown={onKeyDown}
       className={cn(
         'flex flex-col min-h-0 bg-panel text-ink',

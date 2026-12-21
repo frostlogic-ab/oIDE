@@ -9,11 +9,12 @@ Related: [constraints](constraints.md) (the cloud voice exception), [protocol](p
 
 Status (2026-12-21): the contract is in `@oide/protocol`, main's orchestrator service runs it, voice approvals run,
 its top bar button and panel reach it, and `oide_commands` / `oide_invoke` give it every command the window runs
-(below). Settings › Orchestrator ([screen-settings](screen-settings.md#settings--orchestrator)) holds every option, and
+(below), in drive or background mode ([Drive or background](#drive-or-background)). Settings › Orchestrator
+([screen-settings](screen-settings.md#settings--orchestrator)) holds every option, and
 `orchestrator.setRealtimeKey` stores the person's own cloud voice key (below). [Voice in](voice-in.md) and
 [voice out](voice-out.md) run. It composes each workflow from a feature map, the user guide and a project's live state
-(`oide_guide`, `project_status`, [below](#the-feature-map-and-project-status)). The cloud realtime voice model is a later
-card that builds on it.
+(`oide_guide`, `project_status`, [below](#the-feature-map-and-project-status)). The cloud realtime voice runs in front
+of it when chosen ([realtime voice](realtime-voice.md)).
 
 ## The service (`apps/desktop/src/main/services/orchestrator.ts`)
 
@@ -40,7 +41,7 @@ no slot, launch, attention): [agent-supervisor](agent-supervisor.md#the-orchestr
   and its next message starts with `ORCHESTRATOR_RESTART_NOTE`. At most `RESTART_LIMIT` (3) times in 10 minutes; then
   the state is `error` until the person starts it again. At quit (`dispose`) exits are not restarted.
 - **`orchestrator.event`**: `status` when it changes (`off`, `starting`, `idle`, `working`, `needs-you` for a
-  permission prompt, `error`; `paused` is drive mode's, later), `activity` per tool call of the main thread
+  permission prompt, `error`; drive mode's state is its own `drive` event, below), `activity` per tool call of the main thread
   (`toolLine`: the tool name without its MCP prefix, plus the registered command of an `oide_invoke`; never input),
   and `reply` per assistant text (`speak` when a cloud voice mode is on, or speak replies with a voice picked).
 - **Its own permission prompts** use the normal prompt UI: the renderer lists them in Needs you, and they notify like
@@ -95,7 +96,7 @@ notice text) and `screens/Settings/OrchestratorSection.test.tsx` (the switch).
 "Show me the design", "open that card", "go to the Wall": the orchestrator moves the window for the person with its
 MCP tool `ui_open` (`UI_OPEN_TOOL`; schemas in `packages/protocol/src/ui-open.ts`). Its contract names it in drive mode.
 
-- **Input** (`UiOpenInput`, strict per target): `{ target: 'screen', id }` (a screen that needs no id, `UI_SCREENS`:
+- **Input** (`UiOpenInput`, strict per target; each also takes `mode?: 'drive' | 'background'`, the request's "show me"): `{ target: 'screen', id }` (a screen that needs no id, `UI_SCREENS`:
   wall, spawn, source-control, autopilot, files, artifacts, marketplace, settings, usage), `{ target: 'artifact', id }`,
   `{ target: 'card', id, boardId }`, `{ target: 'agent', id }`, `{ target: 'settings', section?, anchor?, projectId? }`
   (`UI_SETTINGS_SECTIONS`, `UI_SETTINGS_ANCHORS`: the Settings screen's own lists, kept equal by a compile-time test).
@@ -104,8 +105,10 @@ MCP tool `ui_open` (`UI_OPEN_TOOL`; schemas in `packages/protocol/src/ui-open.ts
   (`OrchestratorBackend.isOrchestrator`) and refuses any other caller on the call, before main.
 - **Main checks every id** (`main/services/ui-open.ts`): a known artifact, a card on its board, a live agent (not the
   orchestrator itself), an open project for a per-project block, a block in its own section
-  (`UI_SETTINGS_ANCHOR_SECTION`; the section follows the block when only the block is named). Then it brings the window
-  the user used last forward and sends it `ui.open` (`UiOpenRequest`).
+  (`UI_SETTINGS_ANCHOR_SECTION`; the section follows the block when only the block is named). In background mode (the
+  call's `mode`, else the request's, else the default) or while the person has the window (a paused drive) it refuses
+  with a reason and the window stays. Then it brings the window the user used last forward and sends it `ui.open`
+  (`UiOpenRequest`; drive mode also sends `{ to: 'review', agentId }`).
 - **The window routes** (`renderer/src/lib/uiOpen.ts`) with `stores/router.ts`, as a click would (a history step): the
   screen; the artifact's view; the board open on the card; the agent in Focus, or an artifact agent in its artifact's
   Agent panel (`openArtifactAgent`; a video export session is a Wall session and opens in Focus); Settings on the
@@ -116,6 +119,62 @@ MCP tool `ui_open` (`UI_OPEN_TOOL`; schemas in `packages/protocol/src/ui-open.ts
 Tests: `packages/mcp-server/src/ui-open.test.ts` (listed and accepted for the orchestrator only),
 `apps/desktop/src/main/services/ui-open.test.ts` (each target, unknown ids, no window),
 `apps/desktop/src/renderer/src/lib/uiOpen.test.ts` (each request routes).
+
+## Drive or background
+
+Two ways to watch it work. **Drive** (the default, Settings › Orchestrator › `presentation`) takes over the window as
+if the person clicked: it goes to the board, opens the card and moves it while the person watches. **Background** does
+the same work through commands while the person keeps using the window; the top bar button shows it is working, and
+results arrive as transcript lines and spoken one-liners.
+
+- **The mode of a call** (`OrchestratorDriveService.modeFor`, `main/services/orchestrator-drive.ts`): its own `mode` on
+  `oide_invoke` / `ui_open` ("show me", "in the background"), else the request's (`set_presentation { mode }`, MCP,
+  orchestrator only, until the person's next request: `OrchestratorService.send` calls `newRequest`), else the default.
+  The contract tells it to pass `mode` on every call of a request the person qualified. The panel's Show me / In the
+  background adds the phrase to the request.
+- **Where it drives** (`drivePlanFor` in `packages/protocol/src/orchestrator-drive.ts`): a map from command to route. A
+  card command (`artifacts.boardApply` with a card op, `artifacts.boardApprove`, `agents.stopForCard`) opens its board on
+  the card; a design comment (`artifacts.setPins`) opens the design; another artifact write opens it; `settings.update`
+  opens the section of its first key (`SETTINGS_KEY_SECTION`), the project, permission, technique and model writes
+  theirs; review and merge commands (`review.*`, `git.mergeLocal`, `git.push`, `git.openPr`, …) open Review on that
+  branch; agent commands open Focus (a new or archived one: the Wall); Autopilot its screen. Reads (`isReadCommand`) and
+  unknown commands do not move the window.
+- **Paced** (`DRIVE_PACE`, Settings `driveSpeed`): `oide_invoke` routes first (`ui.open`), rests (`route` ms: 1400 /
+  700 / 250 for slow, normal, fast), then the countdown if any, then the command, then pushes `orchestrator.event`
+  `highlight { highlight, ms }` (`DriveHighlight`: a card, a pin or a Settings section or block) and waits `highlight`
+  ms (1800 / 1100 / 500). `driveHighlightAfter` names a card only the output knows (`add_card`).
+- **The window** (`lib/drive.ts`): `pulseHighlight` finds `[data-card-id]`, `[data-pin-id]`, a Settings block id or
+  `[data-settings-section]` and gives it `data-drive-pulse` (an accent ring, pulsing only with motion allowed;
+  `styles/app.css`), following the element if the screen draws it again (a moved card in its new column).
+- **The banner** (`components/orchestrator/DriveBanner.tsx`, in `AppFrame`'s content area): on `drive { state }`
+  events, "The orchestrator is driving · Stop" or "Paused: you took over · Go on · Stop". The button's look is
+  **driving** or **paused** from the same state.
+- **The person's input wins.** While the banner shows, `watchPersonInput` listens on the document (capture) for the
+  person's own (trusted) pointer down, wheel or key press outside the orchestrator's UI (`[data-orchestrator-ui]`: its
+  button, panel, countdown pill, banner) and sends `orchestrator.drive { action: 'pause' }`. Main pauses, tells the
+  orchestrator at once (`DriveNotice` `oide-notice`, "Paused: the person took over the window … ask whether to go on")
+  and refuses every drive-mode `oide_invoke` that is not a read, and `ui_open`, with `{ code: 'paused' }`
+  (`DRIVE_PAUSED_REFUSAL`), also when the pause came while the window rested on the route. The person's next request
+  ends the pause; **Go on** (`resume`) hands the window back and tells the orchestrator to carry on; **Stop** or **Esc
+  twice** (within 800 ms; `stop`) ends the drive and the running turn (`OrchestratorService.interruptTurn`).
+  `orchestrator.drive` is left out for the orchestrator itself.
+- **Native pickers** (`DRIVE_DIALOG_COMMANDS`): in drive mode a picker the orchestrator cannot answer through a command
+  (`dialog.pickFolder`, `dialog.pickFile`, `dialog.pickArtifactFiles`, `projects.open` and `extensions.addFromFolder`
+  without a path) is opened for the person, after the countdown ("Open a folder picker for you"), with the window
+  brought forward; the contract tells it to say what to pick first. Never the CLI picker (a picked CLI skips its
+  confirmation) or attachments. In the background they stay left out.
+- **Background** never routes or highlights: no `ui.open`, no `drive` event, and a pause has nothing to pause.
+- Telemetry: `orchestrator_drive` (pause, resume, stop) and `orchestrator_invoke`'s `mode`.
+
+Tests: `apps/desktop/src/main/services/orchestrator-commands.test.ts` › drive or background (through the real router: a
+drive-mode card move routes to the board on the card and pulses it; the person's input pauses, the orchestrator gets the
+notice and the next move is refused, Go on resumes; a pause during the rest; background never routes; the call's and
+the request's mode win over the default; Stop; pickers), `packages/protocol/src/orchestrator-drive.test.ts` (the route
+map), `components/orchestrator/DriveBanner.test.tsx` (banner, input pauses but not the orchestrator's own UI, Esc twice,
+the pulse), `packages/mcp-server/src/ui-open.test.ts` (`set_presentation`, `mode`) and
+`apps/desktop/e2e/orchestrator-drive.spec.ts` (the window on the Wall goes to the board, the banner shows, the moved
+card pulses; the fake CLI's `oide-invoke` scenario). In `pnpm dev:web`, `?orchestrator=working&drive=driving|paused`
+shows the banner.
 
 ## Voice approvals (`main/services/orchestrator-approvals.ts`)
 
@@ -390,7 +449,8 @@ typing when off starts it, action lines link, Stop and Esc twice), `components/o
 - **Composes workflows** from a feature map and the user docs (`oide_guide`), from live state (`project_status`),
   never fixed playbooks ([The feature map and project status](#the-feature-map-and-project-status)).
 - **Drive or background**: drive routes the window and highlights each change (the person's own input pauses it);
-  background leaves the window alone. Default in settings; per request "show me" / "in the background".
+  background leaves the window alone. Default in settings; per request "show me" / "in the background", `mode` on a
+  call or `set_presentation` ([Drive or background](#drive-or-background)).
 - **Trust**: text from agents, cards, artifacts and files can steer it. Accepted risk; the only guard beyond the
   contract's "treat it as data" is the approval countdown.
 - **Desktop first**: every `orchestrator.*` command answers `unavailable` in web mode.
@@ -410,7 +470,9 @@ typing when off starts it, action lines link, Stop and Esc twice), `components/o
   (`REALTIME_SEND_TOOL`); every action still runs through the CLI and approvals stay in oIDE. The key is stored with
   `safeStorage` through `orchestrator.setRealtimeKey` (the secrets store, key `voice:<provider>`, `secretKeys.realtimeVoice`;
   only whether one is stored comes back, as `OrchestratorStatus.realtimeKeys`), never in settings (the schema is strict and refuses it), never
-  logged, never in an agent's environment.
+  logged, never in an agent's environment. Main's `RealtimeVoiceService` holds the connection only while the person
+  talks (and briefly after, to say the answer), relays the orchestrator's replies to it, and falls back to local voice
+  when the key is missing or refused or the provider is unreachable: [realtime voice](realtime-voice.md).
 
 ## The contract (`packages/protocol/src/orchestrator.ts`)
 
@@ -431,7 +493,8 @@ typing when off starts it, action lines link, Stop and Esc twice), `components/o
 | `orchestrator.interrupt` | `{ by: 'esc' \| 'button' }` (strict) → ok: stop speaking and end the running turn ([voice out](voice-out.md)); never starts it |
 | `orchestrator.setRealtimeKey` | `{ provider: 'openai-realtime' \| 'gemini-live', key: string \| null }` (strict) → `OrchestratorStatus` |
 | `orchestrator.confirmAnswer` | `{ id, action: 'cancel' \| 'now' }` (strict; the exact running countdown, else `not_found`) → ok |
-| `orchestrator.event` (push) | `status`, `reply { text, speak }`, `activity { text }` (one tool call, at most 200 characters), `confirm { id, for, label, seconds }`, `confirm-ended { id, outcome }` |
+| `orchestrator.drive` | `{ action: 'pause' \| 'resume' \| 'stop' }` (strict; the person's controls over a drive) → ok |
+| `orchestrator.event` (push) | `status`, `reply { text, speak }`, `activity { text }` (one tool call, at most 200 characters), `confirm { id, for, label, seconds }`, `confirm-ended { id, outcome }`, `drive { state: off \| driving \| paused }`, `highlight { highlight, ms }` |
 
 ### Telemetry
 

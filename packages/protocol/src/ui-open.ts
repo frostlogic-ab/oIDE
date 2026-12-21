@@ -43,18 +43,26 @@ export const UI_PER_PROJECT_ANCHORS: ReadonlySet<UiSettingsAnchor> = new Set(['p
 /** A board card id. */
 const CardId = z.string().min(1).max(64);
 
+/**
+ * Drive or background for one call (`ui_open`, `oide_invoke`): the person asked "show me" or "in the background" for
+ * this request. Unset: the request's mode (`set_presentation`), else Settings › Orchestrator's default. The same enum
+ * as `OrchestratorPresentation` (orchestrator.ts), kept here so this file needs nothing of that one.
+ */
+export const UiCallMode = z.enum(['drive', 'background']);
+const mode = UiCallMode.optional();
+
 /** What the orchestrator asks `ui_open` to show. Each target takes only its own fields (strict). */
 export const UiOpenInput = z.discriminatedUnion('target', [
   /** A screen that needs no id; `id` is the screen. */
-  z.object({ target: z.literal('screen'), id: UiScreen }).strict(),
+  z.object({ target: z.literal('screen'), id: UiScreen, mode }).strict(),
   /** An artifact's view (a design, doc, whiteboard, board or research). */
-  z.object({ target: z.literal('artifact'), id: Id }).strict(),
+  z.object({ target: z.literal('artifact'), id: Id, mode }).strict(),
   /** A card on its board: the board opens on that card. */
-  z.object({ target: z.literal('card'), id: CardId, boardId: Id }).strict(),
+  z.object({ target: z.literal('card'), id: CardId, boardId: Id, mode }).strict(),
   /** An agent: in Focus, or an artifact agent in its artifact's Agent panel (it is never on the Wall). */
-  z.object({ target: z.literal('agent'), id: Id }).strict(),
+  z.object({ target: z.literal('agent'), id: Id, mode }).strict(),
   /** Settings, on a section and a block of it; `projectId` for a project's own block (`UI_PER_PROJECT_ANCHORS`). */
-  z.object({ target: z.literal('settings'), section: UiSettingsSection.optional(), anchor: UiSettingsAnchor.optional(), projectId: Id.optional() }).strict(),
+  z.object({ target: z.literal('settings'), section: UiSettingsSection.optional(), anchor: UiSettingsAnchor.optional(), projectId: Id.optional(), mode }).strict(),
 ]);
 export type UiOpenInput = z.infer<typeof UiOpenInput>;
 export type UiOpenTarget = UiOpenInput['target'];
@@ -84,8 +92,22 @@ export const UiOpenRequest = z.discriminatedUnion('to', [
   z.object({ to: z.literal('artifact'), artifactId: Id, cardId: CardId.optional() }),
   z.object({ to: z.literal('agent'), agentId: Id, artifactId: Id.optional() }),
   z.object({ to: z.literal('settings'), section: UiSettingsSection.optional(), anchor: UiSettingsAnchor.optional(), projectId: Id.optional() }),
+  /** Review on an agent's branch (drive mode, before a review or merge command). */
+  z.object({ to: z.literal('review'), agentId: Id }),
 ]);
 export type UiOpenRequest = z.infer<typeof UiOpenRequest>;
+
+/**
+ * What drive mode pulses once a command changed it (wiki orchestrator.md › Drive or background): a card on the open
+ * board, a design comment (its pin), or a Settings section or block. The window looks it up by its DOM hook and does
+ * nothing when it is not on screen.
+ */
+export const DriveHighlight = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('card'), cardId: CardId }),
+  z.object({ kind: z.literal('pin'), pinId: z.string().min(1).max(64) }),
+  z.object({ kind: z.literal('settings'), section: UiSettingsSection.optional(), anchor: UiSettingsAnchor.optional(), projectId: Id.optional() }),
+]);
+export type DriveHighlight = z.infer<typeof DriveHighlight>;
 
 /**
  * Where the window goes for a `ui_open` input, once its ids are known to exist: what the panel's action lines and its

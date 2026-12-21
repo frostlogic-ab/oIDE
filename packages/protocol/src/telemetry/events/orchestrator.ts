@@ -1,9 +1,10 @@
 import { z } from 'zod';
 import { AgentProvider } from '../../agent.js';
-import { OrchestratorAgentTool, OrchestratorConfirmFor, OrchestratorConfirmOutcome, OrchestratorPresentation, OrchestratorSource, OrchestratorVoiceMode } from '../../orchestrator.js';
+import { OrchestratorAgentTool, OrchestratorConfirmFor, OrchestratorConfirmOutcome, OrchestratorPresentation, OrchestratorRealtimeProvider, OrchestratorSource, OrchestratorVoiceMode } from '../../orchestrator.js';
 import { CountBucket } from '../buckets.js';
 import { def } from '../define.js';
 import { UiOpenOutcome, UiOpenTargetValue } from '../../ui-open.js';
+import { RealtimeFallbackReason } from '../../realtime-voice.js';
 
 /**
  * The shape of an IPC command name (`agents.spawn`, `artifacts.exportVideo`): an identifier, never free text. Main
@@ -31,8 +32,14 @@ export const ORCHESTRATOR_EVENTS = {
   orchestrator_invoke: def({
     from: 'main',
     question:
-      'Which oIDE commands does the orchestrator run through oide_invoke, so the feature map and its guide cover what people ask for? One per call; the registered command name only, never its input or output.',
-    props: z.object({ command: CommandNameValue, ok: z.boolean() }),
+      'Which oIDE commands does the orchestrator run through oide_invoke, so the feature map and its guide cover what people ask for, and does it drive the window or work in the background for them? One per call; the registered command name and the mode only, never its input or output.',
+    props: z.object({ command: CommandNameValue, ok: z.boolean(), mode: OrchestratorPresentation.optional() }),
+  }),
+  orchestrator_drive: def({
+    from: 'main',
+    question:
+      "When the orchestrator drives the window, how often do people take it over (pause: their own click, key or scroll), hand it back (Go on) or stop the drive (Stop, Esc twice)? One per action; never where it drove or what it did.",
+    props: z.object({ action: z.enum(['pause', 'resume', 'stop']) }),
   }),
   orchestrator_agent_tool: def({
     from: 'main',
@@ -69,5 +76,17 @@ export const ORCHESTRATOR_EVENTS = {
     question:
       "Do people use the orchestrator's top bar button: open its panel, pin it as a sidebar, stop a turn from it, follow an action line or a plan step to what it touched, or hold it to talk? One per action; never the transcript, the request or what the line links to.",
     props: z.object({ action: z.enum(['open', 'pin', 'unpin', 'stop', 'link', 'push-to-talk', 'plan-step']) }),
+  }),
+  orchestrator_voice_mode: def({
+    from: 'main',
+    question:
+      'Do people talk to the orchestrator with local voice or a cloud realtime voice (OpenAI Realtime, Gemini Live)? Once per app run when a voice session opens, and again when the mode in use changes (a fallback counts as local). Never audio, a transcript or the key.',
+    props: z.object({ mode: OrchestratorVoiceMode }),
+  }),
+  orchestrator_realtime_fallback: def({
+    from: 'main',
+    question:
+      'How often does the cloud realtime voice give way to local voice, and why (no key, the key refused, the provider unreachable, the connection dropped), so the setup help covers it? One per fallback. Never audio, a transcript, an error text or the key.',
+    props: z.object({ provider: OrchestratorRealtimeProvider, reason: RealtimeFallbackReason }),
   }),
 } as const;
