@@ -124,6 +124,21 @@ export type OrchestratorPlansFile = z.infer<typeof OrchestratorPlansFile>;
 const stepKey = (name: string) => name.trim().toLowerCase().replace(/\s+/g, ' ');
 const OPEN: ReadonlySet<PlanStepState> = new Set(['todo', 'doing']);
 
+/** The artifact a step's `produced` names: the artifact itself, or a card's board. */
+function producedArtifact(p: UiOpenInput | undefined): string | undefined {
+  return p?.target === 'artifact' ? p.id : p?.target === 'card' ? p.boardId : undefined;
+}
+
+/** The artifacts the plan itself names: those `plan_update` recorded and those its steps produced. */
+export function planOwnArtifacts(plan: Pick<OrchestratorPlan, 'artifacts' | 'steps'>): string[] {
+  return [...new Set([...plan.artifacts, ...plan.steps.flatMap((s) => producedArtifact(s.produced) ?? [])])];
+}
+
+/** `known` with more ids added (no repeats), at most `PLAN_LIMITS.known`, the newest kept. */
+export function withKnown(known: readonly string[] | undefined, more: readonly string[]): string[] {
+  return [...new Set([...(known ?? []), ...more])].slice(-PLAN_LIMITS.known);
+}
+
 /**
  * A plan after `plan_update`: new when `prev` is undefined. A re-plan replaces the steps and keeps the done ones: a
  * step done before stays done (and keeps what it produced) when the new list names it again, and a done step the new
@@ -133,11 +148,12 @@ const OPEN: ReadonlySet<PlanStepState> = new Set(['todo', 'doing']);
 export function applyPlanUpdate(prev: OrchestratorPlan | undefined, input: PlanUpdateInput, at: { id: string; now: number }): OrchestratorPlan {
   const given: OrchestratorPlanStep[] = input.steps.map((s) => ({ ...s }));
   if (!prev) {
+    const artifacts = input.artifacts ?? [];
     return {
       id: at.id,
       title: input.title,
       ...(input.projectId ? { projectId: input.projectId } : {}),
-      artifacts: input.artifacts ?? [],
+      artifacts,
       steps: given,
       current: input.current,
       createdAt: at.now,
@@ -145,6 +161,8 @@ export function applyPlanUpdate(prev: OrchestratorPlan | undefined, input: PlanU
       ended: false,
       revision: 0,
       changed: [],
+      // What the plan names itself is never done by hand.
+      known: withKnown(undefined, planOwnArtifacts({ artifacts, steps: given })),
     };
   }
   const before = new Map(prev.steps.map((s) => [stepKey(s.name), s] as const));
@@ -164,11 +182,14 @@ export function applyPlanUpdate(prev: OrchestratorPlan | undefined, input: PlanU
     const old = before.get(stepKey(s.name));
     return !old || old.state !== s.state ? [i] : [];
   });
+  const artifacts = input.artifacts ?? prev.artifacts;
   return {
     ...prev,
     title: input.title,
     ...(input.projectId ? { projectId: input.projectId } : {}),
-    artifacts: input.artifacts ?? prev.artifacts,
+    artifacts,
+    // Everything the orchestrator ever recorded or produced for this plan stays known, even when a re-plan drops it.
+    known: withKnown(prev.known, planOwnArtifacts({ artifacts, steps })),
     steps,
     current: Math.min(steps.length - 1, Math.max(0, input.current + shift)),
     updatedAt: at.now,
@@ -189,8 +210,8 @@ const newArtifactOf =
   };
 
 /**
- * Features whose step `project_status` can see done: a new doc, design, whiteboard or board (one the project did not
- * have when the plan was proposed), a new board planned from a design, Autopilot on, checks declared and accepted.
+ * Features whose step `project_status` can see done: a new doc, design, whiteboard or board (`isNew`: not known to
+ * the plan, see `markDoneByHand`), a new board planned from a design, Autopilot on, checks declared and accepted.
  * Other features (an agent's work, a review) only the orchestrator marks done.
  */
 export const PLAN_DONE_CHECKS: Readonly<Record<string, DoneCheck>> = {
@@ -208,18 +229,29 @@ export const PLAN_DONE_CHECKS: Readonly<Record<string, DoneCheck>> = {
 };
 
 /**
- * The plan with each open step (todo, doing) that `project_status` shows done marked done by hand, and the current
- * step moved past it; `marked` counts them (0: the plan as it was). Only for the plan's own project.
+ * The plan with each step still to do that `project_status` shows done marked done by hand, and the current step
+ * moved past it; `marked` counts them (0: the plan as it was). Only for the plan's own project.
+ * - An artifact counts only when it is new: not in the project when the plan was proposed, never recorded or produced
+ *   by the plan itself (`known`, `planOwnArtifacts`).
+ * - One new artifact is given to one step at most (two design steps need two new designs).
+ * - A step under way (`doing`) is the orchestrator's own work and is left alone: an artifact agent may still be
+ *   writing the design it makes.
  */
 export function markDoneByHand(plan: OrchestratorPlan, report: ProjectStatusReport, now: number): { plan: OrchestratorPlan; marked: number } {
   if (plan.ended || !plan.projectId || plan.projectId !== report.project.id) return { plan, marked: 0 };
-  const known = new Set(plan.known ?? []);
+  const known = new Set([...(plan.known ?? []), ...planOwnArtifacts(plan)]);
   const isNew = (id: string) => !known.has(id);
   const changed: number[] = [];
+  const credited: string[] = [];
   const steps = plan.steps.map((s, i) => {
-    if (!OPEN.has(s.state) || !s.feature) return s;
+    if (s.state !== 'todo' || !s.feature) return s;
     const shown = PLAN_DONE_CHECKS[s.feature]?.(report, isNew);
     if (!shown) return s;
+    const id = producedArtifact(shown);
+    if (id) {
+      known.add(id);
+      credited.push(id);
+    }
     changed.push(i);
     return { ...s, state: 'done' as const, byHand: true, produced: s.produced ?? shown };
   });
@@ -231,7 +263,7 @@ export function markDoneByHand(plan: OrchestratorPlan, report: ProjectStatusRepo
     const any = steps.findIndex((_, i) => open(i));
     current = after >= 0 ? after : any >= 0 ? any : current;
   }
-  return { plan: { ...plan, steps, current, updatedAt: now, revision: plan.revision + 1, changed }, marked: changed.length };
+  return { plan: { ...plan, steps, current, known: withKnown(plan.known, credited), updatedAt: now, revision: plan.revision + 1, changed }, marked: changed.length };
 }
 
 /** The plans to keep: the newest `limit` by last update, newest first. */

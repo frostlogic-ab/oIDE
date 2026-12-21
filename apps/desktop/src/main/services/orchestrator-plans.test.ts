@@ -116,7 +116,8 @@ describe('OrchestratorPlansService', () => {
     // When the plan is proposed the project already has an old design and no doc.
     let state = report({ artifacts: [{ id: 'design-old', kind: 'design' }] });
     const { service, pushed } = setup({ status: () => state });
-    await service.update(ORCH, todoApp());
+    // Nothing is under way yet: a step the orchestrator is doing is its own work, never done by hand.
+    await service.update(ORCH, todoApp({ steps: todoApp().steps.map((s) => ({ ...s, state: 'todo' as const })) }));
     expect(service.list().plans[0]!.known).toEqual(['design-old']);
 
     // Overnight the person writes the spec themselves; the old design is still there.
@@ -179,6 +180,8 @@ describe('OrchestratorPlansService', () => {
     raw.plans.push({ id: 'broken' });
     writeFileSync(a.file, JSON.stringify(raw));
     expect(setup({ dir: a.dir }).service.list().plans.map((p) => p.id)).toEqual(['plan-1']);
+    // The active plan stays active when an older entry is the one that does not read.
+    expect(setup({ dir: a.dir }).service.list().activeId).toBe('plan-1');
     writeFileSync(a.file, '{ not json');
     expect(setup({ dir: a.dir }).service.list().plans).toEqual([]);
   });

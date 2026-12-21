@@ -408,14 +408,17 @@ person says "let's continue the Todo app". Contract: `packages/protocol/src/orch
   and spacing ignored) stays done with what it produced; a done step the new list leaves out is kept in front. `changed`
   lists the steps that are new or in another state, and `revision` counts changes.
 - **`plans_list {}`**: every kept plan, newest first, with its steps, the next step and whether it is active. First each
-  open plan is checked against `project_status` (`markDoneByHand`, `PLAN_DONE_CHECKS`): a step whose feature is doc,
-  research, design, whiteboard or board is done when the project has such an artifact it did not have when the plan was
-  proposed (the plan's `known` ids); plan-the-build when a new board was planned from a design; autopilot when a board
-  has Autopilot on; verification-gate when checks are declared and accepted. Such a step is marked `byHand`, opens what
-  was found, and the current step moves past it. Other features only the orchestrator marks done.
+  open plan is checked against `project_status` (`markDoneByHand`, `PLAN_DONE_CHECKS`). Only steps still to do are
+  checked: a step under way is the orchestrator's own work (an artifact agent may still be writing its design). A step
+  whose feature is doc, research, design, whiteboard or board is done when the project has a new artifact of that kind:
+  not there when the plan was proposed, never recorded in the plan's `artifacts` or produced by one of its steps (the
+  plan's `known` ids and `planOwnArtifacts`, kept across re-plans), and not already given to another step (one new
+  design makes one design step done). plan-the-build counts a new board planned from a design; autopilot a board with
+  Autopilot on; verification-gate checks declared and accepted. Such a step is marked `byHand`, opens what was found,
+  and the current step moves past it. Other features only the orchestrator marks done.
 - **Storage** (`main/services/orchestrator-plans.ts`, `OrchestratorPlansService`): `<userData>/orchestrator/plans.json`
   (`OrchestratorPlansFile`, version 1, written whole through a temporary file), the newest 20 by last update
-  (`PLAN_LIMITS.plans`). A file that does not read starts empty; plans that still parse are kept. Changes run one at a
+  (`PLAN_LIMITS.plans`). A file that does not read starts empty; plans that still parse are kept, and the active one stays active. Changes run one at a
   time. Every change pushes `orchestrator.event` `plans`.
 - **IPC** (the panel's): `orchestrator.listPlans`, `orchestrator.switchPlan { id }` (checked against `project_status`
   first; an ended plan is picked up again), `orchestrator.endPlan { id }` (kept, no longer active). `unavailable` in web

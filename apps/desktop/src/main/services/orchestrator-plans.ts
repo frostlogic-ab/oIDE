@@ -9,7 +9,7 @@ import {
   newestPlans,
   OrchestratorPlan,
   OrchestratorPlansFile,
-  PLAN_LIMITS,
+  withKnown,
   type OrchestratorPlans,
   type PlanUpdateInput,
   type ProjectStatusReport,
@@ -123,7 +123,7 @@ export class OrchestratorPlansService implements OrchestratorPlansBackend {
       if (!prev && plan.projectId) {
         // What the project has now never counts as a step done by hand.
         const report = await this.d.status(plan.projectId).catch(() => undefined);
-        if (report) plan = { ...plan, known: [...new Set([...report.artifacts.items.map((a) => a.id), ...report.boards.map((b) => b.id)])].slice(0, PLAN_LIMITS.known) };
+        if (report) plan = { ...plan, known: withKnown([...report.artifacts.items.map((a) => a.id), ...report.boards.map((b) => b.id)], plan.known ?? []) };
       }
       this.put(plan, true);
       const action = !prev ? 'proposed' : sameNames(prev, plan) ? 'progress' : 'replanned';
@@ -190,7 +190,9 @@ export class OrchestratorPlansService implements OrchestratorPlansBackend {
       return r.success ? [r.data] : [];
     }));
     this.d.log?.('plans.json had plans that do not read; kept the others', { kept: plans.length, total: list.length });
-    this.state = { activeId: null, plans };
+    // The active plan stays active when it is one of those that still read.
+    const activeId = raw && typeof raw === 'object' ? (raw as { activeId?: unknown }).activeId : undefined;
+    this.state = { activeId: typeof activeId === 'string' && plans.some((p) => p.id === activeId && !p.ended) ? activeId : null, plans };
     return this.state;
   }
 
