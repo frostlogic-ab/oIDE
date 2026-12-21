@@ -5,8 +5,9 @@
  *
  * - No agent yet: a short intro, mode / model / effort pickers and a composer; the first message
  *   starts it (`artifacts.startAgent`; `needs_project` asks which project it runs under). On a board
- *   (with `onPlan`) the intro points whole features to Plan with an agent… and keeps the chat for
- *   small changes to the board itself (kanban-boards.md › Plan with an agent or the Agent panel).
+ *   (with `onPlan`) the intro points whole features to Plan with an agent… (and, with `onResearch`, open
+ *   questions to Research with an agent…) and keeps the chat for small changes to the board itself
+ *   (kanban-boards.md › Plan with an agent or the Agent panel).
  * - Several conversations at once (up to `MAX_LIVE_ARTIFACT_CONVERSATIONS`, ADR 0017 amendment
  *   2026-12-07): the switcher under the header is an ARIA tablist of the live ones (title, status dot,
  *   a needs-you mark on one that waits while not selected; Ctrl/Cmd+Alt+← / → switch). A tab's × or a
@@ -593,6 +594,8 @@ export interface AgentPanelProps {
    * panel points whole features there, with its own button; other viewers leave it out.
    */
   onPlan?: () => void;
+  /** A board's Research with an agent… (research.md): the intro's third paragraph, with the board as `from`. */
+  onResearch?: () => void;
   /** The board shown (a board's panel only): names the column Plan adds cards to. */
   board?: KanbanBoard | null;
   /** The artifact's versions, newest first: History shows the ones each conversation wrote. */
@@ -608,6 +611,7 @@ export function AgentPanel({
   version,
   onCollapse,
   onPlan,
+  onResearch,
   board,
   versions = NO_VERSIONS,
   onCompare,
@@ -709,7 +713,7 @@ export function AgentPanel({
           switcher={switcher}
           onStarted={(a) => select(a.id)}
           {...(onCompare ? { onCompare } : {})}
-          {...(onPlan ? { plan: { onPlan, board: board ?? null } } : {})}
+          {...(onPlan ? { plan: { onPlan, board: board ?? null, ...(onResearch ? { onResearch } : {}) } } : {})}
         />
       )}
       {historyOpen && (
@@ -1251,9 +1255,10 @@ function boardPlanBlocked(meta: ArtifactMeta, board: KanbanBoard | null): string
 
 /**
  * A board's empty state: whole features go to Plan with an agent… (it reads the project and adds
- * cards to the plan column only); the chat is for small changes to the board itself.
+ * cards to the plan column only), open questions to Research with an agent… (a record, not cards);
+ * the chat is for small changes to the board itself.
  */
-function BoardIntro({ meta, board, onPlan }: { meta: ArtifactMeta; board: KanbanBoard | null; onPlan: () => void }) {
+function BoardIntro({ meta, board, onPlan, onResearch }: { meta: ArtifactMeta; board: KanbanBoard | null; onPlan: () => void; onResearch?: () => void }) {
   const column = board ? boardPlanColumn(board) : undefined;
   const blocked = boardPlanBlocked(meta, board);
   return (
@@ -1267,6 +1272,15 @@ function BoardIntro({ meta, board, onPlan }: { meta: ArtifactMeta; board: Kanban
           Plan with an agent…
         </Button>
       </div>
+      {onResearch && (
+        <p className="m-0 text-[12px] text-ink-3 leading-[1.5]">
+          Not sure yet what to build?{' '}
+          <button type="button" onClick={onResearch} className="p-0 border-0 bg-transparent text-link font-semibold text-[12px] cursor-pointer hover:underline focus-visible:underline">
+            Research with an agent…
+          </button>{' '}
+          studies the question first and keeps what it finds in a record, not in cards.
+        </p>
+      )}
       <p className="m-0 text-[12px] text-ink-3 leading-[1.5]">For small changes to this board (add, edit, sort or close cards, or change the columns and properties), type below.</p>
     </>
   );
@@ -1289,7 +1303,7 @@ function StartAgent({
   versions: readonly ArtifactVersion[];
   onCollapse: () => void;
   history: HistoryControl;
-  plan?: { onPlan: () => void; board: KanbanBoard | null };
+  plan?: { onPlan: () => void; board: KanbanBoard | null; onResearch?: () => void };
   /** The live conversations' switcher: New conversation was chosen next to them. */
   switcher: ReactNode;
   /** The new conversation started: the panel selects it. */
@@ -1455,7 +1469,7 @@ function StartAgent({
       <div className="flex-1 min-h-0 overflow-auto px-4 py-4 flex flex-col gap-3">
         <p className="m-0 text-[12.5px] text-ink-2 leading-[1.55]">{AGENT_INTRO}</p>
         {meta.kind === 'board' && plan ? (
-          <BoardIntro meta={meta} board={plan.board} onPlan={plan.onPlan} />
+          <BoardIntro meta={meta} board={plan.board} onPlan={plan.onPlan} {...(plan.onResearch ? { onResearch: plan.onResearch } : {})} />
         ) : (
           <p className="m-0 text-[12px] text-ink-3 leading-[1.5]">
             {meta.kind === 'board'
