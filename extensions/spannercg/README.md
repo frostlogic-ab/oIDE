@@ -92,7 +92,7 @@ Projects sidebar › **Set up spannercg** to prepare it without a terminal. The 
 ## What agents get
 
 The MCP server the upstream installer configures for Claude Code, which this extension declares as
-`oide.mcpServers.spannercg`:
+`oide.mcpServers.spannercg` (with the command taken from the `spannercg.path` setting, below):
 
 ```json
 { "command": "spannercg", "args": ["serve", "--mcp"] }
@@ -134,8 +134,11 @@ question>"`, `spannercg query <name>`, `spannercg node`, `spannercg callers`, `s
 
 ## Settings and capabilities
 
-- `spannercg.path` (default `spannercg`): path to the spannercg program, for oIDE commands that run
-  the CLI (Set up spannercg). Agents start the MCP server as `spannercg` from PATH.
+- `spannercg.path` (default `spannercg`, found on PATH): path to the spannercg program. oIDE
+  commands that run the CLI (Set up spannercg) use it, and agents start the MCP server with it (the
+  manifest's `"command": "${setting:spannercg.path}"`), so set it in Settings › Extensions when the
+  CLI is not on PATH (a program name or an absolute path; oIDE asks you to confirm a new program);
+  new agents pick up the change.
 - Capabilities: `spawn` (the `spannercg` program), network `spanner.googleapis.com` and
   `oauth2.googleapis.com` (Cloud Spanner and Google sign-in tokens), and `localhost` (Spanner Omni,
   default `localhost:15000`).

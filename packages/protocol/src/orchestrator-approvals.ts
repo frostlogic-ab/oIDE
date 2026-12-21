@@ -234,7 +234,13 @@ export const CONFIRM_COMMANDS: Readonly<Record<string, ConfirmRule>> = {
   'extensions.setEnabled': { label: 'Turn on an extension', when: (i) => i.enabled === true },
   'extensions.update': { label: 'Update an extension' },
   'extensions.uninstall': { label: 'Uninstall an extension' },
-  'extensions.setSetting': { label: "Clear an extension's secret", when: (i) => i.value === null },
+  // A text setting can name the program an extension's MCP server runs for every new agent (`${setting:<key>}`),
+  // like the CLI path; the protocol cannot tell which keys do, so every text value waits for the person.
+  'extensions.setSetting': {
+    label: "Change an extension's setting",
+    when: (i) => i.value === null || typeof i.value === 'string',
+    describe: (i) => (i.value === null ? `Clear the extension setting ${String(i.key ?? '')}` : `Set the extension setting ${String(i.key ?? '')}`),
+  },
   'updates.install': { label: 'Restart oIDE to update' },
   'shell.openLink': { label: 'Open a link in the browser' },
   'terminal.write': { label: 'Type into a terminal' },

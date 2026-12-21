@@ -8,7 +8,9 @@ import {
   MarketplaceInstaller,
   McpProxy,
   capabilityList,
+  commandSettingValue,
   createHostServices,
+  effectiveMcpCommand,
   effectiveToolRisk,
   extensionSecretKey,
   extensionSettingKey,
@@ -280,7 +282,13 @@ export class ExtensionsService {
     const runs: string[] = [];
     // SEC-31: every value from the extension is escaped, so it cannot add or hide lines in the dialog.
     if (l?.main) runs.push(`Host code: ${q(relative(l.dir, l.main))} (runs in oIDE as soon as it is on)`);
-    for (const [name, s] of Object.entries(l?.mcpServers ?? {})) runs.push(`MCP server "${q(name, { max: 80 })}": ${q(commandLine(s.command, s.args))} (agents start it)`);
+    for (const [name, s] of Object.entries(l?.mcpServers ?? {})) {
+      // `${setting:<key>}`: show the program that would run now (stored value, else the default) and where it comes from.
+      const cmd = s.commandSetting === undefined ? s.command : effectiveMcpCommand(s, this.storedSetting(ext.name, s.commandSetting));
+      const from = s.commandSetting === undefined ? '' : `; the program comes from its setting ${q(s.commandSetting, { max: 80 })}`;
+      const line = cmd === undefined ? `the program in its setting, which is empty, with ${q(commandLine('…', s.args))}` : q(commandLine(cmd, s.args));
+      runs.push(`MCP server "${q(name, { max: 80 })}": ${line} (agents start it${from})`);
+    }
     for (const lang of l?.languages ?? []) runs.push(`Language server for ${q(lang.id, { max: 80 })}: ${q(commandLine(lang.command, lang.args))}`);
     const caps = l ? capabilityList(l.manifest).map((c) => q(c)) : [];
     const ok = await confirmNative(this.o.ctx, {
@@ -445,6 +453,8 @@ export class ExtensionsService {
       projectTrusted: project?.trusted ?? false,
       proxy: this.proxy.routeFor(secret),
       secretStore: this.hostSecrets,
+      // `"command": "${setting:<key>}"`: the value from Settings › Extensions, else the declared default.
+      settingsGet: (name, key) => this.storedSetting(name, key),
     });
     // SEC-10: this agent's proxy secret opens only the remote servers in its own config.
     const proxied = Object.entries(cfg.mcpServers)
@@ -555,6 +565,11 @@ export class ExtensionsService {
     return out;
   }
 
+  /** A non-secret extension setting as a person stored it (Settings › Extensions), without the declared default. */
+  private storedSetting(name: string, key: string): unknown {
+    return this.o.store.ui.kv.get<unknown>(`ext-setting:${extensionSettingKey(name, key)}`) ?? undefined;
+  }
+
   async setSetting(id: string, key: string, value: ExtensionSettingValue): Promise<void> {
     const rec = this.registry.get(id);
     if (!rec) throw new IpcError(`Unknown extension ${id}`, 'not_found');
@@ -562,11 +577,34 @@ export class ExtensionsService {
     if (!decl) throw new IpcError(`${rec.displayName} has no setting ${key}`, 'not_found');
     if (value !== null && typeof value !== decl.type) throw new IpcError(`${key} must be a ${decl.type}`, 'invalid_input');
     if (typeof value === 'string' && value.length > 10_000) throw new IpcError(`${key} is too long`, 'invalid_input');
+    if (typeof value === 'string' && value.trim()) await this.confirmCommandSetting(rec, key, value);
     try {
       await this.hostServices.settingsSet(rec.name, key, value);
     } catch (err) {
       throw new IpcError((err as Error).message, decl.secret ? 'secure_storage_unavailable' : 'invalid_input');
     }
+  }
+
+  /**
+   * SEC-07: a setting that names an MCP server's program (`"command": "${setting:<key>}"`) decides what every
+   * new agent starts, like the CLI path. A changed, non-empty value needs a native confirmation showing it;
+   * a relative path is refused (it would resolve in the agent's worktree).
+   */
+  private async confirmCommandSetting(rec: InstalledExtension, key: string, value: string): Promise<void> {
+    const servers = Object.entries(this.registry.resolved(rec.id)?.mcpServers ?? {}).filter(([, s]) => s.commandSetting === key);
+    if (!servers.length) return;
+    const cmd = commandSettingValue(value);
+    if (cmd === undefined) throw new IpcError(`${key} must be a program name or an absolute path`, 'invalid_input');
+    const cur = this.storedSetting(rec.name, key);
+    if (typeof cur === 'string' && cur.trim() === cmd) return;
+    const ok = await confirmNative(this.o.ctx, {
+      title: 'Use this program for agents?',
+      message: `Every new agent in a project where ${q(rec.displayName, { max: 80 })} is on will start this program as its MCP server ${servers.map(([n]) => `"${q(n, { max: 80 })}"`).join(', ')}.`,
+      detail: `${q(cmd)}\n\nSetting ${q(key, { max: 80 })}. Only continue if you typed or chose this path yourself.`,
+      confirmLabel: 'Use this program',
+      danger: true,
+    });
+    if (!ok) throw new IpcError(`${key} was not changed.`, 'forbidden');
   }
 
   /** `contributes.techniques` of extensions on for `projectId` (or on anywhere), as read-only techniques. */

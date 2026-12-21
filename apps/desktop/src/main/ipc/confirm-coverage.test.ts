@@ -22,9 +22,9 @@ const MAIN = fileURLToPath(new URL('..', import.meta.url));
 /** Native confirmations outside the handlers: how many `confirmNative(` calls each file has, and the commands that reach them. */
 const SERVICE_CONFIRMS: Record<string, { calls: number; commands: string[]; why: string }> = {
   'services/extensions.ts': {
-    calls: 3,
-    commands: ['extensions.setEnabled', 'custom.probeCommand', 'custom.save', 'custom.importSelected', 'extensions.addFromGit'],
-    why: 'confirmFirstRun (turning an extension on), confirmCustom (CustomTools: probe, save, import) and addFromGit',
+    calls: 4,
+    commands: ['extensions.setEnabled', 'custom.probeCommand', 'custom.save', 'custom.importSelected', 'extensions.addFromGit', 'extensions.setSetting'],
+    why: 'confirmFirstRun (turning an extension on), confirmCustom (CustomTools: probe, save, import), addFromGit and confirmCommandSetting (a setting that names an MCP server program)',
   },
   'services/core.ts': {
     calls: 2,
