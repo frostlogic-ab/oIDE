@@ -34,6 +34,35 @@ describe('drivePlanFor: where drive mode takes the window', () => {
     expect(drivePlanFor('settings.saveProjectConfig', { projectId: 'prj-1' })).toMatchObject({ route: { to: 'settings', section: 'projects', anchor: 'project', projectId: 'prj-1' } });
   });
 
+  it('a change to a setting the Autopilot inspector shows opens its stage on the line and pulses its row', () => {
+    expect(drivePlanFor('settings.update', { patch: { agents: { verification: { maxRounds: 2 } } } })).toEqual({
+      route: { to: 'autopilot', edge: 'checks-build' },
+      highlight: { kind: 'setting', setting: 'agents.verification.maxRounds' },
+    });
+    expect(drivePlanFor('settings.update', { patch: { agents: { verification: { reviewer: true } } } })).toEqual({
+      route: { to: 'autopilot', node: 'review' },
+      highlight: { kind: 'setting', setting: 'agents.verification.reviewer' },
+    });
+    // A project's own: that project comes into scope.
+    expect(drivePlanFor('settings.update', { patch: { agents: { landing: { mode: { 'prj-1': 'merge_main' } } } } })).toEqual({
+      route: { to: 'autopilot', node: 'landing', projectId: 'prj-1' },
+      highlight: { kind: 'setting', setting: 'agents.landing.mode.prj-1' },
+    });
+  });
+
+  it('any other settings change still opens Settings: ui.accent, or line settings on two stages', () => {
+    expect(drivePlanFor('settings.update', { patch: { ui: { accent: '#7FC8A9' } } })).toEqual({ route: { to: 'settings', section: 'look' }, highlight: { kind: 'settings', section: 'look' } });
+    expect(drivePlanFor('settings.update', { patch: { agents: { verification: { reviewer: true, checks: true } } } })).toMatchObject({ route: { to: 'settings', section: 'agents' } });
+  });
+
+  it('autopilot.runs shows the screen on the same range, project and starter; the switch and Pause go to their stages', () => {
+    expect(isReadCommand('autopilot.runs')).toBe(true);
+    expect(drivePlanFor('autopilot.runs', { range: '30d', projectId: 'prj-1', startedBy: 'any' })).toEqual({ route: { to: 'autopilot', range: '30d', projectId: 'prj-1', by: 'any' } });
+    expect(drivePlanFor('autopilot.runs', { range: '7d' })).toEqual({ route: { to: 'autopilot', range: '7d' } });
+    expect(drivePlanFor('autopilot.setEnabled', { boardId: BOARD, enabled: true })).toEqual({ route: { to: 'autopilot', node: 'approved' } });
+    expect(drivePlanFor('autopilot.pause', { paused: true })).toEqual({ route: { to: 'autopilot', node: 'dispatch' } });
+  });
+
   it('every settings key maps to a real Settings section', () => {
     for (const [key, section] of Object.entries(SETTINGS_KEY_SECTION)) {
       expect(Object.keys(Settings.shape), key).toContain(key);

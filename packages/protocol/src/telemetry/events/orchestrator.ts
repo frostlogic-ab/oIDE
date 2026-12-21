@@ -56,7 +56,7 @@ export const ORCHESTRATOR_EVENTS = {
   orchestrator_ui_open: def({
     from: 'main',
     question:
-      'Does the orchestrator show people what they ask to see (a screen, an artifact, a card, an agent or Settings), and how often is it refused (an unknown id) or finds no open window? One per ui_open call; the target kind and outcome only, never an id.',
+      'Does the orchestrator show people what they ask to see (a screen, an artifact, a card, an agent, Settings or the Autopilot line), and how often is it refused (an unknown id) or finds no open window? One per ui_open call; the target kind and outcome only, never an id.',
     props: z.object({ target: UiOpenTargetValue, outcome: UiOpenOutcome }),
   }),
   orchestrator_notice: def({

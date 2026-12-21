@@ -1,11 +1,14 @@
+import { lineStageOfPatch } from './autopilot-line.js';
 import type { DriveHighlight, UiOpenRequest, UiSettingsAnchor, UiSettingsSection } from './ui-open.js';
+import { UsageRange } from './usage.js';
 
 /**
  * Drive mode (ADR 0059, wiki orchestrator.md › Drive or background): before each `oide_invoke` main routes the window
  * to where the person would run the command, and after it pulses what changed. This is the map from a command (and
  * its input) to that place: a card command opens its board on the card, a design comment opens the design, a settings
- * change opens its Settings section, a review or merge opens Review on that branch. A command it does not know, or one
- * that only reads, has no plan: it runs where the window is.
+ * change opens its Settings section (one the Autopilot inspector shows: that stage of the line, `lineSettingsPlan`), a
+ * review or merge opens Review on that branch, `autopilot.runs` opens the Autopilot screen on the same numbers. A
+ * command it does not know, or one that only reads, has no plan: it runs where the window is.
  */
 export interface DrivePlan {
   /** Where the window goes before the command runs. */
@@ -17,9 +20,12 @@ export interface DrivePlan {
 /** A command whose last word reads only (`artifacts.list`, `agents.events`): no route (the transcript's rule). */
 const READ_COMMAND = /\.(list|get|status|read|search|events|find|preview|summary|info|comments|viewed|evidence|designs|uses|pins|folders|files)[A-Z]?[A-Za-z]*$/;
 
-/** True for a command that only reads: drive mode neither routes for it nor refuses it while paused. */
+/** Reads that drive mode still shows: the screen with the same numbers the orchestrator reads. */
+const SHOWN_READS: ReadonlySet<string> = new Set(['autopilot.runs']);
+
+/** True for a command that only reads: drive mode does not refuse it while paused, and routes only for `SHOWN_READS`. */
 export function isReadCommand(command: string): boolean {
-  return READ_COMMAND.test(command);
+  return READ_COMMAND.test(command) || SHOWN_READS.has(command);
 }
 
 /** A top-level settings key → the Settings section that edits it (`settings.update { patch }`). */
@@ -76,10 +82,30 @@ function settingsPlan(section: UiSettingsSection, anchor?: UiSettingsAnchor, pro
   return { route: { to: 'settings', ...where }, highlight: { kind: 'settings', ...where } };
 }
 
+/**
+ * A `settings.update` whose patch touches only settings the Autopilot inspector shows, all on one stage (or the
+ * send-back edge) and for one project: the Autopilot screen on that stage, with that project in scope, and the
+ * first changed row pulses. Undefined for any other patch (Settings opens instead).
+ */
+export function lineSettingsPlan(patch: unknown): DrivePlan | undefined {
+  const first = lineStageOfPatch(patch);
+  if (!first) return undefined;
+  return {
+    route: { to: 'autopilot', ...(first.node ? { node: first.node } : { edge: first.edge! }), ...(first.projectId ? { projectId: first.projectId } : {}) },
+    highlight: { kind: 'setting', setting: first.setting },
+  };
+}
+
 /** Where drive mode takes the window before `command` runs with `input` (already parsed), or undefined: stay. */
 export function drivePlanFor(command: string, input: unknown): DrivePlan | undefined {
-  if (READ_COMMAND.test(command)) return undefined;
   const i = obj(input);
+  // Past runs: the Autopilot screen over the same range, project and starter, so the person sees what it reads.
+  if (command === 'autopilot.runs') {
+    const range = UsageRange.safeParse(i.range);
+    const projectId = str(i.projectId);
+    return { route: { to: 'autopilot', ...(range.success ? { range: range.data } : {}), ...(projectId ? { projectId } : {}), ...(i.startedBy === 'any' ? { by: 'any' as const } : {}) } };
+  }
+  if (READ_COMMAND.test(command)) return undefined;
   const area = command.slice(0, command.indexOf('.'));
 
   // Cards: the board opens on the card, which pulses.
@@ -113,6 +139,8 @@ export function drivePlanFor(command: string, input: unknown): DrivePlan | undef
 
   // Settings: the section (and block) that edits it.
   if (command === 'settings.update') {
+    const line = lineSettingsPlan(i.patch);
+    if (line) return line;
     const key = Object.keys(obj(i.patch)).find((k) => Object.hasOwn(SETTINGS_KEY_SECTION, k));
     return key ? settingsPlan(SETTINGS_KEY_SECTION[key]!) : undefined;
   }
@@ -138,6 +166,9 @@ export function drivePlanFor(command: string, input: unknown): DrivePlan | undef
     return agentId ? { route: { to: 'agent', agentId } } : undefined;
   }
 
+  // The Autopilot switch of a board is the Approved stage's; Pause every board is Dispatch's.
+  if (command === 'autopilot.setEnabled') return { route: { to: 'autopilot', node: 'approved' } };
+  if (command === 'autopilot.pause') return { route: { to: 'autopilot', node: 'dispatch' } };
   if (area === 'autopilot') return { route: { to: 'screen', screen: 'autopilot' } };
   return undefined;
 }

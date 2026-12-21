@@ -359,6 +359,7 @@ function FixMainRow({ project, settings, onSaved }: { project: Project; settings
   };
   return (
     <Row
+      setting={`agents.autopilot.fixMain.${project.id}`}
       title="Fix main on its own"
       desc="When main fails one of the project's checks, oIDE adds a card at the top of the Autopilot board's queue and starts an agent on it, despite the hold. Your setting approves that card; its fix lands the way the project's work lands, then Autopilot goes on. Only for projects whose board has Autopilot on."
     >

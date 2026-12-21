@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { Settings, defaultBoard, serializeBoard, type ArtifactMeta, type CommandOutput, type LineNode, type OideBridge, type Project } from '@oide/protocol';
+import { Settings, defaultBoard, lineStageOfSetting, serializeBoard, type ArtifactMeta, type CommandOutput, type LineNode, type OideBridge, type Project } from '@oide/protocol';
 import { installFallbackBridge } from '../../lib/bridge';
 import { settings as fxSettings } from '../../lib/mock/fixtures';
 import { useAutopilot } from '../../stores/autopilot';
@@ -97,6 +97,24 @@ afterEach(() => {
 });
 
 describe("Autopilot inspector › a project's settings", () => {
+  it.each<[LineNode, string[]]>([
+    ['setup', ['agents.worktrees.pool.p-shop']],
+    ['checks', ['agents.verification.gateBatch.p-shop']],
+    ['needs_you', ['permissions.humanPaths']],
+    ['landing', ['agents.landing.mode.p-shop', 'agents.landing.localMerge.p-shop', 'agents.landing.batch.p-shop', 'agents.landing.keepBoth.p-shop', 'agents.autopilot.fixMain.p-shop']],
+  ])('%s: each project row carries its settings path as data-setting, on the stage lineStageOfSetting names', async (node, want) => {
+    current = Settings.parse({ ...current, agents: { ...current.agents, landing: { ...current.agents.landing, mode: { [PROJECT.id]: 'merge_main' } } } });
+    useSettings.setState({ settings: current });
+    show(node);
+    const rows = () => [...part().querySelectorAll('[data-setting]')].map((el) => el.getAttribute('data-setting')!);
+    await waitFor(() => expect(rows()).toEqual(expect.arrayContaining(want)));
+    for (const setting of rows()) {
+      const at = lineStageOfSetting(setting);
+      expect(at?.node, setting).toBe(node);
+      expect(at?.setting, setting).toBe(setting);
+    }
+  });
+
   it('Landing: Pull request saves the project’s choice and the Landing chip reads Pull request', async () => {
     show('landing');
     const pr = within(part()).getByRole('radio', { name: /^Pull request/ });

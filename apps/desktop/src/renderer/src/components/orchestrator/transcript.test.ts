@@ -68,6 +68,25 @@ describe('orchestrator transcript', () => {
     ]);
   });
 
+  it('a change on the Autopilot line names its stage and opens it; ui_open on the line names the stage or run', () => {
+    const lines = transcriptLines([
+      ...call('r', 'mcp__oide__oide_invoke', { command: 'settings.update', input: { patch: { agents: { verification: { reviewer: true } } } } }, { ok: true }),
+      ...call('m', 'mcp__oide__oide_invoke', { command: 'settings.update', input: { patch: { agents: { verification: { maxRounds: 2 } } } } }, { ok: true }),
+      ...call('l', 'mcp__oide__oide_invoke', { command: 'settings.update', input: { patch: { agents: { landing: { mode: { p1: 'merge_main' } } } } } }, { ok: true }),
+      ...call('u', 'mcp__oide__oide_invoke', { command: 'settings.update', input: { patch: { ui: { accent: '#7FC8A9' } } } }, { ok: true }),
+      ...call('o', 'mcp__oide__ui_open', { target: 'autopilot', node: 'review', range: '30d' }, { ok: true }),
+      ...call('k', 'mcp__oide__ui_open', { target: 'autopilot', runId: 'agt-run' }, { ok: true }),
+    ]);
+    expect(lines.map((l) => l.kind === 'action' && [l.verb, l.name, l.rest, l.open])).toEqual([
+      ['Changed', 'Review', 'on the Autopilot line: reviewer on', { to: 'autopilot', node: 'review' }],
+      ['Changed', 'Send back', 'on the Autopilot line: send back at most 2', { to: 'autopilot', edge: 'checks-build' }],
+      ['Changed', 'Landing', 'on the Autopilot line: how work lands: merge into main', { to: 'autopilot', node: 'landing', projectId: 'p1' }],
+      ['Changed', 'Settings', undefined, { to: 'settings' }],
+      ['Opened', 'Review', 'on the Autopilot line', { to: 'autopilot', node: 'review', range: '30d' }],
+      ['Opened', 'a run', 'on the Autopilot line', { to: 'autopilot', runId: 'agt-run', tab: 'runs' }],
+    ]);
+  });
+
   it('names an artifact it created when it opens it', () => {
     const lines = transcriptLines([
       ...call('a', 'mcp__oide__artifacts_create', { kind: 'design', title: 'Landing page' }, { ok: true, id: 'art1', version: 1 }),
