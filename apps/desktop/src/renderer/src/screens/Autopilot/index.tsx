@@ -7,6 +7,9 @@
  * Past runs (`autopilot.runs`) put counts and times on the stages and edges; they load again on a change of range,
  * project or starter, on `autopilot.changed` and when an agent is archived, the previous numbers staying, dimmed,
  * meanwhile. Live agents (the agents store, `lineNodeOf`) show as markers on their stage.
+ *
+ * The Runs tab (`RunsTab`) lists those runs, filtered by a stage (`through`) or an edge (`took`) from the graph; the
+ * selected run (`runId`, pushed so Back and Forward step through runs) is traced on the line (`runTrace`).
  */
 import { useEffect, useMemo, useState } from 'react';
 import { lineGraph, type AutopilotRuns, type LineNode, type UsageRange } from '@oide/protocol';
@@ -20,7 +23,8 @@ import { useSettings } from '../../stores/settings';
 import { Inspector, type InspectorTab } from './Inspector';
 import { LineGraph } from './LineGraph';
 import { isSelectableEdge } from './graph';
-import { RANGE_OPTIONS, RANGE_PHRASE, edgesWithRuns, lineStats, liveByNode, loopsFrom, outcomesText } from './runs';
+import { RunsTab } from './RunsTab';
+import { RANGE_OPTIONS, RANGE_PHRASE, edgesWithRuns, edgesWithTrace, lineStats, liveByNode, loopsFrom, outcomesText, runTrace } from './runs';
 
 type StartedBy = 'autopilot' | 'any';
 const STARTERS: Array<{ value: StartedBy; label: string }> = [
@@ -120,6 +124,11 @@ export default function AutopilotScreen() {
   const selectedEdge = graph?.edges.find((e) => e.id === params.edge && isSelectableEdge(e));
   const selected = selectedEdge ? undefined : graph?.nodes.find((n) => n.id === params.node);
   const tab: InspectorTab = params.tab ?? 'overview';
+  // The run traced on the line, while its runs are loaded.
+  const run = params.runId ? runs.data?.runs.find((r) => r.agentId === params.runId) : undefined;
+  const trace = useMemo(() => (run ? runTrace(run) : undefined), [run]);
+  const drawnEdges = useMemo(() => (trace ? edgesWithTrace(edges, trace) : edges), [edges, trace]);
+  const titleOf = (n: LineNode) => graph?.nodes.find((g) => g.id === n)?.title ?? n;
 
   // The selection and tab replace the route: Back leaves the screen rather than stepping through stages.
   const scoped = { ...(params.range ? { range: params.range } : {}), ...(params.by ? { by: params.by } : {}) };
@@ -128,14 +137,21 @@ export default function AutopilotScreen() {
   const select = (node: LineNode | undefined) => go({ ...(node ? { node } : {}), ...keepTab });
   const selectEdge = (edge: string) => go({ edge, ...keepTab });
   const selection = selectedEdge ? { edge: selectedEdge.id } : selected ? { node: selected.id } : {};
+  // The Runs tab: its filters replace the route; selecting a run pushes it, so Back shows the line without it.
+  const filters = { ...(params.through ? { through: params.through } : {}), ...(params.took ? { took: params.took } : {}) };
+  const runsTab = (next: { through?: LineNode; took?: string; runId?: string }) => ({ ...selection, tab: 'runs' as const, ...next });
+  const openRuns = (f: { through?: LineNode; took?: string }) => go(runsTab(f));
   // The range and starter push the route, so Back restores the one before.
   const view = (next: { range?: UsageRange; by?: StartedBy }) => {
     const r = next.range ?? range;
     const b = next.by ?? startedBy;
-    navigate('autopilot', { ...selection, ...keepTab, ...(r !== '7d' ? { range: r } : {}), ...(b === 'any' ? { by: 'any' as const } : {}) });
+    navigate('autopilot', { ...selection, ...keepTab, ...filters, ...(r !== '7d' ? { range: r } : {}), ...(b === 'any' ? { by: 'any' as const } : {}) });
   };
   const noRuns = stats !== undefined && stats.total === 0 && !runs.stale;
-  const past = selected && stats ? { stat: stats.nodes[selected.id], loops: loopsFrom(selected.id, edges), range: RANGE_PHRASE[range] } : undefined;
+  const past =
+    selected && stats
+      ? { stat: stats.nodes[selected.id], loops: loopsFrom(selected.id, edges), range: RANGE_PHRASE[range], onRuns: () => openRuns({ through: selected.id }), onLoop: (took: string) => openRuns({ took }) }
+      : undefined;
 
   return (
     <>
@@ -192,7 +208,19 @@ export default function AutopilotScreen() {
           </div>
         ) : graph ? (
           <div className={cn('flex-1 min-h-0 flex flex-col transition-opacity', runs.stale && runs.data && 'opacity-60')} aria-busy={runs.stale}>
-            <LineGraph graph={graph} edges={edges} selected={selected?.id} selectedEdge={selectedEdge?.id} onSelect={(n) => select(n)} onSelectEdge={selectEdge} stats={stats} live={live} onOpenAgent={(agentId) => navigate('focus', { agentId })} />
+            <LineGraph
+              graph={graph}
+              edges={drawnEdges}
+              trace={trace?.nodes}
+              onEdgeCount={(took) => openRuns({ took })}
+              selected={selected?.id}
+              selectedEdge={selectedEdge?.id}
+              onSelect={(n) => select(n)}
+              onSelectEdge={selectEdge}
+              stats={stats}
+              live={live}
+              onOpenAgent={(agentId) => navigate('focus', { agentId })}
+            />
           </div>
         ) : (
           <p className="m-0 px-6 text-[12.5px] text-ink-3" role="status">
@@ -209,6 +237,24 @@ export default function AutopilotScreen() {
         past={past}
         onTab={(t) => go({ ...selection, ...(t === 'overview' ? {} : { tab: t }) })}
         onClear={() => select(undefined)}
+        runs={
+          noProjects ? undefined : (
+            <RunsTab
+              data={runs.data}
+              loading={runs.loading}
+              startedBy={startedBy}
+              range={RANGE_PHRASE[range]}
+              title={titleOf}
+              through={params.through}
+              took={params.took}
+              runId={params.runId}
+              onSelect={(r) => navigate('autopilot', { ...scoped, ...runsTab({ ...filters, runId: r.agentId }) })}
+              onClear={() => go(runsTab(filters))}
+              onClearThrough={() => go(runsTab({ ...(params.took ? { took: params.took } : {}), ...(params.runId ? { runId: params.runId } : {}) }))}
+              onClearTook={() => go(runsTab({ ...(params.through ? { through: params.through } : {}), ...(params.runId ? { runId: params.runId } : {}) }))}
+            />
+          )
+        }
       />
     </>
   );

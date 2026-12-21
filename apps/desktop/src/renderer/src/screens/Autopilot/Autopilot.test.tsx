@@ -102,13 +102,13 @@ describe('Autopilot screen', () => {
     expect(useRouter.getState().route).toEqual({ screen: 'autopilot', params: { node: 'checks' } });
   });
 
-  it('shows an introduction with nothing selected, and a placeholder under Runs', () => {
+  it('shows an introduction with nothing selected, and the runs list under Runs', async () => {
     render(<AutopilotScreen />);
     const inspector = screen.getByRole('complementary', { name: 'Inspector' });
     expect(within(inspector).getByRole('heading', { name: 'The Autopilot line' })).toBeTruthy();
     fireEvent.click(within(inspector).getByRole('tab', { name: 'Runs' }));
     expect(useRouter.getState().route.params).toEqual({ tab: 'runs' });
-    expect(inspector.textContent).toContain('Past runs will show here');
+    expect(await within(inspector).findByText('No past runs to show.')).toBeTruthy();
   });
 });
 
