@@ -14,7 +14,7 @@ import { blockExternalOpen } from '../security/hardening.js';
 import { windowsHidden } from '../hidden-windows.js';
 import { artifactIdOfUrl, resolveArtifactRequest, type PreviewDrafts } from './artifact-preview.js';
 import type { SnapshotOutcome } from './artifact-thumbnails.js';
-import { captureArtifactPage, captureLoopbackPage, closeCaptureWindows, exportArtifactPage, HIDDEN_PAGE_PREFERENCES } from './page-capture-window.js';
+import { captureArtifactPage, captureLoopbackPage, capturePublicPage, closeCaptureWindows, exportArtifactPage, HIDDEN_PAGE_PREFERENCES } from './page-capture-window.js';
 import { ARTIFACT_CSP, ARTIFACT_SCHEME } from './core.js';
 import { EXTENSION_SCHEME, resolveExtensionUrl, type ExtensionUiLookup } from './extension-ui.js';
 import { serveVideoTake, type VideoTakeLookup, type VideoTakeServeOptions } from './video-take.js';
@@ -320,6 +320,8 @@ export function electronPlatform(ctx: MainContext, terminals: TerminalService): 
     capturePage: captureLoopbackPage,
     // A design's agent sees its own design (artifact_capture): same hardened window, the artifact's CSP.
     captureArtifactPage,
+    // A research agent opens a public page (web_capture, ADR 0062): its own session, every connection through the research proxy.
+    capturePublicPage,
     // A design's More actions › Export (PNG, PDF, Copy as image): same hardened window, the artifact's CSP.
     exportArtifactPage,
     background: true,

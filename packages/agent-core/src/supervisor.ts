@@ -258,13 +258,16 @@ export function ownArtifactWrite(rec: { spec: Pick<AgentSpec, 'artifactId' | 'pu
   return input.id === id;
 }
 
-/** The web read tools a research agent uses (ADR 0056). */
-const RESEARCH_WEB_TOOLS: ReadonlySet<string> = new Set(['WebSearch', 'WebFetch']);
+/**
+ * The web read tools a research agent uses (ADR 0056), and oIDE's research browser (`web_capture`,
+ * ADR 0062: a public https page rendered in oIDE's research window), as each CLI names it.
+ */
+const RESEARCH_WEB_TOOLS: ReadonlySet<string> = new Set(['WebSearch', 'WebFetch', 'mcp__oide__web_capture', 'mcp_oide_web_capture']);
 /** Modes in which a research agent's web reads go without a prompt. Never Bypass: it never runs in it. */
 const RESEARCH_WEB_MODES: ReadonlySet<PermissionMode> = new Set(['acceptEdits', 'auto']);
 
 /**
- * True for a research agent's WebSearch or WebFetch ask (its own or a subagent's) while its mode is Edit
+ * True for a research agent's WebSearch, WebFetch or web_capture ask (its own or a subagent's) while its mode is Edit
  * automatically or Auto (research.md › Launch): reading the web is its job. Manual and Plan still ask.
  * Nothing goes into --allowedTools, so a switch to Manual asks again from the next call.
  */

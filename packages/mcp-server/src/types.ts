@@ -278,6 +278,39 @@ export interface CaptureBackend {
   captureArtifact?(ctx: ArtifactContext, input: ArtifactCaptureInput, signal?: AbortSignal): Promise<CaptureResult>;
   /** The server refused an `artifact_capture` before main saw it (not a safe page path): telemetry only. */
   refusedArtifact?(ctx: ArtifactContext): void;
+  /**
+   * `web_capture` (ADR 0062): true when this agent is a research agent (ADR 0056) and main can open public
+   * pages (desktop). Without it, or false, the tool is not offered and a call is refused.
+   */
+  research?(ctx: ArtifactContext): boolean;
+  /**
+   * Open a public https page in the research window and store the PNG like a `capture_page` capture. Main
+   * checks the URL again (`publicPageUrl`), that the agent is a research agent and the per-turn limit;
+   * throws with a reason the agent can act on.
+   */
+  captureWeb?(ctx: ArtifactContext, input: WebCaptureInput, signal?: AbortSignal): Promise<WebCaptureResult>;
+  /** The server refused a `web_capture` before main saw it (not a public https URL): telemetry only. */
+  refusedWeb?(ctx: ArtifactContext): void;
+}
+
+/** What a research agent gives `web_capture`, after the server checked the URL is a public https page. */
+export interface WebCaptureInput {
+  url: string;
+  width?: number;
+  height?: number;
+  fullPage?: boolean;
+}
+
+/** One `web_capture`: the image and what the page showed, cut to WEB_CAPTURE_LIMITS by main. */
+export interface WebCaptureResult extends CaptureResult {
+  page: {
+    url: string;
+    title: string;
+    text: string;
+    textCut: number;
+    links: Array<{ text: string; href: string }>;
+    linksCut: number;
+  };
 }
 
 /** What an agent gives `artifact_capture`: a page of its own design (no URL, no artifact id). */

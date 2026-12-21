@@ -5,8 +5,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { deflateSync } from 'node:zlib';
 import { afterEach, describe, expect, it } from 'vitest';
-import { ATTACHMENT_LIMITS, EVIDENCE_LIMITS, sameCaptureOrigin } from '@oide/protocol';
-import { MAX_KEPT_PER_AGENT, PageCaptureService, pngSize, type CaptureOutcome, type CaptureRequest } from './page-capture.js';
+import { ATTACHMENT_LIMITS, EVIDENCE_LIMITS, sameCaptureOrigin, WEB_CAPTURE_LIMITS } from '@oide/protocol';
+import { cleanWebPage, MAX_KEPT_PER_AGENT, PageCaptureService, pngSize, type CaptureOutcome, type CaptureRequest, type RawWebPage } from './page-capture.js';
 
 /** A real (tiny) PNG of `w` x `h` grey pixels. */
 function makePng(w: number, h: number): Buffer {
@@ -238,5 +238,101 @@ describe('PageCaptureService (ADR 0041)', () => {
     expect(Buffer.from(all[0]!.image.dataBase64, 'base64').equals(a.png)).toBe(true);
     const one = await capture.attachments('agt-1', evidence, { ...ATTACHMENT_LIMITS, imagesTotalBytes: a.png.length });
     expect(one).toHaveLength(1);
+  });
+});
+
+describe('PageCaptureService.captureWeb (web_capture, ADR 0062)', () => {
+  /** A research window stand-in: never touches the network; returns a PNG and the raw page it is given. */
+  function webSetup(page: (req: CaptureRequest) => RawWebPage = (req) => ({ url: req.url, title: 'Pricing', text: 'Plans\n\n\n  Pro   $10', links: [{ text: 'Docs', href: 'https://example.com/docs' }] })) {
+    const appDataDir = mkdtempSync(join(tmpdir(), 'oide-capture-'));
+    const tracked: Array<[string, string]> = [];
+    const seen: CaptureRequest[] = [];
+    const png = makePng(10, 10);
+    const capture = new PageCaptureService({
+      appDataDir,
+      renderWeb: async (req) => (seen.push(req), { ok: true, png, width: 10, height: 10, page: page(req) }),
+      // The loopback renderer must never see a web URL.
+      render: async () => {
+        throw new Error('capture_page renderer used for a web page');
+      },
+      isResearch: (id) => id.startsWith('agt-r'),
+      track: (o, src) => void tracked.push([o, src]),
+    });
+    return { appDataDir, capture, tracked, seen };
+  }
+
+  it('opens a public https page for a research agent and returns the image, the title, the text and the links', async () => {
+    const { capture, tracked, seen, appDataDir } = webSetup();
+    expect(capture.webAvailable).toBe(true);
+    const out = await capture.captureWeb('agt-r1', { url: 'https://example.com/pricing?x=1' });
+    expect(seen).toEqual([{ url: 'https://example.com/pricing?x=1', width: EVIDENCE_LIMITS.defaultWidth, height: EVIDENCE_LIMITS.defaultHeight, fullPage: false }]);
+    expect(out.page).toEqual({ url: 'https://example.com/pricing?x=1', title: 'Pricing', text: 'Plans\nPro $10', textCut: 0, links: [{ text: 'Docs', href: 'https://example.com/docs' }], linksCut: 0 });
+    expect(out.caption).toBe('Pricing');
+    expect(readdirSync(join(appDataDir, 'agents', 'agt-r1', 'evidence')).sort()).toEqual([`${out.id}.json`, `${out.id}.png`]);
+    expect(tracked).toEqual([['ok', 'web']]);
+  });
+
+  it.each(['http://example.com/', 'https://example.com:8443/', 'https://u:p@example.com/', 'https://93.184.215.14/', 'https://localhost/', 'https://intranet/', 'https://printer.local/', 'http://localhost:5173/'])('refuses %s before anything renders', async (url) => {
+    const { capture, tracked, seen } = webSetup();
+    await expect(capture.captureWeb('agt-r1', { url })).rejects.toThrow(/web_capture opens only public https pages/);
+    expect(seen).toEqual([]);
+    expect(tracked).toEqual([['refused', 'web']]);
+  });
+
+  it('refuses any agent that is not a research agent, and is unavailable without a renderer', async () => {
+    const { capture, seen, tracked } = webSetup();
+    await expect(capture.captureWeb('agt-builder', { url: 'https://example.com/' })).rejects.toThrow(/only for the research agent/);
+    expect(seen).toEqual([]);
+    expect(tracked).toEqual([['refused', 'web']]);
+    const none = new PageCaptureService({ appDataDir: mkdtempSync(join(tmpdir(), 'oide-capture-')), isResearch: () => true });
+    expect(none.webAvailable).toBe(false);
+    await expect(none.captureWeb('agt-r1', { url: 'https://example.com/' })).rejects.toThrow(/not available/);
+  });
+
+  it('counts toward the 20 captures per turn shared with capture_page', async () => {
+    const { capture } = webSetup();
+    for (let i = 0; i < EVIDENCE_LIMITS.perTurn; i++) await capture.captureWeb('agt-r1', { url: `https://example.com/p${i}` });
+    await expect(capture.captureWeb('agt-r1', { url: 'https://example.com/more' })).rejects.toThrow(/20 captures this turn/);
+    capture.endTurn('agt-r1');
+    await expect(capture.captureWeb('agt-r1', { url: 'https://example.com/more' })).resolves.toBeDefined();
+  });
+
+  it('cuts the text and the links at their limits', async () => {
+    const text = 'word '.repeat(WEB_CAPTURE_LIMITS.text); // 5x the limit after collapsing
+    const links = [
+      { text: 'mail', href: 'mailto:a@example.com' },
+      { text: 'plain', href: 'http://example.com/a' },
+      { text: 'creds', href: 'https://u:p@example.com/a' },
+      { text: 'local', href: 'javascript:alert(1)' },
+      ...Array.from({ length: 150 }, (_, i) => ({ text: `  Link\n ${i} ${'x'.repeat(400)}`, href: `https://example.com/l/${i}` })),
+      { text: 'dup', href: 'https://example.com/l/0' },
+    ];
+    const { capture } = webSetup((req) => ({ url: req.url, title: 'T'.repeat(1000), text, links }));
+    const { page } = await capture.captureWeb('agt-r1', { url: 'https://example.com/' });
+    expect(page.textCut).toBe(text.trim().length - WEB_CAPTURE_LIMITS.text);
+    expect(page.text.startsWith('word word')).toBe(true);
+    expect(page.text).toMatch(/\[oIDE cut the text here: \d+ more characters on the page\./);
+    expect(page.text.length).toBeLessThan(WEB_CAPTURE_LIMITS.text + 200);
+    expect(page.title).toHaveLength(WEB_CAPTURE_LIMITS.title);
+    expect(page.links).toHaveLength(WEB_CAPTURE_LIMITS.links);
+    expect(page.linksCut).toBe(50);
+    expect(page.links.every((l) => l.href.startsWith('https://example.com/l/'))).toBe(true);
+    expect(page.links[0]!.text.startsWith('Link 0 x')).toBe(true);
+    expect(page.links[0]!.text).toHaveLength(WEB_CAPTURE_LIMITS.linkText);
+  });
+
+  it('reports the URL the page ended on only when it is a public https URL', () => {
+    expect(cleanWebPage({ url: 'https://www.example.com/after-redirect' }, 'https://example.com/').url).toBe('https://www.example.com/after-redirect');
+    expect(cleanWebPage({ url: 'chrome-error://chromewebdata/' }, 'https://example.com/').url).toBe('https://example.com/');
+    expect(cleanWebPage(undefined, 'https://example.com/')).toEqual({ url: 'https://example.com/', title: '', text: '', textCut: 0, links: [], linksCut: 0 });
+    expect(cleanWebPage({ text: 42, links: 'nope', title: {} }, 'https://example.com/')).toMatchObject({ text: '', links: [], title: '' });
+  });
+
+  it('a failed render is reported and counted', async () => {
+    const appDataDir = mkdtempSync(join(tmpdir(), 'oide-capture-'));
+    const tracked: Array<[string, string]> = [];
+    const capture = new PageCaptureService({ appDataDir, renderWeb: async () => ({ ok: false, reason: 'refused', message: 'The page tried to leave the public web.' }), isResearch: () => true, track: (o, s) => void tracked.push([o, s]) });
+    await expect(capture.captureWeb('agt-r1', { url: 'https://example.com/' })).rejects.toThrow(/tried to leave/);
+    expect(tracked).toEqual([['refused', 'web']]);
   });
 });

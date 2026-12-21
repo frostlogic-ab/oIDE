@@ -1,10 +1,11 @@
 import { BrowserWindow, session, type Session, type WebContents } from 'electron';
-import { ARTIFACT_EXPORT_LIMITS, ATTACHMENT_LIMITS, EVIDENCE_LIMITS, sameCaptureOrigin } from '@oide/protocol';
-import { allowCaptureOrigin, blockExternalOpen } from '../security/hardening.js';
+import { ARTIFACT_EXPORT_LIMITS, ATTACHMENT_LIMITS, EVIDENCE_LIMITS, publicPageUrl, sameCaptureOrigin, WEB_CAPTURE_LIMITS } from '@oide/protocol';
+import { allowCaptureOrigin, allowPublicPages, blockExternalOpen } from '../security/hardening.js';
+import { ResearchProxy } from '../security/research-proxy.js';
 import { ARTIFACT_SCHEME } from './artifact-scheme.js';
 import { NO_NETWORK_PROXY } from '../security/proxy.js';
 import type { ExportRenderOutcome, ExportRenderRequest } from './artifact-export.js';
-import type { CaptureOutcome, CaptureRequest } from './page-capture.js';
+import type { CaptureOutcome, CaptureRequest, RawWebPage } from './page-capture.js';
 
 /**
  * The hidden window that renders a page of the project's dev server for `capture_page` (ADR 0041).
@@ -164,6 +165,180 @@ function renderOnce(ses: Session, first: URL, req: CaptureRequest, signal?: Abor
     },
     loadFailed: (code) => (code === -102 ? `Nothing answered at ${first.origin}. Start the dev server first, then capture again.` : `The page did not load (error ${code}).`),
   });
+}
+
+/**
+ * `web_capture` (ADR 0062, security.md › Research browser): a public https page for a research agent.
+ * The page is a stranger's code from the open web: it is treated as hostile, and nothing local may be
+ * reachable from it.
+ *
+ * - The window: the same hidden, offscreen window as `capture_page` (`HIDDEN_PAGE_PREFERENCES`:
+ *   `contextIsolation`, `sandbox`, no Node, `webSecurity` on, no preload, no devtools, no `<webview>`,
+ *   no dialogs).
+ * - Its own in-memory session (`session.fromPartition('oide-research')`, no `persist:`), used by nothing
+ *   else, wiped (storage, cache, auth, host cache, open connections) before and after every capture.
+ *   Every permission is denied, every download cancelled, service workers cannot register, and every
+ *   page and frame gets `CAPTURE_SANDBOX_CSP` on top of its own CSP. A client certificate is never sent.
+ * - Its network: every request through the research proxy (`ResearchProxy`, research-proxy.ts) with
+ *   loopback not bypassed (`<-loopback>`), and WebRTC limited to proxied traffic. The proxy takes only
+ *   `CONNECT <host>:443`, resolves the host itself and connects only to the public address it checked,
+ *   and only while this capture runs. Requests that are not https, wss, data: or blob: are cancelled
+ *   before they reach it (`researchRequestAllowed`).
+ * - The top page may redirect and navigate to other public https pages (`publicPageUrl`); anything else
+ *   cuts the capture off (`refused`). `window.open`, webviews and the system browser are refused.
+ * - WEB_CAPTURE_LIMITS.timeoutMs to load and settle; one capture at a time, on the capture chain.
+ * - After the screenshot, main reads the title, the visible text and the links in an isolated world (the
+ *   page's scripts cannot change what that code sees of the language), bounded; page-capture.ts cuts them
+ *   to WEB_CAPTURE_LIMITS.
+ */
+
+/** Requests of a research capture: the page and frames over https, subresources over https or wss, `data:` and `blob:` inside the page. Nothing else. */
+export function researchRequestAllowed(url: string, resourceType: string): boolean {
+  let u: URL;
+  try {
+    u = new URL(url);
+  } catch {
+    return false;
+  }
+  if (u.username || u.password) return false;
+  if (resourceType === 'mainFrame') return publicPageUrl(url).ok;
+  if (u.protocol === 'data:' || u.protocol === 'blob:') return resourceType !== 'subFrame';
+  if (resourceType === 'subFrame') return u.protocol === 'https:';
+  return u.protocol === 'https:' || u.protocol === 'wss:';
+}
+
+/** The research proxy: started on first use, refuses everything while no web capture runs. */
+let researchProxy: ResearchProxy | undefined;
+let researchSes: Session | undefined;
+let researching = false;
+/** Bounded reads of a hostile page, in an isolated world. */
+const RESEARCH_WORLD_ID = 1062;
+const PAGE_READ_SCRIPT = `(() => {
+  const cut = (v, n) => String(v == null ? '' : v).slice(0, n);
+  const body = document.body;
+  const links = [];
+  const anchors = document.links ? Array.prototype.slice.call(document.links, 0, 2000) : [];
+  for (const a of anchors) links.push({ text: cut(a.innerText || a.textContent, 1000), href: cut(a.href, 2100) });
+  return { title: cut(document.title, 2000), text: body ? cut(body.innerText, 200000) : '', links };
+})()`;
+
+/** The research session, with nothing allowed and every connection through the research proxy. Created on first use. */
+export async function researchSession(): Promise<Session> {
+  if (researchSes) return researchSes;
+  researchProxy ??= new ResearchProxy({ active: () => researching });
+  const port = await researchProxy.start();
+  const ses = session.fromPartition('oide-research', { cache: false });
+  ses.setPermissionRequestHandler((_wc, _permission, callback) => callback(false));
+  ses.setPermissionCheckHandler(() => false);
+  ses.setDevicePermissionHandler(() => false);
+  ses.on('will-download', (event, item) => {
+    event.preventDefault();
+    item.cancel();
+  });
+  ses.webRequest.onBeforeRequest((details, callback) => callback({ cancel: !researching || !researchRequestAllowed(details.url, details.resourceType) }));
+  ses.webRequest.onBeforeSendHeaders((details, callback) => {
+    const sw = Object.entries(details.requestHeaders).some(([k, v]) => k.toLowerCase() === 'service-worker' && String(v).toLowerCase() === 'script');
+    callback(sw ? { cancel: true } : { requestHeaders: details.requestHeaders });
+  });
+  ses.webRequest.onHeadersReceived((details, callback) => {
+    const headers = { ...details.responseHeaders };
+    if (details.resourceType === 'mainFrame' || details.resourceType === 'subFrame') {
+      const key = Object.keys(headers).find((k) => k.toLowerCase() === 'content-security-policy') ?? 'Content-Security-Policy';
+      headers[key] = [...(headers[key] ?? []), CAPTURE_SANDBOX_CSP];
+    }
+    callback({ responseHeaders: headers });
+  });
+  // Every connection, loopback included (`<-loopback>` removes Chromium's implicit bypass), goes to the research proxy.
+  await ses.setProxy({ mode: 'fixed_servers', proxyRules: `http://127.0.0.1:${port}`, proxyBypassRules: '<-loopback>' });
+  researchSes = ses;
+  return ses;
+}
+
+/** Render a public https page for `web_capture` and return a PNG of it with its title, text and links. One capture at a time. */
+export function capturePublicPage(req: CaptureRequest, signal?: AbortSignal): Promise<CaptureOutcome> {
+  const run = () => researchOnce(req, signal);
+  const next = captureChain.then(run, run);
+  captureChain = next.catch(() => undefined);
+  return next;
+}
+
+async function researchOnce(req: CaptureRequest, signal?: AbortSignal): Promise<CaptureOutcome> {
+  const checked = publicPageUrl(req.url);
+  if (!checked.ok) return { ok: false, reason: 'refused', message: checked.reason };
+  const ses = await researchSession();
+  if (!(await wipe(ses))) return { ok: false, reason: 'error', message: 'oIDE could not clear the research session. Try again.' };
+  researching = true;
+  try {
+    return await openHiddenPage<{ ok: true; png: Buffer; width: number; height: number; page: RawWebPage }>({ ...req, url: checked.url.href }, signal, {
+      session: ses,
+      timeoutMs: WEB_CAPTURE_LIMITS.timeoutMs,
+      guard: (wc, finish) => {
+        // hardening.ts lets this window navigate to public https pages only, and never opens the system browser.
+        allowPublicPages(wc);
+        guardResearchContents(wc, () => finish({ ok: false, reason: 'refused', message: 'The page tried to open something that is not a public https page (another scheme, a port, an IP address or a local name), so oIDE cut the capture off.' }));
+      },
+      loadFailed: (code) => researchLoadFailed(code),
+      settled: async (win, wc, alive) => {
+        if (req.fullPage) await growToPage(win, wc, req.width, req.height, EVIDENCE_LIMITS.maxHeight, alive);
+        if (!alive()) return undefined;
+        const img = await wc.capturePage();
+        if (!alive()) return undefined;
+        if (img.isEmpty()) return { ok: false, reason: 'error', message: 'The page rendered nothing.' };
+        const png = fitPng(img);
+        if (!png) return { ok: false, reason: 'error', message: 'The screenshot is too large to keep.' };
+        const read: unknown = await wc.executeJavaScriptInIsolatedWorld(RESEARCH_WORLD_ID, [{ code: PAGE_READ_SCRIPT }], false).catch(() => undefined);
+        if (!alive()) return undefined;
+        const raw = read && typeof read === 'object' ? (read as RawWebPage) : {};
+        return { ok: true, ...png, page: { title: raw.title, text: raw.text, links: raw.links, url: wc.getURL() } };
+      },
+    });
+  } finally {
+    researching = false;
+    researchProxy?.closeTunnels();
+    await wipe(ses);
+  }
+}
+
+/** The agent's sentence for a main-frame load error of a public page (Chromium net error codes). */
+function researchLoadFailed(code: number): string {
+  if (code === -130 || code === -111 || code === -127 || code === -336) return 'oIDE refused to connect: the host does not resolve to a public address, or the page asked for something that is not https on port 443.';
+  if (code === -105 || code === -137) return 'The host name does not resolve.';
+  if (code >= -219 && code <= -200) return `The site's certificate is not valid (error ${code}).`;
+  return `The page did not load (error ${code}).`;
+}
+
+/**
+ * The research window's own navigation rules, on top of hardening.ts: no window.open, no webviews, no
+ * client certificate; the top page goes only to public https pages (`offLimits` ends the capture); frames
+ * only to https (the proxy decides where), `about:blank` or `about:srcdoc`. WebRTC only through the proxy.
+ */
+export function guardResearchContents(wc: WebContents, offLimits: () => void): void {
+  wc.setWindowOpenHandler(() => ({ action: 'deny' }));
+  wc.setWebRTCIPHandlingPolicy('disable_non_proxied_udp');
+  wc.on('select-client-certificate', (event, _url, _list, callback) => {
+    // No certificate: the page never learns who the person is (Electron would otherwise pick the first one).
+    event.preventDefault();
+    (callback as (certificate?: Electron.Certificate) => void)();
+  });
+  wc.on('will-navigate', (event, url) => {
+    if (publicPageUrl(url).ok) return;
+    event.preventDefault();
+    offLimits();
+  });
+  wc.on('will-redirect', (event, url, _inPlace, isMainFrame) => {
+    if (isMainFrame === false ? researchRequestAllowed(url, 'subFrame') : publicPageUrl(url).ok) return;
+    event.preventDefault();
+    if (isMainFrame !== false) offLimits();
+  });
+  wc.on('did-start-navigation', (details) => {
+    if (details.isMainFrame && !details.isSameDocument && !publicPageUrl(details.url).ok) offLimits();
+  });
+  wc.on('will-frame-navigate', (details) => {
+    if (details.isMainFrame) return;
+    if (details.url === 'about:blank' || details.url === 'about:srcdoc' || researchRequestAllowed(details.url, 'subFrame')) return;
+    details.preventDefault();
+  });
+  wc.on('will-attach-webview', (event) => event.preventDefault());
 }
 
 /**

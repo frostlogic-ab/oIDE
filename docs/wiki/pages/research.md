@@ -143,7 +143,49 @@ named subagents with tight instructions (`researchAgents(strategy)` and `RESEARC
   automatically and Auto, asked in Manual and Plan.
 - **Subagents** (the CLI's Agent tool): its own `code-researcher`, `web-researcher` and `fact-checker`, and the
   built-in ones.
-- A browser tool where the desktop offers one (its own card and ADR).
+- **oIDE's research browser**, `mcp__oide__web_capture`, on the desktop ([below](#the-browser-web_capture)): a
+  public page as a person sees it.
+
+## The browser (`web_capture`)
+
+[ADR 0062](../../adr/0062-research-agents-open-public-web-pages-in-a.md), [security › Research browser](security.md#research-browser-public-pages-for-research-agents).
+WebFetch gives the text the CLI fetched, not what a person sees: an app's interface, a pricing table drawn by script,
+a docs site that renders only in a browser. `web_capture { url, width?, height?, fullPage? }` opens the page in
+oIDE's hidden research window and hands back the screenshot and what the page showed.
+
+- **Who:** only a research agent, only on the desktop (web mode has no capture backend, so the tool is not offered).
+  Listed when `CaptureBackend.research(ctx)` says so; any other agent's call is refused.
+- **Which pages:** public https pages by host name (`publicPageUrl`: the default port, no credentials, no IP
+  address, `localhost` or local-network name, at most 2000 characters). The page may redirect and navigate to other
+  public https pages. Every connection goes through main's research proxy, which reaches only public addresses on
+  port 443, so a public name that points inside (`localtest.me` resolves to 127.0.0.1) is refused.
+- **What it returns:** a JSON line (`ok`, the evidence `id`, the final `url`, `width`, `height`), then, after a line
+  saying it is data, between `<page>` tags: the final URL, the title (300 characters), the visible text
+  (`innerText`, whitespace collapsed, cut at 20,000 characters with a note) and up to 100 links (text and absolute
+  https `href`); then the PNG as image content. The PNG is stored in the agent's evidence folder like any capture
+  and counts toward the 20 captures per turn. The transcript shows the image under the call ("Open <url>").
+- **Permission:** Manual and Plan ask ("Open https://example.com/pricing"; no "Always" rule is offered); in Edit
+  automatically and Auto the supervisor's `researchWebRead` answers it like a WebFetch. Never pre-allowed.
+- **Contract:** when the tool is offered, `researchContract` adds: "To see a page as a person does (an app's
+  interface, a page WebFetch cannot read), call mcp__oide__web_capture { url }; follow a link by calling it again
+  with that link."
+- **Code:** `publicPageUrl` (`packages/protocol/src/evidence.ts`), the tool (`packages/mcp-server/src/server.ts`),
+  `PageCaptureService.captureWeb` and `cleanWebPage` (`apps/desktop/src/main/services/page-capture.ts`),
+  `capturePublicPage` (`page-capture-window.ts`), `ResearchProxy` (`apps/desktop/src/main/security/research-proxy.ts`).
+
+### Checking a real capture
+
+Unit tests never reach the network, so check a build on Windows or macOS by hand (desktop app, a research agent in
+Edit automatically), or drive `capturePublicPage` from a scratch Electron script:
+
+1. `https://example.com/`: a plain page; title "Example Domain", one link to iana.org.
+2. `https://wikipedia.org/`: redirects; the final URL is `https://www.wikipedia.org/`, 100 links (cut).
+3. `https://excalidraw.com/`: drawn by script; the screenshot shows the canvas app's toolbar and welcome screen.
+4. `https://localtest.me/`: a public name that resolves to 127.0.0.1; refused by the proxy ("oIDE refused to connect").
+5. `http://example.com/`: refused before anything renders ("This URL is not https").
+
+Last run: 2026-12-21 on Windows 11, all five as expected (wiki log
+[2026-12-21 research browser](../log/2026-12-21-research-browser-web-capture-for-research-agents.md)).
 
 ## What it writes
 
@@ -284,6 +326,16 @@ a source. The research subagents add no event of their own: `agent_finished` alr
 run used; whether a research run delegates can be read from it once main starts research agents.
 
 ## Tests
+
+End to end: `apps/desktop/e2e/research.spec.ts` (Playwright for Electron, fake-claude's `research` and
+`research-question` scenarios named on the question's second line, no network and no login), on a project with two
+boards. Artifacts › Research… › the question › Start research opens the record on its research conversation; when the
+turn ends the doc shows its Summary, the Files panel lists `sources.md`, the header reads "Research record · v2", the
+record is a doc with `research.question`, and the grid's Research tab lists it with its badge. Both boards keep their
+version and their cards (compared with `artifacts.get`), also after a follow-up message, which adds a line under Next
+steps (v3). Plan cards… opens Plan with an agent with the record's context chip and `researchPlanGoal`; Start planning
+opens the board on its planning conversation. With `research-question` the header strip says the agent has a question,
+Answer opens the hidden Agent panel on it, and the answer lets the turn go on and write the record.
 
 Hand-over by the agent: `packages/mcp-server/src/server.test.ts` (`research_handoff`: listed only for a research
 agent; an ordinary, artifact, planning or reviewer agent gets an error and main sees nothing; a refused check asks
