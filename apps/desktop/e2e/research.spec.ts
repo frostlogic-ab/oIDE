@@ -37,7 +37,7 @@ const ASKED = 'Which part of the product should the research cover?';
 let ctx: LaunchedApp;
 let repo: string;
 let projectId: string;
-let boardIds: string[] = [];
+const boardIds: string[] = [];
 
 const git = (...args: string[]) => execFileSync('git', args, { cwd: repo, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
 
