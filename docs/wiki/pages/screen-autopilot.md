@@ -70,12 +70,42 @@ A right side panel (resizable, `PANELS.autopilotInspector`, width in `settings.u
 - **Overview**: with nothing selected, a short introduction to the line. With a stage, its title, why it is off (when
   it is), what it does in a sentence or two, who runs it, its chips, and **Open in Settings** on the block that shapes
   it (`LINE_SETTINGS` in `graph.ts`: Dispatch and Build → Agents › Autopilot; Checks, Review and Verified → Agents ›
-  Verify; Needs you → Permissions › Human paths; Landing and Shipped → the project's Landing block, or the Projects
-  section with All projects). Checks also offers *The project's checks* (the project's Checks block) with a project.
+  Verify; Needs you → Permissions › Human paths; Landing → Agents › Landing (`agent-landing`); Shipped → the
+  project's Landing block, or the Projects section with All projects). Checks also offers *The project's checks* (the
+  project's Checks block) and Landing *The project's landing* with a project; Build offers *Techniques*. Dispatch,
+  Build, Checks, Review and Landing have a Settings part under their chips (see [Changing the line](#changing-the-line)).
+  A selected send-back edge shows "Checks sends back to Build", what a round is, its Settings part and Open in Settings
+  (Agents › Verify).
   Back from Settings returns to the line with the stage selected. With past runs, a **Past runs · the last 7 days**
   block: runs, median and 90th percentile time and its share of the lead time (timed stages), and the loops that
   leave it with their counts ("Sent back · 3", "Handed to you · 1").
 - **Runs**: a placeholder until past runs per stage are wired.
+
+## Changing the line
+
+The settings that shape a stage are edited where the person sees it: after seeing that the reviewer sends back half
+the runs, or that starts wait on the plan's usage ceiling, they change that stage in place. These are the settings of
+Settings › Agents and Techniques, not copies: the rows are Settings' own components
+(`screens/Settings/autopilotRows.tsx`, also used by [Settings › Agents](screen-settings.md)), with the same labels,
+ranges and validation messages, drawn compact (`CompactRows` in `Settings/ui.tsx`: the description moves behind the
+title's info tip). Each saves at once through the settings store (`savePatch` → `settings.update`), and the graph is
+drawn from the live store, so a change here redraws the line at once, and a change made in Settings (or another
+window) shows here without a reload. `LineSettings.tsx` holds the parts:
+
+| Part | Rows |
+| --- | --- |
+| Dispatch | Hold starts at plan usage (10-100 %), Starts per board per day, Hold starts when agents wait for you (the review limit), Keep running slots free for work being verified (`gateReserve`), Hold starts while main fails a check, Accounts Autopilot uses (`AutopilotPoolPicker`), Pause every board / Resume every board (`autopilot.pause`, the same switch as the status bar's) |
+| Build | Agent CLI for new agents (`spawn.defaultProvider`), Techniques on by default (a switch per global technique, saved with `settings.saveTechnique` as Settings › Techniques saves `enabledByDefault`; the saved technique goes into the store at once and shows as a chip on Build), Tokens per card, Working time per card, Budget agents you start by hand too |
+| Checks | Run the project's checks, Rerun a failed check once, After a fix rerun only the checks that failed |
+| Review | Ask an independent reviewer, Review while the checks wait, Reviewer (which CLI), Order to try |
+| Send-back edges | Send back at most (`maxRounds`, 1-5): both loops then read "at most N rounds" |
+| Landing | Keep waiting branches current with main, Fix pull requests on their own (conflicts, CI): the parts that are not per project; how work lands stays per project |
+
+The send-back edges (Checks → Build, Review → Build) are selectable like the stages: a wide invisible stroke over each
+line (`role="button"`, named by its edge sentence, Enter or a click) selects it (`edge` in the route, instead of
+`node`); the selected edge is drawn in the accent colour. The unrecorded gate lane of past runs is not selectable.
+
+A value outside its range shows Settings' message ("Choose between 10 and 100") and saves nothing.
 
 ## Drawing
 
@@ -97,7 +127,10 @@ back to Build, at most 3 rounds"; `edgeSentence`).
 
 ## Telemetry
 
-The `/autopilot` pageview only ([telemetry](telemetry.md)); no event yet.
+The `/autopilot` pageview, and `autopilot_line_setting_changed { node, setting }` from the renderer once per saved
+change in a Settings part (`trackLineSetting`): the part (dispatch, build, checks, review, send_back, landing) and the
+setting's name (`LINE_SETTING_KEYS` in `autopilot-line.ts`), never its value, the project, the board or a technique
+([telemetry](telemetry.md)). The account pool is counted by `pool_saved` in main.
 
 ## Tests
 
@@ -108,3 +141,10 @@ redraws it, Open in Settings on Checks → `verify`, the Runs placeholder; with 
 "3 runs · median 40m", Checks → Build "Sent back · 2", the outcomes, the overview's numbers and loops, 30 days asks
 for `30d` and Back restores 7 days, Anyone, the empty state with the line drawn, no project; live markers on Build
 named by title and status, moving to Checks, a click opening Focus). `components/frame/Rail.test.tsx` checks the rail item's place, `aria-current` and Back.
+`screens/Autopilot/Inspector.test.tsx` (Changing the line): turning the reviewer on from Review saves
+`{ agents: { verification: { reviewer: true } } }` and Review is no longer drawn off; a send-back edge selected by a
+click (and Enter on the other), send back at most 2 saves `maxRounds: 2` and both loops read "at most 2 rounds"; a
+usage ceiling of 5 % shows "Choose between 10 and 100" and saves nothing; a technique turned on by default from Build
+is saved with `settings.saveTechnique` and shows as a chip on Build; Pause every board; Landing's rows and its Open in
+Settings (`agent-landing`); a change in the settings store while the screen is open shows in the graph and the
+inspector without a reload; each saved change sends its event.
