@@ -2,6 +2,7 @@
  * The orchestrator's panel (ADR 0059, wiki orchestrator.md › The top bar button): opened by its top bar button, under
  * the button or pinned as a right sidebar over every screen.
  *
+ * - The active plan's stepper above the transcript (`PlanStepper`).
  * - The transcript: the person's lines, its replies, and each oIDE action as one short line linking to what it touched
  *   (routed as `ui_open` routes, `openUiRequest`).
  * - A text box: the first message starts it when it is off (main's `orchestrator.send`).
@@ -17,6 +18,7 @@ import { orchestratorAgentId, orchestratorBusy, useOrchestrator } from '../../st
 import { openUiRequest } from '../../lib/uiOpen';
 import { trackOrchestratorPanel } from '../../lib/telemetry';
 import { transcriptLines, type TranscriptLine } from './transcript';
+import { PlanStepper } from './PlanStepper';
 
 /** Events of its transcript loaded when the panel opens (newest). */
 const HISTORY_LIMIT = 300;
@@ -128,6 +130,8 @@ export function OrchestratorPanel({ variant }: { variant: 'popover' | 'sidebar' 
         />
         <IconButton icon="close" aria-label="Close the orchestrator panel" title="Close" onClick={() => useOrchestrator.getState().closePanel()} />
       </header>
+
+      <PlanStepper />
 
       <ol ref={listRef} aria-label="Orchestrator transcript" className="flex-1 min-h-0 overflow-y-auto px-3 py-3 flex flex-col gap-2.5">
         {lines.length === 0 ? (

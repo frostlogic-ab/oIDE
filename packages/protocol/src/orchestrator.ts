@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { AgentProvider, Effort } from './agent.js';
 import { Id } from './id.js';
 import { ORCHESTRATOR_GUIDE_TOOLS } from './orchestrator-guide.js';
+import { ORCHESTRATOR_PLAN_TOOLS, OrchestratorPlans } from './orchestrator-plans.js';
 import { UI_OPEN_TOOL } from './ui-open.js';
 import { DEFAULT_VIDEO_VOICE, VideoVoiceId, VideoVoiceSpeed } from './video-voices.js';
 import { SAY_TOOL } from './voice-out.js';
@@ -169,6 +170,7 @@ export const ORCHESTRATOR_PLANNING_RULES = {
   buildOnExisting: `Before you plan, look at what already exists with ${ORCHESTRATOR_GUIDE_TOOLS.status} (docs, designs, boards, git, Autopilot readiness, live agents) and build on it: never make again what is already there.`,
   replan: 'Re-plan when an answer, a review verdict or a failure changes the picture, and say so in one sentence.',
   answerQuestions: `A question about oIDE ("how does the gate work?") is answered, not turned into a workflow: one or two plain sentences from ${ORCHESTRATOR_GUIDE_TOOLS.guide}. Say something about the person's own project only when ${ORCHESTRATOR_GUIDE_TOOLS.status} shows it.`,
+  trackPlan: `Keep the plan with ${ORCHESTRATOR_PLAN_TOOLS.update}: call it when you propose a plan (its steps, each with the feature it uses), when you re-plan (the same id), and when a step starts, finishes or is skipped (with what it produced, as ui_open takes it). The person sees it as a stepper. When the person opens a conversation or says "continue", call ${ORCHESTRATOR_PLAN_TOOLS.list} and offer to pick up where they left off, in one sentence ("Continue the Todo app? Next: plan the board.").`,
   guideNotLecture: 'Guide, do not lecture: at most one sentence of why per step. If the person says "just do it", run the plan, stopping only for questions only they can answer and for the approval countdowns.',
 } as const;
 
@@ -341,5 +343,7 @@ export const OrchestratorEvent = z.discriminatedUnion('kind', [
     seconds: z.number().int().min(ORCHESTRATOR_CONFIRM_SECONDS.min).max(ORCHESTRATOR_CONFIRM_SECONDS.max),
   }),
   z.object({ kind: z.literal('confirm-ended'), id: z.string().min(1).max(64), outcome: OrchestratorConfirmOutcome }),
+  /** Its plans changed (`plan_update`, a step done by hand, Switch plan, End plan): the panel's stepper. */
+  z.object({ kind: z.literal('plans'), plans: OrchestratorPlans }),
 ]);
 export type OrchestratorEvent = z.infer<typeof OrchestratorEvent>;

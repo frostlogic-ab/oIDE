@@ -1,4 +1,4 @@
-import type { SayInput, AgentArtifactFileInput, ArtifactFile, BoardTriageScope, ArtifactFileContent, ArtifactKind, ArtifactMeta, ArtifactUse, BoardOp, BoardOpResult, CheckResult, FileDiff, KanbanBoard, PermissionRequest, ProposeCardInput, ProposedBy, ReviewEvidence, ReviewVerdictInput, TriageCardInput, UiOpenInput, UiOpenResult, VideoExportFinish, ListedPrompt, ResearchDocType, ResearchHandoffTo, PromptAnswerInput, PromptAnswerOutcome, CommandListing, IpcResult, OideCommandsInput, OideInvokeInput, OideGuideInput, ProjectStatusAnswer, ProjectStatusInput } from '@oide/protocol';
+import type { SayInput, AgentArtifactFileInput, ArtifactFile, BoardTriageScope, ArtifactFileContent, ArtifactKind, ArtifactMeta, ArtifactUse, BoardOp, BoardOpResult, CheckResult, FileDiff, KanbanBoard, PermissionRequest, ProposeCardInput, ProposedBy, ReviewEvidence, ReviewVerdictInput, TriageCardInput, UiOpenInput, UiOpenResult, VideoExportFinish, ListedPrompt, ResearchDocType, ResearchHandoffTo, PromptAnswerInput, PromptAnswerOutcome, CommandListing, IpcResult, OideCommandsInput, OideInvokeInput, OideGuideInput, ProjectStatusAnswer, ProjectStatusInput, PlanUpdateInput } from '@oide/protocol';
 
 /**
  * Types shared with @oide/agent-core. They are declared here structurally (no dependency on
@@ -516,6 +516,19 @@ export interface OrchestratorGuideBackend {
   projectStatus(ctx: ArtifactContext, input: ProjectStatusInput): Promise<ProjectStatusAnswer>;
 }
 
+/**
+ * Implemented in main (`services/orchestrator-plans.ts`): the orchestrator's plans (ADR 0059). `plan_update` keeps the
+ * plan it proposed (the panel's stepper); `plans_list` reads them back, open steps checked against `project_status`.
+ */
+export interface OrchestratorPlansBackend {
+  /** True for a live agent with `AgentSpec.kind: 'orchestrator'`: only then are the tools offered and run. */
+  isOrchestrator(agentId: string): boolean;
+  /** A new plan, a re-plan or a step's progress; main's answer. */
+  update(ctx: ArtifactContext, input: PlanUpdateInput): Promise<unknown>;
+  /** The kept plans, newest first (resume). */
+  listForOrchestrator(ctx: ArtifactContext): Promise<unknown>;
+}
+
 export interface OideMcpServerOptions {
   /** `<app-data>`; mcp.json files go to `<app-data>/agents/<id>/mcp.json`. */
   appDataDir: string;
@@ -539,6 +552,8 @@ export interface OideMcpServerOptions {
   orchestratorCommands?: OrchestratorCommandsBackend;
   /** The orchestrator's knowledge (ADR 0059): `oide_guide` and `project_status`; orchestrator only. */
   orchestratorGuide?: OrchestratorGuideBackend;
+  /** The orchestrator's plans (ADR 0059): `plan_update` and `plans_list`; orchestrator only. */
+  orchestratorPlans?: OrchestratorPlansBackend;
   /** The orchestrator (ADR 0059): `ui_open`, offered only to the orchestrator agent. */
   orchestrator?: OrchestratorBackend;
   onArtifactUse?: (use: ArtifactUse) => void;

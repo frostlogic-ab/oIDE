@@ -7,7 +7,7 @@
  * only ways to it.
  */
 import { create } from 'zustand';
-import type { AgentSummary, OrchestratorEvent, OrchestratorPresentation, OrchestratorStatus } from '@oide/protocol';
+import type { AgentSummary, OrchestratorEvent, OrchestratorPlans, OrchestratorPresentation, OrchestratorStatus } from '@oide/protocol';
 import { ipcErrorMessage, oide } from '../lib/bridge';
 import { trackOrchestratorPanel } from '../lib/telemetry';
 import { isWebMode } from '../lib/web/bridge';
@@ -55,6 +55,12 @@ interface OrchestratorState {
   drove: boolean;
   /** Drive or background for the next request only; null keeps Settings › Orchestrator's default. */
   nextPresentation: OrchestratorPresentation | null;
+  /** Its kept plans and the active one (the panel's stepper; wiki orchestrator.md › Plans). Null until loaded. */
+  plans: OrchestratorPlans | null;
+  loadPlans(): Promise<void>;
+  /** The stepper's Switch plan and End plan. */
+  switchPlan(id: string): Promise<void>;
+  endPlan(id: string): Promise<void>;
   setStatus(status: OrchestratorStatus): void;
   apply(e: OrchestratorEvent): void;
   noteUiOpen(): void;
@@ -81,6 +87,28 @@ export const useOrchestrator = create<OrchestratorState>()((set, get) => ({
   confirms: [],
   drove: false,
   nextPresentation: null,
+  plans: null,
+  loadPlans: async () => {
+    try {
+      set({ plans: await oide.invoke('orchestrator.listPlans', undefined) });
+    } catch {
+      // Web mode, or main without the service: no stepper.
+    }
+  },
+  switchPlan: async (id) => {
+    try {
+      set({ plans: await oide.invoke('orchestrator.switchPlan', { id }) });
+    } catch (err) {
+      toast(`Could not switch the plan: ${ipcErrorMessage(err)}`, 'error');
+    }
+  },
+  endPlan: async (id) => {
+    try {
+      set({ plans: await oide.invoke('orchestrator.endPlan', { id }) });
+    } catch (err) {
+      toast(`Could not end the plan: ${ipcErrorMessage(err)}`, 'error');
+    }
+  },
   setStatus: (status) => set({ status, ...(BUSY.has(status.state) ? {} : { drove: false }) }),
   apply: (e) => {
     switch (e.kind) {
@@ -92,6 +120,9 @@ export const useOrchestrator = create<OrchestratorState>()((set, get) => ({
         return;
       case 'confirm-ended':
         set({ confirms: get().confirms.filter((id) => id !== e.id) });
+        return;
+      case 'plans':
+        set({ plans: e.plans });
         return;
       default:
         // Replies and activity lines come from its transcript (the agent's own events).
@@ -210,5 +241,6 @@ export function connectOrchestrator(): () => void {
     oide.on('ui.open', () => useOrchestrator.getState().noteUiOpen()),
   ];
   void useOrchestrator.getState().refresh();
+  void useOrchestrator.getState().loadPlans();
   return () => offs.forEach((off) => off());
 }

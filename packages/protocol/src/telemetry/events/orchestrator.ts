@@ -58,10 +58,16 @@ export const ORCHESTRATOR_EVENTS = {
       'How often does oIDE tell the orchestrator what happened (agents finished, failed or need the person, verdicts, merges, red CI), how many events ride in one notice, whether Needs you was in it, and did it reach a running turn, wait behind a prompt or wake an idle orchestrator? One per notice sent. Never an event, a title or a detail.',
     props: z.object({ events: CountBucket, needs_you: z.boolean(), delivery: z.enum(['now', 'held', 'woke']) }),
   }),
+  orchestrator_plan: def({
+    from: 'main',
+    question:
+      'Do people follow the plans the orchestrator proposes across conversations: how often it proposes, re-plans or records progress, how often a plan is resumed, switched or ended, how many steps plans have, and how many steps people do by hand outside the plan? One per change. Never the title, a step name, a note or an id.',
+    props: z.object({ action: z.enum(['proposed', 'replanned', 'progress', 'resumed', 'switched', 'ended']), steps: CountBucket, by_hand: CountBucket }),
+  }),
   orchestrator_panel: def({
     from: 'renderer',
     question:
-      "Do people use the orchestrator's top bar button: open its panel, pin it as a sidebar, stop a turn from it, follow an action line to what it touched, or hold it to talk? One per action; never the transcript, the request or what the line links to.",
-    props: z.object({ action: z.enum(['open', 'pin', 'unpin', 'stop', 'link', 'push-to-talk']) }),
+      "Do people use the orchestrator's top bar button: open its panel, pin it as a sidebar, stop a turn from it, follow an action line or a plan step to what it touched, or hold it to talk? One per action; never the transcript, the request or what the line links to.",
+    props: z.object({ action: z.enum(['open', 'pin', 'unpin', 'stop', 'link', 'push-to-talk', 'plan-step']) }),
   }),
 } as const;

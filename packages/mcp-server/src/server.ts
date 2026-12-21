@@ -6,7 +6,7 @@ import { isAbsolute, join } from 'node:path';
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { CallToolRequestSchema, ListResourcesRequestSchema, ListToolsRequestSchema, ReadResourceRequestSchema } from '@modelcontextprotocol/sdk/types.js';
-import { AGENT_START_LIMITS, AgentArtifactFileInput, answeredQuestionInput, ASK_USER_QUESTION_TOOL, cleanAgentTitle, ARTIFACT_FOLDER_LIMITS, ARTIFACT_LIMITS, ArtifactKind, ArtifactPath, boardForAgent, BoardOps, CARD_IMAGE_LIMITS, cardImageMime, cardImageProblem, cardImageRefs, EVIDENCE_LIMITS, isSafeArtifactPath, loopbackPageUrl, normalizeVerdict, PEER_MESSAGE_LIMITS, PermissionAnswer, PROPOSE_CARD_LIMITS, PROPOSED_TRIAGE_NO_VERDICT, ProposeCardInput, RESEARCH_HANDOFF_LIMITS, RESEARCH_HANDOFF_TOOL, ResearchDocType, ResearchHandoffTo, REVIEW_LIMITS, ReviewVerdictInput, TRIAGE_CARD_NOTE_MAX, TriageCardInput, OideCommandsInput, OideGuideInput, OideInvokeInput, ORCHESTRATOR_PROMPT_TOOLS, ProjectStatusInput, PROMPT_OUTCOME_LINES, PromptAnswerInput, SAY_MAX, SAY_TOOL, SayInput, UI_OPEN_TOOL, UI_SCREENS, UI_SETTINGS_ANCHORS, UI_SETTINGS_SECTIONS, UiOpenInput, VIDEO_EXPORT_FINISH_TOOL, VIDEO_EXPORT_LIMITS, VideoExportFinish, type ArtifactMeta, type ArtifactUse, type CheckResult, type PermissionRequest } from '@oide/protocol';
+import { AGENT_START_LIMITS, AgentArtifactFileInput, answeredQuestionInput, ASK_USER_QUESTION_TOOL, cleanAgentTitle, ARTIFACT_FOLDER_LIMITS, ARTIFACT_LIMITS, ArtifactKind, ArtifactPath, boardForAgent, BoardOps, CARD_IMAGE_LIMITS, cardImageMime, cardImageProblem, cardImageRefs, EVIDENCE_LIMITS, isSafeArtifactPath, loopbackPageUrl, normalizeVerdict, PEER_MESSAGE_LIMITS, PermissionAnswer, PROPOSE_CARD_LIMITS, PROPOSED_TRIAGE_NO_VERDICT, ProposeCardInput, RESEARCH_HANDOFF_LIMITS, RESEARCH_HANDOFF_TOOL, ResearchDocType, ResearchHandoffTo, REVIEW_LIMITS, ReviewVerdictInput, TRIAGE_CARD_NOTE_MAX, TriageCardInput, OideCommandsInput, OideGuideInput, OideInvokeInput, PlansListInput, PlanUpdateInput, ORCHESTRATOR_PROMPT_TOOLS, ProjectStatusInput, PROMPT_OUTCOME_LINES, PromptAnswerInput, SAY_MAX, SAY_TOOL, SayInput, UI_OPEN_TOOL, UI_SCREENS, UI_SETTINGS_ANCHORS, UI_SETTINGS_SECTIONS, UiOpenInput, VIDEO_EXPORT_FINISH_TOOL, VIDEO_EXPORT_LIMITS, VideoExportFinish, type ArtifactMeta, type ArtifactUse, type CheckResult, type PermissionRequest } from '@oide/protocol';
 import { z } from 'zod';
 import { AGENT_SECRET_ENV, LAUNCHER_FILE, LAUNCHER_SOURCE, expandKnownPlaceholders, expandPlaceholders, placeholders } from './launcher.js';
 import { artifactChangedMessage, ArtifactWriteConflict } from './conflict.js';
@@ -15,6 +15,7 @@ import { cleanPeerNote, formatPeers, PEERS_LIMITS } from './peers.js';
 import { AgentReadInput, AgentSendInput, ArtifactAgentStartInput, AGENT_READ_LAST_DEFAULT, formatAgentRead, ORCHESTRATOR_AGENT_TOOL_DEFS, ORCHESTRATOR_AGENTS_ONLY } from './orchestrator-agents.js';
 import { formatInvokeResult, ORCHESTRATOR_COMMAND_TOOL_DEFS, ORCHESTRATOR_COMMANDS_ONLY } from './orchestrator-commands.js';
 import { ORCHESTRATOR_GUIDE_ONLY, ORCHESTRATOR_GUIDE_TOOL_DEFS } from './orchestrator-guide.js';
+import { ORCHESTRATOR_PLAN_TOOL_DEFS, ORCHESTRATOR_PLANS_ONLY } from './orchestrator-plans.js';
 import type { AcpMcpServer, AgentArtifactFolder, AgentToolHandlers, ArtifactContext, CaptureBackend, McpServerEntry, OideMcpServerOptions, ProposeCardResult, RegisteredAgent, RegisterOptions, ResearchHandoffRequest, ReviewsBackend, StartAgentRequest } from './types.js';
 
 /**
@@ -1167,6 +1168,8 @@ export class OideMcpServer {
             ...(this.orchestratorCommandsFor(agent) ? ORCHESTRATOR_COMMAND_TOOL_DEFS : []),
             // Only for the orchestrator (ADR 0059): oIDE's feature map and user guide, and a project's live state.
             ...(this.orchestratorGuideFor(agent) ? ORCHESTRATOR_GUIDE_TOOL_DEFS : []),
+            // Only for the orchestrator (ADR 0059): the plan it proposed for a task, kept across restarts.
+            ...(this.orchestratorPlansFor(agent) ? ORCHESTRATOR_PLAN_TOOL_DEFS : []),
           ],
     }));
     server.setRequestHandler(CallToolRequestSchema, async (req, extra) => {
@@ -1254,6 +1257,10 @@ export class OideMcpServer {
           case 'project_status':
             if (!this.orchestratorGuideFor(agent)) return text(ORCHESTRATOR_GUIDE_ONLY, true);
             return await this.orchestratorGuideTool(agent, req.params.name, args);
+          case 'plan_update':
+          case 'plans_list':
+            if (!this.orchestratorPlansFor(agent)) return text(ORCHESTRATOR_PLANS_ONLY, true);
+            return await this.orchestratorPlanTool(agent, req.params.name, args);
           case SAY_TOOL:
             return await this.sayTool(agent, args);
           case 'artifact_retrieval_add_files':
@@ -2015,6 +2022,33 @@ export class OideMcpServer {
     const r = ProjectStatusInput.safeParse(args);
     if (!r.success) return invalid(r.error);
     return text(JSON.stringify(await backend.projectStatus(ctx, r.data)));
+  }
+
+  /** The orchestrator's plans (ADR 0059): main says which agent is the orchestrator. */
+  private orchestratorPlansFor(agent: AgentEntry): boolean {
+    const b = this.opts.orchestratorPlans;
+    if (!b) return false;
+    try {
+      return b.isOrchestrator(agent.agentId);
+    } catch (err) {
+      this.opts.log?.('orchestratorPlans.isOrchestrator threw', err);
+      return false;
+    }
+  }
+
+  /** `plan_update` / `plans_list`: the tool's own input checked here; main checks the caller and answers. */
+  private async orchestratorPlanTool(agent: AgentEntry, name: string, args: unknown): Promise<ToolResult> {
+    const backend = this.opts.orchestratorPlans!;
+    const ctx = this.ctx(agent);
+    const invalid = (e: z.ZodError) => text(`Invalid input: ${e.issues.map((i) => `${i.path.join('.') || 'input'}: ${i.message}`).join('; ')}`, true);
+    if (name === 'plan_update') {
+      const r = PlanUpdateInput.safeParse(args);
+      if (!r.success) return invalid(r.error);
+      return text(JSON.stringify(await backend.update(ctx, r.data)));
+    }
+    const r = PlansListInput.safeParse(args);
+    if (!r.success) return invalid(r.error);
+    return text(JSON.stringify(await backend.listForOrchestrator(ctx)));
   }
 
   /** `artifact_agent_start`, `agent_send`, `agent_read`: input checked here, every rule again in main. */

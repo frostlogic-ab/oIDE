@@ -1,5 +1,6 @@
 import { useEffect, useRef, type CSSProperties } from 'react';
 import { Icon, Tooltip, cn } from '@oide/ui';
+import { activePlan, planProgressLine } from '@oide/protocol';
 import { OrchestratorPanel } from '../orchestrator/OrchestratorPanel';
 import { orchestratorLook, useOrchestrator, type OrchestratorLook } from '../../stores/orchestrator';
 import { useSetting } from '../../stores/settings';
@@ -31,6 +32,7 @@ export function OrchestratorButton() {
   const panel = useOrchestrator((s) => s.panel);
   const level = useOrchestrator((s) => s.level);
   const look = useOrchestrator(orchestratorLook);
+  const plan = useOrchestrator((s) => activePlan(s.plans));
   const shortcut = useSetting((s) => s.orchestrator.pushToTalk, 'Ctrl+Space');
   const wrapRef = useRef<HTMLDivElement>(null);
   const holdTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -72,7 +74,8 @@ export function OrchestratorButton() {
       : undefined;
 
   const label = `Orchestrator, ${LOOK_LABEL[look]}`;
-  const tip = `Orchestrator (${LOOK_LABEL[look]}). Click for its chat; hold to talk, or hold ${shortcut}.`;
+  // The active plan and its step (wiki orchestrator.md › Plans).
+  const tip = `Orchestrator (${LOOK_LABEL[look]}).${plan ? ` Plan: ${planProgressLine(plan)}.` : ''} Click for its chat; hold to talk, or hold ${shortcut}.`;
 
   return (
     <div ref={wrapRef} className="relative shrink-0">

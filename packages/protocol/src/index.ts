@@ -47,6 +47,7 @@ export * from './orchestrator.js';
 export * from './orchestrator-approvals.js';
 export * from './orchestrator-commands.js';
 export * from './orchestrator-guide.js';
+export * from './orchestrator-plans.js';
 export * from './ui-open.js';
 export * from './voice-in.js';
 export * from './voice-out.js';
