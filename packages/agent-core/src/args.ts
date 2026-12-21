@@ -1184,9 +1184,9 @@ const OIDE_READ_TOOLS = ['mcp__oide__submit_for_review', 'mcp__oide__set_title',
  * starts). The CLI must not ask too, or skip asking in Auto and Bypass, so it is pre-allowed. The orchestrator's
  * `prompt_answer` asks the person through its own countdown (voice approvals); `prompts_list` only reads, and both are
  * offered to the orchestrator alone. Its `oide_invoke` runs a command in `CONFIRM_COMMANDS` only after that countdown, and
- * `oide_commands` only reads (ADR 0059).
+ * `oide_commands`, `oide_guide` and `project_status` only read (ADR 0059).
  */
-const OIDE_SELF_ASKING_TOOLS = ['mcp__oide__agents_start', 'mcp__oide__prompts_list', 'mcp__oide__prompt_answer', 'mcp__oide__oide_commands', 'mcp__oide__oide_invoke'];
+const OIDE_SELF_ASKING_TOOLS = ['mcp__oide__agents_start', 'mcp__oide__prompts_list', 'mcp__oide__prompt_answer', 'mcp__oide__oide_commands', 'mcp__oide__oide_invoke', 'mcp__oide__oide_guide', 'mcp__oide__project_status'];
 
 /**
  * Files that configure the agent itself (SEC-12): oIDE's `.oide/` (permissions, setup, extensions),

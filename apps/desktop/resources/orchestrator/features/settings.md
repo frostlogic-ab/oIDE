@@ -1,0 +1,46 @@
+---
+id: settings
+title: Settings and app-level controls
+summary: The Settings screen and its sections, plus app-wide things - updates, telemetry consent, diagnostics, What's new, opening links and files, and the native pickers that stay the person's.
+areas: [settings, app, updates, telemetry, shell, dialog, web]
+screens: [settings]
+commands: [settings.get, settings.update, settings.loadErrors, settings.techniques, settings.saveTechnique, settings.deleteTechnique, settings.builtIns, settings.forProject, settings.saveCustomModel, settings.testCustomModel, settings.deleteCustomModel, settings.projectDesignRules, settings.saveProjectDesignRules, app.info, app.diagnostics, app.openLogsFolder, app.pendingCleanups, app.retryCleanup, app.whatsNew, updates.status, updates.check, updates.download, updates.install, telemetry.status, shell.openExternal, shell.openLink, shell.revealPath, web.browse]
+tools: [oide_invoke, oide_commands, ui_open]
+stations: [gate, landing, merge, limits]
+guide: [screens/settings.md, privacy.md]
+---
+
+# Settings and app-level controls
+
+## What it is
+Settings has three groups. **Agent CLIs**: Claude Code (CLI status, accounts, default mode, Allow Bypass, extra flags, and a Models tab with presets, model versions and custom models), Antigravity, Codex. **Work**: Agents (Max running, worktrees, notifications, fetch interval, Verify work before review, Autopilot limits, schedules), Orchestrator, Techniques, Permissions, Projects (trust, checks, How work lands per project), Artifacts. **App**: Extensions, Keyboard shortcuts, Appearance (accent), Editor (auto save), Privacy (opt-in analytics and error reports, local crash reports, npm versions), Updates (channel, check, download, install), Diagnostics (CLI, git, gh, node, keychain, database, MCP port, logs; folders waiting to be removed). Every control saves on change; some settings can be overridden per project in its .oide folder. A banner names any settings file that could not be read.
+
+## When not to use it
+- To change one agent's mode or model: change that agent, not the default.
+- For trust, permission rules, human paths, accounts, Autopilot, schedules or extensions, see their own features; they have dedicated commands.
+- Never type an API key, token or password for the person (custom models, extension secrets, a cloud voice key): show them the field with `ui_open`.
+- Telemetry consent and Bypass are the person's choices: change them only on their explicit word.
+- Native pickers (folder, file, CLI binary) are the person's clicks; the orchestrator cannot open them.
+
+## Needs and produces
+Needs nothing; project-level parts need an open, often trusted, project. Produces new defaults for future agents and app behaviour. Some changes still ask natively in main (a CLI path, auto-merge, a marketplace index URL).
+
+## Feeds and is fed by
+Settings feed every agent launch (defaults, techniques, models, permissions), Autopilot's readiness stations (gate, landing, merge, limits), schedules, the orchestrator and voice. Diagnostics and What's new are fed by the app itself.
+
+## Cost
+No plan quota. Max running (Settings › Agents › Max running, default 3, one limit across the computer) is itself a setting: raising it runs more agents at once and burns the plan faster. Installing an update restarts oIDE: running agents stop and resume afterwards.
+
+## How to drive it
+- `settings.get` then `settings.update` with a deep partial patch (countdown; null resets a key).
+- `settings.loadErrors`: broken settings or .oide files.
+- `settings.techniques`, `settings.saveTechnique`, `settings.deleteTechnique`, `settings.builtIns`, `settings.forProject`: techniques and a project's effective defaults.
+- `settings.saveCustomModel`, `settings.testCustomModel`, `settings.deleteCustomModel`: custom models; the key is the person's to type.
+- `settings.projectDesignRules` / `settings.saveProjectDesignRules`: a project's default design rules.
+- `app.info`, `app.diagnostics`, `app.openLogsFolder`, `app.pendingCleanups`, `app.retryCleanup`: version and troubleshooting.
+- `app.whatsNew`: what changed since the last version the person ran.
+- `updates.status`, `updates.check`, `updates.download`; `updates.install` only after the person says yes (countdown).
+- `telemetry.status`: whether analytics are on.
+- `shell.openExternal`, `shell.openLink` (unknown links ask first), `shell.revealPath`.
+- `web.browse` exists only for the browser's folder picker in web mode, where the orchestrator is unavailable.
+- `ui_open` on settings, with a section and anchor, shows the exact block.

@@ -630,7 +630,7 @@ No MCP tool, extension API or file reaches these ([security](security.md#autopil
 ## Setup: readiness
 
 The line works only when about ten switches in six places are set. The **Autopilot readiness** panel
-(`Board/ReadinessPanel.tsx`, stations in `Board/readiness.ts` › `readinessStations`) lists them per board,
+(`Board/ReadinessPanel.tsx`, stations in `readinessStations`, `packages/protocol/src/autopilot-readiness.ts`, re-exported by `Board/readiness.ts`; main's `project_status` runs the same function for the [orchestrator](orchestrator.md#the-feature-map-and-project-status)) lists them per board,
 in order, each with its state and the one action that fixes it:
 
 | Station | Ready when | Action (opens) |
