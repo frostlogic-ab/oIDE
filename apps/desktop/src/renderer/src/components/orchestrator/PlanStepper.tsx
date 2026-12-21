@@ -36,6 +36,7 @@ export function PlanStepper() {
   const [highlight, setHighlight] = useState<ReadonlySet<number>>(NONE);
   const seen = useRef<{ id: string; revision: number } | null>(null);
   const currentRef = useRef<HTMLLIElement>(null);
+  const listRef = useRef<HTMLOListElement>(null);
 
   // Highlight what a change made while the panel was open; never what was there when it opened.
   useEffect(() => {
@@ -59,8 +60,11 @@ export function PlanStepper() {
 
   const planId = plan?.id;
   const currentStep = plan?.current;
+  // Centre the current step in the list. Only the list scrolls: scrollIntoView would also scroll the window's own boxes.
   useEffect(() => {
-    currentRef.current?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+    const li = currentRef.current;
+    const list = listRef.current;
+    if (li && list) list.scrollLeft = Math.max(0, li.offsetLeft - (list.clientWidth - li.offsetWidth) / 2);
   }, [planId, currentStep]);
 
   if (!plan || !plans) return null;
@@ -86,15 +90,15 @@ export function PlanStepper() {
         </span>
         <span className="flex-1" />
         <Menu
-          trigger={<Icon name="more" size={14} />}
+          trigger={<Icon name="more" size={18} />}
           label="Plan actions"
           triggerTitle="Switch plan or end it"
           align="end"
           items={items}
-          triggerClassName="h-6 w-6 px-0 justify-center border-0 text-ink-3 hover:text-ink"
+          triggerClassName="h-6 w-7 px-0 justify-center border-line-2 text-ink-2 hover:text-ink"
         />
       </div>
-      <ol aria-label="Plan steps" className="flex items-stretch gap-1 overflow-x-auto pb-0.5">
+      <ol ref={listRef} aria-label="Plan steps" className="relative flex items-stretch gap-1 overflow-x-auto pb-0.5">
         {plan.steps.map((step, i) => (
           <Step key={`${i}-${step.name}`} step={step} index={i} current={i === plan.current} changed={highlight.has(i)} liRef={i === plan.current ? currentRef : undefined} />
         ))}

@@ -423,7 +423,7 @@ person says "let's continue the Todo app". Contract: `packages/protocol/src/orch
 - **The stepper** (`renderer/src/components/orchestrator/PlanStepper.tsx`, above the transcript): the active plan's
   title, "2 of 4 done" and a ⋯ menu (Switch to any other kept plan, End plan); then each step as a compact pill with its
   state (a tick, a pulsing dot, a hollow dot, struck through when skipped), the current one in the accent colour and
-  scrolled into view. A change while the panel is open highlights `changed` for `PLAN_LIMITS.highlightMs` (2.5 s); a
+  centred in the list (only the list scrolls). A change while the panel is open highlights `changed` for `PLAN_LIMITS.highlightMs` (2.5 s); a
   panel opened after a restart highlights nothing. A step that produced something is a button that opens it as `ui_open`
   does (`uiOpenRequestOf`; an artifact agent in its artifact's Agent panel).
 - **The top bar button's tooltip** names the active plan and step (`planProgressLine`: "Todo app, step 3 of 6: Plan the
