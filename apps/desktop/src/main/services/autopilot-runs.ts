@@ -25,6 +25,11 @@ export interface LineRunsOptions {
   projectId?: string | undefined;
   /** `autopilot` (default): agents whose spec has `autopilot`; `any` adds schedule and hand-started branch agents. */
   startedBy?: 'autopilot' | 'any' | undefined;
+  /**
+   * `event` (default, a range): every run with a flow event in `[from, to]`. `began` (a window, Before and after): only
+   * the runs that began (approval, else start, else first event) in `[from, to)`, so a run counts on one side of a change.
+   */
+  match?: 'event' | 'began' | undefined;
 }
 
 /** Usage › Flow's stages on the line's. */
@@ -252,9 +257,12 @@ export function lineRuns(events: readonly FlowEvent[], agents: readonly LineAgen
     if (opts.projectId !== undefined && a.projectId !== opts.projectId) continue;
     if ((opts.startedBy ?? 'autopilot') === 'autopilot' && !a.spec.autopilot) continue;
     const list = eventsOf.get(t.agentId)!;
-    if (!list.some((e) => e.at >= from && e.at <= to)) continue;
+    const began = opts.match === 'began';
+    if (!began && !list.some((e) => e.at >= from && e.at <= to)) continue;
     const r = lineRun(t, list, a, now);
-    all.push({ ...r, key: r.run.approvedAt ?? r.run.startedAt ?? Math.min(...list.map((e) => e.at)) });
+    const key = r.run.approvedAt ?? r.run.startedAt ?? Math.min(...list.map((e) => e.at));
+    if (began && !(key >= from && key < to)) continue;
+    all.push({ ...r, key });
   }
   all.sort((x, y) => y.key - x.key || (x.run.agentId < y.run.agentId ? -1 : x.run.agentId > y.run.agentId ? 1 : 0));
 
@@ -290,10 +298,27 @@ export function lineRuns(events: readonly FlowEvent[], agents: readonly LineAgen
   };
 }
 
-/** `autopilot.runs`: read the trails of the range (local calendar days, as Usage) and the agents' rows, archived ones included. */
-export function autopilotRuns(store: Store, input: { range: UsageRange; projectId?: string | undefined; startedBy?: 'autopilot' | 'any' | undefined }, now = Date.now()): AutopilotRuns {
-  const { sinceTs } = rangeStart(input.range, now, localOffsetMs(now));
-  const events = store.flow.trailsSince(sinceTs);
+export interface AutopilotRunsInput {
+  range?: UsageRange | undefined;
+  /** A window instead of a range (Before and after): the runs that began in `[from, to)`, `to` cut at now. */
+  from?: number | undefined;
+  to?: number | undefined;
+  projectId?: string | undefined;
+  startedBy?: 'autopilot' | 'any' | undefined;
+}
+
+/**
+ * `autopilot.runs`: read the trails of the range (local calendar days, as Usage), or of the `from`/`to` window, and the
+ * agents' rows, archived ones included.
+ */
+export function autopilotRuns(store: Store, input: AutopilotRunsInput, now = Date.now()): AutopilotRuns {
   const agents = store.agents.list(input.projectId ? { projectId: input.projectId } : {});
-  return lineRuns(events, agents, { from: sinceTs, to: now, now, projectId: input.projectId, startedBy: input.startedBy });
+  const common = { now, projectId: input.projectId, startedBy: input.startedBy };
+  if (input.from !== undefined && input.to !== undefined) {
+    const to = Math.min(input.to, now);
+    const from = Math.min(input.from, to);
+    return lineRuns(store.flow.trailsSince(from), agents, { ...common, from, to, match: 'began' });
+  }
+  const { sinceTs } = rangeStart(input.range ?? '7d', now, localOffsetMs(now));
+  return lineRuns(store.flow.trailsSince(sinceTs), agents, { ...common, from: sinceTs, to: now });
 }
