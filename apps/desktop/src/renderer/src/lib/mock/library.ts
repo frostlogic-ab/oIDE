@@ -9,6 +9,7 @@
  */
 import {
   artifactConversationCapMessage,
+  AGENT_PROVIDER_LABELS,
   MAX_LIVE_ARTIFACT_CONVERSATIONS,
   AgentSummary,
   type AgentEvent,
@@ -1068,8 +1069,11 @@ function createHandlers(ctx: LibraryMockContext): ParsedHandlers {
       const data = captures.get(`${agentId}/${id}`) ?? fail('not_found', 'This screenshot is no longer available.');
       return { mediaType: 'image/png' as const, dataBase64: data, width: 390, height: 844 };
     },
-    'artifacts.startAgent': ({ id, projectId, text, mode, model, context }) => {
+    'artifacts.startAgent': ({ id, projectId, text, mode, model, strategy, provider, context }) => {
       const a = getArt(id);
+      // As main (artifactAgentStrategy): the panel's preset wins over the model; subagents on Claude Code only.
+      if (strategy && strategy.kind !== 'single' && provider && provider !== 'claude') fail('invalid_input', `${AGENT_PROVIDER_LABELS[provider]} runs one model: pick its model, not a preset with subagents.`);
+      const lead = strategy?.lead ?? model;
       roomForConversation(id);
       const runIn = a.meta.projectId ?? projectId;
       if (!runIn) fail('needs_project', 'Pick the project whose settings the agent runs under.');
@@ -1094,8 +1098,8 @@ function createHandlers(ctx: LibraryMockContext): ParsedHandlers {
         title: first ? (first.length > 60 ? `${first.slice(0, 59)}…` : first) : `Edit ${a.meta.title}`,
         status: 'running',
         mode: mode ?? 'acceptEdits',
-        model: model?.model ?? 'opus',
-        ...(model?.effort ? { effort: model.effort } : {}),
+        model: lead?.model ?? 'opus',
+        ...(lead?.effort ? { effort: lead.effort } : {}),
         workIn: 'artifact-folder',
         artifactId: id,
         activity: ['Reading the artifact…'],

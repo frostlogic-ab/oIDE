@@ -551,6 +551,28 @@ describe('ArtifactAgentService.start (the Agent panel)', () => {
     it('uses one model for a custom lead ("Your models": Claude subagent models would not resolve at its endpoint)', async () => {
       expect(await strategyOf(ROUTED, { model: { model: 'custom:local1' } })).toEqual({ kind: 'single', lead: { model: 'custom:local1' } });
     });
+
+    it("runs on the preset the panel picked (strategy), over the project's strategy and the model", async () => {
+      expect(await strategyOf(ROUTED, { strategy: SUBAGENT, model: picked })).toEqual(SUBAGENT);
+      const quality: ModelStrategy = { kind: 'single', lead: { model: 'claude-opus-5-5', effort: 'high' } };
+      expect(await strategyOf(ROUTED, { strategy: quality })).toEqual(quality);
+      expect(await strategyOf(SUBAGENT, { strategy: ROUTED })).toEqual(ROUTED);
+    });
+
+    it('runs a picked preset under a custom lead on that one model', async () => {
+      expect(await strategyOf(ROUTED, { strategy: { ...SUBAGENT, lead: { model: 'custom:local1' } } })).toEqual({ kind: 'single', lead: { model: 'custom:local1' } });
+    });
+
+    it('refuses a preset with subagents on Codex and Antigravity (invalid_input), and takes a single one', async () => {
+      for (const provider of ['codex', 'antigravity'] as const) {
+        for (const strategy of [ROUTED, SUBAGENT]) {
+          const { svc, spawn } = starter([], undefined, ROUTED);
+          await expect(svc.start({ id: 'art-1', text: 'Make the header blue', provider, strategy })).rejects.toMatchObject({ code: 'invalid_input' });
+          expect(spawn).not.toHaveBeenCalled();
+        }
+        expect(await strategyOf(ROUTED, { provider, strategy: { kind: 'single', lead: { model: 'gpt-5' } } })).toEqual({ kind: 'single', lead: { model: 'gpt-5' } });
+      }
+    });
   });
 
   it(`is refused with busy at ${MAX_LIVE_ARTIFACT_CONVERSATIONS} live conversations`, async () => {
