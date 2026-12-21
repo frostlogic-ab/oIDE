@@ -1,9 +1,10 @@
 /**
  * dev:web: the orchestrator (ADR 0059) for the top bar button and its panel. `?orchestrator=idle|working|confirm`
  * seeds its agent with a short transcript in that state; without it, it is off with no agent (the first message starts
- * it). `?orchestrator=...&panel=open|pinned` opens its panel.
+ * it). `?orchestrator=...&panel=open|pinned` opens its panel. With an orchestrator, two kept plans; the active one
+ * ("Todo app") shows as the panel's stepper.
  */
-import type { AgentEvent, AgentSummary, OrchestratorState, OrchestratorStatus } from '@oide/protocol';
+import type { AgentEvent, AgentSummary, OrchestratorPlans, OrchestratorState, OrchestratorStatus } from '@oide/protocol';
 
 export const MOCK_ORCHESTRATOR_ID = 'a-orchestrator';
 
@@ -47,4 +48,43 @@ export function seedOrchestrator(base: AgentSummary, state: OrchestratorState | 
     ...(state === 'working' ? [e({ type: 'tool-use', toolUseId: 't6', name: 'mcp__oide__oide_invoke', input: { command: 'agents.spawn', input: { title: 'Build the landing page' } } })] : []),
   ];
   return { agent, events };
+}
+
+/** Its kept plans (the panel's stepper): the active "Todo app" mid-way, and an older one. None while it is off. */
+export function orchestratorMockPlans(state: OrchestratorState | null): OrchestratorPlans {
+  if (!state) return { activeId: null, plans: [] };
+  const now = Date.now();
+  const base = { projectId: 'p-oide', artifacts: [], ended: false, revision: 2, changed: [] };
+  return {
+    activeId: 'plan-todo',
+    plans: [
+      {
+        ...base,
+        id: 'plan-todo',
+        title: 'Todo app',
+        steps: [
+          { name: 'Write the spec', feature: 'doc', state: 'done', note: 'Spec written', produced: { target: 'artifact', id: 'art-landing' } },
+          { name: 'Sketch the flow', feature: 'whiteboard', state: 'skipped', note: 'The spec was clear enough' },
+          { name: 'Design the screens', feature: 'design', state: 'done', byHand: true, produced: { target: 'artifact', id: 'art-landing' } },
+          { name: 'Plan the board', feature: 'plan-the-build', state: 'doing' },
+          { name: 'Declare checks', feature: 'verification-gate', state: 'todo' },
+          { name: 'Turn on Autopilot', feature: 'autopilot', state: 'todo' },
+        ],
+        current: 3,
+        createdAt: now - 26 * 3_600_000,
+        updatedAt: now - 60_000,
+      },
+      {
+        ...base,
+        id: 'plan-video',
+        title: 'Launch video',
+        steps: [
+          { name: 'Export the landing page', feature: 'video-export', state: 'todo' },
+        ],
+        current: 0,
+        createdAt: now - 72 * 3_600_000,
+        updatedAt: now - 48 * 3_600_000,
+      },
+    ],
+  };
 }
