@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { Id } from './id.js';
 import { isTailwindClassToken, TAILWIND_CLASS_MAX } from './tailwind.js';
+import { ResearchInfo } from './research.js';
 
 export const ArtifactKind = z.enum(['design', 'doc', 'whiteboard', 'board']);
 export type ArtifactKind = z.infer<typeof ArtifactKind>;
@@ -8,9 +9,10 @@ export type ArtifactKind = z.infer<typeof ArtifactKind>;
 /**
  * What a new artifact started from (New artifact › Create, telemetry `artifact_created`): nothing
  * (`blank`), a description or pasted/added images (`reference`), a Sketch drawn in the dialog
- * (`sketch`), or a whiteboard's Turn into a design (`whiteboard`). The last three start the design's agent.
+ * (`sketch`), a whiteboard's Turn into a design (`whiteboard`), or a research record's hand-over to a design or
+ * a doc (`research`, ADR 0056). The last four start the new artifact's agent.
  */
-export const ArtifactCreatedFrom = z.enum(['blank', 'reference', 'sketch', 'whiteboard']);
+export const ArtifactCreatedFrom = z.enum(['blank', 'reference', 'sketch', 'whiteboard', 'research']);
 export type ArtifactCreatedFrom = z.infer<typeof ArtifactCreatedFrom>;
 
 /* ---------------------------------------------------------------- multi-file artifacts (ADR 0014) */
@@ -237,6 +239,11 @@ export const ArtifactMeta = z.object({
    * reads first and follows, or `none` to turn the project's default off. Unset: the project's default.
    */
   designRules: lenientOptional(DesignRules),
+  /**
+   * A research record (ADR 0056, wiki research.md): a doc its research agent writes (`doc.md` the report,
+   * `sources.md` the numbered sources). Lenient: an invalid value is dropped and the artifact still loads.
+   */
+  research: lenientOptional(ResearchInfo),
   createdAt: z.number(),
   updatedAt: z.number(),
 });

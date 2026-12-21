@@ -11,6 +11,7 @@ export * from './extensions.js';
 export * from './artifacts.js';
 export * from './board.js';
 export * from './board-plan.js';
+export * from './research.js';
 export * from './board-propose.js';
 export * from './board-images.js';
 export * from './issue-sync.js';
