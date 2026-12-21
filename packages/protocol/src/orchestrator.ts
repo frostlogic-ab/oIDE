@@ -13,7 +13,7 @@ import { DEFAULT_VIDEO_VOICE, VideoVoiceId, VideoVoiceSpeed } from './video-voic
  * cloud realtime voice model's instructions and the IPC payloads.
  */
 
-/** oIDE's MCP tools the orchestrator finds and runs commands with (the orchestrator MCP tools card adds them). */
+/** oIDE's MCP tools the orchestrator finds and runs commands with (orchestrator-commands.ts; offered to it alone). */
 export const ORCHESTRATOR_TOOLS = {
   /** Lists oIDE's commands (the IPC `Commands` registry) with their input schemas; filterable by a word. */
   commands: 'oide_commands',

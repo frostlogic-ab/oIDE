@@ -1,4 +1,4 @@
-import type { AgentArtifactFileInput, ArtifactFile, BoardTriageScope, ArtifactFileContent, ArtifactKind, ArtifactMeta, ArtifactUse, BoardOp, BoardOpResult, CheckResult, FileDiff, KanbanBoard, PermissionRequest, ProposeCardInput, ProposedBy, ReviewEvidence, ReviewVerdictInput, TriageCardInput, UiOpenInput, UiOpenResult, VideoExportFinish, ListedPrompt, ResearchDocType, ResearchHandoffTo, PromptAnswerInput, PromptAnswerOutcome } from '@oide/protocol';
+import type { AgentArtifactFileInput, ArtifactFile, BoardTriageScope, ArtifactFileContent, ArtifactKind, ArtifactMeta, ArtifactUse, BoardOp, BoardOpResult, CheckResult, FileDiff, KanbanBoard, PermissionRequest, ProposeCardInput, ProposedBy, ReviewEvidence, ReviewVerdictInput, TriageCardInput, UiOpenInput, UiOpenResult, VideoExportFinish, ListedPrompt, ResearchDocType, ResearchHandoffTo, PromptAnswerInput, PromptAnswerOutcome, CommandListing, IpcResult, OideCommandsInput, OideInvokeInput } from '@oide/protocol';
 
 /**
  * Types shared with @oide/agent-core. They are declared here structurally (no dependency on
@@ -483,6 +483,20 @@ export interface OrchestratorAgentsBackend {
   read(ctx: ArtifactContext, input: { agentId: string; last: number }): OrchestratorAgentView | Promise<OrchestratorAgentView>;
 }
 
+/**
+ * Implemented in main (`services/orchestrator-commands.ts`): parity with the person (ADR 0059). `oide_commands` lists
+ * the IPC `Commands` registry; `oide_invoke` runs one command through the same router the window uses, after the
+ * countdown for a command in `CONFIRM_COMMANDS`. Only the orchestrator is offered the tools; main checks it again.
+ */
+export interface OrchestratorCommandsBackend {
+  /** True for a live agent with `AgentSpec.kind: 'orchestrator'`: only then are the tools offered and run. */
+  isOrchestrator(agentId: string): boolean;
+  /** The areas and their command names, or the matching commands with description and input schema. */
+  list(ctx: ArtifactContext, input: OideCommandsInput): CommandListing | Promise<CommandListing>;
+  /** The router's own answer (`{ ok, value }` or `{ ok: false, error }`); refusals and a cancelled countdown are `ok: false`. */
+  invoke(ctx: ArtifactContext, input: OideInvokeInput, signal?: AbortSignal): Promise<IpcResult<unknown>>;
+}
+
 export interface OideMcpServerOptions {
   /** `<app-data>`; mcp.json files go to `<app-data>/agents/<id>/mcp.json`. */
   appDataDir: string;
@@ -502,6 +516,8 @@ export interface OideMcpServerOptions {
   research?: ResearchBackend;
   /** The orchestrator's agent tools (ADR 0059): `artifact_agent_start`, `agent_send`, `agent_read`; orchestrator only. */
   orchestratorAgents?: OrchestratorAgentsBackend;
+  /** Parity with the person (ADR 0059): `oide_commands` and `oide_invoke`; orchestrator only. */
+  orchestratorCommands?: OrchestratorCommandsBackend;
   /** The orchestrator (ADR 0059): `ui_open`, offered only to the orchestrator agent. */
   orchestrator?: OrchestratorBackend;
   onArtifactUse?: (use: ArtifactUse) => void;

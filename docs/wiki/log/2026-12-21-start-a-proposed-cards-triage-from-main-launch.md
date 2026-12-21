@@ -1,4 +1,5 @@
 ## [2026-12-21] build | Start a proposed-cards triage from main: launch, round record, op check and IPC
+
 Main can now start a triage round on a board's proposed cards: `artifacts.triageProposed { id, projectId? }`
 (Zod-validated, the person's own: no MCP tool or extension API names it) runs
 `ArtifactAgentService.triageProposed`, which takes the cards in the plan column as the round, records it as
