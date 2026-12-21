@@ -5,7 +5,10 @@ import {
   DEFAULT_VIDEO_VOICE,
   ORCHESTRATOR_CONFIRM_SECONDS,
   ORCHESTRATOR_REALTIME_LABELS,
+  ORCHESTRATOR_STT_MODELS,
   OrchestratorSettings,
+  STT_MODELS,
+  formatModelSize,
   type AgentProvider,
   type CliModel,
   type Effort,
@@ -75,12 +78,13 @@ const VOICE_MODES: ReadonlyArray<{ value: OrchestratorVoiceMode; label: string; 
   { value: 'gemini-live', label: ORCHESTRATOR_REALTIME_LABELS['gemini-live'], desc: 'The fastest conversation, on your own Gemini API key.' },
 ];
 
-/** The on-device speech-to-text models with their download sizes (the encoder, decoder and tokens files). */
-export const STT_CHOICES: ReadonlyArray<{ value: OrchestratorSttModel; label: string; size: string }> = [
-  { value: 'whisper-tiny', label: 'Tiny: fastest', size: '104 MB' },
-  { value: 'whisper-base', label: 'Base: balanced', size: '161 MB' },
-  { value: 'whisper-small', label: 'Small: most accurate', size: '375 MB' },
-];
+/** The on-device speech-to-text models, smallest first, with their download sizes (`STT_MODELS`, voice-in). */
+const STT_HINT: Record<OrchestratorSttModel, string> = { 'whisper-tiny': 'fastest', 'whisper-base': 'balanced', 'whisper-small': 'most accurate' };
+export const STT_CHOICES: ReadonlyArray<{ value: OrchestratorSttModel; label: string; size: string }> = ORCHESTRATOR_STT_MODELS.map((id) => ({
+  value: id,
+  label: `${STT_MODELS[id].label}: ${STT_HINT[id]}`,
+  size: formatModelSize(STT_MODELS[id].bytes),
+}));
 
 const isCloud = (m: OrchestratorVoiceMode): m is OrchestratorRealtimeProvider => m !== 'local';
 
@@ -207,7 +211,7 @@ export function OrchestratorSection({ settings }: { settings: Settings }) {
 
       <Sec>Listening</Sec>
       <PushToTalkRow value={o.pushToTalk} />
-      <Row title="Wake word" desc="Say “Hey oIDE” to start listening, without pressing a key. It is heard on this computer only.">
+      <Row title="Wake word" desc="Say “Hey oIDE” to start listening, without pressing a key. With voice on this computer only; it is heard there and nowhere else.">
         {({ titleId, descId }) => <Toggle aria-labelledby={titleId} aria-describedby={descId} checked={o.wakeWord} onChange={(v) => void save({ wakeWord: v })} />}
       </Row>
       <MicrophoneRow value={o.microphoneId} />
@@ -427,7 +431,7 @@ function PushToTalkRow({ value }: { value: string }) {
   const mac = keymap.mac;
   const [recording, setRecording] = useState<{ combo?: string } | null>(null);
   return (
-    <Row title="Push to talk" desc="Hold to talk, let go to send; tap to start and tap again to stop. Works while the oIDE window is focused.">
+    <Row title="Push to talk" desc="In oIDE, hold it to talk and let go to send, or tap it to start and again to stop. From another app, each press starts or stops listening.">
       {({ titleId }) =>
         recording ? (
           <ComboRecorder
