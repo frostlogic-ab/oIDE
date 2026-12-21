@@ -15,6 +15,7 @@ import { findFolderHolders, type FindHoldersOptions, type HolderResult } from '.
 import { redactSecretReads } from '../reliability/redact.js';
 import { confirmNative, safeDialogText } from '../security/confirm.js';
 import { AgentsService } from './agents.js';
+import { OrchestratorService } from './orchestrator.js';
 import { designRulesRef } from './design-rules.js';
 import { runAgentSetup } from './agent-setup.js';
 import { AgentStarterService } from './agent-starter.js';
@@ -162,6 +163,8 @@ export interface Services {
   whatsNew: WhatsNewService;
   /** Paths that always need a person: checked at each submit_for_review (ADR 0035). */
   humanPaths: HumanPathsService;
+  /** The orchestrator (ADR 0059): one long-lived agent the person talks to; no Max running slot. */
+  orchestrator: OrchestratorService;
   /** The oIDE MCP server's loopback port, or undefined when it could not start. */
   mcpPort(): number | undefined;
   /** Paths the user picked in a native dialog (only these may be imported / loaded as extensions). */
@@ -1405,6 +1408,20 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
   agents.supervisor.on('archived', (s) => overlapNotices.forget(s.id));
   agents.supervisor.on('removed', (id) => agentMessages.forget(id));
   agents.supervisor.on('archived', (s) => agentMessages.forget(s.id));
+  // The orchestrator (ADR 0059): one long-lived conversation main owns, filed under the most recently opened project.
+  const orchestrator = new OrchestratorService({
+    supervisor: agents.supervisor,
+    spawn: (spec) => agents.spawnOrchestrator(spec),
+    settings: () => settings.get(),
+    homeProject: () => projects.list()[0]?.id,
+    emit: (e) => ctx.emit('orchestrator.event', e),
+    track: (name, props) => void ctx.telemetry?.service.track(name, props as never),
+    log: (m, d) => ctx.log.warn('[orchestrator]', m, d ?? ''),
+  });
+  agents.supervisor.on('summary', (s) => orchestrator.onSummary(s));
+  agents.supervisor.on('event', (e) => orchestrator.onEvent(e));
+  agents.supervisor.on('removed', (id) => orchestrator.forget(id));
+  agents.supervisor.on('archived', (s) => orchestrator.forget(s.id));
   overlapNotices.start();
   // Landed work reaches working agents: when the branch they land on moves (a local merge, or a fetch that finds
   // origin/<base> moved), the running agents whose files it touches are told to merge it in now (same setting).
@@ -2470,6 +2487,8 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
   localLanding.start();
   // Times that passed while oIDE was closed are missed (never caught up).
   void schedules.start();
+  // Settings › Orchestrator on: its conversation comes back (the CLI resumes the same session). Desktop only.
+  if (settings.get().orchestrator.enabled && !platform.web) void orchestrator.start().catch((err) => ctx.log.warn('orchestrator start failed', err));
   void cli.ensure().catch((err) => ctx.log.warn('CLI detection failed', err));
   void agy.ensure().catch((err) => ctx.log.warn('Antigravity CLI detection failed', err));
   void codex.ensure().catch((err) => ctx.log.warn('Codex CLI detection failed', err));
@@ -2517,6 +2536,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     artifactNetwork,
     previewDrafts,
     humanPaths,
+    orchestrator,
     cleanup: cleanupScheduler,
     ...(findHolders ? { findHolders } : {}),
     mcpPort: () => mcpPort,
@@ -2574,6 +2594,8 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
       reviewer.dispose();
       overlapNotices.dispose();
       landedNotices.dispose();
+      // Before agents stop: their exits at quit are not crashes to restart.
+      orchestrator.dispose();
       // No new board moves; the ones queued (a merge just before quit) are written before the store closes.
       boardFollow.dispose();
       await Promise.race([boardFollow.idle(), new Promise((r) => setTimeout(r, 5_000).unref?.())]);

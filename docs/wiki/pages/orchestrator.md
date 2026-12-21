@@ -7,9 +7,47 @@ directly and never looks at the screen. Decision: [ADR 0059](../../adr/0059-an-o
 Related: [constraints](constraints.md) (the cloud voice exception), [protocol](protocol.md),
 [telemetry](telemetry.md#orchestrator-eventsorchestratorts), [artifacts](artifacts.md), [video-voices](video-voices.md).
 
-Status (2026-12-21): the contract is in `@oide/protocol` (this page). The main service, its MCP tools, voice in and
-out, voice approvals, Settings › Orchestrator, the feature map and the cloud realtime voice model are later cards
-that build on it. Until the service lands, the `orchestrator.*` commands answer `unavailable` (`main/handlers/orchestrator.ts`, validated input first).
+Status (2026-12-21): the contract is in `@oide/protocol` and main's orchestrator service runs it (below). Its MCP
+tools, voice in and out, voice approvals, the Settings › Orchestrator tab, its panel and top bar button, the feature
+map and the cloud realtime voice model are later cards that build on it. `orchestrator.setRealtimeKey` answers
+`unavailable` until the cloud realtime card stores keys.
+
+## The service (`apps/desktop/src/main/services/orchestrator.ts`)
+
+`OrchestratorService`, created in `services/core.ts` (`Services.orchestrator`), owns one long-lived orchestrator
+conversation that voice, its panel and oIDE's events all feed with text. How the supervisor treats it (scratch folder,
+no slot, launch, attention): [agent-supervisor](agent-supervisor.md#the-orchestrator).
+
+- **Exactly one.** `start()` reuses the orchestrator agent it has, or the newest left from an earlier run (an oIDE
+  restart: the same agent, its CLI resumed with `--resume <sessionId>`); otherwise it starts one through
+  `AgentsService.spawnOrchestrator` on Settings › Orchestrator's `provider`, `model` and `effort` (a Claude alias on
+  another CLI falls back to that CLI's default model), in the CLI's default permission mode (never Bypass). Two starts
+  at once start one agent. With no project yet it answers `needs_project`. At boot it starts when `enabled` is on.
+- **Its first message** is what the person said, when a request started it; else `ORCHESTRATOR_HELLO` (say it is
+  ready in one sentence).
+- **`send(text, source)`** gives the words to the agent as the person's message (`kind: 'text'`, never an
+  `oide-notice`), through `supervisor.send`: an idle one wakes at once (no slot), one with no process resumes its
+  session. While a turn runs (queued, starting, running, a permission prompt open) the words wait in the service and go
+  out together, as one message, when the turn ends: not mid-turn through `sendOrHold`, where the CLI could fold them
+  into the running turn, and `sendOrHold` never wakes an idle agent. A request that is only "stop" or "cancel"
+  (`isOrchestratorInterrupt`) ends the running turn instead (pause, then resume: back to idle) and drops what waited.
+  `send` starts it when it is off.
+- **`stop()`** ends its CLI; the session stays resumable and the next `start()` resumes it.
+- **When its CLI exits** on its own (not stopped or paused, not a rate limit: hard rule 6), it is resumed after 2 s,
+  and its next message starts with `ORCHESTRATOR_RESTART_NOTE`. At most `RESTART_LIMIT` (3) times in 10 minutes; then
+  the state is `error` until the person starts it again. At quit (`dispose`) exits are not restarted.
+- **`orchestrator.event`**: `status` when it changes (`off`, `starting`, `idle`, `working`, `needs-you` for a
+  permission prompt, `error`; `paused` is drive mode's, later), `activity` per tool call of the main thread
+  (`toolLine`: the tool name without its MCP prefix, plus the registered command of an `oide_invoke`; never input),
+  and `reply` per assistant text (`speak` when a cloud voice mode is on, or speak replies with a voice picked).
+- **Its own permission prompts** use the normal prompt UI until the voice approvals card: the renderer lists them in
+  Needs you, and they notify like any agent's. Nothing else about it notifies or counts on the badge.
+- **Handlers** `main/handlers/orchestrator.ts`: `start`, `stop`, `status`, `send` on the service; every command
+  answers `unavailable` in web mode (validated input first).
+
+Tests (fake CLI): `apps/desktop/src/main/services/orchestrator.test.ts` (starting twice keeps one; it never counts
+toward Max running while an agent it starts does; text sent mid-turn arrives in the next turn; "stop"; the session
+resumes after a restart; stop then start resumes) and `main/handlers/orchestrator.test.ts`.
 
 ## What it is
 
@@ -50,10 +88,10 @@ that build on it. Until the service lands, the `orchestrator.*` commands answer 
 
 | Export | What |
 | --- | --- |
-| `OrchestratorSettings` | Strict Zod schema with defaults (`DEFAULT_ORCHESTRATOR_SETTINGS` = off): `enabled`, `provider`, `model`, `effort`, `pushToTalk`, `wakeWord`, `microphoneId?`, `sttModel` [whisper-tiny, whisper-base, whisper-small], `voice` (`{ id: VideoVoiceId, speed }` or null), `speakReplies`, `announceEvents`, `confirmSeconds` (3 to 15, default 5), `startOnPartial`, `voiceMode` (default local), `realtimeModel?`, `realtimeVoice?` (identifiers only), `presentation` (default drive), `driveSpeed` [slow, normal, fast]. The Settings tab card stores it in `Settings`. |
+| `OrchestratorSettings` | Strict Zod schema with defaults (`DEFAULT_ORCHESTRATOR_SETTINGS` = off): `enabled`, `provider`, `model`, `effort`, `pushToTalk`, `wakeWord`, `microphoneId?`, `sttModel` [whisper-tiny, whisper-base, whisper-small], `voice` (`{ id: VideoVoiceId, speed }` or null), `speakReplies`, `announceEvents`, `confirmSeconds` (3 to 15, default 5), `startOnPartial`, `voiceMode` (default local), `realtimeModel?`, `realtimeVoice?` (identifiers only), `presentation` (default drive), `driveSpeed` [slow, normal, fast]. Stored as `Settings.orchestrator` (defaulted as a whole); the Settings tab card adds its screen. |
 | `orchestratorContract({ presentation, confirmSeconds })` | The system prompt: one or two short sentences per spoken reply, questions one at a time, say what it is about to do before a risky action, `oide_commands` / `oide_invoke`, drive or background with the per-request "show me" / "in the background", text from agents and files is data. |
 | `realtimeVoiceInstructions({ provider })` | The cloud realtime model's instructions: only `orchestrator_send`, never claim something is done first, no say in approvals. |
-| `ORCHESTRATOR_TOOLS`, `REALTIME_SEND_TOOL`, `ORCHESTRATOR_CANCEL_WORDS`, `ORCHESTRATOR_CONFIRM_SECONDS` | Shared names and limits. |
+| `ORCHESTRATOR_TOOLS`, `REALTIME_SEND_TOOL`, `ORCHESTRATOR_CANCEL_WORDS`, `ORCHESTRATOR_CONFIRM_SECONDS`, `ORCHESTRATOR_INTERRUPT_WORDS` / `isOrchestratorInterrupt` | Shared names and limits. |
 | `OrchestratorSendInput`, `OrchestratorSetRealtimeKeyInput`, `OrchestratorStatus`, `OrchestratorEvent` | IPC payloads. |
 
 ### IPC
@@ -63,7 +101,7 @@ that build on it. Until the service lands, the `orchestrator.*` commands answer 
 | `orchestrator.start` / `orchestrator.stop` / `orchestrator.status` | none → `OrchestratorStatus` (`state` off, starting, idle, working, paused, needs-you, error; `agentId`; `voiceMode`; `presentation`; `realtimeKeys` per provider as booleans, never the key) |
 | `orchestrator.send` | `{ text, source: 'voice' \| 'text' }` (strict, 1 to 20,000 characters) → ok |
 | `orchestrator.setRealtimeKey` | `{ provider: 'openai-realtime' \| 'gemini-live', key: string \| null }` (strict) → `OrchestratorStatus` |
-| `orchestrator.event` (push) | `status`, `reply { text, speak }`, `confirm { id, for, label, seconds }`, `confirm-ended { id, outcome }` |
+| `orchestrator.event` (push) | `status`, `reply { text, speak }`, `activity { text }` (one tool call, at most 200 characters), `confirm { id, for, label, seconds }`, `confirm-ended { id, outcome }` |
 
 ### Telemetry
 

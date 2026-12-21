@@ -433,6 +433,11 @@ export class AgentsService {
     return join(this.o.ctx.userDataDir, 'artifact-agents');
   }
 
+  /** `<userData>/orchestrator`: the orchestrator's scratch folders (ADR 0059), one per orchestrator agent, never a repo. */
+  get orchestratorRoot(): string {
+    return join(this.o.ctx.userDataDir, 'orchestrator');
+  }
+
   private artifactAgentFolder(agentId: string): string {
     const safe = agentId.replace(/[^A-Za-z0-9_-]/g, '_').slice(0, 100) || 'agent';
     return join(this.artifactAgentsRoot, safe);
@@ -455,6 +460,12 @@ export class AgentsService {
     const { o } = this;
     return {
       create: async ({ agentId, slug, spec }) => {
+        if (spec.kind === 'orchestrator') {
+          // The orchestrator (ADR 0059) works in an empty folder of its own, `<userData>/orchestrator/<agentId>`.
+          const path = join(this.orchestratorRoot, agentId.replace(/[^A-Za-z0-9_-]/g, '_').slice(0, 100) || 'agent');
+          await mkdir(path, { recursive: true });
+          return { path };
+        }
         const p = o.projects.require(spec.projectId);
         if (spec.workIn === 'artifact-folder') {
           // An artifact agent edits its artifact over MCP: it gets an empty folder of its own, never a repo.
@@ -521,7 +532,8 @@ export class AgentsService {
         return r;
       },
       remove: async ({ agentId, path, projectId, branch, deleteBranch }) => {
-        if (isInside(this.artifactAgentsRoot, path) && !samePath(path, this.artifactAgentsRoot)) {
+        const scratch = [this.artifactAgentsRoot, this.orchestratorRoot].some((root) => isInside(root, path) && !samePath(path, root));
+        if (scratch) {
           await rm(path, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
           o.ctx.roots.remove(path);
           return true;
@@ -1097,7 +1109,9 @@ export class AgentsService {
     const verifying = (a: AgentSummary) => a.verification?.state === 'checking' || a.verification?.state === 'reviewing';
     // Its check run waits until a person accepts the project's changed list.
     const listHeld = (a: AgentSummary) => a.checksRun?.state === 'queued' && a.checksRun.waiting === 'accept';
+    // The orchestrator (ADR 0059) waits for the person between every reply: only its permission prompts count.
     const waits = (a: AgentSummary) =>
+      a.kind === 'orchestrator' ? a.status === 'needs-permission' :
       AgentsService.WAITS_ON_USER.has(a.status) ||
       isOverBudget(a) ||
       waitsAfterAutoBlock(a) ||
@@ -1127,6 +1141,8 @@ export class AgentsService {
       if (!snoozed) this.o.platform.notify(title, body, onClick);
     };
     const focus = () => showAgentFromNotification(this.o.ctx, s);
+    // The orchestrator (ADR 0059) answers the person in its own panel: only its permission prompts notify.
+    if (s.kind === 'orchestrator' && s.status !== 'needs-permission') return;
     // Auto mode blocked an action and the agent ended its turn: it needs the person, like a permission prompt (same
     // setting), in place of "ready for review" or "has a question". Open goes to the agent (an artifact's Agent panel).
     if (autoBlock && s.autoBlocked) {
@@ -1278,6 +1294,23 @@ export class AgentsService {
       if (opts.throwaway) for (const a of out) this.o.pool?.markThrowaway(a.id);
       void this.extensions?.host?.activate('onAgentSpawn');
       return out;
+    } catch (err) {
+      if (err instanceof LaunchError) throw new IpcError(err.message, 'forbidden');
+      throw err;
+    }
+  }
+
+  /**
+   * Start the orchestrator (ADR 0059): only main's orchestrator service calls this (`assertSpawnPurpose` refuses
+   * `kind` on every other path). It takes no Max running slot (`takesRunningSlot`), so it starts at once.
+   */
+  async spawnOrchestrator(input: AgentSpecInput & { kind: 'orchestrator' }): Promise<AgentSummary> {
+    this.o.projects.require(input.projectId);
+    if (this.o.mcpReady && !this.o.mcpReady()) throw new IpcError(MCP_DOWN, 'unavailable');
+    try {
+      const [a] = await this.supervisor.spawn({ ...input, workIn: 'artifact-folder', attempts: 1 });
+      if (!a) throw new IpcError('The orchestrator could not be started.', 'internal');
+      return a;
     } catch (err) {
       if (err instanceof LaunchError) throw new IpcError(err.message, 'forbidden');
       throw err;
