@@ -30,6 +30,9 @@ import { latencyBucket, type LatencyBucket } from './voice-in.js';
 export type VoiceOutSource = 'say' | 'reply';
 export type VoiceOutLineOutcome = 'played' | 'stopped' | 'needs-model' | 'failed';
 
+/** What the person sees when a line fails; the engine's own reason goes to the log only. */
+export const VOICE_FAILED_MESSAGE = "The voice could not speak. Replies are still shown in the orchestrator's panel.";
+
 /** Why a line is not spoken (the `say` tool tells the orchestrator). */
 export type NotSpoken = 'no-voice' | 'cloud-voice' | 'unavailable' | 'needs-model';
 
@@ -74,6 +77,8 @@ export class VoiceOutService {
   /** Bumped by every stop: work for an older generation is dropped. */
   private gen = 0;
   private pumping = false;
+  /** The person was told that the voice fails: not again until a line has been synthesized to its end. */
+  private failureShown = false;
   private nextId = 1;
   private disposed = false;
   /** Bumped when a new turn starts (`turnStarted`): a reply held for the model is spoken only if none did. */
@@ -229,8 +234,9 @@ export class VoiceOutService {
           await this.speak(line, gen);
         } catch (err) {
           if (gen !== this.gen) continue;
-          this.d.log?.('voice line failed', (err as Error).message);
-          this.d.emit({ kind: 'error', message: `The voice could not speak: ${String((err as Error)?.message ?? err).slice(0, 400)}` });
+          this.d.log?.('voice line failed', (err as Error)?.message ?? err);
+          if (!this.failureShown) this.d.emit({ kind: 'error', message: VOICE_FAILED_MESSAGE });
+          this.failureShown = true;
           this.trackLine(line, 'failed');
         } finally {
           if (this.current === line) this.current = undefined;
@@ -259,6 +265,7 @@ export class VoiceOutService {
       }
       this.d.emit({ kind: 'audio', id: line.id, pcm: Buffer.from(floatToPcm16(out.samples)).toString('base64'), sampleRate: out.sampleRate, last });
     }
+    this.failureShown = false;
   }
 
   private trackLine(l: Line, outcome: VoiceOutLineOutcome): void {

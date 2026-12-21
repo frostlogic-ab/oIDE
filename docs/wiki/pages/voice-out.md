@@ -72,6 +72,14 @@ Measured 2026-12-21 on a laptop CPU (2 threads): "On it." in 0.8 s; a two-senten
 
 A stop drops every waiting line and the one being made; audio made after the stop is never sent.
 
+## When a line fails
+
+The pill says "The voice could not speak. Replies are still shown in the orchestrator's panel." with Dismiss: a fixed
+text (`VOICE_FAILED_MESSAGE`), never the engine's own. It is sent for the first failed line only; later failures stay
+quiet until a line has been synthesized to its end, and a failure after that is shown again. Every failed line is still
+logged with the engine's reason (`voice line failed`) and tracked (`voice_out_line`, outcome `failed`). A line that
+fails after a stop says and logs nothing.
+
 ## IPC
 
 | Command / event | Input → output |
@@ -93,7 +101,8 @@ Web mode: `voiceOut.status` says `available: false`; every other `voiceOut.*` an
   sentence by sentence; the voice, speed and accent; barge-in stops playback (the stop goes out, waiting lines are
   dropped, late audio is not sent); a line after a stop; a reply cut to two sentences; **`speakReplies` off speaks only
   `say` lines**; no voice or a cloud voice; the model offer; Markdown read as speech; the earcon; **a reply during the
-  Kokoro download is spoken when it ends, not after a newer turn or a stop**, with no offer meanwhile.
+  Kokoro download is spoken when it ends, not after a newer turn or a stop**, with no offer meanwhile; **lines that fail show one plain message**
+  (again only after a line that was spoken), each logged with the engine's reason and tracked; nothing after a stop.
 - `main/voice/voice-in.test.ts`: barge-in end to end: a recorded WAV streamed while it speaks stops its voice, and the
   utterance is still sent.
 - `main/services/orchestrator.test.ts` (fake CLI): the final reply of a person's turn is spoken (never the hello) and a
