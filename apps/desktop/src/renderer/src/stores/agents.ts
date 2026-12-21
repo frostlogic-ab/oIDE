@@ -180,9 +180,10 @@ export const useAgents = create<AgentsState>()((set, get) => ({
  * agent starts (`agents_start`) work in their own worktrees, carry no `artifactId` and stay on the Wall.
  * A video export session (`purpose: 'video-export'`, ADR 0052) is the exception: it carries its design's
  * `artifactId` but is a Wall session, replied to for every new take until the user archives it.
+ * The orchestrator (`kind: 'orchestrator'`, ADR 0059) is never on the Wall: it lives in its own panel.
  */
-export function onWall(a: Pick<AgentSummary, 'artifactId' | 'purpose'>): boolean {
-  return !isArtifactConversation(a);
+export function onWall(a: Pick<AgentSummary, 'artifactId' | 'purpose'> & { kind?: AgentSummary['kind'] }): boolean {
+  return a.kind !== 'orchestrator' && !isArtifactConversation(a);
 }
 
 /** The artifact whose Agent panel shows this agent, or undefined for a Wall agent (`onWall`). */
@@ -408,7 +409,18 @@ export function useAgentCounts(scope: Scope = 'all'): AgentCounts {
 
 export function useNeedsYou(scope: Scope = 'all'): AgentSummary[] {
   const agents = useAgentsInScope(scope);
-  return useMemo(() => agents.filter(isNeedsYou), [agents]);
+  const byId = useAgents((s) => s.byId);
+  const order = useAgents((s) => s.order);
+  // The orchestrator's own permission prompts (ADR 0059) use the normal prompt UI until its voice approvals exist.
+  return useMemo(() => [...agents.filter(isNeedsYou), ...orchestratorPrompts(byId, order)], [agents, byId, order]);
+}
+
+/** The orchestrator, while it waits on a permission prompt (it is not on the Wall, see `onWall`). */
+export function orchestratorPrompts(byId: Record<string, AgentSummary>, order: string[]): AgentSummary[] {
+  return order.flatMap((id) => {
+    const a = byId[id];
+    return a && a.kind === 'orchestrator' && !a.archived && a.status === 'needs-permission' ? [a] : [];
+  });
 }
 
 /**

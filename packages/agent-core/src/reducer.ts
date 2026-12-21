@@ -187,6 +187,8 @@ export interface NewSummaryInput {
   schedule?: string;
   /** A reviewer: the builder agent it reviews (ADR 0034). */
   reviewOf?: string;
+  /** What kind of agent oIDE runs for itself (ADR 0059): `orchestrator`. */
+  kind?: AgentSummary['kind'];
   effort?: Effort;
   now?: number;
 }
@@ -212,6 +214,7 @@ export function createSummary(input: NewSummaryInput): AgentSummary {
     ...(input.autopilot ? { autopilot: input.autopilot } : {}),
     ...(input.schedule ? { schedule: input.schedule } : {}),
     ...(input.reviewOf ? { reviewOf: input.reviewOf } : {}),
+    ...(input.kind ? { kind: input.kind } : {}),
     ...(input.effort ? { effort: input.effort } : {}),
     activity: [],
     contextUsed: 0,
