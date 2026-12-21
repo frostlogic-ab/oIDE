@@ -1,18 +1,19 @@
 import { describe, expect, it, vi } from 'vitest';
 import { DEFAULT_ORCHESTRATOR_SETTINGS, pcm16ToFloat, type OrchestratorSettings, type VoiceOutEvent } from '@oide/protocol';
 import type { KokoroPaths, Synthesizer } from './kokoro.js';
-import { VoiceOutService, type VoiceOutDeps } from './voice-out.js';
+import { VOICE_FAILED_MESSAGE, VoiceOutService, type VoiceOutDeps } from './voice-out.js';
 
 const PATHS: KokoroPaths = { model: 'm', voices: 'v', tokens: 't', lexicons: { us: 'us', gb: 'gb' }, dir: 'd' };
 
 /** A scripted Kokoro: each sentence becomes one sample per character (its text is kept to check the order). */
-function harness(opts: { settings?: Partial<OrchestratorSettings>; installed?: boolean; delays?: Record<string, number>; relay?: (text: string) => boolean; downloading?: () => Promise<void> | undefined; isInstalled?: () => boolean } = {}) {
+function harness(opts: { settings?: Partial<OrchestratorSettings>; installed?: boolean; delays?: Record<string, number>; relay?: (text: string) => boolean; downloading?: () => Promise<void> | undefined; isInstalled?: () => boolean; fails?: (text: string) => boolean } = {}) {
   let settings: OrchestratorSettings = { ...DEFAULT_ORCHESTRATOR_SETTINGS, enabled: true, ...opts.settings };
   const events: VoiceOutEvent[] = [];
   const spoken: Array<{ text: string; speaker: number; speed: number }> = [];
   const lines: Array<{ source: string; outcome: string }> = [];
   const stops: string[] = [];
   const loads: string[] = [];
+  const logs: Array<[string, unknown]> = [];
   /** Sentences whose synthesis waits for `release(text)`. */
   const held = new Map<string, () => void>();
   const synth: Synthesizer = {
@@ -20,6 +21,7 @@ function harness(opts: { settings?: Partial<OrchestratorSettings>; installed?: b
       spoken.push({ text, speaker, speed });
       if (opts.delays?.[text] === -1) await new Promise<void>((r) => held.set(text, r));
       else if (opts.delays?.[text]) await new Promise((r) => setTimeout(r, opts.delays![text]));
+      if (opts.fails?.(text)) throw new Error('TTS settlement failed');
       return { samples: new Float32Array(text.length).fill(0.25), sampleRate: 24_000 };
     },
   };
@@ -39,6 +41,7 @@ function harness(opts: { settings?: Partial<OrchestratorSettings>; installed?: b
     ...(opts.relay ? { relay: opts.relay } : {}),
     trackLine: (p) => lines.push(p),
     trackStop: (p) => stops.push(p.by),
+    log: (message, detail) => logs.push([message, detail]),
   };
   const service = new VoiceOutService(deps);
   const audio = () => events.filter((e): e is Extract<VoiceOutEvent, { kind: 'audio' }> => e.kind === 'audio');
@@ -49,7 +52,9 @@ function harness(opts: { settings?: Partial<OrchestratorSettings>; installed?: b
     lines,
     stops,
     loads,
+    logs,
     audio,
+    errors: () => events.filter((e) => e.kind === 'error'),
     release: (text: string) => held.get(text)?.(),
     set: (patch: Partial<OrchestratorSettings>) => (settings = { ...settings, ...patch }),
     /** Let the queue run. */
@@ -191,6 +196,48 @@ describe('VoiceOutService', () => {
     const h = harness();
     h.service.ack();
     expect(h.events).toEqual([{ kind: 'ack' }]);
+  });
+
+  describe('a line that fails', () => {
+    const LOGGED = ['voice line failed', 'TTS settlement failed'];
+
+    it('tells the person once, in plain words, while every failure is logged with its reason and tracked', async () => {
+      const h = harness({ fails: () => true });
+      for (const text of ['One.', 'Two.', 'Three.']) await h.service.say(text);
+      await h.settle();
+      expect(h.spoken.map((s) => s.text)).toEqual(['One.', 'Two.', 'Three.']);
+      expect(h.errors()).toEqual([{ kind: 'error', message: VOICE_FAILED_MESSAGE }]);
+      expect(VOICE_FAILED_MESSAGE).not.toContain('TTS settlement failed');
+      expect(h.logs).toEqual([LOGGED, LOGGED, LOGGED]);
+      expect(h.lines.map((l) => l.outcome)).toEqual(['failed', 'failed', 'failed']);
+    });
+
+    it('tells the person again when a line fails after one that was spoken', async () => {
+      const h = harness({ fails: (text) => text.startsWith('Bad') });
+      for (const text of ['Bad one.', 'Good.', 'Bad two.']) await h.service.say(text);
+      await h.settle();
+      expect(h.events.map((e) => e.kind)).toEqual(['error', 'audio', 'error']);
+    });
+
+    it('stays quiet when lines keep failing after their first sentence', async () => {
+      const h = harness({ fails: (text) => text.startsWith('Bad') });
+      await h.service.say('Good. Bad one.');
+      await h.service.say('Good. Bad two.');
+      await h.settle();
+      expect(h.events.map((e) => e.kind)).toEqual(['audio', 'error', 'audio']);
+    });
+
+    it.each(['barge-in', 'esc'] as const)('emits nothing when it fails after a stop (%s)', async (reason) => {
+      const h = harness({ delays: { 'Slow.': -1 }, fails: () => true });
+      await h.service.say('Slow.');
+      await vi.waitFor(() => expect(h.spoken).toHaveLength(1));
+      h.service.stop(reason);
+      h.release('Slow.');
+      await h.settle();
+      expect(h.events).toEqual([{ kind: 'stop', reason }]);
+      expect(h.logs).toEqual([]);
+      expect(h.lines.map((l) => l.outcome)).toEqual(['stopped']);
+    });
   });
 
   describe('a reply while the Kokoro model downloads (voice setup)', () => {
