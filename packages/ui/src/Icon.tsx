@@ -47,6 +47,16 @@ const P = {
       <path d="M18 10c0 4-6 3-12 7" />
     </>
   ),
+  /** Rail: Autopilot (extra): two stages, the way forward and the loop back. */
+  autopilot: (
+    <>
+      <rect x="3" y="3" width="8" height="6" rx="1.5" />
+      <rect x="13" y="15" width="8" height="6" rx="1.5" />
+      <path d="M7 9v8a1 1 0 0 0 1 1h5" />
+      <path d="M11 16l2 2-2 2" />
+      <path d="M17 15V7a1 1 0 0 0-1-1h-5" />
+    </>
+  ),
   /** Rail: Extension marketplace. */
   marketplace: (
     <>
