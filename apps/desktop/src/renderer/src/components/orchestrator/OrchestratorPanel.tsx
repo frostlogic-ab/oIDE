@@ -6,6 +6,8 @@
  * - The transcript: the person's lines, its replies, and each oIDE action as one short line linking to what it touched
  *   (routed as `ui_open` routes, `openUiRequest`). The person's words main holds while a turn runs (`status.waiting`)
  *   follow as their lines marked "waiting: read when the current step ends", until they went out.
+ * - Its own permission prompt or question, while one waits: answered here only (it has no tile), with no Always (it
+ *   belongs to no project) and no Allow / Deny keys (beside the Wall they answer the focused tile).
  * - A text box: the first message starts it when it is off (main's `orchestrator.send`).
  * - Stop interrupts the running turn, as does Esc twice.
  * - Show me / In the background: drive or background for the next request only.
@@ -22,6 +24,7 @@ import { trackOrchestratorPanel } from '../../lib/telemetry';
 import { transcriptLines, type TranscriptLine } from './transcript';
 import { PlanStepper } from './PlanStepper';
 import { VoiceSetupHost } from './VoiceSetupLine';
+import { PermissionPrompt } from '../../screens/Focus/components/PermissionPrompt';
 import { useRealtimeVoice } from '../../lib/voice/realtimeVoice';
 
 /** Events of its transcript loaded when the panel opens (newest). */
@@ -59,6 +62,7 @@ export function OrchestratorPanel({ variant }: { variant: 'popover' | 'sidebar' 
   const agentId = useAgents((s) => orchestratorAgentId(status, s.byId, s.order));
   useAgentHistory(agentId, HISTORY_LIMIT);
   const events = useAgents((s) => (agentId ? (s.events[agentId] ?? EMPTY) : EMPTY));
+  const pending = useAgents((s) => (agentId ? s.byId[agentId]?.pendingPermission : undefined));
   const lines = useMemo(() => transcriptLines(events), [events]);
   const busy = orchestratorBusy(status);
   const waiting = status?.waiting ?? EMPTY;
@@ -79,7 +83,7 @@ export function OrchestratorPanel({ variant }: { variant: 'popover' | 'sidebar' 
   useLayoutEffect(() => {
     const el = listRef.current;
     if (el) el.scrollTop = el.scrollHeight;
-  }, [lines.length, waiting.length]);
+  }, [lines.length, waiting.length, pending?.requestId]);
 
   const send = async () => {
     if (sending || !draft.trim()) return;
@@ -169,9 +173,16 @@ export function OrchestratorPanel({ variant }: { variant: 'popover' | 'sidebar' 
         )}
       </ol>
 
+      {agentId && pending && (
+        // A container, so the prompt stacks its buttons under the text at this width; a long one scrolls in place.
+        <div className="@container min-h-[120px] max-h-[55%] overflow-y-auto border-t border-line p-3">
+          <PermissionPrompt agentId={agentId} request={pending} projectName="" shortcuts={false} always={false} />
+        </div>
+      )}
+
       <div className="shrink-0 border-t border-line p-3 flex flex-col gap-2">
-        {/* Turned on (or started by the first message): the one voice setup offer, its progress and "Voice is ready". */}
-        <VoiceSetupHost offer={state !== 'off'} />
+        {/* Turned on (or started by the first message): the one voice setup offer (not while a prompt waits: it needs the room), its progress and "Voice is ready". */}
+        <VoiceSetupHost offer={state !== 'off' && !pending} />
         <div className="flex items-center gap-2">
           <SegmentedControl
             label="Next request"

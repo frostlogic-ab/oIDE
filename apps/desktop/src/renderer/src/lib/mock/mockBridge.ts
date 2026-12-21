@@ -34,7 +34,7 @@ import { libraryHandlers, mockTriage, seedLibrarySettings } from './library';
 import { createScmHandlers } from './scm';
 import { mockSubscriptionUsage, mockUsageStats } from './usage';
 import { seedAgents, seedArchived, seedArtifactConversations, seedLiveArtifactConversations, seedProjects, seedVideoEvents, seedVideoSessions, wallHandlers, wallMockMode } from './wall';
-import { orchestratorMockPlans, orchestratorMockState, orchestratorMockStatus, seedOrchestrator } from './orchestrator';
+import { MOCK_ORCHESTRATOR_ID, orchestratorMockPlans, orchestratorMockState, orchestratorMockStatus, seedOrchestrator } from './orchestrator';
 import { voiceSetupMock } from './voiceSetup';
 
 type Listener = (payload: unknown) => void;
@@ -336,6 +336,7 @@ export function createMockBridge(opts: MockBridgeOptions = {}): OideBridge & { e
       }
       const subagents = a.subagents.map((s) => (s.id === a.pendingPermission?.subagentId ? { ...s, status: answer.behavior === 'allow' ? ('running' as const) : ('error' as const) } : s));
       updateAgent(agentId, { pendingPermission: undefined, status: 'running', subagents });
+      if (agentId === MOCK_ORCHESTRATOR_ID) emit('orchestrator.event', { kind: 'status', status: { ...orchestratorMockStatus('working'), realtimeKeys: { ...realtimeKeys } } });
       emit('notify', { level: 'info', message: answer.behavior === 'allow' ? 'Allowed. The agent continues.' : 'Denied.', agentId });
       return { ok: true as const };
     },

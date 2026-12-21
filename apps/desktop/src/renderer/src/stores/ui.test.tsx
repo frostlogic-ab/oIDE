@@ -117,6 +117,26 @@ describe('needs-permission toasts only when the prompt is not on screen', () => 
   });
 });
 
+describe("needs-permission toasts of the orchestrator (ADR 0059: its panel is the only place its prompt shows)", () => {
+  it('promptOnScreen: only its open or pinned panel shows the prompt, whatever the screen', async () => {
+    const { promptOnScreen } = await import('./ui');
+    for (const route of [{ screen: 'wall', params: {} }, { screen: 'focus', params: { agentId: 'o1' } }, { screen: 'settings', params: {} }]) {
+      expect(promptOnScreen('o1', { route, scope: 'all', projectId: 'p1', orchestratorPanel: false }), route.screen).toBe(false);
+      expect(promptOnScreen('o1', { route, scope: 'all', projectId: 'p1', orchestratorPanel: true }), route.screen).toBe(true);
+    }
+  });
+
+  it('dismissPromptToasts drops only that agent’s prompt toast', async () => {
+    const { dismissPromptToasts } = await import('./ui');
+    const push = (agentId: string, kind: 'needs-permission' | 'has-question') => useUi.getState().pushToast({ level: 'warning', message: `${agentId} ${kind}`, agentId, kind });
+    push('o1', 'needs-permission');
+    push('a1', 'needs-permission');
+    push('o1', 'has-question');
+    dismissPromptToasts('o1');
+    expect(messages()).toEqual(['a1 needs-permission', 'o1 has-question']);
+  });
+});
+
 describe('ready-for-review toasts of artifact agents', () => {
   it('artifactReportOnScreen: only the open view of that artifact shows the report already', async () => {
     const { artifactReportOnScreen } = await import('./ui');
