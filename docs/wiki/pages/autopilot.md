@@ -663,6 +663,39 @@ card gets one comment, "Needs a person: touches .github/workflows/ci.yml".
 The Playwright e2e `apps/desktop/e2e/autopilot-line.spec.ts` walks the happy path through the real UI
 (board → Wall → Review → board) with a local merge, since e2e has no fake `gh`.
 
+## The line as a graph
+
+`packages/protocol/src/autopilot-line.ts` (pure, no I/O) is the one definition of the line that the Autopilot screen
+draws and edits and that main counts past runs against.
+
+**Stages** (`LINE_NODES`, the Zod enum `LineNode`): `approved` (a person approved the card), `dispatch` (the
+governor: slot, plan usage, pace, daily cap, review limit), `setup` (worktree and setup), `build` (the builder
+agent), `checks` and `review` (the verification gate, drawn as one Gate group), `needs_you` (handed over, paths that
+need a person, over budget), `verified` (a milestone), `landing`, `shipped` and `closed` (discarded, or archived
+without a merge).
+
+**Edges** (`LINE_EDGES`, id `<from>-<to>`): `flow` approved → dispatch → setup → build → checks → review → verified
+→ landing → shipped, plus checks → verified while the reviewer is off; `send_back` checks → build and review → build;
+`hand_over` checks → needs_you and review → needs_you; `feedback` needs_you → build; `retry` landing → build
+(conflicts or a failed landing re-check); `close` needs_you → closed and landing → closed.
+
+**What the settings change** (`lineGraph(settings, { projectId?, checksCount?, humanPathsCount? })`):
+
+| Setting | Effect on the graph |
+| --- | --- |
+| `agents.verification.reviewer` (off by default) | off: `review` is off and checks → verified is drawn; on: checks → review → verified, run by "Reviewer agent · <CLI>" (`reviewingCli`, the CLI the readiness panel names) |
+| `agents.verification.checks` | off: `checks` is off; work passes it by on its flow edges, it sends nothing back and hands nothing over |
+| `agents.verification.maxRounds` | both send-back edges read "at most N rounds" |
+| `agents.autopilot` | dispatch chips: usage ceiling %, starts per day, review limit, gate reserve |
+| `spawn.defaultProvider`, `techniques` (on by default), `agents.autopilot.maxTokens`/`maxHours` | build chips and "Builder agent · <CLI>" |
+| `landingModeOf(settings, projectId)` | the landing chip (Manual, Pull request, Merge into main; "Per project" with no project); Manual is run by You, the others by oIDE |
+
+**Where a live agent is** (`lineNodeOf(summary)`): queued for a slot → dispatch; starting → setup; running, asking
+or fixing a send-back → build; the gate checking (or held because main fails the same checks) → checks; reviewing →
+review; the gate failed, needs a person, checks that did not run, an error or over budget → needs_you; Verified,
+waiting to land or in the landing queue → landing. Undefined for reviewers, artifact agents, agents in the project
+folder and archived agents.
+
 ## Tests
 
 `apps/desktop/src/main/services/autopilot.test.ts` (fake clock and timers, fakes for the supervisor,

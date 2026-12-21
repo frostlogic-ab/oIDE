@@ -7,7 +7,7 @@
  * Optional stations (the reviewer, landing, merge) that are off read "off: you … by hand" and count as
  * ready: off is a choice, not a fault.
  */
-import { AGENT_PROVIDER_LABELS, BUILTIN_HUMAN_PATHS, DEFAULT_ACCOUNT, MAIN_CI_REASON_TEXT, accountKeys, acceptanceCriteria, fixMainOn, landingModeOf, poolMemberKey, poolMembers, readyWorktreesText, resolveRoles, reviewerCandidates, spawnDefaultMember, type AgentProvider, type CommandOutput, type KanbanBoard, type ReadyWorktrees, type ReviewerCli, type Settings } from '@oide/protocol';
+import { AGENT_PROVIDER_LABELS, BUILTIN_HUMAN_PATHS, DEFAULT_ACCOUNT, MAIN_CI_REASON_TEXT, accountKeys, acceptanceCriteria, fixMainOn, landingModeOf, poolMemberKey, poolMembers, readyWorktreesText, resolveRoles, reviewingCli, spawnDefaultMember, type CommandOutput, type KanbanBoard, type ReadyWorktrees, type Settings } from '@oide/protocol';
 import { plural, setupDuration } from '../../../lib/format';
 import { slowCheckHint } from '../../Review/checks';
 import { PICK_LABELS, candidateName, describeMembers, listing, pct, poolCandidates, poolFound, type PoolCandidate, type PoolInfo } from '../../../lib/autopilotPool';
@@ -72,14 +72,6 @@ export interface ReadinessInput {
   pool?: PoolInfo | undefined;
   /** Warm worktrees: how many wait for the next agents, and whether one is being prepared. */
   readyWorktrees?: ReadyWorktrees | null;
-}
-
-/**
- * The CLI that would review an Autopilot agent's work (it starts on Spawn's default CLI), if it can run. Mirrors main's
- * `wantedReviewerCli`: `other` is the first other CLI in the preference order.
- */
-export function reviewingCli(setting: ReviewerCli | undefined, builder: AgentProvider, order?: readonly AgentProvider[]): AgentProvider {
-  return reviewerCandidates(setting, builder, order)[0] ?? builder;
 }
 
 const loading = (id: StationId, name: string): Station => ({ id, name, state: 'loading', text: 'Reading…' });
