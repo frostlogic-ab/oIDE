@@ -68,6 +68,7 @@ import {
 } from './selection';
 import { PlanBuildSection, usePlanBuild } from './PlanBuild';
 import { ResearchHandoffSection, useResearchHandoff } from './Research/handoff';
+import { ResearchBadge, ResearchQuestion } from './Research/ResearchRecord';
 import { useArtifactsView } from './viewStore';
 import { OnceTip } from '../../components/OnceTip';
 import {
@@ -81,6 +82,8 @@ import {
   filterArtifacts,
   isArtifactSort,
   kindCounts,
+  kindLabelOf,
+  isResearch,
   relativeTime,
   retrievalLine,
   sortArtifacts,
@@ -1076,6 +1079,7 @@ export default function ArtifactsScreen() {
                       <div className="flex flex-col gap-[3px] px-3 py-2.5 w-full box-border">
                         <span className="flex items-center gap-1.5 min-w-0">
                           <span className="font-semibold truncate" title={a.title}>{a.title}</span>
+                          {isResearch(a) && <ResearchBadge />}
                           {marks.has(a.id) && <AgentMark mark={marks.get(a.id)!} />}
                           {hasDraft.has(a.id) && <Badge tone="warn">Unsaved</Badge>}
                         </span>
@@ -1130,6 +1134,12 @@ export default function ArtifactsScreen() {
           onReplaced={created}
           onRename={() => setDialog('rename')}
           onDelete={() => setDialog('delete')}
+          artifactTitle={(id) => list?.find((x) => x.id === id)?.title}
+          onOpenArtifact={(id) => {
+            // Opened in its own folder, as Show in folder would.
+            setOpenAs(null);
+            navigate('artifacts', { artifactId: id, open: true, ...(placement[id] ? { folderId: placement[id] } : {}) });
+          }}
         />
       )}
       {actionDialogs}
@@ -1305,6 +1315,10 @@ interface DetailPaneProps {
   onReplaced: (meta: ArtifactMeta) => void;
   onRename: () => void;
   onDelete: () => void;
+  /** Another artifact's title, while it exists (a research record's Started from). */
+  artifactTitle: (id: string) => string | undefined;
+  /** Open another artifact (a research record's Started from). */
+  onOpenArtifact: (id: string) => void;
 }
 
 function DetailPane({ detail, selected, ...rest }: DetailPaneProps) {
@@ -1318,7 +1332,7 @@ function DetailPane({ detail, selected, ...rest }: DetailPaneProps) {
   return <DetailContent detail={detail} {...rest} />;
 }
 
-function DetailContent({ detail, projectName, agentTitle, agentStatus, onOpen, onRestored, onMeta, onReplaced, onRename, onDelete }: Omit<DetailPaneProps, 'detail' | 'selected'> & { detail: Detail }) {
+function DetailContent({ detail, projectName, agentTitle, agentStatus, onOpen, onRestored, onMeta, onReplaced, onRename, onDelete, artifactTitle, onOpenArtifact }: Omit<DetailPaneProps, 'detail' | 'selected'> & { detail: Detail }) {
   const [viewing, setViewing] = useState<{ version: number; content: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const giveRef = useRef<HTMLAnchorElement>(null);
@@ -1327,6 +1341,10 @@ function DetailContent({ detail, projectName, agentTitle, agentStatus, onOpen, o
   const retrieval = useRetrieval(meta, onMeta);
   const planBuild = usePlanBuild(meta);
   const handoff = useResearchHandoff(meta);
+  // The artifact the research was started on, while it exists.
+  const fromId = meta.research?.from;
+  const fromTitle = fromId ? artifactTitle(fromId) : undefined;
+  const researchFrom = fromId && fromTitle !== undefined ? { id: fromId, title: fromTitle } : undefined;
 
   const users = agentsUsing(detail.uses);
   // Open in claude.ai or Open in Figma (ADR 0047), for a link main lets the system browser open.
@@ -1406,7 +1424,7 @@ function DetailContent({ detail, projectName, agentTitle, agentStatus, onOpen, o
         <div className="flex-1 min-w-0 flex flex-col gap-1">
           <h2 className="m-0 text-[16px] font-semibold break-words">{meta.title}</h2>
           <span className="text-[12px] text-ink-3">
-            {KIND_LABEL[meta.kind]} · {projectName(meta.projectId)} · {origin}
+            {kindLabelOf(meta)} · {projectName(meta.projectId)} · {origin}
           </span>
         </div>
         <Button size={28} variant="ghost" aria-label={`Rename ${meta.title}`} onClick={onRename}>
@@ -1414,6 +1432,7 @@ function DetailContent({ detail, projectName, agentTitle, agentStatus, onOpen, o
         </Button>
         <IconButton icon="trash" aria-label={`Delete ${meta.title}`} title="Delete" onClick={onDelete} />
       </div>
+      {isResearch(meta) && <ResearchQuestion research={meta.research} from={researchFrom} onOpenFrom={onOpenArtifact} />}
       <div className="flex gap-2 flex-wrap">
         <Button size={32} variant="primary" className="rounded-md" onClick={() => onOpen()}>
           Open

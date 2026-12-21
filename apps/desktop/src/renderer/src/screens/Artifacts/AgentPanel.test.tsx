@@ -25,6 +25,7 @@ import { keymap } from '../../lib/keymap';
 import { useAgents } from '../../stores/agents';
 import { useArchive } from '../../stores/archive';
 import { useCli } from '../../stores/cli';
+import { useAgy } from '../../stores/agy';
 import { useCodex } from '../../stores/codex';
 import { useFocusHistory } from '../Focus/model/history';
 import { resetDrafts } from '../Focus/composerDrafts';
@@ -598,6 +599,60 @@ describe("A board's empty state (Plan with an agent or the chat)", () => {
     expect(within(panel()).queryByRole('button', { name: 'Plan with an agent…' })).toBeNull();
     expect(within(panel()).queryByText(/type below/)).toBeNull();
     expect(within(panel()).getByLabelText('Message a new agent for this artifact').getAttribute('placeholder')).toBe('What should change?');
+  });
+});
+
+describe('A research record (ADR 0056, screen-artifacts.md › Research records)', () => {
+  const record = (extra: Partial<ArtifactMeta> = {}) => meta('a-research', 'Research: Should we add SSO?', 'doc', { research: { question: 'Should we add SSO?' }, ...extra });
+  const plainDoc = () => meta('a-plain', 'Retry policy', 'doc');
+  const box = () => within(panel()).getByLabelText('Message a new agent for this artifact');
+  const modeNames = () => within(within(panel()).getByRole('combobox', { name: 'Permission mode' })).getAllByRole('option').map((o) => o.textContent ?? '');
+  beforeEach(() => {
+    // Every CLI found and Bypass allowed: a plain doc offers them all, so their absence on a record is the record's.
+    useAgy.setState({ info: { provider: 'antigravity', found: true, inTestedRange: true, signedIn: 'yes', features: {} }, detected: true });
+    useCodex.setState({ info: { provider: 'codex', found: true, inTestedRange: true, signedIn: 'yes', features: {}, models: [{ id: 'gpt-5', label: 'GPT-5' }] }, detected: true });
+    useSettings.setState({ settings: { ...settingsFixture, claude: { ...settingsFixture.claude, allowBypass: true } } });
+    onTestFinished(() => {
+      useAgy.setState({ info: null, detected: false });
+      useCodex.setState({ info: null, detected: false });
+    });
+  });
+
+  it('says what to ask a research agent, with its own placeholder, and offers Claude Code only and no Bypass', async () => {
+    render(<AgentPanel meta={record()} version={3} onCollapse={() => undefined} />);
+    expect(within(panel()).getByText('Ask a follow-up or a new question about this research. When it is ready, ask what cards to create, or for a design or a doc.')).toBeTruthy();
+    expect(within(panel()).queryByText(/Tell an agent what to change/)).toBeNull();
+    expect(within(panel()).queryByText(/point at what should change/)).toBeNull();
+    expect(box().getAttribute('placeholder')).toBe('A follow-up, or ask for cards, a design or a doc…');
+    expect(within(panel()).queryByRole('combobox', { name: 'Agent CLI' })).toBeNull();
+    expect(within(panel()).queryByText(/Antigravity|Codex/)).toBeNull();
+    expect(modeNames().some((n) => /Bypass/.test(n))).toBe(false);
+
+    fireEvent.change(box(), { target: { value: 'What about SAML?' } });
+    fireEvent.keyDown(box(), { key: 'Enter' });
+    await waitFor(() => expect(calls('artifacts.startAgent')).toHaveLength(1));
+    expect(calls('artifacts.startAgent')[0]).toMatchObject({ id: 'a-research', text: 'What about SAML?' });
+    expect(calls('artifacts.startAgent')[0]).not.toHaveProperty('provider');
+    expect(calls('artifacts.startAgent')[0]!.mode).not.toBe('bypassPermissions');
+  });
+
+  it("a plain doc keeps the usual intro, placeholder, CLI choice and Bypass", () => {
+    render(<AgentPanel meta={plainDoc()} version={3} onCollapse={() => undefined} />);
+    expect(within(panel()).getByText(/Tell an agent what to change/)).toBeTruthy();
+    expect(within(panel()).getByText('Turn on Comment above the preview to point at what should change.')).toBeTruthy();
+    expect(within(panel()).queryByText(/Ask a follow-up or a new question/)).toBeNull();
+    expect(box().getAttribute('placeholder')).toBe('What should change?');
+    const cli = within(panel()).getByRole('combobox', { name: 'Agent CLI' });
+    expect(within(cli).getAllByRole('option').map((o) => o.textContent)).toEqual(['Claude Code', 'Antigravity', 'Codex']);
+    expect(modeNames().some((n) => /Bypass/.test(n))).toBe(true);
+  });
+
+  it("a research conversation's composer and mode picker: the research placeholder, no Bypass", async () => {
+    withAgent({ artifactId: 'a-research', purpose: 'research', mode: 'auto' });
+    render(<AgentPanel meta={record()} version={3} onCollapse={() => undefined} />);
+    await waitFor(() => expect(calls('agents.events')).toHaveLength(1));
+    expect(within(panel()).getByLabelText('Message this agent').getAttribute('placeholder')).toBe('A follow-up, or ask for cards, a design or a doc…');
+    expect(modeNames().some((n) => /Bypass/.test(n))).toBe(false);
   });
 });
 
