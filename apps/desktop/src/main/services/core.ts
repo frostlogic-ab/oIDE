@@ -16,6 +16,7 @@ import { redactSecretReads } from '../reliability/redact.js';
 import { confirmNative, safeDialogText } from '../security/confirm.js';
 import { AgentsService } from './agents.js';
 import { OrchestratorService } from './orchestrator.js';
+import { createVoiceIn, type VoiceInSetup } from '../voice/index.js';
 import { OrchestratorAgentsService } from './orchestrator-agents.js';
 import { designRulesRef } from './design-rules.js';
 import { runAgentSetup } from './agent-setup.js';
@@ -170,6 +171,8 @@ export interface Services {
   orchestrator: OrchestratorService;
   /** Voice approvals: the countdowns in front of the orchestrator's risky steps (the pill's Cancel and Now). */
   confirmations: ConfirmationService;
+  /** Voice in (ADR 0060): on-device speech-to-text in front of the orchestrator. */
+  voice: VoiceInSetup;
   /** The oIDE MCP server's loopback port, or undefined when it could not start. */
   mcpPort(): number | undefined;
   /** Paths the user picked in a native dialog (only these may be imported / loaded as extensions). */
@@ -1499,6 +1502,21 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
   agents.supervisor.on('event', (e) => {
     if (e.type === 'permission-resolved') promptApprovals.resolved(e.requestId);
   });
+  // Voice in (ADR 0060): the microphone stream becomes text on this computer; only the text reaches the orchestrator.
+  const voice = createVoiceIn({
+    userDataDir: ctx.userDataDir,
+    settings: () => settings.get().orchestrator,
+    ...(platform.forkStt ? { forkStt: platform.forkStt } : {}),
+    available: !platform.web,
+    ...(platform.fetch ? { fetch: platform.fetch } : {}),
+    send: (text) => orchestrator.send(text, 'voice'),
+    emit: (e) => ctx.emit('voice.event', e),
+    track: (name, props) => void ctx.telemetry?.service.track(name, props as never),
+    trackDownload: (props) => void ctx.telemetry?.service.track('voice_model_download', props),
+    listening: (active) => confirmations.setVoiceSession(active),
+    heard: (text) => void confirmations.hear(text),
+    log: (m, d) => ctx.log.warn('[voice]', m, d ?? ''),
+  });
   agents.supervisor.on('summary', (s) => orchestrator.onSummary(s));
   agents.supervisor.on('event', (e) => orchestrator.onEvent(e));
   agents.supervisor.on('removed', (id) => orchestrator.forget(id));
@@ -2628,6 +2646,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     humanPaths,
     orchestrator,
     confirmations,
+    voice,
     cleanup: cleanupScheduler,
     ...(findHolders ? { findHolders } : {}),
     mcpPort: () => mcpPort,
@@ -2687,6 +2706,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
       landedNotices.dispose();
       // Before agents stop: their exits at quit are not crashes to restart.
       orchestrator.dispose();
+      voice.dispose();
       confirmations.dispose();
       // No new board moves; the ones queued (a merge just before quit) are written before the store closes.
       boardFollow.dispose();

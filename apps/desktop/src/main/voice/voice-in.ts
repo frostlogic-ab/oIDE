@@ -104,7 +104,7 @@ class Session {
 
   constructor(
     readonly id: string,
-    readonly trigger: VoiceTrigger,
+    public trigger: VoiceTrigger,
     engine: Promise<Transcriber>,
   ) {
     this.phase = trigger === 'wake' ? 'spotting' : 'listening';
@@ -179,6 +179,12 @@ export class VoiceInService {
     if (!s || s.closed || s.closing) return;
     const samples = pcm16ToFloat(new Uint8Array(Buffer.from(pcm, 'base64')));
     this.feed(s, samples);
+  }
+
+  /** The key was only tapped: a held session ends at the next pause instead of when the key goes up. */
+  tap(sessionId: string): void {
+    const s = this.sessions.get(sessionId);
+    if (s && !s.closed && s.trigger === 'push') s.trigger = 'toggle';
   }
 
   /** End a session: what was heard is sent (unless `cancel`); nothing is kept. */

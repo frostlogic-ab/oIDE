@@ -35,7 +35,7 @@ import { OrchestratorEvent, OrchestratorSendInput, OrchestratorSetRealtimeKeyInp
 import { OrchestratorConfirmAnswerInput } from './orchestrator-approvals.js';
 import { UiOpenRequest } from './ui-open.js';
 // Voice in (ADR 0060). Its own line, so the lists above merge cleanly.
-import { VoiceAudioInput, VoiceCloseInput, VoiceEvent, VoiceOpenInput, VoiceOpenOutput, VoiceStatus } from './voice-in.js';
+import { VoiceAudioInput, VoiceCloseInput, VoiceEvent, VoiceOpenInput, VoiceOpenOutput, VoiceStatus, VoiceTapInput } from './voice-in.js';
 import { ProjectScript } from './scripts.js';
 import {
   LspAt,
@@ -1580,6 +1580,8 @@ export const Commands = {
   'voice.open': cmd(VoiceOpenInput, VoiceOpenOutput),
   /** One chunk of the session's microphone stream (16 kHz mono 16-bit). Never stored. */
   'voice.audio': cmd(VoiceAudioInput, Ok),
+  /** The shortcut was only tapped: the held (`push`) session becomes a `toggle` one that ends at a pause. */
+  'voice.tap': cmd(VoiceTapInput, Ok),
   /** End a session: what was heard is transcribed and sent, unless `cancel`. */
   'voice.close': cmd(VoiceCloseInput, Ok),
   /**

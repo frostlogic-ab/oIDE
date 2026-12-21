@@ -1,0 +1,180 @@
+import { useEffect, useState } from 'react';
+import { Button } from '@oide/ui';
+import { formatModelSize, type OrchestratorSettings } from '@oide/protocol';
+import { oide } from '../../lib/bridge';
+import { comboLabel } from '../../lib/keymap';
+import { useSettings } from '../../stores/settings';
+import { connectVoiceIn, useVoiceIn, voiceIn, type VoiceInView } from '../../lib/voice/voiceIn';
+
+/**
+ * Voice in (ADR 0060, wiki voice-in.md): the line at the bottom of the window while the person talks to the
+ * orchestrator. It shows what was heard so far, offers the speech model download the first time (its size stated),
+ * the download's progress, and a small "listening for Hey oIDE" mark while the wake word keeps the microphone open.
+ */
+
+function MicIcon({ className = '' }: { className?: string }) {
+  return (
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" className={className}>
+      <rect x="9" y="3" width="6" height="11" rx="3" />
+      <path d="M5 11a7 7 0 0 0 14 0" />
+      <path d="M12 18v3" />
+    </svg>
+  );
+}
+
+const SHELL = 'fixed left-1/2 -translate-x-1/2 bottom-[38px] z-50 flex items-center gap-3 max-w-[min(640px,calc(100vw-32px))] rounded-[10px] border bg-card px-3 py-1.5 shadow-lg text-[13px] text-ink';
+
+export interface VoicePillProps {
+  view: VoiceInView;
+  /** The push-to-talk shortcut's label ("Ctrl Space"). */
+  shortcut: string;
+  onDownload(): void;
+  onCancelDownload(): void;
+  onDismiss(): void;
+  onDismissError(): void;
+}
+
+/** The pill itself (what it shows comes from `useVoiceIn`). */
+export function VoicePill({ view, shortcut, onDownload, onCancelDownload, onDismiss, onDismissError }: VoicePillProps) {
+  const { model } = view;
+  if (model?.download) {
+    const pct = model.download.total ? Math.floor((model.download.received / model.download.total) * 100) : 0;
+    return (
+      <div role="status" aria-label="Speech model download" className={`${SHELL} border-line-2`}>
+        <MicIcon className="text-ink-3" />
+        <span className="min-w-0 truncate">
+          Downloading the speech model ({model.label}, {formatModelSize(model.bytes)}): {pct}%
+        </span>
+        <div className="h-1 w-24 shrink-0 overflow-hidden rounded-full bg-line-3" aria-hidden="true">
+          <div className="h-full bg-accent" style={{ width: `${pct}%` }} />
+        </div>
+        <Button variant="secondary" onClick={onCancelDownload}>
+          Cancel
+        </Button>
+      </div>
+    );
+  }
+  if (view.needsModel && model) {
+    return (
+      <div role="dialog" aria-label="Download the speech model" className={`${SHELL} border-line-2`}>
+        <MicIcon className="text-ink-3" />
+        <span className="min-w-0">
+          Voice needs the on-device speech model {model.label} ({formatModelSize(model.bytes)}, downloaded once from Hugging Face). What you say never leaves this computer.
+        </span>
+        <div className="flex shrink-0 items-center gap-1.5">
+          <Button variant="secondary" onClick={onDismiss}>
+            Not now
+          </Button>
+          <Button variant="primary" onClick={onDownload}>
+            Download
+          </Button>
+        </div>
+      </div>
+    );
+  }
+  if (view.error) {
+    return (
+      <div role="alert" className={`${SHELL} border-bad-line`}>
+        <MicIcon className="text-bad" />
+        <span className="min-w-0 truncate" title={view.error}>
+          {view.error}
+        </span>
+        <Button variant="secondary" onClick={onDismissError}>
+          Dismiss
+        </Button>
+      </div>
+    );
+  }
+  if (view.state === 'listening' || view.state === 'transcribing') {
+    const text = view.partial || (view.state === 'transcribing' ? 'Working it out…' : 'Listening…');
+    return (
+      <div role="status" aria-live="polite" aria-label="Voice" className={`${SHELL} border-accent`}>
+        <span className="relative flex shrink-0 items-center justify-center text-accent">
+          <MicIcon />
+        </span>
+        <div className="h-3 w-1 shrink-0 overflow-hidden rounded-full bg-line-3" aria-hidden="true">
+          <div className="w-full bg-accent" style={{ height: `${Math.round(Math.min(1, view.level * 2.5) * 100)}%`, marginTop: 'auto' }} />
+        </div>
+        <span className={`min-w-0 truncate ${view.partial ? 'text-ink' : 'text-ink-3'}`}>{text}</span>
+        <span className="shrink-0 text-[11.5px] text-ink-4">Esc cancels · {shortcut}</span>
+      </div>
+    );
+  }
+  if (view.state === 'spotting') {
+    return (
+      <div role="status" aria-label="Voice" className={`${SHELL} border-line-2 py-1 text-[12px] text-ink-3`}>
+        <MicIcon className="text-ok" />
+        <span>Listening for “Hey oIDE”</span>
+      </div>
+    );
+  }
+  return null;
+}
+
+/**
+ * Mounted once (App): connects the window's voice controller, routes the push-to-talk key to it (capture phase, so
+ * an editor's own Ctrl+Space does not run while it records) and shows the pill.
+ */
+export function VoicePillHost() {
+  const view = useVoiceIn();
+  const orchestrator = useSettings((s) => s.settings?.orchestrator ?? null);
+  const isMac = oide.platform === 'darwin';
+
+  useEffect(() => {
+    const settings = (): OrchestratorSettings | null => useSettings.getState().settings?.orchestrator ?? null;
+    const off = connectVoiceIn({ bridge: oide, settings, isMac, now: () => performance.now() });
+    const onKey = (e: KeyboardEvent) => {
+      if (voiceIn?.onKey(e)) {
+        e.preventDefault();
+        e.stopPropagation();
+      }
+    };
+    // The window lost focus with the key down: its key-up goes elsewhere, so the hold ends here.
+    const onBlur = () => voiceIn?.push(false);
+    window.addEventListener('keydown', onKey, true);
+    window.addEventListener('keyup', onKey, true);
+    window.addEventListener('blur', onBlur);
+    return () => {
+      window.removeEventListener('keydown', onKey, true);
+      window.removeEventListener('keyup', onKey, true);
+      window.removeEventListener('blur', onBlur);
+      off();
+    };
+  }, [isMac]);
+
+  // The wake word follows Settings › Orchestrator.
+  useEffect(() => {
+    void voiceIn?.syncWake();
+  }, [orchestrator?.enabled, orchestrator?.wakeWord, orchestrator?.voiceMode, orchestrator?.sttModel]);
+
+  // The last sent request shows briefly, then the pill goes away.
+  const [, setTick] = useState(0);
+  useEffect(() => {
+    if (!view.last) return;
+    const t = setTimeout(() => {
+      useVoiceIn.setState({ last: null });
+      setTick((n) => n + 1);
+    }, 2500);
+    return () => clearTimeout(t);
+  }, [view.last]);
+
+  if (!orchestrator?.enabled) return null;
+  if (view.last && view.state !== 'listening' && view.state !== 'transcribing' && !view.needsModel && !view.model?.download && !view.error) {
+    return (
+      <div role="status" aria-live="polite" aria-label="Voice" className={`${SHELL} border-line-2`}>
+        <MicIcon className="text-ink-3" />
+        <span className="min-w-0 truncate text-ink-2">{view.last.sent ? `Sent: ${view.last.text}` : 'Nothing was heard.'}</span>
+      </div>
+    );
+  }
+  return (
+    <VoicePill
+      view={view}
+      shortcut={comboLabel(orchestrator.pushToTalk, isMac)}
+      onDownload={() => void voiceIn?.downloadModel().catch((err: unknown) => useVoiceIn.setState({ error: String((err as Error).message) }))}
+      onCancelDownload={() => void voiceIn?.cancelDownload()}
+      onDismiss={() => voiceIn?.dismissModelPrompt()}
+      onDismissError={() => useVoiceIn.setState({ error: null })}
+    />
+  );
+}

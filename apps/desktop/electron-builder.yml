@@ -58,9 +58,11 @@ asar: true
 asarUnpack:
   - "**/node_modules/@lydell/node-pty*/**"
   - "**/node_modules/@parcel/watcher*/**"
+  # On-device speech-to-text (ADR 0060): the addon loads ONNX Runtime and sherpa-onnx libraries from its own folder.
+  - "**/node_modules/sherpa-onnx-*/**"
   - "**/*.node"
 
-# @lydell/node-pty and @parcel/watcher ship N-API prebuilds that work in Electron's Node as-is.
+# @lydell/node-pty, @parcel/watcher and sherpa-onnx-node ship N-API prebuilds that work in Electron's Node as-is.
 npmRebuild: false
 nodeGypRebuild: false
 

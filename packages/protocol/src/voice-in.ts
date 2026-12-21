@@ -114,6 +114,9 @@ export const VoiceAudioInput = z
   .strict();
 export type VoiceAudioInput = z.infer<typeof VoiceAudioInput>;
 
+/** `voice.tap`: the push-to-talk key was let go quickly, so the held session becomes a toggled one. */
+export const VoiceTapInput = z.object({ sessionId: SessionId }).strict();
+
 /** End a session. `cancel`: drop what was heard (Esc), nothing is sent. */
 export const VoiceCloseInput = z.object({ sessionId: SessionId, cancel: z.boolean().default(false) }).strict();
 
