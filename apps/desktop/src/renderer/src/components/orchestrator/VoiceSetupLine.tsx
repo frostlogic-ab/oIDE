@@ -27,7 +27,10 @@ export interface VoiceSetupLineProps {
 const PART_LABEL = { stt: 'speech recognition', tts: 'speech' } as const;
 
 /** What the line shows (null: nothing), pure for tests. */
-export function voiceSetupLine(status: VoiceSetupStatus, offer: boolean): 'download' | 'error' | 'ready' | 'offer' | null {
+export function voiceSetupLine(
+  status: VoiceSetupStatus,
+  offer: boolean,
+): 'download' | 'error' | 'ready' | 'offer' | null {
   if (!status.available) return null;
   if (status.download) return 'download';
   if (status.error) return 'error';
@@ -36,10 +39,22 @@ export function voiceSetupLine(status: VoiceSetupStatus, offer: boolean): 'downl
   return null;
 }
 
-export function VoiceSetupLine({ status, offer, shortcut, onSetUp, onNotNow, onCancel, onDismiss, className }: VoiceSetupLineProps) {
+export function VoiceSetupLine({
+  status,
+  offer,
+  shortcut,
+  onSetUp,
+  onNotNow,
+  onCancel,
+  onDismiss,
+  className,
+}: VoiceSetupLineProps) {
   const what = voiceSetupLine(status, offer);
   if (!what) return null;
-  const box = cn('flex items-center gap-2.5 rounded-lg border px-3 py-2 text-[12.5px] leading-[1.45]', className);
+  const box = cn(
+    'flex items-center gap-2.5 rounded-lg border px-3 py-2 text-[12.5px] leading-[1.45]',
+    className,
+  );
   switch (what) {
     case 'download': {
       const d = status.download!;
@@ -48,7 +63,8 @@ export function VoiceSetupLine({ status, offer, shortcut, onSetUp, onNotNow, onC
         <div role="status" aria-label="Voice setup" className={cn(box, 'border-line-2 bg-card')}>
           <Icon name="download" size={14} className="shrink-0 text-ink-3" />
           <span className="min-w-0 flex-1">
-            Setting up voice: {PART_LABEL[d.part]} · {formatModelSize(d.received)} of {formatModelSize(d.total)} ({pct}%). Typing works now.
+            Setting up voice: {PART_LABEL[d.part]} · {formatModelSize(d.received)} of{' '}
+            {formatModelSize(d.total)} ({pct}%). Typing works now.
             <span className="mt-1 block h-1 w-full overflow-hidden rounded-full bg-line-3" aria-hidden="true">
               <span className="block h-full bg-accent" style={{ width: `${pct}%` }} />
             </span>
@@ -67,7 +83,13 @@ export function VoiceSetupLine({ status, offer, shortcut, onSetUp, onNotNow, onC
           <Button variant="secondary" onClick={onSetUp}>
             Retry
           </Button>
-          <IconButton icon="close" size={28} aria-label="Close the voice setup error" title="Close" onClick={() => onDismiss('error')} />
+          <IconButton
+            icon="close"
+            size={28}
+            aria-label="Close the voice setup error"
+            title="Close"
+            onClick={() => onDismiss('error')}
+          />
         </div>
       );
     case 'ready':
@@ -75,7 +97,13 @@ export function VoiceSetupLine({ status, offer, shortcut, onSetUp, onNotNow, onC
         <div role="status" aria-label="Voice setup" className={cn(box, 'border-line-2 bg-card')}>
           <Icon name="check" size={14} className="shrink-0 text-ok" />
           <span className="min-w-0 flex-1">Voice is ready. Hold {shortcut} to talk.</span>
-          <IconButton icon="close" size={28} aria-label="Close" title="Close" onClick={() => onDismiss('ready')} />
+          <IconButton
+            icon="close"
+            size={28}
+            aria-label="Close"
+            title="Close"
+            onClick={() => onDismiss('ready')}
+          />
         </div>
       );
     case 'offer':
@@ -83,8 +111,13 @@ export function VoiceSetupLine({ status, offer, shortcut, onSetUp, onNotNow, onC
         <div role="group" aria-label="Set up voice" className={cn(box, 'border-line-2 bg-card')}>
           <Icon name="orchestrator" size={14} className="shrink-0 text-accent" />
           <span className="min-w-0 flex-1">
-            Set up voice: {status.stt.installed ? 'speech' : status.tts.installed ? 'speech recognition' : 'speech recognition and speech'}, about {formatModelSize(status.bytes)},
-            downloaded once. Typing works now.
+            Set up voice:{' '}
+            {status.stt.installed
+              ? 'speech'
+              : status.tts.installed
+                ? 'speech recognition'
+                : 'speech recognition and speech'}
+            , about {formatModelSize(status.bytes)}, downloaded once. Typing works now.
           </span>
           <Button variant="secondary" onClick={onNotNow}>
             Not now

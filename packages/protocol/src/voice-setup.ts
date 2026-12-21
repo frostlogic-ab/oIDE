@@ -20,7 +20,10 @@ export const VoiceModelDownloadSource = z.enum(['setup', 'settings', 'prompt']);
 export type VoiceModelDownloadSource = z.infer<typeof VoiceModelDownloadSource>;
 
 /** `voice.downloadModel` / `voiceOut.downloadModel`: where the click came from (telemetry only). */
-export const VoiceModelDownloadInput = z.object({ source: VoiceModelDownloadSource.exclude(['setup']).optional() }).strict().optional();
+export const VoiceModelDownloadInput = z
+  .object({ source: VoiceModelDownloadSource.exclude(['setup']).optional() })
+  .strict()
+  .optional();
 
 export const VoiceSetupStatus = z.object({
   /** False in web mode. */
@@ -35,7 +38,13 @@ export const VoiceSetupStatus = z.object({
   /** What Set up downloads now: the bytes of the models still missing. */
   bytes: z.number().int().nonnegative(),
   /** Set up runs: combined bytes of the models it downloads, and which one is under way. */
-  download: z.object({ received: z.number().int().nonnegative(), total: z.number().int().nonnegative(), part: VoiceSetupPart }).optional(),
+  download: z
+    .object({
+      received: z.number().int().nonnegative(),
+      total: z.number().int().nonnegative(),
+      part: VoiceSetupPart,
+    })
+    .optional(),
   /** The last setup failed (offline, a checksum): one readable line; Set up retries. */
   error: z.string().max(500).optional(),
   /** The last setup finished: "Voice is ready" until the person closes it. */

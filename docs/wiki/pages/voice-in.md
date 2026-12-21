@@ -63,9 +63,55 @@ ends ([orchestrator](orchestrator.md#voice-approvals-mainservicesorchestrator-ap
 | `whisper-small` | 375 MB | Most accurate; slower on older CPUs. |
 
 Multilingual Whisper (OpenAI, MIT weights), int8 ONNX exports by the sherpa-onnx project
-(`csukuangfj/sherpa-onnx-whisper-<size>` on Hugging Face). The language is detected. The first press with no model
-offers the download (the pill states the size); `voice.downloadModel` / `voice.cancelDownload`, progress on
+(`csukuangfj/sherpa-onnx-whisper-<size>` on Hugging Face). The language is detected. Voice setup (below) offers it
+with the Kokoro voice when the orchestrator is turned on; the first press with no model offers it on its own (the pill
+states the size). `voice.downloadModel` / `voice.cancelDownload` / `voice.removeModel`, progress on
 `voice.event { model }`. Downloads only: nothing is uploaded.
+
+## Setting up voice
+
+Turning the orchestrator on is the only setup step (`main/voice/voice-setup.ts`, `VoiceSetupService`).
+
+- **One offer.** Once the orchestrator is on (Settings › Orchestrator's switch, or the first message in its panel) with
+  the local voice mode and either model missing, the panel and the line under the switch in Settings show "Set up
+  voice: speech recognition and speech, about 315 MB, downloaded once. Typing works now." with Set up and Not now
+  (`VoiceSetupLine`). The size is what is missing, from `STT_MODELS[sttModel]` plus `KOKORO_MODEL`
+  (`voiceSetupBytes`), never a fixed number. Nothing downloads before Set up. Cloud voice modes and web mode never
+  offer it.
+- **Set up** downloads the speech model of `sttModel`, then the Kokoro voice ([voice out](voice-out.md)), one after the
+  other in main, through their own stores (`SttModelStore`, `TtsModelStore`: same pinned revisions, SHA-256 and size
+  checks; a model already there is skipped). One progress line with the combined bytes and Cancel; the bottom pills do
+  not repeat it. Cancel stops the download under way and its `.part` files are removed; the offer comes back. The
+  stores do not resume a `.part` file: a download that stopped starts that file again (files already done are kept).
+- **When it ends**, both engines load (`VoiceInService.prewarm`, `VoiceOutService.prewarm`), the line says "Voice is
+  ready. Hold Ctrl Space to talk." and, when Speak replies is on, it is said aloud (`VOICE_READY_LINE`, unless a held
+  reply is already being spoken).
+- **Not now**: no offer again this session (main remembers it until quit). The first-use offers stay as the fallback
+  and ask once more: the push-to-talk pill (the speech model) and the voice pill (a reply that could not be spoken).
+  Not now on those too, and nothing asks again this session: a later press says "Voice is not set up. Set it up in
+  Settings › Orchestrator; typing works now."
+- **Offline or failed**: one readable line ("Voice could not be set up: the speech recognition model did not download
+  (no connection). Typing to the orchestrator still works.") with Retry. Typing never waits for any of it.
+- **No lost first request.** A push or tap while the speech model downloads opens a session as usual (`voice.open`
+  finds the download under way through `SttModelStore.downloading`); no partials are made, and when the utterance
+  ends (the key let go, or the pause) the microphone closes, `voice.event { waiting }` says it is kept ("Heard you. It
+  goes to the orchestrator as soon as the speech model is ready"), and it is transcribed and sent once the model is in,
+  with no second press. A failed download reports it and sends nothing. A reply that could not be spoken while Kokoro
+  downloaded is spoken then (its first two sentences), unless a newer turn started ([voice out](voice-out.md)).
+- **Settings shows the state.** Under Listening, "Speech model on this computer"; under Speaking, "Voice model on this
+  computer": Downloaded with Remove (frees the space; refused while it downloads), or Not downloaded · Download (size),
+  or the download's progress with Cancel. Choosing a speech model size that is not downloaded shows its Download right
+  there, not on the next press.
+- **Telemetry**: `voice_model_download` and `voice_out_model_download` carry `source` (`setup`, `settings`, `prompt`).
+  Never text or audio.
+
+| Command / event | Input → output |
+| --- | --- |
+| `voiceSetup.status` | none → `VoiceSetupStatus { available, offer, stt, tts, bytes, download?: { received, total, part }, error?, ready }` |
+| `voiceSetup.start` | none → status: Set up or Retry (runs in the background) |
+| `voiceSetup.cancel` | none → status |
+| `voiceSetup.dismiss` | `{ what: offer \| ready \| error }` → status (offer: Not now for the session) |
+| `voiceSetup.event` (push, every window) | `{ kind: 'status', status }` |
 
 ## Security and privacy
 
@@ -82,14 +128,15 @@ offers the download (the pill states the size); `voice.downloadModel` / `voice.c
 | Command | Input → output |
 | --- | --- |
 | `voice.status` | none → `VoiceStatus { available, model: VoiceModelStatus }` |
-| `voice.downloadModel` / `voice.cancelDownload` | none → `VoiceStatus` |
-| `voice.open` | `{ trigger: push \| toggle \| wake }` → `{ sessionId }`; `needs_model` before the download (not for a push or tap with a cloud voice, which streams to the provider: [realtime voice](realtime-voice.md)), `unavailable` in web mode |
+| `voice.downloadModel` | `{ source?: settings \| prompt }` (telemetry) → `VoiceStatus` |
+| `voice.cancelDownload` / `voice.removeModel` | none → `VoiceStatus` |
+| `voice.open` | `{ trigger: push \| toggle \| wake }` → `{ sessionId }`; `needs_model` before the download (a push or tap during it opens and is kept: Setting up voice) (not for a push or tap with a cloud voice, which streams to the provider: [realtime voice](realtime-voice.md)), `unavailable` in web mode |
 | `voice.audio` | `{ sessionId, pcm }` (base64 16-bit 16 kHz mono, at most 1 s) → ok |
 | `voice.tap` | `{ sessionId }` → ok (a held session becomes a toggle) |
 | `voice.close` | `{ sessionId, cancel }` → ok |
 
 Event `voice.event`: `state` (idle, spotting, listening, transcribing), `partial`, `final { text, sent }`,
-`speech { speaking }`, `model { status }`, `closed { sessionId, reason: ended | replaced }`, `toggle`, `error`.
+`speech { speaking }`, `model { status }`, `waiting { sessionId }` (kept for the speech model), `closed { sessionId, reason: ended | replaced }`, `toggle`, `error`.
 
 ## Tests
 
@@ -109,7 +156,15 @@ Event `voice.event`: `state` (idle, spotting, listening, transcribing), `partial
   a scripted transcriber (`scriptedTranscriber`, text for speech, '' for quiet) stands in for Whisper and the model
   counts as installed (`SttModelStore` `assumeInstalled`); `scripted-stt.test.ts` covers both
   ([orchestrator](orchestrator.md#end-to-end-create-a-design-for-this-brief)).
-- `stt-models.test.ts` (checksums, cancel), `push-to-talk-shortcut.test.ts`, `permissions.test.ts`,
+- `voice-setup.test.ts` (the real stores, a fake Hugging Face): no download before Set up; both in order with combined
+  progress, then prewarm and "Voice is ready"; one model already there downloads only the other; Cancel removes the
+  partial files; offline gives one line and Retry works; Not now; cloud modes and web mode never offer.
+  `voice-in.test.ts`: a push during the download is sent once the model is ready with no second press; a tap during it
+  ends at the pause, and a failed download sends nothing. `VoiceSetupLine.test.tsx` (the panel) and
+  `OrchestratorSection.test.tsx` (Settings): the offer and its sizes, Not now, progress and Cancel, Retry, ready, the
+  Downloaded / Remove rows and a model-size change offering its download. `voiceIn.test.ts`: a press during the download
+  opens a session; after Not now twice nothing is offered.
+- `stt-models.test.ts` (checksums, cancel, remove, the download source), `push-to-talk-shortcut.test.ts`, `permissions.test.ts`,
   `packages/protocol/src/voice-in.test.ts` (catalogue, wake word, complete requests).
 
 ## Manual checks (real microphone)
@@ -134,6 +189,21 @@ Run before a release that touches voice, on Windows and on macOS, from a package
    `.part` file is left in `<userData>/voice/stt/whisper-base/`.
 5. Switch `sttModel` to tiny or small: the next press offers that model's download with its own size.
 6. Offline: the download fails with a readable line; back online, Download works.
+
+**Voice setup (fresh user data)**
+- 7a. Start with fresh user data (`--user-data-dir` to an empty folder, or delete `<userData>/voice`). Turn the
+   orchestrator on in Settings › Orchestrator: under the switch, and in its panel, "Set up voice: speech recognition and
+   speech, about 315 MB, downloaded once. Typing works now." Nothing downloads yet.
+- 7b. Set up: one progress line counts the combined MB (speech recognition, then speech); the bottom pills show no
+   second progress line. Type a request in the panel during the download: the orchestrator answers as usual.
+- 7c. Hold Ctrl+Space during the speech recognition part, say "Create a design for this brief", let go: the pill says it
+   is kept; when that model is in, the request reaches the panel with no second press.
+- 7d. When both are in: "Voice is ready. Hold Ctrl Space to talk." in the panel, and said aloud (Speak replies on). Talk
+   once: the request is heard and the reply is spoken.
+- 7e. Cancel mid-way: no `.part` file is left under `<userData>/voice/`; the offer is back. Not now: no offer again until
+   quit; the first press offers the speech model once more; Not now there too and a press says where to set voice up.
+- 7f. Offline, Set up: one line with Retry; back online, Retry finishes it. Settings › Orchestrator: both models say
+   Downloaded; Remove frees the space and shows Download (size); switching to Whisper small shows its Download at once.
 
 **Latency and behaviour**
 7. Hold Ctrl+Space, say "Create a design for this brief", let go: the partial text shows while speaking; the request

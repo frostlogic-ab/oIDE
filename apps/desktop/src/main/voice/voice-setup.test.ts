@@ -3,7 +3,15 @@ import { mkdtempSync, readdirSync, rmSync, writeFileSync, mkdirSync } from 'node
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { DEFAULT_ORCHESTRATOR_SETTINGS, KOKORO_MODEL, STT_MODELS, VOICE_READY_LINE, type OrchestratorSettings, type VoiceSetupEvent, type VoiceSetupStatus } from '@oide/protocol';
+import {
+  DEFAULT_ORCHESTRATOR_SETTINGS,
+  KOKORO_MODEL,
+  STT_MODELS,
+  VOICE_READY_LINE,
+  type OrchestratorSettings,
+  type VoiceSetupEvent,
+  type VoiceSetupStatus,
+} from '@oide/protocol';
 import { SttModelStore } from './stt-models.js';
 import { TtsModelStore } from './tts-model.js';
 import { VoiceSetupService } from './voice-setup.js';
@@ -22,7 +30,10 @@ afterEach(() => {
 /** Swap the default speech model and the Kokoro model for small files; returns every file's contents by name. */
 function smallModels(): Record<string, Uint8Array> {
   const contents: Record<string, Uint8Array> = {};
-  const small = <F extends { name: string; bytes: number; sha256: string }>(files: readonly F[], seed: number): F[] =>
+  const small = <F extends { name: string; bytes: number; sha256: string }>(
+    files: readonly F[],
+    seed: number,
+  ): F[] =>
     files.map((f, i) => {
       const data = new Uint8Array(2000 + i * 100).fill(seed + i);
       contents[f.name] = data;
@@ -30,7 +41,11 @@ function smallModels(): Record<string, Uint8Array> {
     });
   const stt = STT_MODELS['whisper-base'];
   const sttFiles = small(stt.files, 1);
-  vi.spyOn(STT_MODELS, 'whisper-base', 'get').mockReturnValue({ ...stt, files: sttFiles, bytes: sttFiles.reduce((n, f) => n + f.bytes, 0) });
+  vi.spyOn(STT_MODELS, 'whisper-base', 'get').mockReturnValue({
+    ...stt,
+    files: sttFiles,
+    bytes: sttFiles.reduce((n, f) => n + f.bytes, 0),
+  });
   const ttsFiles = small(KOKORO_MODEL.files, 50);
   vi.spyOn(KOKORO_MODEL, 'files', 'get').mockReturnValue(ttsFiles);
   vi.spyOn(KOKORO_MODEL, 'bytes', 'get').mockReturnValue(ttsFiles.reduce((n, f) => n + f.bytes, 0));
@@ -38,7 +53,10 @@ function smallModels(): Record<string, Uint8Array> {
 }
 
 /** A fake hub: records each file asked for, in order; `gate` holds the named file until released. */
-function hub(contents: Record<string, Uint8Array>, o: { gate?: { name: string; wait: Promise<void> }; offline?: boolean } = {}) {
+function hub(
+  contents: Record<string, Uint8Array>,
+  o: { gate?: { name: string; wait: Promise<void> }; offline?: boolean } = {},
+) {
   const asked: string[] = [];
   const fetchFn = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
     const name = String(url).split('/').pop()!;
@@ -89,7 +107,15 @@ function setup(o: { settings?: Partial<OrchestratorSettings>; fetch: typeof fetc
   });
   const prewarm = vi.fn(async () => {});
   const announce = vi.fn();
-  const service = new VoiceSetupService({ settings: () => settings, available: o.available ?? true, stt, tts, emit: (e) => events.push(e), prewarm, announce });
+  const service = new VoiceSetupService({
+    settings: () => settings,
+    available: o.available ?? true,
+    stt,
+    tts,
+    emit: (e) => events.push(e),
+    prewarm,
+    announce,
+  });
   late.setup = service;
   const statuses = () => events.map((e) => e.status);
   return { service, dir, stt, tts, events, statuses, tracked, prewarm, announce };
@@ -130,7 +156,11 @@ describe('VoiceSetupService', () => {
     const received = progress.map((s) => s.download!.received);
     expect(received).toEqual([...received].sort((a, b) => a - b));
     expect(progress.some((s) => s.download!.part === 'stt')).toBe(true);
-    expect(progress.some((s) => s.download!.part === 'tts' && s.download!.received >= STT_MODELS['whisper-base'].bytes)).toBe(true);
+    expect(
+      progress.some(
+        (s) => s.download!.part === 'tts' && s.download!.received >= STT_MODELS['whisper-base'].bytes,
+      ),
+    ).toBe(true);
     // Done: both engines load, "Voice is ready", no offer any more.
     expect(prewarm).toHaveBeenCalledTimes(1);
     expect(announce).toHaveBeenCalledWith(VOICE_READY_LINE);
@@ -147,13 +177,20 @@ describe('VoiceSetupService', () => {
     const h = hub(contents);
     const { service, dir, statuses } = setup({ fetch: h.fetch });
     mkdirSync(join(dir, 'stt', 'whisper-base'), { recursive: true });
-    for (const f of STT_MODELS['whisper-base'].files) writeFileSync(join(dir, 'stt', 'whisper-base', f.name), contents[f.name]!);
+    for (const f of STT_MODELS['whisper-base'].files)
+      writeFileSync(join(dir, 'stt', 'whisper-base', f.name), contents[f.name]!);
     const before = await service.status();
     expect(before.offer).toBe(true);
     expect(before.bytes).toBe(KOKORO_MODEL.bytes);
     await service.start();
     expect(h.asked).toEqual(KOKORO_MODEL.files.map((f) => f.name));
-    expect(new Set(statuses().filter((s) => s.download).map((s) => s.download!.total))).toEqual(new Set([KOKORO_MODEL.bytes]));
+    expect(
+      new Set(
+        statuses()
+          .filter((s) => s.download)
+          .map((s) => s.download!.total),
+      ),
+    ).toEqual(new Set([KOKORO_MODEL.bytes]));
     expect(last(statuses()).ready).toBe(true);
   });
 
@@ -187,7 +224,9 @@ describe('VoiceSetupService', () => {
     const { service } = setup({ fetch: fetchFn as unknown as typeof fetch });
     await service.start();
     const failed = await service.status();
-    expect(failed.error).toMatch(/^Voice could not be set up: the speech recognition model did not download \(no connection\)\. Typing to the orchestrator still works\.$/);
+    expect(failed.error).toMatch(
+      /^Voice could not be set up: the speech recognition model did not download \(no connection\)\. Typing to the orchestrator still works\.$/,
+    );
     expect(failed.offer).toBe(false);
     const online = hub(contents);
     fetchFn.mockImplementation((...args: Parameters<typeof fetch>) => online.fetch(...args));
@@ -205,7 +244,11 @@ describe('VoiceSetupService', () => {
 
   it('a cloud voice mode and web mode never offer it, and Set up does nothing there', async () => {
     const h = hub(smallModels());
-    for (const o of [{ settings: { voiceMode: 'openai-realtime' as const } }, { settings: { voiceMode: 'gemini-live' as const } }, { available: false }]) {
+    for (const o of [
+      { settings: { voiceMode: 'openai-realtime' as const } },
+      { settings: { voiceMode: 'gemini-live' as const } },
+      { available: false },
+    ]) {
       const { service } = setup({ fetch: h.fetch, ...o });
       expect((await service.status()).offer).toBe(false);
       await service.start();

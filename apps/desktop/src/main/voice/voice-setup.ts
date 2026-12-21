@@ -66,6 +66,7 @@ export class VoiceSetupService {
   private dismissed = false;
   private error: string | undefined;
   private ready = false;
+  private published = 0;
 
   constructor(private readonly d: VoiceSetupDeps) {}
 
@@ -81,7 +82,8 @@ export class VoiceSetupService {
     const local = this.local();
     let download: VoiceSetupStatus['download'];
     if (r) {
-      const got = (m: VoiceModelStatus | VoiceOutModelStatus) => (m.installed ? m.bytes : (m.download?.received ?? 0));
+      const got = (m: VoiceModelStatus | VoiceOutModelStatus) =>
+        m.installed ? m.bytes : (m.download?.received ?? 0);
       const received = r.parts.reduce((n, p) => n + got(p === 'stt' ? stt : tts), 0);
       download = { received: Math.min(received, r.total), total: r.total, part: r.part };
     }
@@ -163,8 +165,11 @@ export class VoiceSetupService {
         else await this.d.tts.download('setup');
       }
       // A cancelled store download resolves without the model: nothing more to do.
-      if (r.cancelled || !(await this.d.stt.isInstalled(r.sttModel)) || !(await this.d.tts.isInstalled())) return;
-      await this.d.prewarm().catch((err: unknown) => this.d.log?.('voice prewarm failed', (err as Error)?.message));
+      if (r.cancelled || !(await this.d.stt.isInstalled(r.sttModel)) || !(await this.d.tts.isInstalled()))
+        return;
+      await this.d
+        .prewarm()
+        .catch((err: unknown) => this.d.log?.('voice prewarm failed', (err as Error)?.message));
       this.ready = true;
       this.d.announce?.(VOICE_READY_LINE);
     } catch (err) {
@@ -177,8 +182,12 @@ export class VoiceSetupService {
   }
 
   private async publish(): Promise<void> {
+    // Statuses are read from disk asynchronously: one that comes back after a newer one is dropped, so the
+    // progress line never steps backwards.
+    const n = ++this.published;
     try {
-      this.d.emit({ kind: 'status', status: await this.status() });
+      const status = await this.status();
+      if (n === this.published) this.d.emit({ kind: 'status', status });
     } catch (err) {
       this.d.log?.('voice setup status failed', (err as Error)?.message);
     }
@@ -191,6 +200,11 @@ function readable(part: VoiceSetupPart, err: unknown): string {
   const raw = String((err as Error)?.message ?? err)
     .replace(/^The (speech|voice) model did not download:\s*/i, '')
     .trim();
-  const why = /fetch failed|ENOTFOUND|ECONNRESET|ECONNREFUSED|ETIMEDOUT|EAI_AGAIN|network/i.test(raw) ? 'no connection' : raw.slice(0, 160);
-  return `Voice could not be set up: the ${what} model did not download (${why}). Typing to the orchestrator still works.`.slice(0, 500);
+  const why = /fetch failed|ENOTFOUND|ECONNRESET|ECONNREFUSED|ETIMEDOUT|EAI_AGAIN|network/i.test(raw)
+    ? 'no connection'
+    : raw.slice(0, 160);
+  return `Voice could not be set up: the ${what} model did not download (${why}). Typing to the orchestrator still works.`.slice(
+    0,
+    500,
+  );
 }

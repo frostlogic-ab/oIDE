@@ -1,7 +1,14 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { KOKORO_MODEL, STT_MODELS, formatModelSize, type OideBridge, type OrchestratorStatus, type VoiceSetupStatus } from '@oide/protocol';
+import {
+  KOKORO_MODEL,
+  STT_MODELS,
+  formatModelSize,
+  type OideBridge,
+  type OrchestratorStatus,
+  type VoiceSetupStatus,
+} from '@oide/protocol';
 import { installFallbackBridge } from '../../lib/bridge';
 import { useVoiceSetup } from '../../lib/voice/voiceSetup';
 import { useOrchestrator } from '../../stores/orchestrator';
@@ -10,12 +17,30 @@ import { VoiceSetupLine, voiceSetupLine } from './VoiceSetupLine';
 
 /** Voice setup (wiki voice-in.md › Setting up voice): the one offer in the orchestrator panel, its progress and its end. */
 
-const stt = (installed: boolean) => ({ model: 'whisper-base' as const, label: STT_MODELS['whisper-base'].label, bytes: STT_MODELS['whisper-base'].bytes, installed });
-const tts = (installed: boolean) => ({ model: 'kokoro-v1' as const, label: KOKORO_MODEL.label, bytes: KOKORO_MODEL.bytes, installed });
+const stt = (installed: boolean) => ({
+  model: 'whisper-base' as const,
+  label: STT_MODELS['whisper-base'].label,
+  bytes: STT_MODELS['whisper-base'].bytes,
+  installed,
+});
+const tts = (installed: boolean) => ({
+  model: 'kokoro-v1' as const,
+  label: KOKORO_MODEL.label,
+  bytes: KOKORO_MODEL.bytes,
+  installed,
+});
 
 /** What main says with both models missing (sizes from the model tables). */
 function missing(patch: Partial<VoiceSetupStatus> = {}): VoiceSetupStatus {
-  return { available: true, offer: true, stt: stt(false), tts: tts(false), bytes: STT_MODELS['whisper-base'].bytes + KOKORO_MODEL.bytes, ready: false, ...patch };
+  return {
+    available: true,
+    offer: true,
+    stt: stt(false),
+    tts: tts(false),
+    bytes: STT_MODELS['whisper-base'].bytes + KOKORO_MODEL.bytes,
+    ready: false,
+    ...patch,
+  };
 }
 
 let setup: VoiceSetupStatus;
@@ -42,10 +67,19 @@ const invoke = vi.fn(async (command: string, input?: unknown): Promise<unknown> 
       throw new Error(`[not_implemented] ${command}`);
   }
 });
-installFallbackBridge({ invoke: invoke as unknown as OideBridge['invoke'], on: () => () => {}, platform: 'win32' });
+installFallbackBridge({
+  invoke: invoke as unknown as OideBridge['invoke'],
+  on: () => () => {},
+  platform: 'win32',
+});
 
 function status(state: OrchestratorStatus['state']): OrchestratorStatus {
-  return { state, voiceMode: 'local', presentation: 'drive', realtimeKeys: { 'openai-realtime': false, 'gemini-live': false } };
+  return {
+    state,
+    voiceMode: 'local',
+    presentation: 'drive',
+    realtimeKeys: { 'openai-realtime': false, 'gemini-live': false },
+  };
 }
 
 beforeEach(() => {
@@ -60,7 +94,9 @@ describe('voice setup in the orchestrator panel', () => {
   it('turned on with both models missing: one offer with the size from the model tables, and nothing downloads yet', () => {
     render(<OrchestratorPanel variant="sidebar" />);
     const offer = screen.getByRole('group', { name: 'Set up voice' });
-    expect(offer.textContent).toContain('Set up voice: speech recognition and speech, about 315 MB, downloaded once. Typing works now.');
+    expect(offer.textContent).toContain(
+      'Set up voice: speech recognition and speech, about 315 MB, downloaded once. Typing works now.',
+    );
     expect(formatModelSize(STT_MODELS['whisper-base'].bytes + KOKORO_MODEL.bytes)).toBe('315 MB');
     expect(invoke.mock.calls.some(([c]) => c === 'voiceSetup.start')).toBe(false);
     // Typing still works beside it.
@@ -82,7 +118,14 @@ describe('voice setup in the orchestrator panel', () => {
     render(<OrchestratorPanel variant="sidebar" />);
     await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Set up' })));
     expect(invoke).toHaveBeenCalledWith('voiceSetup.start', undefined);
-    act(() => useVoiceSetup.setState({ status: missing({ offer: false, download: { received: 160_000_000, total: 315_300_000, part: 'tts' } }) }));
+    act(() =>
+      useVoiceSetup.setState({
+        status: missing({
+          offer: false,
+          download: { received: 160_000_000, total: 315_300_000, part: 'tts' },
+        }),
+      }),
+    );
     const line = screen.getByRole('status', { name: 'Voice setup' });
     expect(line.textContent).toContain('Setting up voice: speech · 160 MB of 315 MB (50%)');
     await act(async () => fireEvent.click(within(line).getByRole('button', { name: 'Cancel' })));
@@ -97,11 +140,21 @@ describe('voice setup in the orchestrator panel', () => {
   });
 
   it('says "Voice is ready" when it ends, and a failure is one line with Retry', async () => {
-    useVoiceSetup.setState({ status: missing({ offer: false, ready: true, stt: stt(true), tts: tts(true), bytes: 0 }) });
+    useVoiceSetup.setState({
+      status: missing({ offer: false, ready: true, stt: stt(true), tts: tts(true), bytes: 0 }),
+    });
     const r = render(<OrchestratorPanel variant="sidebar" />);
-    expect(screen.getByRole('status', { name: 'Voice setup' }).textContent).toContain('Voice is ready. Hold Ctrl Space to talk.');
+    expect(screen.getByRole('status', { name: 'Voice setup' }).textContent).toContain(
+      'Voice is ready. Hold Ctrl Space to talk.',
+    );
     r.unmount();
-    useVoiceSetup.setState({ status: missing({ offer: false, error: 'Voice could not be set up: the speech recognition model did not download (no connection). Typing to the orchestrator still works.' }) });
+    useVoiceSetup.setState({
+      status: missing({
+        offer: false,
+        error:
+          'Voice could not be set up: the speech recognition model did not download (no connection). Typing to the orchestrator still works.',
+      }),
+    });
     render(<OrchestratorPanel variant="sidebar" />);
     const alert = screen.getByRole('alert');
     expect(alert.textContent).toContain('no connection');
@@ -111,8 +164,20 @@ describe('voice setup in the orchestrator panel', () => {
 
   it('only one model missing: the offer names it and its size alone', () => {
     const only = missing({ stt: stt(true), bytes: KOKORO_MODEL.bytes });
-    render(<VoiceSetupLine status={only} offer shortcut="Ctrl Space" onSetUp={() => {}} onNotNow={() => {}} onCancel={() => {}} onDismiss={() => {}} />);
-    expect(screen.getByRole('group', { name: 'Set up voice' }).textContent).toContain(`Set up voice: speech, about ${formatModelSize(KOKORO_MODEL.bytes)}, downloaded once.`);
+    render(
+      <VoiceSetupLine
+        status={only}
+        offer
+        shortcut="Ctrl Space"
+        onSetUp={() => {}}
+        onNotNow={() => {}}
+        onCancel={() => {}}
+        onDismiss={() => {}}
+      />,
+    );
+    expect(screen.getByRole('group', { name: 'Set up voice' }).textContent).toContain(
+      `Set up voice: speech, about ${formatModelSize(KOKORO_MODEL.bytes)}, downloaded once.`,
+    );
   });
 
   it('web mode shows nothing', () => {

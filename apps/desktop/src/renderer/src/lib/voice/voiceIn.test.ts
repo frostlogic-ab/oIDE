@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DEFAULT_ORCHESTRATOR_SETTINGS, type OrchestratorSettings, type VoiceEvent, type VoiceModelStatus } from '@oide/protocol';
 import type { MicrophoneStream } from './microphone';
-import { TAP_MS, useVoiceIn, VoiceInController } from './voiceIn';
+import { TAP_MS, useVoiceIn, VOICE_NOT_SET_UP, VoiceInController } from './voiceIn';
 
 /**
  * Voice in, the window's side (ADR 0060): push-to-talk start and stop, a tap that toggles, Esc, and the wake word:
@@ -79,7 +79,7 @@ function setup(o: { settings?: Partial<OrchestratorSettings>; installed?: boolea
   };
 }
 
-beforeEach(() => useVoiceIn.setState({ state: 'idle', partial: '', last: null, level: 0, model: null, needsModel: false, error: null }));
+beforeEach(() => useVoiceIn.setState({ state: 'idle', partial: '', last: null, level: 0, model: null, needsModel: false, declined: false, waiting: false, error: null }));
 afterEach(() => vi.useRealTimers());
 
 describe('VoiceInController: push-to-talk', () => {
@@ -192,6 +192,40 @@ describe('VoiceInController: push-to-talk', () => {
     await h.flush();
     expect(h.openMicrophone).not.toHaveBeenCalled();
     expect(useVoiceIn.getState().needsModel).toBe(true);
+  });
+
+  it('after Not now on that offer (voice setup asked first), a later press says where to set voice up and offers nothing', async () => {
+    const h = setup({ installed: false });
+    h.c.connect();
+    await h.flush();
+    h.c.push(true);
+    h.c.push(false);
+    await h.flush();
+    h.c.dismissModelPrompt();
+    h.c.push(true);
+    h.c.push(false);
+    await h.flush();
+    expect(useVoiceIn.getState().needsModel).toBe(false);
+    expect(useVoiceIn.getState().error).toBe(VOICE_NOT_SET_UP);
+    expect(h.openMicrophone).not.toHaveBeenCalled();
+  });
+
+  it('while the speech model downloads (voice setup), a press opens a session: main keeps it and sends it once the model is ready', async () => {
+    const h = setup({ installed: false });
+    h.c.connect();
+    await h.flush();
+    h.emit({ kind: 'model', status: { ...MODEL, installed: false, download: { received: 10, total: MODEL.bytes } } });
+    h.c.push(true);
+    await h.flush();
+    expect(h.sent('voice.open')).toEqual([{ command: 'voice.open', input: { trigger: 'push' } }]);
+    expect(useVoiceIn.getState().needsModel).toBe(false);
+    h.advance(TAP_MS + 500);
+    h.c.push(false);
+    await h.flush();
+    h.emit({ kind: 'waiting', sessionId: 'v1' });
+    expect(useVoiceIn.getState().waiting).toBe(true);
+    h.emit({ kind: 'final', text: 'Create a design for this brief.', sent: true });
+    expect(useVoiceIn.getState()).toMatchObject({ waiting: false, last: { text: 'Create a design for this brief.', sent: true } });
   });
 
   it('with a cloud realtime voice, a press needs no local model: the session opens and main streams it to the provider', async () => {

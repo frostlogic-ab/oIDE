@@ -72,7 +72,9 @@ export const useVoiceSetup = create<VoiceSetupView>()((_set, get) => ({
     await get().refresh();
   },
   cancelDownload: async (model) => {
-    await bridge.invoke(model === 'stt' ? 'voice.cancelDownload' : 'voiceOut.cancelDownload', undefined).catch(() => undefined);
+    await bridge
+      .invoke(model === 'stt' ? 'voice.cancelDownload' : 'voiceOut.cancelDownload', undefined)
+      .catch(() => undefined);
     await get().refresh();
   },
   remove: async (model) => {
