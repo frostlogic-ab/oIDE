@@ -1036,7 +1036,7 @@ describe('buildLaunch for a reviewer (ADR 0034)', () => {
     expect(flagValue(p.args, '--tools')).toBe('Read,Grep,Glob,ToolSearch');
     expect(flagValue(p.args, '--allowedTools')!.split(',').sort()).toEqual(['Glob', 'Grep', 'Read', 'ToolSearch', 'mcp__oide__propose_card', 'mcp__oide__review_diff', 'mcp__oide__submit_verdict'].sort());
     const deny = flagValue(p.args, '--disallowedTools')!.split(',');
-    for (const t of ['Edit', 'Write', 'NotebookEdit', 'Bash', 'WebFetch', 'WebSearch', 'Agent']) expect(deny).toContain(t);
+    for (const t of ['Edit', 'Write', 'NotebookEdit', 'Bash', 'WebFetch', 'WebSearch', 'Agent', 'Task']) expect(deny).toContain(t);
     // The project's deny rules still apply on top.
     expect(deny).toContain('Read(./secrets/**)');
     // No project or Settings allow rule reaches it.
@@ -1080,15 +1080,21 @@ describe('buildLaunch for a board planning agent (Plan with an agent)', () => {
 
   it('reads the project with the read tools only, and gets the planning contract', () => {
     const p = buildLaunch(planner(), pctx());
-    expect(flagValue(p.args, '--tools')).toBe('Read,Grep,Glob,ToolSearch');
+    expect(flagValue(p.args, '--tools')).toBe('Read,Grep,Glob,ToolSearch,Agent');
     expect(flagValue(p.args, '--add-dir')).toBe('/repos/web');
-    expect(flagValue(p.args, '--allowedTools')).toBe('Read,Grep,Glob,ToolSearch,mcp__oide__board_read');
-    expect(flagValue(p.args, '--disallowedTools')).toMatch(/^Edit,Write,MultiEdit,NotebookEdit,Bash,PowerShell,WebFetch,WebSearch,Agent,Task/);
+    expect(flagValue(p.args, '--allowedTools')).toBe('Read,Grep,Glob,ToolSearch,Agent,mcp__oide__board_read');
+    const deny = flagValue(p.args, '--disallowedTools')!;
+    expect(deny).toMatch(/^Edit,Write,MultiEdit,NotebookEdit,Bash,PowerShell,WebFetch,WebSearch/);
+    expect(deny.split(',')).not.toContain('Agent');
+    expect(deny.split(',')).not.toContain('Task');
     expect(p.args).not.toContain('--agents');
     expect(p.args).not.toContain('--allow-dangerously-skip-permissions');
     expect(p.appendSystemPrompt).toMatch(/^You are running inside oIDE as the planning agent "Plan: add SSO"/);
     expect(p.appendSystemPrompt).toMatch(/The project is \/repos\/web: read it with Read, Grep and Glob/);
     expect(p.appendSystemPrompt).toMatch(/oIDE refuses anything else: moving cards, the queue, other people's cards/);
+    // Built-in subagents only (no --agents), told to read only; the board is the planner's to change.
+    expect(p.appendSystemPrompt).toMatch(/hand reading to subagents with the Agent tool/);
+    expect(p.appendSystemPrompt).toMatch(/oIDE refuses a board change a subagent makes/);
     // No techniques, no extension tools, no agents_start.
     expect(p.appendSystemPrompt).not.toContain('Be terse.');
     expect(p.firstMessage && JSON.stringify(p.firstMessage)).not.toContain('Write a failing test first.');

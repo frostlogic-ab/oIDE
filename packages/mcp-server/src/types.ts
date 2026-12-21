@@ -94,8 +94,12 @@ export interface ArtifactsBackend {
   ): Promise<ArtifactMeta>;
   /** A board artifact, parsed (ADR 0022). Refused when the agent may not see it. */
   readBoard?(ctx: ArtifactContext, id: string): Promise<{ meta: ArtifactMeta; board: KanbanBoard }>;
-  /** Apply board operations as one new version (all or nothing). Refused when the agent may not write it. */
-  updateBoard?(ctx: ArtifactContext, id: string, ops: BoardOp[]): Promise<{ meta: ArtifactMeta; results: BoardOpResult[] }>;
+  /**
+   * Apply board operations as one new version (all or nothing). Refused when the agent may not write it.
+   * `call.toolUseId`: the tool_use id the CLI sent with the call (`_meta["claudecode/toolUseId"]`), so main
+   * can tell a subagent's call from its lead's (a planner's subagents may not change the board).
+   */
+  updateBoard?(ctx: ArtifactContext, id: string, ops: BoardOp[], call?: { toolUseId?: string }): Promise<{ meta: ArtifactMeta; results: BoardOpResult[] }>;
   /**
    * The board card a `propose_card` from this agent hangs off (kanban-boards.md › Found on the way): the
    * card the agent was started for (`builder`), or for a reviewer the card of the builder it reviews

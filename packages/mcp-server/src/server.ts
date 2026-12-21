@@ -1081,7 +1081,7 @@ export class OideMcpServer {
           case 'board_read':
           case 'board_update':
             if (!backend?.readBoard || !backend.updateBoard) return text('Boards are not available', true);
-            return await this.boardTool(agent, req.params.name, args);
+            return await this.boardTool(agent, req.params.name, args, typeof meta['claudecode/toolUseId'] === 'string' ? (meta['claudecode/toolUseId'] as string) : undefined);
           case 'propose_card':
             return await this.proposeCard(agent, args);
           case 'agents_start':
@@ -1267,7 +1267,7 @@ export class OideMcpServer {
   }
 
   /** `board_read` and `board_update` (ADR 0022): main checks the agent may see (and write) the board. */
-  private async boardTool(agent: AgentEntry, name: string, args: unknown): Promise<ToolResult> {
+  private async boardTool(agent: AgentEntry, name: string, args: unknown, toolUseId?: string): Promise<ToolResult> {
     const backend = this.opts.artifacts!;
     const ctx = this.ctx(agent);
     if (name === 'board_read') {
@@ -1288,7 +1288,7 @@ export class OideMcpServer {
     if (!r.success) return text(`Invalid input: ${r.error.message}`, true);
     // Only the user sets column roles (ADR 0037); main refuses it too.
     if (r.data.ops.some((o) => o.op === 'set_roles')) return text('Only the user sets column roles (Board settings > Columns). Leave set_roles out and send the other operations again.', true);
-    const out = await backend.updateBoard!(ctx, r.data.id, r.data.ops);
+    const out = await backend.updateBoard!(ctx, r.data.id, r.data.ops, toolUseId ? { toolUseId } : {});
     this.logUse(agent, r.data.id, 'write');
     return text(JSON.stringify({ ok: true, id: out.meta.id, version: out.meta.version, results: out.results }));
   }

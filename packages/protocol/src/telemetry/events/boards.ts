@@ -81,7 +81,7 @@ export const BOARD_EVENTS = {
   board_plan_refused: def({
     from: 'main',
     question:
-      "How often does oIDE refuse a planning agent's board change, and which rule did it break (an operation other than adding cards, a column other than the plan column, a card it did not add, the board's columns or properties)?",
-    props: z.object({ reason: z.enum(['op', 'column', 'not_own', 'board']) }),
+      "How often does oIDE refuse a planning agent's board change, and which rule did it break (an operation other than adding cards, a column other than the plan column, a card it did not add, the board's columns or properties, or a call made by one of its subagents)?",
+    props: z.object({ reason: z.enum(['op', 'column', 'not_own', 'board', 'subagent']) }),
   }),
 } as const;
