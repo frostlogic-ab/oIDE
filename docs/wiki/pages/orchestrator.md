@@ -8,8 +8,8 @@ Related: [constraints](constraints.md) (the cloud voice exception), [protocol](p
 [telemetry](telemetry.md#orchestrator-eventsorchestratorts), [artifacts](artifacts.md), [video-voices](video-voices.md).
 
 Status (2026-12-21): the contract is in `@oide/protocol`, main's orchestrator service runs it, voice approvals run,
-and its top bar button and panel reach it (below). Its `oide_commands` / `oide_invoke` tools, voice in and out, the
-Settings › Orchestrator tab, the feature map and the cloud realtime voice model are later cards that build on it. `orchestrator.setRealtimeKey` answers
+its top bar button and panel reach it, and `oide_commands` / `oide_invoke` give it every command the window runs
+(below). Voice in and out, the Settings › Orchestrator tab, the feature map and the cloud realtime voice model are later cards that build on it. `orchestrator.setRealtimeKey` answers
 `unavailable` until the cloud realtime card stores keys.
 
 ## The service (`apps/desktop/src/main/services/orchestrator.ts`)
@@ -105,11 +105,14 @@ Freefall pattern; ADR 0059 decision 8). Contract: `packages/protocol/src/orchest
   that only cancel ("No.", "wait, wait") stop there (a bare "stop" must not end the turn that waits for the outcome);
   anything more still goes to the orchestrator for its next turn.
 - **`CONFIRM_COMMANDS`** (protocol): the IPC commands that go through the same countdown (`for: 'command'`) when
-  `oide_invoke` runs them (the orchestrator-parity card calls `confirmationFor(command, input)`): deleting artifacts,
-  folders and board items, archiving, removing or deleting agents, starting in Bypass (`agents.spawn` with
-  `bypassPermissions`), an Allow through `agents.answerPermission`, approving cards, merging, pushing, reverting a
-  landing, and everything else the window asks to confirm (files, projects, accounts, settings, schedules, extensions,
-  updates, terminals). A new command with such an effect must be listed there. A test checks every name is registered.
+  `oide_invoke` runs them (`confirmationFor(command, input)`, [below](#every-command-oide_commands-and-oide_invoke)):
+  deleting artifacts, folders and board items, archiving, removing or deleting agents, starting or switching an agent
+  to Bypass (`agents.spawn` / `agents.setMode` with `bypassPermissions`), an Allow through `agents.answerPermission`,
+  approving cards, merging, pushing, reverting a landing, discarding changes, a project's permission rules, removing an
+  account, settings, and everything else main or the window asks to confirm (checks, custom models and servers,
+  extensions, Autopilot and schedules switched on, links, typing into or stopping a terminal, updates). A test checks
+  every name is registered, and the confirmation-coverage test fails when a handler that opens a native confirmation
+  is not listed.
 - **The pill** `renderer/src/components/orchestrator/ApprovalPill.tsx` (`ApprovalPillHost`, mounted once in `App.tsx`):
   under the top bar, warn border, the line, a ring counting down from `seconds` (a `progressbar` with the seconds
   left), Cancel (Esc) and Now. It shows the newest countdown; main decides when one ends.
@@ -143,6 +146,50 @@ it starts are still ordinary (never Bypass, one level, queued behind Max running
 Tests: `packages/mcp-server/src/orchestrator-agents.test.ts` (refused to other agents, input limits, `agent_read`
 caps), `apps/desktop/src/main/services/orchestrator-agents.test.ts` (the three-conversation cap, a `text` message to
 an artifact agent, never Bypass), `agent-starter.test.ts` and `core-artifacts.test.ts` (the orchestrator's parity).
+
+## Every command (`oide_commands` and `oide_invoke`)
+
+Parity with the person by construction: the window does everything through one typed registry, `Commands` in
+`packages/protocol/src/ipc.ts` (about 300 commands, each with a Zod input and output), and the orchestrator gets the
+same registry through two MCP tools offered to it alone ([mcp-server](mcp-server.md#tools)). No allow-list: a new
+command reaches it with its JSDoc, which is its description (`protocol/src/orchestrator-commands.test.ts` fails on a
+command without one).
+
+- **`oide_commands { search?, area? }`** (read-only): no argument lists the areas (`agents`, `artifacts`, `git`,
+  `settings`, `review`, `autopilot`, … the part of a name before the dot) and their command names; `area` and/or
+  `search` (every word must occur in the name or description; names first) list the commands in full: `description`
+  (the JSDoc, `parseCommandDocs` over the bundled `ipc.ts?raw`), `input` (`z.toJSONSchema(…, { io: 'input' })`,
+  cached) and `countdown` (the pill's line, "only for some input" for a rule with `when`). At most
+  `OIDE_COMMANDS_LIMIT` (40) a call, saying how many more matched.
+- **`oide_invoke { command, input }`**: main's `OrchestratorCommandsService` (`main/services/orchestrator-commands.ts`)
+  checks the caller is the live orchestrator, then runs `ctx.invoke`, the window's own `IpcRouter.dispatch` (set in
+  `main/index.ts`, sender `ORCHESTRATOR_SENDER`): the same Zod input, handler, output and error, the same command
+  telemetry observers, and every event the command raises reaches the open window as usual. Bad input is answered by
+  the router with the window's exact message before any countdown. A command in `CONFIRM_COMMANDS` (for its parsed
+  input) runs only after the countdown; cancelled answers `{ code: 'cancelled' }`, no window or voice session
+  `{ code: 'denied-no-ui' }`, and nothing ran. Main's own native confirmations (custom models, auto-merge, a CLI path,
+  extensions turned on) still show after the countdown: the person clicks those as always. The tool answers the
+  command's output as JSON (cut at 100 000 characters, saying so) or `{ ok: false, error: { code, message } }` as an
+  error. Pre-allowed in every CLI (`OIDE_SELF_ASKING_TOOLS`): it asks the person itself through the countdown.
+- **Left out** (`ORCHESTRATOR_LEFT_OUT`, each refused `forbidden` with what to do instead): the native pickers that
+  exist only for a click (`dialog.*`, `files.openDialog`), the window reporting itself (`telemetry.track`,
+  `app.reportError`), sign-in (`cli.openSignIn`, `accounts.openSignIn`: hard rule 2, the person signs in in the CLI's
+  own terminal), the countdown's own buttons (`orchestrator.confirmAnswer`), the person's own channel and key
+  (`orchestrator.send`, `orchestrator.setRealtimeKey`) and web mode's dialog answers (`web.dialogAnswer`). Commands that
+  take a path the person could type (`projects.open { path }`) work with it; commands that accept only paths the person
+  picked this session (`artifacts.importFiles`, attachments) stay picker-only: the orchestrator never registers a pick,
+  so it cannot import a file (a credentials file included) the person did not choose. Drive mode covers the rest.
+- **The transcript**: each invoke is an action line in its panel (`transcript.ts`): `artifacts.boardApply` reads like
+  `board_update` ("Moved *Fix header* to Approved"), and approvals, design comments (`artifacts.setPins`), settings and
+  merges have their own verbs; reads (`.list`, `.get`, …) make no line. Telemetry: `orchestrator_invoke` (the
+  registered command name and `ok`, never input or output).
+
+Tests: `packages/protocol/src/orchestrator-commands.test.ts` (every command has a JSDoc and a schema, search, areas,
+left-out), `apps/desktop/src/main/services/orchestrator-commands.test.ts` (through the real router and handlers: bad
+input gives the window's message, a setting, a design comment, a card added and moved with the window's event, a card
+approved and a verified branch merged on a fake git after the countdown, a cancel runs nothing, no window runs nothing,
+left-out and non-orchestrator refusals), `apps/desktop/src/main/ipc/confirm-coverage.test.ts` (confirmation coverage),
+`packages/mcp-server/src/orchestrator-commands.test.ts` and `transcript.test.ts`.
 
 ## The top bar button
 
@@ -195,7 +242,8 @@ typing when off starts it, action lines link, Stop and Esc twice), `components/o
 - **Top bar button**: a highlighted button on the right of the top bar, on every screen, opens its transcript and
   chat ([below](#the-top-bar-button)).
 - **Parity with the person**: `oide_commands` lists every IPC command with its input; `oide_invoke { command, input }`
-  runs it through the same router as the window. No allow-list: new features reach it automatically.
+  runs it through the same router as the window. No allow-list: new features reach it automatically
+  ([Every command](#every-command-oide_commands-and-oide_invoke)).
 - **Composes workflows** from a feature map and the user docs (`oide_guide`), from live state (`project_status`),
   never fixed playbooks.
 - **Drive or background**: drive routes the window and highlights each change (the person's own input pauses it);

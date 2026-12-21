@@ -127,7 +127,9 @@ const boardOps = (i: Record<string, unknown>): Array<Record<string, unknown>> =>
  * deletes, archives, removes a worktree, approves, merges, lands or pushes work, starts an agent in Bypass or
  * allows a permission, and everything else the window asks the person to confirm first. A new command with such an
  * effect must be listed here, or the orchestrator runs it without a countdown (`oide_invoke` checks this list with
- * `confirmationFor`). A test checks every name is a registered command.
+ * `confirmationFor`). A test checks every name is a registered command, and main's confirmation-coverage test
+ * (`apps/desktop/src/main/ipc/confirm-coverage.test.ts`) fails when a command whose handler opens a native
+ * confirmation is missing here.
  */
 export const CONFIRM_COMMANDS: Readonly<Record<string, ConfirmRule>> = {
   // Deleting artifacts, folders and cards (and other board deletes).
