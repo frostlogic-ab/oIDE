@@ -22,6 +22,7 @@ import { connectTelemetry } from './telemetry';
 import { connectOpenFiles } from '../screens/Files/filesStore';
 import { connectArtifactOpenRequests, openArtifactAgent } from '../screens/Artifacts/openArtifactAgent';
 import { connectVideoTakeToasts } from '../screens/Artifacts/exportDesign';
+import { connectUiOpenRequests } from './uiOpen';
 
 /**
  * Dev only (Vite HMR). A hot update that re-runs a store module (an edit to it or to anything it
@@ -117,6 +118,8 @@ export function startStores(): () => void {
       },
     ),
     connectArtifactOpenRequests(),
+    // The orchestrator's ui_open (ADR 0059): main checked the ids; the window routes there.
+    connectUiOpenRequests(),
     connectKeybindings(),
     connectUsage(() => Promise.all([quiet(useCli.getState().refreshUsage()), quiet(useAccounts.getState().refresh())])),
     // A needs-permission toast goes as soon as its prompt is answered (here, on the tile, or in Focus).

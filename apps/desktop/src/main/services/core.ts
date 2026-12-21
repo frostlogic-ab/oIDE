@@ -53,6 +53,7 @@ import { PageCaptureService } from './page-capture.js';
 import { PeersService } from './peers.js';
 import { OverlapNoticeService } from './overlap-notice.js';
 import { AgentMessageService } from './agent-message.js';
+import { uiOpen } from './ui-open.js';
 import { LandedNoticeService } from './landed-notice.js';
 import { DesignCompareService } from './design-compare.js';
 import { NpmRegistryService } from './npm-registry.js';
@@ -821,6 +822,38 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
           },
         }
       : {}),
+    // The orchestrator (ADR 0059): `ui_open` moves the window the user used last to what it names, after main checks the ids.
+    orchestrator: {
+      isOrchestrator: (agentId) => late.agents?.supervisor.spec(agentId)?.kind === 'orchestrator',
+      uiOpen: (_c, input) =>
+        uiOpen(
+          {
+            agent: (id) => {
+              const s = late.agents?.supervisor.get(id);
+              return s ? { kind: late.agents?.supervisor.spec(id)?.kind, artifactId: s.artifactId, purpose: s.purpose } : undefined;
+            },
+            artifactExists: (id) => {
+              try {
+                return Boolean(artifacts.metaOf(id));
+              } catch {
+                return false;
+              }
+            },
+            boardCards: async (id) => (await artifacts.readBoard(id).catch(() => undefined))?.board.cards.map((c) => c.id),
+            projectExists: (id) => store.projects.get(id) !== undefined,
+            show: (request) => {
+              const w = ctx.getWindow();
+              if (!w || w.isDestroyed()) return false;
+              if (w.isMinimized()) w.restore();
+              w.focus();
+              return (ctx.emitActive ?? ctx.emit)('ui.open', request);
+            },
+            // The target kind and outcome only: never an id.
+            track: (target, outcome) => void ctx.telemetry?.service.track('orchestrator_ui_open', { target, outcome }),
+          },
+          input,
+        ),
+    },
     onArtifactUse: (u) => ctx.emit('artifacts.changed', u.artifactId && u.artifactId !== '*' ? { id: u.artifactId, change: 'used' } : {}),
     log: (m, d) => ctx.log.debug('[mcp]', m, d ?? ''),
     // SEC-11: secret-bearing custom stdio servers start through the launcher (needs an absolute node).
