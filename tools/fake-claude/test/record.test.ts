@@ -2,9 +2,9 @@ import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { ENV_ALLOW_LIST as AGENT_ENV_ALLOW_LIST, PLANNER_DISALLOWED_TOOLS, PLANNER_OIDE_TOOLS, PLANNER_TOOLS } from '../../../packages/agent-core/src/args.js';
+import { ENV_ALLOW_LIST as AGENT_ENV_ALLOW_LIST, PLANNER_DISALLOWED_TOOLS, PLANNER_OIDE_TOOLS, PLANNER_TOOLS, projectReadOnlyRules, researchAgents } from '../../../packages/agent-core/src/args.js';
 // @ts-expect-error plain .mjs script without type declarations
-import { allowListEnv, AUTO_SCENARIOS, BACKGROUND_SCENARIOS, createSanitizer, ENV_ALLOW_LIST, PLACEHOLDER, PLANNER_LAUNCH, trimFixtureLine } from '../record.mjs';
+import { allowListEnv, AUTO_SCENARIOS, BACKGROUND_SCENARIOS, createSanitizer, ENV_ALLOW_LIST, PLACEHOLDER, PLANNER_LAUNCH, readOnlyRules, RESEARCH_AGENTS, trimFixtureLine } from '../record.mjs';
 
 const RECORD = fileURLToPath(new URL('../record.mjs', import.meta.url));
 
@@ -176,6 +176,11 @@ describe('record.mjs sanitizer', () => {
     expect(PLANNER_LAUNCH.tools).toEqual([...PLANNER_TOOLS]);
     expect(PLANNER_LAUNCH.allowed).toEqual([...PLANNER_TOOLS, ...PLANNER_OIDE_TOOLS]);
     expect(PLANNER_LAUNCH.disallowed).toEqual([...PLANNER_DISALLOWED_TOOLS]);
+  });
+
+  it("the research recording launches with a research agent's subagents and path rules (cli-integration, A research agent's subagents)", () => {
+    expect(RESEARCH_AGENTS).toEqual(researchAgents({ kind: 'single', lead: { model: 'haiku' } }));
+    for (const p of ['C:\\Users\\ada\\AppData\\Local\\Temp\\oide-research-x\\project', '/tmp/oide-research-x/project']) expect(readOnlyRules(p)).toEqual(projectReadOnlyRules(p));
   });
 
   it('prints usage without running anything', () => {

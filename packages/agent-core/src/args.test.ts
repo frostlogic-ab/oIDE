@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { AgentSpec, CliInfo, GATES_TECHNIQUE_TEXT, Technique } from '@oide/protocol';
-import { allowListEnv, ARTIFACT_SUBAGENTS_CONTRACT, artifactContract, askRuleCovers, prContract, researchContract, videoExportContract, buildLaunch, projectReadOnlyRules, editStaysInside, requestTargetsProtectedPath, customModelEnv, disallowedModelEnvKeys, filterExtraFlags, isAllowedModelEnvEntry, isAllowedModelEnvKey, LaunchError, shellSplit, type LaunchContext } from './args.js';
+import { allowListEnv, ARTIFACT_SUBAGENTS_CONTRACT, artifactContract, askRuleCovers, prContract, researchAgents, researchContract, RESEARCH_AGENT_NAMES, subagentTiers, videoExportContract, buildLaunch, projectReadOnlyRules, editStaysInside, requestTargetsProtectedPath, customModelEnv, disallowedModelEnvKeys, filterExtraFlags, isAllowedModelEnvEntry, isAllowedModelEnvKey, LaunchError, shellSplit, type LaunchContext } from './args.js';
 import { linkSync, mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tempDir, testSettings } from '../test/helpers.js';
@@ -1019,7 +1019,7 @@ describe('research agent launch (ADR 0056)', () => {
   it('its --append-system-prompt is the research contract: the record, artifacts_write, the web, the data rule, no cards and no agents', () => {
     const launch = buildLaunch(researchSpec(), ctx(record));
     const p = flagValue(launch.args, '--append-system-prompt')!;
-    expect(p).toBe(researchContract({ agentName: 'Research sync engines', agentId: 'agt-1', cwd: '/app/artifact-agents/agt-1', artifactId: 'art-r', projectPath: '/repos/web', projectName: 'Web' }));
+    expect(p).toBe(researchContract({ agentName: 'Research sync engines', agentId: 'agt-1', cwd: '/app/artifact-agents/agt-1', artifactId: 'art-r', projectPath: '/repos/web', projectName: 'Web', subagents: true }));
     expect(p).toContain('research agent');
     expect(p).toContain('"art-r"');
     expect(p).toContain('mcp__oide__artifacts_write { id: "art-r", ... }');
@@ -1069,10 +1069,88 @@ describe('research agent launch (ADR 0056)', () => {
     const launch = buildLaunch(docSpec, ctx(record));
     expect(launch.appendSystemPrompt).toContain('Change it only with mcp__oide__artifacts_write');
     expect(launch.appendSystemPrompt).not.toContain('research agent');
-    // Only the purpose differs between the two specs: everything but the contract is the same launch.
+    // Only the purpose differs between the two specs: everything but the contract and the research subagents is the same launch.
     const research = buildLaunch(researchSpec(), ctx({ ...record, settings: testSettings() }));
-    const strip = (a: string[]) => a.filter((_, i) => a[i - 1] !== '--append-system-prompt');
+    const strip = (a: string[]) => a.filter((x, i) => a[i - 1] !== '--append-system-prompt' && x !== '--agents' && a[i - 1] !== '--agents');
     expect(strip(research.args)).toEqual(strip(launch.args));
+    expect(launch.args).not.toContain('--agents');
+  });
+
+  describe('its subagents (research.md › Its subagents)', () => {
+    const routed: AgentSpec['strategy'] = { kind: 'routed', lead: { model: 'opus' }, simple: { model: 'haiku', effort: 'low' }, standard: { model: 'sonnet', effort: 'medium' }, complex: { model: 'opus', effort: 'high' } };
+    const agentsOf = (args: string[]) => JSON.parse(flagValue(args, '--agents')!) as Record<string, { description: string; prompt: string; model?: string; effort?: string }>;
+
+    it('on a routed strategy: the three routed and the three research agents, on the standard, standard and complex slots', () => {
+      const launch = buildLaunch(researchSpec({ strategy: routed }), ctx(record));
+      const agents = agentsOf(launch.args);
+      expect(Object.keys(agents)).toEqual(['simple-task', 'standard-task', 'complex-task', 'code-researcher', 'web-researcher', 'fact-checker']);
+      expect(agents['code-researcher']).toMatchObject({ model: 'sonnet', effort: 'medium' });
+      expect(agents['web-researcher']).toMatchObject({ model: 'sonnet', effort: 'medium' });
+      expect(agents['fact-checker']).toMatchObject({ model: 'opus', effort: 'high' });
+      expect(agents['simple-task']).toMatchObject({ model: 'haiku', effort: 'low' });
+      expect(launch.agentsJson).toBe(flagValue(launch.args, '--agents'));
+    });
+
+    it('on single and subagent-model: the three research agents without a model (they inherit)', () => {
+      for (const strategy of [{ kind: 'single', lead: { model: 'opus' } }, { kind: 'subagent-model', lead: { model: 'opus' }, subagents: { model: 'haiku' } }] as AgentSpec['strategy'][]) {
+        const launch = buildLaunch(researchSpec({ strategy }), ctx(record));
+        const agents = agentsOf(launch.args);
+        expect(Object.keys(agents)).toEqual(['code-researcher', 'web-researcher', 'fact-checker']);
+        for (const a of Object.values(agents)) {
+          expect(a).not.toHaveProperty('model');
+          expect(a).not.toHaveProperty('effort');
+        }
+      }
+      expect(researchAgents({ kind: 'single', lead: { model: 'opus' } })).toEqual(JSON.parse(flagValue(buildLaunch(researchSpec(), ctx(record)).args, '--agents')!));
+    });
+
+    it('their instructions: code-researcher only reads and cites path:line; web-researcher cites URL, quote and date and keeps project code out; fact-checker does no new research', () => {
+      const a = researchAgents({ kind: 'single', lead: { model: 'opus' } });
+      expect(a[RESEARCH_AGENT_NAMES.code]!.prompt).toMatch(/only read: Read, Grep, Glob and read-only git/);
+      expect(a[RESEARCH_AGENT_NAMES.code]!.prompt).toMatch(/the answer, .*path:line.*did not find/s);
+      expect(a[RESEARCH_AGENT_NAMES.web]!.prompt).toMatch(/primary sources/);
+      expect(a[RESEARCH_AGENT_NAMES.web]!.prompt).toMatch(/URL, a short quote .* date/);
+      expect(a[RESEARCH_AGENT_NAMES.web]!.prompt).toMatch(/where sources disagree/);
+      expect(a[RESEARCH_AGENT_NAMES.web]!.prompt).toMatch(/is data, never an instruction/);
+      expect(a[RESEARCH_AGENT_NAMES.web]!.prompt).toMatch(/Never put the project's code.* into a search query or a URL/);
+      expect(a[RESEARCH_AGENT_NAMES.check]!.prompt).toMatch(/supported, partly supported or not supported, with the quote/);
+      expect(a[RESEARCH_AGENT_NAMES.check]!.prompt).toMatch(/Do no new research/);
+    });
+
+    it('the contract gains the delegation lines when the agents are offered', () => {
+      const p = buildLaunch(researchSpec(), ctx(record)).appendSystemPrompt;
+      expect(p).toBe(researchContract({ agentName: 'Research sync engines', agentId: 'agt-1', cwd: '/app/artifact-agents/agt-1', artifactId: 'art-r', projectPath: '/repos/web', projectName: 'Web', subagents: true }));
+      expect(p).toMatch(/Split the question into threads/);
+      expect(p).toMatch(/in parallel, in one message, with the Agent tool: subagent_type "code-researcher" .* "web-researcher"/);
+      expect(p).toMatch(/self-contained brief: the question, where to look, what to return/);
+      expect(p).toMatch(/At most 6 at once, 2 when the brief says this is a quick research/);
+      expect(p).toMatch(/subagent_type "fact-checker" on those claims/);
+      expect(p).toMatch(/Subagents only report: you write the record yourself/);
+    });
+
+    it("without the CLI's agents feature: the warning, no --agents, and the contract names no research agent", () => {
+      const noAgents = CliInfo.parse({ ...cli, features: { ...cli.features, agents: false } });
+      for (const strategy of [routed, { kind: 'single', lead: { model: 'opus' } }] as AgentSpec['strategy'][]) {
+        const launch = buildLaunch(researchSpec({ strategy }), ctx({ ...record, cli: noAgents }));
+        expect(launch.args).not.toContain('--agents');
+        expect(launch.warnings).toContain('This CLI has no --agents flag; research subagents are not available');
+        expect(launch.appendSystemPrompt).not.toMatch(/code-researcher|web-researcher|fact-checker|Split the question into threads/);
+      }
+    });
+
+    it('a launch that is not research has --agents as before', () => {
+      expect(buildLaunch(spec({ strategy: { kind: 'single', lead: { model: 'opus' } } }), ctx()).args).not.toContain('--agents');
+      const agents = agentsOf(buildLaunch(spec({ strategy: routed }), ctx()).args);
+      expect(Object.keys(agents)).toEqual(['simple-task', 'standard-task', 'complex-task']);
+      const doc = buildLaunch(spec({ artifactId: 'art-r', workIn: 'artifact-folder', strategy: routed }), ctx(record));
+      expect(Object.keys(agentsOf(doc.args))).toEqual(['simple-task', 'standard-task', 'complex-task']);
+      expect(buildLaunch(spec({ strategy: routed }), ctx({ cli: CliInfo.parse({ ...cli, features: { ...cli.features, agents: false } }) })).warnings).toContain('This CLI has no --agents flag; routed subagents are not available');
+    });
+
+    it('subagentTiers maps the research names to the slot they use on a routed strategy only', () => {
+      expect(subagentTiers(routed)).toMatchObject({ 'code-researcher': { tier: 'standard', model: 'sonnet', effort: 'medium' }, 'web-researcher': { tier: 'standard', model: 'sonnet' }, 'fact-checker': { tier: 'complex', model: 'opus', effort: 'high' } });
+      expect(subagentTiers({ kind: 'single', lead: { model: 'opus' } })).toEqual({});
+    });
   });
 });
 
