@@ -61,7 +61,9 @@ export function providerOf(x: { provider?: AgentProvider | undefined } | undefin
  * do not (ADR 0017 §1): a chat in a scratch folder is not a builder's load, so it neither waits for a slot
  * nor holds one back from a builder, Autopilot or a schedule.
  */
-export function takesRunningSlot(x: { workIn?: string | undefined; purpose?: string | undefined } | undefined): boolean {
+export function takesRunningSlot(x: { workIn?: string | undefined; purpose?: string | undefined; kind?: string | undefined } | undefined): boolean {
+  // The orchestrator (ADR 0056) takes no slot either; the agents it starts are ordinary agents and do.
+  if (x?.kind === 'orchestrator') return false;
   // A video export (ADR 0052) renders for minutes in a headless browser: a builder's load, so it waits for a slot.
   return x?.workIn !== 'artifact-folder' || x.purpose === 'video-export';
 }
@@ -96,6 +98,14 @@ export function artifactConversationCapMessage(endFirst?: string): string {
   const which = endFirst ? `End one first ("${endFirst}", for example)` : 'End one first';
   return `This artifact already has ${MAX_LIVE_ARTIFACT_CONVERSATIONS} live conversations, the most at once. ${which}: the × on its tab at the top of the Agent panel. It stays in History.`;
 }
+
+/**
+ * A kind of agent oIDE runs for itself, not for a task. `orchestrator` (ADR 0056, wiki orchestrator.md): the one
+ * agent per computer the person talks to, in its scratch folder `<userData>/orchestrator/<agentId>`; not on the
+ * Wall, no Max running slot. Set by main only (the orchestrator service); refused from Spawn and from agents.
+ */
+export const AgentKind = z.enum(['orchestrator']);
+export type AgentKind = z.infer<typeof AgentKind>;
 
 export const Effort = z.enum(['low', 'medium', 'high', 'xhigh', 'max']);
 export type Effort = z.infer<typeof Effort>;
@@ -295,6 +305,8 @@ export const AgentSpec = z.object({
    * (`ReviewerService`); refused from Spawn.
    */
   reviewOf: Id.optional(),
+  /** What kind of agent oIDE runs for itself (`AgentKind`): `orchestrator` (ADR 0056). Set by main only; refused from Spawn. */
+  kind: AgentKind.optional(),
 });
 export type AgentSpec = z.infer<typeof AgentSpec>;
 export type AgentSpecInput = z.input<typeof AgentSpec>;

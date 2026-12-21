@@ -28,6 +28,8 @@ import { HUMAN_PATHS_LIMITS, HumanPathPattern } from './human-paths.js';
 import { AccountId, AccountKey, AccountLabel, AccountUsage, ClaudeAccount } from './accounts.js';
 import { UpdateInstallTrigger, UpdateStatus, WhatsNew, WhatsNewClose } from './updates.js';
 import { FindByNameInput, FindByNameOutput, ReplaceInput, ReplaceOutput, SearchContentInput, SearchResultsEvent } from './search.js';
+// The orchestrator (ADR 0056). Its own line, so the lists above merge cleanly.
+import { OrchestratorEvent, OrchestratorSendInput, OrchestratorSetRealtimeKeyInput, OrchestratorStatus } from './orchestrator.js';
 import { ProjectScript } from './scripts.js';
 import {
   LspAt,
@@ -1490,6 +1492,20 @@ export const Commands = {
   'web.dialogAnswer': cmd(z.object({ id: z.string().min(8).max(64), answer: WebDialogAnswer }), Ok),
   /** Folders and files of one server folder (inside the browse root), for the browser's picker. */
   'web.browse': cmd(z.object({ path: z.string().max(4096).optional() }), WebBrowseResult),
+  // The orchestrator (ADR 0056, wiki orchestrator.md): the one agent per computer the person talks to. Each answers
+  // `unavailable` in web mode (desktop first).
+  /** Start the orchestrator's session (Settings › Orchestrator on). Takes no Max running slot. */
+  'orchestrator.start': cmd(Void, OrchestratorStatus),
+  /** Stop its session; a pending approval countdown is denied. */
+  'orchestrator.stop': cmd(Void, OrchestratorStatus),
+  /** One request from the person: a final voice transcript or the chat box. Starts the session when it is off. */
+  'orchestrator.send': cmd(OrchestratorSendInput, Ok),
+  'orchestrator.status': cmd(Void, OrchestratorStatus),
+  /**
+   * Store (or with `key: null`, remove) the person's own API key for a cloud realtime voice provider, with
+   * `safeStorage`. The key never comes back: the status says only whether one is stored.
+   */
+  'orchestrator.setRealtimeKey': cmd(OrchestratorSetRealtimeKeyInput, OrchestratorStatus),
 } as const;
 
 export type CommandName = keyof typeof Commands;
@@ -1579,6 +1595,8 @@ export const Events = {
   'web.dialogClosed': z.object({ id: z.string().min(8).max(64) }),
   /** Web mode only: open this allow-listed https URL in a new browser tab (main's `openExternal`). */
   'web.openUrl': z.object({ url: z.string().url() }),
+  /** The orchestrator (ADR 0056): its status, a reply line, an approval countdown and how it ended. */
+  'orchestrator.event': OrchestratorEvent,
 } as const;
 
 export type EventName = keyof typeof Events;
