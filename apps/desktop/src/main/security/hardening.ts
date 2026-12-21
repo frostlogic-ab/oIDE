@@ -1,5 +1,5 @@
 import { app, session, shell, type WebContents } from 'electron';
-import { sameCaptureOrigin } from '@oide/protocol';
+import { publicPageUrl, sameCaptureOrigin } from '@oide/protocol';
 import { isAllowedExternalUrl } from './external.js';
 import { buildCsp } from './csp.js';
 import { permissionAllowed } from './permissions.js';
@@ -31,10 +31,20 @@ export function blockExternalOpen(contents: WebContents): void {
  * redirect within the origin it was opened on (a SPA's own /login), never anywhere else, and never
  * opens the system browser. The capture window cuts the capture off when it tries (page-capture-window.ts).
  */
-const captureOrigins = new WeakMap<WebContents, string>();
+const captureRules = new WeakMap<WebContents, (url: string) => boolean>();
 export function allowCaptureOrigin(contents: WebContents, origin: string): void {
   noExternalOpen.add(contents);
-  captureOrigins.set(contents, origin);
+  captureRules.set(contents, (url) => sameCaptureOrigin(origin, url));
+}
+
+/**
+ * The hidden window that opens a public page for a research agent's `web_capture` (ADR 0062): the page
+ * may navigate and redirect to other public https pages (`publicPageUrl`), never anywhere else, and
+ * never opens the system browser. The research window cuts the capture off when it tries.
+ */
+export function allowPublicPages(contents: WebContents): void {
+  noExternalOpen.add(contents);
+  captureRules.set(contents, (url) => publicPageUrl(url).ok);
 }
 
 /**
@@ -55,9 +65,9 @@ export async function hardenApp(opts: { isAppUrl: (url: string) => boolean; dev:
       return { action: 'deny' };
     });
     const onNavigate = (event: Electron.Event, url: string) => {
-      const capture = captureOrigins.get(contents);
+      const capture = captureRules.get(contents);
       if (capture !== undefined) {
-        if (!sameCaptureOrigin(capture, url)) event.preventDefault();
+        if (!capture(url)) event.preventDefault();
         return;
       }
       if (opts.isAppUrl(url)) return;

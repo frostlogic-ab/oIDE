@@ -104,6 +104,11 @@ export interface Platform {
    */
   captureArtifactPage?: CapturePageFn;
   /**
+   * Renders a public https page for a research agent's `web_capture` (ADR 0062) in the same hidden window,
+   * with a session of its own whose every connection goes through the research proxy. None in web mode.
+   */
+  capturePublicPage?: CapturePageFn;
+  /**
    * Renders a page of a design (`oide-artifact://`) in the same hidden window as `captureArtifactPage`
    * and returns a PNG or PDF of it (artifacts.export). In web mode: the server's headless Chromium
    * (server/design-render.ts), when it has one; none in plain Node.

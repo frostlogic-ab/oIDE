@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { EVIDENCE_LIMITS, EvidenceId, loopbackPageUrl, type ImageAttachment, type ReviewEvidence } from '@oide/protocol';
+import { EVIDENCE_LIMITS, EvidenceId, loopbackPageUrl, publicPageUrl, WEB_CAPTURE_LIMITS, type ImageAttachment, type ReviewEvidence } from '@oide/protocol';
 import { matchesImageExt } from './image-files.js';
 
 /**
@@ -17,6 +17,12 @@ import { matchesImageExt } from './image-files.js';
  * its own design. The agent names only a file path; main finds the artifact from the agent itself
  * (`artifactPage`, artifact-capture.ts) and renders `oide-artifact://<own id>/<page>` (`renderArtifact`).
  * It shares the per-turn count, the size checks and the evidence folder with `capture_page`.
+ *
+ * `web_capture` (ADR 0062) lands here too: a research agent opens a public https page (`publicPageUrl`,
+ * checked here again). Main renders it in the research window (`capturePublicPage`: its own session,
+ * every connection through the research proxy) and hands back, beside the PNG, the final URL, the title,
+ * the visible text and the page's https links, cut to WEB_CAPTURE_LIMITS (`cleanWebPage`). It shares
+ * the per-turn count and the evidence folder; the page's text and links are kept in the capture's metadata.
  */
 
 export interface CaptureRequest {
@@ -28,8 +34,34 @@ export interface CaptureRequest {
   fullPage: boolean;
 }
 
+/**
+ * What a public page showed, as the research window read it (`innerText`, `document.title`, anchors):
+ * untrusted, unbounded in shape. `cleanWebPage` makes a `WebPage` of it.
+ */
+export interface RawWebPage {
+  url?: unknown;
+  title?: unknown;
+  text?: unknown;
+  links?: unknown;
+}
+
+/** The text side of a `web_capture`, within WEB_CAPTURE_LIMITS. */
+export interface WebPage {
+  /** Where the page ended up (after redirects and navigation): always a public https URL. */
+  url: string;
+  title: string;
+  /** Visible text, whitespace collapsed, at most WEB_CAPTURE_LIMITS.text characters plus the cut note. */
+  text: string;
+  /** Characters of visible text left out (0 when none was cut). */
+  textCut: number;
+  /** At most WEB_CAPTURE_LIMITS.links absolute https links, the first of each href. */
+  links: Array<{ text: string; href: string }>;
+  /** Links left out beyond the limit. */
+  linksCut: number;
+}
+
 export type CaptureOutcome =
-  | { ok: true; png: Buffer; width: number; height: number }
+  | { ok: true; png: Buffer; width: number; height: number; page?: RawWebPage }
   /** `refused`: the page went to another origin; `message` says so (it never echoes page content). */
   | { ok: false; reason: 'refused' | 'timeout' | 'error'; message: string };
 
@@ -37,8 +69,8 @@ export type CaptureOutcome =
 export type CapturePageFn = (req: CaptureRequest, signal?: AbortSignal) => Promise<CaptureOutcome>;
 
 export type CaptureTelemetryOutcome = 'ok' | 'refused' | 'timeout' | 'error';
-/** What was captured: a page of the agent's dev server (`capture_page`) or of its own design (`artifact_capture`). */
-export type CaptureSource = 'dev-server' | 'artifact';
+/** What was captured: a page of the agent's dev server (`capture_page`), of its own design (`artifact_capture`) or of the web (`web_capture`). */
+export type CaptureSource = 'dev-server' | 'artifact' | 'web';
 
 export interface PageCaptureOptions {
   /** `<app-data>`: evidence goes to `<app-data>/agents/<id>/evidence/`. */
@@ -52,6 +84,10 @@ export interface PageCaptureOptions {
    * Throws with a reason the agent can act on (not a design's artifact agent, not a page of it).
    */
   artifactPage?: (agentId: string, page?: string) => Promise<string>;
+  /** Renders a public https page in the research window (desktop only); with `isResearch`, `web_capture` is offered. */
+  renderWeb?: CapturePageFn;
+  /** True for a research agent (ADR 0056): the only agents that may open a public page. */
+  isResearch?: (agentId: string) => boolean;
   /** Evidence ids on the agent's current review: never pruned. */
   keep?: (agentId: string) => readonly string[];
   track?: (outcome: CaptureTelemetryOutcome, source: CaptureSource) => void;
@@ -82,6 +118,53 @@ interface StoredMeta {
   /** The CSS width the page was rendered at (the PNG's own width can differ: display scale, fit to the size limit). */
   pageWidth?: number;
   createdAt: number;
+  /** `web_capture`: what the page showed beside the image. */
+  page?: WebPage;
+}
+
+/** Whitespace runs as one space, blank-line runs as one line break. */
+function collapse(s: string): string {
+  return s
+    .replace(/[^\S\n]+/g, ' ')
+    .replace(/ ?\n[\s]*/g, '\n')
+    .trim();
+}
+
+/**
+ * The text side of a public page, cut to WEB_CAPTURE_LIMITS: the final URL (the requested one when the
+ * page's own is not a public https URL), the title, the visible text with a note when it was cut, and
+ * the first WEB_CAPTURE_LIMITS.links distinct absolute https links (no credentials) with their text.
+ */
+export function cleanWebPage(raw: RawWebPage | undefined, requested: string): WebPage {
+  const finalUrl = typeof raw?.url === 'string' && publicPageUrl(raw.url).ok ? raw.url : requested;
+  const title = typeof raw?.title === 'string' ? collapse(raw.title).replace(/\n/g, ' ').slice(0, WEB_CAPTURE_LIMITS.title) : '';
+  const all = typeof raw?.text === 'string' ? collapse(raw.text) : '';
+  const text = all.slice(0, WEB_CAPTURE_LIMITS.text);
+  const links: WebPage['links'] = [];
+  const seen = new Set<string>();
+  let linksCut = 0;
+  for (const l of Array.isArray(raw?.links) ? (raw.links as unknown[]) : []) {
+    if (!l || typeof l !== 'object') continue;
+    const href = (l as { href?: unknown }).href;
+    if (typeof href !== 'string' || href.length > WEB_CAPTURE_LIMITS.url) continue;
+    let u: URL;
+    try {
+      u = new URL(href);
+    } catch {
+      continue;
+    }
+    if (u.protocol !== 'https:' || u.username || u.password) continue;
+    if (seen.has(u.href)) continue;
+    seen.add(u.href);
+    if (links.length >= WEB_CAPTURE_LIMITS.links) {
+      linksCut++;
+      continue;
+    }
+    const t = (l as { text?: unknown }).text;
+    links.push({ text: typeof t === 'string' ? collapse(t).replace(/\n/g, ' ').slice(0, WEB_CAPTURE_LIMITS.linkText) : '', href: u.href });
+  }
+  const textCut = all.length - text.length;
+  return { url: finalUrl, title, text: textCut ? `${text}\n[oIDE cut the text here: ${textCut} more characters on the page. Capture a more specific page to read them.]` : text, textCut, links, linksCut };
 }
 
 export class PageCaptureService {
@@ -110,6 +193,20 @@ export class PageCaptureService {
   /** True when this oIDE can capture pages of a design (the desktop app). */
   get artifactsAvailable(): boolean {
     return !!this.o.renderArtifact && !!this.o.artifactPage;
+  }
+
+  /** True when this oIDE can open public pages for research agents (the desktop app). */
+  get webAvailable(): boolean {
+    return !!this.o.renderWeb && !!this.o.isResearch;
+  }
+
+  /** True when `agentId` may call `web_capture`: a research agent, on the desktop. */
+  mayCaptureWeb(agentId: string): boolean {
+    try {
+      return this.webAvailable && this.o.isResearch!(agentId) === true;
+    } catch {
+      return false;
+    }
   }
 
   /** A capture the MCP server refused before it reached main (not a loopback URL, not a safe page path). */
@@ -151,6 +248,28 @@ export class PageCaptureService {
     return this.run(agentId, url, { ...input, caption: input.page ?? '' }, render, 'artifact', signal);
   }
 
+  /**
+   * `web_capture` (ADR 0062): a research agent opens a public https page. The URL is checked again here
+   * (`publicPageUrl`); the research window checks every navigation and the research proxy every address.
+   * Returns the PNG and the page's text side (`cleanWebPage`); never logs or tracks the URL.
+   */
+  async captureWeb(agentId: string, input: { url: string; width?: number; height?: number; fullPage?: boolean }, signal?: AbortSignal): Promise<{ id: string; png: Buffer; width: number; height: number; caption: string; page: WebPage }> {
+    const render = this.o.renderWeb;
+    if (!render || !this.o.isResearch) throw new Error('Opening web pages is not available here.');
+    this.dirOf(agentId);
+    if (!this.mayCaptureWeb(agentId)) {
+      this.track('refused', 'web');
+      throw new Error('web_capture is only for the research agent of an oIDE research record.');
+    }
+    const url = publicPageUrl(input.url);
+    if (!url.ok) {
+      this.track('refused', 'web');
+      throw new Error(url.reason);
+    }
+    const out = await this.run(agentId, url.url.href, input, render, 'web', signal);
+    return { ...out, page: out.page! };
+  }
+
   private async run(
     agentId: string,
     url: string,
@@ -158,7 +277,7 @@ export class PageCaptureService {
     render: CapturePageFn,
     source: CaptureSource,
     signal?: AbortSignal,
-  ): Promise<{ id: string; png: Buffer; width: number; height: number; caption: string }> {
+  ): Promise<{ id: string; png: Buffer; width: number; height: number; caption: string; page?: WebPage }> {
     const dir = this.dirOf(agentId);
     const used = this.turnCount.get(agentId) ?? 0;
     if (used >= EVIDENCE_LIMITS.perTurn) {
@@ -190,11 +309,12 @@ export class PageCaptureService {
     }
     const id = this.o.newId?.() ?? `ev-${randomBytes(12).toString('hex')}`;
     if (!EvidenceId.safeParse(id).success) throw new Error('Internal error: bad evidence id');
-    const caption = (input.caption ?? '').slice(0, EVIDENCE_LIMITS.caption);
+    const page = source === 'web' ? cleanWebPage(out.page, url) : undefined;
+    const caption = (page ? page.title || page.url : (input.caption ?? '')).slice(0, EVIDENCE_LIMITS.caption);
     try {
       await mkdir(dir, { recursive: true });
       await writeFile(join(dir, `${id}.png`), out.png, { mode: 0o600 });
-      const meta: StoredMeta = { caption, width: size.width, height: size.height, pageWidth: req.width, createdAt: Date.now() };
+      const meta: StoredMeta = { caption, width: size.width, height: size.height, pageWidth: req.width, createdAt: Date.now(), ...(page ? { page } : {}) };
       await writeFile(join(dir, `${id}.json`), JSON.stringify(meta), { mode: 0o600 });
     } catch (err) {
       this.o.log?.warn('could not store a page capture', err);
@@ -203,7 +323,7 @@ export class PageCaptureService {
     }
     await this.prune(dir, new Set([id, ...(this.o.keep?.(agentId) ?? [])]));
     this.track('ok', source);
-    return { id, png: out.png, width: size.width, height: size.height, caption };
+    return { id, png: out.png, width: size.width, height: size.height, caption, ...(page ? { page } : {}) };
   }
 
   /**
