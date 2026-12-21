@@ -95,3 +95,10 @@ a vendor's model API, which hard rule 4 and the rule for other CLIs forbid.
 - Later cards build on this contract: the main orchestrator service, its MCP tools (`oide_commands`, `oide_invoke`,
   `ui_open`, starting artifact agents and messaging agents as the person), voice in and out, voice approvals, the
   Settings › Orchestrator tab, the feature map and guide, and the cloud realtime voice model.
+
+## Amendment 2026-12-21: voice approvals
+
+The voice approvals card created `CONFIRM_COMMANDS` (`packages/protocol/src/orchestrator-approvals.ts`) and the
+orchestrator-only tools `prompts_list` / `prompt_answer`. A cancelled countdown on a permission Allow (and one nobody
+could see, `denied-no-ui`) denies the prompt rather than leaving it open, so a misheard "yes" ends as the person meant.
+The orchestrator's own prompts stay with the person. Details: [orchestrator](../wiki/pages/orchestrator.md#voice-approvals-mainservicesorchestrator-approvalsts).

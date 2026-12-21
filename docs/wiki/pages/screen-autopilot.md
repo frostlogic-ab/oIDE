@@ -6,10 +6,12 @@ right after Source control; [ADR 0058](../../adr/0058-autopilot-screen-in-the-ra
 command bar. Route `autopilot { node?, tab?, range?, by? }`: `node` is the selected stage (a `LineNode`), `tab` the
 inspector's tab (`overview` by default, `runs`), `range` the past runs' range (a `UsageRange`, `7d` when absent),
 `by: 'any'` past runs anyone started (Autopilot's only when absent). Selecting a stage or a tab replaces the route, so
-Back leaves the screen; choosing a range or a starter pushes it, so Back restores the one before. It has
+Back leaves the screen; choosing a range or a starter pushes it, so Back restores the one before. The Runs tab adds
+`through` (a stage), `took` (an edge id) and `runId` (the traced run, an agent id; selecting a run pushes the route, so
+Back shows the line without it and Forward selects it again; see [Runs](#runs)). It has
 no design screen in [raw/design](../raw/design/); it follows the [design system](design-system.md).
 
-Code: `apps/desktop/src/renderer/src/screens/Autopilot/` (`index.tsx`, `LineGraph.tsx`, `Inspector.tsx`, pure layout
+Code: `apps/desktop/src/renderer/src/screens/Autopilot/` (`index.tsx`, `LineGraph.tsx`, `Inspector.tsx`, `RunsTab.tsx`, pure layout
 and edge routing in `graph.ts`, past runs and live agents in `runs.ts`). The model is `lineGraph(settings, { projectId, checksCount, humanPathsCount })` from
 `packages/protocol/src/autopilot-line.ts` ([autopilot › The line as a graph](autopilot.md#the-line-as-a-graph)).
 
@@ -79,7 +81,33 @@ A right side panel (resizable, `PANELS.autopilotInspector`, width in `settings.u
   Back from Settings returns to the line with the stage selected. With past runs, a **Past runs · the last 7 days**
   block: runs, median and 90th percentile time and its share of the lead time (timed stages), and the loops that
   leave it with their counts ("Sent back · 3", "Handed to you · 1").
-- **Runs**: a placeholder until past runs per stage are wired.
+- **Runs**: the runs themselves; see [Runs](#runs). In Overview a stage's run count ("3 runs") and each loop's count
+  ("Sent back · 2") are buttons that open Runs filtered to them.
+
+## Runs
+
+The inspector's Runs tab (`RunsTab.tsx`) lists the runs `autopilot.runs` returned for the range, scope and Started by,
+newest first (by approval, else start). Each row: the card's title (the agent's without a card), its outcome (Merged,
+Discarded, Archived, Open), its lead time, its send-backs ("2 send-backs: checks 1, review 1"; conflicts and rounds
+not recorded too; `roundsText`), when it started ("Dec 20, 12:04") and, under Anyone, who started it (By Autopilot,
+By schedule, By hand). A search field filters by title. With `more` a line says only the newest 200 are listed.
+
+- **From the graph**: a stage's run count in Overview opens Runs filtered to the runs that went through it (a
+  removable "Through: Review" chip, route `through`); a loop's count in Overview, or an edge's count on the graph
+  (a click), filters to the runs that took it ("Sent back by the review", route `took`; `tookText`). A run goes
+  through the stages of its `steps` (and `msByNode`) and takes `<from>-<to>` between consecutive steps; the gate's
+  unrecorded rounds take the "step not recorded" lane (`runTrace` in `runs.ts`).
+- **A selected run** (route `runId`): the graph highlights the stages it went through (accent border,
+  `data-traced`) and the edges it took (accent, heavier; "×2" on a loop taken twice, `edgesWithTrace`) and dims the
+  rest; counts and settings labels on edges are hidden meanwhile, and the screen-reader edge list says "taken 2 times
+  by this run" or "not taken by this run". The panel shows the run: title, outcome, lead time, send-backs, and its
+  timeline from `steps`, one line per step ("Checks · 12:04 · 6m"; "· sent back", "· handed to you" for a step
+  entered by a loop), then the gate's end ("Gate: verified") and the outcome with its time.
+- **Actions**: **Open agent** (Focus; an archived agent opens read-only there), **Open card** (Artifacts on its board
+  with `cardId`, `open: true`; disabled with "The card's board was deleted" when `artifacts.list` has no such board;
+  absent without a card), **Review changes** while the agent is live with a worktree.
+- **Keyboard**: the list is a `listbox` named Runs (`aria-activedescendant`): arrow keys, Home and End move, Enter
+  selects; Esc anywhere in the tab clears the selection and the trace (it replaces the route).
 
 ## Changing the line
 
@@ -127,7 +155,8 @@ back to Build, at most 3 rounds"; `edgeSentence`).
 
 ## Telemetry
 
-The `/autopilot` pageview, and `autopilot_line_setting_changed { node, setting }` from the renderer once per saved
+The `/autopilot` pageview, `autopilot_run_opened { outcome, rounds }` from the renderer when a run is selected in
+Runs (`trackAutopilotRunOpened`; rounds as a count bucket, never its title, card or id), and `autopilot_line_setting_changed { node, setting }` from the renderer once per saved
 change in a Settings part (`trackLineSetting`): the part (dispatch, build, checks, review, send_back, landing) and the
 setting's name (`LINE_SETTING_KEYS` in `autopilot-line.ts`), never its value, the project, the board or a technique
 ([telemetry](telemetry.md)). The account pool is counted by `pool_saved` in main.
@@ -137,10 +166,14 @@ setting's name (`LINE_SETTING_KEYS` in `autopilot-line.ts`), never its value, th
 `screens/Autopilot/graph.test.ts` (flow order, arrow keys, a forward edge's path, each loop-back's lane and label,
 past runs' counts on the edges and the unrecorded lane, the bypass around an off Review, edge sentences) and
 `Autopilot.test.tsx` (buttons in flow order, Review off and Overview saying so, turning the reviewer on in the store
-redraws it, Open in Settings on Checks → `verify`, the Runs placeholder; with a mocked `autopilot.runs`: Build reads
+redraws it, Open in Settings on Checks → `verify`, Runs without past runs; with a mocked `autopilot.runs`: Build reads
 "3 runs · median 40m", Checks → Build "Sent back · 2", the outcomes, the overview's numbers and loops, 30 days asks
 for `30d` and Back restores 7 days, Anyone, the empty state with the line drawn, no project; live markers on Build
-named by title and status, moving to Checks, a click opening Focus). `components/frame/Rail.test.tsx` checks the rail item's place, `aria-current` and Back.
+named by title and status, moving to Checks, a click opening Focus). `RunsTab.test.tsx` (order and fields, the search,
+Review's count opening Runs through Review and its chip, a loop's count, a run the checks sent back twice tracing
+Checks → Build ×2 with its steps in order, Esc, arrow keys and Enter, Back and Forward, Open agent on an archived run,
+Open card disabled for a deleted board and opening its card, Review changes); `graph.test.ts` also covers `runTrace`,
+`edgesWithTrace`, `roundsText`, `filterRuns` and `tookText`. `components/frame/Rail.test.tsx` checks the rail item's place, `aria-current` and Back.
 `screens/Autopilot/Inspector.test.tsx` (Changing the line): turning the reviewer on from Review saves
 `{ agents: { verification: { reviewer: true } } }` and Review is no longer drawn off; a send-back edge selected by a
 click (and Enter on the other), send back at most 2 saves `maxRounds: 2` and both loops read "at most 2 rounds"; a

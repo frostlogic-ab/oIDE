@@ -3,9 +3,13 @@ import {
   AUTOPILOT_PACE_MS,
   AUTOPILOT_PACE_RUNNING_MS,
   AUTOPILOT_TICK_MS,
+  AUTOPILOT_TRIAGE_COALESCE_MS,
+  AUTOPILOT_TRIAGE_RETRY_MS,
+  AUTOPILOT_TRIAGE_ROUND_MAX,
   buildableDesigns,
   cardContentHash,
   chooseAccount,
+  countBucket,
   DEFAULT_ACCOUNT,
   goalForCard,
   isOverBudget,
@@ -29,6 +33,7 @@ import {
   type AutopilotNextAccount,
   type AutopilotPick,
   type AutopilotStatus,
+  type AutopilotTriageProblem,
   type BoardCard,
   type BoardOp,
   type CliInfo,
@@ -80,6 +85,12 @@ import { MAIN_FIX_GOAL } from './main-fix.js';
  * builders are idle with their gate checking and the reviewer is on, the gate's next turn (the reviewer, or the builder's
  * fix) needs a slot minutes from now; with Max running 3 or more, up to `gateReserve` of the free slots stay free for it
  * (`gate_reserve`). It only holds starts back, so Max running is never exceeded; the fixer of a failing main starts past it.
+ *
+ * Triage before dispatch (ADR 0057): with `agents.autopilot.triage` on, an approved card also needs the board's triage
+ * agent's verdict `ready`. Autopilot starts that triage conversation (`ArtifactAgentService.triage`) for the approved
+ * cards without one, or sends a live, idle one the next round, after 30 s of quiet so several approvals make one round.
+ * It uses the plan, so it keeps Pause, the account lines and the pace, but takes no running slot (artifact agents do
+ * not); a start or round that fails waits 10 minutes per board (`triageProblem`), or for the person's Triage again.
  */
 
 /** Per-board state kept in oIDE's own database (ui_state): never in a repository. */
@@ -125,8 +136,8 @@ export interface AutopilotDeps {
   boards(): Promise<ArtifactMeta[]>;
   metaOf(id: string): ArtifactMeta | undefined;
   readBoard(id: string): Promise<{ meta: ArtifactMeta; board: KanbanBoard }>;
-  /** The approval states of the board's queue cards (ADR 0037). */
-  approvals(id: string): Promise<Record<string, { at: number; state: 'approved' | 'changed' }>>;
+  /** The approval states of the board's queue cards (ADR 0037), with the triage agent's verdict (ADR 0057). */
+  approvals(id: string): Promise<Record<string, { at: number; state: 'approved' | 'changed'; triage?: { at: number; verdict?: 'ready' | 'needs_person' } }>>;
   /** Spend the card's approval; true only when it held and the card reads as `seen`. */
   consumeApproval(boardId: string, cardId: string, seen: string): Promise<boolean>;
   /** One board batch with author `oide`. */
@@ -175,6 +186,16 @@ export interface AutopilotDeps {
   defaults(projectId: string, provider: AgentProvider): Promise<{ mode: PermissionMode; strategy: ModelStrategy }>;
   defaultTechniques(projectId: string): Promise<string[]>;
   spawn(spec: AgentSpecInput): Promise<AgentSummary[]>;
+  /**
+   * Autopilot triage (ADR 0057; ArtifactAgentService): start a board's triage conversation for a round of approved
+   * cards (`busy` at the board's live-conversation cap), or send a live one its next round. `account`: the account key
+   * the triage agent runs on (the project's default for Claude Code), for the account lines.
+   */
+  triage?: {
+    account(projectId: string): Promise<string>;
+    start(boardId: string, cardIds: readonly string[]): Promise<{ status: 'started'; agentId: string } | { status: 'busy' }>;
+    sendRound(agentId: string, cardIds: readonly string[]): Promise<void>;
+  };
   /** The first switch-on of a board: true when the person agreed. */
   confirmEnable(info: AutopilotConfirmInfo): Promise<boolean>;
   emit(status: AutopilotStatus): void;
@@ -229,6 +250,13 @@ const RAN = new Set(['running', 'needs-permission', 'has-question', 'ready-for-r
 const ENDED = new Set(['done', 'stopped']);
 /** Statuses that hold or wait for a running slot: a builder in one of them is not idle. */
 const IN_TURN = new Set(['queued', 'starting', 'running', 'needs-permission']);
+/**
+ * A triage conversation on a turn (or waiting for the person, or held): a new round waits for its next one. A restored
+ * conversation (`stopped` after a restart) is idle.
+ */
+const TRIAGE_ON_TURN = new Set(['queued', 'starting', 'running', 'needs-permission', 'has-question', 'rate-limited', 'paused']);
+/** A round sent to a conversation that never went on a turn within this long counts as ended (no verdict). */
+export const TRIAGE_ROUND_STALL_MS = 2 * 60_000;
 /** Below this Max running, the gate reserve keeps nothing free (one builder fewer would be too many). */
 export const GATE_RESERVE_MIN_RUNNING = 3;
 
@@ -334,6 +362,22 @@ interface BoardEval {
   approvedAt?: Record<string, number>;
   /** The fixer card of a failing main, eligible on the person's setting: first in `eligible`. */
   fixer?: string;
+  /** With triage on: the approved cards that wait for a verdict (or a new one), in start order. */
+  toTriage?: BoardCard[];
+  /** With triage on: the verdict of each approved queue card that has one. */
+  verdicts?: Map<string, 'ready' | 'needs_person'>;
+}
+
+/** Autopilot's triage of one board, in memory (verdicts live in the approval record, so they survive a restart). */
+interface BoardTriage {
+  /** The round in flight: the conversation, its cards, when it was sent, and whether it was seen on a turn since. */
+  round?: { agentId: string; cardIds: string[]; at: number; seenOnTurn: boolean };
+  problem?: AutopilotTriageProblem;
+  retryAt?: number;
+  /** Card id → when Autopilot first saw it wait for triage (new approvals coalesce for 30 s). */
+  seen: Map<string, number>;
+  /** `needs_person` cards: the verdict's time and the card's content then; a person's edit since sends it to triage again. */
+  sentBack: Map<string, { at: number; hash: string }>;
 }
 
 export class AutopilotService {
@@ -357,6 +401,7 @@ export class AutopilotService {
   private trackedHold = new Map<string, AutopilotHoldReason | undefined>();
   private readonly timers: AutopilotTimers;
   private readonly governor: AccountGovernor;
+  private readonly triages = new Map<string, BoardTriage>();
 
   constructor(private readonly d: AutopilotDeps) {
     this.state = d.kv.get(AUTOPILOT_KV_KEY, Persisted) ?? Persisted.parse({});
@@ -522,8 +567,59 @@ export class AutopilotService {
     this.state.confirmed = this.state.confirmed.filter((b) => b !== boardId);
     delete this.state.starts[boardId];
     delete this.state.lastServed[boardId];
+    this.triages.delete(boardId);
     this.save();
     this.poke();
+  }
+
+  /**
+   * Triage again (the person's button on a triage problem): forget the problem and its 10 minute wait, and evaluate at
+   * once. The coalescing wait is skipped too: the person asked now.
+   */
+  async triageAgain(boardId: string): Promise<AutopilotStatus> {
+    const meta = this.d.metaOf(boardId);
+    if (!meta || meta.kind !== 'board') throw new AutopilotError('Autopilot runs on kanban boards only.', 'invalid_input');
+    const t = this.triages.get(boardId);
+    if (t) {
+      t.problem = undefined;
+      t.retryAt = undefined;
+      for (const id of t.seen.keys()) t.seen.set(id, -Infinity);
+    }
+    return this.status(boardId, true);
+  }
+
+  /** Triage gates dispatch (ADR 0057): the setting is on and main can start triage conversations. */
+  private triageOn(): boolean {
+    return this.d.settings().agents.autopilot.triage === true && !!this.d.triage;
+  }
+
+  private triageOf(boardId: string): BoardTriage {
+    let t = this.triages.get(boardId);
+    if (!t) this.triages.set(boardId, (t = { seen: new Map(), sentBack: new Map() }));
+    return t;
+  }
+
+  /** The board's live triage conversation: the newest triage agent of the board that is not archived. */
+  private liveTriage(boardId: string): AgentSummary | undefined {
+    return this.d
+      .agents()
+      .filter((a) => a.boardTriage && a.artifactId === boardId && !a.archived)
+      .sort((a, b) => b.createdAt - a.createdAt)[0];
+  }
+
+  /** The status lines of a board's triage: its live conversation, and the last problem with when it is tried again. */
+  private triageStatus(boardId: string, status: AutopilotBoardStatus): void {
+    const live = this.liveTriage(boardId);
+    const t = this.triages.get(boardId);
+    if (live) status.triageAgentId = live.id;
+    else delete status.triageAgentId;
+    if (t?.problem) {
+      status.triageProblem = t.problem;
+      if (t.retryAt !== undefined) status.triageRetryAt = Math.max(0, Math.round(t.retryAt));
+    } else {
+      delete status.triageProblem;
+      delete status.triageRetryAt;
+    }
   }
 
   /**
@@ -660,7 +756,7 @@ export class AutopilotService {
     base.running = live.filter((a) => this.d.spec(a.id)?.autopilot?.boardId === meta.id && WORKING.has(a.status)).length;
     const project = meta.projectId ? this.d.project(meta.projectId) : undefined;
     let board: KanbanBoard;
-    let approvals: Record<string, { at?: number; state: 'approved' | 'changed' }>;
+    let approvals: Record<string, { at?: number; state: 'approved' | 'changed'; triage?: { at: number; verdict?: 'ready' | 'needs_person' } }>;
     try {
       ({ board } = await this.d.readBoard(meta.id));
       approvals = await this.d.approvals(meta.id);
@@ -681,6 +777,11 @@ export class AutopilotService {
     let unapproved = 0;
     let blocked = 0;
     let withAgent = 0;
+    // Triage before dispatch (ADR 0057): approved cards wait for the triage agent's verdict `ready`.
+    const triageOn = this.triageOn();
+    const toTriage: BoardCard[] = [];
+    const verdicts = new Map<string, 'ready' | 'needs_person'>();
+    let needsPerson = 0;
     // Fix main on its own: oIDE's fixer card, approved by the setting while it reads as oIDE wrote it.
     const fix = project?.trusted && meta.projectId ? this.d.mainFix?.fixerFor(meta.projectId, meta.id) : undefined;
     let fixer: BoardCard | undefined;
@@ -698,6 +799,16 @@ export class AutopilotService {
         unapproved++;
         continue;
       }
+      if (triageOn && !busy) {
+        const triage = approvals[c.id]?.triage;
+        if (triage?.verdict) verdicts.set(c.id, triage.verdict);
+        if (triage?.verdict !== 'ready') {
+          // Sent back to the person: it waits, until the person edits it (a re-approval clears the verdict).
+          if (triage?.verdict === 'needs_person' && !this.editedSinceSentBack(meta.id, c, triage.at)) needsPerson++;
+          else toTriage.push(c);
+          continue;
+        }
+      }
       if (isBlocked(board, c)) blocked++;
       else if (busy) withAgent++;
       else eligible.push(c);
@@ -714,7 +825,9 @@ export class AutopilotService {
       busy: withAgent,
       ...(all[0] ? { next: all[0].id, nextTitle: all[0].title.slice(0, 200) } : {}),
       ...(fixStatus ? { mainFix: fixStatus } : {}),
+      ...(triageOn ? { untriaged: toTriage.length, needsPerson } : {}),
     };
+    if (triageOn) this.triageStatus(meta.id, status);
     const holdOn = this.d.settings().agents.autopilot.holdWhileMainFails !== false;
     const mainFailing = project?.trusted && meta.projectId && holdOn && (all.length || fixStatus) ? this.d.mainFailing?.(meta.projectId) : undefined;
     if (!project?.trusted) status.holding = 'untrusted';
@@ -726,11 +839,34 @@ export class AutopilotService {
       status.holding = 'main_failing';
       status.mainFailing = mainFailing.check.slice(0, 100);
       if (mainFailing.unknown) status.mainUnknown = mainFailing.unknown;
-    } else if (!all.length) status.holding = 'nothing_eligible';
+    } else if (!all.length) status.holding = toTriage.length ? 'triaging' : 'nothing_eligible';
     const approvedAt = Object.fromEntries(ordered.flatMap((c) => (approvals[c.id]?.at !== undefined ? [[c.id, approvals[c.id]!.at!]] : [])));
     // While main fails (and the hold is on), only the fixer may start.
     const startable = project?.trusted ? (fixer && mainFailing ? [fixer] : all) : [];
-    return { meta, board, status, eligible: startable, approvedAt, ...(fixer ? { fixer: fixer.id } : {}) };
+    return {
+      meta,
+      board,
+      status,
+      eligible: startable,
+      approvedAt,
+      ...(fixer ? { fixer: fixer.id } : {}),
+      ...(triageOn ? { toTriage: orderQueue(board, toTriage), verdicts } : {}),
+    };
+  }
+
+  /**
+   * A `needs_person` card a person edited since Autopilot first saw that verdict: it goes to triage again. The verdict's
+   * time tells a new verdict from the old one (the person's edit keeps the verdict, ADR 0057).
+   */
+  private editedSinceSentBack(boardId: string, card: BoardCard, verdictAt: number): boolean {
+    const sentBack = this.triageOf(boardId).sentBack;
+    const hash = cardContentHash(card);
+    const seen = sentBack.get(card.id);
+    if (!seen || seen.at !== verdictAt) {
+      sentBack.set(card.id, { at: verdictAt, hash });
+      return false;
+    }
+    return seen.hash !== hash;
   }
 
   /**
@@ -829,6 +965,16 @@ export class AutopilotService {
       if (!this.evaluated) this.last = { paused: this.state.paused, boards: evals.map((e) => e.status) };
       return;
     }
+    // Triage before dispatch (ADR 0057): start or feed each board's triage conversation (no running slot).
+    for (const ev of evals) {
+      if (!ev.toTriage || this.disposed) continue;
+      try {
+        await this.triageBoard(ev);
+      } catch (err) {
+        this.d.log?.('autopilot: triage failed', err);
+      }
+      this.triageStatus(ev.meta.id, ev.status);
+    }
     this.publish(evals, pool);
     // A start changes the slots and the pace: look again (the next start waits for the pace anyway).
     if (started) this.again = true;
@@ -849,6 +995,118 @@ export class AutopilotService {
       this.lastEmitted = key;
       this.d.emit(status);
     }
+  }
+
+  /**
+   * One board's triage (autopilot.md › Triage before dispatch): end the round in flight once its conversation is off its
+   * turn (cards still without a verdict are a `triageProblem`, tried again 10 minutes later); then, after 30 s of quiet,
+   * send the cards that wait for a verdict (at most 20) to the board's idle triage conversation, or start one. Never
+   * while paused, while the account lines hold (rate limit and its margin, signed out, usage ceiling) or within the pace.
+   */
+  private async triageBoard(ev: BoardEval): Promise<void> {
+    const triage = this.d.triage;
+    const { meta } = ev;
+    const projectId = meta.projectId;
+    if (!triage || !ev.toTriage || !projectId || ev.status.holding === 'untrusted') return;
+    const t = this.triageOf(meta.id);
+    const now = this.now;
+    const waiting = new Set(ev.toTriage.map((c) => c.id));
+    // When each waiting card was first seen (approvals during a turn coalesce too), and the verdicts still standing.
+    for (const id of [...t.seen.keys()]) if (!waiting.has(id)) t.seen.delete(id);
+    for (const id of waiting) if (!t.seen.has(id)) t.seen.set(id, now);
+    for (const id of [...t.sentBack.keys()]) if (ev.verdicts?.get(id) !== 'needs_person') t.sentBack.delete(id);
+    if (t.round) {
+      const round = t.round;
+      const a = this.d.agents().find((x) => x.id === round.agentId && !x.archived);
+      if (a && TRIAGE_ON_TURN.has(a.status)) round.seenOnTurn = true;
+      else if (!a || round.seenOnTurn || now - round.at >= TRIAGE_ROUND_STALL_MS) {
+        // The round ended: what it decided, and what it left without a verdict.
+        t.round = undefined;
+        const left = round.cardIds.filter((id) => waiting.has(id));
+        const ready = round.cardIds.filter((id) => !waiting.has(id) && ev.verdicts?.get(id) === 'ready').length;
+        const back = round.cardIds.filter((id) => !waiting.has(id) && ev.verdicts?.get(id) === 'needs_person').length;
+        if (ready) this.d.track?.('autopilot_triage', { outcome: 'ready', cards: countBucket(ready) });
+        if (back) this.d.track?.('autopilot_triage', { outcome: 'needs_person', cards: countBucket(back) });
+        if (left.length) this.triageFailed(t, !a || a.status === 'error' ? 'error' : 'no_verdict', left.length);
+      } else if (now - round.at < TRIAGE_ROUND_STALL_MS) this.wakeAt(round.at + TRIAGE_ROUND_STALL_MS);
+      // Cards approved meanwhile wait for the next round.
+      if (t.round) return;
+    }
+    if (!waiting.size) return;
+    // Never retried in a loop: a failed start or round waits 10 minutes (or the person's Triage again).
+    if (t.retryAt !== undefined && now < t.retryAt) {
+      this.wakeAt(t.retryAt);
+      return;
+    }
+    // New approvals coalesce: one round for a person approving several cards.
+    const due = Math.min(...t.seen.values()) + AUTOPILOT_TRIAGE_COALESCE_MS;
+    if (now < due) {
+      this.wakeAt(due);
+      return;
+    }
+    if (this.state.paused) return;
+    const live = this.liveTriage(meta.id);
+    if (live && TRIAGE_ON_TURN.has(live.status)) return;
+    // The account lines (hard rule 6), but not Max running: an artifact agent takes no running slot (ADR 0017).
+    const account = await triage.account(projectId);
+    const v = this.governor.check(account, 'claude', now);
+    if (v.retryAt !== undefined) this.wakeAt(v.retryAt);
+    if (v.hold && v.hold !== 'no_slot') {
+      if (ev.status.holding === 'triaging') {
+        ev.status.holding = v.hold;
+        if (v.usage !== undefined) ev.status.usage = v.usage;
+      }
+      return;
+    }
+    const last = this.state.lastStart[account];
+    const end = last === undefined ? undefined : this.paceEnd(account, last);
+    if (last !== undefined && end !== undefined && now < end && now >= last) {
+      this.wakeAt(end);
+      return;
+    }
+    const cardIds = ev.toTriage.slice(0, AUTOPILOT_TRIAGE_ROUND_MAX).map((c) => c.id);
+    // Pause, the switch and trust again after the awaits.
+    if (this.disposed || this.state.paused || !this.state.boards.includes(meta.id) || !this.d.project(projectId)?.trusted) return;
+    t.problem = undefined;
+    t.retryAt = undefined;
+    if (live) {
+      try {
+        await triage.sendRound(live.id, cardIds);
+      } catch (err) {
+        this.d.log?.('autopilot: the triage round could not be sent', err);
+        this.triageFailed(t, 'error', cardIds.length);
+        return;
+      }
+      t.round = { agentId: live.id, cardIds, at: now, seenOnTurn: false };
+      this.d.track?.('autopilot_triage', { outcome: 'round', cards: countBucket(cardIds.length) });
+      return;
+    }
+    // A new conversation is a CLI start on the account: it keeps the pace, as a builder's start does.
+    this.state.lastStart[account] = now;
+    this.lastAgent.delete(account);
+    this.save();
+    let started: Awaited<ReturnType<NonNullable<AutopilotDeps['triage']>['start']>>;
+    try {
+      started = await triage.start(meta.id, cardIds);
+    } catch (err) {
+      this.d.log?.('autopilot: the triage agent could not be started', err);
+      this.triageFailed(t, 'error', cardIds.length);
+      return;
+    }
+    if (started.status === 'busy') {
+      this.triageFailed(t, 'busy', cardIds.length);
+      return;
+    }
+    this.lastAgent.set(account, { id: started.agentId });
+    t.round = { agentId: started.agentId, cardIds, at: now, seenOnTurn: false };
+    this.d.track?.('autopilot_triage', { outcome: 'started', cards: countBucket(cardIds.length) });
+  }
+
+  /** A triage start or round that left cards without a verdict: say why, and wait 10 minutes before the next try. */
+  private triageFailed(t: BoardTriage, problem: AutopilotTriageProblem, cards: number): void {
+    t.problem = problem;
+    t.retryAt = this.now + AUTOPILOT_TRIAGE_RETRY_MS;
+    this.d.track?.('autopilot_triage', { outcome: 'failed', cards: countBucket(cards) });
   }
 
   /**

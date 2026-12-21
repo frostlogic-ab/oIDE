@@ -1,0 +1,214 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { CANCELLED_APPROVAL_MESSAGE, NO_UI_APPROVAL_MESSAGE, type AgentSummary, type OrchestratorEvent, type PermissionAnswer, type PermissionRequest } from '@oide/protocol';
+import { ConfirmationService, PromptApprovals, PromptAnswerRefused } from './orchestrator-approvals.js';
+import { OrchestratorService, type OrchestratorDeps } from './orchestrator.js';
+
+const agent = (id: string, over: Partial<AgentSummary> = {}) => ({ id, title: `Agent ${id}`, status: 'needs-permission', createdAt: 1, ...over }) as unknown as AgentSummary;
+const request = (requestId: string, agentId: string, over: Partial<PermissionRequest> = {}): PermissionRequest => ({
+  requestId,
+  agentId,
+  toolName: 'Bash',
+  input: { command: 'npm test' },
+  summary: 'Run npm test',
+  suggestedRule: 'Bash(npm test)',
+  createdAt: 1_000,
+  ...over,
+});
+
+function setup(opts: { window?: boolean; seconds?: number } = {}) {
+  const events: OrchestratorEvent[] = [];
+  const tracked: unknown[] = [];
+  const answers: Array<[string, PermissionAnswer]> = [];
+  const agents = [agent('agt-1'), agent('agt-orch', { kind: 'orchestrator' } as Partial<AgentSummary>), agent('agt-old', { archived: { at: 1, reason: 'archived-by-user' } } as Partial<AgentSummary>)];
+  const pending = new Map<string, PermissionRequest[]>([
+    ['agt-1', [request('perm-1', 'agt-1'), request('perm-q', 'agt-1', { toolName: 'AskUserQuestion', summary: 'Questions', suggestedRule: undefined, createdAt: 500, input: { questions: [{ question: 'Which database?', options: [{ label: 'Postgres' }, { label: 'SQLite' }] }] } })]],
+    ['agt-orch', [request('perm-own', 'agt-orch')]],
+    ['agt-old', [request('perm-old', 'agt-old')]],
+  ]);
+  let window = opts.window ?? true;
+  const confirmations = new ConfirmationService({
+    emit: (e) => events.push(e),
+    seconds: () => opts.seconds ?? 5,
+    hasWindow: () => window,
+    track: (p) => tracked.push(p),
+  });
+  const approvals = new PromptApprovals({
+    supervisor: {
+      list: () => agents,
+      pendingPermissions: (id) => pending.get(id) ?? [],
+      answerPermission: async (id, a) => {
+        const list = pending.get(id) ?? [];
+        const i = list.findIndex((r) => r.requestId === a.requestId);
+        if (i < 0) return false;
+        list.splice(i, 1);
+        answers.push([id, a]);
+        return true;
+      },
+    },
+    confirmations,
+    now: () => 3_000,
+  });
+  const lastConfirm = () => events.filter((e): e is Extract<OrchestratorEvent, { kind: 'confirm' }> => e.kind === 'confirm').at(-1)!;
+  return { events, tracked, answers, pending, confirmations, approvals, lastConfirm, setWindow: (w: boolean) => (window = w) };
+}
+
+beforeEach(() => vi.useFakeTimers());
+afterEach(() => vi.useRealTimers());
+
+describe('voice approvals: prompt_answer', () => {
+  it('an allow goes ahead only after the countdown', async () => {
+    const t = setup();
+    const out = t.approvals.answer({ requestId: 'perm-1', decision: 'allow' });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(t.lastConfirm()).toMatchObject({ kind: 'confirm', for: 'permission', label: 'Allow Run npm test for Agent agt-1', seconds: 5 });
+    await vi.advanceTimersByTimeAsync(4_900);
+    expect(t.answers).toEqual([]);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(await out).toEqual({ outcome: 'allowed' });
+    expect(t.answers).toEqual([['agt-1', { requestId: 'perm-1', behavior: 'allow', always: false }]]);
+    expect(t.events.at(-1)).toEqual({ kind: 'confirm-ended', id: t.lastConfirm().id, outcome: 'allowed' });
+    expect(t.tracked).toEqual([{ outcome: 'allowed', for: 'permission' }]);
+  });
+
+  it("the pill's Cancel during it denies the prompt", async () => {
+    const t = setup();
+    const out = t.approvals.answer({ requestId: 'perm-1', decision: 'allow' });
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(t.confirmations.answer(t.lastConfirm().id, 'cancel')).toBe(true);
+    expect(await out).toEqual({ outcome: 'cancelled' });
+    expect(t.answers).toEqual([['agt-1', { requestId: 'perm-1', behavior: 'deny', message: CANCELLED_APPROVAL_MESSAGE }]]);
+    expect(t.events.at(-1)).toMatchObject({ kind: 'confirm-ended', outcome: 'cancelled' });
+    // An id that already ended is refused.
+    expect(t.confirmations.answer(t.lastConfirm().id, 'now')).toBe(false);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(t.answers).toHaveLength(1);
+  });
+
+  it('a spoken "stop" during it denies, matched on the transcript', async () => {
+    const t = setup();
+    const out = t.approvals.answer({ requestId: 'perm-1', decision: 'allow' });
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(t.confirmations.hear('I know')).toBe(false);
+    expect(t.confirmations.hear('Stop!')).toBe(true);
+    expect(await out).toEqual({ outcome: 'cancelled' });
+    expect(t.answers[0]![1]).toMatchObject({ behavior: 'deny' });
+    // With no countdown running, a cancel word does nothing here.
+    expect(t.confirmations.hear('stop')).toBe(false);
+  });
+
+  it('Now goes ahead at once', async () => {
+    const t = setup({ seconds: 15 });
+    const out = t.approvals.answer({ requestId: 'perm-1', decision: 'always' });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(t.lastConfirm()).toMatchObject({ label: 'Always allow Run npm test for Agent agt-1', seconds: 15 });
+    expect(t.confirmations.answer(t.lastConfirm().id, 'now')).toBe(true);
+    expect(await out).toEqual({ outcome: 'always' });
+    expect(t.answers).toEqual([['agt-1', { requestId: 'perm-1', behavior: 'allow', always: true }]]);
+  });
+
+  it('with no window and no voice session it is denied at once (denied-no-ui)', async () => {
+    const t = setup({ window: false });
+    expect(await t.approvals.answer({ requestId: 'perm-1', decision: 'allow' })).toEqual({ outcome: 'denied-no-ui' });
+    expect(t.events).toEqual([]);
+    expect(t.answers).toEqual([['agt-1', { requestId: 'perm-1', behavior: 'deny', message: NO_UI_APPROVAL_MESSAGE }]]);
+    expect(t.tracked).toEqual([{ outcome: 'denied-no-ui', for: 'permission' }]);
+  });
+
+  it('a voice session shows it with no window', async () => {
+    const t = setup({ window: false });
+    t.confirmations.setVoiceSession(true);
+    const out = t.approvals.answer({ requestId: 'perm-1', decision: 'allow' });
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(await out).toEqual({ outcome: 'allowed' });
+  });
+
+  it('deny goes straight through, with no countdown', async () => {
+    const t = setup();
+    expect(await t.approvals.answer({ requestId: 'perm-1', decision: 'deny' })).toEqual({ outcome: 'denied' });
+    expect(t.events).toEqual([]);
+    expect(t.answers).toEqual([['agt-1', { requestId: 'perm-1', behavior: 'deny', message: 'Denied by the person, through the orchestrator.' }]]);
+  });
+
+  it('a prompt answered elsewhere during the countdown ends it as gone', async () => {
+    const t = setup();
+    const out = t.approvals.answer({ requestId: 'perm-1', decision: 'allow' });
+    await vi.advanceTimersByTimeAsync(1_000);
+    t.pending.set('agt-1', []);
+    t.approvals.resolved('perm-1');
+    expect(await out).toEqual({ outcome: 'gone' });
+    expect(t.events.at(-1)).toMatchObject({ kind: 'confirm-ended', outcome: 'cancelled' });
+    expect(t.answers).toEqual([]);
+  });
+
+  it('the MCP call cancelled by the CLI ends the countdown without an answer', async () => {
+    const t = setup();
+    const abort = new AbortController();
+    const out = t.approvals.answer({ requestId: 'perm-1', decision: 'allow' }, abort.signal);
+    await vi.advanceTimersByTimeAsync(1_000);
+    abort.abort();
+    expect(await out).toEqual({ outcome: 'gone' });
+    expect(t.answers).toEqual([]);
+  });
+
+  it('questions need answers by question text, and go through the countdown', async () => {
+    const t = setup();
+    await expect(t.approvals.answer({ requestId: 'perm-q', decision: 'allow' })).rejects.toBeInstanceOf(PromptAnswerRefused);
+    await expect(t.approvals.answer({ requestId: 'perm-q', decision: 'allow', answers: { 'Another question?': 'x' } })).rejects.toThrow(/answers keyed/);
+    await expect(t.approvals.answer({ requestId: 'perm-q', decision: 'always', answers: { 'Which database?': 'SQLite' } })).rejects.toThrow(/Always is not offered/);
+    const out = t.approvals.answer({ requestId: 'perm-q', decision: 'allow', answers: { 'Which database?': 'SQLite' } });
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(await out).toEqual({ outcome: 'allowed' });
+    expect(t.answers).toEqual([['agt-1', { requestId: 'perm-q', behavior: 'allow', always: false, updatedInput: { answers: { 'Which database?': 'SQLite' } } }]]);
+  });
+
+  it("refuses an unknown id, the orchestrator's own prompts and archived agents' prompts", async () => {
+    const t = setup();
+    for (const id of ['perm-nope', 'perm-own', 'perm-old']) await expect(t.approvals.answer({ requestId: id, decision: 'deny' }), id).rejects.toThrow(/No pending prompt/);
+  });
+});
+
+describe('voice approvals: prompts_list', () => {
+  it("lists the other agents' prompts, oldest first, with the questions and the rule Always saves", () => {
+    const t = setup();
+    expect(t.approvals.list()).toEqual([
+      { requestId: 'perm-q', agentId: 'agt-1', agent: 'Agent agt-1', kind: 'question', summary: 'Questions', toolName: 'AskUserQuestion', questions: [{ question: 'Which database?', options: ['Postgres', 'SQLite'] }], waitingMs: 2_500 },
+      { requestId: 'perm-1', agentId: 'agt-1', agent: 'Agent agt-1', kind: 'permission', summary: 'Run npm test', toolName: 'Bash', suggestedRule: 'Bash(npm test)', waitingMs: 2_000 },
+    ]);
+  });
+});
+
+describe('voice approvals: the orchestrator hears a cancel word', () => {
+  function service(confirmations: ConfirmationService) {
+    const sent: unknown[] = [];
+    const d: OrchestratorDeps = {
+      supervisor: { list: () => [], get: () => undefined, send: (_id, m) => void sent.push(m), stop: async () => undefined, pause: async () => undefined, resume: async () => undefined },
+      spawn: async () => {
+        throw new Error('no spawn in this test');
+      },
+      settings: () => ({ orchestrator: { voiceMode: 'local', presentation: 'drive', speakReplies: true, voice: null } }) as never,
+      homeProject: () => undefined,
+      emit: () => undefined,
+      confirmations,
+    };
+    return { s: new OrchestratorService(d), sent };
+  }
+
+  it('cancels the countdown with no model turn, and words that only cancel go no further', async () => {
+    const t = setup();
+    const { s } = service(t.confirmations);
+    const out = t.approvals.answer({ requestId: 'perm-1', decision: 'allow' });
+    await vi.advanceTimersByTimeAsync(1_000);
+    // Only cancel words: used up here (no start, no message to the orchestrator).
+    await s.send('wait, wait!', 'voice');
+    expect(await out).toEqual({ outcome: 'cancelled' });
+  });
+
+  it('stop cancels every countdown', async () => {
+    const t = setup();
+    const { s } = service(t.confirmations);
+    const out = t.approvals.answer({ requestId: 'perm-1', decision: 'allow' });
+    await vi.advanceTimersByTimeAsync(1_000);
+    await s.stop();
+    expect(await out).toEqual({ outcome: 'cancelled' });
+  });
+});

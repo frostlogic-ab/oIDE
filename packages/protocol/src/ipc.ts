@@ -32,6 +32,7 @@ import { UpdateInstallTrigger, UpdateStatus, WhatsNew, WhatsNewClose } from './u
 import { FindByNameInput, FindByNameOutput, ReplaceInput, ReplaceOutput, SearchContentInput, SearchResultsEvent } from './search.js';
 // The orchestrator (ADR 0059). Its own line, so the lists above merge cleanly.
 import { OrchestratorEvent, OrchestratorSendInput, OrchestratorSetRealtimeKeyInput, OrchestratorStatus } from './orchestrator.js';
+import { OrchestratorConfirmAnswerInput } from './orchestrator-approvals.js';
 import { UiOpenRequest } from './ui-open.js';
 // Voice in (ADR 0060). Its own line, so the lists above merge cleanly.
 import { VoiceAudioInput, VoiceCloseInput, VoiceEvent, VoiceOpenInput, VoiceOpenOutput, VoiceStatus } from './voice-in.js';
@@ -1581,6 +1582,11 @@ export const Commands = {
   'voice.audio': cmd(VoiceAudioInput, Ok),
   /** End a session: what was heard is transcribed and sent, unless `cancel`. */
   'voice.close': cmd(VoiceCloseInput, Ok),
+  /**
+   * The approval pill (voice approvals): Cancel (or Esc) denies the countdown `id`, Now lets it go ahead at once.
+   * Only the exact open countdown id is accepted (`not_found` otherwise).
+   */
+  'orchestrator.confirmAnswer': cmd(OrchestratorConfirmAnswerInput, Ok),
 } as const;
 
 export type CommandName = keyof typeof Commands;

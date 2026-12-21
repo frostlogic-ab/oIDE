@@ -15,6 +15,7 @@ import { openNewWindow } from './lib/windows';
 import { WebDialogs } from './components/WebDialogs';
 import { WebConnectionBanner } from './components/WebConnectionBanner';
 import { isWebMode } from './lib/web/bridge';
+import { ApprovalPillHost } from './components/orchestrator/ApprovalPill';
 
 export function App() {
   useEffect(() => startStores(), []);
@@ -37,6 +38,7 @@ export function App() {
       <NewProjectDialog />
       <ShortcutsOverlay />
       <DivergedDialog />
+      <ApprovalPillHost />
       {isWebMode() && (
         <>
           <WebDialogs />
