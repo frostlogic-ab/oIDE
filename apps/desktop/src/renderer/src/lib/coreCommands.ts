@@ -17,6 +17,7 @@ import { openNewWindow } from './windows';
 import { useSettings } from '../stores/settings';
 import { useShortcutsOverlay } from '../stores/shortcutsOverlay';
 import { resumeNotifications, snoozeNotifications, snoozedUntilOf } from './snooze';
+import { openResearch } from '../screens/Artifacts/Research/researchStore';
 
 /** The agent on screen in Focus (its lead view; a subagent's view has no title to edit). */
 function focusedAgentId(): string | undefined {
@@ -150,6 +151,16 @@ export function registerCoreCommands(): () => void {
       keywords: ['window', 'open', 'another', 'second', 'monitor'],
       hint: keymap.label('app.newWindow'),
       run: () => void openNewWindow('command'),
+    },
+    {
+      id: 'oide.research',
+      title: 'Research with an agent…',
+      group: 'Artifacts',
+      keywords: ['research', 'question', 'study', 'investigate', 'web', 'record'],
+      run: () => {
+        const scope = useScope.getState().scope;
+        afterCommandBarCloses(() => openResearch({ source: 'command_bar', projectId: scope === 'all' ? undefined : scope }));
+      },
     },
     { id: 'oide.go.artifacts', title: 'Go to Artifacts', group: 'Go to', keywords: ['designs', 'docs', 'whiteboards'], run: () => navigate('artifacts', {}) },
     { id: 'oide.go.files', title: 'Go to Files', group: 'Go to', keywords: ['editor', 'tree'], run: () => navigate('files', {}) },

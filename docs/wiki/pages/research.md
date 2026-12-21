@@ -10,8 +10,9 @@ a design or a doc. Decision: [ADR 0056](../../adr/0056-research-records-made-by-
 Status (2026-12-21): the contract is in `@oide/protocol` (`research.ts`, `artifacts.startResearch`, this page).
 Main's `ResearchService` ([below](#mains-service-researchservice)) creates the record and starts its agent, on the
 desktop and in web mode. The research agent's launch, contract and permissions are in `@oide/agent-core` and
-`@oide/mcp-server` ([below](#the-launch-and-its-rules)), and so are its subagents ([below](#its-subagents)); the
-dialog and the record's view, and the hand-over buttons and tool are later cards.
+`@oide/mcp-server` ([below](#the-launch-and-its-rules)), and so are its subagents ([below](#its-subagents)). The
+**Research with an agent…** dialog ([below](#the-dialog-research-with-an-agent)) starts one from the Artifacts
+screen, a board and the Command bar; the record's view, and the hand-over buttons and tool are later cards.
 
 ## The record
 
@@ -149,6 +150,41 @@ Only its record. No cards, no other artifact, no files of the project, no commit
 The person starts it with the record's buttons, or the research agent does when asked, with oIDE asking the person
 first. The buttons and the tool share the texts above.
 
+## The dialog (Research with an agent…)
+
+`apps/desktop/src/renderer/src/screens/Artifacts/Research/ResearchDialog.tsx`, built like Plan with an agent…
+(`Board/PlanDialog.tsx`: the same parts, focus on the question, Esc closes, Ctrl+Enter or ⌘ Enter starts).
+
+- **Question** (up to 8000 characters). Its hint: "Say what you want to find out and what you already know. The
+  agent asks when something important is missing." and the keys that start it (`modEnterLabel()`).
+- **Context**: Spawn's `ContextChips` offering Artifact, File and URL (a link), at most `RESEARCH_LIMITS.context` (10;
+  then the trigger is off and says "Up to 10 items of context"; the board it was started on is not offered), and
+  images pasted or dropped into the question or picked with **Add image** (`useAttachments({ imagesOnly })`,
+  `AttachmentTray`). Shown once there is a project.
+- **Depth**: Thorough, the default ("Several threads in parallel, key claims checked against their sources"), or
+  Quick ("One or two threads, no checking pass").
+- **Model**: the shared `ModelPickers`, Claude Code models only, preselected to the project's lead slot
+  (`defaultLeadSlot` with the project's preset); only a pick that differs from it goes as `model`.
+- **Project** when the dialog opens without one (the Artifacts screen on All projects, the Command bar), and
+  **Keep it in**: Personal (the default) or the project's repository, New artifact's `LocationField`.
+- A line under the fields: "It reads <project> read-only, searches and reads the web, and works with subagents. It
+  writes a research record, not cards: when it is ready, ask it what cards to create, or for a design or a doc." When
+  the project's Claude Code default mode (`settings.forProject`) is Manual or Plan it adds "In <mode> it asks before
+  each search and page."
+- **Start research** (off with an empty question or no project) calls `artifacts.startResearch`. On success the
+  dialog closes, the record opens with its Agent panel on the research conversation (`openArtifactAgent(meta.id,
+  agent.id)`; the Artifacts screen reloads its list first) and a toast says so. A refusal shows main's message in the
+  dialog, which keeps the question, context and images.
+
+Entry points, each with its `source`: the Artifacts screen's header, **Research…** next to New artifact (`artifacts`;
+the folder shown as `folderId`, the project scope as the project); a board's header, **Research…** beside Plan with an
+agent… (`board_header`), and the third paragraph of its Agent panel intro (`board_panel`), both with the board as
+`from`; and the Command bar's "Research with an agent…" (`command_bar`, the project scope as the project). The screen
+and the Command bar share one request (`Research/researchStore.ts`): the Artifacts screen hosts it while it is on
+screen, `ResearchDialogHost` (App.tsx) on every other screen. A board keeps a dialog of its own (`BoardViewer.tsx`).
+The dev mock (`lib/mock/library.ts`) answers `artifacts.startResearch` with a record and a research conversation that
+writes a short report a moment later.
+
 ## IPC (`artifacts.startResearch`)
 
 Strict input: `{ projectId, question (1 to 8000), title?, location ('app-data' by default), folderId?, from?,
@@ -204,6 +240,13 @@ message is the brief, with no Max running slot; `artifacts.startAgent` on the re
 board does not change. `agents-purpose.test.ts`: `assertSpawnPurpose` with and without `opts.research`.
 `packages/store/test/artifacts-editing.test.ts`: `research` survives save, `writeFiles`, rename, move, restore and
 rescan, is refused on a design or a board, and an agent cannot set it.
+`Research/ResearchDialog.test.tsx`: Start sends the question, an artifact, a file and a link, a pasted image, the
+depth, the place, `folderId`, `from` and `source`, and `model` only for another pick; Start is off with an empty
+question or no project; the 10-item limit; Ctrl+Enter starts; the Manual and Plan line; a refusal shows main's message
+and keeps what was typed; success opens the record on its conversation. `Board/Board.test.tsx`: the board header's
+Research… and the intro's Research with an agent… open it with the board as `from`, and the board gets no card.
+`Artifacts.test.tsx`: the screen's Research… opens it in the current folder and opens the record. `lib/mock/library.test.ts`:
+the mock's record and conversation.
 `packages/protocol/src/research.test.ts`: the `artifacts.startResearch` input refuses an empty or over-long question,
 an 11th context chip, an unknown depth, an extra key and Bypass, and accepts artifact, file and url chips;
 `ArtifactMeta` keeps a valid `research` and drops an invalid one while still parsing; the brief names the record id,

@@ -61,6 +61,8 @@ const stopCalls: unknown[] = [];
 const settingsPatches: unknown[] = [];
 /** rtifacts.planBoard calls (Plan with an agent…). */
 const planCalls: unknown[] = [];
+/** artifacts.startResearch calls (Research with an agent…). */
+const researchCalls: unknown[] = [];
 /** The artifacts main lists (`artifacts.list`): the designs a card may link (kanban-boards.md › Designs). */
 let artifactList: ArtifactMeta[];
 const designMeta = (id: string, title: string, extra: Partial<ArtifactMeta> = {}) =>
@@ -91,6 +93,13 @@ const invoke = vi.fn(async (command: string, input: unknown): Promise<unknown> =
     planCalls.push(input);
     return AgentSummary.parse({ id: 'a-plan', projectId: 'oide', title: 'Plan: Add SSO', status: 'running', mode: 'auto', model: 'opus', workIn: 'artifact-folder', artifactId: 'art-b', boardPlan: true, createdAt: now, updatedAt: now });
   }
+  if (command === 'artifacts.startResearch') {
+    researchCalls.push(input);
+    const record = ArtifactMeta.parse({ id: 'art-r', slug: 'research', title: 'Research: SSO?', kind: 'doc', projectId: 'oide', location: 'app-data', version: 1, entry: 'doc.md', research: { question: 'SSO?', from: 'art-b' }, createdAt: now, updatedAt: now });
+    const agent = AgentSummary.parse({ id: 'a-research', projectId: 'oide', title: 'Research: SSO?', status: 'running', mode: 'auto', model: 'opus', workIn: 'artifact-folder', artifactId: 'art-r', purpose: 'research', createdAt: now, updatedAt: now });
+    return { meta: record, agent };
+  }
+  if (command === 'settings.forProject') return { defaultMode: 'auto', presetId: 'preset-none', techniques: [] };
   if (command === 'agents.stopForCard') {
     stopCalls.push(input);
     return { ok: true };
@@ -197,6 +206,7 @@ beforeEach(() => {
   useAgy.setState({ info: null, detected: true });
   useAccounts.setState({ usage: [] });
   planCalls.length = 0;
+  researchCalls.length = 0;
   artifactList = [];
   invoke.mockClear();
   useAgents.setState({ byId: {} });
@@ -1642,6 +1652,37 @@ describe('Plan with an agent (kanban-boards.md)', () => {
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Plan with an agent' })).toBeNull());
   });
 
+  it("the header's Research… (beside Plan with an agent…, its label its name and tooltip) opens Research with an agent with the board as `from`", async () => {
+    render(<Harness />);
+    const actions = screen.getByTestId('artifact-header-actions');
+    const research = within(actions).getByRole('button', { name: 'Research…' });
+    expect(tipOf(research)).toBe('Research…');
+    fireEvent.click(research);
+    const dialog = await screen.findByRole('dialog', { name: 'Research with an agent' });
+    expect(within(dialog).getByText(/Started on/).textContent).toContain('Product Backlog');
+    // The board's project: no Project field.
+    expect(within(dialog).queryByLabelText('Project')).toBeNull();
+    fireEvent.change(within(dialog).getByLabelText('Question'), { target: { value: 'Should we add SSO?' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Start research' }));
+    await waitFor(() =>
+      expect(researchCalls).toEqual([expect.objectContaining({ projectId: 'oide', question: 'Should we add SSO?', from: 'art-b', source: 'board_header', depth: 'thorough', context: [] })]),
+    );
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Research with an agent' })).toBeNull());
+    // It writes a record, not cards: the board is not changed.
+    expect(calls).toEqual([]);
+  });
+
+  it("the Agent panel's intro offers Research with an agent… for open questions, which opens the same dialog", async () => {
+    render(<Harness />);
+    const panel = screen.getByRole('complementary', { name: 'Agent' });
+    expect(panel.textContent).toContain('Not sure yet what to build? Research with an agent… studies the question first and keeps what it finds in a record, not in cards.');
+    fireEvent.click(within(panel).getByRole('button', { name: 'Research with an agent…' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Research with an agent' });
+    fireEvent.change(within(dialog).getByLabelText('Question'), { target: { value: 'Should we add SSO?' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Start research' }));
+    await waitFor(() => expect(researchCalls).toEqual([expect.objectContaining({ from: 'art-b', source: 'board_panel' })]));
+  });
+
   it('plans alongside an idle or working chat: no busy, both stay live, the Agent panel selects the plan and the dialog says the chat keeps going', async () => {
     const chat = (
       id: string,
@@ -1767,18 +1808,18 @@ describe('The board header (kanban-boards.md › The header)', () => {
     // One meta line under the title; the flow line is not in it.
     expect(within(row).getByText('Board · oide · in the repo · v3 · 2 cards · last change by you just now', { exact: false })).toBeTruthy();
     const actions = screen.getByTestId('artifact-header-actions');
-    for (const name of ['Search cards', 'Plan with an agent…', 'New card', 'Columns and properties', 'More actions for Product Backlog']) {
+    for (const name of ['Search cards', 'Plan with an agent…', 'Research…', 'New card', 'Columns and properties', 'More actions for Product Backlog']) {
       expect(within(actions).getAllByRole('button', { name }).length + within(actions).queryAllByRole('searchbox', { name }).length).toBeGreaterThan(0);
     }
     // Columns and properties is an icon button: its name is its label, its tooltip says the same.
     const gear = within(actions).getByRole('button', { name: 'Columns and properties' });
     expect(gear.textContent).toBe('');
     expect(tipOf(gear)).toBe('Columns and properties');
-    // Order on the right: Search, Plan with an agent…, New card, the gear, ⋯.
+    // Order on the right: Search, Plan with an agent…, Research…, New card, the gear, ⋯.
     const order = within(actions)
       .getAllByRole('button')
       .map((b) => b.getAttribute('aria-label') ?? b.textContent);
-    expect(order.filter((n) => n !== 'Search cards')).toEqual(['Plan with an agent…', 'New card', 'Columns and properties', 'More actions for Product Backlog']);
+    expect(order.filter((n) => n !== 'Search cards')).toEqual(['Plan with an agent…', 'Research…', 'New card', 'Columns and properties', 'More actions for Product Backlog']);
     const strip = screen.getByRole('group', { name: 'Board status' });
     expect(within(strip).getByRole('switch', { name: /Autopilot/ })).toBeTruthy();
     await waitFor(() => expect(within(strip).getByText('12 issues · synced 3m ago')).toBeTruthy());
