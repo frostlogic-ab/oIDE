@@ -152,6 +152,11 @@ export class VoiceOutController {
     return 'armed';
   }
 
+  /** An Esc that belonged to something else (a dialog, an editor): the next Esc starts a new pair. */
+  resetEscape(): void {
+    this.lastEsc = 0;
+  }
+
   /** Stop playing now and drop every queued sentence (main drops its own lines when it stops). */
   silence(): void {
     const was = this.playing;
@@ -215,6 +220,20 @@ function base64Bytes(b64: string): Uint8Array {
   return out;
 }
 
+/** Where Esc has its own job: an editor, a terminal, a dialog, a menu or a list box. */
+const OWN_ESCAPE = '.monaco-editor, .xterm, [role="dialog"], [role="alertdialog"], [aria-modal="true"], [role="menu"], [role="listbox"], [role="combobox"]';
+
+/**
+ * Whether a window-level Esc counts toward Esc twice: not one something already handled (`defaultPrevented`), and not
+ * one pressed in an editor, a terminal, a dialog or a menu, where Esc closes or cancels something of its own. The
+ * orchestrator panel counts its own presses.
+ */
+export function escapeCounts(e: Pick<KeyboardEvent, 'defaultPrevented' | 'target'>): boolean {
+  if (e.defaultPrevented) return false;
+  const t = e.target as { closest?: (selector: string) => unknown } | null;
+  return !(t && typeof t.closest === 'function' && t.closest(OWN_ESCAPE));
+}
+
 /** The window's one controller, once connected (`connectVoiceOut`). */
 export let voiceOut: VoiceOutController | null = null;
 
@@ -225,9 +244,11 @@ export function connectVoiceOut(d: VoiceOutDeps): () => void {
   const off = d.bridge.on('voiceOut.event', (e) => c.handle(e));
   const onKey = (e: KeyboardEvent) => {
     if (e.key !== 'Escape') return;
+    // Closing a menu, then a dialog, is not Esc twice: such an Esc also breaks a pair.
+    if (!escapeCounts(e)) return c.resetEscape();
     if (c.onEscape(e.repeat) === 'interrupted') e.preventDefault();
   };
-  // Bubble phase: an element that handles Esc itself (a dialog, the orchestrator panel) keeps it.
+  // Bubble phase: an element that handles Esc itself and stops it (the orchestrator panel) keeps it.
   window.addEventListener('keydown', onKey);
   void d.bridge
     .invoke('voiceOut.status', undefined)

@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { floatToPcm16, type VoiceOutEvent } from '@oide/protocol';
-import { VoiceOutController, useVoiceOut, type AudioOut } from './voiceOut';
+import { VoiceOutController, escapeCounts, useVoiceOut, type AudioOut } from './voiceOut';
 
 /** A fake Web Audio: records what plays when, and ends a sound only when the test says so. */
 function fakeAudio() {
@@ -121,5 +121,28 @@ describe('VoiceOutController (the window plays what main says)', () => {
     expect(useVoiceOut.getState()).toMatchObject({ needsModel: true, model: status });
     t.c.handle({ kind: 'model', status: { ...status, installed: true } });
     expect(useVoiceOut.getState().needsModel).toBe(false);
+  });
+
+  it('counts a window-level Esc only when nothing else handled it, outside editors, terminals, dialogs and menus', () => {
+    const at = (selector: string | null) => ({
+      closest: (sel: string) => (selector && sel.split(', ').includes(selector) ? {} : null),
+    });
+    expect(escapeCounts({ defaultPrevented: false, target: at(null) as never })).toBe(true);
+    expect(escapeCounts({ defaultPrevented: true, target: at(null) as never })).toBe(false);
+    for (const where of ['.monaco-editor', '.xterm', '[role="dialog"]', '[aria-modal="true"]', '[role="menu"]', '[role="listbox"]']) {
+      expect(escapeCounts({ defaultPrevented: false, target: at(where) as never }), where).toBe(false);
+    }
+    expect(escapeCounts({ defaultPrevented: false, target: null })).toBe(true);
+  });
+
+  it('an Esc that belonged to something else breaks the pair', () => {
+    const t = setup(true);
+    t.at(0);
+    expect(t.c.onEscape()).toBe('armed');
+    // A menu closed with the next Esc: not counted, and the pair starts over.
+    t.c.resetEscape();
+    t.at(400);
+    expect(t.c.onEscape()).toBe('armed');
+    expect(t.invoke).not.toHaveBeenCalled();
   });
 });

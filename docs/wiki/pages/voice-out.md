@@ -62,7 +62,7 @@ Measured 2026-12-21 on a laptop CPU (2 threads): "On it." in 0.8 s; a two-senten
 | --- | --- |
 | **Barge-in**: voice activity in a voice session (`VoiceInService` `speechStarted`: speech in a push or toggle session, or "Hey oIDE" heard in a wake session) | Speech, at once (`stop { reason: 'barge-in' }`); the new utterance is heard as usual. |
 | A spoken **"stop"** or **"cancel"** (`isOrchestratorInterrupt`) | Speech, and the running turn (as before). Said while nothing runs, it only silences. |
-| **Esc twice** within a second (`ESC_TWICE_MS`), anywhere in the window while it works or speaks | Speech at once in the window, then `orchestrator.interrupt { by: 'esc' }`: main stops speech and interrupts the turn. The first Esc still does its usual job (it closes a dialog). In the orchestrator panel the panel counts the presses. |
+| **Esc twice** within a second (`ESC_TWICE_MS`), in the window while it works or speaks | Speech at once in the window, then `orchestrator.interrupt { by: 'esc' }`: main stops speech, drops its queued lines and, while a turn runs, interrupts it (idle, it only stops speaking). The first Esc still does its usual job. An Esc something already handled (`defaultPrevented`), or pressed in an editor, a terminal, a dialog or a menu (`escapeCounts`), does not count and starts the pair over, so closing a menu then a dialog never interrupts the turn. The orchestrator panel counts its own presses. |
 | **Stop** (the panel's, or the speaking pill's) | The panel's: speech and the turn (`orchestrator.interrupt { by: 'button' }`). The pill's: speech only (`voiceOut.stop`). |
 
 A stop drops every waiting line and the one being made; audio made after the stop is never sent.
@@ -92,8 +92,10 @@ Web mode: `voiceOut.status` says `available: false`; every other `voiceOut.*` an
 - `main/services/orchestrator.test.ts` (fake CLI): the final reply of a person's turn is spoken (never the hello) and a
   voice request is acked; "stop" stops speech and the turn; **Esc twice (`interruptTurn`) interrupts the turn**.
 - `renderer/src/lib/voice/voiceOut.test.ts`: sentences back to back and `voiceOut.played`; stop silences at once;
-  Esc twice within a second interrupts (once, not on a slow pair, a repeat or while idle); the earcon.
-- `components/frame/OrchestratorButton.test.tsx`: the panel's Stop and Esc twice send `orchestrator.interrupt`.
+  Esc twice within a second interrupts (once, not on a slow pair, a repeat or while idle); Escs that belong to an
+  editor, terminal, dialog or menu do not count and break a pair; the earcon.
+- `components/frame/OrchestratorButton.test.tsx`: the panel's Stop and Esc twice send `orchestrator.interrupt`, also
+  when the orchestrator is idle and only speaking (the window is silenced first, main still drops its lines).
 - `packages/mcp-server/src/say.test.ts`: `say` is listed for the orchestrator only, passes lines in order, refuses
   other agents and bad input. `packages/protocol/src/voice-out.test.ts`: speaker ids, pinned files, sentences.
 - `main/voice/kokoro-text.test.ts` (inflections, speakable text), `tts-engine.test.ts` (one load, a crash restarts and

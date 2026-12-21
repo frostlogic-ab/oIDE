@@ -147,9 +147,9 @@ export const useOrchestrator = create<OrchestratorState>()((set, get) => ({
     }
   },
   stop: async (by = 'button') => {
-    const state = get().status?.state;
-    // While a turn runs, or while it speaks (voice out); main never starts an orchestrator that is off for it.
-    if ((!state || !BUSY.has(state)) && get().voice !== 'speaking') return;
+    // Not gated on the state here: the caller (Stop shows only while a turn runs; Esc twice while it works or speaks)
+    // may already have silenced the window, and main must still drop its queued lines. Main's interrupt never starts
+    // an orchestrator that is off; idle, it only stops speaking.
     trackOrchestratorPanel('stop');
     try {
       await oide.invoke('orchestrator.interrupt', { by });
