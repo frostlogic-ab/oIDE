@@ -61,12 +61,14 @@ async function boot() {
       const range = q.get('range');
       useRouter.getState().replace('usage', range === '30d' || range === '1y' ? { range } : {});
     }
-    // `?screen=autopilot[&node=review]` opens the Autopilot screen, with a stage selected (dev screenshots).
+    // `?screen=autopilot[&node=review | &edge=checks-build]` opens the Autopilot screen, with a stage or a send-back
+    // edge selected (dev screenshots).
     if (screenName === 'autopilot') {
       const { useRouter } = await import('./stores/router');
       const { LineNode } = await import('@oide/protocol');
       const node = LineNode.safeParse(q.get('node'));
-      useRouter.getState().replace('autopilot', node.success ? { node: node.data } : {});
+      const edge = q.get('edge');
+      useRouter.getState().replace('autopilot', edge ? { edge } : node.success ? { node: node.data } : {});
     }
     // `?artifact=<id>[&card=<card id>]` opens that artifact (a board, say, on that card) in Artifacts; `&open=0`
     // selects it in the grid with its detail pane instead (dev screenshots).
