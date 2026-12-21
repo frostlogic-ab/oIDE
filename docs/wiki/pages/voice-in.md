@@ -63,7 +63,12 @@ ends ([orchestrator](orchestrator.md#voice-approvals-mainservicesorchestrator-ap
 | `whisper-small` | 375 MB | Most accurate; slower on older CPUs. |
 
 Multilingual Whisper (OpenAI, MIT weights), int8 ONNX exports by the sherpa-onnx project
-(`csukuangfj/sherpa-onnx-whisper-<size>` on Hugging Face). The language is detected. Voice setup (below) offers it
+(`csukuangfj/sherpa-onnx-whisper-<size>` on Hugging Face). Every decode (partials, the
+final text, wake word checks) is in English: the language goes with each `transcribe` request and is set on that
+utterance's stream, so another language needs no second load. It is never left for Whisper to guess: it guessed again
+on each decode, and noisy English came out as fluent text in another language. The helper decodes a request with no
+valid code (`WHISPER_LANGUAGES`, `main/voice/sherpa.ts`) in English, because the engine answers an unknown code with
+empty text and no error. Voice setup (below) offers it
 with the Kokoro voice when the orchestrator is turned on; the first press with no model offers it on its own (the pill
 states the size). `voice.downloadModel` / `voice.cancelDownload` / `voice.removeModel`, progress on
 `voice.event { model }`. Downloads only: nothing is uploaded.
@@ -146,14 +151,14 @@ Event `voice.event`: `state` (idle, spotting, listening, transcribing), `partial
 
 - `main/voice/voice-in.test.ts` replays WAV fixtures (`main/voice/fixtures/`, speech made with the Windows speech
   synthesizer, padded with 0.5 s of quiet before and 1.5 s after) 100 ms at a time: transcribed and sent once (push),
-  toggle ends at the pause, cancel, `startOnPartial` early and not, the wake word with and without it, refusals.
+  toggle ends at the pause, cancel, `startOnPartial` early and not, the wake word with and without it, English asked for in every decode, refusals.
   With `OIDE_STT_MODEL_DIR` pointing at a folder with `<size>-encoder.int8.onnx`, `<size>-decoder.int8.onnx` and
   `<size>-tokens.txt`, it also runs the real engine on the fixture (skipped otherwise: tests never download).
 - `renderer/src/lib/voice/voiceIn.test.ts`: push-to-talk start and stop, tap, Esc, the global toggle, and the wake
   word off never opening the microphone between pushes (on: one stream for both). `voiceIn.keyboard.test.ts` (jsdom)
   drives the same keys with real `KeyboardEvent`s: their key and modifier fields are prototype getters, so the
   controller copies them one by one; spreading the event drops them (the shortcut threw on every key).
-- `stt-engine.test.ts`: a helper crash fails what was pending and the next request starts a new helper and reloads
+- `stt-engine.test.ts`: the language goes with each request and another one does not load the model again; a helper crash fails what was pending and the next request starts a new helper and reloads
   the model; the idle stop; nothing after dispose.
 - The always-run fixture test checks the engine gets the fixture's speech sample for sample (the transcriber is
   scripted there); the real Whisper run on the fixture needs `OIDE_STT_MODEL_DIR`, since tests never download a model.
