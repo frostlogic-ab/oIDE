@@ -1,5 +1,6 @@
 import { isAbsolute, relative, resolve, sep } from 'node:path';
 import {
+  AGENT_PROVIDER_LABELS,
   artifactConversationCapMessage,
   BOARD_PLAN_DESIGN_CHANGES_INLINE,
   boardPlanBrief,
@@ -132,6 +133,8 @@ export interface StartArtifactAgentInput {
   attachments?: MessageAttachment[];
   mode?: PermissionMode;
   model?: ModelSlot;
+  /** The Agent panel's preset (lead and subagents): wins over `model`. Claude Code only, but for `single`. */
+  strategy?: ModelStrategy;
   /** The agent CLI (ADR 0030); unset = Claude Code. */
   provider?: AgentProvider;
   /** Other artifacts of the project the first message hands the agent (artifact chips only). */
@@ -235,8 +238,15 @@ function accountOf(accountId: string | undefined, strategy: ModelStrategy): { ac
  * A `routed` preset on a CLI without `--agents` is left to the launch, which warns and starts without the
  * subagents, as it does for any agent started on that preset (main has no CLI features here; Spawn hides
  * Routed for such a CLI with `availableStrategies`).
+ * `picked`, the panel's preset (`artifacts.startAgent` `strategy`), wins over both: as picked on Claude Code
+ * (`single` under a custom lead), refused with `invalid_input` on another CLI unless it is `single`.
  */
-export function artifactAgentStrategy(project: ModelStrategy, model: ModelSlot | undefined, provider?: AgentProvider): ModelStrategy {
+export function artifactAgentStrategy(project: ModelStrategy, model: ModelSlot | undefined, provider?: AgentProvider, picked?: ModelStrategy): ModelStrategy {
+  if (picked) {
+    // The panel's preset: as picked, but subagents only on Claude Code and never under a custom lead.
+    if (provider && provider !== 'claude' && picked.kind !== 'single') throw new IpcError(`${AGENT_PROVIDER_LABELS[provider]} runs one model: pick its model, not a preset with subagents.`, 'invalid_input');
+    return picked.lead.model.startsWith('custom:') ? { kind: 'single', lead: picked.lead } : picked;
+  }
   if (!model) return project;
   if ((provider && provider !== 'claude') || model.model.startsWith('custom:')) return { kind: 'single', lead: model };
   return { ...project, lead: model };
@@ -268,7 +278,7 @@ export class ArtifactAgentService {
     const context = this.startContext(meta, projectId, input.context ?? []);
     const defaults = await this.d.defaults(projectId, input.provider);
     const mode = input.mode ?? defaults.mode;
-    const strategy = artifactAgentStrategy(defaults.strategy, input.model, input.provider);
+    const strategy = artifactAgentStrategy(defaults.strategy, input.model, input.provider, input.strategy);
     const other = input.provider && input.provider !== 'claude' ? input.provider : undefined;
     const [agent] = await this.d.spawn({
       ...(other ? { provider: other } : {}),

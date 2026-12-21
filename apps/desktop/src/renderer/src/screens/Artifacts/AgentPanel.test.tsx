@@ -24,6 +24,8 @@ import { settings as settingsFixture } from '../../lib/mock/fixtures';
 import { keymap } from '../../lib/keymap';
 import { useAgents } from '../../stores/agents';
 import { useArchive } from '../../stores/archive';
+import { useCli } from '../../stores/cli';
+import { useCodex } from '../../stores/codex';
 import { useFocusHistory } from '../Focus/model/history';
 import { resetDrafts } from '../Focus/composerDrafts';
 import { COMPACT_COMPOSER } from '../Focus/components/Composer';
@@ -70,6 +72,8 @@ let designRefusals: Array<{ index: number; reason: string }>;
 let designAssetsList: { blocks: unknown[]; images: Array<{ path: string; size: number }> };
 /** `agents.deletePermanently`'s answer: false when the person cancels main's native confirm. */
 let deleteConfirmed: boolean;
+/** `settings.forProject` (unset: main does not answer it). */
+let projectSettings: { defaultMode: string; presetId: string; techniques: unknown[] } | undefined;
 
 const agentSummary = (extra: Partial<AgentSummary> = {}) =>
   AgentSummary.parse({
@@ -146,6 +150,9 @@ const invoke = vi.fn(async (command: string, input: unknown): Promise<unknown> =
       return { url: i.version !== undefined ? `oide-artifact://${i.id}/__oide/v/${String(i.version)}/index.html` : `oide-artifact://${i.id}/index.html` };
     case 'artifacts.startAgent':
       return startAgent(i);
+    case 'settings.forProject':
+      if (!projectSettings) throw new Error('[not_implemented] settings.forProject');
+      return projectSettings;
     case 'agents.events':
       return events;
     case 'agents.archive': {
@@ -183,6 +190,7 @@ beforeEach(() => {
   designRefusals = [];
   designAssetsList = { blocks: [], images: [] };
   deleteConfirmed = true;
+  projectSettings = undefined;
   useArchive.setState({ byId: {}, items: [], total: 0, count: 0, countScope: null });
   startAgent = () => agentSummary({ status: 'running' });
   listeners = new Map();
@@ -353,6 +361,78 @@ describe('Starting the artifact agent', () => {
     await waitFor(() => expect(calls('artifacts.startAgent')).toHaveLength(2));
     expect(calls('artifacts.startAgent')[1]).toMatchObject({ id: 'a-loose', text: 'Add a summary', projectId: 'docs' });
     await waitFor(() => expect(within(panel()).queryByRole('combobox', { name: 'Run the agent under' })).toBeNull());
+  });
+
+  describe('Model preset (Claude Code: the lead and how subagents are used)', () => {
+    const presetPicker = () => within(panel()).getByRole('combobox', { name: 'Model preset' }) as HTMLSelectElement;
+    const optionNames = () => within(presetPicker()).getAllByRole('option').map((o) => o.textContent);
+    const send = async (text: string) => {
+      startAgent = (i) => agentSummary({ status: 'running', artifactId: i.id as string });
+      fireEvent.change(within(panel()).getByLabelText('Message a new agent for this artifact'), { target: { value: text } });
+      fireEvent.click(within(panel()).getByRole('button', { name: 'Start the agent' }));
+      await waitFor(() => expect(calls('artifacts.startAgent')).toHaveLength(1));
+      return calls('artifacts.startAgent')[0]!;
+    };
+
+    it("preselects the project's preset with a one-line summary, and starts on it", async () => {
+      projectSettings = { defaultMode: 'auto', presetId: 'cheap', techniques: [] };
+      await open(/Pricing page/);
+      await waitFor(() => expect(presetPicker().value).toBe('cheap'));
+      expect(optionNames()).toEqual(['Cheap', 'Balanced', 'Quality']);
+      // The summary describes the picker (and is its accessible description).
+      const summary = document.getElementById(presetPicker().getAttribute('aria-describedby')!)!;
+      expect(summary.textContent).toMatch(/^Orchestrator Sonnet .*· subagents Haiku/);
+      expect((within(panel()).getByRole('combobox', { name: 'Model' }) as HTMLSelectElement).value).toBe('sonnet');
+      expect(await send('Tighten the hero')).toMatchObject({
+        model: { model: 'sonnet', effort: 'medium' },
+        strategy: { kind: 'subagent-model', lead: { model: 'sonnet', effort: 'medium' }, subagents: { model: 'haiku', effort: 'low' } },
+      });
+    });
+
+    it('sends the preset picked as strategy; the Model picked changes only its lead', async () => {
+      await open(/Pricing page/);
+      // No project settings from main: Settings › Models' default (Balanced).
+      expect(presetPicker().value).toBe('balanced');
+      fireEvent.change(presetPicker(), { target: { value: 'quality' } });
+      expect(presetPicker().value).toBe('quality');
+      expect(document.getElementById(presetPicker().getAttribute('aria-describedby')!)!.textContent).toMatch(/^Opus .*for everything$/);
+      fireEvent.change(presetPicker(), { target: { value: 'balanced' } });
+      expect(document.getElementById(presetPicker().getAttribute('aria-describedby')!)!.textContent).toMatch(/^Orchestrator Opus .*· subagents routed Haiku \/ Sonnet \/ Opus$/);
+      fireEvent.change(within(panel()).getByRole('combobox', { name: 'Model' }), { target: { value: 'sonnet' } });
+      expect(presetPicker().value).toBe('balanced');
+      expect(document.getElementById(presetPicker().getAttribute('aria-describedby')!)!.textContent).toMatch(/^Orchestrator Sonnet .*· subagents routed Haiku \/ Sonnet \/ Opus$/);
+      const sent = await send('Add a FAQ');
+      expect(sent.strategy).toEqual({
+        kind: 'routed',
+        lead: expect.objectContaining({ model: 'sonnet' }),
+        simple: { model: 'haiku', effort: 'low' },
+        standard: { model: 'sonnet', effort: 'medium' },
+        complex: { model: 'opus', effort: 'high' },
+      });
+    });
+
+    it('does not offer a routed preset when the CLI lacks --agents (the project preset falls back to the first it can run)', async () => {
+      useCli.setState({ info: { found: true, inTestedRange: true, signedIn: 'yes', features: { agents: false, effort: true } }, detected: true });
+      onTestFinished(() => useCli.setState({ info: null, detected: false }));
+      projectSettings = { defaultMode: 'auto', presetId: 'balanced', techniques: [] };
+      await open(/Pricing page/);
+      await waitFor(() => expect(calls('settings.forProject')).toHaveLength(1));
+      expect(optionNames()).toEqual(['Cheap', 'Quality']);
+      expect(presetPicker().value).toBe('cheap');
+      expect((await send('Add a FAQ')).strategy).toMatchObject({ kind: 'subagent-model' });
+    });
+
+    it('is not offered for Codex, which starts on one model', async () => {
+      useCodex.setState({ info: { provider: 'codex', found: true, inTestedRange: true, signedIn: 'yes', features: {}, models: [{ id: 'gpt-5', label: 'GPT-5' }] }, detected: true });
+      onTestFinished(() => useCodex.setState({ info: null, detected: false }));
+      await open(/Pricing page/);
+      expect(presetPicker()).toBeTruthy();
+      fireEvent.change(within(panel()).getByRole('combobox', { name: 'Agent CLI' }), { target: { value: 'codex' } });
+      expect(within(panel()).queryByRole('combobox', { name: 'Model preset' })).toBeNull();
+      const sent = await send('Add a FAQ');
+      expect(sent).toMatchObject({ provider: 'codex' });
+      expect(sent).not.toHaveProperty('strategy');
+    });
   });
 
   describe('Attach artifact (other artifacts with the first message)', () => {
@@ -549,6 +629,31 @@ describe('With an agent', () => {
 
     fireEvent.change(within(panel()).getByRole('combobox', { name: 'Permission mode' }), { target: { value: 'plan' } });
     await waitFor(() => expect(calls('agents.setMode')).toEqual([{ agentId: 'ag-art', mode: 'plan' }]));
+  });
+
+  it("shows a subagent of the conversation as a chip in its transcript; Open goes to Focus on that subagent", async () => {
+    // jsdom has no layout: give elements a size so the virtualized transcript draws its (few) rows.
+    const restore: Array<() => void> = [];
+    for (const prop of ['offsetHeight', 'offsetWidth', 'clientHeight', 'clientWidth'] as const) {
+      // Some of these live on Element.prototype: put back the own property, or drop the stand-in.
+      const before = Object.getOwnPropertyDescriptor(HTMLElement.prototype, prop);
+      Object.defineProperty(HTMLElement.prototype, prop, { configurable: true, get: () => 800 });
+      restore.push(() => (before ? Object.defineProperty(HTMLElement.prototype, prop, before) : delete (HTMLElement.prototype as unknown as Record<string, unknown>)[prop]));
+    }
+    const rect = HTMLElement.prototype.getBoundingClientRect;
+    HTMLElement.prototype.getBoundingClientRect = () => ({ width: 800, height: 80, top: 0, left: 0, right: 800, bottom: 80, x: 0, y: 0, toJSON: () => ({}) });
+    restore.push(() => (HTMLElement.prototype.getBoundingClientRect = rect));
+    onTestFinished(() => restore.forEach((r) => r()));
+
+    const a = withAgent({ status: 'running', subagents: [{ id: 'sa-1', agentId: 'ag-art', name: 'Scout', task: 'look around', status: 'running', startedAt: now, model: 'haiku' }] });
+    events = [
+      AgentEvent.parse({ type: 'user-text', agentId: a.id, seq: 0, ts: now, text: 'Restyle the pricing cards' }),
+      AgentEvent.parse({ type: 'tool-use', agentId: a.id, seq: 1, ts: now, toolUseId: 'sa-1', name: 'Agent', input: { description: 'Scout', prompt: 'look around' } }),
+    ];
+    await open(/Pricing page/);
+    const openSub = await within(panel()).findByRole('button', { name: 'Open subagent Scout' });
+    fireEvent.click(openSub);
+    await waitFor(() => expect(useRouter.getState().route).toEqual({ screen: 'focus', params: { agentId: 'ag-art', subagentId: 'sa-1' } }));
   });
 
   it('offers Bypass only when Settings allow it (an artifact agent never works in the project folder)', async () => {
