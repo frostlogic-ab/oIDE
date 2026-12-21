@@ -112,6 +112,8 @@ export function edgeCountText(edge: Pick<LineGraphEdge, 'id' | 'kind'>, n: numbe
 export interface DrawnEdge extends LineGraphEdge {
   n?: number;
   count?: string;
+  /** While a run is traced: how often it took the edge (absent: not taken, drawn dimmed). */
+  traced?: number;
 }
 
 /**
@@ -239,19 +241,14 @@ export function runTrace(r: Pick<LineRun, 'steps' | 'msByNode' | 'sentBack'>): R
   return { nodes, edges };
 }
 
-/** An edge as drawn while a run is traced: `traced` how often the run took it; the rest dimmed. */
-export interface TracedEdge extends DrawnEdge {
-  traced?: number;
-}
-
 /**
  * The drawn edges with one run's path: the edges it took carry "×2" when taken more than once (no count or settings
  * label otherwise), the others no text at all. Edges it took that are not drawn (the reviewer turned off since, the
  * unrecorded rounds) are added.
  */
-export function edgesWithTrace(edges: readonly DrawnEdge[], trace: RunTrace): TracedEdge[] {
+export function edgesWithTrace(edges: readonly DrawnEdge[], trace: RunTrace): DrawnEdge[] {
   const strip = ({ count: _c, label: _l, ...e }: DrawnEdge): DrawnEdge => e;
-  const out: TracedEdge[] = edges.map((e) => {
+  const out: DrawnEdge[] = edges.map((e) => {
     const n = trace.edges.get(e.id);
     return n ? { ...strip(e), traced: n, ...(n > 1 ? { count: `×${n}` } : {}) } : strip(e);
   });

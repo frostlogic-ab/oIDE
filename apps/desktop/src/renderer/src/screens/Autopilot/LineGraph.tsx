@@ -2,7 +2,7 @@ import { useCallback, useId, useLayoutEffect, useMemo, useRef, useState, type Ke
 import type { LineGraph as Graph, LineGraphNode, LineNode } from '@oide/protocol';
 import { Icon, Tooltip, cn } from '@oide/ui';
 import { GATE_ROW, LINE_ICONS, LINE_LAYOUT, LOOP_BACK, edgeSentence, flowOrder, isSelectableEdge, laneRoom, routeEdges, stepNode, type Box } from './graph';
-import { nodeStatText, timeFill, type LineStats, type LiveMarker, type TracedEdge } from './runs';
+import { nodeStatText, timeFill, type DrawnEdge, type LineStats, type LiveMarker } from './runs';
 
 /** Space between the main column and the side column: room for the edges that go around an off stage and turn across. */
 const SIDE_GAP = 96;
@@ -25,7 +25,7 @@ export function nodeLabel(n: LineGraphNode, stat?: string): string {
  * With past runs (`stats`), each stage says how many runs reached it and their median time, filled with the accent
  * as strongly as its share of the time; each edge carries its count, and edges no run took are thin. `live` puts a
  * marker for each agent at work on its stage; a click opens it. `trace` (a run selected in the Runs tab) highlights the
- * stages that run went through and the edges it took (`TracedEdge.traced`, "×2" on a loop taken twice) and dims the rest.
+ * stages that run went through and the edges it took (`DrawnEdge.traced`, "×2" on a loop taken twice) and dims the rest.
  * A click on an edge's count (`onEdgeCount`) lists the runs that took it.
  */
 export function LineGraph({
@@ -43,7 +43,7 @@ export function LineGraph({
 }: {
   graph: Graph;
   /** The edges to draw (the graph's, with past runs' counts); the graph's own when absent. */
-  edges?: readonly TracedEdge[];
+  edges?: readonly DrawnEdge[];
   selected: LineNode | undefined;
   /** A selected send-back edge (its id). */
   selectedEdge?: string | undefined;
@@ -57,7 +57,7 @@ export function LineGraph({
   trace?: ReadonlySet<LineNode> | undefined;
   onEdgeCount?: (edgeId: string) => void;
 }) {
-  const drawnEdges: readonly TracedEdge[] = edges ?? graph.edges;
+  const drawnEdges: readonly DrawnEdge[] = edges ?? graph.edges;
   // A marker id from useId has characters url(#…) may not take.
   const uid = `line-${useId().replace(/[^a-zA-Z0-9_-]/g, '')}`;
   const canvas = useRef<HTMLDivElement | null>(null);
@@ -188,12 +188,12 @@ export function LineGraph({
 
   const main = (id: LineNode) => block(id, { row: LINE_LAYOUT[id].row, col: 2 });
   const side = (id: LineNode) => block(id, { row: LINE_LAYOUT[id].row, col: 4, side: true });
-  const touches = (e: TracedEdge) => (trace ? Boolean(e.traced) : e.id === selectedEdge || (selected !== undefined && (e.from === selected || e.to === selected)));
+  const touches = (e: DrawnEdge) => (trace ? Boolean(e.traced) : e.id === selectedEdge || (selected !== undefined && (e.from === selected || e.to === selected)));
   const lane = laneRoom(drawnEdges);
   /** A count with past runs lists the runs that took the edge (not "×2" while a run is traced). */
-  const clickable = (e: TracedEdge) => Boolean(onEdgeCount && !trace && e.count && (e.n ?? 0) > 0);
+  const clickable = (e: DrawnEdge) => Boolean(onEdgeCount && !trace && e.count && (e.n ?? 0) > 0);
   /** With past runs: taken edges a little heavier, edges no run took thin. */
-  const width = (e: TracedEdge) => (trace ? (e.traced ? 2.2 : 1) : (touches(e) ? 1.7 : 1.4) + (stats ? ((e.n ?? 0) > 0 ? 0.4 : -0.6) : 0));
+  const width = (e: DrawnEdge) => (trace ? (e.traced ? 2.2 : 1) : (touches(e) ? 1.7 : 1.4) + (stats ? ((e.n ?? 0) > 0 ? 0.4 : -0.6) : 0));
 
   return (
     <div className="flex-1 min-h-0 overflow-auto">

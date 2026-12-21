@@ -206,7 +206,7 @@ describe('telemetry catalogue', () => {
     expect(validateTelemetryEvent('artifact_video_take_played', { take: '1', where: 'review' }, 'renderer')).toBeNull();
   });
 
-  it('autopilot_run_opened: the run's outcome and its send-backs as a bucket, from the renderer; never its title, card or id', () => {
+  it('autopilot_run_opened: the run’s outcome and its send-backs as a bucket, from the renderer; never its title, card or id', () => {
     const e = TELEMETRY_EVENTS.autopilot_run_opened;
     expect(e.from).toBe('renderer');
     expect(Object.keys(e.props.shape).sort()).toEqual(['outcome', 'rounds']);

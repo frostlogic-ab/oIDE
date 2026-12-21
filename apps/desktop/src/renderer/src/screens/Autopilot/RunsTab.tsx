@@ -101,7 +101,7 @@ export function RunsTab(p: RunsTabProps) {
     <div className="flex flex-col gap-3 min-h-0" onKeyDown={onKeyDown}>
       {selected && <RunDetail run={selected} title={p.title} onClear={p.onClear} />}
 
-      <TextField label="Search runs" hideLabel type="search" placeholder="Search by title" value={query} onChange={(e) => setQuery(e.target.value)} size={28} surface="ground" />
+      <TextField label="Search runs" hideLabel type="search" placeholder="Search by title" value={query} onChange={(e) => setQuery(e.target.value)} size={28} />
 
       {(p.through || p.took) && (
         <ul aria-label="Filters" className="m-0 p-0 list-none flex flex-wrap gap-1.5">
@@ -160,10 +160,20 @@ function FilterTag({ text, onRemove }: { text: string; onRemove: () => void }) {
 
 function RunOption({ id, run, selected, active, anyone, onChoose }: { id: string; run: LineRun; selected: boolean; active: boolean; anyone: boolean; onChoose: () => void }) {
   const at = run.approvedAt ?? run.startedAt;
+  const started = at !== undefined ? startedText(at) : 'Start not recorded';
+  const label = [
+    runTitle(run),
+    OUTCOME_LABEL[run.outcome],
+    ...(run.leadMs !== undefined ? [`lead time ${flowDuration(run.leadMs)}`] : []),
+    roundsText(run),
+    at !== undefined ? `started ${started}` : started,
+    ...(anyone ? [STARTER_LABEL[run.startedBy].toLowerCase()] : []),
+  ].join(', ');
   return (
     <li
       id={id}
       role="option"
+      aria-label={label}
       aria-selected={selected}
       data-run={run.agentId}
       onClick={onChoose}
@@ -183,7 +193,7 @@ function RunOption({ id, run, selected, active, anyone, onChoose }: { id: string
         {roundsText(run)}
       </span>
       <span className="text-[11.5px] text-ink-3 tabular-nums truncate">
-        {at !== undefined ? startedText(at) : 'Start not recorded'}
+        {started}
         {anyone ? ` · ${STARTER_LABEL[run.startedBy]}` : ''}
       </span>
     </li>
