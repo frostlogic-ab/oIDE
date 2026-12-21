@@ -1,0 +1,2 @@
+{"call":"board_update","args":{"id":"board-1","ops":[{"op":"add_card","title":"From a subagent"}]},"meta":{"claudecode/toolUseId":"toolu_0004","progressToken":2}}
+{"call":"board_update","args":{"id":"board-1","ops":[{"op":"add_card","title":"From a subagent"}]},"meta":{"claudecode/toolUseId":"toolu_0009","progressToken":3}}

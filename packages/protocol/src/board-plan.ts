@@ -36,8 +36,11 @@ export interface BoardPlanDesignChanges {
   file?: string;
 }
 
-/** What a planning agent's refused `board_update` tried (telemetry `board_plan_refused`, never the text). */
-export const BOARD_PLAN_REFUSALS = ['op', 'column', 'not_own', 'board'] as const;
+/**
+ * What a planning agent's refused `board_update` tried (telemetry `board_plan_refused`, never the text);
+ * `subagent`: one of its subagents made the call (cli-integration.md › A planner's subagents).
+ */
+export const BOARD_PLAN_REFUSALS = ['op', 'column', 'not_own', 'board', 'subagent'] as const;
 export const BoardPlanRefusal = z.enum(BOARD_PLAN_REFUSALS);
 export type BoardPlanRefusal = z.infer<typeof BoardPlanRefusal>;
 

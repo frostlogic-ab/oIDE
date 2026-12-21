@@ -4,8 +4,12 @@
 // CLI's `--permission-prompt-tool mcp__oide__permission_prompt` resolves exactly as it does for an oIDE
 // agent. It offers that one tool, appends every call it receives (and its answer) to the log file named
 // in argv[2], and always answers deny, so nothing the recording asks for can run through it.
+// With `--board` (the planner recording, record.mjs --planner) it also offers `board_read` (a fixed
+// one-column board) and `board_update`, which changes nothing and logs the call, and its prompt allows
+// `mcp__oide__board_update` as oIDE allows a planner's update of its own board in Auto: so a call that
+// reaches board_update shows up in the log, whoever made it.
 //
-//   node tools/fake-claude/prompt-server.mjs <log.jsonl>
+//   node tools/fake-claude/prompt-server.mjs <log.jsonl> [--board]
 import { appendFileSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { createInterface } from 'node:readline';
@@ -27,7 +31,13 @@ const TOOL = {
   inputSchema: { type: 'object', properties: { tool_name: { type: 'string' }, input: { type: 'object' }, tool_use_id: { type: 'string' } }, required: ['tool_name', 'input'] },
 };
 
-function serve(log) {
+export const BOARD = { id: 'board-1', title: 'Backlog', columns: [{ id: 'proposed', name: 'Proposed' }], cards: [] };
+const BOARD_TOOLS = [
+  { name: 'board_read', description: 'Read the oIDE kanban board.', inputSchema: { type: 'object', properties: { id: { type: 'string' }, cardId: { type: 'string' } }, required: ['id'] } },
+  { name: 'board_update', description: 'Change the oIDE kanban board with a list of operations.', inputSchema: { type: 'object', properties: { id: { type: 'string' }, ops: { type: 'array', items: { type: 'object' } } }, required: ['id', 'ops'] } },
+];
+
+function serve(log, board = false) {
   const note = (o) => {
     if (log) appendFileSync(log, `${JSON.stringify(o)}\n`);
   };
@@ -43,12 +53,19 @@ function serve(log) {
     if (m.method === 'initialize') {
       send({ id: m.id, result: { protocolVersion: m.params?.protocolVersion ?? '2025-06-18', capabilities: { tools: {} }, serverInfo: { name: 'oide', version: '0.0.0-recording' } } });
     } else if (m.method === 'tools/list') {
-      send({ id: m.id, result: { tools: [TOOL] } });
+      send({ id: m.id, result: { tools: board ? [TOOL, ...BOARD_TOOLS] : [TOOL] } });
     } else if (m.method === 'tools/call' && m.params?.name === 'permission_prompt') {
-      const reply = { behavior: 'deny', message: DENY_MESSAGE };
-      note({ call: 'permission_prompt', args: m.params.arguments, meta: m.params._meta });
+      const args = m.params.arguments ?? {};
+      const reply = board && args.tool_name === 'mcp__oide__board_update' ? { behavior: 'allow', updatedInput: args.input ?? {} } : { behavior: 'deny', message: DENY_MESSAGE };
+      note({ call: 'permission_prompt', args, meta: m.params._meta });
       note({ reply });
       send({ id: m.id, result: { content: [{ type: 'text', text: JSON.stringify(reply) }] } });
+    } else if (board && m.method === 'tools/call' && m.params?.name === 'board_read') {
+      note({ call: 'board_read', args: m.params.arguments, meta: m.params._meta });
+      send({ id: m.id, result: { content: [{ type: 'text', text: JSON.stringify(BOARD) }] } });
+    } else if (board && m.method === 'tools/call' && m.params?.name === 'board_update') {
+      note({ call: 'board_update', args: m.params.arguments, meta: m.params._meta });
+      send({ id: m.id, result: { content: [{ type: 'text', text: 'Recorded (the recording board changes nothing).' }] } });
     } else if (m.method === 'ping') {
       send({ id: m.id, result: {} });
     } else {
@@ -57,4 +74,4 @@ function serve(log) {
   });
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) serve(process.argv[2]);
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) serve(process.argv[2], process.argv.includes('--board'));

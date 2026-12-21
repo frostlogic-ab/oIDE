@@ -94,8 +94,12 @@ export interface ArtifactsBackend {
   ): Promise<ArtifactMeta>;
   /** A board artifact, parsed (ADR 0022). Refused when the agent may not see it. */
   readBoard?(ctx: ArtifactContext, id: string): Promise<{ meta: ArtifactMeta; board: KanbanBoard }>;
-  /** Apply board operations as one new version (all or nothing). Refused when the agent may not write it. */
-  updateBoard?(ctx: ArtifactContext, id: string, ops: BoardOp[]): Promise<{ meta: ArtifactMeta; results: BoardOpResult[] }>;
+  /**
+   * Apply board operations as one new version (all or nothing). Refused when the agent may not write it.
+   * `call.toolUseId`: the tool_use id the CLI sent with the call (`_meta["claudecode/toolUseId"]`), so main
+   * can tell a subagent's call from its lead's (a planner's subagents may not change the board).
+   */
+  updateBoard?(ctx: ArtifactContext, id: string, ops: BoardOp[], call?: { toolUseId?: string }): Promise<{ meta: ArtifactMeta; results: BoardOpResult[] }>;
   /**
    * The board card a `propose_card` from this agent hangs off (kanban-boards.md › Found on the way): the
    * card the agent was started for (`builder`), or for a reviewer the card of the builder it reviews
@@ -285,6 +289,12 @@ export interface VideoExportBackend {
   finish?(ctx: ArtifactContext, id: string, result: VideoExportFinish): Promise<VideoExportFinishResult>;
 }
 
+/** Implemented in main (research mode, ADR 0056): which agents are research agents. */
+export interface ResearchBackend {
+  /** True for an agent started as the research agent of a research record (`AgentSpec.purpose: 'research'`). */
+  isResearch(agentId: string): boolean;
+}
+
 /** One other live branch agent of the caller's project, as `peers` shows it (ADR 0049). */
 export interface PeerInfo {
   agentId: string;
@@ -346,6 +356,8 @@ export interface OideMcpServerOptions {
   messages?: AgentMessagesBackend;
   /** Video export sessions (ADR 0052): `video_export_finish`, and the read-only rules of such an agent. */
   videoExport?: VideoExportBackend;
+  /** Research agents (ADR 0056): their short tool list, and the refusal of everything else oIDE offers. */
+  research?: ResearchBackend;
   onArtifactUse?: (use: ArtifactUse) => void;
   /** Optional: deny a prompt nobody answered after this long. Default: wait for the user. */
   permissionTimeoutMs?: number;

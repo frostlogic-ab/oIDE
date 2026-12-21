@@ -589,6 +589,12 @@ const VIDEO_EXPORT_ONLY = `${VIDEO_EXPORT_FINISH_TOOL} is only for the agent oID
 /** What a video export agent (ADR 0052) may never do: it reads its design and starts nothing. */
 const VIDEO_EXPORT_REFUSED: ReadonlySet<string> = new Set(['artifacts_write', 'artifacts_create', 'board_update', 'agents_start', 'agents_list', 'propose_card']);
 const NOT_FOR_VIDEO_EXPORT = 'You make a video of the design and only read it: oIDE refuses changes to artifacts and boards, and starting agents. Work in your scratch folder and deliver takes with video_export_finish.';
+/**
+ * What a research agent (ADR 0056) may never call: it reads the project and the web and writes only its
+ * research record. Checked on the call, before any backend.
+ */
+const RESEARCH_REFUSED: ReadonlySet<string> = new Set(['submit_for_review', 'artifacts_create', 'board_update', 'agents_start', 'agents_list', 'propose_card', 'capture_page', 'artifact_capture', 'peers', 'message_agent', 'artifact_retrieval_add_files', 'artifact_retrieval_finish', VIDEO_EXPORT_FINISH_TOOL]);
+const NOT_FOR_RESEARCH = 'You research and write only your research record: oIDE refuses cards, other artifacts, agents, reviews and messages to peers. Write what you find with artifacts_write and keep proposals under Next steps.';
 const ARTIFACT_CAPTURE_UNAVAILABLE = 'artifact_capture is only for the agent of a design, in the oIDE desktop app. Describe what you changed instead.';
 const REVIEWER_TOOLS: ReadonlySet<string> = new Set(['permission_prompt', 'review_diff', 'submit_verdict', 'propose_card']);
 const NOT_FOR_REVIEWERS = 'This tool is not available to a reviewer agent. Review with Read, Grep, Glob and review_diff, then call submit_verdict once and end your turn.';
@@ -1005,6 +1011,9 @@ export class OideMcpServer {
       // plus propose_card when the builder it reviews was started for a board card (a board write only).
       tools: this.isReviewer(agent)
         ? [TOOLS.permission_prompt, TOOLS.review_diff, TOOLS.submit_verdict, ...(this.proposalCard(agent) ? [TOOLS.propose_card] : [])]
+        : this.isResearch(agent)
+          ? // A research agent (ADR 0056) reads its record and boards and writes only its record.
+            [TOOLS.permission_prompt, TOOLS.set_title, ...(backend ? [TOOLS.artifacts_list, TOOLS.artifacts_read, TOOLS.artifacts_write] : []), ...(backend?.readBoard ? [TOOLS.board_read] : [])]
         : this.videoExportOf(agent)
           ? // A video export agent (ADR 0052) reads its design, captures its pages and hands back takes: nothing that writes an artifact or starts agents.
             [
@@ -1043,6 +1052,7 @@ export class OideMcpServer {
         // Checked on every call, not only in the listing: a tool can be called without being listed.
         if (this.isReviewer(agent) && !REVIEWER_TOOLS.has(req.params.name)) return text(NOT_FOR_REVIEWERS, true);
         if (VIDEO_EXPORT_REFUSED.has(req.params.name) && this.videoExportOf(agent)) return text(NOT_FOR_VIDEO_EXPORT, true);
+        if (RESEARCH_REFUSED.has(req.params.name) && this.isResearch(agent)) return text(NOT_FOR_RESEARCH, true);
         switch (req.params.name) {
           case VIDEO_EXPORT_FINISH_TOOL:
             return await this.videoExportFinish(agent, args);
@@ -1081,7 +1091,7 @@ export class OideMcpServer {
           case 'board_read':
           case 'board_update':
             if (!backend?.readBoard || !backend.updateBoard) return text('Boards are not available', true);
-            return await this.boardTool(agent, req.params.name, args);
+            return await this.boardTool(agent, req.params.name, args, typeof meta['claudecode/toolUseId'] === 'string' ? (meta['claudecode/toolUseId'] as string) : undefined);
           case 'propose_card':
             return await this.proposeCard(agent, args);
           case 'agents_start':
@@ -1267,7 +1277,7 @@ export class OideMcpServer {
   }
 
   /** `board_read` and `board_update` (ADR 0022): main checks the agent may see (and write) the board. */
-  private async boardTool(agent: AgentEntry, name: string, args: unknown): Promise<ToolResult> {
+  private async boardTool(agent: AgentEntry, name: string, args: unknown, toolUseId?: string): Promise<ToolResult> {
     const backend = this.opts.artifacts!;
     const ctx = this.ctx(agent);
     if (name === 'board_read') {
@@ -1288,7 +1298,7 @@ export class OideMcpServer {
     if (!r.success) return text(`Invalid input: ${r.error.message}`, true);
     // Only the user sets column roles (ADR 0037); main refuses it too.
     if (r.data.ops.some((o) => o.op === 'set_roles')) return text('Only the user sets column roles (Board settings > Columns). Leave set_roles out and send the other operations again.', true);
-    const out = await backend.updateBoard!(ctx, r.data.id, r.data.ops);
+    const out = await backend.updateBoard!(ctx, r.data.id, r.data.ops, toolUseId ? { toolUseId } : {});
     this.logUse(agent, r.data.id, 'write');
     return text(JSON.stringify({ ok: true, id: out.meta.id, version: out.meta.version, results: out.results }));
   }
@@ -1506,6 +1516,16 @@ export class OideMcpServer {
     return this.opts.artifacts?.isRetrievalAgent?.(agent.agentId) ?? false;
   }
 
+  /** A research agent (ADR 0056): set only for an agent main started for a research record. */
+  private isResearch(agent: AgentEntry): boolean {
+    try {
+      return this.opts.research?.isResearch(agent.agentId) === true;
+    } catch (err) {
+      this.opts.log?.('research.isResearch threw', err);
+      return false;
+    }
+  }
+
   /** The design a video export agent (ADR 0052) makes a video of; undefined for every other agent. */
   private videoExportOf(agent: AgentEntry): string | undefined {
     try {
@@ -1604,7 +1624,7 @@ export class OideMcpServer {
   private agentToolsFor(agent: AgentEntry): boolean {
     const b = this.opts.agents;
     // A retrieval agent, a reviewer or a video export agent does one job; it never starts agents.
-    if (!b || this.isRetrievalAgent(agent) || this.isReviewer(agent) || this.videoExportOf(agent)) return false;
+    if (!b || this.isRetrievalAgent(agent) || this.isReviewer(agent) || this.videoExportOf(agent) || this.isResearch(agent)) return false;
     try {
       return b.canStart(agent.agentId);
     } catch (err) {
