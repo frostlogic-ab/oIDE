@@ -1597,6 +1597,15 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     // Cards that touch different files first (autopilot.md): what a live agent changed in its worktree.
     changedFiles: async (a) => (a.worktreePath && a.baseRef && existsSync(a.worktreePath) ? gitChangedFiles(a.worktreePath, a.baseRef) : []),
     onStarted: (id, boardId, cardId, approvedAt) => agents.noteCardStarted(id, boardId, cardId, approvedAt),
+    // Triage before dispatch (ADR 0057): the board's triage conversation, on the project's default account.
+    triage: {
+      account: async (projectId) => (await agentDefaults(projectId)).accountId ?? DEFAULT_ACCOUNT,
+      start: async (boardId, cardIds) => {
+        const r = await artifactAgents.triage({ boardId, cardIds });
+        return r.status === 'started' ? { status: 'started', agentId: r.agent.id } : r;
+      },
+      sendRound: (agentId, cardIds) => artifactAgents.sendTriageRound(agentId, cardIds),
+    },
     confirmEnable: (info) =>
       confirmNative(ctx, {
         title: 'Switch Autopilot on for this board?',
