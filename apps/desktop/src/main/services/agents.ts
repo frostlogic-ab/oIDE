@@ -855,6 +855,7 @@ export class AgentsService {
         if (cur.value.allow.includes(rule)) return;
         await o.settings.saveProjectPermissions(p.path, { allow: [...cur.value.allow, rule], ask: cur.value.ask, deny: cur.value.deny });
       },
+      orchestratorBypass: () => o.settings.get().orchestrator.bypassApprovals,
       startAgents: (_spec, agentId) => this.canStartAgents?.(agentId) ?? false,
       capturePages: () => this.capturePages?.() ?? false,
       researchHandoff: () => this.researchHandoff?.() ?? false,

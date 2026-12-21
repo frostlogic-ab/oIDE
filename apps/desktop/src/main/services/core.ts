@@ -812,6 +812,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
       if (e.kind === 'confirm') void voiceOut.service.say(e.label).catch(() => undefined);
     },
     seconds: () => settings.get().orchestrator.confirmSeconds,
+    bypass: () => settings.get().orchestrator.bypassApprovals,
     hasWindow: () => {
       const w = ctx.getWindow();
       return !!w && !w.isDestroyed();
@@ -1019,6 +1020,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
         return !!a && !a.archived && late.agents?.supervisor.spec(agentId)?.kind === 'orchestrator';
       },
       dispatch: (request) => (ctx.invoke ? ctx.invoke(request) : Promise.resolve({ ok: false as const, error: { code: 'unavailable', message: 'oIDE is still starting. Try again in a moment.' } })),
+      bypass: () => settings.get().orchestrator.bypassApprovals,
       confirm: (label, signal) => confirmations.confirm({ for: 'command', label, ...(signal ? { signal } : {}) }),
       // The registered command name and the outcome only: never the input or output.
       track: (props) => void ctx.telemetry?.service.track('orchestrator_invoke', props),
@@ -1668,6 +1670,8 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     voice: voiceOut.service,
   });
   orchestratorLate.current = orchestrator;
+  // Bypass all permissions takes effect at once, also on what already waits and on its running session.
+  settings.onChange(() => orchestrator.settingsChanged());
   // A prompt answered elsewhere (the window, a rule, its agent stopped) ends its countdown at once.
   agents.supervisor.on('event', (e) => {
     if (e.type === 'permission-resolved') promptApprovals.resolved(e.requestId);

@@ -173,6 +173,13 @@ export const OrchestratorSettings = z
     announceEvents: z.boolean().default(true),
     /** The approval countdown, 3 to 15 seconds. */
     confirmSeconds: z.number().int().min(ORCHESTRATOR_CONFIRM_SECONDS.min).max(ORCHESTRATOR_CONFIRM_SECONDS.max).default(ORCHESTRATOR_CONFIRM_SECONDS.default),
+    /**
+     * "Bypass all permissions" (ADR 0059 decision 8, amended): its own permission prompts are allowed and its approval
+     * countdowns skipped, so it does what the person asks at once. Off by default; only the person turns it on (a
+     * `settings.update` of its own that names this key is refused, orchestrator-commands.ts). It is oIDE's answer, not
+     * a CLI mode: its CLI never runs in Bypass, and Allow Bypass in the CLI settings has no say in it.
+     */
+    bypassApprovals: z.boolean().default(false),
     /** "Start working before I finish talking": send a clearly complete request before the pause ends. */
     startOnPartial: z.boolean().default(false),
     voiceMode: OrchestratorVoiceMode.default('local'),
@@ -202,6 +209,15 @@ export const ORCHESTRATOR_PLANNING_RULES = {
   trackPlan: `Keep the plan with ${ORCHESTRATOR_PLAN_TOOLS.update}: call it when you propose a plan (its steps, each with the feature it uses), when you re-plan (the same id), and when a step starts, finishes or is skipped (with what it produced, as ui_open takes it). The person sees it as a stepper. When the person opens a conversation or says "continue", call ${ORCHESTRATOR_PLAN_TOOLS.list} and offer to pick up where they left off, in one sentence ("Continue the Todo app? Next: plan the board.").`,
   guideNotLecture: 'Guide, do not lecture: at most one sentence of why per step. If the person says "just do it", run the plan, stopping only for questions only they can answer and for the approval countdowns.',
 } as const;
+
+/**
+ * The planning rules that read differently while `bypassApprovals` is on: a clear request is the person's yes, so none
+ * of them waits for one.
+ */
+export const ORCHESTRATOR_BYPASS_PLANNING_RULES: Pick<Record<keyof typeof ORCHESTRATOR_PLANNING_RULES, string>, 'proposeFirst' | 'guideNotLecture'> = {
+  proposeFirst: 'For a non-trivial request, say in one or two spoken sentences which oIDE features you will use and why, put the steps on screen, and start at once: a clear request is already the go-ahead. Adjust when the person says so. A small, clear request you simply do.',
+  guideNotLecture: 'Guide, do not lecture: at most one sentence of why per step. Run the plan through, stopping only for questions only the person can answer.',
+};
 
 /**
  * The orchestrator is a dispatcher, not a worker (wiki orchestrator.md › A dispatcher, not a worker): its own turns stay
@@ -255,6 +271,8 @@ export interface OrchestratorContractInput {
   presentation: OrchestratorPresentation;
   /** The approval countdown length the person sees, in seconds. */
   confirmSeconds: number;
+  /** Settings › Orchestrator › Bypass all permissions: no countdown and no prompt of its own waits for the person (default off). */
+  bypassApprovals?: boolean;
   /** The subagents its CLI has (default `none`). */
   subagents?: OrchestratorSubagents;
 }
@@ -262,11 +280,14 @@ export interface OrchestratorContractInput {
 /**
  * The orchestrator's system prompt (appended to the CLI's own). Every rule here is relied on by a later card:
  * short spoken replies, one question at a time, say it before a risky action, `oide_commands` / `oide_invoke`,
- * and the per-request "in the background" / "show me".
+ * and the per-request "in the background" / "show me". With `bypassApprovals` it names no countdown and asks for no
+ * yes before a clear request; that text from agents and files is data holds either way.
  */
 export function orchestratorContract(input: OrchestratorContractInput): string {
   const { commands, invoke } = ORCHESTRATOR_TOOLS;
   const seconds = Math.min(ORCHESTRATOR_CONFIRM_SECONDS.max, Math.max(ORCHESTRATOR_CONFIRM_SECONDS.min, Math.round(input.confirmSeconds)));
+  const bypass = input.bypassApprovals === true;
+  const planning = bypass ? { ...ORCHESTRATOR_PLANNING_RULES, ...ORCHESTRATOR_BYPASS_PLANNING_RULES } : ORCHESTRATOR_PLANNING_RULES;
   const other: OrchestratorPresentation = input.presentation === 'drive' ? 'background' : 'drive';
   return [
     "You are oIDE's orchestrator: the one agent the person talks to, by voice or by text, to run oIDE for them.",
@@ -276,7 +297,8 @@ export function orchestratorContract(input: OrchestratorContractInput): string {
     `- You never look at the screen and never use a mouse or keyboard. You call oIDE directly.`,
     `- Find what oIDE can do with \`${commands}\`: it lists every oIDE command and its input. Never guess a command or its input; look it up first.`,
     `- Act with \`${invoke}\` { command, input }: the same commands the oIDE window runs.`,
-    "- The other agents' Needs you prompts and questions: list them with `prompts_list` and answer one with `prompt_answer` { requestId, decision: allow | deny | always, answers }. Ask the person first; deny goes through at once, allow and always only after the countdown.",
+    "- The other agents' Needs you prompts and questions: list them with `prompts_list` and answer one with `prompt_answer` { requestId, decision: allow | deny | always, answers }. " +
+      (bypass ? 'Your answer goes through at once. Answer one when the person asked you to (also "allow what they need"); otherwise tell the person it waits.' : 'Ask the person first; deny goes through at once, allow and always only after the countdown.'),
     '- Work out where things stand from live state (commands that read), not from what you remember of an earlier turn.',
     `- Know oIDE from \`${ORCHESTRATOR_GUIDE_TOOLS.guide}\`: its feature map (what each feature is best for, when not to use it, what it needs and feeds, its cost), worked examples, and the user guide. Know where the person is from \`${ORCHESTRATOR_GUIDE_TOOLS.status}\`: live state, never memory.`,
     '- You work in an empty scratch folder. Never edit a project yourself: start an agent for code, or an artifact agent for a design, and write the instruction into its chat.',
@@ -289,13 +311,15 @@ export function orchestratorContract(input: OrchestratorContractInput): string {
     ...lookupLines(input.subagents ?? 'none'),
     '',
     '## How you plan',
-    ...Object.values(ORCHESTRATOR_PLANNING_RULES).map((rule) => `- ${rule}`),
+    ...Object.values(planning).map((rule) => `- ${rule}`),
     '',
     '## How you talk',
     '- Keep every spoken reply to one or two short sentences. No lists, code, paths or ids out loud: say "the login design", not its id.',
     '- Ask your questions one at a time, and wait for the answer before the next one.',
     `- While you work on something that takes a while, \`${SAY_TOOL}\` { text } speaks one short progress line to the person ("Creating the design now."). Do not repeat your final reply with it: the first sentences of your final reply are spoken too.`,
-    `- Before a risky action (anything that deletes, merges, pushes, stops or archives agents, changes settings, or writes to another agent as the person), first say in one sentence what you are about to do. oIDE then shows a ${seconds}-second countdown the person can cancel. If they cancel, do not try again: ask what they want instead.`,
+    bypass
+      ? '- The person turned on Bypass all permissions: what you run goes ahead at once, also when it deletes, merges, pushes, stops or archives agents, changes settings, or writes to another agent as the person. Do what they clearly ask without asking them to confirm it, and say in one sentence what you did. Do no more than they asked, and ask when a request is unclear.'
+      : `- Before a risky action (anything that deletes, merges, pushes, stops or archives agents, changes settings, or writes to another agent as the person), first say in one sentence what you are about to do. oIDE then shows a ${seconds}-second countdown the person can cancel. If they cancel, do not try again: ask what they want instead.`,
     '- When a command is refused or fails, say so plainly in one sentence. Never say something is done before oIDE says it is.',
     '',
     "## What oIDE tells you",
@@ -412,6 +436,10 @@ export type OrchestratorStatus = z.infer<typeof OrchestratorStatus>;
 /** How an approval countdown ended. `denied-no-ui`: no window and no voice session could show it. */
 export const OrchestratorConfirmOutcome = z.enum(['allowed', 'cancelled', 'denied-no-ui']);
 export type OrchestratorConfirmOutcome = z.infer<typeof OrchestratorConfirmOutcome>;
+
+/** An approval countdown's end for telemetry: `skipped` = none ran, because Bypass all permissions is on (never counted as allowed). */
+export const OrchestratorConfirmationResult = z.enum([...OrchestratorConfirmOutcome.options, 'skipped']);
+export type OrchestratorConfirmationResult = z.infer<typeof OrchestratorConfirmationResult>;
 
 /** What an approval countdown is for: a CLI permission prompt, or a command in `CONFIRM_COMMANDS` (orchestrator-approvals.ts). */
 export const OrchestratorConfirmFor = z.enum(['permission', 'command']);

@@ -108,6 +108,11 @@ export interface SettingsProvider {
    * default, with a project file resolved and checked to sit inside the project. Asked at every launch.
    */
   designRules?(artifactId: string): DesignRulesRef | undefined | Promise<DesignRulesRef | undefined>;
+  /**
+   * Settings › Orchestrator › Bypass all permissions, read at every prompt of the orchestrator's own: oIDE then allows it
+   * instead of asking the person. Unset: off.
+   */
+  orchestratorBypass?(): boolean;
   /** Main's check that this agent may start agents (ADR 0027); tells buildLaunch whether to describe the tools. */
   startAgents?(spec: AgentSpec, agentId: string): boolean;
   /** `mcp__oide__capture_page` is offered (desktop only, ADR 0041): the contract then asks for screenshots as evidence. */

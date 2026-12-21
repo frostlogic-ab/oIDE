@@ -148,6 +148,13 @@ describe('ORCHESTRATOR_LEFT_OUT', () => {
     for (const n of ['settings.update', 'artifacts.boardApply', 'git.mergeLocal', 'toString', 'constructor']) expect(orchestratorLeftOut(n), n).toBeUndefined();
   });
 
+  it('leaves out a settings change that names bypassApprovals, alone or among other keys', () => {
+    for (const orchestrator of [{ bypassApprovals: true }, { bypassApprovals: false }, { bypassApprovals: null }, { confirmSeconds: 9, bypassApprovals: true }]) {
+      expect(orchestratorLeftOut('settings.update', { patch: { ui: { accent: '#7FC8A9' }, orchestrator } })).toMatch(/Only the person can change .*Settings › Orchestrator/);
+    }
+    for (const patch of [{ orchestrator: { confirmSeconds: 9 } }, { ui: {} }, { orchestrator: null }, {}]) expect(orchestratorLeftOut('settings.update', { patch })).toBeUndefined();
+  });
+
   it('leaves out every sign-in, and a picker call with no path while the same command with a path runs', () => {
     for (const n of ['cli.openSignIn', 'accounts.openSignIn', 'providers.openSignIn']) expect(orchestratorLeftOut(n), n).toMatch(/Sign-in is the person's own/);
     expect(orchestratorLeftOut('projects.open', {})).toMatch(/folder picker/);

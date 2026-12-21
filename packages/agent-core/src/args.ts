@@ -1340,14 +1340,14 @@ export function askRuleCovers(rule: string, toolName: string, input: unknown): b
 }
 
 /**
- * The orchestrator's system prompt (ADR 0059): `orchestratorContract` with the way of working and the countdown
- * length from Settings › Orchestrator, read at every launch. It is the whole of its instructions: no techniques.
+ * The orchestrator's system prompt (ADR 0059): `orchestratorContract` with the way of working, the countdown
+ * length and Bypass all permissions from Settings › Orchestrator, read at every launch. It is the whole of its instructions: no techniques.
  * `subagents`: what the launch really gives it: Claude Code's `oide-lookup` only when `--agents` went out, agy's
  * `invoke_subagent`, none on Codex.
  */
 export function orchestratorPrompt(settings: Pick<Settings, 'orchestrator'>, subagents: OrchestratorSubagents): string {
   const o = settings.orchestrator ?? DEFAULT_ORCHESTRATOR_SETTINGS;
-  return orchestratorContract({ presentation: o.presentation, confirmSeconds: o.confirmSeconds, subagents });
+  return orchestratorContract({ presentation: o.presentation, confirmSeconds: o.confirmSeconds, bypassApprovals: o.bypassApprovals, subagents });
 }
 
 export function buildLaunch(spec: AgentSpec, ctx: LaunchContext): LaunchPlan {
