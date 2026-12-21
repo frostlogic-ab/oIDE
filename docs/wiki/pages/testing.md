@@ -19,6 +19,11 @@ rewriting others. Related: [agent-supervisor](agent-supervisor.md), [cli-integra
 
 - `pnpm test` (root `vitest.config.ts`): co-located `packages/*/src/**/*.test.ts`, plus `packages/*/test`,
   `tools/*/test`, `test/`. Default timeout 20 s.
+- **Run unit tests from the repository root, with path filters** (`pnpm vitest run apps/desktop/src/main/handlers/artifacts.test.ts`):
+  the settings (20 s timeout, `test/setup/env.ts`, a third of the CPUs) live only in the root config. A run started in
+  `apps/desktop` gets them too, through `apps/desktop/vitest.config.ts` (it merges the root config and roots the run at
+  the repository); before it, Vitest's defaults applied there (5 s, no setup file, a worker per CPU) and tests that pass
+  in `pnpm test` timed out under load.
 - **No background git** in tests: `test/setup/env.ts` sets `maintenance.auto=false` and `gc.auto=0`
   through `GIT_CONFIG_COUNT`/`GIT_CONFIG_KEY_n` (whichever global config file a test picks; oIDE's git
   runner appends its own pairs after these), so a commit, fetch or merge does not leave a detached
