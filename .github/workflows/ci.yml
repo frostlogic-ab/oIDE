@@ -2,7 +2,10 @@ name: CI
 
 # What runs where (docs/wiki/pages/packaging.md#ci-and-release-workflows):
 #
-#   job        pull request                          push to main / manual
+# Runs on pull requests (opened, new commits, reopened) and by hand (Actions > CI > Run workflow),
+# never on a push: a merge to main has already passed CI as its PR.
+#
+#   job        pull request                          manual
 #   changes    which kinds of files the PR touches    (everything counts as changed)
 #   checks     typecheck, lint once on Linux; wiki    same, without the docs build
 #              lint, licences; docs build if
@@ -14,22 +17,20 @@ name: CI
 #
 # Typecheck and lint give the same answer on every OS, so they run once. Unit tests stay on all three
 # OSes because path handling (worktrees, junctions, PATHEXT, /private/var realpaths) is core to oIDE
-# and differs per OS. Windows and macOS e2e are the slowest, flakiest jobs and run on main only.
+# and differs per OS. Windows and macOS e2e are the slowest, flakiest jobs and run only by hand.
 # A PR that touches only docs (docs/**, root *.md) skips typecheck, lint, tests and e2e.
-# A job on main that GitHub gave no runner (macOS, now and then) is re-run by ci-rerun.yml, which `ok`
-# dispatches when it fails on main.
+# A job of a manual run on main that GitHub gave no runner (macOS, now and then) is re-run by
+# ci-rerun.yml, which `ok` dispatches when it fails on main.
 
 on:
-  push:
-    branches: [main]
   pull_request:
   workflow_dispatch:
 
 permissions:
   contents: read
 
-# A new push to a PR cancels its older run. Runs on main are never cancelled (one group per
-# commit), so every commit on main gets a complete result.
+# A new push to a PR cancels its older run and starts a new one. Manual runs are never cancelled
+# (one group per commit).
 concurrency:
   group: ci-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
