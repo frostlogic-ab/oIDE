@@ -102,7 +102,7 @@ export function createMockBridge(opts: MockBridgeOptions = {}): OideBridge & { e
   const mainDemo = apParam === 'main-failing' || !!fixDemo;
   const fixer = fx.agents[0];
   // `?autopilot=triage`: Autopilot on for Product Backlog while a simulated triage round runs (library.ts, ADR 0057).
-  const autopilot = { paused: false, boards: new Set<string>(mainDemo || apParam === 'triage' ? ['art-backlog'] : []), mainFailing: mainDemo };
+  const autopilot = { paused: false, boards: new Set<string>(mainDemo || apParam === 'triage' || apParam === 'triage-done' ? ['art-backlog'] : []), mainFailing: mainDemo };
   // `?autopilot=boards`: Autopilot on for three boards in two projects, nothing holds; `?autopilot=projects`: two
   // projects' mains fail, one of them with two boards (the status bar's popover); `?autopilot=pool`: as `boards`,
   // with two Claude Code accounts in the pool (the next start's account, and a whole-pool usage hold).

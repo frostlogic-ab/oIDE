@@ -381,18 +381,21 @@ function TriageRow({ card, triage, onApprove, announce }: { card: BoardCard; tri
 /** Unchanged lines kept around each change of the description diff; longer runs fold into "…". */
 const DIFF_CONTEXT = 2;
 
-/** The description diff with long unchanged runs folded. */
-function foldDiff(lines: readonly DiffLine[]): Array<DiffLine | { kind: 'fold'; count: number }> {
+/** The description diff with long unchanged runs folded (a run of one line is shown, not folded). */
+export function foldDiff(lines: readonly DiffLine[]): Array<DiffLine | { kind: 'fold'; count: number }> {
   const near = lines.map((_, i) => lines.slice(Math.max(0, i - DIFF_CONTEXT), i + DIFF_CONTEXT + 1).some((l) => l.kind !== 'same'));
   const out: Array<DiffLine | { kind: 'fold'; count: number }> = [];
-  lines.forEach((l, i) => {
-    if (near[i]) out.push(l);
-    else {
-      const last = out[out.length - 1];
-      if (last && last.kind === 'fold') last.count++;
-      else out.push({ kind: 'fold', count: 1 });
+  for (let i = 0; i < lines.length; ) {
+    if (near[i]) {
+      out.push(lines[i++]!);
+      continue;
     }
-  });
+    let j = i;
+    while (j < lines.length && !near[j]) j++;
+    if (j - i === 1) out.push(lines[i]!);
+    else out.push({ kind: 'fold', count: j - i });
+    i = j;
+  }
   return out;
 }
 

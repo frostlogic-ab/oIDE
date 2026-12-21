@@ -75,7 +75,7 @@ type ParsedHandlers = { [K in CommandName]?: (input: ParsedInput<K>) => CommandO
 export type MockHandlers = { [K in CommandName]?: (input: CommandInput<K>) => CommandOutput<K> | Promise<CommandOutput<K>> };
 
 /**
- * `?autopilot=triage` (ADR 0057, autopilot.md › Triage before dispatch): a simulated triage round on Product Backlog, so
+ * `?autopilot=triage` (ADR 0057, autopilot.md › Triage before dispatch; `triage-done`: its round already over): a simulated triage round on Product Backlog, so
  * the dev build shows Triaging, Needs you, Triaged: ready, What triage changed and Triage stopped. The bridge's
  * Autopilot status reads `status()`; Triage again calls `again()`.
  */
@@ -874,7 +874,9 @@ function createHandlers(ctx: LibraryMockContext): ParsedHandlers {
 
   // ── `?autopilot=triage`: a simulated triage round on Product Backlog (ADR 0057) ──
   const TRIAGE_BOARD = 'art-backlog';
-  mockTriage.on = typeof location !== 'undefined' && new URLSearchParams(location.search).get('autopilot') === 'triage';
+  // `?autopilot=triage-done`: the same, its first round already over (dev screenshots of the states after it).
+  const triageParam = typeof location !== 'undefined' ? new URLSearchParams(location.search).get('autopilot') : null;
+  mockTriage.on = triageParam === 'triage' || triageParam === 'triage-done';
   let triageSeeded = false;
   let triageAgentId: string | undefined;
   let triageProblem: 'no_verdict' | undefined;
@@ -934,6 +936,7 @@ function createHandlers(ctx: LibraryMockContext): ParsedHandlers {
     a.meta = { ...a.meta, version: next, updatedAt: Date.now() };
     const at = Date.now();
     boardApprovals.set(TRIAGE_BOARD, Object.fromEntries(out.board.cards.filter((c) => c.column === queue).map((c) => [c.id, { columnId: queue, content: cardApprovalContent(c), at }])));
+    queueMicrotask(() => ctx.emit('artifacts.changed', { id: TRIAGE_BOARD, change: 'saved', version: next, author: 'user' }));
     const now = Date.now();
     triageAgentId = newId('a-triage');
     const summary = AgentSummary.parse({ id: triageAgentId, projectId: 'oide', title: 'Triage: 3 approved cards', status: 'running', mode: 'auto', model: 'opus', workIn: 'artifact-folder', artifactId: TRIAGE_BOARD, boardTriage: true, activity: ['Triaging approved cards…'], createdAt: now, updatedAt: now });
@@ -952,7 +955,7 @@ function createHandlers(ctx: LibraryMockContext): ParsedHandlers {
       triageTurn(false);
       ctx.emit('artifacts.changed', { id: TRIAGE_BOARD, change: 'approval' });
       ctx.autopilotChanged?.();
-    }, 6000);
+    }, triageParam === 'triage-done' ? 0 : 6000);
   };
   /** Triage again: the card left without a verdict gets one. */
   mockTriage.again = () => {
