@@ -7,6 +7,7 @@ export const SETTINGS_SECTION_IDS = [
   'antigravity',
   'codex',
   'agents',
+  'orchestrator',
   'tech',
   'perms',
   'projects',

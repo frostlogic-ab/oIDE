@@ -211,6 +211,8 @@ export const CONFIRM_COMMANDS: Readonly<Record<string, ConfirmRule>> = {
   'settings.deleteCustomModel': { label: 'Remove a custom model' },
   'settings.deleteTechnique': { label: 'Delete a technique' },
   'autopilot.setEnabled': { label: 'Switch Autopilot on for a board', when: (i) => i.enabled === true },
+  // The person's path only (no MCP tool reaches it): through the orchestrator, only after the person's countdown.
+  'autopilot.triageAgain': { label: "Run a board's triage again" },
   'schedules.save': { label: 'Switch a schedule on', when: (i) => i.enabled === true },
   'schedules.setEnabled': { label: 'Switch a schedule on', when: (i) => i.enabled === true },
   'schedules.delete': { label: 'Delete a schedule' },

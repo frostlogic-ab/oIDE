@@ -16,8 +16,10 @@ import { redactSecretReads } from '../reliability/redact.js';
 import { confirmNative, safeDialogText } from '../security/confirm.js';
 import { AgentsService } from './agents.js';
 import { OrchestratorService } from './orchestrator.js';
+import { createVoiceIn, type VoiceInSetup } from '../voice/index.js';
 import { OrchestratorAgentsService } from './orchestrator-agents.js';
 import { OrchestratorCommandsService } from './orchestrator-commands.js';
+import { OrchestratorHeardService } from './orchestrator-heard.js';
 import { designRulesRef } from './design-rules.js';
 import { runAgentSetup } from './agent-setup.js';
 import { AgentStarterService } from './agent-starter.js';
@@ -171,6 +173,8 @@ export interface Services {
   orchestrator: OrchestratorService;
   /** Voice approvals: the countdowns in front of the orchestrator's risky steps (the pill's Cancel and Now). */
   confirmations: ConfirmationService;
+  /** Voice in (ADR 0060): on-device speech-to-text in front of the orchestrator. */
+  voice: VoiceInSetup;
   /** The oIDE MCP server's loopback port, or undefined when it could not start. */
   mcpPort(): number | undefined;
   /** Paths the user picked in a native dialog (only these may be imported / loaded as extensions). */
@@ -1540,10 +1544,45 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
   agents.supervisor.on('event', (e) => {
     if (e.type === 'permission-resolved') promptApprovals.resolved(e.requestId);
   });
+  // Voice in (ADR 0060): the microphone stream becomes text on this computer; only the text reaches the orchestrator.
+  const voice = createVoiceIn({
+    userDataDir: ctx.userDataDir,
+    settings: () => settings.get().orchestrator,
+    ...(platform.forkStt ? { forkStt: platform.forkStt } : {}),
+    available: !platform.web,
+    ...(platform.fetch ? { fetch: platform.fetch } : {}),
+    send: (text) => orchestrator.send(text, 'voice'),
+    emit: (e) => ctx.emit('voice.event', e),
+    track: (name, props) => void ctx.telemetry?.service.track(name, props as never),
+    trackDownload: (props) => void ctx.telemetry?.service.track('voice_model_download', props),
+    listening: (active) => confirmations.setVoiceSession(active),
+    heard: (text) => void confirmations.hear(text),
+    log: (m, d) => ctx.log.warn('[voice]', m, d ?? ''),
+  });
   agents.supervisor.on('summary', (s) => orchestrator.onSummary(s));
   agents.supervisor.on('event', (e) => orchestrator.onEvent(e));
   agents.supervisor.on('removed', (id) => orchestrator.forget(id));
   agents.supervisor.on('archived', (s) => orchestrator.forget(s.id));
+  // What the orchestrator hears (ADR 0059): agents that finished, failed or need the person, the gate's verdicts,
+  // merges and red CI on main reach it as batched `oide-notice`s (Settings › Orchestrator › Tell me when agents…).
+  const orchestratorHeard = new OrchestratorHeardService({
+    enabled: () => {
+      const o = settings.get().orchestrator;
+      return o.enabled && o.announceEvents;
+    },
+    deliver: (msg) => orchestrator.notify(msg),
+    busy: () => orchestrator.busy(),
+    ignored: (id) => {
+      const spec = agents.supervisor.spec(id);
+      return spec?.kind === 'orchestrator' || spec?.reviewOf !== undefined;
+    },
+    gateHolds: (id) => agents.verification?.holdsReadyNotice(id) ?? false,
+    projectName: (id) => store.projects.get(id)?.name,
+    track: (props) => void ctx.telemetry?.service.track('orchestrator_notice', { events: countBucket(props.events), needs_you: props.needs_you, delivery: props.delivery }),
+  });
+  agents.supervisor.on('summary', (s) => (s.kind === 'orchestrator' ? orchestratorHeard.orchestratorChanged() : orchestratorHeard.observe(s)));
+  agents.supervisor.on('archived', (s) => orchestratorHeard.archived(s));
+  agents.supervisor.on('removed', (id) => orchestratorHeard.forget(id));
   overlapNotices.start();
   // Landed work reaches working agents: when the branch they land on moves (a local merge, or a fetch that finds
   // origin/<base> moved), the running agents whose files it touches are told to merge it in now (same setting).
@@ -1821,6 +1860,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     intervalMinutes: () => settings.get().agents.fetchIntervalMinutes,
     kv: store.ui.kv,
     track: (outcome) => void ctx.telemetry?.service.track('main_ci_watch', { outcome }),
+    turnedRed: (projectId, workflow) => orchestratorHeard.mainCiFailing(projectId, workflow),
     changed: (projectId) => git.changed(projectId),
     log: (m, d) => ctx.log.warn(m, d ?? ''),
   });
@@ -2157,6 +2197,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     notifyListHeld: (id, message) => agents.notifyGateEnded(id, { outcome: 'checks-missing', message, held: { raised: true } }),
     notifyReady: (id, end) => {
       agents.notifyGateEnded(id, end);
+      orchestratorHeard.gateEnded(id, end, agents.supervisor.get(id));
       // Cards follow the gate: a card linked to the agent moves to In review now, with the outcome.
       boardFollow.gateEnded(id, end);
       // A PR fix held for the gate: pushed now, or left to the user (GitService decides).
@@ -2669,6 +2710,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     humanPaths,
     orchestrator,
     confirmations,
+    voice,
     cleanup: cleanupScheduler,
     ...(findHolders ? { findHolders } : {}),
     mcpPort: () => mcpPort,
@@ -2728,6 +2770,8 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
       landedNotices.dispose();
       // Before agents stop: their exits at quit are not crashes to restart.
       orchestrator.dispose();
+      voice.dispose();
+      orchestratorHeard.dispose();
       confirmations.dispose();
       // No new board moves; the ones queued (a merge just before quit) are written before the store closes.
       boardFollow.dispose();

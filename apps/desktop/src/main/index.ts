@@ -7,7 +7,7 @@ import { existsSync, mkdirSync, readdirSync, rmSync } from 'node:fs';
 import { hostname, release, userInfo } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { app, BrowserWindow, clipboard, crashReporter, dialog, ipcMain, Menu, Notification, screen, shell } from 'electron';
+import { app, BrowserWindow, clipboard, crashReporter, dialog, globalShortcut, ipcMain, Menu, Notification, screen, shell } from 'electron';
 import { openStore, type Store } from '@oide/store';
 import { AppVersion, appVersionValue, cliVersionBucket, countBucket, screenBucket, telemetryTarget, TIP_IDS, type AgentEvent, type WindowOpenTrigger } from '@oide/protocol';
 import { buildAppMenuTemplate, type AppMenuDeps } from './app-menu.js';
@@ -36,6 +36,7 @@ import { electronTransport, fileSinkTransport, isOnline } from './telemetry/elec
 import { TelemetryObservers } from './telemetry/observers.js';
 import { createScrubber } from './telemetry/scrub.js';
 import { TelemetryService, unavailableReason } from './telemetry/service.js';
+import { PushToTalkShortcut } from './voice/push-to-talk-shortcut.js';
 
 /** Injected by electron-vite from `OIDE_UMAMI_HOST` / `OIDE_UMAMI_WEBSITE_ID` (official defaults; empty = compiled out). */
 declare const __OIDE_UMAMI_HOST__: string | undefined;
@@ -483,6 +484,27 @@ async function start(): Promise<void> {
   attachRouter(router, ipcMain, isAppUrl);
   // Paths of files dropped or pasted on a prompt input, sent only by preload (webUtils.getPathForFile).
   attachDropChannel(ipcMain, services, isAppUrl);
+  // Voice in (ADR 0060): push-to-talk while no oIDE window has focus is a global shortcut (a tap toggles listening).
+  const pushToTalk = new PushToTalkShortcut({
+    register: (acc, cb) => {
+      try {
+        return globalShortcut.register(acc, cb);
+      } catch {
+        return false;
+      }
+    },
+    unregister: (acc) => globalShortcut.unregister(acc),
+    anyFocused: () => BrowserWindow.getFocusedWindow() !== null,
+    settings: () => services.store.settings.get().orchestrator,
+    toggle: () => emitActive('voice.event', { kind: 'toggle' }),
+    log: (m, d) => log.warn('[voice]', m, d ?? ''),
+  });
+  // Focus moves between windows in two steps (blur, then focus): look once both have happened.
+  const updatePushToTalk = () => setImmediate(() => pushToTalk.update());
+  app.on('browser-window-focus', updatePushToTalk);
+  app.on('browser-window-blur', updatePushToTalk);
+  services.store.settings.onChange(updatePushToTalk);
+  ctx.onQuit(() => pushToTalk.dispose(), 'push-to-talk shortcut');
   live.services = services;
   void openFromShell(earlyFiles.splice(0));
 

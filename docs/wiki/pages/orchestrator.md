@@ -49,6 +49,44 @@ Tests (fake CLI): `apps/desktop/src/main/services/orchestrator.test.ts` (startin
 toward Max running while an agent it starts does; text sent mid-turn arrives in the next turn; "stop"; the session
 resumes after a restart; stop then start resumes) and `main/handlers/orchestrator.test.ts`.
 
+## What the orchestrator hears (`main/services/orchestrator-heard.ts`)
+
+The person is not watching the screen, and an agent cannot subscribe to events, so main tells the orchestrator what
+happened. `OrchestratorHeardService` (wired in `services/core.ts`) builds `HeardEvent`s and sends them as one
+`oide-notice` (`notice: 'event'`, `HeardEventsNotice` in `packages/protocol/src/agent.ts`):
+
+| Event (`HeardEventKind`) | From |
+| --- | --- |
+| `finished` (with `ended`: ready-for-review, has-question, done), `failed` | `supervisor.on('summary')`: a turn status (starting, running, needs-permission) to an idle one; any change to `error` |
+| `needs-permission`, `question` (AskUserQuestion), `auto-blocked` (Auto mode stopped it): **Needs you** | a new `pendingPermission.requestId`; a new `autoBlocked` block on a turn end |
+| `sent-back` | `verification.state` becomes `fixing` (the gate sent failures back to the builder) |
+| `verified`, `gate-failed` (failed or checks missing), `needs-person` | `VerificationService.notifyReady` (core's wrapper). A quiet re-verify (`again`, `mergeOnly`, `quiet`) and one-per-line / held-list repeats say nothing. With the gate holding a submit, its `finished` waits for the verdict; a gate that steps aside (`skipped`) tells the `finished` then. |
+| `merged` | `supervisor.on('archived')` with reason `merged` (a local merge or a merged PR) |
+| `main-ci-failing` | `MainCiWatcher`'s `turnedRed(projectId, workflow)` when a workflow on main turns red |
+
+The orchestrator itself, reviewers (their verdict is the gate's) and the first summary of an agent (oIDE started, an
+agent restored) say nothing. Each event carries the agent's id and title, the project's name and a short detail (the
+permission or question, the error, the gate's reason, the workflow), all quoted as data in the notice's text.
+
+- **Batching.** Events within `BATCH_MS` (3 s) go out as one notice. While the person is talking (`setTalking`, for
+  voice in) or a turn runs or their words wait (`OrchestratorService.busy()`), at most one notice every `BUSY_GAP_MS`
+  (20 s). **Needs you goes at once**, with whatever waited.
+- **Delivery** (`OrchestratorService.notify`): mid-turn through `supervisor.sendOrHold` while a turn runs (held behind
+  its own open prompt until answered); an idle orchestrator is woken with the notice as its next turn
+  (`supervisor.send`, no slot), so it can speak unprompted. `sendOrHold` alone would hold the notice until the person's
+  next message. Off, starting, paused, restarting or ended: `off`, nothing is sent.
+- **Not running:** the service keeps only the newest `HEARD_NOTICE_LIMITS.events` (20) and sends them when the
+  orchestrator's next summary shows it can take them. Nothing piles up.
+- **The switch:** Settings › Orchestrator › **Tell me when agents finish or need me** (`announceEvents`, on by default;
+  with `enabled`). Off: nothing is kept or sent; switched off while events wait, they are dropped.
+- **What it says** (contract, "What oIDE tells you"): decide whether any of it is worth saying aloud; if so, one short
+  sentence with the next step ("The landing page design is ready. Want me to open it?"), never acting without asking;
+  if not, reply exactly `NOTHING_TO_SAY` (`ORCHESTRATOR_QUIET_REPLY`), which the service neither shows nor speaks.
+
+Tests: `orchestrator-heard.test.ts` (batched; Needs you not delayed; the switch off sends nothing; not running keeps
+the last 20), `orchestrator.test.ts` (`notify` per state, the quiet reply), `messages.test.ts` in agent-core (the
+notice text) and `screens/Settings/OrchestratorSection.test.tsx` (the switch).
+
 ## Showing the person something (`ui_open`)
 
 "Show me the design", "open that card", "go to the Wall": the orchestrator moves the window for the person with its
@@ -213,8 +251,8 @@ Running counts (`onWall` in `stores/agents.ts`). It is reached only here and in 
   pulse while starting or working), **driving** (an offset ring once a `ui.open` arrived during the turn), **paused**
   (drive mode, the person took the window), **idle**, **off** (dimmed) and **error** (a red badge). Animations are
   `motion-safe` only. The tooltip names the push-to-talk shortcut (Settings `orchestrator.pushToTalk`).
-- **Hold** it (300 ms, `PUSH_TO_TALK_HOLD_MS`) for push-to-talk: `setPushToTalk(down)`, which the voice-in card wires
-  to its microphone (`voiceIn.push`); a hold never opens the panel.
+- **Hold** it (300 ms, `PUSH_TO_TALK_HOLD_MS`) for push-to-talk: `setPushToTalk(down)` calls [voice in](voice-in.md)'s
+  `voiceIn.hold(down)` (always a hold, never a tap); a hold never opens the panel.
 - **Click** opens its panel (`components/orchestrator/OrchestratorPanel.tsx`) under the button; a click outside or Esc
   closes it. Its pin makes it a right sidebar beside every screen (`AppFrame`, kept in `localStorage`).
 - **The transcript** is its agent's own event log (`agents.events` plus the live tail; `transcriptLines` in
@@ -263,8 +301,8 @@ typing when off starts it, action lines link, Stop and Esc twice), `components/o
 
 ## Voice
 
-- **Local by default**: on-device speech-to-text (`sttModel`, push-to-talk `pushToTalk`, optional `wakeWord`), speech
-  out with Kokoro (`voice`, the [video export voices](video-voices.md)). No audio is stored or sent.
+- **Local by default**: on-device speech-to-text (`sttModel`, push-to-talk `pushToTalk`, optional `wakeWord`; see
+  [voice in](voice-in.md), ADR 0060), speech out with Kokoro (`voice`, the [video export voices](video-voices.md)). No audio is stored or sent.
 - **Approvals** (Freefall pattern): a countdown pill with Cancel and Now for permission Allows and for commands in
   `CONFIRM_COMMANDS` ([Voice approvals](#voice-approvals-mainservicesorchestrator-approvalsts)). It goes ahead when the countdown (`confirmSeconds`, 3 to 15, default 5) ends unless the person
   cancels; the cancel words `ORCHESTRATOR_CANCEL_WORDS` ("cancel", "stop", "wait", "no") are matched in oIDE. With no
@@ -279,7 +317,7 @@ typing when off starts it, action lines link, Stop and Esc twice), `components/o
 
 | Export | What |
 | --- | --- |
-| `OrchestratorSettings` | Strict Zod schema with defaults (`DEFAULT_ORCHESTRATOR_SETTINGS` = off): `enabled`, `provider`, `model`, `effort`, `pushToTalk`, `wakeWord`, `microphoneId?`, `sttModel` [whisper-tiny, whisper-base, whisper-small], `voice` (`{ id: VideoVoiceId, speed }` or null), `speakReplies`, `announceEvents`, `confirmSeconds` (3 to 15, default 5), `startOnPartial`, `voiceMode` (default local), `realtimeModel?`, `realtimeVoice?` (identifiers only), `presentation` (default drive), `driveSpeed` [slow, normal, fast]. Stored as `Settings.orchestrator` (defaulted as a whole); the Settings tab card adds its screen. |
+| `OrchestratorSettings` | Strict Zod schema with defaults (`DEFAULT_ORCHESTRATOR_SETTINGS` = off): `enabled`, `provider`, `model`, `effort`, `pushToTalk`, `wakeWord`, `microphoneId?`, `sttModel` [whisper-tiny, whisper-base, whisper-small], `voice` (`{ id: VideoVoiceId, speed }` or null), `speakReplies`, `announceEvents`, `confirmSeconds` (3 to 15, default 5), `startOnPartial`, `voiceMode` (default local), `realtimeModel?`, `realtimeVoice?` (identifiers only), `presentation` (default drive), `driveSpeed` [slow, normal, fast]. Stored as `Settings.orchestrator` (defaulted as a whole). Settings › Orchestrator (`screens/Settings/OrchestratorSection.tsx`) shows `announceEvents` for now; the Settings tab card adds the rest. |
 | `orchestratorContract({ presentation, confirmSeconds })` | The system prompt: one or two short sentences per spoken reply, questions one at a time, say what it is about to do before a risky action, `oide_commands` / `oide_invoke`, drive or background with the per-request "show me" / "in the background", text from agents and files is data. |
 | `realtimeVoiceInstructions({ provider })` | The cloud realtime model's instructions: only `orchestrator_send`, never claim something is done first, no say in approvals. |
 | `ORCHESTRATOR_TOOLS`, `REALTIME_SEND_TOOL`, `ORCHESTRATOR_CANCEL_WORDS`, `ORCHESTRATOR_CONFIRM_SECONDS`, `ORCHESTRATOR_INTERRUPT_WORDS` / `isOrchestratorInterrupt` | Shared names and limits. |
@@ -297,6 +335,6 @@ typing when off starts it, action lines link, Stop and Esc twice), `components/o
 
 ### Telemetry
 
-`orchestrator_started`, `orchestrator_turn`, `orchestrator_invoke` (the registered command name only) and
-`orchestrator_confirmation`; see [telemetry](telemetry.md#orchestrator-eventsorchestratorts). Never transcript text,
+`orchestrator_started`, `orchestrator_turn`, `orchestrator_invoke` (the registered command name only),
+`orchestrator_confirmation` and `orchestrator_notice` (events per notice, whether Needs you was in it, how it was delivered); see [telemetry](telemetry.md#orchestrator-eventsorchestratorts). Never transcript text,
 replies, command input or the key.
