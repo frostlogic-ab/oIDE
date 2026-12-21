@@ -8,7 +8,7 @@ import { fakeCli, tempDir, testSettings, waitFor } from '../test/helpers.js';
 import { ClaudeCliDriver, type AgentHandle, type DriverStartOptions } from './driver.js';
 import { CHECK_FAILURE_HEADER } from './messages.js';
 import type { AttachmentProvider, EventSink, SettingsProvider, WorktreeProvider } from './ports.js';
-import { ownArtifactWrite, Supervisor } from './supervisor.js';
+import { ownArtifactWrite, researchWebRead, Supervisor } from './supervisor.js';
 
 interface Harness {
   sup: Supervisor;
@@ -1296,6 +1296,79 @@ describe('a board triage agent (AgentSpec.boardTriage, ADR 0057)', () => {
     expect(a!.boardTriage).toBe(true);
     await expect(h.sup.setMode(a!.id, 'bypassPermissions')).rejects.toThrow(/triage agent never runs in Bypass/);
   }, 30_000);
+});
+
+describe('a research agent (AgentSpec.purpose research, ADR 0056)', () => {
+  const research = (patch: Partial<AgentSpecInput> = {}) => spec({ title: 'Research sync engines', artifactId: 'rec-1', workIn: 'artifact-folder', purpose: 'research', mode: 'acceptEdits', ...patch });
+  /** An artifact agent is ready for review after its turn. */
+  const idle = (h: Harness, id: string) => status(h, id, 'ready-for-review');
+  const webFetch = { url: 'https://example.com/sync' };
+  const asked = (h: Harness, id: string) => h.events.filter((e) => e.agentId === id && e.type === 'permission-request' && e.request.toolName === 'WebFetch');
+
+  it('is refused without its record, outside the artifact folder, as a planner, triage or reviewer, with attempts, on another CLI and in Bypass', async () => {
+    const h = await harness({ extraFlags: '--fake-scenario basic' });
+    h.settings.claude.allowBypass = true;
+    const refused = /research agent is one Claude Code agent/;
+    await expect(h.sup.spawn(research({ artifactId: undefined }))).rejects.toThrow(refused);
+    await expect(h.sup.spawn(research({ workIn: 'worktree-from-main' }))).rejects.toThrow(refused);
+    await expect(h.sup.spawn(research({ boardPlan: true }))).rejects.toThrow(/planning agent|research agent/);
+    await expect(h.sup.spawn(research({ reviewOf: 'agt-x' }))).rejects.toThrow(refused);
+    await expect(h.sup.spawn(research({ attempts: 2 }))).rejects.toThrow(refused);
+    await expect(h.sup.spawn(research({ provider: 'codex', strategy: { kind: 'single', lead: { model: 'gpt-5' } } }))).rejects.toThrow(refused);
+    await expect(h.sup.spawn(research({ mode: 'bypassPermissions' }))).rejects.toThrow(/research agent never runs in Bypass/);
+    expect(h.sup.list()).toEqual([]);
+  });
+
+  it('refuses a live switch to Bypass, even with Allow Bypass on', async () => {
+    const h = await harness({ extraFlags: '--fake-scenario basic' });
+    h.settings.claude.allowBypass = true;
+    const [a] = await h.sup.spawn(research());
+    await expect(h.sup.setMode(a!.id, 'bypassPermissions')).rejects.toThrow(/research agent never runs in Bypass/);
+    expect(h.get(a!.id).mode).toBe('acceptEdits');
+  }, 30_000);
+
+  it('its WebFetch asks go without a prompt in Edit automatically and Auto, reach the person in Manual, and again after a switch from Auto to Manual', async () => {
+    const h = await harness({ extraFlags: '--fake-scenario basic' });
+    for (const mode of ['acceptEdits', 'auto'] as const) {
+      const [a] = await h.sup.spawn(research({ mode }));
+      await idle(h, a!.id);
+      expect(await h.mcp.requestPermission(a!.id, 'WebFetch', webFetch, 'tu-1')).toEqual({ behavior: 'allow' });
+      expect(await h.mcp.requestPermission(a!.id, 'WebSearch', { query: 'sync engines' }, 'tu-2')).toEqual({ behavior: 'allow' });
+      expect(asked(h, a!.id)).toHaveLength(0);
+      if (mode !== 'auto') continue;
+      // Nothing went into --allowedTools: in Manual the next WebFetch asks the person again.
+      await h.sup.setMode(a!.id, 'default');
+      await waitFor(() => h.get(a!.id).mode === 'default', 5000, 'mode default');
+      const pending = h.mcp.requestPermission(a!.id, 'WebFetch', webFetch, 'tu-3');
+      await waitFor(() => asked(h, a!.id).length === 1, 5000, 'WebFetch asked in Manual');
+      const req = h.get(a!.id).pendingPermission!;
+      expect(await h.sup.answerPermission(a!.id, { requestId: req.requestId, behavior: 'deny', message: 'no' })).toBe(true);
+      expect((await pending).behavior).toBe('deny');
+    }
+    const [m] = await h.sup.spawn(research({ mode: 'default' }));
+    await idle(h, m!.id);
+    void h.mcp.requestPermission(m!.id, 'WebFetch', webFetch, 'tu-4');
+    await waitFor(() => asked(h, m!.id).length === 1, 5000, 'WebFetch asked in Manual');
+  }, 60_000);
+
+  it("an ordinary artifact agent's WebFetch ask in Edit automatically still reaches the person", async () => {
+    const h = await harness({ extraFlags: '--fake-scenario basic' });
+    const [a] = await h.sup.spawn(spec({ artifactId: 'doc-1', workIn: 'artifact-folder', mode: 'acceptEdits' }));
+    await idle(h, a!.id);
+    void h.mcp.requestPermission(a!.id, 'WebFetch', webFetch, 'tu-1');
+    await waitFor(() => asked(h, a!.id).length === 1, 5000, 'WebFetch asked');
+  }, 30_000);
+
+  it('researchWebRead: only WebSearch and WebFetch, only a research agent, only Edit automatically and Auto', () => {
+    const rec = (mode: AgentSummary['mode'], purpose?: 'research' | 'video-export') => ({ spec: { artifactId: 'rec-1', ...(purpose ? { purpose } : {}) }, reducer: { summary: { mode } } });
+    expect(researchWebRead(rec('acceptEdits', 'research'), { toolName: 'WebFetch' })).toBe(true);
+    expect(researchWebRead(rec('auto', 'research'), { toolName: 'WebSearch' })).toBe(true);
+    expect(researchWebRead(rec('default', 'research'), { toolName: 'WebFetch' })).toBe(false);
+    expect(researchWebRead(rec('plan', 'research'), { toolName: 'WebFetch' })).toBe(false);
+    expect(researchWebRead(rec('acceptEdits', 'research'), { toolName: 'Bash' })).toBe(false);
+    expect(researchWebRead(rec('acceptEdits'), { toolName: 'WebFetch' })).toBe(false);
+    expect(researchWebRead(rec('acceptEdits', 'video-export'), { toolName: 'WebFetch' })).toBe(false);
+  });
 });
 
 describe('artifact agents take no Max running slot (ADR 0017 §1)', () => {
