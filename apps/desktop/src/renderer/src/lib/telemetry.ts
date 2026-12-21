@@ -21,6 +21,7 @@
  * - a design Preview's Size chosen (Fit, Desktop, Tablet, Mobile);
  * - the design Preview's Select tool: select, measure, Copy CSS, Copy as Tailwind (which only);
  * - a board column collapsed to a strip (its role and a card count bucket);
+ * - a past run opened on the Autopilot screen (how it ended, its send-backs as a bucket);
  * - a sketch attached or discarded (where, an element count bucket, whether it was edited again);
  * - the Auto-mode block banner answered (Retry and ask me or Dismiss, in Focus or an artifact's Agent panel);
  * - uncaught errors and unhandled rejections (main scrubs them before anything leaves).
@@ -324,6 +325,12 @@ export function trackBoardColumnCollapsed(role: 'queue' | 'in_progress' | 'in_re
 export function trackReadinessOpened(from: 'header' | 'switch' | 'board_settings' | 'menu', ready: number): void {
   if (!usageOn()) return;
   send({ type: 'event', name: 'autopilot_readiness_opened', props: { from, ready: Math.max(0, Math.min(11, Math.round(ready))) } });
+}
+
+/** A past run opened in the Autopilot screen's Runs tab: how it ended and its send-backs as a bucket. Never its title, card or id. */
+export function trackAutopilotRunOpened(outcome: 'merged' | 'discarded' | 'archived' | 'open', rounds: number): void {
+  if (!usageOn()) return;
+  send({ type: 'event', name: 'autopilot_run_opened', props: { outcome, rounds: countBucket(rounds) } });
 }
 
 /** A station's action in Autopilot readiness: which station only. */

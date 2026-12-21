@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { AgentProvider } from '../../agent.js';
-import { OrchestratorConfirmFor, OrchestratorConfirmOutcome, OrchestratorPresentation, OrchestratorSource, OrchestratorVoiceMode } from '../../orchestrator.js';
+import { OrchestratorAgentTool, OrchestratorConfirmFor, OrchestratorConfirmOutcome, OrchestratorPresentation, OrchestratorSource, OrchestratorVoiceMode } from '../../orchestrator.js';
 import { CountBucket } from '../buckets.js';
 import { def } from '../define.js';
 import { UiOpenOutcome, UiOpenTargetValue } from '../../ui-open.js';
@@ -33,6 +33,12 @@ export const ORCHESTRATOR_EVENTS = {
     question:
       'Which oIDE commands does the orchestrator run through oide_invoke, so the feature map and its guide cover what people ask for? One per call; the registered command name only, never its input or output.',
     props: z.object({ command: CommandNameValue, ok: z.boolean() }),
+  }),
+  orchestrator_agent_tool: def({
+    from: 'main',
+    question:
+      'Does the orchestrator start artifact agents, write to agents as the person and read them back, to which kind of agent, and how often is it refused (the conversation cap, an unknown or ended agent)? One per call. Never the text, an id or a title.',
+    props: z.object({ tool: OrchestratorAgentTool, outcome: z.enum(['ok', 'busy', 'refused']), target: z.enum(['artifact', 'branch', 'other']).optional() }),
   }),
   orchestrator_confirmation: def({
     from: 'main',

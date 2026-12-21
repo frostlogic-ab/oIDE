@@ -14,6 +14,9 @@ import type { AgentsBackend, ArtifactContext, StartAgentRequest, StartApproval, 
  * - Never more permissive than the caller's current mode, and never Bypass.
  * - The caller's Claude Code account (the same plan and Max running pool, ADR 0024).
  * - A card link only on a board the caller may see (and, for an artifact agent, its own board).
+ * The orchestrator (ADR 0059: parity with the person, no caller limits) is the exception: the setting and the live
+ * limit do not apply, its mode cap is Auto whatever its own mode, and `agents_list` shows every live agent. What it
+ * starts is still an ordinary agent: never Bypass, one level, queued behind Max running.
  */
 
 /** Permission modes from least to most permissive (plan runs nothing until the user approves). */
@@ -109,14 +112,17 @@ export class AgentStarterService implements AgentsBackend {
 
   canStart(agentId: string): boolean {
     const spec = this.d.spec(agentId);
+    if (spec?.kind === 'orchestrator') return true;
     // A board's planning agent plans; people approve and other agents build (kanban-boards.md › Plan with an agent).
     return this.d.settings().agents.agentsCanStartAgents !== false && !spec?.startedBy && !spec?.autopilot && !spec?.schedule && !spec?.boardPlan && !spec?.boardTriage && spec?.purpose === undefined && !this.d.isRetrievalAgent?.(agentId);
   }
 
   list(ctx: ArtifactContext): StartedAgentInfo[] {
+    // The orchestrator sees every live agent, as the person sees the Wall; any other agent the ones it started.
+    const all = this.isOrchestrator(ctx.agentId);
     return this.d
       .agents()
-      .filter((a) => a.startedBy === ctx.agentId && !a.archived)
+      .filter((a) => !a.archived && (all ? a.id !== ctx.agentId : a.startedBy === ctx.agentId))
       .sort((a, b) => b.createdAt - a.createdAt)
       .map(startedAgentInfo);
   }
@@ -178,6 +184,10 @@ export class AgentStarterService implements AgentsBackend {
     }
   }
 
+  private isOrchestrator(agentId: string): boolean {
+    return this.d.spec(agentId)?.kind === 'orchestrator';
+  }
+
   private hold(agentId: string): void {
     this.held.set(agentId, (this.held.get(agentId) ?? 0) + 1);
   }
@@ -202,7 +212,7 @@ export class AgentStarterService implements AgentsBackend {
     const caller = this.d.agent(ctx.agentId);
     const spec = this.d.spec(ctx.agentId);
     if (!caller || !spec) throw new AgentStartError('oIDE does not know this agent.', 'refused');
-    if (this.d.settings().agents.agentsCanStartAgents === false) {
+    if (spec.kind !== 'orchestrator' && this.d.settings().agents.agentsCanStartAgents === false) {
       throw new AgentStartError('Starting agents from an agent is off in Settings › Agents. Tell the user; they can turn it on, or start the agents themselves.', 'off');
     }
     if (spec.startedBy) throw new AgentStartError('You were started by another agent, so you cannot start agents yourself. Do the task, or tell the user what else should be started.', 'nested');
@@ -220,6 +230,7 @@ export class AgentStarterService implements AgentsBackend {
 
   /** Live agents it started plus starts in progress, against the limit (synchronous). */
   private assertRoom(callerId: string): void {
+    if (this.isOrchestrator(callerId)) return;
     const live = this.d.agents().filter((a) => a.startedBy === callerId && !a.archived).length + (this.held.get(callerId) ?? 0);
     if (live >= AGENT_START_LIMITS.live) {
       throw new AgentStartError(
@@ -232,7 +243,7 @@ export class AgentStarterService implements AgentsBackend {
   /** Mode, base and card: what would be started. */
   private async resolve(ctx: ArtifactContext, req: StartAgentRequest, caller: AgentSummary, spec: AgentSpec): Promise<StartPlan> {
     // Never more permissive than the caller is right now, never Bypass.
-    const cap: PermissionMode = caller.mode === 'bypassPermissions' ? 'auto' : caller.mode;
+    const cap: PermissionMode = spec.kind === 'orchestrator' || caller.mode === 'bypassPermissions' ? 'auto' : caller.mode;
     if (req.mode && MODE_RANK[req.mode] > MODE_RANK[cap]) {
       throw new AgentStartError(`You run in ${caller.mode} mode, so you can start agents in ${cap} mode or a stricter one, not ${req.mode}.`, 'refused');
     }

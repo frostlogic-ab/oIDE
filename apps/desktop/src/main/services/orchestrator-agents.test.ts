@@ -1,0 +1,146 @@
+import { describe, expect, it, vi } from 'vitest';
+import { MAX_LIVE_ARTIFACT_CONVERSATIONS, ORCHESTRATOR_AGENT_LIMITS, type AgentEvent, type AgentSpec, type AgentSpecInput, type AgentSummary, type ArtifactMeta, type UserMessage } from '@oide/protocol';
+import { ArtifactAgentService } from './artifact-agent.js';
+import { conversationMessages, OrchestratorAgentsService } from './orchestrator-agents.js';
+
+const summary = (over: Partial<AgentSummary>): AgentSummary => ({ projectId: 'p1', title: 'Agent', status: 'ready-for-review', createdAt: 0, ...over }) as AgentSummary;
+const meta = { id: 'art-1', slug: 'login', title: 'Login', kind: 'design', projectId: 'p1', location: 'app-data', version: 2, entry: 'index.html', createdAt: 0, updatedAt: 0 } as ArtifactMeta;
+
+function setup(opts: { live?: number; defaultMode?: AgentSpec['mode']; events?: AgentEvent[] } = {}) {
+  const agents: AgentSummary[] = [
+    summary({ id: 'orch', title: 'Orchestrator', status: 'running' }),
+    summary({ id: 'builder', title: 'Retry loop', status: 'running', branch: 'oide/retry' }),
+    summary({ id: 'design', title: 'Login design', status: 'has-question', artifactId: 'art-1', createdAt: 1 }),
+    ...Array.from({ length: Math.max(0, (opts.live ?? 1) - 1) }, (_, i) => summary({ id: `c${i}`, title: `Chat ${i}`, status: 'ready-for-review', artifactId: 'art-1', createdAt: 2 + i })),
+  ];
+  const specs: Record<string, Partial<AgentSpec>> = {
+    orch: { kind: 'orchestrator', workIn: 'artifact-folder' },
+    builder: { workIn: 'worktree-from-main' },
+    design: { workIn: 'artifact-folder', artifactId: 'art-1' },
+  };
+  const spawned: AgentSpecInput[] = [];
+  const artifactAgents = new ArtifactAgentService({
+    metaOf: () => meta,
+    agents: () => agents,
+    spawn: async (spec) => {
+      spawned.push(spec);
+      return [summary({ id: 'new', title: spec.title, status: 'starting', artifactId: spec.artifactId })];
+    },
+    hasProject: (id) => id === 'p1',
+    defaults: async () => ({ mode: opts.defaultMode ?? 'default', strategy: { kind: 'single', lead: { model: 'sonnet' } } }),
+  } as ConstructorParameters<typeof ArtifactAgentService>[0]);
+  const sent: Array<{ id: string; msg: UserMessage }> = [];
+  const track = vi.fn();
+  const svc = new OrchestratorAgentsService({
+    agent: (id) => agents.find((a) => a.id === id),
+    spec: (id) => specs[id] as AgentSpec | undefined,
+    startArtifactAgent: (input) => artifactAgents.start(input),
+    send: (id, msg) => {
+      sent.push({ id, msg });
+      const a = agents.find((x) => x.id === id);
+      if (a && a.status === 'has-question') a.status = 'running';
+    },
+    events: () => opts.events ?? [],
+    track,
+  });
+  return { svc, spawned, sent, track };
+}
+
+const ORCH = { agentId: 'orch', projectId: 'p1' };
+const BUILDER = { agentId: 'builder', projectId: 'p1' };
+const err = (p: () => unknown) => {
+  try {
+    const r = p();
+    return r instanceof Promise ? r.then(() => undefined, (e: { code?: string; message: string }) => e) : undefined;
+  } catch (e) {
+    return e as { code?: string; message: string };
+  }
+};
+
+describe('OrchestratorAgentsService (ADR 0059)', () => {
+  it('knows the orchestrator by its spec, and refuses every tool to any other agent', async () => {
+    const { svc, spawned, sent, track } = setup();
+    expect(svc.isOrchestrator('orch')).toBe(true);
+    expect(svc.isOrchestrator('builder')).toBe(false);
+    expect(svc.isOrchestrator('design')).toBe(false);
+    expect(await err(() => svc.startArtifactAgent(BUILDER, { artifactId: 'art-1', text: 'Build it' }))).toMatchObject({ code: 'forbidden' });
+    expect(await err(() => svc.send(BUILDER, { agentId: 'design', text: 'Hi' }))).toMatchObject({ code: 'forbidden' });
+    expect(err(() => svc.read(BUILDER, { agentId: 'design', last: 3 }))).toMatchObject({ code: 'forbidden' });
+    expect(spawned).toEqual([]);
+    expect(sent).toEqual([]);
+    expect(track).toHaveBeenCalledWith({ tool: 'artifact_agent_start', outcome: 'refused' });
+  });
+
+  it('starts a conversation on the artifact as from its Agent panel, with the text as its first message', async () => {
+    const { svc, spawned, track } = setup();
+    const out = await svc.startArtifactAgent(ORCH, { artifactId: 'art-1', text: ' Build the hero. ', mode: 'acceptEdits', model: 'opus' });
+    expect(out).toEqual({ agentId: 'new', title: expect.any(String), status: 'starting' });
+    expect(spawned).toHaveLength(1);
+    expect(spawned[0]).toMatchObject({ projectId: 'p1', goal: 'Build the hero.', workIn: 'artifact-folder', artifactId: 'art-1', mode: 'acceptEdits', strategy: { kind: 'single', lead: { model: 'opus' } } });
+    // The person's conversation: not marked as started by an agent.
+    expect(spawned[0]!.startedBy).toBeUndefined();
+    expect(track).toHaveBeenCalledWith({ tool: 'artifact_agent_start', outcome: 'ok', target: 'artifact' });
+  });
+
+  it(`respects the cap of ${MAX_LIVE_ARTIFACT_CONVERSATIONS} live conversations per artifact`, async () => {
+    const { svc, spawned, track } = setup({ live: MAX_LIVE_ARTIFACT_CONVERSATIONS });
+    const e = await err(() => svc.startArtifactAgent(ORCH, { artifactId: 'art-1', text: 'Build it' }));
+    expect(e).toMatchObject({ code: 'busy' });
+    expect(spawned).toEqual([]);
+    expect(track).toHaveBeenCalledWith({ tool: 'artifact_agent_start', outcome: 'busy', target: 'artifact' });
+    // One fewer: it starts.
+    await expect(setup({ live: MAX_LIVE_ARTIFACT_CONVERSATIONS - 1 }).svc.startArtifactAgent(ORCH, { artifactId: 'art-1', text: 'Build it' })).resolves.toMatchObject({ agentId: 'new' });
+  });
+
+  it("never starts a conversation in Bypass, even when it is the project's default", async () => {
+    const { svc, spawned } = setup({ defaultMode: 'bypassPermissions' });
+    await svc.startArtifactAgent(ORCH, { artifactId: 'art-1', text: 'Build it' });
+    expect(spawned[0]!.mode).toBe('auto');
+  });
+
+  it("sends the text to an artifact agent as the person's own message, not a peer note, and wakes it", async () => {
+    const { svc, sent, track } = setup();
+    const out = await svc.send(ORCH, { agentId: 'design', text: '  Yes, add pricing.  ' });
+    expect(sent).toEqual([{ id: 'design', msg: { kind: 'text', text: 'Yes, add pricing.' } }]);
+    expect(sent[0]!.msg.kind).not.toBe('oide-notice');
+    expect(out).toEqual({ agentId: 'design', title: 'Login design', delivered: 'woken' });
+    expect(track).toHaveBeenCalledWith({ tool: 'agent_send', outcome: 'ok', target: 'artifact' });
+    expect(await svc.send(ORCH, { agentId: 'builder', text: 'Also log it.' })).toMatchObject({ delivered: 'now' });
+  });
+
+  it('refuses an unknown agent, itself, and a text that is empty or over the limit', async () => {
+    const { svc, sent } = setup();
+    expect(await err(() => svc.send(ORCH, { agentId: 'nope', text: 'Hi' }))).toMatchObject({ code: 'not_found' });
+    expect(await err(() => svc.send(ORCH, { agentId: 'orch', text: 'Hi' }))).toMatchObject({ code: 'invalid_input' });
+    expect(await err(() => svc.send(ORCH, { agentId: 'design', text: '  ' }))).toMatchObject({ code: 'invalid_input' });
+    expect(await err(() => svc.send(ORCH, { agentId: 'design', text: 'a'.repeat(ORCHESTRATOR_AGENT_LIMITS.text + 1) }))).toMatchObject({ code: 'invalid_input' });
+    expect(sent).toEqual([]);
+  });
+
+  it('reads an agent: its status, kind and last messages, oldest first', () => {
+    const ev = (seq: number, e: Record<string, unknown>) => ({ agentId: 'design', seq, ts: seq, ...e }) as AgentEvent;
+    const events = [
+      ev(1, { type: 'user-text', text: 'Make a login page' }),
+      ev(2, { type: 'assistant-text', messageId: 'm1', text: 'Done with the form.' }),
+      ev(3, { type: 'tool-use', id: 't', name: 'Write', input: {} }),
+      ev(4, { type: 'user-text', text: 'long notice body', origin: 'oide', notice: 'Checks changed' }),
+      ev(5, { type: 'assistant-text', messageId: 'm2', text: 'Hero is in.' }),
+      ev(6, { type: 'assistant-text', messageId: 'm2', text: 'Add pricing?' }),
+    ];
+    const { svc } = setup({ events });
+    const out = svc.read(ORCH, { agentId: 'design', last: 3 });
+    expect(out).toMatchObject({ agentId: 'design', title: 'Login design', status: 'has-question', kind: 'artifact', artifactId: 'art-1' });
+    expect(out.messages).toEqual([
+      { from: 'agent', text: 'Done with the form.' },
+      { from: 'oide', text: 'Checks changed' },
+      { from: 'agent', text: 'Hero is in.\n\nAdd pricing?' },
+    ]);
+    expect(svc.read(ORCH, { agentId: 'builder', last: 99 }).kind).toBe('branch');
+  });
+
+  it('conversationMessages keeps at most `last`', () => {
+    const events = Array.from({ length: 30 }, (_, i) => ({ agentId: 'a', seq: i, ts: i, type: 'user-text', text: `m${i}` }) as AgentEvent);
+    const out = conversationMessages(events, 5);
+    expect(out.map((m) => m.text)).toEqual(['m25', 'm26', 'm27', 'm28', 'm29']);
+  });
+});

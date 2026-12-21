@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { AutopilotRuns, LINE_NODES, Settings, lineGraph, type LineNode } from '@oide/protocol';
 import { settings as fxSettings } from '../../lib/mock/fixtures';
 import { BYPASS_GAP, LANE_GAP, SIDE_TURN, edgeSentence, flowOrder, laneRoom, routeEdges, stepNode, type Box } from './graph';
-import { UNRECORDED_EDGE, edgesWithRuns, lineStats } from './runs';
+import { UNRECORDED_EDGE, edgesWithRuns, edgesWithTrace, filterRuns, lineStats, roundsText, runTrace, tookText } from './runs';
 
 const withReviewer = (on: boolean) => {
   const s = structuredClone(fxSettings);
@@ -127,5 +127,51 @@ describe('Autopilot graph helpers', () => {
     expect(say('approved-dispatch')).toBe('Approved goes on to Dispatch');
     expect(say('needs_you-build')).toBe('Needs you answers Build');
     expect(say('landing-build')).toBe('Landing sends work back to Build, conflicts or a failed re-check');
+  });
+});
+
+describe('one run traced through the line', () => {
+  const sentBack = { checks: 1, review: 0, conflicts: 1, unknown: 2 };
+  const run = {
+    msByNode: { build: 1 },
+    sentBack,
+    steps: [
+      { node: 'build' as const, kind: 'flow' as const, at: 0 },
+      { node: 'checks' as const, kind: 'flow' as const, at: 1 },
+      { node: 'build' as const, kind: 'send_back' as const, at: 2 },
+      { node: 'checks' as const, kind: 'flow' as const, at: 3 },
+      { node: 'build' as const, kind: 'send_back' as const, at: 4 },
+    ],
+  };
+
+  it('counts each edge the steps took, and the unrecorded rounds on their own lane', () => {
+    const t = runTrace(run);
+    expect([...t.nodes].sort()).toEqual(['build', 'checks']);
+    expect(Object.fromEntries(t.edges)).toEqual({ 'build-checks': 2, 'checks-build': 2, [UNRECORDED_EDGE]: 2 });
+  });
+
+  it('marks the edges taken, "×2" on a loop taken twice, and strips every other count and label', () => {
+    const graph = lineGraph(withReviewer(false));
+    const out = edgesWithTrace(edgesWithRuns(graph, undefined), runTrace(run));
+    const by = (id: string) => out.find((e) => e.id === id)!;
+    expect(by('checks-build')).toMatchObject({ traced: 2, count: '×2' });
+    expect(by('checks-build').label).toBeUndefined();
+    expect(by(UNRECORDED_EDGE)).toMatchObject({ traced: 2, count: '×2', from: 'checks', to: 'build' });
+    expect(by('landing-build').traced).toBeUndefined();
+    expect(by('landing-build').label).toBeUndefined();
+  });
+
+  it('says its send-backs by step, filters by stage and edge, and names an edge filter', () => {
+    expect(roundsText({ rounds: 4, sentBack })).toBe('4 send-backs: checks 1, conflicts 1, not recorded 2');
+    expect(roundsText({ rounds: 0, sentBack: { checks: 0, review: 0, conflicts: 0, unknown: 0 } })).toBe('No send-backs');
+    const runs = [{ ...run, agentId: 'a', projectId: 'p', title: 'One', provider: 'claude' as const, startedBy: 'hand' as const, outcome: 'open' as const, rounds: 4 }];
+    expect(filterRuns(runs, { through: 'checks' })).toHaveLength(1);
+    expect(filterRuns(runs, { through: 'review' })).toHaveLength(0);
+    expect(filterRuns(runs, { took: 'checks-build', query: 'on' })).toHaveLength(1);
+    expect(filterRuns(runs, { took: 'review-build' })).toHaveLength(0);
+    const title = (n: LineNode) => n;
+    expect(tookText('review-build', title)).toBe('Sent back by the review');
+    expect(tookText('checks-needs_you', title)).toBe('Handed to you by the checks');
+    expect(tookText(UNRECORDED_EDGE, title)).toBe('Sent back (step not recorded)');
   });
 });

@@ -12,6 +12,7 @@ import { AGENT_SECRET_ENV, LAUNCHER_FILE, LAUNCHER_SOURCE, expandKnownPlaceholde
 import { artifactChangedMessage, ArtifactWriteConflict } from './conflict.js';
 import { suggestRule, summarizeTool } from './rules.js';
 import { cleanPeerNote, formatPeers, PEERS_LIMITS } from './peers.js';
+import { AgentReadInput, AgentSendInput, ArtifactAgentStartInput, AGENT_READ_LAST_DEFAULT, formatAgentRead, ORCHESTRATOR_AGENT_TOOL_DEFS, ORCHESTRATOR_AGENTS_ONLY } from './orchestrator-agents.js';
 import type { AcpMcpServer, AgentArtifactFolder, AgentToolHandlers, ArtifactContext, CaptureBackend, McpServerEntry, OideMcpServerOptions, ProposeCardResult, RegisteredAgent, RegisterOptions, ReviewsBackend, StartAgentRequest } from './types.js';
 
 /**
@@ -508,7 +509,7 @@ const TOOLS = {
   agents_list: {
     name: 'agents_list',
     description:
-      'List the oIDE agents you started with agents_start that are still on the Wall: id, title, status (queued, running, needs-permission, has-question, ready-for-review, error, done, ...), branch, the last thing each said, and its review summary once it submitted. The user answers their questions and permissions; you cannot.',
+      'List the oIDE agents you started with agents_start that are still on the Wall (for the oIDE orchestrator: every live agent): id, title, status (queued, running, needs-permission, has-question, ready-for-review, error, done, ...), branch, the last thing each said, and its review summary once it submitted. The user answers their questions and permissions; you cannot.',
     inputSchema: { type: 'object', properties: {} },
     annotations: { readOnlyHint: true },
   },
@@ -1077,6 +1078,8 @@ export class OideMcpServer {
             ...(this.opts.capture ? [TOOLS.capture_page] : []),
             // Only for the artifact agent of a design, on the desktop (ADR 0041, amendment 2026-12-08).
             ...(this.ownsDesign(agent) ? [TOOLS.artifact_capture] : []),
+            // Only for the orchestrator (ADR 0059): start artifact agents, write to agents as the person, read them.
+            ...(this.orchestratorAgentsFor(agent) ? ORCHESTRATOR_AGENT_TOOL_DEFS : []),
           ],
     }));
     server.setRequestHandler(CallToolRequestSchema, async (req, extra) => {
@@ -1144,6 +1147,11 @@ export class OideMcpServer {
           case 'message_agent':
             if (!this.messagesFor(agent)) return text(MESSAGES_UNAVAILABLE, true);
             return await this.messageAgent(agent, args);
+          case 'artifact_agent_start':
+          case 'agent_send':
+          case 'agent_read':
+            if (!this.orchestratorAgentsFor(agent)) return text(ORCHESTRATOR_AGENTS_ONLY, true);
+            return await this.orchestratorAgentTool(agent, req.params.name, args);
           case UI_OPEN_TOOL:
             return await this.uiOpen(agent, args);
           case 'artifact_retrieval_add_files':
@@ -1759,6 +1767,43 @@ export class OideMcpServer {
         next: `It is on the user's Wall and starts as soon as a Max running slot is free.${unlinked} Check on it with agents_list; do not do its task yourself.`,
       }),
     );
+  }
+
+  /** The orchestrator's agent tools (ADR 0059): main says which agent is the orchestrator. */
+  private orchestratorAgentsFor(agent: AgentEntry): boolean {
+    const b = this.opts.orchestratorAgents;
+    if (!b) return false;
+    try {
+      return b.isOrchestrator(agent.agentId);
+    } catch (err) {
+      this.opts.log?.('orchestratorAgents.isOrchestrator threw', err);
+      return false;
+    }
+  }
+
+  /** `artifact_agent_start`, `agent_send`, `agent_read`: input checked here, every rule again in main. */
+  private async orchestratorAgentTool(agent: AgentEntry, name: string, args: unknown): Promise<ToolResult> {
+    const backend = this.opts.orchestratorAgents!;
+    const ctx = this.ctx(agent);
+    const invalid = (e: z.ZodError) => text(`Invalid input: ${e.issues.map((i) => `${i.path.join('.') || 'input'}: ${i.message}`).join('; ')}`, true);
+    if (name === 'artifact_agent_start') {
+      const r = ArtifactAgentStartInput.safeParse(args);
+      if (!r.success) return invalid(r.error);
+      const { artifactId, text: first, mode, model } = r.data;
+      const out = await backend.startArtifactAgent(ctx, { artifactId, text: first, ...(mode ? { mode } : {}), ...(model ? { model } : {}) });
+      this.logUse(agent, artifactId, 'read');
+      return text(JSON.stringify({ ok: true, agentId: out.agentId, title: out.title, status: out.status, next: 'It has your message. Check on it with agent_read; write to it again with agent_send.' }));
+    }
+    if (name === 'agent_send') {
+      const r = AgentSendInput.safeParse(args);
+      if (!r.success) return invalid(r.error);
+      const out = await backend.send(ctx, r.data);
+      return text(JSON.stringify({ ok: true, ...out }));
+    }
+    const r = AgentReadInput.safeParse(args);
+    if (!r.success) return invalid(r.error);
+    const view = await backend.read(ctx, { agentId: r.data.agentId, last: r.data.last ?? AGENT_READ_LAST_DEFAULT });
+    return text(formatAgentRead(view));
   }
 
   /** The two tools of an artifact retrieval (ADR 0014); main refuses any agent but the retrieval's own. */
