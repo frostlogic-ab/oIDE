@@ -747,6 +747,8 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     appDataDir: ctx.userDataDir,
     ...(platform.capturePage ? { render: platform.capturePage } : {}),
     ...(platform.captureArtifactPage ? { renderArtifact: platform.captureArtifactPage, artifactPage: (agentId: string, page?: string) => ownDesignPageUrl(ownDesignDeps, agentId, page) } : {}),
+    // Research agents open public pages (web_capture, ADR 0062): desktop only.
+    ...(platform.capturePublicPage ? { renderWeb: platform.capturePublicPage, isResearch: (agentId: string) => late.agents?.supervisor.spec(agentId)?.purpose === 'research' } : {}),
     // Pruning never drops a screenshot the agent's current review shows.
     keep: (agentId) => late.agents?.supervisor.get(agentId)?.review?.evidence?.map((e) => e.id) ?? [],
     // The outcome only: never the URL, the caption or the image.
@@ -941,6 +943,13 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
                   ownsDesign: (c: { agentId: string }) => ownDesign(ownDesignDeps, c.agentId) !== undefined,
                   captureArtifact: (c: { agentId: string }, input: { page?: string; width?: number; height?: number; fullPage?: boolean }, signal?: AbortSignal) => capture.captureArtifact(c.agentId, input, signal),
                   refusedArtifact: () => capture.refused('artifact'),
+                }
+              : {}),
+            ...(capture.webAvailable
+              ? {
+                  research: (c: { agentId: string }) => capture.mayCaptureWeb(c.agentId),
+                  captureWeb: (c: { agentId: string }, input: { url: string; width?: number; height?: number; fullPage?: boolean }, signal?: AbortSignal) => capture.captureWeb(c.agentId, input, signal),
+                  refusedWeb: () => capture.refused('web'),
                 }
               : {}),
           },

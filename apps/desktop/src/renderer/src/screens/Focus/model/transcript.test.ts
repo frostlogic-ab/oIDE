@@ -150,13 +150,14 @@ describe('helpers', () => {
   it('finds the evidence id of a finished capture (capture_page, artifact_capture), for every CLI naming', () => {
     const result = (content: string, isError = false) => ({ content, isError, seq: 2 });
     const ok = result('{"ok":true,"id":"ev-0123456789abcdef01234567","width":390}\n[image]');
-    for (const name of ['mcp__oide__artifact_capture', 'mcp_oide_artifact_capture', 'mcp__oide__capture_page', 'mcp_oide_capture_page']) expect(captureShotId({ name, result: ok }), name).toBe('ev-0123456789abcdef01234567');
+    for (const name of ['mcp__oide__artifact_capture', 'mcp_oide_artifact_capture', 'mcp__oide__capture_page', 'mcp_oide_capture_page', 'mcp__oide__web_capture', 'mcp_oide_web_capture']) expect(captureShotId({ name, result: ok }), name).toBe('ev-0123456789abcdef01234567');
     expect(captureShotId({ name: 'mcp__oide__artifact_capture', result: result(ok.content, true) })).toBeUndefined();
     expect(captureShotId({ name: 'mcp__oide__artifact_capture' })).toBeUndefined();
     expect(captureShotId({ name: 'mcp__other__artifact_capture', result: ok })).toBeUndefined();
     expect(captureShotId({ name: 'mcp__oide__artifact_capture', result: result('{"id":"ev-../../x"}') })).toBeUndefined();
     expect(toolLabel('mcp__oide__artifact_capture', {})).toBe('Capture the design');
     expect(toolLabel('mcp__oide__capture_page', { url: 'http://localhost:5173/' })).toBe('Capture http://localhost:5173/');
+    expect(toolLabel('mcp__oide__web_capture', { url: 'https://example.com/pricing' })).toBe('Open https://example.com/pricing');
   });
 
   it('finds the take a finished video_export_finish delivered, for every CLI naming', () => {

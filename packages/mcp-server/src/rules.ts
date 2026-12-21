@@ -45,6 +45,9 @@ export function suggestRule(toolName: string, input: unknown): string | undefine
     // Nor before each hand-over of a research (ADR 0056).
     case 'mcp__oide__research_handoff':
       return undefined;
+    // A research agent's web_capture (ADR 0062) asks per page in Manual and Plan: never "Always".
+    case 'mcp__oide__web_capture':
+      return undefined;
     // Allowing ExitPlanMode approves one plan: never approve every future plan in advance.
     case 'ExitPlanMode':
       return undefined;

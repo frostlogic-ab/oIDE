@@ -82,6 +82,60 @@ export function loopbackPageUrl(raw: string): { ok: true; url: URL } | { ok: fal
 }
 
 /**
+ * `web_capture` (research agents only, ADR 0062): a public web page rendered in a hidden window with a
+ * session of its own whose every connection goes through main's research proxy (research.md › The browser).
+ */
+export const WEB_CAPTURE_LIMITS = {
+  /** Longest URL `web_capture` takes. */
+  url: 2000,
+  /** Characters of the page title handed back. */
+  title: 300,
+  /** Characters of the visible text handed back (whitespace collapsed); the rest is cut with a note. */
+  text: 20_000,
+  /** Links handed back (text and absolute https href). */
+  links: 100,
+  /** Characters of one link's text. */
+  linkText: 200,
+  /** Time to load and settle one page. */
+  timeoutMs: 20_000,
+} as const;
+
+/** Host names that never name a public site: this computer and local-network suffixes. */
+const LOCAL_HOST_SUFFIXES = ['.localhost', '.local', '.internal', '.lan', '.home.arpa', '.localdomain'] as const;
+/** A DNS host name as the URL parser writes it (lower case, punycode): two labels at least, letters, digits and hyphens. */
+const DNS_HOST = /^(?!-)[a-z0-9-]{1,63}(?<!-)(\.(?!-)[a-z0-9-]{1,63}(?<!-))+$/;
+
+/**
+ * The URL `web_capture` may open, or why not: https only, on the default port, with no user name or
+ * password, on a DNS host name (no IP literal, no `localhost`, no single-label name, no `.local`,
+ * `.internal`, `.lan` or `.home.arpa`), at most WEB_CAPTURE_LIMITS.url characters. Checked in oIDE's
+ * MCP server, again in main, and on every navigation of the page. Where the name resolves to is the
+ * research proxy's check (it refuses any address that is not public).
+ */
+export function publicPageUrl(raw: string): { ok: true; url: URL } | { ok: false; reason: string } {
+  const refused = (why: string) => ({
+    ok: false as const,
+    reason: `${why} web_capture opens only public https pages by their host name, such as https://example.com/pricing (no port, user name or IP address, nothing on this computer or the local network).`,
+  });
+  const s = raw.trim();
+  if (!s || s.length > WEB_CAPTURE_LIMITS.url) return refused('The URL is empty or too long.');
+  let url: URL;
+  try {
+    url = new URL(s);
+  } catch {
+    return refused('This URL does not parse.');
+  }
+  if (url.protocol !== 'https:') return refused('This URL is not https.');
+  if (url.port !== '') return refused('This URL names a port.');
+  if (url.username || url.password) return refused('This URL carries a user name or password.');
+  const host = url.hostname.toLowerCase();
+  if (host.startsWith('[') || /^[0-9.]+$/.test(host) || /\.[0-9]+$/.test(host)) return refused('This URL names an IP address.');
+  if (host === 'localhost' || LOCAL_HOST_SUFFIXES.some((x) => host.endsWith(x))) return refused('This URL names this computer or the local network.');
+  if (!DNS_HOST.test(host)) return refused('This URL does not name a public host.');
+  return { ok: true, url };
+}
+
+/**
  * Whether a navigation or redirect of a capture stays where it started: same scheme, host and port
  * as the first URL. Anything else (another site, another port, `about:`, `data:`, `file:`) is cut off.
  */

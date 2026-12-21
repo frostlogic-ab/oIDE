@@ -104,10 +104,10 @@ export function clip(s: string, n = 120): string {
 }
 
 /** oIDE's screenshot tools (ADR 0041), as each CLI names them: their image is shown under the call. */
-const CAPTURE_TOOLS: ReadonlySet<string> = new Set(['mcp__oide__capture_page', 'mcp_oide_capture_page', 'mcp__oide__artifact_capture', 'mcp_oide_artifact_capture']);
+const CAPTURE_TOOLS: ReadonlySet<string> = new Set(['mcp__oide__capture_page', 'mcp_oide_capture_page', 'mcp__oide__artifact_capture', 'mcp_oide_artifact_capture', 'mcp__oide__web_capture', 'mcp_oide_web_capture']);
 
 /**
- * The evidence id of a finished screenshot call (capture_page, artifact_capture): its result's JSON
+ * The evidence id of a finished screenshot call (capture_page, artifact_capture, web_capture): its result's JSON
  * names it (`"id":"ev-…"`). Undefined for any other tool, a refused call or one still running.
  */
 export function captureShotId(call: Pick<ToolCall, 'name' | 'result'>): string | undefined {
@@ -198,6 +198,10 @@ export function toolLabel(name: string, input: unknown, max = 120): string {
     case 'mcp__oide__video_export_finish':
     case 'mcp_oide_video_export_finish':
       return 'Deliver a take';
+    // A research agent opens a public page in oIDE's research browser (ADR 0062).
+    case 'mcp__oide__web_capture':
+    case 'mcp_oide_web_capture':
+      return cut(`Open ${str(input, 'url') ?? 'a web page'}`);
     case 'mcp__oide__artifact_capture':
     case 'mcp_oide_artifact_capture': {
       const width = input && typeof input === 'object' ? (input as Record<string, unknown>).width : undefined;

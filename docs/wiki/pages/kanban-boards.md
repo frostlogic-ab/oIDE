@@ -879,6 +879,10 @@ columns (`StartTriageButton` in `BoardView.tsx`, wired in `BoardViewer.tsx`).
 - **The person still approves**: triage leaves every card where it was. A card is approved only when the
   person moves it into the queue ([Approval by a person](#approval-by-a-person)).
 
+E2E `apps/desktop/e2e/board-triage-proposed.spec.ts` (tools/fake-claude): with the plan column renamed Inbox and
+two cards in it, Start triage is under Inbox and no other column; a click opens the Agent panel on "Triage: 2
+proposed cards" and the button reads Triaging….
+
 Tests: `packages/protocol/src/board.test.ts`, `packages/store/test/artifacts-board.test.ts`,
 `packages/store/test/board-approvals.test.ts`, `packages/mcp-server/src/server.test.ts` (board tools),
 `test/security/board-access.test.ts` (agents cannot set sources), `test/security/board-approval.test.ts` (every forgery path),

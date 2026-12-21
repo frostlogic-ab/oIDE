@@ -64,6 +64,8 @@ export function summarizeTool(toolName: string, input: unknown): string {
       return oneLine(`Capture ${str(input, 'url') ?? 'a local page'}`);
     case 'mcp_oide_artifact_capture':
       return designCaptureSummary(input);
+    case 'mcp_oide_web_capture':
+      return oneLine(`Open ${str(input, 'url') ?? 'a web page'}`);
     case 'Bash':
     case 'PowerShell':
       return oneLine(`Run ${str(input, 'command') ?? 'a command'}`);
@@ -95,6 +97,9 @@ export function summarizeTool(toolName: string, input: unknown): string {
       return oneLine(`Capture ${str(input, 'url') ?? 'a local page'}`);
     case 'mcp__oide__artifact_capture':
       return designCaptureSummary(input);
+    // A research agent opens a public page (web_capture, ADR 0062): "Open https://example.com/pricing".
+    case 'mcp__oide__web_capture':
+      return oneLine(`Open ${str(input, 'url') ?? 'a web page'}`);
     case RESEARCH_HANDOFF_TOOL: {
       const to = ResearchHandoffTo.safeParse(str(input, 'to'));
       return to.success ? oneLine(researchHandoffSummary(to.data, str(input, 'title') ?? 'it')) : 'Hand the research over';

@@ -89,6 +89,45 @@ wrote, in a hidden window (`services/page-capture-window.ts`), treated as hostil
   scheme, and blocks navigation, redirects, `window.open`, webviews and the system browser. `agents.capture`
   serves a capture only from the named agent's own evidence folder (checked as PNG) for its transcript.
 
+## Research browser (public pages for research agents)
+
+[ADR 0062](../../adr/0062-research-agents-open-public-web-pages-in-a.md). `web_capture` opens a page of the open
+web for a research agent ([research](research.md#the-browser-web_capture)). The page is a stranger's code; the rule
+is the opposite of the capture window's: public pages only, nothing local reachable.
+
+- **Who:** listed and accepted only for a research agent on the desktop (`CaptureBackend.research(ctx)`, and main's
+  `PageCaptureService.mayCaptureWeb` checks `purpose: 'research'` again). Every other agent's call is refused.
+- **What:** `publicPageUrl` (`@oide/protocol`): https, the default port, no credentials, a DNS host name of two labels
+  at least (no IP literal, `localhost`, `.local`, `.internal`, `.lan`, `.home.arpa`, `.localdomain`), at most 2000
+  characters. Checked in the MCP server, in main, in `capturePublicPage`, on every top-level navigation and redirect
+  (`guardResearchContents`, and hardening.ts's `allowPublicPages`), and for every main-frame request
+  (`researchRequestAllowed`). Frames load over https only; subresources over https or wss, or `data:`/`blob:`.
+- **The window:** the same hidden window (`HIDDEN_PAGE_PREFERENCES`: `contextIsolation`, `sandbox`, no Node,
+  `webSecurity`, no preload, no devtools, no `<webview>`, no dialogs), `window.open`, webviews and the system
+  browser refused, no client certificate ever sent (`select-client-certificate` answered with none).
+- **The session:** `oide-research` (in memory, cache off), used by nothing else, wiped before and after every
+  capture; every permission denied, downloads cancelled, service workers refused, `CAPTURE_SANDBOX_CSP` added to
+  every page and frame. Its proxy is the research proxy with loopback **not** bypassed (`<-loopback>`), and WebRTC
+  is limited to proxied traffic (`disable_non_proxied_udp`). Nothing in the session routes around the proxy.
+- **The research proxy** (`security/research-proxy.ts`, `ResearchProxy`): a forward proxy in main on 127.0.0.1, a
+  random port. Only `CONNECT <host>:443`; a plain http request, another port or a malformed target is refused (403).
+  It resolves the host itself (`dns.lookup`, all addresses) and refuses unless **every** address is public
+  (`isPublicAddress`: not 0/8, 10/8, 100.64/10, 127/8, 169.254/16, 172.16/12, 192.168/16, documentation and
+  benchmarking ranges, multicast, reserved; IPv6 global unicast only, not documentation or Teredo; an IPv4-mapped,
+  NAT64 or 6to4 address judged by its IPv4 address). It connects to the very address it checked (no second
+  lookup, so no DNS rebinding), refuses everything while no web capture runs, and drops its tunnels when one ends.
+  It reaches only public addresses on 443, so another program on this computer gains nothing from finding it.
+- **Limits:** 20 seconds to load and settle, one capture at a time on the shared capture chain, 20 captures per
+  agent turn (shared with `capture_page` and `artifact_capture`). Text and links are read in an isolated world,
+  bounded, and cut by main (`cleanWebPage`). The tool output marks them as data between `<page>` tags; the page
+  cannot close that block (`</page>` in its text is blanked).
+- **Telemetry and logs:** `page_captured { source: 'web' }` with the outcome only; never a URL or a host.
+
+Tests: `apps/desktop/src/main/security/research-proxy.test.ts` (public address connected to as checked; loopback,
+10/8, metadata, `::1`, IPv4-mapped private and a mixed public/private name refused; port 80/8443 and plain http
+refused; nothing reaches the network), `packages/protocol/src/evidence.test.ts`,
+`apps/desktop/src/main/services/page-capture.test.ts`, `packages/mcp-server/src/server.test.ts`.
+
 ## Board sources (GitHub issues)
 
 Issues reach cards through the user's own `gh` (no token, no call to GitHub's API from oIDE;
