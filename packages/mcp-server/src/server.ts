@@ -6,7 +6,7 @@ import { isAbsolute, join } from 'node:path';
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { CallToolRequestSchema, ListResourcesRequestSchema, ListToolsRequestSchema, ReadResourceRequestSchema } from '@modelcontextprotocol/sdk/types.js';
-import { AGENT_START_LIMITS, AgentArtifactFileInput, answeredQuestionInput, ASK_USER_QUESTION_TOOL, cleanAgentTitle, ARTIFACT_FOLDER_LIMITS, ARTIFACT_LIMITS, ArtifactKind, ArtifactPath, boardForAgent, BoardOps, CARD_IMAGE_LIMITS, cardImageMime, cardImageProblem, cardImageRefs, EVIDENCE_LIMITS, isSafeArtifactPath, loopbackPageUrl, normalizeVerdict, PEER_MESSAGE_LIMITS, PermissionAnswer, PROPOSE_CARD_LIMITS, ProposeCardInput, RESEARCH_HANDOFF_LIMITS, RESEARCH_HANDOFF_TOOL, ResearchDocType, ResearchHandoffTo, REVIEW_LIMITS, ReviewVerdictInput, TRIAGE_CARD_NOTE_MAX, TriageCardInput, OideCommandsInput, OideInvokeInput, ORCHESTRATOR_PROMPT_TOOLS, PROMPT_OUTCOME_LINES, PromptAnswerInput, UI_OPEN_TOOL, UI_SCREENS, UI_SETTINGS_ANCHORS, UI_SETTINGS_SECTIONS, UiOpenInput, VIDEO_EXPORT_FINISH_TOOL, VIDEO_EXPORT_LIMITS, VideoExportFinish, type ArtifactMeta, type ArtifactUse, type CheckResult, type PermissionRequest } from '@oide/protocol';
+import { AGENT_START_LIMITS, AgentArtifactFileInput, answeredQuestionInput, ASK_USER_QUESTION_TOOL, cleanAgentTitle, ARTIFACT_FOLDER_LIMITS, ARTIFACT_LIMITS, ArtifactKind, ArtifactPath, boardForAgent, BoardOps, CARD_IMAGE_LIMITS, cardImageMime, cardImageProblem, cardImageRefs, EVIDENCE_LIMITS, isSafeArtifactPath, loopbackPageUrl, normalizeVerdict, PEER_MESSAGE_LIMITS, PermissionAnswer, PROPOSE_CARD_LIMITS, PROPOSED_TRIAGE_NO_VERDICT, ProposeCardInput, RESEARCH_HANDOFF_LIMITS, RESEARCH_HANDOFF_TOOL, ResearchDocType, ResearchHandoffTo, REVIEW_LIMITS, ReviewVerdictInput, TRIAGE_CARD_NOTE_MAX, TriageCardInput, OideCommandsInput, OideInvokeInput, ORCHESTRATOR_PROMPT_TOOLS, PROMPT_OUTCOME_LINES, PromptAnswerInput, UI_OPEN_TOOL, UI_SCREENS, UI_SETTINGS_ANCHORS, UI_SETTINGS_SECTIONS, UiOpenInput, VIDEO_EXPORT_FINISH_TOOL, VIDEO_EXPORT_LIMITS, VideoExportFinish, type ArtifactMeta, type ArtifactUse, type CheckResult, type PermissionRequest } from '@oide/protocol';
 import { z } from 'zod';
 import { AGENT_SECRET_ENV, LAUNCHER_FILE, LAUNCHER_SOURCE, expandKnownPlaceholders, expandPlaceholders, placeholders } from './launcher.js';
 import { artifactChangedMessage, ArtifactWriteConflict } from './conflict.js';
@@ -1134,7 +1134,7 @@ export class OideMcpServer {
             // Only for an agent started for a board card (kanban-boards.md › Found on the way).
             ...(this.proposalCard(agent) ? [TOOLS.propose_card] : []),
             // Only for a board's triage agent (ADR 0057): main decides.
-            ...(this.isTriageAgent(agent) ? [TOOLS.triage_card] : []),
+            ...(this.isTriageAgent(agent) && !this.proposedRound(agent) ? [TOOLS.triage_card] : []),
             ...(backend?.retrievalAddFiles && backend.isRetrievalAgent?.(agent.agentId) ? [TOOLS.artifact_retrieval_add_files, TOOLS.artifact_retrieval_finish] : []),
             ...(this.agentToolsFor(agent) ? [TOOLS.agents_start, TOOLS.agents_list] : []),
             // Ordinary agents in their own worktree (ADR 0049): main decides.
@@ -1521,12 +1521,24 @@ export class OideMcpServer {
     }
   }
 
+  /** A triage agent whose current round is proposed cards (main's record): no verdict tool. */
+  private proposedRound(agent: AgentEntry): boolean {
+    try {
+      return this.opts.artifacts?.triageScopeOf?.(agent.agentId) === 'proposed';
+    } catch (err) {
+      this.opts.log?.('artifacts.triageScopeOf threw', err);
+      return false;
+    }
+  }
+
   /**
    * `triage_card` (ADR 0057): the agent gives the card and its verdict; main checks the card is in its round
    * and still approved, and records it. The note is untrusted text: capped by the schema, plain text.
    */
   private async triageCard(agent: AgentEntry, args: unknown): Promise<ToolResult> {
     if (!this.isTriageAgent(agent)) return text(`${TOOLS.triage_card.name} is only for the triage agent oIDE started for a board. Do not call it.`, true);
+    // A proposed round: nothing in it is approved, so its verdicts are comments (main refuses it too).
+    if (this.proposedRound(agent)) return text(PROPOSED_TRIAGE_NO_VERDICT, true);
     const r = TriageCardInput.safeParse(args);
     if (!r.success) return text(`Invalid input: ${r.error.message}`, true);
     const out = await this.opts.artifacts!.triageCard!(this.ctx(agent), r.data);
