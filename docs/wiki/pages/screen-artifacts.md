@@ -1321,9 +1321,16 @@ own (`Research/ResearchRecord.tsx`; `isResearch(meta)`, `kindTabOf`, `kindLabelO
 - **Open view**: the meta line reads "Research record · v<n>". An `ArtifactHeaderStrip` (`ResearchStrip`) shows
   state from the record's live conversations (`artifactAgentOf`): "Researching… the record updates as the agent
   writes" (a pulsing green dot, `text-ink-2`) while one is on a turn; "The research agent has a question for you"
-  (`text-warn`) with **Answer** while one waits for an answer or a permission (it wins, and Answer selects that
-  conversation and shows the Agent panel); no strip otherwise. The strip sits under the header's first row, which
-  keeps its 56px. The doc editor, the Files panel (`sources.md`, `notes/…`), History and Compare are as for any doc.
+  (`text-warn`) with **Answer** while one waits for an answer or a permission (it wins); no strip otherwise. The
+  strip sits under the header's first row, which keeps its 56px. The doc editor, the Files panel (`sources.md`, `notes/…`), History and Compare are as for any doc.
+- **Answer** goes to the question, also when the Agent panel already shows it (`feedbackStore` `goToQuestion`, a
+  one-shot `question` ask with a new `seq` per click). It opens the panel, leaves another, a new or a past
+  conversation and History, and shows the asking conversation at its latest message, even if you had scrolled up.
+  The focus goes where the answer goes: the first control of a question form (nothing is picked); the prompt itself
+  for another permission or a plan, never one of its buttons, so a stray Enter approves nothing; the composer, its
+  draft kept, when the turn ended with a question in plain text (`has-question`). That place has an accent outline
+  for 2 s (`useGoToQuestion` in `AgentPanel.tsx`). Once handled the ask is cleared: hiding and showing the panel, or
+  reopening the record, does not move the focus again.
 - **Agent panel**: on a record the empty state says "Ask a follow-up or a new question about this research. When it
   is ready, ask what cards to create, or for a design or a doc." (in place of the doc's two lines), and both
   composers' placeholder is "A follow-up, or ask for cards, a design or a doc…". The new-conversation pickers offer
@@ -1332,9 +1339,11 @@ own (`Research/ResearchRecord.tsx`; `isResearch(meta)`, `kindTabOf`, `kindLabelO
 
 Tests: `model.test.ts` › "research records" (the filter, counts, labels, the cut question), `Artifacts.test.tsx` ›
 "Research records" (the badge and filter; the question and Started from, and none when that artifact is gone; the
-meta line, the strip's two states and Answer opening the Agent panel on that conversation, the first row's height;
+meta line, the strip's two states and Answer with the Agent panel hidden and open, the first row's height;
 the badge and strip contrast from the tokens), `AgentPanel.test.tsx` › "A research record" (the research empty state
-and placeholder, no Agent CLI, Antigravity, Codex or Bypass on a record; the usual ones on a plain doc).
+and placeholder, no Agent CLI, Antigravity, Codex or Bypass on a record; the usual ones on a plain doc) and "Answer on
+a research record's strip goes to the question" (each focus target, each thing it leaves, a second click, once only,
+the transcript's scroll).
 
 ### Boards (kanban, [ADR 0022](../../adr/0022-kanban-boards.md))
 

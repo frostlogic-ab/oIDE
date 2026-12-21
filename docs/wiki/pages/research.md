@@ -335,7 +335,8 @@ record is a doc with `research.question`, and the grid's Research tab lists it w
 version and their cards (compared with `artifacts.get`), also after a follow-up message, which adds a line under Next
 steps (v3). Plan cards… opens Plan with an agent with the record's context chip and `researchPlanGoal`; Start planning
 opens the board on its planning conversation. With `research-question` the header strip says the agent has a question,
-Answer opens the hidden Agent panel on it, and the answer lets the turn go on and write the record.
+Answer puts the focus on the question form's first control (nothing picked) with the Agent panel already open, and
+opens a hidden panel on it, and the answer lets the turn go on and write the record.
 
 Hand-over by the agent: `packages/mcp-server/src/server.test.ts` (`research_handoff`: listed only for a research
 agent; an ordinary, artifact, planning or reviewer agent gets an error and main sees nothing; a refused check asks
