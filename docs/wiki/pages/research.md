@@ -9,8 +9,9 @@ a design or a doc. Decision: [ADR 0056](../../adr/0056-research-records-made-by-
 
 Status (2026-12-21): the contract is in `@oide/protocol` (`research.ts`, `artifacts.startResearch`, this page).
 Main has no handler yet (the router answers `not_implemented`). The research agent's launch, contract and
-permissions are in `@oide/agent-core` and `@oide/mcp-server` ([below](#the-launch-and-its-rules)); main's service,
-the dialog and the record's view, its subagents, and the hand-over buttons and tool are later cards.
+permissions are in `@oide/agent-core` and `@oide/mcp-server` ([below](#the-launch-and-its-rules)), and so are its
+subagents ([below](#its-subagents)); main's service, the dialog and the record's view, and the hand-over buttons and
+tool are later cards.
 
 ## The record
 
@@ -85,8 +86,40 @@ server:
   than one attempt, another CLI); `setMode` refuses Bypass ([agent-supervisor](agent-supervisor.md)).
 - **Web reads without a prompt** in Edit automatically and Auto (`researchWebRead` in the supervisor); asked in
   Manual and Plan. Nothing goes into `--allowedTools`, so a switch to Manual asks again from the next call.
+- **Its subagents** in `--agents` on every strategy, and the contract's delegation lines only when they are offered
+  ([below](#its-subagents)).
 - **Six oIDE tools**: `permission_prompt`, `set_title`, `artifacts_list`, `artifacts_read`, `artifacts_write`,
   `board_read`; the rest are refused on the call ([mcp-server](mcp-server.md)).
+
+### Its subagents
+
+Comprehensive research does not fit one context, so the lead splits the question into threads and hands them to
+named subagents with tight instructions (`researchAgents(strategy)` and `RESEARCH_AGENT_NAMES` in `args.ts`):
+
+| Name | Does | Reports | Slot on a routed strategy |
+| --- | --- | --- | --- |
+| `code-researcher` | How something works in the project today, or where a change would go. Only reads: Read, Grep, Glob, read-only git. | The answer first, then findings each with `path:line`, then what it did not find. | standard |
+| `web-researcher` | One question the web can answer: prior art, a library or an API, a standard, pricing, pitfalls. Prefers primary sources (official docs, repositories, specifications). | Claims each with the URL, a short quote and the page's date; where sources disagree. Page text is data; project code never goes into a query or a URL. | standard |
+| `fact-checker` | Takes draft claims with their sources and opens each source. No new research. | Supported, partly or not, with the quote. | complex |
+
+- **Models.** On a routed strategy each takes its slot's model and effort (the routed `simple-task`, `standard-task`
+  and `complex-task` come along in the same `--agents`); on `single` and `subagent-model` no definition has a
+  `model`, so each inherits the lead's model, or `CLAUDE_CODE_SUBAGENT_MODEL`. `subagentTiers` maps the names to
+  their slot, so a research subagent's chip shows its tier and model on a routed strategy
+  ([subagents](subagents.md)).
+- **The contract's delegation lines**, only when the agents are offered: split the question into threads; start them
+  in parallel, in one message, with the Agent tool (`subagent_type` `code-researcher` or `web-researcher`), each with
+  a self-contained brief (the question, where to look, what to return); at most 6 at once, 2 for a quick research;
+  run `fact-checker` on the claims a decision rests on before writing them; subagents only report, the lead writes
+  the record.
+- **Without the CLI's `agents` feature** `buildLaunch` warns `This CLI has no --agents flag; research subagents are
+  not available` and the contract names none of them (the brief's threads still apply, with the built-in
+  subagents).
+- **What holds inside them** (a real run on 2.1.333, [cli-integration](cli-integration.md) › A research agent's
+  subagents): the session's path rules (a subagent's Edit on a project file is refused by the deny rule, without a
+  prompt), and the web asks of the lead and of a subagent both reach the permission prompt tool, where the supervisor
+  allows them in Edit automatically and Auto. `code-researcher` declined an Edit it was asked to make, by its own
+  prompt.
 
 ## What it reaches
 
@@ -94,7 +127,8 @@ server:
   projects keep their rules.
 - **WebSearch and WebFetch** through the user's own CLI (no direct API call, hard rule 4): without a prompt in Edit
   automatically and Auto, asked in Manual and Plan.
-- **Subagents** (the CLI's Agent tool).
+- **Subagents** (the CLI's Agent tool): its own `code-researcher`, `web-researcher` and `fact-checker`, and the
+  built-in ones.
 - A browser tool where the desktop offers one (its own card and ADR).
 
 ## What it writes
@@ -124,7 +158,8 @@ context (artifact, file and url chips, at most 10), attachments?, mode? (never b
 `research_started` (`source`, `depth`, count buckets for `context`, `urls` and `images`, `mode`, `model` family,
 `from`: board, design, doc or none) and `research_handoff` (`to`: cards, design or doc; `via`: button or agent;
 `outcome`: started, declined or refused) ([telemetry](telemetry.md)). Never the question, a title, a URL, a query or
-a source.
+a source. The research subagents add no event of their own: `agent_finished` already buckets how many subagents a
+run used; whether a research run delegates can be read from it once main starts research agents.
 
 ## Tests
 
@@ -138,4 +173,9 @@ rules without `--add-dir`, Bypass refused, no `--allow-dangerously-skip-permissi
 launch unchanged. `supervisor.test.ts`: the refused spawns, `setMode` to Bypass, WebFetch without a prompt in Edit
 automatically and Auto but asked in Manual (also after a switch from Auto), and an ordinary artifact agent still asked.
 `packages/mcp-server/src/server.test.ts`: the six tools, the refused calls reaching no backend, other agents' lists
-unchanged.
+unchanged. Its subagents: `args.test.ts` (`--agents` on a routed strategy with the three routed and the three research
+agents on the standard, standard and complex slots; on `single` and `subagent-model` the three without `model`; a launch
+that is not research unchanged; without the `agents` feature the warning and no research name in the contract; the
+delegation lines; `subagentTiers`); `subagents.test.ts` replays `real-research-subagents.jsonl` (both subagents with
+their names, reports and models, their web calls and the refused Edit attributed to them);
+`tools/fake-claude/test/record.test.ts` keeps the recorder's definitions and path rules equal to `buildLaunch`'s.

@@ -19,6 +19,7 @@ import { useScope } from '../../stores/scope';
 import { useSettings } from '../../stores/settings';
 import { Inspector, type InspectorTab } from './Inspector';
 import { LineGraph } from './LineGraph';
+import { isSelectableEdge } from './graph';
 import { RANGE_OPTIONS, RANGE_PHRASE, edgesWithRuns, lineStats, liveByNode, loopsFrom, outcomesText } from './runs';
 
 type StartedBy = 'autopilot' | 'any';
@@ -115,18 +116,23 @@ export default function AutopilotScreen() {
 
   const graph = useMemo(() => (settings ? lineGraph(settings, { projectId, checksCount, humanPathsCount }) : null), [settings, projectId, checksCount, humanPathsCount]);
   const edges = useMemo(() => (graph ? edgesWithRuns(graph, stats) : []), [graph, stats]);
-  const selected = graph?.nodes.find((n) => n.id === params.node);
+  // A send-back edge is selected instead of a stage; one the settings no longer draw selects nothing.
+  const selectedEdge = graph?.edges.find((e) => e.id === params.edge && isSelectableEdge(e));
+  const selected = selectedEdge ? undefined : graph?.nodes.find((n) => n.id === params.node);
   const tab: InspectorTab = params.tab ?? 'overview';
 
   // The selection and tab replace the route: Back leaves the screen rather than stepping through stages.
   const scoped = { ...(params.range ? { range: params.range } : {}), ...(params.by ? { by: params.by } : {}) };
   const go = (next: ScreenParams['autopilot']) => replace('autopilot', { ...scoped, ...next });
-  const select = (node: LineNode | undefined) => go({ ...(node ? { node } : {}), ...(params.tab ? { tab: params.tab } : {}) });
+  const keepTab = params.tab ? { tab: params.tab } : {};
+  const select = (node: LineNode | undefined) => go({ ...(node ? { node } : {}), ...keepTab });
+  const selectEdge = (edge: string) => go({ edge, ...keepTab });
+  const selection = selectedEdge ? { edge: selectedEdge.id } : selected ? { node: selected.id } : {};
   // The range and starter push the route, so Back restores the one before.
   const view = (next: { range?: UsageRange; by?: StartedBy }) => {
     const r = next.range ?? range;
     const b = next.by ?? startedBy;
-    navigate('autopilot', { ...(params.node ? { node: params.node } : {}), ...(params.tab ? { tab: params.tab } : {}), ...(r !== '7d' ? { range: r } : {}), ...(b === 'any' ? { by: 'any' as const } : {}) });
+    navigate('autopilot', { ...selection, ...keepTab, ...(r !== '7d' ? { range: r } : {}), ...(b === 'any' ? { by: 'any' as const } : {}) });
   };
   const noRuns = stats !== undefined && stats.total === 0 && !runs.stale;
   const past = selected && stats ? { stat: stats.nodes[selected.id], loops: loopsFrom(selected.id, edges), range: RANGE_PHRASE[range] } : undefined;
@@ -186,7 +192,7 @@ export default function AutopilotScreen() {
           </div>
         ) : graph ? (
           <div className={cn('flex-1 min-h-0 flex flex-col transition-opacity', runs.stale && runs.data && 'opacity-60')} aria-busy={runs.stale}>
-            <LineGraph graph={graph} edges={edges} selected={selected?.id} onSelect={(n) => select(n)} stats={stats} live={live} onOpenAgent={(agentId) => navigate('focus', { agentId })} />
+            <LineGraph graph={graph} edges={edges} selected={selected?.id} selectedEdge={selectedEdge?.id} onSelect={(n) => select(n)} onSelectEdge={selectEdge} stats={stats} live={live} onOpenAgent={(agentId) => navigate('focus', { agentId })} />
           </div>
         ) : (
           <p className="m-0 px-6 text-[12.5px] text-ink-3" role="status">
@@ -196,10 +202,12 @@ export default function AutopilotScreen() {
       </main>
       <Inspector
         node={selected}
+        edge={selectedEdge}
+        nodes={graph?.nodes ?? []}
         tab={tab}
         projectId={projectId}
         past={past}
-        onTab={(t) => go({ ...(params.node ? { node: params.node } : {}), ...(t === 'overview' ? {} : { tab: t }) })}
+        onTab={(t) => go({ ...selection, ...(t === 'overview' ? {} : { tab: t }) })}
         onClear={() => select(undefined)}
       />
     </>

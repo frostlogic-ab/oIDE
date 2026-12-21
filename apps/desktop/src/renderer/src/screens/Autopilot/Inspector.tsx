@@ -1,10 +1,11 @@
-import type { LineGraphNode, LineNode } from '@oide/protocol';
+import type { LineGraphEdge, LineGraphNode, LineNode } from '@oide/protocol';
 import { Button, Icon, IconButton, Tabs, tabPanelProps } from '@oide/ui';
 import { ResizableAside } from '../../components/ResizableAside';
 import { PANELS } from '../../lib/panels';
 import { navigate, type ScreenParams } from '../../stores/router';
 import { flowDuration, plural } from '../../lib/format';
-import { LINE_DESCRIPTIONS, LINE_ICONS, LINE_SETTINGS, type SettingsTarget } from './graph';
+import { LINE_DESCRIPTIONS, LINE_ICONS, LINE_SETTINGS, SEND_BACK_SETTINGS, edgeSentence, type SettingsTarget } from './graph';
+import { LINE_SETTING_NODES, LineSettings } from './LineSettings';
 import { LINE_MILESTONES, shareText, type NodeStat } from './runs';
 
 /** The selected stage's past runs in the range: its numbers and the loops that leave it. */
@@ -38,6 +39,8 @@ export function openSettings(target: SettingsTarget, projectId: string | undefin
  */
 export function Inspector({
   node,
+  edge,
+  nodes = [],
   tab,
   projectId,
   past,
@@ -45,6 +48,10 @@ export function Inspector({
   onClear,
 }: {
   node: LineGraphNode | undefined;
+  /** A selected send-back edge, instead of a stage. */
+  edge?: LineGraphEdge | undefined;
+  /** The line's stages, for the edge's sentence. */
+  nodes?: readonly LineGraphNode[];
   tab: InspectorTab;
   projectId: string | undefined;
   past?: PastRuns | undefined;
@@ -70,6 +77,8 @@ export function Inspector({
           <p className="m-0 text-[12.5px] text-ink-3 leading-normal">
             Past runs will show here: how many cards went through {node ? node.title : 'each stage'}, how long they stayed, and which were sent back.
           </p>
+        ) : edge ? (
+          <EdgeOverview edge={edge} nodes={nodes} projectId={projectId} onClear={onClear} />
         ) : node ? (
           <NodeOverview node={node} projectId={projectId} past={past} onClear={onClear} />
         ) : (
@@ -116,16 +125,19 @@ function NodeOverview({ node, projectId, past, onClear }: { node: LineGraphNode;
 
       {past && <PastRunsBlock node={node} past={past} />}
 
-      {node.chips.length > 0 && (
+      {(node.chips.length > 0 || LINE_SETTING_NODES.has(node.id)) && (
         <>
           <h3 className={SECTION_LABEL}>Settings</h3>
-          <ul className="m-0 p-0 list-none flex flex-wrap gap-1.5">
-            {node.chips.map((c) => (
-              <li key={c} className="px-2 py-[3px] rounded-[6px] bg-selected text-[12px] text-ink-2">
-                {c}
-              </li>
-            ))}
-          </ul>
+          {node.chips.length > 0 && (
+            <ul className="m-0 p-0 list-none flex flex-wrap gap-1.5" aria-label={`${node.title} settings`}>
+              {node.chips.map((c) => (
+                <li key={c} className="px-2 py-[3px] rounded-[6px] bg-selected text-[12px] text-ink-2">
+                  {c}
+                </li>
+              ))}
+            </ul>
+          )}
+          {LINE_SETTING_NODES.has(node.id) && <LineSettings part={node.id as 'dispatch' | 'build' | 'checks' | 'review' | 'landing'} />}
         </>
       )}
 
@@ -139,8 +151,46 @@ function NodeOverview({ node, projectId, past, onClear }: { node: LineGraphNode;
               The project’s checks
             </Button>
           )}
+          {node.id === 'landing' && projectId && (
+            <Button size={28} variant="ghost" onClick={() => openSettings({ section: 'projects', anchor: 'landing', withProject: true }, projectId)}>
+              The project’s landing
+            </Button>
+          )}
+          {node.id === 'build' && (
+            <Button size={28} variant="ghost" onClick={() => navigate('settings', { section: 'tech' })}>
+              Techniques
+            </Button>
+          )}
         </div>
       )}
+    </>
+  );
+}
+
+/** A send-back edge: the gate sends failures back to the builder, at most so many rounds in a row. */
+function EdgeOverview({ edge, nodes, projectId, onClear }: { edge: LineGraphEdge; nodes: readonly LineGraphNode[]; projectId: string | undefined; onClear: () => void }) {
+  const from = nodes.find((n) => n.id === edge.from)?.title ?? edge.from;
+  const to = nodes.find((n) => n.id === edge.to)?.title ?? edge.to;
+  return (
+    <>
+      <div className="flex items-center gap-2">
+        <Icon name="arrow-up" size={16} className="text-ink-3" />
+        <h2 className="m-0 text-[15px] font-semibold text-ink flex-1 min-w-0 truncate">
+          {from} sends back to {to}
+        </h2>
+        <IconButton icon="close" aria-label="Show the introduction" onClick={onClear} />
+      </div>
+      <p className="m-0 text-[12.5px] text-ink-2 leading-normal">
+        {edgeSentence(edge, nodes)}. When {from.toLowerCase()} fails, oIDE sends the failures back to the builder, which fixes them and submits again. After the last round
+        the work is handed to you under Needs you. The same limit holds for every send-back from the gate.
+      </p>
+      <h3 className={SECTION_LABEL}>Settings</h3>
+      <LineSettings part="send_back" />
+      <div className="flex flex-wrap gap-2 mt-1">
+        <Button size={28} variant="secondary" onClick={() => openSettings(SEND_BACK_SETTINGS, projectId)}>
+          Open in Settings
+        </Button>
+      </div>
     </>
   );
 }
