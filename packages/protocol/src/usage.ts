@@ -58,8 +58,11 @@ export type UsageStatsDay = z.infer<typeof UsageStatsDay>;
  *   the review's end without one (a fallback review included). Cancelled reviews are not written.
  * - `asked`: it left `needs-permission` or `has-question`; `value` is the milliseconds it waited for a person's answer.
  *   Waits are timed in memory (one cut short by a restart is not written) and only from one second up.
+ * - `sent_back`: the verification gate sent the work back to the agent and the send was delivered; `value` says which
+ *   step did: 0 = the checks, 1 = the reviewer, 2 = merge conflicts with main (a gated conflicts round). A failed send
+ *   writes nothing. The `gate_*` value keeps the total rounds; this splits them.
  */
-export const FLOW_EVENT_KINDS = ['started', 'submitted', 'gate_verified', 'gate_needs_person', 'gate_failed', 'feedback_sent', 'pr_opened', 'merged', 'discarded', 'archived', 'card_approved', 'card_started', 'checks_flaky', 'budget_hit', 'not_branch', 'setup', 'checks_done', 'gate_batch', 'slot_wait', 'review_done', 'asked'] as const;
+export const FLOW_EVENT_KINDS = ['started', 'submitted', 'gate_verified', 'gate_needs_person', 'gate_failed', 'feedback_sent', 'pr_opened', 'merged', 'discarded', 'archived', 'card_approved', 'card_started', 'checks_flaky', 'budget_hit', 'not_branch', 'setup', 'checks_done', 'gate_batch', 'slot_wait', 'review_done', 'asked', 'sent_back'] as const;
 export const FlowEventKind = z.enum(FLOW_EVENT_KINDS);
 export type FlowEventKind = z.infer<typeof FlowEventKind>;
 

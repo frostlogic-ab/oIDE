@@ -171,6 +171,12 @@ Main writes `flow_events` ([storage](storage.md)) where it already reacts; only 
 
   `usage.stats` returns, overall and per project, the count, the median and the total of each in the range
   (`slotWaitMs`, `reviewMs`, `askedMs`: `{ n, medianMs, totalMs }`, absent when none).
+- `sent_back` (migration 18): the verification gate sent the work back to the agent and the send was delivered;
+  `value` says which step did: 0 the checks (`sendBack`), 1 the reviewer (`sendBackReview`), 2 merge conflicts with
+  main as a gated round (`fixing: 'conflicts'`: the pre-flight, or `conflictRound`). `VerificationService` calls its
+  `onSentBack(agentId, from)` option once the send went through (a send that throws undoes the round and writes
+  nothing); core wires it to `AgentsService.noteFlow`, so reviewers and artifact agents stay out. The `gate_*` value
+  keeps the total rounds; these split them per step, for the Autopilot screen's loops. Usage › Flow ignores the kind.
 
 Agents from before migration 6 have no trail; a merge without a `started` has no lead or working time.
 **Local only**: no telemetry event carries any of these numbers; the `/usage` page view is all that is sent.
