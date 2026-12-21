@@ -52,4 +52,10 @@ export const ORCHESTRATOR_EVENTS = {
       'Does the orchestrator show people what they ask to see (a screen, an artifact, a card, an agent or Settings), and how often is it refused (an unknown id) or finds no open window? One per ui_open call; the target kind and outcome only, never an id.',
     props: z.object({ target: UiOpenTargetValue, outcome: UiOpenOutcome }),
   }),
+  orchestrator_panel: def({
+    from: 'renderer',
+    question:
+      "Do people use the orchestrator's top bar button: open its panel, pin it as a sidebar, stop a turn from it, follow an action line to what it touched, or hold it to talk? One per action; never the transcript, the request or what the line links to.",
+    props: z.object({ action: z.enum(['open', 'pin', 'unpin', 'stop', 'link', 'push-to-talk']) }),
+  }),
 } as const;

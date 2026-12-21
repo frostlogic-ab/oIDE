@@ -1,0 +1,241 @@
+/**
+ * The orchestrator's panel (ADR 0059, wiki orchestrator.md › The top bar button): opened by its top bar button, under
+ * the button or pinned as a right sidebar over every screen.
+ *
+ * - The transcript: the person's lines, its replies, and each oIDE action as one short line linking to what it touched
+ *   (routed as `ui_open` routes, `openUiRequest`).
+ * - A text box: the first message starts it when it is off (main's `orchestrator.send`).
+ * - Stop interrupts the running turn, as does Esc twice.
+ * - Show me / In the background: drive or background for the next request only.
+ */
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import { Button, Icon, IconButton, SegmentedControl, Spinner, cn } from '@oide/ui';
+import type { OrchestratorPresentation, OrchestratorState, UiOpenRequest } from '@oide/protocol';
+import { conversationArtifact, useAgentHistory, useAgents } from '../../stores/agents';
+import { orchestratorAgentId, orchestratorBusy, useOrchestrator } from '../../stores/orchestrator';
+import { openUiRequest } from '../../lib/uiOpen';
+import { trackOrchestratorPanel } from '../../lib/telemetry';
+import { transcriptLines, type TranscriptLine } from './transcript';
+
+/** Two Esc presses this close together stop the turn (the CLI's own Esc twice). */
+const ESC_TWICE_MS = 800;
+/** Events of its transcript loaded when the panel opens (newest). */
+const HISTORY_LIMIT = 300;
+
+const STATE_LABEL: Record<OrchestratorState, string> = {
+  off: 'Off',
+  starting: 'Starting',
+  idle: 'Ready',
+  working: 'Working',
+  paused: 'Paused: you took the window',
+  'needs-you': 'Waits for you',
+  error: 'Stopped after an error',
+};
+
+const EMPTY: never[] = [];
+
+/** Open what an action line names. An agent of an artifact opens in its artifact's Agent panel, as `ui_open` does. */
+function openLine(open: UiOpenRequest): void {
+  trackOrchestratorPanel('link');
+  if (open.to === 'agent' && !open.artifactId) {
+    const artifactId = conversationArtifact(useAgents.getState().byId[open.agentId]);
+    openUiRequest(artifactId ? { ...open, artifactId } : open);
+    return;
+  }
+  openUiRequest(open);
+}
+
+export function OrchestratorPanel({ variant }: { variant: 'popover' | 'sidebar' }) {
+  const status = useOrchestrator((s) => s.status);
+  const next = useOrchestrator((s) => s.nextPresentation);
+  const agentId = useAgents((s) => orchestratorAgentId(status, s.byId, s.order));
+  useAgentHistory(agentId, HISTORY_LIMIT);
+  const events = useAgents((s) => (agentId ? (s.events[agentId] ?? EMPTY) : EMPTY));
+  const lines = useMemo(() => transcriptLines(events), [events]);
+  const busy = orchestratorBusy(status);
+  const state = status?.state ?? 'off';
+  const presentation: OrchestratorPresentation = next ?? status?.presentation ?? 'drive';
+
+  const [draft, setDraft] = useState('');
+  const [sending, setSending] = useState(false);
+  const lastEsc = useRef(0);
+  const listRef = useRef<HTMLOListElement>(null);
+  const inputRef = useRef<HTMLTextAreaElement>(null);
+
+  useEffect(() => {
+    if (variant === 'popover') inputRef.current?.focus();
+  }, [variant]);
+
+  // Follow the newest line.
+  useLayoutEffect(() => {
+    const el = listRef.current;
+    if (el) el.scrollTop = el.scrollHeight;
+  }, [lines.length]);
+
+  const send = async () => {
+    if (sending || !draft.trim()) return;
+    setSending(true);
+    const ok = await useOrchestrator.getState().send(draft);
+    setSending(false);
+    if (ok) setDraft('');
+  };
+
+  const onKeyDown = (e: KeyboardEvent<HTMLElement>) => {
+    if (e.key !== 'Escape') return;
+    const now = Date.now();
+    if (busy) {
+      e.preventDefault();
+      e.stopPropagation();
+      if (now - lastEsc.current < ESC_TWICE_MS) {
+        lastEsc.current = 0;
+        void useOrchestrator.getState().stop();
+      } else lastEsc.current = now;
+      return;
+    }
+    if (variant === 'popover') {
+      e.stopPropagation();
+      useOrchestrator.getState().closePanel();
+    }
+  };
+
+  return (
+    <section
+      role={variant === 'popover' ? 'dialog' : 'complementary'}
+      aria-label="Orchestrator"
+      onKeyDown={onKeyDown}
+      className={cn(
+        'flex flex-col min-h-0 bg-panel text-ink',
+        variant === 'popover'
+          ? 'absolute right-0 top-[calc(100%+8px)] z-50 w-[400px] h-[min(560px,calc(100vh-110px))] rounded-[10px] border border-line-3 shadow-dialog'
+          : 'w-[380px] shrink-0 border-l border-line',
+      )}
+    >
+      <header className="h-11 shrink-0 flex items-center gap-2 px-3 border-b border-line">
+        <Icon name="orchestrator" className="text-accent" />
+        <h2 className="text-[13px] font-semibold">Orchestrator</h2>
+        <span className="text-[12px] text-ink-3 truncate" aria-live="polite">
+          {STATE_LABEL[state]}
+        </span>
+        <span className="flex-1" />
+        <IconButton
+          icon="pin"
+          aria-label={variant === 'sidebar' ? 'Unpin the orchestrator sidebar' : 'Pin as a sidebar'}
+          aria-pressed={variant === 'sidebar'}
+          title={variant === 'sidebar' ? 'Unpin' : 'Pin as a sidebar'}
+          className={variant === 'sidebar' ? 'text-accent' : undefined}
+          onClick={() => useOrchestrator.getState().setPinned(variant !== 'sidebar')}
+        />
+        <IconButton icon="close" aria-label="Close the orchestrator panel" title="Close" onClick={() => useOrchestrator.getState().closePanel()} />
+      </header>
+
+      <ol ref={listRef} aria-label="Orchestrator transcript" className="flex-1 min-h-0 overflow-y-auto px-3 py-3 flex flex-col gap-2.5">
+        {lines.length === 0 ? (
+          <li className="m-auto max-w-[300px] text-center text-[12.5px] text-ink-3 leading-normal">
+            {state === 'off'
+              ? 'Ask for something, such as "Create a design for this brief". Your first message starts the orchestrator.'
+              : 'Ask for something, such as "Create a design for this brief".'}
+          </li>
+        ) : (
+          lines.map((l) => <Line key={l.key} line={l} />)
+        )}
+        {busy && (
+          <li className="flex items-center gap-2 text-[12px] text-ink-3">
+            <Spinner size={12} label="" aria-hidden /> {state === 'starting' ? 'Starting…' : state === 'needs-you' ? 'Waiting for your answer…' : 'Working…'}
+          </li>
+        )}
+      </ol>
+
+      <div className="shrink-0 border-t border-line p-3 flex flex-col gap-2">
+        <div className="flex items-center gap-2">
+          <SegmentedControl
+            label="Next request"
+            variant="inset"
+            options={[
+              { value: 'drive', label: 'Show me' },
+              { value: 'background', label: 'In the background' },
+            ]}
+            value={presentation}
+            onChange={(p) => useOrchestrator.getState().setNextPresentation(p === status?.presentation ? null : p)}
+          />
+          <span className="flex-1" />
+          {busy && (
+            <Button size={28} variant="danger" onClick={() => void useOrchestrator.getState().stop()} title="Stop the orchestrator's turn (Esc twice)">
+              <Icon name="stop" size={14} /> Stop
+            </Button>
+          )}
+        </div>
+        <div className="flex items-end gap-2">
+          <textarea
+            ref={inputRef}
+            value={draft}
+            rows={2}
+            aria-label="Message the orchestrator"
+            placeholder={state === 'off' ? 'Type to start the orchestrator…' : 'Ask the orchestrator…'}
+            onChange={(e) => setDraft(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+                e.preventDefault();
+                void send();
+              }
+            }}
+            className="flex-1 min-w-0 resize-none rounded-md bg-card border border-line-2 px-2.5 py-2 text-[13px] text-ink placeholder:text-ink-4 focus:border-accent outline-none"
+          />
+          <IconButton icon="arrow-up" variant="accent" size={32} aria-label="Send" title="Send (Enter)" disabled={sending || !draft.trim()} onClick={() => void send()} />
+        </div>
+      </div>
+    </section>
+  );
+}
+
+function Line({ line }: { line: TranscriptLine }) {
+  switch (line.kind) {
+    case 'person':
+      return (
+        <li className="self-end max-w-[85%] rounded-[10px] rounded-br-sm bg-selected px-3 py-2 text-[13px] text-ink whitespace-pre-wrap break-words">
+          <span className="sr-only">You: </span>
+          {line.text}
+        </li>
+      );
+    case 'reply':
+      return (
+        <li className="self-start max-w-[92%] text-[13px] text-ink-2 leading-normal whitespace-pre-wrap break-words">
+          <span className="sr-only">Orchestrator: </span>
+          {line.text}
+        </li>
+      );
+    case 'action': {
+      const body = (
+        <>
+          {line.state === 'failed' && 'Could not: '}
+          {line.verb}
+          {line.name && (
+            <>
+              {' '}
+              <em className="not-italic font-medium text-ink">{line.name}</em>
+            </>
+          )}
+          {line.rest && ` ${line.rest}`}
+          {line.state === 'pending' && '…'}
+        </>
+      );
+      return (
+        <li className={cn('flex items-center gap-1.5 text-[12px]', line.state === 'failed' ? 'text-bad' : 'text-ink-3')}>
+          {line.state === 'pending' ? (
+            <span aria-hidden="true" className="size-3 flex items-center justify-center">
+              <span className="size-1.5 rounded-full bg-ink-3 motion-safe:animate-orch-pulse" />
+            </span>
+          ) : (
+            <Icon name={line.state === 'failed' ? 'alert-circle' : 'check'} size={12} className={line.state === 'done' ? 'text-ok' : undefined} />
+          )}
+          {line.open ? (
+            <button type="button" onClick={() => openLine(line.open!)} className="text-left text-link hover:underline">
+              {body}
+            </button>
+          ) : (
+            <span>{body}</span>
+          )}
+        </li>
+      );
+    }
+  }
+}

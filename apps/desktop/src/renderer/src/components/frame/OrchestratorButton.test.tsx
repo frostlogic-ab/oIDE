@@ -1,0 +1,221 @@
+// @vitest-environment jsdom
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { AgentEvent, OideBridge, OrchestratorStatus } from '@oide/protocol';
+import { installFallbackBridge } from '../../lib/bridge';
+import { agents } from '../../lib/mock/fixtures';
+import { SCREENS } from '../../screens/registry';
+import { useAgents } from '../../stores/agents';
+import { useOrchestrator, type OrchestratorLook } from '../../stores/orchestrator';
+import { useRouter, type ScreenId } from '../../stores/router';
+import { OrchestratorPanel } from '../orchestrator/OrchestratorPanel';
+import { Header } from './Header';
+import { OrchestratorButton, PUSH_TO_TALK_HOLD_MS } from './OrchestratorButton';
+
+const ORCH = 'orch-1';
+
+const invoke = vi.fn(async (command: string, _input?: unknown): Promise<unknown> => {
+  if (command === 'orchestrator.send') return { ok: true };
+  if (command === 'orchestrator.status') return status('starting');
+  if (command === 'agents.events') return [];
+  throw new Error(`[not_implemented] ${command}`);
+});
+installFallbackBridge({ invoke: invoke as unknown as OideBridge['invoke'], on: () => () => {}, platform: 'win32' });
+
+function status(state: OrchestratorStatus['state'], agentId?: string): OrchestratorStatus {
+  return {
+    state,
+    ...(agentId ? { agentId } : {}),
+    voiceMode: 'local',
+    presentation: 'drive',
+    realtimeKeys: { 'openai-realtime': false, 'gemini-live': false },
+  };
+}
+
+let seq = 0;
+function ev<T extends AgentEvent['type']>(type: T, fields: Omit<Extract<AgentEvent, { type: T }>, 'agentId' | 'seq' | 'ts' | 'type'>): AgentEvent {
+  return { agentId: ORCH, seq: seq++, ts: 0, type, ...fields } as unknown as AgentEvent;
+}
+
+function seedOrchestrator(events: AgentEvent[]) {
+  const a = { ...structuredClone(agents[0]!), id: ORCH, title: 'Orchestrator', kind: 'orchestrator' as const };
+  useAgents.setState({ byId: { [ORCH]: a }, order: [ORCH], events: { [ORCH]: events }, loaded: true });
+}
+
+function button(): HTMLElement {
+  return screen.getByRole('button', { name: /^orchestrator,/i });
+}
+
+beforeEach(() => {
+  invoke.mockClear();
+  seq = 0;
+  useOrchestrator.setState({ status: status('off'), panel: 'closed', voice: null, level: 0, confirms: [], drove: false, nextPresentation: null });
+  useAgents.setState({ byId: {}, order: [], events: {}, loaded: true });
+  useRouter.setState({ route: { screen: 'wall', params: {} }, back: [], forward: [] });
+});
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+});
+
+describe('Orchestrator top bar button', () => {
+  it('is in the header on every screen', () => {
+    for (const id of Object.keys(SCREENS) as ScreenId[]) {
+      render(<Header def={SCREENS[id]} />);
+      const header = document.querySelector('header')!;
+      expect(within(header).getByRole('button', { name: /^orchestrator,/i }), id).toBeTruthy();
+      cleanup();
+    }
+  });
+
+  const looks: Array<[OrchestratorLook, Partial<ReturnType<typeof useOrchestrator.getState>>]> = [
+    ['off', {}],
+    ['idle', { status: status('idle') }],
+    ['listening', { status: status('idle'), voice: 'listening', level: 0.5 }],
+    ['thinking', { status: status('working') }],
+    ['speaking', { status: status('idle'), voice: 'speaking' }],
+    ['driving', { status: status('working'), drove: true }],
+    ['paused', { status: status('paused') }],
+    ['confirm', { status: status('working'), confirms: ['c1'] }],
+    ['error', { status: status('error') }],
+  ];
+  it.each(looks)('renders the %s state', (look, state) => {
+    useOrchestrator.setState(state);
+    render(<OrchestratorButton />);
+    const b = button();
+    expect(b.dataset.look).toBe(look);
+    expect(!!screen.queryByTestId('orchestrator-wave')).toBe(look === 'speaking');
+    expect(!!screen.queryByTestId('orchestrator-badge')).toBe(look === 'confirm' || look === 'error');
+    if (look === 'listening') expect(b.style.boxShadow).toContain('5px');
+    if (look === 'thinking') expect(b.className).toContain('animate-orch-pulse');
+    if (look === 'driving') expect(b.className).toContain('outline-ok');
+  });
+
+  it('shows a permission prompt as waiting for confirmation, and a ui.open during a turn as driving', () => {
+    useOrchestrator.setState({ status: status('needs-you') });
+    render(<OrchestratorButton />);
+    expect(button().dataset.look).toBe('confirm');
+    act(() => useOrchestrator.getState().apply({ kind: 'status', status: status('working') }));
+    expect(button().dataset.look).toBe('thinking');
+    act(() => useOrchestrator.getState().noteUiOpen());
+    expect(button().dataset.look).toBe('driving');
+    act(() => useOrchestrator.getState().apply({ kind: 'status', status: status('idle') }));
+    expect(button().dataset.look).toBe('idle');
+  });
+
+  it('names the push-to-talk shortcut in its tooltip', () => {
+    render(<OrchestratorButton />);
+    expect(button().getAttribute('aria-keyshortcuts')).toBe('Ctrl+Space');
+  });
+
+  it('opens its panel on a click, and closes it on a second click', () => {
+    render(<OrchestratorButton />);
+    fireEvent.click(button());
+    expect(screen.getByRole('dialog', { name: 'Orchestrator' })).toBeTruthy();
+    expect(button().getAttribute('aria-expanded')).toBe('true');
+    fireEvent.click(button());
+    expect(screen.queryByRole('dialog', { name: 'Orchestrator' })).toBeNull();
+  });
+
+  it('is push-to-talk while held, and a hold does not open the panel', () => {
+    vi.useFakeTimers();
+    render(<OrchestratorButton />);
+    fireEvent.pointerDown(button(), { button: 0 });
+    act(() => vi.advanceTimersByTime(PUSH_TO_TALK_HOLD_MS + 10));
+    expect(useOrchestrator.getState().voice).toBe('listening');
+    expect(button().dataset.look).toBe('listening');
+    fireEvent.pointerUp(button());
+    fireEvent.click(button());
+    expect(useOrchestrator.getState().voice).toBeNull();
+    expect(useOrchestrator.getState().panel).toBe('closed');
+  });
+
+  it('pins the panel as a sidebar and unpins it', () => {
+    render(<OrchestratorButton />);
+    fireEvent.click(button());
+    fireEvent.click(screen.getByRole('button', { name: 'Pin as a sidebar' }));
+    expect(useOrchestrator.getState().panel).toBe('pinned');
+    cleanup();
+    render(<OrchestratorPanel variant="sidebar" />);
+    expect(screen.getByRole('complementary', { name: 'Orchestrator' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Unpin the orchestrator sidebar' }));
+    expect(useOrchestrator.getState().panel).toBe('open');
+  });
+});
+
+describe('Orchestrator panel', () => {
+  it('starts the orchestrator with the first typed message when it is off', async () => {
+    render(<OrchestratorPanel variant="popover" />);
+    const box = screen.getByRole('textbox', { name: 'Message the orchestrator' });
+    expect(box.getAttribute('placeholder')).toMatch(/start the orchestrator/i);
+    fireEvent.change(box, { target: { value: 'Create a design for this brief' } });
+    await act(async () => {
+      fireEvent.keyDown(box, { key: 'Enter' });
+    });
+    expect(invoke).toHaveBeenCalledWith('orchestrator.send', { text: 'Create a design for this brief', source: 'text' });
+    // Main's send starts it when it is off; the panel picks up its status at once.
+    expect(invoke).toHaveBeenCalledWith('orchestrator.status', undefined);
+    expect(useOrchestrator.getState().status?.state).toBe('starting');
+    expect((box as HTMLTextAreaElement).value).toBe('');
+  });
+
+  it('asks for the other presentation for the next request only', async () => {
+    useOrchestrator.setState({ status: status('idle') });
+    render(<OrchestratorPanel variant="popover" />);
+    fireEvent.click(screen.getByRole('radio', { name: 'In the background' }));
+    const box = screen.getByRole('textbox', { name: 'Message the orchestrator' });
+    fireEvent.change(box, { target: { value: 'Tidy the board' } });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    });
+    expect(invoke).toHaveBeenCalledWith('orchestrator.send', { text: 'Tidy the board\n\n(in the background)', source: 'text' });
+    expect(useOrchestrator.getState().nextPresentation).toBeNull();
+    expect((screen.getByRole('radio', { name: 'Show me' }) as HTMLElement).getAttribute('aria-checked')).toBe('true');
+  });
+
+  it('shows the transcript and links each action line to what it touched', () => {
+    seedOrchestrator([
+      ev('user-text', { text: 'Create a design called Landing page' }),
+      ev('tool-use', { toolUseId: 't1', name: 'mcp__oide__oide_commands', input: { filter: 'artifacts' } }),
+      ev('tool-result', { toolUseId: 't1', isError: false, content: '[]' }),
+      ev('tool-use', { toolUseId: 't2', name: 'mcp__oide__artifacts_create', input: { kind: 'design', title: 'Landing page' } }),
+      ev('tool-result', { toolUseId: 't2', isError: false, content: JSON.stringify({ ok: true, id: 'art-9', version: 1 }) }),
+      ev('assistant-text', { text: 'Done: the design is open.' }),
+    ]);
+    useOrchestrator.setState({ status: status('idle', ORCH) });
+    render(<OrchestratorPanel variant="popover" />);
+    const list = screen.getByRole('list', { name: 'Orchestrator transcript' });
+    expect(within(list).getByText('Create a design called Landing page')).toBeTruthy();
+    expect(within(list).getByText('Done: the design is open.')).toBeTruthy();
+    // Reads leave no line.
+    expect(within(list).queryByText(/oide commands/i)).toBeNull();
+    const link = within(list).getByRole('button', { name: /created design landing page/i });
+    fireEvent.click(link);
+    expect(useRouter.getState().route).toEqual({ screen: 'artifacts', params: { artifactId: 'art-9', open: true } });
+  });
+
+  it('interrupts the running turn with Stop and with Esc twice', async () => {
+    useOrchestrator.setState({ status: status('working', ORCH) });
+    render(<OrchestratorPanel variant="popover" />);
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /stop/i }));
+    });
+    expect(invoke).toHaveBeenCalledWith('orchestrator.send', { text: 'stop', source: 'text' });
+    invoke.mockClear();
+    const box = screen.getByRole('textbox', { name: 'Message the orchestrator' });
+    await act(async () => {
+      fireEvent.keyDown(box, { key: 'Escape' });
+    });
+    expect(invoke).not.toHaveBeenCalledWith('orchestrator.send', expect.anything());
+    await act(async () => {
+      fireEvent.keyDown(box, { key: 'Escape' });
+    });
+    expect(invoke).toHaveBeenCalledWith('orchestrator.send', { text: 'stop', source: 'text' });
+  });
+
+  it('shows no Stop while nothing runs', () => {
+    useOrchestrator.setState({ status: status('idle', ORCH) });
+    render(<OrchestratorPanel variant="popover" />);
+    expect(screen.queryByRole('button', { name: /stop/i })).toBeNull();
+  });
+});
