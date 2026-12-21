@@ -16,6 +16,7 @@ import { boardFlowLine, plural } from '../../../lib/format';
 import { useKeymapScope } from '../../../lib/useKeymap';
 import { useAgents } from '../../../stores/agents';
 import { useAutopilot } from '../../../stores/autopilot';
+import { useSettings } from '../../../stores/settings';
 import { toast } from '../../../stores/ui';
 import { AgentPanel, AgentPanelStrip } from '../AgentPanel';
 import { ArtifactHeader, ArtifactHeaderStrip } from '../ArtifactHeader';
@@ -58,6 +59,10 @@ export function BoardViewer({ detail, projectName, onClose, onSaved, onRename, o
   /** With Autopilot on: the queue card that starts first (ADR 0039). */
   const nextCardId = useAutopilot((s) => (s.boards[meta.id]?.enabled ? s.boards[meta.id]?.next : undefined));
   const nextHolding = useAutopilot((s) => (s.paused ? 'paused' : s.boards[meta.id]?.holding));
+  /** Triage gates dispatch here (ADR 0057): Autopilot on for the board and Triage approved cards on. */
+  const autopilotOn = useAutopilot((s) => !!s.boards[meta.id]?.enabled);
+  const triageSetting = useSettings((s) => s.settings?.agents.autopilot.triage !== false);
+  const triageOn = autopilotOn && triageSetting;
   const nextStarts = useAutopilot((s) => {
     const holding = s.boards[meta.id]?.holding;
     return !s.paused && holding !== 'paused' && holding !== 'untrusted' && holding !== 'signed_out';
@@ -165,14 +170,15 @@ export function BoardViewer({ detail, projectName, onClose, onSaved, onRename, o
     };
   }, [meta.id, meta.version, flowTick]);
   const approve = useCallback(
-    async (cardId: string): Promise<boolean> => {
+    /** `ready`: Approve as it is (ADR 0057): the card triage sent back is approved with the verdict ready. */
+    async (cardId: string, ready = false): Promise<boolean> => {
       // What the user is looking at: main refuses if the card changed since.
       const seenCard = ('board' in saved ? saved.board : null)?.cards.find((c) => c.id === cardId);
       try {
         if (!seenCard) throw new Error('The card is not saved yet.');
-        const out = await oide.invoke('artifacts.boardApprove', { id: meta.id, cardId, seen: cardContentHash(seenCard) });
+        const out = await oide.invoke('artifacts.boardApprove', { id: meta.id, cardId, seen: cardContentHash(seenCard), ...(ready ? { ready: true as const } : {}) });
         approvalsSeq.current++;
-        setApprovals((a) => ({ ...(a ?? {}), [cardId]: { at: out.at, state: 'approved' } }));
+        setApprovals((a) => ({ ...(a ?? {}), [cardId]: { at: out.at, state: 'approved', ...(ready ? { triage: { at: out.at, verdict: 'ready' as const, approvedVersion: meta.version } } : {}) } }));
         return true;
       } catch (err) {
         toast(`Couldn't approve the card: ${ipcErrorMessage(err)}`, 'error');
@@ -180,7 +186,7 @@ export function BoardViewer({ detail, projectName, onClose, onSaved, onRename, o
         return false;
       }
     },
-    [meta.id, saved, loadApprovals],
+    [meta.id, meta.version, saved, loadApprovals],
   );
 
   const apply = useCallback(
@@ -351,6 +357,7 @@ export function BoardViewer({ detail, projectName, onClose, onSaved, onRename, o
               nextCardId={nextCardId}
               nextStarts={nextStarts}
               nextHolding={nextHolding}
+              triageOn={triageOn}
               onOpenCard={goTo}
               apply={apply}
               announce={announce}
@@ -381,6 +388,7 @@ export function BoardViewer({ detail, projectName, onClose, onSaved, onRename, o
             agents={agents}
             approval={approvals ? (approvals[card.id] ?? null) : undefined}
             onApprove={approve}
+            triageOn={triageOn}
             onOpenCard={goTo}
             apply={apply}
             announce={announce}

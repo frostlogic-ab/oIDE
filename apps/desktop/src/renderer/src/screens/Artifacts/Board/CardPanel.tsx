@@ -4,7 +4,7 @@
  * is a board operation, saved at once (text fields when they lose focus or on Enter).
  */
 import { useEffect, useId, useRef, useState } from 'react';
-import { BOARD_LIMITS, CARD_IMAGE_LIMITS, blockersOf, cardImageMarkdown, cardImageRefs, type CardImageUpload, cardIssueUrl, cardsBlockedBy, goalForCard, gateLineVerified, hasAcceptanceCriteriaHeading, latestGateComment, resolveRoles, type AgentSummary, type ArtifactMeta, type BoardCard, type BoardOp, type BoardOpResult, type BoardProperty, type BoardValueInput, type KanbanBoard } from '@oide/protocol';
+import { BOARD_LIMITS, CARD_IMAGE_LIMITS, parseBoard, blockersOf, cardImageMarkdown, cardImageRefs, type CardImageUpload, cardIssueUrl, cardsBlockedBy, goalForCard, gateLineVerified, hasAcceptanceCriteriaHeading, latestGateComment, resolveRoles, type AgentSummary, type ArtifactMeta, type BoardCard, type BoardOp, type BoardOpResult, type BoardProperty, type BoardValueInput, type KanbanBoard } from '@oide/protocol';
 import { agentStatusMeta, Button, Checkbox, Dialog, Icon, IconButton, Select, StatusDot, Tooltip, cn } from '@oide/ui';
 import { OnceTip } from '../../../components/OnceTip';
 import { APPROVAL_TIPS } from '../../../lib/badgeTips';
@@ -19,7 +19,7 @@ import { ipcErrorMessage, oide } from '../../../lib/bridge';
 import { toast } from '../../../stores/ui';
 import { issueLabel } from './issueSync';
 import { CriteriaChecklist } from '../../Review/CriteriaChecklist';
-import { approvalText, blockerCandidates, chipStyle, commentAuthorLabel, withAcceptanceCriteria, type CardApproval } from './boardModel';
+import { approvalText, blockerCandidates, chipStyle, commentAuthorLabel, triageChanges, withAcceptanceCriteria, type CardApproval, type CardTriage, type DiffLine, type TriageChanges } from './boardModel';
 import { imageFiles, insertImageMarkdown, readCardImage, rememberCardImage, useCardImages, type PendingCardImage } from './cardImages';
 import { DeleteCardDialog } from './DeleteCardDialog';
 import { CardDesigns, designsForBuilder, useLinkableDesigns } from './CardDesigns';
@@ -31,8 +31,13 @@ export interface CardPanelProps {
   agents: Record<string, AgentSummary | undefined>;
   /** The person's approval of this card (ADR 0037): null when none, undefined while loading. */
   approval?: CardApproval | null;
-  /** The Approve button (main records it; refused unless the card is in the queue). */
-  onApprove?: (cardId: string) => Promise<boolean>;
+  /**
+   * The Approve button (main records it; refused unless the card is in the queue). `ready`: Approve as it is on a card
+   * triage sent back (ADR 0057), which also gives it the verdict ready.
+   */
+  onApprove?: (cardId: string, ready?: boolean) => Promise<boolean>;
+  /** Triage gates dispatch on this board (ADR 0057): the triage line under the approval. */
+  triageOn?: boolean;
   /** Open another card (a blocker, or a card this one blocks). */
   onOpenCard?: (id: string) => void;
   /** `extra.images`: screenshots pasted into the description, saved with it (kanban-boards.md › Images). */
@@ -52,7 +57,7 @@ export interface CardPanelProps {
   onRefreshIssue?: () => Promise<boolean>;
 }
 
-export function CardPanel({ meta, board, card, agents, approval, onApprove, onOpenCard, apply, announce, onClose, guard, onDirtyChange, onEditProperties, issueImported = false, issueChanged = false, onRefreshIssue }: CardPanelProps) {
+export function CardPanel({ meta, board, card, agents, approval, onApprove, triageOn = false, onOpenCard, apply, announce, onClose, guard, onDirtyChange, onEditProperties, issueImported = false, issueChanged = false, onRefreshIssue }: CardPanelProps) {
   const roles = resolveRoles(board);
   const inQueue = roles.queue === card.column;
   const queueColumn = board.columns.find((c) => c.id === roles.queue);
@@ -128,6 +133,10 @@ export function CardPanel({ meta, board, card, agents, approval, onApprove, onOp
         <IssueRow board={board} card={card} imported={issueImported} changed={issueChanged} onRefresh={onRefreshIssue} announce={announce} guard={guard} />
 
         {inQueue && approval !== undefined && <ApprovalRow card={card} approval={approval} onApprove={onApprove} announce={announce} />}
+        {inQueue && triageOn && approval?.state === 'approved' && approval.by !== 'setting' && <TriageRow card={card} triage={approval.triage} onApprove={onApprove} announce={announce} />}
+        {inQueue && approval?.state === 'approved' && approval.triage && approval.triage.approvedVersion < meta.version && (
+          <TriageChangesSection boardId={meta.id} version={approval.triage.approvedVersion} board={board} card={card} />
+        )}
         {showOutsideQueue && (
           <OutsideQueueRow
             queueName={queueColumn!.name}
@@ -310,6 +319,167 @@ function ApprovalRow({ card, approval, onApprove, announce }: { card: BoardCard;
         >
           Approve
         </Button>
+      )}
+    </section>
+  );
+}
+
+/**
+ * Autopilot triage of an approved card (ADR 0057), under "Approved by you": "Triaged: ready · <date>", or
+ * "Triage: needs you — <note>" (the agent's note, as plain text) with Approve as it is, or waiting for triage.
+ */
+function TriageRow({ card, triage, onApprove, announce }: { card: BoardCard; triage: CardTriage | undefined; onApprove?: ((cardId: string, ready?: boolean) => Promise<boolean>) | undefined; announce: (m: string) => void }) {
+  const [busy, setBusy] = useState(false);
+  const verdict = triage?.verdict;
+  if (verdict === 'ready') {
+    return (
+      <section aria-label="Triage" className="flex items-center gap-2 rounded-lg border border-line-2 px-3 py-2 text-[12.5px]">
+        <Icon name="check" size={14} className="text-ok" />
+        <span className="flex-1 min-w-0 text-ink-2">Triaged: ready · {approvedDate(triage!.at)}</span>
+      </section>
+    );
+  }
+  if (verdict === 'needs_person') {
+    return (
+      <section aria-label="Triage" className="flex flex-col gap-2 rounded-lg border border-warn-line bg-warn-bg px-3 py-2 text-[12.5px]">
+        <p className="m-0 flex items-start gap-2 text-warn">
+          <Icon name="warning" size={14} className="mt-[2px] shrink-0" />
+          {/* The note is untrusted text from the triage agent: plain text, never Markdown or HTML. */}
+          <span className="min-w-0 break-words whitespace-pre-wrap" data-testid="triage-note">
+            Triage: needs you{triage?.note ? ` — ${triage.note}` : ''}
+          </span>
+        </p>
+        {onApprove && (
+          <div>
+            <Button
+              size={28}
+              variant="primary"
+              disabled={busy}
+              title="Approve this card as it is now, without another triage round, so Autopilot may start it"
+              onClick={async () => {
+                setBusy(true);
+                const done = await onApprove(card.id, true);
+                setBusy(false);
+                if (done) announce(`Approved ${card.title} as it is. Autopilot may start it.`);
+              }}
+            >
+              Approve as it is
+            </Button>
+          </div>
+        )}
+      </section>
+    );
+  }
+  return (
+    <section aria-label="Triage" className="flex items-center gap-2 rounded-lg border border-line-2 px-3 py-2 text-[12.5px]">
+      <Icon name="history" size={14} className="text-ink-3" />
+      <span className="flex-1 min-w-0 text-ink-3">Triage: waiting for the board's triage agent before an agent starts it</span>
+    </section>
+  );
+}
+
+/** Unchanged lines kept around each change of the description diff; longer runs fold into "…". */
+const DIFF_CONTEXT = 2;
+
+/** The description diff with long unchanged runs folded. */
+function foldDiff(lines: readonly DiffLine[]): Array<DiffLine | { kind: 'fold'; count: number }> {
+  const near = lines.map((_, i) => lines.slice(Math.max(0, i - DIFF_CONTEXT), i + DIFF_CONTEXT + 1).some((l) => l.kind !== 'same'));
+  const out: Array<DiffLine | { kind: 'fold'; count: number }> = [];
+  lines.forEach((l, i) => {
+    if (near[i]) out.push(l);
+    else {
+      const last = out[out.length - 1];
+      if (last && last.kind === 'fold') last.count++;
+      else out.push({ kind: 'fold', count: 1 });
+    }
+  });
+  return out;
+}
+
+/**
+ * What triage changed (ADR 0057): triage's edits keep the person's approval, so the panel shows the card's title,
+ * description and blockers as the person approved them (the board version `version`, from its history) against now.
+ */
+function TriageChangesSection({ boardId, version, board, card }: { boardId: string; version: number; board: KanbanBoard; card: BoardCard }) {
+  const [then, setThen] = useState<{ board: KanbanBoard; card: BoardCard } | null | 'gone'>(null);
+  useEffect(() => {
+    let live = true;
+    oide
+      .invoke('artifacts.readVersion', { id: boardId, version })
+      .then(({ content }) => {
+        const old = parseBoard(content);
+        const c = old.cards.find((x) => x.id === card.id);
+        if (live) setThen(c ? { board: old, card: c } : 'gone');
+      })
+      .catch(() => live && setThen('gone'));
+    return () => {
+      live = false;
+    };
+  }, [boardId, version, card.id]);
+  if (then === null) return null;
+  if (then === 'gone') {
+    return (
+      <section aria-label="What triage changed" className="rounded-lg border border-line-2 px-3 py-2 text-[12px] text-ink-3">
+        What triage changed can't be shown: the version you approved is no longer in this board's history.
+      </section>
+    );
+  }
+  const changes = triageChanges(then, { board, card });
+  if (!changes) return null;
+  return <TriageChangesView changes={changes} />;
+}
+
+export function TriageChangesView({ changes }: { changes: TriageChanges }) {
+  const headingId = useId();
+  return (
+    <section aria-labelledby={headingId} className="flex flex-col gap-2 rounded-lg border border-line-2 bg-card px-3 py-2.5 text-[12.5px]">
+      <h3 id={headingId} className="m-0 text-[12.5px] font-semibold text-ink">
+        What triage changed
+      </h3>
+      <p className="m-0 text-[12px] text-ink-3">Since you approved it. Its edits keep your approval: read them before Autopilot starts it.</p>
+      {changes.title && (
+        <div className="flex flex-col gap-0.5">
+          <span className="text-[11.5px] text-ink-3">Title</span>
+          <del className="text-bad break-words">{changes.title.before}</del>
+          <ins className="text-ok no-underline break-words">{changes.title.after}</ins>
+        </div>
+      )}
+      {changes.body && (
+        <div className="flex flex-col gap-0.5">
+          <span className="text-[11.5px] text-ink-3">Description</span>
+          <ol aria-label="Description changes" className="list-none m-0 p-0 font-mono text-[11.5px] leading-[1.5] rounded-md border border-line-2 overflow-x-auto">
+            {foldDiff(changes.body).map((l, i) =>
+              l.kind === 'fold' ? (
+                <li key={i} className="px-2 text-ink-3">
+                  … {l.count} unchanged {l.count === 1 ? 'line' : 'lines'}
+                </li>
+              ) : (
+                <li key={i} className={cn('px-2 whitespace-pre-wrap break-words', l.kind === 'removed' ? 'bg-bad-bg text-bad' : l.kind === 'added' ? 'bg-ok-bg text-ok' : 'text-ink-3')}>
+                  <span aria-hidden="true">{l.kind === 'removed' ? '- ' : l.kind === 'added' ? '+ ' : '  '}</span>
+                  <span className="sr-only">{l.kind === 'removed' ? 'Removed: ' : l.kind === 'added' ? 'Added: ' : ''}</span>
+                  {l.text}
+                </li>
+              ),
+            )}
+          </ol>
+        </div>
+      )}
+      {changes.blockers && (
+        <div className="flex flex-col gap-0.5">
+          <span className="text-[11.5px] text-ink-3">Blocked by</span>
+          <ul className="list-none m-0 p-0">
+            {changes.blockers.added.map((t) => (
+              <li key={`+${t}`} className="text-ok break-words">
+                Added: {t}
+              </li>
+            ))}
+            {changes.blockers.removed.map((t) => (
+              <li key={`-${t}`} className="text-bad break-words">
+                Removed: {t}
+              </li>
+            ))}
+          </ul>
+        </div>
       )}
     </section>
   );
