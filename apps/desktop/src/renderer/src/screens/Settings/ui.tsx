@@ -95,6 +95,7 @@ export const CompactRows = createContext(false);
  * info tooltip next to the title, when `desc` is the one-line version.
  */
 export function Row({
+  setting,
   title,
   desc: fullDesc,
   info: fullInfo,
@@ -102,6 +103,8 @@ export function Row({
   error,
   className,
 }: {
+  /** `data-setting`: the settings path the row edits (`agents.verification.maxRounds`); drive mode pulses the row by it. */
+  setting?: string | undefined;
   title: ReactNode;
   desc?: ReactNode;
   info?: ReactNode;
@@ -124,6 +127,7 @@ export function Row({
   return (
     <div
       data-settings-row
+      {...(setting ? { 'data-setting': setting } : {})}
       tabIndex={-1}
       className={cn(
         'flex items-center border-b border-line-6 flex-wrap scroll-mt-4 rounded-md outline-hidden',

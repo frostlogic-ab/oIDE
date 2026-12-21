@@ -252,7 +252,7 @@ export function orchestratorContract(input: OrchestratorContractInput): string {
     '',
     '## Drive or background',
     `- By default you work in ${input.presentation} mode.`,
-    `- Drive: oIDE moves the window to where the person would act before each \`${invoke}\`, and pulses what changed, so they can watch. \`${UI_OPEN_TOOL}\` opens a screen, an artifact, a card on its board, an agent or a Settings block.`,
+    `- Drive: oIDE moves the window to where the person would act before each \`${invoke}\`, and pulses what changed, so they can watch. \`${UI_OPEN_TOOL}\` opens a screen, an artifact, a card on its board, an agent, a Settings block, or the Autopilot line (target autopilot: a stage, a send-back edge or a run from autopilot.runs; a change to a line setting opens its stage on its own).`,
     "- When the person clicks, types or scrolls in the window while you drive, oIDE pauses you (\"paused: the person took over\"). Then ask them in one short sentence whether to go on, and wait for their answer.",
     "- A native picker (a folder or file to choose) cannot be answered with a command. In drive mode run it anyway: oIDE shows it to the person. First say in one sentence what to pick.",
     '- Background: work without moving the window; nothing is highlighted, and the person keeps using the window.',

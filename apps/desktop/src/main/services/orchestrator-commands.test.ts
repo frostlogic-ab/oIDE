@@ -7,6 +7,7 @@ import { ArtifactStore, openStore } from '@oide/store';
 import type { MainContext } from '../context.js';
 import { registerArtifactHandlers } from '../handlers/artifacts.js';
 import { registerGitHandlers } from '../handlers/git.js';
+import { registerAutopilotHandlers } from '../handlers/autopilot.js';
 import { registerSettingsHandlers } from '../handlers/settings.js';
 import { IpcError, IpcRouter, ORCHESTRATOR_SENDER } from '../ipc/router.js';
 import { AllowedRoots } from '../security/roots.js';
@@ -77,6 +78,8 @@ function setup(opts: { presentation?: OrchestratorPresentation } = {}) {
   registerSettingsHandlers(router, s, ctx);
   registerArtifactHandlers(router, s, ctx);
   registerGitHandlers(router, s, ctx);
+  // Past runs on the Autopilot line (autopilot.runs reads only the store).
+  registerAutopilotHandlers(router, s, ctx);
 
   const pills: Extract<OrchestratorEvent, { kind: 'confirm' }>[] = [];
   const confirmations = new ConfirmationService({
@@ -390,6 +393,43 @@ describe('drive or background', () => {
     const run = t.svc.invoke(ORCH, { command: 'artifacts.boardApply', input: { id: board.id, ops: [{ op: 'move_card', cardId, column: second }] } });
     t.drive!.pause();
     expect(await run).toEqual({ ok: false, error: { ...DRIVE_PAUSED_REFUSAL } });
+  });
+
+  it('drive mode: send back at most 2 routes to the Autopilot line on the send-back edge, then pulses its row', async () => {
+    const t = setup({ presentation: 'drive' });
+    const run = t.svc.invoke(ORCH, { command: 'settings.update', input: { patch: { agents: { verification: { maxRounds: 2 } } } } });
+    // The countdown stays as it was (settings.update asks first); the window is already on the stage.
+    await t.answer('now');
+    expect((await run).ok).toBe(true);
+    expect(t.db.settings.get().agents.verification.maxRounds).toBe(2);
+    expect(t.routes).toEqual([{ to: 'autopilot', edge: 'checks-build' }]);
+    expect(t.driveEvents).toEqual([
+      { kind: 'drive', state: 'driving' },
+      { kind: 'highlight', highlight: { kind: 'setting', setting: 'agents.verification.maxRounds' }, ms: 500 },
+    ]);
+  });
+
+  it('drive mode: a ui.accent change still routes to Settings; autopilot.runs shows the screen on the same numbers', async () => {
+    const t = setup({ presentation: 'drive' });
+    const run = t.svc.invoke(ORCH, { command: 'settings.update', input: { patch: { ui: { accent: '#7FC8A9' } } } });
+    await t.answer('now');
+    expect((await run).ok).toBe(true);
+    expect((await t.svc.invoke(ORCH, { command: 'autopilot.runs', input: { range: '30d', startedBy: 'any' } })).ok).toBe(true);
+    expect(t.routes).toEqual([
+      { to: 'settings', section: 'look' },
+      { to: 'autopilot', range: '30d', by: 'any' },
+    ]);
+  });
+
+  it('background mode: a line setting change and autopilot.runs never change the route', async () => {
+    const t = setup({ presentation: 'background' });
+    const run = t.svc.invoke(ORCH, { command: 'settings.update', input: { patch: { agents: { verification: { maxRounds: 2 } } } } });
+    await t.answer('now');
+    expect((await run).ok).toBe(true);
+    expect((await t.svc.invoke(ORCH, { command: 'autopilot.runs', input: { range: '7d' } })).ok).toBe(true);
+    expect(t.db.settings.get().agents.verification.maxRounds).toBe(2);
+    expect(t.routes).toEqual([]);
+    expect(t.driveEvents).toEqual([]);
   });
 
   it('background mode never moves the window nor highlights, and the command still runs', async () => {

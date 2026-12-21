@@ -1,13 +1,15 @@
 import type { UiOpenRequest } from '@oide/protocol';
 import { openArtifactAgent } from '../screens/Artifacts/openArtifactAgent';
 import { navigate, type ScreenId } from '../stores/router';
+import { useScope } from '../stores/scope';
 import { oide } from './bridge';
 
 /**
  * Open what the orchestrator's `ui_open` names (ADR 0059, wiki orchestrator.md › Showing the person something).
  * Main has checked every id; this only routes, as a click would: a screen, an artifact's view, a card on its board,
- * an agent in Focus (an artifact agent in its artifact's Agent panel), Review on an agent's branch (drive mode), or a
- * Settings section and block.
+ * an agent in Focus (an artifact agent in its artifact's Agent panel), Review on an agent's branch (drive mode), a
+ * Settings section and block, or the Autopilot screen on a stage, an edge or a run (its `projectId` switches the
+ * window's scope first, as the header's scope switcher does).
  */
 export function openUiRequest(r: UiOpenRequest): void {
   switch (r.to) {
@@ -28,6 +30,12 @@ export function openUiRequest(r: UiOpenRequest): void {
     case 'settings':
       navigate('settings', { ...(r.section ? { section: r.section } : {}), ...(r.anchor ? { anchor: r.anchor } : {}), ...(r.projectId ? { projectId: r.projectId } : {}) });
       return;
+    case 'autopilot': {
+      const { to: _to, projectId, ...params } = r;
+      if (projectId && useScope.getState().scope !== projectId) void useScope.getState().setScope(projectId).catch(() => undefined);
+      navigate('autopilot', params);
+      return;
+    }
   }
 }
 
