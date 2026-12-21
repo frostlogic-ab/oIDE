@@ -159,7 +159,8 @@ starts, as in ADR 0039).
 ### Triage of proposed cards
 
 The same triage agent can go over the cards waiting in the plan column (`boardPlanColumn`, named by its real
-name) before a person approves them (ADR 0057 amendment 2026-12-21). The round's scope is
+name) before a person approves them (ADR 0057 amendment 2026-12-21); the person starts it with **Start triage** under
+that column ([kanban-boards › Triage proposed cards](kanban-boards.md#triage-proposed-cards)). The round's scope is
 `BoardTriageScope` (`approved` | `proposed`, `packages/protocol/src/board-triage.ts`). The protocol side:
 
 - **Its brief** (`boardProposedTriageBrief({ board, boardId, boardTitle, projectPath, cardIds })`): the same
