@@ -41,7 +41,7 @@ describe('ExtensionRegistry', () => {
     const id = '@oide/ext-spannercg';
     expect(reg.get(id)?.enabledGlobally).toBe(false);
     expect((await reg.enabledFor('p1')).map((e) => e.name)).not.toContain(id);
-    expect(reg.resolved(id)?.mcpServers.spannercg?.command).toBe('spannercg');
+    expect(reg.resolved(id)?.mcpServers.spannercg).toMatchObject({ command: '${setting:spannercg.path}', commandSetting: 'spannercg.path' });
 
     await reg.setEnabled(id, true, 'p1');
     expect((await reg.enabledFor('p1')).map((e) => e.name)).toContain(id);
