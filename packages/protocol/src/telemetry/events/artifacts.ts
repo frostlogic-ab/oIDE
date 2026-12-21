@@ -6,6 +6,8 @@ import { CountBucket } from '../buckets.js';
 import { Ms, SmallCount, def } from '../define.js';
 import { VideoAspect } from '../../video-export.js';
 import { VideoVoiceId } from '../../video-voices.js';
+import { ResearchDepth, ResearchHandoffTo, ResearchSource } from '../../research.js';
+import { ModelFamilyValue } from '../values.js';
 
 /** Artifacts: create, import, export, compare, versions, artifact agents and the Figma connector. */
 export const ARTIFACT_EVENTS = {
@@ -174,6 +176,27 @@ export const ARTIFACT_EVENTS = {
     question:
       'Do people work on artifacts with an agent in the open view, on which kinds, in which permission mode, and how often do they start one alongside live conversations of the same artifact (`alongside`: how many were live)?',
     props: z.object({ kind: ArtifactKind, mode: PermissionMode, alongside: CountBucket }),
+  }),
+  research_started: def({
+    from: 'main',
+    question:
+      'Do people research a question with a research agent before they plan (ADR 0056): where do they start it, how deep, how much context and how many links and screenshots do they give it, in which mode and on which model, and is it started on a board, a design or a doc? Never the question, a title, a URL, a query or a source.',
+    props: z.object({
+      source: ResearchSource,
+      depth: ResearchDepth,
+      context: CountBucket,
+      urls: CountBucket,
+      images: CountBucket,
+      mode: PermissionMode,
+      model: z.union([z.literal('default'), ModelFamilyValue]),
+      from: z.enum(['board', 'design', 'doc', 'none']),
+    }),
+  }),
+  research_handoff: def({
+    from: 'main',
+    question:
+      "Does research lead to work (ADR 0056): is a research record turned into cards, a design or a doc, started from its buttons or by its research agent when asked, and does the person accept the agent's request (started), decline it, or does oIDE refuse it?",
+    props: z.object({ to: ResearchHandoffTo, via: z.enum(['button', 'agent']), outcome: z.enum(['started', 'declined', 'refused']) }),
   }),
   artifact_committed: def({
     from: 'main',
