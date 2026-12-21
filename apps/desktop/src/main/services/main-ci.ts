@@ -142,6 +142,8 @@ export interface MainCiDeps {
   kv: MainCiKv;
   /** A workflow turned red or green (not sent for the first look at a green one). */
   track?(outcome: 'red' | 'green'): void;
+  /** A workflow on a project's default branch turned red (the orchestrator hears it, ADR 0059). */
+  turnedRed?(projectId: string, workflow: string): void;
   /** The project's state changed (Readiness reads it again). */
   changed?(projectId: string): void;
   log?(message: string, detail?: unknown): void;
@@ -417,7 +419,10 @@ export class MainCiWatcher {
         continue;
       }
       // Red.
-      if (prev?.state !== 'red') this.d.track?.('red');
+      if (prev?.state !== 'red') {
+        this.d.track?.('red');
+        this.d.turnedRed?.(p.id, name);
+      }
       const card = prev?.state === 'red' ? prev.card : undefined;
       // The card is open: nothing more (it follows the latest red run). Closed or deleted while still red: only a
       // failing run newer than the last one seen while it was open gets a new card.
