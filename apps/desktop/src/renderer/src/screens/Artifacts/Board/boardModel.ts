@@ -3,7 +3,7 @@
  * card shows, search, roles and approvals. No React, no bridge. (The goal of a card's agent,
  * `goalForCard`, lives in @oide/protocol: main builds the same text for Autopilot.)
  */
-import { applyBoardOps, BOARD_OIDE_AUTHOR, BOARD_OIDE_AUTHOR_NAME, displayValue, hasAcceptanceCriteriaHeading, MAIN_FIX_APPROVAL_TEXT, resolveRoles, type BoardCard, type BoardCardMove, type BoardOp, type BoardPropertyType, type BoardColor, type BoardProperty, type BoardRole, type KanbanBoard } from '@oide/protocol';
+import { applyBoardOps, BOARD_OIDE_AUTHOR, BOARD_OIDE_AUTHOR_NAME, displayValue, hasAcceptanceCriteriaHeading, MAIN_FIX_APPROVAL_TEXT, resolveRoles, type AgentSummary, type BoardCard, type BoardCardMove, type BoardOp, type BoardPropertyType, type BoardColor, type BoardProperty, type BoardRole, type KanbanBoard } from '@oide/protocol';
 import { APPROVAL_TIPS } from '../../../lib/badgeTips';
 import { matchesWords, queryWords } from '../../../lib/search';
 
@@ -170,6 +170,25 @@ export type CardApproval = { at: number; state: 'approved' | 'changed'; by?: 'pe
 export function triageStateOf(a: CardApproval | null | undefined, triageOn: boolean): 'pending' | 'ready' | 'needs_person' | undefined {
   if (!triageOn || !a || a.state !== 'approved' || a.by === 'setting') return undefined;
   return a.triage?.verdict ?? 'pending';
+}
+
+/** The title main gives a proposed-cards triage (`boardTriageTitle(n, 'proposed')`: "Triage: 3 proposed cards"). */
+const PROPOSED_TRIAGE_TITLE = /^Triage: \d+ proposed cards?$/;
+
+/**
+ * The proposed-cards triage live on this board (kanban-boards.md › Triage proposed cards), for the plan column's
+ * Start triage button: a board triage conversation (`boardTriage`, not archived) that this screen started
+ * (`startedId`) or that carries main's proposed-triage title. Main keeps the round's scope to itself, so a
+ * renamed one started elsewhere is missed here; main still refuses a second one with `busy`, and says which.
+ */
+export function liveProposedTriage(agents: Iterable<AgentSummary | undefined>, boardId: string, startedId?: string | null): AgentSummary | undefined {
+  let found: AgentSummary | undefined;
+  for (const a of agents) {
+    if (!a || a.artifactId !== boardId || !a.boardTriage || a.archived) continue;
+    if (a.id !== startedId && !PROPOSED_TRIAGE_TITLE.test(a.title)) continue;
+    if (!found || a.createdAt > found.createdAt) found = a;
+  }
+  return found;
 }
 
 /** One line of a line diff: kept, removed (only in the approved version) or added (only now). */
