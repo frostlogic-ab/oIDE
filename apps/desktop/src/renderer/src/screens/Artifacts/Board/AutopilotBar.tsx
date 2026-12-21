@@ -14,10 +14,11 @@
  * station is missing opens that panel too, once main's first-time dialog has closed (whatever the answer).
  */
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
-import { autopilotAccountText, autopilotHoldText, resolveRoles, type AutopilotBoardStatus, type ArtifactMeta, type KanbanBoard } from '@oide/protocol';
+import { autopilotAccountText, autopilotHoldText, resolveRoles, type AutopilotBoardStatus, type AutopilotTriageProblem, type ArtifactMeta, type KanbanBoard } from '@oide/protocol';
 import { Toggle, Tooltip } from '@oide/ui';
 import { TIP_TRIGGER, TipLines } from '../../../components/TipLines';
-import { AUTOPILOT_HOLDING_TIP, AUTOPILOT_HOLD_TIPS } from '../../../lib/badgeTips';
+import { AUTOPILOT_HOLDING_TIP, AUTOPILOT_HOLD_TIPS, TRIAGE_PROBLEM_TEXT, triageProblemTip } from '../../../lib/badgeTips';
+import { useArtifactFeedback } from '../feedbackStore';
 import { ipcErrorMessage } from '../../../lib/bridge';
 import { plural } from '../../../lib/format';
 import { useAutopilot } from '../../../stores/autopilot';
@@ -35,13 +36,18 @@ export function nothingEligibleText(status: AutopilotBoardStatus, board: KanbanB
   return nothingEligibleFrom(status, board.columns.find((c) => c.id === resolveRoles(board).queue)?.name);
 }
 
-/** `nothingEligibleText` from the queue column's name alone (undefined: the board has no queue column). */
-export function nothingEligibleFrom(status: AutopilotBoardStatus, queueName: string | undefined): string {
+/**
+ * `nothingEligibleText` from the queue column's name alone (undefined: the board has no queue column). With triage
+ * on (`triage`, ADR 0057) it counts approved cards that wait for triage and those triage sent back to the person.
+ */
+export function nothingEligibleFrom(status: AutopilotBoardStatus, queueName: string | undefined, triage = true): string {
   if (queueName === undefined) return 'Choose a queue column in Columns and properties';
   const blocked = status.blocked ?? 0;
   const busy = status.busy ?? 0;
   const unapproved = status.unapproved;
-  const reasons = [unapproved, blocked, busy].filter((n) => n > 0).length;
+  const untriaged = triage ? (status.untriaged ?? 0) : 0;
+  const needsYou = triage ? (status.needsPerson ?? 0) : 0;
+  const reasons = [unapproved, blocked, busy, untriaged, needsYou].filter((n) => n > 0).length;
   if (reasons === 0) {
     // An older main without the split counts: the cards wait for something.
     if (status.waiting > 0) return `${plural(status.waiting, 'card')} in ${queueName} ${status.waiting === 1 ? 'waits' : 'wait'} for a blocker or an agent`;
@@ -49,18 +55,34 @@ export function nothingEligibleFrom(status: AutopilotBoardStatus, queueName: str
   }
   if (reasons > 1) {
     const parts = [
+      untriaged > 0 ? `${untriaged} ${untriaged === 1 ? 'waits' : 'wait'} for triage` : '',
+      needsYou > 0 ? `${needsYou} ${needsYou === 1 ? 'needs' : 'need'} you after triage` : '',
       unapproved > 0 ? `${unapproved} not approved` : '',
       blocked > 0 ? `${blocked} blocked` : '',
       busy > 0 ? `${busy} ${busy === 1 ? 'has' : 'have'} an agent` : '',
     ].filter(Boolean);
     return `Nothing to start: ${parts.join(' · ')}`;
   }
+  if (untriaged > 0) return `${plural(untriaged, 'approved card')} ${untriaged === 1 ? 'waits' : 'wait'} for triage`;
+  if (needsYou > 0) return `${plural(needsYou, 'card')} ${needsYou === 1 ? 'needs' : 'need'} you after triage`;
   if (unapproved > 0) return `${plural(unapproved, 'card')} ${unapproved === 1 ? 'is' : 'are'} not approved by a person`;
   if (blocked > 0) return `${plural(blocked, 'card')} ${blocked === 1 ? 'waits for its blockers' : 'wait for their blockers'}`;
   return `${plural(busy, 'card')} ${busy === 1 ? 'has an agent' : 'have an agent'} already`;
 }
 
-type LineOpts = { paused?: boolean; usageCeiling?: number };
+/** `triage`: Settings › Agents › Autopilot › Triage approved cards (on unless false); off, the line never mentions triage. */
+type LineOpts = { paused?: boolean; usageCeiling?: number; triage?: boolean };
+
+/** Triage stopped on the board (ADR 0057): the problem, while triage is on and cards still wait for it. */
+export function triageStopped(status: AutopilotBoardStatus, opts: { paused?: boolean; triage?: boolean } = {}): AutopilotTriageProblem | undefined {
+  if (opts.triage === false || opts.paused || !status.enabled || !status.triageProblem || status.holding === 'untrusted') return undefined;
+  return (status.untriaged ?? 0) > 0 ? status.triageProblem : undefined;
+}
+
+/** The board's triage conversation can be opened from the line: triage is on and the conversation is live. */
+export function triageLive(status: AutopilotBoardStatus, triage = true): boolean {
+  return triage && !!status.enabled && !!status.triageAgentId;
+}
 
 /** The state line for a board with Autopilot on. */
 export function autopilotLine(status: AutopilotBoardStatus, board: KanbanBoard, opts: LineOpts = {}): string {
@@ -77,10 +99,18 @@ export function autopilotLineFromStatus(status: AutopilotBoardStatus, opts: Line
 }
 
 function autopilotLineFrom(status: AutopilotBoardStatus, { nextTitle, queueName }: { nextTitle: string | undefined; queueName: string | undefined }, opts: LineOpts): string {
+  const triage = opts.triage !== false;
   const reason = opts.paused ? 'paused' : status.holding;
   if (reason === 'paused') return nextTitle !== undefined ? `Paused · next: ${nextTitle}` : 'Paused';
   if (reason === 'untrusted') return 'Holding: the project is not trusted';
-  if (nextTitle === undefined || reason === 'nothing_eligible') return nothingEligibleFrom(status, queueName);
+  // Triage before dispatch (ADR 0057): approved cards wait for the triage agent's verdict.
+  const stopped = triageStopped(status, { ...opts, triage });
+  if (stopped && nextTitle === undefined) return `Triage stopped: ${TRIAGE_PROBLEM_TEXT[stopped]}`;
+  if (reason === 'triaging' && triage) {
+    const n = status.untriaged ?? 0;
+    return n > 0 ? `Triaging ${plural(n, 'approved card')}…` : 'Triaging approved cards…';
+  }
+  if (nextTitle === undefined || reason === 'nothing_eligible' || reason === 'triaging') return nothingEligibleFrom(status, queueName, triage);
   const pool = status.poolSize !== undefined ? { pool: status.poolSize } : {};
   if (!reason) return `Next: ${nextTitle} · starting${status.nextAccount ? ` on ${autopilotAccountText(status.nextAccount)}` : ''}`;
   if (reason === 'no_slot') return `Next: ${nextTitle} · ${autopilotHoldText('no_slot', pool)}`;
@@ -110,9 +140,12 @@ export function autopilotBlocker(
  */
 export function autopilotLineTip(
   status: AutopilotBoardStatus,
-  opts: { paused?: boolean; usageCeiling?: number; startsPerDay?: number; reviewWip?: number; maxRunning?: number } = {},
+  opts: { paused?: boolean; usageCeiling?: number; startsPerDay?: number; reviewWip?: number; maxRunning?: number; triage?: boolean; now?: number } = {},
 ): string[] {
   const reason = opts.paused ? 'paused' : status.holding;
+  const stopped = !status.next ? triageStopped(status, opts) : undefined;
+  if (stopped) return triageProblemTip(stopped, status.triageRetryAt, opts.now);
+  if (reason === 'triaging' && opts.triage === false) return AUTOPILOT_HOLD_TIPS.nothing_eligible({});
   if (!reason) return [];
   const { usageCeiling, startsPerDay, reviewWip, maxRunning } = opts;
   // A hold of the whole account pool: say so first (the reason is the first one any member has).
@@ -175,9 +208,11 @@ export function AutopilotBar({
   const status = useAutopilot((s) => s.boards[meta.id]);
   const paused = useAutopilot((s) => s.paused);
   const checkingMain = useAutopilot((s) => !!s.checkingMain[meta.id]);
+  const triagingAgain = useAutopilot((s) => !!s.triagingAgain[meta.id]);
   const limits = useSettings((s) => s.settings?.agents.autopilot);
   const maxRunning = useSettings((s) => s.settings?.agents.maxRunning);
   const ceiling = limits?.usageCeiling;
+  const triage = limits?.triage !== false;
   const project = useProjects((s) => (s.loaded && meta.projectId ? (s.list.find((p) => p.id === meta.projectId) ?? null) : undefined));
   useEffect(() => {
     void useAutopilot.getState().refresh(meta.id);
@@ -199,8 +234,16 @@ export function AutopilotBar({
   };
   const lineRef = useRef<HTMLSpanElement>(null);
   const holding = enabled && !!status && !!board && autopilotHolding(status, board, paused);
-  const line = enabled && status && board ? autopilotLine(status, board, { paused, ...(ceiling !== undefined ? { usageCeiling: ceiling } : {}) }) : undefined;
-  const holdTip = line && status ? autopilotLineTip(status, { paused, usageCeiling: ceiling, startsPerDay: limits?.startsPerDay, reviewWip: limits?.reviewWip, maxRunning }) : [];
+  const line = enabled && status && board ? autopilotLine(status, board, { paused, triage, ...(ceiling !== undefined ? { usageCeiling: ceiling } : {}) }) : undefined;
+  const holdTip = line && status ? autopilotLineTip(status, { paused, triage, usageCeiling: ceiling, startsPerDay: limits?.startsPerDay, reviewWip: limits?.reviewWip, maxRunning }) : [];
+  const stopped = enabled && status && !status.next ? triageStopped(status, { paused, triage }) : undefined;
+  // While triage is live, the line opens the board's Agent panel on the triage conversation.
+  const triageAgent = enabled && status && triageLive(status, triage) ? status.triageAgentId : undefined;
+  const openTriage = () => {
+    if (!triageAgent) return;
+    useArtifactFeedback.getState().selectConversation(meta.id, triageAgent);
+    useArtifactFeedback.getState().setPanelOpen(true);
+  };
   const cut = useCutShort(lineRef, line);
   // The fix shows while the switch can't go on, and while Autopilot is on but holds on that same reason.
   const fix = off ? blocker?.fix : enabled && status?.holding === 'untrusted' ? 'trust' : undefined;
@@ -245,12 +288,34 @@ export function AutopilotBar({
             role="status"
             tabIndex={0}
             title={holdTip.length ? undefined : line}
-            className={`${TIP_TRIGGER} min-w-0 text-[12px] text-ink-3 truncate rounded-sm`}
+            className={`${TIP_TRIGGER} min-w-0 text-[12px] ${stopped ? 'text-warn' : 'text-ink-3'} truncate rounded-sm ${triageAgent ? 'cursor-pointer hover:text-ink-2' : ''}`}
+            // A click opens the live triage conversation; the Open triage button beside it does the same from the keyboard.
+            onClick={triageAgent ? openTriage : undefined}
             data-testid="autopilot-line"
           >
             {line}
           </span>
         </Tooltip>
+      )}
+      {line && triageAgent && (
+        // The line's status region stays as it is; this link opens the triage conversation it talks about.
+        <button type="button" className={LINK} onClick={openTriage} title="Open the triage conversation in the Agent panel" data-testid="open-triage">
+          Open triage
+        </button>
+      )}
+      {stopped && (
+        // The person's answer to a triage problem: forget the 10 minute wait and triage now (never in a loop).
+        <button
+          type="button"
+          className={`${LINK} disabled:opacity-70 disabled:no-underline disabled:cursor-default`}
+          onClick={() => void useAutopilot.getState().triageAgain(meta.id)}
+          disabled={triagingAgain}
+          aria-busy={triagingAgain}
+          title="Start triage of the approved cards again now"
+          data-testid="triage-again"
+        >
+          {triagingAgain ? 'Starting triage…' : 'Triage again'}
+        </button>
       )}
       {enabled && !paused && status?.holding === 'main_failing' && (
         // The hold on main: fetch it, run the failing check on its tip now, end the hold when it passes.

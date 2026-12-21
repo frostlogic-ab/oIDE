@@ -456,6 +456,18 @@ export function HoldWhileMainFailsSetting({ settings, onSaved }: RowProps) {
   );
 }
 
+/** Triage before dispatch (ADR 0057, `agents.autopilot.triage`): the board's triage agent checks approved cards first. */
+export function TriageSetting({ settings, onSaved }: RowProps) {
+  return (
+    <ToggleSetting
+      title="Triage approved cards before an agent starts them"
+      desc="The board's triage agent checks each approved card in the board's chat (paths, criteria, blockers) and marks it ready or sends it back to you; its edits keep your approval, and the card shows what it changed."
+      checked={settings.agents.autopilot?.triage ?? true}
+      onChange={(on) => save({ agents: { autopilot: { triage: on } } }, onSaved)}
+    />
+  );
+}
+
 export function TokensPerCardSetting({ settings, onSaved }: RowProps) {
   return (
     <NumberSetting

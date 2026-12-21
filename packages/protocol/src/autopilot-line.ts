@@ -28,6 +28,7 @@ export const LINE_SETTING_KEYS = [
   'review_wip',
   'gate_reserve',
   'hold_while_main_fails',
+  'triage',
   'pause',
   'default_provider',
   'technique_default',

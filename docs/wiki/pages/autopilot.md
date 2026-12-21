@@ -508,6 +508,12 @@ start, that it runs only while oIDE is open. Declined: `forbidden`, still off.
   only); `outcome.state` is `passing`, `failing`, `unknown` (with `why`) or `none` (nothing held).
 - `autopilot.runs { range: UsageRange, projectId?, startedBy?: 'autopilot' | 'any' }` → `AutopilotRuns`: past runs on
   the line ([below](#past-runs)).
+- `autopilot.triageAgain { boardId }` → the status: **Triage again** on a triage problem
+  (`AutopilotService.triageAgain`: forgets the problem, its 10 minute wait and the 30 s coalescing, and evaluates
+  now; [Triage before dispatch](#how-autopilot-drives-triage)). Zod-validated in main; the user's path only.
+- `artifacts.boardApprove { …, ready: true }`: **Approve as it is** on a card triage sent back: a fresh approval of
+  the card as it reads now, with the person's verdict `ready` (`ArtifactStore.approveBoardCard` › `setTriage`, under
+  the board's lock), so Autopilot may start it without another round; `approvedVersion` becomes the version now.
 - Event `autopilot.changed` (the status, whenever it differs from the last one sent).
 
 No MCP tool, extension API or file reaches these ([security](security.md#autopilot)).
@@ -533,11 +539,31 @@ No MCP tool, extension API or file reaches these ([security](security.md#autopil
   status counts `unapproved`, `blocked` (approved, waiting for a blocker) and `busy` (approved,
   unblocked, a live agent already): "2 cards are not approved by a person", "1 card waits for its
   blockers", "3 cards have an agent already", several at once as "Nothing to start: 1 not approved ·
-  2 blocked · 1 has an agent", an empty queue as "Nothing to start: approve cards into <Queue>".
+  2 blocked · 1 has an agent", an empty queue as "Nothing to start: approve cards into <Queue>". With triage on,
+  `untriaged` and `needsPerson` count too: "2 approved cards wait for triage", "1 card needs you after triage", or
+  "Nothing to start: 2 wait for triage · 1 needs you after triage · 3 not approved".
+- **Triage** (ADR 0057; only while Settings › Agents › Autopilot › Triage approved cards is on: off, the line never
+  mentions triage, whatever main last sent): while approved cards wait for a verdict (`holding: 'triaging'`) the
+  line reads "Triaging 3 approved cards…" (tooltip: `AUTOPILOT_HOLD_TIPS.triaging`). With a `triageProblem` and
+  cards still waiting, it reads "Triage stopped: <reason>" in amber (`TRIAGE_PROBLEM_TEXT`: "the board has the most
+  conversations open", "the triage agent ended with an error", "the triage agent ended without a verdict for every
+  card"; tooltip `triageProblemTip`: when Autopilot tries again, what to do, "It never retries in a loop.") with a
+  **Triage again** button (`autopilot.triageAgain`; "Starting triage…" while it goes; not while paused). While the
+  board's triage conversation is live (`triageAgentId`), clicking the line, or the **Open triage** button beside it
+  (the keyboard path), opens the board's Agent panel on that conversation.
 - **Queue column**: a "Next" chip on the card that starts first (`BoardView`, `nextCardId`), with a
   keyboard-reachable tooltip (`nextChipTip`): it promises a start only while nothing, a slot or the plan
   holds the card; paused, untrusted, signed out, the day's starts or the review limit point at the
-  state line instead. Empty, the queue says "Move a card here to approve it for an agent."
+  state line instead. Empty, the queue says "Move a card here to approve it for an agent." With triage on, an
+  approved card without a verdict shows **Triaging** and one triage sent back shows **Needs you** (amber), each a tab
+  stop with the kit's `Tooltip` (`TRIAGING_CHIP_TIP`, `NEEDS_YOU_CHIP_TIP`); the Next chip shows only on a card
+  triaged ready (`triageStateOf`), never on one still waiting.
+- **Card panel** (`CardPanel.tsx`): under "Approved by you · <date>", "Triaged: ready · <date>", "Triage: needs you —
+  <note>" (the note as plain text, never Markdown) with **Approve as it is**, or "Triage: waiting for the board's
+  triage agent…". When the card reads differently from the board version the person approved
+  (`triage.approvedVersion`, read with `artifacts.readVersion`), **What triage changed** lists the title (was / now),
+  the description as a line diff (`diffLines`, removed and added lines, long unchanged runs folded) and the blockers
+  added or removed (by title), so an edit that kept the approval is never hidden ([kanban-boards](kanban-boards.md#ui)).
 - **Status bar** (`AutopilotStatus.tsx`), only while a board has it on. The line always says which board or project
   it is about; "queued" counts eligible cards (approved, ready to start), unlike the board line's "waiting" (cards
   that cannot start):
@@ -562,14 +588,20 @@ No MCP tool, extension API or file reaches these ([security](security.md#autopil
   (`checkMain` with one of its boards; "Checking main…"), **Open fixer** while the fixer agent exists
   (`navigate('focus')`), and the hold's tooltip text (`AUTOPILOT_HOLD_TIPS.main_failing`, `mainUnknown` included).
   Then a row per board (held, then running, then by title): its title (opens the board), its line
-  (`autopilotLineFromStatus`, the board header's `autopilotLine` from main's `nextTitle` and `queueName`) and
+  (`autopilotLineFromStatus`, the board header's `autopilotLine` from main's `nextTitle` and `queueName`, triage
+  lines included while the setting is on) and
   "n running · n queued". Arrow keys, Home / End and Tab move between the controls, Enter acts, Esc closes back to
   the line. `AutopilotBoardStatus` carries the board's `title` and `projectId` for this; project names come from
   the projects store.
 - **Wall tile**: a "Started by Autopilot" badge (tooltip: the card it was started for); **Focus header**: "Started by Autopilot · <card title>".
 - **Settings › Agents › Autopilot**: the usage ceiling (%), starts per board per day, the review limit,
-  and the [budget per card](#budget-per-card) (tokens, working time, hand-started agents)
-  ([screen-settings](screen-settings.md)).
+  "Triage approved cards before an agent starts them" (`triage`, on; also in the Autopilot screen's Dispatch
+  inspector, `autopilot_line_setting_changed` setting `triage`) and the [budget per card](#budget-per-card) (tokens,
+  working time, hand-started agents) ([screen-settings](screen-settings.md)). The readiness panel's Limits station
+  ends with "triage on" or "triage off".
+- **Dev build**: `?autopilot=triage` runs a simulated triage round on Product Backlog (`lib/mock/library.ts`
+  `mockTriage`): one card edited and ready, one sent back with a note, one left without a verdict (Triage stopped);
+  Triage again settles it.
 - **Over its budget**: the tile's body "Over its budget: 2.1M tokens / 3 h" with Continue; `BudgetNote`
   in Focus and Review ([Budget per card](#budget-per-card)).
 - **Teaching tips** (`OnceTip`, once each; the board and status-bar ones only with Autopilot on;

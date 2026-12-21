@@ -4,6 +4,7 @@ import { openStore } from '@oide/store';
 import type { MainContext } from '../context.js';
 import { IpcRouter } from '../ipc/router.js';
 import type { Services } from '../services/index.js';
+import { AutopilotError } from '../services/autopilot.js';
 import { registerAutopilotHandlers } from './autopilot.js';
 
 const invokeMeta = { senderId: 1, frameUrl: 'file:///app/index.html' };
@@ -29,5 +30,57 @@ describe('autopilot.runs', () => {
     expect(res.ok).toBe(true);
     const out = AutopilotRuns.parse(res.value);
     expect(out).toMatchObject({ runs: [], more: false, edges: [], nodes: {}, outcomes: { merged: 0, discarded: 0, archived: 0, open: 0 } });
+  });
+});
+
+/** autopilot.triageAgain through the real router, with a stand-in Autopilot service. */
+describe('autopilot.triageAgain', () => {
+  function setupTriage() {
+    const calls: string[] = [];
+    const autopilot = {
+      triageAgain: async (boardId: string) => {
+        calls.push(boardId);
+        return { paused: false, boards: [] };
+      },
+    };
+    const s = { store: openStore(':memory:'), autopilot } as unknown as Services;
+    const ctx = { log: { debug() {}, warn() {}, error() {} }, emit() {} } as unknown as MainContext;
+    const router = new IpcRouter({});
+    registerAutopilotHandlers(router, s, ctx);
+    return { calls, call: (input: unknown) => router.dispatch({ command: 'autopilot.triageAgain', input }, invokeMeta) };
+  }
+
+  it('refuses input its schema does not know, without reaching Autopilot', async () => {
+    const { calls, call } = setupTriage();
+    expect(await call({})).toMatchObject({ ok: false, error: { code: 'invalid_input' } });
+    expect(await call({ boardId: '' })).toMatchObject({ ok: false, error: { code: 'invalid_input' } });
+    expect(calls).toEqual([]);
+  });
+
+  it('asks Autopilot to triage the board again and answers with its status', async () => {
+    const { calls, call } = setupTriage();
+    expect(await call({ boardId: 'b1' })).toMatchObject({ ok: true, value: { paused: false, boards: [] } });
+    expect(calls).toEqual(['b1']);
+  });
+
+  it('turns an Autopilot refusal into an IPC error', async () => {
+    const autopilot = { triageAgain: async () => Promise.reject(new AutopilotError('Autopilot runs on kanban boards only.', 'invalid_input')) };
+    const router = new IpcRouter({});
+    registerAutopilotHandlers(router, { store: openStore(':memory:'), autopilot } as unknown as Services, {} as MainContext);
+    expect(await router.dispatch({ command: 'autopilot.triageAgain', input: { boardId: 'doc' } }, invokeMeta)).toMatchObject({ ok: false, error: { code: 'invalid_input', message: 'Autopilot runs on kanban boards only.' } });
+  });
+});
+
+describe('user-only commands', () => {
+  it('no MCP tool or extension API names autopilot.triageAgain', async () => {
+    const { readFileSync, readdirSync } = await import('node:fs');
+    const { join } = await import('node:path');
+    const { fileURLToPath } = await import('node:url');
+    const root = fileURLToPath(new URL('../../../../../packages/', import.meta.url));
+    const files = (dir: string): string[] =>
+      readdirSync(dir, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? (e.name === 'node_modules' ? [] : files(join(dir, e.name))) : e.name.endsWith('.ts') ? [join(dir, e.name)] : []));
+    for (const pkg of ['mcp-server/src', 'extension-api/src', 'extension-host/src']) {
+      for (const f of files(join(root, pkg))) expect(readFileSync(f, 'utf8'), f).not.toContain('triageAgain');
+    }
   });
 });

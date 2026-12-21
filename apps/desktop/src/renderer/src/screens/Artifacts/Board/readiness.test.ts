@@ -245,8 +245,11 @@ describe('readinessStations (autopilot.md › Setup)', () => {
     expect(byId(readinessStations(input({ settings: st })), 'main-ci')).toMatchObject({ state: 'ready', text: 'main is green: a failing run becomes a card', detail: 'Auto-merge waits while it is red.' });
   });
 
-  it('Limits: the three numbers from Settings › Agents › Autopilot', () => {
-    expect(byId(readinessStations(input()), 'limits')).toMatchObject({ state: 'ready', text: 'Holds at 80% plan usage · 20 starts a day · 5 agents waiting for you', action: { do: { kind: 'limits' } } });
+  it('Limits: the three numbers from Settings › Agents › Autopilot, and whether triage is on', () => {
+    expect(byId(readinessStations(input()), 'limits')).toMatchObject({ state: 'ready', text: 'Holds at 80% plan usage · 20 starts a day · 5 agents waiting for you · triage on', action: { do: { kind: 'limits' } } });
+    const off = fresh();
+    off.agents.autopilot.triage = false;
+    expect(byId(readinessStations(input({ settings: off })), 'limits').text).toMatch(/ · triage off$/);
   });
 });
 
