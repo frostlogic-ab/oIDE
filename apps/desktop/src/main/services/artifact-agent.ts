@@ -146,6 +146,8 @@ export interface StartArtifactAgentInput {
   provider?: AgentProvider;
   /** Other artifacts of the project the first message hands the agent (artifact chips only). */
   context?: ContextChip[];
+  /** Started by an agent (the orchestrator's `artifact_agent_start`, ADR 0059): never Bypass. */
+  byAgent?: boolean;
 }
 
 /** Autopilot triage of a board's approved cards (ADR 0057): the board and the card ids of the round, in order. */
@@ -327,7 +329,8 @@ export class ArtifactAgentService {
     const context = startContext({ meta: (id) => this.meta(id), trusted: this.d.trusted }, meta.id, projectId, input.context ?? []);
     const defaults = await this.d.defaults(projectId, input.provider);
     const wanted = input.mode ?? defaults.mode;
-    const mode: PermissionMode = research && wanted === 'bypassPermissions' ? 'auto' : wanted;
+    // Nor for a conversation an agent started (CLAUDE.md security rules): the project's default capped at Auto.
+    const mode: PermissionMode = (research || input.byAgent) && wanted === 'bypassPermissions' ? 'auto' : wanted;
     const strategy = artifactAgentStrategy(defaults.strategy, input.model, input.provider, input.strategy);
     const other = input.provider && input.provider !== 'claude' ? input.provider : undefined;
     const spawn = research ? this.d.research!.spawn : this.d.spawn;
