@@ -162,6 +162,28 @@ describe('Settings › Orchestrator', () => {
     await waitFor(() => expect(patches().at(-1)).toEqual({ confirmSeconds: 8 }));
   });
 
+  it('spoken language: with local voice only, English first and chosen, no Russian and no automatic choice', async () => {
+    await open();
+    const select = screen.getByRole('combobox', { name: 'Spoken language' }) as HTMLSelectElement;
+    expect(select.value).toBe('en');
+    const options = [...select.options].map((o) => ({ value: o.value, name: o.textContent }));
+    expect(options).toHaveLength(98);
+    expect(options[0]).toEqual({ value: 'en', name: 'English' });
+    expect(options).toContainEqual({ value: 'jw', name: 'Javanese' });
+    expect(options.filter((o) => ['ru', 'auto', ''].includes(o.value) || /russian|auto|detect/i.test(o.name ?? ''))).toEqual([]);
+    expect(screen.getByText(/English works best; quality differs between languages\. Spoken replies, “Hey oIDE” and “cancel” stay in English\./)).toBeTruthy();
+    fireEvent.change(select, { target: { value: 'sv' } });
+    await waitFor(() => expect(patches().at(-1)).toEqual({ sttLanguage: 'sv' }));
+    expect(SECTIONS.find((x) => x.id === 'orchestrator')!.keywords).toContain('spoken language');
+
+    // A cloud voice mode hears the person itself.
+    cleanup();
+    keys = { 'openai-realtime': true, 'gemini-live': false };
+    seed({ voiceMode: 'openai-realtime' });
+    await open();
+    expect(screen.queryByRole('combobox', { name: 'Spoken language' })).toBeNull();
+  });
+
   it('push to talk uses the Keyboard shortcuts recorder and saves the combo', async () => {
     await open();
     expect(screen.getByText('Ctrl Space')).toBeTruthy();
