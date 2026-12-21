@@ -40,6 +40,19 @@ describe('mock artifacts: retrieval and files', () => {
     expect(await call('artifacts.designChanges', { id: 'art-main-v2', from: meta.version - 2 })).toMatchObject({ from: meta.version - 2, to: meta.version, versions: 2 });
   });
 
+  it('starting a research makes a research record beside its board and a research conversation that writes the report, never cards', async () => {
+    const before = (await call('artifacts.get', { id: 'art-backlog' })).meta.version;
+    const { meta, agent } = await call('artifacts.startResearch', { projectId: 'oide', question: 'Should we add SSO?\nFor teams.', from: 'art-backlog', source: 'board_header' });
+    expect(meta).toMatchObject({ kind: 'doc', title: 'Research: Should we add SSO?', research: { question: 'Should we add SSO?\nFor teams.', from: 'art-backlog' }, location: 'app-data' });
+    expect(agent).toMatchObject({ artifactId: meta.id, purpose: 'research', status: 'running' });
+    await vi.advanceTimersByTimeAsync(2000);
+    const after = await call('artifacts.get', { id: meta.id });
+    expect(after.meta.version).toBe(2);
+    expect(after.content).toContain('## Summary\n\nA first answer');
+    expect(agents.get(agent.id)?.status).toBe('ready-for-review');
+    expect((await call('artifacts.get', { id: 'art-backlog' })).meta.version).toBe(before);
+  });
+
   it('fails an /artifact/ link after a short while, with the reason and the agent', async () => {
     const m = await call('artifacts.importLink', { url: 'https://claude.ai/artifact/MyEmjmATV3mpUv6SZmFj4T', projectId: 'oide' });
     expect(m).toMatchObject({ version: 0, fileCount: 0, retrieval: { status: 'retrieving', trigger: 'import' } });

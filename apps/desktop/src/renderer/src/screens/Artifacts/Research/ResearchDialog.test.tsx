@@ -37,7 +37,7 @@ const agent = AgentSummary.parse({
 type Call = Record<string, unknown>;
 
 function open(props: Partial<ResearchDialogProps> = {}, opts: { mode?: PermissionMode; refuse?: string } = {}) {
-  const invoke = vi.fn(async (command: string) => {
+  const invoke = vi.fn(async (command: string, _input?: unknown) => {
     if (command === 'artifacts.list') return [board, rfc];
     if (command === 'settings.forProject') return { defaultMode: opts.mode ?? 'auto', presetId: 'preset-none', techniques: [] };
     if (command === 'artifacts.startResearch') {
