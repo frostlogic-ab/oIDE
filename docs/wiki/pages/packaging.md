@@ -36,7 +36,7 @@ default app for .js/.ts/.html/.css/.md, off by default; Open with always) and it
 | OS | Artifacts | Signing |
 | --- | --- | --- |
 | Windows x64/arm64 | NSIS installer (per-user, choose folder), zip | Unsigned unless release secrets exist (Azure Trusted Signing or a certificate) |
-| macOS arm64/x64 | dmg, zip (for updates) | Unsigned by default (`identity: null`); hardened runtime on; release CI signs and notarizes when the Apple secrets exist |
+| macOS arm64/x64 | dmg, zip (for updates) | Unsigned by default (`identity: null`); hardened runtime on with `build/entitlements.mac.plist` (JIT, native modules, and `audio-input` plus `NSMicrophoneUsageDescription` for [voice in](voice-in.md)); release CI signs and notarizes when the Apple secrets exist |
 | Linux x64/arm64 | AppImage, deb, rpm | Optional GPG `.asc` + `SHA256SUMS` on the release; Flatpak after v1 |
 
 `appId: dev.oide.app`, `productName: oIDE`, output `apps/desktop/release/<version>/`.

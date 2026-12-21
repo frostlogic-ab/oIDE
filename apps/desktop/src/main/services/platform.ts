@@ -1,6 +1,7 @@
 import type { ForkFn } from '@oide/extension-host';
 import type { Cipher } from '@oide/store';
 import type { ForkDeleteHelper } from '../reliability/tree-deleter.js';
+import type { ForkSttHelper } from '../voice/stt-engine.js';
 import type { SnapshotPage } from './artifact-thumbnails.js';
 import type { CapturePageFn } from './page-capture.js';
 import type { ExportRenderFn } from './artifact-export.js';
@@ -59,6 +60,11 @@ export interface Platform {
    * folders are deleted there, not in main (reliability/tree-deleter.ts). None = delete in this process.
    */
   forkTreeDelete?: ForkDeleteHelper;
+  /**
+   * Starts the speech helper (a `utilityProcess` running `out/main/stt-worker.js`, ADR 0060): the on-device Whisper
+   * model loads and decodes there, never in main. None = it loads in this process (plain-Node tests).
+   */
+  forkStt?: ForkSttHelper;
   /** Folders whose subfolders are built-in extensions. */
   builtinExtensionDirs: string[];
   /** `node_modules` folders holding oIDE's bundled language servers (`@oide/language-servers`, ADR 0020). */
