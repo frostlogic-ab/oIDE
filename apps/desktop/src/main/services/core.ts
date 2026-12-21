@@ -15,6 +15,7 @@ import { findFolderHolders, type FindHoldersOptions, type HolderResult } from '.
 import { redactSecretReads } from '../reliability/redact.js';
 import { confirmNative, safeDialogText } from '../security/confirm.js';
 import { AgentsService } from './agents.js';
+import { OrchestratorService } from './orchestrator.js';
 import { designRulesRef } from './design-rules.js';
 import { runAgentSetup } from './agent-setup.js';
 import { AgentStarterService } from './agent-starter.js';
@@ -29,6 +30,7 @@ import { CardChangeService } from './card-changes.js';
 import { ArtifactAgentService } from './artifact-agent.js';
 import { agentFileBytes, ArtifactRetrievalService } from './artifact-retrieval.js';
 import { ArtifactVideoExportService } from './artifact-video-export.js';
+import { ResearchService } from './research.js';
 import { AgyCliService, CliService, CodexCliService } from './cli.js';
 import { AccountsService } from './accounts.js';
 import { ExtensionsService } from './extensions.js';
@@ -115,6 +117,8 @@ export interface Services {
   artifactAgents: ArtifactAgentService;
   /** Export a design as a video made by an agent on the Wall (ADR 0052). */
   videoExport: ArtifactVideoExportService;
+  /** Research with an agent (ADR 0056): a research record and its research agent (`artifacts.startResearch`). */
+  research: ResearchService;
   /** Agents starting agents through `mcp__oide__agents_start` (ADR 0027). */
   agentStarter: AgentStarterService;
   /** Cards follow their agents: main moves a linked card to in progress, in review and done (kanban-boards.md). */
@@ -159,6 +163,8 @@ export interface Services {
   whatsNew: WhatsNewService;
   /** Paths that always need a person: checked at each submit_for_review (ADR 0035). */
   humanPaths: HumanPathsService;
+  /** The orchestrator (ADR 0059): one long-lived agent the person talks to; no Max running slot. */
+  orchestrator: OrchestratorService;
   /** The oIDE MCP server's loopback port, or undefined when it could not start. */
   mcpPort(): number | undefined;
   /** Paths the user picked in a native dialog (only these may be imported / loaded as extensions). */
@@ -805,6 +811,8 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
         return svc.finish(c.agentId, id, result);
       },
     },
+    // Research agents (ADR 0056): from the spec's purpose; the server refuses them cards, other artifacts and agents.
+    research: { isResearch: (agentId) => late.agents?.supervisor.spec(agentId)?.purpose === 'research' },
     ...(capture.available
       ? {
           capture: {
@@ -1281,6 +1289,8 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
       spawn: (spec) => agents.spawn(spec, { artifactAgent: true, boardTriage: true }),
       send: (agentId, text) => agents.send(agentId, { kind: 'text', text }),
     },
+    // A research record's conversations are research agents (ADR 0056).
+    research: { spawn: (spec) => agents.spawn(spec, { artifactAgent: true, research: true }) },
     repo: {
       projectPath: (id) => projects.get(id)?.path,
       dirOf: (id) => artifacts.dirOf(id),
@@ -1297,6 +1307,22 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
       lock: (id, fn) => artifacts.whileLocked(id, fn),
       changed: (projectId) => git.changed(projectId),
     },
+  });
+  // Research with an agent (ADR 0056): the only path that creates a research record and starts its first agent.
+  const research = new ResearchService({
+    project: (id) => projects.get(id),
+    metaOf: (id) => artifacts.metaOf(id),
+    folders: {
+      exists: (id) => !!store.artifactFolders.get(id),
+      folderOf: (id) => store.artifactFolders.folderOf(id),
+      place: (id, folderId) => store.artifactFolders.place([id], folderId),
+    },
+    create: (input) => artifacts.create(input),
+    delete: (id) => artifacts.delete(id),
+    defaults: (projectId) => agentDefaults(projectId),
+    spawn: (spec) => agents.spawn(spec, { artifactAgent: true, research: true }),
+    track: (name, props) => void ctx.telemetry?.service.track(name, props),
+    log: (m, err) => ctx.log.warn(`[research] ${m}`, err),
   });
   late.artifactAgents = artifactAgents;
   const agentStarter = new AgentStarterService({
@@ -1382,6 +1408,20 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
   agents.supervisor.on('archived', (s) => overlapNotices.forget(s.id));
   agents.supervisor.on('removed', (id) => agentMessages.forget(id));
   agents.supervisor.on('archived', (s) => agentMessages.forget(s.id));
+  // The orchestrator (ADR 0059): one long-lived conversation main owns, filed under the most recently opened project.
+  const orchestrator = new OrchestratorService({
+    supervisor: agents.supervisor,
+    spawn: (spec) => agents.spawnOrchestrator(spec),
+    settings: () => settings.get(),
+    homeProject: () => projects.list()[0]?.id,
+    emit: (e) => ctx.emit('orchestrator.event', e),
+    track: (name, props) => void ctx.telemetry?.service.track(name, props as never),
+    log: (m, d) => ctx.log.warn('[orchestrator]', m, d ?? ''),
+  });
+  agents.supervisor.on('summary', (s) => orchestrator.onSummary(s));
+  agents.supervisor.on('event', (e) => orchestrator.onEvent(e));
+  agents.supervisor.on('removed', (id) => orchestrator.forget(id));
+  agents.supervisor.on('archived', (s) => orchestrator.forget(s.id));
   overlapNotices.start();
   // Landed work reaches working agents: when the branch they land on moves (a local merge, or a fetch that finds
   // origin/<base> moved), the running agents whose files it touches are told to merge it in now (same setting).
@@ -2456,6 +2496,8 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
   localLanding.start();
   // Times that passed while oIDE was closed are missed (never caught up).
   void schedules.start();
+  // Settings › Orchestrator on: its conversation comes back (the CLI resumes the same session). Desktop only.
+  if (settings.get().orchestrator.enabled && !platform.web) void orchestrator.start().catch((err) => ctx.log.warn('orchestrator start failed', err));
   void cli.ensure().catch((err) => ctx.log.warn('CLI detection failed', err));
   void agy.ensure().catch((err) => ctx.log.warn('Antigravity CLI detection failed', err));
   void codex.ensure().catch((err) => ctx.log.warn('Codex CLI detection failed', err));
@@ -2484,6 +2526,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     retrieval,
     artifactAgents,
     videoExport,
+    research,
     agentStarter,
     boardFollow,
     cardChanges,
@@ -2502,6 +2545,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     artifactNetwork,
     previewDrafts,
     humanPaths,
+    orchestrator,
     cleanup: cleanupScheduler,
     ...(findHolders ? { findHolders } : {}),
     mcpPort: () => mcpPort,
@@ -2559,6 +2603,8 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
       reviewer.dispose();
       overlapNotices.dispose();
       landedNotices.dispose();
+      // Before agents stop: their exits at quit are not crashes to restart.
+      orchestrator.dispose();
       // No new board moves; the ones queued (a merge just before quit) are written before the store closes.
       boardFollow.dispose();
       await Promise.race([boardFollow.idle(), new Promise((r) => setTimeout(r, 5_000).unref?.())]);

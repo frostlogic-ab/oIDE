@@ -15,6 +15,38 @@ export const LINE_NODES = ['approved', 'dispatch', 'setup', 'build', 'checks', '
 export const LineNode = z.enum(LINE_NODES);
 export type LineNode = z.infer<typeof LineNode>;
 
+/**
+ * What the Autopilot screen's inspector edits (wiki screen-autopilot.md › Changing the line), for the
+ * `autopilot_line_setting_changed` event: the part it was changed from (a stage, or the send-back edges) and which
+ * setting. Names only, never a value.
+ */
+export const LINE_SETTING_PARTS = ['dispatch', 'build', 'checks', 'review', 'send_back', 'landing'] as const;
+export type LineSettingPart = (typeof LINE_SETTING_PARTS)[number];
+export const LINE_SETTING_KEYS = [
+  'usage_ceiling',
+  'starts_per_day',
+  'review_wip',
+  'gate_reserve',
+  'hold_while_main_fails',
+  'pause',
+  'default_provider',
+  'technique_default',
+  'max_tokens',
+  'max_hours',
+  'budget_hand_started',
+  'checks',
+  'rerun_failed_checks',
+  'rerun_only_failed',
+  'reviewer',
+  'review_while_checking',
+  'reviewer_cli',
+  'reviewer_order',
+  'max_rounds',
+  'keep_current',
+  'auto_fix_prs',
+] as const;
+export type LineSettingKey = (typeof LINE_SETTING_KEYS)[number];
+
 /** The stages drawn together as the verification gate. */
 export const LINE_GATE_NODES: readonly LineNode[] = ['checks', 'review'];
 

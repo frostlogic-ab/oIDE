@@ -59,3 +59,14 @@ Bypass, no web tools, no subagents, no `agents_start`, Claude Code only. Main an
 - Autopilot starts one turn later per card (the triage turn), and that turn uses plan usage; turning the
   setting off restores ADR 0039's behaviour.
 - The verdict is local to this machine, like the approval it belongs to.
+
+## Amendment (2026-12-21): a proposed round
+
+The same triage agent can also go over the cards waiting in the plan column (`boardPlanColumn`: "Proposed" on
+a new board, whatever its name) *before* a person approves them. A round has a scope (`BoardTriageScope`:
+`approved` or `proposed`) in main's round record. A proposed round edits unapproved cards only, so none of the
+approval logic above applies: no approval to keep (`BoardApprovals.afterTriage` is not called), no
+`approvedVersion`, no `triage_card` verdict. A card that needs the person gets an oIDE comment starting
+"Triage: needs you —" with a one-line reason instead. Its rights (`checkProposedTriageOps`) are those of an
+approved round, on round cards still in the plan column: a card the person moved out of it is refused
+(`not_plan`), and any move is refused, above all into the queue. The person still approves by moving cards.

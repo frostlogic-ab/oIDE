@@ -478,6 +478,26 @@ export function registerArtifactHandlers(router: IpcRouter, s: Services, ctx: Ma
   router.register('artifacts.startAgent', ({ id, projectId, text, attachments, mode, model, strategy, provider, context }) =>
     s.artifactAgents.start({ id, text, ...(projectId ? { projectId } : {}), ...(attachments?.length ? { attachments } : {}), ...(mode ? { mode } : {}), ...(model ? { model } : {}), ...(strategy ? { strategy } : {}), ...(provider ? { provider } : {}), ...(context?.length ? { context } : {}) }),
   );
+  // Research (ADR 0056): a research record and its research agent, checked and created by main (services/research.ts).
+  router.register('artifacts.startResearch', async (input) => {
+    const out = await s.research.start({
+      projectId: input.projectId,
+      question: input.question,
+      location: input.location,
+      context: input.context,
+      depth: input.depth,
+      source: input.source,
+      ...(input.title ? { title: input.title } : {}),
+      ...(input.folderId ? { folderId: input.folderId } : {}),
+      ...(input.from ? { from: input.from } : {}),
+      ...(input.attachments?.length ? { attachments: input.attachments } : {}),
+      ...(input.mode ? { mode: input.mode } : {}),
+      ...(input.model ? { model: input.model } : {}),
+    });
+    registerRoot(out.meta);
+    if (input.folderId || input.from) ctx.emit('artifacts.changed', { change: 'folders' });
+    return out;
+  });
   // Plan with an agent: the board's artifact agent in planning mode, with a brief main builds (services/artifact-agent.ts).
   router.register('artifacts.planBoard', ({ id, projectId, goal, context, attachments, mode, model, source, designSince, designSinceChoice, covered }) =>
     s.artifactAgents.plan({
