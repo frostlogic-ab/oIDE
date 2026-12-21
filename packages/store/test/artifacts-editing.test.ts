@@ -242,3 +242,40 @@ describe('ArtifactStore design rules (artifacts.md › Design rules)', () => {
     expect(meta.designRules).toBeUndefined();
   });
 });
+
+describe('ArtifactStore research records (ADR 0056, research.md)', () => {
+  it('keeps the research marker through save, writeFiles, rename, move, restore and a rescan; refuses it on another kind', async () => {
+    const { store, s, repo, p } = setup();
+    const research = { question: 'Should we add SSO?', from: 'board-1' };
+    const rec = await store.create({ title: 'Research: Should we add SSO?', kind: 'doc', projectId: p.id, content: '# Research\n', research });
+    expect(rec.research).toEqual(research);
+    const onDisk = () => JSON.parse(readFileSync(join(store.dirOf(rec.id), 'artifact.json'), 'utf8')) as { research?: unknown };
+    expect(onDisk().research).toEqual(research);
+
+    await store.save(rec.id, '# Research\n\nv2\n');
+    await store.writeFiles(rec.id, { files: [{ path: 'sources.md', encoding: 'utf8', data: '[S1] https://example.com\n' }], author: 'user' });
+    expect((await store.rename(rec.id, 'SSO research')).research).toEqual(research);
+    expect((await store.restore(rec.id, 1)).research).toEqual(research);
+    const moved = await store.move(rec.id, { location: 'repo' });
+    expect(moved.research).toEqual(research);
+    expect(onDisk().research).toEqual(research);
+
+    // A fresh index from disk (a teammate's clone).
+    s.database.db.prepare('DELETE FROM artifacts').run();
+    await store.rescan([{ id: p.id, path: repo }]);
+    expect((await store.read(rec.id)).meta).toMatchObject({ title: 'SSO research', research });
+
+    await expect(store.create({ title: 'Research design', kind: 'design', research: { question: 'q' } })).rejects.toMatchObject({ code: 'invalid_input' });
+    await expect(store.create({ title: 'Research board', kind: 'board', research: { question: 'q' } })).rejects.toMatchObject({ code: 'invalid_input' });
+    await expect(store.create({ title: 'Empty', kind: 'doc', research: { question: '' } })).rejects.toMatchObject({ code: 'invalid_input' });
+    // A plain doc has none.
+    expect((await store.create({ title: 'Notes', kind: 'doc' })).research).toBeUndefined();
+  });
+
+  it('an agent cannot mark what it creates as a research record', async () => {
+    const { store } = setup();
+    const made = await store.createForAgent({ title: 'Fake', kind: 'doc', content: '# Fake', research: { question: 'q' } } as Parameters<ArtifactStore['createForAgent']>[0], 'agt-1');
+    expect(made.research).toBeUndefined();
+    expect(JSON.parse(readFileSync(join(store.dirOf(made.id), 'artifact.json'), 'utf8')).research).toBeUndefined();
+  });
+});
