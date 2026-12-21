@@ -224,6 +224,33 @@ describe('artifact agent (main services, fake-claude)', () => {
     expect(await promptOf(n.id)).not.toMatch(/artifact_capture/);
   }, 60_000);
 
+  it("keeps the project's routed preset (Balanced, the default) when the Agent panel sends a lead model: --agents and the delegate line", async () => {
+    const h = await harness();
+    const p = await project(h);
+    const record = join(h.userData, 'fake-claude-record.jsonl');
+    await h.call('settings.update', { patch: { claude: { extraFlags: `--fake-scenario basic --fake-record ${JSON.stringify(record)}` } } });
+    const argvOf = (agentId: string) =>
+      waitFor(() => {
+        if (!existsSync(record)) return undefined;
+        for (const line of readFileSync(record, 'utf8').split(/\r?\n/).filter(Boolean)) {
+          const r = JSON.parse(line) as { argv?: string[] };
+          const i = r.argv?.indexOf('--append-system-prompt') ?? -1;
+          if (i >= 0 && r.argv![i + 1]?.includes(`oIDE agent id ${agentId}`)) return r.argv!;
+        }
+        return undefined;
+      }, `the launch of ${agentId}`);
+    const design = await h.call('artifacts.create', { title: 'Landing', kind: 'design', projectId: p.id, location: 'app-data', content: '<h1>Hi</h1>' });
+    // The panel always sends the model in its picker, touched or not.
+    const a = await h.call('artifacts.startAgent', { id: design.id, text: 'Make the hero two columns.', model: { model: 'sonnet', effort: 'medium' } });
+    const strategy = h.services.store.agents.get(a.id)?.spec.strategy;
+    expect(strategy).toMatchObject({ kind: 'routed', lead: { model: 'sonnet', effort: 'medium' } });
+    const argv = await argvOf(a.id);
+    const i = argv.indexOf('--agents');
+    expect(i).toBeGreaterThanOrEqual(0);
+    expect(Object.keys(JSON.parse(argv[i + 1]!) as Record<string, unknown>).sort()).toEqual(['complex-task', 'simple-task', 'standard-task']);
+    expect(argv[argv.indexOf('--append-system-prompt') + 1]).toContain('Delegate with the Agent tool by task size');
+  }, 60_000);
+
   it("its permission prompt reaches a person who is not on the Artifacts screen: toast event, desktop notification that opens the artifact, badge; the exact id resumes the turn", async () => {
     // Off the Wall (ADR 0017, amendment 2026-12-07): main's notify event (the toast), the desktop
     // notification and the icon badge with a taskbar flash are how the person learns it waits.

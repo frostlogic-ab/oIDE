@@ -891,7 +891,11 @@ agent write only its own artifact and create none, and always shows it its own a
 artifact of an untrusted project). Its folder is `<userData>/artifact-agents/<agentId>` (empty, no
 git); its contract is agent-core's `artifactContract`. When the user asks, it can start ordinary worktree
 agents of its project with `agents_start` (a board agent links them to cards; [ADR 0027](../../adr/0027-agents-start-agents.md)). `artifacts_write` `edits` (search and replace)
-keep its changes small.
+keep its changes small. It runs on the project's model strategy (its default preset, subagents included: Balanced
+gives it `--agents` and the contract's "Delegate with the Agent tool" line), and the model picked in the Agent panel
+replaces only the lead (`artifactAgentStrategy`); it is one model (`single`) on Codex or Antigravity and on a custom
+model ("Your models"), and a routed preset on a CLI without `--agents` starts with the launch's warning, without them.
+Plan with an agent (`plan`) still runs a picked model alone.
 
 **A video export agent is not a design conversation** ([ADR 0052](../../adr/0052-export-a-design-as-a-video-made-by.md),
 [video-export](video-export.md)). `AgentSpec.purpose: 'video-export'` marks an artifact-folder agent with the design's
