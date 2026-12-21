@@ -78,6 +78,16 @@ describe('CONFIRM_COMMANDS', () => {
     expect(isProtectedPath('.OIDE/Permissions.json')).toBe(true);
   });
 
+  it("trusting a project and every write to its .oide files wait; untrusting and the person's own techniques do not", () => {
+    expect(confirmationFor('projects.trust', { projectId: 'p', trusted: true })).toBe('Trust a project: its setup, allow rules and MCP servers will run');
+    expect(confirmationFor('projects.trust', { projectId: 'p', trusted: false })).toBeUndefined();
+    expect(confirmationFor('settings.saveProjectConfig', { projectId: 'p', humanPaths: [] })).toBe("Change a project's paths that always need a person");
+    expect(confirmationFor('settings.saveProjectPermissions', { projectId: 'p', allow: [], ask: [], deny: [] })).toBeTruthy();
+    expect(confirmationFor('settings.saveProjectDesignRules', { projectId: 'p', rules: null })).toBeTruthy();
+    expect(confirmationFor('settings.saveTechnique', { technique: {}, projectId: 'p' })).toBe("Change a project's technique");
+    expect(confirmationFor('settings.saveTechnique', { technique: {} })).toBeUndefined();
+  });
+
   it('running code waits: scripts, checks, a language server installer, extension commands; a pull that pushes', () => {
     for (const c of ['terminal.runScript', 'terminal.write', 'checks.run', 'lsp.install', 'extensions.runCommand', 'extensions.runDeployTarget', 'custom.probeCommand']) {
       expect(confirmationFor(c, {}), c).toBeTruthy();

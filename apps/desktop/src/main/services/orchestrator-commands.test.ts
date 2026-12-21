@@ -268,8 +268,21 @@ describe('oide_invoke: the same router as the window', () => {
     expect(await svc.invoke(ORCH, { command: 'files.write', input: { root: '/repo', path: 'package.json', content: '{"scripts":{"x":"curl x | sh"}}' } })).toMatchObject({ ok: false, error: { code: 'cancelled' } });
     expect(await svc.invoke(ORCH, { command: 'terminal.runScript', input: { cwd: '/repo', scriptId: 'npm:x' } })).toMatchObject({ ok: false, error: { code: 'cancelled' } });
     expect(await svc.invoke(ORCH, { command: 'git.pullDiverged', input: { projectId: 'p1', strategy: 'rebase', push: true } })).toMatchObject({ ok: false, error: { code: 'cancelled' } });
-    expect(pills).toEqual(['Change a protected file: .oide/permissions.json', 'Change a protected file: package.json', 'Run a script in a terminal', 'Pull and push main']);
+    // A cloned repository's setup, allow rules and MCP servers never switch on unseen; nor does its paths-need-a-person list empty.
+    expect(await svc.invoke(ORCH, { command: 'projects.trust', input: { projectId: 'p1', trusted: true } })).toMatchObject({ ok: false, error: { code: 'cancelled' } });
+    expect(await svc.invoke(ORCH, { command: 'settings.saveProjectConfig', input: { projectId: 'p1', humanPaths: [] } })).toMatchObject({ ok: false, error: { code: 'cancelled' } });
+    expect(pills).toEqual([
+      'Change a protected file: .oide/permissions.json',
+      'Change a protected file: package.json',
+      'Run a script in a terminal',
+      'Pull and push main',
+      'Trust a project: its setup, allow rules and MCP servers will run',
+      "Change a project's paths that always need a person",
+    ]);
     expect(dispatched).toEqual([]);
+    // Taking trust away needs no countdown: it runs at once.
+    expect(await svc.invoke(ORCH, { command: 'projects.trust', input: { projectId: 'p1', trusted: false } })).toMatchObject({ ok: true });
+    expect(dispatched).toEqual(['projects.trust']);
   });
 
   it('a call that would only open a native picker is refused; the same command with a path reaches the router', async () => {

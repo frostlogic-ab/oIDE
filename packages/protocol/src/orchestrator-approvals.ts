@@ -203,10 +203,16 @@ export const CONFIRM_COMMANDS: Readonly<Record<string, ConfirmRule>> = {
   'extensions.runDeployTarget': { label: "Run an extension's deploy action" },
   // Projects, accounts, settings, schedules, extensions, updates, terminals.
   'projects.remove': { label: 'Remove a project from oIDE' },
+  // Trust turns on the repository's `.oide/setup`, its permission allow rules and its project MCP servers.
+  'projects.trust': { label: 'Trust a project: its setup, allow rules and MCP servers will run', when: (i) => i.trusted === true },
   'projects.delete': { label: 'Delete a project' },
   'accounts.remove': { label: 'Remove an account' },
   'settings.update': { label: 'Change settings' },
   'settings.saveProjectPermissions': { label: "Change a project's permission rules" },
+  // The other writes to a project's `.oide/` files (paths that always need a person, ADR 0035).
+  'settings.saveProjectConfig': { label: "Change a project's paths that always need a person" },
+  'settings.saveProjectDesignRules': { label: "Change a project's design rules" },
+  'settings.saveTechnique': { label: "Change a project's technique", when: (i) => typeof i.projectId === 'string' && i.projectId.length > 0 },
   'settings.saveCustomModel': { label: 'Save a custom model' },
   'settings.deleteCustomModel': { label: 'Remove a custom model' },
   'settings.deleteTechnique': { label: 'Delete a technique' },
