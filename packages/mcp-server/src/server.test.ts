@@ -556,11 +556,13 @@ describe('board tools (ADR 0022)', () => {
     let board = defaultBoard();
     const meta: ArtifactMeta = { id: 'art-b', slug: 'backlog', title: 'Backlog', kind: 'board', location: 'app-data', version: 1, entry: 'board.json', createdAt: 1, updatedAt: 1 };
     const seen: unknown[] = [];
+    const calls: unknown[] = [];
     const backend: ArtifactsBackend = {
       ...memoryArtifacts(),
       readBoard: async () => ({ meta, board }),
-      updateBoard: async (_c, _id, ops) => {
+      updateBoard: async (_c, _id, ops, call) => {
         seen.push(ops);
+        calls.push(call);
         const out = applyBoardOps(board, ops, { author: 'agent:agent-1' });
         board = out.board;
         meta.version++;
@@ -576,7 +578,9 @@ describe('board tools (ADR 0022)', () => {
     const names = (await client.listTools()).tools.map((t) => t.name);
     expect(names).toEqual(expect.arrayContaining(['board_read', 'board_update']));
 
-    const up = JSON.parse(textOf(await client.callTool({ name: 'board_update', arguments: { id: 'art-b', ops: [{ op: 'add_card', title: 'Fix login', column: 'Approved', props: { Priority: 'P1' } }] } })));
+    // The tool_use id the CLI sends goes to main, which refuses a planner's subagent (kanban-boards.md › Plan with an agent).
+    const up = JSON.parse(textOf(await client.callTool({ name: 'board_update', arguments: { id: 'art-b', ops: [{ op: 'add_card', title: 'Fix login', column: 'Approved', props: { Priority: 'P1' } }] }, _meta: { 'claudecode/toolUseId': 'toolu_7' } })));
+    expect(calls).toEqual([{ toolUseId: 'toolu_7' }]);
     expect(up).toMatchObject({ ok: true, version: 2, results: [{ op: 'add_card', cardId: expect.any(String) }] });
     const read = JSON.parse(textOf(await client.callTool({ name: 'board_read', arguments: { id: 'art-b' } })));
     expect(read).toMatchObject({ id: 'art-b', title: 'Backlog', cards: [{ title: 'Fix login', column: 'Approved', props: { Priority: 'P1' } }] });
@@ -1433,6 +1437,87 @@ describe('video export agent (ADR 0052)', () => {
     // The design agent of the same artifact still writes it.
     expect((await clients['agent-art'].callTool({ name: 'artifacts_write', arguments: { id: 'art-1', content: '<h1>New</h1>' } })).isError).toBeFalsy();
     expect(writes).toEqual(['write:agent-art']);
+  });
+});
+
+describe('research agent (ADR 0056)', () => {
+  /** agent-research is the research agent of record rec-1; agent-plain is a builder; agent-doc is a doc's artifact agent. */
+  const AGENTS = ['agent-research', 'agent-plain', 'agent-doc'] as const;
+
+  async function setupResearch(opts: { research?: boolean } = {}) {
+    const appDataDir = mkdtempSync(join(tmpdir(), 'oide-mcp-research-'));
+    const reached: string[] = [];
+    const reviews: string[] = [];
+    const base = memoryArtifacts();
+    const artifacts: ArtifactsBackend = {
+      ...base,
+      write: async (ctx, id, content) => (reached.push(`write:${ctx.agentId}`), base.write(ctx, id, content)),
+      create: async (ctx, input) => (reached.push(`create:${ctx.agentId}`), base.create(ctx, input)),
+      readBoard: async () => {
+        throw new Error('no board here');
+      },
+      updateBoard: async (ctx) => {
+        reached.push(`board:${ctx.agentId}`);
+        throw new Error('not used');
+      },
+    };
+    const agents: AgentsBackend = {
+      canStart: () => true,
+      check: async (ctx, request) => (reached.push(`start:${ctx.agentId}`), { title: request.title ?? 'x', mode: 'default' }),
+      release: () => undefined,
+      start: async () => ({ id: 'agt-child', title: 'Child', status: 'queued', mode: 'default' }),
+      list: () => (reached.push('list'), []),
+    };
+    const server = new OideMcpServer({ appDataDir, artifacts, agents, ...(opts.research !== false ? { research: { isResearch: (id: string) => id === 'agent-research' } } : {}) });
+    servers.push(server);
+    await server.start();
+    const clients = {} as Record<(typeof AGENTS)[number], Awaited<ReturnType<typeof connect>>>;
+    for (const id of AGENTS) {
+      const rec = recorder();
+      rec.handlers.onReview = () => void reviews.push(id);
+      const reg = await server.registerAgent(id, rec.handlers, {}, { projectId: 'p1' });
+      clients[id] = await connect(reg.url, reg.secret);
+    }
+    return { clients, reached, reviews };
+  }
+  const names = async (c: Awaited<ReturnType<typeof connect>>) => (await c.listTools()).tools.map((t) => t.name);
+
+  it('lists exactly its six tools', async () => {
+    const { clients } = await setupResearch();
+    expect((await names(clients['agent-research'])).sort()).toEqual(['artifacts_list', 'artifacts_read', 'artifacts_write', 'board_read', 'permission_prompt', 'set_title']);
+  });
+
+  it('refuses board_update, artifacts_create, agents_start, submit_for_review and the rest on the call, before any backend', async () => {
+    const { clients, reached, reviews } = await setupResearch();
+    const research = clients['agent-research'];
+    for (const [name, args] of [
+      ['board_update', { id: 'art-1', ops: [{ op: 'add_card', title: 'x' }] }],
+      ['artifacts_create', { title: 'Other', kind: 'doc' }],
+      ['agents_start', { goal: 'Do it.' }],
+      ['agents_list', {}],
+      ['submit_for_review', { summary: 'Done.' }],
+      ['propose_card', { title: 'x', why: 'y', evidence: 'z' }],
+      ['capture_page', { url: 'http://localhost:5173' }],
+      ['peers', {}],
+      ['message_agent', { to: 'agent-plain', text: 'hi' }],
+    ] as const) {
+      const res = await research.callTool({ name, arguments: args });
+      expect(res.isError, name).toBe(true);
+      expect(textOf(res), name).toMatch(/^You research and write only your research record/);
+    }
+    expect(reached).toEqual([]);
+    expect(reviews).toEqual([]);
+    // Its own record still reads and writes.
+    expect((await research.callTool({ name: 'artifacts_read', arguments: { id: 'art-1' } })).isError).toBeFalsy();
+  });
+
+  it("leaves other agents' lists unchanged", async () => {
+    const withResearch = await setupResearch();
+    const without = await setupResearch({ research: false });
+    for (const id of ['agent-plain', 'agent-doc'] as const) {
+      expect(await names(withResearch.clients[id]), id).toEqual(await names(without.clients[id]));
+      expect(await names(withResearch.clients[id]), id).toEqual(expect.arrayContaining(['submit_for_review', 'artifacts_create', 'board_update', 'agents_start']));
+    }
   });
 });
 

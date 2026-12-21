@@ -2,9 +2,11 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { ToolUseOrigins } from '@oide/agent-core';
 import { ArtifactWriteConflict } from '@oide/mcp-server';
+import type { AgentEvent } from '@oide/protocol';
 import { ArtifactStore, openStore } from '@oide/store';
-import { mcpArtifacts } from './core.js';
+import { mcpArtifacts, PLANNER_SUBAGENT_REFUSED } from './core.js';
 
 function setup() {
   const s = openStore(':memory:');
@@ -52,6 +54,38 @@ describe('mcpArtifacts: board_update links designs (kanban-boards.md › Designs
     await expect(link('nope')).rejects.toThrow(/No design with id nope/);
     await expect(link(theirs.id)).rejects.toThrow(/not available to this board/);
     expect(changes).toEqual([['link_artifact']]);
+  });
+});
+
+describe("mcpArtifacts: a planning agent's subagents read only (kanban-boards.md › Plan with an agent)", () => {
+  it("adds the planner's own cards and refuses its subagent's board_update, counting the refusal", async () => {
+    const s = openStore(':memory:');
+    const p1 = s.projects.open(mkdtempSync(join(tmpdir(), 'oide-p1-')), { name: 'p1', trusted: true });
+    const store = new ArtifactStore({ db: s.database, appDataDir: mkdtempSync(join(tmpdir(), 'oide-core-art-')), projectPath: (id) => s.projects.pathOf(id) });
+    const origins = new ToolUseOrigins();
+    const refusals: string[] = [];
+    const backend = mcpArtifacts(store, () => true, {
+      boardPlanOf: (id) => id === 'planner',
+      onBoardPlanRefused: (reason) => void refusals.push(reason),
+      fromSubagent: (agentId, toolUseId) => origins.fromSubagent(agentId, toolUseId, 50),
+    });
+    const board = await store.create({ title: 'Backlog', kind: 'board', projectId: p1.id });
+    // As in the CLI 2.1.333 recording (real-planner-subagent.jsonl): the lead's Agent call, then a board_update
+    // the subagent makes (its tool_use carries the Agent call as parent_tool_use_id), and one the lead makes.
+    const ev = (e: object, seq: number) => ({ agentId: 'planner', seq, ts: seq, ...e }) as AgentEvent;
+    origins.observe(ev({ type: 'tool-use', toolUseId: 'toolu_agent', name: 'Agent', input: { subagent_type: 'Explore' } }, 1));
+    origins.observe(ev({ type: 'tool-use', toolUseId: 'toolu_sub', name: 'mcp__oide__board_update', input: {}, parentToolUseId: 'toolu_agent' }, 2));
+    origins.observe(ev({ type: 'tool-result', toolUseId: 'toolu_agent', isError: false, content: 'report' }, 3));
+    origins.observe(ev({ type: 'tool-use', toolUseId: 'toolu_lead', name: 'mcp__oide__board_update', input: {} }, 4));
+    const ctx = { agentId: 'planner', projectId: p1.id };
+    const add = (toolUseId?: string) => backend.updateBoard!(ctx, board.id, [{ op: 'add_card', title: 'From a subagent' }], toolUseId ? { toolUseId } : {});
+    await expect(add('toolu_sub')).rejects.toThrow(PLANNER_SUBAGENT_REFUSED);
+    // An id whose tool_use line never arrives is refused too (after the wait), never trusted.
+    await expect(add('toolu_unknown')).rejects.toThrow(PLANNER_SUBAGENT_REFUSED);
+    expect((await store.readBoard(board.id)).board.cards).toEqual([]);
+    expect(refusals).toEqual(['subagent', 'subagent']);
+    await add('toolu_lead');
+    expect((await store.readBoard(board.id)).board.cards.map((c) => c.title)).toEqual(['From a subagent']);
   });
 });
 
