@@ -355,6 +355,12 @@ the card matches every spec.
   The failure fixture: the reason in a toast and on the tile, no take and nothing in the folder. The agent is
   fake-claude's `video-export` / `video-export-fail` scenario, named in the goal the test types. A real Remotion render with a Kokoro voice is the
   manual check in [artifacts › Checking a real render](artifacts.md#checking-a-real-render).
+- `research.spec.ts` (ADR 0056, [research](research.md) › Tests): Artifacts › Research… with fake-claude's `research`
+  scenario: the record opens on its research conversation, then shows its Summary, `sources.md` in Files and
+  "Research record · v2", and the grid's Research tab lists it with its badge; both boards of the project keep their
+  version and cards (`artifacts.get`), also after a follow-up that adds a line under Next steps (v3); Plan cards… has the
+  record as its context chip and the research goal, and Start planning opens the board on the planning conversation.
+  With `research-question`: the strip's "has a question", Answer opens the hidden panel, the answer lets the turn go on.
 - `autopilot-triage.spec.ts` (ADR 0057, [autopilot](autopilot.md) › Triage before dispatch): with Autopilot on and
   `agents.autopilot.triage` on, the person moves two cards from Proposed into Approved (Alt+→). The board line says
   "Triaging 2 approved cards…" and both tiles say Triaging; after the 30 s coalescing one triage agent

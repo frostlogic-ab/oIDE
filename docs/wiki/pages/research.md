@@ -285,6 +285,16 @@ run used; whether a research run delegates can be read from it once main starts 
 
 ## Tests
 
+End to end: `apps/desktop/e2e/research.spec.ts` (Playwright for Electron, fake-claude's `research` and
+`research-question` scenarios named on the question's second line, no network and no login), on a project with two
+boards. Artifacts › Research… › the question › Start research opens the record on its research conversation; when the
+turn ends the doc shows its Summary, the Files panel lists `sources.md`, the header reads "Research record · v2", the
+record is a doc with `research.question`, and the grid's Research tab lists it with its badge. Both boards keep their
+version and their cards (compared with `artifacts.get`), also after a follow-up message, which adds a line under Next
+steps (v3). Plan cards… opens Plan with an agent with the record's context chip and `researchPlanGoal`; Start planning
+opens the board on its planning conversation. With `research-question` the header strip says the agent has a question,
+Answer opens the hidden Agent panel on it, and the answer lets the turn go on and write the record.
+
 Hand-over by the agent: `packages/mcp-server/src/server.test.ts` (`research_handoff`: listed only for a research
 agent; an ordinary, artifact, planning or reviewer agent gets an error and main sees nothing; a refused check asks
 nobody; Allow starts, Deny returns the declined message, a dropped call or a quit withdraws the prompt; the 11th is
