@@ -12,7 +12,16 @@ type ProjectLists = { project: string[]; trusted: boolean; error?: string };
  * Settings › Permissions › Paths that always need a person (ADR 0035): the built-ins (read-only), the
  * global list (Settings), and the selected project's list (its `.oide/config.json`, trusted projects only).
  */
-export function HumanPathsBlock({ settings, project }: { settings: Settings; project: Project | undefined }) {
+export function HumanPathsBlock({
+  settings,
+  project,
+  onSaved,
+}: {
+  settings: Settings;
+  project: Project | undefined;
+  /** A list was saved (the Autopilot screen counts it). */
+  onSaved?: () => void;
+}) {
   const global = settings.permissions.humanPaths;
   const projectId = project?.id;
   const [lists, setLists] = useState<ProjectLists | null>(null);
@@ -38,13 +47,14 @@ export function HumanPathsBlock({ settings, project }: { settings: Settings; pro
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [projectId]);
 
-  const saveGlobal = (next: string[]) => void savePatch({ permissions: { humanPaths: next } });
+  const saveGlobal = (next: string[]) => void savePatch({ permissions: { humanPaths: next } }).then((saved) => saved && onSaved?.());
   const saveProject = async (next: string[]) => {
     if (!projectId || !lists) return;
     const prev = lists;
     setLists({ ...lists, project: next });
     try {
       await oide.invoke('settings.saveProjectConfig', { projectId, humanPaths: next });
+      onSaved?.();
     } catch (err) {
       setLists(prev);
       toast(`Could not save the paths for ${project?.name ?? projectId}: ${ipcErrorMessage(err)}`, 'error');

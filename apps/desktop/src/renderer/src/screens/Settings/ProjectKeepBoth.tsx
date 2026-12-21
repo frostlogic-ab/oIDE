@@ -7,13 +7,14 @@ import { Row, savePatch } from './ui';
  * Settings › Projects › Resolve conflicts where both sides only added lines (ADR 0038 amendment 2026-12-02).
  * Per project, on this computer, on by default.
  */
-export function ProjectKeepBoth({ project, settings }: { project: Project; settings: Settings }) {
+export function ProjectKeepBoth({ project, settings, onSaved }: { project: Project; settings: Settings; /** A change was saved (the Autopilot screen counts it). */ onSaved?: () => void }) {
   const on = settings.agents.landing.keepBoth?.[project.id] !== false;
   const [busy, setBusy] = useState(false);
   const save = async (v: boolean) => {
     setBusy(true);
-    await savePatch({ agents: { landing: { keepBoth: { [project.id]: v } } } });
+    const saved = await savePatch({ agents: { landing: { keepBoth: { [project.id]: v } } } });
     setBusy(false);
+    if (saved) onSaved?.();
   };
   return (
     <Row

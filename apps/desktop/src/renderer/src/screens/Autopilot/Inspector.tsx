@@ -7,6 +7,7 @@ import { navigate, type ScreenParams } from '../../stores/router';
 import { flowDuration, plural } from '../../lib/format';
 import { LINE_DESCRIPTIONS, LINE_ICONS, LINE_SETTINGS, SEND_BACK_SETTINGS, edgeSentence, type SettingsTarget } from './graph';
 import { LINE_SETTING_NODES, LineSettings } from './LineSettings';
+import { PROJECT_SETTING_NODES, ProjectSettings, type ProjectPart } from './ProjectSettings';
 import { LINE_MILESTONES, shareText, type NodeStat } from './runs';
 
 /** The selected stage's past runs in the range: its numbers and the loops that leave it. */
@@ -149,6 +150,13 @@ function NodeOverview({ node, projectId, past, onClear }: { node: LineGraphNode;
             </ul>
           )}
           {LINE_SETTING_NODES.has(node.id) && <LineSettings part={node.id as 'dispatch' | 'build' | 'checks' | 'review' | 'landing'} />}
+        </>
+      )}
+
+      {PROJECT_SETTING_NODES.has(node.id) && (
+        <>
+          <h3 className={SECTION_LABEL}>This project</h3>
+          <ProjectSettings part={node.id as ProjectPart} projectId={projectId} />
         </>
       )}
 
