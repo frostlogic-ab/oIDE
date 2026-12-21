@@ -78,6 +78,12 @@ export const APP_EVENTS = {
       'Which marketplace extensions do people install? (Official index only; custom and local extensions are never named.)',
     props: z.object({ extension: MarketplaceExtensionId, source: z.enum(['marketplace', 'builtin']) }),
   }),
+  extension_project_command_run: def({
+    from: 'main',
+    question:
+      'Do people use extension commands on the project right-click menu (contributes.menus), and do they work? (Never which extension or command.)',
+    props: z.object({ builtin: z.boolean(), outcome: z.enum(['ok', 'error']) }),
+  }),
   setting_changed: def({
     from: 'main',
     question: 'Which settings do people change? (The key only, never the value.)',

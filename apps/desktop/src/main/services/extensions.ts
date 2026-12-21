@@ -610,6 +610,21 @@ export class ExtensionsService {
     }
   }
 
+  /** Projects sidebar right-click menu: run a `contributes.menus` project command for one project (see `runProjectMenuCommand`). */
+  runProjectCommand(commandId: string, projectId: string, report?: ProjectCommandReport): Promise<unknown> {
+    return runProjectMenuCommand(
+      {
+        extensions: () => this.registry.list(),
+        isEnabledFor: (ext, id) => this.registry.isEnabledFor(ext, id),
+        project: (id) => this.o.projects.get(id),
+        host: this.host,
+        ...(report ? { report } : {}),
+      },
+      commandId,
+      projectId,
+    );
+  }
+
   revokeAgent(agentId: string): void {
     this.agentSecrets.delete(agentId);
     this.memo.delete(agentId);
@@ -620,6 +635,44 @@ export class ExtensionsService {
     this.dev.dispose();
     await this.host?.dispose().catch(() => undefined);
     await this.proxy.stop().catch(() => undefined);
+  }
+}
+
+/** How a project-menu command ended, for telemetry: whether its extension is built in, and ok or error. Never its id. */
+export type ProjectCommandReport = (r: { builtin: boolean; outcome: 'ok' | 'error' }) => void;
+
+export interface ProjectMenuCommandDeps {
+  extensions(): readonly InstalledExtension[];
+  isEnabledFor(ext: InstalledExtension, projectId: string): Promise<boolean>;
+  project(id: string): { id: string; name: string; path: string } | undefined;
+  host: Pick<ExtensionHostClient, 'runCommand' | 'commands'> | undefined;
+  report?: ProjectCommandReport;
+}
+
+/**
+ * Run a command an extension put on the project right-click menu (`contributes.menus`, `context: 'project'`).
+ * The extension must be on for the project; the path comes from main's project list, never the renderer.
+ * The host code gets one argument: `{ projectId, projectPath, projectName }`.
+ */
+export async function runProjectMenuCommand(d: ProjectMenuCommandDeps, commandId: string, projectId: string): Promise<unknown> {
+  const ext = d.extensions().find((e) => e.manifest.oide.contributes.menus.some((m) => m.context === 'project' && m.command === commandId));
+  // One answer for "no such command" and "not on here", so the renderer learns nothing about other projects.
+  const refused = () => new IpcError(`No project command ${commandId} for this project`, 'not_found');
+  if (!ext || !(await d.isEnabledFor(ext, projectId))) throw refused();
+  const project = d.project(projectId);
+  if (!project) throw new IpcError(`Unknown project ${projectId}`, 'not_found');
+  if (!d.host) throw new IpcError('Extension host code is not available in this build', 'unavailable');
+  // The host runs a command by id; refuse when another extension answers to the same id.
+  const owner = d.host.commands().find((c) => c.commandId === commandId);
+  if (owner && owner.extension !== ext.name) throw refused();
+  const builtin = ext.source === 'builtin';
+  try {
+    const result = await d.host.runCommand(commandId, [{ projectId: project.id, projectPath: project.path, projectName: project.name }]);
+    d.report?.({ builtin, outcome: 'ok' });
+    return result;
+  } catch (err) {
+    d.report?.({ builtin, outcome: 'error' });
+    throw new IpcError((err as Error).message, 'command_failed');
   }
 }
 

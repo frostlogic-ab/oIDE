@@ -931,6 +931,11 @@ export const Commands = {
   'extensions.setSetting': cmd(z.object({ id: Id, key: z.string(), value: ExtensionSettingValue }), Ok),
   /** Review: run a `contributes.deployTargets` action in the extension's host code for this agent's worktree. */
   'extensions.runDeployTarget': cmd(z.object({ extension: z.string(), targetId: z.string(), agentId: Id }), z.unknown()),
+  /**
+   * Projects sidebar right-click menu: run a `contributes.menus` (`context: 'project'`) command for this project.
+   * Main checks the extension is on for the project and passes `{ projectId, projectPath, projectName }`; never a renderer path.
+   */
+  'extensions.runProjectCommand': cmd(z.object({ commandId: z.string().min(1).max(200), projectId: Id }), z.unknown()),
   /** Custom MCP servers the user added. */
   'custom.list': cmd(Void, z.array(CustomServer)),
   /** Installed extensions with a newer version in the marketplace. */
