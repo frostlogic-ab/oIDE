@@ -188,6 +188,18 @@ describe('telemetry catalogue', () => {
     expect(validateTelemetryEvent('artifact_video_take_played', { take: '1', where: 'review' }, 'renderer')).toBeNull();
   });
 
+  it('autopilot_run_opened: the run's outcome and its send-backs as a bucket, from the renderer; never its title, card or id', () => {
+    const e = TELEMETRY_EVENTS.autopilot_run_opened;
+    expect(e.from).toBe('renderer');
+    expect(Object.keys(e.props.shape).sort()).toEqual(['outcome', 'rounds']);
+    expect(validateTelemetryEvent('autopilot_run_opened', { outcome: 'merged', rounds: countBucket(2), title: 'Fix login', agentId: 'a1', cardId: 'c1' }, 'renderer')).toEqual({
+      name: 'autopilot_run_opened',
+      props: { outcome: 'merged', rounds: '2-5' },
+    });
+    expect(validateTelemetryEvent('autopilot_run_opened', { outcome: 'merged', rounds: 2 }, 'renderer')).toBeNull();
+    expect(validateTelemetryEvent('autopilot_run_opened', { outcome: 'shipped', rounds: '1' }, 'renderer')).toBeNull();
+  });
+
   it('artifact_video_comments_sent: a count bucket, whether frames went and whether any named a scene, from the renderer; never the text, the times, the scenes or the note', () => {
     expect(TELEMETRY_EVENTS.artifact_video_comments_sent.from).toBe('renderer');
     expect(Object.keys(TELEMETRY_EVENTS.artifact_video_comments_sent.props.shape).sort()).toEqual(['comments', 'withFrames', 'withScenes']);

@@ -2,7 +2,7 @@ import { useCallback, useId, useLayoutEffect, useMemo, useRef, useState, type Ke
 import type { LineGraph as Graph, LineGraphNode, LineNode } from '@oide/protocol';
 import { Icon, Tooltip, cn } from '@oide/ui';
 import { GATE_ROW, LINE_ICONS, LINE_LAYOUT, LOOP_BACK, edgeSentence, flowOrder, laneRoom, routeEdges, stepNode, type Box } from './graph';
-import { nodeStatText, timeFill, type DrawnEdge, type LineStats, type LiveMarker } from './runs';
+import { nodeStatText, timeFill, type LineStats, type LiveMarker, type TracedEdge } from './runs';
 
 /** Space between the main column and the side column: room for the edges that go around an off stage and turn across. */
 const SIDE_GAP = 96;
@@ -24,7 +24,9 @@ export function nodeLabel(n: LineGraphNode, stat?: string): string {
  *
  * With past runs (`stats`), each stage says how many runs reached it and their median time, filled with the accent
  * as strongly as its share of the time; each edge carries its count, and edges no run took are thin. `live` puts a
- * marker for each agent at work on its stage; a click opens it.
+ * marker for each agent at work on its stage; a click opens it. `trace` (a run selected in the Runs tab) highlights the
+ * stages that run went through and the edges it took (`TracedEdge.traced`, "×2" on a loop taken twice) and dims the rest.
+ * A click on an edge's count (`onEdgeCount`) lists the runs that took it.
  */
 export function LineGraph({
   graph,
@@ -34,17 +36,22 @@ export function LineGraph({
   stats,
   live,
   onOpenAgent,
+  trace,
+  onEdgeCount,
 }: {
   graph: Graph;
   /** The edges to draw (the graph's, with past runs' counts); the graph's own when absent. */
-  edges?: readonly DrawnEdge[];
+  edges?: readonly TracedEdge[];
   selected: LineNode | undefined;
   onSelect: (node: LineNode) => void;
   stats?: LineStats | undefined;
   live?: Partial<Record<LineNode, LiveMarker[]>>;
   onOpenAgent?: (agentId: string) => void;
+  /** The stages a selected run went through; with it, the edges' `traced` say which it took. */
+  trace?: ReadonlySet<LineNode> | undefined;
+  onEdgeCount?: (edgeId: string) => void;
 }) {
-  const drawnEdges: readonly DrawnEdge[] = edges ?? graph.edges;
+  const drawnEdges: readonly TracedEdge[] = edges ?? graph.edges;
   // A marker id from useId has characters url(#…) may not take.
   const uid = `line-${useId().replace(/[^a-zA-Z0-9_-]/g, '')}`;
   const canvas = useRef<HTMLDivElement | null>(null);
@@ -92,6 +99,7 @@ export function LineGraph({
     const n = byId.get(id);
     if (!n) return null;
     const isSelected = selected === id;
+    const traced = trace?.has(id);
     const s = stats?.nodes[id];
     const stat = stats ? nodeStatText(id, s) : undefined;
     const fill = !isSelected && !n.off && s ? timeFill(s.share, maxShare) : undefined;
@@ -101,7 +109,7 @@ export function LineGraph({
     return (
       <div
         key={id}
-        className="relative z-[2] min-w-0"
+        className={cn('relative z-[2] min-w-0 transition-opacity', trace && !traced && 'opacity-40')}
         style={place ? { gridRow: place.row, gridColumn: place.col, alignSelf: place.side ? 'center' : undefined } : undefined}
       >
         <button
@@ -113,13 +121,14 @@ export function LineGraph({
           data-node={id}
           aria-label={nodeLabel(n, stat)}
           aria-current={isSelected ? 'true' : undefined}
+          data-traced={trace ? String(Boolean(traced)) : undefined}
           onClick={() => onSelect(id)}
           onKeyDown={(e) => onKeyDown(e, id)}
           style={fill ? { backgroundColor: fill } : undefined}
           className={cn(
             'relative w-full min-w-0 text-left flex flex-col gap-1 px-3 py-2.5 rounded-[10px] border cursor-pointer font-[inherit] box-border',
             n.off ? 'border-dashed bg-ground text-ink-3' : 'bg-card text-ink',
-            isSelected ? 'border-accent bg-selected' : n.off ? 'border-line-3 hover:border-line-hover' : 'border-line-2 hover:border-line-3',
+            isSelected ? 'border-accent bg-selected' : traced ? 'border-accent' : n.off ? 'border-line-3 hover:border-line-hover' : 'border-line-2 hover:border-line-3',
           )}
         >
           <span className="flex items-center gap-2 min-w-0" style={markers.length ? { paddingRight: (shown.length + (more ? 1.6 : 0)) * 16 } : undefined}>
@@ -173,10 +182,12 @@ export function LineGraph({
 
   const main = (id: LineNode) => block(id, { row: LINE_LAYOUT[id].row, col: 2 });
   const side = (id: LineNode) => block(id, { row: LINE_LAYOUT[id].row, col: 4, side: true });
-  const touches = (e: DrawnEdge) => selected !== undefined && (e.from === selected || e.to === selected);
+  const touches = (e: TracedEdge) => (trace ? Boolean(e.traced) : selected !== undefined && (e.from === selected || e.to === selected));
   const lane = laneRoom(drawnEdges);
+  /** A count with past runs lists the runs that took the edge (not "×2" while a run is traced). */
+  const clickable = (e: TracedEdge) => Boolean(onEdgeCount && !trace && e.count && (e.n ?? 0) > 0);
   /** With past runs: taken edges a little heavier, edges no run took thin. */
-  const width = (e: DrawnEdge) => (touches(e) ? 1.7 : 1.4) + (stats ? ((e.n ?? 0) > 0 ? 0.4 : -0.6) : 0);
+  const width = (e: TracedEdge) => (trace ? (e.traced ? 2.2 : 1) : (touches(e) ? 1.7 : 1.4) + (stats ? ((e.n ?? 0) > 0 ? 0.4 : -0.6) : 0));
 
   return (
     <div className="flex-1 min-h-0 overflow-auto">
@@ -205,11 +216,12 @@ export function LineGraph({
               <path
                 key={edge.id}
                 data-edge={edge.id}
+                data-traced={trace ? String(Boolean(edge.traced)) : undefined}
                 d={d}
                 fill="none"
                 stroke={`var(--color-${colour})`}
                 strokeWidth={width(edge)}
-                strokeOpacity={stats && !edge.n ? 0.7 : undefined}
+                strokeOpacity={trace ? (edge.traced ? undefined : 0.3) : stats && !edge.n ? 0.7 : undefined}
                 strokeDasharray={LOOP_BACK.has(edge.kind) ? '5 4' : undefined}
                 strokeLinejoin="round"
                 markerEnd={`url(#${uid}-arrow-${colour})`}
@@ -230,7 +242,11 @@ export function LineGraph({
                 stroke="var(--color-ground)"
                 strokeWidth={3}
                 paintOrder="stroke"
-                style={{ fontVariantNumeric: 'tabular-nums' }}
+                style={{
+                  fontVariantNumeric: 'tabular-nums',
+                  ...(clickable(edge) ? { pointerEvents: 'auto', cursor: 'pointer' } : {}),
+                }}
+                onClick={clickable(edge) ? () => onEdgeCount!(edge.id) : undefined}
               >
                 {label.text}
               </text>
@@ -261,7 +277,7 @@ export function LineGraph({
         {drawnEdges.map((e) => (
           <li key={e.id} data-edge={e.id}>
             {edgeSentence(e, nodes)}
-            {e.count ? `: ${e.count}` : stats ? ': not taken' : ''}
+            {trace ? (e.traced ? `: taken${e.traced > 1 ? ` ${e.traced} times` : ''} by this run` : ': not taken by this run') : e.count ? `: ${e.count}` : stats ? ': not taken' : ''}
           </li>
         ))}
       </ul>
