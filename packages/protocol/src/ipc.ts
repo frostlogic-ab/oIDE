@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { AGENT_GOAL_MAX, AgentProvider, AgentSpec, BackgroundCommandInfo, BackgroundStopResult, AgentStatus, AgentSummary, ContextChip, Effort, GitRef, Id, MESSAGE_ARTIFACT_LIMIT, MessageAttachments, ModelSlot, PermissionAnswer, PermissionMode, ReadImage, UserMessage } from './agent.js';
+import { AGENT_GOAL_MAX, AgentProvider, AgentSpec, BackgroundCommandInfo, BackgroundStopResult, AgentStatus, AgentSummary, ContextChip, Effort, GitRef, Id, MESSAGE_ARTIFACT_LIMIT, MessageAttachments, ModelSlot, ModelStrategy, PermissionAnswer, PermissionMode, ReadImage, UserMessage } from './agent.js';
 import { ARTIFACT_EXPORT_LIMITS, ArtifactCreatedFrom, ArtifactExportFormat, ArtifactExportMime, ArtifactExportScale, ArtifactFile, ArtifactFileContent, ArtifactHost, ArtifactHostScope, ArtifactKind, ArtifactMeta, ArtifactPath, ArtifactRepoState, ArtifactUse, ArtifactVersion, ARTIFACT_LIMITS, DesignRules, DesignRulesInfo, DesignRulesOptions, DesignRulesSource, IMPORT_NEEDS_CONTENT } from './artifacts.js';
 // Point and comment pins (kept per artifact in ui_state): its own line, so the list above merges cleanly.
 import { ArtifactPins } from './artifacts.js';
@@ -1315,6 +1315,12 @@ export const Commands = {
         .optional(),
       mode: PermissionMode.optional(),
       model: ModelSlot.optional(),
+      /**
+       * The Agent panel's preset (its lead, and how subagents are used): wins over `model`. Claude Code
+       * only: Codex and Antigravity refuse any but `single` (`invalid_input`). Unset = the project's
+       * strategy with `model` as its lead.
+       */
+      strategy: ModelStrategy.optional(),
       /** The agent CLI it runs on (ADR 0030); unset = Claude Code. */
       provider: AgentProvider.optional(),
       /** Never given: a video export agent (`AgentSpec.purpose`) starts only from Export video… (`artifacts.exportVideo`). */

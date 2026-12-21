@@ -897,6 +897,18 @@ replaces only the lead (`artifactAgentStrategy`); it is one model (`single`) on 
 model ("Your models"), and a routed preset on a CLI without `--agents` starts with the launch's warning, without them.
 Plan with an agent (`plan`) still runs a picked model alone.
 
+<a id="model-preset"></a>**Model preset.** The Agent panel's start composer (Claude Code only) has a **Model preset**
+select: the focus presets (`presetsOf(settings)`, Cheap / Balanced / Quality and the user's own) the CLI can run
+(`availableStrategies`: Routed only with `--agents`), preselected on the project's preset (`settings.forProject`
+`presetId`), else Settings › Models' default, else the first it can run (`startPreset`), with a one-line
+`strategySummary` under it. Picking a preset takes its lead; the **Model** select then changes only that lead
+(`startStrategy`). The panel sends the result as `artifacts.startAgent`'s `strategy`, which wins over `model`:
+`artifactAgentStrategy` runs it as given on Claude Code (one model under a custom lead) and refuses a strategy
+other than `single` on Codex or Antigravity with `invalid_input` (the panel hides the picker there and sends only
+`model`). So a design conversation on Cheap launches with `CLAUDE_CODE_SUBAGENT_MODEL`, on Balanced with
+`--agents`, on Quality with neither. Its subagents show in the panel's transcript as Focus's subagent cards;
+**Open** goes to Focus on that subagent. `agent_spawned` already reports the strategy (`work_in: artifact-folder`).
+
 **Subagents read, the lead writes.** On every strategy (`single`, `subagent-model`, `routed`), the contract of a
 design's, doc's, whiteboard's or board's artifact agent carries `ARTIFACT_SUBAGENTS_CONTRACT`: it may hand reading and
 research (the project's code, other artifacts, long files) to subagents with the Agent tool, giving each the artifact
