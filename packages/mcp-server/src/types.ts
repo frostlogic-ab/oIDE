@@ -1,4 +1,4 @@
-import type { AgentArtifactFileInput, ArtifactFile, ArtifactFileContent, ArtifactKind, ArtifactMeta, ArtifactUse, BoardOp, BoardOpResult, CheckResult, FileDiff, KanbanBoard, PermissionRequest, ProposeCardInput, ProposedBy, ReviewEvidence, ReviewVerdictInput, TriageCardInput, UiOpenInput, UiOpenResult, VideoExportFinish } from '@oide/protocol';
+import type { AgentArtifactFileInput, ArtifactFile, ArtifactFileContent, ArtifactKind, ArtifactMeta, ArtifactUse, BoardOp, BoardOpResult, CheckResult, FileDiff, KanbanBoard, PermissionRequest, ProposeCardInput, ProposedBy, ReviewEvidence, ReviewVerdictInput, TriageCardInput, UiOpenInput, UiOpenResult, VideoExportFinish, ListedPrompt, PromptAnswerInput, PromptAnswerOutcome } from '@oide/protocol';
 
 /**
  * Types shared with @oide/agent-core. They are declared here structurally (no dependency on
@@ -323,6 +323,16 @@ export interface OrchestratorBackend {
   isOrchestrator(agentId: string): boolean;
   /** Open what `input` names in the window the user used last; refused with a reason when an id is unknown or no window is open. */
   uiOpen(ctx: ArtifactContext, input: UiOpenInput): UiOpenResult | Promise<UiOpenResult>;
+  /**
+   * `prompts_list` (voice approvals): every pending permission prompt and question of the other agents. Without it
+   * (and `answerPrompt`) the prompt tools are not offered.
+   */
+  listPrompts?(ctx: ArtifactContext): ListedPrompt[];
+  /**
+   * `prompt_answer`: `deny` at once; `allow` and `always` only after the countdown the person can cancel (main's
+   * `PromptApprovals`). Throws with a reason the orchestrator can act on (unknown id, missing answers).
+   */
+  answerPrompt?(ctx: ArtifactContext, input: PromptAnswerInput, signal?: AbortSignal): Promise<{ outcome: PromptAnswerOutcome }>;
 }
 
 /** One other live branch agent of the caller's project, as `peers` shows it (ADR 0049). */

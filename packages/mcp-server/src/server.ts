@@ -6,7 +6,7 @@ import { isAbsolute, join } from 'node:path';
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { CallToolRequestSchema, ListResourcesRequestSchema, ListToolsRequestSchema, ReadResourceRequestSchema } from '@modelcontextprotocol/sdk/types.js';
-import { AGENT_START_LIMITS, AgentArtifactFileInput, answeredQuestionInput, ASK_USER_QUESTION_TOOL, cleanAgentTitle, ARTIFACT_FOLDER_LIMITS, ARTIFACT_LIMITS, ArtifactKind, ArtifactPath, boardForAgent, BoardOps, CARD_IMAGE_LIMITS, cardImageMime, cardImageProblem, cardImageRefs, EVIDENCE_LIMITS, isSafeArtifactPath, loopbackPageUrl, normalizeVerdict, PEER_MESSAGE_LIMITS, PermissionAnswer, PROPOSE_CARD_LIMITS, ProposeCardInput, REVIEW_LIMITS, ReviewVerdictInput, TRIAGE_CARD_NOTE_MAX, TriageCardInput, UI_OPEN_TOOL, UI_SCREENS, UI_SETTINGS_ANCHORS, UI_SETTINGS_SECTIONS, UiOpenInput, VIDEO_EXPORT_FINISH_TOOL, VIDEO_EXPORT_LIMITS, VideoExportFinish, type ArtifactMeta, type ArtifactUse, type CheckResult, type PermissionRequest } from '@oide/protocol';
+import { AGENT_START_LIMITS, AgentArtifactFileInput, answeredQuestionInput, ASK_USER_QUESTION_TOOL, cleanAgentTitle, ARTIFACT_FOLDER_LIMITS, ARTIFACT_LIMITS, ArtifactKind, ArtifactPath, boardForAgent, BoardOps, CARD_IMAGE_LIMITS, cardImageMime, cardImageProblem, cardImageRefs, EVIDENCE_LIMITS, isSafeArtifactPath, loopbackPageUrl, normalizeVerdict, PEER_MESSAGE_LIMITS, PermissionAnswer, PROPOSE_CARD_LIMITS, ProposeCardInput, REVIEW_LIMITS, ReviewVerdictInput, TRIAGE_CARD_NOTE_MAX, TriageCardInput, ORCHESTRATOR_PROMPT_TOOLS, PROMPT_OUTCOME_LINES, PromptAnswerInput, UI_OPEN_TOOL, UI_SCREENS, UI_SETTINGS_ANCHORS, UI_SETTINGS_SECTIONS, UiOpenInput, VIDEO_EXPORT_FINISH_TOOL, VIDEO_EXPORT_LIMITS, VideoExportFinish, type ArtifactMeta, type ArtifactUse, type CheckResult, type PermissionRequest } from '@oide/protocol';
 import { z } from 'zod';
 import { AGENT_SECRET_ENV, LAUNCHER_FILE, LAUNCHER_SOURCE, expandKnownPlaceholders, expandPlaceholders, placeholders } from './launcher.js';
 import { artifactChangedMessage, ArtifactWriteConflict } from './conflict.js';
@@ -486,6 +486,27 @@ const TOOLS = {
       type: 'object',
       properties: { agentId: { type: 'string', description: 'The peer agent id, from peers.' }, text: { type: 'string', description: 'The note, one or two sentences.' } },
       required: ['agentId', 'text'],
+    },
+  },
+  prompts_list: {
+    name: ORCHESTRATOR_PROMPT_TOOLS.list,
+    description:
+      "Only for oIDE's orchestrator: every pending permission prompt and question of the other agents (the person's Needs you), oldest first: requestId, agentId, agent (its title), kind (permission, question, plan, agent-start), summary (\"Run npm test\"), toolName, suggestedRule (what always would save), questions (with their option labels) and waitingMs. Read-only.",
+    inputSchema: { type: 'object', properties: {} },
+    annotations: { readOnlyHint: true },
+  },
+  prompt_answer: {
+    name: ORCHESTRATOR_PROMPT_TOOLS.answer,
+    description:
+      "Only for oIDE's orchestrator: answer one pending prompt from prompts_list for the person. decision: deny (at once), allow, or always (allow and save its suggestedRule for the project; only when prompts_list shows one). allow and always first show the person a countdown they can cancel, and the call waits for it: say in one sentence what you are allowing before you call. For a question, pass answers keyed by the exact question text (the chosen option label, several joined with \", \", or the person's own words); deny skips the questions. Answers { outcome, say }: allowed, always, denied, cancelled (the person stopped it; the prompt was denied: do not try again), denied-no-ui (nobody could see the countdown) or gone (answered elsewhere).",
+    inputSchema: {
+      type: 'object',
+      properties: {
+        requestId: { type: 'string', description: 'The prompt, from prompts_list.' },
+        decision: { type: 'string', enum: ['allow', 'deny', 'always'] },
+        answers: { type: 'object', additionalProperties: { type: 'string' }, description: 'Questions only: question text → answer.' },
+      },
+      required: ['requestId', 'decision'],
     },
   },
   ui_open: {
@@ -1073,6 +1094,8 @@ export class OideMcpServer {
             ...(this.messagesFor(agent) ? [TOOLS.message_agent] : []),
             // Only for the orchestrator (ADR 0059): it moves the window for the person.
             ...(this.isOrchestrator(agent) ? [TOOLS.ui_open] : []),
+            // Voice approvals (ADR 0059): the orchestrator answers the other agents' prompts through a countdown.
+            ...(this.promptsFor(agent) ? [TOOLS.prompts_list, TOOLS.prompt_answer] : []),
             // Desktop only (ADR 0041): web mode has no capture backend, so the tool is not offered.
             ...(this.opts.capture ? [TOOLS.capture_page] : []),
             // Only for the artifact agent of a design, on the desktop (ADR 0041, amendment 2026-12-08).
@@ -1144,6 +1167,9 @@ export class OideMcpServer {
           case 'message_agent':
             if (!this.messagesFor(agent)) return text(MESSAGES_UNAVAILABLE, true);
             return await this.messageAgent(agent, args);
+          case ORCHESTRATOR_PROMPT_TOOLS.list:
+          case ORCHESTRATOR_PROMPT_TOOLS.answer:
+            return await this.promptTool(agent, req.params.name, args, signal);
           case UI_OPEN_TOOL:
             return await this.uiOpen(agent, args);
           case 'artifact_retrieval_add_files':
@@ -1592,6 +1618,23 @@ export class OideMcpServer {
       this.opts.log?.('orchestrator.isOrchestrator threw', err);
       return false;
     }
+  }
+
+  /** The orchestrator's prompt tools are offered: main gave the backend, and this agent is the orchestrator. */
+  private promptsFor(agent: AgentEntry): boolean {
+    const o = this.opts.orchestrator;
+    return !!o?.listPrompts && !!o.answerPrompt && this.isOrchestrator(agent);
+  }
+
+  /** `prompts_list` / `prompt_answer` (voice approvals): orchestrator only; main runs the countdown for allow and always. */
+  private async promptTool(agent: AgentEntry, name: string, args: unknown, signal?: AbortSignal): Promise<ToolResult> {
+    const o = this.opts.orchestrator;
+    if (!o?.listPrompts || !o.answerPrompt || !this.isOrchestrator(agent)) return text(`${name} is only for oIDE's orchestrator. Tell the user to answer the prompt in oIDE.`, true);
+    if (name === ORCHESTRATOR_PROMPT_TOOLS.list) return text(JSON.stringify({ prompts: o.listPrompts(this.ctx(agent)) }));
+    const r = PromptAnswerInput.safeParse(args);
+    if (!r.success) return text(`Invalid input: ${r.error.issues.map((i) => `${i.path.join('.') || 'input'}: ${i.message}`).join('; ')}`, true);
+    const { outcome } = await o.answerPrompt(this.ctx(agent), r.data, signal);
+    return text(JSON.stringify({ outcome, say: PROMPT_OUTCOME_LINES[outcome] }));
   }
 
   /** `ui_open` (ADR 0059): checked here (orchestrator only, input parsed), then main checks the ids and the window. */

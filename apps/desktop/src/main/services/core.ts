@@ -56,6 +56,7 @@ import { PeersService } from './peers.js';
 import { OverlapNoticeService } from './overlap-notice.js';
 import { AgentMessageService } from './agent-message.js';
 import { uiOpen } from './ui-open.js';
+import { ConfirmationService, PromptApprovals } from './orchestrator-approvals.js';
 import { LandedNoticeService } from './landed-notice.js';
 import { DesignCompareService } from './design-compare.js';
 import { NpmRegistryService } from './npm-registry.js';
@@ -166,6 +167,8 @@ export interface Services {
   humanPaths: HumanPathsService;
   /** The orchestrator (ADR 0059): one long-lived agent the person talks to; no Max running slot. */
   orchestrator: OrchestratorService;
+  /** Voice approvals: the countdowns in front of the orchestrator's risky steps (the pill's Cancel and Now). */
+  confirmations: ConfirmationService;
   /** The oIDE MCP server's loopback port, or undefined when it could not start. */
   mcpPort(): number | undefined;
   /** Paths the user picked in a native dialog (only these may be imported / loaded as extensions). */
@@ -774,6 +777,25 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     track: (props) => void ctx.telemetry?.service.track('agent_message_sent', props),
     log: (m, d) => ctx.log.debug('[agent-message]', m, d ?? ''),
   });
+  // Voice approvals (ADR 0059 decision 8): the orchestrator's Allows go ahead only after a countdown the person can cancel.
+  const confirmations = new ConfirmationService({
+    emit: (e) => ctx.emit('orchestrator.event', e),
+    seconds: () => settings.get().orchestrator.confirmSeconds,
+    hasWindow: () => {
+      const w = ctx.getWindow();
+      return !!w && !w.isDestroyed();
+    },
+    // The outcome and what it was for only: never the prompt, the label or an id.
+    track: (props) => void ctx.telemetry?.service.track('orchestrator_confirmation', props),
+  });
+  const promptApprovals = new PromptApprovals({
+    supervisor: {
+      list: () => late.agents?.supervisor.list() ?? [],
+      pendingPermissions: (id) => late.agents?.supervisor.pendingPermissions(id) ?? [],
+      answerPermission: async (id, answer) => (await late.agents?.supervisor.answerPermission(id, answer)) ?? false,
+    },
+    confirmations,
+  });
   const mcp = new OideMcpServer({
     appDataDir: ctx.userDataDir,
     artifacts: agentArtifacts,
@@ -861,6 +883,9 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
           },
           input,
         ),
+      // Voice approvals: the other agents' pending prompts, and answers to them through the countdown.
+      listPrompts: () => promptApprovals.list(),
+      answerPrompt: (_c, input, signal) => promptApprovals.answer(input, signal),
     },
     onArtifactUse: (u) => ctx.emit('artifacts.changed', u.artifactId && u.artifactId !== '*' ? { id: u.artifactId, change: 'used' } : {}),
     log: (m, d) => ctx.log.debug('[mcp]', m, d ?? ''),
@@ -1450,6 +1475,11 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     emit: (e) => ctx.emit('orchestrator.event', e),
     track: (name, props) => void ctx.telemetry?.service.track(name, props as never),
     log: (m, d) => ctx.log.warn('[orchestrator]', m, d ?? ''),
+    confirmations,
+  });
+  // A prompt answered elsewhere (the window, a rule, its agent stopped) ends its countdown at once.
+  agents.supervisor.on('event', (e) => {
+    if (e.type === 'permission-resolved') promptApprovals.resolved(e.requestId);
   });
   agents.supervisor.on('summary', (s) => orchestrator.onSummary(s));
   agents.supervisor.on('event', (e) => orchestrator.onEvent(e));
@@ -2570,6 +2600,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     previewDrafts,
     humanPaths,
     orchestrator,
+    confirmations,
     cleanup: cleanupScheduler,
     ...(findHolders ? { findHolders } : {}),
     mcpPort: () => mcpPort,
@@ -2629,6 +2660,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
       landedNotices.dispose();
       // Before agents stop: their exits at quit are not crashes to restart.
       orchestrator.dispose();
+      confirmations.dispose();
       // No new board moves; the ones queued (a merge just before quit) are written before the store closes.
       boardFollow.dispose();
       await Promise.race([boardFollow.idle(), new Promise((r) => setTimeout(r, 5_000).unref?.())]);

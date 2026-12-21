@@ -111,6 +111,87 @@ export type OrchestratorConfirmAction = z.infer<typeof OrchestratorConfirmAction
 export const OrchestratorConfirmAnswerInput = z.object({ id: z.string().min(1).max(64), action: OrchestratorConfirmAction }).strict();
 export type OrchestratorConfirmAnswerInput = z.infer<typeof OrchestratorConfirmAnswerInput>;
 
+/** One risky IPC command: the pill's line, and (when only some input is risky) which input. */
+export interface ConfirmRule {
+  /** What goes ahead, in a few words ("Delete an artifact"). */
+  label: string;
+  /** Only this input needs the countdown; absent: every call. */
+  when?: (input: Record<string, unknown>) => boolean;
+}
+
+const BOARD_DELETES = new Set(['delete_card', 'delete_column', 'delete_property', 'delete_option', 'delete_comment']);
+const boardOps = (i: Record<string, unknown>): Array<Record<string, unknown>> => (Array.isArray(i.ops) ? i.ops.filter((o): o is Record<string, unknown> => !!o && typeof o === 'object') : []);
+
+/**
+ * The IPC commands the orchestrator runs only after a countdown (voice approvals, ADR 0059 decision 8): whatever
+ * deletes, archives, removes a worktree, approves, merges, lands or pushes work, starts an agent in Bypass or
+ * allows a permission, and everything else the window asks the person to confirm first. A new command with such an
+ * effect must be listed here, or the orchestrator runs it without a countdown (`oide_invoke` checks this list with
+ * `confirmationFor`). A test checks every name is a registered command.
+ */
+export const CONFIRM_COMMANDS: Readonly<Record<string, ConfirmRule>> = {
+  // Deleting artifacts, folders and cards (and other board deletes).
+  'artifacts.delete': { label: 'Delete an artifact' },
+  'artifacts.folderDelete': { label: 'Delete a folder of artifacts' },
+  'artifacts.move': { label: 'Move an artifact between the repository and Personal' },
+  'artifacts.boardApply': {
+    label: 'Delete from a board',
+    when: (i) => boardOps(i).some((o) => BOARD_DELETES.has(String(o.op)) || (o.op === 'update_property' && 'type' in o)),
+  },
+  'artifacts.writeFiles': { label: 'Delete files of an artifact', when: (i) => Array.isArray(i.deletes) && i.deletes.length > 0 },
+  // Agents: archive, remove a worktree, delete, stop what the window asks about, compact, start in Bypass.
+  'agents.archive': { label: 'Archive an agent' },
+  'agents.remove': { label: 'Remove an agent and its worktree' },
+  'agents.deletePermanently': { label: 'Delete an archived agent for good' },
+  'agents.stopForCard': { label: 'Stop the agents working on a card' },
+  'agents.stopBackgroundCommand': { label: "Stop an agent's background command" },
+  'agents.compact': { label: "Compact an agent's session" },
+  'agents.spawn': { label: 'Start an agent in Bypass mode', when: (i) => i.mode === 'bypassPermissions' },
+  'agents.answerPermission': {
+    label: "Allow an agent's permission prompt",
+    when: (i) => !!i.answer && typeof i.answer === 'object' && (i.answer as Record<string, unknown>).behavior === 'allow',
+  },
+  // Approving, merging, landing and pushing work.
+  'artifacts.boardApprove': { label: 'Approve a card for work' },
+  'git.mergeLocal': { label: 'Merge work' },
+  'git.openPr': { label: 'Push and open a pull request' },
+  'git.push': { label: 'Push a branch' },
+  'git.pushToPr': { label: 'Push to a pull request' },
+  'landing.revert': { label: 'Revert landed work' },
+  'checks.accept': { label: "Accept a project's checks" },
+  // Worktrees, files and changes.
+  'git.discard': { label: 'Revert changes on a branch' },
+  'git.pruneOrphans': { label: 'Remove orphaned worktrees' },
+  'git.leftoverRemove': { label: 'Delete leftover branches or folders' },
+  'files.delete': { label: 'Delete a file' },
+  'files.discardChanges': { label: 'Discard changes to a file' },
+  'files.replace': { label: 'Replace text across files' },
+  'files.writeImage': { label: 'Replace an image', when: (i) => i.overwrite === true },
+  // Projects, accounts, settings, schedules, extensions, updates, terminals.
+  'projects.remove': { label: 'Remove a project from oIDE' },
+  'projects.delete': { label: 'Delete a project' },
+  'accounts.remove': { label: 'Remove an account' },
+  'settings.update': { label: 'Change settings' },
+  'settings.deleteCustomModel': { label: 'Remove a custom model' },
+  'settings.deleteTechnique': { label: 'Delete a technique' },
+  'schedules.delete': { label: 'Delete a schedule' },
+  'custom.remove': { label: 'Remove a custom server' },
+  'extensions.install': { label: 'Install an extension' },
+  'extensions.update': { label: 'Update an extension' },
+  'extensions.uninstall': { label: 'Uninstall an extension' },
+  'extensions.setSetting': { label: "Clear an extension's secret", when: (i) => i.value === null },
+  'updates.install': { label: 'Restart oIDE to update' },
+  'terminal.kill': { label: 'Stop a terminal' },
+};
+
+/** The pill's line when `command` with `input` needs a countdown; undefined when it runs at once. */
+export function confirmationFor(command: string, input: unknown): string | undefined {
+  const rule = Object.hasOwn(CONFIRM_COMMANDS, command) ? CONFIRM_COMMANDS[command] : undefined;
+  if (!rule) return undefined;
+  const i = input && typeof input === 'object' ? (input as Record<string, unknown>) : {};
+  return !rule.when || rule.when(i) ? rule.label : undefined;
+}
+
 function clip(s: string, max: number): string {
   return s.length <= max ? s : `${s.slice(0, max - 1)}…`;
 }
