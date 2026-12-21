@@ -6,7 +6,7 @@ import { VoiceOutService, type VoiceOutDeps } from './voice-out.js';
 const PATHS: KokoroPaths = { model: 'm', voices: 'v', tokens: 't', lexicons: { us: 'us', gb: 'gb' }, dir: 'd' };
 
 /** A scripted Kokoro: each sentence becomes one sample per character (its text is kept to check the order). */
-function harness(opts: { settings?: Partial<OrchestratorSettings>; installed?: boolean; delays?: Record<string, number> } = {}) {
+function harness(opts: { settings?: Partial<OrchestratorSettings>; installed?: boolean; delays?: Record<string, number>; relay?: (text: string) => boolean } = {}) {
   let settings: OrchestratorSettings = { ...DEFAULT_ORCHESTRATOR_SETTINGS, enabled: true, ...opts.settings };
   const events: VoiceOutEvent[] = [];
   const spoken: Array<{ text: string; speaker: number; speed: number }> = [];
@@ -35,6 +35,7 @@ function harness(opts: { settings?: Partial<OrchestratorSettings>; installed?: b
       return synth;
     },
     emit: (e) => events.push(e),
+    ...(opts.relay ? { relay: opts.relay } : {}),
     trackLine: (p) => lines.push(p),
     trackStop: (p) => stops.push(p.by),
   };
@@ -153,6 +154,17 @@ describe('VoiceOutService', () => {
     const cloud = harness({ settings: { voiceMode: 'openai-realtime' } });
     expect(await cloud.service.say('Hi.')).toEqual({ spoken: false, reason: 'cloud-voice' });
     expect([...none.spoken, ...cloud.spoken]).toEqual([]);
+  });
+
+  it('in a cloud voice mode, a say line goes to the connected cloud voice (wiki realtime-voice.md)', async () => {
+    const relayed: string[] = [];
+    let connected = true;
+    const cloud = harness({ settings: { voiceMode: 'gemini-live' }, relay: (t) => connected && relayed.push(t) > 0 });
+    expect(await cloud.service.say('Merging the login branch now.')).toEqual({ spoken: true });
+    connected = false;
+    expect(await cloud.service.say('Hi.')).toEqual({ spoken: false, reason: 'cloud-voice' });
+    expect(relayed).toEqual(['Merging the login branch now.']);
+    expect(cloud.spoken).toEqual([]);
   });
 
   it('offers the model download when a line cannot be spoken for lack of it', async () => {
