@@ -29,7 +29,7 @@ Related: [orchestrator](orchestrator.md), [voice-in](voice-in.md), [video-voices
 | Piece | Where | What it does |
 | --- | --- | --- |
 | Contract | `packages/protocol/src/voice-out.ts` | `SAY_TOOL`, `SayInput`, `KOKORO_MODEL` (pinned files), `KOKORO_SPEAKER_IDS`, `voiceAccent`, `splitSentences` / `firstSentences`, `ESC_TWICE_MS` (1 s), `VoiceOutEvent`, `VoiceOutStatus`. |
-| Service | `main/voice/voice-out.ts` | `VoiceOutService`: the queue (in order), sentence-by-sentence synthesis, `stop(reason)`, `bargeIn()`, `ack()`, `played(id)`, `prewarm()`. |
+| Service | `main/voice/voice-out.ts` | `VoiceOutService`: the queue (in order), sentence-by-sentence synthesis, `stop(reason)`, `bargeIn()`, `ack()`, `played(id)`, `prewarm()`, `check()` (makes a short piece of audio without playing it; voice setup calls it before "Voice is ready"). |
 | Text | `main/voice/kokoro-text.ts` | `speakableText` (no Markdown, code, URLs or paths; numbers as words; "oIDE" and acronyms spelled) and `lexiconInflections` (below). |
 | Engine | `main/voice/kokoro.ts`, `tts-worker.ts`, `tts-engine.ts` | Kokoro through `sherpa-onnx-node`'s `OfflineTts` in its own long-lived utility process (`out/main/tts-worker.js`): loaded once per accent, stopped after 10 idle minutes; a crash fails the line and the next line starts a new helper. Every `generateAsync` call passes `enableExternalBuffer: false`, so the engine copies its samples into a normal buffer. It must stay: Electron's V8 memory cage forbids the external buffer the engine returns by default, and without the option every line fails with only "TTS settlement failed" (plain Node does not show it). |
 | Model | `main/voice/tts-model.ts` | `TtsModelStore`: downloads `KOKORO_MODEL` into `<userData>/voice/tts/kokoro-v1/`, each file checked by SHA-256 and size (`fetchPinnedFile`, shared with voice in's models). |
@@ -72,6 +72,14 @@ Measured 2026-12-21 on a laptop CPU (2 threads): "On it." in 0.8 s; a two-senten
 
 A stop drops every waiting line and the one being made; audio made after the stop is never sent.
 
+## When a line fails
+
+The pill says "The voice could not speak. Replies are still shown in the orchestrator's panel." with Dismiss: a fixed
+text (`VOICE_FAILED_MESSAGE`), never the engine's own. It is sent for the first failed line only; later failures stay
+quiet until a line has been synthesized to its end, and a failure after that is shown again. Every failed line is still
+logged with the engine's reason (`voice line failed`) and tracked (`voice_out_line`, outcome `failed`). A line that
+fails after a stop says and logs nothing.
+
 ## IPC
 
 | Command / event | Input → output |
@@ -93,7 +101,9 @@ Web mode: `voiceOut.status` says `available: false`; every other `voiceOut.*` an
   sentence by sentence; the voice, speed and accent; barge-in stops playback (the stop goes out, waiting lines are
   dropped, late audio is not sent); a line after a stop; a reply cut to two sentences; **`speakReplies` off speaks only
   `say` lines**; no voice or a cloud voice; the model offer; Markdown read as speech; the earcon; **a reply during the
-  Kokoro download is spoken when it ends, not after a newer turn or a stop**, with no offer meanwhile.
+  Kokoro download is spoken when it ends, not after a newer turn or a stop**, with no offer meanwhile; **lines that fail show one plain message**
+  (again only after a line that was spoken), each logged with the engine's reason and tracked; nothing after a stop;
+  `check` rejects when synthesis throws or gives no samples, and never sends an event or tracks a line.
 - `main/voice/voice-in.test.ts`: barge-in end to end: a recorded WAV streamed while it speaks stops its voice, and the
   utterance is still sent.
 - `main/services/orchestrator.test.ts` (fake CLI): the final reply of a person's turn is spoken (never the hello) and a

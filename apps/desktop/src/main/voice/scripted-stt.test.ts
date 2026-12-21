@@ -16,8 +16,8 @@ describe('scripted speech-to-text (e2e only)', () => {
     const t = scriptedTranscriber('Create a design for this brief.');
     const quiet = new Float32Array(1600).fill(40 / 32768);
     const speech = Float32Array.from({ length: 1600 }, (_, i) => Math.sin(i / 4) * 0.3);
-    expect(await t.transcribe(quiet)).toBe('');
-    expect(await t.transcribe(speech)).toBe('Create a design for this brief.');
+    expect(await t.transcribe(quiet, 'en')).toBe('');
+    expect(await t.transcribe(speech, 'en')).toBe('Create a design for this brief.');
   });
 
   it('counts the model as installed with no files on disk only when asked to', async () => {
