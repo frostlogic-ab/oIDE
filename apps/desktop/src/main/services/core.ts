@@ -6,7 +6,7 @@ import { AGY_DEFAULT_MODEL, CODEX_DEFAULT_MODEL, ToolUseOrigins, type AgentDrive
 import { Git, WorktreeManager, baseMergedInFiles, changedFiles as gitChangedFiles, commit as gitCommit, diffSince as gitDiffSince, isInside, mergedInOnly, onlyBaseMergedIn, resolvedBaseMerge, resolveTool, samePath, setRepoTrustResolver, status as gitStatus, worktreeFingerprint, type GhCli } from '@oide/git';
 import { ArtifactWriteConflict, OideMcpServer, type ArtifactsBackend as McpArtifactsBackend } from '@oide/mcp-server';
 import { z } from 'zod';
-import { forgeAutoMergeOn, landingModeOf, migrateLandingModes, appVersionValue, FLOW_CHECKS_HASH_LENGTH, shortCliVersion, BOARD_OIDE_AUTHOR, BOARD_OIDE_AUTHOR_NAME, BoardPlanError, boardDesignLinkActions, boardOpsArea, checkPlanningOps, planProposal, type ProposalPlan, type ProposedBy, type BoardPlanRefusal, countBucket, durationBucket, landingTotalMs, DEFAULT_ACCOUNT, newAgentAccountId, reachCommands, parseBoard, PERMISSION_MODE_LABELS, autopilotAccountText, providerOf, resolveModel, serializeBoard, takesRunningSlot, type AgentArtifactFileInput, type ArtifactMeta, type BoardOp, type AgentProvider, type ModelStrategy, type PermissionMode } from '@oide/protocol';
+import { forgeAutoMergeOn, landingModeOf, migrateLandingModes, appVersionValue, FLOW_CHECKS_HASH_LENGTH, shortCliVersion, BOARD_OIDE_AUTHOR, BOARD_OIDE_AUTHOR_NAME, BoardPlanError, BoardTriageError, boardDesignLinkActions, boardOpsArea, checkPlanningOps, checkTriageOps, resolveRoles, triageNeedsPersonComment, planProposal, type ProposalPlan, type ProposedBy, type BoardPlanRefusal, type BoardTriageRefusal, countBucket, durationBucket, landingTotalMs, DEFAULT_ACCOUNT, newAgentAccountId, reachCommands, parseBoard, PERMISSION_MODE_LABELS, autopilotAccountText, providerOf, resolveModel, serializeBoard, takesRunningSlot, type AgentArtifactFileInput, type ArtifactMeta, type BoardOp, type AgentProvider, type ModelStrategy, type PermissionMode } from '@oide/protocol';
 import { ArtifactError, ArtifactFolderError, ArtifactStore, SqliteSecretStore, type ArtifactFoldersRepo, openStore, readOideFile, type Store } from '@oide/store';
 import type { MainContext } from '../context.js';
 import { CleanupQueue, CleanupScheduler, isLockedFileError, isRetryableDeleteError } from '../reliability/cleanup-queue.js';
@@ -79,6 +79,8 @@ const VERIFIED_KEY = 'gate:verified:';
 /** Main's answer to a board_update a planning agent's subagent made (kanban-boards.md › Plan with an agent). */
 export const PLANNER_SUBAGENT_REFUSED =
   'Subagents only read: a subagent of the planning agent cannot change the board. Report what you found to the planning agent instead; it adds the cards itself.';
+/** A triage agent's subagent may not change the board (it has none today: no Agent tool, ADR 0057). */
+export const TRIAGE_SUBAGENT_REFUSED = 'Subagents only read: a subagent of the triage agent cannot change the board. The triage agent edits the cards of its round itself.';
 const VerifiedFingerprint = z.string().max(100);
 
 export interface Services {
@@ -240,6 +242,15 @@ export interface McpArtifactsExtras {
   /** A planning agent's batch was refused (telemetry: which rule only). */
   onBoardPlanRefused?: (reason: BoardPlanRefusal) => void;
   /**
+   * A board's triage agent (`AgentSpec.boardTriage`, ADR 0057) and the card ids of its current round, from
+   * main's own record (`ArtifactAgentService.triageRoundOf`; none yet: `[]`). Its board_update may only edit
+   * and comment on those cards while they are in the queue, and the approved ones keep their approval.
+   * Undefined: not a triage agent.
+   */
+  boardTriageOf?: (agentId: string) => { cardIds: readonly string[] } | undefined;
+  /** A triage agent's batch was refused (telemetry: which rule only). */
+  onBoardTriageRefused?: (reason: BoardTriageRefusal) => void;
+  /**
    * Whether the agent's tool call with this tool_use id was made by one of its subagents (or cannot be told
    * apart from one: `ToolUseOrigins.fromSubagent`). A planning agent's subagents may not change the board.
    */
@@ -398,6 +409,38 @@ export function mcpArtifacts(store: ArtifactStore, trusted: (projectId: string) 
       if (ops.some((o) => o.op === 'set_sources')) throw new Error('Only the user sets the sources of a board (Board settings > Sources). Leave set_sources out.');
       const author = `agent:${ctx.agentId}`;
       const opCtx = { author, ...(name ? { authorName: name } : {}) };
+      // A triage agent (ADR 0057): checked against the board as it is under the lock, for the cards of its
+      // round (main's record, never the agent's word) still in the queue. Its edits keep their approval
+      // (`afterTriage`); every other agent's edit of an approved card still voids it (ADR 0037).
+      const triage = extras.boardTriageOf?.(ctx.agentId);
+      if (triage) {
+        let refused: BoardTriageRefusal | undefined;
+        try {
+          if (await extras.fromSubagent?.(ctx.agentId, call?.toolUseId)) {
+            refused = 'subagent';
+            throw new BoardTriageError(TRIAGE_SUBAGENT_REFUSED, 'subagent');
+          }
+          const cardIds = [...triage.cardIds];
+          const out = await store.updateBoardFrom(
+            id,
+            (board) => {
+              try {
+                return checkTriageOps(board, ops, { author, cardIds, queue: resolveRoles(board).queue });
+              } catch (e) {
+                if (e instanceof BoardTriageError) refused = e.reason;
+                throw e;
+              }
+            },
+            opCtx,
+            { triage: { cardIds } },
+          );
+          if (!out) throw new Error('Nothing to change.');
+          extras.onBoardChange?.(ops);
+          return out;
+        } finally {
+          if (refused) extras.onBoardTriageRefused?.(refused);
+        }
+      }
       // A planning agent: checked against the board as it is under the lock, every add_card pinned to
       // the plan column. Nothing it sends moves a card, touches another's card or reaches the queue.
       if (extras.boardPlanOf?.(ctx.agentId)) {
@@ -432,6 +475,41 @@ export function mcpArtifacts(store: ArtifactStore, trusted: (projectId: string) 
       const out = await store.updateBoard(id, ops, opCtx);
       extras.onBoardChange?.(ops);
       return out;
+    },
+    isTriageAgent: (agentId) => !!extras.boardTriageOf?.(agentId),
+    // triage_card (ADR 0057): the card must be in the agent's round (main's record) and still approved.
+    triageCard: async (ctx, input) => {
+      const triage = extras.boardTriageOf?.(ctx.agentId);
+      const boardId = extras.artifactOf?.(ctx.agentId);
+      if (!triage || !boardId) throw new Error('triage_card is only for the triage agent oIDE started for a board.');
+      requireVisible(ctx, boardId);
+      if (!triage.cardIds.includes(input.cardId)) {
+        throw new Error(`Card ${input.cardId} is not in your triage round. Give a verdict only on the cards of your round: ${triage.cardIds.length ? triage.cardIds.join(', ') : 'you have none right now'}.`);
+      }
+      const { board } = await store.readBoard(boardId);
+      const card = board.cards.find((c) => c.id === input.cardId);
+      if (!card) throw new Error(`No card with id ${input.cardId}: it was deleted. Leave it and carry on with the other cards.`);
+      const gone = `"${card.title}" no longer holds a person's approval (it left the queue, or changed outside triage): leave it, a person decides. Carry on with the other cards.`;
+      if ((await store.boardApprovalOf(boardId, card.id)) !== 'approved') throw new Error(gone);
+      try {
+        // Checked again under the board's lock.
+        await store.setBoardTriage(boardId, card.id, input.verdict, input.note);
+      } catch (e) {
+        if (e instanceof ArtifactError) throw new Error(gone, { cause: e });
+        throw e;
+      }
+      // A person reads why on the card itself: an oIDE comment, the note as plain text.
+      if (input.verdict === 'needs_person') {
+        try {
+          await store.updateBoardFrom(boardId, (b): BoardOp[] => (b.cards.some((c) => c.id === card.id) ? [{ op: 'add_comment', cardId: card.id, text: triageNeedsPersonComment(input.note) }] : []), {
+            author: BOARD_OIDE_AUTHOR,
+            authorName: BOARD_OIDE_AUTHOR_NAME,
+          });
+        } catch {
+          // The verdict stands (its note is in the triage record); a card at its comment cap gets no comment.
+        }
+      }
+      return { boardId, cardId: card.id, title: card.title, verdict: input.verdict };
     },
     proposalCardOf: (ctx) => {
       const link = extras.proposalCardOf?.(ctx.agentId);
@@ -540,7 +618,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
   settings.onChange((s) => ctx.emit('settings.changed', s));
 
   // Set below: the artifact store and the MCP server are created before the services they call into.
-  const late: { localLanding?: LocalLandingService; agents?: AgentsService; retrieval?: ArtifactRetrievalService; videoExport?: ArtifactVideoExportService; starter?: AgentStarterService; reviewer?: ReviewerService; boardFollow?: BoardFollowService; cardChanges?: CardChangeService; verification?: VerificationService; autopilot?: AutopilotService; mainFix?: MainFixService; schedules?: ScheduleService; issueSync?: IssueSyncService; landedNotices?: LandedNoticeService; prewarmer?: WorktreePrewarmer } = {};
+  const late: { localLanding?: LocalLandingService; agents?: AgentsService; retrieval?: ArtifactRetrievalService; videoExport?: ArtifactVideoExportService; starter?: AgentStarterService; reviewer?: ReviewerService; boardFollow?: BoardFollowService; cardChanges?: CardChangeService; verification?: VerificationService; autopilot?: AutopilotService; mainFix?: MainFixService; schedules?: ScheduleService; issueSync?: IssueSyncService; landedNotices?: LandedNoticeService; prewarmer?: WorktreePrewarmer; artifactAgents?: ArtifactAgentService } = {};
   // Worktree folders are deleted in a helper process (a big node_modules no longer stalls main's file
   // reads, artifact previews among them), after a move into `<userData>/worktree-trash` that frees the path at once.
   const treeDeleter = new TreeDeleter({
@@ -599,6 +677,9 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     },
     boardPlanOf: (agentId) => late.agents?.supervisor.spec(agentId)?.boardPlan === true,
     onBoardPlanRefused: (reason) => ctx.telemetry?.service.track('board_plan_refused', { reason }),
+    // A triage agent's round is main's own record (ArtifactAgentService), never the agent's word.
+    boardTriageOf: (agentId) => (late.agents?.supervisor.spec(agentId)?.boardTriage === true ? { cardIds: late.artifactAgents?.triageRoundOf(agentId) ?? [] } : undefined),
+    onBoardTriageRefused: (reason) => ctx.telemetry?.service.track('board_triage_refused', { reason }),
     fromSubagent: (agentId, toolUseId) => toolUseOrigins.fromSubagent(agentId, toolUseId),
     // The card the agent was started for (the board-follow index), newest link first. A reviewer is never
     // linked to a card itself: its proposals hang off the card of the builder it reviews (ADR 0034,
@@ -1240,6 +1321,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     track: (name, props) => void ctx.telemetry?.service.track(name, props),
     log: (m, err) => ctx.log.warn(`[research] ${m}`, err),
   });
+  late.artifactAgents = artifactAgents;
   const agentStarter = new AgentStarterService({
     settings: () => settings.get(),
     agent: (id) => agents.supervisor.get(id),

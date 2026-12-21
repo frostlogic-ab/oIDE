@@ -6,7 +6,7 @@ import { isAbsolute, join } from 'node:path';
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { CallToolRequestSchema, ListResourcesRequestSchema, ListToolsRequestSchema, ReadResourceRequestSchema } from '@modelcontextprotocol/sdk/types.js';
-import { AGENT_START_LIMITS, AgentArtifactFileInput, answeredQuestionInput, ASK_USER_QUESTION_TOOL, cleanAgentTitle, ARTIFACT_FOLDER_LIMITS, ARTIFACT_LIMITS, ArtifactKind, ArtifactPath, boardForAgent, BoardOps, CARD_IMAGE_LIMITS, cardImageMime, cardImageProblem, cardImageRefs, EVIDENCE_LIMITS, isSafeArtifactPath, loopbackPageUrl, normalizeVerdict, PEER_MESSAGE_LIMITS, PermissionAnswer, PROPOSE_CARD_LIMITS, ProposeCardInput, REVIEW_LIMITS, ReviewVerdictInput, VIDEO_EXPORT_FINISH_TOOL, VIDEO_EXPORT_LIMITS, VideoExportFinish, type ArtifactMeta, type ArtifactUse, type CheckResult, type PermissionRequest } from '@oide/protocol';
+import { AGENT_START_LIMITS, AgentArtifactFileInput, answeredQuestionInput, ASK_USER_QUESTION_TOOL, cleanAgentTitle, ARTIFACT_FOLDER_LIMITS, ARTIFACT_LIMITS, ArtifactKind, ArtifactPath, boardForAgent, BoardOps, CARD_IMAGE_LIMITS, cardImageMime, cardImageProblem, cardImageRefs, EVIDENCE_LIMITS, isSafeArtifactPath, loopbackPageUrl, normalizeVerdict, PEER_MESSAGE_LIMITS, PermissionAnswer, PROPOSE_CARD_LIMITS, ProposeCardInput, REVIEW_LIMITS, ReviewVerdictInput, TRIAGE_CARD_NOTE_MAX, TriageCardInput, VIDEO_EXPORT_FINISH_TOOL, VIDEO_EXPORT_LIMITS, VideoExportFinish, type ArtifactMeta, type ArtifactUse, type CheckResult, type PermissionRequest } from '@oide/protocol';
 import { z } from 'zod';
 import { AGENT_SECRET_ENV, LAUNCHER_FILE, LAUNCHER_SOURCE, expandKnownPlaceholders, expandPlaceholders, placeholders } from './launcher.js';
 import { artifactChangedMessage, ArtifactWriteConflict } from './conflict.js';
@@ -436,6 +436,19 @@ const TOOLS = {
         priority: { type: 'string', enum: ['P2', 'P3'] },
       },
       required: ['title', 'why', 'evidence'],
+    },
+  },
+  triage_card: {
+    name: 'triage_card',
+    description: `Give a card of your triage round its verdict, once you have made it buildable (ADR 0057). verdict: ready when one agent can build and verify it in one sitting; needs_person when it cannot be (it duplicates another card, it is already done in the code, it is too big for one sitting, or it is unclear), with a one-line note saying why (at most ${TRIAGE_CARD_NOTE_MAX} characters, plain text): oIDE adds it to the card as a comment. Only for a card of your round that is still approved; Autopilot starts a builder only on a card you marked ready.`,
+    inputSchema: {
+      type: 'object',
+      properties: {
+        cardId: { type: 'string', description: 'A card of your triage round.' },
+        verdict: { type: 'string', enum: ['ready', 'needs_person'] },
+        note: { type: 'string', description: 'needs_person: why, in one line.' },
+      },
+      required: ['cardId', 'verdict'],
     },
   },
   agents_start: {
@@ -1032,6 +1045,8 @@ export class OideMcpServer {
             ...(backend?.readBoard && backend.updateBoard ? [TOOLS.board_read, TOOLS.board_update] : []),
             // Only for an agent started for a board card (kanban-boards.md › Found on the way).
             ...(this.proposalCard(agent) ? [TOOLS.propose_card] : []),
+            // Only for a board's triage agent (ADR 0057): main decides.
+            ...(this.isTriageAgent(agent) ? [TOOLS.triage_card] : []),
             ...(backend?.retrievalAddFiles && backend.isRetrievalAgent?.(agent.agentId) ? [TOOLS.artifact_retrieval_add_files, TOOLS.artifact_retrieval_finish] : []),
             ...(this.agentToolsFor(agent) ? [TOOLS.agents_start, TOOLS.agents_list] : []),
             // Ordinary agents in their own worktree (ADR 0049): main decides.
@@ -1094,6 +1109,8 @@ export class OideMcpServer {
             return await this.boardTool(agent, req.params.name, args, typeof meta['claudecode/toolUseId'] === 'string' ? (meta['claudecode/toolUseId'] as string) : undefined);
           case 'propose_card':
             return await this.proposeCard(agent, args);
+          case 'triage_card':
+            return await this.triageCard(agent, args);
           case 'agents_start':
             // Main refuses (and counts) a start when the setting is off or the agent was started by an agent.
             if (!this.opts.agents || this.isRetrievalAgent(agent)) return text(AGENTS_UNAVAILABLE, true);
@@ -1378,6 +1395,35 @@ export class OideMcpServer {
           ? `A proposed card already has a close title: "${out.title}" (card ${out.cardId}). Your text was added to it as a comment instead of a new card. ${carryOn}`
           : `This is already tracked: "${out.title}" (card ${out.cardId}) is ${out.column ? `in "${out.column}"` : 'approved or in work'}. Nothing was added. ${carryOn}`;
     return text(JSON.stringify({ ok: true, outcome: out.outcome, boardId: out.boardId, cardId: out.cardId, next }));
+  }
+
+  /** A board's triage agent (ADR 0057): main decides, from the agent's spec. */
+  private isTriageAgent(agent: AgentEntry): boolean {
+    const backend = this.opts.artifacts;
+    if (!backend?.triageCard || !backend.isTriageAgent) return false;
+    try {
+      return backend.isTriageAgent(agent.agentId);
+    } catch (err) {
+      this.opts.log?.('artifacts.isTriageAgent threw', err);
+      return false;
+    }
+  }
+
+  /**
+   * `triage_card` (ADR 0057): the agent gives the card and its verdict; main checks the card is in its round
+   * and still approved, and records it. The note is untrusted text: capped by the schema, plain text.
+   */
+  private async triageCard(agent: AgentEntry, args: unknown): Promise<ToolResult> {
+    if (!this.isTriageAgent(agent)) return text(`${TOOLS.triage_card.name} is only for the triage agent oIDE started for a board. Do not call it.`, true);
+    const r = TriageCardInput.safeParse(args);
+    if (!r.success) return text(`Invalid input: ${r.error.message}`, true);
+    const out = await this.opts.artifacts!.triageCard!(this.ctx(agent), r.data);
+    this.logUse(agent, out.boardId, 'write');
+    const next =
+      out.verdict === 'ready'
+        ? `Recorded: "${out.title}" is ready. Autopilot may start a builder on it. Carry on with the other cards of your round.`
+        : `Recorded: "${out.title}" needs a person; your note is on the card as a comment. Autopilot will not start it. Carry on with the other cards of your round.`;
+    return text(JSON.stringify({ ok: true, boardId: out.boardId, cardId: out.cardId, verdict: out.verdict, next }));
   }
 
   private isReviewer(agent: AgentEntry): boolean {
