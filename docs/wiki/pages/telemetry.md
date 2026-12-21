@@ -366,6 +366,7 @@ The [orchestrator](orchestrator.md) ([ADR 0059](../../adr/0059-an-orchestrator-a
 | `orchestrator_turn` | main | `source` [voice, text], `tools` (count bucket of oIDE tool calls in the turn) | Do people talk to the orchestrator or type to it, and how many oIDE tool calls does one request take? One per finished turn. |
 | `orchestrator_invoke` | main | `command` (a registered IPC command name such as `agents.spawn`, `CommandNameValue`; never anything else), `ok` (boolean) | Which oIDE commands does the orchestrator run through `oide_invoke`, so the feature map and guide cover what people ask for? One per call. Never the input or output. |
 | `orchestrator_confirmation` | main | `outcome` [allowed, cancelled, denied-no-ui], `for` [permission, command] | How do the approval countdowns end: allowed (ran out or Now), cancelled by the person, or denied because no window or voice session could show them? Never the prompt, the command or its input. |
+| `orchestrator_ui_open` | main | `target` [screen, artifact, card, agent, settings], `outcome` [opened, refused, no-window] | Does the orchestrator show people what they ask to see, and how often is it refused (an unknown id) or finds no open window? One per `ui_open` call that reaches main; never an id. |
 
 ### Which version each user runs
 
@@ -478,3 +479,4 @@ the network. No test uses the real network.
   instrumented yet; add catalogue events when there is a product question for them.
 - Interrupted agents (Resume after a restart or crash) could get an `agent_resumed { reason }` event.
 - The orchestrator service sends `orchestrator_started` (each new orchestrator agent, not a resume) and `orchestrator_turn` (each finished turn the person asked for; not its greeting or an interrupted turn). `orchestrator_invoke` and `orchestrator_confirmation` are in the catalogue (ADR 0059) but not emitted yet: its MCP tools and voice approvals cards send them.
+- `orchestrator_ui_open` is sent by main's `ui_open` (`main/services/ui-open.ts`, wired in `services/core.ts`) after it checked the ids: the target kind and the outcome only. A call the MCP server refuses (not the orchestrator, invalid input) sends nothing.

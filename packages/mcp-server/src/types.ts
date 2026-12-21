@@ -1,4 +1,4 @@
-import type { AgentArtifactFileInput, ArtifactFile, ArtifactFileContent, ArtifactKind, ArtifactMeta, ArtifactUse, BoardOp, BoardOpResult, CheckResult, FileDiff, KanbanBoard, PermissionRequest, ProposeCardInput, ProposedBy, ReviewEvidence, ReviewVerdictInput, TriageCardInput, VideoExportFinish } from '@oide/protocol';
+import type { AgentArtifactFileInput, ArtifactFile, ArtifactFileContent, ArtifactKind, ArtifactMeta, ArtifactUse, BoardOp, BoardOpResult, CheckResult, FileDiff, KanbanBoard, PermissionRequest, ProposeCardInput, ProposedBy, ReviewEvidence, ReviewVerdictInput, TriageCardInput, UiOpenInput, UiOpenResult, VideoExportFinish } from '@oide/protocol';
 
 /**
  * Types shared with @oide/agent-core. They are declared here structurally (no dependency on
@@ -314,6 +314,17 @@ export interface ResearchBackend {
   isResearch(agentId: string): boolean;
 }
 
+/**
+ * Implemented in main (`services/ui-open.ts`): the orchestrator (ADR 0059) moves the window for the person. Only
+ * the orchestrator agent is offered `ui_open`; main checks the ids and finds the window.
+ */
+export interface OrchestratorBackend {
+  /** True for the orchestrator agent (`AgentSpec.kind: 'orchestrator'`), and only then is `ui_open` offered. */
+  isOrchestrator(agentId: string): boolean;
+  /** Open what `input` names in the window the user used last; refused with a reason when an id is unknown or no window is open. */
+  uiOpen(ctx: ArtifactContext, input: UiOpenInput): UiOpenResult | Promise<UiOpenResult>;
+}
+
 /** One other live branch agent of the caller's project, as `peers` shows it (ADR 0049). */
 export interface PeerInfo {
   agentId: string;
@@ -377,6 +388,8 @@ export interface OideMcpServerOptions {
   videoExport?: VideoExportBackend;
   /** Research agents (ADR 0056): their short tool list, and the refusal of everything else oIDE offers. */
   research?: ResearchBackend;
+  /** The orchestrator (ADR 0059): `ui_open`, offered only to the orchestrator agent. */
+  orchestrator?: OrchestratorBackend;
   onArtifactUse?: (use: ArtifactUse) => void;
   /** Optional: deny a prompt nobody answered after this long. Default: wait for the user. */
   permissionTimeoutMs?: number;

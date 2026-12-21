@@ -49,6 +49,33 @@ Tests (fake CLI): `apps/desktop/src/main/services/orchestrator.test.ts` (startin
 toward Max running while an agent it starts does; text sent mid-turn arrives in the next turn; "stop"; the session
 resumes after a restart; stop then start resumes) and `main/handlers/orchestrator.test.ts`.
 
+## Showing the person something (`ui_open`)
+
+"Show me the design", "open that card", "go to the Wall": the orchestrator moves the window for the person with its
+MCP tool `ui_open` (`UI_OPEN_TOOL`; schemas in `packages/protocol/src/ui-open.ts`). Its contract names it in drive mode.
+
+- **Input** (`UiOpenInput`, strict per target): `{ target: 'screen', id }` (a screen that needs no id, `UI_SCREENS`:
+  wall, spawn, source-control, autopilot, files, artifacts, marketplace, settings, usage), `{ target: 'artifact', id }`,
+  `{ target: 'card', id, boardId }`, `{ target: 'agent', id }`, `{ target: 'settings', section?, anchor?, projectId? }`
+  (`UI_SETTINGS_SECTIONS`, `UI_SETTINGS_ANCHORS`: the Settings screen's own lists, kept equal by a compile-time test).
+  The card's `page` is the Settings `anchor`, the router's name for a block of a section.
+- **Orchestrator only.** The MCP server lists it only for the agent whose spec has `kind: 'orchestrator'`
+  (`OrchestratorBackend.isOrchestrator`) and refuses any other caller on the call, before main.
+- **Main checks every id** (`main/services/ui-open.ts`): a known artifact, a card on its board, a live agent (not the
+  orchestrator itself), an open project for a per-project block, a block in its own section
+  (`UI_SETTINGS_ANCHOR_SECTION`; the section follows the block when only the block is named). Then it brings the window
+  the user used last forward and sends it `ui.open` (`UiOpenRequest`).
+- **The window routes** (`renderer/src/lib/uiOpen.ts`) with `stores/router.ts`, as a click would (a history step): the
+  screen; the artifact's view; the board open on the card; the agent in Focus, or an artifact agent in its artifact's
+  Agent panel (`openArtifactAgent`; a video export session is a Wall session and opens in Focus); Settings on the
+  section and block.
+- **Answer**: `{ ok: true }`, or `{ ok: false, reason }` (one sentence) for an unknown id, invalid input, or no open
+  window. Telemetry: `orchestrator_ui_open` (target and outcome only).
+
+Tests: `packages/mcp-server/src/ui-open.test.ts` (listed and accepted for the orchestrator only),
+`apps/desktop/src/main/services/ui-open.test.ts` (each target, unknown ids, no window),
+`apps/desktop/src/renderer/src/lib/uiOpen.test.ts` (each request routes).
+
 ## What it is
 
 - **One per computer**, an ordinary oIDE agent on the user's own unmodified CLI (Claude Code, Codex or Antigravity),
