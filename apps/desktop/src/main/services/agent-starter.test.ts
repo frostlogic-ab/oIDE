@@ -234,3 +234,28 @@ describe('AgentStarterService (ADR 0027)', () => {
     expect(titleFromGoal('Fix\u202e login\u200b test')).toBe('Fix login test');
   });
 });
+
+describe('AgentStarterService for the orchestrator (ADR 0059: no caller limits beyond the person’s own)', () => {
+  const orchestrator = { kind: 'orchestrator' as const, workIn: 'artifact-folder' as const };
+
+  it('may start with the setting off, past the live limit, up to Auto whatever its own mode, never Bypass', async () => {
+    const h = harness({ on: false, mode: 'default', defaultMode: 'bypassPermissions', spec: orchestrator });
+    expect(h.svc.canStart('caller')).toBe(true);
+    for (let i = 0; i <= AGENT_START_LIMITS.live; i++) await h.svc.start(CTX, { goal: `Task ${i}` });
+    expect(h.spawned).toHaveLength(AGENT_START_LIMITS.live + 1);
+    // The project's Bypass default falls back to Auto; it is still marked as started by an agent.
+    expect(h.spawned[0]).toMatchObject({ mode: 'auto', startedBy: 'caller', workIn: 'worktree-from-main' });
+    await h.svc.start(CTX, { goal: 'Edits', mode: 'acceptEdits' });
+    expect(h.spawned.at(-1)!.mode).toBe('acceptEdits');
+  });
+
+  it('lists every live agent, not only the ones it started; another agent still sees only its own', async () => {
+    const h = harness({ spec: orchestrator });
+    h.live.push(summary('person-agent', { createdAt: 5 }), summary('gone', { archived: true } as Partial<AgentSummary>));
+    await h.svc.start(CTX, { goal: 'Fix it' });
+    expect(h.svc.list(CTX).map((a) => a.id).sort()).toEqual(['child-1', 'person-agent']);
+    const other = harness();
+    other.live.push(summary('person-agent'));
+    expect(other.svc.list(CTX)).toEqual([]);
+  });
+});

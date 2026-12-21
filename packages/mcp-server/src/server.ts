@@ -509,7 +509,7 @@ const TOOLS = {
   agents_list: {
     name: 'agents_list',
     description:
-      'List the oIDE agents you started with agents_start that are still on the Wall: id, title, status (queued, running, needs-permission, has-question, ready-for-review, error, done, ...), branch, the last thing each said, and its review summary once it submitted. The user answers their questions and permissions; you cannot.',
+      'List the oIDE agents you started with agents_start that are still on the Wall (for the oIDE orchestrator: every live agent): id, title, status (queued, running, needs-permission, has-question, ready-for-review, error, done, ...), branch, the last thing each said, and its review summary once it submitted. The user answers their questions and permissions; you cannot.',
     inputSchema: { type: 'object', properties: {} },
     annotations: { readOnlyHint: true },
   },
