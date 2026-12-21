@@ -219,6 +219,7 @@ export const CONFIRM_COMMANDS: Readonly<Record<string, ConfirmRule>> = {
   'autopilot.setEnabled': { label: 'Switch Autopilot on for a board', when: (i) => i.enabled === true },
   // The person's path only (no MCP tool reaches it): through the orchestrator, only after the person's countdown.
   'autopilot.triageAgain': { label: "Run a board's triage again" },
+  'artifacts.triageProposed': { label: "Triage a board's proposed cards" },
   'schedules.save': { label: 'Switch a schedule on', when: (i) => i.enabled === true },
   'schedules.setEnabled': { label: 'Switch a schedule on', when: (i) => i.enabled === true },
   'schedules.delete': { label: 'Delete a schedule' },

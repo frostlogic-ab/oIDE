@@ -4,6 +4,7 @@ import {
   artifactConversationCapMessage,
   BOARD_PLAN_DESIGN_CHANGES_INLINE,
   boardPlanBrief,
+  boardProposedTriageBrief,
   boardTriageBrief,
   boardTriageRoundMessage,
   boardTriageTitle,
@@ -19,6 +20,7 @@ import {
   modelFamilyOf,
   type BoardPlanDesignSince,
   type BoardPlanSource,
+  type BoardTriageScope,
   type ContextChip,
   type KanbanBoard,
   type AgentProvider,
@@ -154,6 +156,21 @@ export interface StartArtifactAgentInput {
 export interface TriageBoardInput {
   boardId: string;
   cardIds: readonly string[];
+}
+
+/**
+ * Main's own record of a triage conversation's current round (ADR 0057): what it goes over (`scope`: the approved
+ * cards in the queue, or the proposed cards in the plan column) and the ids of its cards, in order.
+ */
+export interface TriageRoundRecord {
+  scope: BoardTriageScope;
+  cardIds: readonly string[];
+}
+
+/** Start triage on a board's proposed cards (`artifacts.triageProposed`): the board, and the project when it has none. */
+export interface TriageProposedInput {
+  id: string;
+  projectId?: string;
 }
 
 /** A triage start: the agent, or `busy` when the board has `MAX_LIVE_ARTIFACT_CONVERSATIONS` live already. */
@@ -296,17 +313,18 @@ function triageRound(cardIds: readonly string[]): string[] {
 
 export class ArtifactAgentService {
   /**
-   * Main's own record of each triage conversation's current round (ADR 0057): agent id → the card ids it was
-   * last given (`triage`, then `sendTriageRound`, which replaces it). Its board rights and `triage_card` reach
-   * only these cards (`triageRoundOf`); never the agent's word. In memory: a conversation restored after a
-   * restart has no round until Autopilot sends it one, and until then changes nothing.
+   * Main's own record of each triage conversation's current round (ADR 0057): agent id → its scope and the card
+   * ids it was last given (`triage` or `triageProposed`, then `sendTriageRound`, which replaces an approved one).
+   * Its board rights and `triage_card` reach only these cards (`triageRoundOf`); never the agent's word. In
+   * memory: a conversation restored after a restart has no round until Autopilot sends it one, and until then
+   * changes nothing.
    */
-  private readonly triageRounds = new Map<string, readonly string[]>();
+  private readonly triageRounds = new Map<string, TriageRoundRecord>();
 
   constructor(private readonly d: ArtifactAgentDeps) {}
 
-  /** The card ids of a triage agent's current round (main's record); undefined when it has none. */
-  triageRoundOf(agentId: string): readonly string[] | undefined {
+  /** A triage agent's current round (main's record): its scope and card ids; undefined when it has none. */
+  triageRoundOf(agentId: string): TriageRoundRecord | undefined {
     return this.triageRounds.get(agentId);
   }
 
@@ -479,7 +497,7 @@ export class ArtifactAgentService {
     if (!plan || !triage) throw new IpcError('Triage is not available here.', 'unavailable');
     const live = liveArtifactAgents(this.d.agents(), meta.id);
     if (live.length >= MAX_LIVE_ARTIFACT_CONVERSATIONS) {
-      this.d.track?.('board_triage_started', { cards: countBucket(cardIds.length), round: 'first', outcome: 'busy' });
+      this.d.track?.('board_triage_started', { scope: 'approved', cards: countBucket(cardIds.length), round: 'first', outcome: 'busy', alongside: countBucket(live.length) });
       return { status: 'busy' };
     }
     const projectId = this.projectFor(meta, undefined);
@@ -505,9 +523,66 @@ export class ArtifactAgentService {
       extensions: [],
     });
     if (!agent) throw new IpcError('The triage agent could not be started.', 'internal');
-    this.triageRounds.set(agent.id, cardIds);
-    this.d.track?.('board_triage_started', { cards: countBucket(cardIds.length), round: 'first', outcome: 'started' });
+    this.triageRounds.set(agent.id, { scope: 'approved', cardIds });
+    this.d.track?.('board_triage_started', { scope: 'approved', cards: countBucket(cardIds.length), round: 'first', outcome: 'started', alongside: countBucket(live.length) });
     return { status: 'started', agent };
+  }
+
+  /**
+   * Start triage (ADR 0057 amendment 2026-12-21, autopilot.md › Triage of proposed cards; `artifacts.triageProposed`,
+   * the person's own: no MCP tool or extension API reaches it): start the board's triage agent (`boardTriage`) on
+   * the cards in its plan column (`boardPlanColumn`), in board order, at most `TRIAGE_ROUND_MAX`. Main records the
+   * round (`scope: 'proposed'`) next to the approved ones; on every board_update the agent may edit and comment on
+   * those cards while they stay in the plan column (`checkProposedTriageOps`), and `triage_card` is not for it.
+   * Claude Code, the project's model strategy, its default mode capped at Auto (never Bypass), no techniques or
+   * extensions. Refused: not a board (`invalid_input`), a proposed triage already live on the board or the
+   * live-conversation cap (`busy`), no open project (`needs_project`), no plan column or nothing in it (`conflict`).
+   */
+  async triageProposed(input: TriageProposedInput): Promise<AgentSummary> {
+    const meta = this.meta(input.id);
+    if (meta.kind !== 'board') throw new IpcError(`${meta.title} is a ${meta.kind}, not a kanban board.`, 'invalid_input');
+    const plan = this.d.plan;
+    const triage = this.d.triage;
+    if (!plan || !triage) throw new IpcError('Triage is not available here.', 'unavailable');
+    const live = liveArtifactAgents(this.d.agents(), meta.id);
+    const running = live.find((a) => a.boardTriage && this.triageRounds.get(a.id)?.scope === 'proposed');
+    if (running) throw new IpcError(`"${running.title}" is already triaging the proposed cards of ${meta.title}. Read its work, or end it in the Agent panel to start another.`, 'busy');
+    assertArtifactConversationRoom(live);
+    const projectId = this.projectFor(meta, input.projectId);
+    const projectPath = plan.projectPath(projectId);
+    if (!projectPath) throw new IpcError("The board's project is not open in oIDE.", 'needs_project');
+    let board: KanbanBoard;
+    try {
+      board = (await plan.readBoard(meta.id)).board;
+    } catch (err) {
+      throw new IpcError(`Can't read ${meta.title}: ${(err as Error).message}`, 'invalid_input');
+    }
+    const column = boardPlanColumn(board);
+    if (!column) throw new IpcError('This board has no column for proposed cards (every column is the queue or done). Add one, then triage.', 'conflict');
+    const cardIds = board.cards.filter((c) => c.column === column.id).map((c) => c.id).slice(0, TRIAGE_ROUND_MAX);
+    if (!cardIds.length) throw new IpcError(`Nothing to triage in ${column.name}.`, 'conflict');
+    const defaults = await this.d.defaults(projectId);
+    // Never Bypass: its writes are its round's cards and comments, which Auto already makes without asking.
+    const mode: PermissionMode = defaults.mode === 'bypassPermissions' ? 'auto' : defaults.mode;
+    const strategy = defaults.strategy;
+    const [agent] = await triage.spawn({
+      projectId,
+      title: boardTriageTitle(cardIds.length, 'proposed'),
+      goal: boardProposedTriageBrief({ board, boardId: meta.id, boardTitle: meta.title, cardIds, projectPath }),
+      ...accountOf(defaults.accountId, strategy),
+      workIn: 'artifact-folder',
+      artifactId: meta.id,
+      boardTriage: true,
+      mode,
+      strategy,
+      context: [],
+      techniques: [],
+      extensions: [],
+    });
+    if (!agent) throw new IpcError('The triage agent could not be started.', 'internal');
+    this.triageRounds.set(agent.id, { scope: 'proposed', cardIds });
+    this.d.track?.('board_triage_started', { scope: 'proposed', cards: countBucket(cardIds.length), round: 'first', outcome: 'started', alongside: countBucket(live.length) });
+    return agent;
   }
 
   /**
@@ -521,11 +596,14 @@ export class ArtifactAgentService {
     const agent = this.d.agents().find((a) => a.id === agentId && !a.archived);
     if (!agent) throw new IpcError('That triage conversation has ended.', 'not_found');
     if (!agent.boardTriage || !agent.artifactId) throw new IpcError('That agent does not triage a board.', 'invalid_input');
+    // A proposed round's conversation has its own brief and rights: approved cards never go to it.
+    if (this.triageRounds.get(agent.id)?.scope === 'proposed') throw new IpcError('That conversation triages proposed cards, not approved ones.', 'conflict');
     const board = await this.d.plan?.readBoard(agent.artifactId).then((r) => r.board, () => undefined);
     // The new round replaces the last one before the message goes: its cards are the ones it may change now.
-    this.triageRounds.set(agent.id, round);
+    this.triageRounds.set(agent.id, { scope: 'approved', cardIds: round });
     await triage.send(agent.id, boardTriageRoundMessage(round, board));
-    this.d.track?.('board_triage_started', { cards: countBucket(round.length), round: 'next', outcome: 'started' });
+    const alongside = liveArtifactAgents(this.d.agents(), agent.artifactId).filter((a) => a.id !== agent.id).length;
+    this.d.track?.('board_triage_started', { scope: 'approved', cards: countBucket(round.length), round: 'next', outcome: 'started', alongside: countBucket(alongside) });
   }
 
   /** The plan a design was last planned in (`artifacts.designPlanned`); null when never. */

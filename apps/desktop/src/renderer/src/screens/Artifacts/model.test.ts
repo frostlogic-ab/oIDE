@@ -78,6 +78,10 @@ import {
   imageDataUrl,
   isArtifactSort,
   kindCounts,
+  kindLabelOf,
+  kindTabOf,
+  isResearch,
+  researchQuestionShown,
   sortArtifacts,
   openLinkOf,
   importLinkError,
@@ -142,7 +146,47 @@ describe('artifacts model', () => {
   });
 
   it('counts each kind tab', () => {
-    expect(kindCounts([meta('one', 'design'), meta('two', 'doc'), meta('three', 'doc')])).toEqual({ all: 3, design: 1, doc: 2, whiteboard: 0, board: 0 });
+    expect(kindCounts([meta('one', 'design'), meta('two', 'doc'), meta('three', 'doc')])).toEqual({ all: 3, design: 1, doc: 2, research: 0, whiteboard: 0, board: 0 });
+  });
+
+  describe('research records (ADR 0056)', () => {
+    const record = (id: string, projectId?: string) => meta(id, 'doc', projectId, { title: `Research: ${id}`, research: { question: `Should we ${id}?` } });
+    const list = [meta('plain', 'doc', 'p1'), record('sso', 'p1'), meta('ui', 'design', 'p1'), record('cache', 'p2')];
+    const ids = (f: Partial<Parameters<typeof filterArtifacts>[1]>) => filterArtifacts(list, { kind: 'all', project: 'all', query: '', ...f }).map((a) => a.id);
+
+    it('isResearch: a doc marked research, nothing else', () => {
+      expect(isResearch(record('sso'))).toBe(true);
+      expect(isResearch(meta('plain', 'doc'))).toBe(false);
+      expect(isResearch({ kind: 'design', research: { question: 'Why?' } })).toBe(false);
+    });
+
+    it('Research lists only records, Docs leaves them out, All shows both', () => {
+      expect(ids({ kind: 'research' })).toEqual(['sso', 'cache']);
+      expect(ids({ kind: 'doc' })).toEqual(['plain']);
+      expect(ids({ kind: 'all' })).toEqual(['plain', 'sso', 'ui', 'cache']);
+    });
+
+    it('search and scope work as before, and "research" finds the records', () => {
+      expect(ids({ kind: 'research', project: 'p1' })).toEqual(['sso']);
+      expect(ids({ kind: 'research', query: 'cache' })).toEqual(['cache']);
+      expect(ids({ query: 'research' })).toEqual(['sso', 'cache']);
+      expect(ids({ query: 'doc' })).toEqual(['plain', 'sso', 'cache']);
+    });
+
+    it('counts records under Research, not Docs', () => {
+      expect(kindCounts(list)).toEqual({ all: 4, design: 1, doc: 1, research: 2, whiteboard: 0, board: 0 });
+      expect(kindTabOf(record('sso'))).toBe('research');
+      expect(kindLabelOf(record('sso'))).toBe('Research record');
+      expect(kindLabelOf(meta('plain', 'doc'))).toBe('Doc');
+    });
+
+    it('cuts the question at 300 characters', () => {
+      expect(researchQuestionShown('  Should we add SSO?  ')).toBe('Should we add SSO?');
+      const long = researchQuestionShown('x'.repeat(400));
+      expect(long).toHaveLength(300);
+      expect(long.endsWith('…')).toBe(true);
+      expect(researchQuestionShown('y'.repeat(300))).toBe('y'.repeat(300));
+    });
   });
 
   it('summarises agent use like the design', () => {

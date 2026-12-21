@@ -103,7 +103,7 @@ describe("mcpArtifacts: a triage agent's board rights (ADR 0057)", () => {
     const rounds: Record<string, string[]> = { triage: [inRound] };
     const backend = mcpArtifacts(store, () => true, {
       artifactOf: (id) => (id === 'triage' || id === 'board-agent' ? board.id : undefined),
-      boardTriageOf: (id) => (id === 'triage' ? { cardIds: rounds[id] ?? [] } : undefined),
+      boardTriageOf: (id) => (id === 'triage' ? { scope: 'approved' as const, cardIds: rounds[id] ?? [] } : undefined),
       onBoardTriageRefused: (reason) => void refusals.push(reason),
     });
     return { store, backend, boardId: board.id, inRound, other, refusals, rounds, ctx: (agentId: string) => ({ agentId, projectId: p1.id }) };
@@ -164,6 +164,66 @@ describe("mcpArtifacts: a triage agent's board rights (ADR 0057)", () => {
     const now = (await t.store.readBoard(t.boardId)).board.cards.find((c) => c.id === t.inRound)!;
     await t.store.approveBoardCard(t.boardId, t.inRound, cardContentHash(now));
     await expect(t.backend.triageCard!(t.ctx('triage'), { cardId: t.inRound, verdict: 'ready' })).resolves.toMatchObject({ verdict: 'ready' });
+  });
+});
+
+describe("mcpArtifacts: a proposed-round triage agent's board rights (ADR 0057 amendment 2026-12-21)", () => {
+  /** A board with two cards in its plan column (Proposed) and one approved in the queue; `triage`'s proposed round is the first. */
+  async function proposedSetup() {
+    const s = openStore(':memory:');
+    const p1 = s.projects.open(mkdtempSync(join(tmpdir(), 'oide-p1-')), { name: 'p1', trusted: true });
+    const store = new ArtifactStore({ db: s.database, appDataDir: mkdtempSync(join(tmpdir(), 'oide-core-art-')), projectPath: (id) => s.projects.pathOf(id), approvals: s.boardApprovals });
+    const board = await store.create({ title: 'Backlog', kind: 'board', projectId: p1.id });
+    const proposed = await store.updateBoard(board.id, [{ op: 'add_card', title: 'Add SSO', column: 'Proposed' }, { op: 'add_card', title: 'Fix the redirect', column: 'Proposed' }], { author: 'user' });
+    const [inRound, other] = proposed.results.map((r) => r.cardId!) as [string, string];
+    const approved = (await store.updateBoard(board.id, [{ op: 'add_card', title: 'Ship the docs', column: 'Approved' }], { author: 'user' }, { approve: { seen: {} } })).results[0]!.cardId!;
+    const refusals: string[] = [];
+    // Main's record (ArtifactAgentService.triageRoundOf): a proposed round of the first card, never the agent's word.
+    const backend = mcpArtifacts(store, () => true, {
+      artifactOf: (id) => (id === 'triage' ? board.id : undefined),
+      boardTriageOf: (id) => (id === 'triage' ? { scope: 'proposed' as const, cardIds: [inRound] } : undefined),
+      onBoardTriageRefused: (reason) => void refusals.push(reason),
+    });
+    const ctx = { agentId: 'triage', projectId: p1.id };
+    const card = async (id: string) => (await store.readBoard(board.id)).board.cards.find((c) => c.id === id)!;
+    return { store, backend, boardId: board.id, inRound, other, approved, refusals, ctx, card };
+  }
+
+  it('edits and comments on a round card in the plan column, and approves nothing', async () => {
+    const t = await proposedSetup();
+    await t.backend.updateBoard!(t.ctx, t.boardId, [
+      { op: 'update_card', cardId: t.inRound, body: '## Acceptance criteria\n\n- [ ] `pnpm test` passes' },
+      { op: 'add_comment', cardId: t.inRound, text: 'Triage: needs you — duplicates the redirect card.' },
+    ]);
+    const c = await t.card(t.inRound);
+    expect(c.body).toMatch(/pnpm test/);
+    expect(c.comments.map((m) => m.text)).toEqual(['Triage: needs you — duplicates the redirect card.']);
+    expect(await t.store.boardApprovalOf(t.boardId, t.inRound)).not.toBe('approved');
+    // The queue's approved card is untouched by the plain prune.
+    expect(await t.store.boardApprovalOf(t.boardId, t.approved)).toBe('approved');
+    expect(t.refusals).toEqual([]);
+  });
+
+  it('refuses a move into the queue and an edit of a card outside the round, writing nothing and counting the refusal', async () => {
+    const t = await proposedSetup();
+    const before = (await t.store.readBoard(t.boardId)).meta.version;
+    await expect(t.backend.updateBoard!(t.ctx, t.boardId, [{ op: 'move_card', cardId: t.inRound, column: 'Approved' }])).rejects.toThrow(/move_card is not allowed\. Never move a card, above all never into "Approved"/);
+    await expect(t.backend.updateBoard!(t.ctx, t.boardId, [{ op: 'update_card', cardId: t.other, body: 'x' }])).rejects.toThrow(/is not in your triage round/);
+    await expect(t.backend.updateBoard!(t.ctx, t.boardId, [{ op: 'add_comment', cardId: t.approved, text: 'x' }])).rejects.toThrow(/is not in your triage round/);
+    expect(t.refusals).toEqual(['op', 'not_round', 'not_round']);
+    expect((await t.store.readBoard(t.boardId)).meta.version).toBe(before);
+    expect((await t.card(t.inRound)).column).toBe((await t.card(t.other)).column);
+    expect(await t.store.boardApprovalOf(t.boardId, t.inRound)).not.toBe('approved');
+  });
+
+  it('refuses a round card the person moved out of the plan column (not_plan), and triage_card', async () => {
+    const t = await proposedSetup();
+    await t.store.updateBoard(t.boardId, [{ op: 'move_card', cardId: t.inRound, column: 'Approved' }], { author: 'user' }, { approve: { seen: {} } });
+    await expect(t.backend.updateBoard!(t.ctx, t.boardId, [{ op: 'update_card', cardId: t.inRound, body: 'x' }])).rejects.toThrow(/is no longer in "Proposed"/);
+    expect(t.refusals).toEqual(['not_plan']);
+    expect(t.backend.triageScopeOf!('triage')).toBe('proposed');
+    await expect(t.backend.triageCard!(t.ctx, { cardId: t.inRound, verdict: 'ready' })).rejects.toThrow(/triage_card is for approved cards only/);
+    expect(await t.store.boardTriageOf(t.boardId, t.inRound)).toBe('pending');
   });
 });
 

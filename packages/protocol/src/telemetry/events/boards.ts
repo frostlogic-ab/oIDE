@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { BoardPlanDesignSince, BoardPlanSource } from '../../board-plan.js';
-import { BoardTriageRefusal } from '../../board-triage.js';
+import { BoardTriageRefusal, BoardTriageScope } from '../../board-triage.js';
 import { CountBucket } from '../buckets.js';
 import { ModelFamilyValue } from '../values.js';
 import { def } from '../define.js';
@@ -76,8 +76,8 @@ export const BOARD_EVENTS = {
   board_triage_started: def({
     from: 'main',
     question:
-      "Does Autopilot triage approved cards before dispatch (ADR 0057): how often does a triage round start, how many approved cards does one carry, how often does a live triage conversation take the next round (`round`: first or next), and how often is the board's live-conversation cap in the way (`outcome`: busy)?",
-    props: z.object({ cards: CountBucket, round: z.enum(['first', 'next']), outcome: z.enum(['started', 'busy']) }),
+      "Does Autopilot triage approved cards before dispatch (ADR 0057), and do people triage proposed cards before approving them (Start triage, `scope`: approved or proposed): how often does a triage round start, how many cards does one carry, how often does a live triage conversation take the next round (`round`: first or next), how often is the board's live-conversation cap in the way (`outcome`: busy), and how many of the board's live conversations it starts alongside (`alongside`)?",
+    props: z.object({ scope: BoardTriageScope, cards: CountBucket, round: z.enum(['first', 'next']), outcome: z.enum(['started', 'busy']), alongside: CountBucket }),
   }),
   card_proposed: def({
     from: 'main',

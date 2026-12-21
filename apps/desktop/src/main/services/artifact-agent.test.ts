@@ -407,9 +407,9 @@ describe('ArtifactAgentService.triage (Autopilot triage, ADR 0057)', () => {
     for (const id of ['c_a', 'c_b', 'c_c']) expect(spec.goal).toContain(`card id ${id}`);
     expect(spec.goal).toContain(PROJECT);
     expect(spec.goal).toContain('triage_card');
-    expect(track).toHaveBeenCalledWith('board_triage_started', { cards: '2-5', round: 'first', outcome: 'started' });
+    expect(track).toHaveBeenCalledWith('board_triage_started', { scope: 'approved', cards: '2-5', round: 'first', outcome: 'started', alongside: '0' });
     // Main's own record of the round: the board rights and triage_card reach only these cards.
-    expect(svc.triageRoundOf('triage-1')).toEqual(['c_a', 'c_b', 'c_c']);
+    expect(svc.triageRoundOf('triage-1')).toEqual({ scope: 'approved', cardIds: ['c_a', 'c_b', 'c_c'] });
     expect(svc.triageRoundOf('other')).toBeUndefined();
   });
 
@@ -427,7 +427,7 @@ describe('ArtifactAgentService.triage (Autopilot triage, ADR 0057)', () => {
     const { svc, spawn, track } = triager({ agents: live });
     await expect(svc.triage({ boardId: 'board-1', cardIds: ['c_a'] })).resolves.toEqual({ status: 'busy' });
     expect(spawn).not.toHaveBeenCalled();
-    expect(track).toHaveBeenCalledWith('board_triage_started', { cards: '1', round: 'first', outcome: 'busy' });
+    expect(track).toHaveBeenCalledWith('board_triage_started', { scope: 'approved', cards: '1', round: 'first', outcome: 'busy', alongside: '2-5' });
     // One below the cap (an archived one does not count): it starts.
     const room = triager({ agents: [...live.slice(1), agent({ id: 'old', artifactId: 'board-1', archived: { reason: 'completed', at: 1 } as never })] });
     await expect(room.svc.triage({ boardId: 'board-1', cardIds: ['c_a'] })).resolves.toMatchObject({ status: 'started' });
@@ -459,9 +459,9 @@ describe('ArtifactAgentService.triage (Autopilot triage, ADR 0057)', () => {
     expect(text).toMatch(/^Next triage round: 2 more approved cards/);
     expect(text).toContain('card id c_d');
     expect(text).toContain('card id c_e');
-    expect(track).toHaveBeenCalledWith('board_triage_started', { cards: '2-5', round: 'next', outcome: 'started' });
+    expect(track).toHaveBeenCalledWith('board_triage_started', { scope: 'approved', cards: '2-5', round: 'next', outcome: 'started', alongside: '0' });
     // The next round replaces the last one in main's record.
-    expect(svc.triageRoundOf('triage-1')).toEqual(['c_d', 'c_e']);
+    expect(svc.triageRoundOf('triage-1')).toEqual({ scope: 'approved', cardIds: ['c_d', 'c_e'] });
   });
 
   it('sendTriageRound refuses an agent that is gone, archived or not a triage agent', async () => {
@@ -476,6 +476,107 @@ describe('ArtifactAgentService.triage (Autopilot triage, ADR 0057)', () => {
     await expect(code(svc.sendTriageRound('chat', ['c_a']))).resolves.toBe('invalid_input');
     expect(send).not.toHaveBeenCalled();
     for (const id of ['nope', 'gone', 'chat']) expect(svc.triageRoundOf(id)).toBeUndefined();
+  });
+});
+
+describe('ArtifactAgentService.triageProposed (Start triage, ADR 0057 amendment 2026-12-21)', () => {
+  const boardMeta = meta({ id: 'board-1', title: 'Backlog', kind: 'board', location: 'app-data', entry: 'board.json' });
+
+  /**
+   * A board whose plan column is renamed ("Ideas") and not first: the queue comes first. Two cards wait in Ideas
+   * (with an approved and an in-progress card around them).
+   */
+  function ideasBoard(cards: 'some' | 'none' = 'some'): KanbanBoard {
+    const b = defaultBoard();
+    const [proposed, approved, ...rest] = b.columns as [KanbanBoard['columns'][number], KanbanBoard['columns'][number], ...KanbanBoard['columns']];
+    const ideas = { ...proposed, name: 'Ideas' };
+    const card = (id: string, column: string) => ({ id, title: `Card ${id}`, body: '', column, props: {}, comments: [], createdAt: 0, updatedAt: 0 }) as unknown as KanbanBoard['cards'][number];
+    return {
+      ...b,
+      columns: [approved, ideas, ...rest],
+      cards: cards === 'none' ? [card('c_q', approved.id)] : [card('c_q', approved.id), card('c_i1', ideas.id), card('c_w', rest[0]!.id), card('c_i2', ideas.id)],
+    };
+  }
+
+  function proposer(opts: { agents?: AgentSummary[]; mode?: PermissionMode; board?: KanbanBoard; hasProject?: boolean; projectPath?: string; metaOf?: ArtifactMeta } = {}) {
+    const board = opts.board ?? ideasBoard();
+    const spawn = vi.fn(async (spec: AgentSpecInput) => [agent({ id: 'triage-p', title: spec.title, artifactId: 'board-1', boardTriage: true })]);
+    const plainSpawn = vi.fn(async () => []);
+    const track = vi.fn();
+    const svc = new ArtifactAgentService({
+      metaOf: () => opts.metaOf ?? boardMeta,
+      agents: () => opts.agents ?? [],
+      spawn: plainSpawn,
+      hasProject: (id) => opts.hasProject !== false && id === 'p1',
+      defaults: async () => ({ mode: opts.mode ?? 'acceptEdits', strategy: { kind: 'single', lead: { model: 'sonnet' } } }),
+      track,
+      plan: { readBoard: async () => ({ board }), projectPath: () => ('projectPath' in opts ? opts.projectPath : PROJECT) },
+      triage: { spawn, send: async () => undefined },
+    });
+    return { svc, spawn, plainSpawn, track };
+  }
+
+  it("starts the board's triage agent on exactly the plan column's cards, in the artifact folder, with the proposed brief", async () => {
+    const { svc, spawn, plainSpawn, track } = proposer();
+    const out = await svc.triageProposed({ id: 'board-1' });
+    expect(out).toMatchObject({ id: 'triage-p' });
+    expect(plainSpawn).not.toHaveBeenCalled();
+    const spec = spawn.mock.calls[0]![0];
+    expect(spec).toMatchObject({ projectId: 'p1', title: 'Triage: 2 proposed cards', workIn: 'artifact-folder', artifactId: 'board-1', boardTriage: true, mode: 'acceptEdits', techniques: [], extensions: [], context: [] });
+    expect(spec).not.toHaveProperty('provider');
+    expect(spec).not.toHaveProperty('boardPlan');
+    expect(spec.goal).toMatch(/^Triage these 2 proposed cards waiting in "Ideas"/);
+    expect(spec.goal).toContain('card id c_i1');
+    expect(spec.goal).toContain('card id c_i2');
+    for (const id of ['c_q', 'c_w']) expect(spec.goal).not.toContain(`card id ${id}`);
+    // Main's own record of the round: the plan column's cards, in board order, as a proposed round.
+    expect(svc.triageRoundOf('triage-p')).toEqual({ scope: 'proposed', cardIds: ['c_i1', 'c_i2'] });
+    expect(track).toHaveBeenCalledWith('board_triage_started', { scope: 'proposed', cards: '2-5', round: 'first', outcome: 'started', alongside: '0' });
+  });
+
+  it('caps the mode at Auto: never Bypass; one card is "Triage: 1 proposed card"', async () => {
+    const board = ideasBoard();
+    board.cards = board.cards.filter((c) => c.id !== 'c_i2');
+    const { svc, spawn } = proposer({ mode: 'bypassPermissions', board });
+    await svc.triageProposed({ id: 'board-1' });
+    expect(spawn.mock.calls[0]![0]).toMatchObject({ mode: 'auto', title: 'Triage: 1 proposed card' });
+  });
+
+  it('refuses an empty plan column or none with conflict, naming the column, and starts nothing', async () => {
+    const empty = proposer({ board: ideasBoard('none') });
+    await expect(empty.svc.triageProposed({ id: 'board-1' })).rejects.toMatchObject({ code: 'conflict', message: 'Nothing to triage in Ideas.' });
+    const b = defaultBoard();
+    const noPlan = proposer({ board: { ...b, columns: b.columns.filter((c) => c.id === b.roles!.queue || b.roles!.done!.includes(c.id)) } });
+    await expect(code(noPlan.svc.triageProposed({ id: 'board-1' }))).resolves.toBe('conflict');
+    expect(empty.spawn).not.toHaveBeenCalled();
+    expect(noPlan.spawn).not.toHaveBeenCalled();
+  });
+
+  it('refuses without an open project (needs_project), and a non-board (invalid_input)', async () => {
+    await expect(code(proposer({ hasProject: false }).svc.triageProposed({ id: 'board-1' }))).resolves.toBe('needs_project');
+    await expect(code(proposer({ projectPath: undefined }).svc.triageProposed({ id: 'board-1' }))).resolves.toBe('needs_project');
+    await expect(code(proposer({ metaOf: meta() }).svc.triageProposed({ id: 'art-1' }))).resolves.toBe('invalid_input');
+  });
+
+  it('refuses with busy while a proposed triage is live on the board, naming it; an approved triage alongside does not block', async () => {
+    const live: AgentSummary[] = [];
+    const p = proposer({ agents: live });
+    const first = await p.svc.triageProposed({ id: 'board-1' });
+    live.push({ ...first, createdAt: 1 });
+    await expect(p.svc.triageProposed({ id: 'board-1' })).rejects.toMatchObject({ code: 'busy', message: expect.stringMatching(/^"Triage: 2 proposed cards" is already triaging the proposed cards of Backlog/) });
+    expect(p.spawn).toHaveBeenCalledTimes(1);
+    // Autopilot never hands approved cards to it.
+    await expect(code(p.svc.sendTriageRound(first.id, ['c_q']))).resolves.toBe('conflict');
+    // Archived: it no longer blocks.
+    live[0] = { ...live[0]!, archived: { reason: 'completed', at: 2 } as never };
+    await expect(p.svc.triageProposed({ id: 'board-1' })).resolves.toMatchObject({ id: 'triage-p' });
+  });
+
+  it(`refuses with busy at ${MAX_LIVE_ARTIFACT_CONVERSATIONS} live conversations`, async () => {
+    const live = Array.from({ length: MAX_LIVE_ARTIFACT_CONVERSATIONS }, (_, i) => agent({ id: `c${i}`, artifactId: 'board-1', createdAt: i, status: 'running' }));
+    const p = proposer({ agents: live });
+    await expect(code(p.svc.triageProposed({ id: 'board-1' }))).resolves.toBe('busy');
+    expect(p.spawn).not.toHaveBeenCalled();
   });
 });
 
