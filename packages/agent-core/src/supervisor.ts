@@ -368,8 +368,12 @@ export class Supervisor {
       if (spec.workIn === 'project-folder') throw new LaunchError(`${name} agents work in a worktree, never in the project folder.`);
       // Its read-only tool set (--tools) and project folder (--add-dir) are Claude Code flags.
       if (spec.boardPlan) throw new LaunchError(`${name} agents cannot plan a board yet. Plan with Claude Code.`);
+      if (spec.boardTriage) throw new LaunchError(`${name} agents cannot triage a board. Triage runs on Claude Code.`);
     }
     if (spec.boardPlan && (!spec.artifactId || spec.workIn !== 'artifact-folder')) throw new LaunchError("A planning agent is a board's artifact agent.");
+    // A board's triage agent (ADR 0057): the board's artifact agent, never Bypass, never also a planner.
+    if (spec.boardTriage && (!spec.artifactId || spec.workIn !== 'artifact-folder' || spec.boardPlan)) throw new LaunchError("A triage agent is a board's artifact agent.");
+    if (spec.boardTriage && spec.mode === 'bypassPermissions') throw new LaunchError('A triage agent never runs in Bypass.');
     // A video export session (ADR 0052) works in a scratch folder on one design, as one Claude Code agent.
     if (spec.purpose === 'video-export' && (!spec.artifactId || spec.workIn !== 'artifact-folder' || spec.boardPlan || spec.reviewOf !== undefined || n > 1 || provider !== 'claude')) {
       throw new LaunchError("A video export agent is one Claude Code agent in its design's scratch folder.");
@@ -405,6 +409,7 @@ export class Supervisor {
         ...(s.artifactId ? { artifactId: s.artifactId } : {}),
         ...(s.purpose ? { purpose: s.purpose } : {}),
         ...(s.boardPlan ? { boardPlan: true as const } : {}),
+        ...(s.boardTriage ? { boardTriage: true as const } : {}),
         ...(s.startedBy ? { startedBy: s.startedBy } : {}),
         ...(s.autopilot ? { autopilot: s.autopilot } : {}),
         ...(s.schedule ? { schedule: s.schedule } : {}),
@@ -617,8 +622,8 @@ export class Supervisor {
       // agent needs for its mcp.json placeholders (no secret is written to the file).
       // A reviewer (ADR 0034) gets oIDE's MCP server only: no extension or custom server, no extension tools.
       const reviewer = rec.spec.reviewOf !== undefined;
-      // A board's planning agent reads and adds cards only: no extension or custom server either.
-      const planner = rec.spec.boardPlan === true;
+      // A board's planning or triage agent works on the board only: no extension or custom server either.
+      const planner = rec.spec.boardPlan === true || rec.spec.boardTriage === true;
       const extra = reviewer || planner ? {} : ((await this.deps.settings.extraMcpServers?.(rec.spec, rec.id)) ?? {});
       const secretEnv = reviewer || planner ? {} : ((await this.deps.settings.extraEnv?.(rec.spec, rec.id)) ?? {});
       const reg = await this.deps.broker.registerAgent(
@@ -1264,6 +1269,7 @@ export class Supervisor {
     // declines its file changes): Manual would let it write.
     if (rec.spec.reviewOf !== undefined && providerOf(rec.spec) !== 'claude') throw new LaunchError(`This ${AGENT_PROVIDER_LABELS[providerOf(rec.spec)]} reviewer stays in Plan mode.`);
     if (rec.spec.boardPlan && mode === 'bypassPermissions') throw new LaunchError('A planning agent never runs in Bypass.');
+    if (rec.spec.boardTriage && mode === 'bypassPermissions') throw new LaunchError('A triage agent never runs in Bypass.');
     if (mode === 'bypassPermissions' && !bypassSetting(settings, rec.spec)) {
       throw new LaunchError('Bypass mode is not allowed for this agent');
     }
