@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { applyBoardOps, defaultBoard, Settings, type KanbanBoard } from '@oide/protocol';
+import { applyBoardOps, defaultBoard, reviewingCli, Settings, type KanbanBoard } from '@oide/protocol';
 import { settings as fxSettings } from '../../../lib/mock/fixtures';
-import { readinessStations, readyCount, reviewingCli, type ReadinessInput, type Station } from './readiness';
+import { readinessStations, readyCount, type ReadinessInput, type Station } from './readiness';
 
 let n = 0;
 const NOW = 1_800_000_000_000;

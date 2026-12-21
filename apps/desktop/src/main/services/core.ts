@@ -1838,6 +1838,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
       },
     },
     onNotBranch: (id) => agents.noteFlow(id, 'not_branch', { value: 1 }),
+    onSentBack: (id, from) => agents.noteFlow(id, 'sent_back', { value: from === 'checks' ? 0 : from === 'review' ? 1 : 2 }),
     // A fixer of a failing main: its failed checks are always its own (never `base-failing`).
     fixesMain: (id) => MainFixService.isFixer(agents.supervisor.spec(id)),
     // Re-verify on its own: only main merged in cleanly since `from` keeps the reviewer's pass.

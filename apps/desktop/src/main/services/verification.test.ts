@@ -150,6 +150,7 @@ function harness(opts: Opts = {}) {
   const track = vi.fn();
   const onEnded = vi.fn();
   const onNotBranch = vi.fn();
+  const onSentBack = vi.fn();
   const baseCompare = vi.fn(async (_id: string, ids: string[]): Promise<{ sha: string; failing: string[]; unknown?: string[] } | undefined> => {
     if (baseFailing === 'unknown' || baseFailing === undefined) return undefined;
     // The base run could not tell (the machine, the setup): every check unknown.
@@ -204,6 +205,7 @@ function harness(opts: Opts = {}) {
     ...(opts.mainMovedDebounceMs !== undefined ? { mainMovedDebounceMs: opts.mainMovedDebounceMs } : {}),
     ...(opts.mainMovedMaxWaitMs !== undefined ? { mainMovedMaxWaitMs: opts.mainMovedMaxWaitMs } : {}),
     onMainRetry,
+    onSentBack,
     now: () => 1000,
   });
 
@@ -236,6 +238,7 @@ function harness(opts: Opts = {}) {
     track,
     onEnded,
     onNotBranch,
+    onSentBack,
     baseCompare,
     mergedIn: mergedInFn,
     onMainRetry,
@@ -2513,6 +2516,20 @@ describe('VerificationService: pre-flight, conflicts with main before the checks
     expect(h.onEnded).toHaveBeenCalledWith('a1', expect.objectContaining({ outcome: 'verified', rounds: 1 }));
   });
 
+  it('pre-flight conflicts sent to the agent say conflicts to onSentBack; a send that throws says nothing', async () => {
+    const h = harness({ preflight: preflight([CONFLICTS]) });
+    await h.submit();
+    expect(h.ver()).toMatchObject({ state: 'fixing', fixing: 'conflicts' });
+    expect(h.onSentBack.mock.calls).toEqual([['a1', 'conflicts']]);
+
+    const p = preflight([CONFLICTS]);
+    p.send.mockRejectedValue(new Error('the CLI is gone'));
+    const failed = harness({ preflight: p });
+    await failed.submit();
+    expect(failed.ver()).toMatchObject({ state: 'failed' });
+    expect(failed.onSentBack).not.toHaveBeenCalled();
+  });
+
   it('a fix turn that ends without a new submit hands the work over', async () => {
     const h = harness({ preflight: preflight([CONFLICTS]) });
     await h.submit();
@@ -3123,5 +3140,53 @@ describe('VerificationService: review while the checks wait (reviewWhileChecking
     h.endReview('pass', judged('pass'));
     await flush();
     expect(h.ver()?.state).toBe('verified');
+  });
+});
+
+describe('VerificationService: which step sent the work back (onSentBack)', () => {
+  const VERIFIED: AgentVerification = { state: 'verified', round: 0, maxRounds: 3, checks: 'passed', reviewer: 'off', startedAt: 1, finishedAt: 2, fingerprint: 'fp-1' };
+
+  it('a check-failure send-back that was delivered says checks, once', async () => {
+    const h = harness({ checks: FAILED });
+    await h.submit();
+    expect(h.sent).toHaveLength(1);
+    expect(h.onSentBack.mock.calls).toEqual([['a1', 'checks']]);
+  });
+
+  it('a review send-back that was delivered says review, once', async () => {
+    const h = harness({ verification: { reviewer: true } });
+    await h.submit();
+    h.endReview('fail', verdict('fail'));
+    await flush();
+    expect(h.ver()).toMatchObject({ state: 'fixing', fixing: 'review' });
+    expect(h.onSentBack.mock.calls).toEqual([['a1', 'review']]);
+  });
+
+  it('a gated conflicts round that was sent says conflicts', async () => {
+    const h = harness({ agent: { verification: VERIFIED } });
+    expect(await h.svc.conflictRound('a1', async () => undefined)).toBe(true);
+    expect(h.onSentBack.mock.calls).toEqual([['a1', 'conflicts']]);
+  });
+
+  it('a send that throws calls nothing: checks, review findings or conflicts', async () => {
+    const checks = harness({ checks: FAILED });
+    checks.failSends();
+    await checks.submit();
+    expect(checks.ver()).toMatchObject({ state: 'failed' });
+    expect(checks.onSentBack).not.toHaveBeenCalled();
+
+    const review = harness({ verification: { reviewer: true } });
+    review.sendFeedback.mockImplementation(() => {
+      throw new Error('the CLI is gone');
+    });
+    await review.submit();
+    review.endReview('fail', verdict('fail'));
+    await flush();
+    expect(review.ver()).toMatchObject({ state: 'failed', reason: 'oIDE could not send the review findings to the agent.' });
+    expect(review.onSentBack).not.toHaveBeenCalled();
+
+    const conflicts = harness({ agent: { verification: VERIFIED } });
+    expect(await conflicts.svc.conflictRound('a1', async () => Promise.reject(new Error('gone')))).toBe(false);
+    expect(conflicts.onSentBack).not.toHaveBeenCalled();
   });
 });

@@ -483,4 +483,33 @@ CREATE INDEX plan_usage_samples_key ON plan_usage_samples(subscription, window, 
 CREATE INDEX plan_usage_samples_ts ON plan_usage_samples(ts);
 `,
   },
+  {
+    version: 18,
+    name: 'flow events: which gate step sent the work back',
+    // `sent_back` (a delivered send-back; `value` 0 the checks, 1 the reviewer, 2 merge conflicts), for the Autopilot
+    // screen's loops. The table is rebuilt with its rows, columns and indexes, as in version 16.
+    up: `
+CREATE TABLE flow_events_v18 (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  agent_id TEXT NOT NULL REFERENCES agents(id) ON DELETE CASCADE,
+  project_id TEXT NOT NULL,
+  kind TEXT NOT NULL CHECK (kind IN ('started', 'submitted', 'gate_verified', 'gate_needs_person', 'gate_failed', 'feedback_sent', 'pr_opened', 'merged', 'discarded', 'archived', 'card_approved', 'card_started', 'checks_flaky', 'budget_hit', 'not_branch', 'setup', 'checks_done', 'gate_batch', 'slot_wait', 'review_done', 'asked', 'sent_back')),
+  at INTEGER NOT NULL,
+  value INTEGER,
+  board_id TEXT,
+  card_id TEXT,
+  oide_version TEXT,
+  checks_list TEXT,
+  landing TEXT,
+  gate_batch TEXT
+);
+INSERT INTO flow_events_v18 (id, agent_id, project_id, kind, at, value, board_id, card_id, oide_version, checks_list, landing, gate_batch)
+  SELECT id, agent_id, project_id, kind, at, value, board_id, card_id, oide_version, checks_list, landing, gate_batch FROM flow_events;
+DROP TABLE flow_events;
+ALTER TABLE flow_events_v18 RENAME TO flow_events;
+CREATE INDEX flow_events_agent ON flow_events(agent_id, at);
+CREATE INDEX flow_events_at ON flow_events(at);
+CREATE INDEX flow_events_board ON flow_events(board_id) WHERE board_id IS NOT NULL;
+`,
+  },
 ];
