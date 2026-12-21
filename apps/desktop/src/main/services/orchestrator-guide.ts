@@ -246,6 +246,8 @@ export class OrchestratorGuideService implements OrchestratorGuideBackend {
         gh: ghOk,
         ...(remoteOk === false ? { note: 'No git remote: pull requests, main CI and pushing need one (a new GitHub repository or a remote added in a terminal).' } : ghOk === false ? { note: 'The GitHub CLI (gh) is not installed or not signed in: the person signs in with gh in a terminal.' } : {}),
       },
+      // Checks are read only in a trusted project, as the panel does.
+      checks: checks ? { declared: checks.checks.length, accepted: checks.accepted } : null,
       artifacts: {
         total: sorted.length,
         byKind,

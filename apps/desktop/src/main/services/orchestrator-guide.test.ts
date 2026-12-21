@@ -106,6 +106,7 @@ describe('project_status', () => {
     expect(answer.status).toMatchObject({
       project: { id: projects[0]!.id, name: 'todo-0', trusted: false },
       git: { repo: true, remote: false, gh: true, note: expect.stringMatching(/No git remote/) },
+      checks: null,
       artifacts: { total: 0, byKind: {}, byFolder: [], items: [] },
       boards: [],
       autopilot: { paused: false, boardsOn: 0 },
@@ -148,6 +149,7 @@ describe('project_status', () => {
     const answer = await svc.projectStatus(ORCH, {});
     const status = answer.status!;
     expect(status.project.trusted).toBe(true);
+    expect(status.checks).toEqual({ declared: 0, accepted: false });
     expect(status.boards).toHaveLength(1);
     expect(status.boards[0]).toMatchObject({
       id: board.id,
@@ -173,6 +175,7 @@ describe('project_status', () => {
     await create('Todo backlog', 'board', serializeBoard(defaultBoard()));
     const answer = await svc.projectStatus(ORCH, {});
     expect(answer.status!.boards[0]!.readiness).toMatchObject({ ready: 11, total: 11 });
+    expect(answer.status!.checks).toEqual({ declared: 1, accepted: true });
   });
 
   it('an untrusted project reads no checks: Project is missing and the stations after it wait', async () => {

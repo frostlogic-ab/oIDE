@@ -261,7 +261,9 @@ export interface StatusAgent {
 /** One project's live state, read when asked. */
 export interface ProjectStatusReport {
   project: { id: string; name: string; trusted: boolean };
-  git: { repo: boolean; remote: boolean | null; gh: boolean | null; branch?: string; note?: string };
+  git: { repo: boolean; remote: boolean | null; gh: boolean | null; note?: string };
+  /** The project's declared checks (`.oide/checks.json`) and whether this computer accepted them; null when not read (untrusted). */
+  checks: { declared: number; accepted: boolean } | null;
   artifacts: {
     total: number;
     byKind: Record<string, number>;

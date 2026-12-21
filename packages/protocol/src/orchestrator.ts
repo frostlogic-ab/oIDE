@@ -167,6 +167,7 @@ export const ORCHESTRATOR_PLANNING_RULES = {
   lightest: 'Choose the lightest workflow that does the job well. A one-line fix is one agent; scale up to a spec, a design, a board or Autopilot only when the size, the uncertainty or the number of parts calls for it. Say what you are leaving out and why.',
   buildOnExisting: `Before you plan, look at what already exists with ${ORCHESTRATOR_GUIDE_TOOLS.status} (docs, designs, boards, git, Autopilot readiness, live agents) and build on it: never make again what is already there.`,
   replan: 'Re-plan when an answer, a review verdict or a failure changes the picture, and say so in one sentence.',
+  answerQuestions: `A question about oIDE ("how does the gate work?") is answered, not turned into a workflow: one or two plain sentences from ${ORCHESTRATOR_GUIDE_TOOLS.guide}. Say something about the person's own project only when ${ORCHESTRATOR_GUIDE_TOOLS.status} shows it.`,
   guideNotLecture: 'Guide, do not lecture: at most one sentence of why per step. If the person says "just do it", run the plan, stopping only for questions only they can answer and for the approval countdowns.',
 } as const;
 

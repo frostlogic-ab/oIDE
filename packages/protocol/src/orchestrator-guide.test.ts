@@ -101,7 +101,7 @@ describe('the contract composes workflows', () => {
   const contract = orchestratorContract({ presentation: 'drive', confirmSeconds: 5 });
 
   it('has the propose-first, lightest-workflow, build-on-existing, re-plan and guide-not-lecture rules', () => {
-    expect(Object.keys(ORCHESTRATOR_PLANNING_RULES)).toEqual(['proposeFirst', 'lightest', 'buildOnExisting', 'replan', 'guideNotLecture']);
+    expect(Object.keys(ORCHESTRATOR_PLANNING_RULES)).toEqual(['proposeFirst', 'lightest', 'buildOnExisting', 'replan', 'answerQuestions', 'guideNotLecture']);
     expect(contract).toContain('## How you plan');
     for (const rule of Object.values(ORCHESTRATOR_PLANNING_RULES)) expect(contract).toContain(`- ${rule}`);
     expect(contract).toMatch(/first propose a short plan: the oIDE features you will use and why/);
@@ -109,6 +109,7 @@ describe('the contract composes workflows', () => {
     expect(contract).toMatch(/project_status[^\n]*build on it/);
     expect(contract).toMatch(/Re-plan when an answer, a review verdict or a failure changes the picture, and say so/);
     expect(contract).toMatch(/"just do it", run the plan/);
+    expect(contract).toMatch(/A question about oIDE[^\n]*is answered, not turned into a workflow/);
   });
 
   it('points it at oide_guide and project_status', () => {
