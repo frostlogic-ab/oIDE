@@ -247,6 +247,9 @@ export function permissionCopy(req: PermissionRequest): { verb: string; detail: 
       return { verb: 'wants to read a file', detail: toolPath(input) ?? req.summary };
     case 'WebFetch':
       return { verb: 'wants to fetch a page', detail: typeof url === 'string' ? url : req.summary };
+    // A research agent's web_capture (ADR 0062): oIDE opens the page in its research browser.
+    case 'mcp__oide__web_capture':
+      return { verb: 'wants to open a web page', detail: typeof url === 'string' ? url : req.summary };
     case EXIT_PLAN_TOOL:
       return { verb: 'has a plan ready: approve it to start implementing', detail: req.summary };
     case 'mcp__oide__agents_start': {
