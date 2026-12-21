@@ -74,6 +74,8 @@ interface Opts {
   mainFailing?: string;
   /** With `mainFailing`: oIDE could not run it on main's tip twice in a row. */
   mainUnknown?: 'setup';
+  /** `agents.autopilot.triage` (ADR 0057); unset as in settings from before it. */
+  triage?: boolean;
 }
 
 function harness(o: Opts = {}) {
@@ -83,7 +85,21 @@ function harness(o: Opts = {}) {
   const meta: ArtifactMeta = { id: 'board-1', title: 'Backlog', kind: 'board', projectId: 'p1', location: 'app-data', version: 1 } as ArtifactMeta;
   /** card id → approved content hash. */
   const approvals = new Map<string, string>();
-  const approve = (cardId: string) => approvals.set(cardId, cardContentHash(board.cards.find((c) => c.id === cardId)!));
+  /** card id → the triage record of its approval (ADR 0057): a fresh approval has none. */
+  const triageRecords = new Map<string, { at: number; verdict?: 'ready' | 'needs_person' }>();
+  const approve = (cardId: string) => {
+    approvals.set(cardId, cardContentHash(board.cards.find((c) => c.id === cardId)!));
+    triageRecords.delete(cardId);
+  };
+  /** The triage service (ArtifactAgentService): its calls, and what the next start answers. */
+  const triage = {
+    starts: [] as string[][],
+    rounds: [] as Array<{ agentId: string; cardIds: string[] }>,
+    busy: false,
+    fails: false,
+    /** Every start or round asked for, including the refused ones. */
+    attempts: 0,
+  };
   const kvStore = new Map<string, unknown>();
   const live: AgentSummary[] = [];
   const specs: Record<string, AgentSpec> = {};
@@ -95,7 +111,10 @@ function harness(o: Opts = {}) {
   const confirms: string[] = [];
   const project = { trusted: o.trusted ?? true };
   const settings = {
-    agents: { maxRunning: o.maxRunning ?? 3, autopilot: { usageCeiling: 0.8, startsPerDay: 20, reviewWip: 5, holdWhileMainFails: true, maxTokens: 2_000_000, maxHours: 3, budgetHandStarted: false } },
+    agents: {
+      maxRunning: o.maxRunning ?? 3,
+      autopilot: { usageCeiling: 0.8, startsPerDay: 20, reviewWip: 5, holdWhileMainFails: true, maxTokens: 2_000_000, maxHours: 3, budgetHandStarted: false, ...(o.triage !== undefined ? { triage: o.triage } : {}) },
+    },
     accounts: { defaultLabel: 'Default', list: [{ id: 'acc-second', label: 'Second' }], spawnDefault: 'acc-second' },
     spawn: { lastExtensions: {}, defaultProvider: o.provider ?? 'claude' },
   };
@@ -119,11 +138,12 @@ function harness(o: Opts = {}) {
     metaOf: (id) => (id === meta.id ? meta : undefined),
     readBoard: async () => ({ meta, board: structuredClone(board) }),
     approvals: async () => {
-      const out: Record<string, { at: number; state: 'approved' | 'changed' }> = {};
+      const out: Record<string, { at: number; state: 'approved' | 'changed'; triage?: { at: number; verdict?: 'ready' | 'needs_person' } }> = {};
       const queue = board.roles?.queue;
       for (const c of board.cards) {
         const h = approvals.get(c.id);
-        if (h && c.column === queue) out[c.id] = { at: 1, state: h === cardContentHash(c) ? 'approved' : 'changed' };
+        const t = triageRecords.get(c.id);
+        if (h && c.column === queue) out[c.id] = { at: 1, state: h === cardContentHash(c) ? 'approved' : 'changed', ...(t ? { triage: { ...t } } : {}) };
       }
       return out;
     },
@@ -132,6 +152,7 @@ function harness(o: Opts = {}) {
       const h = approvals.get(cardId);
       if (!c || !h || h !== cardContentHash(c) || c.column !== board.roles?.queue || seen !== cardContentHash(c)) return false;
       approvals.delete(cardId);
+      triageRecords.delete(cardId);
       return true;
     },
     applyBoard: async (_b, ops) => {
@@ -159,6 +180,25 @@ function harness(o: Opts = {}) {
       const s = summary(id, { status: o.spawnStatus ?? 'running', mode: spec.mode!, title: spec.title, ...(spec.autopilot ? { autopilot: spec.autopilot } : {}) });
       live.push(s);
       return [s];
+    },
+    triage: {
+      account: async () => 'acc-second',
+      start: async (boardId, cardIds) => {
+        triage.attempts++;
+        if (triage.fails) throw new Error('The CLI could not start.');
+        if (triage.busy) return { status: 'busy' };
+        triage.starts.push([...cardIds]);
+        const id = `triage-${triage.starts.length}`;
+        live.push(summary(id, { status: 'running', title: 'Triage', artifactId: boardId, boardTriage: true, createdAt: clock.now }));
+        return { status: 'started', agentId: id };
+      },
+      sendRound: async (agentId, cardIds) => {
+        triage.attempts++;
+        if (triage.fails) throw new Error('That triage conversation has ended.');
+        triage.rounds.push({ agentId, cardIds: [...cardIds] });
+        const a = live.find((x) => x.id === agentId);
+        if (a) a.status = 'running';
+      },
     },
     confirmEnable: async (info) => {
       confirms.push(`${info.boardTitle}/${info.queueColumn}/${info.mode}`);
@@ -192,6 +232,25 @@ function harness(o: Opts = {}) {
     },
     approve,
     approvals,
+    triage,
+    triageRecords,
+    /** The triage agent's verdict on a card (`triage_card`). */
+    verdict(title: string, verdict: 'ready' | 'needs_person') {
+      triageRecords.set(cardOf(title), { at: clock.now, verdict });
+    },
+    /** The triage agent's edit of an approved card of its round: the approval keeps the new content (`afterTriage`). */
+    triageEdit(title: string, change: { title?: string; body?: string }) {
+      const id = cardOf(title);
+      board = applyBoardOps(board, [{ op: 'update_card', cardId: id, ...change }], { author: 'agent:triage-1', newId }).board;
+      approvals.set(id, cardContentHash(board.cards.find((c) => c.id === id)!));
+      triageRecords.set(id, { at: clock.now });
+    },
+    /** A person's own edit of an approved card: the approval and its verdict stay (`afterUserApply`). */
+    personEdit(title: string, body: string) {
+      const id = cardOf(title);
+      board = applyBoardOps(board, [{ op: 'update_card', cardId: id, body }], { author: 'user', newId }).board;
+      approvals.set(id, cardContentHash(board.cards.find((c) => c.id === id)!));
+    },
     started,
     live,
     specs,
@@ -1210,6 +1269,15 @@ describe('Fix main on its own (ADR 0039 amendment 2026-12-07)', () => {
     expect(fixerCard()!.id).toBe(card.id);
   });
 
+  it('the fixer card starts without triage (ADR 0057), as it starts without a person\'s approval', async () => {
+    const { h, fix } = fixing({ triage: true });
+    await ready(h, 'First');
+    await fix.mainChanged('p1');
+    await h.svc.evaluate();
+    expect(h.spawned).toHaveLength(1);
+    expect(h.spawned[0]!.autopilot?.mainFix).toBe(true);
+  });
+
   it('goes past the daily cap and the review limit, never past Pause', async () => {
     const { h, fix } = fixing();
     Object.assign(h.settings.agents.autopilot, { startsPerDay: 1, reviewWip: 1 });
@@ -2033,5 +2101,237 @@ describe('AutopilotService: the account pool (autopilot.md › Which account a s
     };
     await g.svc.setEnabled('board-1', true);
     expect(gi[0]!.pool).toBeUndefined();
+  });
+});
+
+describe('Autopilot triage before dispatch (ADR 0057, autopilot.md › Triage before dispatch)', () => {
+  type H = ReturnType<typeof harness>;
+  const agent = (h: H, id = 'triage-1') => h.live.find((a) => a.id === id)!;
+  /** Thirty seconds of quiet later: the round goes. */
+  const settle = async (h: H) => {
+    h.clock.now += 30_000;
+    await h.svc.evaluate();
+  };
+  /** The triage turn: on it (an evaluation sees it), then off it. */
+  const turn = async (h: H, verdicts: Array<[string, 'ready' | 'needs_person']>, end: AgentSummary['status'] = 'ready-for-review', id = 'triage-1') => {
+    agent(h, id).status = 'running';
+    await h.svc.evaluate();
+    for (const [title, v] of verdicts) h.verdict(title, v);
+    agent(h, id).status = end;
+    await h.svc.evaluate();
+  };
+
+  it('an approved card without a verdict never starts and the board holds triaging; after triage_card ready it starts', async () => {
+    const h = harness({ triage: true, titles: ['First'] });
+    await ready(h, 'First');
+    expect(h.spawned).toHaveLength(0);
+    expect(await h.status()).toMatchObject({ holding: 'triaging', eligible: 0, untriaged: 1, needsPerson: 0 });
+    // New approvals coalesce for 30 s before the round goes.
+    expect(h.triage.starts).toEqual([]);
+    await settle(h);
+    expect(h.triage.starts).toEqual([[h.cardOf('First')]]);
+    expect(h.spawned).toHaveLength(0);
+    expect(await h.status()).toMatchObject({ holding: 'triaging', triageAgentId: 'triage-1' });
+    expect(h.events).toContainEqual({ name: 'autopilot_triage', props: { outcome: 'started', cards: '1' } });
+    // The triage start kept the account's pace; then the card triaged ready starts.
+    h.clock.now += 61_000;
+    await turn(h, [['First', 'ready']]);
+    expect(h.spawned).toHaveLength(1);
+    expect(h.spawned[0]!.autopilot).toMatchObject({ boardId: 'board-1', cardId: h.cardOf('First') });
+    expect(h.events).toContainEqual({ name: 'autopilot_triage', props: { outcome: 'ready', cards: '1' } });
+    // Never card ids, titles or notes.
+    for (const e of h.events.filter((x) => x.name === 'autopilot_triage')) expect(Object.keys(e.props as object).sort()).toEqual(['cards', 'outcome']);
+  });
+
+  it('a needs_person card never starts; a person editing it sends it to triage again', async () => {
+    const h = harness({ triage: true, titles: ['First'] });
+    await ready(h, 'First');
+    await settle(h);
+    await turn(h, [['First', 'needs_person']]);
+    h.clock.now += 61_000;
+    await h.svc.evaluate();
+    expect(h.spawned).toHaveLength(0);
+    expect(await h.status()).toMatchObject({ holding: 'nothing_eligible', untriaged: 0, needsPerson: 1 });
+    expect(h.events).toContainEqual({ name: 'autopilot_triage', props: { outcome: 'needs_person', cards: '1' } });
+    // It is not sent again on its own.
+    await settle(h);
+    expect(h.triage.rounds).toEqual([]);
+    // The person's edit keeps the approval and the verdict: Autopilot sees the new content and triages it again.
+    h.personEdit('First', 'The SSO login page, apps/web/src/login.tsx');
+    expect(await h.status()).toMatchObject({ holding: 'triaging', untriaged: 1, needsPerson: 0 });
+    await settle(h);
+    expect(h.triage.rounds).toEqual([{ agentId: 'triage-1', cardIds: [h.cardOf('First')] }]);
+    await turn(h, [['First', 'ready']]);
+    expect(h.spawned).toHaveLength(1);
+  });
+
+  it('with agents.autopilot.triage off, an approved card starts as before and nothing is triaged', async () => {
+    const h = harness({ triage: false, titles: ['First'] });
+    await ready(h, 'First');
+    expect(h.spawned).toHaveLength(1);
+    expect(h.triage.attempts).toBe(0);
+    const st = await h.status();
+    expect(st.untriaged).toBeUndefined();
+    expect(st.holding).toBe('nothing_eligible');
+  });
+
+  it('three cards approved within 30 s give one triage call with the three ids', async () => {
+    const h = harness({ triage: true, titles: ['First', 'Second', 'Third'] });
+    await ready(h, 'First');
+    h.clock.now += 10_000;
+    h.approve(h.cardOf('Second'));
+    await h.svc.evaluate();
+    h.clock.now += 10_000;
+    h.approve(h.cardOf('Third'));
+    await h.svc.evaluate();
+    expect(h.triage.attempts).toBe(0);
+    h.clock.now += 10_000;
+    await h.svc.evaluate();
+    expect(h.triage.starts).toEqual([[h.cardOf('First'), h.cardOf('Second'), h.cardOf('Third')]]);
+    expect(h.events).toContainEqual({ name: 'autopilot_triage', props: { outcome: 'started', cards: '2-5' } });
+    expect(await h.status()).toMatchObject({ holding: 'triaging', untriaged: 3 });
+  });
+
+  it('a card approved while the conversation is on a turn waits; once it is idle, the card reaches it through sendTriageRound', async () => {
+    const h = harness({ triage: true, titles: ['First', 'Second', 'Third'] });
+    await ready(h, 'First');
+    await settle(h);
+    agent(h).status = 'running';
+    await h.svc.evaluate();
+    // On a turn: the new approval waits for the next round.
+    h.approve(h.cardOf('Second'));
+    await settle(h);
+    expect(h.triage.rounds).toEqual([]);
+    expect(h.triage.starts).toHaveLength(1);
+    h.verdict('First', 'ready');
+    agent(h).status = 'ready-for-review';
+    await h.svc.evaluate();
+    // The card triaged ready started just now; the round keeps the account's pace after it.
+    expect(h.spawned.map((x) => x.autopilot?.cardId)).toEqual([h.cardOf('First')]);
+    expect(h.triage.rounds).toEqual([]);
+    h.clock.now += 61_000;
+    await h.svc.evaluate();
+    expect(h.triage.rounds).toEqual([{ agentId: 'triage-1', cardIds: [h.cardOf('Second')] }]);
+    expect(h.events).toContainEqual({ name: 'autopilot_triage', props: { outcome: 'round', cards: '1' } });
+    // An idle conversation: a new approval goes to it, one conversation per board.
+    await turn(h, [['Second', 'ready']]);
+    h.approve(h.cardOf('Third'));
+    await settle(h);
+    h.clock.now += 61_000;
+    await h.svc.evaluate();
+    expect(h.triage.rounds.at(-1)).toEqual({ agentId: 'triage-1', cardIds: [h.cardOf('Third')] });
+    expect(h.triage.starts).toHaveLength(1);
+  });
+
+  it('holds triage while paused, rate-limited, signed out or over the usage ceiling', async () => {
+    const cases: Array<[string, (h: H) => Promise<void> | void, (h: H) => Promise<void> | void]> = [
+      ['paused', (h) => h.svc.setPaused(true).then(() => undefined), (h) => h.svc.setPaused(false).then(() => undefined)],
+      ['rate_limited', (h) => void h.limits.set('acc-second', T0 + 5 * 60_000), (h) => void (h.clock.now = T0 + 8 * 60_000)],
+      ['signed_out', (h) => void (h.usage[0]!.signedIn = 'no'), (h) => void (h.usage[0]!.signedIn = 'yes')],
+      ['usage_ceiling', (h) => void (h.usage[0]!.windows = [{ window: 'five_hour', status: 'allowed_warning', utilization: 0.9, seenAt: T0 }]), (h) => void (h.usage[0]!.windows = [])],
+    ];
+    for (const [reason, hold, release] of cases) {
+      const h = harness({ triage: true, titles: ['First'] });
+      await hold(h);
+      await ready(h, 'First');
+      await settle(h);
+      await settle(h);
+      expect(h.triage.attempts, reason).toBe(0);
+      expect((await h.status()).holding, reason).toBe(reason);
+      await release(h);
+      await settle(h);
+      expect(h.triage.starts, reason).toEqual([[h.cardOf('First')]]);
+    }
+  });
+
+  it('a busy, failed or verdict-less triage is tried again no sooner than 10 minutes later, or at once on Triage again', async () => {
+    // busy: the board has the most live conversations already.
+    const h = harness({ triage: true, titles: ['First'] });
+    h.triage.busy = true;
+    await ready(h, 'First');
+    await settle(h);
+    expect(h.triage.attempts).toBe(1);
+    const st = await h.status();
+    expect(st).toMatchObject({ holding: 'triaging', triageProblem: 'busy', triageRetryAt: h.clock.now + 10 * 60_000 });
+    expect(h.events).toContainEqual({ name: 'autopilot_triage', props: { outcome: 'failed', cards: '1' } });
+    h.triage.busy = false;
+    for (let i = 0; i < 9; i++) {
+      h.clock.now += 60_000;
+      await h.svc.evaluate();
+    }
+    expect(h.triage.attempts).toBe(1);
+    h.clock.now += 61_000;
+    await h.svc.evaluate();
+    expect(h.triage.attempts).toBe(2);
+    expect((await h.status()).triageProblem).toBeUndefined();
+
+    // The turn ends in an error: no verdict, so the card waits 10 minutes, then goes to the conversation again.
+    await turn(h, [], 'error');
+    expect(await h.status()).toMatchObject({ triageProblem: 'error' });
+    h.clock.now += 5 * 60_000;
+    await h.svc.evaluate();
+    expect(h.triage.attempts).toBe(2);
+    h.clock.now += 5 * 60_000 + 1;
+    await h.svc.evaluate();
+    expect(h.triage.attempts).toBe(3);
+    expect(h.triage.rounds).toEqual([{ agentId: 'triage-1', cardIds: [h.cardOf('First')] }]);
+
+    // The turn ends without a verdict; the person's Triage again goes at once.
+    await turn(h, []);
+    expect(await h.status()).toMatchObject({ triageProblem: 'no_verdict' });
+    await h.svc.evaluate();
+    expect(h.triage.attempts).toBe(3);
+    const after = (await h.svc.triageAgain('board-1')).boards[0]!;
+    expect(h.triage.attempts).toBe(4);
+    expect(after.triageProblem).toBeUndefined();
+
+    // A start that throws is a problem too, never retried in a loop.
+    const f = harness({ triage: true, titles: ['First'] });
+    f.triage.fails = true;
+    await ready(f, 'First');
+    await settle(f);
+    await settle(f);
+    expect(f.triage.attempts).toBe(1);
+    expect((await f.status()).triageProblem).toBe('error');
+  });
+
+  it('a card triage edited and marked ready starts with the triaged title and body, with no new approval', async () => {
+    const h = harness({ triage: true, titles: ['First'] });
+    await ready(h, 'First');
+    await settle(h);
+    const id = h.cardOf('First');
+    agent(h).status = 'running';
+    await h.svc.evaluate();
+    h.triageEdit('First', { title: 'Add the SSO login page', body: 'Edit `apps/web/src/login.tsx`.\n\n- [ ] SSO works.' });
+    h.triageRecords.set(id, { at: h.clock.now, verdict: 'ready' });
+    agent(h).status = 'ready-for-review';
+    h.clock.now += 61_000;
+    await h.svc.evaluate();
+    expect(h.spawned).toHaveLength(1);
+    expect(h.spawned[0]!.title).toBe('Add the SSO login page');
+    expect(h.spawned[0]!.goal).toContain('Add the SSO login page');
+    expect(h.spawned[0]!.goal).toContain('Edit `apps/web/src/login.tsx`.');
+    // The approval was spent on the start (one approval, one start).
+    expect(h.approvals.has(id)).toBe(false);
+  });
+
+  it('verdicts survive a restart, and a restored triage conversation is idle: it gets the next round', async () => {
+    const h = harness({ triage: true, titles: ['First', 'Second'] });
+    await ready(h, 'First');
+    await settle(h);
+    await turn(h, [['First', 'ready']]);
+    h.svc.dispose();
+    // oIDE restarts: the conversation comes back stopped, the verdict is in the approval record.
+    agent(h).status = 'stopped';
+    h.clock.now += 61_000;
+    h.approve(h.cardOf('Second'));
+    const svc = new AutopilotService(h.deps);
+    await svc.evaluate();
+    expect(h.spawned.map((s) => s.autopilot?.cardId)).toEqual([h.cardOf('First')]);
+    h.clock.now += 30_000;
+    await svc.evaluate();
+    expect(h.triage.rounds).toEqual([{ agentId: 'triage-1', cardIds: [h.cardOf('Second')] }]);
+    expect(h.triage.starts).toHaveLength(1);
+    svc.dispose();
   });
 });
