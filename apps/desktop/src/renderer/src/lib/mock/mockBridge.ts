@@ -35,6 +35,7 @@ import { createScmHandlers } from './scm';
 import { mockSubscriptionUsage, mockUsageStats } from './usage';
 import { seedAgents, seedArchived, seedArtifactConversations, seedLiveArtifactConversations, seedProjects, seedVideoEvents, seedVideoSessions, wallHandlers, wallMockMode } from './wall';
 import { orchestratorMockPlans, orchestratorMockState, orchestratorMockStatus, seedOrchestrator } from './orchestrator';
+import { voiceSetupMock } from './voiceSetup';
 
 type Listener = (payload: unknown) => void;
 
@@ -69,6 +70,9 @@ export function createMockBridge(opts: MockBridgeOptions = {}): OideBridge & { e
   // `?orchestrator=idle|working|confirm`: the orchestrator's agent and transcript (./orchestrator.ts).
   const orchestratorState = orchestratorMockState(typeof location !== 'undefined' ? location.search : '');
   const realtimeKeys = { 'openai-realtime': false, 'gemini-live': false };
+  // `?voice=setup|downloading|ready|downloaded`: voice setup's offer, progress and model rows (./voiceSetup.ts).
+  const voiceSetup = voiceSetupMock(typeof location !== 'undefined' ? location.search : '');
+  const voiceDemo = typeof location !== 'undefined' && new URLSearchParams(location.search).has('voice');
   const orchestrator = fx.agents[0] ? seedOrchestrator(fx.agents[0], orchestratorState) : null;
   let plans = orchestratorMockPlans(orchestratorState);
   if (orchestrator) {
@@ -80,6 +84,8 @@ export function createMockBridge(opts: MockBridgeOptions = {}): OideBridge & { e
   let scope: Scope = 'all';
   // A browser preview shows the teaching tips (the shared fixture marks them seen for unit tests).
   let settings = seedLibrarySettings({ ...structuredClone(fx.settings), ui: { ...fx.settings.ui, tipsSeen: [] } });
+  // `?voice=…` shows voice setup with the orchestrator switched on (Settings › Orchestrator).
+  if (voiceDemo) settings = { ...settings, orchestrator: { ...settings.orchestrator, enabled: true } };
   const latency = opts.latency ?? 40;
 
   const emit = <K extends EventName>(event: K, payload: EventPayload<K>) => {
@@ -294,6 +300,15 @@ export function createMockBridge(opts: MockBridgeOptions = {}): OideBridge & { e
       return { ...orchestratorMockStatus(orchestratorState), realtimeKeys: { ...realtimeKeys } };
     },
     'orchestrator.send': () => ({ ok: true as const }),
+    // Voice setup: the offer, its progress and the Settings model rows (no download in the mock).
+    'voiceSetup.status': () => voiceSetup.status(settings.orchestrator.sttModel),
+    'voiceSetup.start': () => voiceSetup.start(settings.orchestrator.sttModel),
+    'voiceSetup.cancel': () => voiceSetup.status(settings.orchestrator.sttModel),
+    'voiceSetup.dismiss': ({ what }) => voiceSetup.dismiss(settings.orchestrator.sttModel, what),
+    'voice.downloadModel': () => ({ available: true, model: voiceSetup.download(settings.orchestrator.sttModel, 'stt').stt }),
+    'voice.removeModel': () => ({ available: true, model: voiceSetup.remove(settings.orchestrator.sttModel, 'stt').stt }),
+    'voiceOut.downloadModel': () => ({ available: true, speaking: false, model: voiceSetup.download(settings.orchestrator.sttModel, 'tts').tts }),
+    'voiceOut.removeModel': () => ({ available: true, speaking: false, model: voiceSetup.remove(settings.orchestrator.sttModel, 'tts').tts }),
     // Its plans (the panel's stepper): Switch plan and End plan answer as main would.
     'orchestrator.listPlans': () => plans,
     'orchestrator.switchPlan': ({ id }) => {
