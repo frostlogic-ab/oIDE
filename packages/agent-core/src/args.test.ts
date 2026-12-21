@@ -1180,6 +1180,40 @@ describe('buildLaunch for a board planning agent (Plan with an agent)', () => {
     expect(buildLaunch(triage({ boardTriage: undefined }), pctx({ ...bypassOn, cli: cliWithAllow })).args).toContain('--allow-dangerously-skip-permissions');
   });
 
+  describe('a board triage agent (ADR 0057)', () => {
+    const triage = (patch: Partial<AgentSpec> = {}) => planner({ boardPlan: undefined, boardTriage: true, title: 'Triage: 3 approved cards', ...patch });
+
+    it('gets only Read, Grep, Glob and ToolSearch, the project folder as --add-dir, and the triage contract', () => {
+      const p = buildLaunch(triage(), pctx({ projectRules: { allow: ['Bash(npm test)'], deny: [], ask: [] } }));
+      expect(flagValue(p.args, '--tools')).toBe('Read,Grep,Glob,ToolSearch');
+      expect(flagValue(p.args, '--add-dir')).toBe('/repos/web');
+      expect(flagValue(p.args, '--allowedTools')).toBe('Read,Grep,Glob,ToolSearch,mcp__oide__board_read,mcp__oide__board_update,mcp__oide__triage_card');
+      expect(p.appendSystemPrompt).toMatch(/^You are running inside oIDE as the triage agent "Triage: 3 approved cards"/);
+      expect(p.appendSystemPrompt).toMatch(/The project is \/repos\/web: read it with Read, Grep and Glob\. It is read-only for you\./);
+      expect(p.appendSystemPrompt).toMatch(/mcp__oide__triage_card: ready, or needs_person/);
+      expect(p.appendSystemPrompt).toMatch(/Change only the cards of your round/);
+      expect(p.appendSystemPrompt).not.toMatch(/planning agent|artifact agent "/);
+    });
+
+    it('denies edits, shells, the web and subagents, and never gets Bypass, subagents, techniques or extensions', () => {
+      const p = buildLaunch(triage(), pctx());
+      const deny = flagValue(p.args, '--disallowedTools')!.split(',');
+      for (const t of ['Edit', 'Write', 'Bash', 'PowerShell', 'WebFetch', 'WebSearch', 'Agent', 'Task', 'mcp__oide__agents_start', 'mcp__oide__capture_page']) expect(deny).toContain(t);
+      const allow = flagValue(p.args, '--allowedTools')!.split(',');
+      for (const t of ['Edit', 'Write', 'Bash', 'WebFetch', 'Agent', 'mcp__oide__agents_start', 'mcp__oide__capture_page']) expect(allow).not.toContain(t);
+      // Routed strategy, but no routed subagents.
+      expect(p.args).not.toContain('--agents');
+      expect(p.agentsJson).toBeUndefined();
+      expect(p.args).not.toContain('--allow-dangerously-skip-permissions');
+      // No techniques (system prompt or first message), no extension tools, no agents_start in its contract.
+      expect(p.appendSystemPrompt).not.toContain('Be terse.');
+      expect(p.firstMessage && JSON.stringify(p.firstMessage)).not.toContain('Write a failing test first.');
+      expect(p.args.join(' ')).not.toContain('mcp__db__query');
+      expect(p.appendSystemPrompt).not.toMatch(/agents_start|capture_page|subagent_type/);
+      expect(() => buildLaunch(triage({ mode: 'bypassPermissions' }), pctx({ settings: { ...testSettings(), claude: { ...testSettings().claude, allowBypass: true } } }))).toThrow(LaunchError);
+    });
+  });
+
   it('is an ordinary board agent without the flag', () => {
     const p = buildLaunch(planner({ boardPlan: undefined }), pctx());
     expect(p.args).not.toContain('--tools');

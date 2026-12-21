@@ -167,7 +167,8 @@ nothing in the file counts (SEC-26).
   `ArtifactStore.boardTriageOf` → `pending` | `ready` | `needs_person`; `artifacts.boardApprovals` returns
   `triage` with each card's entry. A fresh approval (a move into the queue, Approve) starts with no triage;
   the person's own edit keeps the verdict and moves `approvedVersion` to their edit. No MCP path, extension,
-  board file, import, restore or rescan writes a verdict.
+  board file, import, restore or rescan writes a verdict. How the triage agent is started, its brief and its
+  read-only tools: [autopilot › Triage before dispatch](autopilot.md#triage-before-dispatch).
 - **Chip tooltips**: the Blocked, Not approved, Changed since approved and Next chips are tab stops
   with the kit's `Tooltip` (hover and keyboard focus; the accessible description), never a native
   `title`. Their words, the approval line's and the tips' come from one place, `lib/badgeTips.ts`
