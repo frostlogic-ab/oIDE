@@ -6,7 +6,7 @@ import { AGY_DEFAULT_MODEL, CODEX_DEFAULT_MODEL, ToolUseOrigins, type AgentDrive
 import { Git, WorktreeManager, baseMergedInFiles, changedFiles as gitChangedFiles, commit as gitCommit, diffSince as gitDiffSince, isInside, mergedInOnly, onlyBaseMergedIn, resolvedBaseMerge, resolveTool, samePath, setRepoTrustResolver, status as gitStatus, worktreeFingerprint, type GhCli } from '@oide/git';
 import { ArtifactWriteConflict, OideMcpServer, type ArtifactsBackend as McpArtifactsBackend } from '@oide/mcp-server';
 import { z } from 'zod';
-import { forgeAutoMergeOn, landingModeOf, migrateLandingModes, appVersionValue, FLOW_CHECKS_HASH_LENGTH, shortCliVersion, BOARD_OIDE_AUTHOR, BOARD_OIDE_AUTHOR_NAME, BoardPlanError, BoardTriageError, boardDesignLinkActions, boardOpsArea, checkPlanningOps, checkTriageOps, resolveRoles, triageNeedsPersonComment, planProposal, type ProposalPlan, type ProposedBy, type BoardPlanRefusal, type BoardTriageRefusal, countBucket, durationBucket, landingTotalMs, DEFAULT_ACCOUNT, newAgentAccountId, reachCommands, parseBoard, PERMISSION_MODE_LABELS, autopilotAccountText, providerOf, resolveModel, serializeBoard, takesRunningSlot, isArtifactConversation, type UiOpenRequest, type AgentArtifactFileInput, type ArtifactMeta, type BoardOp, type AgentProvider, type ModelStrategy, type PermissionMode } from '@oide/protocol';
+import { forgeAutoMergeOn, landingModeOf, migrateLandingModes, appVersionValue, FLOW_CHECKS_HASH_LENGTH, shortCliVersion, BOARD_OIDE_AUTHOR, BOARD_OIDE_AUTHOR_NAME, BoardPlanError, BoardTriageError, boardDesignLinkActions, boardOpsArea, checkPlanningOps, checkTriageOps, resolveRoles, triageNeedsPersonComment, planProposal, type ProposalPlan, type ProposedBy, type BoardPlanRefusal, type BoardTriageRefusal, countBucket, durationBucket, landingTotalMs, DEFAULT_ACCOUNT, newAgentAccountId, reachCommands, parseBoard, PERMISSION_MODE_LABELS, autopilotAccountText, providerOf, resolveModel, serializeBoard, takesRunningSlot, isArtifactConversation, type UiOpenRequest, type AgentArtifactFileInput, type ArtifactMeta, type BoardOp, type AgentProvider, type ModelStrategy, type PermissionMode, checkProposedTriageOps, type BoardTriageScope, PROPOSED_TRIAGE_NO_VERDICT } from '@oide/protocol';
 import { ArtifactError, ArtifactFolderError, ArtifactStore, SqliteSecretStore, secretKeys, type ArtifactFoldersRepo, openStore, readOideFile, type Store } from '@oide/store';
 import type { MainContext } from '../context.js';
 import { CleanupQueue, CleanupScheduler, isLockedFileError, isRetryableDeleteError } from '../reliability/cleanup-queue.js';
@@ -16,7 +16,7 @@ import { redactSecretReads } from '../reliability/redact.js';
 import { confirmNative, safeDialogText } from '../security/confirm.js';
 import { AgentsService } from './agents.js';
 import { OrchestratorService } from './orchestrator.js';
-import { createVoiceIn, type VoiceInSetup } from '../voice/index.js';
+import { createVoiceIn, createVoiceOut, type VoiceInSetup, type VoiceOutSetup } from '../voice/index.js';
 import { OrchestratorAgentsService } from './orchestrator-agents.js';
 import { OrchestratorCommandsService } from './orchestrator-commands.js';
 import { OrchestratorDriveService } from './orchestrator-drive.js';
@@ -178,6 +178,8 @@ export interface Services {
   drive: OrchestratorDriveService;
   /** Voice in (ADR 0060): on-device speech-to-text in front of the orchestrator. */
   voice: VoiceInSetup;
+  /** Voice out (ADR 0061): the orchestrator speaks with Kokoro in its voice helper process. */
+  voiceOut: VoiceOutSetup;
   /** The oIDE MCP server's loopback port, or undefined when it could not start. */
   mcpPort(): number | undefined;
   /** Paths the user picked in a native dialog (only these may be imported / loaded as extensions). */
@@ -258,12 +260,12 @@ export interface McpArtifactsExtras {
   /** A planning agent's batch was refused (telemetry: which rule only). */
   onBoardPlanRefused?: (reason: BoardPlanRefusal) => void;
   /**
-   * A board's triage agent (`AgentSpec.boardTriage`, ADR 0057) and the card ids of its current round, from
-   * main's own record (`ArtifactAgentService.triageRoundOf`; none yet: `[]`). Its board_update may only edit
-   * and comment on those cards while they are in the queue, and the approved ones keep their approval.
-   * Undefined: not a triage agent.
+   * A board's triage agent (`AgentSpec.boardTriage`, ADR 0057) and its current round, from main's own record
+   * (`ArtifactAgentService.triageRoundOf`; none yet: an approved round of `[]`). Its board_update may only edit
+   * and comment on those cards: in an `approved` round while they are in the queue, and the approved ones keep
+   * their approval; in a `proposed` round while they are in the plan column. Undefined: not a triage agent.
    */
-  boardTriageOf?: (agentId: string) => { cardIds: readonly string[] } | undefined;
+  boardTriageOf?: (agentId: string) => { scope: BoardTriageScope; cardIds: readonly string[] } | undefined;
   /** A triage agent's batch was refused (telemetry: which rule only). */
   onBoardTriageRefused?: (reason: BoardTriageRefusal) => void;
   /**
@@ -429,7 +431,9 @@ export function mcpArtifacts(store: ArtifactStore, trusted: (projectId: string) 
       const opCtx = { author, ...(name ? { authorName: name } : {}) };
       // A triage agent (ADR 0057): checked against the board as it is under the lock, for the cards of its
       // round (main's record, never the agent's word) still in the queue. Its edits keep their approval
-      // (`afterTriage`); every other agent's edit of an approved card still voids it (ADR 0037).
+      // (`afterTriage`); every other agent's edit of an approved card still voids it (ADR 0037). A proposed
+      // round (ADR 0057 amendment 2026-12-21): its cards still in the plan column, never a move, and a plain
+      // prune (nothing in the round is approved, so there is no approval to keep).
       const triage = extras.boardTriageOf?.(ctx.agentId);
       if (triage) {
         let refused: BoardTriageRefusal | undefined;
@@ -439,18 +443,19 @@ export function mcpArtifacts(store: ArtifactStore, trusted: (projectId: string) 
             throw new BoardTriageError(TRIAGE_SUBAGENT_REFUSED, 'subagent');
           }
           const cardIds = [...triage.cardIds];
+          const proposed = triage.scope === 'proposed';
           const out = await store.updateBoardFrom(
             id,
             (board) => {
               try {
-                return checkTriageOps(board, ops, { author, cardIds, queue: resolveRoles(board).queue });
+                return proposed ? checkProposedTriageOps(board, ops, { author, cardIds }) : checkTriageOps(board, ops, { author, cardIds, queue: resolveRoles(board).queue });
               } catch (e) {
                 if (e instanceof BoardTriageError) refused = e.reason;
                 throw e;
               }
             },
             opCtx,
-            { triage: { cardIds } },
+            ...(proposed ? [] : [{ triage: { cardIds } }]),
           );
           if (!out) throw new Error('Nothing to change.');
           extras.onBoardChange?.(ops);
@@ -495,11 +500,13 @@ export function mcpArtifacts(store: ArtifactStore, trusted: (projectId: string) 
       return out;
     },
     isTriageAgent: (agentId) => !!extras.boardTriageOf?.(agentId),
+    triageScopeOf: (agentId) => extras.boardTriageOf?.(agentId)?.scope,
     // triage_card (ADR 0057): the card must be in the agent's round (main's record) and still approved.
     triageCard: async (ctx, input) => {
       const triage = extras.boardTriageOf?.(ctx.agentId);
       const boardId = extras.artifactOf?.(ctx.agentId);
       if (!triage || !boardId) throw new Error('triage_card is only for the triage agent oIDE started for a board.');
+      if (triage.scope === 'proposed') throw new Error(PROPOSED_TRIAGE_NO_VERDICT);
       requireVisible(ctx, boardId);
       if (!triage.cardIds.includes(input.cardId)) {
         throw new Error(`Card ${input.cardId} is not in your triage round. Give a verdict only on the cards of your round: ${triage.cardIds.length ? triage.cardIds.join(', ') : 'you have none right now'}.`);
@@ -697,7 +704,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     boardPlanOf: (agentId) => late.agents?.supervisor.spec(agentId)?.boardPlan === true,
     onBoardPlanRefused: (reason) => ctx.telemetry?.service.track('board_plan_refused', { reason }),
     // A triage agent's round is main's own record (ArtifactAgentService), never the agent's word.
-    boardTriageOf: (agentId) => (late.agents?.supervisor.spec(agentId)?.boardTriage === true ? { cardIds: late.artifactAgents?.triageRoundOf(agentId) ?? [] } : undefined),
+    boardTriageOf: (agentId) => (late.agents?.supervisor.spec(agentId)?.boardTriage === true ? (late.artifactAgents?.triageRoundOf(agentId) ?? { scope: 'approved', cardIds: [] }) : undefined),
     onBoardTriageRefused: (reason) => ctx.telemetry?.service.track('board_triage_refused', { reason }),
     fromSubagent: (agentId, toolUseId) => toolUseOrigins.fromSubagent(agentId, toolUseId),
     // The card the agent was started for (the board-follow index), newest link first. A reviewer is never
@@ -791,7 +798,11 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
   });
   // Voice approvals (ADR 0059 decision 8): the orchestrator's Allows go ahead only after a countdown the person can cancel.
   const confirmations = new ConfirmationService({
-    emit: (e) => ctx.emit('orchestrator.event', e),
+    emit: (e) => {
+      ctx.emit('orchestrator.event', e);
+      // Voice out (ADR 0061): the countdown's line is spoken too, so the person hears what goes ahead.
+      if (e.kind === 'confirm') void voiceOut.service.say(e.label).catch(() => undefined);
+    },
     seconds: () => settings.get().orchestrator.confirmSeconds,
     hasWindow: () => {
       const w = ctx.getWindow();
@@ -828,7 +839,8 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     emit: (e) => ctx.emit('orchestrator.event', e),
     notify: (msg) => void orchestratorLate.current?.notify(msg),
     interrupt: async () => {
-      await orchestratorLate.current?.interruptTurn();
+      // Drive mode's Stop (or Esc twice on its banner): stop speaking and end the running turn, as the panel's Stop.
+      await orchestratorLate.current?.interruptTurn('button');
     },
     // The action only: never what it drove to.
     track: (props) => void ctx.telemetry?.service.track('orchestrator_drive', props),
@@ -942,6 +954,8 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
       // Voice approvals: the other agents' pending prompts, and answers to them through the countdown.
       listPrompts: () => promptApprovals.list(),
       answerPrompt: (_c, input, signal) => promptApprovals.answer(input, signal),
+      // Voice out (ADR 0061): `say` queues a short spoken line behind the ones before it.
+      say: (_c, input) => voiceOut.service.say(input.text),
     },
     // The orchestrator's agent tools (ADR 0059): start an artifact's conversation as from its Agent panel, write to any
     // live agent as the person (AgentsService.send: it wakes), and read an agent's last messages.
@@ -1563,6 +1577,21 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
   agents.supervisor.on('archived', (s) => overlapNotices.forget(s.id));
   agents.supervisor.on('removed', (id) => agentMessages.forget(id));
   agents.supervisor.on('archived', (s) => agentMessages.forget(s.id));
+  // Voice out (ADR 0061): the orchestrator's `say` lines and turn replies, spoken with Kokoro in the voice helper; the
+  // audio goes to the window the person used last.
+  const voiceOut = createVoiceOut({
+    userDataDir: ctx.userDataDir,
+    settings: () => settings.get().orchestrator,
+    ...(platform.forkTts ? { forkTts: platform.forkTts } : {}),
+    available: !platform.web,
+    ...(platform.fetch ? { fetch: platform.fetch } : {}),
+    emit: (e) => (ctx.emitActive ?? ctx.emit)('voiceOut.event', e),
+    // Where a line came from, how it ended and a latency bucket; how speech was stopped: never text or audio.
+    trackLine: (props) => void ctx.telemetry?.service.track('voice_out_line', props),
+    trackStop: (props) => void ctx.telemetry?.service.track('voice_out_stopped', props),
+    trackDownload: (outcome) => void ctx.telemetry?.service.track('voice_out_model_download', { outcome }),
+    log: (m, d) => ctx.log.warn('[voice-out]', m, d ?? ''),
+  });
   // The orchestrator (ADR 0059): one long-lived conversation main owns, filed under the most recently opened project.
   const orchestrator = new OrchestratorService({
     supervisor: agents.supervisor,
@@ -1576,6 +1605,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     // Whether a cloud realtime voice key is stored (Settings › Orchestrator); never the key.
     realtimeKeys: () => ({ 'openai-realtime': secrets.has(secretKeys.realtimeVoice('openai-realtime')), 'gemini-live': secrets.has(secretKeys.realtimeVoice('gemini-live')) }),
     drive,
+    voice: voiceOut.service,
   });
   orchestratorLate.current = orchestrator;
   // A prompt answered elsewhere (the window, a rule, its agent stopped) ends its countdown at once.
@@ -1595,6 +1625,8 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     trackDownload: (props) => void ctx.telemetry?.service.track('voice_model_download', props),
     listening: (active) => confirmations.setVoiceSession(active),
     heard: (text) => void confirmations.hear(text),
+    // Barge-in: the person speaking stops the orchestrator's voice at once.
+    speechStarted: () => voiceOut.service.bargeIn(),
     log: (m, d) => ctx.log.warn('[voice]', m, d ?? ''),
   });
   agents.supervisor.on('summary', (s) => orchestrator.onSummary(s));
@@ -1753,6 +1785,8 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
         return r.status === 'started' ? { status: 'started', agentId: r.agent.id } : r;
       },
       sendRound: (agentId, cardIds) => artifactAgents.sendTriageRound(agentId, cardIds),
+      // A person's Start triage conversation (proposed cards) never takes Autopilot's approved rounds.
+      proposed: (agentId) => artifactAgents.triageRoundOf(agentId)?.scope === 'proposed',
     },
     confirmEnable: (info) =>
       confirmNative(ctx, {
@@ -2750,6 +2784,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     confirmations,
     drive,
     voice,
+    voiceOut,
     cleanup: cleanupScheduler,
     ...(findHolders ? { findHolders } : {}),
     mcpPort: () => mcpPort,
@@ -2811,6 +2846,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
       orchestrator.dispose();
       voice.dispose();
       orchestratorHeard.dispose();
+      voiceOut.dispose();
       confirmations.dispose();
       // No new board moves; the ones queued (a merge just before quit) are written before the store closes.
       boardFollow.dispose();

@@ -1,4 +1,4 @@
-import type { AgentArtifactFileInput, ArtifactFile, ArtifactFileContent, ArtifactKind, ArtifactMeta, ArtifactUse, BoardOp, BoardOpResult, CheckResult, FileDiff, KanbanBoard, PermissionRequest, ProposeCardInput, ProposedBy, ReviewEvidence, ReviewVerdictInput, TriageCardInput, UiOpenInput, UiOpenResult, VideoExportFinish, ListedPrompt, ResearchDocType, ResearchHandoffTo, PromptAnswerInput, PromptAnswerOutcome, CommandListing, IpcResult, OideCommandsInput, OideInvokeInput, OrchestratorPresentation } from '@oide/protocol';
+import type { AgentArtifactFileInput, ArtifactFile, ArtifactFileContent, ArtifactKind, ArtifactMeta, ArtifactUse, BoardOp, BoardOpResult, CheckResult, FileDiff, KanbanBoard, PermissionRequest, ProposeCardInput, ProposedBy, ReviewEvidence, ReviewVerdictInput, TriageCardInput, UiOpenInput, UiOpenResult, VideoExportFinish, ListedPrompt, ResearchDocType, ResearchHandoffTo, PromptAnswerInput, PromptAnswerOutcome, CommandListing, IpcResult, OideCommandsInput, OideInvokeInput, OrchestratorPresentation, SayInput, BoardTriageScope } from '@oide/protocol';
 
 /**
  * Types shared with @oide/agent-core. They are declared here structurally (no dependency on
@@ -118,6 +118,11 @@ export interface ArtifactsBackend {
    * then is `triage_card` offered (and accepted).
    */
   isTriageAgent?(agentId: string): boolean;
+  /**
+   * What a triage agent's current round goes over (main's record, ADR 0057 amendment 2026-12-21): a `proposed`
+   * round's verdicts are comments, so `triage_card` is neither offered nor accepted for it.
+   */
+  triageScopeOf?(agentId: string): BoardTriageScope | undefined;
   /**
    * `triage_card`: record the triage agent's verdict on a card. Main checks the card is in the agent's round
    * (its own record, never the agent's word) and still approved, then records it; a `needs_person` verdict
@@ -377,6 +382,11 @@ export interface OrchestratorBackend {
    * `PromptApprovals`). Throws with a reason the orchestrator can act on (unknown id, missing answers).
    */
   answerPrompt?(ctx: ArtifactContext, input: PromptAnswerInput, signal?: AbortSignal): Promise<{ outcome: PromptAnswerOutcome }>;
+  /**
+   * `say` (voice out, ADR 0061): queue a short spoken line behind the ones before it. Answers whether it will be
+   * spoken, and why not (no voice picked, a cloud voice, the voice model not downloaded). Without it `say` is not offered.
+   */
+  say?(ctx: ArtifactContext, input: SayInput): Promise<{ spoken: boolean; reason?: string }>;
 }
 
 /** One other live branch agent of the caller's project, as `peers` shows it (ADR 0049). */

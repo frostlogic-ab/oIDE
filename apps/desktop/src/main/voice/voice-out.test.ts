@@ -1,0 +1,182 @@
+import { describe, expect, it, vi } from 'vitest';
+import { DEFAULT_ORCHESTRATOR_SETTINGS, pcm16ToFloat, type OrchestratorSettings, type VoiceOutEvent } from '@oide/protocol';
+import type { KokoroPaths, Synthesizer } from './kokoro.js';
+import { VoiceOutService, type VoiceOutDeps } from './voice-out.js';
+
+const PATHS: KokoroPaths = { model: 'm', voices: 'v', tokens: 't', lexicons: { us: 'us', gb: 'gb' }, dir: 'd' };
+
+/** A scripted Kokoro: each sentence becomes one sample per character (its text is kept to check the order). */
+function harness(opts: { settings?: Partial<OrchestratorSettings>; installed?: boolean; delays?: Record<string, number> } = {}) {
+  let settings: OrchestratorSettings = { ...DEFAULT_ORCHESTRATOR_SETTINGS, enabled: true, ...opts.settings };
+  const events: VoiceOutEvent[] = [];
+  const spoken: Array<{ text: string; speaker: number; speed: number }> = [];
+  const lines: Array<{ source: string; outcome: string }> = [];
+  const stops: string[] = [];
+  const loads: string[] = [];
+  /** Sentences whose synthesis waits for `release(text)`. */
+  const held = new Map<string, () => void>();
+  const synth: Synthesizer = {
+    async synthesize(text, speaker, speed) {
+      spoken.push({ text, speaker, speed });
+      if (opts.delays?.[text] === -1) await new Promise<void>((r) => held.set(text, r));
+      else if (opts.delays?.[text]) await new Promise((r) => setTimeout(r, opts.delays![text]));
+      return { samples: new Float32Array(text.length).fill(0.25), sampleRate: 24_000 };
+    },
+  };
+  const deps: VoiceOutDeps = {
+    settings: () => settings,
+    model: {
+      isInstalled: async () => opts.installed ?? true,
+      paths: () => PATHS,
+      status: async () => ({ model: 'kokoro-v1', label: 'Kokoro voice', bytes: 1, installed: opts.installed ?? true }),
+    },
+    synthesizer: async (_p, accent) => {
+      loads.push(accent);
+      return synth;
+    },
+    emit: (e) => events.push(e),
+    trackLine: (p) => lines.push(p),
+    trackStop: (p) => stops.push(p.by),
+  };
+  const service = new VoiceOutService(deps);
+  const audio = () => events.filter((e): e is Extract<VoiceOutEvent, { kind: 'audio' }> => e.kind === 'audio');
+  return {
+    service,
+    events,
+    spoken,
+    lines,
+    stops,
+    loads,
+    audio,
+    release: (text: string) => held.get(text)?.(),
+    set: (patch: Partial<OrchestratorSettings>) => (settings = { ...settings, ...patch }),
+    /** Let the queue run. */
+    settle: () => vi.waitFor(() => expect(service['pumping']).toBe(false)),
+  };
+}
+
+describe('VoiceOutService', () => {
+  it('say queues lines and speaks them in order, sentence by sentence, even when one is slow to make', async () => {
+    const h = harness({ delays: { 'First line, a slow one.': 30 } });
+    expect(await h.service.say('First line, a slow one.')).toEqual({ spoken: true });
+    expect(await h.service.say('Second. Two sentences here!')).toEqual({ spoken: true });
+    expect(await h.service.say('Third.')).toEqual({ spoken: true });
+    await h.settle();
+
+    expect(h.spoken.map((s) => s.text)).toEqual(['First line, a slow one.', 'Second.', 'Two sentences here!', 'Third.']);
+    const audio = h.audio();
+    // One audio event per sentence, in order; `last` closes each line.
+    expect(audio.map((a) => [a.id, a.last])).toEqual([
+      ['s1', true],
+      ['s2', false],
+      ['s2', true],
+      ['s3', true],
+    ]);
+    expect(pcm16ToFloat(Buffer.from(audio[0]!.pcm, 'base64')).length).toBe('First line, a slow one.'.length);
+    // Settings › Orchestrator's voice (Heart, speaker 3) and speed; the American lexicon.
+    expect(h.spoken[0]).toMatchObject({ speaker: 3, speed: 1 });
+    expect(h.loads[0]).toBe('us');
+    expect(h.service.speaking).toBe(true);
+
+    for (const id of ['s1', 's2', 's3']) h.service.played(id);
+    expect(h.service.speaking).toBe(false);
+    expect(h.lines).toEqual([
+      { source: 'say', outcome: 'played', latency: expect.any(String) },
+      { source: 'say', outcome: 'played', latency: expect.any(String) },
+      { source: 'say', outcome: 'played', latency: expect.any(String) },
+    ]);
+  });
+
+  it('uses the picked voice, its speed and its accent', async () => {
+    const h = harness({ settings: { voice: { id: 'bm_george', speed: 1.1 } } });
+    await h.service.say('Hello there.');
+    await h.settle();
+    expect(h.spoken[0]).toMatchObject({ speaker: 26, speed: 1.1 });
+    expect(h.loads).toEqual(['gb']);
+  });
+
+  it('barge-in stops playback at once: the stop goes out, waiting lines are dropped and late audio is not sent', async () => {
+    const h = harness({ delays: { 'Second sentence.': -1 } });
+    await h.service.say('First sentence. Second sentence.');
+    await h.service.say('Never spoken.');
+    await vi.waitFor(() => expect(h.spoken.map((s) => s.text)).toContain('Second sentence.'));
+    // The first sentence is already playing in the window.
+    expect(h.audio().map((a) => a.id)).toEqual(['s1']);
+
+    expect(h.service.bargeIn()).toBe(true);
+    expect(h.events.at(-1)).toEqual({ kind: 'stop', reason: 'barge-in' });
+    expect(h.service.speaking).toBe(false);
+
+    h.release('Second sentence.');
+    await h.settle();
+    expect(h.audio().map((a) => a.id)).toEqual(['s1']);
+    expect(h.spoken.map((s) => s.text)).not.toContain('Never spoken.');
+    expect(h.stops).toEqual(['barge-in']);
+    expect(h.lines.map((l) => l.outcome)).toEqual(['stopped', 'stopped']);
+
+    // Nothing speaking: barge-in does nothing and sends no stop.
+    expect(h.service.bargeIn()).toBe(false);
+    expect(h.events.filter((e) => e.kind === 'stop')).toHaveLength(1);
+  });
+
+  it('a later line is spoken after a stop', async () => {
+    const h = harness();
+    await h.service.say('One.');
+    await h.settle();
+    h.service.stop('esc');
+    await h.service.say('Two.');
+    await h.settle();
+    expect(h.audio().map((a) => a.id)).toEqual(['s1', 's2']);
+    expect(h.stops).toEqual(['esc']);
+  });
+
+  it('speaks a reply cut to its first two sentences when speak replies is on', async () => {
+    const h = harness();
+    await h.service.reply('I created the design. Its agent is asking about colours. Here is a long third sentence that stays in the panel.');
+    await h.settle();
+    expect(h.spoken.map((s) => s.text)).toEqual(['I created the design.', 'Its agent is asking about colours.']);
+  });
+
+  it('with speak replies off, only say lines are spoken', async () => {
+    const h = harness({ settings: { speakReplies: false } });
+    await h.service.reply('The whole reply. Not spoken.');
+    await h.service.say('Working on it.');
+    await h.service.reply('Another reply.');
+    await h.settle();
+    expect(h.spoken.map((s) => s.text)).toEqual(['Working on it.']);
+  });
+
+  it('speaks nothing without a voice or in a cloud voice mode, and says why', async () => {
+    const none = harness({ settings: { voice: null } });
+    expect(await none.service.say('Hi.')).toEqual({ spoken: false, reason: 'no-voice' });
+    await none.service.reply('Hi.');
+    const cloud = harness({ settings: { voiceMode: 'openai-realtime' } });
+    expect(await cloud.service.say('Hi.')).toEqual({ spoken: false, reason: 'cloud-voice' });
+    expect([...none.spoken, ...cloud.spoken]).toEqual([]);
+  });
+
+  it('offers the model download when a line cannot be spoken for lack of it', async () => {
+    const h = harness({ installed: false });
+    expect(await h.service.say('Hi.')).toEqual({ spoken: false, reason: 'needs-model' });
+    await h.service.reply('A reply.');
+    expect(h.events.filter((e) => e.kind === 'needs-model')).toHaveLength(2);
+    expect(h.spoken).toEqual([]);
+    expect(h.lines.map((l) => [l.source, l.outcome])).toEqual([
+      ['say', 'needs-model'],
+      ['reply', 'needs-model'],
+    ]);
+  });
+
+  it('reads Markdown, code and links as speech', async () => {
+    const h = harness();
+    await h.service.say('Opened **3 PRs** in `oIDE`: see [the board](https://example.com/b).');
+    await h.settle();
+    expect(h.spoken.map((s) => s.text)).toEqual(['Opened three P R in o I D E: see the board.']);
+  });
+
+  it('acks a voice request with the earcon', () => {
+    const h = harness();
+    h.service.ack();
+    expect(h.events).toEqual([{ kind: 'ack' }]);
+  });
+});

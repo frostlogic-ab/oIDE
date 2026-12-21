@@ -22,6 +22,7 @@ import {
   type UserMessage,
 } from '@oide/protocol';
 import { IpcError } from '../ipc/router.js';
+import type { VoiceOutService } from '../voice/voice-out.js';
 import { heardWhileCounting, type ConfirmationService } from './orchestrator-approvals.js';
 
 /**
@@ -38,6 +39,9 @@ import { heardWhileCounting, type ConfirmationService } from './orchestrator-app
  * - When its CLI exits on its own, it is started again (`--resume`) and its next message carries a short note; at most
  *   `RESTART_LIMIT` times in `RESTART_WINDOW_MS`, never after a rate limit (hard rule 6).
  * - `orchestrator.event` pushes its state, each tool call as a short line and its replies.
+ * - Voice out (ADR 0061): the final reply of a turn the person asked for is spoken (its first sentences, when speak
+ *   replies is on), a voice request plays the "heard you" earcon, and "stop" / "cancel" or `interrupt` (Esc twice)
+ *   stop the speech as well as the turn.
  */
 
 /** Restarts after the CLI exited on its own, within `RESTART_WINDOW_MS`, before it stays in `error`. */
@@ -84,6 +88,8 @@ export interface OrchestratorDeps {
   confirmations?: Pick<ConfirmationService, 'hear' | 'cancelAll'>;
   /** Drive or background: each request from the person starts in the default mode; a turn's end ends the drive. */
   drive?: { newRequest(): void; turnEnded(): void };
+  /** Voice out: speaks turn replies, the earcon for a voice request, and stops speaking on "stop" or Esc twice. */
+  voice?: Pick<VoiceOutService, 'reply' | 'ack' | 'stop' | 'prewarm'>;
   /** Wait before starting an exited CLI again (default 2 s; tests pass 0). */
   restartDelayMs?: number;
   now?(): number;
@@ -112,6 +118,13 @@ export class OrchestratorService {
   private lastState: string | undefined;
   /** The turn under way: where its request came from and its tool calls (telemetry). */
   private turn: { source: OrchestratorSource; tools: number } | undefined;
+  /** The last reply text of the running turn (its main thread): spoken when the turn ends. */
+  private lastReply = '';
+  /** The running turn answers the person or one of oIDE's notices (not its hello or restart): its reply is spoken. */
+  private speakTurn = false;
+
+  /** An interrupt under way (`interruptTurn`): a second one waits for it instead of pausing again. */
+  private interrupting: Promise<void> | undefined;
 
   constructor(private readonly d: OrchestratorDeps) {}
 
@@ -161,21 +174,40 @@ export class OrchestratorService {
   async send(text: string, source: OrchestratorSource): Promise<void> {
     const words = text.trim().slice(0, ORCHESTRATOR_SEND_MAX);
     if (!words) return;
+    const interrupting = isOrchestratorInterrupt(words);
+    // "stop" / "cancel" always stops what it is saying, whatever else the words do.
+    if (interrupting) this.d.voice?.stop(source === 'voice' ? 'voice' : 'button');
     // "No", "stop", "wait" while a countdown runs: cancelled here. Words that only cancel go no further (a bare
     // "stop" must not end the turn that waits for the countdown's outcome); anything more waits for the next turn.
     if (this.d.confirmations && heardWhileCounting(this.d.confirmations, words)) return;
     const a = this.current();
-    if (a && this.on && isOrchestratorInterrupt(words)) {
+    if (a && this.on && interrupting) {
       if (BUSY.has(a.status)) await this.interrupt(a.id);
       return;
     }
     this.d.drive?.newRequest();
     this.pending.push({ text: words, source });
+    // Heard: a short earcon before the model answers.
+    if (source === 'voice') this.d.voice?.ack();
     if (!a || !this.on || ENDED.has(a.status)) {
       await this.start();
       return;
     }
     this.flush();
+  }
+
+  /**
+   * Esc twice (or its Stop button): stop speaking at once and end the running turn (pause, then resume: back to
+   * idle); the words that waited are dropped. Never starts an orchestrator that is off.
+   */
+  async interruptTurn(by: 'esc' | 'button'): Promise<void> {
+    this.d.voice?.stop(by);
+    const a = this.current();
+    // Esc twice reaches both voice out and drive mode's banner: one interrupt, not two pause/resume pairs at once.
+    if (a && this.on && BUSY.has(a.status)) {
+      this.interrupting ??= this.interrupt(a.id).finally(() => (this.interrupting = undefined));
+      await this.interrupting;
+    }
   }
 
   /** `supervisor.on('summary')`: its state, and the words that waited go out once its turn is over. */
@@ -197,10 +229,17 @@ export class OrchestratorService {
       this.d.emit({ kind: 'activity', text: toolLine(e.name, e.input) });
     } else if (e.type === 'assistant-text' && e.text.trim() && !isOrchestratorQuietReply(e.text)) {
       // A reply of only NOTHING_TO_SAY (an event notice not worth saying aloud) is neither shown nor spoken.
+      this.lastReply = e.text;
       this.d.emit({ kind: 'reply', text: e.text.slice(0, ORCHESTRATOR_SEND_MAX), speak: this.speaks() });
-    } else if (e.type === 'result' && !e.localCommand && this.turn) {
-      this.d.track?.('orchestrator_turn', { source: this.turn.source, tools: countBucket(this.turn.tools) });
+    } else if (e.type === 'result' && !e.localCommand) {
+      if (this.turn) this.d.track?.('orchestrator_turn', { source: this.turn.source, tools: countBucket(this.turn.tools) });
       this.turn = undefined;
+      // The final reply of a turn for the person or a notice (not oIDE's hello or restart note), when speak replies is on.
+      const reply = this.lastReply;
+      const speak = this.speakTurn;
+      this.lastReply = '';
+      this.speakTurn = false;
+      if (speak && reply.trim()) void this.d.voice?.reply(reply).catch((err: unknown) => this.d.log?.('speaking the reply failed', (err as Error).message));
     }
   }
 
@@ -228,17 +267,13 @@ export class OrchestratorService {
     if (this.pending.length) return this.d.supervisor.sendOrHold(a.id, msg);
     try {
       this.d.supervisor.send(a.id, msg);
+      this.lastReply = '';
+      this.speakTurn = true;
       return 'woke';
     } catch (err) {
       this.d.log?.('orchestrator notice failed', (err as Error).message);
       return 'off';
     }
-  }
-
-  /** End the running turn, if one runs (drive mode's Stop, Esc twice); words that waited are dropped. */
-  async interruptTurn(): Promise<void> {
-    const a = this.on ? this.current() : undefined;
-    if (a && BUSY.has(a.status)) await this.interrupt(a.id);
   }
 
   /** Its agent was removed or archived: the next start starts another. */
@@ -279,6 +314,8 @@ export class OrchestratorService {
   private async doStart(): Promise<void> {
     this.on = true;
     this.error = undefined;
+    // Load the voice now, so the first spoken line does not wait for it.
+    void this.d.voice?.prewarm().catch(() => undefined);
     const a = this.current();
     if (a) {
       if (ENDED.has(a.status)) {
@@ -333,6 +370,8 @@ export class OrchestratorService {
     this.agentId = a.id;
     this.lastStatus = a.status;
     this.turn = first.length ? { source: first[first.length - 1]!.source, tools: 0 } : undefined;
+    this.lastReply = '';
+    this.speakTurn = first.length > 0;
     this.d.track?.('orchestrator_started', { provider, voice_mode: o.voiceMode, presentation: o.presentation });
     this.publish();
   }
@@ -346,6 +385,8 @@ export class OrchestratorService {
     const text = [...(this.restartNote ? [ORCHESTRATOR_RESTART_NOTE] : []), ...batch.map((p) => p.text)].join('\n\n');
     this.restartNote = false;
     this.turn = { source: batch[batch.length - 1]!.source, tools: 0 };
+    this.lastReply = '';
+    this.speakTurn = true;
     try {
       // An idle orchestrator wakes at once (it takes no running slot); one with no process resumes its session.
       this.d.supervisor.send(a.id, { kind: 'text', text: text.slice(0, ORCHESTRATOR_SEND_MAX) });
@@ -361,6 +402,9 @@ export class OrchestratorService {
   private async interrupt(agentId: string): Promise<void> {
     this.pending = [];
     this.turn = undefined;
+    // What it says before the interrupt lands is not spoken.
+    this.speakTurn = false;
+    this.lastReply = '';
     await this.d.supervisor.pause(agentId);
     await this.d.supervisor.resume(agentId);
   }

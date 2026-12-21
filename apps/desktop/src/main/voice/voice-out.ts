@@ -1,0 +1,231 @@
+import {
+  firstSentences,
+  floatToPcm16,
+  KOKORO_SPEAKER_IDS,
+  REPLY_SENTENCES,
+  splitSentences,
+  voiceAccent,
+  type OrchestratorSettings,
+  type VoiceOutEvent,
+  type VoiceOutModelStatus,
+  type VoiceOutStatus,
+  type VoiceOutStopReason,
+} from '@oide/protocol';
+import { speakableText, type LexiconAccent } from './kokoro-text.js';
+import type { KokoroPaths, Synthesizer } from './kokoro.js';
+import { latencyBucket, type LatencyBucket } from './voice-in.js';
+
+/**
+ * Voice out (ADR 0061, wiki voice-out.md): main's side of the orchestrator speaking. Lines come from its `say` tool
+ * and from the final reply of each turn (its first two sentences, when `speakReplies` is on). They are spoken one
+ * after another, in the order they came: each is made speakable (`speakableText`), cut into sentences, synthesized
+ * sentence by sentence in the voice helper (Kokoro, Settings › Orchestrator's voice and speed), and each sentence's
+ * audio goes to the window the person used last as soon as it is ready, which plays it in order.
+ *
+ * `stop(reason)` drops every waiting line and the one being made, and tells the window to stop playing at once: when
+ * the person speaks over it (`bargeIn`, voice activity in a voice session), says "stop" or "cancel", presses Esc twice
+ * or Stop. Nothing is stored: audio lives in memory until the window has it.
+ */
+
+export type VoiceOutSource = 'say' | 'reply';
+export type VoiceOutLineOutcome = 'played' | 'stopped' | 'needs-model' | 'failed';
+
+/** Why a line is not spoken (the `say` tool tells the orchestrator). */
+export type NotSpoken = 'no-voice' | 'cloud-voice' | 'unavailable' | 'needs-model';
+
+export interface VoiceOutDeps {
+  settings(): OrchestratorSettings;
+  model: { isInstalled(): Promise<boolean>; paths(): KokoroPaths; status(): Promise<VoiceOutModelStatus> };
+  /** The voice helper with Kokoro loaded for this accent. */
+  synthesizer(paths: KokoroPaths, accent: LexiconAccent): Promise<Synthesizer>;
+  /** `voiceOut.event` to the window the person used last. */
+  emit(e: VoiceOutEvent): void;
+  /** False in web mode. */
+  available?(): boolean;
+  trackLine?(props: { source: VoiceOutSource; outcome: VoiceOutLineOutcome; latency: LatencyBucket }): void;
+  trackStop?(props: { by: VoiceOutStopReason }): void;
+  log?(message: string, detail?: unknown): void;
+  now?(): number;
+}
+
+interface Line {
+  id: string;
+  text: string;
+  source: VoiceOutSource;
+  queuedAt: number;
+  /** When its first sentence's audio went out. */
+  firstAudioAt?: number;
+}
+
+export class VoiceOutService {
+  private queue: Line[] = [];
+  /** The line being synthesized now. */
+  private current: Line | undefined;
+  /** Lines whose audio went to the window and that it has not finished playing. */
+  private readonly playing = new Map<string, Line>();
+  /** Bumped by every stop: work for an older generation is dropped. */
+  private gen = 0;
+  private pumping = false;
+  private nextId = 1;
+  private disposed = false;
+
+  constructor(private readonly d: VoiceOutDeps) {}
+
+  /** A line is being made, waits, or plays. */
+  get speaking(): boolean {
+    return this.queue.length > 0 || !!this.current || this.playing.size > 0;
+  }
+
+  async status(): Promise<VoiceOutStatus> {
+    return { available: this.d.available?.() ?? true, model: await this.d.model.status(), speaking: this.speaking };
+  }
+
+  /**
+   * The orchestrator's `say { text }`: queue a short line behind the ones before it. Answers whether it will be
+   * spoken, and why not when it will not.
+   */
+  async say(text: string): Promise<{ spoken: boolean; reason?: NotSpoken }> {
+    const why = this.notSpoken();
+    if (why) return { spoken: false, reason: why };
+    if (!(await this.d.model.isInstalled())) {
+      await this.offerModel('say');
+      return { spoken: false, reason: 'needs-model' };
+    }
+    this.enqueue(text, 'say');
+    return { spoken: true };
+  }
+
+  /** The final reply of a turn: its first sentences are spoken when Settings › Orchestrator › Speak replies is on. */
+  async reply(text: string): Promise<void> {
+    if (!this.d.settings().speakReplies || this.notSpoken()) return;
+    const words = firstSentences(text, REPLY_SENTENCES);
+    if (!words) return;
+    if (!(await this.d.model.isInstalled())) return void (await this.offerModel('reply'));
+    this.enqueue(words, 'reply');
+  }
+
+  /** A voice request reached the orchestrator: the window plays its short "heard you" earcon. */
+  ack(): void {
+    if (this.d.available?.() === false) return;
+    this.d.emit({ kind: 'ack' });
+  }
+
+  /** The person started speaking in a voice session: stop talking at once and let them be heard. */
+  bargeIn(): boolean {
+    return this.stop('barge-in');
+  }
+
+  /** Stop speaking now: every waiting line and the one being made are dropped. True when something was spoken. */
+  stop(reason: VoiceOutStopReason): boolean {
+    const was = this.speaking;
+    this.gen++;
+    // The line being made may already be playing its first sentences: count it once.
+    const dropped = new Set([...this.queue, ...(this.current ? [this.current] : []), ...this.playing.values()]);
+    this.queue = [];
+    this.current = undefined;
+    this.playing.clear();
+    if (!was) return false;
+    for (const l of dropped) this.trackLine(l, 'stopped');
+    this.d.emit({ kind: 'stop', reason });
+    this.d.trackStop?.({ by: reason });
+    return true;
+  }
+
+  /** The window finished playing a line (`voiceOut.played`). */
+  played(id: string): void {
+    const l = this.playing.get(id);
+    if (!l) return;
+    this.playing.delete(id);
+    this.trackLine(l, 'played');
+  }
+
+  /** Load the voice ahead of the first line (the orchestrator started), so the first line is not slowed by it. */
+  async prewarm(): Promise<void> {
+    const v = this.d.settings().voice;
+    if (this.notSpoken() || !v || !(await this.d.model.isInstalled())) return;
+    await this.d.synthesizer(this.d.model.paths(), voiceAccent(v.id)).catch((err: unknown) => this.d.log?.('voice prewarm failed', (err as Error).message));
+  }
+
+  dispose(): void {
+    this.disposed = true;
+    this.gen++;
+    this.queue = [];
+    this.current = undefined;
+    this.playing.clear();
+  }
+
+  // ------------------------------------------------------------------ internals
+
+  private notSpoken(): NotSpoken | undefined {
+    if (this.disposed || this.d.available?.() === false) return 'unavailable';
+    const o = this.d.settings();
+    // A cloud realtime voice speaks for itself (its card hands it the lines).
+    if (o.voiceMode !== 'local') return 'cloud-voice';
+    if (!o.voice) return 'no-voice';
+    return undefined;
+  }
+
+  private async offerModel(source: VoiceOutSource): Promise<void> {
+    this.trackLine({ id: '', text: '', source, queuedAt: this.now() }, 'needs-model');
+    this.d.emit({ kind: 'needs-model', status: await this.d.model.status() });
+  }
+
+  private enqueue(text: string, source: VoiceOutSource): void {
+    this.queue.push({ id: `s${(this.nextId++).toString(36)}`, text, source, queuedAt: this.now() });
+    void this.pump();
+  }
+
+  /** Speak the waiting lines one after another, in order. */
+  private async pump(): Promise<void> {
+    if (this.pumping) return;
+    this.pumping = true;
+    try {
+      while (this.queue.length && !this.disposed) {
+        const line = this.queue.shift()!;
+        this.current = line;
+        const gen = this.gen;
+        try {
+          await this.speak(line, gen);
+        } catch (err) {
+          if (gen !== this.gen) continue;
+          this.d.log?.('voice line failed', (err as Error).message);
+          this.d.emit({ kind: 'error', message: `The voice could not speak: ${String((err as Error)?.message ?? err).slice(0, 400)}` });
+          this.trackLine(line, 'failed');
+        } finally {
+          if (this.current === line) this.current = undefined;
+        }
+      }
+    } finally {
+      this.pumping = false;
+    }
+  }
+
+  private async speak(line: Line, gen: number): Promise<void> {
+    const voice = this.d.settings().voice;
+    if (!voice) return;
+    const sentences = splitSentences(speakableText(line.text));
+    if (!sentences.length) return;
+    const synth = await this.d.synthesizer(this.d.model.paths(), voiceAccent(voice.id));
+    for (let i = 0; i < sentences.length; i++) {
+      // Settings may change between sentences: each uses the voice and speed of the moment.
+      const v = this.d.settings().voice ?? voice;
+      const out = await synth.synthesize(sentences[i]!, KOKORO_SPEAKER_IDS[v.id], v.speed);
+      if (gen !== this.gen || this.disposed) return;
+      const last = i === sentences.length - 1;
+      if (i === 0) {
+        line.firstAudioAt = this.now();
+        this.playing.set(line.id, line);
+      }
+      this.d.emit({ kind: 'audio', id: line.id, pcm: Buffer.from(floatToPcm16(out.samples)).toString('base64'), sampleRate: out.sampleRate, last });
+    }
+  }
+
+  private trackLine(l: Line, outcome: VoiceOutLineOutcome): void {
+    const latency = latencyBucket((l.firstAudioAt ?? this.now()) - l.queuedAt);
+    this.d.trackLine?.({ source: l.source, outcome, latency });
+  }
+
+  private now(): number {
+    return this.d.now?.() ?? Date.now();
+  }
+}

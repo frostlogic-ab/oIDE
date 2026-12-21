@@ -1,5 +1,10 @@
 import { join } from 'node:path';
-import type { OrchestratorSettings, VoiceEvent, VoiceStatus } from '@oide/protocol';
+import type { OrchestratorSettings, VoiceEvent, VoiceOutEvent, VoiceOutStopReason, VoiceStatus } from '@oide/protocol';
+import type { LexiconAccent } from './kokoro-text.js';
+import { loadKokoro, type KokoroPaths, type Synthesizer } from './kokoro.js';
+import { TtsEngine, type ForkTtsHelper } from './tts-engine.js';
+import { TtsModelStore, type TtsDownloadOutcome } from './tts-model.js';
+import { VoiceOutService, type VoiceOutLineOutcome, type VoiceOutSource } from './voice-out.js';
 import { loadWhisper, type SttModelPaths, type Transcriber } from './sherpa.js';
 import { SttEngine, type ForkSttHelper } from './stt-engine.js';
 import { SttModelStore, type DownloadOutcome } from './stt-models.js';
@@ -8,6 +13,8 @@ import { VoiceInService, type LatencyBucket, type VoiceOutcome } from './voice-i
 export { VoiceInService } from './voice-in.js';
 export { SttModelStore } from './stt-models.js';
 export { utilityProcessSttHelper, type ForkSttHelper } from './stt-engine.js';
+export { utilityProcessTtsHelper, type ForkTtsHelper } from './tts-engine.js';
+export { VoiceOutService } from './voice-out.js';
 
 /**
  * Voice in, put together for main (ADR 0060, wiki voice-in.md): the model store under `<userData>/voice/stt`, the
@@ -34,6 +41,8 @@ export interface VoiceInSetupDeps {
   trackDownload?(props: { model: OrchestratorSettings['sttModel']; outcome: DownloadOutcome }): void;
   listening?(active: boolean): void;
   heard?(text: string): void;
+  /** Speech started in a voice session: voice out's barge-in. */
+  speechStarted?(): void;
   log?(message: string, detail?: unknown): void;
 }
 
@@ -62,12 +71,73 @@ export function createVoiceIn(d: VoiceInSetupDeps): VoiceInSetup {
     ...(d.track ? { track: (p) => d.track!('voice_utterance', p) } : {}),
     ...(d.listening ? { listening: d.listening } : {}),
     ...(d.heard ? { heard: d.heard } : {}),
+    ...(d.speechStarted ? { speechStarted: d.speechStarted } : {}),
     ...(d.log ? { log: d.log } : {}),
   });
   return {
     service,
     models,
     status: async () => ({ available: d.available, model: await models.status(d.settings().sttModel) }),
+    dispose: () => {
+      service.dispose();
+      models.cancel();
+      engine?.dispose();
+    },
+  };
+}
+
+/**
+ * Voice out, put together for main (ADR 0061, wiki voice-out.md): the Kokoro model under `<userData>/voice/tts`, the
+ * long-lived voice helper process and the service that speaks the orchestrator's lines.
+ */
+export interface VoiceOutSetup {
+  service: VoiceOutService;
+  models: TtsModelStore;
+  dispose(): void;
+}
+
+export interface VoiceOutSetupDeps {
+  userDataDir: string;
+  settings(): OrchestratorSettings;
+  /** Starts the voice helper (`utilityProcess`); none: Kokoro loads in this process (plain Node). */
+  forkTts?: ForkTtsHelper;
+  available: boolean;
+  fetch?: typeof fetch;
+  emit(e: VoiceOutEvent): void;
+  trackLine?(props: { source: VoiceOutSource; outcome: VoiceOutLineOutcome; latency: LatencyBucket }): void;
+  trackStop?(props: { by: VoiceOutStopReason }): void;
+  trackDownload?(outcome: TtsDownloadOutcome): void;
+  log?(message: string, detail?: unknown): void;
+}
+
+export function createVoiceOut(d: VoiceOutSetupDeps): VoiceOutSetup {
+  const models = new TtsModelStore({
+    dir: join(d.userDataDir, 'voice', 'tts'),
+    ...(d.fetch ? { fetch: d.fetch } : {}),
+    emit: (status) => d.emit({ kind: 'model', status }),
+    ...(d.trackDownload ? { track: d.trackDownload } : {}),
+  });
+  const engine = d.forkTts ? new TtsEngine({ fork: d.forkTts, ...(d.log ? { log: d.log } : {}) }) : undefined;
+  let local: { key: string; s: Promise<Synthesizer> } | undefined;
+  const synthesizer = (paths: KokoroPaths, accent: LexiconAccent): Promise<Synthesizer> => {
+    if (engine) return engine.synthesizer(paths, accent);
+    const key = JSON.stringify([paths, accent]);
+    if (local?.key !== key) local = { key, s: loadKokoro(paths, accent) };
+    return local.s;
+  };
+  const service = new VoiceOutService({
+    settings: d.settings,
+    model: { isInstalled: () => models.isInstalled(), paths: () => models.paths(), status: () => models.status() },
+    synthesizer,
+    emit: d.emit,
+    available: () => d.available,
+    ...(d.trackLine ? { trackLine: d.trackLine } : {}),
+    ...(d.trackStop ? { trackStop: d.trackStop } : {}),
+    ...(d.log ? { log: d.log } : {}),
+  });
+  return {
+    service,
+    models,
     dispose: () => {
       service.dispose();
       models.cancel();

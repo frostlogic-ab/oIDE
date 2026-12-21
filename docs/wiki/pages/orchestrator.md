@@ -11,8 +11,8 @@ Status (2026-12-21): the contract is in `@oide/protocol`, main's orchestrator se
 its top bar button and panel reach it, and `oide_commands` / `oide_invoke` give it every command the window runs
 (below), in drive or background mode ([Drive or background](#drive-or-background)). Settings › Orchestrator
 ([screen-settings](screen-settings.md#settings--orchestrator)) holds every option, and
-`orchestrator.setRealtimeKey` stores the person's own cloud voice key (below). Voice in and out, the feature map and the
-cloud realtime voice model are later cards that build on it.
+`orchestrator.setRealtimeKey` stores the person's own cloud voice key (below). [Voice in](voice-in.md) and
+[voice out](voice-out.md) run; the feature map and the cloud realtime voice model are later cards that build on it.
 
 ## The service (`apps/desktop/src/main/services/orchestrator.ts`)
 
@@ -193,7 +193,7 @@ Freefall pattern; ADR 0059 decision 8). Contract: `packages/protocol/src/orchest
     "Cancelled". A cancelled or unseen countdown denies the prompt (`CANCELLED_APPROVAL_MESSAGE`,
     `NO_UI_APPROVAL_MESSAGE`); a prompt answered elsewhere, or a tool call the CLI cancelled, ends it `gone`.
 - **`ConfirmationService`** runs each countdown: it pushes `orchestrator.event` `confirm { id, for, label, seconds }`
-  (`label` like "Allow Run npm test for Fix the login"; the voice-out card speaks the same line) and goes ahead when
+  (`label` like "Allow Run npm test for Fix the login"; [voice out](voice-out.md) speaks the same line) and goes ahead when
   `confirmSeconds` run out. The pill's Cancel or Esc (`orchestrator.confirmAnswer { id, action: 'cancel' }`), or a
   cancel word ("cancel", "stop", "wait", "no", `hasCancelWord`) heard on the transcript, ends it `cancelled`; Now
   (`action: 'now'`) ends it `allowed` at once. `confirm-ended { id, outcome }` follows every end. With no window
@@ -327,8 +327,9 @@ Running counts (`onWall` in `stores/agents.ts`). It is reached only here and in 
   (`openUiRequest`); a refused or failed call says "Could not:" and has no link. With no agent yet (off), the
   transcript is that of the newest orchestrator agent, if any.
 - **The text box** sends with `orchestrator.send { source: 'text' }`; when it is off, the first message starts it.
-- **Stop** (and Esc twice within 800 ms in the panel) sends main's interrupt ("stop") while a turn runs; it is not
-  offered otherwise, so it never starts an orchestrator that is off.
+- **Stop** (and Esc twice within a second, `ESC_TWICE_MS`, in the panel or anywhere in the window) sends
+  `orchestrator.interrupt` while a turn runs or it speaks: [voice out](voice-out.md#stopping) stops speaking and main
+  ends the turn. It never starts an orchestrator that is off.
 - **Show me / In the background** sets drive or background for the next request only: when it differs from the
   default, the request ends with "(show me)" or "(in the background)", the phrases its contract honours.
 - **The countdown pill** is the voice approvals card's `ApprovalPill`: under the button on the right, over the current
@@ -366,7 +367,9 @@ typing when off starts it, action lines link, Stop and Esc twice), `components/o
 ## Voice
 
 - **Local by default**: on-device speech-to-text (`sttModel`, push-to-talk `pushToTalk`, optional `wakeWord`; see
-  [voice in](voice-in.md), ADR 0060), speech out with Kokoro (`voice`, the [video export voices](video-voices.md)). No audio is stored or sent.
+  [voice in](voice-in.md), ADR 0060), speech out with Kokoro (`voice`, the [video export voices](video-voices.md); see
+  [voice out](voice-out.md), ADR 0061): its `say` lines and the first two sentences of each turn's reply
+  (`speakReplies`), barge-in, "stop" / "cancel" and Esc twice. No audio is stored or sent.
 - **Approvals** (Freefall pattern): a countdown pill with Cancel and Now for permission Allows and for commands in
   `CONFIRM_COMMANDS` ([Voice approvals](#voice-approvals-mainservicesorchestrator-approvalsts)). It goes ahead when the countdown (`confirmSeconds`, 3 to 15, default 5) ends unless the person
   cancels; the cancel words `ORCHESTRATOR_CANCEL_WORDS` ("cancel", "stop", "wait", "no") are matched in oIDE. With no
@@ -394,6 +397,7 @@ typing when off starts it, action lines link, Stop and Esc twice), `components/o
 | --- | --- |
 | `orchestrator.start` / `orchestrator.stop` / `orchestrator.status` | none → `OrchestratorStatus` (`state` off, starting, idle, working, paused, needs-you, error; `agentId`; `voiceMode`; `presentation`; `realtimeKeys` per provider as booleans, never the key) |
 | `orchestrator.send` | `{ text, source: 'voice' \| 'text' }` (strict, 1 to 20,000 characters) → ok |
+| `orchestrator.interrupt` | `{ by: 'esc' \| 'button' }` (strict) → ok: stop speaking and end the running turn ([voice out](voice-out.md)); never starts it |
 | `orchestrator.setRealtimeKey` | `{ provider: 'openai-realtime' \| 'gemini-live', key: string \| null }` (strict) → `OrchestratorStatus` |
 | `orchestrator.confirmAnswer` | `{ id, action: 'cancel' \| 'now' }` (strict; the exact running countdown, else `not_found`) → ok |
 | `orchestrator.drive` | `{ action: 'pause' \| 'resume' \| 'stop' }` (strict; the person's controls over a drive) → ok |

@@ -2,6 +2,7 @@ import type { ForkFn } from '@oide/extension-host';
 import type { Cipher } from '@oide/store';
 import type { ForkDeleteHelper } from '../reliability/tree-deleter.js';
 import type { ForkSttHelper } from '../voice/stt-engine.js';
+import type { ForkTtsHelper } from '../voice/tts-engine.js';
 import type { SnapshotPage } from './artifact-thumbnails.js';
 import type { CapturePageFn } from './page-capture.js';
 import type { ExportRenderFn } from './artifact-export.js';
@@ -65,6 +66,11 @@ export interface Platform {
    * model loads and decodes there, never in main. None = it loads in this process (plain-Node tests).
    */
   forkStt?: ForkSttHelper;
+  /**
+   * Starts the voice helper (a `utilityProcess` running `out/main/tts-worker.js`, ADR 0061): Kokoro loads once there
+   * and speaks the orchestrator's lines, never in main. None = it loads in this process (plain-Node tests).
+   */
+  forkTts?: ForkTtsHelper;
   /** Folders whose subfolders are built-in extensions. */
   builtinExtensionDirs: string[];
   /** `node_modules` folders holding oIDE's bundled language servers (`@oide/language-servers`, ADR 0020). */
