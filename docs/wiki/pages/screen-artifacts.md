@@ -1313,8 +1313,8 @@ own (`Research/ResearchRecord.tsx`; `isResearch(meta)`, `kindTabOf`, `kindLabelO
 
 - **Grid**: the kind filter's **Research** tab lists the records only; **Docs** leaves them out; **All** shows
   both. Search and the project scope work as before (a search for "research" finds the records too). Each record's
-  card has a **Research** badge after its title (`ResearchBadge`: the `research` stroke icon, accent text on the
-  card, 7:1).
+  card has a **Research** badge in place of the kind on its second line, so the title keeps its width
+  (`ResearchBadge`: the `research` stroke icon, accent text on the card, 7:1).
 - **Details pane**: the kind reads "Research record". A **Question** section shows what was asked, cut at 300
   characters (the whole in its `title`), and, when the artifact in `research.from` is still in the library,
   "Started from <title>" as a link that opens it (in its own folder).

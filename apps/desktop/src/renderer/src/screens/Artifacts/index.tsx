@@ -1079,12 +1079,12 @@ export default function ArtifactsScreen() {
                       <div className="flex flex-col gap-[3px] px-3 py-2.5 w-full box-border">
                         <span className="flex items-center gap-1.5 min-w-0">
                           <span className="font-semibold truncate" title={a.title}>{a.title}</span>
-                          {isResearch(a) && <ResearchBadge />}
                           {marks.has(a.id) && <AgentMark mark={marks.get(a.id)!} />}
                           {hasDraft.has(a.id) && <Badge tone="warn">Unsaved</Badge>}
                         </span>
                         <span className="text-[12px] text-ink-3">
-                          {KIND_LABEL[a.kind]} · {placeLabel(a, a.projectId ? projectName(a.projectId) : '')}
+                          {/* A research record: the Research badge names its kind (the title keeps its width). */}
+                          {isResearch(a) ? <ResearchBadge /> : KIND_LABEL[a.kind]} · {placeLabel(a, a.projectId ? projectName(a.projectId) : '')}
                           {where && (
                             <>
                               {' · '}
