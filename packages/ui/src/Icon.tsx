@@ -239,6 +239,15 @@ const P = {
     </>
   ),
   /** Extra: Files tree › New file. */
+  // A page under a magnifier: Research with an agent… (research.md).
+  research: (
+    <>
+      <path d="M13 3H6a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h5" />
+      <path d="M13 3l5 5v2" />
+      <circle cx="16" cy="15" r="3.5" />
+      <path d="M18.5 17.5L21 20" />
+    </>
+  ),
   'file-plus': (
     <>
       <path d="M14 3H6a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8z" />
@@ -507,6 +516,20 @@ const P = {
     <>
       <path d="M4 3h16M4 21h16" />
       <rect x="7" y="9" width="10" height="6" rx="1" />
+    </>
+  ),
+  /** Extra: the orchestrator's top bar button (ADR 0059): a voice wave in a speech bubble. */
+  orchestrator: (
+    <>
+      <path d="M4 5.5A2.5 2.5 0 0 1 6.5 3h11A2.5 2.5 0 0 1 20 5.5v8a2.5 2.5 0 0 1-2.5 2.5H10l-4 4v-4h0.5A2.5 2.5 0 0 1 4 13.5z" />
+      <path d="M8.5 8v3M12 6.5v6M15.5 8v3" />
+    </>
+  ),
+  /** Extra: pin a panel as a sidebar. */
+  pin: (
+    <>
+      <path d="M9 3h6l-1 6 4 4H6l4-4z" />
+      <path d="M12 13v8" />
     </>
   ),
 } satisfies Record<string, ReactNode>;

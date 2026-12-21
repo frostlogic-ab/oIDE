@@ -31,7 +31,8 @@ apps/desktop/
   src/renderer/
     index.html                 CSP meta injected at build (%OIDE_CSP%)
     src/main.tsx, App.tsx      fonts, keymap attach, mock bridge in dev browser, store boot
-    src/components/frame/      AppFrame, Header, HeaderSlot, Rail, StatusBar, CommandBar, Toasts
+    src/components/frame/      AppFrame, Header, HeaderSlot, Rail, StatusBar, CommandBar, Toasts, OrchestratorButton
+    src/components/orchestrator/  the orchestrator's panel and its transcript model
     src/components/ResizableAside.tsx  resizable sidebars (drag / keyboard, widths in settings.ui.panelWidths)
     src/screens/<Name>/        one folder per screen; registry.tsx lists them
     src/stores/                router, agents, projects, scope, settings, cli, ui
@@ -349,7 +350,13 @@ breadcrumb), `overlay` (Spawn renders as a dialog over the Wall). Right of the l
 there is an update to act on: downloaded → "Update" opens a confirm (agents stop) and calls
 `updates.install({ consent: true, from: 'header' })`; downloading → disabled "Downloading N%";
 available with Download automatically off → "Update" starts the download; a build that cannot install
-itself → "Update" opens the release page ([packaging](packaging.md#auto-update-m7)). The status bar shows the
+itself → "Update" opens the release page ([packaging](packaging.md#auto-update-m7)). At the right end, after the
+screen's actions slot, the header itself (not a slot, so on every screen) shows the **orchestrator button**
+(`components/frame/OrchestratorButton.tsx`, [orchestrator](orchestrator.md#the-top-bar-button)): accent-coloured with a
+soft glow ring, unlike every other header control; idle, listening (a live level ring), thinking (a slow pulse),
+speaking (a wave), driving (an offset green ring), paused (a dashed ring) and an amber badge while a confirmation
+waits. A click opens its panel under it; the panel's pin turns it into a right sidebar beside every screen
+(`AppFrame`'s `OrchestratorSidebar`, remembered in `localStorage`). Holding the button is push-to-talk. Not in web mode. The status bar shows the
 Session and Week plan meters of the account (`AccountChip` in `components/frame/AccountsUsage.tsx`, from
 main's per-account windows, see [claude-accounts](claude-accounts.md)); hovering lists each window with its
 reset time and countdown. Before main has a window it falls back to a single meter

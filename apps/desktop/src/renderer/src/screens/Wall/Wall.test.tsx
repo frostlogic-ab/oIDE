@@ -1267,3 +1267,19 @@ describe('Wall subagent chip: right-click menu', () => {
     expect(useUi.getState().toasts.at(-1)?.message).toBe('Subagent name copied');
   });
 });
+
+describe('Wall and the orchestrator', () => {
+  it('never lists the orchestrator agent, nor counts it under Running (it lives in the top bar button)', () => {
+    render(<WallScreen />);
+    const running = screen.getByRole('button', { name: /^Running · \d+$/ }).getAttribute('aria-label') ?? screen.getByRole('button', { name: /^Running · \d+$/ }).textContent;
+    cleanup();
+
+    const orchestrator: AgentSummary = { ...structuredClone(agents[0]!), id: 'orch-1', title: 'Orchestrator', kind: 'orchestrator', status: 'running' };
+    useAgents.setState((s) => ({ byId: { ...s.byId, [orchestrator.id]: orchestrator }, order: [orchestrator.id, ...s.order] }));
+    render(<WallScreen />);
+    expect(tile('orch-1')).toBeNull();
+    expect(screen.queryByText('Orchestrator')).toBeNull();
+    const again = screen.getByRole('button', { name: /^Running · \d+$/ });
+    expect(again.getAttribute('aria-label') ?? again.textContent).toBe(running);
+  });
+});

@@ -41,6 +41,12 @@ async function boot() {
       if (review) useRouter.getState().replace('review', { agentId: review });
       else useRouter.getState().replace('usage', { range: usage as import('@oide/protocol').UsageRange });
     }
+    // `?orchestrator=...&panel=open|pinned` opens the orchestrator's panel (dev screenshots; lib/mock/orchestrator.ts).
+    const orchestratorPanel = q.get('panel');
+    if (orchestratorPanel === 'open' || orchestratorPanel === 'pinned') {
+      const { useOrchestrator } = await import('./stores/orchestrator');
+      useOrchestrator.setState({ panel: orchestratorPanel });
+    }
     // `?focus=<agentId>` opens that agent in Focus (dev screenshots; `&video=demo` for a video export session,
     // `&command=<id>` for one of its background commands).
     const focusAgent = q.get('focus');
@@ -118,6 +124,11 @@ async function boot() {
         const { useArtifactFeedback } = await import('./screens/Artifacts/feedbackStore');
         useArtifactFeedback.getState().setView(view);
       }
+    }
+    // `?research=1[&project=<id>]` opens Research with an agent… as the Command bar does (dev screenshots).
+    if (q.get('research') === '1') {
+      const { openResearch } = await import('./screens/Artifacts/Research/researchStore');
+      openResearch({ source: 'command_bar', projectId: q.get('project') ?? undefined });
     }
     // `&click=<aria-label>` clicks that button once it renders, e.g. to open a dialog; several `&click`s run
     // in order (a variation's Comment, then More actions), then `&menuitem=<label start>` picks that item
