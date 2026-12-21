@@ -6,3 +6,4 @@ export * from './launcher.js';
 export * from './peers.js';
 export * from './orchestrator-agents.js';
 export * from './orchestrator-commands.js';
+export * from './orchestrator-guide.js';

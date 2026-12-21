@@ -3,3 +3,8 @@ declare module '*?raw' {
   const text: string;
   export default text;
 }
+
+/** Vite's `import.meta.glob` (electron-vite and Vitest): the orchestrator's feature map and the user guide, as text. */
+interface ImportMeta {
+  glob<T = unknown>(pattern: string | readonly string[], options: { query?: string; import?: string; eager: true }): Record<string, T>;
+}

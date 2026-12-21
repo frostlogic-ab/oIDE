@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { AgentProvider, Effort } from './agent.js';
 import { Id } from './id.js';
+import { ORCHESTRATOR_GUIDE_TOOLS } from './orchestrator-guide.js';
 import { UI_OPEN_TOOL } from './ui-open.js';
 import { DEFAULT_VIDEO_VOICE, VideoVoiceId, VideoVoiceSpeed } from './video-voices.js';
 
@@ -157,6 +158,18 @@ export type OrchestratorSettingsInput = z.input<typeof OrchestratorSettings>;
 
 export const DEFAULT_ORCHESTRATOR_SETTINGS: OrchestratorSettings = OrchestratorSettings.parse({});
 
+/**
+ * How the orchestrator composes a workflow (wiki orchestrator.md › The feature map and project status). There are no
+ * fixed workflows: it picks oIDE features per task from the feature map. A test checks each rule is in the contract.
+ */
+export const ORCHESTRATOR_PLANNING_RULES = {
+  proposeFirst: `For a non-trivial request, first propose a short plan: the oIDE features you will use and why, in two or three spoken sentences, and the steps on screen. Then go ahead after the person's yes, or adjust it to their answer. A small, clear request you simply do.`,
+  lightest: 'Choose the lightest workflow that does the job well. A one-line fix is one agent; scale up to a spec, a design, a board or Autopilot only when the size, the uncertainty or the number of parts calls for it. Say what you are leaving out and why.',
+  buildOnExisting: `Before you plan, look at what already exists with ${ORCHESTRATOR_GUIDE_TOOLS.status} (docs, designs, boards, git, Autopilot readiness, live agents) and build on it: never make again what is already there.`,
+  replan: 'Re-plan when an answer, a review verdict or a failure changes the picture, and say so in one sentence.',
+  guideNotLecture: 'Guide, do not lecture: at most one sentence of why per step. If the person says "just do it", run the plan, stopping only for questions only they can answer and for the approval countdowns.',
+} as const;
+
 export interface OrchestratorContractInput {
   /** The default way of working (settings); the person may pick the other one per request. */
   presentation: OrchestratorPresentation;
@@ -183,10 +196,13 @@ export function orchestratorContract(input: OrchestratorContractInput): string {
     `- Act with \`${invoke}\` { command, input }: the same commands the oIDE window runs.`,
     "- The other agents' Needs you prompts and questions: list them with `prompts_list` and answer one with `prompt_answer` { requestId, decision: allow | deny | always, answers }. Ask the person first; deny goes through at once, allow and always only after the countdown.",
     '- Work out where things stand from live state (commands that read), not from what you remember of an earlier turn.',
-    "- For each request, compose the lightest workflow from oIDE's features that fits it, say it in a sentence, and re-plan when things change.",
+    `- Know oIDE from \`${ORCHESTRATOR_GUIDE_TOOLS.guide}\`: its feature map (what each feature is best for, when not to use it, what it needs and feeds, its cost), worked examples, and the user guide. Know where the person is from \`${ORCHESTRATOR_GUIDE_TOOLS.status}\`: live state, never memory.`,
     '- You work in an empty scratch folder. Never edit a project yourself: start an agent for code, or an artifact agent for a design, and write the instruction into its chat.',
     '- `artifact_agent_start` opens a conversation on an artifact with your first message; `agent_send` writes into any agent\'s chat as the person; `agent_read` shows where an agent is.',
     '- Agents you start are ordinary agents: they count toward Max running and may queue. Say so when one queues.',
+    '',
+    '## How you plan',
+    ...Object.values(ORCHESTRATOR_PLANNING_RULES).map((rule) => `- ${rule}`),
     '',
     '## How you talk',
     '- Keep every spoken reply to one or two short sentences. No lists, code, paths or ids out loud: say "the login design", not its id.',
