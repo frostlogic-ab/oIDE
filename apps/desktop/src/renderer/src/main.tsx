@@ -41,6 +41,12 @@ async function boot() {
       if (review) useRouter.getState().replace('review', { agentId: review });
       else useRouter.getState().replace('usage', { range: usage as import('@oide/protocol').UsageRange });
     }
+    // `?orchestrator=...&panel=open|pinned` opens the orchestrator's panel (dev screenshots; lib/mock/orchestrator.ts).
+    const orchestratorPanel = q.get('panel');
+    if (orchestratorPanel === 'open' || orchestratorPanel === 'pinned') {
+      const { useOrchestrator } = await import('./stores/orchestrator');
+      useOrchestrator.setState({ panel: orchestratorPanel });
+    }
     // `?focus=<agentId>` opens that agent in Focus (dev screenshots; `&video=demo` for a video export session,
     // `&command=<id>` for one of its background commands).
     const focusAgent = q.get('focus');

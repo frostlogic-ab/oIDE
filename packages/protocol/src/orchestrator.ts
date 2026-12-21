@@ -42,6 +42,12 @@ export function isOrchestratorInterrupt(text: string): boolean {
   return (ORCHESTRATOR_INTERRUPT_WORDS as readonly string[]).includes(word);
 }
 
+/** Its first message when main starts it with nothing from the person to say (its panel hides this line). */
+export const ORCHESTRATOR_HELLO = 'oIDE just started you. Say in one short sentence that you are ready, then wait for the person.';
+
+/** The line main puts before its next message after it started its CLI again (its panel hides this line). */
+export const ORCHESTRATOR_RESTART_NOTE = '[Sent by oIDE] Your CLI exited and oIDE started it again in the same conversation. Check live state before you act on anything from before.';
+
 /** Longest `activity` line (one tool call) in an `orchestrator.event`. */
 export const ORCHESTRATOR_ACTIVITY_MAX = 200;
 

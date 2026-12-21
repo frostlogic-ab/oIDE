@@ -34,6 +34,7 @@ import { libraryHandlers, seedLibrarySettings } from './library';
 import { createScmHandlers } from './scm';
 import { mockSubscriptionUsage, mockUsageStats } from './usage';
 import { seedAgents, seedArchived, seedArtifactConversations, seedLiveArtifactConversations, seedProjects, seedVideoEvents, seedVideoSessions, wallHandlers, wallMockMode } from './wall';
+import { orchestratorMockState, orchestratorMockStatus, seedOrchestrator } from './orchestrator';
 
 type Listener = (payload: unknown) => void;
 
@@ -65,6 +66,13 @@ export function createMockBridge(opts: MockBridgeOptions = {}): OideBridge & { e
     });
   }
   const events = new Map<string, AgentEvent[]>(Object.entries({ ...fx.events, ...focusEvents, ...seedVideoEvents(typeof location !== 'undefined' ? location.search : '') }).map(([k, v]) => [k, [...v]]));
+  // `?orchestrator=idle|working|confirm`: the orchestrator's agent and transcript (./orchestrator.ts).
+  const orchestratorState = orchestratorMockState(typeof location !== 'undefined' ? location.search : '');
+  const orchestrator = fx.agents[0] ? seedOrchestrator(fx.agents[0], orchestratorState) : null;
+  if (orchestrator) {
+    agents.set(orchestrator.agent.id, orchestrator.agent);
+    events.set(orchestrator.agent.id, orchestrator.events);
+  }
   // Wall › Archived: a few finished agents (dev:web), newest first.
   const archived = new Map<string, AgentSummary>([...seedArchived(fx.agents), ...seedArtifactConversations()].map((a) => [a.id, a]));
   let scope: Scope = 'all';
@@ -271,6 +279,8 @@ export function createMockBridge(opts: MockBridgeOptions = {}): OideBridge & { e
       return s;
     },
     'agents.list': () => [...agents.values()],
+    'orchestrator.status': () => orchestratorMockStatus(orchestratorState),
+    'orchestrator.send': () => ({ ok: true as const }),
     'agents.events': ({ agentId, beforeSeq, limit }) => {
       const all = events.get(agentId) ?? [];
       const filtered = beforeSeq === undefined ? all : all.filter((e) => e.seq < beforeSeq);
