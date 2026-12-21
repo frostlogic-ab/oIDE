@@ -1,7 +1,7 @@
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { AGY_DEFAULT_MODEL, type AgentSpec } from '@oide/protocol';
-import { allowListEnv, artifactContract, artifactRefOpts, cliCommand, gateAwareTechniques, LaunchError, oideContract, orchestratorPrompt, reviewerContract, shellSplit, type ExtensionToolRef, type LaunchContext, type LaunchPlan } from '../args.js';
+import { allowListEnv, artifactContract, artifactRefOpts, cliCommand, gateAwareTechniques, LaunchError, oideContract, ORCHESTRATOR_EVERYDAY_TOOLS, orchestratorPrompt, reviewerContract, shellSplit, type ExtensionToolRef, type LaunchContext, type LaunchPlan } from '../args.js';
 import { describeContext, textMessage, type OideToolName } from '../messages.js';
 import type { AcpMcpServer } from '../ports.js';
 import { agyAskRuleCovers, agyIgnoredRules } from './rules.js';
@@ -216,7 +216,8 @@ export function buildAntigravityLaunch(spec: AgentSpec, ctx: LaunchContext & { a
   const askRules = [...ext.filter((t) => t.risk === 'ask').map(toolName), ...(ctx.projectRules?.ask ?? [])];
   // A tool marked "asks first" (or a project ask rule naming it, in agy's or Claude Code's syntax) is never answered for the user.
   // A reviewer: only its own allow list, whatever the project's rules say (no project allow or ask rule applies to it).
-  const autoAllow = reviewer ? [...AGY_REVIEWER_ALLOW] : [...OIDE_AUTO_ALLOW, ...ext.filter((t) => t.enabled && t.risk === 'read').map(toolName)].filter((t) => !askRules.some((r) => agyAskRuleCovers(r, t, {})));
+  const everyday = spec.kind === 'orchestrator' ? ORCHESTRATOR_EVERYDAY_TOOLS.map((t) => agyMcpToolName('oide', t)) : [];
+  const autoAllow = reviewer ? [...AGY_REVIEWER_ALLOW] : [...OIDE_AUTO_ALLOW, ...everyday, ...ext.filter((t) => t.enabled && t.risk === 'read').map(toolName)].filter((t) => !askRules.some((r) => agyAskRuleCovers(r, t, {})));
   const autoDeny = reviewer ? [...AGY_REVIEWER_DENY] : ext.filter((t) => !t.enabled).map(toolName);
   const denyRules = [...(ctx.projectRules?.deny ?? []), ...settings.permissions.alwaysDenied];
   if ((denyRules.length || autoDeny.length) && (bypass || spec.mode === 'auto')) {

@@ -70,7 +70,7 @@ email) and refuses to write a fixture that holds an email or an account id.
 - **What the driver sends** (`CodexLaunch`): MCP servers (`codexMcpConfig`; names that are not a TOML key, contain
   `__` or start with `oide_` are left out), the model (none for `default`), the mode's approval policy and sandbox,
   `developerInstructions` (the contract with Claude Code's tool names, without the ToolSearch hint, plus
-  techniques), `autoAllow` (oIDE's own tools), `autoDeny` (extension tools that are off), `denyRules`.
+  techniques), `autoAllow` (oIDE's own tools; more [for the orchestrator](orchestrator.md#tools-that-do-not-ask)), `autoDeny` (extension tools that are off), `denyRules`.
 
 ## Session
 

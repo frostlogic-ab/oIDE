@@ -25,13 +25,12 @@ const WAV = resolve(import.meta.dirname, '../src/main/voice/fixtures/create-a-de
 const WAV_SAYS = 'Create a design for this brief.';
 
 /**
- * The person's own Settings for this run: the orchestrator on, in drive mode, with the shortest countdown; Claude Code
- * agents "Edit automatically", so a shell command asks (Auto would let the fake's commands through); and Always allow
- * for the three oIDE tools the orchestrator uses here, which its CLI would otherwise ask the person about.
+ * The person's own Settings for this run: the orchestrator on, in drive mode, with the shortest countdown; and Claude Code
+ * agents "Edit automatically", so a shell command asks (Auto would let the fake's commands through). No Always allow:
+ * the oIDE tools the orchestrator uses here are pre-allowed for it.
  */
 const SETTINGS = {
   claude: { defaultMode: 'acceptEdits' },
-  permissions: { alwaysAllowed: ['mcp__oide__artifacts_create', 'mcp__oide__artifact_agent_start', 'mcp__oide__ui_open'] },
   orchestrator: { enabled: true, presentation: 'drive', driveSpeed: 'fast', confirmSeconds: 3 },
 };
 

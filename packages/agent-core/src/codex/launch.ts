@@ -1,7 +1,7 @@
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { CODEX_DEFAULT_MODEL, type AgentSpec } from '@oide/protocol';
-import { allowListEnv, artifactContract, artifactRefOpts, cliCommand, gateAwareTechniques, LaunchError, oideContract, orchestratorPrompt, reviewerContract, shellSplit, type ExtensionToolRef, type LaunchContext, type LaunchPlan } from '../args.js';
+import { allowListEnv, artifactContract, artifactRefOpts, cliCommand, gateAwareTechniques, LaunchError, oideContract, ORCHESTRATOR_EVERYDAY_TOOLS, orchestratorPrompt, reviewerContract, shellSplit, type ExtensionToolRef, type LaunchContext, type LaunchPlan } from '../args.js';
 import { claudeOideTool, describeContext, textMessage, type OideToolName } from '../messages.js';
 import type { AcpMcpServer } from '../ports.js';
 import { askRuleCovers } from '../args.js';
@@ -243,7 +243,8 @@ export function buildCodexLaunch(spec: AgentSpec, ctx: LaunchContext & { acpServ
   const toolName = (t: ExtensionToolRef) => codexMcpToolName(t.server, t.tool);
   // A reviewer: only its own allow list, whatever the project's rules say (no project allow or ask rule applies to it).
   const askRules = reviewer ? [] : [...ext.filter((t) => t.risk === 'ask').map(toolName), ...(ctx.projectRules?.ask ?? [])];
-  const autoAllow = reviewer ? [...CODEX_REVIEWER_ALLOW] : [...OIDE_AUTO_ALLOW, ...ext.filter((t) => t.enabled && t.risk === 'read').map(toolName)].filter((t) => !askRules.some((r) => askRuleCovers(r, t, {})));
+  const everyday = spec.kind === 'orchestrator' ? ORCHESTRATOR_EVERYDAY_TOOLS.map((t) => codexMcpToolName('oide', t)) : [];
+  const autoAllow = reviewer ? [...CODEX_REVIEWER_ALLOW] : [...OIDE_AUTO_ALLOW, ...everyday, ...ext.filter((t) => t.enabled && t.risk === 'read').map(toolName)].filter((t) => !askRules.some((r) => askRuleCovers(r, t, {})));
   const autoDeny = ext.filter((t) => !t.enabled).map(toolName);
   const denyRules = [...(ctx.projectRules?.deny ?? []), ...settings.permissions.alwaysDenied];
   if ((denyRules.length || autoDeny.length) && (bypass || spec.mode === 'auto')) {

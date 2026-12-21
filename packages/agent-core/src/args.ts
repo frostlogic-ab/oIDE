@@ -1,6 +1,6 @@
 import { existsSync, lstatSync, realpathSync, statSync } from 'node:fs';
 import { delimiter, isAbsolute, posix, relative, resolve, win32 } from 'node:path';
-import { DEFAULT_ORCHESTRATOR_SETTINGS, ORCHESTRATOR_LOOKUP_AGENT, type OrchestratorSubagents, GATES_TECHNIQUE_ID, GATES_TECHNIQUE_TEXT, isValidPermissionRule, orchestratorContract, RESEARCH_HANDOFF_TOOL, VIDEO_EXPORT_FINISH_TOOL, VIDEO_EXPORT_PATHS } from '@oide/protocol';
+import { DEFAULT_ORCHESTRATOR_SETTINGS, ORCHESTRATOR_AGENT_TOOLS, ORCHESTRATOR_LOOKUP_AGENT, SET_PRESENTATION_TOOL, UI_OPEN_TOOL, type OrchestratorSubagents, GATES_TECHNIQUE_ID, GATES_TECHNIQUE_TEXT, isValidPermissionRule, orchestratorContract, RESEARCH_HANDOFF_TOOL, VIDEO_EXPORT_FINISH_TOOL, VIDEO_EXPORT_PATHS } from '@oide/protocol';
 import type { AgentProvider, AgentSpec, CliInfo, CustomModel, Effort, MessageAttachment, ModelSlot, ModelStrategy, PermissionMode, Settings, SubagentTier, Technique } from '@oide/protocol';
 import { describeContext, textMessage, type ArtifactResolver, type DesignRulesRef, type StreamJsonUserMessage } from './messages.js';
 
@@ -1219,6 +1219,13 @@ const OIDE_READ_TOOLS = ['mcp__oide__submit_for_review', 'mcp__oide__set_title',
  * `plans_list` reads it (ADR 0059).
  */
 const OIDE_SELF_ASKING_TOOLS = ['mcp__oide__agents_start', 'mcp__oide__prompts_list', 'mcp__oide__prompt_answer', 'mcp__oide__oide_commands', 'mcp__oide__oide_invoke', 'mcp__oide__oide_guide', 'mcp__oide__project_status', 'mcp__oide__plan_update', 'mcp__oide__plans_list'];
+/**
+ * The orchestrator's everyday oIDE tools (bare names, shared by the three CLIs' launches), pre-allowed for
+ * `kind: 'orchestrator'` only: each does nothing its pre-allowed `oide_invoke` cannot do without a countdown, so a
+ * prompt would add no protection. `board_update` and `artifacts_write` are left out on purpose: they can delete
+ * content with no countdown, so they still ask.
+ */
+export const ORCHESTRATOR_EVERYDAY_TOOLS: readonly string[] = [UI_OPEN_TOOL, SET_PRESENTATION_TOOL, ORCHESTRATOR_AGENT_TOOLS.read, ORCHESTRATOR_AGENT_TOOLS.send, ORCHESTRATOR_AGENT_TOOLS.start, 'artifacts_create'];
 
 /**
  * Files that configure the agent itself (SEC-12): oIDE's `.oide/` (permissions, setup, extensions),
@@ -1488,6 +1495,7 @@ export function buildLaunch(spec: AgentSpec, ctx: LaunchContext): LaunchPlan {
         ...(videoExport ? [`mcp__oide__${VIDEO_EXPORT_FINISH_TOOL}`] : OIDE_SELF_ASKING_TOOLS),
         // A research agent's hand-over asks the person itself, in every mode (ADR 0056), like agents_start.
         ...(research ? [RESEARCH_HANDOFF_TOOL] : []),
+        ...(orchestrator ? ORCHESTRATOR_EVERYDAY_TOOLS.map((t) => `mcp__oide__${t}`) : []),
       ]).filter((r) => !askTools.has(r));
   const deny = uniq([...(reviewer ? REVIEWER_DISALLOWED_TOOLS : planner ? PLANNER_DISALLOWED_TOOLS : []), ...(triage ? TRIAGE_DISALLOWED_TOOLS : []), ...(videoExport ? VIDEO_EXPORT_DENIED_OIDE_TOOLS : []), ...(ctx.projectRules?.deny ?? []), ...settings.permissions.alwaysDenied, ...ext.filter((t) => !t.enabled).map(toolName)]);
   if (reviewer) {

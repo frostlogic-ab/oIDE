@@ -182,6 +182,27 @@ describe('buildCodexLaunch for a reviewer (cross-vendor review, ADR 0034)', () =
   });
 });
 
+describe('the orchestrator’s everyday oIDE tools', () => {
+  const EVERYDAY = ['ui_open', 'set_presentation', 'agent_read', 'agent_send', 'artifact_agent_start', 'artifacts_create'].map((t) => `mcp__oide__${t}`);
+  const orch = () => spec({ kind: 'orchestrator', workIn: 'artifact-folder' });
+
+  it('are answered without a prompt for the orchestrator only; board_update and artifacts_write still ask', () => {
+    const { autoAllow } = buildCodexLaunch(orch(), ctx()).codex;
+    expect(autoAllow).toEqual(expect.arrayContaining(EVERYDAY));
+    expect(autoAllow).not.toContain('mcp__oide__board_update');
+    expect(autoAllow).not.toContain('mcp__oide__artifacts_write');
+    const ordinary = buildCodexLaunch(spec(), ctx()).codex.autoAllow;
+    for (const t of EVERYDAY) expect(ordinary).not.toContain(t);
+  });
+
+  it('a deny rule reaches the driver, which checks it first, and an ask rule keeps the tool asking', () => {
+    const plan = buildCodexLaunch(orch(), { ...ctx(), projectRules: { allow: [], ask: ['mcp__oide__agent_send'], deny: ['mcp__oide__ui_open'] } });
+    expect(plan.codex.denyRules).toContain('mcp__oide__ui_open');
+    expect(plan.codex.autoAllow).not.toContain('mcp__oide__agent_send');
+    expect(plan.codex.autoAllow).toContain('mcp__oide__agent_read');
+  });
+});
+
 describe('detecting Codex (replayed real CLI output)', () => {
   it('reads the version, the models Codex lists and that it is signed in', async () => {
     const info = await detectCodex(REPLAY);
