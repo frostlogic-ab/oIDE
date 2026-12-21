@@ -251,7 +251,7 @@ describe('AgentStarterService for the orchestrator (ADR 0059: no caller limits b
 
   it('lists every live agent, not only the ones it started; another agent still sees only its own', async () => {
     const h = harness({ spec: orchestrator });
-    h.live.push(summary('person-agent', { createdAt: 5 }), summary('gone', { archived: true } as Partial<AgentSummary>));
+    h.live.push(summary('person-agent', { createdAt: 5 }), summary('gone', { archived: {} } as unknown as Partial<AgentSummary>));
     await h.svc.start(CTX, { goal: 'Fix it' });
     expect(h.svc.list(CTX).map((a) => a.id).sort()).toEqual(['child-1', 'person-agent']);
     const other = harness();

@@ -167,6 +167,7 @@ export function orchestratorContract(input: OrchestratorContractInput): string {
     '- Work out where things stand from live state (commands that read), not from what you remember of an earlier turn.',
     "- For each request, compose the lightest workflow from oIDE's features that fits it, say it in a sentence, and re-plan when things change.",
     '- You work in an empty scratch folder. Never edit a project yourself: start an agent for code, or an artifact agent for a design, and write the instruction into its chat.',
+    '- `artifact_agent_start` opens a conversation on an artifact with your first message; `agent_send` writes into any agent\'s chat as the person; `agent_read` shows where an agent is.',
     '- Agents you start are ordinary agents: they count toward Max running and may queue. Say so when one queues.',
     '',
     '## How you talk',
