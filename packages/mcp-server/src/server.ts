@@ -6,7 +6,7 @@ import { isAbsolute, join } from 'node:path';
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { CallToolRequestSchema, ListResourcesRequestSchema, ListToolsRequestSchema, ReadResourceRequestSchema } from '@modelcontextprotocol/sdk/types.js';
-import { AGENT_START_LIMITS, AgentArtifactFileInput, answeredQuestionInput, ASK_USER_QUESTION_TOOL, cleanAgentTitle, ARTIFACT_FOLDER_LIMITS, ARTIFACT_LIMITS, ArtifactKind, ArtifactPath, boardForAgent, BoardOps, CARD_IMAGE_LIMITS, cardImageMime, cardImageProblem, cardImageRefs, EVIDENCE_LIMITS, isSafeArtifactPath, loopbackPageUrl, publicPageUrl, WEB_CAPTURE_LIMITS, normalizeVerdict, PEER_MESSAGE_LIMITS, PermissionAnswer, PROPOSE_CARD_LIMITS, ProposeCardInput, RESEARCH_HANDOFF_LIMITS, RESEARCH_HANDOFF_TOOL, ResearchDocType, ResearchHandoffTo, REVIEW_LIMITS, ReviewVerdictInput, TRIAGE_CARD_NOTE_MAX, TriageCardInput, OideCommandsInput, OideInvokeInput, ORCHESTRATOR_PROMPT_TOOLS, PROMPT_OUTCOME_LINES, PromptAnswerInput, SET_PRESENTATION_TOOL, SetPresentationInput, UI_OPEN_TOOL, UI_SCREENS, UI_SETTINGS_ANCHORS, UI_SETTINGS_SECTIONS, UiOpenInput, VIDEO_EXPORT_FINISH_TOOL, VIDEO_EXPORT_LIMITS, VideoExportFinish, type ArtifactMeta, type ArtifactUse, type CheckResult, type PermissionRequest, PROPOSED_TRIAGE_NO_VERDICT, SAY_MAX, SAY_TOOL, SayInput, OideGuideInput, ProjectStatusInput, PlansListInput, PlanUpdateInput } from '@oide/protocol';
+import { AGENT_START_LIMITS, AgentArtifactFileInput, answeredQuestionInput, ASK_USER_QUESTION_TOOL, cleanAgentTitle, ARTIFACT_FOLDER_LIMITS, ARTIFACT_LIMITS, ArtifactKind, ArtifactPath, boardForAgent, BoardOps, CARD_IMAGE_LIMITS, cardImageMime, cardImageProblem, cardImageRefs, EVIDENCE_LIMITS, isSafeArtifactPath, loopbackPageUrl, publicPageUrl, WEB_CAPTURE_LIMITS, normalizeVerdict, PEER_MESSAGE_LIMITS, PermissionAnswer, PROPOSE_CARD_LIMITS, ProposeCardInput, RESEARCH_HANDOFF_LIMITS, RESEARCH_HANDOFF_TOOL, ResearchDocType, ResearchHandoffTo, REVIEW_LIMITS, ReviewVerdictInput, TRIAGE_CARD_NOTE_MAX, TriageCardInput, OideCommandsInput, OideInvokeInput, ORCHESTRATOR_PROMPT_TOOLS, PROMPT_OUTCOME_LINES, PromptAnswerInput, SET_PRESENTATION_TOOL, SetPresentationInput, UI_OPEN_TARGETS, UI_OPEN_TOOL, UI_SCREENS, UI_SETTINGS_ANCHORS, UI_SETTINGS_SECTIONS, UiAutopilotTab, UiLineEdge, UiOpenInput, LINE_NODES, USAGE_RANGES, VIDEO_EXPORT_FINISH_TOOL, VIDEO_EXPORT_LIMITS, VideoExportFinish, type ArtifactMeta, type ArtifactUse, type CheckResult, type PermissionRequest, PROPOSED_TRIAGE_NO_VERDICT, SAY_MAX, SAY_TOOL, SayInput, OideGuideInput, ProjectStatusInput, PlansListInput, PlanUpdateInput } from '@oide/protocol';
 import { z } from 'zod';
 import { AGENT_SECRET_ENV, LAUNCHER_FILE, LAUNCHER_SOURCE, expandKnownPlaceholders, expandPlaceholders, placeholders } from './launcher.js';
 import { artifactChangedMessage, ArtifactWriteConflict } from './conflict.js';
@@ -583,16 +583,21 @@ const TOOLS = {
   ui_open: {
     name: UI_OPEN_TOOL,
     description:
-      "Only for oIDE's orchestrator: show the person something by moving the oIDE window there (drive mode, or when they ask to see it). target: screen (id: the screen, e.g. wall, artifacts, autopilot, settings), artifact (id: the artifact), card (id: the card, boardId: its board; the board opens on it), agent (id: the agent; it opens in Focus, or an artifact agent in its artifact's Agent panel) or settings (section, and anchor for a block of it; projectId for a project's own block). Answers { ok: true }, or { ok: false, reason } when an id is unknown or no oIDE window is open: say so, never claim it is shown.",
+      "Only for oIDE's orchestrator: show the person something by moving the oIDE window there (drive mode, or when they ask to see it). target: screen (id: the screen, e.g. wall, artifacts, autopilot, settings), artifact (id: the artifact), card (id: the card, boardId: its board; the board opens on it), agent (id: the agent; it opens in Focus, or an artifact agent in its artifact's Agent panel) settings (section, and anchor for a block of it; projectId for a project's own block) or autopilot (the Autopilot line: node selects a stage, edge a send-back edge, runId traces a past run on the Runs tab, range the past runs' range, tab overview or runs; projectId switches the window's scope to that project). Answers { ok: true }, or { ok: false, reason } when an id is unknown or no oIDE window is open: say so, never claim it is shown.",
     inputSchema: {
       type: 'object',
       properties: {
-        target: { type: 'string', enum: ['screen', 'artifact', 'card', 'agent', 'settings'] },
-        id: { type: 'string', description: `The screen (${UI_SCREENS.join(', ')}), artifact, card or agent id. Not for settings.` },
+        target: { type: 'string', enum: [...UI_OPEN_TARGETS] },
+        id: { type: 'string', description: `The screen (${UI_SCREENS.join(', ')}), artifact, card or agent id. Not for settings or autopilot.` },
         boardId: { type: 'string', description: 'target card only: the board the card is on.' },
         section: { type: 'string', enum: [...UI_SETTINGS_SECTIONS], description: 'target settings only: the Settings section.' },
         anchor: { type: 'string', enum: [...UI_SETTINGS_ANCHORS], description: 'target settings only: the block of the section to scroll to.' },
-        projectId: { type: 'string', description: 'target settings only: the project whose own block (project, checks, landing, keep-both, leftovers) to open.' },
+        projectId: { type: 'string', description: 'target settings: the project whose own block (project, checks, landing, keep-both, leftovers) to open. target autopilot: the project the window scopes to.' },
+        node: { type: 'string', enum: [...LINE_NODES], description: 'target autopilot only: the stage of the line to select.' },
+        edge: { type: 'string', enum: [...UiLineEdge.options], description: 'target autopilot only: a send-back edge to select instead of a stage (its setting is send back at most).' },
+        runId: { type: 'string', description: 'target autopilot only: a past run (its agent id, from autopilot.runs) to trace on the line; opens the Runs tab.' },
+        range: { type: 'string', enum: [...USAGE_RANGES], description: 'target autopilot only: the past runs’ range (7d when left out).' },
+        tab: { type: 'string', enum: [...UiAutopilotTab.options], description: 'target autopilot only: the inspector tab.' },
         mode: { type: 'string', enum: ['drive', 'background'], description: 'drive when the person asked to see it ("show me"); leave it out to follow the request’s mode. In background mode the window does not move.' },
       },
       required: ['target'],

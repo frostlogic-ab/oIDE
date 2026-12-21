@@ -7,13 +7,10 @@ import { z } from 'zod';
 import { AGENT_PROVIDER_LABELS, budgetHours, budgetTokens, isOverBudget, type AgentProvider, type AgentSummary } from './agent.js';
 import { landingModeOf, reviewerCandidates, type ReviewerCli, type Settings } from './settings.js';
 
-/**
- * The stages, in the order the line draws them. `checks` and `review` are the verification gate (one Gate group);
- * `verified` is a milestone; `closed` is discarded, or archived without a merge.
- */
-export const LINE_NODES = ['approved', 'dispatch', 'setup', 'build', 'checks', 'review', 'needs_you', 'verified', 'landing', 'shipped', 'closed'] as const;
-export const LineNode = z.enum(LINE_NODES);
-export type LineNode = z.infer<typeof LineNode>;
+import { LineNode } from './line-nodes.js';
+
+/** The stages (`line-nodes.ts`, kept apart for `ui-open.ts`). */
+export { LINE_NODES, LineNode } from './line-nodes.js';
 
 /**
  * What the Autopilot screen's inspector edits (wiki screen-autopilot.md › Changing the line), for the
@@ -103,7 +100,8 @@ export const LINE_EDGES: readonly LineEdgeDef[] = [
   edge('landing', 'closed', 'close'),
 ];
 
-const TITLES: Record<LineNode, string> = {
+/** Each stage's title, as the line draws it. */
+export const LINE_NODE_TITLES: Readonly<Record<LineNode, string>> = {
   approved: 'Approved',
   dispatch: 'Dispatch',
   setup: 'Setup',
@@ -171,7 +169,7 @@ export function lineGraph(settings: Settings, opts: LineGraphOptions = {}): Line
   const landing = opts.projectId ? landingModeOf(settings, opts.projectId) : undefined;
   const landedBy = landing === 'manual' ? 'You' : 'oIDE';
 
-  const node = (id: LineNode, runBy: string, chips: string[] = [], off = false): LineGraphNode => ({ id, title: TITLES[id], runBy, chips, ...(off ? { off: true as const } : {}) });
+  const node = (id: LineNode, runBy: string, chips: string[] = [], off = false): LineGraphNode => ({ id, title: LINE_NODE_TITLES[id], runBy, chips, ...(off ? { off: true as const } : {}) });
   const nodes: LineGraphNode[] = [
     node('approved', 'You'),
     node('dispatch', 'Autopilot', [
@@ -248,4 +246,171 @@ export function lineNodeOf(summary: AgentSummary): LineNode | undefined {
   }
   if (a.status === 'error' || a.status === 'ready-for-review') return 'needs_you';
   return undefined;
+}
+
+/** The send-back edge a send-back setting selects (the same limit holds for every send-back from the gate). */
+export const LINE_SEND_BACK_EDGE = 'checks-build';
+
+/**
+ * A setting the Autopilot inspector shows, by its settings path (wiki screen-autopilot.md › Changing the line): the
+ * stage (or the send-back edge) whose inspector holds its row, and a short label for the orchestrator's transcript
+ * ("reviewer", "send back at most"). `perProject`: the path goes on with a project id (`agents.landing.mode.<project>`),
+ * and the row shows only with that project in the screen's scope. `percent`: a 0–1 fraction shown as a percentage.
+ */
+export interface LineSettingDef {
+  path: string;
+  node?: LineNode;
+  edge?: typeof LINE_SEND_BACK_EDGE;
+  label: string;
+  perProject?: true;
+  percent?: true;
+  /** The row that holds it, when another path's row does (`agents.autopilot.pick` is on the pool's row). */
+  row?: string;
+}
+
+const def = (
+  path: string,
+  at: LineNode | 'send_back',
+  label: string,
+  more: Partial<Pick<LineSettingDef, 'perProject' | 'percent' | 'row'>> = {},
+): LineSettingDef => ({
+  path,
+  ...(at === 'send_back' ? { edge: LINE_SEND_BACK_EDGE } : { node: at }),
+  label,
+  ...more,
+});
+
+/** Every setting the inspector shows, as `LineSettings` and `ProjectSettings` draw them (a test keeps them equal). */
+export const LINE_SETTING_DEFS: readonly LineSettingDef[] = [
+  def('agents.autopilot.usageCeiling', 'dispatch', 'usage ceiling', { percent: true }),
+  def('agents.autopilot.startsPerDay', 'dispatch', 'starts per day'),
+  def('agents.autopilot.reviewWip', 'dispatch', 'review limit'),
+  def('agents.autopilot.gateReserve', 'dispatch', 'gate reserve'),
+  def('agents.autopilot.holdWhileMainFails', 'dispatch', 'hold while main fails'),
+  def('agents.autopilot.triage', 'dispatch', 'triage'),
+  def('agents.autopilot.pool', 'dispatch', 'accounts Autopilot uses'),
+  def('agents.autopilot.pick', 'dispatch', 'how Autopilot picks an account', {
+    row: 'agents.autopilot.pool',
+  }),
+  def('spawn.defaultProvider', 'build', 'agent CLI'),
+  def('agents.autopilot.maxTokens', 'build', 'tokens per card'),
+  def('agents.autopilot.maxHours', 'build', 'working time'),
+  def('agents.autopilot.budgetHandStarted', 'build', 'budget for hand-started agents'),
+  def('agents.verification.checks', 'checks', 'checks'),
+  def('agents.verification.rerunFailedChecks', 'checks', 're-run failed checks'),
+  def('agents.verification.rerunOnlyFailed', 'checks', 're-run only the failed ones'),
+  def('agents.verification.reviewer', 'review', 'reviewer'),
+  def('agents.verification.reviewWhileChecking', 'review', 'review while checking'),
+  def('agents.verification.reviewerCli', 'review', 'reviewer CLI'),
+  def('agents.verification.reviewerOrder', 'review', 'reviewer order'),
+  def('agents.verification.maxRounds', 'send_back', 'send back at most'),
+  def('agents.landing.keepCurrent', 'landing', 'keep current with main'),
+  def('agents.autoFixPrs', 'landing', 'fix pull requests on their own'),
+  // Needs you's project part shows the paths that always need a person (yours and the project's).
+  def('permissions.humanPaths', 'needs_you', 'paths that need a person'),
+  // A project's own: with that project in the screen's scope.
+  def('agents.worktrees.pool', 'setup', 'ready worktrees', { perProject: true }),
+  def('agents.verification.gateBatch', 'checks', 'gate batch', { perProject: true }),
+  def('agents.landing.mode', 'landing', 'how work lands', { perProject: true }),
+  def('agents.landing.localMerge', 'landing', 'push main', { perProject: true }),
+  def('agents.landing.batch', 'landing', 'changes checked together', { perProject: true }),
+  def('agents.landing.autoMerge', 'landing', 'forge auto-merge', { perProject: true }),
+  def('agents.landing.keepBoth', 'landing', 'keep both sides', { perProject: true }),
+  def('agents.autopilot.fixMain', 'landing', 'fix main on its own', { perProject: true }),
+];
+
+/** Where a setting's row is on the line: the stage or edge to select, the row's `data-setting`, and the project to scope to. */
+export interface LineSettingStage {
+  /** The stage whose inspector holds the row; absent for the send-back edge. */
+  node?: LineNode;
+  /** The send-back edge, for `agents.verification.maxRounds`. */
+  edge?: typeof LINE_SEND_BACK_EDGE;
+  /** The row's `data-setting`: the setting's path, with the project for a project's own (`agents.landing.mode.p1`). */
+  setting: string;
+  /** For a project's own setting: the project the screen's scope switches to. */
+  projectId?: string;
+  def: LineSettingDef;
+}
+
+/**
+ * The stage of the Autopilot line whose inspector shows the setting at `path` (a settings path, dot-separated, such as
+ * `agents.verification.reviewer`, or a path inside one: `agents.autoFixPrs.prs`, `agents.landing.mode.p1`), or
+ * undefined for a setting the inspector does not show (`ui.accent`). Drive mode routes a `settings.update` there.
+ */
+export function lineStageOfSetting(path: string): LineSettingStage | undefined {
+  const parts = path.split('.');
+  if (parts.some((p) => p.length === 0)) return undefined;
+  // The longest known path the given one is, or is inside of (on whole segments).
+  let best: LineSettingDef | undefined;
+  for (const d of LINE_SETTING_DEFS) {
+    const own = d.path.split('.');
+    if (
+      own.length <= parts.length &&
+      own.every((p, i) => parts[i] === p) &&
+      (!best || own.length > best.path.split('.').length)
+    )
+      best = d;
+  }
+  if (!best) return undefined;
+  const depth = best.path.split('.').length;
+  const at = best.node ? { node: best.node } : { edge: best.edge! };
+  if (best.perProject) {
+    const projectId = parts[depth];
+    if (!projectId || projectId.length > 128) return undefined;
+    return { ...at, setting: `${best.row ?? best.path}.${projectId}`, projectId, def: best };
+  }
+  return { ...at, setting: best.row ?? best.path, def: best };
+}
+
+/** Every leaf path of a settings patch (`{ agents: { verification: { maxRounds: 2 } } }` → `agents.verification.maxRounds`), with its value; arrays are leaves. */
+export function settingsPatchLeaves(
+  patch: unknown,
+  prefix = '',
+  depth = 0,
+): Array<{ path: string; value: unknown }> {
+  const isObj = (v: unknown): v is Record<string, unknown> =>
+    !!v && typeof v === 'object' && !Array.isArray(v);
+  if (!isObj(patch) || depth > 8) return prefix ? [{ path: prefix, value: patch }] : [];
+  const keys = Object.keys(patch);
+  if (keys.length === 0) return prefix ? [{ path: prefix, value: patch }] : [];
+  return keys.flatMap((k) => settingsPatchLeaves(patch[k], prefix ? `${prefix}.${k}` : k, depth + 1));
+}
+
+/**
+ * The one place on the line a settings patch changes: every setting it touches is one the inspector shows, all on the
+ * same stage (or the send-back edge) and for the same project. The first changed row's `setting` is the one to pulse.
+ * Undefined for an empty patch, a setting the inspector does not show (`ui.accent`), or settings on several stages.
+ */
+export function lineStageOfPatch(patch: unknown): LineSettingStage | undefined {
+  const stages = settingsPatchLeaves(patch).map((l) => lineStageOfSetting(l.path));
+  const first = stages[0];
+  if (!first || stages.some((s) => !s || s.node !== first.node || s.edge !== first.edge || s.projectId !== first.projectId)) return undefined;
+  return first;
+}
+
+/** A changed value in a few words, for the orchestrator's transcript: on / off, a percentage, a number or a choice. */
+function settingValueText(d: LineSettingDef, value: unknown): string | undefined {
+  if (typeof value === 'boolean') return value ? 'on' : 'off';
+  if (typeof value === 'number' && Number.isFinite(value)) return d.percent ? `${Math.round(value * 100)}%` : String(value);
+  if (typeof value === 'string' && value.length <= 40) return value.replace(/_/g, ' ');
+  return undefined;
+}
+
+/**
+ * A settings patch that changes only the Autopilot line's settings on one stage, in words: the stage ("Review", "Send
+ * back") and what changed ("reviewer on"). The orchestrator's transcript says "Changed Review on the Autopilot line:
+ * reviewer on". Undefined for any other patch.
+ */
+export function lineSettingsChangeText(patch: unknown): { stage: LineSettingStage; title: string; what: string } | undefined {
+  const leaves = settingsPatchLeaves(patch);
+  const first = lineStageOfPatch(patch);
+  if (!first) return undefined;
+  const parts: string[] = [];
+  leaves.forEach((l) => {
+    const d = lineStageOfSetting(l.path)!.def;
+    const v = settingValueText(d, l.value);
+    const text = v ? `${d.label} ${v}` : d.label;
+    if (!parts.some((p) => p.startsWith(d.label))) parts.push(text);
+  });
+  return { stage: first, title: first.node ? LINE_NODE_TITLES[first.node] : 'Send back', what: parts.join(', ') };
 }

@@ -27,6 +27,7 @@ export function ProjectReadyWorktrees({ project, settings, onSaved }: { project:
   };
   return (
     <Row
+      setting={`agents.worktrees.pool.${project.id}`}
       title="Keep up to N ready worktrees"
       desc={
         <>

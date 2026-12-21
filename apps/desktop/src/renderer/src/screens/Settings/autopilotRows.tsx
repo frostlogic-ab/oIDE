@@ -43,6 +43,7 @@ export function useCliFound(): Record<AgentProvider, boolean> {
  * `validate` returns an error message or undefined.
  */
 export function NumberSetting({
+  setting,
   title,
   desc,
   value,
@@ -52,6 +53,8 @@ export function NumberSetting({
   min,
   max,
 }: {
+  /** The row's `data-setting`: its settings path (drive mode pulses it). */
+  setting?: string;
   title: string;
   desc: string;
   value: number;
@@ -77,7 +80,7 @@ export function NumberSetting({
   };
 
   return (
-    <Row title={title} desc={desc} error={error}>
+    <Row setting={setting} title={title} desc={desc} error={error}>
       {({ titleId, descId, errorId }) => (
         <span className="flex items-center gap-2">
           <input
@@ -100,9 +103,9 @@ export function NumberSetting({
 }
 
 /** A switch row. */
-function ToggleSetting({ title, desc, checked, disabled, alsoDescribedBy, onChange }: { title: string; desc: string; checked: boolean; disabled?: boolean; alsoDescribedBy?: string; onChange: (on: boolean) => void }) {
+function ToggleSetting({ setting, title, desc, checked, disabled, alsoDescribedBy, onChange }: { setting?: string; title: string; desc: string; checked: boolean; disabled?: boolean; alsoDescribedBy?: string; onChange: (on: boolean) => void }) {
   return (
-    <Row title={title} desc={desc}>
+    <Row setting={setting} title={title} desc={desc}>
       {({ titleId, descId }) => <Toggle aria-labelledby={titleId} aria-describedby={describedBy(descId, alsoDescribedBy)} checked={checked} disabled={disabled} onChange={onChange} />}
     </Row>
   );
@@ -120,7 +123,7 @@ export function AgentCliSetting({ settings, onSaved }: RowProps) {
     { value: 'codex', label: codexFound ? AGENT_PROVIDER_LABELS.codex : `${AGENT_PROVIDER_LABELS.codex} (not found)` },
   ];
   return (
-    <Row title="Agent CLI for new agents" desc="Which CLI Spawn picks first. You can still choose another one for each agent. Claude Code is used when the chosen CLI is not found.">
+    <Row setting="spawn.defaultProvider" title="Agent CLI for new agents" desc="Which CLI Spawn picks first. You can still choose another one for each agent. Claude Code is used when the chosen CLI is not found.">
       {() => <Pills label="Agent CLI for new agents" options={providers} value={settings.spawn.defaultProvider} onChange={(v) => save({ spawn: { defaultProvider: v } }, onSaved)} />}
     </Row>
   );
@@ -130,7 +133,7 @@ export function AgentCliSetting({ settings, onSaved }: RowProps) {
 export function AutoFixPrsSetting({ settings, onSaved }: RowProps) {
   const fix = settings.agents.autoFixPrs;
   return (
-    <Row
+    <Row setting="agents.autoFixPrs"
       title="Fix pull requests on their own"
       desc="When an agent's open pull request conflicts with its base branch or fails CI, oIDE sends the agent the problem and pushes its fix to the PR once it submits. At most 3 tries in a row per PR."
     >
@@ -159,7 +162,7 @@ export function AutoFixPrsSetting({ settings, onSaved }: RowProps) {
  */
 export function KeepCurrentSetting({ settings, onSaved }: RowProps) {
   return (
-    <ToggleSetting
+    <ToggleSetting setting="agents.landing.keepCurrent"
       title="Keep waiting branches current with main"
       desc="After each background fetch, oIDE merges main (origin's, for a pull request) into the branch of every agent that waits for review, is Verified or has a pull request open, when the merge is clean. Then the checks run again, and a pull request branch is pushed only once it is Verified again. A conflict changes nothing: the agent shows Conflicts with main and Review offers Ask to resolve. Never a rebase or force-push, never while the agent works, never in an untrusted project. In a project where work lands with Merge into main, a clean merge is left to the merge queue, which merges main in and checks it once when the work lands: no checks run again here; conflicts still go to the agent at once."
       checked={settings.agents.landing.keepCurrent}
@@ -172,7 +175,7 @@ export function KeepCurrentSetting({ settings, onSaved }: RowProps) {
 
 export function RunChecksSetting({ settings, onSaved, alsoDescribedBy }: RowProps & { alsoDescribedBy?: string }) {
   return (
-    <ToggleSetting
+    <ToggleSetting setting="agents.verification.checks"
       title="Run the project's checks when an agent submits"
       desc="oIDE runs the commands in the project's .oide/checks.json in the agent's worktree and shows the results in Review. Trusted projects only, once you accept the list. You can always run them from Review."
       checked={settings.agents.verification.checks}
@@ -185,7 +188,7 @@ export function RunChecksSetting({ settings, onSaved, alsoDescribedBy }: RowProp
 export function RerunFailedChecksSetting({ settings, onSaved }: RowProps) {
   const v = settings.agents.verification;
   return (
-    <ToggleSetting
+    <ToggleSetting setting="agents.verification.rerunFailedChecks"
       title="Rerun a failed check once"
       desc="Before oIDE sends failed checks back to the agent, it runs those checks once more on the same work. One that passes then is marked Flaky, counts as passed, and nothing is sent. Checks you run from Review never rerun."
       checked={v.rerunFailedChecks}
@@ -198,7 +201,7 @@ export function RerunFailedChecksSetting({ settings, onSaved }: RowProps) {
 export function RerunOnlyFailedSetting({ settings, onSaved }: RowProps) {
   const v = settings.agents.verification;
   return (
-    <ToggleSetting
+    <ToggleSetting setting="agents.verification.rerunOnlyFailed"
       title="After a fix, rerun only the checks that failed"
       desc="When an agent submits again after its checks failed, oIDE runs only the checks that failed; the whole list runs if it merged main. After a review or a conflict round, oIDE runs only what the change since the checks last passed affects: a docs-only change runs only the checks that read docs, and a check that declares related files runs on the changed files only. The others keep their pass. The whole list runs when the checks list, the setup or a lockfile changed (after a review or conflicts, a config file too). The full list always runs before work lands."
       checked={v.rerunOnlyFailed}
@@ -210,7 +213,7 @@ export function RerunOnlyFailedSetting({ settings, onSaved }: RowProps) {
 
 export function ReviewerSetting({ settings, onSaved, alsoDescribedBy }: RowProps & { alsoDescribedBy?: string }) {
   return (
-    <ToggleSetting
+    <ToggleSetting setting="agents.verification.reviewer"
       title="Ask an independent reviewer"
       desc="After the checks, a read-only reviewer agent reads the work and gives a verdict. It uses your plan. The Adversarial review technique does a similar job inside the builder's own session."
       checked={settings.agents.verification.reviewer}
@@ -223,7 +226,7 @@ export function ReviewerSetting({ settings, onSaved, alsoDescribedBy }: RowProps
 export function ReviewWhileCheckingSetting({ settings, onSaved }: RowProps) {
   const v = settings.agents.verification;
   return (
-    <ToggleSetting
+    <ToggleSetting setting="agents.verification.reviewWhileChecking"
       title="Review while the checks wait"
       desc="When a submission's checks wait in the queue or run together with others, the reviewer starts right away instead of after them. Work gets to Verified sooner, but some of your plan goes to reviewing work the checks then send back."
       checked={v.reviewWhileChecking}
@@ -277,7 +280,7 @@ export function ReviewerCliSetting({ settings, onSaved, found }: RowProps & { fo
   const options = reviewerCliOptions({ claudeFound: found.claude, agyFound: found.antigravity, codexFound: found.codex });
   const v = settings.agents.verification;
   return (
-    <Row
+    <Row setting="agents.verification.reviewerCli"
       title="Reviewer"
       desc="Which agent CLI gives the independent review (Review › Request a review, and the reviewer above). When the chosen CLI is not found, signed out or out of quota, the CLI that did the work reviews it, and the verdict says why. A reviewer reads your code with that CLI's vendor."
     >
@@ -315,7 +318,7 @@ export function ReviewerOrderSetting({ settings, onSaved, found }: RowProps & { 
   const order = reviewerOrder(v.reviewerOrder);
   const off = v.reviewerCli !== 'other';
   return (
-    <Row
+    <Row setting="agents.verification.reviewerOrder"
       title="Order to try"
       desc="For Another CLI: oIDE skips the CLI that did the work and asks the first one here that is found, signed in and not out of quota. When none can, the CLI that did the work reviews it, and the verdict says why."
     >
@@ -351,7 +354,7 @@ export function ReviewerOrderSetting({ settings, onSaved, found }: RowProps & { 
 export function MaxRoundsSetting({ settings, onSaved }: RowProps) {
   const rounds = settings.agents.verification.maxRounds;
   return (
-    <Row title="Send back at most" desc="How many times in a row oIDE sends failures back to the agent. Then the work is handed to you.">
+    <Row setting="agents.verification.maxRounds" title="Send back at most" desc="How many times in a row oIDE sends failures back to the agent. Then the work is handed to you.">
       {({ titleId, descId }) => (
         <span className="flex items-center gap-2">
           <select aria-labelledby={titleId} aria-describedby={descId} className={cn(inp, 'w-20')} value={rounds} onChange={(e) => save({ agents: { verification: { maxRounds: Number(e.target.value) } } }, onSaved)}>
@@ -377,7 +380,7 @@ export function MaxRoundsSetting({ settings, onSaved }: RowProps) {
 export function PoolSetting({ settings }: { settings: Settings }) {
   const info = usePoolInfo();
   return (
-    <Row
+    <Row setting="agents.autopilot.pool"
       title="Accounts Autopilot uses"
       desc="Which Claude Code accounts and other agent CLIs Autopilot starts agents on, and how it picks one for each start. Only CLIs oIDE found are listed. The board's Autopilot readiness shows the same choice."
     >
@@ -388,7 +391,7 @@ export function PoolSetting({ settings }: { settings: Settings }) {
 
 export function UsageCeilingSetting({ settings, onSaved }: RowProps) {
   return (
-    <NumberSetting
+    <NumberSetting setting="agents.autopilot.usageCeiling"
       title="Hold starts at plan usage"
       desc="No Autopilot or scheduled start while the plan's tightest usage window is at or above this: your Claude Code plan, or Codex's when agents start on Codex. Antigravity reports no plan usage, so only the other limits apply to it."
       value={Math.round((settings.agents.autopilot?.usageCeiling ?? 0.8) * 100)}
@@ -403,7 +406,7 @@ export function UsageCeilingSetting({ settings, onSaved }: RowProps) {
 
 export function StartsPerDaySetting({ settings, onSaved }: RowProps) {
   return (
-    <NumberSetting
+    <NumberSetting setting="agents.autopilot.startsPerDay"
       title="Starts per board per day"
       desc="At most this many Autopilot starts from one board each day."
       value={settings.agents.autopilot?.startsPerDay ?? 20}
@@ -417,7 +420,7 @@ export function StartsPerDaySetting({ settings, onSaved }: RowProps) {
 
 export function ReviewWipSetting({ settings, onSaved }: RowProps) {
   return (
-    <NumberSetting
+    <NumberSetting setting="agents.autopilot.reviewWip"
       title="Hold starts when agents wait for you"
       desc="No Autopilot start while this many Autopilot agents wait for your review, an answer or a permission."
       value={settings.agents.autopilot?.reviewWip ?? 5}
@@ -432,7 +435,7 @@ export function ReviewWipSetting({ settings, onSaved }: RowProps) {
 
 export function GateReserveSetting({ settings, onSaved }: RowProps) {
   return (
-    <NumberSetting
+    <NumberSetting setting="agents.autopilot.gateReserve"
       title="Keep running slots free for work being verified"
       desc="While work waits for its checks with the reviewer on, Autopilot keeps this many running slots free, so the reviewer or the agent's fix starts at once instead of waiting behind a new card. Only with Max running 3 or more; 0 turns it off. A busy board runs one agent fewer: raise Max running by one to keep the same number."
       value={settings.agents.autopilot?.gateReserve ?? 1}
@@ -447,7 +450,7 @@ export function GateReserveSetting({ settings, onSaved }: RowProps) {
 
 export function HoldWhileMainFailsSetting({ settings, onSaved }: RowProps) {
   return (
-    <ToggleSetting
+    <ToggleSetting setting="agents.autopilot.holdWhileMainFails"
       title="Hold starts while main fails a check"
       desc="When the verification gate finds that one of the project's checks fails on main too, Autopilot starts no new agent for that project until it passes there again. A new agent would start from a broken base."
       checked={settings.agents.autopilot?.holdWhileMainFails ?? true}
@@ -459,7 +462,7 @@ export function HoldWhileMainFailsSetting({ settings, onSaved }: RowProps) {
 /** Triage before dispatch (ADR 0057, `agents.autopilot.triage`): the board's triage agent checks approved cards first. */
 export function TriageSetting({ settings, onSaved }: RowProps) {
   return (
-    <ToggleSetting
+    <ToggleSetting setting="agents.autopilot.triage"
       title="Triage approved cards before an agent starts them"
       desc="The board's triage agent checks each approved card in the board's chat (paths, criteria, blockers) and marks it ready or sends it back to you; its edits keep your approval, and the card shows what it changed."
       checked={settings.agents.autopilot?.triage ?? true}
@@ -470,7 +473,7 @@ export function TriageSetting({ settings, onSaved }: RowProps) {
 
 export function TokensPerCardSetting({ settings, onSaved }: RowProps) {
   return (
-    <NumberSetting
+    <NumberSetting setting="agents.autopilot.maxTokens"
       title="Tokens per card"
       desc="The builder's and its reviewers' input, output and cache-write tokens (cache reads are not counted), in thousands."
       value={Math.round((settings.agents.autopilot?.maxTokens ?? 2_000_000) / 1000)}
@@ -485,7 +488,7 @@ export function TokensPerCardSetting({ settings, onSaved }: RowProps) {
 
 export function WorkingTimeSetting({ settings, onSaved }: RowProps) {
   return (
-    <NumberSetting
+    <NumberSetting setting="agents.autopilot.maxHours"
       title="Working time per card"
       desc="Time the builder and its reviewers spend running turns. Waiting for you or for a slot does not count."
       value={Math.max(1, Math.round(settings.agents.autopilot?.maxHours ?? 3))}
@@ -500,7 +503,7 @@ export function WorkingTimeSetting({ settings, onSaved }: RowProps) {
 
 export function BudgetHandStartedSetting({ settings, onSaved }: RowProps) {
   return (
-    <ToggleSetting
+    <ToggleSetting setting="agents.autopilot.budgetHandStarted"
       title="Budget agents you start by hand too"
       desc="Off: only agents started by Autopilot or a schedule have a budget per card. On: agents you start from Spawn get the same one."
       checked={settings.agents.autopilot?.budgetHandStarted ?? false}

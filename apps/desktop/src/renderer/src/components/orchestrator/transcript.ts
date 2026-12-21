@@ -7,7 +7,7 @@
  * `oide_commands` or `artifacts.list` are left out). Lines oIDE wrote itself (its hello, the restart note, notices)
  * are not the person's and are left out too.
  */
-import { ORCHESTRATOR_HELLO, ORCHESTRATOR_RESTART_NOTE, UiOpenInput, type AgentEvent, type UiOpenRequest } from '@oide/protocol';
+import { autopilotRequestOf, LINE_NODE_TITLES, lineSettingsChangeText, ORCHESTRATOR_HELLO, ORCHESTRATOR_RESTART_NOTE, UiOpenInput, type AgentEvent, type UiOpenRequest } from '@oide/protocol';
 
 export type TranscriptLine =
   | { key: string; kind: 'person'; text: string }
@@ -126,6 +126,12 @@ function uiOpenLine(input: unknown, titles: Map<string, string>): Described {
         name: 'Settings',
         open: { to: 'settings', ...(t.section ? { section: t.section } : {}), ...(t.anchor ? { anchor: t.anchor } : {}), ...(t.projectId ? { projectId: t.projectId } : {}) },
       };
+    case 'autopilot': {
+      const open = autopilotRequestOf(t);
+      if (t.runId) return { kind: 'action', verb: 'Opened', name: titles.get(t.runId) ?? 'a run', rest: 'on the Autopilot line', open };
+      const stage = t.node ? LINE_NODE_TITLES[t.node] : t.edge ? 'Send back' : undefined;
+      return stage ? { kind: 'action', verb: 'Opened', name: stage, rest: 'on the Autopilot line', open } : { kind: 'action', verb: 'Opened', name: 'the Autopilot line', open };
+    }
   }
 }
 
@@ -173,7 +179,16 @@ function invokeLine(input: unknown, result: unknown, titles: Map<string, string>
     return { kind: 'action', verb: 'Approved', name: (cardId && titles.get(cardId)) ?? 'a card', open: { to: 'artifact', artifactId: id, ...(cardId ? { cardId } : {}) } };
   }
   if (command === 'artifacts.setPins' && id) return { kind: 'action', verb: 'Commented on', name: titles.get(id) ?? 'an artifact', open: { to: 'artifact', artifactId: id } };
-  if (command === 'settings.update') return { kind: 'action', verb: 'Changed', name: 'Settings', open: { to: 'settings' } };
+  if (command === 'settings.update') {
+    // A change on the Autopilot line names its stage: "Changed Review on the Autopilot line: reviewer on".
+    const line = lineSettingsChangeText(args?.patch);
+    if (line) {
+      const { stage } = line;
+      const open: UiOpenRequest = { to: 'autopilot', ...(stage.node ? { node: stage.node } : { edge: stage.edge! }), ...(stage.projectId ? { projectId: stage.projectId } : {}) };
+      return { kind: 'action', verb: 'Changed', name: line.title, rest: `on the Autopilot line: ${line.what}`, open };
+    }
+    return { kind: 'action', verb: 'Changed', name: 'Settings', open: { to: 'settings' } };
+  }
   if (command === 'git.mergeLocal' && agentId) return { kind: 'action', verb: 'Merged', name: titles.get(agentId) ?? "an agent's work", open: { to: 'agent', agentId } };
   if (command === 'artifacts.create') {
     const id = str(obj(result)?.id);

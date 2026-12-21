@@ -95,7 +95,7 @@ export function ProjectLanding({
   }
   return (
     <>
-      <div className="py-3.5 border-b border-line-6 flex flex-col gap-2.5">
+      <div data-setting={`agents.landing.mode.${project.id}`} className="py-3.5 border-b border-line-6 flex flex-col gap-2.5">
         <span id={`${groupId}-t`} className="font-semibold">
           How work lands
         </span>
@@ -145,12 +145,14 @@ export function ProjectLanding({
       {mode === 'merge_main' && (
         <div className="pl-6">
           <Row
+            setting={`agents.landing.localMerge.${project.id}`}
             title="And push main"
             desc="Land each merge on the remote's main with a plain push, never a force-push. The project folder is not on the way: it fast-forwards when your local changes allow, and your own commits there are never published. A push the remote refuses stops the queue."
           >
             {({ titleId, descId }) => <Toggle aria-labelledby={titleId} aria-describedby={descId} disabled={busy} checked={push} onChange={(v) => void savePush(v)} />}
           </Row>
           <Row
+            setting={`agents.landing.batch.${project.id}`}
             title="Check up to N Verified changes together"
             desc="Waiting changes are merged on top of each other in a worktree of oIDE's own, the checks run once on the result, and all of them land when it passes. When it fails nothing lands, and each goes one at a time, so the one that broke it is found. 1 is always one at a time."
           >

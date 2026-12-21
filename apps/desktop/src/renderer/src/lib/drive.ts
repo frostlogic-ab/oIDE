@@ -32,6 +32,8 @@ export function driveSelector(h: DriveHighlight): string | undefined {
     case 'settings':
       if (h.anchor) return `[id="${attr(settingsAnchorId(h.anchor, h.projectId))}"]`;
       return h.section ? `[data-settings-section="${attr(h.section)}"]` : undefined;
+    case 'setting':
+      return `[data-setting="${attr(h.setting)}"]`;
   }
 }
 

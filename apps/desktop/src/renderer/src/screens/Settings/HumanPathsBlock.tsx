@@ -69,7 +69,9 @@ export function HumanPathsBlock({
       </Rd>
 
       <PatternList title="Built in" patterns={builtIn} />
-      <PatternList title="Your list (all projects)" patterns={global} onChange={saveGlobal} emptyText="No paths of your own yet." />
+      <div data-setting="permissions.humanPaths" className="flex flex-col">
+        <PatternList title="Your list (all projects)" patterns={global} onChange={saveGlobal} emptyText="No paths of your own yet." />
+      </div>
 
       {project && (
         <>

@@ -94,6 +94,7 @@ export function ProjectAutoMerge({
   return (
     <>
       <Row
+      setting={`agents.landing.autoMerge.${project.id}`}
         title="Ask the forge to merge verified pull requests"
         desc="GitHub merges oIDE's pull requests of verified work once its required checks pass."
         info="oIDE asks GitHub to merge a pull request it opened once its latest commit is the verified work and touches no path that always needs a person. GitHub does the merge when its required checks and reviews pass; oIDE never merges by itself. A new unverified commit turns it off again. On this computer only."
