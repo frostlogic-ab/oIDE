@@ -92,7 +92,13 @@ server:
 - **Its subagents** in `--agents` on every strategy, and the contract's delegation lines only when they are offered
   ([below](#its-subagents)).
 - **Six oIDE tools**: `permission_prompt`, `set_title`, `artifacts_list`, `artifacts_read`, `artifacts_write`,
-  `board_read`; the rest are refused on the call ([mcp-server](mcp-server.md)).
+  `board_read`, and `research_handoff` where main offers it ([below](#hand-over-by-the-agent)); the rest are refused
+  on the call ([mcp-server](mcp-server.md)).
+- **`mcp__oide__research_handoff` pre-allowed** in `--allowedTools` for a research launch only: it asks the person
+  itself, in every mode, like `agents_start`. With `LaunchContext.researchHandoff` (the supervisor's
+  `settings.researchHandoff()`, true on the desktop) the contract gains `RESEARCH_HANDOFF_CONTRACT`: when the person
+  asks for the cards, the design or the doc, first make sure Next steps says what is handed over, then call the tool
+  once per thing asked with a self-contained brief; never unasked; afterwards one line on where the work continues.
 
 ### Its subagents
 
@@ -149,6 +155,39 @@ Only its record. No cards, no other artifact, no files of the project, no commit
 The person starts it with the record's buttons, or the research agent does when asked, with oIDE asking the person
 first. The buttons and the tool share the texts above.
 
+### Hand-over by the agent
+
+The person says it in the research chat ("create the cards", "build the design", "write the spec"). The research agent
+never writes cards or another artifact itself (it reads web pages, so its rights stay at its own record); it calls
+`research_handoff { to: 'cards' | 'design' | 'doc', brief, title?, boardId?, docType? }` and oIDE starts the agent that
+does, with the record as context, once the person allows it. The flow is the one of `agents_start` (ADR 0027):
+
+1. **The server** ([mcp-server](mcp-server.md)) lists and accepts the tool only for a research agent, when main
+   passes `research.handoff`; strict input (`brief` 1 to 8000 characters, `title` up to 200 for a design or a doc,
+   `boardId` only for cards, `docType` only for a doc). At most 10 hand-overs per research agent while oIDE runs
+   (`RESEARCH_HANDOFF_LIMITS`).
+2. **`ResearchService.handoffCheck`** resolves without creating anything; a refusal is the agent's error and nobody is
+   asked. The record must be a research agent's own (`recordOf`: the spec's `artifactId`), its project open, and not
+   a repo artifact of an untrusted project. **Cards**: the board is `boardId` (a board of the record's project), else
+   the record's `research.from` when that is a board, else the project's most recently changed board; none: "This
+   project has no kanban board: ask the person to create one." A board at its conversation cap gives the `busy`
+   reason. **A design or doc**: its title is `title`, else the record's title without "Research: " (a doc: "Spec: …",
+   "PRD: …", "ADR: …", "Summary: …").
+3. **oIDE's own prompt**, on the pending-prompt path, in every mode, with no `suggestedRule` (so no Always):
+   `researchHandoffSummary`: "Plan cards on <board> from this research", "Create the design <title> from this
+   research", "Write the doc <title> from this research". Focus names it "wants to hand its research over". A Deny
+   answers "The person declined: do not try another way."; a dropped call, a removed agent or a quit withdraws it.
+4. **`ResearchService.handoff`** (after Allow) checks again and starts on what the person saw. Cards:
+   `ArtifactAgentService.plan({ id, goal: researchPlanGoal + the brief, context: [the record], source: 'research' })`;
+   the planner's own rules stay (cards only into the plan column, a person approves them). A design or doc: the new
+   artifact (the record's project and location, filed in the record's folder), then `ArtifactAgentService.start` with
+   `researchDesignBrief` or `researchDocBrief` and the brief, the record as context, `byAgent: true` (never Bypass);
+   if that agent cannot start, the new artifact is deleted. It answers `{ ok, to, artifactId, agentId, title, next }`
+   ("The planning agent works in <board>'s Agent panel; the person approves its cards.").
+
+It goes through the services in main, not the `artifacts.planBoard` / `artifacts.create` IPC commands, so the button
+path's telemetry never counts it. `core.ts` wires `research.handoff` (`check`, `release`, `start`) to the service.
+
 ## IPC (`artifacts.startResearch`)
 
 Strict input: `{ projectId, question (1 to 8000), title?, location ('app-data' by default), folderId?, from?,
@@ -195,6 +234,15 @@ a source. The research subagents add no event of their own: `agent_finished` alr
 run used; whether a research run delegates can be read from it once main starts research agents.
 
 ## Tests
+
+Hand-over by the agent: `packages/mcp-server/src/server.test.ts` (`research_handoff`: listed only for a research
+agent; an ordinary, artifact, planning or reviewer agent gets an error and main sees nothing; a refused check asks
+nobody; Allow starts, Deny returns the declined message, a dropped call or a quit withdraws the prompt; the 11th is
+refused); `packages/agent-core/src/args.test.ts` (pre-allowed for a research launch only; the contract line only when
+offered); `research.test.ts` below (the board's order, no board, no artifact left behind, the telemetry outcomes); and
+`test/integration/research.test.ts` (fake-claude's `research-handoff` scenario: Allow on cards runs the planning agent
+with the record in its context and the board unchanged; a design lands in the record's folder with a live
+conversation; a Deny creates and starts nothing).
 
 `apps/desktop/src/main/services/research.test.ts`: the checks refuse before anything is created; the record's title,
 skeleton, marker and folder; a failed spawn deletes it; Bypass becomes Auto; a picked model replaces only the lead.
