@@ -154,7 +154,77 @@ export function setRoleOp(board: KanbanBoard, columnId: string, role: BoardRole 
  * When a person approved a card (from `artifacts.boardApprovals`). `by: 'setting'`: oIDE's fixer card for a
  * failing main, approved by Fix main on its own (ADR 0037 amendment 2026-12-07).
  */
-export type CardApproval = { at: number; state: 'approved' | 'changed'; by?: 'person' | 'setting' };
+/**
+ * A queue card's approval as main reports it (`artifacts.boardApprovals`), with Autopilot triage of it (ADR 0057):
+ * when triage last edited or decided, its verdict (unset while pending), its note (plain text from the agent) and the
+ * board version that shows the card as the person approved it.
+ */
+export type CardTriage = { at: number; verdict?: 'ready' | 'needs_person'; note?: string; approvedVersion: number };
+export type CardApproval = { at: number; state: 'approved' | 'changed'; by?: 'person' | 'setting'; triage?: CardTriage };
+
+/**
+ * Where triage stands on a queue card while it gates dispatch (Autopilot on for the board and the setting on):
+ * `pending` (approved, no verdict yet: the Triaging chip), `ready`, `needs_person` (the Needs you chip), or
+ * undefined when triage has nothing to say (not approved, changed since, oIDE's own fixer card, or triage off).
+ */
+export function triageStateOf(a: CardApproval | null | undefined, triageOn: boolean): 'pending' | 'ready' | 'needs_person' | undefined {
+  if (!triageOn || !a || a.state !== 'approved' || a.by === 'setting') return undefined;
+  return a.triage?.verdict ?? 'pending';
+}
+
+/** One line of a line diff: kept, removed (only in the approved version) or added (only now). */
+export type DiffLine = { kind: 'same' | 'removed' | 'added'; text: string };
+
+/** A small line diff (longest common subsequence): enough for a card's description. */
+export function diffLines(before: string, after: string): DiffLine[] {
+  const a = before === '' ? [] : before.split('\n');
+  const b = after === '' ? [] : after.split('\n');
+  // Too long for the table (a card body is at most a few hundred lines): all removed, then all added.
+  if (a.length * b.length > 400_000) return [...a.map((text) => ({ kind: 'removed' as const, text })), ...b.map((text) => ({ kind: 'added' as const, text }))];
+  const n = a.length;
+  const m = b.length;
+  const lcs: number[][] = Array.from({ length: n + 1 }, () => new Array<number>(m + 1).fill(0));
+  for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--) lcs[i]![j] = a[i] === b[j] ? lcs[i + 1]![j + 1]! + 1 : Math.max(lcs[i + 1]![j]!, lcs[i]![j + 1]!);
+  const out: DiffLine[] = [];
+  let i = 0;
+  let j = 0;
+  while (i < n && j < m) {
+    if (a[i] === b[j]) {
+      out.push({ kind: 'same', text: a[i]! });
+      i++;
+      j++;
+    } else if (lcs[i + 1]![j]! >= lcs[i]![j + 1]!) out.push({ kind: 'removed', text: a[i++]! });
+    else out.push({ kind: 'added', text: b[j++]! });
+  }
+  while (i < n) out.push({ kind: 'removed', text: a[i++]! });
+  while (j < m) out.push({ kind: 'added', text: b[j++]! });
+  return out;
+}
+
+/** What triage changed in a card the person approved: its title, description and blockers (by title), when they differ. */
+export interface TriageChanges {
+  title?: { before: string; after: string };
+  body?: DiffLine[];
+  blockers?: { added: string[]; removed: string[] };
+}
+
+/**
+ * The card as the person approved it (`before`, from the board version `approvedVersion`) against the card now:
+ * undefined when the title, body and blockers are the same. Blockers are named by their title on the board now (or
+ * then, for one that is gone), never by id.
+ */
+export function triageChanges(before: { board: KanbanBoard; card: BoardCard }, after: { board: KanbanBoard; card: BoardCard }): TriageChanges | undefined {
+  const out: TriageChanges = {};
+  if (before.card.title !== after.card.title) out.title = { before: before.card.title, after: after.card.title };
+  if (before.card.body !== after.card.body) out.body = diffLines(before.card.body, after.card.body);
+  const was = new Set(before.card.blockedBy ?? []);
+  const now = new Set(after.card.blockedBy ?? []);
+  const name = (id: string) => after.board.cards.find((c) => c.id === id)?.title ?? before.board.cards.find((c) => c.id === id)?.title ?? id;
+  const added = [...now].filter((id) => !was.has(id)).map(name);
+  const removed = [...was].filter((id) => !now.has(id)).map(name);
+  if (added.length || removed.length) out.blockers = { added, removed };
+  return out.title || out.body || out.blockers ? out : undefined;
+}
 
 /**
  * The approvals as main will have them after the user's own batch (shown at once, replaced by main's

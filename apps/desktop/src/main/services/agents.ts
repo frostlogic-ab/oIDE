@@ -347,6 +347,8 @@ export class AgentsService {
   canStartAgents: ((agentId: string) => boolean) | undefined;
   /** `capture_page` is offered (desktop, ADR 0041): set by core.ts. */
   capturePages: (() => boolean) | undefined;
+  /** `research_handoff` is offered to research agents (ADR 0056): set by core.ts. */
+  researchHandoff: (() => boolean) | undefined;
   /** Designs linked on the card an agent builds (ADR 0041 amendment): set by core.ts. */
   linkedDesigns: ((spec: AgentSpec, agentId: string) => Promise<readonly string[]>) | undefined;
   /** Let go of a worktree folder before it is deleted (language servers running in it). */
@@ -855,6 +857,7 @@ export class AgentsService {
       },
       startAgents: (_spec, agentId) => this.canStartAgents?.(agentId) ?? false,
       capturePages: () => this.capturePages?.() ?? false,
+      researchHandoff: () => this.researchHandoff?.() ?? false,
       linkedDesigns: (spec, agentId) => this.linkedDesigns?.(spec, agentId) ?? [],
       // What the verification gate will run on this agent's submit: its prompt leaves those to the gate.
       gateChecks: async (spec, agentId, cwd) => (this.checks ? this.checks.gateChecksAtLaunch(agentId, { projectId: spec.projectId, cwd, workIn: spec.workIn }) : []),

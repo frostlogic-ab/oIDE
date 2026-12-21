@@ -110,6 +110,76 @@ describe('research (main services, fake-claude)', () => {
     await h.call('agents.stop', { agentId: slow!.id }).catch(() => undefined);
   }, 90_000);
 
+  it('hands over when the person allows it: research_handoff starts the planning agent, or a new design and its agent; a Deny starts nothing', async () => {
+    const h = await startHarness({ confirm: 'accept' });
+    open.push(h);
+    dirs.push(h.userData);
+    const repo = makeRepo();
+    dirs.push(repo);
+    h.allowOpen(repo);
+    const p = (await h.call('projects.open', { path: repo }))!;
+    const board = await h.call('artifacts.create', { title: 'Roadmap', kind: 'board', projectId: p.id, location: 'app-data' });
+    const folder = await h.call('artifacts.folderCreate', { name: 'Research' });
+    const { meta: record, agent } = await h.call('artifacts.startResearch', { projectId: p.id, question: 'Should we add SSO?', from: board.id, folderId: folder.id, source: 'board_header' });
+    const idle = () => waitFor(async () => (await live(h, agent.id))?.status === 'ready-for-review', 'research agent idle');
+    await idle();
+    const boardBefore = (await h.services.artifacts.readBoard(board.id)).board;
+    const lastText = async () =>
+      (await h.call('agents.events', { agentId: agent.id, limit: 500 }))
+        .filter((e) => e.type === 'assistant-text')
+        .map((e) => (e as { text: string }).text)
+        .pop() ?? '';
+    /** One turn of the research agent that calls research_handoff, answered as the person. */
+    const handOver = async (args: object, behavior: 'allow' | 'deny') => {
+      await h.call('agents.send', { agentId: agent.id, message: { kind: 'text', text: `Please do it.
+[fake-scenario:research-handoff]
+HANDOFF ${JSON.stringify(args)}` } });
+      const asking = await waitFor(async () => {
+        const s = await live(h, agent.id);
+        return s?.status === 'needs-permission' && s.pendingPermission && s;
+      }, 'the hand-over prompt');
+      const req = asking.pendingPermission!;
+      expect(req).toMatchObject({ toolName: 'mcp__oide__research_handoff' });
+      expect(req.suggestedRule).toBeUndefined();
+      await h.call('agents.answerPermission', { agentId: agent.id, answer: { requestId: req.requestId, behavior, ...(behavior === 'deny' ? { message: 'Not now' } : {}) } });
+      await idle();
+      return { summary: req.summary, reply: await lastText() };
+    };
+    const before = new Set((await h.call('agents.list', undefined)).map((a) => a.id));
+    const newAgents = async () => (await h.call('agents.list', undefined)).filter((a) => !before.has(a.id));
+
+    // Cards: the board's planning agent, with the record in its context; the research agent wrote nothing on the board.
+    const cards = await handOver({ to: 'cards', brief: 'Plan the SSO work.' }, 'allow');
+    expect(cards.summary).toBe('Plan cards on Roadmap from this research');
+    expect(cards.reply).toMatch(/^Handed over: .*"to":"cards"/);
+    const planner = await waitFor(async () => (await newAgents()).find((a) => a.artifactId === board.id), 'the planning agent');
+    const plannerSpec = h.services.store.agents.get(planner.id)!.spec;
+    expect(plannerSpec).toMatchObject({ boardPlan: true, artifactId: board.id });
+    expect(plannerSpec.context).toEqual(expect.arrayContaining([expect.objectContaining({ kind: 'artifact', id: record.id })]));
+    expect(plannerSpec.goal).toContain('Plan the SSO work.');
+    expect((await h.services.artifacts.readBoard(board.id)).board.cards).toEqual(boardBefore.cards);
+    await h.call('agents.stop', { agentId: planner.id }).catch(() => undefined);
+
+    // A design: a new design in the record's folder, with a live conversation.
+    const design = await handOver({ to: 'design', brief: 'The sign-in screens.', title: 'SSO screens' }, 'allow');
+    expect(design.summary).toBe('Create the design SSO screens from this research');
+    const made = (await h.call('artifacts.list', { projectId: p.id })).find((a) => a.title === 'SSO screens')!;
+    expect(made).toMatchObject({ kind: 'design', projectId: p.id });
+    expect((await h.call('artifacts.folders', {})).placement[made.id]).toBe(folder.id);
+    const designAgent = await waitFor(async () => (await newAgents()).find((a) => a.artifactId === made.id), 'the design agent');
+    expect(designAgent.status).not.toBe('error');
+    expect(h.services.store.agents.get(designAgent.id)!.spec.context).toEqual(expect.arrayContaining([expect.objectContaining({ kind: 'artifact', id: record.id })]));
+
+    // Declined: nothing is created or started, and the agent is told not to try another way.
+    const artifactsBefore = (await h.call('artifacts.list', {})).length;
+    const agentsBefore = (await newAgents()).length;
+    const declined = await handOver({ to: 'doc', brief: 'A spec.', title: 'SSO spec', docType: 'spec' }, 'deny');
+    expect(declined.summary).toBe('Write the doc SSO spec from this research');
+    expect(declined.reply).toBe('Not handed over: The person declined: do not try another way.');
+    expect((await h.call('artifacts.list', {})).length).toBe(artifactsBefore);
+    expect((await newAgents()).length).toBe(agentsBefore);
+  }, 120_000);
+
   it('refuses before anything is created', async () => {
     const h = await startHarness({ confirm: 'accept' });
     open.push(h);

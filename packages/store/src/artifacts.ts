@@ -1779,9 +1779,11 @@ export class ArtifactStore {
    * The Approve button (main calls this only for `artifacts.boardApprove`, the user's path): record a
    * person's approval of the card as it is now, under the board's lock so no change slips in between.
    * `seen` is the `cardContentHash` of the card as the user saw it: refused (`conflict`) when its
-   * title, body or blockers have changed since. Refused unless the card is in the queue column.
+   * title, body or blockers have changed since. Refused unless the card is in the queue column. `ready` (Approve as it
+   * is, ADR 0057): the new approval also gets the verdict `ready` from the person, at the board version now (what
+   * triage changed is measured from here on).
    */
-  async approveBoardCard(id: string, cardId: string, seen: string): Promise<BoardApprovalRecord> {
+  async approveBoardCard(id: string, cardId: string, seen: string, opts: { ready?: boolean } = {}): Promise<BoardApprovalRecord> {
     const approvals = this.approvals;
     if (!approvals) throw new ArtifactError('Card approvals are not available.', 'invalid_input');
     const record = await this.withLock(id, async () => {
@@ -1792,7 +1794,10 @@ export class ArtifactStore {
         throw new ArtifactError('The card changed while you were reading it. Read it again, then approve.', 'conflict');
       }
       try {
-        return approvals.approve(id, board, cardId);
+        const record = approvals.approve(id, board, cardId);
+        if (!opts.ready) return record;
+        const triage = approvals.setTriage(id, board, cardId, 'ready', undefined, this.metaFromIndex(id).version);
+        return { ...record, triage };
       } catch (e) {
         throw new ArtifactError((e as Error).message, 'invalid_input');
       }

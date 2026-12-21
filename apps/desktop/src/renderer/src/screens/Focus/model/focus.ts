@@ -253,6 +253,9 @@ export function permissionCopy(req: PermissionRequest): { verb: string; detail: 
       const p = startAgentPrompt(input);
       return { verb: 'wants to start a new agent', detail: req.summary, ...(p ? { fields: p.fields, body: p.body } : {}) };
     }
+    // A research agent hands its record over (ADR 0056): "Plan cards on Roadmap from this research".
+    case 'mcp__oide__research_handoff':
+      return { verb: 'wants to hand its research over', detail: req.summary };
     default: {
       const m = /^mcp__(.+?)__(.+)$/.exec(req.toolName);
       if (!m && req.toolName.startsWith('mcp_')) return { verb: `wants to use MCP: ${req.toolName.slice(4)}`, detail: req.summary };

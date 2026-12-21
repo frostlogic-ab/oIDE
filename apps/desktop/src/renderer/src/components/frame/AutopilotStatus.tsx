@@ -175,6 +175,7 @@ function AutopilotPopover({
 }) {
   const checkingMain = useAutopilot((s) => s.checkingMain);
   const usageCeiling = useSettings((s) => s.settings?.agents.autopilot.usageCeiling);
+  const triage = useSettings((s) => s.settings?.agents.autopilot.triage !== false);
   const ref = useRef<HTMLDivElement>(null);
   const headingId = useId();
   const [pos, setPos] = useState<CSSProperties>(() => {
@@ -281,7 +282,7 @@ function AutopilotPopover({
             )}
             <ul className="m-0 p-0 list-none">
               {g.boards.map((b) => {
-                const line = autopilotLineFromStatus(b, { paused, ...(usageCeiling !== undefined ? { usageCeiling } : {}) });
+                const line = autopilotLineFromStatus(b, { paused, triage, ...(usageCeiling !== undefined ? { usageCeiling } : {}) });
                 const name = b.title ?? 'Untitled board';
                 return (
                   <li key={b.boardId}>

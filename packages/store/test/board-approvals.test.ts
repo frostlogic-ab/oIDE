@@ -303,6 +303,22 @@ describe('board approvals (ADR 0037)', () => {
       expect(t.approvals.records(id)[cardId]!.triage).toBeUndefined();
     });
 
+    it('Approve as it is approves the card as it is now with the verdict ready, measured from this version', async () => {
+      const t = setup();
+      const { id, cardId } = await withCard(t);
+      await t.asUser(id, toQueue(cardId));
+      await asTriage(t, id, [{ op: 'update_card', cardId, body: 'Spec, triaged' }], [cardId]);
+      await t.store.setBoardTriage(id, cardId, 'needs_person', 'Which login page?');
+      const card = (await t.board(id)).cards.find((c) => c.id === cardId)!;
+      await expect(t.store.approveBoardCard(id, cardId, 'f'.repeat(64), { ready: true })).rejects.toThrow(/changed while you were reading/);
+      const record = await t.store.approveBoardCard(id, cardId, cardContentHash(card), { ready: true });
+      const version = (await t.store.readBoard(id)).meta.version;
+      expect(record.triage).toMatchObject({ verdict: 'ready', approvedVersion: version });
+      expect(record.triage?.note).toBeUndefined();
+      expect(await t.store.boardTriageOf(id, cardId)).toBe('ready');
+      expect(await t.stateOf(id, cardId)).toBe('approved');
+    });
+
     it('setTriage caps the note and refuses cards outside the queue', async () => {
       const t = setup();
       const { id, cardId } = await withCard(t);

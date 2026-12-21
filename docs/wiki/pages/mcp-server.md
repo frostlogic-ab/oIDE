@@ -86,8 +86,19 @@ writes too (`videoExportOf`). `VideoExportBackend { artifactOf(agentId) → arti
 else. Its `submit_for_review`, `artifacts_create`, `board_update`, `agents_start`, `agents_list`, `propose_card`,
 `capture_page`, `artifact_capture`, `peers`, `message_agent`, retrieval and `video_export_finish` calls are refused on
 the call, before any backend sees them ("You research and write only your research record…", `RESEARCH_REFUSED`).
-`ResearchBackend { isResearch(agentId) → boolean }` is passed as `research`; without it no agent is a research agent.
-Main's `mcpArtifacts` still lets it write only its own record.
+`ResearchBackend { isResearch(agentId) → boolean; handoff? }` is passed as `research`; without it no agent is a research
+agent. Main's `mcpArtifacts` still lets it write only its own record.
+
+**`research_handoff`** (ADR 0056, [research › Hand-over by the agent](research.md#hand-over-by-the-agent)): offered to
+a research agent only, when `research.handoff` is given; any other agent gets "research_handoff is only for the
+research agent…" and main sees nothing. Input `{ to: 'cards' | 'design' | 'doc', brief (1 to 8000), title? (≤ 200,
+design or doc), boardId? (cards), docType? (doc: spec, prd, adr, summary) }`, strict. `ResearchHandoffBackend {
+check(ctx, request) → { title, boardId? }; release(ctx, request, 'denied' | 'abandoned'); start(ctx, request, approved)
+→ { to, artifactId, agentId, title, next } }`: the `agents_start` flow. A check that throws is the error result and
+nobody is asked; then oIDE's own prompt (tool `mcp__oide__research_handoff`, summary `researchHandoffSummary`, no
+`suggestedRule`) in every mode; Deny answers "The person declined: do not try another way."; a dropped call, removal
+or quit withdraws it (`abandoned`). At most `RESEARCH_HANDOFF_LIMITS.perAgent` (10) prompts per research agent while
+the server runs.
 
 `AgentsBackend { canStart(agentId); check(ctx, StartAgentRequest) → StartApproval {title, mode}; release(ctx, request, 'denied' | 'abandoned'); start(ctx, request, approved?) → StartedAgentInfo & {linkedCard?}; list(ctx) → StartedAgentInfo[] }`
 is main's `AgentStarterService` (agents starting agents, [ADR 0027](../../adr/0027-agents-start-agents.md)); the

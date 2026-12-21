@@ -7,7 +7,7 @@
  * A tooltip is a list of lines: first the specifics of this badge (round, reason, file count, blockers,
  * a number), then the fixed sentence. Pure: no React, no stores.
  */
-import { AGENT_PROVIDER_LABELS, budgetSpendText, followUpLine, resolutionLine, reviewedByLine, type AgentBudget, type AgentProvider, type AgentVerification, type AutopilotHoldReason, type MainUnknownWhy, type ReviewVerdict, mainUnknownText } from '@oide/protocol';
+import { AGENT_PROVIDER_LABELS, budgetSpendText, followUpLine, resolutionLine, reviewedByLine, type AgentBudget, type AgentProvider, type AgentVerification, type AutopilotHoldReason, type AutopilotTriageProblem, type MainUnknownWhy, type ReviewVerdict, mainUnknownText } from '@oide/protocol';
 import { roundText } from '../screens/Review/verification';
 
 /** A one-time tip's title and the fixed sentence it shares with the badge's tooltip. */
@@ -206,6 +206,35 @@ export const AUTOPILOT_HOLD_TIPS: Record<AutopilotHoldReason, (n: HoldNumbers) =
           n.mainFailing ? `Main fails ${n.mainFailing}, one of the project's checks.` : "Main fails one of the project's checks.",
           'A new agent would start from a broken base. oIDE looks at main again every couple of minutes, and Autopilot starts again once it passes (Settings › Agents › Autopilot). Fixed it? Check main again.',
         ],
+};
+
+// ── Triage before dispatch (ADR 0057) ────────────────────────────────────────
+
+/** Why the board's last triage start or round left cards without a verdict (`triageProblem`), after "Triage stopped: ". */
+export const TRIAGE_PROBLEM_TEXT: Record<AutopilotTriageProblem, string> = {
+  busy: 'the board has the most conversations open',
+  error: 'the triage agent ended with an error',
+  no_verdict: 'the triage agent ended without a verdict for every card',
+};
+
+/** The Autopilot line's tooltip while triage stopped: what happens next, and the button. */
+export function triageProblemTip(problem: AutopilotTriageProblem, retryAt: number | undefined, now = Date.now()): string[] {
+  const fix =
+    problem === 'busy' ? 'Close a conversation in the Agent panel, or ' : problem === 'error' ? 'Open the triage conversation to see why, or ' : 'Open the triage conversation to read what it said, or ';
+  const when = retryAt !== undefined && retryAt > now ? `Autopilot tries again in ${Math.max(1, Math.round((retryAt - now) / 60_000))} min. ` : 'Autopilot tries again in a few minutes. ';
+  return [`${when}${fix}press Triage again.`, 'It never retries in a loop.'];
+}
+
+/** The board's Triaging chip: an approved card waiting for the triage agent's verdict. */
+export const TRIAGING_CHIP_TIP: TipText = {
+  title: 'Waiting for triage',
+  body: "You approved this card. The board's triage agent checks it in the Agent panel before Autopilot starts an agent on it; its edits keep your approval.",
+};
+
+/** The board's Needs you chip: triage sent the card back to the person (`needs_person`). */
+export const NEEDS_YOU_CHIP_TIP: TipText = {
+  title: 'Triage needs you',
+  body: 'The triage agent wants you to look at this card before Autopilot starts it. Open it to read why, edit it, or Approve as it is.',
 };
 
 // ── Board approvals and blockers (ADR 0037) ──────────────────────────────────

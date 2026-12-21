@@ -1,4 +1,5 @@
 import { ASK_USER_QUESTION_TOOL, askedQuestions } from './agent.js';
+import { RESEARCH_HANDOFF_TOOL, researchHandoffSummary, ResearchHandoffTo } from './research.js';
 
 /**
  * The short human summary of a tool call ("Run npm test", "Edit src/x.ts"): what a permission prompt shows
@@ -94,6 +95,10 @@ export function summarizeTool(toolName: string, input: unknown): string {
       return oneLine(`Capture ${str(input, 'url') ?? 'a local page'}`);
     case 'mcp__oide__artifact_capture':
       return designCaptureSummary(input);
+    case RESEARCH_HANDOFF_TOOL: {
+      const to = ResearchHandoffTo.safeParse(str(input, 'to'));
+      return to.success ? oneLine(researchHandoffSummary(to.data, str(input, 'title') ?? 'it')) : 'Hand the research over';
+    }
     case 'ExitPlanMode':
       return 'Approve its plan and start implementing';
     default: {

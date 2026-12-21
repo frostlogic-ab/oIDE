@@ -6,14 +6,14 @@ import { isAbsolute, join } from 'node:path';
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { CallToolRequestSchema, ListResourcesRequestSchema, ListToolsRequestSchema, ReadResourceRequestSchema } from '@modelcontextprotocol/sdk/types.js';
-import { AGENT_START_LIMITS, AgentArtifactFileInput, answeredQuestionInput, ASK_USER_QUESTION_TOOL, cleanAgentTitle, ARTIFACT_FOLDER_LIMITS, ARTIFACT_LIMITS, ArtifactKind, ArtifactPath, boardForAgent, BoardOps, CARD_IMAGE_LIMITS, cardImageMime, cardImageProblem, cardImageRefs, EVIDENCE_LIMITS, isSafeArtifactPath, loopbackPageUrl, normalizeVerdict, PEER_MESSAGE_LIMITS, PermissionAnswer, PROPOSE_CARD_LIMITS, ProposeCardInput, REVIEW_LIMITS, ReviewVerdictInput, TRIAGE_CARD_NOTE_MAX, TriageCardInput, ORCHESTRATOR_PROMPT_TOOLS, PROMPT_OUTCOME_LINES, PromptAnswerInput, UI_OPEN_TOOL, UI_SCREENS, UI_SETTINGS_ANCHORS, UI_SETTINGS_SECTIONS, UiOpenInput, VIDEO_EXPORT_FINISH_TOOL, VIDEO_EXPORT_LIMITS, VideoExportFinish, type ArtifactMeta, type ArtifactUse, type CheckResult, type PermissionRequest } from '@oide/protocol';
+import { AGENT_START_LIMITS, AgentArtifactFileInput, answeredQuestionInput, ASK_USER_QUESTION_TOOL, cleanAgentTitle, ARTIFACT_FOLDER_LIMITS, ARTIFACT_LIMITS, ArtifactKind, ArtifactPath, boardForAgent, BoardOps, CARD_IMAGE_LIMITS, cardImageMime, cardImageProblem, cardImageRefs, EVIDENCE_LIMITS, isSafeArtifactPath, loopbackPageUrl, normalizeVerdict, PEER_MESSAGE_LIMITS, PermissionAnswer, PROPOSE_CARD_LIMITS, ProposeCardInput, RESEARCH_HANDOFF_LIMITS, RESEARCH_HANDOFF_TOOL, ResearchDocType, ResearchHandoffTo, REVIEW_LIMITS, ReviewVerdictInput, TRIAGE_CARD_NOTE_MAX, TriageCardInput, ORCHESTRATOR_PROMPT_TOOLS, PROMPT_OUTCOME_LINES, PromptAnswerInput, UI_OPEN_TOOL, UI_SCREENS, UI_SETTINGS_ANCHORS, UI_SETTINGS_SECTIONS, UiOpenInput, VIDEO_EXPORT_FINISH_TOOL, VIDEO_EXPORT_LIMITS, VideoExportFinish, type ArtifactMeta, type ArtifactUse, type CheckResult, type PermissionRequest } from '@oide/protocol';
 import { z } from 'zod';
 import { AGENT_SECRET_ENV, LAUNCHER_FILE, LAUNCHER_SOURCE, expandKnownPlaceholders, expandPlaceholders, placeholders } from './launcher.js';
 import { artifactChangedMessage, ArtifactWriteConflict } from './conflict.js';
 import { suggestRule, summarizeTool } from './rules.js';
 import { cleanPeerNote, formatPeers, PEERS_LIMITS } from './peers.js';
 import { AgentReadInput, AgentSendInput, ArtifactAgentStartInput, AGENT_READ_LAST_DEFAULT, formatAgentRead, ORCHESTRATOR_AGENT_TOOL_DEFS, ORCHESTRATOR_AGENTS_ONLY } from './orchestrator-agents.js';
-import type { AcpMcpServer, AgentArtifactFolder, AgentToolHandlers, ArtifactContext, CaptureBackend, McpServerEntry, OideMcpServerOptions, ProposeCardResult, RegisteredAgent, RegisterOptions, ReviewsBackend, StartAgentRequest } from './types.js';
+import type { AcpMcpServer, AgentArtifactFolder, AgentToolHandlers, ArtifactContext, CaptureBackend, McpServerEntry, OideMcpServerOptions, ProposeCardResult, RegisteredAgent, RegisterOptions, ResearchHandoffRequest, ReviewsBackend, StartAgentRequest } from './types.js';
 
 /**
  * oIDE's own MCP server (Streamable HTTP on 127.0.0.1, random port). Each agent gets its own endpoint
@@ -186,6 +186,26 @@ const StartAgentInput = z.object({
   base: z.enum(['main', 'mine']).optional(),
   card: z.object({ boardId: z.string().min(1).max(128), cardId: z.string().min(1).max(64) }).optional(),
 });
+/** `research_handoff` (ADR 0056): strict; each optional field only for the hand-over it belongs to. */
+const ResearchHandoffInput = z
+  .object({
+    to: ResearchHandoffTo,
+    brief: z.string().trim().min(1).max(RESEARCH_HANDOFF_LIMITS.brief),
+    // One clean line, like an agent's title.
+    title: z
+      .string()
+      .max(RESEARCH_HANDOFF_LIMITS.title)
+      .transform((t) => cleanAgentTitle(t))
+      .optional(),
+    boardId: z.string().min(1).max(128).optional(),
+    docType: ResearchDocType.optional(),
+  })
+  .strict()
+  .superRefine((v, c) => {
+    if (v.boardId !== undefined && v.to !== 'cards') c.addIssue({ code: 'custom', path: ['boardId'], message: 'boardId is only for to: cards' });
+    if (v.title !== undefined && v.to === 'cards') c.addIssue({ code: 'custom', path: ['title'], message: 'title is only for a design or a doc' });
+    if (v.docType !== undefined && v.to !== 'doc') c.addIssue({ code: 'custom', path: ['docType'], message: 'docType is only for to: doc' });
+  });
 const AddFilesInput = z.object({ id: z.string().min(1), files: FileInputs.min(1) });
 const FinishInput = z.object({
   id: z.string().min(1),
@@ -474,6 +494,22 @@ const TOOLS = {
       required: ['goal'],
     },
   },
+  research_handoff: {
+    name: 'research_handoff',
+    description: `Only for a research agent, and only when the person asks for it: hand your research over to the oIDE agent that makes what they asked for, with your record as its context. oIDE asks the person to allow each hand-over; the call waits for that answer. to: cards (a board's planning agent proposes cards; a person approves them), design (a new design and its agent) or doc (a new doc and its agent). brief: what to make from the record, self-contained (it sees nothing of this chat), at most ${RESEARCH_HANDOFF_LIMITS.brief} characters. title: a design's or doc's title (at most ${RESEARCH_HANDOFF_LIMITS.title} characters). boardId: cards only, the board (else the board the research was started on, else the project's most recently changed board). docType: a doc only (spec, prd, adr or summary; spec when left out). At most ${RESEARCH_HANDOFF_LIMITS.perAgent} hand-overs. If the person declines, do not try another way.`,
+    inputSchema: {
+      type: 'object',
+      properties: {
+        to: { type: 'string', enum: ['cards', 'design', 'doc'] },
+        brief: { type: 'string', description: 'What to make from the record, self-contained.' },
+        title: { type: 'string', description: "The design's or doc's title." },
+        boardId: { type: 'string', description: 'Cards only: the board artifact id.' },
+        docType: { type: 'string', enum: ['spec', 'prd', 'adr', 'summary'] },
+      },
+      required: ['to', 'brief'],
+      additionalProperties: false,
+    },
+  },
   peers: {
     name: 'peers',
     description: `See what the other oIDE agents of this project are changing, each in its own worktree: title, card, status, its note, and its changed files (uncommitted edits included); files you change too are marked * and listed first. note: one line on what you are changing (at most ${PEERS_LIMITS.note} characters, e.g. "rewrites the retry loop in git.ts keepCurrent"); oIDE keeps it and shows it to them. Read-only.`,
@@ -756,6 +792,8 @@ const START_AGENT_TOOL = 'mcp__oide__agents_start';
 const PEERS_UNAVAILABLE = 'peers is only for an oIDE agent working in its own worktree of a project.';
 const MESSAGES_UNAVAILABLE = 'message_agent is only for an oIDE agent working in its own worktree of a trusted project.';
 const ORCHESTRATOR_ONLY = `${UI_OPEN_TOOL} is only for oIDE's orchestrator. Tell the user what to open instead.`;
+const RESEARCH_HANDOFF_ONLY = 'research_handoff is only for the research agent of an oIDE research record. Do the work you were given, or tell the user.';
+const RESEARCH_HANDOFF_DECLINED = 'The person declined: do not try another way.';
 const AGENTS_UNAVAILABLE = 'Starting agents is not available to you: it is off in Settings › Agents, or you were started by another agent. Tell the user instead.';
 
 type ToolResult = { content: Array<{ type: 'text'; text: string } | { type: 'image'; data: string; mimeType: string }>; isError?: boolean };
@@ -783,6 +821,8 @@ export class OideMcpServer {
   private readonly verdicts = new Set<string>();
   /** Each agent's last `peers` note, shown to the other agents of its project (ADR 0049). In memory only. */
   private readonly notes = new Map<string, string>();
+  /** Hand-overs each research agent asked the person for (`research_handoff`), capped at RESEARCH_HANDOFF_LIMITS.perAgent. */
+  private readonly handoffs = new Map<string, number>();
 
   constructor(private readonly opts: OideMcpServerOptions) {}
 
@@ -1066,7 +1106,14 @@ export class OideMcpServer {
         ? [TOOLS.permission_prompt, TOOLS.review_diff, TOOLS.submit_verdict, ...(this.proposalCard(agent) ? [TOOLS.propose_card] : [])]
         : this.isResearch(agent)
           ? // A research agent (ADR 0056) reads its record and boards and writes only its record.
-            [TOOLS.permission_prompt, TOOLS.set_title, ...(backend ? [TOOLS.artifacts_list, TOOLS.artifacts_read, TOOLS.artifacts_write] : []), ...(backend?.readBoard ? [TOOLS.board_read] : [])]
+            [
+              TOOLS.permission_prompt,
+              TOOLS.set_title,
+              ...(backend ? [TOOLS.artifacts_list, TOOLS.artifacts_read, TOOLS.artifacts_write] : []),
+              ...(backend?.readBoard ? [TOOLS.board_read] : []),
+              // It hands over to the agent that writes cards or another artifact, behind oIDE's own prompt.
+              ...(this.opts.research?.handoff ? [TOOLS.research_handoff] : []),
+            ]
         : this.videoExportOf(agent)
           ? // A video export agent (ADR 0052) reads its design, captures its pages and hands back takes: nothing that writes an artifact or starts agents.
             [
@@ -1161,6 +1208,8 @@ export class OideMcpServer {
             // Main refuses (and counts) a start when the setting is off or the agent was started by an agent.
             if (!this.opts.agents || this.isRetrievalAgent(agent)) return text(AGENTS_UNAVAILABLE, true);
             return await this.agentsStart(agent, args, typeof meta['claudecode/toolUseId'] === 'string' ? (meta['claudecode/toolUseId'] as string) : undefined, signal);
+          case 'research_handoff':
+            return await this.researchHandoff(agent, args, typeof meta['claudecode/toolUseId'] === 'string' ? (meta['claudecode/toolUseId'] as string) : undefined, signal);
           case 'agents_list':
             if (!this.agentToolsFor(agent)) return text(AGENTS_UNAVAILABLE, true);
             return text(JSON.stringify({ agents: this.opts.agents!.list(this.ctx(agent)) }));
@@ -1810,6 +1859,47 @@ export class OideMcpServer {
         next: `It is on the user's Wall and starts as soon as a Max running slot is free.${unlinked} Check on it with agents_list; do not do its task yourself.`,
       }),
     );
+  }
+
+  /**
+   * `research_handoff` (ADR 0056, research.md › Hand-over by the agent): the flow of `agents_start`. Main checks
+   * (a refusal asks nobody), oIDE asks the person in every mode with no "Always", then main starts the agent that
+   * makes the cards, design or doc. The research agent itself never writes them.
+   */
+  private async researchHandoff(agent: AgentEntry, args: unknown, toolUseId: string | undefined, signal?: AbortSignal): Promise<ToolResult> {
+    const backend = this.opts.research?.handoff;
+    if (!backend || !this.isResearch(agent) || this.isReviewer(agent) || this.isRetrievalAgent(agent)) return text(RESEARCH_HANDOFF_ONLY, true);
+    const r = ResearchHandoffInput.safeParse(args);
+    if (!r.success) return text(`Invalid input: ${r.error.issues.map((i) => `${i.path.join('.') || 'input'}: ${i.message}`).join('; ')}`, true);
+    const used = this.handoffs.get(agent.agentId) ?? 0;
+    if (used >= RESEARCH_HANDOFF_LIMITS.perAgent) return text(`You have asked for ${RESEARCH_HANDOFF_LIMITS.perAgent} hand-overs, the most one research agent may. Tell the person to use the record's buttons instead.`, true);
+    const { to, brief, title, boardId, docType } = r.data;
+    const request: ResearchHandoffRequest = { to, brief, ...(title ? { title } : {}), ...(boardId ? { boardId } : {}), ...(docType ? { docType } : {}) };
+    const ctx = this.ctx(agent);
+    let approved: Awaited<ReturnType<typeof backend.check>>;
+    try {
+      approved = await backend.check(ctx, request);
+    } catch (err) {
+      return text(`Not handed over: ${(err as Error).message}`, true);
+    }
+    this.handoffs.set(agent.agentId, used + 1);
+    let answer: PromptResult;
+    try {
+      answer = await this.ask(agent, RESEARCH_HANDOFF_TOOL, { to, title: approved.title, brief, ...(approved.boardId ? { boardId: approved.boardId } : {}), ...(docType ? { docType } : {}) }, toolUseId, signal);
+    } catch (err) {
+      backend.release(ctx, request, 'abandoned');
+      throw err;
+    }
+    if (answer.behavior === 'deny') {
+      try {
+        backend.release(ctx, request, answer.byUser ? 'denied' : 'abandoned');
+      } catch (err) {
+        this.opts.log?.('research.handoff.release threw', err);
+      }
+      return text(answer.byUser ? RESEARCH_HANDOFF_DECLINED : `Not handed over: ${answer.message}.`, true);
+    }
+    const out = await backend.start(ctx, request, approved);
+    return text(JSON.stringify({ ok: true, ...out }));
   }
 
   /** The orchestrator's agent tools (ADR 0059): main says which agent is the orchestrator. */
