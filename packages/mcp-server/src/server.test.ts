@@ -1620,6 +1620,85 @@ describe('propose_card (found on the way)', () => {
   });
 });
 
+describe('triage_card (Autopilot triage, ADR 0057)', () => {
+  /**
+   * A backend over a real artifact store with approvals, wired like main's `mcpArtifacts`: agent-triage is the
+   * triage agent of a round of the first card (main's record); agent-board is the board's ordinary agent.
+   */
+  async function triageSetup() {
+    const s = openStore(':memory:');
+    const appDataDir = mkdtempSync(join(tmpdir(), 'oide-mcp-triage-'));
+    const store = new ArtifactStore({ db: s.database, appDataDir, projectPath: () => undefined, approvals: s.boardApprovals });
+    const board = await store.create({ title: 'Backlog', kind: 'board' });
+    const added = await store.updateBoard(board.id, [{ op: 'add_card', title: 'Add SSO', column: 'Approved' }, { op: 'add_card', title: 'Fix the redirect', column: 'Approved' }], { author: 'user' }, { approve: { seen: {} } });
+    const [inRound, other] = added.results.map((r) => r.cardId!) as [string, string];
+    const round: Record<string, string[]> = { 'agent-triage': [inRound] };
+    const calls: string[] = [];
+    const artifacts: ArtifactsBackend = {
+      ...memoryArtifacts(),
+      isTriageAgent: (agentId) => agentId in round,
+      triageCard: async (ctx, input) => {
+        calls.push(`${ctx.agentId}:${input.cardId}:${input.verdict}`);
+        if (!round[ctx.agentId]?.includes(input.cardId)) throw new Error(`Card ${input.cardId} is not in your triage round.`);
+        const card = (await store.readBoard(board.id)).board.cards.find((c) => c.id === input.cardId)!;
+        try {
+          await store.setBoardTriage(board.id, card.id, input.verdict, input.note);
+        } catch {
+          throw new Error(`"${card.title}" no longer holds a person's approval.`);
+        }
+        return { boardId: board.id, cardId: card.id, title: card.title, verdict: input.verdict };
+      },
+    };
+    const server = new OideMcpServer({ appDataDir, artifacts });
+    servers.push(server);
+    await server.start();
+    const connectAs = async (id: string) => {
+      const reg = await server.registerAgent(id, recorder().handlers, {}, { projectId: 'p1' });
+      return connect(reg.url, reg.secret);
+    };
+    return { store, boardId: board.id, inRound, other, calls, connectAs };
+  }
+
+  it('is listed only for a triage agent, and refused on the call for any other, before main', async () => {
+    const t = await triageSetup();
+    const triage = await t.connectAs('agent-triage');
+    const plain = await t.connectAs('agent-board');
+    expect((await triage.listTools()).tools.map((x) => x.name)).toContain('triage_card');
+    expect((await plain.listTools()).tools.map((x) => x.name)).not.toContain('triage_card');
+    const refused = await plain.callTool({ name: 'triage_card', arguments: { cardId: t.inRound, verdict: 'ready' } });
+    expect(refused.isError).toBe(true);
+    expect(textOf(refused)).toMatch(/only for the triage agent oIDE started for a board/);
+    expect(t.calls).toEqual([]);
+  });
+
+  it('is refused for a card outside the round or no longer approved, and records the verdict otherwise', async () => {
+    const t = await triageSetup();
+    const triage = await t.connectAs('agent-triage');
+    const outside = await triage.callTool({ name: 'triage_card', arguments: { cardId: t.other, verdict: 'ready' } });
+    expect(outside.isError).toBe(true);
+    expect(textOf(outside)).toMatch(/not in your triage round/);
+    expect(await t.store.boardTriageOf(t.boardId, t.other)).toBe('pending');
+    const ok = JSON.parse(textOf(await triage.callTool({ name: 'triage_card', arguments: { cardId: t.inRound, verdict: 'ready' } })));
+    expect(ok).toMatchObject({ ok: true, boardId: t.boardId, cardId: t.inRound, verdict: 'ready' });
+    expect(ok.next).toMatch(/is ready/);
+    expect(await t.store.boardTriageOf(t.boardId, t.inRound)).toBe('ready');
+    // Edited outside triage: no longer approved, so no verdict.
+    await t.store.updateBoard(t.boardId, [{ op: 'update_card', cardId: t.inRound, body: 'changed' }], { author: 'agent:agent-board' });
+    const stale = await triage.callTool({ name: 'triage_card', arguments: { cardId: t.inRound, verdict: 'needs_person', note: 'Too big.' } });
+    expect(stale.isError).toBe(true);
+    expect(textOf(stale)).toMatch(/no longer holds a person's approval/);
+  });
+
+  it('refuses a bad verdict and a note over 500 characters before main', async () => {
+    const t = await triageSetup();
+    const triage = await t.connectAs('agent-triage');
+    for (const bad of [{ cardId: t.inRound, verdict: 'approved' }, { cardId: t.inRound, verdict: 'needs_person', note: 'x'.repeat(501) }, { verdict: 'ready' }]) {
+      expect((await triage.callTool({ name: 'triage_card', arguments: bad })).isError).toBe(true);
+    }
+    expect(t.calls).toEqual([]);
+  });
+});
+
 describe('artifact folders for agents (ADR 0053, amendment 2026-12-14)', () => {
   /** A backend over a real artifact store and folders repo, wired like main's `mcpArtifacts`. */
   async function folderSetup() {

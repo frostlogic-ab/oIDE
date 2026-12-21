@@ -408,6 +408,9 @@ describe('ArtifactAgentService.triage (Autopilot triage, ADR 0057)', () => {
     expect(spec.goal).toContain(PROJECT);
     expect(spec.goal).toContain('triage_card');
     expect(track).toHaveBeenCalledWith('board_triage_started', { cards: '2-5', round: 'first', outcome: 'started' });
+    // Main's own record of the round: the board rights and triage_card reach only these cards.
+    expect(svc.triageRoundOf('triage-1')).toEqual(['c_a', 'c_b', 'c_c']);
+    expect(svc.triageRoundOf('other')).toBeUndefined();
   });
 
   it('caps the mode at Auto: never Bypass', async () => {
@@ -457,6 +460,8 @@ describe('ArtifactAgentService.triage (Autopilot triage, ADR 0057)', () => {
     expect(text).toContain('card id c_d');
     expect(text).toContain('card id c_e');
     expect(track).toHaveBeenCalledWith('board_triage_started', { cards: '2-5', round: 'next', outcome: 'started' });
+    // The next round replaces the last one in main's record.
+    expect(svc.triageRoundOf('triage-1')).toEqual(['c_d', 'c_e']);
   });
 
   it('sendTriageRound refuses an agent that is gone, archived or not a triage agent', async () => {
@@ -470,6 +475,7 @@ describe('ArtifactAgentService.triage (Autopilot triage, ADR 0057)', () => {
     await expect(code(svc.sendTriageRound('gone', ['c_a']))).resolves.toBe('not_found');
     await expect(code(svc.sendTriageRound('chat', ['c_a']))).resolves.toBe('invalid_input');
     expect(send).not.toHaveBeenCalled();
+    for (const id of ['nope', 'gone', 'chat']) expect(svc.triageRoundOf(id)).toBeUndefined();
   });
 });
 
