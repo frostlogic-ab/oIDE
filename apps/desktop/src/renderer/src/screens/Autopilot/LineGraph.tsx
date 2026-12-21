@@ -124,14 +124,14 @@ export function LineGraph({ graph, selected, onSelect }: { graph: Graph; selecte
       >
         <svg className="absolute left-0 top-0 z-[1] pointer-events-none overflow-visible" width={size.w} height={size.h} aria-hidden="true" focusable="false">
           <defs>
-            {(['ink-4', 'ink-5', 'accent'] as const).map((c) => (
+            {(['ink-4', 'accent'] as const).map((c) => (
               <marker key={c} id={`${uid}-arrow-${c}`} viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
                 <path d="M0 0L8 4L0 8z" fill={`var(--color-${c})`} />
               </marker>
             ))}
           </defs>
           {routed.map(({ edge, d }) => {
-            const colour = touches(edge) ? 'accent' : edge.kind === 'hand_over' || edge.kind === 'close' ? 'ink-5' : 'ink-4';
+            const colour = touches(edge) ? 'accent' : 'ink-4';
             return (
               <path
                 key={edge.id}
