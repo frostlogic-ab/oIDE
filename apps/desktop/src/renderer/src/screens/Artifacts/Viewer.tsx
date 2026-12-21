@@ -73,6 +73,7 @@ import { DesignCanvas, canvasPages } from './Canvas';
 import { FixImportPanel } from './FixImportPanel';
 import { usePlanBuild } from './PlanBuild';
 import { useResearchHandoff } from './Research/handoff';
+import { ResearchStrip } from './Research/ResearchRecord';
 import { VisualCompare } from './VisualCompare';
 import { HistoryView } from './HistoryView';
 import type { VersionDiffHandle, VersionDiffStats } from './VersionDiff';
@@ -82,6 +83,7 @@ import { moveMenuItems, placeLabel } from './move';
 import { Variations } from './Variations';
 import {
   KIND_LABEL,
+  isResearch,
   DEFAULT_CUSTOM,
   PREVIEW_SIZES,
   authorLabel,
@@ -1007,12 +1009,16 @@ export function Viewer({
   // F / T insert a frame / a text (as in Figma); not while typing (the keymap leaves fields alone).
   useKeymapScope('artifact-preview-insert', { 'artifacts.insertFrame': () => requestInsert('frame'), 'artifacts.insertText': () => requestInsert('text') }, { enabled: canSize && !commentBlocked && !fileMode && !previewVariant });
   const canSave = fileMode ? file.dirty && !file.saving : (dirty && !saving) || (designDirty && !savingDesign);
-  const metaLine = [
-    extType ? `${extType.label} (${extType.displayName})` : KIND_LABEL[kind],
-    placeLabel(meta, projectName),
-    noFiles ? 'no files yet' : `v${base.version}`,
-    ...(multi ? [`${meta.fileCount} files`] : []),
-  ].join(' · ');
+  // A research record reads "Research record · v3" (screen-artifacts.md › Research records).
+  const research = isResearch(meta);
+  const metaLine = research
+    ? ['Research record', noFiles ? 'no files yet' : `v${base.version}`].join(' · ')
+    : [
+        extType ? `${extType.label} (${extType.displayName})` : KIND_LABEL[kind],
+        placeLabel(meta, projectName),
+        noFiles ? 'no files yet' : `v${base.version}`,
+        ...(multi ? [`${meta.fileCount} files`] : []),
+      ].join(' · ');
 
   return (
     <section
@@ -1035,7 +1041,7 @@ export function Viewer({
         onBack={requestClose}
         headingRef={headingRef}
         badge={anyDirty && <Badge tone="warn">Unsaved changes</Badge>}
-        strip={<DesignCardsStrip meta={meta} />}
+        strip={research ? <ResearchStrip artifactId={meta.id} /> : <DesignCardsStrip meta={meta} />}
         actions={
           <>
             {planBuild.available && !meta.brokenImport && !noFiles && (

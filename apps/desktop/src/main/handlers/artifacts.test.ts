@@ -373,3 +373,50 @@ describe('artifact folders (ADR 0053)', () => {
     expect(await call('artifacts.folders', {})).toMatchObject({ ok: true, value: { placement: { [art.id]: folder.value.id } } });
   });
 });
+
+describe('artifacts.triageProposed (Start triage, ADR 0057 amendment 2026-12-21)', () => {
+  function triageRouter() {
+    const calls: unknown[] = [];
+    const s = {
+      store: openStore(':memory:'),
+      artifactAgents: {
+        triageProposed: async (input: unknown) => {
+          calls.push(input);
+          return agent({ id: 'triage-p', projectId: 'p1', title: 'Triage: 2 proposed cards', status: 'starting', mode: 'auto', model: 'sonnet', createdAt: 1, updatedAt: 1, boardTriage: true, artifactId: 'board-1' });
+        },
+      },
+    } as unknown as Services;
+    const ctx = { roots: new AllowedRoots(), log: { debug() {}, warn() {}, error() {} }, emit() {} } as unknown as MainContext;
+    const router = new IpcRouter();
+    registerArtifactHandlers(router, s, ctx);
+    return { calls, call: (input: unknown) => router.dispatch({ command: 'artifacts.triageProposed', input }, invokeMeta) };
+  }
+
+  it('hands the board and the project to the service and returns the agent', async () => {
+    const { calls, call } = triageRouter();
+    expect(await call({ id: 'board-1' })).toMatchObject({ ok: true, value: { id: 'triage-p', boardTriage: true } });
+    expect(await call({ id: 'board-1', projectId: 'p1' })).toMatchObject({ ok: true });
+    expect(calls).toEqual([{ id: 'board-1' }, { id: 'board-1', projectId: 'p1' }]);
+  });
+
+  it('rejects malformed input in main before the service: no id, a bad id, extra fields (no card ids from the window)', async () => {
+    const { calls, call } = triageRouter();
+    for (const bad of [undefined, {}, { id: '' }, { id: 42 }, { id: 'board-1', projectId: 7 }, { id: 'board-1', cardIds: ['c_a'] }, { id: 'board-1', mode: 'bypassPermissions' }]) {
+      expect(await call(bad), JSON.stringify(bad)).toMatchObject({ ok: false, error: { code: 'invalid_input' } });
+    }
+    expect(calls).toEqual([]);
+  });
+});
+
+describe('user-only commands', () => {
+  it('no MCP tool or extension API names artifacts.triageProposed', async () => {
+    const { readdirSync } = await import('node:fs');
+    const { fileURLToPath } = await import('node:url');
+    const root = fileURLToPath(new URL('../../../../../packages/', import.meta.url));
+    const files = (dir: string): string[] =>
+      readdirSync(dir, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? (e.name === 'node_modules' ? [] : files(join(dir, e.name))) : e.name.endsWith('.ts') ? [join(dir, e.name)] : []));
+    for (const pkg of ['mcp-server/src', 'extension-api/src', 'extension-host/src']) {
+      for (const f of files(join(root, pkg))) expect(readFileSync(f, 'utf8'), f).not.toContain('triageProposed');
+    }
+  });
+});

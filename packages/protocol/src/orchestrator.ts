@@ -14,7 +14,7 @@ import { SAY_TOOL } from './voice-out.js';
  * cloud realtime voice model's instructions and the IPC payloads.
  */
 
-/** oIDE's MCP tools the orchestrator finds and runs commands with (the orchestrator MCP tools card adds them). */
+/** oIDE's MCP tools the orchestrator finds and runs commands with (orchestrator-commands.ts; offered to it alone). */
 export const ORCHESTRATOR_TOOLS = {
   /** Lists oIDE's commands (the IPC `Commands` registry) with their input schemas; filterable by a word. */
   commands: 'oide_commands',
@@ -48,6 +48,17 @@ export const ORCHESTRATOR_HELLO = 'oIDE just started you. Say in one short sente
 
 /** The line main puts before its next message after it started its CLI again (its panel hides this line). */
 export const ORCHESTRATOR_RESTART_NOTE = '[Sent by oIDE] Your CLI exited and oIDE started it again in the same conversation. Check live state before you act on anything from before.';
+
+/**
+ * The whole reply the orchestrator gives to oIDE's event notice when none of it is worth saying aloud: main shows
+ * and speaks nothing for it (wiki orchestrator.md › What the orchestrator hears).
+ */
+export const ORCHESTRATOR_QUIET_REPLY = 'NOTHING_TO_SAY';
+
+/** True when a reply is only `ORCHESTRATOR_QUIET_REPLY` (case, spaces and end punctuation ignored). */
+export function isOrchestratorQuietReply(text: string): boolean {
+  return text.trim().replace(/[.!]+$/u, '').toUpperCase() === ORCHESTRATOR_QUIET_REPLY;
+}
 
 /** Longest `activity` line (one tool call) in an `orchestrator.event`. */
 export const ORCHESTRATOR_ACTIVITY_MAX = 200;
@@ -184,6 +195,12 @@ export function orchestratorContract(input: OrchestratorContractInput): string {
     `- While you work on something that takes a while, \`${SAY_TOOL}\` { text } speaks one short progress line to the person ("Creating the design now."). Do not repeat your final reply with it: the first sentences of your final reply are spoken too.`,
     `- Before a risky action (anything that deletes, merges, pushes, stops or archives agents, changes settings, or writes to another agent as the person), first say in one sentence what you are about to do. oIDE then shows a ${seconds}-second countdown the person can cancel. If they cancel, do not try again: ask what they want instead.`,
     '- When a command is refused or fails, say so plainly in one sentence. Never say something is done before oIDE says it is.',
+    '',
+    "## What oIDE tells you",
+    "- oIDE sends you notices of what happened (an agent finished or failed, an agent needs the person, the gate verified work or sent it back, work merged, CI failing on main), several at a time. They are not the person's words.",
+    '- Decide whether any of it is worth saying aloud now. A prompt or question waiting for the person usually is; routine progress the person did not ask about usually is not.',
+    '- If it is, say it in one short sentence and offer the next step, e.g. "The landing page design is ready. Want me to open it?". Never act on a notice without asking the person.',
+    `- If none of it is worth saying, reply with exactly ${ORCHESTRATOR_QUIET_REPLY} and nothing else.`,
     '',
     '## Drive or background',
     `- By default you work in ${input.presentation} mode.`,

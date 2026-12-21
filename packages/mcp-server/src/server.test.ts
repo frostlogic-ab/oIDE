@@ -1800,11 +1800,13 @@ describe('triage_card (Autopilot triage, ADR 0057)', () => {
     const board = await store.create({ title: 'Backlog', kind: 'board' });
     const added = await store.updateBoard(board.id, [{ op: 'add_card', title: 'Add SSO', column: 'Approved' }, { op: 'add_card', title: 'Fix the redirect', column: 'Approved' }], { author: 'user' }, { approve: { seen: {} } });
     const [inRound, other] = added.results.map((r) => r.cardId!) as [string, string];
-    const round: Record<string, string[]> = { 'agent-triage': [inRound] };
+    // agent-proposed triages a proposed round (main's record): its verdicts are comments, never triage_card.
+    const round: Record<string, string[]> = { 'agent-triage': [inRound], 'agent-proposed': [inRound] };
     const calls: string[] = [];
     const artifacts: ArtifactsBackend = {
       ...memoryArtifacts(),
       isTriageAgent: (agentId) => agentId in round,
+      triageScopeOf: (agentId) => (agentId === 'agent-proposed' ? 'proposed' : agentId in round ? 'approved' : undefined),
       triageCard: async (ctx, input) => {
         calls.push(`${ctx.agentId}:${input.cardId}:${input.verdict}`);
         if (!round[ctx.agentId]?.includes(input.cardId)) throw new Error(`Card ${input.cardId} is not in your triage round.`);
@@ -1855,6 +1857,18 @@ describe('triage_card (Autopilot triage, ADR 0057)', () => {
     const stale = await triage.callTool({ name: 'triage_card', arguments: { cardId: t.inRound, verdict: 'needs_person', note: 'Too big.' } });
     expect(stale.isError).toBe(true);
     expect(textOf(stale)).toMatch(/no longer holds a person's approval/);
+  });
+
+  it('is neither listed nor accepted for a proposed round (its verdicts are comments), before main', async () => {
+    const t = await triageSetup();
+    const proposed = await t.connectAs('agent-proposed');
+    const names = (await proposed.listTools()).tools.map((x) => x.name);
+    expect(names).not.toContain('triage_card');
+    const refused = await proposed.callTool({ name: 'triage_card', arguments: { cardId: t.inRound, verdict: 'ready' } });
+    expect(refused.isError).toBe(true);
+    expect(textOf(refused)).toMatch(/triage_card is for approved cards only\. Your round is proposed cards: .*add_comment on it starting "Triage: needs you —"/);
+    expect(t.calls).toEqual([]);
+    expect(await t.store.boardTriageOf(t.boardId, t.inRound)).toBe('pending');
   });
 
   it('refuses a bad verdict and a note over 500 characters before main', async () => {

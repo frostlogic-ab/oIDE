@@ -167,6 +167,7 @@ export type Scope = z.infer<typeof Scope>;
 
 export const Commands = {
   // App / CLI
+  /** oIDE's version, the platform and the user-data folder. */
   'app.info': cmd(Void, z.object({ version: z.string(), platform: z.string(), userData: z.string() })),
   /**
    * Opens another oIDE window on the same profile (docs/wiki/pages/windows.md). `from` says which
@@ -189,6 +190,7 @@ export const Commands = {
    * records the running version so the dialog does not come back; `via` is for telemetry only.
    */
   'app.whatsNew': cmd(Void, WhatsNew.nullable()),
+  /** Records the running version as seen, so What's new does not open again. */
   'app.whatsNewSeen': cmd(z.object({ via: WhatsNewClose }), Ok),
   /** A screen's error boundary caught an error; main writes it (redacted) to the main log. No props, state, prompts or code. */
   'app.reportError': cmd(z.object({ screen: z.string().max(60), name: z.string().max(120), message: z.string().max(2000), stack: z.string().max(8000).optional(), componentStack: z.string().max(8000).optional() }), Ok),
@@ -198,9 +200,11 @@ export const Commands = {
    * applies consent and may drop it. Always answers ok, sent or not.
    */
   'telemetry.track': cmd(TelemetryTrackInput, Ok),
+  /** Whether opt-in telemetry is on, and whether the first-run question was answered. */
   'telemetry.status': cmd(Void, TelemetryStatus),
   /** The first-run question: `shown` when it appears, then `accept` / `decline` / `later` (closed without a choice). */
   'telemetry.consent': cmd(TelemetryConsentInput, TelemetryStatus),
+  /** Finds the Claude Code CLI (`claude`) and its version, signed in or not. */
   'cli.detect': cmd(Void, CliInfo),
   /** Starts `claude` in a pty for the sign-in dialog, which draws it (the size is the dialog's xterm). */
   'cli.openSignIn': cmd(z.object({ cols: z.number().int().optional(), rows: z.number().int().optional() }).optional(), z.object({ terminalId: Id })),
@@ -213,7 +217,9 @@ export const Commands = {
   'providers.openSignIn': cmd(z.object({ provider: AgentProvider, cols: z.number().int().optional(), rows: z.number().int().optional() }), z.object({ terminalId: Id })),
 
   // Claude Code accounts (ADR 0021). Main makes the id and the config folder; no path crosses IPC.
+  /** Adds a Claude Code account under a label; sign in to it afterwards with its own CLI. */
   'accounts.add': cmd(z.object({ label: AccountLabel }), ClaudeAccount),
+  /** Renames an account's label. */
   'accounts.rename': cmd(z.object({ id: AccountKey, label: AccountLabel }), Ok),
   /** Removes it from oIDE only: its folder (and the CLI's sign-in inside it) stays on disk. Refused while agents use it. */
   'accounts.remove': cmd(z.object({ id: AccountId }), Ok),
@@ -223,7 +229,9 @@ export const Commands = {
   'accounts.usage': cmd(Void, z.array(AccountUsage)),
 
   // Projects
+  /** Every project open in oIDE. */
   'projects.list': cmd(Void, z.array(Project)),
+  /** Opens a git repository as a project: `path` is the folder (without it, a native folder picker asks the person). Asks for trust. */
   'projects.open': cmd(z.object({ path: z.string().optional() }), Project.nullable()),
   /** Remove from oIDE only: the folder stays; agents are removed, their worktree folders kept. */
   'projects.remove': cmd(z.object({ projectId: Id }), Ok),
@@ -233,6 +241,7 @@ export const Commands = {
    * user). `deleted: false` + `error`: removed, but the folder could not be moved to the trash.
    */
   'projects.delete': cmd(z.object({ projectId: Id, confirmName: z.string().max(512) }), z.object({ deleted: z.boolean(), error: z.string().optional() })),
+  /** Trusts or untrusts a project: untrusted projects ignore `.oide/setup`, allow rules and project MCP servers. */
   'projects.trust': cmd(z.object({ projectId: Id, trusted: z.boolean() }), Project),
   /**
    * Initialise git in a folder that is not a repository yet (Open folder › "Initialize git"), with
@@ -252,13 +261,17 @@ export const Commands = {
    * when cancelled (`projects.cancelClone`); a failed or cancelled clone leaves no folder behind.
    */
   'projects.clone': cmd(z.object({ url: CloneUrl, parent: z.string().min(1).max(4096), name: FolderName, source: z.enum(['url', 'github']).default('url') }), Project.nullable()),
+  /** Cancels the running `projects.clone`; nothing is left behind. */
   'projects.cancelClone': cmd(Void, Ok),
   /** The user's GitHub repositories through their own `gh` login (never its token). `available: false` when gh is missing or signed out. */
   'projects.githubRepos': cmd(Void, z.object({ available: z.boolean(), reason: z.string().optional(), repos: z.array(GithubRepo) })),
+  /** The Wall scope: every project (`all`) or one project id. */
   'scope.get': cmd(Void, Scope),
+  /** Sets the Wall scope: every project (`all`) or one project id. */
   'scope.set': cmd(z.object({ scope: Scope }), Scope),
 
   // Agents
+  /** Every agent on the Wall (not archived): status, title, project, branch, pending prompt and review. */
   'agents.list': cmd(Void, z.array(AgentSummary)),
   /** Spawn: `artifactId` and `workIn: 'artifact-folder'` are refused here (artifact agents start with `artifacts.startAgent`). */
   'agents.spawn': cmd(AgentSpec, z.array(AgentSummary)),
@@ -275,7 +288,9 @@ export const Commands = {
     }),
     Ok,
   ),
+  /** Answers an agent's pending permission prompt or question, for the exact `requestId` (allow, optionally always, or deny). */
   'agents.answerPermission': cmd(z.object({ agentId: Id, answer: PermissionAnswer }), Ok),
+  /** Changes an agent's permission mode (default, acceptEdits, plan, auto, or Bypass where Settings allows it). */
   'agents.setMode': cmd(z.object({ agentId: Id, mode: PermissionMode }), Ok),
   /**
    * Another model or effort for the lead. Applied from the next turn: an idle process restarts with
@@ -283,6 +298,7 @@ export const Commands = {
    * Refused (`conflict`) for an agent on a custom model.
    */
   'agents.setModel': cmd(z.object({ agentId: Id, model: z.string().trim().min(1).max(200), effort: Effort.optional() }), Ok),
+  /** Stops an agent's running turn; it stays on the Wall and can be sent a message again. */
   'agents.stop': cmd(z.object({ agentId: Id }), Ok),
   /**
    * Stop on the board's "Stop the agent working on this card?" (kanban-boards.md › Board changes reach
@@ -297,14 +313,20 @@ export const Commands = {
    * every changed part was written by the person (`cardChange.canSend`).
    */
   'agents.sendCardChanges': cmd(z.object({ agentId: Id }), Ok),
+  /** Pauses an agent: its process stops and its pending prompts are denied; resume continues the session. */
   'agents.pause': cmd(z.object({ agentId: Id }), Ok),
+  /** Resumes a paused agent in the same session. */
   'agents.resume': cmd(z.object({ agentId: Id }), Ok),
+  /** Compacts an agent's session (the CLI's /compact) to free context. */
   'agents.compact': cmd(z.object({ agentId: Id }), Ok),
+  /** Removes an agent from oIDE; `deleteWorktree` also deletes its worktree folder. */
   'agents.remove': cmd(z.object({ agentId: Id, deleteWorktree: z.boolean().default(false) }), Ok),
+  /** An agent's stored transcript events, newest `limit` before `beforeSeq`, oldest first. */
   'agents.events': cmd(
     z.object({ agentId: Id, beforeSeq: z.number().int().optional(), limit: z.number().int().min(1).max(5000).default(500) }),
     z.array(AgentEvent),
   ),
+  /** Stops one running subagent of an agent. */
   'agents.stopSubagent': cmd(z.object({ agentId: Id, subagentId: Id }), Ok),
   /**
    * Stop one command the agent left running in the background, not the agent (ADR 0054): Claude Code's `stop_task`,
@@ -364,10 +386,13 @@ export const Commands = {
   'agents.deletePermanently': cmd(z.object({ agentId: Id }), z.object({ deleted: z.boolean() })),
 
   // Git / source control
+  /** The main checkout's sync state (branch, behind and ahead of its remote, last fetch) without fetching. */
   'git.sync': cmd(z.object({ projectId: Id }), SyncState),
+  /** Fetches the project's remote; answers how far the main checkout is behind or ahead. */
   'git.fetch': cmd(z.object({ projectId: Id }), SyncState),
   /** `git pull --ff-only` in the main checkout. `from` says where it was clicked (telemetry only). */
   'git.pull': cmd(z.object({ projectId: Id, from: z.enum(['sidebar', 'source-control']).optional() }), SyncState),
+  /** Pushes the main checkout's current branch. */
   'git.push': cmd(z.object({ projectId: Id }), SyncState),
   /**
    * The way out of a diverged main checkout ("2 behind origin · 1 to push", where `git.pull` can't
@@ -384,6 +409,7 @@ export const Commands = {
    * upstream in and resolves the conflicts there. Merging its branch back brings both sides to the main checkout.
    */
   'git.resolveDiverged': cmd(z.object({ projectId: Id, conflicts: z.array(z.string().max(4096)).max(500).default([]) }), z.array(AgentSummary)),
+  /** Commits in the main checkout: `files` (else every change) with `message`. */
   'git.commit': cmd(z.object({ projectId: Id, message: z.string().min(1), files: z.array(z.string()).optional() }), CommitInfo),
   /**
    * Revert uncommitted changes in the main checkout: tracked files go back to HEAD, untracked files are
@@ -401,9 +427,13 @@ export const Commands = {
     z.object({ projectId: Id, branch: GitRef, source: BranchSource.default('local') }),
     SyncState,
   ),
+  /** The newest commits of `ref` (default HEAD) in the main checkout. */
   'git.log': cmd(z.object({ projectId: Id, ref: GitRef.default('HEAD'), limit: z.number().int().default(20) }), z.array(CommitInfo)),
+  /** The project's git worktrees (oIDE agents' and others). */
   'git.worktrees': cmd(z.object({ projectId: Id }), z.array(WorktreeInfo)),
+  /** Files that two or more of the project's agents change at once. */
   'git.overlaps': cmd(z.object({ projectId: Id }), z.array(OverlapWarning)),
+  /** An agent's changes against its base, file by file. */
   'git.diff': cmd(z.object({ agentId: Id }), z.array(FileDiff)),
   /**
    * Merge the agent branch into the main checkout. Uncommitted main-checkout files in the way are
@@ -460,7 +490,9 @@ export const Commands = {
       pushed: z.number().int().nonnegative(),
     }),
   ),
+  /** Starts an agent that reconciles the work of two agents of a project whose changes overlap. */
   'git.reconcile': cmd(z.object({ projectId: Id, agentIds: z.tuple([Id, Id]) }), z.array(AgentSummary)),
+  /** Removes worktree folders oIDE made that no agent uses any more. */
   'git.pruneOrphans': cmd(z.object({ projectId: Id }), z.object({ removed: z.array(z.string()) })),
   /**
    * Settings › Projects › Agent branches and worktrees: every local `oide/*` branch and every folder in
@@ -516,15 +548,15 @@ export const Commands = {
   /** Without `projectId`: only whether `gh` is installed and signed in (Settings › Agents › landing). */
   'git.prAvailable': cmd(z.object({ projectId: Id.optional() }), z.object({ available: z.boolean(), reason: z.string().optional() })),
   /**
-   * Settings › Projects › Ask the forge to merge verified pull requests (ADR 0038): what oIDE found about
-   * the rules of the project's base branches (cached an hour per project and base; `refresh` reads them
-   * again). Trusted projects only; `bases` is empty when gh or a remote is missing (`reason` says why).
-   */
-  /**
    * Main stays green (autopilot.md): the project's main CI as oIDE's last look found it, or why it is not
    * watched (untrusted, offline, no gh, no remote). Read only: the watch runs after each background fetch.
    */
   'git.mainCi': cmd(z.object({ projectId: Id }), MainCiStatus),
+  /**
+   * Settings › Projects › Ask the forge to merge verified pull requests (ADR 0038): what oIDE found about
+   * the rules of the project's base branches (cached an hour per project and base; `refresh` reads them
+   * again). Trusted projects only; `bases` is empty when gh or a remote is missing (`reason` says why).
+   */
   'git.autoMergeGuard': cmd(
     z.object({ projectId: Id, refresh: z.boolean().optional() }),
     z.object({
@@ -584,6 +616,7 @@ export const Commands = {
   'checks.save': cmd(z.object({ projectId: Id, checks: z.array(ProjectCheck).max(20) }), z.object({ hash: z.string() })),
   /** Run the checks now on the agent's worktree ("Run checks" / "Run again"). */
   'checks.run': cmd(z.object({ agentId: Id }), Ok),
+  /** Cancels the running checks of an agent's worktree. */
   'checks.cancel': cmd(z.object({ agentId: Id }), Ok),
   /** The last 64 KB of one check's output (ANSI codes stripped): plain text, never HTML. */
   // `first`: the first try's output when the gate ran the check a second time (`ChecksRunCheck.firstTry`).
@@ -594,11 +627,17 @@ export const Commands = {
   'checks.changed': cmd(z.object({ agentId: Id }), z.object({ changed: z.boolean() })),
   /** The verification gate (ADR 0036): whether the worktree changed since the agent was Verified ("Changed since verified"). */
   'verification.changed': cmd(z.object({ agentId: Id }), z.object({ changed: z.boolean() })),
+  /** The review comments on an agent's diff. */
   'review.comments': cmd(z.object({ agentId: Id }), z.array(ReviewComment)),
+  /** Adds a review comment on a file (and line) of an agent's diff. */
   'review.addComment': cmd(z.object({ agentId: Id, path: z.string(), line: z.number().int().optional(), side: z.enum(['old', 'new']).default('new'), body: z.string().min(1) }), ReviewComment),
+  /** Deletes one review comment. */
   'review.deleteComment': cmd(z.object({ commentId: Id }), Ok),
+  /** Sends the review comments (and an optional note) to the agent as its next message. */
   'review.sendFeedback': cmd(z.object({ agentId: Id, note: z.string().optional() }), Ok),
+  /** Marks a file of an agent's diff as viewed or not. */
   'review.setViewed': cmd(z.object({ agentId: Id, path: z.string(), viewed: z.boolean() }), Ok),
+  /** The files of an agent's diff marked as viewed. */
   'review.viewed': cmd(z.object({ agentId: Id }), z.array(z.string())),
   /** One screenshot of an agent's review (ADR 0041): only from that agent's own evidence folder, checked as PNG. */
   'review.evidence': cmd(z.object({ agentId: Id, id: EvidenceId }), EvidenceImage),
@@ -635,8 +674,11 @@ export const Commands = {
   ),
 
   // Files
+  /** One folder of a project or worktree checkout (`root`), relative `dir`. */
   'files.tree': cmd(z.object({ root: z.string(), dir: z.string().default('') }), z.array(FileNode)),
+  /** A text file of a project or worktree checkout (`binary: true` when it is not text). */
   'files.read': cmd(z.object({ root: z.string(), path: z.string() }), z.object({ content: z.string(), binary: z.boolean() })),
+  /** Writes a text file in a project or worktree checkout, as the Files editor saves it. */
   'files.write': cmd(z.object({ root: z.string(), path: z.string(), content: z.string() }), Ok),
   /**
    * Files › image viewer: an image file (png, jpg, gif, webp, avif, bmp, ico) as base64, up to
@@ -686,7 +728,9 @@ export const Commands = {
     z.object({ root: z.string(), path: z.string().min(1).max(4096), oldPath: z.string().min(1).max(4096).optional() }),
     z.object({ kind: z.enum(['text', 'binary', 'missing']), content: z.string().default(''), against: z.enum(['head', 'branch']) }),
   ),
+  /** The commits that touched a file. */
   'files.history': cmd(z.object({ root: z.string(), path: z.string() }), z.array(CommitInfo)),
+  /** Agents whose worktree changes the file at `path`. */
   'files.editingAgents': cmd(z.object({ path: z.string() }), z.array(Id)),
   /** Artifacts that mention this file (Files › Mentioned in). Path is relative to root. */
   'files.mentionedIn': cmd(z.object({ root: z.string(), path: z.string() }), z.array(ArtifactMeta)),
@@ -694,6 +738,7 @@ export const Commands = {
   'files.findByName': cmd(FindByNameInput, FindByNameOutput),
   /** Files › Search: starts a content search; results stream as `files.searchResults { searchId }`. */
   'files.searchContent': cmd(SearchContentInput, Ok),
+  /** Cancels a running `files.searchContent`. */
   'files.cancelSearch': cmd(z.object({ searchId: z.string().min(1).max(64) }), Ok),
   /** Files › Search › Replace: replaces exactly the confirmed matches; files changed since the search are refused. */
   'files.replace': cmd(ReplaceInput, ReplaceOutput),
@@ -711,6 +756,7 @@ export const Commands = {
   'lsp.open': cmd(LspSync, LspStatus),
   /** The document changed (full text, the editor's version id). */
   'lsp.change': cmd(LspSync, Ok),
+  /** A Files editor tab closed: the language server forgets the document. */
   'lsp.close': cmd(LspDocument, Ok),
   /** The server state for a document, without opening it. */
   'lsp.status': cmd(LspDocument, LspStatus),
@@ -726,17 +772,27 @@ export const Commands = {
     LspDocument.extend({ cols: z.number().int().default(100), rows: z.number().int().default(30) }),
     z.object({ terminalId: Id, command: z.string(), server: z.string() }),
   ),
+  /** Hover information at a position in a document. */
   'lsp.hover': cmd(LspAt, LspHover.nullable()),
+  /** Completions at a position in a document. */
   'lsp.completion': cmd(LspAt.extend({ triggerCharacter: z.string().max(4).optional() }), LspCompletionList.nullable()),
   /** Documentation and detail of one item of the last `lsp.completion` result. */
   'lsp.resolveCompletion': cmd(LspDocument.extend({ resultId: z.number().int(), index: z.number().int().min(0) }), LspCompletionItem.nullable()),
+  /** Signature help at a position in a document. */
   'lsp.signatureHelp': cmd(LspAt.extend({ triggerCharacter: z.string().max(4).optional() }), LspSignatureHelp.nullable()),
+  /** Where the symbol at a position is defined. */
   'lsp.definition': cmd(LspAt, z.array(LspLocation)),
+  /** Where the type of the symbol at a position is defined. */
   'lsp.typeDefinition': cmd(LspAt, z.array(LspLocation)),
+  /** Implementations of the symbol at a position. */
   'lsp.implementation': cmd(LspAt, z.array(LspLocation)),
+  /** References to the symbol at a position. */
   'lsp.references': cmd(LspAt.extend({ includeDeclaration: z.boolean().default(true) }), z.array(LspLocation)),
+  /** Other occurrences of the symbol at a position in the same document. */
   'lsp.highlights': cmd(LspAt, z.array(LspHighlight)),
+  /** A document's symbols (outline). */
   'lsp.symbols': cmd(LspDocument, z.array(LspSymbol)),
+  /** Edits that format a document (or a range of it). */
   'lsp.format': cmd(LspFormatInput, z.array(LspTextEdit)),
 
   /**
@@ -748,9 +804,13 @@ export const Commands = {
 
   // Terminals
   // No `command` (SEC-05): renderers get interactive shells only; the sign-in terminal runs in main.
+  /** Opens an interactive shell in `cwd` (a project or worktree checkout); output streams as `terminal.data`. */
   'terminal.create': cmd(z.strictObject({ cwd: z.string(), cols: z.number().int().default(100), rows: z.number().int().default(30) }), z.object({ terminalId: Id })),
+  /** Types `data` into a terminal, as keystrokes. */
   'terminal.write': cmd(z.object({ terminalId: Id, data: z.string() }), Ok),
+  /** Resizes a terminal. */
   'terminal.resize': cmd(z.object({ terminalId: Id, cols: z.number().int(), rows: z.number().int() }), Ok),
+  /** Stops a terminal and its shell. */
   'terminal.kill': cmd(z.object({ terminalId: Id }), Ok),
   /** Files › Run: the run scripts main finds in a project or worktree checkout (package.json, Makefile, Cargo…). */
   'scripts.list': cmd(z.object({ root: z.string() }), z.array(ProjectScript)),
@@ -765,8 +825,11 @@ export const Commands = {
   ),
 
   // Settings
+  /** All of oIDE's settings. */
   'settings.get': cmd(Void, Settings),
+  /** Changes settings: `patch` is a deep partial of the settings (`null` resets a key to its default). Some changes ask the person natively in main. */
   'settings.update': cmd(z.object({ patch: z.record(z.string(), z.unknown()) }), Settings),
+  /** Techniques (reusable instructions for agents): built-in, the user's and, with `projectId`, the project's. */
   'settings.techniques': cmd(z.object({ projectId: Id.optional() }), z.array(Technique)),
   /**
    * The project's effective Spawn defaults: global Settings with `.oide/config.json` applied under
@@ -778,12 +841,19 @@ export const Commands = {
    * `projectMode` is only the mode the project's `.oide/config.json` sets (trusted), for other CLIs (ADR 0030).
    */
   'settings.forProject': cmd(z.object({ projectId: Id }), z.object({ defaultMode: PermissionMode, projectMode: PermissionMode.optional(), presetId: Id, techniques: z.array(Technique) })),
+  /** Saves a technique (the user's, or with `projectId` the project's). */
   'settings.saveTechnique': cmd(z.object({ technique: Technique, projectId: Id.optional() }), Technique),
+  /** Deletes a technique (the user's, or with `projectId` the project's). */
   'settings.deleteTechnique': cmd(z.object({ id: Id, projectId: Id.optional() }), Ok),
+  /** Saves a custom model (an OpenAI-compatible endpoint); its API key goes to the keychain. */
   'settings.saveCustomModel': cmd(z.object({ model: CustomModel, apiKey: z.string().optional() }), CustomModel),
+  /** Removes a custom model and its key. */
   'settings.deleteCustomModel': cmd(z.object({ id: Id }), Ok),
+  /** Tests a custom model with one short request. */
   'settings.testCustomModel': cmd(z.object({ id: Id }), z.object({ ok: z.boolean(), detail: z.string() })),
+  /** A project's permission rules (`.oide/permissions.json`): allow, ask, deny. */
   'settings.projectPermissions': cmd(z.object({ projectId: Id }), z.object({ allow: z.array(z.string()), ask: z.array(z.string()), deny: z.array(z.string()) })),
+  /** Saves a project's permission rules (`.oide/permissions.json`). */
   'settings.saveProjectPermissions': cmd(z.object({ projectId: Id, allow: z.array(z.string()), ask: z.array(z.string()), deny: z.array(z.string()) }), Ok),
   /**
    * Settings › Permissions › Paths that always need a person (ADR 0035): the built-ins (read-only), the
@@ -805,6 +875,7 @@ export const Commands = {
   'settings.loadErrors': cmd(z.object({ projectId: Id.optional() }), z.array(z.object({ projectId: Id.optional(), file: z.string(), message: z.string() }))),
 
   // Usage
+  /** Usage now: sessions, worktrees, active subagents, open projects, tokens today and the rate-limit reset. */
   'usage.summary': cmd(Void, z.object({
     sessions: z.number().int(),
     worktrees: z.number().int(),
@@ -829,14 +900,21 @@ export const Commands = {
   'usage.boardFlow': cmd(z.object({ id: Id }), BoardFlow),
 
   // Extensions & marketplace
+  /** Installed extensions. */
   'extensions.installed': cmd(Void, z.array(InstalledExtension)),
+  /** The marketplace index (`refresh` reads it again). */
   'extensions.index': cmd(z.object({ refresh: z.boolean().default(false) }), z.array(MarketplaceEntry)),
+  /** Installs an extension from the marketplace (by name, optionally a version). */
   'extensions.install': cmd(z.object({ name: z.string(), version: z.string().optional() }), InstalledExtension),
+  /** Uninstalls an extension. */
   'extensions.uninstall': cmd(z.object({ id: Id }), Ok),
+  /** Turns an extension on or off (for one project with `projectId`). The first turn-on asks natively. */
   'extensions.setEnabled': cmd(z.object({ id: Id, projectId: Id.optional(), enabled: z.boolean() }), InstalledExtension),
   /** Turn one of an extension's tools on or off. `tool` is the tool name in the manifest, or the full `mcp__<server>__<tool>`. */
   'extensions.setToolEnabled': cmd(z.object({ id: Id, tool: z.string().min(1), server: z.string().optional(), enabled: z.boolean() }), InstalledExtension),
+  /** Adds an extension from a local folder (`path`; without it, a native folder picker asks). `devMode` reloads it on change. */
   'extensions.addFromFolder': cmd(z.object({ path: z.string().optional(), devMode: z.boolean().default(false) }), InstalledExtension.nullable()),
+  /** Runs one of an extension's contributed commands. */
   'extensions.runCommand': cmd(z.object({ commandId: z.string(), args: z.array(z.unknown()).default([]) }), z.unknown()),
   /** URL of a panel or artifact viewer (`oide-ext://<origin>/<entry>`); main serves only files inside that extension's folder. */
   'extensions.uiUrl': cmd(z.object({ extension: z.string(), kind: z.enum(['panel', 'artifactType']), id: z.string() }), z.object({ url: z.string() })),
@@ -848,23 +926,35 @@ export const Commands = {
   'extensions.setSetting': cmd(z.object({ id: Id, key: z.string(), value: ExtensionSettingValue }), Ok),
   /** Review: run a `contributes.deployTargets` action in the extension's host code for this agent's worktree. */
   'extensions.runDeployTarget': cmd(z.object({ extension: z.string(), targetId: z.string(), agentId: Id }), z.unknown()),
+  /** Custom MCP servers the user added. */
   'custom.list': cmd(Void, z.array(CustomServer)),
+  /** Installed extensions with a newer version in the marketplace. */
   'extensions.updates': cmd(Void, z.array(ExtensionUpdate)),
+  /** Updates an extension; `consent` is needed when the update adds tools or capabilities. */
   'extensions.update': cmd(z.object({ id: Id, consent: z.boolean().default(false) }), InstalledExtension),
+  /** Adds an extension by cloning a git URL, after a native confirmation. */
   'extensions.addFromGit': cmd(z.object({ url: z.string().url() }), InstalledExtension),
+  /** Probes a remote MCP server URL: reachable, transport and server info. */
   'custom.probeUrl': cmd(z.object({ url: z.string().url() }), z.object({ reached: z.boolean(), transport: z.string().optional(), serverInfo: z.string().optional(), serverName: z.string().optional(), serverVersion: z.string().optional(), needsAuth: z.boolean().default(false), tools: z.array(z.object({ name: z.string(), description: z.string().optional(), readOnlyHint: z.boolean().optional(), destructiveHint: z.boolean().optional() })).default([]), error: z.string().optional() })),
+  /** Starts a local MCP server command once (after a native confirmation) to list its tools. */
   'custom.probeCommand': cmd(z.object({ command: z.string(), args: z.array(z.string()).default([]), env: z.record(z.string(), z.string()).default({}) }), z.object({ started: z.boolean(), tools: z.array(z.object({ name: z.string(), description: z.string().optional(), readOnlyHint: z.boolean().optional(), destructiveHint: z.boolean().optional() })).default([]), error: z.string().optional() })),
+  /** MCP servers found in other tools' config files that can be imported. */
   'custom.scanImports': cmd(Void, z.array(z.object({ source: z.string(), file: z.string(), name: z.string(), alreadyAdded: z.boolean(), config: z.unknown(), display: z.string().optional(), kind: z.enum(['stdio', 'http']).optional() }))),
   /** Copies the chosen scanned entries; env values go straight to the keychain and never cross IPC. */
   'custom.importSelected': cmd(z.object({ items: z.array(z.object({ file: z.string(), name: z.string() })), savedTo: z.enum(['my-settings', 'project-mcp-json']).default('my-settings'), projects: z.array(Id).default([]), allProjects: z.boolean().default(true) }), z.array(CustomServer)),
   /** Open question 13 fallback: a token sent as a header secret for a remote server. */
   'custom.setHeaderToken': cmd(z.object({ id: Id, header: z.string().default('Authorization'), token: z.string() }), Ok),
+  /** Saves a custom MCP server; its secrets go to the keychain. */
   'custom.save': cmd(z.object({ server: CustomServer, secrets: z.record(z.string(), z.string()).default({}) }), CustomServer),
+  /** Removes a custom MCP server. */
   'custom.remove': cmd(z.object({ id: Id }), Ok),
+  /** Signs in to a remote MCP server through its OAuth flow in the system browser. */
   'custom.authorize': cmd(z.object({ id: Id, clientId: z.string().optional() }), z.object({ ok: z.boolean(), error: z.string().optional() })),
 
   // Artifacts
+  /** Artifacts (designs, docs, whiteboards, boards, …), optionally of one project or kind. */
   'artifacts.list': cmd(z.object({ projectId: Id.optional(), kind: ArtifactKind.optional() }), z.array(ArtifactMeta)),
+  /** One artifact: its meta, entry content, uses and versions. */
   'artifacts.get': cmd(z.object({ id: Id }), z.object({ meta: ArtifactMeta, content: z.string(), uses: z.array(ArtifactUse), versions: z.array(ArtifactVersion) })),
   /** `from`: what it started from, for telemetry only (`artifact_created`); unset is `blank`. */
   'artifacts.create': cmd(
@@ -876,6 +966,7 @@ export const Commands = {
    * refuses with code `conflict` when someone (an agent) saved a newer version in the meantime.
    */
   'artifacts.save': cmd(z.object({ id: Id, content: z.string(), note: z.string().optional(), baseVersion: z.number().int().positive().optional() }), ArtifactMeta),
+  /** Deletes an artifact and its versions. */
   'artifacts.delete': cmd(z.object({ id: Id }), Ok),
   /** New title (the folder slug stays, so links and git history keep working). */
   'artifacts.rename': cmd(z.object({ id: Id, title: z.string().trim().min(1).max(200) }), ArtifactMeta),
@@ -971,6 +1062,7 @@ export const Commands = {
    * `via`: how, for telemetry only (`artifacts_filed`).
    */
   'artifacts.place': cmd(z.object({ ids: z.array(Id).min(1).max(ARTIFACT_FOLDER_LIMITS.place), folderId: Id.nullable(), via: ArtifactFiledVia.optional() }).strict(), Ok),
+  /** Which agents used each artifact, and how. */
   'artifacts.uses': cmd(z.object({ ids: z.array(Id).max(500) }), z.record(z.string(), z.array(ArtifactUse))),
   /** Content of one numbered snapshot (History › view version). */
   'artifacts.readVersion': cmd(z.object({ id: Id, version: z.number().int().positive() }), z.object({ content: z.string() })),
@@ -1139,6 +1231,7 @@ export const Commands = {
    * and for Bypass (the input schema refuses it: `invalid_input`). Saving it on asks the person in a native dialog the first time any schedule is on.
    */
   'schedules.save': cmd(ScheduleSaveInput, ScheduleView),
+  /** Deletes a schedule. */
   'schedules.delete': cmd(z.object({ id: Id }), z.object({ ok: z.literal(true) })),
   /** Switch a schedule on (its next time counts from now) or off. On asks the first time, as save does. */
   'schedules.setEnabled': cmd(z.object({ id: Id, enabled: z.boolean() }), ScheduleView),
@@ -1203,6 +1296,7 @@ export const Commands = {
    * `done` count every card that links it.
    */
   'artifacts.designCards': cmd(z.object({ id: Id }), DesignCardLinks),
+  /** An artifact's thumbnail: an image, or the start of its text. */
   'artifacts.thumbnail': cmd(
     z.object({ id: Id }),
     z.discriminatedUnion('type', [
@@ -1388,6 +1482,16 @@ export const Commands = {
     AgentSummary,
   ),
   /**
+   * Start triage (ADR 0057 amendment 2026-12-21, autopilot.md › Triage of proposed cards): starts the board's
+   * triage agent (`AgentSpec.boardTriage`, the board's artifact agent, Claude Code, the project's default mode
+   * capped at Auto) on the cards in the board's plan column (`boardPlanColumn`), a proposed round main records
+   * itself. It may edit and comment on those cards while they stay in the plan column, never move one.
+   * `projectId`: the project it runs under when the board has none. Refused: not a board (`invalid_input`),
+   * no plan column or nothing in it (`conflict`), no open project (`needs_project`), a proposed triage already
+   * live on the board or the board's live-conversation cap (`busy`). The person's own: no agent starts it.
+   */
+  'artifacts.triageProposed': cmd(z.object({ id: Id, projectId: Id.optional() }).strict(), AgentSummary),
+  /**
    * The plan a design was last planned in (kanban-boards.md › Plan with an agent › From a design): the
    * design's version then, the board and when; null when it was never planned. Recorded by main when
    * `artifacts.planBoard` starts with the design in its context.
@@ -1518,8 +1622,11 @@ export const Commands = {
 
   // Auto-update (Settings › Updates, header Update button). Downloads in the background when
   // Settings › Updates › Download automatically is on; restarting to install is always a click.
+  /** oIDE's update state: current, available, downloading, ready to install. */
   'updates.status': cmd(Void, UpdateStatus),
+  /** Checks for an oIDE update now. */
   'updates.check': cmd(Void, UpdateStatus),
+  /** Downloads the available oIDE update. */
   'updates.download': cmd(Void, UpdateStatus),
   /**
    * Quit and install the downloaded update. `consent: true` is the user's click; anything else is
@@ -1528,6 +1635,7 @@ export const Commands = {
   'updates.install': cmd(z.object({ consent: z.literal(true), from: UpdateInstallTrigger.exclude(['quit']).optional() }), Ok),
 
   // Shell helpers
+  /** Opens an allow-listed URL in the system browser. */
   'shell.openExternal': cmd(z.object({ url: z.string().url() }), Ok),
   /**
    * A link the user clicked in text oIDE does not write (chat Markdown). http(s) only. An
@@ -1536,7 +1644,9 @@ export const Commands = {
    * `asked` tells whether the confirmation was shown.
    */
   'shell.openLink': cmd(z.object({ url: z.string().url().max(8192) }), z.object({ opened: z.boolean(), asked: z.boolean() })),
+  /** Shows a file or folder in the system's file manager. */
   'shell.revealPath': cmd(z.object({ path: z.string() }), Ok),
+  /** Native folder picker. Main remembers the picked path for the follow-up command. */
   'dialog.pickFolder': cmd(z.object({ title: z.string().optional() }), z.string().nullable()),
   /** Native open-file dialog (Import from claude.ai › pick a file). Main remembers the picked path for the follow-up command. */
   'dialog.pickFile': cmd(z.object({ title: z.string().optional(), filters: z.array(z.object({ name: z.string(), extensions: z.array(z.string()) })).default([]) }), z.string().nullable()),
@@ -1570,6 +1680,7 @@ export const Commands = {
   'orchestrator.stop': cmd(Void, OrchestratorStatus),
   /** One request from the person: a final voice transcript or the chat box. Starts the session when it is off. */
   'orchestrator.send': cmd(OrchestratorSendInput, Ok),
+  /** The orchestrator's state, voice mode and way of working (never a key). */
   'orchestrator.status': cmd(Void, OrchestratorStatus),
   /**
    * Store (or with `key: null`, remove) the person's own API key for a cloud realtime voice provider, with

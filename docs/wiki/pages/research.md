@@ -30,6 +30,10 @@ Compare, Restore, folders (ADR 0053) and Personal or the project's repository wo
 The record's title is `researchTitle(question)`: "Research: " and the start of the question's first line, at most
 60 characters (like a planning agent's "Plan: " title). A research never writes cards.
 
+In the Artifacts screen a record has its own **Research** kind tab (Docs leaves it out), a Research badge, the question
+and "Started from" in the details pane, a strip that says while the agent researches or has a question, and an Agent
+panel intro of its own ([screen-artifacts › Research records](screen-artifacts.md#research-records)).
+
 ## The research agent
 
 The record's artifact agent with `AgentSpec.purpose: 'research'`:

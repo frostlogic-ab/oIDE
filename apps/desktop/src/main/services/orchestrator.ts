@@ -3,6 +3,7 @@ import {
   CODEX_DEFAULT_MODEL,
   countBucket,
   isOrchestratorInterrupt,
+  isOrchestratorQuietReply,
   ORCHESTRATOR_ACTIVITY_MAX,
   ORCHESTRATOR_HELLO,
   ORCHESTRATOR_RESTART_NOTE,
@@ -60,6 +61,8 @@ export interface OrchestratorSupervisor {
   list(): AgentSummary[];
   get(agentId: string): AgentSummary | undefined;
   send(agentId: string, msg: UserMessage): void;
+  /** Mid-turn to a running agent, else held until its next message; never wakes it (`now` or `held`). */
+  sendOrHold(agentId: string, msg: UserMessage): 'now' | 'held';
   stop(agentId: string): Promise<void>;
   pause(agentId: string): Promise<void>;
   resume(agentId: string): Promise<void>;
@@ -115,6 +118,8 @@ export class OrchestratorService {
   private turn: { source: OrchestratorSource; tools: number } | undefined;
   /** The last reply text of the running turn (its main thread): spoken when the turn ends. */
   private lastReply = '';
+  /** The running turn answers the person or one of oIDE's notices (not its hello or restart): its reply is spoken. */
+  private speakTurn = false;
 
   constructor(private readonly d: OrchestratorDeps) {}
 
@@ -211,16 +216,52 @@ export class OrchestratorService {
     if (e.type === 'tool-use') {
       if (this.turn) this.turn.tools++;
       this.d.emit({ kind: 'activity', text: toolLine(e.name, e.input) });
-    } else if (e.type === 'assistant-text' && e.text.trim()) {
+    } else if (e.type === 'assistant-text' && e.text.trim() && !isOrchestratorQuietReply(e.text)) {
+      // A reply of only NOTHING_TO_SAY (an event notice not worth saying aloud) is neither shown nor spoken.
       this.lastReply = e.text;
       this.d.emit({ kind: 'reply', text: e.text.slice(0, ORCHESTRATOR_SEND_MAX), speak: this.speaks() });
-    } else if (e.type === 'result' && !e.localCommand && this.turn) {
-      this.d.track?.('orchestrator_turn', { source: this.turn.source, tools: countBucket(this.turn.tools) });
+    } else if (e.type === 'result' && !e.localCommand) {
+      if (this.turn) this.d.track?.('orchestrator_turn', { source: this.turn.source, tools: countBucket(this.turn.tools) });
       this.turn = undefined;
-      // The final reply of a turn the person asked for (not oIDE's hello or restart note), when speak replies is on.
+      // The final reply of a turn for the person or a notice (not oIDE's hello or restart note), when speak replies is on.
       const reply = this.lastReply;
+      const speak = this.speakTurn;
       this.lastReply = '';
-      if (reply.trim()) void this.d.voice?.reply(reply).catch((err: unknown) => this.d.log?.('speaking the reply failed', (err as Error).message));
+      this.speakTurn = false;
+      if (speak && reply.trim()) void this.d.voice?.reply(reply).catch((err: unknown) => this.d.log?.('speaking the reply failed', (err as Error).message));
+    }
+  }
+
+  /**
+   * True while a turn runs (or is about to) or the person's words wait for one: oIDE's event notices go out at most
+   * every 20 s then (OrchestratorHeardService).
+   */
+  busy(): boolean {
+    if (this.pending.length) return true;
+    const a = this.on ? this.current() : undefined;
+    return a !== undefined && BUSY.has(a.status);
+  }
+
+  /**
+   * One of oIDE's notices (what happened, OrchestratorHeardService): mid-turn while a turn runs, held behind an open
+   * prompt until it is answered (`supervisor.sendOrHold`); an idle orchestrator is woken with it as its next turn, so
+   * it can tell the person unprompted (it takes no running slot). `off`: it is not running (off, starting, paused,
+   * ended, restarting): nothing was sent, the caller keeps it.
+   */
+  notify(msg: UserMessage): 'now' | 'held' | 'woke' | 'off' {
+    const a = this.on && !this.error && !this.restartTimer ? this.current() : undefined;
+    if (!a || ENDED.has(a.status) || a.status === 'paused' || a.status === 'queued' || a.status === 'starting' || a.status === 'rate-limited') return 'off';
+    if (BUSY.has(a.status)) return this.d.supervisor.sendOrHold(a.id, msg);
+    // The person's words that waited go first, as their own turn; the notice rides behind them.
+    if (this.pending.length) return this.d.supervisor.sendOrHold(a.id, msg);
+    try {
+      this.d.supervisor.send(a.id, msg);
+      this.lastReply = '';
+      this.speakTurn = true;
+      return 'woke';
+    } catch (err) {
+      this.d.log?.('orchestrator notice failed', (err as Error).message);
+      return 'off';
     }
   }
 
@@ -319,6 +360,7 @@ export class OrchestratorService {
     this.lastStatus = a.status;
     this.turn = first.length ? { source: first[first.length - 1]!.source, tools: 0 } : undefined;
     this.lastReply = '';
+    this.speakTurn = first.length > 0;
     this.d.track?.('orchestrator_started', { provider, voice_mode: o.voiceMode, presentation: o.presentation });
     this.publish();
   }
@@ -333,6 +375,7 @@ export class OrchestratorService {
     this.restartNote = false;
     this.turn = { source: batch[batch.length - 1]!.source, tools: 0 };
     this.lastReply = '';
+    this.speakTurn = true;
     try {
       // An idle orchestrator wakes at once (it takes no running slot); one with no process resumes its session.
       this.d.supervisor.send(a.id, { kind: 'text', text: text.slice(0, ORCHESTRATOR_SEND_MAX) });
@@ -348,6 +391,9 @@ export class OrchestratorService {
   private async interrupt(agentId: string): Promise<void> {
     this.pending = [];
     this.turn = undefined;
+    // What it says before the interrupt lands is not spoken.
+    this.speakTurn = false;
+    this.lastReply = '';
     await this.d.supervisor.pause(agentId);
     await this.d.supervisor.resume(agentId);
   }

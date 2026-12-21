@@ -6,8 +6,8 @@ import { AGY_DEFAULT_MODEL, CODEX_DEFAULT_MODEL, ToolUseOrigins, type AgentDrive
 import { Git, WorktreeManager, baseMergedInFiles, changedFiles as gitChangedFiles, commit as gitCommit, diffSince as gitDiffSince, isInside, mergedInOnly, onlyBaseMergedIn, resolvedBaseMerge, resolveTool, samePath, setRepoTrustResolver, status as gitStatus, worktreeFingerprint, type GhCli } from '@oide/git';
 import { ArtifactWriteConflict, OideMcpServer, type ArtifactsBackend as McpArtifactsBackend } from '@oide/mcp-server';
 import { z } from 'zod';
-import { forgeAutoMergeOn, landingModeOf, migrateLandingModes, appVersionValue, FLOW_CHECKS_HASH_LENGTH, shortCliVersion, BOARD_OIDE_AUTHOR, BOARD_OIDE_AUTHOR_NAME, BoardPlanError, BoardTriageError, boardDesignLinkActions, boardOpsArea, checkPlanningOps, checkTriageOps, resolveRoles, triageNeedsPersonComment, planProposal, type ProposalPlan, type ProposedBy, type BoardPlanRefusal, type BoardTriageRefusal, countBucket, durationBucket, landingTotalMs, DEFAULT_ACCOUNT, newAgentAccountId, reachCommands, parseBoard, PERMISSION_MODE_LABELS, autopilotAccountText, providerOf, resolveModel, serializeBoard, takesRunningSlot, type AgentArtifactFileInput, type ArtifactMeta, type BoardOp, type AgentProvider, type ModelStrategy, type PermissionMode } from '@oide/protocol';
-import { ArtifactError, ArtifactFolderError, ArtifactStore, SqliteSecretStore, type ArtifactFoldersRepo, openStore, readOideFile, type Store } from '@oide/store';
+import { forgeAutoMergeOn, landingModeOf, migrateLandingModes, appVersionValue, FLOW_CHECKS_HASH_LENGTH, shortCliVersion, BOARD_OIDE_AUTHOR, BOARD_OIDE_AUTHOR_NAME, BoardPlanError, BoardTriageError, boardDesignLinkActions, boardOpsArea, checkPlanningOps, checkProposedTriageOps, checkTriageOps, resolveRoles, triageNeedsPersonComment, planProposal, type ProposalPlan, type ProposedBy, type BoardPlanRefusal, type BoardTriageRefusal, type BoardTriageScope, PROPOSED_TRIAGE_NO_VERDICT, countBucket, durationBucket, landingTotalMs, DEFAULT_ACCOUNT, newAgentAccountId, reachCommands, parseBoard, PERMISSION_MODE_LABELS, autopilotAccountText, providerOf, resolveModel, serializeBoard, takesRunningSlot, type AgentArtifactFileInput, type ArtifactMeta, type BoardOp, type AgentProvider, type ModelStrategy, type PermissionMode } from '@oide/protocol';
+import { ArtifactError, ArtifactFolderError, ArtifactStore, SqliteSecretStore, secretKeys, type ArtifactFoldersRepo, openStore, readOideFile, type Store } from '@oide/store';
 import type { MainContext } from '../context.js';
 import { CleanupQueue, CleanupScheduler, isLockedFileError, isRetryableDeleteError } from '../reliability/cleanup-queue.js';
 import { TreeDeleter } from '../reliability/tree-deleter.js';
@@ -18,6 +18,8 @@ import { AgentsService } from './agents.js';
 import { OrchestratorService } from './orchestrator.js';
 import { createVoiceIn, createVoiceOut, type VoiceInSetup, type VoiceOutSetup } from '../voice/index.js';
 import { OrchestratorAgentsService } from './orchestrator-agents.js';
+import { OrchestratorCommandsService } from './orchestrator-commands.js';
+import { OrchestratorHeardService } from './orchestrator-heard.js';
 import { designRulesRef } from './design-rules.js';
 import { runAgentSetup } from './agent-setup.js';
 import { AgentStarterService } from './agent-starter.js';
@@ -255,12 +257,12 @@ export interface McpArtifactsExtras {
   /** A planning agent's batch was refused (telemetry: which rule only). */
   onBoardPlanRefused?: (reason: BoardPlanRefusal) => void;
   /**
-   * A board's triage agent (`AgentSpec.boardTriage`, ADR 0057) and the card ids of its current round, from
-   * main's own record (`ArtifactAgentService.triageRoundOf`; none yet: `[]`). Its board_update may only edit
-   * and comment on those cards while they are in the queue, and the approved ones keep their approval.
-   * Undefined: not a triage agent.
+   * A board's triage agent (`AgentSpec.boardTriage`, ADR 0057) and its current round, from main's own record
+   * (`ArtifactAgentService.triageRoundOf`; none yet: an approved round of `[]`). Its board_update may only edit
+   * and comment on those cards: in an `approved` round while they are in the queue, and the approved ones keep
+   * their approval; in a `proposed` round while they are in the plan column. Undefined: not a triage agent.
    */
-  boardTriageOf?: (agentId: string) => { cardIds: readonly string[] } | undefined;
+  boardTriageOf?: (agentId: string) => { scope: BoardTriageScope; cardIds: readonly string[] } | undefined;
   /** A triage agent's batch was refused (telemetry: which rule only). */
   onBoardTriageRefused?: (reason: BoardTriageRefusal) => void;
   /**
@@ -426,7 +428,9 @@ export function mcpArtifacts(store: ArtifactStore, trusted: (projectId: string) 
       const opCtx = { author, ...(name ? { authorName: name } : {}) };
       // A triage agent (ADR 0057): checked against the board as it is under the lock, for the cards of its
       // round (main's record, never the agent's word) still in the queue. Its edits keep their approval
-      // (`afterTriage`); every other agent's edit of an approved card still voids it (ADR 0037).
+      // (`afterTriage`); every other agent's edit of an approved card still voids it (ADR 0037). A proposed
+      // round (ADR 0057 amendment 2026-12-21): its cards still in the plan column, never a move, and a plain
+      // prune (nothing in the round is approved, so there is no approval to keep).
       const triage = extras.boardTriageOf?.(ctx.agentId);
       if (triage) {
         let refused: BoardTriageRefusal | undefined;
@@ -436,18 +440,19 @@ export function mcpArtifacts(store: ArtifactStore, trusted: (projectId: string) 
             throw new BoardTriageError(TRIAGE_SUBAGENT_REFUSED, 'subagent');
           }
           const cardIds = [...triage.cardIds];
+          const proposed = triage.scope === 'proposed';
           const out = await store.updateBoardFrom(
             id,
             (board) => {
               try {
-                return checkTriageOps(board, ops, { author, cardIds, queue: resolveRoles(board).queue });
+                return proposed ? checkProposedTriageOps(board, ops, { author, cardIds }) : checkTriageOps(board, ops, { author, cardIds, queue: resolveRoles(board).queue });
               } catch (e) {
                 if (e instanceof BoardTriageError) refused = e.reason;
                 throw e;
               }
             },
             opCtx,
-            { triage: { cardIds } },
+            ...(proposed ? [] : [{ triage: { cardIds } }]),
           );
           if (!out) throw new Error('Nothing to change.');
           extras.onBoardChange?.(ops);
@@ -492,11 +497,13 @@ export function mcpArtifacts(store: ArtifactStore, trusted: (projectId: string) 
       return out;
     },
     isTriageAgent: (agentId) => !!extras.boardTriageOf?.(agentId),
+    triageScopeOf: (agentId) => extras.boardTriageOf?.(agentId)?.scope,
     // triage_card (ADR 0057): the card must be in the agent's round (main's record) and still approved.
     triageCard: async (ctx, input) => {
       const triage = extras.boardTriageOf?.(ctx.agentId);
       const boardId = extras.artifactOf?.(ctx.agentId);
       if (!triage || !boardId) throw new Error('triage_card is only for the triage agent oIDE started for a board.');
+      if (triage.scope === 'proposed') throw new Error(PROPOSED_TRIAGE_NO_VERDICT);
       requireVisible(ctx, boardId);
       if (!triage.cardIds.includes(input.cardId)) {
         throw new Error(`Card ${input.cardId} is not in your triage round. Give a verdict only on the cards of your round: ${triage.cardIds.length ? triage.cardIds.join(', ') : 'you have none right now'}.`);
@@ -694,7 +701,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     boardPlanOf: (agentId) => late.agents?.supervisor.spec(agentId)?.boardPlan === true,
     onBoardPlanRefused: (reason) => ctx.telemetry?.service.track('board_plan_refused', { reason }),
     // A triage agent's round is main's own record (ArtifactAgentService), never the agent's word.
-    boardTriageOf: (agentId) => (late.agents?.supervisor.spec(agentId)?.boardTriage === true ? { cardIds: late.artifactAgents?.triageRoundOf(agentId) ?? [] } : undefined),
+    boardTriageOf: (agentId) => (late.agents?.supervisor.spec(agentId)?.boardTriage === true ? (late.artifactAgents?.triageRoundOf(agentId) ?? { scope: 'approved', cardIds: [] }) : undefined),
     onBoardTriageRefused: (reason) => ctx.telemetry?.service.track('board_triage_refused', { reason }),
     fromSubagent: (agentId, toolUseId) => toolUseOrigins.fromSubagent(agentId, toolUseId),
     // The card the agent was started for (the board-follow index), newest link first. A reviewer is never
@@ -925,6 +932,18 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
       events: (id, limit) => late.agents?.events(id, undefined, limit) ?? [],
       // The tool, the outcome and the kind of target only: never the text, an id or a title.
       track: (props) => void ctx.telemetry?.service.track('orchestrator_agent_tool', props),
+    }),
+    // Parity with the person (ADR 0059): every IPC command through the window's own router (`ctx.invoke`), a command in
+    // CONFIRM_COMMANDS only after the approval countdown.
+    orchestratorCommands: new OrchestratorCommandsService({
+      isOrchestrator: (agentId) => {
+        const a = late.agents?.supervisor.get(agentId);
+        return !!a && !a.archived && late.agents?.supervisor.spec(agentId)?.kind === 'orchestrator';
+      },
+      dispatch: (request) => (ctx.invoke ? ctx.invoke(request) : Promise.resolve({ ok: false as const, error: { code: 'unavailable', message: 'oIDE is still starting. Try again in a moment.' } })),
+      confirm: (label, signal) => confirmations.confirm({ for: 'command', label, ...(signal ? { signal } : {}) }),
+      // The registered command name and the outcome only: never the input or output.
+      track: (props) => void ctx.telemetry?.service.track('orchestrator_invoke', props),
     }),
     onArtifactUse: (u) => ctx.emit('artifacts.changed', u.artifactId && u.artifactId !== '*' ? { id: u.artifactId, change: 'used' } : {}),
     log: (m, d) => ctx.log.debug('[mcp]', m, d ?? ''),
@@ -1544,6 +1563,8 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     track: (name, props) => void ctx.telemetry?.service.track(name, props as never),
     log: (m, d) => ctx.log.warn('[orchestrator]', m, d ?? ''),
     confirmations,
+    // Whether a cloud realtime voice key is stored (Settings › Orchestrator); never the key.
+    realtimeKeys: () => ({ 'openai-realtime': secrets.has(secretKeys.realtimeVoice('openai-realtime')), 'gemini-live': secrets.has(secretKeys.realtimeVoice('gemini-live')) }),
     voice: voiceOut.service,
   });
   // A prompt answered elsewhere (the window, a rule, its agent stopped) ends its countdown at once.
@@ -1571,6 +1592,26 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
   agents.supervisor.on('event', (e) => orchestrator.onEvent(e));
   agents.supervisor.on('removed', (id) => orchestrator.forget(id));
   agents.supervisor.on('archived', (s) => orchestrator.forget(s.id));
+  // What the orchestrator hears (ADR 0059): agents that finished, failed or need the person, the gate's verdicts,
+  // merges and red CI on main reach it as batched `oide-notice`s (Settings › Orchestrator › Tell me when agents…).
+  const orchestratorHeard = new OrchestratorHeardService({
+    enabled: () => {
+      const o = settings.get().orchestrator;
+      return o.enabled && o.announceEvents;
+    },
+    deliver: (msg) => orchestrator.notify(msg),
+    busy: () => orchestrator.busy(),
+    ignored: (id) => {
+      const spec = agents.supervisor.spec(id);
+      return spec?.kind === 'orchestrator' || spec?.reviewOf !== undefined;
+    },
+    gateHolds: (id) => agents.verification?.holdsReadyNotice(id) ?? false,
+    projectName: (id) => store.projects.get(id)?.name,
+    track: (props) => void ctx.telemetry?.service.track('orchestrator_notice', { events: countBucket(props.events), needs_you: props.needs_you, delivery: props.delivery }),
+  });
+  agents.supervisor.on('summary', (s) => (s.kind === 'orchestrator' ? orchestratorHeard.orchestratorChanged() : orchestratorHeard.observe(s)));
+  agents.supervisor.on('archived', (s) => orchestratorHeard.archived(s));
+  agents.supervisor.on('removed', (id) => orchestratorHeard.forget(id));
   overlapNotices.start();
   // Landed work reaches working agents: when the branch they land on moves (a local merge, or a fetch that finds
   // origin/<base> moved), the running agents whose files it touches are told to merge it in now (same setting).
@@ -1703,6 +1744,8 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
         return r.status === 'started' ? { status: 'started', agentId: r.agent.id } : r;
       },
       sendRound: (agentId, cardIds) => artifactAgents.sendTriageRound(agentId, cardIds),
+      // A person's Start triage conversation (proposed cards) never takes Autopilot's approved rounds.
+      proposed: (agentId) => artifactAgents.triageRoundOf(agentId)?.scope === 'proposed',
     },
     confirmEnable: (info) =>
       confirmNative(ctx, {
@@ -1848,6 +1891,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     intervalMinutes: () => settings.get().agents.fetchIntervalMinutes,
     kv: store.ui.kv,
     track: (outcome) => void ctx.telemetry?.service.track('main_ci_watch', { outcome }),
+    turnedRed: (projectId, workflow) => orchestratorHeard.mainCiFailing(projectId, workflow),
     changed: (projectId) => git.changed(projectId),
     log: (m, d) => ctx.log.warn(m, d ?? ''),
   });
@@ -2184,6 +2228,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     notifyListHeld: (id, message) => agents.notifyGateEnded(id, { outcome: 'checks-missing', message, held: { raised: true } }),
     notifyReady: (id, end) => {
       agents.notifyGateEnded(id, end);
+      orchestratorHeard.gateEnded(id, end, agents.supervisor.get(id));
       // Cards follow the gate: a card linked to the agent moves to In review now, with the outcome.
       boardFollow.gateEnded(id, end);
       // A PR fix held for the gate: pushed now, or left to the user (GitService decides).
@@ -2758,6 +2803,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
       // Before agents stop: their exits at quit are not crashes to restart.
       orchestrator.dispose();
       voice.dispose();
+      orchestratorHeard.dispose();
       voiceOut.dispose();
       confirmations.dispose();
       // No new board moves; the ones queued (a merge just before quit) are written before the store closes.

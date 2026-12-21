@@ -52,6 +52,12 @@ export const ORCHESTRATOR_EVENTS = {
       'Does the orchestrator show people what they ask to see (a screen, an artifact, a card, an agent or Settings), and how often is it refused (an unknown id) or finds no open window? One per ui_open call; the target kind and outcome only, never an id.',
     props: z.object({ target: UiOpenTargetValue, outcome: UiOpenOutcome }),
   }),
+  orchestrator_notice: def({
+    from: 'main',
+    question:
+      'How often does oIDE tell the orchestrator what happened (agents finished, failed or need the person, verdicts, merges, red CI), how many events ride in one notice, whether Needs you was in it, and did it reach a running turn, wait behind a prompt or wake an idle orchestrator? One per notice sent. Never an event, a title or a detail.',
+    props: z.object({ events: CountBucket, needs_you: z.boolean(), delivery: z.enum(['now', 'held', 'woke']) }),
+  }),
   orchestrator_panel: def({
     from: 'renderer',
     question:

@@ -49,6 +49,25 @@ describe('orchestrator transcript', () => {
     ]);
   });
 
+  it('oide_invoke lines: a card moved through artifacts.boardApply reads as on board_update, and a cancelled countdown fails', () => {
+    const board = { meta: { id: 'b1', title: 'Backlog' }, board: { cards: [{ id: 'c_1', title: 'Fix header' }] }, results: [{}] };
+    const lines = transcriptLines([
+      ...call('r', 'mcp__oide__oide_invoke', { command: 'artifacts.get', input: { id: 'b1' } }, board),
+      ...call('m', 'mcp__oide__oide_invoke', { command: 'artifacts.boardApply', input: { id: 'b1', ops: [{ op: 'move_card', cardId: 'c_1', column: 'Approved' }] } }, board),
+      ...call('a', 'mcp__oide__oide_invoke', { command: 'artifacts.boardApprove', input: { id: 'b1', cardId: 'c_1', seen: 'x' } }, { at: 1 }),
+      ...call('p', 'mcp__oide__oide_invoke', { command: 'artifacts.setPins', input: { id: 'b1', pins: [] } }, { ok: true }),
+      ...call('s', 'mcp__oide__oide_invoke', { command: 'settings.update', input: { patch: {} } }, { ok: false, error: { code: 'cancelled', message: 'The person cancelled it' } }, true),
+      ...call('g', 'mcp__oide__oide_invoke', { command: 'git.mergeLocal', input: { agentId: 'ag1' } }, { ok: true, conflicts: [] }),
+    ]);
+    expect(lines.map((l) => l.kind === 'action' && [l.verb, l.name, l.rest, l.open, l.state])).toEqual([
+      ['Moved', 'Fix header', 'to Approved', { to: 'artifact', artifactId: 'b1', cardId: 'c_1' }, 'done'],
+      ['Approved', 'Fix header', undefined, { to: 'artifact', artifactId: 'b1', cardId: 'c_1' }, 'done'],
+      ['Commented on', 'Backlog', undefined, { to: 'artifact', artifactId: 'b1' }, 'done'],
+      ['Changed', 'Settings', undefined, undefined, 'failed'],
+      ['Merged', "an agent's work", undefined, { to: 'agent', agentId: 'ag1' }, 'done'],
+    ]);
+  });
+
   it('names an artifact it created when it opens it', () => {
     const lines = transcriptLines([
       ...call('a', 'mcp__oide__artifacts_create', { kind: 'design', title: 'Landing page' }, { ok: true, id: 'art1', version: 1 }),

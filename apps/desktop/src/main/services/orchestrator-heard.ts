@@ -1,0 +1,244 @@
+import {
+  askedQuestions,
+  HEARD_NEEDS_YOU,
+  HEARD_NOTICE_LIMITS,
+  waitsAfterAutoBlock,
+  type AgentStatus,
+  type AgentSummary,
+  type HeardEvent,
+  type HeardEventsNotice,
+  type UserMessage,
+} from '@oide/protocol';
+
+/**
+ * What the orchestrator hears (ADR 0059, wiki orchestrator.md › What the orchestrator hears). The person is not
+ * watching the screen, and an agent cannot subscribe to events, so main tells the orchestrator what happened with
+ * an `oide-notice` (`notice: 'event'`): an agent finished a turn or failed; Needs you (a permission prompt, an
+ * AskUserQuestion, Auto mode stopped it); the gate Verified work or sent it back; work merged; CI failing on main.
+ * The orchestrator decides whether any of it is worth saying aloud (its contract).
+ *
+ * - Batching: events within `BATCH_MS` go out as one notice; while the person is talking or a turn runs, at most one
+ *   notice every `BUSY_GAP_MS`. Needs you goes at once, with whatever waits.
+ * - Settings › Orchestrator › Tell me when agents finish or need me (`announceEvents`) off: nothing is kept or sent.
+ * - An orchestrator that is not running gets nothing sent; only the newest `HEARD_NOTICE_LIMITS.events` events are
+ *   kept for it, and they go out once it runs again.
+ */
+
+/** Events this close together go out as one notice. */
+export const BATCH_MS = 3_000;
+/** While the person is talking or a turn runs: at most one notice this often (Needs you excepted). */
+export const BUSY_GAP_MS = 20_000;
+
+/** Statuses a turn runs in: a change from one of these to an idle status is a finished turn. */
+const IN_TURN: ReadonlySet<AgentStatus> = new Set(['starting', 'running', 'needs-permission']);
+const TURN_ENDS: ReadonlySet<AgentStatus> = new Set(['ready-for-review', 'has-question', 'done']);
+
+/** What a gate end says (`VerificationService.notifyReady`). */
+export interface HeardGateEnd {
+  outcome: 'verified' | 'failed' | 'skipped' | 'needs-person' | 'base-failing' | 'checks-missing';
+  message?: string;
+  again?: boolean;
+  mergeOnly?: boolean;
+  quiet?: boolean;
+  line?: { raised: boolean };
+  held?: { raised: boolean };
+}
+
+export interface OrchestratorHeardDeps {
+  /** Settings › Orchestrator: on, and Tell me when agents finish or need me on. */
+  enabled(): boolean;
+  /** `OrchestratorService.notify`: `off` when it is not running (the notice is kept here). */
+  deliver(msg: UserMessage): 'now' | 'held' | 'woke' | 'off';
+  /** `OrchestratorService.busy`: a turn runs or the person's words wait for one. */
+  busy(): boolean;
+  /** Not told about: the orchestrator itself and reviewers (their verdict comes as the gate's). */
+  ignored(agentId: string): boolean;
+  /** Whether the verification gate holds this agent's "ready for review" back (`VerificationService.holdsReadyNotice`). */
+  gateHolds(agentId: string): boolean;
+  projectName?(projectId: string): string | undefined;
+  track?(props: { events: number; needs_you: boolean; delivery: 'now' | 'held' | 'woke' }): void;
+  now?(): number;
+}
+
+interface Seen {
+  status: AgentStatus;
+  requestId: string | undefined;
+  autoBlock: string | undefined;
+  fixing: boolean;
+}
+
+export class OrchestratorHeardService {
+  private queue: HeardEvent[] = [];
+  private timer: ReturnType<typeof setTimeout> | undefined;
+  private lastSent: number | undefined;
+  /** The person holds push-to-talk or is mid-sentence (voice in). */
+  private talking = false;
+  private readonly seen = new Map<string, Seen>();
+  /** Agents whose finished turn the gate held back: told when the gate steps aside (`skipped`). */
+  private readonly heldByGate = new Set<string>();
+  private closed = false;
+
+  constructor(private readonly d: OrchestratorHeardDeps) {}
+
+  /** `supervisor.on('summary')`: turn ends, failures and Needs you, by comparing with what it was before. */
+  observe(s: AgentSummary): void {
+    const prev = this.seen.get(s.id);
+    const now: Seen = { status: s.status, requestId: s.pendingPermission?.requestId, autoBlock: s.autoBlocked?.last.toolUseId, fixing: s.verification?.state === 'fixing' };
+    this.seen.set(s.id, now);
+    // The first summary seen (oIDE started, an agent restored or just spawned): only recorded.
+    if (!prev || s.kind === 'orchestrator' || s.archived || this.d.ignored(s.id)) return;
+    const agent = { agentId: s.id, title: s.title.trim() || 'Untitled agent' };
+    const base = { agent, ...this.project(s.projectId) };
+    if (s.status === 'needs-permission' && s.pendingPermission && now.requestId !== prev.requestId) {
+      const question = askedQuestions(s.pendingPermission)?.[0]?.question;
+      this.push(question !== undefined ? { kind: 'question', ...base, detail: question } : { kind: 'needs-permission', ...base, detail: s.pendingPermission.summary });
+    }
+    const autoBlocked = now.autoBlock !== undefined && now.autoBlock !== prev.autoBlock && waitsAfterAutoBlock(s);
+    if (autoBlocked) this.push({ kind: 'auto-blocked', ...base, detail: s.autoBlocked!.last.summary || s.autoBlocked!.last.tool });
+    if (now.fixing && !prev.fixing) this.push({ kind: 'sent-back', ...base, ...(s.verification?.fixing ? { detail: `to fix: ${s.verification.fixing}` } : {}) });
+    if (s.status === prev.status) return;
+    if (s.status === 'error') {
+      this.push({ kind: 'failed', ...base, ...(s.error ? { detail: s.error } : {}) });
+      return;
+    }
+    if (!IN_TURN.has(prev.status) || !TURN_ENDS.has(s.status) || autoBlocked) return;
+    // With the gate on, the verdict tells it (`gateEnded`); a gate that steps aside tells the finished turn then.
+    if (s.status === 'ready-for-review' && this.d.gateHolds(s.id)) {
+      this.heldByGate.add(s.id);
+      return;
+    }
+    const detail = s.status === 'ready-for-review' ? (s.review?.summary ?? s.lastMessage) : s.lastMessage;
+    this.push({ kind: 'finished', ...base, ended: s.status as 'ready-for-review' | 'has-question' | 'done', ...(detail?.trim() ? { detail } : {}) });
+  }
+
+  /** The verification gate ended on an agent (`notifyReady`): Verified, over to a person, or stepped aside. */
+  gateEnded(agentId: string, end: HeardGateEnd, s: AgentSummary | undefined): void {
+    const held = this.heldByGate.delete(agentId);
+    if (!s || this.d.ignored(agentId) || end.quiet) return;
+    // Verified again with only main merged in, or nothing new: the person already heard.
+    if ((end.again && (end.outcome === 'verified' || end.outcome === 'skipped')) || (end.mergeOnly && end.outcome === 'verified')) return;
+    // One notice for a line alarm or a held checks list, not one per agent.
+    if ((end.line && !end.line.raised) || (end.held && !end.held.raised)) return;
+    const base = { agent: { agentId, title: s.title.trim() || 'Untitled agent' }, ...this.project(s.projectId) };
+    switch (end.outcome) {
+      case 'verified':
+        return this.push({ kind: 'verified', ...base, ...(s.review?.summary ? { detail: s.review.summary } : {}) });
+      case 'failed':
+      case 'checks-missing':
+        return this.push({ kind: 'gate-failed', ...base, ...(end.message ? { detail: end.message } : {}) });
+      case 'needs-person':
+        return this.push({ kind: 'needs-person', ...base });
+      case 'skipped':
+        if (held && s.status === 'ready-for-review') this.push({ kind: 'finished', ...base, ended: 'ready-for-review', ...(s.review?.summary ? { detail: s.review.summary } : {}) });
+        return;
+      default:
+        return;
+    }
+  }
+
+  /** `supervisor.on('archived')`: work merged (its branch, or its pull request). */
+  archived(s: AgentSummary): void {
+    this.forget(s.id);
+    if (s.archived?.reason !== 'merged' || s.kind === 'orchestrator' || this.d.ignored(s.id)) return;
+    this.push({ kind: 'merged', agent: { agentId: s.id, title: s.title.trim() || 'Untitled agent' }, ...this.project(s.projectId) });
+  }
+
+  /** `MainCiWatcher`: a workflow on a project's main turned red. */
+  mainCiFailing(projectId: string, workflow: string): void {
+    this.push({ kind: 'main-ci-failing', ...this.project(projectId), detail: `workflow ${workflow}` });
+  }
+
+  /** The person started or stopped talking (voice in): notices wait at most `BUSY_GAP_MS` apart meanwhile. */
+  setTalking(on: boolean): void {
+    this.talking = on;
+  }
+
+  /** The orchestrator's own summary: it may be running again, so what waited for it goes out. */
+  orchestratorChanged(): void {
+    if (this.queue.length && !this.timer) this.schedule();
+  }
+
+  forget(agentId: string): void {
+    this.seen.delete(agentId);
+    this.heldByGate.delete(agentId);
+  }
+
+  dispose(): void {
+    this.closed = true;
+    this.clearTimer();
+    this.queue = [];
+  }
+
+  /** Events waiting to go out (tests). */
+  get waiting(): readonly HeardEvent[] {
+    return this.queue;
+  }
+
+  // ------------------------------------------------------------------ internals
+
+  private push(e: Omit<HeardEvent, 'at'>): void {
+    if (this.closed || !this.d.enabled()) return;
+    const detail = e.detail?.replace(/\s+/g, ' ').trim().slice(0, HEARD_NOTICE_LIMITS.detail);
+    const { detail: _, ...rest } = e;
+    this.queue.push({ ...rest, ...(detail ? { detail } : {}), at: this.now() });
+    // Only the newest are kept: an orchestrator that is not running never piles up a backlog.
+    if (this.queue.length > HEARD_NOTICE_LIMITS.events) this.queue.splice(0, this.queue.length - HEARD_NOTICE_LIMITS.events);
+    if (HEARD_NEEDS_YOU.has(e.kind)) {
+      this.clearTimer();
+      this.flush(true);
+      return;
+    }
+    if (!this.timer) this.schedule();
+  }
+
+  /** The next notice: `BATCH_MS` from now, and not within `BUSY_GAP_MS` of the last one while busy. */
+  private schedule(): void {
+    this.clearTimer();
+    const now = this.now();
+    let due = now + BATCH_MS;
+    if (this.lastSent !== undefined && this.isBusy()) due = Math.max(due, this.lastSent + BUSY_GAP_MS);
+    this.timer = setTimeout(() => {
+      this.timer = undefined;
+      this.flush(false);
+    }, due - now);
+    this.timer.unref?.();
+  }
+
+  private flush(urgent: boolean): void {
+    if (!this.queue.length || this.closed) return;
+    if (!this.d.enabled()) {
+      this.queue = [];
+      return;
+    }
+    if (!urgent && this.lastSent !== undefined && this.isBusy() && this.now() - this.lastSent < BUSY_GAP_MS) {
+      this.schedule();
+      return;
+    }
+    const events = this.queue.slice(-HEARD_NOTICE_LIMITS.events);
+    const msg: HeardEventsNotice = { kind: 'oide-notice', notice: 'event', events };
+    const delivery = this.d.deliver(msg);
+    // Not running: kept (the newest only) until it runs again (`orchestratorChanged`).
+    if (delivery === 'off') return;
+    this.queue = [];
+    this.lastSent = this.now();
+    this.d.track?.({ events: events.length, needs_you: events.some((e) => HEARD_NEEDS_YOU.has(e.kind)), delivery });
+  }
+
+  private isBusy(): boolean {
+    return this.talking || this.d.busy();
+  }
+
+  private project(projectId: string | undefined): { project?: string } {
+    const name = projectId ? this.d.projectName?.(projectId)?.trim().slice(0, 200) : undefined;
+    return name ? { project: name } : {};
+  }
+
+  private clearTimer(): void {
+    if (this.timer) clearTimeout(this.timer);
+    this.timer = undefined;
+  }
+
+  private now(): number {
+    return this.d.now?.() ?? Date.now();
+  }
+}

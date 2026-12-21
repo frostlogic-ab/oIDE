@@ -11,8 +11,9 @@ Code: `apps/desktop/src/renderer/src/screens/Artifacts/`.
 
 ## Layout (as designed)
 
-- **Toolbar**: "Artifacts" (18px), kind tabs All / Designs / Docs / Whiteboards (28px pills,
-  `role="tab"`, arrow keys, each with its count of matches here: "Designs 4"), Project select, Sort select (see
+- **Toolbar**: "Artifacts" (18px), kind tabs All / Designs / Docs / Research / Whiteboards / Boards (28px pills,
+  `role="tab"`, arrow keys, each with its count of matches here: "Designs 4"; Research lists the
+  [research records](#research-records) and Docs leaves them out), Project select, Sort select (see
   [Sort and the last folder](#sort-and-the-last-folder)), and one accent **+ New artifact** (the design's
   "Import from claude.ai" button is gone: importing is a secondary path inside New artifact), with
   **New folder** (folder-plus icon) just before it (see [Folders](#folders)) and **Research…** (the `research`
@@ -1303,6 +1304,37 @@ so in one line, "The research agent is still writing: the record may change." / 
 without blocking. Telemetry: `research_handoff { to, via: 'button', outcome: 'started' }`, observed in main from
 `artifacts.planBoard { source: 'research' }` and `artifacts.create { from: 'research' }`, next to
 `board_plan_started { source: 'research' }` and `artifact_created { from: 'research' }`.
+
+### Research records
+
+A [research record](research.md) is stored as a doc (`ArtifactMeta.research`, ADR 0056), so it carries marks of its
+own (`Research/ResearchRecord.tsx`; `isResearch(meta)`, `kindTabOf`, `kindLabelOf`, `researchQuestionShown` and
+`researchStripState` in `model.ts`):
+
+- **Grid**: the kind filter's **Research** tab lists the records only; **Docs** leaves them out; **All** shows
+  both. Search and the project scope work as before (a search for "research" finds the records too). Each record's
+  card has a **Research** badge in place of the kind on its second line, so the title keeps its width
+  (`ResearchBadge`: the `research` stroke icon, accent text on the card, 7:1).
+- **Details pane**: the kind reads "Research record". A **Question** section shows what was asked, cut at 300
+  characters (the whole in its `title`), and, when the artifact in `research.from` is still in the library,
+  "Started from <title>" as a link that opens it (in its own folder).
+- **Open view**: the meta line reads "Research record · v<n>". An `ArtifactHeaderStrip` (`ResearchStrip`) shows
+  state from the record's live conversations (`artifactAgentOf`): "Researching… the record updates as the agent
+  writes" (a pulsing green dot, `text-ink-2`) while one is on a turn; "The research agent has a question for you"
+  (`text-warn`) with **Answer** while one waits for an answer or a permission (it wins, and Answer selects that
+  conversation and shows the Agent panel); no strip otherwise. The strip sits under the header's first row, which
+  keeps its 56px. The doc editor, the Files panel (`sources.md`, `notes/…`), History and Compare are as for any doc.
+- **Agent panel**: on a record the empty state says "Ask a follow-up or a new question about this research. When it
+  is ready, ask what cards to create, or for a design or a doc." (in place of the doc's two lines), and both
+  composers' placeholder is "A follow-up, or ask for cards, a design or a doc…". The new-conversation pickers offer
+  Claude Code only (no Agent CLI select) and no Bypass (`useModeChoices(…, noBypass)`, also in a running
+  conversation's mode picker and Shift+Tab cycle); main refuses both (`artifact-agent.ts`).
+
+Tests: `model.test.ts` › "research records" (the filter, counts, labels, the cut question), `Artifacts.test.tsx` ›
+"Research records" (the badge and filter; the question and Started from, and none when that artifact is gone; the
+meta line, the strip's two states and Answer opening the Agent panel on that conversation, the first row's height;
+the badge and strip contrast from the tokens), `AgentPanel.test.tsx` › "A research record" (the research empty state
+and placeholder, no Agent CLI, Antigravity, Codex or Bypass on a record; the usual ones on a plain doc).
 
 ### Boards (kanban, [ADR 0022](../../adr/0022-kanban-boards.md))
 

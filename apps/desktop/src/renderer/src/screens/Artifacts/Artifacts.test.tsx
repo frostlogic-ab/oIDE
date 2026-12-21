@@ -163,7 +163,7 @@ describe('Artifacts screen', () => {
     expect(screen.getByText('Read by 2 agents')).toBeTruthy();
 
     // Each kind tab counts its matches here.
-    expect(screen.getAllByRole('tab').map((t) => t.textContent)).toEqual(['All 3', 'Designs 1', 'Docs 1', 'Whiteboards 1', 'Boards 0']);
+    expect(screen.getAllByRole('tab').map((t) => t.textContent)).toEqual(['All 3', 'Designs 1', 'Docs 1', 'Research 0', 'Whiteboards 1', 'Boards 0']);
     fireEvent.click(screen.getByRole('tab', { name: 'Docs 1' }));
     expect(cardTitles()).toEqual(['Webhook retry design']);
 
@@ -984,6 +984,137 @@ describe('Artifact agents live in their artifact (ADR 0017, amendment 2026-12-07
     expect(useArtifactFeedback.getState().panelOpen).toBe(true);
     render(<ArtifactsScreen />);
     expect(await screen.findByRole('region', { name: /Webhook retry design \(open\)/ })).toBeTruthy();
+  });
+});
+
+describe('Research records (screen-artifacts.md › Research records, ADR 0056)', () => {
+  const question = `Should we add SSO for teams? ${'Weigh SAML against OIDC for each customer tier. '.repeat(10)}`.trim();
+  const record = (from = 'a-board') =>
+    meta('a-research', 'Research: Should we add SSO for teams?', 'doc', 'oide', { version: 3, updatedAt: now + 1000, research: { question, from } });
+  const conv = (status: AgentSummary['status']) => agent('ag-res', status, { title: 'Research: Should we add SSO?', artifactId: 'a-research', workIn: 'artifact-folder', purpose: 'research' });
+  const setConv = (status: AgentSummary['status'] | null) =>
+    act(() => useAgents.setState(status ? { byId: { 'ag-res': conv(status) }, order: ['ag-res'], loaded: true } : { byId: {}, order: [], loaded: true }));
+  const strip = () => screen.queryByTestId('artifact-header-strip');
+  /** The cards' titles alone (the title row also holds the badge). */
+  const titles = () => within(grid()).getAllByRole('button').map((b) => b.querySelector('span[title]')?.textContent);
+  /** WCAG contrast of two #rrggbb colours. */
+  const contrast = (a: string, b: string) => {
+    const lum = (hex: string) => {
+      const [r, g, bl] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255).map((c) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
+      return 0.2126 * r! + 0.7152 * g! + 0.0722 * bl!;
+    };
+    const [hi, lo] = [lum(a), lum(b)].sort((x, y) => y - x);
+    return (hi! + 0.05) / (lo! + 0.05);
+  };
+  // The design tokens (design-system.md): the badge's accent text on a card or a selected card; the strip's text on the panel.
+  const TOKENS = { accent: '#7AA2F7', warn: '#F2C078', ink2: '#C9CED6', card: '#15181D', selected: '#1E2430', panel: '#111418' };
+
+  it('Research filters the records, Docs leaves them out, and the card carries a Research badge', async () => {
+    list.push(record());
+    onTestFinished(() => void list.pop());
+    render(<ArtifactsScreen />);
+    const card = await cardOf(/Research: Should we add SSO/);
+    expect(within(card).getByText('Research')).toBeTruthy();
+    // An inline stroke icon, no emoji.
+    expect(card.querySelector('svg')).toBeTruthy();
+    expect(within(await cardOf(/Webhook retry design/)).queryByText('Research')).toBeNull();
+    expect(screen.getAllByRole('tab').map((t) => t.textContent)).toEqual(['All 4', 'Designs 1', 'Docs 1', 'Research 1', 'Whiteboards 1', 'Boards 0']);
+    fireEvent.click(screen.getByRole('tab', { name: 'Research 1' }));
+    expect(titles()).toEqual(['Research: Should we add SSO for teams?']);
+    fireEvent.click(screen.getByRole('tab', { name: 'Docs 1' }));
+    expect(titles()).toEqual(['Webhook retry design']);
+    fireEvent.click(screen.getByRole('tab', { name: /^All/ }));
+    expect(titles()).toContain('Research: Should we add SSO for teams?');
+    expect(titles()).toContain('Webhook retry design');
+  });
+
+  it('the details pane shows the question (cut at 300, the whole in its title) and Started from, which opens that artifact', async () => {
+    list.push(record());
+    onTestFinished(() => void list.pop());
+    useRouter.setState({ route: { screen: 'artifacts', params: { artifactId: 'a-research' } }, back: [], forward: [] });
+    render(<ArtifactsScreen />);
+    // The pane is keyed by the selection: find it once the record's heading is in.
+    await screen.findByRole('heading', { name: 'Research: Should we add SSO for teams?', level: 2 });
+    const details = screen.getByRole('complementary', { name: 'Artifact details' });
+    expect(within(details).getByText(/^Research record · oide/)).toBeTruthy();
+    const q = within(details).getByText(/^Should we add SSO for teams\?/);
+    expect(question.length).toBeGreaterThan(300);
+    expect(q.textContent).toHaveLength(300);
+    expect(q.textContent!.endsWith('…')).toBe(true);
+    expect(q.getAttribute('title')).toBe(question);
+    expect(within(details).getByText(/Started from/)).toBeTruthy();
+    fireEvent.click(within(details).getByRole('button', { name: 'Session lifecycle' }));
+    await waitFor(() => expect(useRouter.getState().route).toEqual({ screen: 'artifacts', params: { artifactId: 'a-board', open: true } }));
+    expect(await screen.findByRole('region', { name: /Session lifecycle \(open\)/ })).toBeTruthy();
+  });
+
+  it('no Started from when that artifact is gone', async () => {
+    list.push(record('a-deleted'));
+    onTestFinished(() => void list.pop());
+    useRouter.setState({ route: { screen: 'artifacts', params: { artifactId: 'a-research' } }, back: [], forward: [] });
+    render(<ArtifactsScreen />);
+    // The pane is keyed by the selection: find it once the record's heading is in.
+    await screen.findByRole('heading', { name: 'Research: Should we add SSO for teams?', level: 2 });
+    const details = screen.getByRole('complementary', { name: 'Artifact details' });
+    expect(within(details).getByText(/^Should we add SSO/)).toBeTruthy();
+    expect(within(details).queryByText(/Started from/)).toBeNull();
+  });
+
+  it("the open view: Research record · v3, and the strip follows the research agent; Answer shows the Agent panel on it", async () => {
+    list.push(record());
+    onTestFinished(() => void list.pop());
+    useArtifactFeedback.getState().setPanelOpen(false);
+    onTestFinished(() => useArtifactFeedback.getState().setPanelOpen(true));
+    setConv('running');
+    useRouter.setState({ route: { screen: 'artifacts', params: { artifactId: 'a-research', open: true } }, back: [], forward: [] });
+    render(<ArtifactsScreen />);
+    const viewer = await screen.findByRole('region', { name: /Research: Should we add SSO for teams\? \(open\)/ });
+    expect(within(viewer).getByText('Research record · v3')).toBeTruthy();
+    const row = within(viewer).getByTestId('artifact-header-row');
+
+    // On a turn: Researching…
+    expect(within(strip()!).getByText('Researching… the record updates as the agent writes')).toBeTruthy();
+    expect(within(strip()!).queryByRole('button', { name: 'Answer' })).toBeNull();
+    // The strip sits under the first row, whose height is fixed (h-14): it never changes it.
+    expect(row.contains(strip())).toBe(false);
+    expect(row.className).toMatch(/(^| )h-14( |$)/);
+
+    // Waits for an answer: the question line and Answer.
+    setConv('has-question');
+    expect(within(strip()!).getByText('The research agent has a question for you')).toBeTruthy();
+    expect(row.className).toMatch(/(^| )h-14( |$)/);
+    fireEvent.click(within(strip()!).getByRole('button', { name: 'Answer' }));
+    expect(useArtifactFeedback.getState().panelOpen).toBe(true);
+    expect(useArtifactFeedback.getState().conversation['a-research']).toBe('ag-res');
+    expect(await screen.findByRole('complementary', { name: 'Agent' })).toBeTruthy();
+
+    // Idle, or none: no strip.
+    setConv('ready-for-review');
+    expect(strip()).toBeNull();
+    setConv(null);
+    expect(strip()).toBeNull();
+  });
+
+  it('a plain doc reads as before, with no research strip', async () => {
+    setConv(null);
+    useRouter.setState({ route: { screen: 'artifacts', params: { artifactId: 'a-doc', open: true } }, back: [], forward: [] });
+    render(<ArtifactsScreen />);
+    const viewer = await screen.findByRole('region', { name: /Webhook retry design \(open\)/ });
+    expect(within(viewer).getByText(/^Doc · .* · v1$/)).toBeTruthy();
+    expect(strip()).toBeNull();
+  });
+
+  it('the badge and strip text meet 4.5:1 contrast', async () => {
+    list.push(record());
+    onTestFinished(() => void list.pop());
+    render(<ArtifactsScreen />);
+    const badge = within(await cardOf(/Research: Should we add SSO/)).getByText('Research');
+    expect(badge.className).toMatch(/\btext-accent\b/);
+    expect(contrast(TOKENS.accent, TOKENS.card)).toBeGreaterThanOrEqual(4.5);
+    expect(contrast(TOKENS.accent, TOKENS.selected)).toBeGreaterThanOrEqual(4.5);
+    // The strip: Researching… in ink-2, the question in warn, both on the panel.
+    expect(contrast(TOKENS.ink2, TOKENS.panel)).toBeGreaterThanOrEqual(4.5);
+    expect(contrast(TOKENS.warn, TOKENS.panel)).toBeGreaterThanOrEqual(4.5);
   });
 });
 
@@ -2111,7 +2242,7 @@ describe('Folders (screen-artifacts.md › Folders)', () => {
       useRouter.setState({ route: { screen: 'artifacts', params: { folderId: 'f-clients' } }, back: [], forward: [] });
       render(<ArtifactsScreen />);
       await waitFor(() => expect(tiles()).toEqual(['folder:Acme', 'Session lifecycle']));
-      expect(screen.getAllByRole('tab').map((t) => t.textContent)).toEqual(['All 1', 'Designs 0', 'Docs 0', 'Whiteboards 1', 'Boards 0']);
+      expect(screen.getAllByRole('tab').map((t) => t.textContent)).toEqual(['All 1', 'Designs 0', 'Docs 0', 'Research 0', 'Whiteboards 1', 'Boards 0']);
     });
   });
 

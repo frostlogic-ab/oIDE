@@ -172,6 +172,22 @@ name) before a person approves them (ADR 0057 amendment 2026-12-21). The round's
 - **Its rights** (`checkProposedTriageOps(board, ops, { author, cardIds })`): those of `checkTriageOps` (both
   share one check), on round cards still in the plan column. A round card the person moved out of it is
   refused with `not_plan`; a move anywhere with `op`. No approval is kept or voided: the cards are unapproved.
+- **Its start** (`artifacts.triageProposed { id, projectId? }` → `AgentSummary`, the person's own: no MCP tool,
+  extension API or agent path names it): `ArtifactAgentService.triageProposed` reads the board and takes the
+  ids of the cards in `boardPlanColumn(board)`, in board order (at most `TRIAGE_ROUND_MAX`), as the round. Main
+  records it (`triageRoundOf(agentId)` → `{ scope: 'proposed', cardIds }`, next to the approved rounds) and
+  spawns the board's triage agent (`boardTriage: true`, `workIn: 'artifact-folder'`, the brief above, title
+  "Triage: <n> proposed cards", Claude Code, the project's model strategy, its default mode capped at Auto,
+  no techniques or extensions). Refused: not a board (`invalid_input`), no plan column or nothing in it
+  (`conflict`, "Nothing to triage in <column>."), no open project (`needs_project`), a proposed triage already
+  live on the board (`busy`, naming it) and the board's live-conversation cap (`busy`).
+- **Main holds it to these rights**: in `mcpArtifacts.updateBoard` (`services/core.ts`), a triage agent whose
+  round is `proposed` is checked with `checkProposedTriageOps` inside `store.updateBoardFrom` under the board's
+  lock, with the card ids from main's record (never the agent's), and a plain prune (no `afterTriage`: nothing
+  in the round is approved). `triage_card` is neither offered nor accepted for it (`triageScopeOf`, refused
+  with `PROPOSED_TRIAGE_NO_VERDICT`, in the MCP server and in main), and Autopilot never takes such a
+  conversation as the board's live triage (`triage.proposed`): approved rounds never reach it, and
+  `sendTriageRound` refuses it with `conflict`.
 
 ## The start
 
@@ -821,7 +837,9 @@ rounds of fixes" (with the agent's summary), the PR, and "Merged (pull request #
 card gets one comment, "Needs a person: touches .github/workflows/ci.yml".
 
 The Playwright e2e `apps/desktop/e2e/autopilot-line.spec.ts` walks the happy path through the real UI
-(board → Wall → Review → board) with a local merge, since e2e has no fake `gh`.
+(board → Wall → Review → board) with a local merge, since e2e has no fake `gh`; its setup (shared with
+`autopilot-screen.spec.ts` in `e2e/autopilot-setup.ts`) switches Triage before dispatch off, as the fake CLI runs
+no triage agent.
 
 ## The line as a graph
 
