@@ -40,6 +40,8 @@ Exception ([ADR 0059](docs/adr/0059-an-orchestrator-agent-the-person-talks-to.md
 - Untrusted projects ignore `.oide/setup`, `.oide/permissions.json` allow rules and project MCP servers.
 - Bypass mode only when Settings > Allow Bypass is on (Claude Code agents, in a worktree or the project folder: ADR 0043);
   never for agents started by agents, Autopilot, schedules, reviewers or board planners.
+- The orchestrator's Bypass all permissions (`orchestrator.bypassApprovals`, ADR 0063): off by default, only the person changes it; oIDE answers for
+  the person, its CLI never runs in Bypass, and its questions, deny rules and protected-path edits still hold.
 - Extensions: no install scripts, tarball integrity checked, UI in sandboxed iframes, host code in a
   separate utility process, secrets scoped per extension.
 
