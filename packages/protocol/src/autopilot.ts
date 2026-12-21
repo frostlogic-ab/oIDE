@@ -23,8 +23,10 @@ import { AGENT_PROVIDER_LABELS, AgentProvider } from './agent.js';
  * - `gate_reserve`: a running slot is free, but Settings › Agents › Autopilot keeps it for work being verified (ADR 0039
  *   amendment 2026-12-14): while builders wait for their gate's checks with the reviewer on, that many slots (at most
  *   `gateReserve`) stay free so the reviewer or the builder's fix starts at once. The fixer of a failing main starts past it.
+ * - `triaging` (ADR 0057): with Settings › Agents › Autopilot › Triage approved cards on, approved cards wait for the
+ *   board's triage agent's verdict and none is triaged `ready` yet.
  */
-export const AUTOPILOT_HOLD_REASONS = ['no_slot', 'rate_limited', 'usage_ceiling', 'daily_cap', 'review_wip', 'paused', 'nothing_eligible', 'untrusted', 'signed_out', 'main_failing', 'gate_reserve'] as const;
+export const AUTOPILOT_HOLD_REASONS = ['no_slot', 'rate_limited', 'usage_ceiling', 'daily_cap', 'review_wip', 'paused', 'nothing_eligible', 'untrusted', 'signed_out', 'main_failing', 'gate_reserve', 'triaging'] as const;
 export const AutopilotHoldReason = z.enum(AUTOPILOT_HOLD_REASONS);
 export type AutopilotHoldReason = z.infer<typeof AutopilotHoldReason>;
 
@@ -158,6 +160,10 @@ export const AutopilotBoardStatus = z.object({
   blocked: z.number().int().nonnegative().optional(),
   /** Approved, unblocked cards in the queue column that already have a live agent. */
   busy: z.number().int().nonnegative().optional(),
+  /** With triage on (ADR 0057): approved cards in the queue column that wait for the triage agent's verdict. */
+  untriaged: z.number().int().nonnegative().optional(),
+  /** With triage on (ADR 0057): approved cards the triage agent sent back to the person (`needs_person`). */
+  needsPerson: z.number().int().nonnegative().optional(),
   /** Autopilot agents of this board still on the Wall and working (running, starting or queued). */
   running: z.number().int().nonnegative(),
   /** Starts from this board today (local day). */
@@ -246,5 +252,7 @@ export function autopilotHoldText(reason: AutopilotHoldReason, opts: { usageCeil
       return opts.mainFailing ? `main fails ${opts.mainFailing}` : 'main fails a check';
     case 'gate_reserve':
       return 'keeping a slot free for work being verified';
+    case 'triaging':
+      return 'triaging approved cards';
   }
 }

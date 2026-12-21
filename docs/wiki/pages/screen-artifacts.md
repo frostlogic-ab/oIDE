@@ -408,6 +408,8 @@ Code: `apps/desktop/src/renderer/src/screens/Artifacts/`.
     **Permission mode** select shows Manual; **Dismiss** hides it for that block; see
     [screen-focus](screen-focus.md#files)), and `Composer` (its `compact` prop gives the text the full width and puts Attach file, Sketch, Attach
     artifact (an icon) and Send on a "Message tools" row beneath it, Send at the right end; Focus keeps one row;
+    the panel's new-agent composer before the first message, `StartAgent`, uses the same `COMPACT_COMPOSER` classes,
+    with Start the agent at the end of its row;
     its picker ticks several artifacts for one message and never lists the conversation's own
     artifact, `useAgent(agentId)?.artifactId`, which the agent already has; `/compact` asks first;
     Shift+Tab cycles the mode). The panel is a size container, so the

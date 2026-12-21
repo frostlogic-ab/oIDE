@@ -131,7 +131,7 @@ nothing in the file counts (SEC-26).
   `ArtifactStore.boardApprovalOf(id, cardId)` and `consumeBoardApproval(id, cardId)` (under the
   board's lock, only an `approved` one, never a `changed` one, and with `seen` only while the card
   still hashes to it) are what [Autopilot dispatch](autopilot.md) uses. `artifacts.boardApprovals { id } → { cards: { [cardId]: { at, state } } }`
-  lists the queue's cards that have one. Approvals are never shown to agents.
+  lists the queue's cards that have one (with `triage` when Autopilot triage touched it). Approvals are never shown to agents.
 - **UI**: in the queue column, a **Not approved** (or **Changed since approved**) chip on cards
   without a valid approval; the card panel says "Approved by you · <date>", "Not approved by a
   person" or "Changed since you approved it" with **Approve**. A card in a column without a role (a
@@ -151,6 +151,23 @@ nothing in the file counts (SEC-26).
   record is `ui_state` `main-fix:<project>`, not `boardapproval:`; `artifacts.boardApprovals` lists it with
   `by: 'setting'`, and the card panel says "Approved by setting: Fix main on its own" (after an edit: "Changed
   since oIDE wrote it: approve it yourself", and a person's Approve makes it an ordinary approved card).
+- **The triage exception** ([ADR 0057](../../adr/0057-autopilot-triages-approved-cards-before-dispatch.md)):
+  with Autopilot on and Settings › Agents › Autopilot › Triage approved cards on (`agents.autopilot.triage`,
+  the default), the board's triage agent (`AgentSpec.boardTriage`, started by main only) may edit the title,
+  body, blockers and properties of the approved cards **in its round** without voiding their approval. Main
+  runs its batches through `ArtifactStore.updateBoardFrom(id, make, ctx, { triage: { cardIds } })` with the
+  round's card ids from its own record, which calls `BoardApprovals.afterTriage`: a round card that held a
+  valid approval before the batch and is still in the queue keeps it with the new hash; everything else is
+  pruned as usual (an edit of a card outside the round, by another agent or by a pull still voids it; a card
+  that leaves the queue loses it). The record gains `triage { at, verdict?, note?, approvedVersion }`:
+  `verdict` (`ready` or `needs_person`, unset while pending) and `note` (≤ 500 characters, plain text) come
+  from `ArtifactStore.setBoardTriage(id, cardId, verdict, note?)` (`BoardApprovals.setTriage`, only on an
+  `approved` card); `approvedVersion` is the board version that shows the card as the person approved it
+  (set at triage's first edit or verdict), so the card panel can show what triage changed. `triageOf` /
+  `ArtifactStore.boardTriageOf` → `pending` | `ready` | `needs_person`; `artifacts.boardApprovals` returns
+  `triage` with each card's entry. A fresh approval (a move into the queue, Approve) starts with no triage;
+  the person's own edit keeps the verdict and moves `approvedVersion` to their edit. No MCP path, extension,
+  board file, import, restore or rescan writes a verdict.
 - **Chip tooltips**: the Blocked, Not approved, Changed since approved and Next chips are tab stops
   with the kit's `Tooltip` (hover and keyboard focus; the accessible description), never a native
   `title`. Their words, the approval line's and the tips' come from one place, `lib/badgeTips.ts`

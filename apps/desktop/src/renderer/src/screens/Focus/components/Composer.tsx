@@ -37,6 +37,22 @@ export interface ComposerProps {
 }
 
 /**
+ * The compact composer's layout (a narrow host): the text takes a full-width row of its own and the
+ * "Message tools" row sits beneath it, Send at its right end. The Artifacts agent panel's new-agent
+ * composer (StartAgent) uses the same classes so the two cannot drift apart.
+ */
+export const COMPACT_COMPOSER = {
+  /** The column holding the text row, then the tools row. */
+  rows: 'flex flex-col gap-1',
+  /** Added to the textarea. */
+  text: 'w-full',
+  /** The `role="group" aria-label="Message tools"` row. */
+  tools: 'flex items-center gap-2',
+  /** Added to the Send button: pushes it to the right end of the tools row. */
+  send: 'ml-auto',
+} as const;
+
+/**
  * "Steer this agent, or type / for commands". Enter or Ctrl/Cmd+Enter sends, Shift+Enter adds a
  * line. A leading "/" opens the CLI's command list (SlashMenu); picking inserts `/<command> ` and
  * `/compact` asks first (confirm dialog). Screenshots paste in as images, files drop in or come from
@@ -218,7 +234,7 @@ export function Composer({ agentId, projectId, placeholder, commands, subagentNa
         )}
         {/* Focus: one row, the text then the controls. Compact (a narrow panel): the text takes the
             whole width and the controls sit on a row beneath it, Send at its right end. */}
-        <div className={compact ? 'flex flex-col gap-1' : 'flex items-center gap-2'}>
+        <div className={compact ? COMPACT_COMPOSER.rows : 'flex items-center gap-2'}>
           <label htmlFor={inputId} className="sr-only">
             {subagentName ? `Message the lead agent about ${subagentName}` : 'Message this agent'}
           </label>
@@ -234,9 +250,9 @@ export function Composer({ agentId, projectId, placeholder, commands, subagentNa
             onChange={(e) => setText(e.target.value)}
             onKeyDown={onKeyDown}
             onPaste={atts.onPaste}
-            className={`${compact ? 'w-full' : 'flex-1'} min-w-0 resize-none border-0 outline-none bg-transparent text-ink text-[13.5px] leading-[20px] py-[5px] placeholder:text-ink-3 focus-visible:outline-none`}
+            className={`${compact ? COMPACT_COMPOSER.text : 'flex-1'} min-w-0 resize-none border-0 outline-none bg-transparent text-ink text-[13.5px] leading-[20px] py-[5px] placeholder:text-ink-3 focus-visible:outline-none`}
           />
-          <div role={compact ? 'group' : undefined} aria-label={compact ? 'Message tools' : undefined} className={compact ? 'flex items-center gap-2' : 'contents'}>
+          <div role={compact ? 'group' : undefined} aria-label={compact ? 'Message tools' : undefined} className={compact ? COMPACT_COMPOSER.tools : 'contents'}>
             <AttachFileButton state={atts} disabled={disabled} />
             <SketchButton state={atts} surface="focus" disabled={disabled} />
             <button
@@ -260,7 +276,7 @@ export function Composer({ agentId, projectId, placeholder, commands, subagentNa
               title={`Send (Enter or ${modEnterLabel()})`}
               disabled={!canSend}
               onClick={() => void send()}
-              className={`${compact ? 'ml-auto ' : ''}w-8 h-8 shrink-0 rounded-md border-0 bg-accent text-on-accent flex items-center justify-center hover:brightness-110 disabled:opacity-50`}
+              className={`${compact ? `${COMPACT_COMPOSER.send} ` : ''}w-8 h-8 shrink-0 rounded-md border-0 bg-accent text-on-accent flex items-center justify-center hover:brightness-110 disabled:opacity-50`}
             >
               <Icon name="arrow-up" size={18} />
             </button>

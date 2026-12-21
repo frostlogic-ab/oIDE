@@ -2,7 +2,7 @@ import { homedir } from 'node:os';
 import { isAbsolute, resolve } from 'node:path';
 import { pathKey } from '@oide/git';
 import { classifyDesignLink, type ArtifactMeta } from '@oide/protocol';
-import { ArtifactFolderError } from '@oide/store';
+import { ArtifactFolderError, type BoardTriageRecord } from '@oide/store';
 import type { MainContext } from '../context.js';
 import { IpcError, type IpcRouter } from '../ipc/router.js';
 import { designPageUrl } from '../services/artifact-capture.js';
@@ -175,7 +175,7 @@ export function registerArtifactHandlers(router: IpcRouter, s: Services, ctx: Ma
   router.register('artifacts.boardApprovals', async ({ id }) => {
     const meta = metaOf(id);
     if (meta.kind !== 'board') throw new IpcError('Only kanban boards have card approvals.', 'invalid_input');
-    const cards: Record<string, { at: number; state: 'approved' | 'changed'; by?: 'person' | 'setting' }> = { ...(await wrap(a.boardApprovals(id))) };
+    const cards: Record<string, { at: number; state: 'approved' | 'changed'; by?: 'person' | 'setting'; triage?: BoardTriageRecord }> = { ...(await wrap(a.boardApprovals(id))) };
     // Fix main on its own: oIDE's fixer card, approved by the person's setting (ADR 0037 amendment 2026-12-07).
     if (meta.projectId) {
       const { board } = await wrap(a.readBoard(id));

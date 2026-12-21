@@ -1179,6 +1179,7 @@ export function buildLaunch(spec: AgentSpec, ctx: LaunchContext): LaunchPlan {
   // A board's planning agent (kanban-boards.md › Plan with an agent): read tools only, on the project folder.
   const planner = spec.boardPlan === true && !!spec.artifactId;
   if (planner && spec.mode === 'bypassPermissions') throw new LaunchError('A planning agent never runs in Bypass.');
+  if (spec.boardTriage && spec.mode === 'bypassPermissions') throw new LaunchError('A triage agent never runs in Bypass.');
   // Permission mode
   if (spec.mode === 'bypassPermissions' && !settings.claude.allowBypass) throw new LaunchError('Bypass mode is off in Settings › Allow Bypass permissions');
   const mode = cliPermissionMode(spec.mode, cli, warnings);
@@ -1186,7 +1187,7 @@ export function buildLaunch(spec: AgentSpec, ctx: LaunchContext): LaunchPlan {
   // The CLI refuses a live switch to bypass (`set_permission_mode`) unless the session was launched
   // with bypass or this flag (verified on 2.1.332: error_code `bypass_not_launched`). Only where
   // bypass is allowed anyway, so the Focus mode menu can switch without restarting the turn.
-  if (!reviewer && !planner && mode !== 'bypassPermissions' && bypassAllowed(settings) && hasFeature(cli, 'allow-dangerously-skip-permissions')) {
+  if (!reviewer && !planner && !spec.boardTriage && mode !== 'bypassPermissions' && bypassAllowed(settings) && hasFeature(cli, 'allow-dangerously-skip-permissions')) {
     args.push('--allow-dangerously-skip-permissions');
   }
 
