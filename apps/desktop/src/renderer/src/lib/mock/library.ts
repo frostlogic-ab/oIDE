@@ -1067,6 +1067,46 @@ function createHandlers(ctx: LibraryMockContext): ParsedHandlers {
   };
 
   /**
+   * `?research=working|asks|idle` (dev screenshots of a research record, screen-artifacts.md › Research records): a
+   * record started from the Product Backlog with its research conversation on a turn, waiting with a question, or
+   * idle. Open it with `&artifact=art-research-sso` (`&open=0` for the grid and details pane). Off in normal mock runs.
+   */
+  const researchDemo = typeof location !== 'undefined' ? new URLSearchParams(location.search).get('research') : null;
+  if (researchDemo === 'working' || researchDemo === 'asks' || researchDemo === 'idle') {
+    const q = 'Should we add single sign-on for teams? Compare SAML and OIDC for our customer tiers, what it costs to run, and what the backlog would need to change.';
+    const now = Date.now();
+    const rec = art(
+      { id: 'art-research-sso', title: researchTitle(q), kind: 'doc', projectId: 'oide', location: 'app-data', research: { question: q, from: 'art-backlog' }, version: 1, updatedAt: 0 },
+      researchSkeleton(q).replace('## Summary\n', '## Summary\n\nOIDC covers most team customers at a lower running cost; SAML is needed for the two largest tiers [S1][S2].\n'),
+      [
+        ['user', 30, 'Created'],
+        ['agent:a-research-sso', 20],
+        ['agent:a-research-sso', 2],
+      ],
+    );
+    artifacts.set(rec.meta.id, rec);
+    const agentId = 'a-research-sso';
+    addConversation(rec.meta.id, agentId);
+    ctx.putAgent?.(
+      AgentSummary.parse({
+        id: agentId,
+        projectId: 'oide',
+        title: researchTitle(q),
+        status: researchDemo === 'working' ? 'running' : researchDemo === 'asks' ? 'has-question' : 'ready-for-review',
+        mode: 'auto',
+        model: 'opus',
+        workIn: 'artifact-folder',
+        artifactId: rec.meta.id,
+        purpose: 'research',
+        contextUsed: 48_000,
+        createdAt: now - 120_000,
+        updatedAt: now,
+      }),
+    );
+    ctx.addEvents?.(agentId, [{ type: 'user-text', text: q }]);
+  }
+
+  /**
    * `?conversations=design` (dev screenshots of the transcript row only): a scripted conversation on the oIDE site whose
    * artifact_capture result is a labelled placeholder (mockCapture), never a render of the design. Off in normal mock runs.
    */
