@@ -21,6 +21,7 @@ import { OrchestratorAgentsService } from './orchestrator-agents.js';
 import { OrchestratorCommandsService } from './orchestrator-commands.js';
 import { OrchestratorDriveService } from './orchestrator-drive.js';
 import { OrchestratorGuideService } from './orchestrator-guide.js';
+import { OrchestratorPlansService } from './orchestrator-plans.js';
 import { OrchestratorHeardService } from './orchestrator-heard.js';
 import { designRulesRef } from './design-rules.js';
 import { runAgentSetup } from './agent-setup.js';
@@ -173,6 +174,7 @@ export interface Services {
   humanPaths: HumanPathsService;
   /** The orchestrator (ADR 0059): one long-lived agent the person talks to; no Max running slot. */
   orchestrator: OrchestratorService;
+  orchestratorPlans: OrchestratorPlansService;
   /** Voice approvals: the countdowns in front of the orchestrator's risky steps (the pill's Cancel and Now). */
   confirmations: ConfirmationService;
   /** Drive or background: the orchestrator's drive and the person's Pause, Go on and Stop. */
@@ -856,6 +858,26 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     },
     confirmations,
   });
+  // The orchestrator's knowledge (ADR 0059): the bundled feature map and user guide, and a project's live state read
+  // through the window's own commands (the readiness panel's, and its readinessStations).
+  const isLiveOrchestrator = (agentId: string) => {
+    const a = late.agents?.supervisor.get(agentId);
+    return !!a && !a.archived && late.agents?.supervisor.spec(agentId)?.kind === 'orchestrator';
+  };
+  const orchestratorGuide = new OrchestratorGuideService({
+    isOrchestrator: isLiveOrchestrator,
+    dispatch: (request) => (ctx.invoke ? ctx.invoke(request) : Promise.resolve({ ok: false as const, error: { code: 'unavailable', message: 'oIDE is still starting. Try again in a moment.' } })),
+  });
+  // The orchestrator's plans (wiki orchestrator.md › Plans): kept across restarts, open steps checked against project_status.
+  const orchestratorPlans = new OrchestratorPlansService({
+    file: join(ctx.userDataDir, 'orchestrator', 'plans.json'),
+    isOrchestrator: isLiveOrchestrator,
+    status: (projectId) => orchestratorGuide.statusOf(projectId),
+    emit: (plans) => ctx.emit('orchestrator.event', { kind: 'plans', plans }),
+    // Counts only: never a title, a step or an id.
+    track: (props) => void ctx.telemetry?.service.track('orchestrator_plan', props),
+    log: (m, d) => ctx.log.warn('[orchestrator-plans]', m, d ?? ''),
+  });
   const mcp = new OideMcpServer({
     appDataDir: ctx.userDataDir,
     artifacts: agentArtifacts,
@@ -996,13 +1018,9 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     }),
     // The orchestrator's knowledge (ADR 0059): the bundled feature map and user guide, and a project's live state read
     // through the window's own commands (the readiness panel's, and its readinessStations).
-    orchestratorGuide: new OrchestratorGuideService({
-      isOrchestrator: (agentId) => {
-        const a = late.agents?.supervisor.get(agentId);
-        return !!a && !a.archived && late.agents?.supervisor.spec(agentId)?.kind === 'orchestrator';
-      },
-      dispatch: (request) => (ctx.invoke ? ctx.invoke(request) : Promise.resolve({ ok: false as const, error: { code: 'unavailable', message: 'oIDE is still starting. Try again in a moment.' } })),
-    }),
+    orchestratorGuide,
+    // The orchestrator's plans: the plan it proposed for a task, kept in <userData>/orchestrator/plans.json.
+    orchestratorPlans,
     onArtifactUse: (u) => ctx.emit('artifacts.changed', u.artifactId && u.artifactId !== '*' ? { id: u.artifactId, change: 'used' } : {}),
     log: (m, d) => ctx.log.debug('[mcp]', m, d ?? ''),
     // SEC-11: secret-bearing custom stdio servers start through the launcher (needs an absolute node).
@@ -2811,6 +2829,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     previewDrafts,
     humanPaths,
     orchestrator,
+    orchestratorPlans,
     confirmations,
     drive,
     voice,

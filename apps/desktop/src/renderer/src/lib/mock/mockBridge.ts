@@ -34,7 +34,7 @@ import { libraryHandlers, mockTriage, seedLibrarySettings } from './library';
 import { createScmHandlers } from './scm';
 import { mockSubscriptionUsage, mockUsageStats } from './usage';
 import { seedAgents, seedArchived, seedArtifactConversations, seedLiveArtifactConversations, seedProjects, seedVideoEvents, seedVideoSessions, wallHandlers, wallMockMode } from './wall';
-import { orchestratorMockState, orchestratorMockStatus, seedOrchestrator } from './orchestrator';
+import { orchestratorMockPlans, orchestratorMockState, orchestratorMockStatus, seedOrchestrator } from './orchestrator';
 
 type Listener = (payload: unknown) => void;
 
@@ -70,6 +70,7 @@ export function createMockBridge(opts: MockBridgeOptions = {}): OideBridge & { e
   const orchestratorState = orchestratorMockState(typeof location !== 'undefined' ? location.search : '');
   const realtimeKeys = { 'openai-realtime': false, 'gemini-live': false };
   const orchestrator = fx.agents[0] ? seedOrchestrator(fx.agents[0], orchestratorState) : null;
+  let plans = orchestratorMockPlans(orchestratorState);
   if (orchestrator) {
     agents.set(orchestrator.agent.id, orchestrator.agent);
     events.set(orchestrator.agent.id, orchestrator.events);
@@ -293,6 +294,16 @@ export function createMockBridge(opts: MockBridgeOptions = {}): OideBridge & { e
       return { ...orchestratorMockStatus(orchestratorState), realtimeKeys: { ...realtimeKeys } };
     },
     'orchestrator.send': () => ({ ok: true as const }),
+    // Its plans (the panel's stepper): Switch plan and End plan answer as main would.
+    'orchestrator.listPlans': () => plans,
+    'orchestrator.switchPlan': ({ id }) => {
+      plans = { activeId: id, plans: plans.plans.map((p) => (p.id === id ? { ...p, ended: false } : p)) };
+      return plans;
+    },
+    'orchestrator.endPlan': ({ id }) => {
+      plans = { activeId: plans.activeId === id ? null : plans.activeId, plans: plans.plans.map((p) => (p.id === id ? { ...p, ended: true } : p)) };
+      return plans;
+    },
     // Drive mode (`?drive=driving|paused`): Pause, Go on and Stop answer as main would.
     'orchestrator.drive': ({ action }) => {
       emit('orchestrator.event', { kind: 'drive', state: action === 'pause' ? 'paused' : action === 'resume' ? 'driving' : 'off' });

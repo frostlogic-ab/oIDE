@@ -3,9 +3,10 @@ import { secretKeys } from '@oide/store';
 import type { MainContext } from '../context.js';
 import { IpcError, type IpcRouter } from '../ipc/router.js';
 import type { Services } from '../services/index.js';
+import { ORCHESTRATOR_PLAN_COMMANDS, registerOrchestratorPlanHandlers } from './orchestrator-plans.js';
 
 /** The `orchestrator.*` commands (ADR 0059, wiki orchestrator.md), in registry order. */
-export const ORCHESTRATOR_COMMANDS = ['orchestrator.start', 'orchestrator.stop', 'orchestrator.send', 'orchestrator.status', 'orchestrator.setRealtimeKey', 'orchestrator.confirmAnswer', 'orchestrator.drive', 'orchestrator.interrupt'] as const;
+export const ORCHESTRATOR_COMMANDS = ['orchestrator.start', 'orchestrator.stop', 'orchestrator.send', 'orchestrator.status', 'orchestrator.setRealtimeKey', 'orchestrator.confirmAnswer', 'orchestrator.drive', 'orchestrator.interrupt', ...ORCHESTRATOR_PLAN_COMMANDS] as const;
 
 /**
  * The orchestrator's commands (ADR 0059), on main's `OrchestratorService`. In web mode each answers `unavailable`
@@ -26,6 +27,8 @@ export function registerOrchestratorHandlers(router: IpcRouter, s: Services, _ct
     return { ok: true as const };
   });
   router.register('orchestrator.status', () => service().status());
+  // Its plans (the panel's stepper): orchestrator-plans.ts.
+  registerOrchestratorPlanHandlers(router, s);
   // Esc twice or its Stop button: stop speaking at once and end the running turn (voice out, ADR 0061).
   router.register('orchestrator.interrupt', async ({ by }) => {
     const o = service();

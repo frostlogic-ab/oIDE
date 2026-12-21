@@ -159,6 +159,12 @@ export class OrchestratorGuideService implements OrchestratorGuideBackend {
     return { projects: listed, status: await this.report(project!), ...(artifact ? { artifact } : {}) };
   }
 
+  /** One open project's live state, for main's own use (the orchestrator's plans check their steps against it). */
+  async statusOf(projectId: string): Promise<ProjectStatusReport | undefined> {
+    const project = (await this.read('projects.list', undefined)).find((p) => p.id === projectId);
+    return project ? this.report(project) : undefined;
+  }
+
   private async report(project: Project): Promise<ProjectStatusReport> {
     const projectId = project.id;
     const trusted = project.trusted;

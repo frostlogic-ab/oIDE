@@ -13,7 +13,8 @@ its top bar button and panel reach it, and `oide_commands` / `oide_invoke` give 
 ([screen-settings](screen-settings.md#settings--orchestrator)) holds every option, and
 `orchestrator.setRealtimeKey` stores the person's own cloud voice key (below). [Voice in](voice-in.md) and
 [voice out](voice-out.md) run. It composes each workflow from a feature map, the user guide and a project's live state
-(`oide_guide`, `project_status`, [below](#the-feature-map-and-project-status)). The cloud realtime voice runs in front
+(`oide_guide`, `project_status`, [below](#the-feature-map-and-project-status)). The plan it proposes for a task is kept
+across restarts and shown as a stepper in its panel ([Plans](#plans)). The cloud realtime voice runs in front
 of it when chosen ([realtime voice](realtime-voice.md)).
 
 ## The service (`apps/desktop/src/main/services/orchestrator.ts`)
@@ -392,6 +393,54 @@ declared and accepted, so the gate would run them." **Pass.**
 **Not yet covered:** the eval gives the state in the message; the real orchestrator calls `project_status` itself.
 Running the same requests through the orchestrator in oIDE (its MCP tools live) is the next step.
 
+## Plans
+
+A task can take days across many conversations. The plan the orchestrator proposed for the person's task (whatever
+steps it composed, never a template) is kept, shown as a stepper above its transcript, and picked up again when the
+person says "let's continue the Todo app". Contract: `packages/protocol/src/orchestrator-plans.ts`.
+
+- **`plan_update { id?, title, projectId?, artifacts?, steps[{ name, feature?, state, note?, produced? }], current }`**
+  (orchestrator only, `ORCHESTRATOR_PLAN_TOOLS`): no `id` proposes a new plan, which becomes the active one; an `id`
+  re-plans or records progress. `state` is todo, doing, done or skipped; `feature` is a feature map id; `produced` is
+  what the step made, as `ui_open` takes it (an artifact, a card, an agent, a screen such as Autopilot, a Settings
+  block). The contract's `trackPlan` rule says when to call it.
+- **A re-plan replaces the steps and keeps the done ones** (`applyPlanUpdate`): a done step named again (same name, case
+  and spacing ignored) stays done with what it produced; a done step the new list leaves out is kept in front. `changed`
+  lists the steps that are new or in another state, and `revision` counts changes.
+- **`plans_list {}`**: every kept plan, newest first, with its steps, the next step and whether it is active. First each
+  open plan is checked against `project_status` (`markDoneByHand`, `PLAN_DONE_CHECKS`). Only steps still to do are
+  checked: a step under way is the orchestrator's own work (an artifact agent may still be writing its design). A step
+  whose feature is doc, research, design, whiteboard or board is done when the project has a new artifact of that kind:
+  not there when the plan was proposed, never recorded in the plan's `artifacts` or produced by one of its steps (the
+  plan's `known` ids and `planOwnArtifacts`, kept across re-plans), and not already given to another step (one new
+  design makes one design step done). plan-the-build counts a new board planned from a design; autopilot a board with
+  Autopilot on; verification-gate checks declared and accepted. Such a step is marked `byHand`, opens what was found,
+  and the current step moves past it. Other features only the orchestrator marks done.
+- **Storage** (`main/services/orchestrator-plans.ts`, `OrchestratorPlansService`): `<userData>/orchestrator/plans.json`
+  (`OrchestratorPlansFile`, version 1, written whole through a temporary file), the newest 20 by last update
+  (`PLAN_LIMITS.plans`). A file that does not read starts empty; plans that still parse are kept, and the active one stays active. Changes run one at a
+  time. Every change pushes `orchestrator.event` `plans`.
+- **IPC** (the panel's): `orchestrator.listPlans`, `orchestrator.switchPlan { id }` (checked against `project_status`
+  first; an ended plan is picked up again), `orchestrator.endPlan { id }` (kept, no longer active). `unavailable` in web
+  mode (`main/handlers/orchestrator-plans.ts`).
+- **The stepper** (`renderer/src/components/orchestrator/PlanStepper.tsx`, above the transcript): the active plan's
+  title, "2 of 4 done" and a ⋯ menu (Switch to any other kept plan, End plan); then each step as a compact pill with its
+  state (a tick, a pulsing dot, a hollow dot, struck through when skipped), the current one in the accent colour and
+  centred in the list (only the list scrolls). A change while the panel is open highlights `changed` for `PLAN_LIMITS.highlightMs` (2.5 s); a
+  panel opened after a restart highlights nothing. A step that produced something is a button that opens it as `ui_open`
+  does (`uiOpenRequestOf`; an artifact agent in its artifact's Agent panel).
+- **The top bar button's tooltip** names the active plan and step (`planProgressLine`: "Todo app, step 3 of 6: Plan the
+  board").
+- The transcript shows no line for `plan_update` or `plans_list`: the stepper shows the plan.
+- **Telemetry**: `orchestrator_plan` (main: proposed, replanned, progress, resumed, switched, ended, with step and
+  by-hand count buckets) and `orchestrator_panel` `plan-step` (a step followed). Never a title, step or id.
+
+Tests: `packages/protocol/src/orchestrator-plans.test.ts` (input, re-plan, by hand, newest, progress line),
+`apps/desktop/src/main/services/orchestrator-plans.test.ts` (a plan survives a restart; a re-plan replaces the steps
+and keeps the done ones; a step done by hand shows done after `project_status`; only the newest 20 kept; switch and end;
+an unreadable file), `packages/mcp-server/src/orchestrator-plans.test.ts` (orchestrator only, input checked first) and
+`components/orchestrator/PlanStepper.test.tsx` (states, re-plan highlight, click to open, switch and end).
+
 ## The top bar button
 
 The orchestrator is not one more agent: it is never on the Wall, in the Wall sidebar, in Focus's agent list or in the
@@ -404,7 +453,7 @@ Running counts (`onWall` in `stores/agents.ts`). It is reached only here and in 
   the microphone level) and **speaking** (a wave) from the voice cards (`setVoice`), then the turn: **thinking** (a slow
   pulse while starting or working), **driving** (an offset ring once a `ui.open` arrived during the turn), **paused**
   (drive mode, the person took the window), **idle**, **off** (dimmed) and **error** (a red badge). Animations are
-  `motion-safe` only. The tooltip names the push-to-talk shortcut (Settings `orchestrator.pushToTalk`).
+  `motion-safe` only. The tooltip names the active plan and step ([Plans](#plans)) and the push-to-talk shortcut (Settings `orchestrator.pushToTalk`).
 - **Hold** it (300 ms, `PUSH_TO_TALK_HOLD_MS`) for push-to-talk: `setPushToTalk(down)` calls [voice in](voice-in.md)'s
   `voiceIn.hold(down)` (always a hold, never a tap); a hold never opens the panel.
 - **Click** opens its panel (`components/orchestrator/OrchestratorPanel.tsx`) under the button; a click outside or Esc

@@ -108,3 +108,22 @@ export const DriveHighlight = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('settings'), section: UiSettingsSection.optional(), anchor: UiSettingsAnchor.optional(), projectId: Id.optional() }),
 ]);
 export type DriveHighlight = z.infer<typeof DriveHighlight>;
+
+/**
+ * Where the window goes for a `ui_open` input, once its ids are known to exist: what the panel's action lines and its
+ * plan stepper open with a click (a card opens its board on that card).
+ */
+export function uiOpenRequestOf(t: UiOpenInput): UiOpenRequest {
+  switch (t.target) {
+    case 'screen':
+      return { to: 'screen', screen: t.id };
+    case 'artifact':
+      return { to: 'artifact', artifactId: t.id };
+    case 'card':
+      return { to: 'artifact', artifactId: t.boardId, cardId: t.id };
+    case 'agent':
+      return { to: 'agent', agentId: t.id };
+    case 'settings':
+      return { to: 'settings', ...(t.section ? { section: t.section } : {}), ...(t.anchor ? { anchor: t.anchor } : {}), ...(t.projectId ? { projectId: t.projectId } : {}) };
+  }
+}

@@ -451,7 +451,7 @@ export function trackWallSearch(results: number, agents: number): void {
 }
 
 /** The orchestrator's top bar button (ADR 0059): its panel opened, pinned or unpinned, Stop, an action line followed, or held to talk. */
-export function trackOrchestratorPanel(action: 'open' | 'pin' | 'unpin' | 'stop' | 'link' | 'push-to-talk'): void {
+export function trackOrchestratorPanel(action: 'open' | 'pin' | 'unpin' | 'stop' | 'link' | 'push-to-talk' | 'plan-step'): void {
   if (!usageOn()) return;
   send({ type: 'event', name: 'orchestrator_panel', props: { action } });
 }

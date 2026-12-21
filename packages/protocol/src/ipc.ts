@@ -34,6 +34,7 @@ import { FindByNameInput, FindByNameOutput, ReplaceInput, ReplaceOutput, SearchC
 // The orchestrator (ADR 0059). Its own line, so the lists above merge cleanly.
 import { OrchestratorDriveInput, OrchestratorEvent, OrchestratorSendInput, OrchestratorSetRealtimeKeyInput, OrchestratorStatus } from './orchestrator.js';
 import { OrchestratorConfirmAnswerInput } from './orchestrator-approvals.js';
+import { OrchestratorPlanIdInput, OrchestratorPlans } from './orchestrator-plans.js';
 import { UiOpenRequest } from './ui-open.js';
 // Voice in (ADR 0060). Its own line, so the lists above merge cleanly.
 import { VoiceAudioInput, VoiceCloseInput, VoiceEvent, VoiceOpenInput, VoiceOpenOutput, VoiceStatus, VoiceTapInput } from './voice-in.js';
@@ -1742,6 +1743,14 @@ export const Commands = {
    * Only the exact open countdown id is accepted (`not_found` otherwise).
    */
   'orchestrator.confirmAnswer': cmd(OrchestratorConfirmAnswerInput, Ok),
+  // The orchestrator's plans (wiki orchestrator.md › Plans): the plan it proposed for a task, kept across restarts in
+  // `<userData>/orchestrator/plans.json` (the newest 20). It writes them with its `plan_update` tool; these are the panel's.
+  /** The kept plans, newest first, and the active one (the panel's stepper). */
+  'orchestrator.listPlans': cmd(Void, OrchestratorPlans),
+  /** Make a kept plan the active one (the stepper's Switch plan); its open steps are checked against the project's live state. */
+  'orchestrator.switchPlan': cmd(OrchestratorPlanIdInput, OrchestratorPlans),
+  /** End a plan (the stepper's End plan): kept for `plans_list`, no longer active. */
+  'orchestrator.endPlan': cmd(OrchestratorPlanIdInput, OrchestratorPlans),
   /**
    * The person's controls over a drive (drive mode): `pause` (their own click, key or scroll in the window while it
    * drives), `resume` (Go on) and `stop` (Stop, or Esc twice: the drive ends and the running turn stops).

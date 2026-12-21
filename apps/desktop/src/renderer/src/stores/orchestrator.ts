@@ -7,7 +7,7 @@
  * only ways to it.
  */
 import { create } from 'zustand';
-import type { AgentSummary, OrchestratorDriveState, OrchestratorEvent, OrchestratorPresentation, OrchestratorStatus } from '@oide/protocol';
+import type { AgentSummary, OrchestratorDriveState, OrchestratorEvent, OrchestratorPlans, OrchestratorPresentation, OrchestratorStatus } from '@oide/protocol';
 import { pulseHighlight } from '../lib/drive';
 import { ipcErrorMessage, oide } from '../lib/bridge';
 import { trackOrchestratorPanel } from '../lib/telemetry';
@@ -56,6 +56,12 @@ interface OrchestratorState {
   drove: boolean;
   /** Drive or background for the next request only; null keeps Settings › Orchestrator's default. */
   nextPresentation: OrchestratorPresentation | null;
+  /** Its kept plans and the active one (the panel's stepper; wiki orchestrator.md › Plans). Null until loaded. */
+  plans: OrchestratorPlans | null;
+  loadPlans(): Promise<void>;
+  /** The stepper's Switch plan and End plan. */
+  switchPlan(id: string): Promise<void>;
+  endPlan(id: string): Promise<void>;
   /** Drive mode (main's `drive` events): the banner, and the button's driving or paused look. */
   drive: OrchestratorDriveState;
   setStatus(status: OrchestratorStatus): void;
@@ -86,6 +92,28 @@ export const useOrchestrator = create<OrchestratorState>()((set, get) => ({
   confirms: [],
   drove: false,
   nextPresentation: null,
+  plans: null,
+  loadPlans: async () => {
+    try {
+      set({ plans: await oide.invoke('orchestrator.listPlans', undefined) });
+    } catch {
+      // Web mode, or main without the service: no stepper.
+    }
+  },
+  switchPlan: async (id) => {
+    try {
+      set({ plans: await oide.invoke('orchestrator.switchPlan', { id }) });
+    } catch (err) {
+      toast(`Could not switch the plan: ${ipcErrorMessage(err)}`, 'error');
+    }
+  },
+  endPlan: async (id) => {
+    try {
+      set({ plans: await oide.invoke('orchestrator.endPlan', { id }) });
+    } catch (err) {
+      toast(`Could not end the plan: ${ipcErrorMessage(err)}`, 'error');
+    }
+  },
   drive: 'off',
   setStatus: (status) => set({ status, ...(BUSY.has(status.state) ? {} : { drove: false }) }),
   apply: (e) => {
@@ -98,6 +126,9 @@ export const useOrchestrator = create<OrchestratorState>()((set, get) => ({
         return;
       case 'confirm-ended':
         set({ confirms: get().confirms.filter((id) => id !== e.id) });
+        return;
+      case 'plans':
+        set({ plans: e.plans });
         return;
       case 'drive':
         set({ drive: e.state, ...(e.state === 'driving' ? { drove: true } : {}) });
@@ -234,5 +265,6 @@ export function connectOrchestrator(): () => void {
     oide.on('ui.open', () => useOrchestrator.getState().noteUiOpen()),
   ];
   void useOrchestrator.getState().refresh();
+  void useOrchestrator.getState().loadPlans();
   return () => offs.forEach((off) => off());
 }

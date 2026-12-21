@@ -34,6 +34,9 @@ const READ_TOOLS: ReadonlySet<string> = new Set([
   'oide_commands',
   'oide_guide',
   'project_status',
+  // The plan is shown by the panel's stepper, not as a line.
+  'plan_update',
+  'plans_list',
   'artifacts_list',
   'artifacts_read',
   'board_read',
