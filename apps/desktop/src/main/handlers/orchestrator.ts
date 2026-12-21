@@ -5,7 +5,7 @@ import { IpcError, type IpcRouter } from '../ipc/router.js';
 import type { Services } from '../services/index.js';
 
 /** The `orchestrator.*` commands (ADR 0059, wiki orchestrator.md), in registry order. */
-export const ORCHESTRATOR_COMMANDS = ['orchestrator.start', 'orchestrator.stop', 'orchestrator.send', 'orchestrator.status', 'orchestrator.setRealtimeKey', 'orchestrator.confirmAnswer', 'orchestrator.interrupt'] as const;
+export const ORCHESTRATOR_COMMANDS = ['orchestrator.start', 'orchestrator.stop', 'orchestrator.send', 'orchestrator.status', 'orchestrator.setRealtimeKey', 'orchestrator.confirmAnswer', 'orchestrator.drive', 'orchestrator.interrupt'] as const;
 
 /**
  * The orchestrator's commands (ADR 0059), on main's `OrchestratorService`. In web mode each answers `unavailable`
@@ -38,6 +38,14 @@ export function registerOrchestratorHandlers(router: IpcRouter, s: Services, _ct
   router.register('orchestrator.confirmAnswer', ({ id, action }) => {
     service();
     if (!s.confirmations.answer(id, action)) throw new IpcError('No approval countdown with that id is running.', 'not_found');
+    return { ok: true as const };
+  });
+  // Drive mode: the person's own input pauses it (the window sends it), Go on resumes, Stop or Esc twice ends it.
+  router.register('orchestrator.drive', async ({ action }) => {
+    service();
+    if (action === 'pause') s.drive.pause();
+    else if (action === 'resume') s.drive.resume();
+    else await s.drive.stop();
     return { ok: true as const };
   });
   // Settings › Orchestrator › Voice mode: the key is written only to the secrets store and never logged or returned.
