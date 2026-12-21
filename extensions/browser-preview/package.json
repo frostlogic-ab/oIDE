@@ -9,7 +9,7 @@
   "repository": { "type": "git", "url": "https://github.com/frostlogic-ab/oIDE.git", "directory": "extensions/browser-preview" },
   "scripts": { "typecheck": "tsc --noEmit -p ." },
   "devDependencies": {
-    "@modelcontextprotocol/sdk": "^1.32.2",
+    "@modelcontextprotocol/sdk": "^1.32.3",
     "@oide/extension-api": "workspace:*",
     "@oide/extension-host": "workspace:*"
   },
