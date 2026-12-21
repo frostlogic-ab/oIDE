@@ -1,0 +1,224 @@
+import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { describe, expect, it, vi } from 'vitest';
+import { DEFAULT_ORCHESTRATOR_SETTINGS, floatToPcm16, VOICE_SAMPLE_RATE, type OrchestratorSettings, type VoiceEvent } from '@oide/protocol';
+import { loadWhisper, type Transcriber } from './sherpa.js';
+import { VoiceInService, type VoiceInDeps } from './voice-in.js';
+import { readWav } from './wav.js';
+
+/**
+ * Voice in (ADR 0060): recorded WAV fixtures replayed through main's voice service, 100 ms at a time as the
+ * microphone module sends them. The fixtures are speech made with the Windows speech synthesizer, padded with
+ * 0.5 s of quiet before and 1.5 s after (wiki voice-in.md › Fixtures).
+ */
+
+const FIXTURES = join(import.meta.dirname, 'fixtures');
+const wav = (name: string) => {
+  const w = readWav(readFileSync(join(FIXTURES, name)));
+  expect(w.sampleRate).toBe(VOICE_SAMPLE_RATE);
+  return w.samples;
+};
+
+/** Loud enough to be speech (the fixtures' quiet is ±40 of 32768). */
+const hasSpeech = (a: Float32Array) => a.some((x) => Math.abs(x) > 0.05);
+
+/** A transcriber that knows what the fixture says: the text for audio with speech in it, '' for quiet. */
+function scripted(text: string, seen: Float32Array[] = []): Transcriber {
+  return {
+    async transcribe(samples) {
+      seen.push(samples);
+      return hasSpeech(samples) ? text : '';
+    },
+  };
+}
+
+function setup(o: { settings?: Partial<OrchestratorSettings>; transcriber?: Transcriber; installed?: boolean } = {}) {
+  const events: VoiceEvent[] = [];
+  const send = vi.fn(async (_text: string) => {});
+  const track = vi.fn();
+  const listening = vi.fn();
+  const transcriber = o.transcriber ?? scripted('Create a design for this brief.');
+  const deps: VoiceInDeps = {
+    settings: () => ({ ...DEFAULT_ORCHESTRATOR_SETTINGS, enabled: true, ...o.settings }),
+    model: {
+      isInstalled: async () => o.installed ?? true,
+      paths: () => ({ encoder: 'e', decoder: 'd', tokens: 't' }),
+    },
+    transcriber: vi.fn(async () => transcriber),
+    send,
+    emit: (e) => events.push(e),
+    track,
+    listening,
+  };
+  return { service: new VoiceInService(deps), events, send, track, listening, deps };
+}
+
+/** Stream samples like the renderer does: 100 ms chunks, letting decodes run between them. */
+async function stream(service: VoiceInService, sessionId: string, samples: Float32Array, chunkMs = 100): Promise<void> {
+  const n = (VOICE_SAMPLE_RATE * chunkMs) / 1000;
+  for (let i = 0; i < samples.length; i += n) {
+    service.audio(sessionId, Buffer.from(floatToPcm16(samples.subarray(i, i + n))).toString('base64'));
+    await new Promise((r) => setImmediate(r));
+  }
+}
+
+const quiet = (ms: number) => new Float32Array((VOICE_SAMPLE_RATE * ms) / 1000);
+const finals = (events: VoiceEvent[]) => events.filter((e) => e.kind === 'final');
+
+describe('VoiceInService', () => {
+  it('transcribes a recorded WAV fixture and sends it to the orchestrator once (push-to-talk)', async () => {
+    const seen: Float32Array[] = [];
+    const { service, events, send, track } = setup({ transcriber: scripted('Create a design for this brief.', seen) });
+    const audio = wav('create-a-design.wav');
+    const { sessionId } = await service.open('push');
+    await stream(service, sessionId, audio);
+    // Held: pauses do not end it; nothing goes out before the key is let go.
+    expect(send).not.toHaveBeenCalled();
+    await service.close(sessionId);
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(send).toHaveBeenCalledWith('Create a design for this brief.');
+    expect(finals(events)).toEqual([{ kind: 'final', text: 'Create a design for this brief.', sent: true }]);
+    // The final decode heard the whole utterance (speech and what followed), not a slice of it.
+    const last = seen[seen.length - 1]!;
+    expect(last.length).toBeGreaterThan(VOICE_SAMPLE_RATE * 2);
+    expect(track).toHaveBeenCalledWith(expect.objectContaining({ trigger: 'push', outcome: 'sent', early: false }));
+    // Partial transcripts were shown while it spoke.
+    expect(events.some((e) => e.kind === 'partial')).toBe(true);
+    // Closing again, or audio after the close, sends nothing more.
+    await service.close(sessionId);
+    service.audio(sessionId, Buffer.from(floatToPcm16(audio)).toString('base64'));
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+
+  it('push-to-talk: open starts listening, close stops it, and the microphone state follows', async () => {
+    const { service, events, listening } = setup();
+    const { sessionId } = await service.open('push');
+    expect(events).toContainEqual({ kind: 'state', sessionId, state: 'listening' });
+    expect(listening).toHaveBeenLastCalledWith(true);
+    await service.close(sessionId);
+    expect(events[events.length - 1]).toEqual({ kind: 'state', sessionId, state: 'idle' });
+    expect(listening).toHaveBeenLastCalledWith(false);
+  });
+
+  it('a push with only quiet sends nothing and never decodes', async () => {
+    const seen: Float32Array[] = [];
+    const { service, send } = setup({ transcriber: scripted('x', seen) });
+    const { sessionId } = await service.open('push');
+    await stream(service, sessionId, quiet(1500));
+    await service.close(sessionId);
+    expect(send).not.toHaveBeenCalled();
+    expect(seen).toHaveLength(0);
+  });
+
+  it('a tap (toggle) ends at the pause, sends once and closes the session', async () => {
+    const { service, events, send } = setup();
+    const { sessionId } = await service.open('toggle');
+    await stream(service, sessionId, wav('create-a-design.wav'));
+    await vi.waitFor(() => expect(events).toContainEqual({ kind: 'closed', sessionId }));
+    expect(send).toHaveBeenCalledTimes(1);
+    // The second tap comes after main closed it: nothing more is sent.
+    await service.close(sessionId);
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+
+  it('cancel drops what was heard', async () => {
+    const { service, send, track } = setup();
+    const { sessionId } = await service.open('push');
+    await stream(service, sessionId, wav('create-a-design.wav'));
+    await service.close(sessionId, true);
+    expect(send).not.toHaveBeenCalled();
+    expect(track).toHaveBeenCalledWith(expect.objectContaining({ outcome: 'cancelled' }));
+  });
+
+  it('startOnPartial sends a clearly complete request before the pause ends, and only once', async () => {
+    const { service, send, track } = setup({ settings: { startOnPartial: true } });
+    const { sessionId } = await service.open('push');
+    const audio = wav('create-a-design.wav');
+    // The speech and 400 ms after it: past the short quiet, well before the pause (900 ms) would end it.
+    const speechEnd = audio.length - VOICE_SAMPLE_RATE * 1.5;
+    await stream(service, sessionId, audio.subarray(0, speechEnd + (VOICE_SAMPLE_RATE * 400) / 1000));
+    await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(1));
+    expect(track).toHaveBeenCalledWith(expect.objectContaining({ early: true, outcome: 'sent' }));
+    await stream(service, sessionId, quiet(1000));
+    await service.close(sessionId);
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+
+  it('startOnPartial waits for the pause when the request is not complete yet', async () => {
+    const { service, send } = setup({ settings: { startOnPartial: true }, transcriber: scripted('Create a design for the') });
+    const { sessionId } = await service.open('toggle');
+    const audio = wav('create-a-design.wav');
+    const speechEnd = audio.length - VOICE_SAMPLE_RATE * 1.5;
+    await stream(service, sessionId, audio.subarray(0, speechEnd + (VOICE_SAMPLE_RATE * 500) / 1000));
+    expect(send).not.toHaveBeenCalled();
+    await stream(service, sessionId, quiet(800));
+    await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(1));
+  });
+
+  it('wake word: a request that starts with "Hey oIDE" is sent without the wake word', async () => {
+    const { service, events, send } = setup({ settings: { wakeWord: true }, transcriber: scripted('Hey oIDE, open the board.') });
+    const { sessionId } = await service.open('wake');
+    expect(events).toContainEqual({ kind: 'state', sessionId, state: 'spotting' });
+    await stream(service, sessionId, wav('hey-oide-open-the-board.wav'));
+    await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(1));
+    expect(send).toHaveBeenCalledWith('open the board.');
+    // Back to waiting for the wake word; the session (the open microphone) stays.
+    await vi.waitFor(() => expect(events[events.length - 1]).toEqual({ kind: 'state', sessionId, state: 'spotting' }));
+  });
+
+  it('wake word: speech without it is dropped, and no partial text of it is shown', async () => {
+    const { service, events, send } = setup({ settings: { wakeWord: true } });
+    const { sessionId } = await service.open('wake');
+    await stream(service, sessionId, wav('create-a-design.wav'));
+    await new Promise((r) => setTimeout(r, 20));
+    await service.close(sessionId);
+    expect(send).not.toHaveBeenCalled();
+    expect(events.some((e) => e.kind === 'partial' || e.kind === 'final')).toBe(false);
+  });
+
+  it('a new session ends the one before it without sending', async () => {
+    const { service, send } = setup();
+    const a = await service.open('push');
+    await stream(service, a.sessionId, wav('create-a-design.wav'));
+    await service.open('push');
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it('refuses a session until the model is downloaded, and in cloud voice modes', async () => {
+    await expect(setup({ installed: false }).service.open('push')).rejects.toMatchObject({ code: 'needs_model' });
+    await expect(setup({ settings: { voiceMode: 'openai-realtime' } }).service.open('push')).rejects.toMatchObject({ code: 'unavailable' });
+  });
+
+  it('a failed send is reported, not retried', async () => {
+    const { service, events, send } = setup();
+    send.mockRejectedValueOnce(new Error('Add a project first'));
+    const { sessionId } = await service.open('push');
+    await stream(service, sessionId, wav('create-a-design.wav'));
+    await service.close(sessionId);
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(events).toContainEqual({ kind: 'error', message: 'Add a project first' });
+  });
+});
+
+/**
+ * The real engine, when a Whisper model is on this computer: `OIDE_STT_MODEL_DIR` holds `<size>-encoder.int8.onnx`,
+ * `<size>-decoder.int8.onnx` and `<size>-tokens.txt` (wiki voice-in.md › Manual checks). Skipped otherwise: tests
+ * never download.
+ */
+const modelDir = process.env.OIDE_STT_MODEL_DIR;
+const size = ['tiny', 'base', 'small'].find((s) => modelDir && existsSync(join(modelDir, `${s}-encoder.int8.onnx`)));
+describe.skipIf(!size)('VoiceInService with the on-device Whisper model', () => {
+  it('transcribes the recorded fixture and sends it once', async () => {
+    const t = await loadWhisper({
+      encoder: join(modelDir!, `${size}-encoder.int8.onnx`),
+      decoder: join(modelDir!, `${size}-decoder.int8.onnx`),
+      tokens: join(modelDir!, `${size}-tokens.txt`),
+    });
+    const { service, send } = setup({ transcriber: t });
+    const { sessionId } = await service.open('push');
+    await stream(service, sessionId, wav('create-a-design.wav'));
+    await service.close(sessionId);
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(send.mock.calls[0]![0]).toMatch(/create a design for this brief/i);
+  }, 60_000);
+});
