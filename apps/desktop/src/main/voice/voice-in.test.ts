@@ -24,10 +24,11 @@ const wav = (name: string) => {
 const hasSpeech = (a: Float32Array) => a.some((x) => Math.abs(x) > 0.05);
 
 /** A transcriber that knows what the fixture says: the text for audio with speech in it, '' for quiet. */
-function scripted(text: string, seen: Float32Array[] = []): Transcriber {
+function scripted(text: string, seen: Float32Array[] = [], languages: string[] = []): Transcriber {
   return {
-    async transcribe(samples) {
+    async transcribe(samples, language) {
       seen.push(samples);
+      languages.push(language);
       return hasSpeech(samples) ? text : '';
     },
   };
@@ -217,6 +218,31 @@ describe('VoiceInService', () => {
     await service.close(sessionId);
     expect(send).not.toHaveBeenCalled();
     expect(events.some((e) => e.kind === 'partial' || e.kind === 'final')).toBe(false);
+  });
+
+  it('asks for English in every decode: partial, final and wake word check', async () => {
+    const audio = wav('create-a-design.wav');
+    const push: string[] = [];
+    const a = setup({ transcriber: scripted('Create a design for this brief.', [], push) });
+    const { sessionId } = await a.service.open('push');
+    await stream(a.service, sessionId, audio);
+    expect(a.events.some((e) => e.kind === 'partial')).toBe(true);
+    const partials = push.length;
+    expect(partials).toBeGreaterThan(0);
+    await a.service.close(sessionId);
+    expect(finals(a.events)).toHaveLength(1);
+    // One more decode for the final text.
+    expect(push).toEqual(Array(partials + 1).fill('en'));
+
+    // Speech without the wake word: every decode here is a wake word check.
+    const wake: string[] = [];
+    const b = setup({ settings: { wakeWord: true }, transcriber: scripted('Create a design for this brief.', [], wake) });
+    const w = await b.service.open('wake');
+    await stream(b.service, w.sessionId, audio);
+    await vi.waitFor(() => expect(wake.length).toBeGreaterThan(0));
+    await b.service.close(w.sessionId);
+    expect(b.send).not.toHaveBeenCalled();
+    expect(new Set(wake)).toEqual(new Set(['en']));
   });
 
   it('a new session ends the one before it without sending, and tells its window to close the microphone', async () => {
