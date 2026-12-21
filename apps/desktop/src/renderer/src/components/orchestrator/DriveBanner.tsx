@@ -13,10 +13,12 @@ export function DriveBanner({ trusted }: { trusted?: DriveInputHandlers['trusted
   const drive = useOrchestrator((s) => s.drive);
   const act = useOrchestrator((s) => s.driveAction);
 
+  // One watcher for the whole drive (driving and paused alike), so Esc twice spans the pause the first Esc makes.
+  const on = drive !== 'off';
   useEffect(() => {
-    if (drive === 'off') return;
+    if (!on) return;
     return watchPersonInput(window, { pause: () => void act('pause'), stop: () => void act('stop'), ...(trusted ? { trusted } : {}) });
-  }, [drive, act, trusted]);
+  }, [on, act, trusted]);
 
   if (drive === 'off') return null;
   const paused = drive === 'paused';

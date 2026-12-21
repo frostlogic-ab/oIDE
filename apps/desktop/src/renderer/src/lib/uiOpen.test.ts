@@ -51,6 +51,11 @@ describe("the orchestrator's ui_open in the window (ADR 0059)", () => {
     expect(useRouter.getState().route).toEqual({ screen: 'artifacts', params: { artifactId: 'board-1', open: true, cardId: 'c_1' } });
   });
 
+  it("opens Review on an agent's branch (drive mode, before a review or merge command)", () => {
+    openUiRequest({ to: 'review', agentId: 'agt-1' });
+    expect(useRouter.getState().route).toEqual({ screen: 'review', params: { agentId: 'agt-1' } });
+  });
+
   it('opens an agent in Focus, and an artifact agent in its artifact with the Agent panel showing', () => {
     openUiRequest({ to: 'agent', agentId: 'agt-1' });
     expect(useRouter.getState().route).toEqual({ screen: 'focus', params: { agentId: 'agt-1' } });
