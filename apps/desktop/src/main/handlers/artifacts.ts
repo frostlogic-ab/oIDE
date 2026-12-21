@@ -515,6 +515,8 @@ export function registerArtifactHandlers(router: IpcRouter, s: Services, ctx: Ma
       ...(covered ? { covered } : {}),
     }),
   );
+  // Start triage on the plan column's proposed cards (ADR 0057 amendment 2026-12-21): the person's own, no agent path.
+  router.register('artifacts.triageProposed', ({ id, projectId }) => s.artifactAgents.triageProposed({ id, ...(projectId ? { projectId } : {}) }));
   // The version a design was last planned from (Plan the build…'s starting point).
   router.register('artifacts.designPlanned', ({ id }) => {
     metaOf(id);

@@ -20,6 +20,9 @@ export interface InvokeMeta {
   frameUrl: string;
 }
 
+/** The sender of a command the orchestrator runs through `oide_invoke` (ADR 0059): no window sent it. */
+export const ORCHESTRATOR_SENDER: InvokeMeta = { senderId: -1, frameUrl: 'oide-orchestrator:' };
+
 export type Handler<K extends CommandName> = (
   input: ParsedInput<K>,
   meta: InvokeMeta,

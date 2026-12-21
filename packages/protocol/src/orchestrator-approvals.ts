@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { QUESTION_LIMITS } from './agent.js';
+import { BUILTIN_HUMAN_PATHS, isPackageJson, matchHumanPath, type HumanPathRule } from './human-paths.js';
 import { Id } from './id.js';
 import { ORCHESTRATOR_CANCEL_WORDS } from './orchestrator.js';
 
@@ -117,6 +118,22 @@ export interface ConfirmRule {
   label: string;
   /** Only this input needs the countdown; absent: every call. */
   when?: (input: Record<string, unknown>) => boolean;
+  /** The pill's line for this input when it says more than `label` (the file a write changes). */
+  describe?: (input: Record<string, unknown>) => string;
+}
+
+const BUILTIN_RULES: readonly HumanPathRule[] = BUILTIN_HUMAN_PATHS.map((pattern) => ({ pattern, source: 'built-in' }));
+
+/** A path that always needs a person (ADR 0035: `.oide/**`, `.claude/**`, workflows, lockfiles, `package.json`, …). */
+export function isProtectedPath(path: string): boolean {
+  return isPackageJson(path) || matchHumanPath(path, BUILTIN_RULES) !== undefined;
+}
+
+/** The pill's line for a write to `path` in a project: protected paths say so. */
+function fileLine(path: unknown): string {
+  const p = typeof path === 'string' && path.trim() ? path.trim() : '';
+  if (!p) return 'Write a file in a project';
+  return isProtectedPath(p) ? `Change a protected file: ${p}` : `Write ${p}`;
 }
 
 const BOARD_DELETES = new Set(['delete_card', 'delete_column', 'delete_property', 'delete_option', 'delete_comment']);
@@ -127,7 +144,9 @@ const boardOps = (i: Record<string, unknown>): Array<Record<string, unknown>> =>
  * deletes, archives, removes a worktree, approves, merges, lands or pushes work, starts an agent in Bypass or
  * allows a permission, and everything else the window asks the person to confirm first. A new command with such an
  * effect must be listed here, or the orchestrator runs it without a countdown (`oide_invoke` checks this list with
- * `confirmationFor`). A test checks every name is a registered command.
+ * `confirmationFor`). A test checks every name is a registered command, and main's confirmation-coverage test
+ * (`apps/desktop/src/main/ipc/confirm-coverage.test.ts`) fails when a command whose handler opens a native
+ * confirmation is missing here.
  */
 export const CONFIRM_COMMANDS: Readonly<Record<string, ConfirmRule>> = {
   // Deleting artifacts, folders and cards (and other board deletes).
@@ -147,6 +166,7 @@ export const CONFIRM_COMMANDS: Readonly<Record<string, ConfirmRule>> = {
   'agents.stopBackgroundCommand': { label: "Stop an agent's background command" },
   'agents.compact': { label: "Compact an agent's session" },
   'agents.spawn': { label: 'Start an agent in Bypass mode', when: (i) => i.mode === 'bypassPermissions' },
+  'agents.setMode': { label: 'Switch an agent to Bypass mode', when: (i) => i.mode === 'bypassPermissions' },
   'agents.answerPermission': {
     label: "Allow an agent's permission prompt",
     when: (i) => !!i.answer && typeof i.answer === 'object' && (i.answer as Record<string, unknown>).behavior === 'allow',
@@ -156,9 +176,11 @@ export const CONFIRM_COMMANDS: Readonly<Record<string, ConfirmRule>> = {
   'git.mergeLocal': { label: 'Merge work' },
   'git.openPr': { label: 'Push and open a pull request' },
   'git.push': { label: 'Push a branch' },
+  'git.pullDiverged': { label: 'Pull and push main', when: (i) => i.push === true },
   'git.pushToPr': { label: 'Push to a pull request' },
   'landing.revert': { label: 'Revert landed work' },
   'checks.accept': { label: "Accept a project's checks" },
+  'checks.save': { label: "Change a project's checks" },
   // Worktrees, files and changes.
   'git.discard': { label: 'Revert changes on a branch' },
   'git.pruneOrphans': { label: 'Remove orphaned worktrees' },
@@ -166,21 +188,54 @@ export const CONFIRM_COMMANDS: Readonly<Record<string, ConfirmRule>> = {
   'files.delete': { label: 'Delete a file' },
   'files.discardChanges': { label: 'Discard changes to a file' },
   'files.replace': { label: 'Replace text across files' },
-  'files.writeImage': { label: 'Replace an image', when: (i) => i.overwrite === true },
+  // Every write to a project file (the orchestrator never edits a project unseen): a protected path (`.oide/**`, its
+  // permission rules, `.claude/**`, workflows, `package.json`, lockfiles) says so on the pill.
+  'files.write': { label: 'Write a file in a project', describe: (i) => fileLine(i.path) },
+  'files.create': { label: 'Create a file in a project', describe: (i) => (i.kind === 'dir' ? `Create the folder ${String(i.path ?? '')}` : fileLine(i.path)) },
+  'files.rename': { label: 'Rename a file in a project', describe: (i) => (isProtectedPath(String(i.from ?? '')) || isProtectedPath(String(i.to ?? '')) ? `Change a protected file: ${String(i.from ?? '')} → ${String(i.to ?? '')}` : `Rename ${String(i.from ?? '')} to ${String(i.to ?? '')}`) },
+  'files.copy': { label: 'Copy or move a file in a project', describe: (i) => `${i.move === true ? 'Move' : 'Copy'} ${String(i.from ?? '')}${typeof i.toDir === 'string' && isProtectedPath(`${i.toDir}/x`) ? ' into a protected folder' : ''}` },
+  'files.writeImage': { label: 'Write an image in a project', describe: (i) => (i.overwrite === true ? `Replace the image ${String(i.path ?? '')}` : fileLine(i.path)) },
+  // Running code: a script, the checks, a language server's installer, an extension's command or deploy action.
+  'terminal.runScript': { label: 'Run a script in a terminal' },
+  'checks.run': { label: "Run a project's checks" },
+  'lsp.install': { label: 'Install a language server' },
+  'extensions.runCommand': { label: 'Run an extension command' },
+  'extensions.runDeployTarget': { label: "Run an extension's deploy action" },
   // Projects, accounts, settings, schedules, extensions, updates, terminals.
   'projects.remove': { label: 'Remove a project from oIDE' },
+  // Trust turns on the repository's `.oide/setup`, its permission allow rules and its project MCP servers.
+  'projects.trust': { label: 'Trust a project: its setup, allow rules and MCP servers will run', when: (i) => i.trusted === true },
   'projects.delete': { label: 'Delete a project' },
   'accounts.remove': { label: 'Remove an account' },
   'settings.update': { label: 'Change settings' },
+  'settings.saveProjectPermissions': { label: "Change a project's permission rules" },
+  // The other writes to a project's `.oide/` files (paths that always need a person, ADR 0035).
+  'settings.saveProjectConfig': { label: "Change a project's paths that always need a person" },
+  'settings.saveProjectDesignRules': { label: "Change a project's design rules" },
+  'settings.saveTechnique': { label: "Change a project's technique", when: (i) => typeof i.projectId === 'string' && i.projectId.length > 0 },
+  'settings.saveCustomModel': { label: 'Save a custom model' },
   'settings.deleteCustomModel': { label: 'Remove a custom model' },
   'settings.deleteTechnique': { label: 'Delete a technique' },
+  'autopilot.setEnabled': { label: 'Switch Autopilot on for a board', when: (i) => i.enabled === true },
+  // The person's path only (no MCP tool reaches it): through the orchestrator, only after the person's countdown.
+  'autopilot.triageAgain': { label: "Run a board's triage again" },
+  'artifacts.triageProposed': { label: "Triage a board's proposed cards" },
+  'schedules.save': { label: 'Switch a schedule on', when: (i) => i.enabled === true },
+  'schedules.setEnabled': { label: 'Switch a schedule on', when: (i) => i.enabled === true },
   'schedules.delete': { label: 'Delete a schedule' },
+  'custom.probeCommand': { label: 'Run a command to probe a custom server' },
+  'custom.save': { label: 'Save a custom server' },
+  'custom.importSelected': { label: 'Import custom servers' },
   'custom.remove': { label: 'Remove a custom server' },
   'extensions.install': { label: 'Install an extension' },
+  'extensions.addFromGit': { label: 'Download an extension from git' },
+  'extensions.setEnabled': { label: 'Turn on an extension', when: (i) => i.enabled === true },
   'extensions.update': { label: 'Update an extension' },
   'extensions.uninstall': { label: 'Uninstall an extension' },
   'extensions.setSetting': { label: "Clear an extension's secret", when: (i) => i.value === null },
   'updates.install': { label: 'Restart oIDE to update' },
+  'shell.openLink': { label: 'Open a link in the browser' },
+  'terminal.write': { label: 'Type into a terminal' },
   'terminal.kill': { label: 'Stop a terminal' },
 };
 
@@ -189,7 +244,8 @@ export function confirmationFor(command: string, input: unknown): string | undef
   const rule = Object.hasOwn(CONFIRM_COMMANDS, command) ? CONFIRM_COMMANDS[command] : undefined;
   if (!rule) return undefined;
   const i = input && typeof input === 'object' ? (input as Record<string, unknown>) : {};
-  return !rule.when || rule.when(i) ? rule.label : undefined;
+  if (rule.when && !rule.when(i)) return undefined;
+  return clip(rule.describe?.(i) ?? rule.label, CONFIRM_LABEL_MAX);
 }
 
 function clip(s: string, max: number): string {

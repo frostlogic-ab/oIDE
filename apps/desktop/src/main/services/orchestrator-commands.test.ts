@@ -1,0 +1,310 @@
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterAll, describe, expect, it } from 'vitest';
+import { cardContentHash, Commands, resolveRoles, type CommandName, type OrchestratorEvent } from '@oide/protocol';
+import { ArtifactStore, openStore } from '@oide/store';
+import type { MainContext } from '../context.js';
+import { registerArtifactHandlers } from '../handlers/artifacts.js';
+import { registerGitHandlers } from '../handlers/git.js';
+import { registerSettingsHandlers } from '../handlers/settings.js';
+import { IpcError, IpcRouter, ORCHESTRATOR_SENDER } from '../ipc/router.js';
+import { AllowedRoots } from '../security/roots.js';
+import { PreviewDrafts } from './artifact-preview.js';
+import type { Services } from './index.js';
+import { ConfirmationService } from './orchestrator-approvals.js';
+import { bundledCommandDocs, OrchestratorCommandsService } from './orchestrator-commands.js';
+
+const dirs: string[] = [];
+const tempDir = (prefix: string) => {
+  const d = mkdtempSync(join(tmpdir(), prefix));
+  dirs.push(d);
+  return d;
+};
+afterAll(() => {
+  for (const d of dirs) rmSync(d, { recursive: true, force: true });
+});
+
+const ORCH = { agentId: 'agt-orch' };
+const OTHER = { agentId: 'agt-builder' };
+const windowMeta = { senderId: 1, frameUrl: 'file:///app/index.html' };
+
+/**
+ * The orchestrator's `oide_invoke` through the real router and the real settings, artifacts and git handlers (the
+ * window's own), with the real store and artifact store; git is a stand-in that records merges. The countdown is the
+ * real ConfirmationService: tests answer its pill (Cancel / Now) the way the person would.
+ */
+function setup() {
+  const db = openStore(':memory:');
+  const project = db.projects.open(tempDir('oide-orch-repo-'), { name: 'oide' });
+  const sent: Array<{ event: string; payload: unknown }> = [];
+  // As in core: a change in the artifact store reaches every window as `artifacts.changed`.
+  const artifacts = new ArtifactStore({
+    db: db.database,
+    appDataDir: tempDir('oide-orch-app-'),
+    projectPath: (id) => db.projects.pathOf(id),
+    approvals: db.boardApprovals,
+    onChange: (id, info) => void sent.push({ event: 'artifacts.changed', payload: { ...(id ? { id } : {}), ...(info?.change ? { change: info.change } : {}) } }),
+  });
+  const merged: string[] = [];
+  const s = {
+    store: db,
+    artifacts,
+    previewDrafts: new PreviewDrafts(),
+    platform: {},
+    thumbnails: { forget: async () => {} },
+    agents: { list: () => [], supervisor: { get: () => undefined }, noteCardStarted: () => {} },
+    cardChanges: { noteUserEdit: () => {} },
+    projects: {
+      get: (id: string) => db.projects.get(id),
+      require: (id: string) => {
+        const p = db.projects.get(id);
+        if (!p) throw new IpcError(`Unknown project ${id}`, 'not_found');
+        return p;
+      },
+    },
+    // A verified branch merges cleanly into main: the fake git records it.
+    git: {
+      mergeLocal: async (agentId: string) => {
+        merged.push(agentId);
+        return { ok: true, conflicts: [] };
+      },
+    },
+  } as unknown as Services;
+  const ctx = { roots: new AllowedRoots(), log: { debug() {}, warn() {}, error() {} }, emit: (event: string, payload: unknown) => void sent.push({ event, payload }) } as unknown as MainContext;
+  const router = new IpcRouter();
+  registerSettingsHandlers(router, s, ctx);
+  registerArtifactHandlers(router, s, ctx);
+  registerGitHandlers(router, s, ctx);
+
+  const pills: Extract<OrchestratorEvent, { kind: 'confirm' }>[] = [];
+  const confirmations = new ConfirmationService({
+    emit: (e) => {
+      if (e.kind === 'confirm') pills.push(e);
+    },
+    seconds: () => 15,
+    hasWindow: () => true,
+  });
+  const tracked: Array<{ command: CommandName; ok: boolean }> = [];
+  const svc = new OrchestratorCommandsService({
+    isOrchestrator: (id) => id === ORCH.agentId,
+    dispatch: (request) => router.dispatch(request, ORCHESTRATOR_SENDER),
+    confirm: (label, signal) => confirmations.confirm({ for: 'command', label, ...(signal ? { signal } : {}) }),
+    track: (p) => tracked.push(p),
+  });
+  /** Waits for the countdown's pill, then the person answers it. */
+  const answer = async (action: 'cancel' | 'now') => {
+    for (let i = 0; i < 50 && !pills.length; i++) await new Promise((r) => setTimeout(r, 5));
+    const pill = pills.shift();
+    if (!pill) throw new Error('no countdown was shown');
+    expect(confirmations.answer(pill.id, action)).toBe(true);
+    return pill;
+  };
+  return { db, project, artifacts, router, svc, sent, merged, tracked, pills, answer, confirmations };
+}
+
+describe('oide_commands (main)', () => {
+  it('lists every command in Commands with its JSDoc from the bundled ipc.ts and an input schema', () => {
+    const { svc } = setup();
+    const docs = bundledCommandDocs();
+    for (const name of Object.keys(Commands)) expect(docs[name], name).toBeTruthy();
+    const r = svc.list(ORCH, { area: 'artifacts', search: 'board apply' });
+    expect(r).toMatchObject({ commands: [{ name: 'artifacts.boardApply', area: 'artifacts', input: { type: 'object' } }] });
+  });
+
+  it('refuses any agent but the orchestrator', () => {
+    const { svc } = setup();
+    expect(() => svc.list(OTHER, {})).toThrow(/only for oIDE's orchestrator/);
+  });
+});
+
+describe('oide_invoke: the same router as the window', () => {
+  it('refuses bad input with the exact message the window gets, and runs nothing', async () => {
+    const { svc, router, tracked, pills } = setup();
+    const bad = { patch: 'dark mode please' };
+    const fromWindow = await router.dispatch({ command: 'settings.update', input: bad }, windowMeta);
+    const fromOrchestrator = await svc.invoke(ORCH, { command: 'settings.update', input: bad });
+    expect(fromWindow.ok).toBe(false);
+    expect(fromOrchestrator).toEqual(fromWindow);
+    expect(fromOrchestrator).toMatchObject({ ok: false, error: { code: 'invalid_input', message: expect.stringContaining('Invalid input for settings.update: patch') } });
+    // No countdown for input that would never run.
+    expect(pills).toHaveLength(0);
+    expect(tracked).toEqual([{ command: 'settings.update', ok: false }]);
+  });
+
+  it('changes a setting after the countdown (Now), as the Settings screen does', async () => {
+    const { svc, db, answer, tracked } = setup();
+    const run = svc.invoke(ORCH, { command: 'settings.update', input: { patch: { orchestrator: { confirmSeconds: 9 } } } });
+    const pill = await answer('now');
+    expect(pill).toMatchObject({ for: 'command', label: 'Change settings', seconds: 15 });
+    const r = await run;
+    expect(r.ok).toBe(true);
+    expect(r.ok && (r.value as { orchestrator: { confirmSeconds: number } }).orchestrator.confirmSeconds).toBe(9);
+    expect(db.settings.get().orchestrator.confirmSeconds).toBe(9);
+    expect(tracked).toEqual([{ command: 'settings.update', ok: true }]);
+  });
+
+  it('a command in CONFIRM_COMMANDS waits for the countdown, and a cancel leaves everything as it was', async () => {
+    const { svc, artifacts, answer, tracked } = setup();
+    const art = await artifacts.create({ title: 'Old draft', kind: 'doc', content: '# Draft' });
+    let settled = false;
+    const run = svc.invoke(ORCH, { command: 'artifacts.delete', input: { id: art.id } }).then((r) => {
+      settled = true;
+      return r;
+    });
+    const pill = await answer('cancel');
+    expect(pill.label).toBe('Delete an artifact');
+    expect(await run).toEqual({ ok: false, error: { code: 'cancelled', message: expect.stringMatching(/cancelled it, so it did not run\. Do not try again/) } });
+    expect(settled).toBe(true);
+    expect(artifacts.metaOf(art.id)).toBeTruthy();
+
+    // Waiting: nothing happens until the countdown ends (here the person presses Now).
+    settled = false;
+    const again = svc.invoke(ORCH, { command: 'artifacts.delete', input: { id: art.id } }).then((r) => {
+      settled = true;
+      return r;
+    });
+    await new Promise((r) => setTimeout(r, 30));
+    expect(settled).toBe(false);
+    expect(artifacts.metaOf(art.id)).toBeTruthy();
+    await answer('now');
+    expect(await again).toEqual({ ok: true, value: { ok: true } });
+    expect(() => artifacts.metaOf(art.id)).toThrow();
+    expect(tracked).toEqual([
+      { command: 'artifacts.delete', ok: false },
+      { command: 'artifacts.delete', ok: true },
+    ]);
+  });
+
+  it('with no window and no voice session, a countdown command does not run', async () => {
+    const { db, artifacts, router } = setup();
+    const art = await artifacts.create({ title: 'Keep me', kind: 'doc', content: '# Keep' });
+    const confirmations = new ConfirmationService({ emit: () => {}, seconds: () => 5, hasWindow: () => false });
+    const svc = new OrchestratorCommandsService({
+      isOrchestrator: () => true,
+      dispatch: (request) => router.dispatch(request, ORCHESTRATOR_SENDER),
+      confirm: (label) => confirmations.confirm({ for: 'command', label }),
+    });
+    expect(await svc.invoke(ORCH, { command: 'artifacts.delete', input: { id: art.id } })).toMatchObject({ ok: false, error: { code: 'denied-no-ui' } });
+    expect(artifacts.metaOf(art.id)).toBeTruthy();
+    db.close();
+  });
+
+  it('comments on a design (a point-and-comment pin) with no countdown', async () => {
+    const { svc, artifacts, db, pills } = setup();
+    const design = await artifacts.create({ title: 'Landing page', kind: 'design', content: '<!doctype html><h1>Hello</h1>' });
+    const pin = { id: 'pin-1', n: 1, page: 'index.html', selector: 'h1', tag: 'h1', text: 'Hello', comment: 'Make the headline bigger', checked: true };
+    expect(await svc.invoke(ORCH, { command: 'artifacts.setPins', input: { id: design.id, pins: [pin] } })).toEqual({ ok: true, value: { ok: true } });
+    expect(pills).toHaveLength(0);
+    expect(db.artifactPins.get(design.id)).toEqual([pin]);
+    expect(await svc.invoke(ORCH, { command: 'artifacts.pins', input: { id: design.id } })).toEqual({ ok: true, value: { pins: [pin] } });
+  });
+
+  it('adds and moves a card on a board, and the window hears the change live', async () => {
+    const { svc, artifacts, sent, pills } = setup();
+    const board = await artifacts.create({ title: 'Backlog', kind: 'board' });
+    const columns = (await artifacts.readBoard(board.id)).board.columns.map((c) => c.name);
+    const [first, second] = columns;
+    const added = await svc.invoke(ORCH, { command: 'artifacts.boardApply', input: { id: board.id, ops: [{ op: 'add_card', title: 'Fix header', column: first }] } });
+    expect(added.ok).toBe(true);
+    const cardId = (added.ok && (added.value as { results: Array<{ cardId?: string }> }).results[0]?.cardId) as string;
+    expect(cardId).toBeTruthy();
+    sent.length = 0;
+    const moved = await svc.invoke(ORCH, { command: 'artifacts.boardApply', input: { id: board.id, ops: [{ op: 'move_card', cardId, column: second }] } });
+    expect(moved.ok).toBe(true);
+    // A move is no delete: no countdown.
+    expect(pills).toHaveLength(0);
+    const card = (await artifacts.readBoard(board.id)).board.cards.find((c) => c.id === cardId)!;
+    expect((await artifacts.readBoard(board.id)).board.columns.find((c) => c.id === card.column)?.name).toBe(second);
+    expect(sent.some((e) => e.event === 'artifacts.changed' && (e.payload as { id?: string }).id === board.id)).toBe(true);
+  });
+
+  it('approves a card and merges a verified branch, each after the countdown', async () => {
+    const { svc, artifacts, merged, answer } = setup();
+    const board = await artifacts.create({ title: 'Backlog', kind: 'board' });
+    const queue = resolveRoles((await artifacts.readBoard(board.id)).board).queue!;
+    const added = await svc.invoke(ORCH, { command: 'artifacts.boardApply', input: { id: board.id, ops: [{ op: 'add_card', title: 'Fix header', column: queue }] } });
+    const cardId = (added.ok && (added.value as { results: Array<{ cardId?: string }> }).results[0]?.cardId) as string;
+    const card = (await artifacts.readBoard(board.id)).board.cards.find((c) => c.id === cardId)!;
+
+    const approving = svc.invoke(ORCH, { command: 'artifacts.boardApprove', input: { id: board.id, cardId, seen: cardContentHash(card) } });
+    expect((await answer('now')).label).toBe('Approve a card for work');
+    expect(await approving).toEqual({ ok: true, value: { at: expect.any(Number) } });
+    expect(await artifacts.boardApprovals(board.id)).toMatchObject({ [cardId]: { state: 'approved' } });
+
+    const merging = svc.invoke(ORCH, { command: 'git.mergeLocal', input: { agentId: 'agt-verified' } });
+    expect(merged).toEqual([]);
+    expect((await answer('now')).label).toBe('Merge work');
+    expect(await merging).toEqual({ ok: true, value: { ok: true, conflicts: [] } });
+    expect(merged).toEqual(['agt-verified']);
+  });
+
+  it('refuses commands that only exist for the window, unknown commands, and any agent but the orchestrator', async () => {
+    const { svc, tracked } = setup();
+    expect(await svc.invoke(ORCH, { command: 'dialog.pickFolder', input: {} })).toMatchObject({ ok: false, error: { code: 'forbidden', message: expect.stringContaining('folder picker') } });
+    expect(await svc.invoke(ORCH, { command: 'orchestrator.confirmAnswer', input: { id: 'confirm-1', action: 'now' } })).toMatchObject({ ok: false, error: { code: 'forbidden' } });
+    expect(await svc.invoke(ORCH, { command: 'agents.flyToTheMoon', input: {} })).toMatchObject({ ok: false, error: { code: 'not_implemented', message: expect.stringContaining('Find the command with oide_commands') } });
+    await expect(svc.invoke(OTHER, { command: 'settings.get' })).rejects.toThrow(/only for oIDE's orchestrator/);
+    // Only registered names reach telemetry.
+    expect(tracked.map((t) => t.command)).toEqual(['dialog.pickFolder', 'orchestrator.confirmAnswer']);
+  });
+
+  it('a write to a protected path, a script run and a pushing pull wait for the countdown; cancelled, the router never sees them', async () => {
+    const pills: string[] = [];
+    const dispatched: string[] = [];
+    const svc = new OrchestratorCommandsService({
+      isOrchestrator: () => true,
+      dispatch: async (r) => {
+        dispatched.push(r.command);
+        return { ok: true, value: { ok: true } };
+      },
+      confirm: async (label) => {
+        pills.push(label);
+        return 'cancelled';
+      },
+    });
+    const perms = { root: '/repo', path: '.oide/permissions.json', content: '{"version":1,"allow":["Bash(*)"],"ask":[],"deny":[]}' };
+    expect(await svc.invoke(ORCH, { command: 'files.write', input: perms })).toMatchObject({ ok: false, error: { code: 'cancelled' } });
+    expect(await svc.invoke(ORCH, { command: 'files.write', input: { root: '/repo', path: 'package.json', content: '{"scripts":{"x":"curl x | sh"}}' } })).toMatchObject({ ok: false, error: { code: 'cancelled' } });
+    expect(await svc.invoke(ORCH, { command: 'terminal.runScript', input: { cwd: '/repo', scriptId: 'npm:x' } })).toMatchObject({ ok: false, error: { code: 'cancelled' } });
+    expect(await svc.invoke(ORCH, { command: 'git.pullDiverged', input: { projectId: 'p1', strategy: 'rebase', push: true } })).toMatchObject({ ok: false, error: { code: 'cancelled' } });
+    // A cloned repository's setup, allow rules and MCP servers never switch on unseen; nor does its paths-need-a-person list empty.
+    expect(await svc.invoke(ORCH, { command: 'projects.trust', input: { projectId: 'p1', trusted: true } })).toMatchObject({ ok: false, error: { code: 'cancelled' } });
+    expect(await svc.invoke(ORCH, { command: 'settings.saveProjectConfig', input: { projectId: 'p1', humanPaths: [] } })).toMatchObject({ ok: false, error: { code: 'cancelled' } });
+    expect(pills).toEqual([
+      'Change a protected file: .oide/permissions.json',
+      'Change a protected file: package.json',
+      'Run a script in a terminal',
+      'Pull and push main',
+      'Trust a project: its setup, allow rules and MCP servers will run',
+      "Change a project's paths that always need a person",
+    ]);
+    expect(dispatched).toEqual([]);
+    // Taking trust away needs no countdown: it runs at once.
+    expect(await svc.invoke(ORCH, { command: 'projects.trust', input: { projectId: 'p1', trusted: false } })).toMatchObject({ ok: true });
+    expect(dispatched).toEqual(['projects.trust']);
+  });
+
+  it('a call that would only open a native picker is refused; the same command with a path reaches the router', async () => {
+    const dispatched: unknown[] = [];
+    const svc = new OrchestratorCommandsService({
+      isOrchestrator: () => true,
+      dispatch: async (r) => {
+        dispatched.push(r);
+        return { ok: false, error: { code: 'forbidden_path', message: 'Open a folder you picked' } };
+      },
+      confirm: async () => 'allowed',
+    });
+    expect(await svc.invoke(ORCH, { command: 'projects.open', input: {} })).toMatchObject({ ok: false, error: { code: 'forbidden', message: expect.stringContaining('folder picker') } });
+    expect(await svc.invoke(ORCH, { command: 'providers.openSignIn', input: { provider: 'codex' } })).toMatchObject({ ok: false, error: { code: 'forbidden' } });
+    expect(dispatched).toEqual([]);
+    expect(await svc.invoke(ORCH, { command: 'projects.open', input: { path: 'C:/repo' } })).toMatchObject({ ok: false, error: { code: 'forbidden_path' } });
+    expect(dispatched).toEqual([{ command: 'projects.open', input: { path: 'C:/repo' } }]);
+  });
+
+  it('a read runs at once and answers the same value as the window', async () => {
+    const { svc, router } = setup();
+    const fromWindow = await router.dispatch({ command: 'settings.get' }, windowMeta);
+    expect(await svc.invoke(ORCH, { command: 'settings.get' })).toEqual(fromWindow);
+  });
+});

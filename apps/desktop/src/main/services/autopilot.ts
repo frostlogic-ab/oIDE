@@ -195,6 +195,8 @@ export interface AutopilotDeps {
     account(projectId: string): Promise<string>;
     start(boardId: string, cardIds: readonly string[]): Promise<{ status: 'started'; agentId: string } | { status: 'busy' }>;
     sendRound(agentId: string, cardIds: readonly string[]): Promise<void>;
+    /** A triage conversation on the board's proposed cards (Start triage): never this board's live triage. */
+    proposed?(agentId: string): boolean;
   };
   /** The first switch-on of a board: true when the person agreed. */
   confirmEnable(info: AutopilotConfirmInfo): Promise<boolean>;
@@ -603,7 +605,7 @@ export class AutopilotService {
   private liveTriage(boardId: string): AgentSummary | undefined {
     return this.d
       .agents()
-      .filter((a) => a.boardTriage && a.artifactId === boardId && !a.archived)
+      .filter((a) => a.boardTriage && a.artifactId === boardId && !a.archived && !this.d.triage?.proposed?.(a.id))
       .sort((a, b) => b.createdAt - a.createdAt)[0];
   }
 

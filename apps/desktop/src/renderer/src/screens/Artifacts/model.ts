@@ -29,19 +29,44 @@ import {
   type ArtifactVersion,
   type DesignCheckFinding,
   type DesignCheckRule,
+  type ResearchInfo,
 } from '@oide/protocol';
 
-export type KindTab = 'all' | ArtifactKind;
+/** The grid's kind filter: every kind, and Research (docs marked `meta.research`, which Docs leaves out). */
+export type KindTab = 'all' | ArtifactKind | 'research';
 
 export const KIND_TABS: ReadonlyArray<{ id: KindTab; label: string }> = [
   { id: 'all', label: 'All' },
   { id: 'design', label: 'Designs' },
   { id: 'doc', label: 'Docs' },
+  { id: 'research', label: 'Research' },
   { id: 'whiteboard', label: 'Whiteboards' },
   { id: 'board', label: 'Boards' },
 ];
 
 export const KIND_LABEL: Record<ArtifactKind, string> = { design: 'Design', doc: 'Doc', whiteboard: 'Whiteboard', board: 'Board' };
+
+/** A research record (ADR 0056, research.md): a doc its research agent writes, marked `meta.research`. */
+export function isResearch<M extends Pick<ArtifactMeta, 'kind' | 'research'>>(meta: M): meta is M & { research: ResearchInfo } {
+  return meta.kind === 'doc' && meta.research !== undefined;
+}
+
+/** The kind tab an artifact belongs to: its kind, or Research for a research record. */
+export function kindTabOf(meta: Pick<ArtifactMeta, 'kind' | 'research'>): Exclude<KindTab, 'all'> {
+  return isResearch(meta) ? 'research' : meta.kind;
+}
+
+/** The grid card's and the details pane's kind word: "Research record" for a research record, else the kind's. */
+export function kindLabelOf(meta: Pick<ArtifactMeta, 'kind' | 'research'>): string {
+  return isResearch(meta) ? 'Research record' : KIND_LABEL[meta.kind];
+}
+
+/** The details pane's question: cut at `max` characters (the whole in its `title`). */
+export const RESEARCH_QUESTION_SHOWN = 300;
+export function researchQuestionShown(question: string, max = RESEARCH_QUESTION_SHOWN): string {
+  const q = question.trim();
+  return q.length > max ? `${q.slice(0, max - 1).trimEnd()}…` : q;
+}
 
 export interface ArtifactFilter {
   kind: KindTab;
@@ -53,10 +78,10 @@ export interface ArtifactFilter {
 export function filterArtifacts(list: ArtifactMeta[], f: ArtifactFilter, projectName: (id: string | undefined) => string = (id) => id ?? ''): ArtifactMeta[] {
   const q = f.query.trim().toLowerCase();
   return list.filter((a) => {
-    if (f.kind !== 'all' && a.kind !== f.kind) return false;
+    if (f.kind !== 'all' && kindTabOf(a) !== f.kind) return false;
     if (f.project !== 'all' && a.projectId !== f.project) return false;
     if (!q) return true;
-    return [a.title, KIND_LABEL[a.kind], projectName(a.projectId), a.slug].some((s) => s.toLowerCase().includes(q));
+    return [a.title, KIND_LABEL[a.kind], isResearch(a) ? 'Research' : '', projectName(a.projectId), a.slug].some((s) => s.toLowerCase().includes(q));
   });
 }
 
@@ -99,10 +124,10 @@ export function sortArtifacts(list: readonly ArtifactMeta[], sort: ArtifactSort)
   return [...list].sort((a, b) => cmp(a, b) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
 }
 
-/** How many of `list` each kind tab would show ("Designs 4"); `all` is every one. */
+/** How many of `list` each kind tab would show ("Designs 4"); `all` is every one, and Docs leaves research records out. */
 export function kindCounts(list: readonly ArtifactMeta[]): Record<KindTab, number> {
-  const out: Record<KindTab, number> = { all: list.length, design: 0, doc: 0, whiteboard: 0, board: 0 };
-  for (const a of list) out[a.kind]++;
+  const out: Record<KindTab, number> = { all: list.length, design: 0, doc: 0, research: 0, whiteboard: 0, board: 0 };
+  for (const a of list) out[kindTabOf(a)]++;
   return out;
 }
 
@@ -834,6 +859,18 @@ export function conversationToEnd(live: readonly AgentSummary[]): AgentSummary |
 const WORKING: ReadonlySet<AgentStatus> = new Set(['queued', 'starting', 'running', 'needs-permission']);
 export function isAgentWorking(status: AgentStatus): boolean {
   return WORKING.has(status);
+}
+
+/**
+ * A research record's header strip (screen-artifacts.md › Research records), from its live conversations: `asks` while
+ * one waits for an answer (or a permission; it wins, and names the conversation Answer shows), `working` while one is
+ * on a turn, else nothing.
+ */
+export type ResearchStripState = { state: 'asks'; agent: AgentSummary } | { state: 'working' } | null;
+export function researchStripState(live: readonly AgentSummary[]): ResearchStripState {
+  const asks = live.find((a) => !a.archived && (a.status === 'has-question' || a.status === 'needs-permission'));
+  if (asks) return { state: 'asks', agent: asks };
+  return live.some((a) => !a.archived && isAgentWorking(a.status)) ? { state: 'working' } : null;
 }
 
 /** A row of the Agent panel's History: one conversation with the artifact, live or ended. */

@@ -25,6 +25,9 @@ export const PROPOSED_TRIAGE_NEEDS_YOU = 'Triage: needs you —';
 /** The oIDE tool the triage agent gives a card its verdict with (`ready` or `needs_person`). */
 export const TRIAGE_CARD_TOOL = 'triage_card';
 
+/** Why `triage_card` is refused in a proposed round: nothing is approved, so its verdicts live in comments. */
+export const PROPOSED_TRIAGE_NO_VERDICT = `${TRIAGE_CARD_TOOL} is for approved cards only. Your round is proposed cards: for one that needs the person, add_comment on it starting "${PROPOSED_TRIAGE_NEEDS_YOU}" with a one-line reason; a ready card needs no comment.`;
+
 /** A `triage_card` note is untrusted text from an agent: at most this many characters, shown as plain text. */
 export const TRIAGE_CARD_NOTE_MAX = 500;
 
@@ -179,9 +182,9 @@ export function checkProposedTriageOps(board: KanbanBoard, ops: readonly BoardOp
   });
 }
 
-/** A triage agent's title: "Triage: <n> approved cards". */
-export function boardTriageTitle(cards: number): string {
-  return `Triage: ${cards} approved ${cards === 1 ? 'card' : 'cards'}`;
+/** A triage agent's title: "Triage: <n> approved cards", or "Triage: <n> proposed cards" for a proposed round. */
+export function boardTriageTitle(cards: number, scope: BoardTriageScope = 'approved'): string {
+  return `Triage: ${cards} ${scope} ${cards === 1 ? 'card' : 'cards'}`;
 }
 
 const fold = (s: string) => s.trim().toLowerCase();
