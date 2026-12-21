@@ -1275,6 +1275,29 @@ describe('model and effort changes, artifact agents', () => {
   }, 30_000);
 });
 
+describe('a board triage agent (AgentSpec.boardTriage, ADR 0056)', () => {
+  const triage = (patch: Partial<AgentSpecInput> = {}) => spec({ title: 'Triage: Backlog', artifactId: 'board-1', workIn: 'artifact-folder', boardTriage: true, ...patch });
+
+  it("is refused outside a board's artifact folder, on another CLI, as a planner too, and in Bypass even when Allow Bypass is on", async () => {
+    const h = await harness({ extraFlags: '--fake-scenario basic' });
+    h.settings.claude.allowBypass = true;
+    await expect(h.sup.spawn(triage({ workIn: 'worktree-from-main', artifactId: undefined }))).rejects.toThrow(/triage agent is a board's artifact agent/);
+    await expect(h.sup.spawn(triage({ workIn: 'worktree-from-main' }))).rejects.toThrow(/triage agent is a board's artifact agent/);
+    await expect(h.sup.spawn(triage({ boardPlan: true }))).rejects.toThrow(/triage agent is a board's artifact agent/);
+    await expect(h.sup.spawn(triage({ provider: 'codex' }))).rejects.toThrow(/cannot triage a board/);
+    await expect(h.sup.spawn(triage({ mode: 'bypassPermissions' }))).rejects.toThrow(/triage agent never runs in Bypass/);
+    expect(h.sup.list()).toEqual([]);
+  });
+
+  it('carries the mark on its summary and refuses a live switch to Bypass', async () => {
+    const h = await harness({ extraFlags: '--fake-scenario basic' });
+    h.settings.claude.allowBypass = true;
+    const [a] = await h.sup.spawn(triage());
+    expect(a!.boardTriage).toBe(true);
+    await expect(h.sup.setMode(a!.id, 'bypassPermissions')).rejects.toThrow(/triage agent never runs in Bypass/);
+  }, 30_000);
+});
+
 describe('artifact agents take no Max running slot (ADR 0017 §1)', () => {
   const artifact = (patch: Partial<AgentSpecInput> = {}) => spec({ title: 'Board chat', artifactId: 'art-1', workIn: 'artifact-folder', ...patch });
   // An artifact agent's turn that asks nothing ends ready for review (reducer).

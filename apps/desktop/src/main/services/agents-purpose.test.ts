@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { AgentSpecInput } from '@oide/protocol';
-import { assertSpawnPurpose } from './agents.js';
+import { assertSpawnPurpose, assertSpawnTriage } from './agents.js';
 
 /** `AgentSpec.purpose` (ADR 0052): only main's video export service starts a video export agent. */
 const video: AgentSpecInput = {
@@ -51,5 +51,52 @@ describe('assertSpawnPurpose (AgentsService.spawn)', () => {
     const { purpose: _p, ...plain } = video;
     expect(code(() => assertSpawnPurpose(plain, { artifactAgent: true }))).toBe('ok');
     expect(code(() => assertSpawnPurpose({ ...plain, workIn: 'worktree-from-main', artifactId: undefined }, {}))).toBe('ok');
+  });
+});
+
+/** `AgentSpec.boardTriage` (ADR 0056): only main's board triage starts a triage agent. */
+describe('assertSpawnTriage (AgentsService.spawn)', () => {
+  const triage: AgentSpecInput = {
+    projectId: 'p1',
+    title: 'Triage: Backlog',
+    goal: 'Triage the approved cards.',
+    workIn: 'artifact-folder',
+    artifactId: 'board-1',
+    boardTriage: true,
+    mode: 'default',
+    strategy: { kind: 'single', lead: { model: 'sonnet' } },
+  };
+
+  it('refuses boardTriage from Spawn, the Agent panel, an agent and an extension, with forbidden', () => {
+    // Spawn and an extension reach spawn with no opts; the Agent panel as an artifact agent; an agent with byAgent.
+    expect(code(() => assertSpawnTriage(triage, {}))).toBe('forbidden');
+    expect(code(() => assertSpawnTriage(triage, { artifactAgent: true }))).toBe('forbidden');
+    expect(code(() => assertSpawnPurpose(triage, { artifactAgent: true }))).toBe('forbidden');
+    expect(code(() => assertSpawnPurpose({ ...triage, workIn: 'worktree-from-main', artifactId: undefined }, {}))).toBe('forbidden');
+  });
+
+  it("accepts it from main's board triage, as one Claude Code agent in the board's artifact folder, never in Bypass", () => {
+    expect(code(() => assertSpawnTriage(triage, { artifactAgent: true, boardTriage: true }))).toBe('ok');
+    for (const bad of [
+      { boardTriage: undefined },
+      { workIn: 'worktree-from-main' as const },
+      { artifactId: undefined },
+      { provider: 'codex' as const },
+      { provider: 'antigravity' as const },
+      { mode: 'bypassPermissions' as const },
+      { attempts: 2 },
+      { boardPlan: true as const },
+      { reviewOf: 'agt-builder' },
+      { startedBy: 'agt-parent' },
+      { schedule: 'sch-1' },
+    ]) {
+      expect(code(() => assertSpawnTriage({ ...triage, ...bad }, { artifactAgent: true, boardTriage: true })), JSON.stringify(bad)).toBe('invalid_input');
+    }
+    expect(code(() => assertSpawnTriage(triage, { boardTriage: true }))).toBe('invalid_input');
+  });
+
+  it('leaves every other agent alone', () => {
+    const { boardTriage: _t, ...plain } = triage;
+    expect(code(() => assertSpawnTriage(plain, { artifactAgent: true }))).toBe('ok');
   });
 });

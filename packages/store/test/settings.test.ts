@@ -84,6 +84,19 @@ describe('SettingsService', () => {
     expect(svc.update({ agents: null }).agents.maxRunning).toBe(3);
   });
 
+  it('agents.autopilot.triage (ADR 0056): on by default, round-trips, and older settings without it parse as on', () => {
+    const db = openDatabase(':memory:');
+    const svc = new SettingsService({ db });
+    expect(svc.get().agents.autopilot.triage).toBe(true);
+    expect(svc.update({ agents: { autopilot: { triage: false } } }).agents.autopilot.triage).toBe(false);
+    expect(new SettingsService({ db }).get().agents.autopilot).toMatchObject({ triage: false, gateReserve: 1 });
+    expect(svc.update({ agents: { autopilot: { triage: true } } }).agents.autopilot.triage).toBe(true);
+    expect(() => svc.update({ agents: { autopilot: { triage: 'yes' } } })).toThrow();
+    const old = Settings.parse({ claude: {}, models: {}, agents: { notifications: {}, autopilot: { gateReserve: 2 } }, techniques: [], permissions: {}, ui: {} });
+    expect(old.agents.autopilot).toMatchObject({ triage: true, gateReserve: 2 });
+    expect(defaultSettings().agents.autopilot.triage).toBe(true);
+  });
+
   it('updates (M7): defaults to stable with automatic checks, persists the channel, refuses unknown channels', () => {
     const db = openDatabase(':memory:');
     const svc = new SettingsService({ db });
