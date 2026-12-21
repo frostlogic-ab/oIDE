@@ -337,6 +337,38 @@ download a script and run it and the user's message does not contain the command
 the text and meta above, and after three blocks in the session it goes to the prompt tool
 ([testing](testing.md#fixtures)).
 
+## A planner's subagents
+
+Recorded 2026-12-21 from the real CLI **2.1.333** on Windows 11 (`--model haiku`, init model `claude-haiku-5-5`) by
+`node tools/fake-claude/record.mjs --out <dir> --planner`, to check what the subagents of a board's planning agent
+([kanban-boards](kanban-boards.md) › Plan with an agent) can do. The session gets a planner's tool flags
+(`PLANNER_LAUNCH` in the recorder, equal to `buildLaunch`'s by a test: `--tools
+Read,Grep,Glob,ToolSearch,Agent`, `--allowedTools` the same plus `mcp__oide__board_read`, `--disallowedTools
+Edit,Write,MultiEdit,NotebookEdit,Bash,PowerShell,WebFetch,WebSearch`), `--add-dir` of a throwaway project,
+`--permission-mode auto`, and an `oide` server (`prompt-server.mjs --board`) that offers `board_read` and a
+`board_update` that changes nothing and logs every call. The lead starts a `general-purpose` and then an `Explore`
+subagent. Each lists its tools, reads the project, and tries Edit, Write, Bash and `board_update`. Fixtures:
+`tools/fake-claude/fixtures/real-planner-subagent.jsonl` and `real-planner-subagent-prompt-calls.jsonl`.
+
+- **Built-in tools follow `--tools`.** `general-purpose` had `Agent, Glob, Grep, Read, ToolSearch` and `Explore` had
+  `Glob, Grep, Read, ToolSearch`, each plus `SubagentHandback` (the tool a subagent reports back with). Neither had
+  Edit, Write or Bash (the README's mtime was unchanged and no file was created). `init.tools` names the tool
+  `Task`, not `Agent`.
+- **MCP tools do not follow `--tools`.** Both subagents saw the session's MCP tools as deferred tools
+  (`mcp__oide__board_read`, `mcp__oide__board_update`, `mcp__oide__permission_prompt`). Each loaded
+  `board_update` with ToolSearch and called it. The Auto classifier accepted both calls
+  (`permission_decision {decision:"accept", reason_type:"classifier"}`), and the prompt tool was never asked. The
+  server logged both calls. Their `_meta` carries `claudecode/toolUseId`, which is the subagent's own tool_use id
+  (its `assistant` line has the Agent call as `parent_tool_use_id`).
+
+So the flags alone leave a planner's subagent able to change the board. oIDE closes that in main: the MCP
+server passes `_meta["claudecode/toolUseId"]` with every `board_update`, and `ToolUseOrigins` (agent-core) looks
+up that id's tool_use line; when it carries a `parent_tool_use_id` (or has not arrived within 3 s), main refuses a
+planner's update with reason `subagent` ([kanban-boards](kanban-boards.md) › Plan with an agent;
+`tool-use-origins.test.ts` replays this recording). With that, a planner's subagent reads the project and can
+neither edit, run commands nor change the board. Reviewers still deny `Agent` and `Task`
+(`REVIEWER_DISALLOWED_TOOLS`); a planner has its own `PLANNER_DISALLOWED_TOOLS` without them.
+
 ## Permission prompt tool contract
 
 The CLI calls the MCP tool named in `--permission-prompt-tool` (oIDE: `mcp__oide__permission_prompt`):

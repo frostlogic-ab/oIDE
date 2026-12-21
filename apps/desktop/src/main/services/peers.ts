@@ -32,9 +32,9 @@ type BranchAgent = AgentSummary & { worktreePath: string; branch: string; baseRe
 export class PeersService {
   constructor(private readonly deps: PeersDeps) {}
 
-  /** An ordinary agent in its own worktree of a project: not a reviewer, a board planner or an artifact agent. */
+  /** An ordinary agent in its own worktree of a project: not a reviewer, a board planner or triager, or an artifact agent. */
   private branchAgent(a: AgentSummary | undefined): a is BranchAgent {
-    if (!a || a.archived || a.reviewOf || a.boardPlan || a.artifactId) return false;
+    if (!a || a.archived || a.reviewOf || a.boardPlan || a.boardTriage || a.artifactId) return false;
     if (!a.worktreePath || !a.branch || !a.baseRef) return false;
     const project = this.deps.projectPath(a.projectId);
     if (!project || samePath(a.worktreePath, project)) return false;

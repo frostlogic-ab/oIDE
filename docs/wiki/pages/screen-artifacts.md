@@ -361,10 +361,14 @@ Code: `apps/desktop/src/renderer/src/screens/Artifacts/`.
     launch: the contract has it read the rules first and follow them ([artifacts › Design rules](artifacts.md#design-rules)).
   - *No agent yet*: "Tell an agent what to change. It can edit, add and delete this artifact's
     files; each change is a new version you can compare or restore." and a hint to use Comment;
-    **Permission mode**, **Model** and **Effort** selects (defaults as Spawn picks them: the
+    **Permission mode**, **Model preset** (Claude Code only), **Model** and **Effort** selects (defaults as Spawn picks them: the
     project's Spawn default mode from `settings.forProject`, else Settings' default mode, else Auto;
-    the lead of the project's or the default focus preset, family aliases resolved through Settings ›
-    Models › Model versions; a custom-model preset falls back to Opus); a composer ("What should
+    the project's focus preset (`presetId`), else the default one, and its lead, family aliases resolved through Settings ›
+    Models › Model versions; a custom-model preset falls back to Opus). **Model preset** lists the presets
+    (`presetsOf`) the CLI can run (`availableStrategies`: no Routed preset without `--agents`) with a one-line
+    `strategySummary` under it ("Orchestrator Opus (High) · subagents routed Haiku / Sonnet / Opus"); picking a
+    preset takes its lead too, picking a Model changes only the lead and keeps its subagents
+    ([artifacts › Model preset](artifacts.md#model-preset)). Hidden for Codex and Antigravity; a composer ("What should
     change?", Enter sends, Shift+Enter a new line, paste / drop / Attach file / **Sketch**, see
     [Sketch](#sketch) below, and **Attach artifact**: an icon button that opens the shared
     `ArtifactPicker` over the project's artifacts, this one and those already picked left out, at most 10).

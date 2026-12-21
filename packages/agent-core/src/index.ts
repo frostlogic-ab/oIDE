@@ -4,6 +4,7 @@ export * from './args.js';
 export * from './cli.js';
 export * from './driver.js';
 export * from './subagents.js';
+export * from './tool-use-origins.js';
 export * from './background.js';
 export * from './reducer.js';
 export * from './context-window.js';

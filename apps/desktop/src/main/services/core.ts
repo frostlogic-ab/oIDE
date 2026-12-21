@@ -2,7 +2,7 @@ import { existsSync, lstatSync, realpathSync, statSync } from 'node:fs';
 import { rmdir } from 'node:fs/promises';
 import { extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { AGY_DEFAULT_MODEL, CODEX_DEFAULT_MODEL, type AgentDriver, type detectAntigravity, type detectCodex } from '@oide/agent-core';
+import { AGY_DEFAULT_MODEL, CODEX_DEFAULT_MODEL, ToolUseOrigins, type AgentDriver, type detectAntigravity, type detectCodex } from '@oide/agent-core';
 import { Git, WorktreeManager, baseMergedInFiles, changedFiles as gitChangedFiles, commit as gitCommit, diffSince as gitDiffSince, isInside, mergedInOnly, onlyBaseMergedIn, resolvedBaseMerge, resolveTool, samePath, setRepoTrustResolver, status as gitStatus, worktreeFingerprint, type GhCli } from '@oide/git';
 import { ArtifactWriteConflict, OideMcpServer, type ArtifactsBackend as McpArtifactsBackend } from '@oide/mcp-server';
 import { z } from 'zod';
@@ -75,6 +75,9 @@ import { WorktreePrewarmer } from './worktree-prewarm.js';
 
 /** ui_state key of the fingerprint an agent's work was last Verified on (VerificationService.verifiedStore). */
 const VERIFIED_KEY = 'gate:verified:';
+/** Main's answer to a board_update a planning agent's subagent made (kanban-boards.md › Plan with an agent). */
+export const PLANNER_SUBAGENT_REFUSED =
+  'Subagents only read: a subagent of the planning agent cannot change the board. Report what you found to the planning agent instead; it adds the cards itself.';
 const VerifiedFingerprint = z.string().max(100);
 
 export interface Services {
@@ -234,6 +237,11 @@ export interface McpArtifactsExtras {
   /** A planning agent's batch was refused (telemetry: which rule only). */
   onBoardPlanRefused?: (reason: BoardPlanRefusal) => void;
   /**
+   * Whether the agent's tool call with this tool_use id was made by one of its subagents (or cannot be told
+   * apart from one: `ToolUseOrigins.fromSubagent`). A planning agent's subagents may not change the board.
+   */
+  fromSubagent?: (agentId: string, toolUseId: string | undefined) => Promise<boolean>;
+  /**
    * The card an agent's `propose_card` hangs off (kanban-boards.md › Found on the way): the card it was
    * started for. Undefined: the tool is not offered.
    */
@@ -375,7 +383,7 @@ export function mcpArtifacts(store: ArtifactStore, trusted: (projectId: string) 
       store.recordUse(id, ctx.agentId, 'read');
       return out;
     },
-    updateBoard: async (ctx, id, ops) => {
+    updateBoard: async (ctx, id, ops, call) => {
       requireWritable(ctx.agentId, id);
       requireVisible(ctx, id);
       const name = extras.agentTitle?.(ctx.agentId);
@@ -392,6 +400,11 @@ export function mcpArtifacts(store: ArtifactStore, trusted: (projectId: string) 
       if (extras.boardPlanOf?.(ctx.agentId)) {
         let refused: BoardPlanRefusal | undefined;
         try {
+          // Its subagents read only (cli-integration.md › A planner's subagents): they see board_update too.
+          if (await extras.fromSubagent?.(ctx.agentId, call?.toolUseId)) {
+            refused = 'subagent';
+            throw new BoardPlanError(PLANNER_SUBAGENT_REFUSED, 'subagent');
+          }
           const out = await store.updateBoardFrom(
             id,
             (board) => {
@@ -569,6 +582,8 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
   });
   ctx.roots.add(artifacts.root('app-data'), 'artifact');
 
+  // Which agent of a session made a tool call (fed by the supervisor's events below).
+  const toolUseOrigins = new ToolUseOrigins();
   const agentArtifacts = mcpArtifacts(artifacts, (id) => store.projects.get(id)?.trusted === true, {
     worktreeOf: (agentId) => late.agents?.supervisor.get(agentId)?.worktreePath,
     retrieval: () => late.retrieval,
@@ -581,6 +596,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     },
     boardPlanOf: (agentId) => late.agents?.supervisor.spec(agentId)?.boardPlan === true,
     onBoardPlanRefused: (reason) => ctx.telemetry?.service.track('board_plan_refused', { reason }),
+    fromSubagent: (agentId, toolUseId) => toolUseOrigins.fromSubagent(agentId, toolUseId),
     // The card the agent was started for (the board-follow index), newest link first. A reviewer is never
     // linked to a card itself: its proposals hang off the card of the builder it reviews (ADR 0034,
     // amendment 2026-12-02: a board write, never a repo write).
@@ -1179,6 +1195,11 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
       kv: { get: (key) => store.ui.kv.get(key), set: (key, value) => store.ui.kv.set(key, value) },
       writeScratch: (agentId, name, text) => agents.writeArtifactAgentFile(agentId, name, text),
     },
+    // Autopilot triage (ADR 0057): the only path that starts a triage agent, and main's messages to it.
+    triage: {
+      spawn: (spec) => agents.spawn(spec, { artifactAgent: true, boardTriage: true }),
+      send: (agentId, text) => agents.send(agentId, { kind: 'text', text }),
+    },
     repo: {
       projectPath: (id) => projects.get(id)?.path,
       dirOf: (id) => artifacts.dirOf(id),
@@ -1257,6 +1278,10 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
   });
   agents.supervisor.on('removed', (id) => capture.forget(id));
   agents.supervisor.on('archived', (s) => capture.forget(s.id));
+  // Which of an agent's tool calls its subagents made: a planner's subagents may not change the board.
+  agents.supervisor.on('event', (e) => toolUseOrigins.observe(e));
+  agents.supervisor.on('removed', (id) => toolUseOrigins.forget(id));
+  agents.supervisor.on('archived', (s) => toolUseOrigins.forget(s.id));
   // Overlap heads-up: a running agent hears once, mid-turn, when another agent of its project starts
   // changing the same files (Settings › Agents › Tell agents when they change the same files).
   const overlapNotices = new OverlapNoticeService({

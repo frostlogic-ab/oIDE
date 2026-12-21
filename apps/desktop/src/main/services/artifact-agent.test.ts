@@ -2,7 +2,7 @@ import { mkdtempSync, realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
-import { BOARD_PLAN_DESIGN_CHANGES_INLINE, defaultBoard, designPlannedKey, MAX_LIVE_ARTIFACT_CONVERSATIONS, type AgentSpecInput, type AgentSummary, type ArtifactMeta, type KanbanBoard, type ModelStrategy } from '@oide/protocol';
+import { BOARD_PLAN_DESIGN_CHANGES_INLINE, defaultBoard, designPlannedKey, MAX_LIVE_ARTIFACT_CONVERSATIONS, type AgentSpecInput, type AgentSummary, type ArtifactMeta, type KanbanBoard, type ModelStrategy, type PermissionMode } from '@oide/protocol';
 import { ArtifactAgentService, artifactAgentTitle, artifactCommitMessage, liveArtifactAgents, type ArtifactAgentDeps } from './artifact-agent.js';
 import type { DesignChangesStore } from './design-changes.js';
 
@@ -371,6 +371,108 @@ describe('ArtifactAgentService.plan (Plan with an agent)', () => {
   });
 });
 
+describe('ArtifactAgentService.triage (Autopilot triage, ADR 0057)', () => {
+  const boardMeta = meta({ id: 'board-1', title: 'Backlog', kind: 'board', location: 'app-data', entry: 'board.json' });
+
+  function triager(opts: { agents?: AgentSummary[]; mode?: PermissionMode; board?: KanbanBoard; strategy?: ModelStrategy } = {}) {
+    const board = opts.board ?? defaultBoard();
+    const spawn = vi.fn(async (spec: AgentSpecInput) => [agent({ id: 'triage-1', title: spec.title, artifactId: 'board-1', boardTriage: true })]);
+    const send = vi.fn(async (_agentId: string, _text: string) => undefined);
+    const plainSpawn = vi.fn(async () => []);
+    const track = vi.fn();
+    const svc = new ArtifactAgentService({
+      metaOf: () => boardMeta,
+      agents: () => opts.agents ?? [],
+      spawn: plainSpawn,
+      hasProject: (id) => id === 'p1',
+      defaults: async () => ({ mode: opts.mode ?? 'acceptEdits', strategy: opts.strategy ?? { kind: 'single', lead: { model: 'sonnet' } } }),
+      track,
+      plan: { readBoard: async () => ({ board }), projectPath: () => PROJECT },
+      triage: { spawn, send },
+    });
+    return { svc, spawn, send, plainSpawn, track };
+  }
+
+  it("starts the board's artifact agent in triage mode with the brief, the project's strategy and default mode", async () => {
+    const strategy: ModelStrategy = { kind: 'subagent-model', lead: { model: 'opus' }, subagents: { model: 'haiku' } };
+    const { svc, spawn, plainSpawn, track } = triager({ strategy });
+    const out = await svc.triage({ boardId: 'board-1', cardIds: ['c_a', 'c_b', 'c_a', 'c_c'] });
+    expect(out).toMatchObject({ status: 'started', agent: { id: 'triage-1' } });
+    // Only through the triage spawn (`boardTriage: true` in AgentsService.spawn), never the Agent panel's.
+    expect(plainSpawn).not.toHaveBeenCalled();
+    const spec = spawn.mock.calls[0]![0];
+    expect(spec).toMatchObject({ projectId: 'p1', title: 'Triage: 3 approved cards', workIn: 'artifact-folder', artifactId: 'board-1', boardTriage: true, mode: 'acceptEdits', strategy, techniques: [], extensions: [], context: [] });
+    expect(spec).not.toHaveProperty('provider');
+    expect(spec).not.toHaveProperty('boardPlan');
+    for (const id of ['c_a', 'c_b', 'c_c']) expect(spec.goal).toContain(`card id ${id}`);
+    expect(spec.goal).toContain(PROJECT);
+    expect(spec.goal).toContain('triage_card');
+    expect(track).toHaveBeenCalledWith('board_triage_started', { cards: '2-5', round: 'first', outcome: 'started' });
+  });
+
+  it('caps the mode at Auto: never Bypass', async () => {
+    const { svc, spawn } = triager({ mode: 'bypassPermissions' });
+    await svc.triage({ boardId: 'board-1', cardIds: ['c_a'] });
+    expect(spawn.mock.calls[0]![0]).toMatchObject({ mode: 'auto', title: 'Triage: 1 approved card' });
+    const auto = triager({ mode: 'auto' });
+    await auto.svc.triage({ boardId: 'board-1', cardIds: ['c_a'] });
+    expect(auto.spawn.mock.calls[0]![0].mode).toBe('auto');
+  });
+
+  it("returns busy at the board's live-conversation cap, and starts nothing", async () => {
+    const live = Array.from({ length: MAX_LIVE_ARTIFACT_CONVERSATIONS }, (_, i) => agent({ id: `c${i}`, artifactId: 'board-1', createdAt: i, status: 'running' }));
+    const { svc, spawn, track } = triager({ agents: live });
+    await expect(svc.triage({ boardId: 'board-1', cardIds: ['c_a'] })).resolves.toEqual({ status: 'busy' });
+    expect(spawn).not.toHaveBeenCalled();
+    expect(track).toHaveBeenCalledWith('board_triage_started', { cards: '1', round: 'first', outcome: 'busy' });
+    // One below the cap (an archived one does not count): it starts.
+    const room = triager({ agents: [...live.slice(1), agent({ id: 'old', artifactId: 'board-1', archived: { reason: 'completed', at: 1 } as never })] });
+    await expect(room.svc.triage({ boardId: 'board-1', cardIds: ['c_a'] })).resolves.toMatchObject({ status: 'started' });
+  });
+
+  it('refuses an empty round and an artifact that is not a board', async () => {
+    const { svc } = triager();
+    await expect(code(svc.triage({ boardId: 'board-1', cardIds: [] }))).resolves.toBe('invalid_input');
+    const design = new ArtifactAgentService({
+      metaOf: () => meta(),
+      agents: () => [],
+      spawn: async () => [],
+      hasProject: () => true,
+      defaults: async () => ({ mode: 'default', strategy: { kind: 'single', lead: { model: 'sonnet' } } }),
+      plan: { readBoard: async () => ({ board: defaultBoard() }), projectPath: () => PROJECT },
+      triage: { spawn: async () => [], send: async () => undefined },
+    });
+    await expect(code(design.triage({ boardId: 'art-1', cardIds: ['c_a'] }))).resolves.toBe('invalid_input');
+  });
+
+  it('sendTriageRound sends the next round to the live triage agent', async () => {
+    const triage = agent({ id: 'triage-1', artifactId: 'board-1', boardTriage: true, status: 'done' });
+    const { svc, send, spawn, track } = triager({ agents: [triage] });
+    await svc.sendTriageRound('triage-1', ['c_d', 'c_e']);
+    expect(spawn).not.toHaveBeenCalled();
+    expect(send).toHaveBeenCalledTimes(1);
+    const [to, text] = send.mock.calls[0]!;
+    expect(to).toBe('triage-1');
+    expect(text).toMatch(/^Next triage round: 2 more approved cards/);
+    expect(text).toContain('card id c_d');
+    expect(text).toContain('card id c_e');
+    expect(track).toHaveBeenCalledWith('board_triage_started', { cards: '2-5', round: 'next', outcome: 'started' });
+  });
+
+  it('sendTriageRound refuses an agent that is gone, archived or not a triage agent', async () => {
+    const { svc, send } = triager({
+      agents: [
+        agent({ id: 'gone', artifactId: 'board-1', boardTriage: true, archived: { reason: 'completed', at: 1 } as never }),
+        agent({ id: 'chat', artifactId: 'board-1' }),
+      ],
+    });
+    await expect(code(svc.sendTriageRound('nope', ['c_a']))).resolves.toBe('not_found');
+    await expect(code(svc.sendTriageRound('gone', ['c_a']))).resolves.toBe('not_found');
+    await expect(code(svc.sendTriageRound('chat', ['c_a']))).resolves.toBe('invalid_input');
+    expect(send).not.toHaveBeenCalled();
+  });
+});
+
 describe('ArtifactAgentService.start (the Agent panel)', () => {
   function starter(agents: AgentSummary[], accountId?: string, strategy: ModelStrategy = { kind: 'single', lead: { model: 'sonnet' } }) {
     const spawn = vi.fn(async (spec: AgentSpecInput) => [agent({ id: 'new', title: spec.title })]);
@@ -442,6 +544,28 @@ describe('ArtifactAgentService.start (the Agent panel)', () => {
 
     it('uses one model for a custom lead ("Your models": Claude subagent models would not resolve at its endpoint)', async () => {
       expect(await strategyOf(ROUTED, { model: { model: 'custom:local1' } })).toEqual({ kind: 'single', lead: { model: 'custom:local1' } });
+    });
+
+    it("runs on the preset the panel picked (strategy), over the project's strategy and the model", async () => {
+      expect(await strategyOf(ROUTED, { strategy: SUBAGENT, model: picked })).toEqual(SUBAGENT);
+      const quality: ModelStrategy = { kind: 'single', lead: { model: 'claude-opus-5-5', effort: 'high' } };
+      expect(await strategyOf(ROUTED, { strategy: quality })).toEqual(quality);
+      expect(await strategyOf(SUBAGENT, { strategy: ROUTED })).toEqual(ROUTED);
+    });
+
+    it('runs a picked preset under a custom lead on that one model', async () => {
+      expect(await strategyOf(ROUTED, { strategy: { ...SUBAGENT, lead: { model: 'custom:local1' } } })).toEqual({ kind: 'single', lead: { model: 'custom:local1' } });
+    });
+
+    it('refuses a preset with subagents on Codex and Antigravity (invalid_input), and takes a single one', async () => {
+      for (const provider of ['codex', 'antigravity'] as const) {
+        for (const strategy of [ROUTED, SUBAGENT]) {
+          const { svc, spawn } = starter([], undefined, ROUTED);
+          await expect(svc.start({ id: 'art-1', text: 'Make the header blue', provider, strategy })).rejects.toMatchObject({ code: 'invalid_input' });
+          expect(spawn).not.toHaveBeenCalled();
+        }
+        expect(await strategyOf(ROUTED, { provider, strategy: { kind: 'single', lead: { model: 'gpt-5' } } })).toEqual({ kind: 'single', lead: { model: 'gpt-5' } });
+      }
     });
   });
 
