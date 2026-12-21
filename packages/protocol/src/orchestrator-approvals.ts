@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { QUESTION_LIMITS } from './agent.js';
+import { applyBoardOps, cardContentHash, resolveRoles, type BoardOp, type KanbanBoard } from './board.js';
 import { BUILTIN_HUMAN_PATHS, isPackageJson, matchHumanPath, type HumanPathRule } from './human-paths.js';
 import { Id } from './id.js';
 import { ORCHESTRATOR_CANCEL_WORDS } from './orchestrator.js';
@@ -153,6 +154,7 @@ export const CONFIRM_COMMANDS: Readonly<Record<string, ConfirmRule>> = {
   'artifacts.delete': { label: 'Delete an artifact' },
   'artifacts.folderDelete': { label: 'Delete a folder of artifacts' },
   'artifacts.move': { label: 'Move an artifact between the repository and Personal' },
+  // A batch that approves a card (moves or adds it into the queue) is checked on the board itself: `boardApplyApproval`.
   'artifacts.boardApply': {
     label: 'Delete from a board',
     when: (i) => boardOps(i).some((o) => BOARD_DELETES.has(String(o.op)) || (o.op === 'update_property' && 'type' in o)),
@@ -238,6 +240,46 @@ export const CONFIRM_COMMANDS: Readonly<Record<string, ConfirmRule>> = {
   'terminal.write': { label: 'Type into a terminal' },
   'terminal.kill': { label: 'Stop a terminal' },
 };
+
+/** The pill's line for an orchestrator's `artifacts.boardApply` batch that approves work (`boardApplyApproval`). */
+export const BOARD_APPLY_APPROVES = 'Approve a card for work';
+/** The same, for a batch that changes what an approved card asks for. */
+export const BOARD_APPLY_CHANGES_APPROVED = 'Change a card approved for work';
+
+/**
+ * `artifacts.boardApply` is the person's path (ADR 0037): a card it moves or adds into the queue column is approved,
+ * and an approved card it edits in the queue keeps its approval with the new content, so Autopilot may start it.
+ * Through `oide_invoke` that is the orchestrator approving work, which goes through the countdown like
+ * `artifacts.boardApprove`. Main reads the board (and which cards hold a person's approval, `approved`) and asks this
+ * before it runs the batch: it applies `ops` to a copy as the store does and returns the pill's line when the batch
+ * would approve a card (one it adds into the queue, or one it moves there whose `seen` hash still matches) or change
+ * an approved card that stays in the queue; undefined otherwise, and for a batch that cannot apply (the router
+ * refuses it the same way).
+ */
+export function boardApplyApproval(board: KanbanBoard, input: { ops: readonly BoardOp[]; seen?: Readonly<Record<string, string>> }, approved: ReadonlySet<string>): string | undefined {
+  let after: ReturnType<typeof applyBoardOps>;
+  try {
+    after = applyBoardOps(board, input.ops, { author: 'user' });
+  } catch {
+    return undefined;
+  }
+  const queue = resolveRoles(after.board).queue;
+  if (!queue) return undefined;
+  const seen = input.seen ?? {};
+  const inQueue = (id: string) => after.board.cards.find((c) => c.id === id)?.column === queue;
+  const enters = after.moves.some((m) => {
+    if (m.to !== queue || !inQueue(m.cardId)) return false;
+    const was = board.cards.find((c) => c.id === m.cardId);
+    return was ? seen[m.cardId] === cardContentHash(was) : m.from === null;
+  });
+  if (enters) return BOARD_APPLY_APPROVES;
+  const changed = [...approved].some((id) => {
+    const was = board.cards.find((c) => c.id === id);
+    const now = after.board.cards.find((c) => c.id === id);
+    return !!was && !!now && inQueue(id) && !after.moves.some((m) => m.cardId === id && m.from === queue) && cardContentHash(was) !== cardContentHash(now);
+  });
+  return changed ? BOARD_APPLY_CHANGES_APPROVED : undefined;
+}
 
 /** The pill's line when `command` with `input` needs a countdown; undefined when it runs at once. */
 export function confirmationFor(command: string, input: unknown): string | undefined {
