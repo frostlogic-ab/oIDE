@@ -1,6 +1,6 @@
 import { existsSync, lstatSync, realpathSync, statSync } from 'node:fs';
 import { delimiter, isAbsolute, posix, relative, resolve, win32 } from 'node:path';
-import { GATES_TECHNIQUE_ID, GATES_TECHNIQUE_TEXT, isValidPermissionRule, VIDEO_EXPORT_FINISH_TOOL, VIDEO_EXPORT_PATHS } from '@oide/protocol';
+import { DEFAULT_ORCHESTRATOR_SETTINGS, GATES_TECHNIQUE_ID, GATES_TECHNIQUE_TEXT, isValidPermissionRule, orchestratorContract, VIDEO_EXPORT_FINISH_TOOL, VIDEO_EXPORT_PATHS } from '@oide/protocol';
 import type { AgentProvider, AgentSpec, CliInfo, CustomModel, Effort, MessageAttachment, ModelSlot, ModelStrategy, PermissionMode, Settings, SubagentTier, Technique } from '@oide/protocol';
 import { describeContext, textMessage, type ArtifactResolver, type DesignRulesRef, type StreamJsonUserMessage } from './messages.js';
 
@@ -1162,6 +1162,15 @@ export function askRuleCovers(rule: string, toolName: string, input: unknown): b
   return true;
 }
 
+/**
+ * The orchestrator's system prompt (ADR 0059): `orchestratorContract` with the way of working and the countdown
+ * length from Settings › Orchestrator, read at every launch. It is the whole of its instructions: no techniques.
+ */
+export function orchestratorPrompt(settings: Pick<Settings, 'orchestrator'>): string {
+  const o = settings.orchestrator ?? DEFAULT_ORCHESTRATOR_SETTINGS;
+  return orchestratorContract({ presentation: o.presentation, confirmSeconds: o.confirmSeconds });
+}
+
 export function buildLaunch(spec: AgentSpec, ctx: LaunchContext): LaunchPlan {
   const warnings: string[] = [];
   const { cli, settings } = ctx;
@@ -1234,14 +1243,17 @@ export function buildLaunch(spec: AgentSpec, ctx: LaunchContext): LaunchPlan {
   // A reviewer gets no techniques: its contract is the whole of its instructions.
   // Gate checks only for an ordinary agent (an artifact agent works in no worktree of its own).
   const gateChecks = reviewer || planner || spec.artifactId ? undefined : ctx.gateChecks;
-  const picked = reviewer || planner ? [] : gateAwareTechniques((ctx.techniques ?? []).filter((t) => spec.techniques.includes(t.id)), gateChecks);
+  const orchestrator = spec.kind === 'orchestrator';
+  const picked = reviewer || planner || orchestrator ? [] : gateAwareTechniques((ctx.techniques ?? []).filter((t) => spec.techniques.includes(t.id)), gateChecks);
   const routed = spec.strategy.kind === 'routed';
   const agentName = ctx.agentName ?? spec.title;
   // ADR 0027: one level only (an agent started by an agent does not start agents).
   const startAgents = ctx.startAgents ?? (ctx.settings.agents.agentsCanStartAgents !== false && !spec.startedBy && !spec.autopilot && !spec.schedule);
   const systemParts = reviewer
     ? [reviewerContract({ agentName, agentId: ctx.agentId, cwd: ctx.cwd, ...(ctx.branch ? { branch: ctx.branch } : {}), builderId: spec.reviewOf! })]
-    : planner
+    : orchestrator
+      ? [orchestratorPrompt(settings)]
+      : planner
       ? [boardPlanContract({ agentName, agentId: ctx.agentId, cwd: ctx.cwd, artifactId: spec.artifactId!, ...(ctx.projectPath ? { projectPath: ctx.projectPath } : {}) })]
       : [
     videoExport
