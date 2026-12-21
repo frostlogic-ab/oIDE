@@ -16,7 +16,10 @@ function setup(opts: { window?: boolean; refuse?: () => string | undefined } = {
     agent: (id) => agents[id],
     artifactExists: (id) => id === 'art-1' || id === 'board-1',
     boardCards: async (id) => (id === 'board-1' ? ['c_1', 'c_2'] : undefined),
-    projectExists: (id) => id === 'p1',
+    projectExists: (id) => id === 'p1' || id === 'p2',
+    // Past runs: agt-run (Autopilot's) and agt-hand (started by hand) in the last 7 days, agt-old only within 30 days.
+    autopilotRun: (id, range) =>
+      id === 'agt-run' ? { projectId: 'p1', startedBy: 'autopilot' } : id === 'agt-hand' ? { projectId: 'p1', startedBy: 'hand' } : id === 'agt-old' && range !== '7d' ? { projectId: 'p1', startedBy: 'autopilot' } : undefined,
     show: (r) => {
       if (opts.window === false) return false;
       shown.push(r);
@@ -94,5 +97,54 @@ describe('ui_open in main', () => {
     expect(await open({ target: 'card', id: 'c_1', boardId: 'board-1' })).toEqual({ ok: false, reason: 'You work in the background for this request.' });
     expect(shown).toEqual([]);
     expect(tracked).toEqual([['card', 'refused']]);
+  });
+});
+
+describe('ui_open on the Autopilot screen', () => {
+  it('opens a stage over a range: { node: review, range: 30d } selects Review over 30 days', async () => {
+    const { open, shown, tracked } = setup();
+    expect(await open({ target: 'autopilot', node: 'review', range: '30d' })).toEqual({ ok: true });
+    expect(await open({ target: 'autopilot', edge: 'checks-build', projectId: 'p1' })).toEqual({ ok: true });
+    expect(await open({ target: 'autopilot', tab: 'runs' })).toEqual({ ok: true });
+    expect(shown).toEqual([
+      { to: 'autopilot', node: 'review', range: '30d' },
+      // projectId switches the window's scope (the window does it, with the screen's own route params).
+      { to: 'autopilot', projectId: 'p1', edge: 'checks-build' },
+      { to: 'autopilot', tab: 'runs' },
+    ]);
+    expect(tracked.every(([t, o]) => t === 'autopilot' && o === 'opened')).toBe(true);
+  });
+
+  it('a runId opens the Runs tab on that run, in its project; one someone else started among anyone’s runs', async () => {
+    const { open, shown } = setup();
+    expect(await open({ target: 'autopilot', runId: 'agt-run' })).toEqual({ ok: true });
+    expect(await open({ target: 'autopilot', runId: 'agt-hand', node: 'build' })).toEqual({ ok: true });
+    expect(await open({ target: 'autopilot', runId: 'agt-old', range: '30d', projectId: 'p1' })).toEqual({ ok: true });
+    expect(shown).toEqual([
+      { to: 'autopilot', projectId: 'p1', runId: 'agt-run', tab: 'runs' },
+      { to: 'autopilot', projectId: 'p1', node: 'build', runId: 'agt-hand', tab: 'runs', by: 'any' },
+      { to: 'autopilot', projectId: 'p1', runId: 'agt-old', range: '30d', tab: 'runs' },
+    ]);
+  });
+
+  it('refuses an unknown stage, project or run id with a reason, and shows nothing', async () => {
+    const raw = setup();
+    // An unknown stage fails the schema (the MCP server answers its reason).
+    expect(UiOpenInput.safeParse({ target: 'autopilot', node: 'deploy' }).success).toBe(false);
+    expect(UiOpenInput.safeParse({ target: 'autopilot', edge: 'landing-build' }).success).toBe(false);
+    for (const [input, reason] of [
+      [{ target: 'autopilot', projectId: 'p-gone' }, /No open project/],
+      [{ target: 'autopilot', runId: 'agt-nope' }, /No run on the Autopilot line with that id in the range 7d/],
+      [{ target: 'autopilot', runId: 'agt-old' }, /pass a longer range/],
+      [{ target: 'autopilot', runId: 'agt-run', projectId: 'p2' }, /another project/],
+      [{ target: 'autopilot', runId: 'agt-run', tab: 'overview' }, /Runs tab/],
+      [{ target: 'autopilot', node: 'review', edge: 'checks-build' }, /not both/],
+    ] as const) {
+      const r = await raw.open(input);
+      expect(r.ok, JSON.stringify(input)).toBe(false);
+      expect(r.ok ? '' : r.reason).toMatch(reason);
+    }
+    expect(raw.shown).toEqual([]);
+    expect(raw.tracked.every(([, o]) => o === 'refused')).toBe(true);
   });
 });

@@ -17,6 +17,8 @@ vi.mock('./bridge', () => ({
 const { connectUiOpenRequests, openUiRequest } = await import('./uiOpen');
 const { useRouter } = await import('../stores/router');
 const { useArtifactFeedback } = await import('../screens/Artifacts/feedbackStore');
+const { useScope } = await import('../stores/scope');
+const { driveSelector } = await import('./drive');
 
 /** The protocol's lists of Settings sections and blocks are the Settings screen's own (a compile-time check). */
 type Equal<A, B> = (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2 ? true : false;
@@ -69,6 +71,23 @@ describe("the orchestrator's ui_open in the window (ADR 0059)", () => {
     expect(useRouter.getState().route).toEqual({ screen: 'settings', params: { section: 'projects', anchor: 'checks', projectId: 'p1' } });
     openUiRequest({ to: 'settings' });
     expect(useRouter.getState().route).toEqual({ screen: 'settings', params: {} });
+  });
+
+  it('opens the Autopilot screen with its own route params; a projectId switches the scope first', () => {
+    useScope.setState({ scope: 'all' });
+    openUiRequest({ to: 'autopilot', node: 'review', range: '30d' });
+    expect(useRouter.getState().route).toEqual({ screen: 'autopilot', params: { node: 'review', range: '30d' } });
+    expect(useScope.getState().scope).toBe('all');
+    openUiRequest({ to: 'autopilot', projectId: 'p1', runId: 'agt-run', tab: 'runs', by: 'any' });
+    expect(useScope.getState().scope).toBe('p1');
+    expect(useRouter.getState().route).toEqual({ screen: 'autopilot', params: { runId: 'agt-run', tab: 'runs', by: 'any' } });
+    // Back returns to the stage before: each ui_open is a history step.
+    useRouter.getState().goBack();
+    expect(useRouter.getState().route.params).toEqual({ node: 'review', range: '30d' });
+  });
+
+  it("drive mode pulses an Autopilot inspector row by its data-setting", () => {
+    expect(driveSelector({ kind: 'setting', setting: 'agents.verification.maxRounds' })).toBe('[data-setting="agents.verification.maxRounds"]');
   });
 
   it("routes main's ui.open events until disconnected", () => {

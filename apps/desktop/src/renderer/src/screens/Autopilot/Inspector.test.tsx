@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
-import { LINE_NODES, Settings, type OideBridge, type Technique } from '@oide/protocol';
+import { LINE_NODES, LINE_SETTING_DEFS, Settings, type OideBridge, type Technique } from '@oide/protocol';
 import { installFallbackBridge } from '../../lib/bridge';
 import { settings as fxSettings } from '../../lib/mock/fixtures';
 import { useAutopilot } from '../../stores/autopilot';
@@ -88,6 +88,35 @@ afterEach(() => {
 });
 
 describe('Autopilot inspector › Settings', () => {
+  it('every global setting row carries its settings path as data-setting, on the stage lineStageOfSetting names', () => {
+    setSettings((s) => {
+      s.agents.verification.reviewer = true;
+    });
+    const rows = () => [...inspector().querySelectorAll('[data-setting]')].map((el) => el.getAttribute('data-setting'));
+    const want = (at: { node?: string; edge?: string }) =>
+      LINE_SETTING_DEFS.filter((d) => !d.perProject && !d.row && d.node !== 'needs_you' && (at.node ? d.node === at.node : d.edge === at.edge)).map((d) => d.path);
+    for (const node of ['dispatch', 'build', 'checks', 'review', 'landing'] as const) {
+      open({ node });
+      const { unmount } = render(<AutopilotScreen />);
+      expect(rows().sort(), node).toEqual(want({ node }).sort());
+      unmount();
+    }
+    open({ edge: 'checks-build' });
+    render(<AutopilotScreen />);
+    expect(rows()).toEqual(['agents.verification.maxRounds']);
+  });
+
+  it('a send-back edge the settings no longer draw selects the one they do (checks off: Review sends back)', () => {
+    setSettings((s) => {
+      s.agents.verification.reviewer = true;
+      s.agents.verification.checks = false;
+    });
+    open({ edge: 'checks-build' });
+    render(<AutopilotScreen />);
+    expect(within(inspector()).getByRole('heading', { name: 'Review sends back to Build' })).toBeTruthy();
+    expect(inspector().querySelector('[data-setting="agents.verification.maxRounds"]')).toBeTruthy();
+  });
+
   it('turns the reviewer on from Review: saves it, and Review is no longer drawn off', async () => {
     open({ node: 'review' });
     render(<AutopilotScreen />);

@@ -392,9 +392,12 @@ export function lineStageOfPatch(patch: unknown): LineSettingStage | undefined {
 function settingValueText(d: LineSettingDef, value: unknown): string | undefined {
   if (typeof value === 'boolean') return value ? 'on' : 'off';
   if (typeof value === 'number' && Number.isFinite(value)) return d.percent ? `${Math.round(value * 100)}%` : String(value);
-  if (typeof value === 'string' && value.length <= 40) return value.replace(/_/g, ' ');
+  if (typeof value === 'string' && value.length <= 40) return `: ${CHOICE_WORDS[value] ?? value.replace(/_/g, ' ')}`;
   return undefined;
 }
+
+/** Choices in words (landing modes; CLIs keep their ids). */
+const CHOICE_WORDS: Record<string, string> = { manual: 'manual', pull_request: 'pull request', merge_main: 'merge into main', same: 'same CLI', other: 'another CLI' };
 
 /**
  * A settings patch that changes only the Autopilot line's settings on one stage, in words: the stage ("Review", "Send
@@ -409,7 +412,7 @@ export function lineSettingsChangeText(patch: unknown): { stage: LineSettingStag
   leaves.forEach((l) => {
     const d = lineStageOfSetting(l.path)!.def;
     const v = settingValueText(d, l.value);
-    const text = v ? `${d.label} ${v}` : d.label;
+    const text = v ? `${d.label}${v.startsWith(':') ? '' : ' '}${v}` : d.label;
     if (!parts.some((p) => p.startsWith(d.label))) parts.push(text);
   });
   return { stage: first, title: first.node ? LINE_NODE_TITLES[first.node] : 'Send back', what: parts.join(', ') };
