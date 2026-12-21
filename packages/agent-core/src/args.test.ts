@@ -1064,6 +1064,24 @@ describe('research agent launch (ADR 0056)', () => {
     expect(p).not.toContain('agents_start');
   });
 
+  it('pre-allows mcp__oide__research_handoff for a research launch only (it asks the person itself)', () => {
+    const allowed = (a: string[]) => flagValue(a, '--allowedTools')!.split(',');
+    expect(allowed(buildLaunch(researchSpec(), ctx(record)).args)).toContain('mcp__oide__research_handoff');
+    expect(allowed(buildLaunch(researchSpec({ mode: 'default' }), ctx({ ...record, researchHandoff: true })).args)).toContain('mcp__oide__research_handoff');
+    for (const other of [spec({ artifactId: 'art-r', workIn: 'artifact-folder', mode: 'acceptEdits' }), spec(), spec({ artifactId: 'art-r', workIn: 'artifact-folder', boardPlan: true }), spec({ reviewOf: 'agt-0', mode: 'default' })]) {
+      expect(allowed(buildLaunch(other, ctx(record)).args)).not.toContain('mcp__oide__research_handoff');
+    }
+  });
+
+  it('says when to hand over only when research_handoff is offered', () => {
+    const line = /call mcp__oide__research_handoff once per thing asked, with a brief that stands on its own\. oIDE asks the person to allow it\. Never call it unasked\. Afterwards say in one line where the work continues\./;
+    expect(buildLaunch(researchSpec(), ctx({ ...record, researchHandoff: true })).appendSystemPrompt).toMatch(line);
+    expect(buildLaunch(researchSpec(), ctx({ ...record, researchHandoff: true })).appendSystemPrompt).toContain('first make sure Next steps in the record says what is handed over');
+    expect(buildLaunch(researchSpec(), ctx(record)).appendSystemPrompt).not.toContain('research_handoff');
+    // An ordinary doc agent never gets the line, whatever the context says.
+    expect(buildLaunch(spec({ artifactId: 'art-r', workIn: 'artifact-folder', mode: 'acceptEdits' }), ctx({ ...record, researchHandoff: true })).appendSystemPrompt).not.toContain('research_handoff');
+  });
+
   it("an ordinary doc agent's launch is unchanged", () => {
     const docSpec = spec({ artifactId: 'art-r', workIn: 'artifact-folder', title: 'Research sync engines', mode: 'acceptEdits' });
     const launch = buildLaunch(docSpec, ctx(record));
@@ -1071,7 +1089,11 @@ describe('research agent launch (ADR 0056)', () => {
     expect(launch.appendSystemPrompt).not.toContain('research agent');
     // Only the purpose differs between the two specs: everything but the contract and the research subagents is the same launch.
     const research = buildLaunch(researchSpec(), ctx({ ...record, settings: testSettings() }));
-    const strip = (a: string[]) => a.filter((x, i) => a[i - 1] !== '--append-system-prompt' && x !== '--agents' && a[i - 1] !== '--agents');
+    // …and the pre-allowed research_handoff (it asks the person itself).
+    const strip = (a: string[]) =>
+      a
+        .filter((x, i) => a[i - 1] !== '--append-system-prompt' && x !== '--agents' && a[i - 1] !== '--agents')
+        .map((x, i, all) => (all[i - 1] === '--allowedTools' ? x.split(',').filter((t) => t !== 'mcp__oide__research_handoff').join(',') : x));
     expect(strip(research.args)).toEqual(strip(launch.args));
     expect(launch.args).not.toContain('--agents');
   });

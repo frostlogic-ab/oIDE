@@ -254,6 +254,15 @@ describe('Settings screen', () => {
     expect(updates()).toEqual([]);
   });
 
+  it('Triage approved cards saves agents.autopilot.triage, on by default, with one line of help', async () => {
+    open('agents');
+    const sw = screen.getByRole('switch', { name: 'Triage approved cards before an agent starts them' });
+    expect(sw.getAttribute('aria-checked')).toBe('true');
+    expect(document.getElementById(sw.getAttribute('aria-describedby')!.split(' ')[0]!)!.textContent).toMatch(/^The board's triage agent checks each approved card/);
+    fireEvent.click(sw);
+    await waitFor(() => expect(updates()).toContainEqual({ agents: { autopilot: { triage: false } } }));
+  });
+
   it('How work lands is chosen per project: Agents has no global switch, only a way to Projects', async () => {
     open('agents');
     expect(screen.queryByRole('switch', { name: 'Open pull requests on their own' })).toBeNull();

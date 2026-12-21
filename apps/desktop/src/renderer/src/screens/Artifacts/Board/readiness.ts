@@ -197,7 +197,8 @@ export function readinessStations(input: ReadinessInput): Station[] {
       id: 'limits',
       name: 'Limits',
       state: 'ready',
-      text: `Holds at ${Math.round(l.usageCeiling * 100)}% plan usage · ${l.startsPerDay} starts a day · ${l.reviewWip} agents waiting for you`,
+      // Triage approved cards (ADR 0057): on, each approved card waits for the triage agent's verdict first.
+      text: `Holds at ${Math.round(l.usageCeiling * 100)}% plan usage · ${l.startsPerDay} starts a day · ${l.reviewWip} agents waiting for you · triage ${l.triage === false ? 'off' : 'on'}`,
       // Fix main on its own (Settings › Agents › Autopilot, per project).
       ...(projectId ? { detail: fixMainOn(settings!, projectId) ? 'Fix main on its own: on. When main fails a check, oIDE adds a fixer card and starts it despite the hold.' : 'Fix main on its own: off. When main fails a check, Autopilot holds until you fix it.' } : {}),
       action: { label: 'Edit…', do: { kind: 'limits' } },
