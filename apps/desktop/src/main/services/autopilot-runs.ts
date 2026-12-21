@@ -15,7 +15,7 @@ export interface LineAgent {
   id: string;
   projectId: string;
   title: string;
-  spec: Pick<AgentSpec, 'provider' | 'autopilot' | 'schedule' | 'workIn' | 'reviewOf' | 'artifactId' | 'purpose' | 'boardPlan'>;
+  spec: Partial<Pick<AgentSpec, 'provider' | 'autopilot' | 'schedule' | 'workIn' | 'reviewOf' | 'artifactId' | 'purpose' | 'boardPlan'>>;
 }
 
 export interface LineRunsOptions {
