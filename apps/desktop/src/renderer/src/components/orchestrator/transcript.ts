@@ -238,7 +238,13 @@ export function transcriptLines(events: readonly AgentEvent[]): TranscriptLine[]
         const call = calls.get(e.toolUseId);
         if (!call) break;
         const result = parseJson(e.content);
-        if (!e.isError) collectTitles(result, titles);
+        if (!e.isError) {
+          collectTitles(result, titles);
+          // artifacts_create answers its new id without the title it was given.
+          const made = str(obj(result)?.id);
+          const named = str(obj(call.input)?.title);
+          if (call.tool === 'artifacts_create' && made && named) titles.set(made, named);
+        }
         if (call.at < 0) break;
         const failed = e.isError || obj(result)?.ok === false;
         const line = describeAction(call.tool, call.input, result, titles);

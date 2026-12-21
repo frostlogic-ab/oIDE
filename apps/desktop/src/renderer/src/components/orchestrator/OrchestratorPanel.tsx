@@ -220,7 +220,13 @@ function Line({ line }: { line: TranscriptLine }) {
       );
       return (
         <li className={cn('flex items-center gap-1.5 text-[12px]', line.state === 'failed' ? 'text-bad' : 'text-ink-3')}>
-          <Icon name={line.state === 'failed' ? 'alert-circle' : 'check'} size={12} className={line.state === 'done' ? 'text-ok' : undefined} />
+          {line.state === 'pending' ? (
+            <span aria-hidden="true" className="size-3 flex items-center justify-center">
+              <span className="size-1.5 rounded-full bg-ink-3 motion-safe:animate-orch-pulse" />
+            </span>
+          ) : (
+            <Icon name={line.state === 'failed' ? 'alert-circle' : 'check'} size={12} className={line.state === 'done' ? 'text-ok' : undefined} />
+          )}
           {line.open ? (
             <button type="button" onClick={() => openLine(line.open!)} className="text-left text-link hover:underline">
               {body}

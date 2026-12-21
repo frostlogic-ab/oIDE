@@ -49,6 +49,14 @@ describe('orchestrator transcript', () => {
     ]);
   });
 
+  it('names an artifact it created when it opens it', () => {
+    const lines = transcriptLines([
+      ...call('a', 'mcp__oide__artifacts_create', { kind: 'design', title: 'Landing page' }, { ok: true, id: 'art1', version: 1 }),
+      ...call('b', 'mcp__oide__ui_open', { target: 'artifact', id: 'art1' }, { ok: true }),
+    ]);
+    expect(lines.map((l) => l.kind === 'action' && `${l.verb} ${l.name}`)).toEqual(['Created design Landing page', 'Opened Landing page']);
+  });
+
   it('marks a refused or failed action and drops its link; a call with no result yet is pending', () => {
     const lines = transcriptLines([
       ...call('a', 'mcp__oide__ui_open', { target: 'artifact', id: 'nope' }, { ok: false, reason: 'No such artifact.' }, true),

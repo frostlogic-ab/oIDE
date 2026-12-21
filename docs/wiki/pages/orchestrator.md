@@ -180,7 +180,8 @@ Running counts (`onWall` in `stores/agents.ts`). It is reached only here and in 
 Tests: `components/frame/OrchestratorButton.test.tsx` (in the header on every screen, each look, click and hold, pin,
 typing when off starts it, action lines link, Stop and Esc twice), `components/orchestrator/transcript.test.ts`, and
 `screens/Wall/Wall.test.tsx` (the orchestrator is not listed nor counted under Running). Telemetry:
-`orchestrator_panel`.
+`orchestrator_panel`. In `pnpm dev:web`, `?orchestrator=idle|working|confirm` seeds its agent and transcript
+(`lib/mock/orchestrator.ts`) and `&panel=open|pinned` opens the panel.
 
 ## What it is
 
