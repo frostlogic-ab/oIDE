@@ -107,7 +107,13 @@ Web mode: `voiceOut.status` says `available: false`; every other `voiceOut.*` an
   other agents and bad input. `packages/protocol/src/voice-out.test.ts`: speaker ids, pinned files, sentences.
 - `main/voice/kokoro-text.test.ts` (inflections, speakable text), `tts-engine.test.ts` (one load, a crash restarts and
   reloads). `kokoro.test.ts` runs the real engine when `OIDE_TTS_MODEL_DIR` points at the model's files (skipped
-  otherwise: tests never download).
+  otherwise: tests never download). It runs in plain Node, which does not show what only Electron forbids.
+- `apps/desktop/e2e/voice-engine.spec.ts`: the real engine in Electron. It starts the built `out/main/tts-worker.js` in a
+  `utilityProcess` of the launched app, sends `load` and `synthesize`, and expects 24 kHz samples of a spoken length that
+  are not silent. Also skipped without `OIDE_TTS_MODEL_DIR`. `node tools/voice-check/run.mjs` fetches the model and runs
+  it, and fails when it was skipped; every release does this on Windows, macOS and Linux before packaging
+  ([release-pipeline](release-pipeline.md#the-voice-check)). `tools/voice-check/test/run.test.ts` covers its skip and
+  checksum rules.
 - `test/video-voices.test.ts` still fails if any source imports kokoro-js, transformers.js or ONNX Runtime.
 
 ## Manual checks
