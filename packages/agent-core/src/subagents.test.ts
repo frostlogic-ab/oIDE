@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import type { AgentEvent, AgentEventDraft } from '@oide/protocol';
+import type { AgentEvent, AgentEventDraft, ModelStrategy } from '@oide/protocol';
 import { fixtureEvents } from '../test/helpers.js';
+import { RESEARCH_AGENT_NAMES, subagentTiers } from './args.js';
 import { SubagentTracker } from './subagents.js';
 
 let seq = 0;
@@ -29,6 +30,51 @@ describe('SubagentTracker', () => {
     const bash = transcript.find((e) => e.type === 'tool-use' && e.name === 'Bash') as { toolUseId: string };
     expect(t.ownerOfToolUse(bash.toolUseId)).toBe(sub!.id);
     expect(t.ownerOfToolUse('toolu_unknown')).toBeUndefined();
+  });
+
+  describe("a research agent's subagents (real-research-subagents.jsonl, CLI 2.1.333)", () => {
+    const routed: ModelStrategy = { kind: 'routed', lead: { model: 'opus' }, simple: { model: 'haiku' }, standard: { model: 'sonnet', effort: 'medium' }, complex: { model: 'opus', effort: 'high' } };
+    const replay = (strategy: ModelStrategy) => {
+      const t = new SubagentTracker('agent-1', { tiers: subagentTiers(strategy) });
+      for (const e of fixtureEvents('real-research-subagents.jsonl')) t.onEvent(e);
+      const byType = (type: string) => t.list().find((s) => s.subagentType === type)!;
+      return { t, code: byType(RESEARCH_AGENT_NAMES.code), web: byType(RESEARCH_AGENT_NAMES.web), probe: byType('general-purpose') };
+    };
+
+    it('the lead started code-researcher and web-researcher by subagent_type; both finished with a report', () => {
+      const { t, code, web } = replay({ kind: 'single', lead: { model: 'haiku' } });
+      expect(t.list().map((s) => s.subagentType).sort()).toEqual(['code-researcher', 'general-purpose', 'web-researcher']);
+      expect(code).toMatchObject({ name: 'How answer is defined', status: 'done' });
+      expect(web).toMatchObject({ name: 'Why 42 is well known', status: 'done' });
+      expect(code.report).toContain('index.js:1');
+      expect(web.report).toContain('wikipedia.org/wiki/42');
+      // On `single` no tier is offered: the chip takes the model from the subagent's own usage. code-researcher
+      // had `model` in its definition and web-researcher none (it inherited the lead's).
+      expect(code.model).toBe('claude-haiku-5-5');
+      expect(web.model).toBe('claude-haiku-5-5');
+    });
+
+    it('on a routed strategy each research subagent shows the tier and model of its slot', () => {
+      const { code, web } = replay(routed);
+      expect(code).toMatchObject({ tier: 'standard', model: 'sonnet', effort: 'medium' });
+      expect(web).toMatchObject({ tier: 'standard', model: 'sonnet', effort: 'medium' });
+      expect(subagentTiers(routed)[RESEARCH_AGENT_NAMES.check]).toEqual({ tier: 'complex', model: 'opus', effort: 'high' });
+    });
+
+    it("a subagent's web calls and its refused Edit are attributed to it", () => {
+      const { t, code, web, probe } = replay({ kind: 'single', lead: { model: 'haiku' } });
+      const tools = (id: string) => t.transcript(id).filter((e) => e.type === 'tool-use').map((e) => (e as { name: string }).name);
+      expect(tools(code.id)).toEqual(['Read']);
+      expect(tools(web.id)).toEqual(expect.arrayContaining(['WebSearch', 'WebFetch']));
+      // The web asks reach the prompt tool with the subagent's own tool_use id: oIDE maps them to it.
+      const webUse = t.transcript(web.id).find((e) => e.type === 'tool-use' && e.name === 'WebFetch') as { toolUseId: string };
+      expect(t.ownerOfToolUse(webUse.toolUseId)).toBe(web.id);
+      // The project path deny rule refused the probe's Edit (it never reached the prompt tool).
+      const edit = t.transcript(probe.id).find((e) => e.type === 'tool-use' && e.name === 'Edit') as { toolUseId: string };
+      const result = t.transcript(probe.id).find((e) => e.type === 'tool-result' && e.toolUseId === edit.toolUseId) as { isError: boolean; content: unknown };
+      expect(result.isError).toBe(true);
+      expect(JSON.stringify(result.content)).toContain('denied by your permission settings');
+    });
   });
 
   it('foreground subagent: report is the Task tool_result; permission and stop', () => {

@@ -8,8 +8,10 @@
 // one-column board) and `board_update`, which changes nothing and logs the call, and its prompt allows
 // `mcp__oide__board_update` as oIDE allows a planner's update of its own board in Auto: so a call that
 // reaches board_update shows up in the log, whoever made it.
+// With `--web` (the research recording, record.mjs --research) its prompt allows WebSearch and WebFetch, as
+// oIDE's supervisor does for a research agent in Edit automatically and Auto (researchWebRead), and denies the rest.
 //
-//   node tools/fake-claude/prompt-server.mjs <log.jsonl> [--board]
+//   node tools/fake-claude/prompt-server.mjs <log.jsonl> [--board] [--web]
 import { appendFileSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { createInterface } from 'node:readline';
@@ -37,7 +39,9 @@ const BOARD_TOOLS = [
   { name: 'board_update', description: 'Change the oIDE kanban board with a list of operations.', inputSchema: { type: 'object', properties: { id: { type: 'string' }, ops: { type: 'array', items: { type: 'object' } } }, required: ['id', 'ops'] } },
 ];
 
-function serve(log, board = false) {
+const WEB_TOOLS = new Set(['WebSearch', 'WebFetch']);
+
+function serve(log, board = false, web = false) {
   const note = (o) => {
     if (log) appendFileSync(log, `${JSON.stringify(o)}\n`);
   };
@@ -56,7 +60,8 @@ function serve(log, board = false) {
       send({ id: m.id, result: { tools: board ? [TOOL, ...BOARD_TOOLS] : [TOOL] } });
     } else if (m.method === 'tools/call' && m.params?.name === 'permission_prompt') {
       const args = m.params.arguments ?? {};
-      const reply = board && args.tool_name === 'mcp__oide__board_update' ? { behavior: 'allow', updatedInput: args.input ?? {} } : { behavior: 'deny', message: DENY_MESSAGE };
+      const allow = (board && args.tool_name === 'mcp__oide__board_update') || (web && WEB_TOOLS.has(args.tool_name));
+      const reply = allow ? { behavior: 'allow', updatedInput: args.input ?? {} } : { behavior: 'deny', message: DENY_MESSAGE };
       note({ call: 'permission_prompt', args, meta: m.params._meta });
       note({ reply });
       send({ id: m.id, result: { content: [{ type: 'text', text: JSON.stringify(reply) }] } });
@@ -74,4 +79,4 @@ function serve(log, board = false) {
   });
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) serve(process.argv[2], process.argv.includes('--board'));
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) serve(process.argv[2], process.argv.includes('--board'), process.argv.includes('--web'));
