@@ -26,6 +26,7 @@ import { useAgents } from '../../stores/agents';
 import { useArchive } from '../../stores/archive';
 import { useFocusHistory } from '../Focus/model/history';
 import { resetDrafts } from '../Focus/composerDrafts';
+import { COMPACT_COMPOSER } from '../Focus/components/Composer';
 import { useProjects } from '../../stores/projects';
 import { useRouter } from '../../stores/router';
 import { useScope } from '../../stores/scope';
@@ -286,6 +287,22 @@ describe('Starting the artifact agent', () => {
     // The returned summary is the agent: the panel switches to it.
     expect(await within(panel()).findByRole('region', { name: 'Agent transcript' })).toBeTruthy();
     expect(calls('telemetry.track')).toContainEqual({ type: 'event', name: 'artifact_agent_message', props: { kind: 'doc', feedback: 0, has_text: true } });
+  });
+
+  it('lays the new-agent composer out like the compact Composer: the text on its own row, the tools beneath it, Send last', async () => {
+    await open(/Retry design/);
+    const textarea = within(panel()).getByLabelText('Message a new agent for this artifact');
+    const tools = within(panel()).getByRole('group', { name: 'Message tools' });
+    expect(tools.contains(textarea)).toBe(false);
+    expect(textarea.className).toContain(COMPACT_COMPOSER.text);
+    // One column: the full-width text first, then the tools row.
+    expect(textarea.parentElement).toBe(tools.parentElement);
+    expect(textarea.parentElement!.className).toBe(COMPACT_COMPOSER.rows);
+    expect(textarea.compareDocumentPosition(tools) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(within(tools).getAllByRole('button').map((b) => b.getAttribute('aria-label'))).toEqual(['Attach file', 'Sketch', 'Attach artifact', 'Start the agent']);
+    const send = within(tools).getByRole('button', { name: 'Start the agent' });
+    expect(send.getAttribute('title')).toBe('Start the agent (Enter)');
+    expect(send.className).toContain(COMPACT_COMPOSER.send);
   });
 
   it('keeps a typed first message and its attachments when the user leaves and comes back (per artifact)', async () => {
