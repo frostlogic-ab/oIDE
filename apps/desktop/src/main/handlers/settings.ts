@@ -12,6 +12,7 @@ import type { Services } from '../services/index.js';
 import { usageStats } from '../services/usage-stats.js';
 import { usageSubscriptions } from '../services/usage-subscriptions.js';
 import { describeDesignRules, saveProjectDesignRules } from '../services/design-rules.js';
+import { LineChanges } from '../services/line-changes.js';
 
 const OK = { ok: true as const };
 
@@ -67,10 +68,22 @@ export function registerSettingsHandlers(router: IpcRouter, s: Services, ctx: Ma
   const project = (id: string) => s.projects.require(id);
 
   router.register('settings.get', () => withKeys(svc.get()));
+  // The line's setting changes (screen-autopilot.md › Before and after): compared around each save in the person's
+  // path; a failure to record never fails the save.
+  const lineChanges = new LineChanges(s.store.ui.kv);
+  const noteLine = (before: Settings) => {
+    try {
+      lineChanges.record(before, svc.get());
+    } catch (err) {
+      ctx.log.warn('line changes: could not record', err);
+    }
+  };
   router.register('settings.update', async ({ patch }) => {
     const afterSave = await confirmExecSettings(s, ctx, patch);
     try {
+      const before = svc.get();
       const saved = withKeys(svc.update(patch));
+      noteLine(before);
       afterSave();
       return saved;
     } catch (err) {
@@ -95,14 +108,20 @@ export function registerSettingsHandlers(router: IpcRouter, s: Services, ctx: Ma
     const projectMode = p.trusted ? eff.config.defaultMode : undefined;
     return { defaultMode: eff.settings.claude.defaultMode, ...(projectMode ? { projectMode } : {}), presetId: eff.settings.models.defaultPresetId, techniques: [...own(eff.techniques), ...ext] };
   });
-  router.register('settings.saveTechnique', ({ technique, projectId }) => {
+  router.register('settings.saveTechnique', async ({ technique, projectId }) => {
     if (technique.extension || technique.id.startsWith('ext:')) throw new IpcError('Techniques from extensions cannot be edited', 'forbidden');
-    return svc.saveTechnique(technique, projectId ? project(projectId).path : undefined);
+    if (projectId) return svc.saveTechnique(technique, project(projectId).path);
+    const before = svc.get();
+    const saved = await svc.saveTechnique(technique);
+    noteLine(before);
+    return saved;
   });
   router.register('settings.deleteTechnique', async ({ id, projectId }) => {
     try {
       if (id.startsWith('ext:')) throw new Error('Techniques from extensions cannot be deleted; turn the extension off instead');
+      const before = svc.get();
       await svc.deleteTechnique(id, projectId ? project(projectId).path : undefined);
+      if (!projectId) noteLine(before);
     } catch (err) {
       throw new IpcError((err as Error).message, 'forbidden');
     }

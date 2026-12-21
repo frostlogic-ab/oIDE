@@ -2,6 +2,7 @@ import type { MainContext } from '../context.js';
 import { IpcError, type IpcRouter } from '../ipc/router.js';
 import { AutopilotError } from '../services/autopilot.js';
 import { autopilotRuns } from '../services/autopilot-runs.js';
+import { LineChanges } from '../services/line-changes.js';
 import type { Services } from '../services/index.js';
 
 const wrap = async <T>(p: Promise<T>): Promise<T> => {
@@ -26,4 +27,6 @@ export function registerAutopilotHandlers(router: IpcRouter, s: Services, _ctx: 
   router.register('autopilot.triageAgain', ({ boardId }) => wrap(s.autopilot.triageAgain(boardId)));
   // Past runs on the line (autopilot.md › Past runs): read from the local store, titles to this window only.
   router.register('autopilot.runs', (input) => autopilotRuns(s.store, input));
+  // The line's setting changes (screen-autopilot.md › Before and after): typed values from the local store, this window only.
+  router.register('autopilot.lineChanges', (input) => new LineChanges(s.store.ui.kv).list(input?.projectId));
 }

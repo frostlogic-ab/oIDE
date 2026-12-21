@@ -31,6 +31,33 @@ describe('autopilot.runs', () => {
     const out = AutopilotRuns.parse(res.value);
     expect(out).toMatchObject({ runs: [], more: false, edges: [], nodes: {}, outcomes: { merged: 0, discarded: 0, archived: 0, open: 0 } });
   });
+
+  it('takes a { from, to } window instead of a range, never both, never half of one', async () => {
+    const call = setup();
+    const res = (await call({ from: 1_000, to: 2_000 })) as { ok: true; value: unknown };
+    expect(res.ok).toBe(true);
+    expect(AutopilotRuns.parse(res.value)).toMatchObject({ from: 1_000, to: 2_000, runs: [] });
+    for (const bad of [{ range: '7d', from: 1, to: 2 }, { from: 1 }, { to: 2 }, {}, { from: 5, to: 1 }]) {
+      expect(await call(bad), JSON.stringify(bad)).toMatchObject({ ok: false, error: { code: 'invalid_input' } });
+    }
+  });
+});
+
+describe('autopilot.lineChanges', () => {
+  it('lists the recorded changes, newest first, for a project or all', async () => {
+    const store = openStore(':memory:');
+    store.ui.kv.set('line-changes', [
+      { at: 1, setting: 'max_rounds', from: 3, to: 2 },
+      { at: 2, setting: 'landing_mode', from: 'manual', to: 'merge_main', projectId: 'p1' },
+    ]);
+    const s = { store } as unknown as Services;
+    const ctx = { log: { debug() {}, warn() {}, error() {} }, emit() {} } as unknown as MainContext;
+    const router = new IpcRouter({});
+    registerAutopilotHandlers(router, s, ctx);
+    const call = async (input: unknown) => ((await router.dispatch({ command: 'autopilot.lineChanges', input }, invokeMeta)) as { value: Array<{ setting: string }> }).value.map((c) => c.setting);
+    expect(await call(undefined)).toEqual(['landing_mode', 'max_rounds']);
+    expect(await call({ projectId: 'p2' })).toEqual(['max_rounds']);
+  });
 });
 
 /** autopilot.triageAgain through the real router, with a stand-in Autopilot service. */
