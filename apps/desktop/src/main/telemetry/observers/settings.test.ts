@@ -26,6 +26,19 @@ describe('settings and extensions', () => {
     expect(custom.events).toEqual([]);
   });
 
+  it('builtin_extension_toggled: built-ins only, with the scope, never another extension', () => {
+    const ext = (source: string, name: string) => ({ id: name, name, version: '1.0.0', displayName: 'X', source, path: '/x', manifest: {} });
+    const { o, events } = make();
+    o.command('extensions.setEnabled', { id: '@oide/ext-spannercg', projectId: 'p1', enabled: true }, ext('builtin', '@oide/ext-spannercg'));
+    o.command('extensions.setEnabled', { id: '@oide/ext-git', enabled: false }, ext('builtin', '@oide/ext-git'));
+    o.command('extensions.setEnabled', { id: 'oide-browser-preview', enabled: true }, ext('marketplace', 'oide-browser-preview'));
+    o.command('extensions.setEnabled', { id: 'my-local-thing', enabled: true }, ext('folder', 'my-local-thing'));
+    expect(events).toEqual([
+      { name: 'builtin_extension_toggled', props: { extension: '@oide/ext-spannercg', enabled: true, scope: 'project' } },
+      { name: 'builtin_extension_toggled', props: { extension: '@oide/ext-git', enabled: false, scope: 'global' } },
+    ]);
+  });
+
   it('setting_changed: allow-listed keys only, never values, rate limited per key', () => {
     const { o, events } = make();
     o.command(

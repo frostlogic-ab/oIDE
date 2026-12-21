@@ -1,0 +1,46 @@
+{
+  "name": "@oide/ext-spannercg",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Gives agents SpannerCG: a shared code graph served from Google Cloud Spanner (or local Spanner Omni) that answers how code works with verbatim source, call paths and blast radius. Uses the spannercg CLI you have installed and connected.",
+  "license": "MIT",
+  "type": "module",
+  "files": ["README.md"],
+  "repository": { "type": "git", "url": "https://github.com/frostlogic-ab/oIDE.git", "directory": "extensions/spannercg" },
+  "scripts": { "typecheck": "tsc --noEmit -p ." },
+  "devDependencies": {
+    "@oide/extension-api": "workspace:*",
+    "@oide/extension-host": "workspace:*"
+  },
+  "oide": {
+    "engine": "^1.0.0",
+    "displayName": "spannercg",
+    "publisher": "oide",
+    "categories": ["agent-tools"],
+    "activation": [],
+    "defaultEnabled": false,
+    "mcpServers": {
+      "spannercg": {
+        "command": "spannercg",
+        "args": ["serve", "--mcp"],
+        "tools": {
+          "spannercg_explore": { "risk": "read", "description": "Verbatim source of the symbols relevant to a question or a list of names, grouped by file, plus the call paths among them" },
+          "spannercg_list_repos": { "risk": "read", "description": "List the repos indexed on the shared instance, to query one with repo" },
+          "spannercg_search": { "risk": "read", "description": "Find symbols by name; locations only" },
+          "spannercg_callers": { "risk": "read", "description": "List the functions that call a symbol" },
+          "spannercg_callees": { "risk": "read", "description": "List the functions a symbol calls" },
+          "spannercg_impact": { "risk": "read", "description": "List the symbols affected by changing a symbol" },
+          "spannercg_node": { "risk": "read", "description": "Read one file with line numbers, or one symbol's source and caller/callee trail" },
+          "spannercg_status": { "risk": "read", "description": "Index health: files, nodes, edges" },
+          "spannercg_files": { "risk": "read", "description": "Indexed file tree with language and symbol counts" }
+        }
+      }
+    },
+    "contributes": {
+      "settings": {
+        "spannercg.path": { "type": "string", "default": "spannercg", "description": "Path to the spannercg program" }
+      }
+    },
+    "capabilities": { "network": ["spanner.googleapis.com", "oauth2.googleapis.com", "localhost"], "spawn": true }
+  }
+}

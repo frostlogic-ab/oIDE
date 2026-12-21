@@ -73,7 +73,7 @@ packages/mcp-server/     oIDE's own MCP server (permission prompt, submit_for_re
 packages/extension-api/  Public API for extension authors (to be published to npm; scope open, see open question 15)
 packages/extension-host/ Extension loader, registry, installer, custom tools, utility process
 packages/ui/             Shared React components, icons and design tokens
-extensions/              Built-in extensions (git, browser-preview, themes)
+extensions/              Built-in extensions (git, browser-preview, languages, themes, spannercg)
 tools/fake-claude/       Scriptable fake CLI that replays stream-json fixtures (tests never need a login)
 tools/agy-fixtures/      Real Antigravity `agy acp` recordings, their recorder and a replayer (ADR 0030)
 tools/codex-fixtures/    Real Codex `codex app-server` recordings, their recorder and a replayer (ADR 0040)

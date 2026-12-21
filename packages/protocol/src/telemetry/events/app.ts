@@ -78,6 +78,12 @@ export const APP_EVENTS = {
       'Which marketplace extensions do people install? (Official index only; custom and local extensions are never named.)',
     props: z.object({ extension: MarketplaceExtensionId, source: z.enum(['marketplace', 'builtin']) }),
   }),
+  builtin_extension_toggled: def({
+    from: 'main',
+    question:
+      'Do people turn built-in extensions on or off, especially the ones that ship off (spannercg), and for every project or one? (Built-ins only.)',
+    props: z.object({ extension: MarketplaceExtensionId, enabled: z.boolean(), scope: z.enum(['global', 'project']) }),
+  }),
   setting_changed: def({
     from: 'main',
     question: 'Which settings do people change? (The key only, never the value.)',
