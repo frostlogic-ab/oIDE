@@ -239,6 +239,15 @@ const P = {
     </>
   ),
   /** Extra: Files tree › New file. */
+  // A page under a magnifier: Research with an agent… (research.md).
+  research: (
+    <>
+      <path d="M13 3H6a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h5" />
+      <path d="M13 3l5 5v2" />
+      <circle cx="16" cy="15" r="3.5" />
+      <path d="M18.5 17.5L21 20" />
+    </>
+  ),
   'file-plus': (
     <>
       <path d="M14 3H6a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8z" />
