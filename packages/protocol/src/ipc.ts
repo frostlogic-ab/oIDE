@@ -34,6 +34,8 @@ import { FindByNameInput, FindByNameOutput, ReplaceInput, ReplaceOutput, SearchC
 import { OrchestratorEvent, OrchestratorSendInput, OrchestratorSetRealtimeKeyInput, OrchestratorStatus } from './orchestrator.js';
 import { OrchestratorConfirmAnswerInput } from './orchestrator-approvals.js';
 import { UiOpenRequest } from './ui-open.js';
+// Voice in (ADR 0060). Its own line, so the lists above merge cleanly.
+import { VoiceAudioInput, VoiceCloseInput, VoiceEvent, VoiceOpenInput, VoiceOpenOutput, VoiceStatus, VoiceTapInput } from './voice-in.js';
 import { ProjectScript } from './scripts.js';
 import {
   LspAt,
@@ -1573,6 +1575,22 @@ export const Commands = {
    * `safeStorage`. The key never comes back: the status says only whether one is stored.
    */
   'orchestrator.setRealtimeKey': cmd(OrchestratorSetRealtimeKeyInput, OrchestratorStatus),
+  // Voice in (ADR 0060, wiki voice-in.md): on-device speech-to-text for the orchestrator. Desktop only (web mode:
+  // `unavailable`). Audio stays on this computer; only the final transcript goes to `orchestrator.send`.
+  /** The speech model of Settings › Orchestrator: installed, its size, a download under way. */
+  'voice.status': cmd(Void, VoiceStatus),
+  /** Download the speech model of Settings › Orchestrator (once; progress on `voice.event`). */
+  'voice.downloadModel': cmd(Void, VoiceStatus),
+  /** Stop a download under way; the partial files are removed. */
+  'voice.cancelDownload': cmd(Void, VoiceStatus),
+  /** Start a voice session (push-to-talk held or tapped, or the wake word's always-open microphone). */
+  'voice.open': cmd(VoiceOpenInput, VoiceOpenOutput),
+  /** One chunk of the session's microphone stream (16 kHz mono 16-bit). Never stored. */
+  'voice.audio': cmd(VoiceAudioInput, Ok),
+  /** The shortcut was only tapped: the held (`push`) session becomes a `toggle` one that ends at a pause. */
+  'voice.tap': cmd(VoiceTapInput, Ok),
+  /** End a session: what was heard is transcribed and sent, unless `cancel`. */
+  'voice.close': cmd(VoiceCloseInput, Ok),
   /**
    * The approval pill (voice approvals): Cancel (or Esc) denies the countdown `id`, Now lets it go ahead at once.
    * Only the exact open countdown id is accepted (`not_found` otherwise).
@@ -1671,6 +1689,8 @@ export const Events = {
   'orchestrator.event': OrchestratorEvent,
   /** The orchestrator's `ui_open` (ADR 0059): open this screen, artifact, card, agent or Settings block. Sent to the window the user used last. */
   'ui.open': UiOpenRequest,
+  /** Voice in (ADR 0060): session state, partial and final transcripts, voice activity and the model download. */
+  'voice.event': VoiceEvent,
 } as const;
 
 export type EventName = keyof typeof Events;

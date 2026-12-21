@@ -157,8 +157,8 @@ Running counts (`onWall` in `stores/agents.ts`). It is reached only here and in 
   pulse while starting or working), **driving** (an offset ring once a `ui.open` arrived during the turn), **paused**
   (drive mode, the person took the window), **idle**, **off** (dimmed) and **error** (a red badge). Animations are
   `motion-safe` only. The tooltip names the push-to-talk shortcut (Settings `orchestrator.pushToTalk`).
-- **Hold** it (300 ms, `PUSH_TO_TALK_HOLD_MS`) for push-to-talk: `setPushToTalk(down)`, which the voice-in card wires
-  to its microphone (`voiceIn.push`); a hold never opens the panel.
+- **Hold** it (300 ms, `PUSH_TO_TALK_HOLD_MS`) for push-to-talk: `setPushToTalk(down)` calls [voice in](voice-in.md)'s
+  `voiceIn.hold(down)` (always a hold, never a tap); a hold never opens the panel.
 - **Click** opens its panel (`components/orchestrator/OrchestratorPanel.tsx`) under the button; a click outside or Esc
   closes it. Its pin makes it a right sidebar beside every screen (`AppFrame`, kept in `localStorage`).
 - **The transcript** is its agent's own event log (`agents.events` plus the live tail; `transcriptLines` in
@@ -206,8 +206,8 @@ typing when off starts it, action lines link, Stop and Esc twice), `components/o
 
 ## Voice
 
-- **Local by default**: on-device speech-to-text (`sttModel`, push-to-talk `pushToTalk`, optional `wakeWord`), speech
-  out with Kokoro (`voice`, the [video export voices](video-voices.md)). No audio is stored or sent.
+- **Local by default**: on-device speech-to-text (`sttModel`, push-to-talk `pushToTalk`, optional `wakeWord`; see
+  [voice in](voice-in.md), ADR 0060), speech out with Kokoro (`voice`, the [video export voices](video-voices.md)). No audio is stored or sent.
 - **Approvals** (Freefall pattern): a countdown pill with Cancel and Now for permission Allows and for commands in
   `CONFIRM_COMMANDS` ([Voice approvals](#voice-approvals-mainservicesorchestrator-approvalsts)). It goes ahead when the countdown (`confirmSeconds`, 3 to 15, default 5) ends unless the person
   cancels; the cancel words `ORCHESTRATOR_CANCEL_WORDS` ("cancel", "stop", "wait", "no") are matched in oIDE. With no
