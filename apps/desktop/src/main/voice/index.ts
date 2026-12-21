@@ -48,6 +48,11 @@ export interface VoiceInSetupDeps {
   settings(): OrchestratorSettings;
   /** Starts the speech helper (`utilityProcess`); none: the engine loads in this process (plain Node). */
   forkStt?: ForkSttHelper;
+  /**
+   * E2E only (`Platform.scriptedStt`): every utterance with speech in it transcribes to this text, the model counts as
+   * installed, and no model loads. Everything else (the microphone, sessions, the activity detector, sending) is real.
+   */
+  scriptedStt?: string;
   /** False in web mode. */
   available: boolean;
   fetch?: typeof fetch;
@@ -70,15 +75,18 @@ export interface VoiceInSetupDeps {
 }
 
 export function createVoiceIn(d: VoiceInSetupDeps): VoiceInSetup {
+  const scripted = d.scriptedStt;
   const models = new SttModelStore({
     dir: join(d.userDataDir, 'voice', 'stt'),
+    ...(scripted !== undefined ? { assumeInstalled: true } : {}),
     ...(d.fetch ? { fetch: d.fetch } : {}),
     emit: (status) => d.emit({ kind: 'model', status }),
     ...(d.trackDownload ? { track: d.trackDownload } : {}),
   });
-  const engine = d.forkStt ? new SttEngine({ fork: d.forkStt, ...(d.log ? { log: d.log } : {}) }) : undefined;
+  const engine = d.forkStt && scripted === undefined ? new SttEngine({ fork: d.forkStt, ...(d.log ? { log: d.log } : {}) }) : undefined;
   let local: { key: string; t: Promise<Transcriber> } | undefined;
   const transcriber = (paths: SttModelPaths): Promise<Transcriber> => {
+    if (scripted !== undefined) return Promise.resolve(scriptedTranscriber(scripted));
     if (engine) return engine.transcriber(paths);
     const key = JSON.stringify(paths);
     if (local?.key !== key) local = { key, t: loadWhisper(paths) };
@@ -123,6 +131,14 @@ export function createVoiceIn(d: VoiceInSetupDeps): VoiceInSetup {
       engine?.dispose();
     },
   };
+}
+
+/** Loud enough to be speech: the WAV fixtures' quiet is about ±40 of 32768 (as voice-in.test.ts's `scripted`). */
+const SPEECH_PEAK = 0.05;
+
+/** `scriptedStt`: the text for audio with speech in it, '' for quiet (Whisper's empty result). */
+export function scriptedTranscriber(text: string): Transcriber {
+  return { transcribe: async (samples) => (samples.some((x) => Math.abs(x) > SPEECH_PEAK) ? text : '') };
 }
 
 /**
