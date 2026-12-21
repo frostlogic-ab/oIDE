@@ -45,25 +45,37 @@ test('the orchestrator opens Review on the Autopilot line, then sets send back a
   const { page } = ctx;
   const invoke = invoker(page);
   await invoke('projects.open', { path: repo });
-  // Settings › Orchestrator: on, drive by default, slow enough to watch; the reviewer on, so Review is a live stage.
-  await invoke('settings.update', { patch: { orchestrator: { enabled: true, presentation: 'drive', driveSpeed: 'slow' }, agents: { verification: { reviewer: true, maxRounds: 3 } } } });
+  // Settings › Orchestrator: on, drive by default, slow enough to watch; the reviewer on, so Review is a live stage; and
+  // the person's own Always allow for ui_open, which the orchestrator's CLI would otherwise ask them about.
+  await invoke('settings.update', {
+    patch: {
+      orchestrator: { enabled: true, presentation: 'drive', driveSpeed: 'slow', confirmSeconds: 15 },
+      permissions: { alwaysAllowed: ['mcp__oide__ui_open'] },
+      agents: { verification: { reviewer: true, maxRounds: 3 } },
+    },
+  });
 
   // The person is on the Wall.
   await page.getByRole('navigation', { name: 'Primary' }).getByRole('button', { name: 'Agents' }).click();
   await expect(page.locator('[data-screen="wall"]')).toBeVisible();
 
+  // First request: "show me Review over the last 30 days" (ui_open).
   const open = { target: 'autopilot', node: 'review', range: '30d' };
-  const change = { command: 'settings.update', input: { patch: { agents: { verification: { maxRounds: 2 } } } } };
-  await invoke('orchestrator.send', {
-    text: `Show me Review, then send work back at most twice. [fake-scenario:oide-invoke]\nfake-ui-open: ${JSON.stringify(open)}\nfake-invoke: ${JSON.stringify(change)}`,
-    source: 'text',
-  });
+  await invoke('orchestrator.send', { text: `Show me Review over 30 days. [fake-scenario:oide-invoke]
+fake-ui-open: ${JSON.stringify(open)}`, source: 'text' });
 
-  // ui_open: the Autopilot screen with Review selected, over 30 days.
+  // The Autopilot screen with Review selected, over 30 days.
   await expect(page.locator('[data-screen="autopilot"]')).toBeVisible({ timeout: 60_000 });
   const inspector = page.getByRole('complementary', { name: 'Inspector' });
   await expect(inspector.getByRole('heading', { name: 'Review', exact: true })).toBeVisible();
   await expect(page.getByRole('radiogroup', { name: 'Time range' }).getByRole('radio', { name: '30 days' })).toHaveAttribute('aria-checked', 'true');
+  // The turn ends: the drive banner goes.
+  await expect(page.getByTestId('drive-banner')).toBeHidden({ timeout: 30_000 });
+
+  // Second request: "send work back at most twice" (settings.update, in drive mode).
+  const change = { command: 'settings.update', input: { patch: { agents: { verification: { maxRounds: 2 } } } } };
+  await invoke('orchestrator.send', { text: `Send work back at most twice. [fake-scenario:oide-invoke]
+fake-invoke: ${JSON.stringify(change)}`, source: 'text' });
 
   // Drive mode, before the change: the window goes to the send-back edge, and the countdown asks (it is kept as it was).
   await expect(inspector.getByRole('heading', { name: 'Checks sends back to Build' })).toBeVisible({ timeout: 30_000 });
