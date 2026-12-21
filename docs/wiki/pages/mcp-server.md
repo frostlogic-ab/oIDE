@@ -79,6 +79,14 @@ writes too (`videoExportOf`). `VideoExportBackend { artifactOf(agentId) → arti
 {ok, reason?, note?}) → {saved: true, take, path} | {saved: false} }` is passed as `videoExport`; main wires
 `artifactOf` from the supervisor's spec, and `finish` comes with the video export service.
 
+**A research agent** (`AgentSpec.purpose: 'research'`, ADR 0056, [research](research.md)) is offered
+`permission_prompt`, `set_title`, `artifacts_list`, `artifacts_read`, `artifacts_write` and `board_read`, nothing
+else. Its `submit_for_review`, `artifacts_create`, `board_update`, `agents_start`, `agents_list`, `propose_card`,
+`capture_page`, `artifact_capture`, `peers`, `message_agent`, retrieval and `video_export_finish` calls are refused on
+the call, before any backend sees them ("You research and write only your research record…", `RESEARCH_REFUSED`).
+`ResearchBackend { isResearch(agentId) → boolean }` is passed as `research`; without it no agent is a research agent.
+Main's `mcpArtifacts` still lets it write only its own record.
+
 `AgentsBackend { canStart(agentId); check(ctx, StartAgentRequest) → StartApproval {title, mode}; release(ctx, request, 'denied' | 'abandoned'); start(ctx, request, approved?) → StartedAgentInfo & {linkedCard?}; list(ctx) → StartedAgentInfo[] }`
 is main's `AgentStarterService` (agents starting agents, [ADR 0027](../../adr/0027-agents-start-agents.md)); the
 rules it applies are in [agent-supervisor](agent-supervisor.md#agents-started-by-agents).

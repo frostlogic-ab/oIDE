@@ -348,6 +348,15 @@ recorded stop), `supervisor-background.test.ts` (Codex replay), `codex/driver.te
 the oIDE contract, and `ownArtifactWrite` (its `mcp__oide__artifacts_write` calls on its own artifact are
 allowed without a prompt in acceptEdits / auto / bypass).
 
+A research agent (`AgentSpec.purpose: 'research'`, ADR 0056, [research](research.md#the-launch-and-its-rules)):
+`spawn` refuses it without `artifactId`, outside `workIn: 'artifact-folder'`, with `boardPlan`, `boardTriage` or
+`reviewOf`, with more than one attempt, on another CLI than Claude Code, and in Bypass (next to the video-export
+check); `setMode` refuses Bypass for it, as for a planning agent. `researchWebRead(rec, request)`, next to
+`ownArtifactWrite`, answers its WebSearch and WebFetch asks (its own or a subagent's) Allow without reaching the
+person while its mode is Edit automatically or Auto; Manual and Plan ask. Nothing is added to `--allowedTools`, so
+a switch to Manual asks again from the next call. `ownArtifactWrite` lets its record writes through in those modes,
+as for any artifact agent.
+
 ## Agent-named titles
 
 Spawn's title is only the start of the goal (`titleFromGoal`), so Spawn sets `AgentSpec.autoTitle`. While it is
