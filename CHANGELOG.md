@@ -10,6 +10,34 @@ Conventional Commit titles of merged pull requests, in the release pull request 
 `main`. Do not add entries by hand; give your pull request a good title instead. The pipeline is
 described in [docs/wiki/pages/release-pipeline.md](docs/wiki/pages/release-pipeline.md).
 
+## [1.10.0](https://github.com/frostlogic-ab/oIDE/compare/v1.9.0...v1.10.0) (2026-12-21)
+
+
+### Added
+
+* **agent-core:** planning agents may hand reading to built-in subagents ([00b6dbf](https://github.com/frostlogic-ab/oIDE/commit/00b6dbf051ba3f01a9e188012aacee89ab213e56))
+* **agent-core:** tell every artifact agent it may delegate research to subagents, and that the lead writes the artifact ([36bd539](https://github.com/frostlogic-ab/oIDE/commit/36bd53918bb08f4b5a54f46a5353431f3ca04017))
+* **agent-core:** ToolUseOrigins tells a subagent's tool call from the lead's ([a635e84](https://github.com/frostlogic-ab/oIDE/commit/a635e848fe67a213de9f25de4cc5e4ad142f1936))
+* **autopilot:** Autopilot screen in the rail, the line drawn as a graph ([22725ce](https://github.com/frostlogic-ab/oIDE/commit/22725ce0746a3d3d68960006f75c56deb48ca23f))
+* **autopilot:** serve past Autopilot runs per line stage (autopilot.runs) ([5c77232](https://github.com/frostlogic-ab/oIDE/commit/5c77232856f0a38f7f70438e012f64b91cf94a86))
+* **flow:** record which gate step sent the work back (sent_back flow event) ([37f906b](https://github.com/frostlogic-ab/oIDE/commit/37f906bff6912eadcbd0b954a42d0b6e42cfdba0))
+* main refuses a board_update made by a planning agent's subagent ([d003735](https://github.com/frostlogic-ab/oIDE/commit/d0037356f728340054222d040d40dd37066bbc9c))
+* **orchestrator:** ADR 0056, the orchestrator agent kind, its contract and settings schema ([709c9b8](https://github.com/frostlogic-ab/oIDE/commit/709c9b845ea95f772fcb404ab2613d8222972a81))
+* **protocol:** define the Autopilot line as a graph model ([fbf9bb6](https://github.com/frostlogic-ab/oIDE/commit/fbf9bb6f6feb3fd98899e37fb1c50263bd8122a7))
+* **protocol:** research mode contract, ADR 0056 and wiki ([0926b62](https://github.com/frostlogic-ab/oIDE/commit/0926b6292173c1a81ed08e15d4e7c6ff00d42360))
+* **store,protocol:** Autopilot triage record on an approval, boardTriage spec, triage setting and hold reason ([0575ced](https://github.com/frostlogic-ab/oIDE/commit/0575ced08afc58942f0aa38142411cd50ccd251a))
+
+
+### Fixed
+
+* **artifacts:** artifact agents keep the project's model strategy when the panel picks a lead ([ac75f88](https://github.com/frostlogic-ab/oIDE/commit/ac75f881f504f4aebd17d596238418b3fee72205))
+* **artifacts:** new-agent composer puts its tools on a row under the prompt ([ccb5e1b](https://github.com/frostlogic-ab/oIDE/commit/ccb5e1b3ed5245132fc3d4447dfc2b4adf1aab10))
+* **autopilot:** edges in a token Tailwind emits; ?screen=autopilot for dev screenshots ([303a827](https://github.com/frostlogic-ab/oIDE/commit/303a827ae9b8902c8d69e256e64423d6a1cd1fac))
+* **autopilot:** LineAgent takes a partial spec (tests typecheck) ([dd7147e](https://github.com/frostlogic-ab/oIDE/commit/dd7147eab163e20d1583172be696d893ea9e846c))
+* **orchestrator:** countdown for a boardApply batch that approves a card ([bd11e9f](https://github.com/frostlogic-ab/oIDE/commit/bd11e9fdcb10a64b5c78f0bd7cc18a3b2140497f))
+* **spannercg:** make the PATH lookup testable on Linux and macOS ([c740ab2](https://github.com/frostlogic-ab/oIDE/commit/c740ab2f4f61689f2cf6fb23b06d6675dc74664d))
+* **voice:** push-to-talk keys no longer throw on real KeyboardEvents ([130b312](https://github.com/frostlogic-ab/oIDE/commit/130b31247cd4678f356dd17b2d1eb0281f1efac0))
+
 ## [1.9.0](https://github.com/frostlogic-ab/oIDE/compare/v1.8.0...v1.9.0) (2026-12-15)
 
 
