@@ -36,6 +36,7 @@ import { OrchestratorConfirmAnswerInput } from './orchestrator-approvals.js';
 import { UiOpenRequest } from './ui-open.js';
 // Voice in (ADR 0060). Its own line, so the lists above merge cleanly.
 import { VoiceAudioInput, VoiceCloseInput, VoiceEvent, VoiceOpenInput, VoiceOpenOutput, VoiceStatus, VoiceTapInput } from './voice-in.js';
+import { VoiceOutEvent, VoiceOutPlayedInput, VoiceOutStatus } from './voice-out.js';
 import { ProjectScript } from './scripts.js';
 import {
   LspAt,
@@ -1702,6 +1703,19 @@ export const Commands = {
   'voice.tap': cmd(VoiceTapInput, Ok),
   /** End a session: what was heard is transcribed and sent, unless `cancel`. */
   'voice.close': cmd(VoiceCloseInput, Ok),
+  // Voice out (ADR 0061, wiki voice-out.md): the orchestrator speaks with Kokoro on this computer. Desktop only.
+  /** The Kokoro model (installed, its size, a download under way) and whether a line is being spoken. */
+  'voiceOut.status': cmd(Void, VoiceOutStatus),
+  /** Download the Kokoro model (once; progress on `voiceOut.event`). */
+  'voiceOut.downloadModel': cmd(Void, VoiceOutStatus),
+  /** Stop a download under way; the partial files are removed. */
+  'voiceOut.cancelDownload': cmd(Void, VoiceOutStatus),
+  /** The window finished (or stopped) playing a spoken line. */
+  'voiceOut.played': cmd(VoiceOutPlayedInput, Ok),
+  /** Stop speaking now (the turn goes on). */
+  'voiceOut.stop': cmd(Void, Ok),
+  /** Stop speaking and interrupt the orchestrator's running turn (Esc twice, or its Stop button). */
+  'orchestrator.interrupt': cmd(z.object({ by: z.enum(['esc', 'button']) }).strict(), Ok),
   /**
    * The approval pill (voice approvals): Cancel (or Esc) denies the countdown `id`, Now lets it go ahead at once.
    * Only the exact open countdown id is accepted (`not_found` otherwise).
@@ -1802,6 +1816,8 @@ export const Events = {
   'ui.open': UiOpenRequest,
   /** Voice in (ADR 0060): session state, partial and final transcripts, voice activity and the model download. */
   'voice.event': VoiceEvent,
+  /** Voice out (ADR 0061): spoken audio, stop, the "heard you" earcon and the Kokoro model download. To the window used last. */
+  'voiceOut.event': VoiceOutEvent,
 } as const;
 
 export type EventName = keyof typeof Events;

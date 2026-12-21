@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { ClaudeCliDriver, Supervisor, type DriverStartOptions, type EventSink, type SettingsProvider, type WorktreeProvider } from '@oide/agent-core';
 import { OideMcpServer } from '@oide/mcp-server';
 import { CliInfo, Settings, type AgentEvent, type AgentSpecInput, type AgentSummary, type OrchestratorEvent } from '@oide/protocol';
-import { ORCHESTRATOR_HELLO, OrchestratorService, toolLine } from './orchestrator.js';
+import { ORCHESTRATOR_HELLO, OrchestratorService, toolLine, type OrchestratorDeps } from './orchestrator.js';
 
 const FAKE_CLAUDE = fileURLToPath(new URL('../../../../../tools/fake-claude/bin/fake-claude.mjs', import.meta.url));
 const fakeCli = CliInfo.parse({ found: true, path: FAKE_CLAUDE, version: '2.1.325', inTestedRange: true, features: {} });
@@ -32,7 +32,7 @@ afterEach(async () => {
  * Main's orchestrator service on a real Supervisor, driving fake-claude through oIDE's MCP server (the permission
  * prompts). Worktrees: the orchestrator gets an empty scratch folder, builders a temp folder, as main's provider does.
  */
-async function harness(opts: { maxRunning?: number; restore?: Array<{ spec: AgentSpecInput; summary: AgentSummary }> } = {}) {
+async function harness(opts: { maxRunning?: number; restore?: Array<{ spec: AgentSpecInput; summary: AgentSummary }>; voice?: OrchestratorDeps['voice'] } = {}) {
   const settings = Settings.parse({
     claude: { defaultMode: 'default', allowBypass: false },
     models: {},
@@ -82,6 +82,7 @@ async function harness(opts: { maxRunning?: number; restore?: Array<{ spec: Agen
     emit: (e) => void pushed.push(e),
     track: (name, props) => void tracked.push([name, props]),
     restartDelayMs: 0,
+    ...(opts.voice ? { voice: opts.voice } : {}),
   });
   sup.on('summary', (s) => svc.onSummary(s));
   sup.on('event', (e) => svc.onEvent(e));
@@ -190,6 +191,69 @@ describe('OrchestratorService with fake-claude (ADR 0059)', { timeout: 20_000 },
     await h.idle();
     expect(h.mcp.pendingRequests(orch.id)).toEqual([]);
     expect(h.userTexts(orch.id)).toEqual(['[fake-scenario:permission] Run the tests.']);
+  });
+
+  /** Voice out (ADR 0061), recorded: what main asks it to speak, ack and stop. */
+  const recordVoice = () => {
+    const calls: Array<[string, string?]> = [];
+    const voice: NonNullable<OrchestratorDeps['voice']> = {
+      reply: async (text) => void calls.push(['reply', text]),
+      ack: () => void calls.push(['ack']),
+      stop: (reason) => (calls.push(['stop', reason]), true),
+      prewarm: async () => undefined,
+    };
+    return { voice, calls, of: (kind: string) => calls.filter(([k]) => k === kind) };
+  };
+
+  it('speaks the final reply of each turn the person asked for (never its hello), and acks a voice request', async () => {
+    const v = recordVoice();
+    const h = await harness({ voice: v.voice });
+    await h.svc.start();
+    await h.idle();
+    // oIDE's hello turn is not spoken.
+    expect(v.of('reply')).toEqual([]);
+    await h.svc.send('Hello.', 'voice');
+    await waitFor(() => v.of('reply').length === 1, 'the spoken reply');
+    expect(v.of('reply')[0]![1]).toContain('You said: Hello.');
+    expect(v.of('ack')).toHaveLength(1);
+    // A typed request is answered aloud too, with no earcon.
+    await h.idle();
+    await h.svc.send('Open the board.', 'text');
+    await waitFor(() => v.of('reply').length === 2, 'the second spoken reply');
+    expect(v.of('ack')).toHaveLength(1);
+  });
+
+  it('"stop" stops the speech as well as the running turn', async () => {
+    const v = recordVoice();
+    const h = await harness({ voice: v.voice });
+    await h.svc.send('[fake-scenario:permission] Run the tests.', 'voice');
+    const orch = h.orchestrators()[0]!;
+    await h.statusOf(orch.id, 'needs-permission');
+    await h.svc.send('Cancel.', 'voice');
+    await h.idle();
+    expect(v.of('stop')).toEqual([['stop', 'voice']]);
+    expect(h.mcp.pendingRequests(orch.id)).toEqual([]);
+    // Said while idle, "stop" still silences it, and starts no turn.
+    await h.svc.send('stop', 'voice');
+    expect(v.of('stop')).toHaveLength(2);
+    expect(h.userTexts(orch.id)).toEqual(['[fake-scenario:permission] Run the tests.']);
+  });
+
+  it('Esc twice (interruptTurn) stops speaking and interrupts the turn; nothing of that turn is spoken', async () => {
+    const v = recordVoice();
+    const h = await harness({ voice: v.voice });
+    await h.svc.send('[fake-scenario:permission] Run the tests.', 'text');
+    const orch = h.orchestrators()[0]!;
+    await h.statusOf(orch.id, 'needs-permission');
+    await h.svc.interruptTurn('esc');
+    await h.idle();
+    expect(v.of('stop')).toEqual([['stop', 'esc']]);
+    expect(h.mcp.pendingRequests(orch.id)).toEqual([]);
+    expect(v.of('reply')).toEqual([]);
+    // Idle: it only stops speaking; no turn is started.
+    await h.svc.interruptTurn('esc');
+    expect(v.of('stop')).toHaveLength(2);
+    expect(h.userTexts(orch.id)).toHaveLength(1);
   });
 
   it('resumes the same session after an oIDE restart', async () => {
