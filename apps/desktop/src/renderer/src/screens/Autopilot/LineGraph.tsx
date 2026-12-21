@@ -1,24 +1,50 @@
 import { useCallback, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
-import type { LineGraph as Graph, LineGraphEdge, LineGraphNode, LineNode } from '@oide/protocol';
-import { Icon, cn } from '@oide/ui';
+import type { LineGraph as Graph, LineGraphNode, LineNode } from '@oide/protocol';
+import { Icon, Tooltip, cn } from '@oide/ui';
 import { GATE_ROW, LINE_ICONS, LINE_LAYOUT, LOOP_BACK, edgeSentence, flowOrder, laneRoom, routeEdges, stepNode, type Box } from './graph';
+import { nodeStatText, timeFill, type DrawnEdge, type LineStats, type LiveMarker } from './runs';
 
 /** Space between the main column and the side column: room for the edges that go around an off stage and turn across. */
 const SIDE_GAP = 96;
 /** Space between rows: room for an arrow. */
 const ROW_GAP = 36;
 
-/** What a node says to a screen reader: its title, who runs it, its chips, and whether it is off. */
-export function nodeLabel(n: LineGraphNode): string {
-  return [n.title, `run by ${n.runBy}`, ...n.chips, ...(n.off ? ['off'] : [])].join(', ');
+/** Live markers drawn on a stage at most; the rest are counted ("+3"). */
+const MAX_MARKERS = 5;
+
+/** What a node says to a screen reader: its title, who runs it, its chips, whether it is off, and its past runs. */
+export function nodeLabel(n: LineGraphNode, stat?: string): string {
+  return [n.title, `run by ${n.runBy}`, ...n.chips, ...(n.off ? ['off'] : []), ...(stat ? [stat] : [])].join(', ');
 }
 
 /**
  * The line drawn top to bottom: one `<button>` per stage, in flow order, laid out by CSS grid (the gate's stages in a
  * group box), and one SVG overlay with the edges, routed from the buttons' measured boxes (ResizeObserver). Arrow keys
  * move along the flow; Enter or a click selects a stage. A list only screen readers see names every edge.
+ *
+ * With past runs (`stats`), each stage says how many runs reached it and their median time, filled with the accent
+ * as strongly as its share of the time; each edge carries its count, and edges no run took are thin. `live` puts a
+ * marker for each agent at work on its stage; a click opens it.
  */
-export function LineGraph({ graph, selected, onSelect }: { graph: Graph; selected: LineNode | undefined; onSelect: (node: LineNode) => void }) {
+export function LineGraph({
+  graph,
+  edges,
+  selected,
+  onSelect,
+  stats,
+  live,
+  onOpenAgent,
+}: {
+  graph: Graph;
+  /** The edges to draw (the graph's, with past runs' counts); the graph's own when absent. */
+  edges?: readonly DrawnEdge[];
+  selected: LineNode | undefined;
+  onSelect: (node: LineNode) => void;
+  stats?: LineStats | undefined;
+  live?: Partial<Record<LineNode, LiveMarker[]>>;
+  onOpenAgent?: (agentId: string) => void;
+}) {
+  const drawnEdges: readonly DrawnEdge[] = edges ?? graph.edges;
   // A marker id from useId has characters url(#…) may not take.
   const uid = `line-${useId().replace(/[^a-zA-Z0-9_-]/g, '')}`;
   const canvas = useRef<HTMLDivElement | null>(null);
@@ -52,7 +78,8 @@ export function LineGraph({ graph, selected, onSelect }: { graph: Graph; selecte
     return () => ro.disconnect();
   }, [measure, graph]);
 
-  const routed = useMemo(() => routeEdges(graph.edges, boxes), [graph.edges, boxes]);
+  const routed = useMemo(() => routeEdges(drawnEdges, boxes), [drawnEdges, boxes]);
+  const maxShare = useMemo(() => Math.max(0, ...Object.values(stats?.nodes ?? {}).map((s) => s.share)), [stats]);
 
   const onKeyDown = (e: KeyboardEvent<HTMLButtonElement>, id: LineNode) => {
     const next = stepNode(order, id, e.key);
@@ -65,32 +92,47 @@ export function LineGraph({ graph, selected, onSelect }: { graph: Graph; selecte
     const n = byId.get(id);
     if (!n) return null;
     const isSelected = selected === id;
+    const s = stats?.nodes[id];
+    const stat = stats ? nodeStatText(id, s) : undefined;
+    const fill = !isSelected && !n.off && s ? timeFill(s.share, maxShare) : undefined;
+    const markers = live?.[id] ?? [];
+    const shown = markers.slice(0, MAX_MARKERS);
+    const more = markers.length - shown.length;
     return (
-      <button
+      <div
         key={id}
-        type="button"
-        ref={(el) => {
-          if (el) buttons.current.set(id, el);
-          else buttons.current.delete(id);
-        }}
-        data-node={id}
-        aria-label={nodeLabel(n)}
-        aria-current={isSelected ? 'true' : undefined}
-        onClick={() => onSelect(id)}
-        onKeyDown={(e) => onKeyDown(e, id)}
+        className="relative z-[2] min-w-0"
         style={place ? { gridRow: place.row, gridColumn: place.col, alignSelf: place.side ? 'center' : undefined } : undefined}
-        className={cn(
-          'relative z-[2] w-full min-w-0 text-left flex flex-col gap-1 px-3 py-2.5 rounded-[10px] border cursor-pointer font-[inherit] box-border',
-          n.off ? 'border-dashed bg-ground text-ink-3' : 'bg-card text-ink',
-          isSelected ? 'border-accent bg-selected' : n.off ? 'border-line-3 hover:border-line-hover' : 'border-line-2 hover:border-line-3',
-        )}
       >
-        <span className="flex items-center gap-2 min-w-0">
-          <Icon name={LINE_ICONS[id]} size={15} className={n.off ? 'text-ink-4' : isSelected ? 'text-accent' : 'text-ink-3'} />
-          <span className={cn('font-semibold text-[13px] truncate', n.off ? 'text-ink-3' : 'text-ink')}>{n.title}</span>
-          {n.off && <span className="ml-auto shrink-0 text-[10.5px] font-semibold tracking-[0.06em] uppercase text-ink-3">Off</span>}
-        </span>
-        <span className="text-[12px] text-ink-3 truncate">{n.runBy}</span>
+        <button
+          type="button"
+          ref={(el) => {
+            if (el) buttons.current.set(id, el);
+            else buttons.current.delete(id);
+          }}
+          data-node={id}
+          aria-label={nodeLabel(n, stat)}
+          aria-current={isSelected ? 'true' : undefined}
+          onClick={() => onSelect(id)}
+          onKeyDown={(e) => onKeyDown(e, id)}
+          style={fill ? { backgroundColor: fill } : undefined}
+          className={cn(
+            'relative w-full min-w-0 text-left flex flex-col gap-1 px-3 py-2.5 rounded-[10px] border cursor-pointer font-[inherit] box-border',
+            n.off ? 'border-dashed bg-ground text-ink-3' : 'bg-card text-ink',
+            isSelected ? 'border-accent bg-selected' : n.off ? 'border-line-3 hover:border-line-hover' : 'border-line-2 hover:border-line-3',
+          )}
+        >
+          <span className="flex items-center gap-2 min-w-0" style={markers.length ? { paddingRight: (shown.length + (more ? 1.6 : 0)) * 16 } : undefined}>
+            <Icon name={LINE_ICONS[id]} size={15} className={n.off ? 'text-ink-4' : isSelected ? 'text-accent' : 'text-ink-3'} />
+            <span className={cn('font-semibold text-[13px] truncate', n.off ? 'text-ink-3' : 'text-ink')}>{n.title}</span>
+            {n.off && <span className="ml-auto shrink-0 text-[10.5px] font-semibold tracking-[0.06em] uppercase text-ink-3">Off</span>}
+          </span>
+          <span className="text-[12px] text-ink-3 truncate">{n.runBy}</span>
+          {stat && (
+            <span data-stat={id} className="text-[12px] text-ink-2 tabular-nums truncate">
+              {stat}
+            </span>
+          )}
         {n.chips.length > 0 && (
           <span className="flex flex-wrap gap-1 mt-0.5">
             {n.chips.map((c) => (
@@ -100,14 +142,41 @@ export function LineGraph({ graph, selected, onSelect }: { graph: Graph; selecte
             ))}
           </span>
         )}
-      </button>
+        </button>
+        {markers.length > 0 && (
+          <ul aria-label={`Agents in ${n.title}`} data-markers={id} className="absolute top-2 right-2 m-0 p-0 list-none flex items-center gap-0">
+            {shown.map((m) => (
+              <li key={m.agentId} className="flex">
+                <Tooltip content={`${m.title} · ${m.status}`} placement="top-end" portal>
+                  <button
+                    type="button"
+                    aria-label={`${m.title}, ${m.status}`}
+                    data-agent={m.agentId}
+                    onClick={() => onOpenAgent?.(m.agentId)}
+                    className="w-4 h-4 grid place-items-center rounded-full bg-transparent border-0 p-0 cursor-pointer hover:bg-selected focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"
+                  >
+                    <span aria-hidden="true" className="block w-2 h-2 rounded-full" style={{ background: m.color, boxShadow: '0 0 0 2px var(--color-card)' }} />
+                  </button>
+                </Tooltip>
+              </li>
+            ))}
+            {more > 0 && (
+              <li className="text-[11px] text-ink-3 pl-0.5 tabular-nums" aria-label={`${more} more`}>
+                +{more}
+              </li>
+            )}
+          </ul>
+        )}
+      </div>
     );
   };
 
   const main = (id: LineNode) => block(id, { row: LINE_LAYOUT[id].row, col: 2 });
   const side = (id: LineNode) => block(id, { row: LINE_LAYOUT[id].row, col: 4, side: true });
-  const touches = (e: LineGraphEdge) => selected !== undefined && (e.from === selected || e.to === selected);
-  const lane = laneRoom(graph.edges);
+  const touches = (e: DrawnEdge) => selected !== undefined && (e.from === selected || e.to === selected);
+  const lane = laneRoom(drawnEdges);
+  /** With past runs: taken edges a little heavier, edges no run took thin. */
+  const width = (e: DrawnEdge) => (touches(e) ? 1.7 : 1.4) + (stats ? ((e.n ?? 0) > 0 ? 0.4 : -0.6) : 0);
 
   return (
     <div className="flex-1 min-h-0 overflow-auto">
@@ -139,7 +208,8 @@ export function LineGraph({ graph, selected, onSelect }: { graph: Graph; selecte
                 d={d}
                 fill="none"
                 stroke={`var(--color-${colour})`}
-                strokeWidth={touches(edge) ? 1.7 : 1.4}
+                strokeWidth={width(edge)}
+                strokeOpacity={stats && !edge.n ? 0.7 : undefined}
                 strokeDasharray={LOOP_BACK.has(edge.kind) ? '5 4' : undefined}
                 strokeLinejoin="round"
                 markerEnd={`url(#${uid}-arrow-${colour})`}
@@ -148,7 +218,20 @@ export function LineGraph({ graph, selected, onSelect }: { graph: Graph; selecte
           })}
           {routed.map(({ edge, label }) =>
             label ? (
-              <text key={`${edge.id}-label`} x={label.x} y={label.y} transform={`rotate(-90 ${label.x} ${label.y})`} textAnchor="middle" fontSize={11} fill="var(--color-ink-3)">
+              <text
+                key={`${edge.id}-label`}
+                data-edge-label={edge.id}
+                x={label.x}
+                y={label.y}
+                transform={label.rotate ? `rotate(-90 ${label.x} ${label.y})` : undefined}
+                textAnchor={label.anchor ?? 'middle'}
+                fontSize={11}
+                fill={edge.count ? 'var(--color-ink-2)' : 'var(--color-ink-3)'}
+                stroke="var(--color-ground)"
+                strokeWidth={3}
+                paintOrder="stroke"
+                style={{ fontVariantNumeric: 'tabular-nums' }}
+              >
                 {label.text}
               </text>
             ) : null,
@@ -175,8 +258,11 @@ export function LineGraph({ graph, selected, onSelect }: { graph: Graph; selecte
 
       <h2 className="sr-only">How work moves along the line</h2>
       <ul className="sr-only" aria-label="Edges">
-        {graph.edges.map((e) => (
-          <li key={e.id}>{edgeSentence(e, nodes)}</li>
+        {drawnEdges.map((e) => (
+          <li key={e.id} data-edge={e.id}>
+            {edgeSentence(e, nodes)}
+            {e.count ? `: ${e.count}` : stats ? ': not taken' : ''}
+          </li>
         ))}
       </ul>
     </div>

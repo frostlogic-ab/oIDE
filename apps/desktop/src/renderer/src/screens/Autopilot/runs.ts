@@ -1,0 +1,177 @@
+/**
+ * Past runs and live agents on the Autopilot line (wiki screen-autopilot.md › Past runs, Live agents): the
+ * `autopilot.runs` answer turned into what each node and edge says, and the live agents placed on their stages.
+ * Pure: no store, no DOM.
+ */
+import { LINE_EDGES, LINE_NODES, NEEDS_YOU, lineNodeOf, type AgentSummary, type AutopilotRuns, type LineGraph, type LineGraphEdge, type LineNode, type UsageRange } from '@oide/protocol';
+import { agentStatusMeta, statusColors } from '@oide/ui';
+import { flowDuration, plural } from '../../lib/format';
+import { isNeedsYou, isReview, isRunning } from '../../stores/agents';
+
+/** Entered, never stayed in: they show only their count. */
+export const LINE_MILESTONES: ReadonlySet<LineNode> = new Set(['approved', 'verified', 'shipped', 'closed']);
+
+/** The loop for gate rounds recorded before the step that sent them back was: one lane from the gate to Build. */
+export const UNRECORDED_EDGE = 'gate-build';
+
+export const RANGE_OPTIONS: Array<{ value: UsageRange; label: string }> = [
+  { value: '7d', label: '7 days' },
+  { value: '30d', label: '30 days' },
+  { value: '1y', label: 'Year' },
+];
+
+/** "the last 7 days", for the empty state and the inspector. */
+export const RANGE_PHRASE: Record<UsageRange, string> = { '7d': 'the last 7 days', '30d': 'the last 30 days', '1y': 'the last year' };
+
+export interface NodeStat {
+  runs: number;
+  medianMs?: number;
+  p90Ms?: number;
+  /** Time all listed runs spent in it. */
+  totalMs: number;
+  /** Its share of the lead time of the listed runs (0..1). */
+  share: number;
+}
+
+export interface LineStats {
+  /** Runs in the range (every outcome). */
+  total: number;
+  nodes: Partial<Record<LineNode, NodeStat>>;
+  /** Edge id → times taken; `UNRECORDED_EDGE` for rounds whose step was not recorded. */
+  edges: Record<string, number>;
+  outcomes: AutopilotRuns['outcomes'];
+}
+
+/** Per stage and edge, from the answer. Times and shares come from the listed runs (at most `LINE_RUNS_LIMIT`). */
+export function lineStats(data: AutopilotRuns): LineStats {
+  const totals = new Map<LineNode, number>();
+  let lead = 0;
+  let unrecorded = 0;
+  for (const r of data.runs) {
+    for (const [n, ms] of Object.entries(r.msByNode) as Array<[LineNode, number]>) {
+      totals.set(n, (totals.get(n) ?? 0) + ms);
+      lead += ms;
+    }
+    unrecorded += r.sentBack.unknown;
+  }
+  const nodes: LineStats['nodes'] = {};
+  for (const n of LINE_NODES) {
+    const s = data.nodes[n];
+    if (!s) continue;
+    const totalMs = totals.get(n) ?? 0;
+    nodes[n] = { ...s, totalMs, share: lead > 0 ? totalMs / lead : 0 };
+  }
+  const edges: Record<string, number> = {};
+  for (const e of data.edges) edges[e.id] = e.n;
+  if (unrecorded > 0) edges[UNRECORDED_EDGE] = unrecorded;
+  const o = data.outcomes;
+  return { total: o.merged + o.discarded + o.archived + o.open, nodes, edges, outcomes: o };
+}
+
+/** "12 runs · median 14m"; a milestone, or a stage nobody stayed in, only "12 runs". Undefined: no run reached it. */
+export function nodeStatText(id: LineNode, s: NodeStat | undefined): string | undefined {
+  if (!s || s.runs === 0) return undefined;
+  const runs = plural(s.runs, 'run');
+  return LINE_MILESTONES.has(id) || s.medianMs === undefined ? runs : `${runs} · median ${flowDuration(s.medianMs)}`;
+}
+
+/** What an edge says it was taken: "Sent back · 7", "Handed to you · 2", "4 runs". */
+export function edgeCountText(edge: Pick<LineGraphEdge, 'id' | 'kind'>, n: number): string {
+  if (edge.id === UNRECORDED_EDGE) return `Sent back (step not recorded) · ${n}`;
+  switch (edge.kind) {
+    case 'flow':
+      return plural(n, 'run');
+    case 'send_back':
+      return `Sent back · ${n}`;
+    case 'hand_over':
+      return `Handed to you · ${n}`;
+    case 'feedback':
+      return `Your feedback · ${n}`;
+    case 'retry':
+      return `Retried · ${n}`;
+    case 'close':
+      return `Closed · ${n}`;
+  }
+}
+
+/** An edge as drawn: with past runs, how often it was taken (`n`, 0 for none) and its count text. */
+export interface DrawnEdge extends LineGraphEdge {
+  n?: number;
+  count?: string;
+}
+
+/**
+ * The graph's edges with the range's counts. The gate's rounds whose step was not recorded get their own loop from
+ * the gate to Build. Without stats the edges stay as the settings make them.
+ */
+export function edgesWithRuns(graph: LineGraph, stats: LineStats | undefined): DrawnEdge[] {
+  if (!stats) return graph.edges;
+  const out: DrawnEdge[] = graph.edges.map((e) => {
+    const n = stats.edges[e.id] ?? 0;
+    return { ...e, n, ...(n > 0 ? { count: edgeCountText(e, n) } : {}) };
+  });
+  // Edges runs took that the settings no longer draw (the reviewer turned off since, say) stay, so no count is lost.
+  for (const e of LINE_EDGES) {
+    const n = stats.edges[e.id] ?? 0;
+    if (n > 0 && !graph.edges.some((g) => g.id === e.id)) out.push({ ...e, n, count: edgeCountText(e, n) });
+  }
+  const unrecorded = stats.edges[UNRECORDED_EDGE];
+  if (unrecorded) {
+    out.push({ id: UNRECORDED_EDGE, from: 'checks', to: 'build', kind: 'send_back', n: unrecorded, count: edgeCountText({ id: UNRECORDED_EDGE, kind: 'send_back' }, unrecorded) });
+  }
+  return out;
+}
+
+/** The loops that leave a stage, with how often each was taken in the range (taken ones only). */
+export function loopsFrom(node: LineNode, edges: readonly DrawnEdge[]): Array<{ id: string; text: string }> {
+  return edges.filter((e) => e.from === node && e.kind !== 'flow' && (e.n ?? 0) > 0).map((e) => ({ id: e.id, text: e.count! }));
+}
+
+/** "4 merged · 1 discarded · 0 archived without a merge · 1 still open". */
+export function outcomesText(o: AutopilotRuns['outcomes']): string {
+  return `${o.merged} merged · ${o.discarded} discarded · ${o.archived} archived without a merge · ${o.open} still open`;
+}
+
+/** "42%", "<1%". */
+export function shareText(share: number): string {
+  const p = share * 100;
+  return p > 0 && p < 1 ? '<1%' : `${Math.round(p)}%`;
+}
+
+/**
+ * The accent fill that marks where time goes: strength follows the node's share relative to the largest share, so
+ * the bottleneck stands out. Quiet (at most 22% accent over the card); never a status colour.
+ */
+export function timeFill(share: number, maxShare: number): string | undefined {
+  if (share <= 0 || maxShare <= 0) return undefined;
+  const pct = Math.round(4 + 18 * Math.min(1, share / maxShare));
+  return `color-mix(in srgb, var(--color-accent) ${pct}%, var(--color-card))`;
+}
+
+export interface LiveMarker {
+  agentId: string;
+  title: string;
+  /** "Running", "Needs permission", "Ready for review", "Error". */
+  status: string;
+  color: string;
+}
+
+/** A live agent's status as the marker shows it: running green, needs you amber, review blue, error red. */
+export function liveStatus(a: AgentSummary): { status: string; color: string } {
+  if (a.status === 'error') return { status: 'Error', color: statusColors.bad };
+  if (isNeedsYou(a)) return { status: NEEDS_YOU.has(a.status) ? agentStatusMeta(a.status).label : 'Needs you', color: statusColors.warn };
+  if (isReview(a)) return { status: 'Ready for review', color: statusColors.review };
+  if (isRunning(a)) return { status: a.verification?.state === 'checking' ? 'Checking' : a.verification?.state === 'reviewing' ? 'Being reviewed' : 'Running', color: statusColors.ok };
+  return { status: agentStatusMeta(a.status).label, color: statusColors.dim };
+}
+
+/** The live agents on each stage (`lineNodeOf`), in the order given. */
+export function liveByNode(agents: readonly AgentSummary[]): Partial<Record<LineNode, LiveMarker[]>> {
+  const out: Partial<Record<LineNode, LiveMarker[]>> = {};
+  for (const a of agents) {
+    const node = lineNodeOf(a);
+    if (!node) continue;
+    (out[node] ??= []).push({ agentId: a.id, title: a.title, ...liveStatus(a) });
+  }
+  return out;
+}

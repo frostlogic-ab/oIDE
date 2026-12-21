@@ -2,17 +2,61 @@
  * Autopilot (wiki screen-autopilot.md): the line an approved card goes through to a merge, drawn as blocks and
  * arrows from `lineGraph(settings, { projectId })`, for the window's project scope. It reads the live settings
  * store, so a change made in Settings (or another window) redraws it at once; nothing new is stored. The selected
- * stage and the inspector's tab live in the route.
+ * stage, the inspector's tab, the past runs' range and who started them live in the route.
+ *
+ * Past runs (`autopilot.runs`) put counts and times on the stages and edges; they load again on a change of range,
+ * project or starter, on `autopilot.changed` and when an agent is archived, the previous numbers staying, dimmed,
+ * meanwhile. Live agents (the agents store, `lineNodeOf`) show as markers on their stage.
  */
 import { useEffect, useMemo, useState } from 'react';
-import { lineGraph, type LineNode } from '@oide/protocol';
-import { invokeOr } from '../../lib/bridge';
+import { lineGraph, type AutopilotRuns, type LineNode, type UsageRange } from '@oide/protocol';
+import { Button, SegmentedControl, Spinner, cn } from '@oide/ui';
+import { invokeOr, ipcErrorMessage, oide } from '../../lib/bridge';
+import { useAgents } from '../../stores/agents';
 import { useProjects } from '../../stores/projects';
-import { useRouter, type ScreenParams } from '../../stores/router';
+import { navigate, useRouter, type ScreenParams } from '../../stores/router';
 import { useScope } from '../../stores/scope';
 import { useSettings } from '../../stores/settings';
 import { Inspector, type InspectorTab } from './Inspector';
 import { LineGraph } from './LineGraph';
+import { RANGE_OPTIONS, RANGE_PHRASE, edgesWithRuns, lineStats, liveByNode, loopsFrom, outcomesText } from './runs';
+
+type StartedBy = 'autopilot' | 'any';
+const STARTERS: Array<{ value: StartedBy; label: string }> = [
+  { value: 'autopilot', label: 'Autopilot' },
+  { value: 'any', label: 'Anyone' },
+];
+
+/**
+ * `autopilot.runs` for the range, project and starter; again on `autopilot.changed` and when an agent is archived.
+ * While a load runs the previous answer stays (`stale`), so the line keeps its numbers, dimmed.
+ */
+function useLineRuns(range: UsageRange, projectId: string | undefined, startedBy: StartedBy, enabled: boolean) {
+  const [state, setState] = useState<{ data?: AutopilotRuns; key?: string; loading: boolean; error?: string }>({ loading: enabled });
+  const [tick, setTick] = useState(0);
+  const key = `${range}|${projectId ?? ''}|${startedBy}`;
+
+  useEffect(() => {
+    const again = () => setTick((t) => t + 1);
+    const offs = [oide.on('autopilot.changed', again), oide.on('agents.archived', again)];
+    return () => offs.forEach((off) => off());
+  }, []);
+
+  useEffect(() => {
+    if (!enabled) return;
+    let live = true;
+    setState((s) => ({ ...s, loading: true }));
+    oide
+      .invoke('autopilot.runs', { range, startedBy, ...(projectId ? { projectId } : {}) })
+      .then((data) => live && setState({ data, key, loading: false }))
+      .catch((err: unknown) => live && setState((s) => ({ ...s, loading: false, error: ipcErrorMessage(err) })));
+    return () => {
+      live = false;
+    };
+  }, [range, projectId, startedBy, key, enabled, tick]);
+
+  return { ...state, stale: state.loading || (state.data !== undefined && state.key !== key) };
+}
 
 /** How many checks the project declares and how many paths need a person, for the Checks and Needs you chips. */
 function useLineCounts(projectId: string | undefined, trusted: boolean) {
@@ -53,19 +97,39 @@ const NO_PARAMS: ScreenParams['autopilot'] = {};
 export default function AutopilotScreen() {
   const params = useRouter((s): ScreenParams['autopilot'] => (s.route.screen === 'autopilot' ? s.route.params : NO_PARAMS));
   const replace = useRouter((s) => s.replace);
+  const range: UsageRange = params.range ?? '7d';
+  const startedBy: StartedBy = params.by ?? 'autopilot';
+  const noProjects = useProjects((s) => s.loaded && s.list.length === 0);
   const settings = useSettings((s) => s.settings);
   const scope = useScope((s) => s.scope);
   const project = useProjects((s) => (scope === 'all' ? undefined : s.list.find((p) => p.id === scope)));
   const projectId = scope === 'all' ? undefined : scope;
   const { checksCount, humanPathsCount } = useLineCounts(projectId, project?.trusted === true);
+  const runs = useLineRuns(range, projectId, startedBy, !noProjects);
+  const stats = useMemo(() => (runs.data ? lineStats(runs.data) : undefined), [runs.data]);
+
+  // Live agents on their stages: the scope's branch agents at work now. They move as the store changes.
+  const byId = useAgents((s) => s.byId);
+  const order = useAgents((s) => s.order);
+  const live = useMemo(() => liveByNode(order.flatMap((id) => (byId[id] && (scope === 'all' || byId[id].projectId === scope) ? [byId[id]] : []))), [byId, order, scope]);
 
   const graph = useMemo(() => (settings ? lineGraph(settings, { projectId, checksCount, humanPathsCount }) : null), [settings, projectId, checksCount, humanPathsCount]);
+  const edges = useMemo(() => (graph ? edgesWithRuns(graph, stats) : []), [graph, stats]);
   const selected = graph?.nodes.find((n) => n.id === params.node);
   const tab: InspectorTab = params.tab ?? 'overview';
 
   // The selection and tab replace the route: Back leaves the screen rather than stepping through stages.
-  const go = (next: ScreenParams['autopilot']) => replace('autopilot', next);
+  const scoped = { ...(params.range ? { range: params.range } : {}), ...(params.by ? { by: params.by } : {}) };
+  const go = (next: ScreenParams['autopilot']) => replace('autopilot', { ...scoped, ...next });
   const select = (node: LineNode | undefined) => go({ ...(node ? { node } : {}), ...(params.tab ? { tab: params.tab } : {}) });
+  // The range and starter push the route, so Back restores the one before.
+  const view = (next: { range?: UsageRange; by?: StartedBy }) => {
+    const r = next.range ?? range;
+    const b = next.by ?? startedBy;
+    navigate('autopilot', { ...(params.node ? { node: params.node } : {}), ...(params.tab ? { tab: params.tab } : {}), ...(r !== '7d' ? { range: r } : {}), ...(b === 'any' ? { by: 'any' as const } : {}) });
+  };
+  const noRuns = stats !== undefined && stats.total === 0 && !runs.stale;
+  const past = selected && stats ? { stat: stats.nodes[selected.id], loops: loopsFrom(selected.id, edges), range: RANGE_PHRASE[range] } : undefined;
 
   return (
     <>
@@ -78,9 +142,52 @@ export default function AutopilotScreen() {
           <span className="text-[12.5px] text-ink-3 leading-normal">
             {projectId ? 'The line as this project’s settings make it.' : 'The line as your settings make it; landing is set per project, so pick one to see how it lands.'}
           </span>
+          {!noProjects && (
+            <div className="flex items-center gap-3 flex-wrap mt-2">
+              <SegmentedControl label="Time range" options={RANGE_OPTIONS} value={range} onChange={(r) => view({ range: r })} variant="inset" size={28} />
+              <span className="flex items-center gap-2">
+                <span className="text-[12px] text-ink-3" aria-hidden="true">
+                  Started by
+                </span>
+                <SegmentedControl label="Started by" options={STARTERS} value={startedBy} onChange={(b) => view({ by: b })} variant="inset" size={28} />
+              </span>
+              {runs.loading && runs.data && <Spinner size={14} label="Updating" />}
+            </div>
+          )}
+          {runs.error && (
+            <p className="m-0 mt-1 text-[12.5px] text-bad" role="alert">
+              Couldn’t load past runs: {runs.error}
+            </p>
+          )}
+          {stats && stats.total > 0 && (
+            <p className={cn('m-0 mt-1 text-[12.5px] text-ink-2 tabular-nums transition-opacity', runs.stale && 'opacity-60')} data-testid="line-outcomes">
+              {outcomesText(stats.outcomes)}
+            </p>
+          )}
+          {noRuns && (
+            <div className="mt-2 flex items-center gap-3 flex-wrap" role="status">
+              <span className="text-[12.5px] text-ink-2">
+                No {startedBy === 'autopilot' ? 'Autopilot ' : ''}runs in {RANGE_PHRASE[range]}
+              </span>
+              {startedBy === 'autopilot' && (
+                <Button size={28} variant="secondary" onClick={() => navigate('artifacts', {})}>
+                  Switch Autopilot on for a board…
+                </Button>
+              )}
+            </div>
+          )}
         </div>
-        {graph ? (
-          <LineGraph graph={graph} selected={selected?.id} onSelect={(n) => select(n)} />
+        {noProjects ? (
+          <div className="px-6 py-6 flex flex-col items-start gap-3" role="status">
+            <p className="m-0 text-[13px] text-ink-2">Open a project to see its line</p>
+            <Button size={28} variant="secondary" onClick={() => void useProjects.getState().open()}>
+              Open a project…
+            </Button>
+          </div>
+        ) : graph ? (
+          <div className={cn('flex-1 min-h-0 flex flex-col transition-opacity', runs.stale && runs.data && 'opacity-60')} aria-busy={runs.stale}>
+            <LineGraph graph={graph} edges={edges} selected={selected?.id} onSelect={(n) => select(n)} stats={stats} live={live} onOpenAgent={(agentId) => navigate('focus', { agentId })} />
+          </div>
         ) : (
           <p className="m-0 px-6 text-[12.5px] text-ink-3" role="status">
             Loading the line…
@@ -91,6 +198,7 @@ export default function AutopilotScreen() {
         node={selected}
         tab={tab}
         projectId={projectId}
+        past={past}
         onTab={(t) => go({ ...(params.node ? { node: params.node } : {}), ...(t === 'overview' ? {} : { tab: t }) })}
         onClear={() => select(undefined)}
       />
