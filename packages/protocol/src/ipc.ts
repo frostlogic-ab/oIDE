@@ -1073,10 +1073,12 @@ export const Commands = {
   /**
    * The Approve button: the user approves a card in the queue column as it is now (refused unless the
    * card is in the queue). `seen` is the `cardContentHash` of the card as the user read it: `conflict`
-   * when it changed since. Sends `artifacts.changed` with `change: 'approval'`.
+   * when it changed since. Sends `artifacts.changed` with `change: 'approval'`. `ready` (Approve as it is, ADR 0057):
+   * on a card triage sent back to the person, the person approves it as it is and gives it the verdict `ready`, so
+   * Autopilot may start it without another triage round.
    */
   'artifacts.boardApprove': cmd(
-    z.object({ id: Id, cardId: z.string().min(1).max(64), seen: ContentHash }),
+    z.object({ id: Id, cardId: z.string().min(1).max(64), seen: ContentHash, ready: z.literal(true).optional() }),
     z.object({ at: z.number() }),
   ),
   /**
@@ -1098,6 +1100,11 @@ export const Commands = {
    * Then Autopilot evaluates. The user's path only.
    */
   'autopilot.checkMain': cmd(z.object({ boardId: Id }), z.object({ status: AutopilotStatus, outcome: MainCheckOutcome })),
+  /**
+   * Triage again (autopilot.md › Triage before dispatch): the board's triage stopped (`triageProblem`); forget the
+   * problem and its 10 minute wait and evaluate now. The user's path only: no MCP tool or extension API reaches it.
+   */
+  'autopilot.triageAgain': cmd(z.object({ boardId: Id }), AutopilotStatus),
   /**
    * Past runs on the Autopilot line (autopilot.md › Past runs) over `range` (local calendar days, as Usage): per stage
    * how many runs reached it and how long they stayed, how often each edge was taken, and the runs newest first

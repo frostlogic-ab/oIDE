@@ -22,6 +22,8 @@ export function registerAutopilotHandlers(router: IpcRouter, s: Services, _ctx: 
   router.register('autopilot.setEnabled', ({ boardId, enabled }) => wrap(s.autopilot.setEnabled(boardId, enabled)));
   router.register('autopilot.pause', ({ paused }) => wrap(s.autopilot.setPaused(paused)));
   router.register('autopilot.checkMain', ({ boardId }) => wrap(s.autopilot.checkMain(boardId)));
+  // Triage again: the person's answer to a triage problem (ADR 0057); evaluates at once, never in a loop.
+  router.register('autopilot.triageAgain', ({ boardId }) => wrap(s.autopilot.triageAgain(boardId)));
   // Past runs on the line (autopilot.md › Past runs): read from the local store, titles to this window only.
   router.register('autopilot.runs', (input) => autopilotRuns(s.store, input));
 }
