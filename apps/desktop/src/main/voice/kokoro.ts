@@ -25,7 +25,11 @@ export interface Synthesizer {
 
 interface OfflineTts {
   sampleRate: number;
-  generateAsync(req: { text: string; sid: number; speed: number }): Promise<{ samples: Float32Array; sampleRate: number }>;
+  /**
+   * `enableExternalBuffer: false` is required: by default the engine returns its samples in an external buffer, which
+   * Electron's V8 memory cage forbids. It then fails every line with only "TTS settlement failed" (plain Node is fine).
+   */
+  generateAsync(req: { text: string; sid: number; speed: number; enableExternalBuffer: false }): Promise<{ samples: Float32Array; sampleRate: number }>;
 }
 interface SherpaTtsModule {
   OfflineTts: { createAsync(config: unknown): Promise<OfflineTts> };
@@ -61,7 +65,7 @@ export async function loadKokoro(paths: KokoroPaths, accent: LexiconAccent, thre
   });
   return {
     async synthesize(text, speaker, speed) {
-      const out = await tts.generateAsync({ text, sid: speaker, speed });
+      const out = await tts.generateAsync({ text, sid: speaker, speed, enableExternalBuffer: false });
       return { samples: out.samples, sampleRate: out.sampleRate || tts.sampleRate };
     },
   };
