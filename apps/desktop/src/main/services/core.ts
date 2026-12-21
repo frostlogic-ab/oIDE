@@ -30,6 +30,7 @@ import { CardChangeService } from './card-changes.js';
 import { ArtifactAgentService } from './artifact-agent.js';
 import { agentFileBytes, ArtifactRetrievalService } from './artifact-retrieval.js';
 import { ArtifactVideoExportService } from './artifact-video-export.js';
+import { ResearchService } from './research.js';
 import { AgyCliService, CliService, CodexCliService } from './cli.js';
 import { AccountsService } from './accounts.js';
 import { ExtensionsService } from './extensions.js';
@@ -116,6 +117,8 @@ export interface Services {
   artifactAgents: ArtifactAgentService;
   /** Export a design as a video made by an agent on the Wall (ADR 0052). */
   videoExport: ArtifactVideoExportService;
+  /** Research with an agent (ADR 0056): a research record and its research agent (`artifacts.startResearch`). */
+  research: ResearchService;
   /** Agents starting agents through `mcp__oide__agents_start` (ADR 0027). */
   agentStarter: AgentStarterService;
   /** Cards follow their agents: main moves a linked card to in progress, in review and done (kanban-boards.md). */
@@ -808,6 +811,8 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
         return svc.finish(c.agentId, id, result);
       },
     },
+    // Research agents (ADR 0056): from the spec's purpose; the server refuses them cards, other artifacts and agents.
+    research: { isResearch: (agentId) => late.agents?.supervisor.spec(agentId)?.purpose === 'research' },
     ...(capture.available
       ? {
           capture: {
@@ -1284,6 +1289,8 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
       spawn: (spec) => agents.spawn(spec, { artifactAgent: true, boardTriage: true }),
       send: (agentId, text) => agents.send(agentId, { kind: 'text', text }),
     },
+    // A research record's conversations are research agents (ADR 0056).
+    research: { spawn: (spec) => agents.spawn(spec, { artifactAgent: true, research: true }) },
     repo: {
       projectPath: (id) => projects.get(id)?.path,
       dirOf: (id) => artifacts.dirOf(id),
@@ -1300,6 +1307,22 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
       lock: (id, fn) => artifacts.whileLocked(id, fn),
       changed: (projectId) => git.changed(projectId),
     },
+  });
+  // Research with an agent (ADR 0056): the only path that creates a research record and starts its first agent.
+  const research = new ResearchService({
+    project: (id) => projects.get(id),
+    metaOf: (id) => artifacts.metaOf(id),
+    folders: {
+      exists: (id) => !!store.artifactFolders.get(id),
+      folderOf: (id) => store.artifactFolders.folderOf(id),
+      place: (id, folderId) => store.artifactFolders.place([id], folderId),
+    },
+    create: (input) => artifacts.create(input),
+    delete: (id) => artifacts.delete(id),
+    defaults: (projectId) => agentDefaults(projectId),
+    spawn: (spec) => agents.spawn(spec, { artifactAgent: true, research: true }),
+    track: (name, props) => void ctx.telemetry?.service.track(name, props),
+    log: (m, err) => ctx.log.warn(`[research] ${m}`, err),
   });
   late.artifactAgents = artifactAgents;
   const agentStarter = new AgentStarterService({
@@ -2494,6 +2517,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     retrieval,
     artifactAgents,
     videoExport,
+    research,
     agentStarter,
     boardFollow,
     cardChanges,

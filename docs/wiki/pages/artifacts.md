@@ -116,7 +116,11 @@ counts as the default (ADR 0051, above).
 main forwards it as the `artifacts.changed` event (`{ id, change, version, author }`, plus `change: 'used'`
 for MCP uses), so an open editor can say "Updated by <agent>" without a refetch.
 
-- `create({ title, kind, projectId?, location='app-data', content? }, author='user')` → version 1, one file.
+- `create({ title, kind, projectId?, location='app-data', content?, research? }, author='user')` → version 1, one file.
+  `research` (`ResearchInfo`: `question`, `from?`) marks a doc as a research record ([research](research.md),
+  ADR 0056): a doc only (`invalid_input`, reason `wrong_kind`, otherwise), written to `artifact.json` and kept
+  through save, `writeFiles`, rename, move, restore and `rescan`, as `designRules` is. Main sets it
+  (`artifacts.startResearch`); `createForAgent` never passes it, so an agent cannot make a research record.
 - `createLinked({ url, title?, kind?, projectId?, location? })` → version 0, `importedFrom` = the link
   (`importLinkUrl`: `classifyDesignLink`, refused with `bad_link`), kind `design` unless given; the title is
   "Imported from claude.ai" (or "Imported from Figma") unless given. Records `autoTitle` / `autoKind` for what the user left empty.
@@ -287,6 +291,9 @@ retrieval first), `import` (pasted content or one picked file), `uses`, `readVer
 (`draft?`), `previewDraft` (live preview of unsaved edits, see Preview below), and
 (ADR 0014):
 
+- `startResearch { projectId, question, … } → { meta, agent }` ([research](research.md), ADR 0056,
+  `services/research.ts`): creates a research record and starts its research agent; the record is deleted when the
+  agent cannot start.
 - `importLink { url, title?, kind?, projectId, location }`: a Figma link with another kind than design is
   refused (`invalid_input`, reason `wrong_kind`). `classifyDesignLink` first (`invalid_input`,
   reason `bad_link`, nothing created), the project must exist, `createLinked`, then `retrieval.start(…,
@@ -297,7 +304,9 @@ retrieval first), `import` (pasted content or one picked file), `uses`, `readVer
   `needs_project`; `busy` while retrieving; `invalid_input` (`needs_link`) without a claude.ai or Figma
   link. Also fixes old `brokenImport` artifacts.
 - `startAgent { id, projectId?, text, attachments?, context?, mode?, model? } → AgentSummary` (ADR 0017,
-  `services/artifact-agent.ts`): the artifact's agent, with `text` as its first message. It runs under
+  `services/artifact-agent.ts`): the artifact's agent, with `text` as its first message. On a research record
+  (`meta.research`) every conversation is a research agent (`purpose: 'research'`, Claude Code only, the mode
+  capped at Auto: [research](research.md)). It runs under
   the artifact's own project, else `projectId`, else `needs_project`. It starts alongside the artifact's
   live conversations; `busy` when there are already `MAX_LIVE_ARTIFACT_CONVERSATIONS` (3, protocol) of them
   (main's message names the cap and one to end) or the artifact is being retrieved. Mode and strategy default to what Spawn uses for the project. Its
