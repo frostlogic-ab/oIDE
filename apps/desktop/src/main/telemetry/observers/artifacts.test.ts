@@ -72,6 +72,22 @@ describe('artifacts', () => {
     expect(JSON.stringify(events)).not.toMatch(/Secret|acme/);
   });
 
+  it('research_handoff counts a research record handed over from its buttons, never the record or the brief', () => {
+    const { o, events } = make();
+    o.command('artifacts.create', { title: 'Secret design', kind: 'design', projectId: 'acme', location: 'repo', from: 'research' }, { kind: 'design', location: 'repo' });
+    o.command('artifacts.create', { title: 'Secret spec', kind: 'doc', location: 'app-data', from: 'research' }, { kind: 'doc', location: 'app-data' });
+    o.command('artifacts.planBoard', { id: 'b1', goal: 'Secret goal', context: [{ kind: 'artifact', id: 'art-secret' }], source: 'research' }, { id: 'a1' });
+    o.command('artifacts.planBoard', { id: 'b1', goal: 'Secret goal', source: 'design' }, { id: 'a2' });
+    expect(events).toEqual([
+      { name: 'artifact_created', props: { kind: 'design', location: 'repo', from: 'research' } },
+      { name: 'research_handoff', props: { to: 'design', via: 'button', outcome: 'started' } },
+      { name: 'artifact_created', props: { kind: 'doc', location: 'app_data', from: 'research' } },
+      { name: 'research_handoff', props: { to: 'doc', via: 'button', outcome: 'started' } },
+      { name: 'research_handoff', props: { to: 'cards', via: 'button', outcome: 'started' } },
+    ]);
+    expect(JSON.stringify(events)).not.toMatch(/Secret|acme|art-secret/);
+  });
+
   it('board_changed and board_card_approved count what changed and how cards were approved, never titles or ids', () => {
     const { o, events } = make();
     o.command('artifacts.boardApply', { id: 'b1', ops: [{ op: 'move_card', cardId: 'c_secret', column: 'Approved' }] }, { approved: ['c_secret'] });

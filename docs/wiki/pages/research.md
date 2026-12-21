@@ -150,6 +150,13 @@ Only its record. No cards, no other artifact, no files of the project, no commit
 The person starts it with the record's buttons, or the research agent does when asked, with oIDE asking the person
 first. The buttons and the tool share the texts above.
 
+**The record's buttons** ([screen-artifacts › Research hand-over](screen-artifacts.md#research-hand-over),
+`Research/handoff.tsx`): **Plan cards…** (the board's Plan with an agent dialog, the board the research was started on
+preselected), **Create design…** and **Write doc…** (a title, where it lives and, for a doc, its Type; the new
+artifact is filed in the record's folder and opens on its Agent panel). In the open view's header, its More actions
+and the details pane, on research records only. Unsaved edits are saved first ("Save and …"); while the research agent
+is on a turn or the record is still its skeleton, the dialogs say so without blocking.
+
 ## The dialog (Research with an agent…)
 
 `apps/desktop/src/renderer/src/screens/Artifacts/Research/ResearchDialog.tsx`, built like Plan with an agent…
@@ -226,12 +233,21 @@ The store keeps `research` in `artifact.json` through save, `writeFiles`, rename
 
 `research_started` (`source`, `depth`, count buckets for `context`, `urls` and `images`, `mode`, `model` family,
 `from`: board, design, doc or none) and `research_handoff` (`to`: cards, design or doc; `via`: button or agent;
-`outcome`: started, declined or refused) ([telemetry](telemetry.md)). Never the question, a title, a URL, a query or
+`outcome`: started, declined or refused) ([telemetry](telemetry.md)). The buttons' hand-overs are observed in main
+(`via: 'button'`, `outcome: 'started'`) from `artifacts.planBoard { source: 'research' }` and `artifacts.create
+{ from: 'research' }`. Never the question, a title, a URL, a query or
 a source. The research subagents add no event of their own: `agent_finished` already buckets how many subagents a
 run used; whether a research run delegates can be read from it once main starts research agents.
 
 ## Tests
 
+`apps/desktop/src/renderer/src/screens/Artifacts/Research/handoff.test.tsx`: Plan cards… opens the plan dialog with
+the record chip, the research goal and the `from` board preselected (else the most recently changed), and Start sends
+`source: 'research'` and opens the board; Create design… creates with `from: 'research'` in the record's folder, then
+starts the agent with the record in `context` and the design brief; Write doc… sends the brief of the chosen type;
+the still-empty and still-writing lines; unsaved edits save first and a failed save opens nothing; off with a newer
+version to settle or a kept draft; the reasons without a project or a board, and New board; nothing on a plain doc
+or a design. `main/telemetry/observers/artifacts.test.ts`: `research_handoff` from the buttons.
 `apps/desktop/src/main/services/research.test.ts`: the checks refuse before anything is created; the record's title,
 skeleton, marker and folder; a failed spawn deletes it; Bypass becomes Auto; a picked model replaces only the lead.
 `test/integration/research.test.ts` (fake-claude): the record and an agent with the research contract whose first
