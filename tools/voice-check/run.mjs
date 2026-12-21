@@ -21,6 +21,8 @@ import { pathToFileURL } from 'node:url';
 
 const DESKTOP = resolve(import.meta.dirname, '..', '..', 'apps', 'desktop');
 const SPEC = 'e2e/voice-engine.spec.ts';
+/** Resolves packages as the desktop app does. */
+const desktopRequire = createRequire(join(DESKTOP, 'package.json'));
 
 /** Why a Playwright JSON report does not prove that the voice spoke, or undefined when it does. */
 export function reportProblem(report) {
@@ -54,7 +56,7 @@ export async function badFiles(dir, files) {
 /** Downloads what is missing in `dir`, checks every file and returns the model's folder. */
 async function fetchModel(dir) {
   // The app's TypeScript source, loaded through the desktop app's own Vite.
-  const { createServer } = await import(pathToFileURL(createRequire(join(DESKTOP, 'package.json')).resolve('vite')).href);
+  const { createServer } = await import(pathToFileURL(desktopRequire.resolve('vite')).href);
   const vite = await createServer({
     root: DESKTOP,
     configFile: false,
@@ -80,7 +82,9 @@ async function fetchModel(dir) {
 }
 
 function runSpec(modelDir, reportFile) {
-  const cli = createRequire(join(DESKTOP, 'package.json')).resolve('@playwright/test/cli');
+  // On a fresh install this downloads the Electron binary; otherwise the download eats into the app's launch timeout.
+  desktopRequire('electron');
+  const cli = desktopRequire.resolve('@playwright/test/cli');
   // No retries: a voice that speaks only on the second try is a failure here.
   const r = spawnSync(process.execPath, [cli, 'test', SPEC, '--retries=0', '--reporter=list,json'], {
     cwd: DESKTOP,
