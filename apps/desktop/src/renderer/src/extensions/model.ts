@@ -196,6 +196,33 @@ export function deployTargetsFor(
     );
 }
 
+// ------------------------------------------------------------------- project menu commands
+
+export interface ProjectMenuCommandRef {
+  extension: string;
+  commandId: string;
+  title: string;
+}
+
+/**
+ * Commands extensions put on a project's right-click menu (`contributes.menus`, `context: 'project'`):
+ * only extensions on for that project, each joined with its `contributes.commands` title.
+ */
+export function projectMenuCommandsFor(
+  installed: readonly InstalledExtension[],
+  projectId: string,
+): ProjectMenuCommandRef[] {
+  return installed
+    .filter((e) => isOnFor(e, projectId))
+    .flatMap((e) => {
+      const { commands, menus = [] } = e.manifest.oide.contributes;
+      return menus.flatMap((m) => {
+        const c = m.context === 'project' ? commands.find((x) => x.id === m.command) : undefined;
+        return c ? [{ extension: e.name, commandId: c.id, title: c.title }] : [];
+      });
+    });
+}
+
 /** Short text for a deploy target's result (`{ message }`, `{ url }` or a string). */
 export function deployResultText(title: string, result: unknown): { text: string; url?: string } {
   if (typeof result === 'string' && result.trim()) return { text: result.trim().slice(0, 300) };

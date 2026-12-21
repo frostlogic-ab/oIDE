@@ -84,6 +84,12 @@ export const APP_EVENTS = {
       'Do people turn built-in extensions on or off, especially the ones that ship off (spannercg), and for every project or one? (Built-ins only.)',
     props: z.object({ extension: MarketplaceExtensionId, enabled: z.boolean(), scope: z.enum(['global', 'project']) }),
   }),
+  extension_project_command_run: def({
+    from: 'main',
+    question:
+      'Do people use extension commands on the project right-click menu (contributes.menus), and do they work? (Never which extension or command.)',
+    props: z.object({ builtin: z.boolean(), outcome: z.enum(['ok', 'error']) }),
+  }),
   setting_changed: def({
     from: 'main',
     question: 'Which settings do people change? (The key only, never the value.)',

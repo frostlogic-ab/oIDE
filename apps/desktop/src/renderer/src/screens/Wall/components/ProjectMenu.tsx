@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { Project, SyncState } from '@oide/protocol';
 import { Button, Dialog, TextField, type ContextMenuEntry } from '@oide/ui';
+import { deployResultText, type ProjectMenuCommandRef } from '../../../extensions/model';
 import { ipcErrorMessage, oide } from '../../../lib/bridge';
 import { useAgents } from '../../../stores/agents';
 import { useProjects } from '../../../stores/projects';
@@ -35,9 +36,15 @@ const agentIdsOf = (projectId: string) => {
 /**
  * The project's right-click menu (Projects sidebar): new agent, git (Fetch, Pull, Commit…, Push, Source
  * control), the folder (terminal, reveal, copy path) and Remove / Remove & delete. Git items read the
- * sync state from the background `git.sync`; Commit is off while nothing is uncommitted.
+ * sync state from the background `git.sync`; Commit is off while nothing is uncommitted. Commands extensions
+ * put on this menu (`contributes.menus`, from `projectMenuCommandsFor`) follow under their own separator.
  */
-export function projectMenuItems(project: Project, sync: SyncState | undefined, open: (d: ProjectDialog) => void): ContextMenuEntry[] {
+export function projectMenuItems(
+  project: Project,
+  sync: SyncState | undefined,
+  open: (d: ProjectDialog) => void,
+  extensionCommands: readonly ProjectMenuCommandRef[] = [],
+): ContextMenuEntry[] {
   const dirty = sync?.dirtyFiles.length ?? 0;
   const behind = sync?.behind ?? 0;
   const ahead = sync?.ahead ?? 0;
@@ -101,6 +108,16 @@ export function projectMenuItems(project: Project, sync: SyncState | undefined, 
           .then(() => toast('Path copied', 'info'))
           .catch(() => toast("Couldn't copy the path", 'error')),
     },
+    ...(extensionCommands.length
+      ? [
+          { id: 'sep-extensions', separator: true } as const,
+          ...extensionCommands.map((c) => ({
+            id: `ext:${c.extension}:${c.commandId}`,
+            label: c.title,
+            onSelect: () => void runProjectCommand(project, c),
+          })),
+        ]
+      : []),
     { id: 'sep-remove', separator: true },
     {
       id: 'remove',
@@ -122,6 +139,28 @@ export function projectMenuItems(project: Project, sync: SyncState | undefined, 
       onSelect: () => open({ kind: 'delete', project }),
     },
   ];
+}
+
+/** Run an extension's project-menu command in its host code; main supplies the project's path. Toasts the result. */
+async function runProjectCommand(project: Project, c: ProjectMenuCommandRef): Promise<void> {
+  try {
+    const result = await oide.invoke('extensions.runProjectCommand', { commandId: c.commandId, projectId: project.id });
+    const { text, url } = deployResultText(c.title, result);
+    toast(
+      text,
+      'success',
+      url
+        ? {
+            action: {
+              label: 'Open',
+              run: () => void oide.invoke('shell.openExternal', { url }).catch((err: unknown) => toast(`Could not open ${url}: ${ipcErrorMessage(err)}`, 'error')),
+            },
+          }
+        : undefined,
+    );
+  } catch (err) {
+    toast(`${c.title} failed: ${ipcErrorMessage(err)}`, 'error');
+  }
 }
 
 async function removeProject(project: Project): Promise<boolean> {

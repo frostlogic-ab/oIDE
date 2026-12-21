@@ -18,6 +18,8 @@ import { useGit, useSyncStates } from '../../SourceControl/gitStore';
 import { runSync } from '../../SourceControl/actions';
 import { CommitDialog } from '../../SourceControl/CommitDialog';
 import { DeleteProjectDialog, RemoveProjectDialog, projectMenuItems, type ProjectDialog } from './ProjectMenu';
+import { projectMenuCommandsFor } from '../../../extensions/model';
+import { useExtensions } from '../../../extensions/store';
 
 /** Opens the New project dialog (open a folder, clone a repository, or create one). */
 export function openProject(): void {
@@ -123,7 +125,7 @@ function ProjectGroup({ project, selected, first, onDialog }: { project: Project
         </button>
         <PullButton project={project} />
       </div>
-      {menu.open && menu.menu(projectMenuItems(project, useGit.getState().byProject[project.id]?.sync, onDialog), `Actions for ${project.name}`)}
+      {menu.open && menu.menu(projectMenuItems(project, useGit.getState().byProject[project.id]?.sync, onDialog, projectMenuCommandsFor(useExtensions.getState().installed, project.id)), `Actions for ${project.name}`)}
       {ids.map((id) => (
         <SidebarAgent key={id} agentId={id} />
       ))}

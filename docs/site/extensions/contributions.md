@@ -34,6 +34,34 @@ export function activate(ctx) {
 The built-in [Git extension](https://github.com/frostlogic-ab/oIDE/tree/main/extensions/git) contributes
 `git.openPullRequest` and `git.viewPullRequest`, which run `gh` in an agent's worktree.
 
+## Menus
+
+Put a command on a project's right-click menu (the Projects sidebar) so it runs *for that project*:
+
+```json
+"contributes": {
+  "commands": [{ "id": "spanner.setup", "title": "Set up spanner" }],
+  "menus": [{ "command": "spanner.setup", "context": "project" }]
+}
+```
+
+```js
+ctx.commands.register('spanner.setup', async ({ projectId, projectPath, projectName }) => {
+  // ...
+  return { message: `Set up ${projectName}`, url: 'https://example.dev/setup' };
+});
+```
+
+- `command` must be one of your `contributes.commands` ids; a manifest naming any other command is refused.
+  `context` is `project` (the only menu so far).
+- The item shows, under a separator and labelled with the command's title, only in projects where
+  your extension is on. Choosing it runs the command with one argument:
+  `{ projectId, projectPath, projectName }`. oIDE looks the path up itself after checking your
+  extension is on for that project; the window never supplies it.
+- Handlers time out after 15 seconds, like every command.
+- The result becomes a toast: a string, or `{ message, url }` (the `url` adds an Open link, https only).
+  A thrown error toasts its message.
+
 ## Settings
 
 ```json
