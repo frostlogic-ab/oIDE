@@ -57,9 +57,11 @@ export function PlanStepper() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [plan?.id, plan?.revision]);
 
+  const planId = plan?.id;
+  const currentStep = plan?.current;
   useEffect(() => {
     currentRef.current?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
-  }, [plan?.id, plan?.current]);
+  }, [planId, currentStep]);
 
   if (!plan || !plans) return null;
 
