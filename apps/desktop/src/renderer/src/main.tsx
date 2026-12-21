@@ -67,10 +67,13 @@ async function boot() {
       const range = q.get('range');
       useRouter.getState().replace('usage', range === '30d' || range === '1y' ? { range } : {});
     }
-    // `?screen=autopilot[&node=review | &edge=checks-build][&runs=1][&run=<agentId>][&through=review]` opens the
-    // Autopilot screen, with a stage or a send-back edge selected, or its Runs tab on a run or a stage (dev screenshots).
+    // `?screen=autopilot[&node=review | &edge=checks-build][&runs=1][&run=<agentId>][&through=review][&scope=<projectId>]`
+    // opens the Autopilot screen, with a stage or a send-back edge selected, or its Runs tab on a run or a stage, for
+    // one project's scope (dev screenshots).
     if (screenName === 'autopilot') {
       const { useRouter } = await import('./stores/router');
+      const scope = q.get('scope');
+      if (scope) await (await import('./stores/scope')).useScope.getState().setScope(scope as import('@oide/protocol').Scope);
       const { LineNode } = await import('@oide/protocol');
       const node = LineNode.safeParse(q.get('node'));
       const edge = q.get('edge');
