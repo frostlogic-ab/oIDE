@@ -1,6 +1,7 @@
 name: CI re-run (no runner)
 
-# Re-runs CI jobs on main that GitHub never gave a runner. Now and then no hosted macOS (arm64) runner
+# Re-runs CI jobs on main that GitHub never gave a runner (CI runs on main only when started by hand:
+# ci.yml has no push trigger). Now and then no hosted macOS (arm64) runner
 # takes a job: after about 15 minutes it ends "cancelled" (or "abandoned") with no steps and the
 # annotation "The job was not acquired by Runner of type hosted even after multiple attempts". That
 # says nothing about the code but turns `CI ok` red and leaves the commit without a macOS result.

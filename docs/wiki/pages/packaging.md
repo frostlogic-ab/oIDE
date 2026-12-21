@@ -152,10 +152,11 @@ header Update button ([desktop-shell](desktop-shell.md)).
 
 ## CI and release workflows
 
-- `.github/workflows/ci.yml` (push to main, every PR, manual). Node 24, pnpm from `packageManager`,
+- `.github/workflows/ci.yml` (every PR: opened, new commits, reopened; and manual; not on a push, so a
+  merge to main starts no CI run, its PR already passed). Node 24, pnpm from `packageManager`,
   `pnpm install --frozen-lockfile` in every job. What runs where:
 
-  | Job | Pull request | Push to main |
+  | Job | Pull request | Manual run |
   |---|---|---|
   | `changes` | classifies the PR's files (GitHub API) into code / docs site / docs only | everything counts as code |
   | `checks` (ubuntu) | `typecheck`, `lint` (skipped for docs-only PRs), `wiki:lint`, `licenses:check`, `docs:build` when `docs/site/**` changed | same, no docs build (`docs.yml` builds and deploys) |
@@ -167,11 +168,11 @@ header Update button ([desktop-shell](desktop-shell.md)).
   three OSes because path handling (worktrees, junctions, `PATHEXT`, macOS `/private/var`
   realpaths) is core to oIDE and breaks per OS: the first runs on GitHub (2026-11-26) failed 5 tests
   on Linux, 11 on macOS and 10 on Windows, all of which pass on a Windows dev machine. Windows and
-  macOS e2e are the slowest jobs and run on main only. "Docs only" means every changed file is under
+  macOS e2e are the slowest jobs and run only in a manual run. "Docs only" means every changed file is under
   `docs/` or is a root `*.md`, except `docs/wiki/pages/telemetry.md` (read by
-  `test/telemetry-docs.test.ts`). A new push to a PR cancels its older run; runs on main are never
-  cancelled (one concurrency group per commit), so every commit on main gets a full result.
-  A job on main that GitHub gives no runner (hosted macOS arm64, now and then: after about 15
+  `test/telemetry-docs.test.ts`). A new push to a PR cancels its older run and starts a new one; manual
+  runs are never cancelled (one concurrency group per commit).
+  A job of a manual run on main that GitHub gives no runner (hosted macOS arm64, now and then: after about 15
   minutes it ends `cancelled` or `abandoned` with no steps and the annotation "The job was not
   acquired by Runner of type hosted even after multiple attempts") is re-run on its own: when `CI ok`
   fails on main it dispatches `ci-rerun.yml` with its run id, and
