@@ -61,7 +61,8 @@ export class TtsEngine {
     await load();
     return {
       synthesize: async (text, speaker, speed) => {
-        await load();
+        // Checked right before the request: a helper that exited meanwhile is replaced and loads the model first.
+        while (this.loadedKey !== key) await load();
         return this.request({ id: 0, type: 'synthesize', text, speaker, speed });
       },
     };

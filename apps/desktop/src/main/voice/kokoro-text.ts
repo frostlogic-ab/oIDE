@@ -97,6 +97,16 @@ export function inflectedSpellings(word: string): { s: string[]; ed: string[]; i
   return { s: [...s, `${word}'s`], ed, ing };
 }
 
+/** "waited" (from "wait"), "creating" (from "create"), "stopped" (from "stop"): a past or -ing form of a word the lexicon has. */
+function isInflection(word: string, lex: Map<string, string>): boolean {
+  const m = /^(.+?)(ed|ing)$/.exec(word);
+  if (!m) return false;
+  const stem = m[1]!;
+  const candidates = [stem, `${stem}e`, stem.endsWith('i') ? `${stem.slice(0, -1)}y` : '', /(.)\1$/.test(stem) ? stem.slice(0, -1) : ''];
+  if (m[2] === 'ed' && word.endsWith('ed')) candidates.push(word.slice(0, -1));
+  return candidates.some((c) => c.length > 1 && lex.has(c));
+}
+
 /**
  * Lexicon lines ("word p h o n e s") for every plural, possessive, past and -ing form of the lexicon's words that it
  * lacks. Only lower-case words of letters are bases; a form the lexicon already has keeps its own entry.
@@ -110,8 +120,9 @@ export function lexiconInflections(lex: Map<string, string>, accent: LexiconAcce
     if (!/^[a-z]{2,}$/.test(word) || !phonemes) continue;
     const forms = inflectedSpellings(word);
     for (const w of forms.s) add(w, sSuffix(phonemes, accent));
-    // A word that already looks inflected gets no further -ed or -ing ("opened" → "openeded").
-    if (/(?:ed|ing)$/.test(word)) continue;
+    // A word that is itself a past or -ing form of another gets no further -ed or -ing ("waited" → "waiteded"); a base
+    // that only ends that way ("need", "bring") does.
+    if (isInflection(word, lex)) continue;
     for (const w of forms.ed) add(w, edSuffix(phonemes, accent));
     for (const w of forms.ing) add(w, ingSuffix(phonemes, accent));
   }

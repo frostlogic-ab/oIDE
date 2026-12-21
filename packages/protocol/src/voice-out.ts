@@ -145,7 +145,7 @@ export const VoiceOutStatus = z.object({
 export type VoiceOutStatus = z.infer<typeof VoiceOutStatus>;
 
 /** Why speech stopped: the person spoke over it, said "stop" / "cancel", pressed Esc twice or Stop. */
-export const VoiceOutStopReason = z.enum(['barge-in', 'voice', 'esc', 'button', 'off']);
+export const VoiceOutStopReason = z.enum(['barge-in', 'voice', 'esc', 'button']);
 export type VoiceOutStopReason = z.infer<typeof VoiceOutStopReason>;
 
 /** Longest audio chunk (one sentence, base64 16-bit PCM at 24 kHz): 60 s. */

@@ -1,0 +1,125 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { floatToPcm16, type VoiceOutEvent } from '@oide/protocol';
+import { VoiceOutController, useVoiceOut, type AudioOut } from './voiceOut';
+
+/** A fake Web Audio: records what plays when, and ends a sound only when the test says so. */
+function fakeAudio() {
+  const sounds: Array<{ length: number; at: number; stopped: boolean; end: () => void }> = [];
+  let earcons = 0;
+  const audio: AudioOut = {
+    currentTime: 0,
+    play(samples, sampleRate, at, onEnded) {
+      const s = { length: samples.length, at, stopped: false, end: onEnded };
+      sounds.push(s);
+      return {
+        duration: samples.length / sampleRate,
+        stop: () => {
+          s.stopped = true;
+          onEnded();
+        },
+      };
+    },
+    earcon: () => void earcons++,
+  };
+  return { audio, sounds, earcons: () => earcons };
+}
+
+const pcm = (n: number) => btoa(String.fromCharCode(...floatToPcm16(new Float32Array(n).fill(0.1))));
+const audioEvent = (id: string, n: number, last: boolean): VoiceOutEvent => ({ kind: 'audio', id, pcm: pcm(n), sampleRate: 1000, last });
+
+function setup(busy = false) {
+  const a = fakeAudio();
+  const invoke = vi.fn(async () => ({ ok: true }));
+  let now = 0;
+  const speaking: boolean[] = [];
+  const c = new VoiceOutController({
+    bridge: { invoke: invoke as never, on: () => () => undefined },
+    audio: a.audio,
+    busy: () => busy,
+    setSpeaking: (s) => speaking.push(s),
+    now: () => now,
+  });
+  return { c, ...a, invoke, speaking, at: (t: number) => (now = t) };
+}
+
+beforeEach(() => useVoiceOut.setState({ speaking: false, model: null, needsModel: false, error: null }));
+
+describe('VoiceOutController (the window plays what main says)', () => {
+  it('plays sentences back to back in the order they come, and reports each line once it has played', () => {
+    const t = setup();
+    t.c.handle(audioEvent('s1', 500, false));
+    t.c.handle(audioEvent('s1', 1000, true));
+    t.c.handle(audioEvent('s2', 250, true));
+    expect(t.sounds.map((s) => [s.length, s.at])).toEqual([
+      [500, 0],
+      [1000, 0.5],
+      [250, 1.5],
+    ]);
+    expect(useVoiceOut.getState().speaking).toBe(true);
+    t.sounds[0]!.end();
+    expect(t.invoke).not.toHaveBeenCalled();
+    t.sounds[1]!.end();
+    expect(t.invoke).toHaveBeenCalledWith('voiceOut.played', { id: 's1' });
+    t.sounds[2]!.end();
+    expect(t.invoke).toHaveBeenCalledWith('voiceOut.played', { id: 's2' });
+    expect(t.speaking).toEqual([true, false]);
+  });
+
+  it('stop (barge-in) silences it at once and drops every queued sentence', () => {
+    const t = setup();
+    t.c.handle(audioEvent('s1', 500, false));
+    t.c.handle(audioEvent('s1', 500, true));
+    t.c.handle({ kind: 'stop', reason: 'barge-in' });
+    expect(t.sounds.every((s) => s.stopped)).toBe(true);
+    expect(useVoiceOut.getState().speaking).toBe(false);
+    // Main dropped the line itself: no played report for it.
+    expect(t.invoke).not.toHaveBeenCalled();
+    // The next line starts now, not after what was dropped.
+    t.c.handle(audioEvent('s2', 100, true));
+    expect(t.sounds.at(-1)!.at).toBe(0);
+  });
+
+  it('Esc twice within a second while it speaks silences it and interrupts the turn', () => {
+    const t = setup();
+    t.c.handle(audioEvent('s1', 5000, true));
+    t.at(1000);
+    expect(t.c.onEscape()).toBe('armed');
+    expect(t.invoke).not.toHaveBeenCalled();
+    t.at(1900);
+    expect(t.c.onEscape()).toBe('interrupted');
+    expect(t.sounds[0]!.stopped).toBe(true);
+    expect(t.invoke).toHaveBeenCalledWith('orchestrator.interrupt', { by: 'esc' });
+  });
+
+  it('Esc twice while the turn runs (nothing spoken yet) interrupts it; too slow or idle does nothing', () => {
+    const busy = setup(true);
+    busy.at(0);
+    busy.c.onEscape();
+    busy.at(1500);
+    expect(busy.c.onEscape()).toBe('armed');
+    expect(busy.invoke).not.toHaveBeenCalled();
+    busy.at(2400);
+    expect(busy.c.onEscape()).toBe('interrupted');
+    expect(busy.invoke).toHaveBeenCalledWith('orchestrator.interrupt', { by: 'esc' });
+
+    const idle = setup(false);
+    expect(idle.c.onEscape()).toBe('none');
+    expect(idle.c.onEscape()).toBe('none');
+    expect(idle.invoke).not.toHaveBeenCalled();
+    // A held key's repeats are not a second press.
+    const held = setup(true);
+    held.c.onEscape();
+    expect(held.c.onEscape(true)).toBe('none');
+  });
+
+  it('plays the earcon on ack, and keeps the model offer for the pill', () => {
+    const t = setup();
+    t.c.handle({ kind: 'ack' });
+    expect(t.earcons()).toBe(1);
+    const status = { model: 'kokoro-v1' as const, label: 'Kokoro voice', bytes: 155_000_000, installed: false };
+    t.c.handle({ kind: 'needs-model', status });
+    expect(useVoiceOut.getState()).toMatchObject({ needsModel: true, model: status });
+    t.c.handle({ kind: 'model', status: { ...status, installed: true } });
+    expect(useVoiceOut.getState().needsModel).toBe(false);
+  });
+});

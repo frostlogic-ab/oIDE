@@ -1,0 +1,113 @@
+# Voice out: the orchestrator speaks with Kokoro
+
+The person listens to the [orchestrator](orchestrator.md) instead of reading it. It speaks with Kokoro, the voices of
+[video export](video-voices.md), on this computer: no cloud text-to-speech, no key, nothing stored or sent. Decision:
+[ADR 0061](../../adr/0061-voice-out-oide-speaks-with-kokoro-through-sherpa.md) (built on ADR 0059 Decision 9 and the
+sherpa-onnx engine of [voice in](voice-in.md), ADR 0060).
+
+Related: [orchestrator](orchestrator.md), [voice-in](voice-in.md), [video-voices](video-voices.md),
+[mcp-server](mcp-server.md), [telemetry](telemetry.md#voice-eventsvoicets), [security](security.md).
+
+## What is spoken
+
+- **`say { text }`**: the orchestrator's MCP tool (orchestrator only, pre-allowed: it only speaks) for a short progress
+  line mid-turn, at most 300 characters (`SAY_MAX`). Lines are spoken in the order they came, after any still being
+  spoken; the call returns at once with `{ spoken: true }`, or `{ spoken: false, reason }` (`no-voice`, `cloud-voice`,
+  `needs-model`, `unavailable`). Its contract tells it to use `say` for one line before a long step, never to repeat
+  its reply.
+- **The final reply of each turn**, cut to its first two sentences (`REPLY_SENTENCES`, `firstSentences`), when
+  Settings › Orchestrator › `speakReplies` is on and a `voice` is picked. The whole text stays in the panel. A turn
+  for the person (voice or typed) or for one of oIDE's notices is spoken; oIDE's hello and restart turns are not, nor
+  a turn that was interrupted, nor a `NOTHING_TO_SAY` reply.
+- **"Heard you"**: right after a voice request reaches the orchestrator (not a cancel word), the window plays a
+  two-note earcon (Web Audio, about 0.2 s), before the model answers.
+- In a cloud voice mode the realtime model speaks instead: nothing is spoken here (`cloud-voice`).
+
+## How it fits together
+
+| Piece | Where | What it does |
+| --- | --- | --- |
+| Contract | `packages/protocol/src/voice-out.ts` | `SAY_TOOL`, `SayInput`, `KOKORO_MODEL` (pinned files), `KOKORO_SPEAKER_IDS`, `voiceAccent`, `splitSentences` / `firstSentences`, `ESC_TWICE_MS` (1 s), `VoiceOutEvent`, `VoiceOutStatus`. |
+| Service | `main/voice/voice-out.ts` | `VoiceOutService`: the queue (in order), sentence-by-sentence synthesis, `stop(reason)`, `bargeIn()`, `ack()`, `played(id)`, `prewarm()`. |
+| Text | `main/voice/kokoro-text.ts` | `speakableText` (no Markdown, code, URLs or paths; numbers as words; "oIDE" and acronyms spelled) and `lexiconInflections` (below). |
+| Engine | `main/voice/kokoro.ts`, `tts-worker.ts`, `tts-engine.ts` | Kokoro through `sherpa-onnx-node`'s `OfflineTts` in its own long-lived utility process (`out/main/tts-worker.js`): loaded once per accent, stopped after 10 idle minutes; a crash fails the line and the next line starts a new helper. |
+| Model | `main/voice/tts-model.ts` | `TtsModelStore`: downloads `KOKORO_MODEL` into `<userData>/voice/tts/kokoro-v1/`, each file checked by SHA-256 and size (`fetchPinnedFile`, shared with voice in's models). |
+| Player | `renderer/src/lib/voice/voiceOut.ts` | `VoiceOutController`: plays each sentence back to back (Web Audio), `stop` silences at once, Esc twice, the earcon, `voiceOut.played` per line. |
+| Pill | `renderer/src/components/orchestrator/VoiceOutPill.tsx` | `VoiceOutHost` (mounted once in `App.tsx`, desktop only): "Speaking · Esc twice stops · Stop", the model download offer and progress, a voice error. It also sets the top bar button's speaking look. |
+
+Main sends `voiceOut.event` to the window the person used last (`emitActive`), so one window plays.
+
+## The model
+
+Kokoro-82M v1.0 (hexgrad, Apache-2.0) as sherpa-onnx's int8 export `csukuangfj/kokoro-int8-multi-lang-v1_0`
+(Apache-2.0), pinned to revision `57adb37f…`: `model.int8.onnx` (114 MB), `voices.bin` (28 MB, 54 voices),
+`tokens.txt`, `lexicon-us-en.txt` and `lexicon-gb-en.txt` (6 MB each): about 155 MB, downloaded once on the person's
+click. The catalogue voices map to the model's own `speaker2id` (`af_heart` 3, `af_bella` 2, `af_nicole` 6,
+`am_michael` 16, `am_fenrir` 14, `am_puck` 18, `bf_emma` 21, `bf_isabella` 22, `bm_george` 26, `bm_fable` 25). An
+American voice reads with the US lexicon, a British one with the GB lexicon.
+
+**Inflections.** sherpa-onnx 2.x reads English through these lexicons only (no espeak-ng) and skips a word they lack.
+They have base forms but not every inflection ("create", not "created"; "agent", not "agents"). At load the helper
+writes `oide-inflections-v1-<accent>-en.txt` once next to the model (about 600,000 entries, 20 MB, under a second):
+the plural, possessive, past and -ing forms of every base word that the lexicon lacks, with misaki's own suffix rules
+(`sSuffix`, `edSuffix`, `ingSuffix`: "created" → `k ɹ i ˈ A ɾ ᵻ d`). Load takes about 3 s with it (1.7 s without),
+once per helper. Words still unknown (new names) are skipped.
+
+Measured 2026-12-21 on a laptop CPU (2 threads): "On it." in 0.8 s; a two-sentence reply (6 s of speech) in about
+4.7 s, so the first sentence starts after about 1 s and the next is ready before it ends.
+
+## Stopping
+
+| How | What stops |
+| --- | --- |
+| **Barge-in**: voice activity in a voice session (`VoiceInService` `speechStarted`: speech in a push or toggle session, or "Hey oIDE" heard in a wake session) | Speech, at once (`stop { reason: 'barge-in' }`); the new utterance is heard as usual. |
+| A spoken **"stop"** or **"cancel"** (`isOrchestratorInterrupt`) | Speech, and the running turn (as before). Said while nothing runs, it only silences. |
+| **Esc twice** within a second (`ESC_TWICE_MS`), anywhere in the window while it works or speaks | Speech at once in the window, then `orchestrator.interrupt { by: 'esc' }`: main stops speech and interrupts the turn. The first Esc still does its usual job (it closes a dialog). In the orchestrator panel the panel counts the presses. |
+| **Stop** (the panel's, or the speaking pill's) | The panel's: speech and the turn (`orchestrator.interrupt { by: 'button' }`). The pill's: speech only (`voiceOut.stop`). |
+
+A stop drops every waiting line and the one being made; audio made after the stop is never sent.
+
+## IPC
+
+| Command / event | Input → output |
+| --- | --- |
+| `voiceOut.status` | none → `VoiceOutStatus { available, model, speaking }` |
+| `voiceOut.downloadModel` / `voiceOut.cancelDownload` | none → `VoiceOutStatus` (progress on `voiceOut.event { model }`) |
+| `voiceOut.played` | `{ id }` → ok: the window played the line to its end |
+| `voiceOut.stop` | none → ok: stop speaking (the turn goes on) |
+| `orchestrator.interrupt` | `{ by: 'esc' \| 'button' }` → ok: stop speaking and interrupt the running turn (never starts it) |
+| `voiceOut.event` (push, to the window used last) | `audio { id, pcm, sampleRate, last }` per sentence, `stop { reason }`, `ack`, `model { status }`, `needs-model { status }`, `error { message }` |
+
+Web mode: `voiceOut.status` says `available: false`; every other `voiceOut.*` and `orchestrator.interrupt` answers
+`unavailable`.
+
+## Tests
+
+- `main/voice/voice-out.test.ts`: `say` queues lines in order (a slow line does not let a later one overtake it),
+  sentence by sentence; the voice, speed and accent; barge-in stops playback (the stop goes out, waiting lines are
+  dropped, late audio is not sent); a line after a stop; a reply cut to two sentences; **`speakReplies` off speaks only
+  `say` lines**; no voice or a cloud voice; the model offer; Markdown read as speech; the earcon.
+- `main/voice/voice-in.test.ts`: barge-in end to end: a recorded WAV streamed while it speaks stops its voice, and the
+  utterance is still sent.
+- `main/services/orchestrator.test.ts` (fake CLI): the final reply of a person's turn is spoken (never the hello) and a
+  voice request is acked; "stop" stops speech and the turn; **Esc twice (`interruptTurn`) interrupts the turn**.
+- `renderer/src/lib/voice/voiceOut.test.ts`: sentences back to back and `voiceOut.played`; stop silences at once;
+  Esc twice within a second interrupts (once, not on a slow pair, a repeat or while idle); the earcon.
+- `components/frame/OrchestratorButton.test.tsx`: the panel's Stop and Esc twice send `orchestrator.interrupt`.
+- `packages/mcp-server/src/say.test.ts`: `say` is listed for the orchestrator only, passes lines in order, refuses
+  other agents and bad input. `packages/protocol/src/voice-out.test.ts`: speaker ids, pinned files, sentences.
+- `main/voice/kokoro-text.test.ts` (inflections, speakable text), `tts-engine.test.ts` (one load, a crash restarts and
+  reloads). `kokoro.test.ts` runs the real engine when `OIDE_TTS_MODEL_DIR` points at the model's files (skipped
+  otherwise: tests never download).
+- `test/video-voices.test.ts` still fails if any source imports kokoro-js, transformers.js or ONNX Runtime.
+
+## Manual checks
+
+From `pnpm dev` and a packaged build, the orchestrator on, a voice picked:
+1. Ask something by voice: the earcon plays at once; the reply's first two sentences are spoken; the panel shows all.
+   With no model yet, the pill offers the Kokoro voice (155 MB); Download, then ask again.
+2. Ask for a design: a `say` line ("Creating the design now.") plays while it works, before the reply.
+3. Hold push-to-talk while it speaks: it goes quiet at once and the new request is sent.
+4. Say "stop" while it speaks and works: both stop. Esc, Esc while it speaks: it stops, and the turn ends.
+5. Switch to a British voice and a faster pace: the next line uses them.
+6. Turn Speak replies off: replies are silent, `say` lines still speak.

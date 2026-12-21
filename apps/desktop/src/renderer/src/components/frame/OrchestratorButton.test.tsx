@@ -194,23 +194,23 @@ describe('Orchestrator panel', () => {
     expect(useRouter.getState().route).toEqual({ screen: 'artifacts', params: { artifactId: 'art-9', open: true } });
   });
 
-  it('interrupts the running turn with Stop and with Esc twice', async () => {
+  it('interrupts the running turn with Stop and with Esc twice (orchestrator.interrupt)', async () => {
     useOrchestrator.setState({ status: status('working', ORCH) });
     render(<OrchestratorPanel variant="popover" />);
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: /stop/i }));
     });
-    expect(invoke).toHaveBeenCalledWith('orchestrator.send', { text: 'stop', source: 'text' });
+    expect(invoke).toHaveBeenCalledWith('orchestrator.interrupt', { by: 'button' });
     invoke.mockClear();
     const box = screen.getByRole('textbox', { name: 'Message the orchestrator' });
     await act(async () => {
       fireEvent.keyDown(box, { key: 'Escape' });
     });
-    expect(invoke).not.toHaveBeenCalledWith('orchestrator.send', expect.anything());
+    expect(invoke).not.toHaveBeenCalledWith('orchestrator.interrupt', expect.anything());
     await act(async () => {
       fireEvent.keyDown(box, { key: 'Escape' });
     });
-    expect(invoke).toHaveBeenCalledWith('orchestrator.send', { text: 'stop', source: 'text' });
+    expect(invoke).toHaveBeenCalledWith('orchestrator.interrupt', { by: 'esc' });
   });
 
   it('shows no Stop while nothing runs', () => {

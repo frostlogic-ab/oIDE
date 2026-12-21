@@ -795,7 +795,11 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
   });
   // Voice approvals (ADR 0059 decision 8): the orchestrator's Allows go ahead only after a countdown the person can cancel.
   const confirmations = new ConfirmationService({
-    emit: (e) => ctx.emit('orchestrator.event', e),
+    emit: (e) => {
+      ctx.emit('orchestrator.event', e);
+      // Voice out (ADR 0061): the countdown's line is spoken too, so the person hears what goes ahead.
+      if (e.kind === 'confirm') void voiceOut.service.say(e.label).catch(() => undefined);
+    },
     seconds: () => settings.get().orchestrator.confirmSeconds,
     hasWindow: () => {
       const w = ctx.getWindow();
