@@ -3,13 +3,13 @@
 The person runs oIDE by talking to one agent instead of clicking through it: "Create a design for this brief". The
 orchestrator creates the artifact, asks its questions by voice, then writes the instruction into the artifact
 agent's chat. Unlike Skydive or Freefall, which drive any app's screen with mouse and keyboard, it calls oIDE
-directly and never looks at the screen. Decision: [ADR 0056](../../adr/0056-an-orchestrator-agent-the-person-talks-to.md).
+directly and never looks at the screen. Decision: [ADR 0059](../../adr/0059-an-orchestrator-agent-the-person-talks-to.md).
 Related: [constraints](constraints.md) (the cloud voice exception), [protocol](protocol.md),
 [telemetry](telemetry.md#orchestrator-eventsorchestratorts), [artifacts](artifacts.md), [video-voices](video-voices.md).
 
 Status (2026-12-21): the contract is in `@oide/protocol` (this page). The main service, its MCP tools, voice in and
 out, voice approvals, Settings › Orchestrator, the feature map and the cloud realtime voice model are later cards
-that build on it. Until the service lands, the `orchestrator.*` commands answer `not_implemented`.
+that build on it. Until the service lands, the `orchestrator.*` commands answer `unavailable` (`main/handlers/orchestrator.ts`, validated input first).
 
 ## What it is
 
@@ -37,7 +37,7 @@ that build on it. Until the service lands, the `orchestrator.*` commands answer 
 - **Local by default**: on-device speech-to-text (`sttModel`, push-to-talk `pushToTalk`, optional `wakeWord`), speech
   out with Kokoro (`voice`, the [video export voices](video-voices.md)). No audio is stored or sent.
 - **Approvals** (Freefall pattern): a countdown pill with Cancel and Now for permission Allows and for commands in
-  `CONFIRM_COMMANDS`. It goes ahead when the countdown (`confirmSeconds`, 3 to 15, default 5) ends unless the person
+  `CONFIRM_COMMANDS` (not defined yet: the voice approvals card creates it). It goes ahead when the countdown (`confirmSeconds`, 3 to 15, default 5) ends unless the person
   cancels; the cancel words `ORCHESTRATOR_CANCEL_WORDS` ("cancel", "stop", "wait", "no") are matched in oIDE. With no
   window and no voice session, every confirmation is denied (`denied-no-ui`).
 - **Cloud realtime voice (opt-in exception)**: `voiceMode: 'openai-realtime' | 'gemini-live'` puts a cloud realtime

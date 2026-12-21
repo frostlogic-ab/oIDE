@@ -13,7 +13,7 @@ export const CommandNameValue = z
   .max(64)
   .regex(/^[a-z][A-Za-z0-9]*(\.[a-z][A-Za-z0-9]*)+$/);
 
-/** The orchestrator (ADR 0056): the agent the person talks to. Never transcript text, replies or command input. */
+/** The orchestrator (ADR 0059): the agent the person talks to. Never transcript text, replies or command input. */
 export const ORCHESTRATOR_EVENTS = {
   orchestrator_started: def({
     from: 'main',

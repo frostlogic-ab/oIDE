@@ -17,7 +17,7 @@ import {
 } from './index.js';
 import { CommandNameValue } from './telemetry/events/orchestrator.js';
 
-describe('OrchestratorSettings (ADR 0056)', () => {
+describe('OrchestratorSettings (ADR 0059)', () => {
   it('fills every default: off, local voice, drive mode, a 5-second countdown', () => {
     expect(DEFAULT_ORCHESTRATOR_SETTINGS).toMatchObject({
       enabled: false,

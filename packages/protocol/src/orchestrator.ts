@@ -4,7 +4,7 @@ import { Id } from './id.js';
 import { DEFAULT_VIDEO_VOICE, VideoVoiceId, VideoVoiceSpeed } from './video-voices.js';
 
 /**
- * The orchestrator (ADR 0056, wiki orchestrator.md): the one agent per computer the person talks to, by voice or
+ * The orchestrator (ADR 0059, wiki orchestrator.md): the one agent per computer the person talks to, by voice or
  * text, to run oIDE for them. It is an ordinary oIDE agent on the user's own unmodified CLI (`AgentSpec.kind:
  * 'orchestrator'`) in an empty scratch folder `<userData>/orchestrator/<agentId>`. It is not on the Wall, takes no
  * Max running slot, and acts on oIDE through `oide_commands` / `oide_invoke` over the whole IPC `Commands` registry.
@@ -20,7 +20,7 @@ export const ORCHESTRATOR_TOOLS = {
   invoke: 'oide_invoke',
 } as const;
 
-/** The cloud realtime voice model's one and only tool: hand a request to the CLI orchestrator (ADR 0056). */
+/** The cloud realtime voice model's one and only tool: hand a request to the CLI orchestrator (ADR 0059). */
 export const REALTIME_SEND_TOOL = 'orchestrator_send';
 
 /**
@@ -34,7 +34,7 @@ export const ORCHESTRATOR_CONFIRM_SECONDS = { min: 3, max: 15, default: 5 } as c
 
 /**
  * How the orchestrator hears and speaks. `local` (default): on-device speech-to-text and Kokoro (ADR 0052).
- * `openai-realtime` / `gemini-live`: the one direct call to a vendor's model API oIDE makes (ADR 0056), opt-in,
+ * `openai-realtime` / `gemini-live`: the one direct call to a vendor's model API oIDE makes (ADR 0059), opt-in,
  * on the person's own API key, voice only.
  */
 export const OrchestratorVoiceMode = z.enum(['local', 'openai-realtime', 'gemini-live']);
@@ -176,7 +176,7 @@ export interface RealtimeVoiceInstructionsInput {
 }
 
 /**
- * The cloud realtime voice model's instructions (ADR 0056, the cloud realtime card). It only talks: its one tool is
+ * The cloud realtime voice model's instructions (ADR 0059, the cloud realtime card). It only talks: its one tool is
  * `orchestrator_send`, every action runs through the person's own CLI, and approvals are decided in oIDE.
  */
 export function realtimeVoiceInstructions(_input: RealtimeVoiceInstructionsInput): string {
@@ -232,7 +232,7 @@ export type OrchestratorStatus = z.infer<typeof OrchestratorStatus>;
 export const OrchestratorConfirmOutcome = z.enum(['allowed', 'cancelled', 'denied-no-ui']);
 export type OrchestratorConfirmOutcome = z.infer<typeof OrchestratorConfirmOutcome>;
 
-/** What an approval countdown is for: a CLI permission prompt, or a command in `CONFIRM_COMMANDS`. */
+/** What an approval countdown is for: a CLI permission prompt, or a command in `CONFIRM_COMMANDS` (the voice approvals card creates that list). */
 export const OrchestratorConfirmFor = z.enum(['permission', 'command']);
 export type OrchestratorConfirmFor = z.infer<typeof OrchestratorConfirmFor>;
 

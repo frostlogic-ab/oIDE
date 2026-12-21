@@ -12,6 +12,7 @@ import { ARTIFACT_FOLDER_LIMITS, ArtifactFiledVia, ArtifactFolder, ArtifactFolde
 import { BOARD_LIMITS, BoardOps, KanbanBoard } from './board.js';
 import { BOARD_PLAN_LIMITS, BoardPlanDesignSince, BoardPlanSource, DesignPlanned } from './board-plan.js';
 import { CARD_IMAGE_LIMITS, CardImageUpload } from './board-images.js';
+import { RESEARCH_LIMITS, ResearchDepth, ResearchSource } from './research.js';
 import { DesignShot, EVIDENCE_LIMITS, EvidenceId, EvidenceImage, ReviewDesign } from './evidence.js';
 import { AutopilotStatus, MainCheckOutcome } from './autopilot.js';
 import { ReadyWorktrees } from './ready-worktrees.js';
@@ -28,7 +29,7 @@ import { HUMAN_PATHS_LIMITS, HumanPathPattern } from './human-paths.js';
 import { AccountId, AccountKey, AccountLabel, AccountUsage, ClaudeAccount } from './accounts.js';
 import { UpdateInstallTrigger, UpdateStatus, WhatsNew, WhatsNewClose } from './updates.js';
 import { FindByNameInput, FindByNameOutput, ReplaceInput, ReplaceOutput, SearchContentInput, SearchResultsEvent } from './search.js';
-// The orchestrator (ADR 0056). Its own line, so the lists above merge cleanly.
+// The orchestrator (ADR 0059). Its own line, so the lists above merge cleanly.
 import { OrchestratorEvent, OrchestratorSendInput, OrchestratorSetRealtimeKeyInput, OrchestratorStatus } from './orchestrator.js';
 import { ProjectScript } from './scripts.js';
 import {
@@ -1049,11 +1050,23 @@ export const Commands = {
    * never in board.json. Cards without an approval are left out; `changed` means the title, body or
    * blockers changed after the approval (it no longer holds until the person approves again). `by: 'setting'`:
    * oIDE's own fixer card for a failing main, approved by the person's Fix main on its own setting, not by a
-   * move (ADR 0037 amendment 2026-12-07); unset means a person.
+   * move (ADR 0037 amendment 2026-12-07); unset means a person. `triage` (ADR 0057): Autopilot triage of the
+   * approval: when it last edited the card or decided, its verdict (unset while pending), its note (plain text,
+   * from the agent) and the board version that shows the card as the person approved it.
    */
   'artifacts.boardApprovals': cmd(
     z.object({ id: Id }),
-    z.object({ cards: z.record(z.string(), z.object({ at: z.number(), state: z.enum(['approved', 'changed']), by: z.enum(['person', 'setting']).optional() })) }),
+    z.object({
+      cards: z.record(
+        z.string(),
+        z.object({
+          at: z.number(),
+          state: z.enum(['approved', 'changed']),
+          by: z.enum(['person', 'setting']).optional(),
+          triage: z.object({ at: z.number(), verdict: z.enum(['ready', 'needs_person']).optional(), note: z.string().max(500).optional(), approvedVersion: z.number().int().nonnegative() }).optional(),
+        }),
+      ),
+    }),
   ),
   /**
    * The Approve button: the user approves a card in the queue column as it is now (refused unless the
@@ -1355,6 +1368,37 @@ export const Commands = {
    */
   'artifacts.designPlanned': cmd(z.object({ id: Id }), DesignPlanned.nullable()),
   /**
+   * Research (ADR 0056, wiki research.md): creates a research record (a doc marked `ArtifactMeta.research`,
+   * version 1 `researchSkeleton(question)`, titled `title` or `researchTitle(question)`) in `location` and
+   * `folderId`, and starts its research agent (`AgentSpec.purpose: 'research'`, Claude Code only, in `mode`
+   * or the project's default capped at Auto, never Bypass) with `researchBrief` as its first message.
+   * It reads the project `projectId` read-only, the web through the user's own CLI and subagents' reports,
+   * and writes only its record. `from`: the artifact the research was started on (a board, for example).
+   * `context`: artifacts, files of the project and links (at most `RESEARCH_LIMITS.context`); main checks
+   * each as for `artifacts.planBoard`. `attachments`: as for `artifacts.startAgent`. `depth`: `thorough`
+   * (the default) or `quick`. `source`: where it was started, for telemetry only. The agent is one of the
+   * record's conversations and takes no Max running slot (ADR 0017 amendment 2026-12-07).
+   */
+  'artifacts.startResearch': cmd(
+    z
+      .object({
+        projectId: Id,
+        question: z.string().trim().min(1).max(RESEARCH_LIMITS.question),
+        title: z.string().trim().min(1).max(200).optional(),
+        location: z.enum(['repo', 'app-data']).default('app-data'),
+        folderId: Id.optional(),
+        from: Id.optional(),
+        context: z.array(ContextChip).max(RESEARCH_LIMITS.context, `At most ${RESEARCH_LIMITS.context} artifacts, files or links`).default([]),
+        attachments: MessageAttachments.optional(),
+        mode: PermissionMode.exclude(['bypassPermissions'], 'A research agent reads web pages: it never runs in Bypass.').optional(),
+        model: ModelSlot.optional(),
+        depth: ResearchDepth.default('thorough'),
+        source: ResearchSource,
+      })
+      .strict(),
+    z.object({ meta: ArtifactMeta, agent: AgentSummary }),
+  ),
+  /**
    * A repo artifact's folder in its project's git checkout: whether it can be committed and how many
    * uncommitted files it has. App-data artifacts are never in a repository (`committable: false`).
    */
@@ -1492,8 +1536,8 @@ export const Commands = {
   'web.dialogAnswer': cmd(z.object({ id: z.string().min(8).max(64), answer: WebDialogAnswer }), Ok),
   /** Folders and files of one server folder (inside the browse root), for the browser's picker. */
   'web.browse': cmd(z.object({ path: z.string().max(4096).optional() }), WebBrowseResult),
-  // The orchestrator (ADR 0056, wiki orchestrator.md): the one agent per computer the person talks to. Each answers
-  // `unavailable` in web mode (desktop first).
+  // The orchestrator (ADR 0059, wiki orchestrator.md): the one agent per computer the person talks to. Each answers
+  // `unavailable` in web mode (desktop first), and everywhere until the orchestrator service lands (main/handlers/orchestrator.ts).
   /** Start the orchestrator's session (Settings › Orchestrator on). Takes no Max running slot. */
   'orchestrator.start': cmd(Void, OrchestratorStatus),
   /** Stop its session; a pending approval countdown is denied. */
@@ -1595,7 +1639,7 @@ export const Events = {
   'web.dialogClosed': z.object({ id: z.string().min(8).max(64) }),
   /** Web mode only: open this allow-listed https URL in a new browser tab (main's `openExternal`). */
   'web.openUrl': z.object({ url: z.string().url() }),
-  /** The orchestrator (ADR 0056): its status, a reply line, an approval countdown and how it ended. */
+  /** The orchestrator (ADR 0059): its status, a reply line, an approval countdown and how it ended. */
   'orchestrator.event': OrchestratorEvent,
 } as const;
 

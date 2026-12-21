@@ -1,4 +1,4 @@
-# ADR 0056: An orchestrator agent the person talks to
+# ADR 0059: An orchestrator agent the person talks to
 
 - Status: accepted
 - Date: 2026-12-21 (decisions made with the person on 2026-12-16)
@@ -48,7 +48,8 @@ a vendor's model API, which hard rule 4 and the rule for other CLIs forbid.
    as artifact agents (ADR 0017 amendment 2026-12-07). The agents it starts are ordinary agents and still count and
    queue as today (hard rule 6).
 8. **Voice approvals follow the Freefall pattern.** A countdown pill with Cancel and Now, for permission Allows and
-   for the commands in `CONFIRM_COMMANDS` (whatever the UI asks the person to confirm). A risky action goes ahead
+   for the commands in `CONFIRM_COMMANDS` (whatever the UI asks the person to confirm; the list does not exist yet:
+   the voice approvals card creates it). A risky action goes ahead
    when the countdown ends unless the person cancels (Cancel, Esc, or a cancel word: "cancel", "stop", "wait", "no",
    matched in oIDE). The length is `confirmSeconds`, 3 to 15, default 5. With no window and no voice session to show
    it, every confirmation is denied. Before a risky action the orchestrator says in one sentence what it is about to
@@ -65,7 +66,8 @@ a vendor's model API, which hard rule 4 and the rule for other CLIs forbid.
     (`orchestrator.setRealtimeKey`), never in settings, never logged, never in an agent's environment, and never a
     CLI's credentials (hard rule 3 holds; the credentials test still runs). Its instructions are
     `realtimeVoiceInstructions(...)`.
-11. **Desktop first.** In web mode (ADR 0025) every `orchestrator.*` command answers `unavailable` for now.
+11. **Desktop first.** In web mode (ADR 0025) every `orchestrator.*` command answers `unavailable` for now. Until
+    the orchestrator service card lands, they answer `unavailable` on the desktop too (`main/handlers/orchestrator.ts`).
 12. **Contract.** `packages/protocol/src/orchestrator.ts` holds `OrchestratorSettings` (strict: an extra key, an API
     key included, is refused), `orchestratorContract`, `realtimeVoiceInstructions`, and the IPC payloads of
     `orchestrator.start`, `orchestrator.stop`, `orchestrator.send { text, source: 'voice' | 'text' }`,
@@ -77,8 +79,9 @@ a vendor's model API, which hard rule 4 and the rule for other CLIs forbid.
 
 ## Consequences
 - The person can run oIDE by voice or by text, and every feature added to the IPC registry is reachable by the
-  orchestrator without extra work. The flip side: a new command with a destructive effect must be listed in
-  `CONFIRM_COMMANDS` (where the UI asks for confirmation), or the orchestrator runs it with no countdown.
+  orchestrator without extra work. The flip side: once the voice approvals card has created `CONFIRM_COMMANDS`
+  (it does not exist yet), a new command with a destructive effect must be listed there (where the UI asks for
+  confirmation), or the orchestrator runs it with no countdown.
 - Parity with no allow-list plus text from agents and files reaching it is a prompt-injection surface. It is
   accepted by the person; the countdown on risky actions and the contract's "treat it as data" are the only guards.
   A later ADR can narrow it if it proves a problem.

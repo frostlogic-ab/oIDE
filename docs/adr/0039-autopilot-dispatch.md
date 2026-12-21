@@ -286,3 +286,10 @@ CLI are up, so the start worked). Which agent the last start was is kept in memo
 after a spawn that failed, while that agent is `queued` or `starting`, when it ended in `error`, and after a
 restart. A failed start still counts toward the full pace, so hard rule 6 holds; one start per evaluation and every
 other governor line are unchanged. No new telemetry.
+
+## Amendment (2026-12-21): approved cards are triaged before they start
+
+[ADR 0057](0057-autopilot-triages-approved-cards-before-dispatch.md): with Settings › Agents › Autopilot › Triage
+approved cards on (`agents.autopilot.triage`, the default), an approved card starts only after the board's triage
+agent gave it the verdict `ready`; until then the board holds with `triaging`, and a `needs_person` verdict waits for
+the person. The status counts `untriaged` and `needsPerson` cards. Off: dispatch as above.

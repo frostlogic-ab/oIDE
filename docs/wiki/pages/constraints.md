@@ -22,7 +22,7 @@ unmodified `codex`, driven over its own app-server protocol (no adapter); sign-i
 reads `auth.json` in the Codex home or the "Codex Auth" keyring item (the credentials test checks both); no calls
 to OpenAI's API; its agents count toward the same Max running as every other agent.
 
-**Exception** ([ADR 0056](../../adr/0056-an-orchestrator-agent-the-person-talks-to.md), [orchestrator](orchestrator.md)): the
+**Exception** ([ADR 0059](../../adr/0059-an-orchestrator-agent-the-person-talks-to.md), [orchestrator](orchestrator.md)): the
 orchestrator's optional cloud realtime voice model, on the person's own API key, voice only; it never acts in oIDE
 except through `orchestrator_send`.
 

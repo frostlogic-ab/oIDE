@@ -1,6 +1,6 @@
-## [2026-12-21] decision | An orchestrator agent the person talks to (ADR 0056)
+## [2026-12-21] decision | An orchestrator agent the person talks to (ADR 0059)
 
-Recorded [ADR 0056](../../adr/0056-an-orchestrator-agent-the-person-talks-to.md) (decisions made with the person on
+Recorded [ADR 0059](../../adr/0059-an-orchestrator-agent-the-person-talks-to.md) (decisions made with the person on
 2026-12-16): one orchestrator per computer on the user's own CLI (`AgentSpec.kind: 'orchestrator'`), off the Wall and
 out of Max running, parity with the person through `oide_commands` / `oide_invoke`, drive and background modes, the
 accepted trust risk, Freefall-style voice approvals, local voice by default, and the one scoped exception to hard

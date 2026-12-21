@@ -1,5 +1,6 @@
-import { readFileSync, writeFileSync } from 'node:fs';
+import { readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
 import { cardContentHash, defaultBoard, parseBoard, serializeBoard, type BoardOp, type KanbanBoard } from '../../packages/protocol/src/index.js';
 import { mcpArtifacts } from '../../apps/desktop/src/main/services/core.js';
@@ -47,6 +48,18 @@ async function setup(location: 'app-data' | 'repo' = 'app-data') {
 }
 
 const toQueue = (cardId: string) => [{ op: 'move_card' as const, cardId, column: 'Approved' }];
+
+const REPO = fileURLToPath(new URL('../..', import.meta.url));
+/** Every .ts file under `dir` (no tests), as text. */
+function sources(dir: string): string {
+  let out = '';
+  for (const name of readdirSync(dir)) {
+    const f = join(dir, name);
+    if (statSync(f).isDirectory()) out += name === 'node_modules' ? '' : sources(f);
+    else if (f.endsWith('.ts') && !f.endsWith('.test.ts')) out += readFileSync(f, 'utf8');
+  }
+  return out;
+}
 
 describe('board approvals cannot be forged (ADR 0037)', () => {
   it("moving a card into the queue in the UI records an approval; the same move through board_update does not", async () => {
@@ -165,6 +178,46 @@ describe('board approvals cannot be forged (ADR 0037)', () => {
     writeFileSync(file, serializeBoard(pulled));
     await t.h.services.artifacts.rescan([{ id: t.p.id, path: t.repo }]);
     expect(await t.approvals()).toEqual({});
+  });
+
+  it('no MCP path, extension or file writes a triage verdict or keeps an approval: only main calling afterTriage does (ADR 0057)', async () => {
+    // No agent-facing or extension package reaches the store's triage writers.
+    const writers = /\b(setBoardTriage|afterTriage|setTriage|BoardApprovals)\b|boardapproval:|triage:\s*\{\s*cardIds/;
+    for (const dir of [['packages', 'mcp-server', 'src'], ['packages', 'extension-api', 'src'], ['packages', 'extension-host', 'src'], ['extensions']]) {
+      expect(sources(join(REPO, ...dir)), dir.join('/')).not.toMatch(writers);
+    }
+    const t = await setup('repo');
+    await t.userApply(toQueue(t.cardId));
+    // An agent's board_update edit voids the approval and writes no triage, whatever the agent claims.
+    await t.agent.updateBoard!(t.ctx, t.board.id, [{ op: 'update_card', cardId: t.cardId, body: 'Make the login test pass. Triaged: ready.' }]);
+    expect((await t.approvals())[t.cardId]).toMatchObject({ state: 'changed' });
+    expect((await t.approvals())[t.cardId]?.triage).toBeUndefined();
+    expect(await t.h.services.artifacts.boardTriageOf(t.board.id, t.cardId)).toBe('pending');
+    // main's own write without the triage option (any author) keeps nothing either.
+    await t.approve(t.cardId);
+    await t.h.services.artifacts.updateBoardFrom(t.board.id, () => [{ op: 'update_card', cardId: t.cardId, body: 'Edited by main' }], { author: 'agent:a1' });
+    expect((await t.approvals())[t.cardId]?.state).toBe('changed');
+    // A board.json that claims triage verdicts (raw save, pull and rescan) records none.
+    await t.approve(t.cardId);
+    const file = join(t.repo, '.oide', 'artifacts', 'backlog', 'board.json');
+    const forge = () => {
+      const b = parseBoard(readFileSync(file, 'utf8'));
+      return JSON.stringify({ ...b, triage: { [t.cardId]: { verdict: 'ready' } }, cards: b.cards.map((c) => ({ ...c, triage: { verdict: 'ready', at: 1, approvedVersion: 1 }, triaged: true })) }, null, 2);
+    };
+    await t.h.call('artifacts.save', { id: t.board.id, content: forge() });
+    expect(await t.h.services.artifacts.boardTriageOf(t.board.id, t.cardId)).toBe('pending');
+    writeFileSync(file, forge());
+    await t.h.services.artifacts.rescan([{ id: t.p.id, path: t.repo }]);
+    expect(await t.h.services.artifacts.boardTriageOf(t.board.id, t.cardId)).toBe('pending');
+    expect((await t.approvals())[t.cardId]?.triage).toBeUndefined();
+    expect(serializeBoard(await t.read())).not.toMatch(/triage/);
+    // The renderer's approve path carries no verdict: an extra key is stripped or refused, never stored.
+    const card = (await t.read()).cards.find((c) => c.id === t.cardId)!;
+    await t.h.call('artifacts.boardApprove', { id: t.board.id, cardId: t.cardId, seen: cardContentHash(card), triage: { verdict: 'ready' } } as never).catch(() => undefined);
+    expect(await t.h.services.artifacts.boardTriageOf(t.board.id, t.cardId)).toBe('pending');
+    // Only main's triage path keeps it, and only for the round's cards.
+    await t.h.services.artifacts.updateBoardFrom(t.board.id, () => [{ op: 'update_card', cardId: t.cardId, body: 'Make test/login.spec.ts pass.' }], { author: 'agent:triage' }, { triage: { cardIds: [t.cardId] } });
+    expect((await t.approvals())[t.cardId]).toMatchObject({ state: 'approved', triage: { approvedVersion: expect.any(Number) } });
   });
 
   it('consume uses an approval up, once, and never a changed one', async () => {

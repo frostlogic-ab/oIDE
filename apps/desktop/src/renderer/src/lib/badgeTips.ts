@@ -193,6 +193,7 @@ export const AUTOPILOT_HOLD_TIPS: Record<AutopilotHoldReason, (n: HoldNumbers) =
   ],
   paused: () => ['Autopilot is paused from the status bar.', 'Agents already running keep running. Resume it there.'],
   nothing_eligible: () => ['No card in the queue is approved, unchanged, unblocked and without a live agent.'],
+  triaging: () => ["Approved cards wait for the board's triage agent to check them before a builder starts.", 'Turn triage off in Settings › Agents › Autopilot.'],
   untrusted: () => ["The board's project is not trusted, or not open, so nothing starts."],
   signed_out: () => ['The Claude Code CLI is not signed in, so every start would fail.', 'Sign in from Settings › Claude Code.'],
   main_failing: (n) =>
