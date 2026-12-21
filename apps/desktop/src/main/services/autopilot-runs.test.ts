@@ -201,6 +201,28 @@ describe('lineRuns', () => {
   });
 });
 
+describe('lineRuns over a { from, to } window', () => {
+  it('counts each run on the side of a change it began on, with every event of its trail', () => {
+    const events = [
+      // Began before the change at minute 100 and merged after it: before only, with its whole lead time.
+      ...trail('a', [['card_approved', 10], ['started', 12], ['submitted', 80], ['gate_verified', 110, 0], ['merged', 120]]),
+      // Began after it.
+      ...trail('b', [['card_approved', 100], ['started', 101], ['submitted', 130], ['gate_verified', 140, 0], ['merged', 150]]),
+      // Began before the window.
+      ...trail('c', [['card_approved', 0], ['started', 1], ['merged', 9]]),
+    ];
+    const agents = [agent('a'), agent('b'), agent('c')];
+    const before = lineRuns(events, agents, { from: at(5), to: at(100), now: at(200), match: 'began' });
+    const after = lineRuns(events, agents, { from: at(100), to: at(195), now: at(200), match: 'began' });
+    expect(before.runs.map((r) => r.agentId)).toEqual(['a']);
+    expect(before.runs[0]!.leadMs).toBe(110 * M);
+    expect(after.runs.map((r) => r.agentId)).toEqual(['b']);
+    expect([before.from, before.to, after.from, after.to]).toEqual([at(5), at(100), at(100), at(195)]);
+    // A range (events in it) would count run a on both sides.
+    expect(lineRuns(events, agents, { from: at(100), to: at(195), now: at(200) }).runs.map((r) => r.agentId).sort()).toEqual(['a', 'b']);
+  });
+});
+
 describe('autopilotRuns (store)', () => {
   const dirs: string[] = [];
   afterAll(() => {
@@ -234,5 +256,8 @@ describe('autopilotRuns (store)', () => {
     expect(out.runs).toHaveLength(1);
     expect(out.runs[0]).toMatchObject({ agentId: 'agt-1', title: 'Retry flaky e2e tests', cardTitle: 'Retry flaky e2e tests on CI', provider: 'codex', outcome: 'merged', boardId: 'b1', cardId: 'c1', leadMs: 50 * M });
     expect(autopilotRuns(db, { range: '7d', projectId: 'other-project' }, now).runs).toEqual([]);
+    // A { from, to } window: the run began 60 minutes ago; `to` is cut at now.
+    expect(autopilotRuns(db, { from: now - 90 * M, to: now + 10 * M }, now)).toMatchObject({ from: now - 90 * M, to: now, runs: [{ agentId: 'agt-1' }] });
+    expect(autopilotRuns(db, { from: now - 50 * M, to: now }, now).runs).toEqual([]);
   });
 });

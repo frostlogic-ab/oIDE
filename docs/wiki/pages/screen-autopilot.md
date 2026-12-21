@@ -109,6 +109,34 @@ By schedule, By hand). A search field filters by title. With `more` a line says 
 - **Keyboard**: the list is a `listbox` named Runs (`aria-activedescendant`): arrow keys, Home and End move, Enter
   selects; Esc anywhere in the tab clears the selection and the trace (it replaces the route).
 
+## Before and after
+
+Changing how agents work is half of it; the other half is knowing whether the change helped. Main records the line's
+setting changes and the inspector's **Changes** tab (`Compare.tsx`, `changes.ts`) compares the runs on each side of one.
+
+- **What is recorded** (`apps/desktop/src/main/services/line-changes.ts`, protocol `line-changes.ts`): around each save
+  in the person's path (`settings.update` from any screen, and a global technique saved or deleted), main compares
+  what shapes the line before and after: Max running, Spawn's default CLI, the number of techniques on by default, the
+  number of your paths that need a person, Autopilot's limits and budget, the gate (checks, reviewer, reviewer CLI,
+  re-runs, send back at most), keep current, and per project the landing mode, push, landing batch, forge auto-merge,
+  keep both, the gate batch and fix main (`LINE_CHANGE_SETTINGS`). Each one that changed is appended as
+  `{ at, setting, from, to, projectId? }`: typed values only (numbers, booleans, enum values, counts), never a path, a
+  pattern or a technique's name. The newest 200 are kept ([storage](storage.md), `ui_state` key `line-changes`). A save
+  that changes nothing on the line, or only `ui.accent`, records nothing; a failure to record never fails the save.
+- **The list**: `autopilot.lineChanges { projectId? }` → newest first, the global changes plus the scope's project's own
+  (with All projects, every project's). Each row: "Send back at most 3 → 2 · 4 days ago" and the stage it shapes
+  (`LINE_CHANGE_STAGE`), reloaded on `settings.changed`.
+- **Choosing one** (route `change`, pushed so Back leaves the compare) asks `autopilot.runs` for two equal windows
+  (`compareWindows`: each `min(30 days, now − at)`, so the after side is cut at now): `{ from: at − span, to: at }` and
+  `{ from: at, to: at + span }`, of the scope's project or the change's own. A window counts the runs that **began** in
+  it (approval, else start), so a run counts on one side only. The stages read "median 14m → 9m" (milestones
+  "7 → 6 runs"), the edges "Sent back · 7 → 2" (`compareRuns`), the stage the change shapes is outlined (dashed accent,
+  `data-changed`), and a banner above the line names the change, the span on each side and the run totals, with
+  **Stop comparing**. The tab adds runs, merged and the median lead time before → after. The compare wins over a
+  traced run and the range's numbers; edge counts are not links while comparing.
+- **Too few runs**: with fewer than 5 runs on a side (`LINE_COMPARE_MIN_RUNS`) the banner says "Too few runs to
+  compare: 3 before and 8 after", and the numbers are still shown as they are.
+
 ## Changing the line
 
 The settings that shape a stage are edited where the person sees it: after seeing that the reviewer sends back half
@@ -179,7 +207,9 @@ The `/autopilot` pageview, `autopilot_run_opened { outcome, rounds }` from the r
 Runs (`trackAutopilotRunOpened`; rounds as a count bucket, never its title, card or id), and `autopilot_line_setting_changed { node, setting }` from the renderer once per saved
 change in a Settings or This project part (`trackLineSetting`): the part (approved, dispatch, setup, build, checks, review, send_back, needs_you, landing) and the
 setting's name (`LINE_SETTING_KEYS` in `autopilot-line.ts`), never its value, the project, the board or a technique
-([telemetry](telemetry.md)). The account pool is counted by `pool_saved` in main.
+([telemetry](telemetry.md)). The account pool is counted by `pool_saved` in main. Choosing a change on the Changes tab
+sends `autopilot_line_compared` once per change: the stage it shapes and whether both sides had at least 5 runs, never
+the setting, its values, the project or when it changed.
 
 ## Tests
 
@@ -194,6 +224,11 @@ Review's count opening Runs through Review and its chip, a loop's count, a run t
 Checks → Build ×2 with its steps in order, Esc, arrow keys and Enter, Back and Forward, Open agent on an archived run,
 Open card disabled for a deleted board and opening its card, Review changes); `graph.test.ts` also covers `runTrace`,
 `edgesWithTrace`, `roundsText`, `filterRuns` and `tookText`. `components/frame/Rail.test.tsx` checks the rail item's place, `aria-current` and Back.
+`screens/Autopilot/Compare.test.tsx` (Before and after): the change listed with its stage, choosing it asks for both
+windows, Build reads "median 40m → 20m", Checks → Build "Sent back · 7 → 2", Checks outlined, Stop comparing brings the
+range back; fewer than 5 runs on a side shows the note. `main/services/line-changes.test.ts` (`maxRounds` 3 → 2 recorded
+once with both values, nothing for a save that changes nothing or for `ui.accent`, the newest 200 kept, a project's
+landing with its project, counts not text) and `autopilot-runs.test.ts` (the `{ from, to }` window).
 `screens/Autopilot/Inspector.test.tsx` (Changing the line): turning the reviewer on from Review saves
 `{ agents: { verification: { reviewer: true } } }` and Review is no longer drawn off; a send-back edge selected by a
 click (and Enter on the other), send back at most 2 saves `maxRounds: 2` and both loops read "at most 2 rounds"; a

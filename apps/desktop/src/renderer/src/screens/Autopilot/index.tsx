@@ -10,16 +10,22 @@
  *
  * The Runs tab (`RunsTab`) lists those runs, filtered by a stage (`through`) or an edge (`took`) from the graph; the
  * selected run (`runId`, pushed so Back and Forward step through runs) is traced on the line (`runTrace`).
+ *
+ * The Changes tab (`Compare.tsx`) lists the line's setting changes; the chosen one (`change`, pushed) compares equal
+ * spans before and after it: the stages and edges read "before → after" and the changed stage is outlined.
  */
-import { useEffect, useMemo, useState } from 'react';
-import { lineGraph, type AutopilotRuns, type LineNode, type UsageRange } from '@oide/protocol';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { LINE_CHANGE_STAGE, lineGraph, type AutopilotRuns, type LineChange, type LineNode, type UsageRange } from '@oide/protocol';
 import { Button, SegmentedControl, Spinner, cn } from '@oide/ui';
 import { invokeOr, ipcErrorMessage, oide } from '../../lib/bridge';
+import { trackLineCompared } from '../../lib/telemetry';
 import { useAgents } from '../../stores/agents';
 import { useProjects } from '../../stores/projects';
 import { navigate, useRouter, type ScreenParams } from '../../stores/router';
 import { useScope } from '../../stores/scope';
 import { useSettings } from '../../stores/settings';
+import { changeKey, compareRuns } from './changes';
+import { ChangesTab, CompareBanner, useCompare, useLineChanges } from './Compare';
 import { Inspector, type InspectorTab } from './Inspector';
 import { LineGraph } from './LineGraph';
 import { isSelectableEdge } from './graph';
@@ -126,12 +132,24 @@ export default function AutopilotScreen() {
   const tab: InspectorTab = params.tab ?? 'overview';
   // The run traced on the line, while its runs are loaded.
   const run = params.runId ? runs.data?.runs.find((r) => r.agentId === params.runId) : undefined;
-  const trace = useMemo(() => (run ? runTrace(run) : undefined), [run]);
-  const drawnEdges = useMemo(() => (trace ? edgesWithTrace(edges, trace) : edges), [edges, trace]);
+  // Before and after: the chosen setting change, its two windows, and what the line says about them.
+  const changes = useLineChanges(projectId, !noProjects);
+  const change = params.change ? changes.list?.find((c) => changeKey(c) === params.change) : undefined;
+  const cmp = useCompare(change, projectId, startedBy);
+  const compared = useMemo(() => (graph && cmp?.before && cmp.after ? compareRuns(graph, cmp.before, cmp.after) : undefined), [graph, cmp?.before, cmp?.after]);
+  const tracked = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    if (!compared || !change || tracked.current === params.change) return;
+    tracked.current = params.change;
+    trackLineCompared(LINE_CHANGE_STAGE[change.setting], compared.enough);
+  }, [compared, change, params.change]);
+
+  const trace = useMemo(() => (run && !cmp ? runTrace(run) : undefined), [run, cmp]);
+  const drawnEdges = useMemo(() => (cmp ? (compared?.edges ?? graph?.edges ?? []) : trace ? edgesWithTrace(edges, trace) : edges), [cmp, compared, graph, edges, trace]);
   const titleOf = (n: LineNode) => graph?.nodes.find((g) => g.id === n)?.title ?? n;
 
   // The selection and tab replace the route: Back leaves the screen rather than stepping through stages.
-  const scoped = { ...(params.range ? { range: params.range } : {}), ...(params.by ? { by: params.by } : {}) };
+  const scoped = { ...(params.range ? { range: params.range } : {}), ...(params.by ? { by: params.by } : {}), ...(params.change ? { change: params.change } : {}) };
   const go = (next: ScreenParams['autopilot']) => replace('autopilot', { ...scoped, ...next });
   const keepTab = params.tab ? { tab: params.tab } : {};
   const select = (node: LineNode | undefined) => go({ ...(node ? { node } : {}), ...keepTab });
@@ -145,7 +163,13 @@ export default function AutopilotScreen() {
   const view = (next: { range?: UsageRange; by?: StartedBy }) => {
     const r = next.range ?? range;
     const b = next.by ?? startedBy;
-    navigate('autopilot', { ...selection, ...keepTab, ...filters, ...(r !== '7d' ? { range: r } : {}), ...(b === 'any' ? { by: 'any' as const } : {}) });
+    navigate('autopilot', { ...selection, ...keepTab, ...filters, ...(r !== '7d' ? { range: r } : {}), ...(b === 'any' ? { by: 'any' as const } : {}), ...(params.change ? { change: params.change } : {}) });
+  };
+  // Choosing a change pushes the route, so Back shows the line without the compare; stopping replaces it.
+  const compareChange = (c: LineChange) => navigate('autopilot', { ...scoped, ...selection, tab: 'changes', change: changeKey(c) });
+  const stopComparing = () => {
+    const { change: _c, ...rest } = params;
+    replace('autopilot', rest);
   };
   const noRuns = stats !== undefined && stats.total === 0 && !runs.stale;
   const past =
@@ -176,17 +200,18 @@ export default function AutopilotScreen() {
               {runs.loading && runs.data && <Spinner size={14} label="Updating" />}
             </div>
           )}
+          {cmp && <CompareBanner state={cmp} compared={compared} onStop={stopComparing} />}
           {runs.error && (
             <p className="m-0 mt-1 text-[12.5px] text-bad" role="alert">
               Couldn’t load past runs: {runs.error}
             </p>
           )}
-          {stats && stats.total > 0 && (
+          {!cmp && stats && stats.total > 0 && (
             <p className={cn('m-0 mt-1 text-[12.5px] text-ink-2 tabular-nums transition-opacity', runs.stale && 'opacity-60')} data-testid="line-outcomes">
               {outcomesText(stats.outcomes)}
             </p>
           )}
-          {noRuns && (
+          {noRuns && !cmp && (
             <div className="mt-2 flex items-center gap-3 flex-wrap" role="status">
               <span className="text-[12.5px] text-ink-2">
                 No {startedBy === 'autopilot' ? 'Autopilot ' : ''}runs in {RANGE_PHRASE[range]}
@@ -207,17 +232,22 @@ export default function AutopilotScreen() {
             </Button>
           </div>
         ) : graph ? (
-          <div className={cn('flex-1 min-h-0 flex flex-col transition-opacity', runs.stale && runs.data && 'opacity-60')} aria-busy={runs.stale}>
+          <div
+            className={cn('flex-1 min-h-0 flex flex-col transition-opacity', (cmp ? cmp.loading : runs.stale && runs.data) && 'opacity-60')}
+            aria-busy={cmp ? cmp.loading : runs.stale}
+          >
             <LineGraph
               graph={graph}
               edges={drawnEdges}
               trace={trace?.nodes}
-              onEdgeCount={(took) => openRuns({ took })}
+              onEdgeCount={cmp ? undefined : (took) => openRuns({ took })}
+              statText={cmp ? (compared?.nodes ?? {}) : undefined}
+              outlined={change ? LINE_CHANGE_STAGE[change.setting] : undefined}
               selected={selected?.id}
               selectedEdge={selectedEdge?.id}
               onSelect={(n) => select(n)}
               onSelectEdge={selectEdge}
-              stats={stats}
+              stats={cmp ? compared?.after : stats}
               live={live}
               onOpenAgent={(agentId) => navigate('focus', { agentId })}
             />
@@ -237,6 +267,20 @@ export default function AutopilotScreen() {
         past={past}
         onTab={(t) => go({ ...selection, ...(t === 'overview' ? {} : { tab: t }) })}
         onClear={() => select(undefined)}
+        changes={
+          noProjects ? undefined : (
+            <ChangesTab
+              list={changes.list}
+              loading={changes.loading}
+              error={changes.error}
+              selected={params.change}
+              compare={cmp ? { state: cmp, compared } : undefined}
+              title={titleOf}
+              onSelect={compareChange}
+              onClear={stopComparing}
+            />
+          )
+        }
         runs={
           noProjects ? undefined : (
             <RunsTab

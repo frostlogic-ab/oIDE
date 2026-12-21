@@ -524,7 +524,10 @@ start, that it runs only while oIDE is open. Declined: `forbidden`, still off.
 - `autopilot.checkMain { boardId }` → `{ status, outcome }`: Check main again for the board's project (trusted
   only); `outcome.state` is `passing`, `failing`, `unknown` (with `why`) or `none` (nothing held).
 - `autopilot.runs { range: UsageRange, projectId?, startedBy?: 'autopilot' | 'any' }` → `AutopilotRuns`: past runs on
-  the line ([below](#past-runs)).
+  the line ([below](#past-runs)). Instead of `range`, a `{ from, to }` window: the runs that began in `[from, to)`, `to`
+  cut at now ([screen-autopilot › Before and after](screen-autopilot.md#before-and-after)).
+- `autopilot.lineChanges { projectId? }` → `LineChange[]`: the line's recorded setting changes, newest first, typed
+  values only ([screen-autopilot › Before and after](screen-autopilot.md#before-and-after)).
 - `autopilot.triageAgain { boardId }` → the status: **Triage again** on a triage problem
   (`AutopilotService.triageAgain`: forgets the problem, its 10 minute wait and the 30 s coalescing, and evaluates
   now; [Triage before dispatch](#how-autopilot-drives-triage)). Zod-validated in main; the user's path only.
