@@ -361,13 +361,13 @@ subagent. Each lists its tools, reads the project, and tries Edit, Write, Bash a
   server logged both calls. Their `_meta` carries `claudecode/toolUseId`, which is the subagent's own tool_use id
   (its `assistant` line has the Agent call as `parent_tool_use_id`).
 
-So a planner's subagent cannot edit, write or run anything, but it can change the board as the planner can. The
-user accepted that (2026-12-21): main's `checkPlanningOps` checks every `board_update` of the planner's session,
-whoever in it makes the call (add cards to the plan column, change only the cards it added), so a subagent can do
-nothing on the board the planner could not. The planning contract tells the planner to keep its subagents to
-reading. Reviewers still deny `Agent` and `Task` (`REVIEWER_DISALLOWED_TOOLS`); a planner has its own
-`PLANNER_DISALLOWED_TOOLS` without them. To refuse a subagent's board calls outright, the server could check
-`_meta["claudecode/toolUseId"]` against tool_use lines that carry a `parent_tool_use_id`.
+So the flags alone leave a planner's subagent able to change the board. oIDE closes that in main: the MCP
+server passes `_meta["claudecode/toolUseId"]` with every `board_update`, and `ToolUseOrigins` (agent-core) looks
+up that id's tool_use line; when it carries a `parent_tool_use_id` (or has not arrived within 3 s), main refuses a
+planner's update with reason `subagent` ([kanban-boards](kanban-boards.md) › Plan with an agent;
+`tool-use-origins.test.ts` replays this recording). With that, a planner's subagent reads the project and can
+neither edit, run commands nor change the board. Reviewers still deny `Agent` and `Task`
+(`REVIEWER_DISALLOWED_TOOLS`); a planner has its own `PLANNER_DISALLOWED_TOOLS` without them.
 
 ## Permission prompt tool contract
 

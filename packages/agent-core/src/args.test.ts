@@ -1094,7 +1094,7 @@ describe('buildLaunch for a board planning agent (Plan with an agent)', () => {
     expect(p.appendSystemPrompt).toMatch(/oIDE refuses anything else: moving cards, the queue, other people's cards/);
     // Built-in subagents only (no --agents), told to read only; the board is the planner's to change.
     expect(p.appendSystemPrompt).toMatch(/hand reading to subagents with the Agent tool/);
-    expect(p.appendSystemPrompt).toMatch(/Only you change the board/);
+    expect(p.appendSystemPrompt).toMatch(/oIDE refuses a board change a subagent makes/);
     // No techniques, no extension tools, no agents_start.
     expect(p.appendSystemPrompt).not.toContain('Be terse.');
     expect(p.firstMessage && JSON.stringify(p.firstMessage)).not.toContain('Write a failing test first.');

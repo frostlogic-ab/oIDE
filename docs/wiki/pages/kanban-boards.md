@@ -398,8 +398,12 @@ criteria, and [Autopilot](autopilot.md) orders by Priority and Blocked by.
   with the Agent tool (one per module, in parallel), which keeps its own context small. The contract says they
   read only, like it, and that only it changes the board. A subagent gets only the session's built-in tools
   (Read, Grep, Glob, ToolSearch: no Edit, Write or Bash), but it does see the session's MCP tools, so it
-  could call `board_update`. Main's checks below apply to that call as to the planner's own, so a subagent can
-  do nothing on the board the planner could not. Recorded on CLI 2.1.333:
+  can call `board_update`; main refuses that call. The MCP server passes the call's
+  `_meta["claudecode/toolUseId"]` to `updateBoard`, and `ToolUseOrigins` (agent-core, fed every agent event in
+  `services/core.ts`) says whether that tool_use line carried a `parent_tool_use_id`. A subagent's call, an id
+  whose line has not arrived within 3 s, or (from a CLI that sends no id) any call while a foreground subagent
+  runs is refused with `PLANNER_SUBAGENT_REFUSED` (telemetry `board_plan_refused` reason `subagent`), before
+  the checks below. Recorded on CLI 2.1.333:
   [cli-integration › A planner's subagents](cli-integration.md#a-planners-subagents).
 - **Main enforces** (`checkPlanningOps`, run by `mcpArtifacts.updateBoard` inside
   `ArtifactStore.updateBoardFrom`, so against the board as it is under the lock): allowed are `add_card`

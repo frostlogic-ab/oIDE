@@ -556,11 +556,13 @@ describe('board tools (ADR 0022)', () => {
     let board = defaultBoard();
     const meta: ArtifactMeta = { id: 'art-b', slug: 'backlog', title: 'Backlog', kind: 'board', location: 'app-data', version: 1, entry: 'board.json', createdAt: 1, updatedAt: 1 };
     const seen: unknown[] = [];
+    const calls: unknown[] = [];
     const backend: ArtifactsBackend = {
       ...memoryArtifacts(),
       readBoard: async () => ({ meta, board }),
-      updateBoard: async (_c, _id, ops) => {
+      updateBoard: async (_c, _id, ops, call) => {
         seen.push(ops);
+        calls.push(call);
         const out = applyBoardOps(board, ops, { author: 'agent:agent-1' });
         board = out.board;
         meta.version++;
@@ -576,7 +578,9 @@ describe('board tools (ADR 0022)', () => {
     const names = (await client.listTools()).tools.map((t) => t.name);
     expect(names).toEqual(expect.arrayContaining(['board_read', 'board_update']));
 
-    const up = JSON.parse(textOf(await client.callTool({ name: 'board_update', arguments: { id: 'art-b', ops: [{ op: 'add_card', title: 'Fix login', column: 'Approved', props: { Priority: 'P1' } }] } })));
+    // The tool_use id the CLI sends goes to main, which refuses a planner's subagent (kanban-boards.md › Plan with an agent).
+    const up = JSON.parse(textOf(await client.callTool({ name: 'board_update', arguments: { id: 'art-b', ops: [{ op: 'add_card', title: 'Fix login', column: 'Approved', props: { Priority: 'P1' } }] }, _meta: { 'claudecode/toolUseId': 'toolu_7' } })));
+    expect(calls).toEqual([{ toolUseId: 'toolu_7' }]);
     expect(up).toMatchObject({ ok: true, version: 2, results: [{ op: 'add_card', cardId: expect.any(String) }] });
     const read = JSON.parse(textOf(await client.callTool({ name: 'board_read', arguments: { id: 'art-b' } })));
     expect(read).toMatchObject({ id: 'art-b', title: 'Backlog', cards: [{ title: 'Fix login', column: 'Approved', props: { Priority: 'P1' } }] });
