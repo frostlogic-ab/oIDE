@@ -10,7 +10,7 @@ import { ARTIFACT_FOLDER_LIMITS, criteriaAnswersProblem, normalizeVerdict, PROPO
 import { ArtifactStore, openStore } from '@oide/store';
 import { applyTextEdits, formatReviewDiff, OideMcpServer } from './server.js';
 import { ArtifactWriteConflict } from './conflict.js';
-import type { AgentsBackend, AgentToolHandlers, ArtifactsBackend, CaptureBackend, ReviewsBackend, StartAgentRequest, VideoExportBackend } from './types.js';
+import type { AgentsBackend, AgentToolHandlers, ArtifactsBackend, CaptureBackend, ResearchHandoffBackend, ResearchHandoffRequest, ReviewsBackend, StartAgentRequest, VideoExportBackend } from './types.js';
 import { suggestRule, summarizeTool } from './rules.js';
 
 const servers: OideMcpServer[] = [];
@@ -1518,6 +1518,174 @@ describe('research agent (ADR 0056)', () => {
       expect(await names(withResearch.clients[id]), id).toEqual(await names(without.clients[id]));
       expect(await names(withResearch.clients[id]), id).toEqual(expect.arrayContaining(['submit_for_review', 'artifacts_create', 'board_update', 'agents_start']));
     }
+  });
+});
+
+describe('research_handoff (ADR 0056)', () => {
+  /** agent-research is a research agent; the others are an ordinary, an artifact, a planning and a reviewer agent. */
+  const AGENTS = ['agent-research', 'agent-plain', 'agent-doc', 'agent-plan', 'agent-rev'] as const;
+
+  async function setupHandoff(opts: { handoff?: boolean } = {}) {
+    const appDataDir = mkdtempSync(join(tmpdir(), 'oide-mcp-handoff-'));
+    const calls: Array<{ op: string; agentId: string; projectId?: string; request: ResearchHandoffRequest; approved?: unknown }> = [];
+    const handoff: ResearchHandoffBackend = {
+      check: async (ctx, request) => {
+        calls.push({ op: 'check', agentId: ctx.agentId, ...(ctx.projectId ? { projectId: ctx.projectId } : {}), request });
+        if (request.brief === 'refuse me') throw new Error('This project has no kanban board: ask the person to create one.');
+        return request.to === 'cards' ? { title: 'Backlog', boardId: request.boardId ?? 'art-board' } : { title: request.title ?? 'From the record' };
+      },
+      release: (ctx, request, outcome) => void calls.push({ op: outcome, agentId: ctx.agentId, request }),
+      start: async (ctx, request, approved) => {
+        calls.push({ op: 'start', agentId: ctx.agentId, request, approved });
+        return { to: request.to, artifactId: approved.boardId ?? 'art-new', agentId: 'agt-made', title: approved.title, next: 'The planning agent works in Backlog\'s Agent panel; the person approves its cards.' };
+      },
+    };
+    const reviews: ReviewsBackend = { isReviewer: (id) => id === 'agent-rev', diff: async () => [], submitVerdict: async () => ({ result: 'pass', findings: 0, comments: 0, inSummary: 0 }) };
+    const server = new OideMcpServer({
+      appDataDir,
+      artifacts: memoryArtifacts(),
+      reviews,
+      research: { isResearch: (id: string) => id === 'agent-research', ...(opts.handoff !== false ? { handoff } : {}) },
+    });
+    servers.push(server);
+    await server.start();
+    const recs = {} as Record<(typeof AGENTS)[number], ReturnType<typeof recorder>>;
+    const clients = {} as Record<(typeof AGENTS)[number], Awaited<ReturnType<typeof connect>>>;
+    for (const id of AGENTS) {
+      recs[id] = recorder();
+      const reg = await server.registerAgent(id, recs[id].handlers, {}, { projectId: 'p1' });
+      clients[id] = await connect(reg.url, reg.secret);
+    }
+    return { server, calls, recs, clients };
+  }
+  const names = async (c: Awaited<ReturnType<typeof connect>>) => (await c.listTools()).tools.map((t) => t.name);
+  const nextRequest = async (rec: ReturnType<typeof recorder>, n: number) => {
+    for (let i = 0; i < 200 && rec.requests.length < n; i++) await new Promise((r) => setTimeout(r, 10));
+    return rec.requests[n - 1]!;
+  };
+
+  it('is listed only for a research agent, and only with a handoff backend', async () => {
+    const { clients } = await setupHandoff();
+    expect(await names(clients['agent-research'])).toContain('research_handoff');
+    for (const id of ['agent-plain', 'agent-doc', 'agent-plan', 'agent-rev'] as const) expect(await names(clients[id]), id).not.toContain('research_handoff');
+    const without = await setupHandoff({ handoff: false });
+    expect(await names(without.clients['agent-research'])).not.toContain('research_handoff');
+    const res = await without.clients['agent-research'].callTool({ name: 'research_handoff', arguments: { to: 'cards', brief: 'x' } });
+    expect(res.isError).toBe(true);
+  });
+
+  it('refuses every other agent, and main sees nothing', async () => {
+    const { clients, calls, recs } = await setupHandoff();
+    for (const id of ['agent-plain', 'agent-doc', 'agent-plan', 'agent-rev'] as const) {
+      const res = await clients[id].callTool({ name: 'research_handoff', arguments: { to: 'cards', brief: 'Plan it.' } });
+      expect(res.isError, id).toBe(true);
+      expect(recs[id].requests, id).toEqual([]);
+    }
+    expect(calls).toEqual([]);
+  });
+
+  it('checks, asks the person with no Always, then starts; Deny returns the declined message', async () => {
+    const { server, clients, calls, recs } = await setupHandoff();
+    const research = clients['agent-research'];
+    const rec = recs['agent-research'];
+    const call = research.callTool({ name: 'research_handoff', arguments: { to: 'cards', brief: '  Plan the SSO work.  ' }, _meta: { 'claudecode/toolUseId': 'toolu_1' } });
+    const req = await nextRequest(rec, 1);
+    expect(req).toMatchObject({ agentId: 'agent-research', toolName: 'mcp__oide__research_handoff', toolUseId: 'toolu_1', summary: 'Plan cards on Backlog from this research', input: { to: 'cards', title: 'Backlog', brief: 'Plan the SSO work.', boardId: 'art-board' } });
+    expect(req.suggestedRule).toBeUndefined();
+    expect(calls.map((c) => c.op)).toEqual(['check']);
+    server.answer(req.requestId, { requestId: req.requestId, behavior: 'allow', always: false });
+    const out = JSON.parse(textOf(await call));
+    expect(out).toMatchObject({ ok: true, to: 'cards', artifactId: 'art-board', agentId: 'agt-made', title: 'Backlog' });
+    expect(out.next).toMatch(/Agent panel/);
+    expect(calls[1]).toMatchObject({ op: 'start', agentId: 'agent-research', request: { to: 'cards', brief: 'Plan the SSO work.' }, approved: { title: 'Backlog', boardId: 'art-board' } });
+
+    const call2 = research.callTool({ name: 'research_handoff', arguments: { to: 'design', brief: 'Design it.', title: 'SSO screens' } });
+    const req2 = await nextRequest(rec, 2);
+    expect(req2.summary).toBe('Create the design SSO screens from this research');
+    server.answer(req2.requestId, { requestId: req2.requestId, behavior: 'deny', message: 'Not now' });
+    const no = await call2;
+    expect(no.isError).toBe(true);
+    expect(textOf(no)).toBe('The person declined: do not try another way.');
+    expect(calls.slice(2).map((c) => c.op)).toEqual(['check', 'denied']);
+
+    const call3 = research.callTool({ name: 'research_handoff', arguments: { to: 'doc', brief: 'Write it.', title: 'SSO spec', docType: 'spec' } });
+    expect((await nextRequest(rec, 3)).summary).toBe('Write the doc SSO spec from this research');
+    server.answer(rec.requests[2]!.requestId, { requestId: rec.requests[2]!.requestId, behavior: 'deny', message: 'no' });
+    await call3;
+  });
+
+  it('a refused check asks nobody; bad input never reaches main', async () => {
+    const { clients, calls, recs } = await setupHandoff();
+    const research = clients['agent-research'];
+    const refused = await research.callTool({ name: 'research_handoff', arguments: { to: 'cards', brief: 'refuse me' } });
+    expect(refused.isError).toBe(true);
+    expect(textOf(refused)).toMatch(/no kanban board: ask the person to create one/);
+    expect(recs['agent-research'].requests).toEqual([]);
+    for (const bad of [
+      { to: 'board', brief: 'x' },
+      { to: 'cards', brief: '   ' },
+      { to: 'cards', brief: 'x'.repeat(8001) },
+      { to: 'cards', brief: 'x', title: 'No titles for cards' },
+      { to: 'design', brief: 'x', boardId: 'art-board' },
+      { to: 'design', brief: 'x', docType: 'spec' },
+      { to: 'doc', brief: 'x', title: 't'.repeat(201) },
+      { to: 'doc', brief: 'x', extra: true },
+    ]) {
+      expect((await research.callTool({ name: 'research_handoff', arguments: bad })).isError, JSON.stringify(bad).slice(0, 80)).toBe(true);
+    }
+    expect(calls.map((c) => c.op)).toEqual(['check']);
+    expect(recs['agent-research'].requests).toEqual([]);
+  });
+
+  it('a dropped call withdraws the prompt: a late Allow starts nothing', async () => {
+    const { server, calls, recs } = await setupHandoff();
+    const reg = await server.registerAgent('agent-research', recs['agent-research'].handlers, {}, { projectId: 'p1' });
+    const port = Number(new URL(reg.url).port);
+    const body = JSON.stringify({ jsonrpc: '2.0', id: 7, method: 'tools/call', params: { name: 'research_handoff', arguments: { to: 'cards', brief: 'x' } } });
+    const httpReq = request({ host: '127.0.0.1', port, path: new URL(reg.url).pathname, method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', 'x-oide-secret': reg.secret, 'content-length': Buffer.byteLength(body) } });
+    httpReq.on('error', () => undefined);
+    httpReq.end(body);
+    const req = await nextRequest(recs['agent-research'], 1);
+    expect(server.pendingRequests('agent-research')).toHaveLength(1);
+    httpReq.destroy();
+    for (let i = 0; i < 200 && server.pendingRequests('agent-research').length; i++) await new Promise((r) => setTimeout(r, 10));
+    expect(server.pendingRequests('agent-research')).toEqual([]);
+    expect(server.answer(req.requestId, { requestId: req.requestId, behavior: 'allow', always: false })).toBe(false);
+    expect(calls.map((c) => c.op)).toEqual(['check', 'abandoned']);
+  });
+
+  it('a quit withdraws the prompt', async () => {
+    const { server, clients, calls, recs } = await setupHandoff();
+    const call = clients['agent-research'].callTool({ name: 'research_handoff', arguments: { to: 'cards', brief: 'x' } });
+    await nextRequest(recs['agent-research'], 1);
+    await server.unregisterAgent('agent-research');
+    const r = await call;
+    expect(r.isError).toBe(true);
+    expect(textOf(r)).toMatch(/^Not handed over/);
+    expect(calls.map((c) => c.op)).toEqual(['check', 'abandoned']);
+  });
+
+  it('refuses the 11th hand-over of one research agent', async () => {
+    const { server, clients, calls, recs } = await setupHandoff();
+    const research = clients['agent-research'];
+    const rec = recs['agent-research'];
+    for (let n = 1; n <= 10; n++) {
+      const call = research.callTool({ name: 'research_handoff', arguments: { to: 'cards', brief: `Plan ${n}.` } });
+      const req = await nextRequest(rec, n);
+      server.answer(req.requestId, { requestId: req.requestId, behavior: 'allow', always: false });
+      expect((await call).isError, String(n)).toBeFalsy();
+    }
+    const eleventh = await research.callTool({ name: 'research_handoff', arguments: { to: 'cards', brief: 'Plan 11.' } });
+    expect(eleventh.isError).toBe(true);
+    expect(textOf(eleventh)).toMatch(/10 hand-overs/);
+    expect(rec.requests).toHaveLength(10);
+    expect(calls.filter((c) => c.op === 'check')).toHaveLength(10);
+  });
+
+  it('summarizes the prompt and never suggests Always', () => {
+    expect(summarizeTool('mcp__oide__research_handoff', { to: 'cards', title: 'Backlog' })).toBe('Plan cards on Backlog from this research');
+    expect(summarizeTool('mcp__oide__research_handoff', { to: 'doc', title: 'SSO spec' })).toBe('Write the doc SSO spec from this research');
+    expect(suggestRule('mcp__oide__research_handoff', { to: 'cards' })).toBeUndefined();
   });
 });
 
