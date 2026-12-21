@@ -90,7 +90,8 @@ rule is there):
 (`orchestratorAgents()` in `packages/agent-core/src/args.ts`): `oide-lookup`, read-only (`ORCHESTRATOR_LOOKUP_TOOLS`:
 Read, Grep, Glob and oIDE's read tools board_read, artifacts_list, artifacts_read, agents_list, agent_read,
 project_status, oide_guide) on `haiku`; the contract tells it to start it with `run_in_background: true` and end its
-turn. On Antigravity the contract names `invoke_subagent` (already background). Codex has no subagents: its contract
+turn; on a Claude Code CLI without `--agents` the contract names no subagent (`orchestratorPrompt(settings, subagents)`
+takes what the launch really gave). On Antigravity the contract names `invoke_subagent` (already background). Codex has no subagents: its contract
 says so, and lookups go to oIDE agents. (`orchestratorPrompt` picks the lines from Settings › Orchestrator › CLI.)
 
 **Background subagents leave it free.** Recorded on Claude Code 2.1.333
@@ -103,12 +104,14 @@ The reducer keeps such an agent `running` after its `result` while a non-shell b
 its own `turnOver`: set on a main-thread `result` that leaves the agent `running`, cleared when a turn starts again (its
 own send, or the CLI's `init` / text / tool call when a report wakes it). While it is set the orchestrator reads as
 `idle`, `busy()` is false and `send` hands the words over at once (`supervisor.send` delivers to the live process).
-`orchestrator.test.ts` replays the recording through the agent's reducer.
+`orchestrator.test.ts` replays the recording through the agent's reducer. "Stop", "cancel" and Esc twice still
+interrupt then (pause and resume): the background subagent ends with it.
 
 **The nudge.** A turn still running `ORCHESTRATOR_TURN_NUDGE_MS` (30 s) after it began while the person's words wait
 gets one `oide-notice` `waiting` through `sendOrHold` (mid-turn; held behind an open prompt until it is answered):
 "The person has a new request waiting: hand off what you are doing and end this turn." Once per turn; a turn that ends
-sooner gets none, and its words go out as before. Focus shows it as "oIDE told the orchestrator that the person's next
+sooner gets none, and its words go out as before. A nudge still held behind a prompt when the words go out, or when
+the person stops the turn, is dropped (`supervisor.dropHeld`), so the orchestrator never hears of words that no longer wait. Focus shows it as "oIDE told the orchestrator that the person's next
 request is waiting". `orchestrator_turn` reports `waited` and `nudged`.
 
 **The panel shows the wait.** While a turn runs, each held request shows at the end of the transcript as the person's
@@ -116,18 +119,24 @@ line (dashed outline) marked "waiting: read when the current step ends" (`WAITIN
 mark goes away once main sent it (it then appears as an ordinary line from the agent's events).
 `components/orchestrator/OrchestratorPanel.test.tsx`.
 
-**Manual check** (to run on a real CLI before release; not run yet). With a board open, say three things in a row,
-each sent before the previous one is done:
+**Manual check** on the person's own CLI: `apps/desktop/e2e/orchestrator-dispatch-real.spec.ts`, which runs only with
+`OIDE_E2E_REAL_CLAUDE=<path to claude>` (never in CI: it signs in as the person and uses their plan). It opens a
+throwaway project with a "Backlog" board, turns the orchestrator on (background mode, default model) and types three
+requests into its panel, each as soon as the orchestrator is idle again: a feature card, a research question, a status
+question. It allows any prompt and lists it, then checks who wrote the card: the board agent's `board_update`,
+never the orchestrator (no `board_update` or `artifacts.boardApply` in the orchestrator's transcript).
 
-1. "Write a feature card for offline sync on the backlog board." Expected: one short turn
-   (`artifact_agent_start` on the board) and "The board agent is writing it; I'll tell you when it's ready". The card
-   appears on the board from the board's agent (its `board_update`), not from the orchestrator (no `board_update` in
-   the orchestrator's transcript).
-2. "Also research how other editors sync offline." Expected: one short turn (`artifacts.startResearch`) and a reply
-   naming the research agent; never a wait on the first.
-3. "What's the status of the login card?" Expected: answered from `board_read` / `agents_list` in the same short turn.
+Run on 2026-12-21, Claude Code 2.1.333, orchestrator on `sonnet`: **passed** (38 s in all; no prompts).
 
-Result: _not run yet_ (date, CLI version and outcome go here).
+| Request | Turn | Tools of the orchestrator | Reply |
+| --- | --- | --- | --- |
+| Write a feature card on the Backlog board: offline mode for the notes app | 10.3 s | ToolSearch, artifacts_list, artifact_agent_start, say | "The Backlog board's agent is writing the offline mode card now. I'll tell you when it's on the board." |
+| Also research how other note apps handle offline sync conflicts | 11.3 s | oide_commands ×2, project_status, oide_invoke `artifacts.startResearch` | "A research agent is looking into how other note apps handle offline sync conflicts. The board agent is still writing the card. I'll tell you when either one finishes." |
+| What's the status of the Backlog board? | 3.6 s | board_read, agent_read | "The Backlog board has one card, "Offline mode for the notes app". It's in Proposed, … The sync-conflict research is still running." |
+
+The card ("Offline mode for the notes app", Proposed) was written by the board's agent with `board_update`; the
+orchestrator never wrote to the board. Seen on the way: the second reply began with a stray "Need projectId." (its own
+note on the `artifacts.startResearch` input) before the spoken sentence.
 
 ## What the orchestrator hears (`main/services/orchestrator-heard.ts`)
 
