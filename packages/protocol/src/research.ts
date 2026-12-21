@@ -48,6 +48,20 @@ export type ResearchSource = z.infer<typeof ResearchSource>;
 export const ResearchHandoffTo = z.enum(['cards', 'design', 'doc']);
 export type ResearchHandoffTo = z.infer<typeof ResearchHandoffTo>;
 
+/**
+ * `research_handoff` (ADR 0056, research.md › Hand-over by the agent): the research agent asks oIDE to start the agent
+ * that makes cards, a design or a doc from its record; oIDE asks the person first. `brief`: what to make, self-contained;
+ * `title`: a new design's or doc's title; `perAgent`: hand-overs one research agent may ask for while oIDE runs.
+ */
+export const RESEARCH_HANDOFF_LIMITS = { brief: 8000, title: 200, perAgent: 10 } as const;
+/** The tool name of oIDE's own hand-over prompt (as the Claude Code CLI names it). */
+export const RESEARCH_HANDOFF_TOOL = 'mcp__oide__research_handoff';
+
+/** The line oIDE's hand-over prompt shows: "Plan cards on Backlog from this research". `title`: the board's, or the new artifact's. */
+export function researchHandoffSummary(to: ResearchHandoffTo, title: string): string {
+  return to === 'cards' ? `Plan cards on ${title} from this research` : to === 'design' ? `Create the design ${title} from this research` : `Write the doc ${title} from this research`;
+}
+
 /** The doc a research is turned into (`researchDocBrief`). */
 export const ResearchDocType = z.enum(['spec', 'prd', 'adr', 'summary']);
 export type ResearchDocType = z.infer<typeof ResearchDocType>;

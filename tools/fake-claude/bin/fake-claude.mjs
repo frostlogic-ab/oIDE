@@ -10,6 +10,8 @@
 //   fixtures/real-mcp-permission-calls.jsonl: Bash `mkdir deny-me-dir`; reports what it was told)
 //   name-task (calls mcp__oide__set_title twice when the contract asks for a title; replies with both results)
 //   artifact-update (reads the {"id":"…"} artifact in the message and writes a new version)
+//   research-handoff (a research agent: calls mcp__oide__research_handoff with the JSON on the message's
+//   `HANDOFF {…}` line, else { to: 'cards', brief }; replies with what oIDE answered; ADR 0056)
 //   resolve-conflicts (runs the `git merge <ref>` an oIDE merge-conflicts message names, keeps both sides, commits,
 //   submits; picked automatically for a message starting "[Sent by oIDE] Merge conflicts")
 //   fix-checks (writes fixed.txt in cwd, commits it, submits again; picked automatically for oIDE's check-failure
@@ -1226,6 +1228,16 @@ const SCENARIOS = {
     const wrote = await useTool('mcp__oide__artifacts_write', { id, content, note: 'Added a section' });
     const version = wrote.ok ? safeJson(wrote.text)?.version : undefined;
     const text = version ? `Updated "${got?.meta?.title ?? id}" to v${version}.` : `Could not update the artifact: ${wrote.text}`;
+    await assistant([{ type: 'text', text }]);
+    await result(text);
+  },
+
+  // A research agent hands over (ADR 0056): mcp__oide__research_handoff with the message's `HANDOFF {…}` line.
+  async 'research-handoff'(userText) {
+    const line = /^HANDOFF (\{.*\})\s*$/m.exec(userText)?.[1];
+    const args = (line && safeJson(line)) || { to: 'cards', brief: 'Plan the work the research recommends.' };
+    const r = await useTool('mcp__oide__research_handoff', args);
+    const text = r.ok ? `Handed over: ${r.text}` : `Not handed over: ${r.text}`;
     await assistant([{ type: 'text', text }]);
     await result(text);
   },
