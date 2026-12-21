@@ -2,7 +2,7 @@ import { mkdtempSync, realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
-import { BOARD_PLAN_DESIGN_CHANGES_INLINE, defaultBoard, designPlannedKey, MAX_LIVE_ARTIFACT_CONVERSATIONS, type AgentSpecInput, type AgentSummary, type ArtifactMeta, type KanbanBoard } from '@oide/protocol';
+import { BOARD_PLAN_DESIGN_CHANGES_INLINE, defaultBoard, designPlannedKey, MAX_LIVE_ARTIFACT_CONVERSATIONS, type AgentSpecInput, type AgentSummary, type ArtifactMeta, type KanbanBoard, type ModelStrategy } from '@oide/protocol';
 import { ArtifactAgentService, artifactAgentTitle, artifactCommitMessage, liveArtifactAgents, type ArtifactAgentDeps } from './artifact-agent.js';
 import type { DesignChangesStore } from './design-changes.js';
 
@@ -372,7 +372,7 @@ describe('ArtifactAgentService.plan (Plan with an agent)', () => {
 });
 
 describe('ArtifactAgentService.start (the Agent panel)', () => {
-  function starter(agents: AgentSummary[], accountId?: string) {
+  function starter(agents: AgentSummary[], accountId?: string, strategy: ModelStrategy = { kind: 'single', lead: { model: 'sonnet' } }) {
     const spawn = vi.fn(async (spec: AgentSpecInput) => [agent({ id: 'new', title: spec.title })]);
     const track = vi.fn();
     const svc = new ArtifactAgentService({
@@ -380,7 +380,7 @@ describe('ArtifactAgentService.start (the Agent panel)', () => {
       agents: () => agents,
       spawn,
       hasProject: (id) => id === 'p1',
-      defaults: async () => ({ mode: 'auto', strategy: { kind: 'single', lead: { model: 'sonnet' } }, ...(accountId ? { accountId } : {}) }),
+      defaults: async () => ({ mode: 'auto', strategy, ...(accountId ? { accountId } : {}) }),
       track,
     });
     return { svc, spawn, track };
@@ -410,6 +410,39 @@ describe('ArtifactAgentService.start (the Agent panel)', () => {
     const custom = starter([], 'acc-work01');
     await custom.svc.start({ id: 'art-1', text: 'Make the header blue', model: { model: 'custom:local1' } });
     expect(custom.spawn.mock.calls[0]![0]).not.toHaveProperty('accountId');
+  });
+
+  describe("the project's model strategy, with the panel's model as its lead", () => {
+    const ROUTED: ModelStrategy = { kind: 'routed', lead: { model: 'claude-opus-5-5' }, simple: { model: 'claude-haiku-5-5' }, standard: { model: 'claude-sonnet-5-5' }, complex: { model: 'claude-opus-5-5' } };
+    const SUBAGENT: ModelStrategy = { kind: 'subagent-model', lead: { model: 'claude-opus-5-5' }, subagents: { model: 'claude-sonnet-5-5' } };
+    const picked = { model: 'claude-sonnet-5-5', effort: 'high' } as const;
+    const strategyOf = async (strategy: ModelStrategy, input: Partial<Parameters<ArtifactAgentService['start']>[0]>) => {
+      const { svc, spawn } = starter([], undefined, strategy);
+      await svc.start({ id: 'art-1', text: 'Make the header blue', ...input });
+      return spawn.mock.calls[0]![0].strategy;
+    };
+
+    it('keeps a routed preset (its three subagents) and replaces only the lead', async () => {
+      expect(await strategyOf(ROUTED, { model: picked })).toEqual({ ...ROUTED, lead: picked });
+    });
+
+    it('keeps a subagent-model preset and replaces only the lead', async () => {
+      expect(await strategyOf(SUBAGENT, { model: picked })).toEqual({ kind: 'subagent-model', lead: picked, subagents: { model: 'claude-sonnet-5-5' } });
+    });
+
+    it("runs on the project's strategy as it is when no model is given", async () => {
+      expect(await strategyOf(ROUTED, {})).toEqual(ROUTED);
+    });
+
+    it('uses one model on Codex and Antigravity (their launches take no other strategy)', async () => {
+      for (const provider of ['codex', 'antigravity'] as const) {
+        expect(await strategyOf(ROUTED, { provider, model: { model: 'gpt-5' } })).toEqual({ kind: 'single', lead: { model: 'gpt-5' } });
+      }
+    });
+
+    it('uses one model for a custom lead ("Your models": Claude subagent models would not resolve at its endpoint)', async () => {
+      expect(await strategyOf(ROUTED, { model: { model: 'custom:local1' } })).toEqual({ kind: 'single', lead: { model: 'custom:local1' } });
+    });
   });
 
   it(`is refused with busy at ${MAX_LIVE_ARTIFACT_CONVERSATIONS} live conversations`, async () => {
