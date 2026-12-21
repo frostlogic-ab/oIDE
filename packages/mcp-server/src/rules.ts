@@ -42,6 +42,9 @@ export function suggestRule(toolName: string, input: unknown): string | undefine
     case 'mcp__oide__agents_start':
     case 'mcp_oide_agents_start':
       return undefined;
+    // Nor before each hand-over of a research (ADR 0056).
+    case 'mcp__oide__research_handoff':
+      return undefined;
     // Allowing ExitPlanMode approves one plan: never approve every future plan in advance.
     case 'ExitPlanMode':
       return undefined;

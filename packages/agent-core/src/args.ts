@@ -1,6 +1,6 @@
 import { existsSync, lstatSync, realpathSync, statSync } from 'node:fs';
 import { delimiter, isAbsolute, posix, relative, resolve, win32 } from 'node:path';
-import { DEFAULT_ORCHESTRATOR_SETTINGS, GATES_TECHNIQUE_ID, GATES_TECHNIQUE_TEXT, isValidPermissionRule, orchestratorContract, VIDEO_EXPORT_FINISH_TOOL, VIDEO_EXPORT_PATHS } from '@oide/protocol';
+import { DEFAULT_ORCHESTRATOR_SETTINGS, GATES_TECHNIQUE_ID, GATES_TECHNIQUE_TEXT, isValidPermissionRule, orchestratorContract, RESEARCH_HANDOFF_TOOL, VIDEO_EXPORT_FINISH_TOOL, VIDEO_EXPORT_PATHS } from '@oide/protocol';
 import type { AgentProvider, AgentSpec, CliInfo, CustomModel, Effort, MessageAttachment, ModelSlot, ModelStrategy, PermissionMode, Settings, SubagentTier, Technique } from '@oide/protocol';
 import { describeContext, textMessage, type ArtifactResolver, type DesignRulesRef, type StreamJsonUserMessage } from './messages.js';
 
@@ -60,6 +60,8 @@ export interface LaunchContext {
   startAgents?: boolean;
   /** `mcp__oide__capture_page` is offered (desktop only, ADR 0041): the contract asks for screenshots as evidence. */
   capturePages?: boolean;
+  /** A research agent is offered `mcp__oide__research_handoff` (ADR 0056): its contract then says when to call it. */
+  researchHandoff?: boolean;
   /**
    * Designs linked on the board card this agent builds (kanban-boards.md › Designs), as main resolved
    * them (still there and visible to the project): artifact ids. With `capturePages`, the contract asks
@@ -862,7 +864,7 @@ export function videoExportContract(opts: { agentName: string; agentId: string; 
  * `artifactContract`: none of its lines (design rules, variations, capture, starting agents, the shared
  * delegation line) apply. Its own delegation lines come with its subagents.
  */
-export function researchContract(opts: { agentName: string; agentId: string; cwd: string; artifactId: string; projectPath?: string; projectName?: string; subagents?: boolean }): string {
+export function researchContract(opts: { agentName: string; agentId: string; cwd: string; artifactId: string; projectPath?: string; projectName?: string; subagents?: boolean; handoff?: boolean }): string {
   const id = JSON.stringify(opts.artifactId);
   const n = RESEARCH_AGENT_NAMES;
   return [
@@ -881,9 +883,14 @@ export function researchContract(opts: { agentName: string; agentId: string; cwd
     '- When a gap would change the direction of the research, ask the person with AskUserQuestion.',
     ...(opts.subagents ? researchDelegationLines(n) : []),
     '- When asked what cards to create, or for a design or a doc, answer from the record and keep the proposal under Next steps in doc.md.',
+    ...(opts.handoff ? [RESEARCH_HANDOFF_CONTRACT] : []),
     '- End each turn with a few lines on what you found and what is still open.',
   ].join('\n');
 }
+
+/** The research contract's hand-over line, only when `mcp__oide__research_handoff` is offered (ADR 0056). */
+export const RESEARCH_HANDOFF_CONTRACT =
+  '- When the person asks you to create the cards, build the design or write the doc, first make sure Next steps in the record says what is handed over, then call mcp__oide__research_handoff once per thing asked, with a brief that stands on its own. oIDE asks the person to allow it. Never call it unasked. Afterwards say in one line where the work continues.';
 
 /** The research contract's delegation lines, only when its subagents are offered (`--agents`). */
 function researchDelegationLines(n: typeof RESEARCH_AGENT_NAMES): string[] {
@@ -1408,7 +1415,7 @@ export function buildLaunch(spec: AgentSpec, ctx: LaunchContext): LaunchPlan {
     videoExport
       ? videoExportContract({ agentName, agentId: ctx.agentId, cwd: ctx.cwd, artifactId: spec.artifactId!, routed })
       : research
-      ? researchContract({ agentName, agentId: ctx.agentId, cwd: ctx.cwd, artifactId: spec.artifactId!, ...(projectRead ? { projectPath: ctx.projectPath!, ...(ctx.projectName ? { projectName: ctx.projectName } : {}) } : {}), ...(agentsFlag ? { subagents: true } : {}) })
+      ? researchContract({ agentName, agentId: ctx.agentId, cwd: ctx.cwd, artifactId: spec.artifactId!, ...(projectRead ? { projectPath: ctx.projectPath!, ...(ctx.projectName ? { projectName: ctx.projectName } : {}) } : {}), ...(agentsFlag ? { subagents: true } : {}), ...(ctx.researchHandoff ? { handoff: true } : {}) })
       : spec.artifactId
       ? artifactContract({ agentName, agentId: ctx.agentId, cwd: ctx.cwd, artifactId: spec.artifactId, routed, startAgents, ...(ctx.capturePages ? { capturePages: true } : {}), ...artifactRefOpts(ctx, spec.artifactId, !!projectRead), ...(projectRead ? { projectPath: ctx.projectPath!, ...(ctx.projectName ? { projectName: ctx.projectName } : {}) } : {}) })
       : oideContract({ agentName, agentId: ctx.agentId, cwd: ctx.cwd, ...(ctx.branch ? { branch: ctx.branch } : {}), ...(ctx.baseRef ? { baseRef: ctx.baseRef } : {}), routed, startAgents, ...(spec.autoTitle ? { autoTitle: true } : {}), ...(ctx.capturePages ? { capturePages: true } : {}), ...(ctx.linkedDesigns?.length ? { linkedDesigns: ctx.linkedDesigns } : {}), ...(gateChecks?.length ? { gateChecks } : {}), ...(ctx.prDraft === false ? { prDraft: false } : {}) }),
@@ -1444,6 +1451,8 @@ export function buildLaunch(spec: AgentSpec, ctx: LaunchContext): LaunchPlan {
         ...ext.filter((t) => t.enabled && t.risk === 'read').map(toolName),
         ...OIDE_READ_TOOLS,
         ...(videoExport ? [`mcp__oide__${VIDEO_EXPORT_FINISH_TOOL}`] : OIDE_SELF_ASKING_TOOLS),
+        // A research agent's hand-over asks the person itself, in every mode (ADR 0056), like agents_start.
+        ...(research ? [RESEARCH_HANDOFF_TOOL] : []),
       ]).filter((r) => !askTools.has(r));
   const deny = uniq([...(reviewer ? REVIEWER_DISALLOWED_TOOLS : planner ? PLANNER_DISALLOWED_TOOLS : []), ...(triage ? TRIAGE_DISALLOWED_TOOLS : []), ...(videoExport ? VIDEO_EXPORT_DENIED_OIDE_TOOLS : []), ...(ctx.projectRules?.deny ?? []), ...settings.permissions.alwaysDenied, ...ext.filter((t) => !t.enabled).map(toolName)]);
   if (reviewer) {

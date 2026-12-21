@@ -29,7 +29,7 @@ import { IssueSyncService } from './issue-sync.js';
 import { MainCiWatcher, type MainCiCommit } from './main-ci.js';
 import { BoardFollowService, isClosedColumn } from './board-follow.js';
 import { CardChangeService } from './card-changes.js';
-import { ArtifactAgentService } from './artifact-agent.js';
+import { ArtifactAgentService, assertArtifactConversationRoom, liveArtifactAgents } from './artifact-agent.js';
 import { agentFileBytes, ArtifactRetrievalService } from './artifact-retrieval.js';
 import { ArtifactVideoExportService } from './artifact-video-export.js';
 import { ResearchService } from './research.js';
@@ -629,7 +629,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
   settings.onChange((s) => ctx.emit('settings.changed', s));
 
   // Set below: the artifact store and the MCP server are created before the services they call into.
-  const late: { localLanding?: LocalLandingService; agents?: AgentsService; retrieval?: ArtifactRetrievalService; videoExport?: ArtifactVideoExportService; starter?: AgentStarterService; reviewer?: ReviewerService; boardFollow?: BoardFollowService; cardChanges?: CardChangeService; verification?: VerificationService; autopilot?: AutopilotService; mainFix?: MainFixService; schedules?: ScheduleService; issueSync?: IssueSyncService; landedNotices?: LandedNoticeService; prewarmer?: WorktreePrewarmer; artifactAgents?: ArtifactAgentService } = {};
+  const late: { localLanding?: LocalLandingService; agents?: AgentsService; retrieval?: ArtifactRetrievalService; videoExport?: ArtifactVideoExportService; starter?: AgentStarterService; reviewer?: ReviewerService; boardFollow?: BoardFollowService; cardChanges?: CardChangeService; verification?: VerificationService; autopilot?: AutopilotService; mainFix?: MainFixService; schedules?: ScheduleService; issueSync?: IssueSyncService; landedNotices?: LandedNoticeService; prewarmer?: WorktreePrewarmer; artifactAgents?: ArtifactAgentService; research?: ResearchService } = {};
   // Worktree folders are deleted in a helper process (a big node_modules no longer stalls main's file
   // reads, artifact previews among them), after a move into `<userData>/worktree-trash` that frees the path at once.
   const treeDeleter = new TreeDeleter({
@@ -840,7 +840,21 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
       },
     },
     // Research agents (ADR 0056): from the spec's purpose; the server refuses them cards, other artifacts and agents.
-    research: { isResearch: (agentId) => late.agents?.supervisor.spec(agentId)?.purpose === 'research' },
+    research: {
+      isResearch: (agentId) => late.agents?.supervisor.spec(agentId)?.purpose === 'research',
+      // research_handoff (ADR 0056): ResearchService checks and starts; the server asks the person in between.
+      handoff: {
+        check: (c, request) => {
+          if (!late.research) throw new Error('Handing research over is not available yet.');
+          return late.research.handoffCheck(c.agentId, request);
+        },
+        release: (c, request, outcome) => late.research?.handoffRelease(c.agentId, request, outcome),
+        start: (c, request, approved) => {
+          if (!late.research) throw new Error('Handing research over is not available yet.');
+          return late.research.handoff(c.agentId, request, approved);
+        },
+      },
+    },
     ...(capture.available
       ? {
           capture: {
@@ -1410,9 +1424,23 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     delete: (id) => artifacts.delete(id),
     defaults: (projectId) => agentDefaults(projectId),
     spawn: (spec) => agents.spawn(spec, { artifactAgent: true, research: true }),
+    // The research agent's hand-over (research.md › Hand-over by the agent): the planning agent, or a new design or doc and its agent.
+    handoff: {
+      recordOf: (agentId) => {
+        const spec = late.agents?.supervisor.spec(agentId);
+        return spec?.purpose === 'research' ? spec.artifactId : undefined;
+      },
+      boards: (projectId) => artifacts.list({ projectId, kind: 'board' }),
+      assertRoom: (artifactId) => assertArtifactConversationRoom(liveArtifactAgents(agents.list(), artifactId)),
+      plan: (input) => artifactAgents.plan(input),
+      startAgent: (input) => artifactAgents.start(input),
+      create: (input) => artifacts.create(input),
+    },
     track: (name, props) => void ctx.telemetry?.service.track(name, props),
     log: (m, err) => ctx.log.warn(`[research] ${m}`, err),
   });
+  late.research = research;
+  agents.researchHandoff = () => true;
   late.artifactAgents = artifactAgents;
   const agentStarter = new AgentStarterService({
     settings: () => settings.get(),
