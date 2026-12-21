@@ -68,6 +68,7 @@ export function createMockBridge(opts: MockBridgeOptions = {}): OideBridge & { e
   const events = new Map<string, AgentEvent[]>(Object.entries({ ...fx.events, ...focusEvents, ...seedVideoEvents(typeof location !== 'undefined' ? location.search : '') }).map(([k, v]) => [k, [...v]]));
   // `?orchestrator=idle|working|confirm`: the orchestrator's agent and transcript (./orchestrator.ts).
   const orchestratorState = orchestratorMockState(typeof location !== 'undefined' ? location.search : '');
+  const realtimeKeys = { 'openai-realtime': false, 'gemini-live': false };
   const orchestrator = fx.agents[0] ? seedOrchestrator(fx.agents[0], orchestratorState) : null;
   if (orchestrator) {
     agents.set(orchestrator.agent.id, orchestrator.agent);
@@ -283,7 +284,14 @@ export function createMockBridge(opts: MockBridgeOptions = {}): OideBridge & { e
       return s;
     },
     'agents.list': () => [...agents.values()],
-    'orchestrator.status': () => orchestratorMockStatus(orchestratorState),
+    'orchestrator.status': () => ({ ...orchestratorMockStatus(orchestratorState), realtimeKeys: { ...realtimeKeys } }),
+    // Settings › Orchestrator: on/off and the cloud voice keys (only whether one is stored, never the key).
+    'orchestrator.start': () => ({ ...orchestratorMockStatus(orchestratorState ?? 'idle'), realtimeKeys: { ...realtimeKeys } }),
+    'orchestrator.stop': () => ({ ...orchestratorMockStatus(null), realtimeKeys: { ...realtimeKeys } }),
+    'orchestrator.setRealtimeKey': ({ provider, key }) => {
+      realtimeKeys[provider] = key !== null;
+      return { ...orchestratorMockStatus(orchestratorState), realtimeKeys: { ...realtimeKeys } };
+    },
     'orchestrator.send': () => ({ ok: true as const }),
     'agents.events': ({ agentId, beforeSeq, limit }) => {
       const all = events.get(agentId) ?? [];
