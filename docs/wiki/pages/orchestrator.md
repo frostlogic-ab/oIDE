@@ -255,6 +255,64 @@ Tests: `packages/mcp-server/src/orchestrator-agents.test.ts` (refused to other a
 caps), `apps/desktop/src/main/services/orchestrator-agents.test.ts` (the three-conversation cap, a `text` message to
 an artifact agent, never Bypass), `agent-starter.test.ts` and `core-artifacts.test.ts` (the orchestrator's parity).
 
+## End to end: "Create a design for this brief"
+
+The flow that motivates the orchestrator, tested in the built app on the fake CLI:
+`apps/desktop/e2e/orchestrator-design.spec.ts` (card c_v8bc6yf4il). The orchestrator runs fake-claude's
+`design-brief` scenario (picked when the person's message starts "Create a design for", then kept for its session)
+and the design agent it starts runs `design-two-prompts` (named by a `[fake-scenario:…]` tag at the end of the brief
+the fake orchestrator writes; a real agent ignores it). The person's Settings for the run: the orchestrator on, drive
+mode, a 3-second countdown, Claude Code agents in Edit automatically (so a shell command asks; in Auto the fake lets
+it through), and Always allow for `artifacts_create`, `artifact_agent_start` and `ui_open` (the fake CLI asks for any
+MCP tool that is not pre-allowed; a real CLI in Auto usually does not).
+
+- **Text**: "Create a design for a landing page for a bike shop" typed in the panel; it asks one question ("How should
+  it feel, and what should a visitor do first?") and the test answers. It calls `artifacts_create` (a design),
+  `artifact_agent_start` with the brief, and `ui_open` on the design: the Artifacts screen shows it, and its Agent
+  panel shows the brief as the person's message (a chat bubble, not a "Sent by oIDE" note). The design agent's first
+  Bash asks: a Needs you notice reaches the orchestrator, it asks "Shall I allow it?", the person says yes, and
+  `prompt_answer` allow runs the countdown pill to the end (allowed). The second: yes, then "stop" while the pill
+  counts: cancelled, the prompt is denied, and "stop" never reaches the transcript or ends its turn. The design agent
+  finishes; a `finished` notice reaches the orchestrator (`agents.events` holds "finished its turn") and it says "The
+  Bike shop landing page design is ready. Want me to open it?".
+- **Voice**: the WAV fixture `main/voice/fixtures/create-a-design.wav` ("Create a design for this brief.") plays
+  through the window's microphone path: the test swaps `navigator.mediaDevices.getUserMedia` for a stream of the WAV,
+  holds the orchestrator button to talk while it plays, then lets go. Main's voice service runs as in the app (16 kHz
+  chunks, the activity detector, partials in the pill, one send) with a scripted transcriber in place of Whisper
+  (`OIDE_E2E_STT`, unpackaged builds only: `Platform.scriptedStt`; the model counts as installed and none loads, since
+  tests never download one). The transcript arrives once as the person's words; it asks "What is the design for?",
+  the test answers "A landing page for a bike shop", and the design's Agent panel shows "Design a landing page for a
+  bike shop.". The Ctrl+Space shortcut is not used: its window handler throws on a real `KeyboardEvent` (card
+  c_rw9eiidmcq).
+
+### Manual checklist (a real run with the person's own CLI)
+
+Run before a release that touches the orchestrator, on Windows and on macOS, from a packaged build (`pnpm dist`),
+signed in to Claude Code in its own terminal (`claude`, then `/login` if asked). Use a throwaway project with one
+commit. Tick each line; note the CLI version (`claude --version`) and any line that fails.
+
+1. Settings › Orchestrator: turn it on; leave drive mode and the 5-second countdown. Settings › Agents: Claude Code's
+   default mode Edit automatically, so the design agent asks before shell commands.
+2. Open the orchestrator panel (top bar, right). Type "Create a design for a landing page for a bike shop". It answers
+   in one or two short sentences and asks exactly one question, then waits.
+3. Answer it. Within a minute: a design titled for the bike shop appears under Artifacts, the window moves to it
+   (drive mode), and its Agent panel shows a first message from you with the brief, including your answer. If the
+   orchestrator's own CLI asks before creating the design or starting its agent, allow it in Needs you: that is its
+   permission mode, not a failure.
+4. The design agent works on the page (the preview changes). When it needs a permission, the orchestrator says so in
+   one sentence and asks whether to allow it. Say yes: the countdown pill shows under the top bar with the line and a
+   ring, and the prompt is allowed only when it runs out (or on Now).
+5. At its next prompt (ask it in the design's chat to run a shell command if it has none), say yes, then type or say
+   "stop" while the pill counts: the pill goes at once, the design agent's tool is denied, and the orchestrator does
+   not try again. Esc on the pill does the same.
+6. When the design agent finishes, the orchestrator says so unprompted in one sentence ("The … design is ready. Want
+   me to open it?") and does nothing until you answer.
+7. Voice: hold the orchestrator button (or the push-to-talk shortcut) and say "Create a design for this brief". The
+   pill shows what it heard; on release the words appear once in the transcript as yours, and steps 2 to 6 follow.
+   With "Speak replies" on and a voice picked, it speaks each reply; talking over it stops it.
+8. Nothing in the orchestrator's transcript, the design agent's chat or the logs shows a credential, a token or a
+   path outside the project and oIDE's own folders.
+
 ## Every command (`oide_commands` and `oide_invoke`)
 
 Parity with the person by construction: the window does everything through one typed registry, `Commands` in

@@ -1664,6 +1664,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     userDataDir: ctx.userDataDir,
     settings: () => settings.get().orchestrator,
     ...(platform.forkStt ? { forkStt: platform.forkStt } : {}),
+    ...(platform.scriptedStt ? { scriptedStt: platform.scriptedStt } : {}),
     available: !platform.web,
     ...(platform.fetch ? { fetch: platform.fetch } : {}),
     send: (text) => orchestrator.send(text, 'voice'),

@@ -10,6 +10,12 @@
 //   fixtures/real-mcp-permission-calls.jsonl: Bash `mkdir deny-me-dir`; reports what it was told)
 //   oide-invoke (the orchestrator: each `fake-invoke: {json}` line of the message is one mcp__oide__oide_invoke call,
 //   each `fake-ui-open: {json}` line one mcp__oide__ui_open call, in the message's order)
+//   design-brief (the orchestrator, picked when the person's message starts "Create a design for" and kept for the
+//   session: asks one question; on the answer artifacts_create, artifact_agent_start with the brief and ui_open; on a
+//   notice that its design agent waits for a permission, prompts_list and "Shall I allow it?"; on yes, prompt_answer
+//   allow through the countdown; on a notice that it finished, "The … design is ready"; else NOTHING_TO_SAY)
+//   design-two-prompts (the design agent design-brief starts: Bash `npx prettier --check index.html`, then Bash
+//   `rm -rf drafts`, each through the permission prompt in a mode that asks; then says which ran)
 //   name-task (calls mcp__oide__set_title twice when the contract asks for a title; replies with both results)
 //   artifact-update (reads the {"id":"…"} artifact in the message and writes a new version)
 //   research-handoff (a research agent: calls mcp__oide__research_handoff with the JSON on the message's
@@ -559,6 +565,16 @@ let reviewerScenario;
 /** Only a board triage agent's contract names it (ADR 0057): every turn of one runs the `triage` scenario. */
 const isTriageAgent = () => typeof flags['--append-system-prompt'] === 'string' && flags['--append-system-prompt'].includes('as the triage agent');
 
+/** Only the orchestrator's contract names it (ADR 0059). */
+const isOrchestrator = () => typeof flags['--append-system-prompt'] === 'string' && flags['--append-system-prompt'].includes("You are oIDE's orchestrator");
+/**
+ * The orchestrator's `design-brief` conversation (one per session): picked when the person's message starts "Create
+ * a design for", then kept for every later turn of the session (the person's answers and oIDE's notices carry no tag).
+ * `stage`: asked (the one question is out), working (the design agent runs), confirm (it asked to allow a prompt).
+ */
+const designBrief = { active: false, stage: 'idle', subject: '', title: '', artifactId: '', agentId: '', requestId: '', what: '' };
+const DESIGN_REQUEST = /^\s*create a design for\s+(.+?)[.!?\s]*$/i;
+
 /** Only a video export agent's contract names it (ADR 0052). */
 const isVideoAgent = () => typeof flags['--append-system-prompt'] === 'string' && flags['--append-system-prompt'].includes('as the video export agent');
 /** A video agent keeps the scenario its brief named (`[fake-scenario:video-export…]` in the goal; null: none). */
@@ -903,6 +919,91 @@ const SCENARIOS = {
     }
     const text = outcomes.length ? `Done. ${outcomes.join(' | ')}` : 'Nothing to run.';
     await assistant([{ type: 'text', text }]);
+    await result(text);
+  },
+
+  /**
+   * The orchestrator turns a request for a design into a design agent's work (ADR 0059, e2e/orchestrator-design.spec.ts),
+   * one turn at a time, as the contract asks:
+   * - "Create a design for <subject>": it asks one question (for "this brief": what the design is for; else how it
+   *   should feel) and waits.
+   * - The person's answer: `artifacts_create` (a design), `artifact_agent_start` with the brief (the design agent runs
+   *   `design-two-prompts`), `ui_open` on the design, then one line.
+   * - A notice that the design agent waits for a permission: `prompts_list`, then it asks the person whether to allow it.
+   * - The person's yes: `prompt_answer` allow (oIDE's countdown runs; the call waits for it), then the answer's `say`.
+   * - A notice that the design agent finished: "The <title> design is ready. Want me to open it?".
+   * - Any other notice: NOTHING_TO_SAY.
+   */
+  async 'design-brief'(userText) {
+    const text = String(userText ?? '');
+    const say = async (line) => {
+      await assistant([{ type: 'text', text: line }], { streamText: line });
+      await result(line);
+    };
+    const s = designBrief;
+    s.active = true;
+    if (text.includes('[Heads-up from oIDE')) {
+      if (/waits for a permission/.test(text) && s.agentId) {
+        const r = await useTool('mcp__oide__prompts_list', {});
+        const prompt = (safeJson(r.text)?.prompts ?? []).find((p) => p.agentId === s.agentId && p.kind === 'permission');
+        if (prompt) {
+          s.stage = 'confirm';
+          s.requestId = prompt.requestId;
+          s.what = String(prompt.summary ?? prompt.toolName ?? 'run a tool');
+          return say(`The ${s.title} design agent wants to ${s.what.replace(/^\w/, (c) => c.toLowerCase())}. Shall I allow it?`);
+        }
+      }
+      if (/finished its turn/.test(text) && s.agentId && text.includes(s.agentId)) return say(`The ${s.title} design is ready. Want me to open it?`);
+      return say('NOTHING_TO_SAY');
+    }
+    const request = DESIGN_REQUEST.exec(text.split(/\r?\n/)[0] ?? '');
+    if (request) {
+      s.stage = 'asked';
+      s.subject = request[1];
+      return say(/^this brief$/i.test(s.subject) ? 'Sure. What is the design for?' : 'Sure. How should it feel, and what should a visitor do first?');
+    }
+    if (s.stage === 'asked') {
+      const answer = text.trim().replace(/[.!?\s]+$/, '');
+      const forThisBrief = /^this brief$/i.test(s.subject);
+      const what = forThisBrief ? answer.replace(/^\w/, (c) => c.toLowerCase()) : s.subject;
+      const brief = forThisBrief ? `Design ${what}.` : `Design ${what}. ${answer}.`;
+      s.title = /bike shop/i.test(what) ? 'Bike shop landing page' : 'New design';
+      const html = `<!doctype html><html><body><main class="hero"><h1>${s.title}</h1></main></body></html>`;
+      const created = await useTool('mcp__oide__artifacts_create', { title: s.title, kind: 'design', content: html });
+      const made = safeJson(created.text);
+      s.artifactId = made?.id ?? made?.meta?.id ?? '';
+      if (!created.ok || !s.artifactId) return say(`I could not create the design: ${created.text.slice(0, 200)}`);
+      // The design agent's scenario rides on its brief: the fake design agent needs it, a real one ignores it.
+      const started = await useTool('mcp__oide__artifact_agent_start', { artifactId: s.artifactId, text: `${brief} [fake-scenario:design-two-prompts]` });
+      s.agentId = safeJson(started.text)?.agentId ?? '';
+      if (!started.ok || !s.agentId) return say(`I could not start the design agent: ${started.text.slice(0, 200)}`);
+      const shown = await useTool('mcp__oide__ui_open', { target: 'artifact', id: s.artifactId });
+      s.stage = 'working';
+      return say(`I started a design agent on the ${s.title}${shown.ok ? ' and opened it for you' : ''}.`);
+    }
+    if (s.stage === 'confirm' && /^\s*(yes|yeah|sure|ok|okay|allow|go ahead)\b/i.test(text)) {
+      s.stage = 'working';
+      const r = await useTool('mcp__oide__prompt_answer', { requestId: s.requestId, decision: 'allow' });
+      const out = safeJson(r.text);
+      return say(out?.say ?? (r.ok ? 'Done.' : `That did not work: ${r.text.slice(0, 200)}`));
+    }
+    return say('Tell me what you would like designed.');
+  },
+
+  /**
+   * A design agent asked for two shell commands (e2e/orchestrator-design.spec.ts; `[fake-scenario:design-two-prompts]`
+   * in the brief the orchestrator wrote): each goes to the permission prompt in a mode that asks for Bash; then it
+   * says which ran.
+   */
+  async 'design-two-prompts'() {
+    const check = await useTool('Bash', { command: 'npx prettier --check index.html', description: 'Check the formatting of index.html' });
+    const clean = await useTool('Bash', { command: 'rm -rf drafts', description: 'Delete the old drafts' });
+    const text = [
+      'Made the landing page.',
+      check.ok ? 'The formatting check ran.' : `The formatting check did not run: ${check.text.slice(0, 120)}`,
+      clean.ok ? 'The old drafts are deleted.' : `I left the old drafts: ${clean.text.slice(0, 120)}`,
+    ].join(' ');
+    await assistant([{ type: 'text', text }], { streamText: text });
     await result(text);
   },
 
@@ -1559,6 +1660,7 @@ async function runTurn(msg) {
         /\[fake-scenario:([A-Za-z0-9:._-]+)\]/.exec(text)?.[1] ??
         (isResearchAgent() ? (researchScenario ?? undefined) : undefined) ??
         (isTriageAgent() ? 'triage' : undefined) ??
+        (isOrchestrator() && (designBrief.active || DESIGN_REQUEST.test(text.split(/\r?\n/)[0] ?? '')) ? 'design-brief' : undefined) ??
         (text.startsWith('[Sent by oIDE] Merge conflicts') ? 'resolve-conflicts' : undefined) ??
         (text.startsWith('[Sent by oIDE] Checks failed') ? 'fix-checks' : undefined) ??
         ((text.startsWith('Review feedback on your changes') || text.startsWith('Acceptance criteria not met') || text.startsWith('The built screens do not match')) && text.includes('[Sent by oIDE] An independent reviewer found problems') ? 'fix-review' : undefined) ??

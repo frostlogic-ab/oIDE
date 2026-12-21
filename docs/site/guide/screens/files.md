@@ -12,8 +12,13 @@ on you, blue ready for review), and their folders open on first load. Full keybo
 ## Editor
 
 Monaco, loaded when you open a file. Tabs show a dot when unsaved; Ctrl/Cmd+S saves. Files over 5 MB
-open read only, and binary files show a notice. Syntax colouring only: there are no language servers
-yet.
+open read only, and binary files show a notice.
+
+In trusted projects, language servers add hover, completion, signature help, Go to Definition, Find
+References, Go to Symbol, Format Document and problems (squiggles and a Problems list under File
+activity). TypeScript/JavaScript, CSS, HTML, JSON and YAML servers come with oIDE (they run with your
+Node.js); Python, Rust, Go, C/C++ and Bash use servers installed on your PATH, and oIDE offers to install
+a missing one. In untrusted projects the status bar says "Language server off".
 
 Select code and use **Ask an agent about this** to open Spawn with that file and line range as
 context, or **Send to &lt;agent&gt;** when an agent is editing that file.
