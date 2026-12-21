@@ -1,6 +1,6 @@
-## [2026-12-21] decision | Autopilot triages approved cards before dispatch (ADR 0056)
+## [2026-12-21] decision | Autopilot triages approved cards before dispatch (ADR 0057)
 
-[ADR 0056](../../adr/0056-autopilot-triages-approved-cards-before-dispatch.md), amending ADR 0037 and ADR 0039:
+[ADR 0057](../../adr/0057-autopilot-triages-approved-cards-before-dispatch.md), amending ADR 0037 and ADR 0039:
 with Autopilot on and Settings › Agents › Autopilot › Triage approved cards on (`agents.autopilot.triage`, the
 default), an approved card starts only after the board's triage agent gave it a verdict, and that agent's edits of
 the approved cards in its round keep the person's approval. This change lays the groundwork the triage agent,

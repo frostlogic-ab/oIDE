@@ -193,7 +193,7 @@ describe('board approvals (ADR 0037)', () => {
     expect(t.approvals.records(id)).toEqual({});
   });
 
-  describe('Autopilot triage (ADR 0056)', () => {
+  describe('Autopilot triage (ADR 0057)', () => {
     /** The triage agent's batch, as main runs it: through updateBoardFrom with its round's card ids. */
     const asTriage = (t: ReturnType<typeof setup>, id: string, ops: BoardOp[], cardIds: string[]) => t.store.updateBoardFrom(id, () => ops, { author: 'agent:triage' }, { triage: { cardIds } });
 

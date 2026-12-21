@@ -151,7 +151,7 @@ nothing in the file counts (SEC-26).
   record is `ui_state` `main-fix:<project>`, not `boardapproval:`; `artifacts.boardApprovals` lists it with
   `by: 'setting'`, and the card panel says "Approved by setting: Fix main on its own" (after an edit: "Changed
   since oIDE wrote it: approve it yourself", and a person's Approve makes it an ordinary approved card).
-- **The triage exception** ([ADR 0056](../../adr/0056-autopilot-triages-approved-cards-before-dispatch.md)):
+- **The triage exception** ([ADR 0057](../../adr/0057-autopilot-triages-approved-cards-before-dispatch.md)):
   with Autopilot on and Settings › Agents › Autopilot › Triage approved cards on (`agents.autopilot.triage`,
   the default), the board's triage agent (`AgentSpec.boardTriage`, started by main only) may edit the title,
   body, blockers and properties of the approved cards **in its round** without voiding their approval. Main

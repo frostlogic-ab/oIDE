@@ -275,7 +275,7 @@ export const AgentSpec = z.object({
    */
   boardPlan: z.literal(true).optional(),
   /**
-   * A board's triage agent (ADR 0056): the artifact agent of the board `artifactId` that triages the
+   * A board's triage agent (ADR 0057): the artifact agent of the board `artifactId` that triages the
    * approved cards of its round before Autopilot starts them; its edits of those cards keep their
    * approval. Read-only on the project, never Bypass. Set by main only; refused from Spawn, agents and
    * extensions. Claude Code only.
@@ -1611,7 +1611,7 @@ export const AgentSummary = z.object({
   videoExport: VideoExportState.optional(),
   /** A board's planning agent (from its spec): it only adds cards to the board `artifactId`. */
   boardPlan: z.literal(true).optional(),
-  /** A board's triage agent (from its spec, ADR 0056): it triages approved cards of the board `artifactId`. */
+  /** A board's triage agent (from its spec, ADR 0057): it triages approved cards of the board `artifactId`. */
   boardTriage: z.literal(true).optional(),
   /** The agent that started this one through `mcp__oide__agents_start` (from its spec, ADR 0027). */
   startedBy: Id.optional(),

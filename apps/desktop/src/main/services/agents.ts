@@ -249,7 +249,7 @@ export function assertSpawnPurpose(input: AgentSpecInput, opts: { artifactAgent?
 }
 
 /**
- * `AgentSpec.boardTriage` (ADR 0056): only main's board triage starts a triage agent (`opts.boardTriage`); from
+ * `AgentSpec.boardTriage` (ADR 0057): only main's board triage starts a triage agent (`opts.boardTriage`); from
  * Spawn, the Agent panel, an agent or an extension it is `forbidden`. Such an agent is one Claude Code artifact
  * agent of its board, in the board's artifact folder, never in Bypass and nothing else oIDE starts.
  */

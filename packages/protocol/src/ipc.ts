@@ -1047,7 +1047,7 @@ export const Commands = {
    * never in board.json. Cards without an approval are left out; `changed` means the title, body or
    * blockers changed after the approval (it no longer holds until the person approves again). `by: 'setting'`:
    * oIDE's own fixer card for a failing main, approved by the person's Fix main on its own setting, not by a
-   * move (ADR 0037 amendment 2026-12-07); unset means a person. `triage` (ADR 0056): Autopilot triage of the
+   * move (ADR 0037 amendment 2026-12-07); unset means a person. `triage` (ADR 0057): Autopilot triage of the
    * approval: when it last edited the card or decided, its verdict (unset while pending), its note (plain text,
    * from the agent) and the board version that shows the card as the person approved it.
    */

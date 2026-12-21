@@ -1660,7 +1660,7 @@ export class ArtifactStore {
     make: (board: KanbanBoard) => BoardOp[],
     ctx: BoardOpContext,
     /**
-     * `triage`: the batch is the board's triage agent's (ADR 0056; main only, never from an agent's word):
+     * `triage`: the batch is the board's triage agent's (ADR 0057; main only, never from an agent's word):
      * approved cards of `cardIds` it edits keep their approval (`BoardApprovals.afterTriage`).
      */
     opts: { triage?: { cardIds: readonly string[] } } = {},
@@ -1800,7 +1800,7 @@ export class ArtifactStore {
     return card ? this.approvals.stateOf(id, board, card) : 'none';
   }
 
-  /** The approvals of a board's cards in the queue (cards without one are left out), with their triage (ADR 0056). */
+  /** The approvals of a board's cards in the queue (cards without one are left out), with their triage (ADR 0057). */
   async boardApprovals(id: string): Promise<Record<string, { at: number; state: 'approved' | 'changed'; triage?: BoardTriageRecord }>> {
     if (!this.approvals) return {};
     const { board } = await this.readBoard(id);
@@ -1809,7 +1809,7 @@ export class ArtifactStore {
     return states;
   }
 
-  /** Where Autopilot triage stands on a card (ADR 0056): its verdict, or `pending` (also for a card not approved). */
+  /** Where Autopilot triage stands on a card (ADR 0057): its verdict, or `pending` (also for a card not approved). */
   async boardTriageOf(id: string, cardId: string): Promise<BoardTriageState> {
     if (!this.approvals) return 'pending';
     const { board } = await this.readBoard(id);
@@ -1818,7 +1818,7 @@ export class ArtifactStore {
   }
 
   /**
-   * Record the triage agent's verdict on a card (ADR 0056), under the board's lock. Main calls this only
+   * Record the triage agent's verdict on a card (ADR 0057), under the board's lock. Main calls this only
    * for the triage agent of the card's round, after checking the round; refused (`invalid_input`) unless the
    * card holds a valid approval. Sends `artifacts.changed` with `change: 'approval'`.
    */

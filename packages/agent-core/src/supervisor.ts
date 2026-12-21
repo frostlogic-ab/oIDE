@@ -371,7 +371,7 @@ export class Supervisor {
       if (spec.boardTriage) throw new LaunchError(`${name} agents cannot triage a board. Triage runs on Claude Code.`);
     }
     if (spec.boardPlan && (!spec.artifactId || spec.workIn !== 'artifact-folder')) throw new LaunchError("A planning agent is a board's artifact agent.");
-    // A board's triage agent (ADR 0056): the board's artifact agent, never Bypass, never also a planner.
+    // A board's triage agent (ADR 0057): the board's artifact agent, never Bypass, never also a planner.
     if (spec.boardTriage && (!spec.artifactId || spec.workIn !== 'artifact-folder' || spec.boardPlan)) throw new LaunchError("A triage agent is a board's artifact agent.");
     if (spec.boardTriage && spec.mode === 'bypassPermissions') throw new LaunchError('A triage agent never runs in Bypass.');
     // A video export session (ADR 0052) works in a scratch folder on one design, as one Claude Code agent.

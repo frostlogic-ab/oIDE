@@ -178,7 +178,7 @@ export interface NewSummaryInput {
   purpose?: AgentPurpose;
   /** A board's planning agent (kanban-boards.md › Plan with an agent). */
   boardPlan?: true;
-  /** A board's triage agent (ADR 0056). */
+  /** A board's triage agent (ADR 0057). */
   boardTriage?: true;
   startedBy?: string;
   /** Started by Autopilot for a board card (ADR 0039). */

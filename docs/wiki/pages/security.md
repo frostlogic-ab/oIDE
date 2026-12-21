@@ -460,7 +460,7 @@ the user's plan without a click, so:
 - **Never Bypass**, always its own worktree; `AgentSpec.autopilot` is set by main only (refused from
   Spawn and from agents). An Autopilot agent cannot start agents, and Autopilot answers no permission
   prompt or question.
-- **Triage before dispatch** ([ADR 0056](../../adr/0056-autopilot-triages-approved-cards-before-dispatch.md);
+- **Triage before dispatch** ([ADR 0057](../../adr/0057-autopilot-triages-approved-cards-before-dispatch.md);
   `agents.autopilot.triage`, on by default, local settings only): an approved card starts only after the
   board's triage agent gave it a verdict (hold reason `triaging`). That agent's edits of the approved cards of
   its round keep their approval, the one exception to "only the person's own edit keeps it"

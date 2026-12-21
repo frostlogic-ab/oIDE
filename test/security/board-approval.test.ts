@@ -180,7 +180,7 @@ describe('board approvals cannot be forged (ADR 0037)', () => {
     expect(await t.approvals()).toEqual({});
   });
 
-  it('no MCP path, extension or file writes a triage verdict or keeps an approval: only main calling afterTriage does (ADR 0056)', async () => {
+  it('no MCP path, extension or file writes a triage verdict or keeps an approval: only main calling afterTriage does (ADR 0057)', async () => {
     // No agent-facing or extension package reaches the store's triage writers.
     const writers = /\b(setBoardTriage|afterTriage|setTriage|BoardApprovals)\b|boardapproval:|triage:\s*\{\s*cardIds/;
     for (const dir of [['packages', 'mcp-server', 'src'], ['packages', 'extension-api', 'src'], ['packages', 'extension-host', 'src'], ['extensions']]) {

@@ -84,7 +84,7 @@ describe('SettingsService', () => {
     expect(svc.update({ agents: null }).agents.maxRunning).toBe(3);
   });
 
-  it('agents.autopilot.triage (ADR 0056): on by default, round-trips, and older settings without it parse as on', () => {
+  it('agents.autopilot.triage (ADR 0057): on by default, round-trips, and older settings without it parse as on', () => {
     const db = openDatabase(':memory:');
     const svc = new SettingsService({ db });
     expect(svc.get().agents.autopilot.triage).toBe(true);

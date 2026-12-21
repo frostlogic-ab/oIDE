@@ -1051,7 +1051,7 @@ describe('buildLaunch for a board planning agent (Plan with an agent)', () => {
     expect(() => buildLaunch(planner({ mode: 'bypassPermissions' }), pctx({ settings: { ...testSettings(), claude: { ...testSettings().claude, allowBypass: true } } }))).toThrow(LaunchError);
   });
 
-  it('a board triage agent (ADR 0056) never runs in Bypass, and is never offered the live switch to it', () => {
+  it('a board triage agent (ADR 0057) never runs in Bypass, and is never offered the live switch to it', () => {
     const bypassOn = { settings: { ...testSettings(), claude: { ...testSettings().claude, allowBypass: true } } };
     const triage = (patch: Partial<AgentSpec> = {}) => planner({ boardPlan: undefined, boardTriage: true, title: 'Triage: Backlog', mode: 'default', ...patch });
     expect(() => buildLaunch(triage({ mode: 'bypassPermissions' }), pctx(bypassOn))).toThrow(/triage agent never runs in Bypass/);

@@ -54,7 +54,7 @@ describe('assertSpawnPurpose (AgentsService.spawn)', () => {
   });
 });
 
-/** `AgentSpec.boardTriage` (ADR 0056): only main's board triage starts a triage agent. */
+/** `AgentSpec.boardTriage` (ADR 0057): only main's board triage starts a triage agent. */
 describe('assertSpawnTriage (AgentsService.spawn)', () => {
   const triage: AgentSpecInput = {
     projectId: 'p1',

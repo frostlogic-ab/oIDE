@@ -289,7 +289,7 @@ other governor line are unchanged. No new telemetry.
 
 ## Amendment (2026-12-21): approved cards are triaged before they start
 
-[ADR 0056](0056-autopilot-triages-approved-cards-before-dispatch.md): with Settings › Agents › Autopilot › Triage
+[ADR 0057](0057-autopilot-triages-approved-cards-before-dispatch.md): with Settings › Agents › Autopilot › Triage
 approved cards on (`agents.autopilot.triage`, the default), an approved card starts only after the board's triage
 agent gave it the verdict `ready`; until then the board holds with `triaging`, and a `needs_person` verdict waits for
 the person. The status counts `untriaged` and `needsPerson` cards. Off: dispatch as above.

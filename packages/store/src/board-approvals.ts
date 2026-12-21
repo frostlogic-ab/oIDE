@@ -13,7 +13,7 @@ import type { KvRepo } from './repos/misc.js';
  *   approval is good for one stay in the queue.
  * - Tied to the card's content: `contentHash` covers its title, body and blockers. An edit after the
  *   approval makes it "changed" until the person approves again.
- * - Autopilot triage (ADR 0056): the board's triage agent may edit an approved card of its round without
+ * - Autopilot triage (ADR 0057): the board's triage agent may edit an approved card of its round without
  *   voiding the approval (`afterTriage`, called by main only for that agent's batches), and records a
  *   verdict on it (`setTriage`). `triage.approvedVersion` keeps the board version that shows the card as
  *   the person approved it, so the screen can show what triage changed.
@@ -40,7 +40,7 @@ export const BoardApprovalRecord = z.object({
   /** sha256 of `cardApprovalContent(card)` when it was approved. */
   contentHash: z.string().regex(/^[0-9a-f]{64}$/),
   approvedAt: z.number(),
-  /** Autopilot triage of this approval (ADR 0056). A fresh approval has none. */
+  /** Autopilot triage of this approval (ADR 0057). A fresh approval has none. */
   triage: BoardTriageRecord.optional(),
 });
 export type BoardApprovalRecord = z.infer<typeof BoardApprovalRecord>;
@@ -101,7 +101,7 @@ export class BoardApprovals {
   }
 
   /**
-   * Where triage stands on a card (ADR 0056): its verdict, or `pending` when there is none yet (also for a
+   * Where triage stands on a card (ADR 0057): its verdict, or `pending` when there is none yet (also for a
    * card that holds no valid approval: only an `approved` card can get one).
    */
   triageOf(boardId: string, board: KanbanBoard, card: BoardCard, records = this.records(boardId)): BoardTriageState {
@@ -219,7 +219,7 @@ export class BoardApprovals {
   }
 
   /**
-   * The board's triage agent's batch (ADR 0056), from `before` (board version `beforeVersion`) to `board`;
+   * The board's triage agent's batch (ADR 0057), from `before` (board version `beforeVersion`) to `board`;
    * main calls this only for that agent, with the card ids of its round (main's own record, never the
    * agent's word). A card in `cardIds` that held a valid approval before the batch and stays in the queue
    * keeps it with its new content, and its `triage.approvedVersion` (set to `beforeVersion` on triage's
@@ -242,7 +242,7 @@ export class BoardApprovals {
   }
 
   /**
-   * Record triage's verdict on a card (ADR 0056; main only, for the triage agent of the card's round).
+   * Record triage's verdict on a card (ADR 0057; main only, for the triage agent of the card's round).
    * Refused unless the card holds a valid approval. `version` is the board version now: the card reads as
    * approved in it, so it is the `approvedVersion` when triage did not edit the card before.
    */

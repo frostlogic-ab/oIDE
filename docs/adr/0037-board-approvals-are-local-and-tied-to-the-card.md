@@ -94,7 +94,7 @@ card is written.
 
 ## Amendment (2026-12-21): Autopilot triage keeps the approval
 
-[ADR 0056](0056-autopilot-triages-approved-cards-before-dispatch.md): with Autopilot and its triage setting on, the
+[ADR 0057](0057-autopilot-triages-approved-cards-before-dispatch.md): with Autopilot and its triage setting on, the
 board's triage agent (started by main only, `AgentSpec.boardTriage`) may edit the title, body, blockers and
 properties of the approved cards in its round without voiding their approval: main runs its batches through
 `BoardApprovals.afterTriage` with the round's card ids, and the record takes the new hash. Every other agent's or

@@ -1,4 +1,4 @@
-# ADR 0056: Autopilot triages approved cards before dispatch
+# ADR 0057: Autopilot triages approved cards before dispatch
 
 - Status: accepted
 - Date: 2026-12-21

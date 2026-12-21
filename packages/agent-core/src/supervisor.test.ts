@@ -1275,7 +1275,7 @@ describe('model and effort changes, artifact agents', () => {
   }, 30_000);
 });
 
-describe('a board triage agent (AgentSpec.boardTriage, ADR 0056)', () => {
+describe('a board triage agent (AgentSpec.boardTriage, ADR 0057)', () => {
   const triage = (patch: Partial<AgentSpecInput> = {}) => spec({ title: 'Triage: Backlog', artifactId: 'board-1', workIn: 'artifact-folder', boardTriage: true, ...patch });
 
   it("is refused outside a board's artifact folder, on another CLI, as a planner too, and in Bypass even when Allow Bypass is on", async () => {

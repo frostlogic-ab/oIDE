@@ -537,7 +537,7 @@ export const Settings = z.object({
      * running is 3 or more, Autopilot keeps up to this many running slots free for the gate's next turn (the reviewer,
      * or the builder's fix). 0 turns it off. Never more than Max running: it only holds starts back.
      *
-     * `triage` (ADR 0056, Triage approved cards; on by default): an approved card starts only after the board's
+     * `triage` (ADR 0057, Triage approved cards; on by default): an approved card starts only after the board's
      * triage agent gave it the verdict `ready`, and that agent's edits of the cards of its round keep their
      * approval. Off: Autopilot starts approved cards as written (ADR 0039).
      */
