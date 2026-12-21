@@ -317,7 +317,6 @@ const STEP_KIND: Partial<Record<LineRunStep['kind'], string>> = {
   hand_over: 'handed to you',
   feedback: 'your answer',
   retry: 'retried',
-  close: 'closed',
 };
 
 /** "Checks · 12:04 · 6m", "Build · 12:10 · 20m · sent back", "Approved · 11:50". */

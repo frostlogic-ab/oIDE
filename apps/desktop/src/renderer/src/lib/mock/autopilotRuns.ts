@@ -45,7 +45,8 @@ const none = { checks: 0, review: 0, conflicts: 0, unknown: 0 };
 /** Plausible, deterministic `autopilot.runs` for the browser mock (`pnpm dev:web`): a handful of runs, some with loops. */
 export function mockAutopilotRuns(input: { range: UsageRange; projectId?: string | undefined; startedBy?: 'autopilot' | 'any' | undefined }, now = Date.now()): AutopilotRuns {
   const from = now - USAGE_RANGE_DAYS[input.range] * 86_400_000;
-  const card = (cardId: string, cardTitle: string) => ({ boardId: 'board-1', cardId, cardTitle });
+  // The Product Backlog board of the mock library; the invoice card's board was deleted since (Runs › Open card off).
+  const card = (cardId: string, cardTitle: string, boardId = 'art-backlog') => ({ boardId, cardId, cardTitle });
   const built = [
     run({ agentId: 'run-1', projectId: 'oide', ...card('c-flaky', 'Retry flaky e2e tests on CI'), title: 'Retry flaky e2e tests', provider: 'claude', startedBy: 'autopilot', approved: true, outcome: 'merged', gate: 'verified', sentBack: { ...none, checks: 1, review: 1 } }, now - 26 * 60 * M, [
       ['approved', 'flow', 0], ['dispatch', 'flow', 14], ['setup', 'flow', 3], ['build', 'flow', 42], ['checks', 'flow', 9], ['build', 'send_back', 12], ['checks', 'flow', 8], ['review', 'flow', 7], ['build', 'send_back', 10], ['checks', 'flow', 8], ['review', 'flow', 6], ['verified', 'flow', 0], ['landing', 'flow', 18], ['shipped', 'flow', 0],
@@ -53,7 +54,7 @@ export function mockAutopilotRuns(input: { range: UsageRange; projectId?: string
     run({ agentId: 'run-2', projectId: 'oide', ...card('c-tokens', 'Show tokens per card on the board'), title: 'Tokens per card', provider: 'claude', startedBy: 'autopilot', approved: true, outcome: 'merged', gate: 'verified', sentBack: none }, now - 50 * 60 * M, [
       ['approved', 'flow', 0], ['dispatch', 'flow', 6], ['setup', 'flow', 2], ['build', 'flow', 55], ['checks', 'flow', 11], ['review', 'flow', 8], ['verified', 'flow', 0], ['landing', 'flow', 9], ['shipped', 'flow', 0],
     ], now),
-    run({ agentId: 'run-3', projectId: 'billing-api', ...card('c-invoice', 'Round invoice totals per line'), title: 'Invoice rounding', provider: 'codex', startedBy: 'autopilot', approved: true, outcome: 'discarded', gate: 'needs_person', sentBack: { ...none, review: 2 } }, now - 3 * 24 * 60 * M, [
+    run({ agentId: 'run-3', projectId: 'billing-api', ...card('c-invoice', 'Round invoice totals per line', 'board-deleted'), title: 'Invoice rounding', provider: 'codex', startedBy: 'autopilot', approved: true, outcome: 'discarded', gate: 'needs_person', sentBack: { ...none, review: 2 } }, now - 3 * 24 * 60 * M, [
       ['approved', 'flow', 0], ['dispatch', 'flow', 30], ['setup', 'flow', 4], ['build', 'flow', 38], ['checks', 'flow', 7], ['review', 'flow', 9], ['build', 'send_back', 14], ['checks', 'flow', 6], ['review', 'flow', 8], ['build', 'send_back', 9], ['checks', 'flow', 6], ['review', 'flow', 7], ['needs_you', 'hand_over', 180], ['closed', 'close', 0],
     ], now),
     run({ agentId: 'run-4', projectId: 'oide', ...card('c-landing', 'Hold the landing queue on a red main'), title: 'Hold landing on red main', provider: 'antigravity', startedBy: 'autopilot', approved: true, outcome: 'merged', gate: 'verified', sentBack: { ...none, conflicts: 1 } }, now - 5 * 24 * 60 * M, [
