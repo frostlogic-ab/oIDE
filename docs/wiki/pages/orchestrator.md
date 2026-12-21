@@ -8,7 +8,7 @@ Related: [constraints](constraints.md) (the cloud voice exception), [protocol](p
 [telemetry](telemetry.md#orchestrator-eventsorchestratorts), [artifacts](artifacts.md), [video-voices](video-voices.md).
 
 Status (2026-12-21): the contract is in `@oide/protocol` and main's orchestrator service runs it (below). Voice
-approvals run (below). Its other MCP tools, voice in and out, the Settings › Orchestrator tab, its panel and top bar button, the feature
+approvals run (below). Its `oide_commands` / `oide_invoke` tools, voice in and out, the Settings › Orchestrator tab, its panel and top bar button, the feature
 map and the cloud realtime voice model are later cards that build on it. `orchestrator.setRealtimeKey` answers
 `unavailable` until the cloud realtime card stores keys.
 
@@ -118,6 +118,31 @@ Tests: `apps/desktop/src/main/services/orchestrator-approvals.test.ts` (an allow
 Cancel or a spoken "stop" denies; Now at once; no window denies; deny goes straight through; gone; questions),
 `packages/mcp-server/src/prompt-tools.test.ts`, `packages/protocol/src/orchestrator-approvals.test.ts` and
 `ApprovalPill.test.tsx` (ring, Cancel, Now, Esc, the host).
+
+## Talking to other agents
+
+"Create a design for this brief, then tell its agent to build the hero": the orchestrator opens artifact conversations
+and writes into agents' chats as the person, with three MCP tools offered to it alone
+([mcp-server](mcp-server.md#tools); `ORCHESTRATOR_AGENT_TOOLS`, `ORCHESTRATOR_AGENT_LIMITS`):
+
+- `artifact_agent_start { artifactId, text, mode?, model? }`: a conversation on the artifact exactly as from its Agent
+  panel (`ArtifactAgentService.start`: at most three live conversations, the same account and model rules), with
+  `text` as the person's first message. Never Bypass. Answers `{ ok, agentId }`.
+- `agent_send { agentId, text }`: the person's own message (`AgentsService.send`, a `text` message, not an
+  `oide-notice`) to any live agent: a builder, an artifact agent, a board planner. An idle agent wakes as if the person
+  typed (it may queue behind Max running). 1 to 20 000 characters.
+- `agent_read { agentId, last? }`: status, kind, pending permission, review summary and the last messages (default 6,
+  at most 20), capped by the server (2 000 characters a message, keeping its end; 12 000 in all) and marked as data.
+
+Main's side is `main/services/orchestrator-agents.ts` (`OrchestratorAgentsService`), which checks on every call that
+the caller is the live orchestrator. The orchestrator also gets `artifacts_*`, `board_*`, `agents_start` and
+`agents_list` with no caller limits beyond the person's own (ADR 0059 decision 6): every project's artifacts, no
+"Agents can start agents" setting or live limit, a mode cap of Auto, and `agents_list` lists every live agent. Agents
+it starts are still ordinary (never Bypass, one level, queued behind Max running). Telemetry: `orchestrator_agent_tool`.
+
+Tests: `packages/mcp-server/src/orchestrator-agents.test.ts` (refused to other agents, input limits, `agent_read`
+caps), `apps/desktop/src/main/services/orchestrator-agents.test.ts` (the three-conversation cap, a `text` message to
+an artifact agent, never Bypass), `agent-starter.test.ts` and `core-artifacts.test.ts` (the orchestrator's parity).
 
 ## What it is
 

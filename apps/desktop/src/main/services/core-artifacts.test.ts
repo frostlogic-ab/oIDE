@@ -209,3 +209,17 @@ describe('mcpArtifacts: folders for agents (ADR 0053, amendment 2026-12-14)', ()
     expect((await store.list({})).length).toBe(before);
   });
 });
+
+describe('mcpArtifacts: the orchestrator sees every project (ADR 0059)', () => {
+  it("reads another project's artifact only for the agent main says sees all", async () => {
+    const s = openStore(':memory:');
+    const p1 = s.projects.open(mkdtempSync(join(tmpdir(), 'oide-p1-')), { name: 'p1', trusted: true });
+    const p2 = s.projects.open(mkdtempSync(join(tmpdir(), 'oide-p2-')), { name: 'p2', trusted: true });
+    const store = new ArtifactStore({ db: s.database, appDataDir: mkdtempSync(join(tmpdir(), 'oide-core-art-')), projectPath: (id) => s.projects.pathOf(id) });
+    const other = await store.create({ title: 'Elsewhere', kind: 'doc', content: '# hi\n', projectId: p2.id, location: 'app-data' });
+    const backend = mcpArtifacts(store, () => true, { seesAll: (id) => id === 'orch' });
+    expect((await backend.read({ agentId: 'orch', projectId: p1.id }, other.id)).content).toContain('# hi');
+    expect((await backend.list({ agentId: 'orch', projectId: p1.id }, {})).map((a) => a.id)).toContain(other.id);
+    await expect(backend.read({ agentId: 'builder', projectId: p1.id }, other.id)).rejects.toThrow(/not available to this agent/);
+  });
+});
