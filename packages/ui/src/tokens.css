@@ -98,6 +98,28 @@
   --shadow-dialog: 0 20px 60px rgb(0 0 0 / 0.5);
   --shadow-toast: 0 10px 30px rgb(0 0 0 / 0.4);
 
+  /* The orchestrator's top bar button (ADR 0059): thinking is a slow pulse, speaking a wave. Use with `motion-safe:`. */
+  --animate-orch-pulse: orch-pulse 1.8s ease-in-out infinite;
+  @keyframes orch-pulse {
+    0%,
+    100% {
+      opacity: 1;
+    }
+    50% {
+      opacity: 0.55;
+    }
+  }
+  --animate-orch-wave: orch-wave 0.9s ease-in-out infinite;
+  @keyframes orch-wave {
+    0%,
+    100% {
+      transform: scaleY(0.4);
+    }
+    50% {
+      transform: scaleY(1);
+    }
+  }
+
   /* Toast entrance: a short rise and fade. Use `motion-safe:animate-toast-in`. */
   --animate-toast-in: toast-in 160ms ease-out;
   @keyframes toast-in {
