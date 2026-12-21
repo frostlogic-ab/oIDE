@@ -1,5 +1,7 @@
 import type { ArtifactContext, OrchestratorCommandsBackend } from '@oide/mcp-server';
 import {
+  BOARD_APPLY_APPROVES,
+  boardApplyApproval,
   Commands,
   confirmationFor,
   driveDialogLabel,
@@ -12,6 +14,7 @@ import {
   type CommandListing,
   type CommandName,
   type IpcResult,
+  type KanbanBoard,
   type OideCommandsInput,
   type OideInvokeInput,
 } from '@oide/protocol';
@@ -30,6 +33,8 @@ import type { OrchestratorDriveService } from './orchestrator-drive.js';
  *   same handler, the same output or error, and the events it raises reach the window as usual. Bad input is
  *   answered by the router itself (the window's exact message) before any countdown. A command in `CONFIRM_COMMANDS`
  *   (for its input) runs only after the approval countdown; one in `ORCHESTRATOR_LEFT_OUT` is refused with its reason.
+ *   An `artifacts.boardApply` batch that would approve a card (ADR 0037: into the queue column, or an approved card
+ *   changed there) also waits for the countdown, checked on the board as it is now (`boardApplyApproval`).
  * - Telemetry `orchestrator_invoke`: the registered command name and whether it succeeded, never its input or output.
  */
 export interface OrchestratorCommandsDeps {
@@ -42,11 +47,19 @@ export interface OrchestratorCommandsDeps {
   docs?(): Readonly<Record<string, string>>;
   track?(props: { command: CommandName; ok: boolean; mode?: 'drive' | 'background' }): void;
   /**
+   * A board as it is now and the cards that hold a person's approval, for `boardApplyApproval`. Unset: every
+   * `artifacts.boardApply` batch that adds, moves or edits a card waits for the countdown.
+   */
+  board?(id: string): Promise<{ board: KanbanBoard; approved: ReadonlySet<string> }>;
+  /**
    * Drive or background (wiki orchestrator.md › Drive or background): in drive mode the window goes where the person
    * would run the command first and what changed pulses after. Unset: every call runs in the background.
    */
   drive?: Pick<OrchestratorDriveService, 'modeFor' | 'before' | 'after' | 'dialog'>;
 }
+
+/** Board operations that can put a card into the queue column or change an approved one. */
+const CARD_PLACING_OPS: ReadonlySet<string> = new Set(['add_card', 'update_card', 'move_card', 'delete_column', 'set_roles']);
 
 const NOT_ORCHESTRATOR = "These tools are only for oIDE's orchestrator.";
 
@@ -105,7 +118,7 @@ export class OrchestratorCommandsService implements OrchestratorCommandsBackend 
     const paused = picker ? this.d.drive?.dialog() : await this.d.drive?.before(mode, plan?.route, { read: isReadCommand(command) });
     if (paused) return this.done(command, { ok: false, error: { ...paused } });
     // A native picker in drive mode opens only after the person's countdown: the orchestrator chose to show it.
-    const label = picker ?? confirmationFor(command, parsed.data);
+    const label = picker ?? (await this.approvesWork(command, parsed.data)) ?? confirmationFor(command, parsed.data);
     if (label) {
       const result = await this.d.confirm(label, signal);
       if (result !== 'allowed') return this.done(command, { ok: false, error: { ...COUNTDOWN_REFUSALS[result] } });
@@ -113,6 +126,16 @@ export class OrchestratorCommandsService implements OrchestratorCommandsBackend 
     const result = await this.d.dispatch({ command, input: input.input });
     if (result.ok && plan) await this.d.drive?.after(mode, driveHighlightAfter(plan, command, result.value));
     return this.done(command, result, this.d.drive ? mode : undefined);
+  }
+
+  /** `artifacts.boardApply` as the orchestrator's: the pill's line when the batch would approve work (ADR 0037). */
+  private async approvesWork(command: CommandName, input: unknown): Promise<string | undefined> {
+    if (command !== 'artifacts.boardApply') return undefined;
+    const i = input as Parameters<typeof boardApplyApproval>[1] & { id: string };
+    if (!this.d.board) return i.ops.some((o) => CARD_PLACING_OPS.has(o.op)) ? BOARD_APPLY_APPROVES : undefined;
+    // An unreadable board: the router refuses the batch the same way, with its own message.
+    const now = await this.d.board(i.id).catch(() => undefined);
+    return now ? boardApplyApproval(now.board, i, now.approved) : undefined;
   }
 
   private refused(command: CommandName, reason: string): IpcResult<unknown> {

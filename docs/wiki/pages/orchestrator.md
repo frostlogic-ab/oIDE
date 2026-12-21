@@ -348,7 +348,10 @@ Freefall pattern; ADR 0059 decision 8). Contract: `packages/protocol/src/orchest
   `oide_invoke` runs them (`confirmationFor(command, input)`, [below](#every-command-oide_commands-and-oide_invoke)):
   deleting artifacts, folders and board items, archiving, removing or deleting agents, starting or switching an agent
   to Bypass (`agents.spawn` / `agents.setMode` with `bypassPermissions`), an Allow through `agents.answerPermission`,
-  approving cards, merging, pushing, reverting a landing, discarding changes, a project's permission rules, trusting a
+  approving cards (`artifacts.boardApprove`, and an `artifacts.boardApply` batch that would approve one: the person's
+  path approves a card it adds into the queue column, or moves there with a matching `seen` hash, and keeps an
+  approved card's approval through an edit, ADR 0037; main simulates the batch on the board as it is,
+  `boardApplyApproval`, and the pill reads "Approve a card for work" or "Change a card approved for work"), merging, pushing, reverting a landing, discarding changes, a project's permission rules, trusting a
   project (`projects.trust` with `trusted: true`: it turns on the repository's `.oide/setup`, allow rules and project
   MCP servers; untrusting runs at once), the other writes to a project's `.oide/` files (`settings.saveProjectConfig`,
   its paths that always need a person; `settings.saveProjectDesignRules`; `settings.saveTechnique` with a project),

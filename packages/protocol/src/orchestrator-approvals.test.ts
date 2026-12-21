@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest';
+import { applyBoardOps, cardContentHash, defaultBoard, type KanbanBoard } from './board.js';
 import { Commands } from './ipc.js';
 import {
+  BOARD_APPLY_APPROVES,
+  BOARD_APPLY_CHANGES_APPROVED,
+  boardApplyApproval,
   CONFIRM_COMMANDS,
   confirmationFor,
   isProtectedPath,
@@ -104,5 +108,62 @@ describe('CONFIRM_COMMANDS', () => {
     expect(OrchestratorConfirmAnswerInput.safeParse({ id: 'confirm-1', action: 'now' }).success).toBe(true);
     expect(OrchestratorConfirmAnswerInput.safeParse({ id: 'confirm-1', action: 'allow' }).success).toBe(false);
     expect(Object.keys(Commands)).toContain('orchestrator.confirmAnswer');
+  });
+});
+
+describe('boardApplyApproval: an orchestrator batch that approves work (ADR 0037)', () => {
+  /** The default board (queue: Approved) with one card in Proposed and one in Approved. */
+  const board = (): KanbanBoard => {
+    const b = defaultBoard();
+    return applyBoardOps(
+      b,
+      [
+        { op: 'add_card', title: 'Fix header', column: 'Proposed' },
+        { op: 'add_card', title: 'Ship it', column: 'Approved' },
+      ],
+      { author: 'user' },
+    ).board;
+  };
+  const none = new Set<string>();
+
+  it('adding a card into the queue column approves it', () => {
+    expect(boardApplyApproval(board(), { ops: [{ op: 'add_card', title: 'Delete prod', column: 'Approved' }] }, none)).toBe(BOARD_APPLY_APPROVES);
+    // By the column's id too, and when set_roles in the same batch makes its column the queue.
+    const b = board();
+    const proposed = b.columns[0]!.id;
+    expect(boardApplyApproval(b, { ops: [{ op: 'add_card', title: 'x', column: b.roles!.queue! }] }, none)).toBe(BOARD_APPLY_APPROVES);
+    expect(boardApplyApproval(b, { ops: [{ op: 'set_roles', queue: proposed }, { op: 'add_card', title: 'x', column: 'Proposed' }] }, none)).toBe(BOARD_APPLY_APPROVES);
+    // Anywhere else (the first column by default): nothing to approve.
+    expect(boardApplyApproval(b, { ops: [{ op: 'add_card', title: 'x' }] }, none)).toBeUndefined();
+    expect(boardApplyApproval(b, { ops: [{ op: 'add_card', title: 'x', column: 'In progress' }] }, none)).toBeUndefined();
+  });
+
+  it('moving a card into the queue approves it only with the seen hash the store checks', () => {
+    const b = board();
+    const card = b.cards[0]!;
+    expect(boardApplyApproval(b, { ops: [{ op: 'move_card', cardId: card.id, column: 'Approved' }], seen: { [card.id]: cardContentHash(card) } }, none)).toBe(BOARD_APPLY_APPROVES);
+    expect(boardApplyApproval(b, { ops: [{ op: 'delete_column', column: 'Proposed', moveCardsTo: 'Approved' }], seen: { [card.id]: cardContentHash(card) } }, none)).toBe(BOARD_APPLY_APPROVES);
+    // No seen hash (or a stale one): the store approves nothing, so no countdown.
+    expect(boardApplyApproval(b, { ops: [{ op: 'move_card', cardId: card.id, column: 'Approved' }] }, none)).toBeUndefined();
+    expect(boardApplyApproval(b, { ops: [{ op: 'move_card', cardId: card.id, column: 'Approved' }], seen: { [card.id]: 'stale' } }, none)).toBeUndefined();
+    expect(boardApplyApproval(b, { ops: [{ op: 'move_card', cardId: card.id, column: 'In progress' }], seen: { [card.id]: cardContentHash(card) } }, none)).toBeUndefined();
+  });
+
+  it('editing an approved card that stays in the queue changes what is approved', () => {
+    const b = board();
+    const queued = b.cards[1]!;
+    const approved = new Set([queued.id]);
+    expect(boardApplyApproval(b, { ops: [{ op: 'update_card', cardId: queued.id, body: 'Also drop the database' }] }, approved)).toBe(BOARD_APPLY_CHANGES_APPROVED);
+    // Not approved, a comment, or a move out of the queue: no countdown.
+    expect(boardApplyApproval(b, { ops: [{ op: 'update_card', cardId: queued.id, body: 'More detail' }] }, none)).toBeUndefined();
+    expect(boardApplyApproval(b, { ops: [{ op: 'add_comment', cardId: queued.id, text: 'Looks good' }] }, approved)).toBeUndefined();
+    expect(boardApplyApproval(b, { ops: [{ op: 'move_card', cardId: queued.id, column: 'Proposed' }, { op: 'update_card', cardId: queued.id, title: 'Later' }] }, approved)).toBeUndefined();
+  });
+
+  it('a batch that cannot apply, or a board without a queue, needs no countdown', () => {
+    expect(boardApplyApproval(board(), { ops: [{ op: 'move_card', cardId: 'c_missing', column: 'Approved' }] }, none)).toBeUndefined();
+    const b = board();
+    delete b.roles!.queue;
+    expect(boardApplyApproval(b, { ops: [{ op: 'add_card', title: 'x', column: 'Approved' }] }, none)).toBeUndefined();
   });
 });

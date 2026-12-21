@@ -1023,6 +1023,12 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
       // The registered command name and the outcome only: never the input or output.
       track: (props) => void ctx.telemetry?.service.track('orchestrator_invoke', props),
       drive,
+      // A boardApply batch that would approve a card waits for the countdown (ADR 0037): checked on the board as it is.
+      board: async (id) => {
+        const { board } = await artifacts.readBoard(id);
+        const states = await artifacts.boardApprovals(id);
+        return { board, approved: new Set(Object.keys(states).filter((c) => states[c]!.state === 'approved')) };
+      },
     }),
     // The orchestrator's knowledge (ADR 0059): the bundled feature map and user guide, and a project's live state read
     // through the window's own commands (the readiness panel's, and its readinessStations).

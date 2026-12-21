@@ -118,6 +118,11 @@ function setup(opts: { presentation?: OrchestratorPresentation } = {}) {
     confirm: (label, signal) => confirmations.confirm({ for: 'command', label, ...(signal ? { signal } : {}) }),
     track: (p) => tracked.push(p),
     ...(drive ? { drive } : {}),
+    // As in core: the board as it is, and the cards a person approved.
+    board: async (id) => {
+      const states = await artifacts.boardApprovals(id);
+      return { board: (await artifacts.readBoard(id)).board, approved: new Set(Object.keys(states).filter((c) => states[c]!.state === 'approved')) };
+    },
   });
   /** Waits for the countdown's pill, then the person answers it. */
   const answer = async (action: 'cancel' | 'now') => {
@@ -259,8 +264,14 @@ describe('oide_invoke: the same router as the window', () => {
     const { svc, artifacts, merged, answer } = setup();
     const board = await artifacts.create({ title: 'Backlog', kind: 'board' });
     const queue = resolveRoles((await artifacts.readBoard(board.id)).board).queue!;
-    const added = await svc.invoke(ORCH, { command: 'artifacts.boardApply', input: { id: board.id, ops: [{ op: 'add_card', title: 'Fix header', column: queue }] } });
+    // Adding a card into the queue column through boardApply approves it (the person's path, ADR 0037): a countdown.
+    const adding = svc.invoke(ORCH, { command: 'artifacts.boardApply', input: { id: board.id, ops: [{ op: 'add_card', title: 'Fix header', column: queue }] } });
+    expect((await answer('now')).label).toBe('Approve a card for work');
+    const added = await adding;
     const cardId = (added.ok && (added.value as { results: Array<{ cardId?: string }> }).results[0]?.cardId) as string;
+    expect(await artifacts.boardApprovals(board.id)).toMatchObject({ [cardId]: { state: 'approved' } });
+    // Edited, it waits for the person again; the Approve button approves it as it is now.
+    await artifacts.updateBoard(board.id, [{ op: 'update_card', cardId, body: 'More detail' }], { author: 'agent:agt-builder' });
     const card = (await artifacts.readBoard(board.id)).board.cards.find((c) => c.id === cardId)!;
 
     const approving = svc.invoke(ORCH, { command: 'artifacts.boardApprove', input: { id: board.id, cardId, seen: cardContentHash(card) } });
@@ -273,6 +284,30 @@ describe('oide_invoke: the same router as the window', () => {
     expect((await answer('now')).label).toBe('Merge work');
     expect(await merging).toEqual({ ok: true, value: { ok: true, conflicts: [] } });
     expect(merged).toEqual(['agt-verified']);
+  });
+
+  it('a boardApply batch that approves a card waits for the countdown; cancelled, the card is neither added nor approved', async () => {
+    const t = setup();
+    const { svc, artifacts, answer, pills } = t;
+    const { board, cardId } = await boardWithCard(t);
+    const now = (await artifacts.readBoard(board.id)).board;
+    const queue = resolveRoles(now).queue!;
+    const card = now.cards.find((c) => c.id === cardId)!;
+    // Adding into the queue: cancelled, nothing changes.
+    const adding = svc.invoke(ORCH, { command: 'artifacts.boardApply', input: { id: board.id, ops: [{ op: 'add_card', title: 'Drop the database', column: queue }] } });
+    expect((await answer('cancel')).label).toBe('Approve a card for work');
+    expect(await adding).toMatchObject({ ok: false, error: { code: 'cancelled' } });
+    expect((await artifacts.readBoard(board.id)).board.cards.map((c) => c.id)).toEqual([cardId]);
+    // Moving into the queue with the seen hash (what approves it): cancelled, it stays where it was, unapproved.
+    const moving = svc.invoke(ORCH, { command: 'artifacts.boardApply', input: { id: board.id, ops: [{ op: 'move_card', cardId, column: queue }], seen: { [cardId]: cardContentHash(card) } } });
+    expect((await answer('cancel')).label).toBe('Approve a card for work');
+    expect(await moving).toMatchObject({ ok: false, error: { code: 'cancelled' } });
+    expect((await artifacts.readBoard(board.id)).board.cards.find((c) => c.id === cardId)!.column).toBe(card.column);
+    expect(await artifacts.boardApprovals(board.id)).toEqual({});
+    // The same move without a seen hash approves nothing: it runs at once, and the card waits for the person.
+    expect(await svc.invoke(ORCH, { command: 'artifacts.boardApply', input: { id: board.id, ops: [{ op: 'move_card', cardId, column: queue }] } })).toMatchObject({ ok: true });
+    expect(pills).toHaveLength(0);
+    expect(await artifacts.boardApprovals(board.id)).toEqual({});
   });
 
   it('refuses commands that only exist for the window, unknown commands, and any agent but the orchestrator', async () => {
