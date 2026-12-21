@@ -10,7 +10,8 @@
  */
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { Button, Icon, IconButton, SegmentedControl, Spinner, cn } from '@oide/ui';
-import type { OrchestratorPresentation, OrchestratorState, UiOpenRequest } from '@oide/protocol';
+import { ESC_TWICE_MS, type OrchestratorPresentation, type OrchestratorState, type UiOpenRequest } from '@oide/protocol';
+import { voiceOut } from '../../lib/voice/voiceOut';
 import { conversationArtifact, useAgentHistory, useAgents } from '../../stores/agents';
 import { orchestratorAgentId, orchestratorBusy, useOrchestrator } from '../../stores/orchestrator';
 import { openUiRequest } from '../../lib/uiOpen';
@@ -18,8 +19,6 @@ import { trackOrchestratorPanel } from '../../lib/telemetry';
 import { transcriptLines, type TranscriptLine } from './transcript';
 import { useRealtimeVoice } from '../../lib/voice/realtimeVoice';
 
-/** Two Esc presses this close together stop the turn (the CLI's own Esc twice). */
-export const ESC_TWICE_MS = 800;
 /** Events of its transcript loaded when the panel opens (newest). */
 const HISTORY_LIMIT = 300;
 
@@ -84,13 +83,15 @@ export function OrchestratorPanel({ variant }: { variant: 'popover' | 'sidebar' 
   const onKeyDown = (e: KeyboardEvent<HTMLElement>) => {
     if (e.key !== 'Escape') return;
     const now = Date.now();
-    // Esc twice stops a running turn, and the cloud realtime voice while it talks (even with the orchestrator idle).
-    if (busy || useRealtimeVoice.getState().active) {
+    // Esc twice within a second stops its speech and its turn (voice out, ADR 0061), and the cloud realtime voice
+    // while it is connected (wiki realtime-voice.md).
+    if (busy || useOrchestrator.getState().voice === 'speaking' || useRealtimeVoice.getState().active) {
       e.preventDefault();
       e.stopPropagation();
-      if (now - lastEsc.current < ESC_TWICE_MS) {
+      if (now - lastEsc.current <= ESC_TWICE_MS) {
         lastEsc.current = 0;
-        void useOrchestrator.getState().stop();
+        voiceOut?.silence();
+        void useOrchestrator.getState().stop('esc');
       } else lastEsc.current = now;
       return;
     }

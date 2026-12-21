@@ -48,3 +48,4 @@ export * from './orchestrator-commands.js';
 export * from './ui-open.js';
 export * from './voice-in.js';
 export * from './realtime-voice.js';
+export * from './voice-out.js';

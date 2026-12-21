@@ -120,31 +120,44 @@ export class SttModelStore {
   }
 
   private async fetchFile(r: Running, m: SttModelInfo, f: SttModelInfo['files'][number], target: string): Promise<void> {
-    const part = `${target}.part`;
-    const res = await (this.d.fetch ?? fetch)(sttModelFileUrl(m, f), { signal: r.abort.signal, redirect: 'follow' });
-    if (!res.ok || !res.body) throw new Error(`HTTP ${res.status} for ${f.name}`);
-    const hash = createHash('sha256');
-    let bytes = 0;
     let lastEmit = 0;
     const base = r.received;
     const now = () => this.d.now?.() ?? Date.now();
-    const body = Readable.fromWeb(res.body as never);
-    body.on('data', (chunk: Buffer) => {
-      hash.update(chunk);
-      bytes += chunk.length;
+    await fetchPinnedFile({ fetch: this.d.fetch ?? fetch, url: sttModelFileUrl(m, f), file: f, target, signal: r.abort.signal }, (bytes) => {
       r.received = base + bytes;
       if (now() - lastEmit >= (this.d.progressMs ?? 250)) {
         lastEmit = now();
         void this.emitStatus(r.model);
       }
     });
-    await pipeline(body, createWriteStream(part), { signal: r.abort.signal });
-    const sha = hash.digest('hex');
-    if (bytes !== f.bytes || sha !== f.sha256) throw new Error(`${f.name} did not match its checksum`);
-    await rename(part, target);
   }
 
   private async emitStatus(id: OrchestratorSttModel): Promise<void> {
     this.d.emit(await this.status(id));
   }
+}
+
+/**
+ * Download one pinned model file to `<target>.part`, check its size and SHA-256, then give it its name. `onBytes`
+ * gets the bytes received so far. Shared by the speech-to-text models and the Kokoro voice (voice out).
+ */
+export async function fetchPinnedFile(
+  o: { fetch: typeof fetch; url: string; file: { name: string; bytes: number; sha256: string }; target: string; signal: AbortSignal },
+  onBytes: (received: number) => void,
+): Promise<void> {
+  const part = `${o.target}.part`;
+  const res = await o.fetch(o.url, { signal: o.signal, redirect: 'follow' });
+  if (!res.ok || !res.body) throw new Error(`HTTP ${res.status} for ${o.file.name}`);
+  const hash = createHash('sha256');
+  let bytes = 0;
+  const body = Readable.fromWeb(res.body as never);
+  body.on('data', (chunk: Buffer) => {
+    hash.update(chunk);
+    bytes += chunk.length;
+    onBytes(bytes);
+  });
+  await pipeline(body, createWriteStream(part), { signal: o.signal });
+  const sha = hash.digest('hex');
+  if (bytes !== o.file.bytes || sha !== o.file.sha256) throw new Error(`${o.file.name} did not match its checksum`);
+  await rename(part, o.target);
 }

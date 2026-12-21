@@ -84,8 +84,9 @@ check whenever the catalogue changes.
   with its cache in the scratch folder, and fails with one line for an unknown voice (before loading anything), an
   unknown speed, bad input, a failed download or a missing `kokoro-js`.
 - The same file fails if any source under `apps/desktop/src`, `packages/*/src` or `extensions/` imports `kokoro-js`,
-  transformers.js or ONNX Runtime, or if a workspace `package.json` depends on one: **no code path in oIDE loads the
-  model or calls a TTS service**; only the video agent runs `speak.mjs`.
+  transformers.js or ONNX Runtime, or if a workspace `package.json` depends on one: only the video agent runs
+  `speak.mjs`, and oIDE calls no TTS service. oIDE's own voice ([voice out](voice-out.md), ADR 0061) runs Kokoro
+  through sherpa-onnx, the engine voice in ships, in its voice helper process, with these same ten voices.
 - `packages/protocol/src/video-voices.test.ts`: ids match their accent and gender, both accents and genders are
   offered, the Zod schemas accept exactly the catalogue.
 - No telemetry: nothing here runs inside oIDE. The export dialog that plays the samples adds its own events.

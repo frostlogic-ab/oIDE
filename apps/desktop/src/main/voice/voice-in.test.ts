@@ -1,10 +1,11 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
-import { DEFAULT_ORCHESTRATOR_SETTINGS, floatToPcm16, VOICE_SAMPLE_RATE, type OrchestratorSettings, type VoiceEvent } from '@oide/protocol';
+import { DEFAULT_ORCHESTRATOR_SETTINGS, floatToPcm16, VOICE_SAMPLE_RATE, type OrchestratorSettings, type VoiceEvent, type VoiceOutEvent } from '@oide/protocol';
 import { loadWhisper, type Transcriber } from './sherpa.js';
 import { TOGGLE_LISTEN_MS, VoiceInService, type VoiceInDeps } from './voice-in.js';
 import { readWav } from './wav.js';
+import { VoiceOutService } from './voice-out.js';
 
 /**
  * Voice in (ADR 0060): recorded WAV fixtures replayed through main's voice service, 100 ms at a time as the
@@ -97,6 +98,36 @@ describe('VoiceInService', () => {
     await service.close(sessionId);
     service.audio(sessionId, Buffer.from(floatToPcm16(audio)).toString('base64'));
     expect(send).toHaveBeenCalledTimes(1);
+  });
+
+  it('barge-in: speech while the orchestrator speaks stops its voice at once, and the new utterance is heard', async () => {
+    const settings = { ...DEFAULT_ORCHESTRATOR_SETTINGS, enabled: true };
+    const out: VoiceOutEvent[] = [];
+    const voiceOut = new VoiceOutService({
+      settings: () => settings,
+      model: {
+        isInstalled: async () => true,
+        paths: () => ({ model: 'm', voices: 'v', tokens: 't', lexicons: { us: 'u', gb: 'g' }, dir: 'd' }),
+        status: async () => ({ model: 'kokoro-v1', label: 'Kokoro voice', bytes: 1, installed: true }),
+      },
+      synthesizer: async () => ({ synthesize: async (text) => ({ samples: new Float32Array(text.length * 100), sampleRate: 24_000 }) }),
+      emit: (e) => out.push(e),
+    });
+    const { service, send, deps } = setup();
+    deps.speechStarted = () => voiceOut.bargeIn();
+    await voiceOut.say('I am working on the design now, it takes a moment.');
+    await vi.waitFor(() => expect(out.some((e) => e.kind === 'audio')).toBe(true));
+    expect(voiceOut.speaking).toBe(true);
+
+    const { sessionId } = await service.open('push');
+    // Quiet first: the microphone being open is not barge-in.
+    await stream(service, sessionId, quiet(300));
+    expect(out.some((e) => e.kind === 'stop')).toBe(false);
+    await stream(service, sessionId, wav('create-a-design.wav'));
+    expect(out.filter((e) => e.kind === 'stop')).toEqual([{ kind: 'stop', reason: 'barge-in' }]);
+    expect(voiceOut.speaking).toBe(false);
+    await service.close(sessionId);
+    expect(send).toHaveBeenCalledWith('Create a design for this brief.');
   });
 
   it('push-to-talk: open starts listening, close stops it, and the microphone state follows', async () => {

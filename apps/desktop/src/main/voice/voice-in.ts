@@ -85,6 +85,11 @@ export interface VoiceInDeps {
   listening?(active: boolean): void;
   /** Every partial transcript, so a cancel word stops a countdown before the utterance ends (`ConfirmationService.hear`). */
   heard?(text: string): void;
+  /**
+   * The person started speaking to oIDE (speech in a listening session, or the wake word heard): voice out stops
+   * talking at once (barge-in) so the new utterance is heard.
+   */
+  speechStarted?(): void;
   /** False in web mode: every session is refused. */
   available?(): boolean;
   /** The cloud realtime voice (`RealtimeVoiceService`): absent or `provider()` undefined means local voice. */
@@ -266,7 +271,10 @@ export class VoiceInService {
       s.nextUtterance();
     }
     s.append(samples);
-    if (started) s.heard = true;
+    if (started) {
+      s.heard = true;
+      this.d.speechStarted?.();
+    }
     if (!s.heard) {
       if (s.woke && s.clock - s.listenSince > ms(WAKE_LISTEN_MS)) this.backToSpotting(s);
       else if (s.trigger === 'toggle' && s.clock - s.listenSince > ms(TOGGLE_LISTEN_MS)) {
@@ -327,6 +335,7 @@ export class VoiceInService {
     if (s.closed || s.phase !== 'spotting' || (!ended && s.utt !== utt)) return;
     const wake = matchWakeWord(text);
     if (!wake.matched) return;
+    this.d.speechStarted?.();
     s.phase = 'listening';
     s.woke = true;
     const cloud = this.d.realtime?.provider();

@@ -24,7 +24,7 @@ import { useArtifactFeedback } from '../feedbackStore';
 import { authorLabel, relativeTime } from '../model';
 import { AutopilotBar } from './AutopilotBar';
 import { LandingHoldBar } from './LandingHoldBar';
-import { approvalsAfterUserMove, filterCards, type CardApproval } from './boardModel';
+import { approvalsAfterUserMove, filterCards, liveProposedTriage, type CardApproval } from './boardModel';
 import { BoardSettings } from './BoardSettings';
 import { BoardView } from './BoardView';
 import { CardPanel } from './CardPanel';
@@ -277,6 +277,40 @@ export function BoardViewer({ detail, projectName, onClose, onSaved, onRename, o
   const card = board && openCard ? board.cards.find((c) => c.id === openCard) : undefined;
   const last = detail.versions[0];
 
+  /** Start triage under the plan column (kanban-boards.md › Triage proposed cards): the conversation it started here, and a click main has not answered. */
+  const [startedTriage, setStartedTriage] = useState<string | null>(null);
+  const [triageStarting, setTriageStarting] = useState(false);
+  const liveTriage = useMemo(() => liveProposedTriage(Object.values(agents), meta.id, startedTriage), [agents, meta.id, startedTriage]);
+  const openConversation = (agent: AgentSummary) => {
+    useAgents.getState().applySummary(agent);
+    useArtifactFeedback.getState().selectConversation(meta.id, agent.id);
+    useArtifactFeedback.getState().setPanelOpen(true);
+  };
+  const startTriage = async () => {
+    if (liveTriage) {
+      openConversation(liveTriage);
+      return;
+    }
+    setTriageStarting(true);
+    try {
+      const agent = await oide.invoke('artifacts.triageProposed', { id: meta.id });
+      setStartedTriage(agent.id);
+      openConversation(agent);
+      toast('The triage agent is reading the proposed cards…', 'success');
+    } catch (err) {
+      // busy (one is already triaging, or the board has its most conversations), conflict (nothing to triage), needs_project.
+      toast(ipcErrorMessage(err), 'error');
+    } finally {
+      setTriageStarting(false);
+    }
+  };
+  const planTriage = {
+    live: !!liveTriage,
+    blocked: meta.projectId ? undefined : 'This board is in no project, and triage runs in one: move it to a repository first (More actions).',
+    starting: triageStarting,
+    onClick: () => void startTriage(),
+  };
+
   const metaLine = [
     'Board',
     placeLabel(meta, projectName),
@@ -368,6 +402,7 @@ export function BoardViewer({ detail, projectName, onClose, onSaved, onRename, o
               nextStarts={nextStarts}
               nextHolding={nextHolding}
               triageOn={triageOn}
+              planTriage={planTriage}
               onOpenCard={goTo}
               apply={apply}
               announce={announce}

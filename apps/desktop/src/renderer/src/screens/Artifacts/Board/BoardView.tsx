@@ -6,7 +6,7 @@
  * person's view preference kept on this computer (collapsedColumns.ts), never in the board file.
  */
 import { useEffect, useLayoutEffect, useRef, useState, type DragEvent, type KeyboardEvent } from 'react';
-import { BOARD_COLORS, acceptanceCriteria, blockersOf, type AutopilotHoldReason, isBlocked, resolveRoles, type AgentSummary, type BoardCard, type BoardColumn, type BoardOp, type BoardOpResult, type KanbanBoard } from '@oide/protocol';
+import { BOARD_COLORS, acceptanceCriteria, boardPlanColumn, blockersOf, type AutopilotHoldReason, isBlocked, resolveRoles, type AgentSummary, type BoardCard, type BoardColumn, type BoardOp, type BoardOpResult, type KanbanBoard } from '@oide/protocol';
 import { Button, Dialog, Icon, Menu, Select, StatusDot, Tooltip, cn, useContextMenu, type ContextMenuBinding, type MenuItem } from '@oide/ui';
 import { plural } from '../../../lib/format';
 import { isImeComposing } from '../../../lib/ime';
@@ -45,10 +45,26 @@ export interface BoardViewProps {
    * cards on): approved queue cards show Triaging or Needs you, and the Next chip only on a card triaged ready.
    */
   triageOn?: boolean;
+  /** Start triage under the plan column (kanban-boards.md › Triage proposed cards); absent: no button. */
+  planTriage?: PlanTriage | undefined;
   onOpenCard: (id: string) => void;
   apply: (ops: BoardOp[]) => Promise<BoardOpResult[] | null>;
   /** Says something to screen readers (a card moved). */
   announce: (message: string) => void;
+}
+
+/**
+ * The plan column's Start triage button (kanban-boards.md › Triage proposed cards): shown only under the column
+ * `boardPlanColumn` returns, whatever it is called.
+ */
+export interface PlanTriage {
+  /** A proposed triage is live on the board: the button reads Triaging… and `onClick` opens it. */
+  live: boolean;
+  /** Why it cannot start here (no project, not the current version); the empty column is BoardView's own reason. */
+  blocked?: string | undefined;
+  /** Main has not answered the last click yet. */
+  starting?: boolean;
+  onClick: () => void;
 }
 
 type Drag = { kind: 'card'; id: string } | { kind: 'column'; id: string } | null;
@@ -60,8 +76,9 @@ function triageLetsStart(approvals: Record<string, CardApproval> | null, cardId:
   return t !== 'pending' && t !== 'needs_person';
 }
 
-export function BoardView({ boardId, board, cards, searching, pendingIds, selectedCardId, agents, approvals = null, nextCardId, nextStarts = false, nextHolding, triageOn = false, onOpenCard, apply, announce }: BoardViewProps) {
+export function BoardView({ boardId, board, cards, searching, pendingIds, selectedCardId, agents, approvals = null, nextCardId, nextStarts = false, nextHolding, triageOn = false, planTriage, onOpenCard, apply, announce }: BoardViewProps) {
   const queue = resolveRoles(board).queue;
+  const planColumnId = planTriage ? boardPlanColumn(board)?.id : undefined;
   const [drag, setDrag] = useState<Drag>(null);
   /** Where a dragged card would land: column and index among the other cards. */
   const [target, setTarget] = useState<{ column: string; index: number } | null>(null);
@@ -306,6 +323,7 @@ export function BoardView({ boardId, board, cards, searching, pendingIds, select
                         New card<span className="sr-only"> in {col.name}</span>
                       </button>
                     )}
+                    {planTriage && col.id === planColumnId && <StartTriageButton triage={planTriage} column={col} count={total} />}
                   </div>
                 </>
               )}
@@ -417,6 +435,31 @@ function cardMenu(
     ...board.columns.filter((c) => c.id !== card.column).map((c) => ({ id: `to-${c.id}`, label: `Move to ${c.name}`, onSelect: () => act.move(c.id) })),
     { id: 'delete', label: 'Delete card', icon: 'trash' as const, danger: true, onSelect: act.remove },
   ];
+}
+
+/** Under the plan column's New card: start triage of its cards, or open the one already live. */
+function StartTriageButton({ triage, column, count }: { triage: PlanTriage; column: BoardColumn; count: number }) {
+  const why = triage.live ? undefined : count === 0 ? `No cards in ${column.name} to triage.` : (triage.blocked ?? (triage.starting ? 'Starting the triage agent…' : undefined));
+  return (
+    <button
+      type="button"
+      data-start-triage={column.id}
+      disabled={why !== undefined}
+      title={why ?? (triage.live ? 'Open the triage conversation in the Agent panel' : `An agent reads the cards in ${column.name}, sharpens them and says which need you. You still approve each one.`)}
+      onClick={triage.onClick}
+      className="w-full h-8 flex items-center gap-1.5 px-2 rounded-md text-[12.5px] text-ink-3 hover:bg-raised hover:text-ink-2 disabled:text-ink-4 disabled:hover:bg-transparent disabled:cursor-default"
+    >
+      <Icon name="agents" size={14} />
+      {triage.live ? (
+        'Triaging…'
+      ) : (
+        <>
+          Start triage{' '}
+          <span className="sr-only">of {plural(count, 'card')} in {column.name}</span>
+        </>
+      )}
+    </button>
+  );
 }
 
 interface CardTileProps {

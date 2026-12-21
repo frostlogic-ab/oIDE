@@ -5,7 +5,7 @@ import { IpcError, type IpcRouter } from '../ipc/router.js';
 import type { Services } from '../services/index.js';
 
 /** The `orchestrator.*` commands (ADR 0059, wiki orchestrator.md), in registry order. */
-export const ORCHESTRATOR_COMMANDS = ['orchestrator.start', 'orchestrator.stop', 'orchestrator.send', 'orchestrator.status', 'orchestrator.setRealtimeKey', 'orchestrator.confirmAnswer'] as const;
+export const ORCHESTRATOR_COMMANDS = ['orchestrator.start', 'orchestrator.stop', 'orchestrator.send', 'orchestrator.status', 'orchestrator.setRealtimeKey', 'orchestrator.confirmAnswer', 'orchestrator.interrupt'] as const;
 
 /**
  * The orchestrator's commands (ADR 0059), on main's `OrchestratorService`. In web mode each answers `unavailable`
@@ -26,6 +26,14 @@ export function registerOrchestratorHandlers(router: IpcRouter, s: Services, _ct
     return { ok: true as const };
   });
   router.register('orchestrator.status', () => service().status());
+  // Esc twice or its Stop button: stop speaking at once and end the running turn (voice out, ADR 0061).
+  router.register('orchestrator.interrupt', async ({ by }) => {
+    const o = service();
+    // The cloud realtime voice stops talking and closes too (wiki realtime-voice.md).
+    s.voice?.realtime.closeAll();
+    await o.interruptTurn(by);
+    return { ok: true as const };
+  });
   // The approval pill: Cancel (or Esc) and Now, for the exact running countdown only.
   router.register('orchestrator.confirmAnswer', ({ id, action }) => {
     service();

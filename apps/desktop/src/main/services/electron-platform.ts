@@ -8,6 +8,7 @@ import type { ArtifactStore } from '@oide/store';
 import type { MainContext } from '../context.js';
 import { utilityProcessDeleteHelper } from '../reliability/tree-deleter.js';
 import { utilityProcessSttHelper } from '../voice/stt-engine.js';
+import { utilityProcessTtsHelper } from '../voice/tts-engine.js';
 import { TRUST_DETAIL, trustPromptText } from '../security/confirm.js';
 import { blockExternalOpen } from '../security/hardening.js';
 import { windowsHidden } from '../hidden-windows.js';
@@ -302,6 +303,8 @@ export function electronPlatform(ctx: MainContext, terminals: TerminalService): 
     forkTreeDelete: utilityProcessDeleteHelper(utilityProcess, join(import.meta.dirname, 'tree-delete.js')),
     // Voice in: the on-device speech model runs in its own utility process (voice/stt-engine.ts, ADR 0060).
     forkStt: utilityProcessSttHelper(utilityProcess, join(import.meta.dirname, 'stt-worker.js')),
+    // Voice out: Kokoro speaks in its own long-lived utility process (voice/tts-engine.ts, ADR 0061).
+    forkTts: utilityProcessTtsHelper(utilityProcess, join(import.meta.dirname, 'tts-worker.js')),
     builtinExtensionDirs: app.isPackaged ? [join(process.resourcesPath, 'extensions')] : [join(repoRoot, 'extensions')],
     languageServerDirs: app.isPackaged ? [join(process.resourcesPath, 'language-servers', 'node_modules')] : [join(repoRoot, 'node_modules')],
     bundledIndexPath: app.isPackaged ? join(process.resourcesPath, 'marketplace', 'index.json') : join(repoRoot, 'tools', 'marketplace-index', 'bundled', 'index.json'),

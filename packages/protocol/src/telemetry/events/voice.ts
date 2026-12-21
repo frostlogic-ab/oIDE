@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { OrchestratorSttModel } from '../../orchestrator.js';
 import { VoiceTrigger } from '../../voice-in.js';
+import { VoiceOutStopReason } from '../../voice-out.js';
 import { def } from '../define.js';
 
 /** How long the final transcript took after the utterance ended (voice in, ADR 0060). */
@@ -26,5 +27,25 @@ export const VOICE_EVENTS = {
     from: 'main',
     question: 'Which on-device speech model size do people download, and do downloads finish, fail or get cancelled? One per download.',
     props: z.object({ model: OrchestratorSttModel, outcome: z.enum(['done', 'failed', 'cancelled']) }),
+  }),
+  voice_out_line: def({
+    from: 'main',
+    question:
+      'Voice out (ADR 0061): are the orchestrator say lines and spoken replies heard to the end, stopped by the person, or not spoken because the Kokoro model is missing or synthesis failed, and how soon does the first sound come? One per line; never its text or audio.',
+    props: z.object({
+      source: z.enum(['say', 'reply']),
+      outcome: z.enum(['played', 'stopped', 'needs-model', 'failed']),
+      latency: VoiceLatencyBucket,
+    }),
+  }),
+  voice_out_stopped: def({
+    from: 'main',
+    question: 'How do people stop the orchestrator speaking: by talking over it (barge-in), saying stop or cancel, Esc twice, or the Stop button? One per stop of speech under way.',
+    props: z.object({ by: VoiceOutStopReason }),
+  }),
+  voice_out_model_download: def({
+    from: 'main',
+    question: 'Do downloads of the Kokoro voice model for spoken replies finish, fail or get cancelled? One per download.',
+    props: z.object({ outcome: z.enum(['done', 'failed', 'cancelled']) }),
   }),
 } as const;
