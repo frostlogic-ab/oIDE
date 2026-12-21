@@ -28,6 +28,8 @@ no direct calls to the vendor's model API; its agents count toward the same Max 
 its `auth.json` or keyring item. Tests replay real recordings only (`tools/agy-fixtures`, `tools/codex-fixtures`),
 never invented CLI behaviour.
 
+Exception ([ADR 0059](docs/adr/0059-an-orchestrator-agent-the-person-talks-to.md)): the orchestrator's optional cloud realtime voice model, on the person's own API key, voice only; it never acts in oIDE except through `orchestrator_send`.
+
 ## Security rules (every milestone)
 
 - Every BrowserWindow: `contextIsolation: true`, `sandbox: true`, `nodeIntegration: false`, strict CSP,

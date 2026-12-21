@@ -15,6 +15,7 @@ import { CARD_IMAGE_LIMITS, CardImageUpload } from './board-images.js';
 import { RESEARCH_LIMITS, ResearchDepth, ResearchSource } from './research.js';
 import { DesignShot, EVIDENCE_LIMITS, EvidenceId, EvidenceImage, ReviewDesign } from './evidence.js';
 import { AutopilotStatus, MainCheckOutcome } from './autopilot.js';
+import { AutopilotRuns } from './autopilot-runs.js';
 import { ReadyWorktrees } from './ready-worktrees.js';
 import { LocalLandingStatus, LocalMergeId } from './local-landing.js';
 import { ScheduleSaveInput, ScheduleView } from './schedules.js';
@@ -29,6 +30,8 @@ import { HUMAN_PATHS_LIMITS, HumanPathPattern } from './human-paths.js';
 import { AccountId, AccountKey, AccountLabel, AccountUsage, ClaudeAccount } from './accounts.js';
 import { UpdateInstallTrigger, UpdateStatus, WhatsNew, WhatsNewClose } from './updates.js';
 import { FindByNameInput, FindByNameOutput, ReplaceInput, ReplaceOutput, SearchContentInput, SearchResultsEvent } from './search.js';
+// The orchestrator (ADR 0059). Its own line, so the lists above merge cleanly.
+import { OrchestratorEvent, OrchestratorSendInput, OrchestratorSetRealtimeKeyInput, OrchestratorStatus } from './orchestrator.js';
 import { ProjectScript } from './scripts.js';
 import {
   LspAt,
@@ -1095,6 +1098,13 @@ export const Commands = {
    */
   'autopilot.checkMain': cmd(z.object({ boardId: Id }), z.object({ status: AutopilotStatus, outcome: MainCheckOutcome })),
   /**
+   * Past runs on the Autopilot line (autopilot.md › Past runs) over `range` (local calendar days, as Usage): per stage
+   * how many runs reached it and how long they stayed, how often each edge was taken, and the runs newest first
+   * with their steps. `startedBy`: `autopilot` (default) only Autopilot's agents; `any` adds schedule and
+   * hand-started branch agents. Local only: the user's path; no MCP tool, extension API or telemetry reaches it.
+   */
+  'autopilot.runs': cmd(z.object({ range: UsageRange, projectId: Id.optional(), startedBy: z.enum(['autopilot', 'any']).optional() }), AutopilotRuns),
+  /**
    * Local landing (ADR 0038 amendment 2026-12-02): per project with "Merge Verified work into main on this
    * machine" on, what the merge queue works on, who waits, and why it holds; and the global Pause.
    */
@@ -1534,6 +1544,20 @@ export const Commands = {
   'web.dialogAnswer': cmd(z.object({ id: z.string().min(8).max(64), answer: WebDialogAnswer }), Ok),
   /** Folders and files of one server folder (inside the browse root), for the browser's picker. */
   'web.browse': cmd(z.object({ path: z.string().max(4096).optional() }), WebBrowseResult),
+  // The orchestrator (ADR 0059, wiki orchestrator.md): the one agent per computer the person talks to. Each answers
+  // `unavailable` in web mode (desktop first), and everywhere until the orchestrator service lands (main/handlers/orchestrator.ts).
+  /** Start the orchestrator's session (Settings › Orchestrator on). Takes no Max running slot. */
+  'orchestrator.start': cmd(Void, OrchestratorStatus),
+  /** Stop its session; a pending approval countdown is denied. */
+  'orchestrator.stop': cmd(Void, OrchestratorStatus),
+  /** One request from the person: a final voice transcript or the chat box. Starts the session when it is off. */
+  'orchestrator.send': cmd(OrchestratorSendInput, Ok),
+  'orchestrator.status': cmd(Void, OrchestratorStatus),
+  /**
+   * Store (or with `key: null`, remove) the person's own API key for a cloud realtime voice provider, with
+   * `safeStorage`. The key never comes back: the status says only whether one is stored.
+   */
+  'orchestrator.setRealtimeKey': cmd(OrchestratorSetRealtimeKeyInput, OrchestratorStatus),
 } as const;
 
 export type CommandName = keyof typeof Commands;
@@ -1623,6 +1647,8 @@ export const Events = {
   'web.dialogClosed': z.object({ id: z.string().min(8).max(64) }),
   /** Web mode only: open this allow-listed https URL in a new browser tab (main's `openExternal`). */
   'web.openUrl': z.object({ url: z.string().url() }),
+  /** The orchestrator (ADR 0059): its status, a reply line, an approval countdown and how it ended. */
+  'orchestrator.event': OrchestratorEvent,
 } as const;
 
 export type EventName = keyof typeof Events;

@@ -323,6 +323,7 @@ describe('telemetry helpers', () => {
     expect(screenPath('settings', '../../etc')).toBe('/settings/cli');
     expect(screenPath('focus')).toBe('/focus');
     expect(TELEMETRY_PATHS).toContain('/source-control');
+    expect(TELEMETRY_PATHS).toContain('/autopilot');
     for (const p of TELEMETRY_PATHS) expect(p).toMatch(/^\/[a-z-]+(?:\/[a-z]+)?$/);
   });
 });

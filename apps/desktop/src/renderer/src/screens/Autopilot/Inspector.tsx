@@ -1,0 +1,132 @@
+import type { LineGraphNode, LineNode } from '@oide/protocol';
+import { Button, Icon, IconButton, Tabs, tabPanelProps } from '@oide/ui';
+import { ResizableAside } from '../../components/ResizableAside';
+import { PANELS } from '../../lib/panels';
+import { navigate, type ScreenParams } from '../../stores/router';
+import { LINE_DESCRIPTIONS, LINE_ICONS, LINE_SETTINGS, type SettingsTarget } from './graph';
+
+export type InspectorTab = NonNullable<ScreenParams['autopilot']['tab']>;
+
+const ID = 'autopilot-inspector';
+const SECTION_LABEL = 'm-0 text-[11px] font-semibold tracking-[0.08em] uppercase text-ink-3';
+
+/** Why a stage is off, in the words of the setting that turned it off. */
+const OFF_TEXT: Partial<Record<LineNode, string>> = {
+  review: 'Off: the reviewer is turned off, so work goes from Checks straight to Verified and you review it yourself.',
+  checks: 'Off: the gate runs no checks, so work passes this stage by and nothing is sent back from it.',
+};
+
+/** Open Settings on the block that shapes a stage. A project's own block needs a project; with All projects the section opens. */
+export function openSettings(target: SettingsTarget, projectId: string | undefined): void {
+  if (target.withProject && !projectId) navigate('settings', { section: target.section });
+  else navigate('settings', { section: target.section, anchor: target.anchor, ...(target.withProject && projectId ? { projectId } : {}) });
+}
+
+/**
+ * The right side panel: Overview (the selected stage, or an introduction to the line) and Runs (a placeholder until
+ * past runs are wired). Resizable; its width is kept in `settings.ui.panelWidths`.
+ */
+export function Inspector({
+  node,
+  tab,
+  projectId,
+  onTab,
+  onClear,
+}: {
+  node: LineGraphNode | undefined;
+  tab: InspectorTab;
+  projectId: string | undefined;
+  onTab: (tab: InspectorTab) => void;
+  onClear: () => void;
+}) {
+  return (
+    <ResizableAside panel={PANELS.autopilotInspector} aria-label="Inspector" className="flex flex-col bg-panel border-l border-line box-border min-h-0">
+      <div className="px-2 pt-2 border-b border-line">
+        <Tabs
+          tabs={[
+            { id: 'overview', label: 'Overview' },
+            { id: 'runs', label: 'Runs' },
+          ]}
+          value={tab}
+          onChange={onTab}
+          label="Inspector"
+          idPrefix={ID}
+        />
+      </div>
+      <div {...tabPanelProps(ID, tab)} className="flex-1 min-h-0 overflow-auto px-4 py-4 flex flex-col gap-3 outline-none">
+        {tab === 'runs' ? (
+          <p className="m-0 text-[12.5px] text-ink-3 leading-normal">
+            Past runs will show here: how many cards went through {node ? node.title : 'each stage'}, how long they stayed, and which were sent back.
+          </p>
+        ) : node ? (
+          <NodeOverview node={node} projectId={projectId} onClear={onClear} />
+        ) : (
+          <Intro />
+        )}
+      </div>
+    </ResizableAside>
+  );
+}
+
+function Intro() {
+  return (
+    <>
+      <h2 className="m-0 text-[15px] font-semibold text-ink">The Autopilot line</h2>
+      <p className="m-0 text-[12.5px] text-ink-2 leading-normal">
+        The stages a card goes through once you approve it, from Dispatch to a merge. Solid arrows are the way work goes when nothing goes wrong; dashed ones
+        go back to the builder: a failed gate, your answer, or a conflict when landing.
+      </p>
+      <p className="m-0 text-[12.5px] text-ink-3 leading-normal">
+        Pick a stage to see what it does, who runs it and the settings that shape it. A dashed, dimmed stage is off: work passes it by.
+      </p>
+    </>
+  );
+}
+
+function NodeOverview({ node, projectId, onClear }: { node: LineGraphNode; projectId: string | undefined; onClear: () => void }) {
+  const target = LINE_SETTINGS[node.id];
+  return (
+    <>
+      <div className="flex items-center gap-2">
+        <Icon name={LINE_ICONS[node.id]} size={16} className="text-ink-3" />
+        <h2 className="m-0 text-[15px] font-semibold text-ink flex-1 min-w-0 truncate">{node.title}</h2>
+        <IconButton icon="close" aria-label="Show the introduction" onClick={onClear} />
+      </div>
+      {node.off && (
+        <p className="m-0 px-2.5 py-2 rounded-lg border border-dashed border-line-3 text-[12.5px] text-ink-2 leading-normal">
+          {OFF_TEXT[node.id] ?? `Off: ${node.title} is turned off in Settings, so work passes it by.`}
+        </p>
+      )}
+      <p className="m-0 text-[12.5px] text-ink-2 leading-normal">{LINE_DESCRIPTIONS[node.id]}</p>
+
+      <h3 className={SECTION_LABEL}>Run by</h3>
+      <p className="m-0 text-[12.5px] text-ink">{node.runBy}</p>
+
+      {node.chips.length > 0 && (
+        <>
+          <h3 className={SECTION_LABEL}>Settings</h3>
+          <ul className="m-0 p-0 list-none flex flex-wrap gap-1.5">
+            {node.chips.map((c) => (
+              <li key={c} className="px-2 py-[3px] rounded-[6px] bg-selected text-[12px] text-ink-2">
+                {c}
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+
+      {target && (
+        <div className="flex flex-wrap gap-2 mt-1">
+          <Button size={28} variant="secondary" onClick={() => openSettings(target, projectId)}>
+            Open in Settings
+          </Button>
+          {node.id === 'checks' && projectId && (
+            <Button size={28} variant="ghost" onClick={() => openSettings({ section: 'projects', anchor: 'checks', withProject: true }, projectId)}>
+              The project’s checks
+            </Button>
+          )}
+        </div>
+      )}
+    </>
+  );
+}

@@ -9,6 +9,7 @@ import { BOARD_EVENTS } from './events/boards.js';
 import { AUTOPILOT_EVENTS } from './events/autopilot.js';
 import { WORKSPACE_EVENTS } from './events/workspace.js';
 import { USAGE_EVENTS } from './events/usage.js';
+import { ORCHESTRATOR_EVENTS } from './events/orchestrator.js';
 
 /** Every event section, in catalogue order. A new section is added here and spread into `TELEMETRY_EVENTS`. */
 export const TELEMETRY_EVENT_SECTIONS = [
@@ -22,6 +23,7 @@ export const TELEMETRY_EVENT_SECTIONS = [
   AUTOPILOT_EVENTS,
   WORKSPACE_EVENTS,
   USAGE_EVENTS,
+  ORCHESTRATOR_EVENTS,
 ] as const;
 
 /** The whole catalogue: every section spread into one object (a name declared twice is caught by telemetry.test.ts). */
@@ -36,6 +38,7 @@ export const TELEMETRY_EVENTS = {
   ...AUTOPILOT_EVENTS,
   ...WORKSPACE_EVENTS,
   ...USAGE_EVENTS,
+  ...ORCHESTRATOR_EVENTS,
 } as const;
 
 export type TelemetryEventName = keyof typeof TELEMETRY_EVENTS;

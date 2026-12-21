@@ -56,3 +56,19 @@ describe('Rail: the Artifacts item while an artifact agent needs you (ADR 0017, 
     expect(screen.queryByTestId('rail-artifacts-needs')).toBeNull();
   });
 });
+
+describe('Rail: Autopilot', () => {
+  it('sits right after Source control; a click opens it and Back returns to the screen before', () => {
+    const { rerender } = render(<Rail active="agents" />);
+    const names = within(nav())
+      .getAllByRole('button')
+      .map((b) => b.getAttribute('aria-label') ?? b.textContent);
+    expect(names.indexOf('Autopilot')).toBe(names.indexOf('Source control') + 1);
+    fireEvent.click(within(nav()).getByRole('button', { name: 'Autopilot' }));
+    expect(useRouter.getState().route).toEqual({ screen: 'autopilot', params: {} });
+    rerender(<Rail active="autopilot" />);
+    expect(within(nav()).getByRole('button', { name: 'Autopilot' }).getAttribute('aria-current')).toBe('page');
+    act(() => useRouter.getState().goBack());
+    expect(useRouter.getState().route.screen).toBe('wall');
+  });
+});

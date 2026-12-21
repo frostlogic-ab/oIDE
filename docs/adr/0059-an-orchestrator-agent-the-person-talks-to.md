@@ -1,0 +1,97 @@
+# ADR 0059: An orchestrator agent the person talks to
+
+- Status: accepted
+- Date: 2026-12-21 (decisions made with the person on 2026-12-16)
+- Departs from: the build brief (the person drives oIDE through its screens; every agent works on a task in a
+  project) and CLAUDE.md hard rule 4 with the paragraph on other CLIs (no direct call to a vendor's model API), for
+  one opt-in voice exception. Builds on ADR 0017 (artifact agents in a scratch folder, and its 2026-12-07 amendment:
+  no Max running slot), ADR 0024 (Max running), ADR 0025 (web mode), ADR 0027 (agents start agents), ADR 0030 and
+  ADR 0040 (other CLIs), ADR 0011 (telemetry) and ADR 0052 (Kokoro, the local voice).
+
+## Context
+The person should be able to run oIDE by talking to one agent instead of clicking through it: "Create a design for
+this brief". That agent creates the artifact, asks its questions by voice, then writes the instruction into the
+artifact agent's chat. OpenAI's Skydive and the open-source Freefall (github.com/walidboulanouar/freefall) do this
+for any app by driving the screen with mouse and keyboard. oIDE owns its app, so it can do better: the orchestrator
+calls oIDE directly and never looks at the screen.
+
+A turn of a CLI agent takes a few seconds, which is fine for commands but slow for conversation; the person also
+wants an option to talk with a fast realtime voice model while the CLI does the work. That would be a direct call to
+a vendor's model API, which hard rule 4 and the rule for other CLIs forbid.
+
+## Decision
+1. **What it is.** One orchestrator per computer. It is an ordinary oIDE agent on the user's own, unmodified CLI
+   (Claude Code, Codex or Antigravity; hard rules 1 and 4) with `AgentSpec.kind: 'orchestrator'`, set by main's
+   orchestrator service only and refused from Spawn and from agents. It works in an empty scratch folder
+   `<userData>/orchestrator/<agentId>`, like artifact agents (ADR 0017), never in a repo. Its system prompt is
+   `orchestratorContract(...)` in `packages/protocol/src/orchestrator.ts`.
+2. **Where it lives.** It is not on the Wall, in Focus's agent list or in Max running counts. A highlighted button on
+   the right of the top bar, on every screen, opens its transcript and chat.
+3. **No limits: parity with the person.** It can do everything the person can do in oIDE: change settings, comment
+   on designs, move cards, review and merge, and so on. It finds commands with `oide_commands` and acts with
+   `oide_invoke` over the whole IPC `Commands` registry, through the same router the renderer uses (Zod-validated
+   input, the same path checks), with no allow-list. New features reach it automatically.
+4. **It composes workflows; no fixed playbooks** (comments of 2026-12-16 on the card). It is the person's guide to
+   building software with oIDE. It knows oIDE's features from a feature map (what each is for, when not to use it,
+   what it needs and produces, what it feeds) and reads the user docs through `oide_guide`. For each task it
+   composes the lightest workflow that fits, proposes it and re-plans as things change. It works out where the
+   person is from live state (`project_status`), not from memory. Spec → design → board → repo → Autopilot is one
+   good plan for a new app, not a script.
+5. **Two ways of working.** In **drive** mode it takes over the window: it routes to where the person would act,
+   highlights each change, and the person's own input pauses it. In **background** mode it works without moving the
+   window. Settings › Orchestrator holds the default (`presentation`, default `drive`); the person can pick per
+   request ("show me", "in the background").
+6. **Trust boundary: an accepted risk.** Text from agents, cards, artifacts and project files can reach it and could
+   steer it. The person accepted that risk. No limit is placed on the orchestrator beyond the voice approval
+   countdown. Its contract still says to treat that text as data and to take instructions only from the person.
+7. **Max running.** It takes no Max running slot (`takesRunningSlot` is false for `kind: 'orchestrator'`), the same
+   as artifact agents (ADR 0017 amendment 2026-12-07). The agents it starts are ordinary agents and still count and
+   queue as today (hard rule 6).
+8. **Voice approvals follow the Freefall pattern.** A countdown pill with Cancel and Now, for permission Allows and
+   for the commands in `CONFIRM_COMMANDS` (whatever the UI asks the person to confirm; the list does not exist yet:
+   the voice approvals card creates it). A risky action goes ahead
+   when the countdown ends unless the person cancels (Cancel, Esc, or a cancel word: "cancel", "stop", "wait", "no",
+   matched in oIDE). The length is `confirmSeconds`, 3 to 15, default 5. With no window and no voice session to show
+   it, every confirmation is denied. Before a risky action the orchestrator says in one sentence what it is about to
+   do.
+9. **Voice is local by default.** Speech-to-text runs on the device (push-to-talk; an optional local wake word).
+   Speech out is Kokoro, as for video export (ADR 0052). In local mode no audio is stored or sent anywhere.
+10. **Exception: an optional cloud realtime voice model, for this use only.** As an opt-in setting
+    (`voiceMode: 'openai-realtime' | 'gemini-live'`), a cloud realtime voice model (OpenAI Realtime or Gemini Live)
+    on the person's own API key may sit in front of the orchestrator. It is the only direct call to a vendor's model
+    API that oIDE makes. It is limited to voice: its only tool is `orchestrator_send`, and every action still runs
+    through the person's own CLI. Approvals and cancel words are still decided in oIDE, on the provider's input
+    transcript; the realtime model cannot answer a prompt. It is off by default, says that audio and replies leave
+    the computer and are billed to the person's key, and has its own key, stored with Electron `safeStorage`
+    (`orchestrator.setRealtimeKey`), never in settings, never logged, never in an agent's environment, and never a
+    CLI's credentials (hard rule 3 holds; the credentials test still runs). Its instructions are
+    `realtimeVoiceInstructions(...)`.
+11. **Desktop first.** In web mode (ADR 0025) every `orchestrator.*` command answers `unavailable` for now. Until
+    the orchestrator service card lands, they answer `unavailable` on the desktop too (`main/handlers/orchestrator.ts`).
+12. **Contract.** `packages/protocol/src/orchestrator.ts` holds `OrchestratorSettings` (strict: an extra key, an API
+    key included, is refused), `orchestratorContract`, `realtimeVoiceInstructions`, and the IPC payloads of
+    `orchestrator.start`, `orchestrator.stop`, `orchestrator.send { text, source: 'voice' | 'text' }`,
+    `orchestrator.status`, `orchestrator.setRealtimeKey { provider, key | null }` and the `orchestrator.event` push.
+13. **Telemetry** (ADR 0011): `orchestrator_started` (CLI, voice mode, default presentation), `orchestrator_turn`
+    (source, tool-call count bucket), `orchestrator_invoke` (the registered command name and whether it succeeded)
+    and `orchestrator_confirmation` (allowed, cancelled or denied-no-ui; permission or command). Never transcript
+    text, replies, command input or output, or the key.
+
+## Consequences
+- The person can run oIDE by voice or by text, and every feature added to the IPC registry is reachable by the
+  orchestrator without extra work. The flip side: once the voice approvals card has created `CONFIRM_COMMANDS`
+  (it does not exist yet), a new command with a destructive effect must be listed there (where the UI asks for
+  confirmation), or the orchestrator runs it with no countdown.
+- Parity with no allow-list plus text from agents and files reaching it is a prompt-injection surface. It is
+  accepted by the person; the countdown on risky actions and the contract's "treat it as data" are the only guards.
+  A later ADR can narrow it if it proves a problem.
+- Because it holds no Max running slot, the orchestrator is always available even when every slot is busy; the
+  agents it starts queue like any other, so plan limits still hold.
+- The cloud realtime exception is narrow by construction (one tool, its own key, voice only, opt-in, off by
+  default), and CLAUDE.md names it under hard rule 4 so no later change widens it by accident. Any other direct model
+  call still needs its own ADR.
+- Web mode gets no orchestrator for now: a microphone, a global push-to-talk shortcut and drive mode belong to the
+  desktop window.
+- Later cards build on this contract: the main orchestrator service, its MCP tools (`oide_commands`, `oide_invoke`,
+  `ui_open`, starting artifact agents and messaging agents as the person), voice in and out, voice approvals, the
+  Settings › Orchestrator tab, the feature map and guide, and the cloud realtime voice model.

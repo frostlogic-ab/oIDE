@@ -418,6 +418,8 @@ start, that it runs only while oIDE is open. Declined: `forbidden`, still off.
 - `autopilot.setEnabled { boardId, enabled }`, `autopilot.pause { paused }` → the same status.
 - `autopilot.checkMain { boardId }` → `{ status, outcome }`: Check main again for the board's project (trusted
   only); `outcome.state` is `passing`, `failing`, `unknown` (with `why`) or `none` (nothing held).
+- `autopilot.runs { range: UsageRange, projectId?, startedBy?: 'autopilot' | 'any' }` → `AutopilotRuns`: past runs on
+  the line ([below](#past-runs)).
 - Event `autopilot.changed` (the status, whenever it differs from the last one sent).
 
 No MCP tool, extension API or file reaches these ([security](security.md#autopilot)).
@@ -704,7 +706,7 @@ The Playwright e2e `apps/desktop/e2e/autopilot-line.spec.ts` walks the happy pat
 ## The line as a graph
 
 `packages/protocol/src/autopilot-line.ts` (pure, no I/O) is the one definition of the line that the Autopilot screen
-draws and edits and that main counts past runs against.
+draws and edits and that main counts past runs against. The [Autopilot screen](screen-autopilot.md) draws it.
 
 **Stages** (`LINE_NODES`, the Zod enum `LineNode`): `approved` (a person approved the card), `dispatch` (the
 governor: slot, plan usage, pace, daily cap, review limit), `setup` (worktree and setup), `build` (the builder
@@ -734,12 +736,54 @@ review; the gate failed, needs a person, checks that did not run, an error or ov
 waiting to land or in the landing queue → landing. Undefined for reviewers, artifact agents, agents in the project
 folder and archived agents.
 
+## Past runs
+
+`autopilot.runs { range, projectId?, startedBy? }` (`packages/protocol/src/autopilot-runs.ts`, built by
+`apps/desktop/src/main/services/autopilot-runs.ts`) turns each agent's `flow_events` trail into the line's stages, so
+a person can look at how past runs went: per stage how many runs reached it and how long they stayed, how often
+each loop was taken, and the runs themselves with their steps.
+
+- **Which runs.** The range is local calendar days, as Usage (`rangeStart`). Main reads the whole trails of the agents
+  with an event in it (`FlowRepo.trailsSince`) and each agent's row (`AgentsRepo.list`, archived agents included) for
+  its title, CLI and `spec.autopilot` / `spec.schedule`. Only branch agents count (no reviewers, artifact agents,
+  board planners or video exports); a trail without a row is left out. `startedBy` `autopilot` (the default) keeps
+  the agents whose spec has `autopilot`; `any` adds schedule and hand-started ones (`LineRun.startedBy`).
+- **Time per stage** (`msByNode`) reuses Usage › Flow's `trails` and `stagesOf`: before the start and slot waits →
+  dispatch, setup → setup, working → build, checks → checks, review → review, waiting for you → needs_you, landing
+  → landing. A merged run is timed approval (or start) → merge, exactly as Usage; one that did not merge is cut at
+  its discard, its archive, or now while open (`stagesOf(trail, until)`: its unanswered wait for a person runs to the
+  cut, and dispatch runs to the cut while it never started). `leadMs` is that whole span; `msByNode` adds up to it.
+  Usage › Flow never passes `until`, so its numbers are unchanged.
+- **Steps and edges** come from the events in order: `card_approved` → approved, dispatch; `setup` (its start) →
+  setup; its end or `started` → build; `submitted` → checks; a review's start (`review_done` minus its time) → review;
+  `sent_back` → build by `send_back` on checks → build (value 0 checks, 2 conflicts) or review → build (1), or by
+  `retry` on landing → build while landing; `gate_verified` → verified, landing; `gate_needs_person` / `gate_failed` →
+  needs_you by `hand_over` from the gate step it was in; `feedback_sent` after a hand-over → build by `feedback`;
+  `merged` → shipped; `discarded` / `archived` → closed by `close` (counted on needs_you → closed or landing →
+  closed when it was there). A merge whose landing spent time `out` counts one `retry` when no landing send-back did.
+  Loop edges count every time; `flow` edges once per run that took them. A step's `ms` is the time to the next
+  step (an open run's last step: to now); milestones (approved, verified, shipped, closed) have none.
+- **Send-backs.** `sentBack { checks, review, conflicts, unknown }` from the `sent_back` events; the rounds a gate end
+  counts beyond the `sent_back` events since the gate end before it were recorded before those events existed and
+  go under `unknown`. `rounds` is their sum.
+- **Totals.** `nodes` (runs that reached each stage, median and p90 of the time of those that spent any), `edges`
+  and `outcomes` (merged, discarded, archived, open) count every run of the range; `runs` lists the newest 200 (by
+  approval, else start; `LINE_RUNS_LIMIT`) and `more` says there were others.
+- **Local only.** Titles and card titles go to the window that asked; no telemetry event carries any of it, and no
+  MCP tool or extension API reaches the command. The browser mock (`pnpm dev:web`, `lib/mock/autopilotRuns.ts`)
+  answers with six runs, some with loops.
+
 ## Tests
 
 `apps/desktop/src/main/services/autopilot.test.ts` (fake clock and timers, fakes for the supervisor,
 accounts and store: eligibility, order, every governor line, reasons, the switch, restart, several
 boards taking turns, cards that touch different files first: a `src/y.ts` card before a second `src/x.ts`
 card, a P0 that overlaps before a P1 that does not, a running agent's changed files),
+`apps/desktop/src/main/services/autopilot-runs.test.ts` (past runs: a merge after a checks and a review send-back
+whose stages add up to its lead time, a discard while it needed the person, an open run cut at now, rounds from
+before `sent_back` under `unknown`, retries, starters, the project filter, 200 runs and `more`, an archived agent's
+title and the card title from the store), `apps/desktop/src/main/handlers/autopilot.test.ts` (`autopilot.runs`
+refuses an unknown range),
 `apps/desktop/src/main/services/card-files.test.ts` (`cardFiles` finds paths and ignores code,
 `pathsOverlap`, `pickLeastOverlapping`),
 `apps/desktop/src/main/services/main-ci.test.ts` (main stays green: one card, one card for two broken

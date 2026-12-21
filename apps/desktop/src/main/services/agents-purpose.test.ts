@@ -47,6 +47,14 @@ describe('assertSpawnPurpose (AgentsService.spawn)', () => {
     expect(code(() => assertSpawnPurpose(video, { videoExport: true }))).toBe('invalid_input');
   });
 
+  it('refuses kind: orchestrator (ADR 0059) from Spawn, the Agent panel and the video export service, with invalid_input', () => {
+    const { purpose: _p, ...plain } = video;
+    const orchestrator = { ...plain, workIn: 'worktree-from-main' as const, artifactId: undefined, kind: 'orchestrator' as const };
+    expect(code(() => assertSpawnPurpose(orchestrator, {}))).toBe('invalid_input');
+    expect(code(() => assertSpawnPurpose({ ...plain, kind: 'orchestrator' }, { artifactAgent: true }))).toBe('invalid_input');
+    expect(code(() => assertSpawnPurpose({ ...video, kind: 'orchestrator' }, { artifactAgent: true, videoExport: true }))).toBe('invalid_input');
+  });
+
   it('leaves every other agent alone', () => {
     const { purpose: _p, ...plain } = video;
     expect(code(() => assertSpawnPurpose(plain, { artifactAgent: true }))).toBe('ok');

@@ -105,7 +105,7 @@ test `apps/desktop/src/main/telemetry/umami.test.ts` holds a copy of those schem
 
 ## Screen views
 
-Synthetic URLs only: `/wall`, `/focus`, `/spawn`, `/source-control`, `/review`, `/files`, `/artifacts`,
+Synthetic URLs only: `/wall`, `/focus`, `/spawn`, `/source-control`, `/autopilot` ([screen-autopilot](screen-autopilot.md)), `/review`, `/files`, `/artifacts`,
 `/marketplace`, `/usage`, `/extension`, and `/settings/<section>` (`cli`, `models`, `antigravity`, `codex`, `agents`, `tech`, `perms`,
 `projects`, `artifacts`, `ext`, `keys`, `look`, `editor`, `privacy`, `updates`, `diag`). No agent ids, paths or
 extension names. Events carry the current screen as their `url`.
@@ -353,6 +353,17 @@ Session data (`identify`, once per run): `app_version`, `channel`, `os`, `os_ver
 | --- | --- | --- | --- |
 | `usage_subscription_chart` | renderer | `provider` [claude, codex, antigravity], `window` [five_hour, seven_day, other, none] (Codex's 300 and 10080 minutes count as five_hour and seven_day; `seven_day_opus` and the like are other; none for a subscription without readings), `range` [7d, 30d, 1y]; once per pick in the Subscription or Plan window picker of Usage › Per subscription (`trackUsageSubscriptionChart`), never on load | Do people use Usage › Per subscription to compare tokens with quota burn ([screen-usage](screen-usage.md#per-subscription)), for which kind of subscription, on which plan window, over which range? Never the subscription, its label or id, nor any token count, rate or percentage. |
 
+### Orchestrator (`events/orchestrator.ts`)
+
+The [orchestrator](orchestrator.md) ([ADR 0059](../../adr/0059-an-orchestrator-agent-the-person-talks-to.md)). Never transcript text, replies, command input or output, the model or a cloud API key.
+
+| Event | From | Properties | Product question |
+| --- | --- | --- | --- |
+| `orchestrator_started` | main | `provider` [claude, antigravity, codex], `voice_mode` [local, openai-realtime, gemini-live], `presentation` [drive, background] (the default from settings) | Do people run oIDE by talking to the orchestrator, on which CLI, with local or cloud realtime voice, and do they let it drive the window or work in the background by default? One per session start. |
+| `orchestrator_turn` | main | `source` [voice, text], `tools` (count bucket of oIDE tool calls in the turn) | Do people talk to the orchestrator or type to it, and how many oIDE tool calls does one request take? One per finished turn. |
+| `orchestrator_invoke` | main | `command` (a registered IPC command name such as `agents.spawn`, `CommandNameValue`; never anything else), `ok` (boolean) | Which oIDE commands does the orchestrator run through `oide_invoke`, so the feature map and guide cover what people ask for? One per call. Never the input or output. |
+| `orchestrator_confirmation` | main | `outcome` [allowed, cancelled, denied-no-ui], `for` [permission, command] | How do the approval countdowns end: allowed (ran out or Now), cancelled by the person, or denied because no window or voice session could show them? Never the prompt, the command or its input. |
+
 ### Which version each user runs
 
 The app version reaches Umami three ways, so it can be read from whichever view fits the question:
@@ -463,3 +474,4 @@ the network. No test uses the real network.
 - Review screen actions (Send feedback, Viewed) and Artifacts (create, give to an agent) are not
   instrumented yet; add catalogue events when there is a product question for them.
 - Interrupted agents (Resume after a restart or crash) could get an `agent_resumed { reason }` event.
+- The `orchestrator_*` events are in the catalogue (ADR 0059) but not emitted yet: the orchestrator service, its MCP tools and voice approvals cards send them.

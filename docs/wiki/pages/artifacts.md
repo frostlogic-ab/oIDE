@@ -897,6 +897,15 @@ replaces only the lead (`artifactAgentStrategy`); it is one model (`single`) on 
 model ("Your models"), and a routed preset on a CLI without `--agents` starts with the launch's warning, without them.
 Plan with an agent (`plan`) still runs a picked model alone.
 
+**Subagents read, the lead writes.** On every strategy (`single`, `subagent-model`, `routed`), the contract of a
+design's, doc's, whiteboard's or board's artifact agent carries `ARTIFACT_SUBAGENTS_CONTRACT`: it may hand reading and
+research (the project's code, other artifacts, long files) to subagents with the Agent tool, giving each the artifact
+id and what to return, but makes every change to its artifact itself, in one `artifacts_write` / `board_update` call
+per step, from what they report. A subagent's writes count as the lead's own and the MCP write guard is per agent, so
+subagents writing one artifact at once would make a burst of versions and overwrite each other. On `routed` the
+"Delegate with the Agent tool by task size" line follows it. Agy and Codex artifact agents (no Agent tool,
+`agentTool: false`), the video export agent, a board's planning agent and reviewers do not get it.
+
 **A video export agent is not a design conversation** ([ADR 0052](../../adr/0052-export-a-design-as-a-video-made-by.md),
 [video-export](video-export.md)). `AgentSpec.purpose: 'video-export'` marks an artifact-folder agent with the design's
 `artifactId` that main's video export service starts (`AgentsService.spawn(…, { artifactAgent: true, videoExport: true })`;
