@@ -6,8 +6,7 @@
 import { z } from 'zod';
 import { AGENT_PROVIDER_LABELS, budgetHours, budgetTokens, isOverBudget, type AgentProvider, type AgentSummary } from './agent.js';
 import { landingModeOf, reviewerCandidates, type ReviewerCli, type Settings } from './settings.js';
-
-import { LineNode } from './line-nodes.js';
+import type { LineNode } from './line-nodes.js';
 
 /** The stages (`line-nodes.ts`, kept apart for `ui-open.ts`). */
 export { LINE_NODES, LineNode } from './line-nodes.js';
