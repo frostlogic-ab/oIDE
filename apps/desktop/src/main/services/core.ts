@@ -7,7 +7,7 @@ import { Git, WorktreeManager, baseMergedInFiles, changedFiles as gitChangedFile
 import { ArtifactWriteConflict, OideMcpServer, type ArtifactsBackend as McpArtifactsBackend } from '@oide/mcp-server';
 import { z } from 'zod';
 import { forgeAutoMergeOn, landingModeOf, migrateLandingModes, appVersionValue, FLOW_CHECKS_HASH_LENGTH, shortCliVersion, BOARD_OIDE_AUTHOR, BOARD_OIDE_AUTHOR_NAME, BoardPlanError, BoardTriageError, boardDesignLinkActions, boardOpsArea, checkPlanningOps, checkTriageOps, resolveRoles, triageNeedsPersonComment, planProposal, type ProposalPlan, type ProposedBy, type BoardPlanRefusal, type BoardTriageRefusal, countBucket, durationBucket, landingTotalMs, DEFAULT_ACCOUNT, newAgentAccountId, reachCommands, parseBoard, PERMISSION_MODE_LABELS, autopilotAccountText, providerOf, resolveModel, serializeBoard, takesRunningSlot, type AgentArtifactFileInput, type ArtifactMeta, type BoardOp, type AgentProvider, type ModelStrategy, type PermissionMode } from '@oide/protocol';
-import { ArtifactError, ArtifactFolderError, ArtifactStore, SqliteSecretStore, type ArtifactFoldersRepo, openStore, readOideFile, type Store } from '@oide/store';
+import { ArtifactError, ArtifactFolderError, ArtifactStore, SqliteSecretStore, secretKeys, type ArtifactFoldersRepo, openStore, readOideFile, type Store } from '@oide/store';
 import type { MainContext } from '../context.js';
 import { CleanupQueue, CleanupScheduler, isLockedFileError, isRetryableDeleteError } from '../reliability/cleanup-queue.js';
 import { TreeDeleter } from '../reliability/tree-deleter.js';
@@ -1539,6 +1539,8 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     track: (name, props) => void ctx.telemetry?.service.track(name, props as never),
     log: (m, d) => ctx.log.warn('[orchestrator]', m, d ?? ''),
     confirmations,
+    // Whether a cloud realtime voice key is stored (Settings › Orchestrator); never the key.
+    realtimeKeys: () => ({ 'openai-realtime': secrets.has(secretKeys.realtimeVoice('openai-realtime')), 'gemini-live': secrets.has(secretKeys.realtimeVoice('gemini-live')) }),
   });
   // A prompt answered elsewhere (the window, a rule, its agent stopped) ends its countdown at once.
   agents.supervisor.on('event', (e) => {

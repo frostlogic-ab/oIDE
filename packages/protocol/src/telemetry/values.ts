@@ -192,6 +192,25 @@ export const TELEMETRY_SETTING_KEYS = [
   'updates.installOnQuit',
   'marketplace.indexUrl',
   'keybindings',
+  // Settings › Orchestrator (ADR 0059): which of its options people change; the key only, never the model, device or voice.
+  'orchestrator.enabled',
+  'orchestrator.provider',
+  'orchestrator.model',
+  'orchestrator.effort',
+  'orchestrator.presentation',
+  'orchestrator.driveSpeed',
+  'orchestrator.voiceMode',
+  'orchestrator.realtimeModel',
+  'orchestrator.realtimeVoice',
+  'orchestrator.pushToTalk',
+  'orchestrator.wakeWord',
+  'orchestrator.microphoneId',
+  'orchestrator.sttModel',
+  'orchestrator.startOnPartial',
+  'orchestrator.speakReplies',
+  'orchestrator.voice',
+  'orchestrator.confirmSeconds',
+  'orchestrator.announceEvents',
 ] as const;
 export type TelemetrySettingKey = (typeof TELEMETRY_SETTING_KEYS)[number];
 
