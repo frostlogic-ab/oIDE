@@ -26,8 +26,8 @@ export const ORCHESTRATOR_EVENTS = {
   orchestrator_turn: def({
     from: 'main',
     question:
-      'Do people talk to the orchestrator or type to it, and how many oIDE tool calls does one request take? One per finished turn. Never the request, the reply or the tools’ input.',
-    props: z.object({ source: OrchestratorSource, tools: CountBucket }),
+      'Do people talk to the orchestrator or type to it, how many oIDE tool calls does one request take, and does the orchestrator stay free to talk (how often the person’s next request waited for a turn, and how often that turn ran past the nudge to hand off)? One per finished turn. Never the request, the reply or the tools’ input.',
+    props: z.object({ source: OrchestratorSource, tools: CountBucket, waited: z.boolean().optional(), nudged: z.boolean().optional() }),
   }),
   orchestrator_invoke: def({
     from: 'main',

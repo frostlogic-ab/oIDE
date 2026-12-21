@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { AgentSpec, CliInfo, GATES_TECHNIQUE_TEXT, Technique } from '@oide/protocol';
-import { allowListEnv, ARTIFACT_SUBAGENTS_CONTRACT, artifactContract, askRuleCovers, prContract, researchAgents, researchContract, RESEARCH_AGENT_NAMES, subagentTiers, videoExportContract, buildLaunch, projectReadOnlyRules, editStaysInside, requestTargetsProtectedPath, customModelEnv, disallowedModelEnvKeys, filterExtraFlags, isAllowedModelEnvEntry, isAllowedModelEnvKey, LaunchError, shellSplit, type LaunchContext } from './args.js';
+import { allowListEnv, ARTIFACT_SUBAGENTS_CONTRACT, ORCHESTRATOR_LOOKUP_TOOLS, orchestratorAgents, artifactContract, askRuleCovers, prContract, researchAgents, researchContract, RESEARCH_AGENT_NAMES, subagentTiers, videoExportContract, buildLaunch, projectReadOnlyRules, editStaysInside, requestTargetsProtectedPath, customModelEnv, disallowedModelEnvKeys, filterExtraFlags, isAllowedModelEnvEntry, isAllowedModelEnvKey, LaunchError, shellSplit, type LaunchContext } from './args.js';
 import { linkSync, mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tempDir, testSettings } from '../test/helpers.js';
@@ -1329,5 +1329,29 @@ describe('buildLaunch for a board planning agent (Plan with an agent)', () => {
     const p = buildLaunch(planner({ boardPlan: undefined }), pctx());
     expect(p.args).not.toContain('--tools');
     expect(p.appendSystemPrompt).toMatch(/artifact agent/);
+  });
+});
+describe('orchestrator launch: its lookup subagent (wiki orchestrator.md › A dispatcher, not a worker)', () => {
+  const orchSpec = () => spec({ kind: 'orchestrator', title: 'Orchestrator', workIn: 'artifact-folder' });
+  const orchCtx = (patch: Partial<LaunchContext> = {}) => ctx({ cwd: '/app/orchestrator/agt-1', branch: undefined, baseRef: undefined, ...patch });
+
+  it('offers one read-only lookup subagent on a fast model with --agents, and the contract tells it to run it in the background', () => {
+    const p = buildLaunch(orchSpec(), orchCtx());
+    const agents = JSON.parse(flagValue(p.args, '--agents')!) as Record<string, { model?: string; tools?: string[] }>;
+    expect(agents).toEqual(orchestratorAgents());
+    expect(Object.keys(agents)).toEqual(['oide-lookup']);
+    expect(agents['oide-lookup']!.model).toBe('haiku');
+    // Reads only: no edit tool, no shell, no web, no tool that acts in oIDE.
+    expect(agents['oide-lookup']!.tools).toEqual(ORCHESTRATOR_LOOKUP_TOOLS);
+    for (const t of ORCHESTRATOR_LOOKUP_TOOLS) expect(t).toMatch(/^(Read|Grep|Glob|mcp__oide__(board_read|artifacts_list|artifacts_read|agents_list|agent_read|project_status|oide_guide))$/);
+    const prompt = flagValue(p.args, '--append-system-prompt')!;
+    expect(prompt).toMatch(/^You are oIDE's orchestrator/);
+    expect(prompt).toContain('subagent_type "oide-lookup" and run_in_background: true');
+  });
+
+  it('without the CLI\'s --agents flag: no subagent, and a warning', () => {
+    const p = buildLaunch(orchSpec(), orchCtx({ cli: CliInfo.parse({ ...cli, features: { ...cli.features, agents: false } }) }));
+    expect(p.args).not.toContain('--agents');
+    expect(p.warnings.join('\n')).toContain("the orchestrator's subagents are not available");
   });
 });

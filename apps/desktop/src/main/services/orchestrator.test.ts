@@ -1,11 +1,11 @@
-import { mkdirSync, mkdtempSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
-import { ClaudeCliDriver, Supervisor, type DriverStartOptions, type EventSink, type SettingsProvider, type WorktreeProvider } from '@oide/agent-core';
+import { AgentReducer, ClaudeCliDriver, createSummary, oideNoticeSummary, parseTranscript, Supervisor, type DriverStartOptions, type EventSink, type SettingsProvider, type WorktreeProvider } from '@oide/agent-core';
 import { OideMcpServer } from '@oide/mcp-server';
-import { CliInfo, Settings, type AgentEvent, type AgentSpecInput, type AgentSummary, type OrchestratorEvent } from '@oide/protocol';
+import { CliInfo, Settings, type AgentEvent, type UserMessage, type AgentSpecInput, type AgentSummary, type OrchestratorEvent } from '@oide/protocol';
 import { ORCHESTRATOR_HELLO, OrchestratorService, toolLine, type OrchestratorDeps } from './orchestrator.js';
 
 const FAKE_CLAUDE = fileURLToPath(new URL('../../../../../tools/fake-claude/bin/fake-claude.mjs', import.meta.url));
@@ -32,7 +32,7 @@ afterEach(async () => {
  * Main's orchestrator service on a real Supervisor, driving fake-claude through oIDE's MCP server (the permission
  * prompts). Worktrees: the orchestrator gets an empty scratch folder, builders a temp folder, as main's provider does.
  */
-async function harness(opts: { maxRunning?: number; restore?: Array<{ spec: AgentSpecInput; summary: AgentSummary }>; voice?: OrchestratorDeps['voice'] } = {}) {
+async function harness(opts: { maxRunning?: number; restore?: Array<{ spec: AgentSpecInput; summary: AgentSummary }>; voice?: OrchestratorDeps['voice']; nudgeMs?: number } = {}) {
   const settings = Settings.parse({
     claude: { defaultMode: 'default', allowBypass: false },
     models: {},
@@ -83,6 +83,7 @@ async function harness(opts: { maxRunning?: number; restore?: Array<{ spec: Agen
     track: (name, props) => void tracked.push([name, props]),
     restartDelayMs: 0,
     ...(opts.voice ? { voice: opts.voice } : {}),
+    ...(opts.nudgeMs !== undefined ? { nudgeMs: opts.nudgeMs } : {}),
   });
   sup.on('summary', (s) => svc.onSummary(s));
   sup.on('event', (e) => svc.onEvent(e));
@@ -176,7 +177,8 @@ describe('OrchestratorService with fake-claude (ADR 0059)', { timeout: 20_000 },
     expect(sent.notice).toBeUndefined();
     await h.idle();
     expect(h.tracked.filter(([n]) => n === 'orchestrator_turn').map(([, p]) => p)).toEqual([
-      { source: 'voice', tools: '1' },
+      // The person's next words waited for this turn.
+      { source: 'voice', tools: '1', waited: true },
       { source: 'text', tools: '0' },
     ]);
   });
@@ -289,6 +291,145 @@ describe('OrchestratorService with fake-claude (ADR 0059)', { timeout: 20_000 },
     await h.idle();
     expect(h.orchestrators().map((a) => a.id)).toEqual([id]);
     expect(h.launches.filter((l) => l.agentId === id).map((l) => l.args.includes('--resume'))).toEqual([false, true]);
+  });
+});
+
+describe('OrchestratorService: the nudge when the person waits (wiki orchestrator.md › A dispatcher, not a worker)', { timeout: 20_000 }, () => {
+  const NUDGE = oideNoticeSummary({ kind: 'oide-notice', notice: 'waiting' });
+  const nudges = (h: Awaited<ReturnType<typeof harness>>, id: string) => h.events.filter((e) => e.agentId === id && e.type === 'user-text' && e.notice === NUDGE);
+
+  it('a turn that runs past the nudge time with words waiting gets exactly one nudge, mid-turn', async () => {
+    const h = await harness({ nudgeMs: 300 });
+    await h.svc.send('[fake-scenario:permission] Run the tests.', 'voice');
+    const orch = h.orchestrators()[0]!;
+    const s = await h.statusOf(orch.id, 'needs-permission');
+    await h.svc.send('Also research sync engines.', 'voice');
+    await h.svc.send('And what is the status of the login?', 'text');
+    // The panel's waiting lines: what main holds, oldest first.
+    expect(h.svc.status().waiting).toEqual(['Also research sync engines.', 'And what is the status of the login?']);
+    // Past the nudge time: one nudge, held behind the open prompt (never a turn of its own).
+    await new Promise((r) => setTimeout(r, 900));
+    await h.sup.answerPermission(orch.id, { requestId: s.pendingPermission!.requestId, behavior: 'allow', always: false });
+    await waitFor(() => nudges(h, orch.id).length === 1, 'the nudge notice');
+    await waitFor(() => h.pushed.some((e) => e.kind === 'reply' && e.text.includes('You said: Also research sync engines.')), 'the waiting words, read next');
+    await h.idle();
+    await new Promise((r) => setTimeout(r, 500));
+    expect(nudges(h, orch.id)).toHaveLength(1);
+    expect(h.svc.status().waiting).toBeUndefined();
+    // Its CLI read oIDE's nudge text, marked as oIDE's.
+    const n = nudges(h, orch.id)[0] as Extract<AgentEvent, { type: 'user-text' }>;
+    expect(n.origin).toBe('oide');
+    expect(n.text).toContain('The person has a new request waiting: hand off what you are doing and end this turn.');
+    expect(h.tracked.find(([name, p]) => name === 'orchestrator_turn' && p.nudged)?.[1]).toEqual({ source: 'voice', tools: '1', waited: true, nudged: true });
+  });
+
+  it('a short turn gets none: its words go out when it ends', async () => {
+    const h = await harness({ nudgeMs: 10_000 });
+    await h.svc.send('[fake-scenario:permission] Run the tests.', 'voice');
+    const orch = h.orchestrators()[0]!;
+    const s = await h.statusOf(orch.id, 'needs-permission');
+    await h.svc.send('Also research sync engines.', 'voice');
+    await h.sup.answerPermission(orch.id, { requestId: s.pendingPermission!.requestId, behavior: 'allow', always: false });
+    await waitFor(() => h.pushed.some((e) => e.kind === 'reply' && e.text.includes('You said: Also research sync engines.')), 'the waiting words');
+    await h.idle();
+    expect(nudges(h, orch.id)).toEqual([]);
+    expect(h.tracked.filter(([n]) => n === 'orchestrator_turn').map(([, p]) => p)).toEqual([
+      { source: 'voice', tools: '1', waited: true },
+      { source: 'voice', tools: '0' },
+    ]);
+  });
+});
+
+/**
+ * The REAL Claude Code run (2.1.333, tools/fake-claude/fixtures/real-orchestrator-subagent.jsonl, recorded with
+ * `record.mjs --orchestrator`): the orchestrator starts its lookup subagent in the background and ends its turn; the
+ * person's next message went out at once and was answered; then the subagent's report (`task_notification`) woke it.
+ * Replayed through the agent's own reducer, as the supervisor would publish it.
+ */
+describe('OrchestratorService on the recorded background subagent run', () => {
+  const FIXTURE = fileURLToPath(new URL('../../../../../tools/fake-claude/fixtures/real-orchestrator-subagent.jsonl', import.meta.url));
+  const events = parseTranscript(readFileSync(FIXTURE, 'utf8')).map((d, i) => ({ ...d, agentId: 'o1', seq: i + 10, ts: 1_000 + i }) as AgentEvent);
+  const results = events.flatMap((e, i) => (e.type === 'result' && !e.parentToolUseId ? [i] : []));
+
+  function replay() {
+    const reducer = new AgentReducer(createSummary({ id: 'o1', projectId: 'p1', title: 'Orchestrator', mode: 'default', model: 'sonnet', kind: 'orchestrator', status: 'has-question', now: 1 }));
+    const sent: UserMessage[] = [];
+    const held: UserMessage[] = [];
+    const pushed: OrchestratorEvent[] = [];
+    let seq = 1_000;
+    const summary = () => reducer.summary;
+    const svc: OrchestratorService = new OrchestratorService({
+      supervisor: {
+        list: () => [summary()],
+        get: (id) => (id === 'o1' ? summary() : undefined),
+        // As the supervisor's deliver: the message, then `running`.
+        send: (_id, msg) => {
+          sent.push(msg);
+          feed({ type: 'user-text', text: msg.kind === 'text' ? msg.text : msg.kind, agentId: 'o1', seq: seq++, ts: 1 } as AgentEvent);
+          feed({ type: 'status', status: 'running', agentId: 'o1', seq: seq++, ts: 1 } as AgentEvent);
+        },
+        sendOrHold: (_id, msg) => (held.push(msg), 'held'),
+        stop: async () => undefined,
+        pause: async () => undefined,
+        resume: async () => undefined,
+      },
+      spawn: async () => {
+        throw new Error('no spawn');
+      },
+      settings: () => Settings.parse({ claude: {}, models: {}, agents: { notifications: {} }, permissions: {}, ui: {}, orchestrator: { enabled: true } }),
+      homeProject: () => 'p1',
+      emit: (e) => void pushed.push(e),
+      nudgeMs: 0,
+    });
+    // As the supervisor: the reducer first, then the event, then the summary.
+    function feed(e: AgentEvent): void {
+      const r = reducer.apply(e);
+      svc.onEvent(e);
+      if (r.changed) svc.onSummary(summary());
+    }
+    return { svc, reducer, sent, held, pushed, feed };
+  }
+
+  it('the recording: turn ends with the subagent still running; the next message is answered; then its report wakes the lead', () => {
+    expect(results).toHaveLength(3);
+    const notification = events.findIndex((e) => e.type === 'subagent-task' && e.phase === 'notification');
+    expect(notification).toBeGreaterThan(results[1]!);
+    expect(notification).toBeLessThan(results[2]!);
+  });
+
+  it('counts as idle while only the background subagent runs: the next words go out at once, and the report still reaches it', async () => {
+    const r = replay();
+    await r.svc.start();
+    await r.svc.send('Read the notes in the background.', 'text');
+    expect(r.sent).toHaveLength(1);
+    expect(r.svc.status().state).toBe('working');
+    for (const e of events.slice(0, results[0]! + 1)) r.feed(e);
+    // The agent still reads as running (its subagent works), but the orchestrator's turn is over.
+    expect(r.reducer.summary.status).toBe('running');
+    expect(r.reducer.summary.workingBackgroundTasks).toBe(1);
+    expect(r.svc.status().state).toBe('idle');
+    expect(r.svc.busy()).toBe(false);
+    // The person's next words go out at once, not held for the subagent.
+    await r.svc.send("What's the status of the notes lookup?", 'text');
+    expect(r.sent.map((m) => (m.kind === 'text' ? m.text : m.kind))).toEqual(['Read the notes in the background.', "What's the status of the notes lookup?"]);
+    expect(r.svc.status().waiting).toBeUndefined();
+    expect(r.svc.status().state).toBe('working');
+    for (const e of events.slice(results[0]! + 1, results[1]! + 1)) r.feed(e);
+    // Answered; the subagent still runs: idle again.
+    expect(r.svc.status().state).toBe('idle');
+    // The report arrives and the CLI wakes the lead on its own: working, then idle with the report said.
+    const init = events.findIndex((e, i) => i > results[1]! && e.type === 'init');
+    for (const e of events.slice(results[1]! + 1, init + 1)) r.feed(e);
+    expect(r.svc.status().state).toBe('working');
+    for (const e of events.slice(init + 1)) r.feed(e);
+    expect(r.reducer.summary.status).toBe('has-question');
+    expect(r.svc.status().state).toBe('idle');
+    const replies = r.pushed.filter((e): e is Extract<OrchestratorEvent, { kind: 'reply' }> => e.kind === 'reply').map((e) => e.text);
+    expect(replies[0]).toMatch(/oide-lookup agent has the work/);
+    expect(replies[1]).toMatch(/still running in the background/);
+    expect(replies.at(-1)).toMatch(/^The notes lookup finished/);
+    // Nothing was held, so no nudge.
+    expect(r.held).toEqual([]);
   });
 });
 

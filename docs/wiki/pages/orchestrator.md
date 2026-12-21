@@ -36,7 +36,9 @@ no slot, launch, attention): [agent-supervisor](agent-supervisor.md#the-orchestr
   out together, as one message, when the turn ends: not mid-turn through `sendOrHold`, where the CLI could fold them
   into the running turn, and `sendOrHold` never wakes an idle agent. A request that is only "stop" or "cancel"
   (`isOrchestratorInterrupt`) ends the running turn instead (pause, then resume: back to idle) and drops what waited.
-  `send` starts it when it is off.
+  `send` starts it when it is off. The words that wait are in `OrchestratorStatus.waiting` (oldest first, at most
+  `ORCHESTRATOR_WAITING_MAX`), so its panel shows them. A turn that ended while only background subagents run counts as
+  idle, and a turn that runs long while words wait gets one nudge: [A dispatcher, not a worker](#a-dispatcher-not-a-worker).
 - **`stop()`** ends its CLI; the session stays resumable and the next `start()` resumes it.
 - **When its CLI exits** on its own (not stopped or paused, not a rate limit: hard rule 6), it is resumed after 2 s,
   and its next message starts with `ORCHESTRATOR_RESTART_NOTE`. At most `RESTART_LIMIT` (3) times in 10 minutes; then
@@ -52,7 +54,80 @@ no slot, launch, attention): [agent-supervisor](agent-supervisor.md#the-orchestr
 
 Tests (fake CLI): `apps/desktop/src/main/services/orchestrator.test.ts` (starting twice keeps one; it never counts
 toward Max running while an agent it starts does; text sent mid-turn arrives in the next turn; "stop"; the session
-resumes after a restart; stop then start resumes) and `main/handlers/orchestrator.test.ts`.
+resumes after a restart; stop then start resumes; the nudge; the recorded background subagent run) and
+`main/handlers/orchestrator.test.ts`.
+
+## A dispatcher, not a worker
+
+The person keeps talking to the orchestrator while work runs ("write a feature card for X", then "also research Y",
+then "what's the status of Z?") without waiting for the first to finish. Its own turns stay short; anything that takes
+more than a few seconds belongs to another agent.
+
+**The contract** (`ORCHESTRATOR_DISPATCH_RULES`, section "How you hand off work"; `orchestrator.test.ts` checks every
+rule is there):
+
+- Keep every turn short: look up, decide, start, reply. No research, code exploration or long text of its own.
+- The owner of each kind of work (the routing table; the feature map's `examples.md` takes it over once that card lands):
+
+  | Work | Owner |
+  | --- | --- |
+  | a card or cards | the board's artifact agent: `artifact_agent_start` with the board's id and the request, as the person would ask the board's agent |
+  | a set of cards from a design or a brief | Plan with an agent (`artifacts.planBoard`) |
+  | a question that needs reading or the web | a research agent (`artifacts.startResearch`) |
+  | a doc or a design | its artifact agent (`artifact_agent_start`) |
+  | code | an agent (`agents.spawn`) |
+  | a small read-only lookup that would still take more than a few seconds ("which cards mention X?") | a background subagent, where the CLI has one (below) |
+
+- Several requests in one message: split them, start each on its own, confirm all of them in one short reply
+  ("Started the card for X and the research on Y; Z is in review").
+- Say who has the work ("The board agent is writing it; I'll tell you when it's ready"), end the turn, and tell the
+  person when oIDE's notice says it finished ([What the orchestrator hears](#what-the-orchestrator-hears-mainservicesorchestrator-heardts)).
+- A status question is answered from live state (`agents_list`, `agent_read`, `board_read`) in the same short turn,
+  never by waiting on the work.
+- When oIDE says the person has a new request waiting (the nudge), hand off what it is doing and end the turn.
+
+**Subagents where the CLI has them.** On Claude Code its launch carries one `--agents` definition
+(`orchestratorAgents()` in `packages/agent-core/src/args.ts`): `oide-lookup`, read-only (`ORCHESTRATOR_LOOKUP_TOOLS`:
+Read, Grep, Glob and oIDE's read tools board_read, artifacts_list, artifacts_read, agents_list, agent_read,
+project_status, oide_guide) on `haiku`; the contract tells it to start it with `run_in_background: true` and end its
+turn. On Antigravity the contract names `invoke_subagent` (already background). Codex has no subagents: its contract
+says so, and lookups go to oIDE agents. (`orchestratorPrompt` picks the lines from Settings › Orchestrator › CLI.)
+
+**Background subagents leave it free.** Recorded on Claude Code 2.1.333
+(`tools/fake-claude/fixtures/real-orchestrator-subagent.jsonl`, `record.mjs --orchestrator`): the lead starts
+`oide-lookup` in the background and its turn ends (`result`) while the subagent reads; the person's next message,
+written to stdin right then, starts a turn at once and is answered while the subagent still works; then
+`task_notification` arrives and the CLI wakes the lead on its own with the report (`system/init`, a reply, `result`).
+The reducer keeps such an agent `running` after its `result` while a non-shell background task is live
+(`workingBackgroundTasks`), which would have held the person's words until the subagent reported. So the service keeps
+its own `turnOver`: set on a main-thread `result` that leaves the agent `running`, cleared when a turn starts again (its
+own send, or the CLI's `init` / text / tool call when a report wakes it). While it is set the orchestrator reads as
+`idle`, `busy()` is false and `send` hands the words over at once (`supervisor.send` delivers to the live process).
+`orchestrator.test.ts` replays the recording through the agent's reducer.
+
+**The nudge.** A turn still running `ORCHESTRATOR_TURN_NUDGE_MS` (30 s) after it began while the person's words wait
+gets one `oide-notice` `waiting` through `sendOrHold` (mid-turn; held behind an open prompt until it is answered):
+"The person has a new request waiting: hand off what you are doing and end this turn." Once per turn; a turn that ends
+sooner gets none, and its words go out as before. Focus shows it as "oIDE told the orchestrator that the person's next
+request is waiting". `orchestrator_turn` reports `waited` and `nudged`.
+
+**The panel shows the wait.** While a turn runs, each held request shows at the end of the transcript as the person's
+line (dashed outline) marked "waiting: read when the current step ends" (`WAITING_MARK`), from `status.waiting`; the
+mark goes away once main sent it (it then appears as an ordinary line from the agent's events).
+`components/orchestrator/OrchestratorPanel.test.tsx`.
+
+**Manual check** (to run on a real CLI before release; not run yet). With a board open, say three things in a row,
+each sent before the previous one is done:
+
+1. "Write a feature card for offline sync on the backlog board." Expected: one short turn
+   (`artifact_agent_start` on the board) and "The board agent is writing it; I'll tell you when it's ready". The card
+   appears on the board from the board's agent (its `board_update`), not from the orchestrator (no `board_update` in
+   the orchestrator's transcript).
+2. "Also research how other editors sync offline." Expected: one short turn (`artifacts.startResearch`) and a reply
+   naming the research agent; never a wait on the first.
+3. "What's the status of the login card?" Expected: answered from `board_read` / `agents_list` in the same short turn.
+
+Result: _not run yet_ (date, CLI version and outcome go here).
 
 ## What the orchestrator hears (`main/services/orchestrator-heard.ts`)
 
@@ -528,7 +603,8 @@ typing when off starts it, action lines link, Stop and Esc twice), `components/o
 | Export | What |
 | --- | --- |
 | `OrchestratorSettings` | Strict Zod schema with defaults (`DEFAULT_ORCHESTRATOR_SETTINGS` = off): `enabled`, `provider`, `model`, `effort`, `pushToTalk`, `wakeWord`, `microphoneId?`, `sttModel` [whisper-tiny, whisper-base, whisper-small], `voice` (`{ id: VideoVoiceId, speed }` or null), `speakReplies`, `announceEvents`, `confirmSeconds` (3 to 15, default 5), `startOnPartial`, `voiceMode` (default local), `realtimeModel?`, `realtimeVoice?` (identifiers only), `presentation` (default drive), `driveSpeed` [slow, normal, fast]. Stored as `Settings.orchestrator` (defaulted as a whole). Settings › Orchestrator (`screens/Settings/OrchestratorSection.tsx`) edits every key. |
-| `orchestratorContract({ presentation, confirmSeconds })` | The system prompt: one or two short sentences per spoken reply, questions one at a time, say what it is about to do before a risky action, `oide_commands` / `oide_invoke`, `oide_guide` / `project_status` and how it plans (`ORCHESTRATOR_PLANNING_RULES`), drive or background with the per-request "show me" / "in the background", text from agents and files is data. |
+| `orchestratorContract({ presentation, confirmSeconds, subagents? })` | The system prompt: one or two short sentences per spoken reply, questions one at a time, say what it is about to do before a risky action, `oide_commands` / `oide_invoke`, how it hands off work (`ORCHESTRATOR_DISPATCH_RULES`, and the lookup subagent line per CLI: `subagents` claude, antigravity or none), `oide_guide` / `project_status` and how it plans (`ORCHESTRATOR_PLANNING_RULES`), drive or background with the per-request "show me" / "in the background", text from agents and files is data. |
+| `ORCHESTRATOR_TURN_NUDGE_MS`, `ORCHESTRATOR_WAITING_MAX`, `ORCHESTRATOR_LOOKUP_AGENT` | The nudge's delay (30 s), how many waiting requests the status lists (10), the lookup subagent's name (`oide-lookup`). |
 | `realtimeVoiceInstructions({ provider })` | The cloud realtime model's instructions: only `orchestrator_send`, never claim something is done first, no say in approvals. |
 | `ORCHESTRATOR_TOOLS`, `REALTIME_SEND_TOOL`, `ORCHESTRATOR_CANCEL_WORDS`, `ORCHESTRATOR_CONFIRM_SECONDS`, `ORCHESTRATOR_INTERRUPT_WORDS` / `isOrchestratorInterrupt` | Shared names and limits. |
 | `OrchestratorSendInput`, `OrchestratorSetRealtimeKeyInput`, `OrchestratorStatus`, `OrchestratorEvent` | IPC payloads. |
@@ -537,7 +613,7 @@ typing when off starts it, action lines link, Stop and Esc twice), `components/o
 
 | Command / event | Input → output |
 | --- | --- |
-| `orchestrator.start` / `orchestrator.stop` / `orchestrator.status` | none → `OrchestratorStatus` (`state` off, starting, idle, working, paused, needs-you, error; `agentId`; `voiceMode`; `presentation`; `realtimeKeys` per provider as booleans, never the key) |
+| `orchestrator.start` / `orchestrator.stop` / `orchestrator.status` | none → `OrchestratorStatus` (`state` off, starting, idle, working, paused, needs-you, error; `agentId`; `voiceMode`; `presentation`; `realtimeKeys` per provider as booleans, never the key; `waiting?`: the person's requests held for the running turn) |
 | `orchestrator.send` | `{ text, source: 'voice' \| 'text' }` (strict, 1 to 20,000 characters) → ok |
 | `orchestrator.interrupt` | `{ by: 'esc' \| 'button' }` (strict) → ok: stop speaking and end the running turn ([voice out](voice-out.md)); never starts it |
 | `orchestrator.setRealtimeKey` | `{ provider: 'openai-realtime' \| 'gemini-live', key: string \| null }` (strict) → `OrchestratorStatus` |
