@@ -1124,6 +1124,18 @@ export class Supervisor {
   }
 
   /**
+   * Drop the held notes (`sendOrHold`) that `match` picks, before they are delivered: one that no longer applies (the
+   * orchestrator's `waiting` nudge once nothing waits). Returns how many were dropped.
+   */
+  dropHeld(agentId: string, match: (msg: UserMessage) => boolean): number {
+    const rec = this.agents.get(agentId);
+    if (!rec) return 0;
+    const before = rec.riders.length;
+    rec.riders = rec.riders.filter((m) => !match(m));
+    return before - rec.riders.length;
+  }
+
+  /**
    * One small oIDE line in the agent's transcript (Focus shows `notice`, `text` behind a disclosure) that
    * reaches no CLI: e.g. the note this agent sent a peer with `message_agent`.
    */

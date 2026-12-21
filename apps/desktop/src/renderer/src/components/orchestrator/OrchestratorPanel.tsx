@@ -4,10 +4,12 @@
  *
  * - The active plan's stepper above the transcript (`PlanStepper`).
  * - The transcript: the person's lines, its replies, and each oIDE action as one short line linking to what it touched
- *   (routed as `ui_open` routes, `openUiRequest`).
+ *   (routed as `ui_open` routes, `openUiRequest`). The person's words main holds while a turn runs (`status.waiting`)
+ *   follow as their lines marked "waiting: read when the current step ends", until they went out.
  * - A text box: the first message starts it when it is off (main's `orchestrator.send`).
  * - Stop interrupts the running turn, as does Esc twice.
  * - Show me / In the background: drive or background for the next request only.
+ * - Voice setup: once it is on with local voice and a model missing, the one offer to download both (`VoiceSetupLine`).
  */
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { Button, Icon, IconButton, SegmentedControl, Spinner, cn } from '@oide/ui';
@@ -19,6 +21,7 @@ import { openUiRequest } from '../../lib/uiOpen';
 import { trackOrchestratorPanel } from '../../lib/telemetry';
 import { transcriptLines, type TranscriptLine } from './transcript';
 import { PlanStepper } from './PlanStepper';
+import { VoiceSetupHost } from './VoiceSetupLine';
 import { useRealtimeVoice } from '../../lib/voice/realtimeVoice';
 
 /** Events of its transcript loaded when the panel opens (newest). */
@@ -35,6 +38,9 @@ const STATE_LABEL: Record<OrchestratorState, string> = {
 };
 
 const EMPTY: never[] = [];
+
+/** The mark under the person's line that waits for the running turn (main holds it, `OrchestratorStatus.waiting`). */
+export const WAITING_MARK = 'waiting: read when the current step ends';
 
 /** Open what an action line names. An agent of an artifact opens in its artifact's Agent panel, as `ui_open` does. */
 function openLine(open: UiOpenRequest): void {
@@ -55,6 +61,7 @@ export function OrchestratorPanel({ variant }: { variant: 'popover' | 'sidebar' 
   const events = useAgents((s) => (agentId ? (s.events[agentId] ?? EMPTY) : EMPTY));
   const lines = useMemo(() => transcriptLines(events), [events]);
   const busy = orchestratorBusy(status);
+  const waiting = status?.waiting ?? EMPTY;
   const state = status?.state ?? 'off';
   const presentation: OrchestratorPresentation = next ?? status?.presentation ?? 'drive';
 
@@ -72,7 +79,7 @@ export function OrchestratorPanel({ variant }: { variant: 'popover' | 'sidebar' 
   useLayoutEffect(() => {
     const el = listRef.current;
     if (el) el.scrollTop = el.scrollHeight;
-  }, [lines.length]);
+  }, [lines.length, waiting.length]);
 
   const send = async () => {
     if (sending || !draft.trim()) return;
@@ -137,7 +144,7 @@ export function OrchestratorPanel({ variant }: { variant: 'popover' | 'sidebar' 
       <PlanStepper />
 
       <ol ref={listRef} aria-label="Orchestrator transcript" className="flex-1 min-h-0 overflow-y-auto px-3 py-3 flex flex-col gap-2.5">
-        {lines.length === 0 ? (
+        {lines.length === 0 && waiting.length === 0 ? (
           <li className="m-auto max-w-[300px] text-center text-[12.5px] text-ink-3 leading-normal">
             {state === 'off'
               ? 'Ask for something, such as "Create a design for this brief". Your first message starts the orchestrator.'
@@ -146,6 +153,15 @@ export function OrchestratorPanel({ variant }: { variant: 'popover' | 'sidebar' 
         ) : (
           lines.map((l) => <Line key={l.key} line={l} />)
         )}
+        {waiting.map((text, i) => (
+          <li key={`waiting-${i}`} data-waiting="" className="self-end max-w-[85%] flex flex-col items-end gap-1">
+            <span className="rounded-[10px] rounded-br-sm border border-dashed border-line-3 px-3 py-2 text-[13px] text-ink-2 whitespace-pre-wrap break-words">
+              <span className="sr-only">You: </span>
+              {text}
+            </span>
+            <span className="text-[11px] text-ink-3">{WAITING_MARK}</span>
+          </li>
+        ))}
         {busy && (
           <li className="flex items-center gap-2 text-[12px] text-ink-3">
             <Spinner size={12} label="" aria-hidden /> {state === 'starting' ? 'Starting…' : state === 'needs-you' ? 'Waiting for your answer…' : 'Working…'}
@@ -154,6 +170,8 @@ export function OrchestratorPanel({ variant }: { variant: 'popover' | 'sidebar' 
       </ol>
 
       <div className="shrink-0 border-t border-line p-3 flex flex-col gap-2">
+        {/* Turned on (or started by the first message): the one voice setup offer, its progress and "Voice is ready". */}
+        <VoiceSetupHost offer={state !== 'off'} />
         <div className="flex items-center gap-2">
           <SegmentedControl
             label="Next request"

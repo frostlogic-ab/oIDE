@@ -2,9 +2,9 @@ import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { ENV_ALLOW_LIST as AGENT_ENV_ALLOW_LIST, PLANNER_DISALLOWED_TOOLS, PLANNER_OIDE_TOOLS, PLANNER_TOOLS, projectReadOnlyRules, researchAgents } from '../../../packages/agent-core/src/args.js';
+import { ENV_ALLOW_LIST as AGENT_ENV_ALLOW_LIST, PLANNER_DISALLOWED_TOOLS, PLANNER_OIDE_TOOLS, PLANNER_TOOLS, projectReadOnlyRules, researchAgents, orchestratorAgents } from '../../../packages/agent-core/src/args.js';
 // @ts-expect-error plain .mjs script without type declarations
-import { allowListEnv, AUTO_SCENARIOS, BACKGROUND_SCENARIOS, createSanitizer, ENV_ALLOW_LIST, PLACEHOLDER, PLANNER_LAUNCH, readOnlyRules, RESEARCH_AGENTS, trimFixtureLine } from '../record.mjs';
+import { allowListEnv, AUTO_SCENARIOS, BACKGROUND_SCENARIOS, createSanitizer, ENV_ALLOW_LIST, PLACEHOLDER, PLANNER_LAUNCH, ORCHESTRATOR_AGENTS, readOnlyRules, RESEARCH_AGENTS, trimFixtureLine } from '../record.mjs';
 
 const RECORD = fileURLToPath(new URL('../record.mjs', import.meta.url));
 
@@ -187,5 +187,11 @@ describe('record.mjs sanitizer', () => {
     const r = spawnSync(process.execPath, [RECORD, '--help'], { encoding: 'utf8' });
     expect(r.status).toBe(0);
     expect(r.stdout).toMatch(/--out <dir>/);
+  });
+});
+
+describe('orchestrator recording', () => {
+  it("launches the orchestrator's lookup subagent exactly as buildLaunch does", () => {
+    expect(ORCHESTRATOR_AGENTS).toEqual(orchestratorAgents());
   });
 });

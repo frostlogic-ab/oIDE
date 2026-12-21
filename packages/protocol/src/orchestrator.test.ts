@@ -4,7 +4,12 @@ import {
   Commands,
   DEFAULT_ORCHESTRATOR_SETTINGS,
   Events,
+  ORCHESTRATOR_DISPATCH_RULES,
+  ORCHESTRATOR_LOOKUP_AGENT,
   ORCHESTRATOR_TOOLS,
+  ORCHESTRATOR_TURN_NUDGE_MS,
+  ORCHESTRATOR_WAITING_MAX,
+  OrchestratorStatus,
   OrchestratorEvent,
   OrchestratorSendInput,
   OrchestratorSetRealtimeKeyInput,
@@ -181,5 +186,50 @@ describe('orchestrator telemetry', () => {
     expect(validateTelemetryEvent('orchestrator_invoke', { command: 'make a design', ok: true }, 'main')).toBeNull();
     expect(validateTelemetryEvent('orchestrator_confirmation', { outcome: 'denied-no-ui', for: 'permission' }, 'main')?.props).toEqual({ outcome: 'denied-no-ui', for: 'permission' });
     expect(validateTelemetryEvent('orchestrator_turn', { source: 'voice', tools: '1' }, 'renderer')).toBeNull();
+  });
+});
+
+describe('orchestratorContract: a dispatcher, not a worker', () => {
+  const contract = orchestratorContract({ presentation: 'drive', confirmSeconds: 5 });
+
+  it('has the short-turn, owner-per-kind, split-several-requests, say-who-has-it and live-status rules', () => {
+    expect(contract).toContain('## How you hand off work');
+    for (const rule of Object.values(ORCHESTRATOR_DISPATCH_RULES)) expect(contract).toContain(rule);
+    // Short turns: look up, decide, start, reply; no research, code exploration or long text of its own.
+    expect(contract).toContain('Keep every turn short: look up, decide, start, reply.');
+    expect(contract).toMatch(/Do not research, explore code or write long text yourself/);
+    // The owner of each kind of work.
+    expect(contract).toMatch(/a card or cards: the board's artifact agent \(`artifact_agent_start` with the board's id/);
+    expect(contract).toMatch(/a set of cards from a design or a brief: Plan with an agent \(`artifacts\.planBoard`\)/);
+    expect(contract).toMatch(/a question that needs reading or the web: a research agent \(`artifacts\.startResearch`\)/);
+    expect(contract).toMatch(/a doc or a design: its artifact agent/);
+    expect(contract).toMatch(/code: an agent \(`agents\.spawn`\)/);
+    // Several requests: split, start each, one short reply.
+    expect(contract).toMatch(/Several requests in one message: split them, start each one on its own, and confirm all of them in one short reply/);
+    // Say who has the work, report back on the finished notice.
+    expect(contract).toContain(`"The board agent is writing it; I'll tell you when it's ready"`);
+    // Status from live state, in the same short turn.
+    expect(contract).toMatch(/A status question is answered from live state \(`agents_list`, `agent_read`, `board_read`\) in the same short turn/);
+    // The nudge.
+    expect(contract).toMatch(/the person has a new request waiting, hand off what you are doing[^\n]*end this turn/);
+  });
+
+  it('names the subagents its CLI has: Claude Code its background lookup subagent, agy invoke_subagent, Codex none', () => {
+    const claude = orchestratorContract({ presentation: 'drive', confirmSeconds: 5, subagents: 'claude' });
+    expect(claude).toContain(`subagent_type "${ORCHESTRATOR_LOOKUP_AGENT}" and run_in_background: true`);
+    const agy = orchestratorContract({ presentation: 'drive', confirmSeconds: 5, subagents: 'antigravity' });
+    expect(agy).toContain('`invoke_subagent`');
+    expect(agy).not.toContain(ORCHESTRATOR_LOOKUP_AGENT);
+    const codex = orchestratorContract({ presentation: 'drive', confirmSeconds: 5, subagents: 'none' });
+    expect(codex).toContain('You have no subagents');
+    expect(codex).not.toMatch(/invoke_subagent|run_in_background/);
+    expect(contract).toBe(codex);
+  });
+
+  it('the status lists the words that wait, bounded', () => {
+    const base = { state: 'working', voiceMode: 'local', presentation: 'drive', realtimeKeys: { 'openai-realtime': false, 'gemini-live': false } };
+    expect(OrchestratorStatus.safeParse({ ...base, waiting: ['Also research Y'] }).success).toBe(true);
+    expect(OrchestratorStatus.safeParse({ ...base, waiting: Array.from({ length: ORCHESTRATOR_WAITING_MAX + 1 }, () => 'x') }).success).toBe(false);
+    expect(ORCHESTRATOR_TURN_NUDGE_MS).toBe(30_000);
   });
 });

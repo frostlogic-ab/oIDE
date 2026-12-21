@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { OrchestratorSttModel } from '../../orchestrator.js';
 import { VoiceTrigger } from '../../voice-in.js';
 import { VoiceOutStopReason } from '../../voice-out.js';
+import { VoiceModelDownloadSource } from '../../voice-setup.js';
 import { def } from '../define.js';
 
 /** How long the final transcript took after the utterance ended (voice in, ADR 0060). */
@@ -25,8 +26,9 @@ export const VOICE_EVENTS = {
   }),
   voice_model_download: def({
     from: 'main',
-    question: 'Which on-device speech model size do people download, and do downloads finish, fail or get cancelled? One per download.',
-    props: z.object({ model: OrchestratorSttModel, outcome: z.enum(['done', 'failed', 'cancelled']) }),
+    question:
+      'Which on-device speech model size do people download, from where (the one voice setup offer, Settings, or the first push-to-talk), and do downloads finish, fail or get cancelled? One per download.',
+    props: z.object({ model: OrchestratorSttModel, outcome: z.enum(['done', 'failed', 'cancelled']), source: VoiceModelDownloadSource }),
   }),
   voice_out_line: def({
     from: 'main',
@@ -45,7 +47,8 @@ export const VOICE_EVENTS = {
   }),
   voice_out_model_download: def({
     from: 'main',
-    question: 'Do downloads of the Kokoro voice model for spoken replies finish, fail or get cancelled? One per download.',
-    props: z.object({ outcome: z.enum(['done', 'failed', 'cancelled']) }),
+    question:
+      'Do downloads of the Kokoro voice model for spoken replies finish, fail or get cancelled, and where did they start (the one voice setup offer, Settings, or a reply that could not be spoken)? One per download.',
+    props: z.object({ outcome: z.enum(['done', 'failed', 'cancelled']), source: VoiceModelDownloadSource }),
   }),
 } as const;
