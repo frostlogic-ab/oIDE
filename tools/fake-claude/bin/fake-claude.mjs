@@ -8,7 +8,8 @@
 //   commit-work | address-feedback | commit-all | mcp-tool | artifacts   (milestone gate tests, test/gates)
 //   mcp-permission-call (asks the prompt tool for the exact tool and input of the real CLI's recorded call in
 //   fixtures/real-mcp-permission-calls.jsonl: Bash `mkdir deny-me-dir`; reports what it was told)
-//   oide-invoke (the orchestrator: each `fake-invoke: {json}` line of the message is one mcp__oide__oide_invoke call)
+//   oide-invoke (the orchestrator: each `fake-invoke: {json}` line of the message is one mcp__oide__oide_invoke call,
+//   each `fake-ui-open: {json}` line one mcp__oide__ui_open call, in the message's order)
 //   name-task (calls mcp__oide__set_title twice when the contract asks for a title; replies with both results)
 //   artifact-update (reads the {"id":"…"} artifact in the message and writes a new version)
 //   research-handoff (a research agent: calls mcp__oide__research_handoff with the JSON on the message's
@@ -884,19 +885,21 @@ const SCENARIOS = {
 
   /**
    * The orchestrator runs oIDE commands (ADR 0059): each line `fake-invoke: {"command": …, "input": …, "mode"?: …}` of
-   * the message becomes one `mcp__oide__oide_invoke` call, in order; the reply lists each outcome.
+   * the message becomes one `mcp__oide__oide_invoke` call, and each `fake-ui-open: {"target": …}` one `mcp__oide__ui_open`
+   * call, in order; the reply lists each outcome.
    */
   async 'oide-invoke'(userText) {
     const calls = String(userText ?? '')
       .split(/\r?\n/)
-      .map((l) => /^fake-invoke:\s*(\{.*\})\s*$/.exec(l.trim())?.[1])
+      .map((l) => /^fake-(invoke|ui-open):\s*(\{.*\})\s*$/.exec(l.trim()))
       .filter(Boolean)
-      .map((j) => safeJson(j))
-      .filter(Boolean);
+      .map((m) => ({ tool: m[1] === 'invoke' ? 'mcp__oide__oide_invoke' : 'mcp__oide__ui_open', args: safeJson(m[2]) }))
+      .filter((c) => c.args);
     const outcomes = [];
-    for (const call of calls) {
-      const r = await useTool('mcp__oide__oide_invoke', call);
-      outcomes.push(`${call.command}: ${r.ok ? 'ok' : `refused (${r.text.replace(/\s+/g, ' ').slice(0, 200)})`}`);
+    for (const { tool, args } of calls) {
+      const r = await useTool(tool, args);
+      const name = tool === 'mcp__oide__ui_open' ? `ui_open ${args.target}` : args.command;
+      outcomes.push(`${name}: ${r.ok ? 'ok' : `refused (${r.text.replace(/\s+/g, ' ').slice(0, 200)})`}`);
     }
     const text = outcomes.length ? `Done. ${outcomes.join(' | ')}` : 'Nothing to run.';
     await assistant([{ type: 'text', text }]);
