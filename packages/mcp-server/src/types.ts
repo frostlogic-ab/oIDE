@@ -285,6 +285,12 @@ export interface VideoExportBackend {
   finish?(ctx: ArtifactContext, id: string, result: VideoExportFinish): Promise<VideoExportFinishResult>;
 }
 
+/** Implemented in main (research mode, ADR 0056): which agents are research agents. */
+export interface ResearchBackend {
+  /** True for an agent started as the research agent of a research record (`AgentSpec.purpose: 'research'`). */
+  isResearch(agentId: string): boolean;
+}
+
 /** One other live branch agent of the caller's project, as `peers` shows it (ADR 0049). */
 export interface PeerInfo {
   agentId: string;
@@ -346,6 +352,8 @@ export interface OideMcpServerOptions {
   messages?: AgentMessagesBackend;
   /** Video export sessions (ADR 0052): `video_export_finish`, and the read-only rules of such an agent. */
   videoExport?: VideoExportBackend;
+  /** Research agents (ADR 0056): their short tool list, and the refusal of everything else oIDE offers. */
+  research?: ResearchBackend;
   onArtifactUse?: (use: ArtifactUse) => void;
   /** Optional: deny a prompt nobody answered after this long. Default: wait for the user. */
   permissionTimeoutMs?: number;
