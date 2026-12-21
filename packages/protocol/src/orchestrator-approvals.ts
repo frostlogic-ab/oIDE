@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { QUESTION_LIMITS } from './agent.js';
+import { BUILTIN_HUMAN_PATHS, isPackageJson, matchHumanPath, type HumanPathRule } from './human-paths.js';
 import { Id } from './id.js';
 import { ORCHESTRATOR_CANCEL_WORDS } from './orchestrator.js';
 
@@ -117,6 +118,22 @@ export interface ConfirmRule {
   label: string;
   /** Only this input needs the countdown; absent: every call. */
   when?: (input: Record<string, unknown>) => boolean;
+  /** The pill's line for this input when it says more than `label` (the file a write changes). */
+  describe?: (input: Record<string, unknown>) => string;
+}
+
+const BUILTIN_RULES: readonly HumanPathRule[] = BUILTIN_HUMAN_PATHS.map((pattern) => ({ pattern, source: 'built-in' }));
+
+/** A path that always needs a person (ADR 0035: `.oide/**`, `.claude/**`, workflows, lockfiles, `package.json`, …). */
+export function isProtectedPath(path: string): boolean {
+  return isPackageJson(path) || matchHumanPath(path, BUILTIN_RULES) !== undefined;
+}
+
+/** The pill's line for a write to `path` in a project: protected paths say so. */
+function fileLine(path: unknown): string {
+  const p = typeof path === 'string' && path.trim() ? path.trim() : '';
+  if (!p) return 'Write a file in a project';
+  return isProtectedPath(p) ? `Change a protected file: ${p}` : `Write ${p}`;
 }
 
 const BOARD_DELETES = new Set(['delete_card', 'delete_column', 'delete_property', 'delete_option', 'delete_comment']);
@@ -159,6 +176,7 @@ export const CONFIRM_COMMANDS: Readonly<Record<string, ConfirmRule>> = {
   'git.mergeLocal': { label: 'Merge work' },
   'git.openPr': { label: 'Push and open a pull request' },
   'git.push': { label: 'Push a branch' },
+  'git.pullDiverged': { label: 'Pull and push main', when: (i) => i.push === true },
   'git.pushToPr': { label: 'Push to a pull request' },
   'landing.revert': { label: 'Revert landed work' },
   'checks.accept': { label: "Accept a project's checks" },
@@ -170,7 +188,19 @@ export const CONFIRM_COMMANDS: Readonly<Record<string, ConfirmRule>> = {
   'files.delete': { label: 'Delete a file' },
   'files.discardChanges': { label: 'Discard changes to a file' },
   'files.replace': { label: 'Replace text across files' },
-  'files.writeImage': { label: 'Replace an image', when: (i) => i.overwrite === true },
+  // Every write to a project file (the orchestrator never edits a project unseen): a protected path (`.oide/**`, its
+  // permission rules, `.claude/**`, workflows, `package.json`, lockfiles) says so on the pill.
+  'files.write': { label: 'Write a file in a project', describe: (i) => fileLine(i.path) },
+  'files.create': { label: 'Create a file in a project', describe: (i) => (i.kind === 'dir' ? `Create the folder ${String(i.path ?? '')}` : fileLine(i.path)) },
+  'files.rename': { label: 'Rename a file in a project', describe: (i) => (isProtectedPath(String(i.from ?? '')) || isProtectedPath(String(i.to ?? '')) ? `Change a protected file: ${String(i.from ?? '')} → ${String(i.to ?? '')}` : `Rename ${String(i.from ?? '')} to ${String(i.to ?? '')}`) },
+  'files.copy': { label: 'Copy or move a file in a project', describe: (i) => `${i.move === true ? 'Move' : 'Copy'} ${String(i.from ?? '')}${typeof i.toDir === 'string' && isProtectedPath(`${i.toDir}/x`) ? ' into a protected folder' : ''}` },
+  'files.writeImage': { label: 'Write an image in a project', describe: (i) => (i.overwrite === true ? `Replace the image ${String(i.path ?? '')}` : fileLine(i.path)) },
+  // Running code: a script, the checks, a language server's installer, an extension's command or deploy action.
+  'terminal.runScript': { label: 'Run a script in a terminal' },
+  'checks.run': { label: "Run a project's checks" },
+  'lsp.install': { label: 'Install a language server' },
+  'extensions.runCommand': { label: 'Run an extension command' },
+  'extensions.runDeployTarget': { label: "Run an extension's deploy action" },
   // Projects, accounts, settings, schedules, extensions, updates, terminals.
   'projects.remove': { label: 'Remove a project from oIDE' },
   'projects.delete': { label: 'Delete a project' },
@@ -205,7 +235,8 @@ export function confirmationFor(command: string, input: unknown): string | undef
   const rule = Object.hasOwn(CONFIRM_COMMANDS, command) ? CONFIRM_COMMANDS[command] : undefined;
   if (!rule) return undefined;
   const i = input && typeof input === 'object' ? (input as Record<string, unknown>) : {};
-  return !rule.when || rule.when(i) ? rule.label : undefined;
+  if (rule.when && !rule.when(i)) return undefined;
+  return clip(rule.describe?.(i) ?? rule.label, CONFIRM_LABEL_MAX);
 }
 
 function clip(s: string, max: number): string {

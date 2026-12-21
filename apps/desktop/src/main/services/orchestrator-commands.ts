@@ -79,16 +79,23 @@ export class OrchestratorCommandsService implements OrchestratorCommandsBackend 
       return r.ok ? r : { ok: false, error: { ...r.error, message: `${r.error.message}. Find the command with oide_commands.` } };
     }
     const leftOut = orchestratorLeftOut(command);
-    if (leftOut) return this.done(command, { ok: false, error: { code: 'forbidden', message: `${command} is not for the orchestrator: ${leftOut}` } });
+    if (leftOut) return this.refused(command, leftOut);
     const parsed = Commands[command].input.safeParse(input.input);
     // Bad input: the router answers it, with the message the window gets, and runs nothing.
     if (!parsed.success) return this.done(command, await this.d.dispatch({ command, input: input.input }));
+    // Left out for this input only (a call that would just open a native picker).
+    const leftOutHere = orchestratorLeftOut(command, parsed.data ?? {});
+    if (leftOutHere) return this.refused(command, leftOutHere);
     const label = confirmationFor(command, parsed.data);
     if (label) {
       const result = await this.d.confirm(label, signal);
       if (result !== 'allowed') return this.done(command, { ok: false, error: { ...COUNTDOWN_REFUSALS[result] } });
     }
     return this.done(command, await this.d.dispatch({ command, input: input.input }));
+  }
+
+  private refused(command: CommandName, reason: string): IpcResult<unknown> {
+    return this.done(command, { ok: false, error: { code: 'forbidden', message: `${command} is not for the orchestrator: ${reason}` } });
   }
 
   private done(command: CommandName, result: IpcResult<unknown>): IpcResult<unknown> {

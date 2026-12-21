@@ -147,4 +147,15 @@ describe('ORCHESTRATOR_LEFT_OUT', () => {
     for (const n of ['orchestrator.confirmAnswer', 'cli.openSignIn', 'accounts.openSignIn', 'dialog.pickFolder']) expect(orchestratorLeftOut(n), n).toBeTruthy();
     for (const n of ['settings.update', 'artifacts.boardApply', 'git.mergeLocal', 'toString', 'constructor']) expect(orchestratorLeftOut(n), n).toBeUndefined();
   });
+
+  it('leaves out every sign-in, and a picker call with no path while the same command with a path runs', () => {
+    for (const n of ['cli.openSignIn', 'accounts.openSignIn', 'providers.openSignIn']) expect(orchestratorLeftOut(n), n).toMatch(/Sign-in is the person's own/);
+    expect(orchestratorLeftOut('projects.open', {})).toMatch(/folder picker/);
+    expect(orchestratorLeftOut('projects.open', { path: '  ' })).toMatch(/folder picker/);
+    expect(orchestratorLeftOut('projects.open', { path: 'C:/repo' })).toBeUndefined();
+    expect(orchestratorLeftOut('extensions.addFromFolder', { devMode: false })).toMatch(/folder picker/);
+    // Without its input it is listed (the name alone is not refused).
+    expect(orchestratorLeftOut('projects.open')).toBeUndefined();
+    expect(orchestratorCommandNames()).toContain('projects.open');
+  });
 });

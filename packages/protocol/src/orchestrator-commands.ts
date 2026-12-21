@@ -50,14 +50,33 @@ export const ORCHESTRATOR_LEFT_OUT: Readonly<Record<string, string>> = {
   'app.reportError': "The window reports its own screens' errors; there is nothing for you to report.",
   'cli.openSignIn': "Sign-in is the person's own, in the CLI's login flow. Show them Settings › Accounts with ui_open and ask them to sign in.",
   'accounts.openSignIn': "Sign-in is the person's own, in the CLI's login flow. Show them Settings › Accounts with ui_open and ask them to sign in.",
+  'providers.openSignIn': "Sign-in is the person's own, in the CLI's login flow. Show them Settings › Agent CLIs with ui_open and ask them to sign in.",
   'orchestrator.confirmAnswer': "The countdown's Cancel and Now are the person's alone.",
   'orchestrator.send': 'That is how the person talks to you. Answer them in this conversation.',
   'orchestrator.setRealtimeKey': 'The person types their own API key in Settings › Orchestrator; never handle a key.',
 };
 
-/** The reason the orchestrator may not run `command`, or undefined when it may. */
-export function orchestratorLeftOut(command: string): string | undefined {
-  return Object.hasOwn(ORCHESTRATOR_LEFT_OUT, command) ? ORCHESTRATOR_LEFT_OUT[command] : undefined;
+/**
+ * Commands left out only for some input: the call that just opens a native picker (no path given). With a path they
+ * run, under the command's own rules (a folder the person picked this session or one already open in oIDE).
+ */
+export const ORCHESTRATOR_LEFT_OUT_WHEN: Readonly<Record<string, { when: (input: Record<string, unknown>) => boolean; reason: string }>> = {
+  'projects.open': {
+    when: (i) => typeof i.path !== 'string' || !i.path.trim(),
+    reason: 'Without a path it only opens a folder picker for the person to click. It takes the path of a project already open in oIDE; for a new folder, ask the person to open it in the window (Open folder).',
+  },
+  'extensions.addFromFolder': {
+    when: (i) => typeof i.path !== 'string' || !i.path.trim(),
+    reason: 'Without a path it only opens a folder picker for the person to click. Ask them to add the extension in Settings › Extensions.',
+  },
+};
+
+/** The reason the orchestrator may not run `command` (with this input, when given), or undefined when it may. */
+export function orchestratorLeftOut(command: string, input?: unknown): string | undefined {
+  if (Object.hasOwn(ORCHESTRATOR_LEFT_OUT, command)) return ORCHESTRATOR_LEFT_OUT[command];
+  const rule = Object.hasOwn(ORCHESTRATOR_LEFT_OUT_WHEN, command) ? ORCHESTRATOR_LEFT_OUT_WHEN[command] : undefined;
+  if (!rule || input === undefined) return undefined;
+  return rule.when(input && typeof input === 'object' ? (input as Record<string, unknown>) : {}) ? rule.reason : undefined;
 }
 
 /** A command's area: the part of its name before the first dot (`artifacts.boardApply` → `artifacts`). */
@@ -190,7 +209,7 @@ export function listOrchestratorCommands(input: OideCommandsInput, docs: Readonl
     return {
       name: n,
       area: commandArea(n),
-      description: docs[n] ?? '',
+      description: Object.hasOwn(ORCHESTRATOR_LEFT_OUT_WHEN, n) ? `${docs[n] ?? ''} (For you: ${ORCHESTRATOR_LEFT_OUT_WHEN[n]!.reason})` : (docs[n] ?? ''),
       input: commandInputSchema(n),
       ...(rule ? { countdown: rule.when ? `${rule.label} (only for some input)` : rule.label } : {}),
     };

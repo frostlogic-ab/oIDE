@@ -109,8 +109,12 @@ Freefall pattern; ADR 0059 decision 8). Contract: `packages/protocol/src/orchest
   deleting artifacts, folders and board items, archiving, removing or deleting agents, starting or switching an agent
   to Bypass (`agents.spawn` / `agents.setMode` with `bypassPermissions`), an Allow through `agents.answerPermission`,
   approving cards, merging, pushing, reverting a landing, discarding changes, a project's permission rules, removing an
-  account, settings, and everything else main or the window asks to confirm (checks, custom models and servers,
-  extensions, Autopilot and schedules switched on, links, typing into or stopping a terminal, updates). A test checks
+  account, settings, every write to a project file (`files.write`, `create`, `rename`, `copy`, `writeImage`: the pill
+  names the file, and a path that always needs a person, ADR 0035, reads "Change a protected file: .oide/…";
+  `isProtectedPath`), running code (`terminal.runScript`, `terminal.write`, `checks.run`, `lsp.install`, extension
+  commands and deploy actions), a pull that pushes (`git.pullDiverged` with `push`), and everything else main or the
+  window asks to confirm (checks, custom models and servers, extensions, Autopilot and schedules switched on, links,
+  stopping a terminal, updates). A test checks
   every name is registered, and the confirmation-coverage test fails when a handler that opens a native confirmation
   is not listed.
 - **The pill** `renderer/src/components/orchestrator/ApprovalPill.tsx` (`ApprovalPillHost`, mounted once in `App.tsx`):
@@ -173,12 +177,17 @@ command without one).
   error. Pre-allowed in every CLI (`OIDE_SELF_ASKING_TOOLS`): it asks the person itself through the countdown.
 - **Left out** (`ORCHESTRATOR_LEFT_OUT`, each refused `forbidden` with what to do instead): the native pickers that
   exist only for a click (`dialog.*`, `files.openDialog`), the window reporting itself (`telemetry.track`,
-  `app.reportError`), sign-in (`cli.openSignIn`, `accounts.openSignIn`: hard rule 2, the person signs in in the CLI's
-  own terminal), the countdown's own buttons (`orchestrator.confirmAnswer`), the person's own channel and key
-  (`orchestrator.send`, `orchestrator.setRealtimeKey`) and web mode's dialog answers (`web.dialogAnswer`). Commands that
-  take a path the person could type (`projects.open { path }`) work with it; commands that accept only paths the person
-  picked this session (`artifacts.importFiles`, attachments) stay picker-only: the orchestrator never registers a pick,
-  so it cannot import a file (a credentials file included) the person did not choose. Drive mode covers the rest.
+  `app.reportError`), every sign-in (`cli.openSignIn`, `accounts.openSignIn`, `providers.openSignIn`: hard rule 2,
+  the person signs in in the CLI's own terminal; the orchestrator shows them the place with `ui_open`), the
+  countdown's own buttons (`orchestrator.confirmAnswer`), the person's own channel and key (`orchestrator.send`,
+  `orchestrator.setRealtimeKey`) and web mode's dialog answers (`web.dialogAnswer`). `ORCHESTRATOR_LEFT_OUT_WHEN`
+  refuses a call only for some input: `projects.open` and `extensions.addFromFolder` with no path (they would only open
+  a folder picker). With a path they run under their own rules, which accept only a folder the person picked this
+  session or one already open in oIDE (SEC-08): there is no typed-path equivalent, so a new folder is opened by the
+  person (drive mode can take them there). The same holds for every command that accepts only picked paths
+  (`artifacts.importFiles`, attachments): the orchestrator never registers a pick, so it cannot import a file (a
+  credentials file included) the person did not choose. Exports (`artifacts.export`, video export) still open their
+  save dialog for the person to choose where the file goes.
 - **The transcript**: each invoke is an action line in its panel (`transcript.ts`): `artifacts.boardApply` reads like
   `board_update` ("Moved *Fix header* to Approved"), and approvals, design comments (`artifacts.setPins`), settings and
   merges have their own verbs; reads (`.list`, `.get`, …) make no line. Telemetry: `orchestrator_invoke` (the

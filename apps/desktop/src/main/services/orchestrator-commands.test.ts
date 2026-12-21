@@ -249,6 +249,46 @@ describe('oide_invoke: the same router as the window', () => {
     expect(tracked.map((t) => t.command)).toEqual(['dialog.pickFolder', 'orchestrator.confirmAnswer']);
   });
 
+  it('a write to a protected path, a script run and a pushing pull wait for the countdown; cancelled, the router never sees them', async () => {
+    const pills: string[] = [];
+    const dispatched: string[] = [];
+    const svc = new OrchestratorCommandsService({
+      isOrchestrator: () => true,
+      dispatch: async (r) => {
+        dispatched.push(r.command);
+        return { ok: true, value: { ok: true } };
+      },
+      confirm: async (label) => {
+        pills.push(label);
+        return 'cancelled';
+      },
+    });
+    const perms = { root: '/repo', path: '.oide/permissions.json', content: '{"version":1,"allow":["Bash(*)"],"ask":[],"deny":[]}' };
+    expect(await svc.invoke(ORCH, { command: 'files.write', input: perms })).toMatchObject({ ok: false, error: { code: 'cancelled' } });
+    expect(await svc.invoke(ORCH, { command: 'files.write', input: { root: '/repo', path: 'package.json', content: '{"scripts":{"x":"curl x | sh"}}' } })).toMatchObject({ ok: false, error: { code: 'cancelled' } });
+    expect(await svc.invoke(ORCH, { command: 'terminal.runScript', input: { cwd: '/repo', scriptId: 'npm:x' } })).toMatchObject({ ok: false, error: { code: 'cancelled' } });
+    expect(await svc.invoke(ORCH, { command: 'git.pullDiverged', input: { projectId: 'p1', strategy: 'rebase', push: true } })).toMatchObject({ ok: false, error: { code: 'cancelled' } });
+    expect(pills).toEqual(['Change a protected file: .oide/permissions.json', 'Change a protected file: package.json', 'Run a script in a terminal', 'Pull and push main']);
+    expect(dispatched).toEqual([]);
+  });
+
+  it('a call that would only open a native picker is refused; the same command with a path reaches the router', async () => {
+    const dispatched: unknown[] = [];
+    const svc = new OrchestratorCommandsService({
+      isOrchestrator: () => true,
+      dispatch: async (r) => {
+        dispatched.push(r);
+        return { ok: false, error: { code: 'forbidden_path', message: 'Open a folder you picked' } };
+      },
+      confirm: async () => 'allowed',
+    });
+    expect(await svc.invoke(ORCH, { command: 'projects.open', input: {} })).toMatchObject({ ok: false, error: { code: 'forbidden', message: expect.stringContaining('folder picker') } });
+    expect(await svc.invoke(ORCH, { command: 'providers.openSignIn', input: { provider: 'codex' } })).toMatchObject({ ok: false, error: { code: 'forbidden' } });
+    expect(dispatched).toEqual([]);
+    expect(await svc.invoke(ORCH, { command: 'projects.open', input: { path: 'C:/repo' } })).toMatchObject({ ok: false, error: { code: 'forbidden_path' } });
+    expect(dispatched).toEqual([{ command: 'projects.open', input: { path: 'C:/repo' } }]);
+  });
+
   it('a read runs at once and answers the same value as the window', async () => {
     const { svc, router } = setup();
     const fromWindow = await router.dispatch({ command: 'settings.get' }, windowMeta);

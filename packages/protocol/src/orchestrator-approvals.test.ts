@@ -3,6 +3,7 @@ import { Commands } from './ipc.js';
 import {
   CONFIRM_COMMANDS,
   confirmationFor,
+  isProtectedPath,
   hasCancelWord,
   isOrchestratorCancelOnly,
   OrchestratorConfirmAnswerInput,
@@ -61,6 +62,28 @@ describe('CONFIRM_COMMANDS', () => {
     // Answering a prompt through the command registry is the same Allow as prompt_answer.
     expect(confirmationFor('agents.answerPermission', { agentId: 'a', answer: { requestId: 'r', behavior: 'allow' } })).toBeTruthy();
     expect(confirmationFor('agents.answerPermission', { agentId: 'a', answer: { requestId: 'r', behavior: 'deny' } })).toBeUndefined();
+  });
+
+  it('every write to a project file waits, and a protected path (ADR 0035) says so on the pill', () => {
+    expect(confirmationFor('files.write', { root: '/r', path: '.oide/permissions.json', content: '{}' })).toBe('Change a protected file: .oide/permissions.json');
+    expect(confirmationFor('files.write', { root: '/r', path: 'package.json', content: '{}' })).toBe('Change a protected file: package.json');
+    expect(confirmationFor('files.write', { root: '/r', path: '.github/workflows/ci.yml', content: '' })).toBe('Change a protected file: .github/workflows/ci.yml');
+    expect(confirmationFor('files.write', { root: '/r', path: 'src/app.ts', content: '' })).toBe('Write src/app.ts');
+    expect(confirmationFor('files.create', { root: '/r', path: '.claude/settings.json', kind: 'file' })).toBe('Change a protected file: .claude/settings.json');
+    expect(confirmationFor('files.rename', { root: '/r', from: 'notes.json', to: '.mcp.json' })).toBe('Change a protected file: notes.json → .mcp.json');
+    expect(confirmationFor('files.copy', { fromRoot: '/a', from: 'x.json', toRoot: '/r', toDir: '.oide' })).toBe('Copy x.json into a protected folder');
+    expect(confirmationFor('files.writeImage', { root: '/r', path: 'a.png', base64: 'x' })).toBe('Write a.png');
+    expect(confirmationFor('files.writeImage', { root: '/r', path: 'a.png', base64: 'x', overwrite: true })).toBe('Replace the image a.png');
+    expect(isProtectedPath('src/app.ts')).toBe(false);
+    expect(isProtectedPath('.OIDE/Permissions.json')).toBe(true);
+  });
+
+  it('running code waits: scripts, checks, a language server installer, extension commands; a pull that pushes', () => {
+    for (const c of ['terminal.runScript', 'terminal.write', 'checks.run', 'lsp.install', 'extensions.runCommand', 'extensions.runDeployTarget', 'custom.probeCommand']) {
+      expect(confirmationFor(c, {}), c).toBeTruthy();
+    }
+    expect(confirmationFor('git.pullDiverged', { projectId: 'p', strategy: 'rebase', push: true })).toBe('Pull and push main');
+    expect(confirmationFor('git.pullDiverged', { projectId: 'p', strategy: 'rebase', push: false })).toBeUndefined();
   });
 
   it('leaves reads and unknown names alone', () => {
