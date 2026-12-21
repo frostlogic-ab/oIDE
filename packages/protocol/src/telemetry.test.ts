@@ -188,7 +188,12 @@ describe('telemetry catalogue', () => {
       props: { node: 'dispatch', setting: 'usage_ceiling' },
     });
     expect(validateTelemetryEvent('autopilot_line_setting_changed', { node: 'dispatch', setting: '70' }, 'renderer')).toBeNull();
-    expect(validateTelemetryEvent('autopilot_line_setting_changed', { node: 'needs_you', setting: 'reviewer' }, 'renderer')).toBeNull();
+    expect(validateTelemetryEvent('autopilot_line_setting_changed', { node: 'verified', setting: 'reviewer' }, 'renderer')).toBeNull();
+    // A project's own settings, from its stages (screen-autopilot.md › A project's settings).
+    expect(validateTelemetryEvent('autopilot_line_setting_changed', { node: 'needs_you', setting: 'human_paths' }, 'renderer')).toEqual({
+      name: 'autopilot_line_setting_changed',
+      props: { node: 'needs_you', setting: 'human_paths' },
+    });
   });
 
   it('artifact_video_take_played: a take bucket and where, from the renderer; never the note, the path or the goal', () => {
