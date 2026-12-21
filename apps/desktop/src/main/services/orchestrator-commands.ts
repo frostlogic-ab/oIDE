@@ -1,0 +1,102 @@
+import type { ArtifactContext, OrchestratorCommandsBackend } from '@oide/mcp-server';
+import {
+  Commands,
+  confirmationFor,
+  listOrchestratorCommands,
+  orchestratorLeftOut,
+  parseCommandDocs,
+  type CommandListing,
+  type CommandName,
+  type IpcResult,
+  type OideCommandsInput,
+  type OideInvokeInput,
+} from '@oide/protocol';
+// The source of the command registry, bundled as text: each command's JSDoc is its description for `oide_commands`.
+import IPC_SOURCE from '../../../../../packages/protocol/src/ipc.ts?raw';
+import { IpcError } from '../ipc/router.js';
+import type { ConfirmResult } from './orchestrator-approvals.js';
+
+/**
+ * Parity with the person (ADR 0059, wiki orchestrator.md › Every command): main's side of `oide_commands` and
+ * `oide_invoke`. Only the live orchestrator (`AgentSpec.kind: 'orchestrator'`) may call them; every call checks it
+ * again here.
+ * - `oide_commands` lists the `Commands` registry with each command's JSDoc and input JSON Schema.
+ * - `oide_invoke` runs a command through `dispatch`, the window's own `IpcRouter.dispatch`: the same Zod input, the
+ *   same handler, the same output or error, and the events it raises reach the window as usual. Bad input is
+ *   answered by the router itself (the window's exact message) before any countdown. A command in `CONFIRM_COMMANDS`
+ *   (for its input) runs only after the approval countdown; one in `ORCHESTRATOR_LEFT_OUT` is refused with its reason.
+ * - Telemetry `orchestrator_invoke`: the registered command name and whether it succeeded, never its input or output.
+ */
+export interface OrchestratorCommandsDeps {
+  isOrchestrator(agentId: string): boolean;
+  /** The window's router (`IpcRouter.dispatch`); unset until main has built it. */
+  dispatch(request: { command: string; input?: unknown }): Promise<IpcResult<unknown>>;
+  /** The approval countdown (`ConfirmationService.confirm` for a command). */
+  confirm(label: string, signal?: AbortSignal): Promise<ConfirmResult>;
+  /** Each command's description; defaults to the JSDoc of the bundled ipc.ts. */
+  docs?(): Readonly<Record<string, string>>;
+  track?(props: { command: CommandName; ok: boolean }): void;
+}
+
+const NOT_ORCHESTRATOR = "These tools are only for oIDE's orchestrator.";
+
+/** What the orchestrator is told when the countdown did not let the command go ahead. */
+export const COUNTDOWN_REFUSALS = {
+  cancelled: { code: 'cancelled', message: 'The person cancelled it, so it did not run. Do not try again; ask them what they want.' },
+  'denied-no-ui': { code: 'denied-no-ui', message: 'It did not run: no oIDE window or voice session was open to show the countdown. Say so.' },
+  aborted: { code: 'aborted', message: 'The call was cancelled before it ran.' },
+} as const;
+
+let parsedDocs: Record<string, string> | undefined;
+/** The JSDoc of every command in the bundled ipc.ts, parsed once. */
+export function bundledCommandDocs(): Readonly<Record<string, string>> {
+  parsedDocs ??= parseCommandDocs(IPC_SOURCE);
+  return parsedDocs;
+}
+
+function isCommand(name: string): name is CommandName {
+  return Object.hasOwn(Commands, name);
+}
+
+export class OrchestratorCommandsService implements OrchestratorCommandsBackend {
+  constructor(private readonly d: OrchestratorCommandsDeps) {}
+
+  isOrchestrator(agentId: string): boolean {
+    return this.d.isOrchestrator(agentId);
+  }
+
+  list(ctx: ArtifactContext, input: OideCommandsInput): CommandListing {
+    this.caller(ctx);
+    return listOrchestratorCommands(input, (this.d.docs ?? bundledCommandDocs)());
+  }
+
+  async invoke(ctx: ArtifactContext, input: OideInvokeInput, signal?: AbortSignal): Promise<IpcResult<unknown>> {
+    this.caller(ctx);
+    const command = input.command.trim();
+    if (!isCommand(command)) {
+      // The router's own answer, with where to look. An unregistered name is never sent to telemetry.
+      const r = await this.d.dispatch({ command, input: input.input });
+      return r.ok ? r : { ok: false, error: { ...r.error, message: `${r.error.message}. Find the command with oide_commands.` } };
+    }
+    const leftOut = orchestratorLeftOut(command);
+    if (leftOut) return this.done(command, { ok: false, error: { code: 'forbidden', message: `${command} is not for the orchestrator: ${leftOut}` } });
+    const parsed = Commands[command].input.safeParse(input.input);
+    // Bad input: the router answers it, with the message the window gets, and runs nothing.
+    if (!parsed.success) return this.done(command, await this.d.dispatch({ command, input: input.input }));
+    const label = confirmationFor(command, parsed.data);
+    if (label) {
+      const result = await this.d.confirm(label, signal);
+      if (result !== 'allowed') return this.done(command, { ok: false, error: { ...COUNTDOWN_REFUSALS[result] } });
+    }
+    return this.done(command, await this.d.dispatch({ command, input: input.input }));
+  }
+
+  private done(command: CommandName, result: IpcResult<unknown>): IpcResult<unknown> {
+    this.d.track?.({ command, ok: result.ok });
+    return result;
+  }
+
+  private caller(ctx: ArtifactContext): void {
+    if (!this.d.isOrchestrator(ctx.agentId)) throw new IpcError(NOT_ORCHESTRATOR, 'forbidden');
+  }
+}

@@ -17,6 +17,7 @@ import { confirmNative, safeDialogText } from '../security/confirm.js';
 import { AgentsService } from './agents.js';
 import { OrchestratorService } from './orchestrator.js';
 import { OrchestratorAgentsService } from './orchestrator-agents.js';
+import { OrchestratorCommandsService } from './orchestrator-commands.js';
 import { designRulesRef } from './design-rules.js';
 import { runAgentSetup } from './agent-setup.js';
 import { AgentStarterService } from './agent-starter.js';
@@ -904,6 +905,18 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
       events: (id, limit) => late.agents?.events(id, undefined, limit) ?? [],
       // The tool, the outcome and the kind of target only: never the text, an id or a title.
       track: (props) => void ctx.telemetry?.service.track('orchestrator_agent_tool', props),
+    }),
+    // Parity with the person (ADR 0059): every IPC command through the window's own router (`ctx.invoke`), a command in
+    // CONFIRM_COMMANDS only after the approval countdown.
+    orchestratorCommands: new OrchestratorCommandsService({
+      isOrchestrator: (agentId) => {
+        const a = late.agents?.supervisor.get(agentId);
+        return !!a && !a.archived && late.agents?.supervisor.spec(agentId)?.kind === 'orchestrator';
+      },
+      dispatch: (request) => (ctx.invoke ? ctx.invoke(request) : Promise.resolve({ ok: false as const, error: { code: 'unavailable', message: 'oIDE is still starting. Try again in a moment.' } })),
+      confirm: (label, signal) => confirmations.confirm({ for: 'command', label, ...(signal ? { signal } : {}) }),
+      // The registered command name and the outcome only: never the input or output.
+      track: (props) => void ctx.telemetry?.service.track('orchestrator_invoke', props),
     }),
     onArtifactUse: (u) => ctx.emit('artifacts.changed', u.artifactId && u.artifactId !== '*' ? { id: u.artifactId, change: 'used' } : {}),
     log: (m, d) => ctx.log.debug('[mcp]', m, d ?? ''),

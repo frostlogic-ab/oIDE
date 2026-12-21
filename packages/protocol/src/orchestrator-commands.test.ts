@@ -1,0 +1,150 @@
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { describe, expect, it } from 'vitest';
+import { Commands, type CommandName } from './ipc.js';
+import { CONFIRM_COMMANDS } from './orchestrator-approvals.js';
+import {
+  commandArea,
+  commandInputSchema,
+  listOrchestratorCommands,
+  OideCommandsInput,
+  OideInvokeInput,
+  OIDE_COMMANDS_LIMIT,
+  orchestratorCommandNames,
+  orchestratorLeftOut,
+  ORCHESTRATOR_LEFT_OUT,
+  parseCommandDocs,
+  type ListedCommand,
+} from './orchestrator-commands.js';
+
+const IPC_SOURCE = readFileSync(fileURLToPath(new URL('./ipc.ts', import.meta.url)), 'utf8');
+const docs = parseCommandDocs(IPC_SOURCE);
+const names = Object.keys(Commands) as CommandName[];
+
+describe('command descriptions (the JSDoc in ipc.ts)', () => {
+  it('every command in Commands has one: write a JSDoc above a new command, it is what the orchestrator reads', () => {
+    const missing = names.filter((n) => !docs[n]);
+    expect(missing, `Commands without a JSDoc in packages/protocol/src/ipc.ts: ${missing.join(', ')}`).toEqual([]);
+  });
+
+  it('parses only commands, as one line, joining two blocks in a row and ending at a blank line', () => {
+    expect(Object.keys(docs).every((n) => n in Commands)).toBe(true);
+    expect(docs['git.pull']).toMatch(/^`git pull --ff-only` in the main checkout\./);
+    expect(docs['git.prAvailable']).toContain('Without `projectId`');
+    expect(docs['git.prAvailable']).toContain('Whether PRs can be opened');
+    expect(Object.values(docs).every((d) => !d.includes('\n') && !d.includes('*/'))).toBe(true);
+    const src = [
+      'export const Commands = {',
+      '  /**',
+      '   * First line,',
+      '   * second line.',
+      '   */',
+      "  'a.one': cmd(Void, Ok),",
+      '  /** Lost to the blank line. */',
+      '',
+      "  'a.two': cmd(Void, Ok),",
+      '  /** Kept across a line comment. */',
+      '  // a group heading',
+      "  'a.three': cmd(Void, Ok),",
+      '} as const;',
+      "  /** After the object. */\n  'a.four': cmd(Void, Ok),",
+    ].join('\r\n');
+    expect(parseCommandDocs(src)).toEqual({ 'a.one': 'First line, second line.', 'a.three': 'Kept across a line comment.' });
+    expect(parseCommandDocs('nothing here')).toEqual({});
+  });
+});
+
+describe('oide_commands', () => {
+  it('lists every command in Commands, by area, each with a JSON Schema of its input', () => {
+    const overview = listOrchestratorCommands({}, docs);
+    if (!('areas' in overview)) throw new Error('expected the area overview');
+    const listed = overview.areas.flatMap((a) => a.commands);
+    expect(new Set(listed)).toEqual(new Set(orchestratorCommandNames()));
+    for (const a of overview.areas) for (const c of a.commands) expect(commandArea(c)).toBe(a.area);
+
+    const full: ListedCommand[] = [];
+    for (const { area } of overview.areas) {
+      const r = listOrchestratorCommands({ area }, docs);
+      if (!('commands' in r)) throw new Error('expected commands');
+      // An area bigger than one page is read through search; every area today fits after paging by search.
+      full.push(...r.commands);
+      if (r.total > r.commands.length) {
+        for (const n of orchestratorCommandNames().filter((x) => commandArea(x) === area).slice(OIDE_COMMANDS_LIMIT)) {
+          const one = listOrchestratorCommands({ search: n }, docs);
+          if ('commands' in one) full.push(...one.commands.filter((c) => c.name === n));
+        }
+      }
+    }
+    const every = new Set(full.map((c) => c.name));
+    for (const n of names) {
+      if (orchestratorLeftOut(n)) {
+        expect(every.has(n), n).toBe(false);
+        continue;
+      }
+      expect(every.has(n), n).toBe(true);
+    }
+    for (const c of full) {
+      expect(c.description, c.name).toBeTruthy();
+      expect(typeof c.input, c.name).toBe('object');
+      expect(c.input.$schema, c.name).toBeUndefined();
+    }
+  });
+
+  it('draws every input schema (no command falls back to an empty schema)', () => {
+    const empty = names.filter((n) => Object.keys(commandInputSchema(n)).length === 0);
+    expect(empty).toEqual([]);
+    expect(commandInputSchema('agents.archive')).toMatchObject({ type: 'object', properties: { agentId: { type: 'string' } }, required: ['agentId'] });
+  });
+
+  it('searches names and descriptions with every word, names first, and says when it cut', () => {
+    const r = listOrchestratorCommands({ search: 'merge' }, docs);
+    if (!('commands' in r)) throw new Error('expected commands');
+    expect(r.commands[0]!.name.toLowerCase()).toContain('merge');
+    expect(r.commands.map((c) => c.name)).toContain('git.mergeLocal');
+    const both = listOrchestratorCommands({ search: 'board apply' }, docs);
+    expect('commands' in both && both.commands.map((c) => c.name)).toContain('artifacts.boardApply');
+    const none = listOrchestratorCommands({ search: 'zzqqxx' }, docs);
+    expect(none).toMatchObject({ commands: [], total: 0 });
+    const lots = listOrchestratorCommands({ search: 'the' }, docs);
+    if (!('commands' in lots)) throw new Error('expected commands');
+    expect(lots.commands.length).toBe(OIDE_COMMANDS_LIMIT);
+    expect(lots.note).toMatch(/more matched/);
+  });
+
+  it('lists one area (with or without ".*") and names the areas for an unknown one', () => {
+    const r = listOrchestratorCommands({ area: 'settings.*' }, docs);
+    if (!('commands' in r)) throw new Error('expected commands');
+    expect(r.commands.every((c) => c.area === 'settings')).toBe(true);
+    expect(r.commands.find((c) => c.name === 'settings.update')?.countdown).toBe('Change settings');
+    expect(r.commands.find((c) => c.name === 'settings.get')?.countdown).toBeUndefined();
+    expect(listOrchestratorCommands({ area: 'nope' }, docs)).toMatchObject({ total: 0, note: expect.stringMatching(/No area is named "nope"\. Areas: .*agents/) });
+  });
+
+  it('marks a countdown that applies to some input only', () => {
+    const r = listOrchestratorCommands({ search: 'agents.spawn' }, docs);
+    expect('commands' in r && r.commands.find((c) => c.name === 'agents.spawn')?.countdown).toBe('Start an agent in Bypass mode (only for some input)');
+  });
+
+  it('takes strict inputs', () => {
+    expect(OideCommandsInput.safeParse({ search: 'card', area: 'artifacts' }).success).toBe(true);
+    expect(OideCommandsInput.safeParse({ query: 'card' }).success).toBe(false);
+    expect(OideInvokeInput.safeParse({ command: 'agents.list' }).success).toBe(true);
+    expect(OideInvokeInput.safeParse({ command: '', input: {} }).success).toBe(false);
+    expect(OideInvokeInput.safeParse({ command: 'agents.list', input: {}, extra: 1 }).success).toBe(false);
+  });
+});
+
+describe('ORCHESTRATOR_LEFT_OUT', () => {
+  it('names registered commands only, each with a reason, and never one with a countdown', () => {
+    for (const [name, reason] of Object.entries(ORCHESTRATOR_LEFT_OUT)) {
+      expect(names, name).toContain(name);
+      expect(reason.length, name).toBeGreaterThan(10);
+      expect(Object.hasOwn(CONFIRM_COMMANDS, name), name).toBe(false);
+    }
+  });
+
+  it("keeps the person's own answers and sign-in theirs", () => {
+    for (const n of ['orchestrator.confirmAnswer', 'cli.openSignIn', 'accounts.openSignIn', 'dialog.pickFolder']) expect(orchestratorLeftOut(n), n).toBeTruthy();
+    for (const n of ['settings.update', 'artifacts.boardApply', 'git.mergeLocal', 'toString', 'constructor']) expect(orchestratorLeftOut(n), n).toBeUndefined();
+  });
+});

@@ -14,7 +14,7 @@ import { buildAppMenuTemplate, type AppMenuDeps } from './app-menu.js';
 import { attachEditContextMenu } from './edit-context-menu.js';
 import type { MainContext } from './context.js';
 import { createAgentEventBatcher, createEmitter } from './ipc/emit.js';
-import { attachRouter, IpcRouter, type Logger } from './ipc/router.js';
+import { attachRouter, IpcRouter, ORCHESTRATOR_SENDER, type Logger } from './ipc/router.js';
 import { attachDropChannel } from './handlers/dialog.js';
 import { registerAllHandlers } from './handlers/index.js';
 import { createServices, type Services } from './services/index.js';
@@ -364,6 +364,8 @@ async function start(): Promise<void> {
     observe: (c, i, o, ms) => observers?.command(c, i, o, ms),
     observeFailure: (c, f) => observers?.commandFailed(c, f),
   });
+  // The orchestrator's `oide_invoke` (ADR 0059) runs commands through this same router.
+  ctx.invoke = (request) => router.dispatch(request, ORCHESTRATOR_SENDER);
   // Settles on the first window's did-finish-load: the first automatic update check waits 15 s from then.
   let markWindowLoaded!: () => void;
   const windowLoaded = new Promise<void>((resolve) => (markWindowLoaded = resolve));
