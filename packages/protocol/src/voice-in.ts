@@ -155,8 +155,12 @@ export const VoiceEvent = z.discriminatedUnion('kind', [
   /** Voice activity: the person started or stopped speaking (barge-in for spoken replies). */
   z.object({ kind: z.literal('speech'), speaking: z.boolean() }),
   z.object({ kind: z.literal('model'), status: VoiceModelStatus }),
-  /** The session ended on main's side (a toggle or wake utterance was sent at a pause, or an error): close the microphone. */
-  z.object({ kind: z.literal('closed'), sessionId: SessionId }),
+  /**
+   * The session ended on main's side: close the microphone. `ended`: it is over (a toggled utterance was sent at a
+   * pause, nothing was said in time, the engine failed, or the window closed it). `replaced`: another session (maybe
+   * in another window) took the one microphone slot; the window must not reopen its wake word session on its own.
+   */
+  z.object({ kind: z.literal('closed'), sessionId: SessionId, reason: z.enum(['ended', 'replaced']) }),
   /** The push-to-talk shortcut was pressed while no oIDE window had focus (a global shortcut gives no key-up: a tap). */
   z.object({ kind: z.literal('toggle') }),
   z.object({ kind: z.literal('error'), message: z.string().max(500) }),
@@ -218,7 +222,7 @@ export function matchWakeWord(text: string): { matched: boolean; rest: string } 
       const parts = name.split(' ');
       if (!parts.every((p, k) => words[i + 1 + k]?.text === p)) continue;
       const end = words[i + parts.length]!.end;
-      return { matched: true, rest: text.slice(end).replace(/^[s,.!?;:-]+/u, '').trim() };
+      return { matched: true, rest: text.slice(end).replace(/^[\s,.!?;:-]+/u, '').trim() };
     }
   }
   return { matched: false, rest: '' };

@@ -319,7 +319,11 @@ export class VoiceInController {
         if (s && s.id === e.sessionId) {
           s.ended = true;
           this.session = undefined;
-          void this.afterSession(s);
+          // Main ended it (a toggle sent or timed out, an engine error) or gave the microphone slot to another
+          // session, maybe in another window: close this window's microphone. Only after an ordinary end does the
+          // wake word's session come back here; a replaced window leaves the slot to the one that took it.
+          if (e.reason === 'replaced') this.closeMic();
+          else void this.afterSession(s);
         }
         return;
       case 'toggle':

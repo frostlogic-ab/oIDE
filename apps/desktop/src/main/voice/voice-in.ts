@@ -41,6 +41,11 @@ export const PREROLL_MS = 400;
 export const WAKE_CHECK_MS = 4000;
 /** After a bare "Hey oIDE", how long it waits for the request before it goes back to waiting for the wake word. */
 export const WAKE_LISTEN_MS = 8000;
+/**
+ * A tapped (toggle) session that hears no speech this long ends and its microphone closes: a stray press of the global
+ * shortcut in another app must not leave the microphone open to send whatever is said minutes later.
+ */
+export const TOGGLE_LISTEN_MS = 8000;
 
 const ms = (n: number) => Math.round((n * VOICE_SAMPLE_RATE) / 1000);
 
@@ -162,7 +167,7 @@ export class VoiceInService {
     const o = this.d.settings();
     if (o.voiceMode !== 'local') throw new IpcError('Cloud realtime voice is not available in this version of oIDE yet.', 'unavailable');
     if (!(await this.d.model.isInstalled(o.sttModel))) throw new IpcError('Download the speech model first.', 'needs_model');
-    for (const s of [...this.sessions.values()]) this.drop(s);
+    for (const s of [...this.sessions.values()]) this.drop(s, 'replaced');
     const engine = this.d.transcriber(this.d.model.paths(o.sttModel));
     // A failed load is reported once, when the session first needs the engine.
     engine.catch(() => undefined);
@@ -184,7 +189,11 @@ export class VoiceInService {
   /** The key was only tapped: a held session ends at the next pause instead of when the key goes up. */
   tap(sessionId: string): void {
     const s = this.sessions.get(sessionId);
-    if (s && !s.closed && s.trigger === 'push') s.trigger = 'toggle';
+    if (s && !s.closed && s.trigger === 'push') {
+      s.trigger = 'toggle';
+      // The no-speech timeout counts from the tap.
+      s.listenSince = s.clock;
+    }
   }
 
   /** End a session: what was heard is sent (unless `cancel`); nothing is kept. */
@@ -194,12 +203,12 @@ export class VoiceInService {
     s.closing = true;
     if (!cancel && s.phase === 'listening' && s.heard && !s.done) await this.finish(s, false);
     else if (cancel && s.phase === 'listening' && s.heard && !s.done) this.d.track?.({ trigger: s.trigger, outcome: 'cancelled', early: false, latency: '<300ms' });
-    this.drop(s);
+    this.drop(s, 'ended');
   }
 
   /** Quit: every session ends without sending. */
   dispose(): void {
-    for (const s of [...this.sessions.values()]) this.drop(s);
+    for (const s of [...this.sessions.values()]) this.drop(s, 'ended');
   }
 
   // ------------------------------------------------------------------ internals
@@ -225,7 +234,11 @@ export class VoiceInService {
     if (started) s.heard = true;
     if (!s.heard) {
       if (s.woke && s.clock - s.listenSince > ms(WAKE_LISTEN_MS)) this.backToSpotting(s);
-      else s.keepLast(ms(PREROLL_MS));
+      else if (s.trigger === 'toggle' && s.clock - s.listenSince > ms(TOGGLE_LISTEN_MS)) {
+        // Tapped and nothing said: end it, so the microphone does not stay open.
+        this.d.track?.({ trigger: s.trigger, outcome: 'empty', early: false, latency: '<300ms' });
+        this.drop(s, 'ended');
+      } else s.keepLast(ms(PREROLL_MS));
       return;
     }
     if (s.samples >= ms(VOICE_UTTERANCE_MAX_MS)) return void this.finish(s, false);
@@ -349,10 +362,8 @@ export class VoiceInService {
     s.chunks = [];
     s.samples = 0;
     if (s.closing || s.closed) return;
-    if (s.trigger === 'toggle') {
-      this.d.emit({ kind: 'closed', sessionId: s.id });
-      this.drop(s);
-    } else if (s.trigger === 'wake') this.backToSpotting(s);
+    if (s.trigger === 'toggle') this.drop(s, 'ended');
+    else if (s.trigger === 'wake') this.backToSpotting(s);
     else this.state(s, 'listening');
   }
 
@@ -391,11 +402,11 @@ export class VoiceInService {
     if (s.closed) return;
     this.d.log?.('speech engine failed', (err as Error)?.message);
     this.d.emit({ kind: 'error', message: `Voice stopped: ${String((err as Error)?.message ?? err).slice(0, 400)}` });
-    this.d.emit({ kind: 'closed', sessionId: s.id });
-    this.drop(s);
+    this.drop(s, 'ended');
   }
 
-  private drop(s: Session): void {
+  /** End a session and tell the windows (`closed`), so the one that owns it closes its microphone. */
+  private drop(s: Session, reason: 'ended' | 'replaced'): void {
     if (s.closed) return;
     s.closed = true;
     s.chunks = [];
@@ -404,6 +415,7 @@ export class VoiceInService {
     if (!this.sessions.size) this.d.listening?.(false);
     if (s.vad.speaking) this.d.emit({ kind: 'speech', speaking: false });
     this.d.emit({ kind: 'state', sessionId: s.id, state: 'idle' });
+    this.d.emit({ kind: 'closed', sessionId: s.id, reason });
   }
 
   private state(s: Session, state: VoiceState): void {

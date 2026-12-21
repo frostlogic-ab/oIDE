@@ -117,7 +117,7 @@ describe('VoiceInController: push-to-talk', () => {
     expect(h.sent('voice.close')).toHaveLength(0);
     expect(h.open.size).toBe(1);
     // Main sent it at the pause and closed the session: the microphone closes.
-    h.emit({ kind: 'closed', sessionId: 'v1' });
+    h.emit({ kind: 'closed', sessionId: 'v1', reason: 'ended' });
     await h.flush();
     expect(h.open.size).toBe(0);
 
@@ -205,6 +205,41 @@ describe('VoiceInController: push-to-talk', () => {
     await h.flush();
     expect(h.sent('voice.close')).toHaveLength(1);
     expect(h.open.size).toBe(0);
+  });
+});
+
+describe('VoiceInController: main ends the session', () => {
+  it('a timed-out tap closes the microphone', async () => {
+    const h = setup();
+    h.c.connect();
+    await h.flush();
+    h.emit({ kind: 'toggle' });
+    await h.flush();
+    expect(h.open.size).toBe(1);
+    h.emit({ kind: 'closed', sessionId: 'v1', reason: 'ended' });
+    await h.flush();
+    expect(h.open.size).toBe(0);
+    h.speak();
+    expect(h.sent('voice.audio')).toHaveLength(0);
+  });
+
+  it('replaced by another window: closes its microphone and does not take the wake word back', async () => {
+    const h = setup({ settings: { wakeWord: true } });
+    h.c.connect();
+    await h.flush();
+    await h.c.syncWake();
+    await h.flush();
+    expect(h.open.size).toBe(1);
+    h.emit({ kind: 'closed', sessionId: 'v1', reason: 'replaced' });
+    await h.flush();
+    expect(h.open.size).toBe(0);
+    expect(h.sent('voice.open')).toHaveLength(1);
+    // A closed event for a session that is not this window's is ignored.
+    h.c.push(true);
+    await h.flush();
+    h.emit({ kind: 'closed', sessionId: 'v9', reason: 'replaced' });
+    await h.flush();
+    expect(h.open.size).toBe(1);
   });
 });
 

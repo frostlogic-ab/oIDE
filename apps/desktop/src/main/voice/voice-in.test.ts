@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { DEFAULT_ORCHESTRATOR_SETTINGS, floatToPcm16, VOICE_SAMPLE_RATE, type OrchestratorSettings, type VoiceEvent } from '@oide/protocol';
 import { loadWhisper, type Transcriber } from './sherpa.js';
-import { VoiceInService, type VoiceInDeps } from './voice-in.js';
+import { TOGGLE_LISTEN_MS, VoiceInService, type VoiceInDeps } from './voice-in.js';
 import { readWav } from './wav.js';
 
 /**
@@ -78,9 +78,18 @@ describe('VoiceInService', () => {
     expect(send).toHaveBeenCalledTimes(1);
     expect(send).toHaveBeenCalledWith('Create a design for this brief.');
     expect(finals(events)).toEqual([{ kind: 'final', text: 'Create a design for this brief.', sent: true }]);
-    // The final decode heard the whole utterance (speech and what followed), not a slice of it.
+    // The final decode got the fixture's whole utterance, sample for sample (after the 16-bit round trip of
+    // `voice.audio`), not a slice of it or a garbled copy: what the real engine would hear.
     const last = seen[seen.length - 1]!;
-    expect(last.length).toBeGreaterThan(VOICE_SAMPLE_RATE * 2);
+    const loud = (a: Float32Array) => [a.findIndex((x) => Math.abs(x) > 0.05), a.length - [...a].reverse().findIndex((x) => Math.abs(x) > 0.05)];
+    const [from, to] = loud(audio);
+    // Where the fixture's first sound sits in what the engine got: the pre-roll keeps some quiet before it.
+    const offset = loud(last)[0]! - from!;
+    expect(from! + offset).toBeGreaterThan(0);
+    expect(to! + offset).toBeLessThanOrEqual(last.length);
+    let worst = 0;
+    for (let i = from!; i < to!; i++) worst = Math.max(worst, Math.abs(last[i + offset]! - audio[i]!));
+    expect(worst).toBeLessThan(1 / 16_000);
     expect(track).toHaveBeenCalledWith(expect.objectContaining({ trigger: 'push', outcome: 'sent', early: false }));
     // Partial transcripts were shown while it spoke.
     expect(events.some((e) => e.kind === 'partial')).toBe(true);
@@ -96,7 +105,10 @@ describe('VoiceInService', () => {
     expect(events).toContainEqual({ kind: 'state', sessionId, state: 'listening' });
     expect(listening).toHaveBeenLastCalledWith(true);
     await service.close(sessionId);
-    expect(events[events.length - 1]).toEqual({ kind: 'state', sessionId, state: 'idle' });
+    expect(events.slice(-2)).toEqual([
+      { kind: 'state', sessionId, state: 'idle' },
+      { kind: 'closed', sessionId, reason: 'ended' },
+    ]);
     expect(listening).toHaveBeenLastCalledWith(false);
   });
 
@@ -114,7 +126,7 @@ describe('VoiceInService', () => {
     const { service, events, send } = setup();
     const { sessionId } = await service.open('toggle');
     await stream(service, sessionId, wav('create-a-design.wav'));
-    await vi.waitFor(() => expect(events).toContainEqual({ kind: 'closed', sessionId }));
+    await vi.waitFor(() => expect(events).toContainEqual({ kind: 'closed', sessionId, reason: 'ended' }));
     expect(send).toHaveBeenCalledTimes(1);
     // The second tap comes after main closed it: nothing more is sent.
     await service.close(sessionId);
@@ -176,12 +188,43 @@ describe('VoiceInService', () => {
     expect(events.some((e) => e.kind === 'partial' || e.kind === 'final')).toBe(false);
   });
 
-  it('a new session ends the one before it without sending', async () => {
-    const { service, send } = setup();
+  it('a new session ends the one before it without sending, and tells its window to close the microphone', async () => {
+    const { service, events, send } = setup();
     const a = await service.open('push');
     await stream(service, a.sessionId, wav('create-a-design.wav'));
     await service.open('push');
     expect(send).not.toHaveBeenCalled();
+    expect(events).toContainEqual({ kind: 'closed', sessionId: a.sessionId, reason: 'replaced' });
+    // Its audio is ignored from then on.
+    await stream(service, a.sessionId, wav('create-a-design.wav'));
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it('a tap with nothing said ends after TOGGLE_LISTEN_MS and closes, and later speech is never sent', async () => {
+    const { service, events, send, track, listening } = setup();
+    const { sessionId } = await service.open('toggle');
+    await stream(service, sessionId, quiet(TOGGLE_LISTEN_MS - 500));
+    expect(events).not.toContainEqual(expect.objectContaining({ kind: 'closed' }));
+    await stream(service, sessionId, quiet(1000));
+    expect(events).toContainEqual({ kind: 'closed', sessionId, reason: 'ended' });
+    expect(listening).toHaveBeenLastCalledWith(false);
+    expect(track).toHaveBeenCalledWith(expect.objectContaining({ trigger: 'toggle', outcome: 'empty' }));
+    // Whatever is said minutes later (the window had not closed its microphone yet) goes nowhere.
+    await stream(service, sessionId, wav('create-a-design.wav'));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it('a held push that was tapped counts the no-speech timeout from the tap', async () => {
+    const { service, events } = setup();
+    const { sessionId } = await service.open('push');
+    await stream(service, sessionId, quiet(TOGGLE_LISTEN_MS + 1000));
+    expect(events).not.toContainEqual(expect.objectContaining({ kind: 'closed' }));
+    service.tap(sessionId);
+    await stream(service, sessionId, quiet(TOGGLE_LISTEN_MS - 500));
+    expect(events).not.toContainEqual(expect.objectContaining({ kind: 'closed' }));
+    await stream(service, sessionId, quiet(1000));
+    expect(events).toContainEqual({ kind: 'closed', sessionId, reason: 'ended' });
   });
 
   it('refuses a session until the model is downloaded, and in cloud voice modes', async () => {

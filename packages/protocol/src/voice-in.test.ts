@@ -32,6 +32,8 @@ describe('matchWakeWord', () => {
     ['Heyo ID, open the board.', 'open the board.'],
     ['Hello ID, open the board.', 'open the board.'],
     ['Um, hey oIDE, stop.', 'stop.'],
+    ['Hey oIDE,show me the board', 'show me the board'],
+    ['Hey oIDE.Open it', 'Open it'],
   ])('hears %j', (text, rest) => {
     expect(matchWakeWord(text)).toEqual({ matched: true, rest });
   });

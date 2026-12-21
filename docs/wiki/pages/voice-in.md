@@ -24,12 +24,17 @@ Related: [orchestrator](orchestrator.md), [telemetry](telemetry.md#voice-eventsv
 
 ## Sessions
 
-`voice.open { trigger }` starts one (any other session ends without sending: one microphone, one session):
+`voice.open { trigger }` starts one. Any other session ends without sending (one microphone, one session) and main
+sends `closed { reason: 'replaced' }` for it, so the window that owned it, maybe another window, closes its
+microphone and does not take the wake word back on its own; every session main ends sends `closed` (`reason: 'ended'`
+otherwise), and the window that owns it closes its microphone:
 
 - **`push`**: the shortcut is held. One utterance until it is let go (`voice.close`); pauses inside it do not end it.
 - **`toggle`**: the shortcut was tapped (released within 300 ms, `TAP_MS`; the renderer turns the held session into a
   toggle with `voice.tap`). It ends at a pause (900 ms) or at the next press, then main closes the session
-  (`voice.event { closed }`) and the microphone closes.
+  (`voice.event { closed }`) and the microphone closes. A tap that hears no speech for 8 s (`TOGGLE_LISTEN_MS`,
+  counted from the tap) ends the same way, so a stray press of the global shortcut in another app (Ctrl+Space is
+  many editors' completion key) never leaves the microphone open to send what is said minutes later.
 - **`wake`**: Settings › Orchestrator › Wake word on. The microphone stays open; each stretch of speech up to 4 s is
   decoded and kept only when it starts with "Hey oIDE" (`matchWakeWord`: "Hey oIDE", "Hey, O.I.D.E.", "Hey OID",
   "Heyo ID"…). The rest of that stretch, or the next utterance after a bare "Hey oIDE" (within 8 s), is the request;
@@ -84,7 +89,7 @@ offers the download (the pill states the size); `voice.downloadModel` / `voice.c
 | `voice.close` | `{ sessionId, cancel }` → ok |
 
 Event `voice.event`: `state` (idle, spotting, listening, transcribing), `partial`, `final { text, sent }`,
-`speech { speaking }`, `model { status }`, `closed { sessionId }`, `toggle`, `error`.
+`speech { speaking }`, `model { status }`, `closed { sessionId, reason: ended | replaced }`, `toggle`, `error`.
 
 ## Tests
 
@@ -95,6 +100,10 @@ Event `voice.event`: `state` (idle, spotting, listening, transcribing), `partial
   `<size>-tokens.txt`, it also runs the real engine on the fixture (skipped otherwise: tests never download).
 - `renderer/src/lib/voice/voiceIn.test.ts`: push-to-talk start and stop, tap, Esc, the global toggle, and the wake
   word off never opening the microphone between pushes (on: one stream for both).
+- `stt-engine.test.ts`: a helper crash fails what was pending and the next request starts a new helper and reloads
+  the model; the idle stop; nothing after dispose.
+- The always-run fixture test checks the engine gets the fixture's speech sample for sample (the transcriber is
+  scripted there); the real Whisper run on the fixture needs `OIDE_STT_MODEL_DIR`, since tests never download a model.
 - `stt-models.test.ts` (checksums, cancel), `push-to-talk-shortcut.test.ts`, `permissions.test.ts`,
   `packages/protocol/src/voice-in.test.ts` (catalogue, wake word, complete requests).
 
