@@ -1267,6 +1267,43 @@ off with "<design> is no longer in the context, so the planner would not get the
 on. Add it back, or choose Plan the whole design again." A failed read of the cards counts as none (the
 dialog opens as for a design on no card). Telemetry: `board_plan_started { covered: none | missing | all }`.
 
+### Research hand-over
+
+A [research record](research.md) (a doc marked `ArtifactMeta.research`) hands itself over to the work it calls for
+in one step, the record going to the agent that does it, as a design's [Plan the build](#plan-the-build) does
+(`Research/handoff.tsx`, `useResearchHandoff(meta, edits?)`, `ResearchHandoffSection`). Three actions, on research
+records only (never a plain doc, a design or a board): in the open view's header before **Save**, in its **More
+actions** menu, and in the details pane under **Open**.
+
+- **Plan cards…**: the board's [Plan with an agent](kanban-boards.md#plan-with-an-agent) dialog on a board of the
+  record's project (a **Board** select with several, the most recently changed first, the board in
+  `research.from` preselected), the record as an Artifact context chip and `researchPlanGoal({ title })` as the
+  goal, both editable, `source: 'research'`. Start opens the board with its Agent panel on the planning agent.
+  No board: off with "<project> has no kanban board to plan on. Create one with New board." and **New board**
+  (creates "Backlog" in the repository and opens the dialog on it). No project: off, with the reason as its
+  `title` (and under the buttons in the details pane).
+- **Create design…**: a small dialog: **Title** (prefilled "<record title> design"), **Where it lives** (the
+  project's repository or Personal; the record's own place by default; New artifact's `LocationField`). **Create
+  design** calls `artifacts.create { kind: 'design', from: 'research' }`, files it in the record's folder
+  (`artifacts.place`, when the record sits in one), then `artifacts.startAgent { text: researchDesignBrief({ id,
+  title }), context: [the record] }`, and opens the design on its Agent panel (`openArtifactAgent`). An agent that
+  can't start leaves the design made and says so in a toast.
+- **Write doc…**: the same for a doc, with a **Type** select (Spec, PRD, ADR draft, Summary; `ResearchDocType`)
+  that goes into `researchDocBrief({ id, title, docType })` and the title ("<record title> Spec" until edited).
+
+**Save first.** The agents read the saved record. In the open view, unsaved edits turn each action into **Save and
+plan cards…**, **Save and create design…**, **Save and write doc…**: it runs the view's Save, then goes on; a failed
+save opens nothing. With a newer version to settle they are off: "Save the record first: the agents read the saved
+version. Settle the newer version first (Keep mine or Use theirs)."; in the details pane a kept draft turns them off
+with "… Open it to save or discard your edits." New board follows the same rule.
+
+**A record still changing.** While a research conversation of the record is on a turn (queued, starting, running,
+or waiting on a permission or a question), or the record is still at version 1 (only the skeleton), the dialogs say
+so in one line, "The research agent is still writing: the record may change." / "The record is still empty.",
+without blocking. Telemetry: `research_handoff { to, via: 'button', outcome: 'started' }`, observed in main from
+`artifacts.planBoard { source: 'research' }` and `artifacts.create { from: 'research' }`, next to
+`board_plan_started { source: 'research' }` and `artifact_created { from: 'research' }`.
+
 ### Boards (kanban, [ADR 0022](../../adr/0022-kanban-boards.md))
 
 Model, operations and agent tools: [kanban-boards.md](kanban-boards.md). Code: `Board/`.
