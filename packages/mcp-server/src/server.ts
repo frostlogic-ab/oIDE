@@ -6,7 +6,7 @@ import { isAbsolute, join } from 'node:path';
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { CallToolRequestSchema, ListResourcesRequestSchema, ListToolsRequestSchema, ReadResourceRequestSchema } from '@modelcontextprotocol/sdk/types.js';
-import { AGENT_START_LIMITS, AgentArtifactFileInput, answeredQuestionInput, ASK_USER_QUESTION_TOOL, cleanAgentTitle, ARTIFACT_FOLDER_LIMITS, ARTIFACT_LIMITS, ArtifactKind, ArtifactPath, boardForAgent, BoardOps, CARD_IMAGE_LIMITS, cardImageMime, cardImageProblem, cardImageRefs, EVIDENCE_LIMITS, isSafeArtifactPath, loopbackPageUrl, normalizeVerdict, PEER_MESSAGE_LIMITS, PermissionAnswer, PROPOSE_CARD_LIMITS, ProposeCardInput, RESEARCH_HANDOFF_LIMITS, RESEARCH_HANDOFF_TOOL, ResearchDocType, ResearchHandoffTo, REVIEW_LIMITS, ReviewVerdictInput, TRIAGE_CARD_NOTE_MAX, TriageCardInput, ORCHESTRATOR_PROMPT_TOOLS, PROMPT_OUTCOME_LINES, PromptAnswerInput, UI_OPEN_TOOL, UI_SCREENS, UI_SETTINGS_ANCHORS, UI_SETTINGS_SECTIONS, UiOpenInput, VIDEO_EXPORT_FINISH_TOOL, VIDEO_EXPORT_LIMITS, VideoExportFinish, type ArtifactMeta, type ArtifactUse, type CheckResult, type PermissionRequest } from '@oide/protocol';
+import { AGENT_START_LIMITS, AgentArtifactFileInput, answeredQuestionInput, ASK_USER_QUESTION_TOOL, cleanAgentTitle, ARTIFACT_FOLDER_LIMITS, ARTIFACT_LIMITS, ArtifactKind, ArtifactPath, boardForAgent, BoardOps, CARD_IMAGE_LIMITS, cardImageMime, cardImageProblem, cardImageRefs, EVIDENCE_LIMITS, isSafeArtifactPath, loopbackPageUrl, normalizeVerdict, PEER_MESSAGE_LIMITS, PermissionAnswer, PROPOSE_CARD_LIMITS, ProposeCardInput, RESEARCH_HANDOFF_LIMITS, RESEARCH_HANDOFF_TOOL, ResearchDocType, ResearchHandoffTo, REVIEW_LIMITS, ReviewVerdictInput, TRIAGE_CARD_NOTE_MAX, TriageCardInput, ORCHESTRATOR_PROMPT_TOOLS, PROMPT_OUTCOME_LINES, PromptAnswerInput, SAY_MAX, SAY_TOOL, SayInput, UI_OPEN_TOOL, UI_SCREENS, UI_SETTINGS_ANCHORS, UI_SETTINGS_SECTIONS, UiOpenInput, VIDEO_EXPORT_FINISH_TOOL, VIDEO_EXPORT_LIMITS, VideoExportFinish, type ArtifactMeta, type ArtifactUse, type CheckResult, type PermissionRequest } from '@oide/protocol';
 import { z } from 'zod';
 import { AGENT_SECRET_ENV, LAUNCHER_FILE, LAUNCHER_SOURCE, expandKnownPlaceholders, expandPlaceholders, placeholders } from './launcher.js';
 import { artifactChangedMessage, ArtifactWriteConflict } from './conflict.js';
@@ -544,6 +544,15 @@ const TOOLS = {
         answers: { type: 'object', additionalProperties: { type: 'string' }, description: 'Questions only: question text → answer.' },
       },
       required: ['requestId', 'decision'],
+    },
+  },
+  say: {
+    name: SAY_TOOL,
+    description: `Only for oIDE's orchestrator: speak one short progress line to the person while you work ("Creating the design now."), at most ${SAY_MAX} characters, one sentence, no ids, paths or code. Lines are spoken in order, after any still being spoken; the call returns at once. Your final reply's first sentences are spoken too, so do not repeat it here. Answers { spoken: true }, or { spoken: false, reason } when nothing is spoken (no voice picked, a cloud voice, or the voice model is not downloaded yet): carry on, the person reads your reply.`,
+    inputSchema: {
+      type: 'object',
+      properties: { text: { type: 'string', description: 'The line to speak.' } },
+      required: ['text'],
     },
   },
   ui_open: {
@@ -1144,6 +1153,8 @@ export class OideMcpServer {
             ...(this.isOrchestrator(agent) ? [TOOLS.ui_open] : []),
             // Voice approvals (ADR 0059): the orchestrator answers the other agents' prompts through a countdown.
             ...(this.promptsFor(agent) ? [TOOLS.prompts_list, TOOLS.prompt_answer] : []),
+            // Voice out (ADR 0061): the orchestrator speaks a short line mid-turn.
+            ...(this.opts.orchestrator?.say && this.isOrchestrator(agent) ? [TOOLS.say] : []),
             // Desktop only (ADR 0041): web mode has no capture backend, so the tool is not offered.
             ...(this.opts.capture ? [TOOLS.capture_page] : []),
             // Only for the artifact agent of a design, on the desktop (ADR 0041, amendment 2026-12-08).
@@ -1229,6 +1240,8 @@ export class OideMcpServer {
             return await this.orchestratorAgentTool(agent, req.params.name, args);
           case UI_OPEN_TOOL:
             return await this.uiOpen(agent, args);
+          case SAY_TOOL:
+            return await this.sayTool(agent, args);
           case 'artifact_retrieval_add_files':
           case 'artifact_retrieval_finish':
             if (!backend?.retrievalAddFiles || !backend.retrievalFinish) return text('Artifact retrieval is not available', true);
@@ -1701,6 +1714,15 @@ export class OideMcpServer {
     if (!r.success) return text(JSON.stringify({ ok: false, reason: `Invalid input: ${r.error.issues.map((i) => `${i.path.join('.') || 'input'}: ${i.message}`).join('; ')}` }), true);
     const out = await this.opts.orchestrator.uiOpen(this.ctx(agent), r.data);
     return text(JSON.stringify(out), !out.ok);
+  }
+
+  /** `say` (voice out, ADR 0061): orchestrator only; main queues the line behind the ones before it. */
+  private async sayTool(agent: AgentEntry, args: unknown): Promise<ToolResult> {
+    const o = this.opts.orchestrator;
+    if (!o?.say || !this.isOrchestrator(agent)) return text(`${SAY_TOOL} is only for oIDE's orchestrator. Write what you would say in your reply instead.`, true);
+    const r = SayInput.safeParse(args);
+    if (!r.success) return text(`Invalid input: ${r.error.issues.map((i) => `${i.path.join('.') || 'input'}: ${i.message}`).join('; ')}`, true);
+    return text(JSON.stringify(await o.say(this.ctx(agent), r.data)));
   }
 
   private isResearch(agent: AgentEntry): boolean {

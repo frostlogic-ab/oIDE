@@ -76,6 +76,8 @@ export default defineConfig({
           'tree-delete': resolve(root, '../../packages/git/src/tree-delete-worker.ts'),
           // On-device speech-to-text runs in its own utility process (out/main/stt-worker.js; src/main/voice/stt-engine.ts).
           'stt-worker': resolve(root, 'src/main/voice/stt-worker.ts'),
+          // Voice out: Kokoro speaks in its own long-lived utility process (out/main/tts-worker.js; src/main/voice/tts-engine.ts).
+          'tts-worker': resolve(root, 'src/main/voice/tts-worker.ts'),
         },
       },
     },

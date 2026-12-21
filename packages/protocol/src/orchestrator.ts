@@ -3,6 +3,7 @@ import { AgentProvider, Effort } from './agent.js';
 import { Id } from './id.js';
 import { UI_OPEN_TOOL } from './ui-open.js';
 import { DEFAULT_VIDEO_VOICE, VideoVoiceId, VideoVoiceSpeed } from './video-voices.js';
+import { SAY_TOOL } from './voice-out.js';
 
 /**
  * The orchestrator (ADR 0059, wiki orchestrator.md): the one agent per computer the person talks to, by voice or
@@ -32,7 +33,7 @@ export const ORCHESTRATOR_CANCEL_WORDS = ['cancel', 'stop', 'wait', 'no'] as con
 
 /**
  * What the person says to end the orchestrator's running turn instead of queueing it for the next one: the whole
- * request is one of these words (case and end punctuation ignored). The voice-out card adds barge-in on top.
+ * request is one of these words (case and end punctuation ignored). It also stops speech (voice out, ADR 0061).
  */
 export const ORCHESTRATOR_INTERRUPT_WORDS = ['stop', 'cancel'] as const;
 
@@ -180,6 +181,7 @@ export function orchestratorContract(input: OrchestratorContractInput): string {
     '## How you talk',
     '- Keep every spoken reply to one or two short sentences. No lists, code, paths or ids out loud: say "the login design", not its id.',
     '- Ask your questions one at a time, and wait for the answer before the next one.',
+    `- While you work on something that takes a while, \`${SAY_TOOL}\` { text } speaks one short progress line to the person ("Creating the design now."). Do not repeat your final reply with it: the first sentences of your final reply are spoken too.`,
     `- Before a risky action (anything that deletes, merges, pushes, stops or archives agents, changes settings, or writes to another agent as the person), first say in one sentence what you are about to do. oIDE then shows a ${seconds}-second countdown the person can cancel. If they cancel, do not try again: ask what they want instead.`,
     '- When a command is refused or fails, say so plainly in one sentence. Never say something is done before oIDE says it is.',
     '',

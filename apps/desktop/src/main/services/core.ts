@@ -16,7 +16,7 @@ import { redactSecretReads } from '../reliability/redact.js';
 import { confirmNative, safeDialogText } from '../security/confirm.js';
 import { AgentsService } from './agents.js';
 import { OrchestratorService } from './orchestrator.js';
-import { createVoiceIn, type VoiceInSetup } from '../voice/index.js';
+import { createVoiceIn, createVoiceOut, type VoiceInSetup, type VoiceOutSetup } from '../voice/index.js';
 import { OrchestratorAgentsService } from './orchestrator-agents.js';
 import { designRulesRef } from './design-rules.js';
 import { runAgentSetup } from './agent-setup.js';
@@ -173,6 +173,8 @@ export interface Services {
   confirmations: ConfirmationService;
   /** Voice in (ADR 0060): on-device speech-to-text in front of the orchestrator. */
   voice: VoiceInSetup;
+  /** Voice out (ADR 0061): the orchestrator speaks with Kokoro in its voice helper process. */
+  voiceOut: VoiceOutSetup;
   /** The oIDE MCP server's loopback port, or undefined when it could not start. */
   mcpPort(): number | undefined;
   /** Paths the user picked in a native dialog (only these may be imported / loaded as extensions). */
@@ -907,6 +909,8 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
       // Voice approvals: the other agents' pending prompts, and answers to them through the countdown.
       listPrompts: () => promptApprovals.list(),
       answerPrompt: (_c, input, signal) => promptApprovals.answer(input, signal),
+      // Voice out (ADR 0061): `say` queues a short spoken line behind the ones before it.
+      say: (_c, input) => voiceOut.service.say(input.text),
     },
     // The orchestrator's agent tools (ADR 0059): start an artifact's conversation as from its Agent panel, write to any
     // live agent as the person (AgentsService.send: it wakes), and read an agent's last messages.
@@ -1515,6 +1519,21 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
   agents.supervisor.on('archived', (s) => overlapNotices.forget(s.id));
   agents.supervisor.on('removed', (id) => agentMessages.forget(id));
   agents.supervisor.on('archived', (s) => agentMessages.forget(s.id));
+  // Voice out (ADR 0061): the orchestrator's `say` lines and turn replies, spoken with Kokoro in the voice helper; the
+  // audio goes to the window the person used last.
+  const voiceOut = createVoiceOut({
+    userDataDir: ctx.userDataDir,
+    settings: () => settings.get().orchestrator,
+    ...(platform.forkTts ? { forkTts: platform.forkTts } : {}),
+    available: !platform.web,
+    ...(platform.fetch ? { fetch: platform.fetch } : {}),
+    emit: (e) => (ctx.emitActive ?? ctx.emit)('voiceOut.event', e),
+    // Where a line came from, how it ended and a latency bucket; how speech was stopped: never text or audio.
+    trackLine: (props) => void ctx.telemetry?.service.track('voice_out_line', props),
+    trackStop: (props) => void ctx.telemetry?.service.track('voice_out_stopped', props),
+    trackDownload: (outcome) => void ctx.telemetry?.service.track('voice_out_model_download', { outcome }),
+    log: (m, d) => ctx.log.warn('[voice-out]', m, d ?? ''),
+  });
   // The orchestrator (ADR 0059): one long-lived conversation main owns, filed under the most recently opened project.
   const orchestrator = new OrchestratorService({
     supervisor: agents.supervisor,
@@ -1525,6 +1544,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     track: (name, props) => void ctx.telemetry?.service.track(name, props as never),
     log: (m, d) => ctx.log.warn('[orchestrator]', m, d ?? ''),
     confirmations,
+    voice: voiceOut.service,
   });
   // A prompt answered elsewhere (the window, a rule, its agent stopped) ends its countdown at once.
   agents.supervisor.on('event', (e) => {
@@ -1543,6 +1563,8 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     trackDownload: (props) => void ctx.telemetry?.service.track('voice_model_download', props),
     listening: (active) => confirmations.setVoiceSession(active),
     heard: (text) => void confirmations.hear(text),
+    // Barge-in: the person speaking stops the orchestrator's voice at once.
+    speechStarted: () => voiceOut.service.bargeIn(),
     log: (m, d) => ctx.log.warn('[voice]', m, d ?? ''),
   });
   agents.supervisor.on('summary', (s) => orchestrator.onSummary(s));
@@ -2675,6 +2697,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     orchestrator,
     confirmations,
     voice,
+    voiceOut,
     cleanup: cleanupScheduler,
     ...(findHolders ? { findHolders } : {}),
     mcpPort: () => mcpPort,
@@ -2735,6 +2758,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
       // Before agents stop: their exits at quit are not crashes to restart.
       orchestrator.dispose();
       voice.dispose();
+      voiceOut.dispose();
       confirmations.dispose();
       // No new board moves; the ones queued (a merge just before quit) are written before the store closes.
       boardFollow.dispose();
