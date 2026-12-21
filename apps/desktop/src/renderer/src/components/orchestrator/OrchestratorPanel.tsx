@@ -105,6 +105,7 @@ export function OrchestratorPanel({ variant }: { variant: 'popover' | 'sidebar' 
     <section
       role={variant === 'popover' ? 'dialog' : 'complementary'}
       aria-label="Orchestrator"
+      data-orchestrator-ui=""
       onKeyDown={onKeyDown}
       className={cn(
         'flex flex-col min-h-0 bg-panel text-ink',

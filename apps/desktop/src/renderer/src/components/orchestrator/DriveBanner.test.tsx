@@ -1,0 +1,132 @@
+// @vitest-environment jsdom
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+const invoke = vi.fn(async (_command: string, _input?: unknown) => ({ ok: true }));
+vi.mock('../../lib/bridge', () => ({
+  oide: { invoke: (command: string, input?: unknown) => invoke(command, input), on: () => () => {} },
+  ipcErrorMessage: (e: unknown) => String(e),
+}));
+
+const { DriveBanner } = await import('./DriveBanner');
+const { useOrchestrator } = await import('../../stores/orchestrator');
+const { pulseHighlight } = await import('../../lib/drive');
+
+/** jsdom's events are not trusted; in the window only the person's own input is. */
+const trusted = () => true;
+
+beforeEach(() => {
+  invoke.mockClear();
+  useOrchestrator.setState({ drive: 'off', status: { state: 'working', voiceMode: 'local', presentation: 'drive', realtimeKeys: { 'openai-realtime': false, 'gemini-live': false } } });
+});
+afterEach(() => cleanup());
+
+function mount() {
+  render(
+    <div>
+      <button type="button">A screen button</button>
+      <div data-orchestrator-ui="">
+        <button type="button">Orchestrator panel</button>
+      </div>
+      <DriveBanner trusted={trusted} />
+    </div>,
+  );
+}
+
+const drive = (state: 'off' | 'driving' | 'paused') => act(() => useOrchestrator.getState().apply({ kind: 'drive', state }));
+
+describe('drive mode in the window', () => {
+  it('shows "The orchestrator is driving · Stop" only while it drives', () => {
+    mount();
+    expect(screen.queryByTestId('drive-banner')).toBeNull();
+    drive('driving');
+    expect(screen.getByRole('status').textContent).toContain('The orchestrator is driving');
+    expect(screen.getByRole('button', { name: 'Stop' })).toBeTruthy();
+    drive('off');
+    expect(screen.queryByTestId('drive-banner')).toBeNull();
+  });
+
+  it("the person's click, key or scroll pauses the drive; the orchestrator's own UI does not", async () => {
+    mount();
+    drive('driving');
+    fireEvent.pointerDown(screen.getByRole('button', { name: 'Orchestrator panel' }));
+    expect(invoke).not.toHaveBeenCalled();
+    fireEvent.pointerDown(screen.getByRole('button', { name: 'A screen button' }));
+    expect(invoke).toHaveBeenCalledWith('orchestrator.drive', { action: 'pause' });
+    expect(useOrchestrator.getState().drive).toBe('paused');
+    expect(screen.getByRole('status').textContent).toContain('Paused: you took over');
+    // Once paused, more input sends nothing more.
+    fireEvent.wheel(document.body);
+    fireEvent.keyDown(document.body, { key: 'a' });
+    expect(invoke).toHaveBeenCalledTimes(1);
+  });
+
+  it('a scroll or a key press pauses too', () => {
+    mount();
+    drive('driving');
+    fireEvent.wheel(document.body);
+    expect(invoke).toHaveBeenLastCalledWith('orchestrator.drive', { action: 'pause' });
+    drive('driving');
+    fireEvent.keyDown(document.body, { key: 'ArrowDown' });
+    expect(invoke).toHaveBeenCalledTimes(2);
+  });
+
+  it('Go on hands the window back; Esc twice stops the drive', () => {
+    mount();
+    drive('paused');
+    fireEvent.click(screen.getByRole('button', { name: 'Go on' }));
+    expect(invoke).toHaveBeenLastCalledWith('orchestrator.drive', { action: 'resume' });
+    drive('driving');
+    fireEvent.keyDown(document.body, { key: 'Escape' });
+    expect(invoke).toHaveBeenLastCalledWith('orchestrator.drive', { action: 'pause' });
+    fireEvent.keyDown(document.body, { key: 'Escape' });
+    expect(invoke).toHaveBeenLastCalledWith('orchestrator.drive', { action: 'stop' });
+  });
+
+  it('untrusted events (the router, a highlight) never pause it', () => {
+    render(<DriveBanner />);
+    drive('driving');
+    fireEvent.pointerDown(document.body);
+    expect(invoke).not.toHaveBeenCalled();
+  });
+
+  it('the button shows driving, then paused', () => {
+    drive('driving');
+    expect(useOrchestrator.getState().drove).toBe(true);
+    drive('paused');
+    const { status, voice, confirms, drove, drive: d } = useOrchestrator.getState();
+    expect(d).toBe('paused');
+    return import('../../stores/orchestrator').then(({ orchestratorLook }) => expect(orchestratorLook({ status, voice, confirms, drove, drive: d })).toBe('paused'));
+  });
+});
+
+describe('the highlight', () => {
+  it('pulses the card that changed, then lets it go', async () => {
+    vi.useFakeTimers();
+    try {
+      render(
+        <ul>
+          <li data-card-id="c_1">Fix header</li>
+        </ul>,
+      );
+      const found = pulseHighlight({ kind: 'card', cardId: 'c_1' }, 500);
+      await expect(found).resolves.toBe(true);
+      const card = document.querySelector('[data-card-id="c_1"]')!;
+      expect(card.hasAttribute('data-drive-pulse')).toBe(true);
+      vi.advanceTimersByTime(500);
+      expect(card.hasAttribute('data-drive-pulse')).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('a highlight event from main pulses the card on screen', async () => {
+    render(
+      <ul>
+        <li data-card-id="c_2">Fix footer</li>
+      </ul>,
+    );
+    useOrchestrator.getState().apply({ kind: 'highlight', highlight: { kind: 'card', cardId: 'c_2' }, ms: 200 });
+    expect(document.querySelector('[data-card-id="c_2"]')!.hasAttribute('data-drive-pulse')).toBe(true);
+  });
+});

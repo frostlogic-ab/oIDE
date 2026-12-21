@@ -86,6 +86,8 @@ export interface OrchestratorDeps {
    * stop cancels every countdown.
    */
   confirmations?: Pick<ConfirmationService, 'hear' | 'cancelAll'>;
+  /** Drive or background: each request from the person starts in the default mode; a turn's end ends the drive. */
+  drive?: { newRequest(): void; turnEnded(): void };
   /** Voice out: speaks turn replies, the earcon for a voice request, and stops speaking on "stop" or Esc twice. */
   voice?: Pick<VoiceOutService, 'reply' | 'ack' | 'stop' | 'prewarm'>;
   /** Wait before starting an exited CLI again (default 2 s; tests pass 0). */
@@ -120,6 +122,9 @@ export class OrchestratorService {
   private lastReply = '';
   /** The running turn answers the person or one of oIDE's notices (not its hello or restart): its reply is spoken. */
   private speakTurn = false;
+
+  /** An interrupt under way (`interruptTurn`): a second one waits for it instead of pausing again. */
+  private interrupting: Promise<void> | undefined;
 
   constructor(private readonly d: OrchestratorDeps) {}
 
@@ -180,6 +185,7 @@ export class OrchestratorService {
       if (BUSY.has(a.status)) await this.interrupt(a.id);
       return;
     }
+    this.d.drive?.newRequest();
     this.pending.push({ text: words, source });
     // Heard: a short earcon before the model answers.
     if (source === 'voice') this.d.voice?.ack();
@@ -197,13 +203,18 @@ export class OrchestratorService {
   async interruptTurn(by: 'esc' | 'button'): Promise<void> {
     this.d.voice?.stop(by);
     const a = this.current();
-    if (a && this.on && BUSY.has(a.status)) await this.interrupt(a.id);
+    // Esc twice reaches both voice out and drive mode's banner: one interrupt, not two pause/resume pairs at once.
+    if (a && this.on && BUSY.has(a.status)) {
+      this.interrupting ??= this.interrupt(a.id).finally(() => (this.interrupting = undefined));
+      await this.interrupting;
+    }
   }
 
   /** `supervisor.on('summary')`: its state, and the words that waited go out once its turn is over. */
   onSummary(s: AgentSummary): void {
     if (s.kind !== 'orchestrator' || s.id !== this.current()?.id) return;
     this.lastStatus = s.status;
+    if (!BUSY.has(s.status)) this.d.drive?.turnEnded();
     this.flush();
     this.publish();
   }
