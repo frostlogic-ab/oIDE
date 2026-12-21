@@ -105,6 +105,13 @@ export interface ArtifactAgentDeps {
     spawn(spec: AgentSpecInput): Promise<AgentSummary[]>;
     send(agentId: string, text: string): void | Promise<void>;
   };
+  /**
+   * Research (ADR 0056): `spawn` is `AgentsService.spawn(spec, { artifactAgent: true, research: true })`, the only
+   * way a research agent starts. A new conversation on a research record goes through it. Absent: refused.
+   */
+  research?: {
+    spawn(spec: AgentSpecInput): Promise<AgentSummary[]>;
+  };
   /** Repo artifacts: where projects and artifacts are on disk, and git (absent: never committable). */
   repo?: {
     projectPath(projectId: string): string | undefined;
@@ -225,7 +232,7 @@ export function assertArtifactConversationRoom(live: readonly AgentSummary[]): v
 }
 
 /** The default account for a new Claude Code start, unless the model picked for it is a custom one ("Your models"). */
-function accountOf(accountId: string | undefined, strategy: ModelStrategy): { accountId?: string } {
+export function accountOf(accountId: string | undefined, strategy: ModelStrategy): { accountId?: string } {
   return accountId && !strategy.lead.model.startsWith('custom:') ? { accountId } : {};
 }
 
@@ -252,6 +259,31 @@ export function artifactAgentStrategy(project: ModelStrategy, model: ModelSlot |
   return { ...project, lead: model };
 }
 
+/**
+ * The artifacts the first message hands an agent (`artifacts.startAgent` `context`, and the artifact chips of
+ * `artifacts.startResearch`): each looked up in the store (its title from there, not the renderer), the
+ * conversation's own artifact (`ownId`) and repeats dropped. Files and URLs are refused, and so is an artifact
+ * the agent could not read: one of another project, or a repo artifact of an untrusted project
+ * (`mcpArtifacts` `visible`), with `invalid_input`. `meta` throws `not_found` for an unknown id.
+ */
+export function startContext(
+  d: { meta(id: string): ArtifactMeta; trusted?: ((projectId: string) => boolean) | undefined },
+  ownId: string | undefined,
+  projectId: string,
+  chips: readonly ContextChip[],
+): ContextChip[] {
+  const out: ContextChip[] = [];
+  for (const c of chips) {
+    if (c.kind !== 'artifact') throw new IpcError('Attach artifacts only: give files as attachments, and links in the message.', 'invalid_input');
+    if (c.id === ownId || out.some((o) => o.kind === 'artifact' && o.id === c.id)) continue;
+    const a = d.meta(c.id);
+    if (a.projectId && a.projectId !== projectId) throw new IpcError(`${a.title} belongs to another project: attach artifacts of this project only.`, 'invalid_input');
+    if (a.location === 'repo' && a.projectId && !d.trusted?.(a.projectId)) throw new IpcError(`${a.title} is in a project you have not trusted yet: trust the project to attach it.`, 'invalid_input');
+    out.push({ kind: 'artifact', id: a.id, title: a.title });
+  }
+  return out;
+}
+
 /** A triage round's card ids: at least one, at most `TRIAGE_ROUND_MAX`, repeats dropped (order kept). */
 function triageRound(cardIds: readonly string[]): string[] {
   const round = [...new Set(cardIds)];
@@ -274,13 +306,19 @@ export class ArtifactAgentService {
     if (meta.retrieval?.status === 'retrieving') throw new IpcError(`${meta.title} is still being retrieved. Start its agent when the files are in.`, 'busy');
     const live = liveArtifactAgents(this.d.agents(), meta.id);
     assertArtifactConversationRoom(live);
+    // A research record's conversations are research agents too (ADR 0056): Claude Code, never Bypass.
+    const research = meta.research !== undefined;
+    if (research && input.provider && input.provider !== 'claude') throw new IpcError('Research runs on Claude Code.', 'invalid_input');
+    if (research && !this.d.research) throw new IpcError('Research is not available here.', 'unavailable');
     const projectId = this.projectFor(meta, input.projectId);
-    const context = this.startContext(meta, projectId, input.context ?? []);
+    const context = startContext({ meta: (id) => this.meta(id), trusted: this.d.trusted }, meta.id, projectId, input.context ?? []);
     const defaults = await this.d.defaults(projectId, input.provider);
-    const mode = input.mode ?? defaults.mode;
+    const wanted = input.mode ?? defaults.mode;
+    const mode: PermissionMode = research && wanted === 'bypassPermissions' ? 'auto' : wanted;
     const strategy = artifactAgentStrategy(defaults.strategy, input.model, input.provider, input.strategy);
     const other = input.provider && input.provider !== 'claude' ? input.provider : undefined;
-    const [agent] = await this.d.spawn({
+    const spawn = research ? this.d.research!.spawn : this.d.spawn;
+    const [agent] = await spawn({
       ...(other ? { provider: other } : {}),
       ...(other ? {} : accountOf(defaults.accountId, strategy)),
       projectId,
@@ -288,6 +326,7 @@ export class ArtifactAgentService {
       goal: input.text,
       workIn: 'artifact-folder',
       artifactId: meta.id,
+      ...(research ? { purpose: 'research' as const } : {}),
       mode,
       strategy,
       context,
@@ -299,25 +338,6 @@ export class ArtifactAgentService {
     this.d.track?.('artifact_agent_started', { kind: meta.kind, mode, alongside: countBucket(live.length) });
     if (context.length) this.d.track?.('artifacts_attached', { where: 'artifact_start', count: countBucket(context.length) });
     return agent;
-  }
-
-  /**
-   * The artifacts the first message hands the agent (`artifacts.startAgent` `context`): each looked up in
-   * the store (its title from there, not the renderer), the conversation's own artifact and repeats
-   * dropped. Files and URLs are refused, and so is an artifact the agent could not read: one of another
-   * project, or a repo artifact of an untrusted project (`mcpArtifacts` `visible`), with `invalid_input`.
-   */
-  private startContext(meta: ArtifactMeta, projectId: string, chips: readonly ContextChip[]): ContextChip[] {
-    const out: ContextChip[] = [];
-    for (const c of chips) {
-      if (c.kind !== 'artifact') throw new IpcError('Attach artifacts only: give files as attachments, and links in the message.', 'invalid_input');
-      if (c.id === meta.id || out.some((o) => o.kind === 'artifact' && o.id === c.id)) continue;
-      const a = this.meta(c.id);
-      if (a.projectId && a.projectId !== projectId) throw new IpcError(`${a.title} belongs to another project: attach artifacts of this project only.`, 'invalid_input');
-      if (a.location === 'repo' && a.projectId && !this.d.trusted?.(a.projectId)) throw new IpcError(`${a.title} is in a project you have not trusted yet: trust the project to attach it.`, 'invalid_input');
-      out.push({ kind: 'artifact', id: a.id, title: a.title });
-    }
-    return out;
   }
 
   /**

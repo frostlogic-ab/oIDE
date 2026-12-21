@@ -108,3 +108,37 @@ describe('assertSpawnTriage (AgentsService.spawn)', () => {
     expect(code(() => assertSpawnTriage(plain, { artifactAgent: true }))).toBe('ok');
   });
 });
+
+/** `purpose: 'research'` (ADR 0056): only main's research paths start a research agent. */
+describe('assertSpawnPurpose research (AgentsService.spawn)', () => {
+  const research: AgentSpecInput = { ...video, title: 'Research: SSO', goal: 'Research SSO.', artifactId: 'rec-1', purpose: 'research' };
+
+  it('refuses it from Spawn, the Agent panel, an agent and the video export service, with invalid_input', () => {
+    expect(code(() => assertSpawnPurpose(research, {}))).toBe('invalid_input');
+    expect(code(() => assertSpawnPurpose(research, { artifactAgent: true }))).toBe('invalid_input');
+    expect(code(() => assertSpawnPurpose({ ...research, workIn: 'worktree-from-main', artifactId: undefined }, {}))).toBe('invalid_input');
+    expect(code(() => assertSpawnPurpose(research, { artifactAgent: true, videoExport: true }))).toBe('invalid_input');
+  });
+
+  it("accepts it from main's research paths, as one Claude Code agent in its record's scratch folder", () => {
+    expect(code(() => assertSpawnPurpose(research, { artifactAgent: true, research: true }))).toBe('ok');
+    expect(code(() => assertSpawnPurpose({ ...research, mode: 'auto' }, { artifactAgent: true, research: true }))).toBe('ok');
+    for (const bad of [
+      { purpose: undefined },
+      { purpose: 'video-export' as const },
+      { workIn: 'worktree-from-main' as const },
+      { artifactId: undefined },
+      { provider: 'codex' as const },
+      { mode: 'bypassPermissions' as const },
+      { attempts: 2 },
+      { boardPlan: true as const },
+      { reviewOf: 'agt-builder' },
+      { startedBy: 'agt-parent' },
+      { autopilot: { boardId: 'b1', cardId: 'c1' } },
+      { schedule: { scheduleId: 's1', runId: 'r1' } },
+    ]) {
+      expect(code(() => assertSpawnPurpose({ ...research, ...bad } as AgentSpecInput, { artifactAgent: true, research: true })), JSON.stringify(bad)).toBe('invalid_input');
+    }
+    expect(code(() => assertSpawnPurpose(research, { research: true }))).toBe('invalid_input');
+  });
+});
