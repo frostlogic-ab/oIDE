@@ -3,6 +3,7 @@ import { AppFrame } from './components/frame/AppFrame';
 import { TelemetryConsent } from './components/TelemetryConsent';
 import { WhatsNew } from './components/WhatsNew';
 import { NewProjectDialog } from './components/NewProjectDialog';
+import { ResearchDialogHost } from './screens/Artifacts/Research/ResearchDialog';
 import { ShortcutsOverlay } from './components/ShortcutsOverlay';
 import { DivergedDialog } from './screens/SourceControl/DivergedDialog';
 import { startStores } from './lib/boot';
@@ -36,6 +37,7 @@ export function App() {
       <TelemetryConsent />
       <WhatsNew />
       <NewProjectDialog />
+      <ResearchDialogHost />
       <ShortcutsOverlay />
       <DivergedDialog />
       <ApprovalPillHost />

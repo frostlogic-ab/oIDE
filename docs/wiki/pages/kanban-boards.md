@@ -356,11 +356,13 @@ criteria, and [Autopilot](autopilot.md) orders by Priority and Blocked by.
 - **Plan with an agent or the Agent panel**: both talk to an agent about the board, but Plan is for whole
   features, fixes and improvements (the planning brief, read-only project access, cards only into the
   plan column), and the Agent panel's chat is for small changes to the board itself. So a board's Agent
-  panel with no conversation (also with **New conversation** chosen) says so in two paragraphs:
+  panel with no conversation (also with **New conversation** chosen) says so in its paragraphs:
   "Planning a new feature, fix or improvement? Use **Plan with an agent…**: it reads the project and adds
   cards to <plan column> with acceptance criteria, priority, effort and blockers." with its own **Plan
   with an agent…** button (28px, opens the same dialog; `AgentPanel`'s `onPlan`, given by
-  `BoardViewer`), then "For small changes to this board (add, edit, sort or close cards, or change the
+  `BoardViewer`), then "Not sure yet what to build? **Research with an agent…** studies the question first and
+  keeps what it finds in a record, not in cards." (a link-styled button, `onResearch`: the same dialog as the
+  header's Research…), then "For small changes to this board (add, edit, sort or close cards, or change the
   columns and properties), type below." The column is `boardPlanColumn`, else "the first column". Where
   Plan can't run (no project, no plan column, the dialog's own checks) the button stays, disabled, its
   `title` saying why; the chat still works. The board composer's placeholder is "A small change to this
@@ -425,6 +427,12 @@ criteria, and [Autopilot](autopilot.md) orders by Priority and Blocked by.
   roles and sources unchanged, every card it did not add unchanged, its own still in the plan column. Once
   a person moves one of its cards out of the plan column (approves it), the card is theirs. A refused
   batch writes nothing. The board's other artifact agents keep their usual rights.
+- **Research… on a board**: a question that comes before the plan (should we, which option, what do others do)
+  goes to **Research…**, beside Plan with an agent… in the header (the `research` icon; icon only below 900px, its
+  label its name and tooltip) and in the Agent panel's intro. It opens [Research with an agent…](research.md#the-dialog-research-with-an-agent)
+  with the board as `from` and the board's project (`source` `board_header` or `board_panel`). The research agent
+  writes a research record, filed beside the board, never cards: the board does not change until the person asks
+  the research for cards ([research › Hand-over](research.md#hand-over)).
 - After planning, the person reads the cards in Proposed, edits them, and approves the ones they want by
   moving them into the queue ([Approval by a person](#approval-by-a-person)). The planning conversation
   stays a tab in the board's Agent panel (messages to it keep the same limits) until the person ends it
