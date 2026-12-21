@@ -1999,10 +1999,52 @@ export const ChecksNoticeMessage = z.object({
 export type ChecksNoticeMessage = z.infer<typeof ChecksNoticeMessage>;
 
 /**
- * Short notes oIDE delivers itself (Focus shows each as one small oIDE line): an overlap heads-up, a landed
- * notice, a changed checks list or a peer's note. Built in main only: `agents.send` refuses them.
+ * What the orchestrator hears (ADR 0059, wiki orchestrator.md › What the orchestrator hears): an agent ended its turn
+ * (`finished`, with how) or failed; Needs you (`needs-permission`, `question` from AskUserQuestion, `auto-blocked`:
+ * Auto mode stopped it); the gate's verdicts (`verified`, `sent-back` to the builder, `gate-failed` over to a person,
+ * `needs-person`); `merged`; `main-ci-failing` (a workflow on main turned red).
  */
-export const OideNoticeMessage = z.discriminatedUnion('notice', [OverlapNoticeMessage, LandedNoticeMessage, ChecksNoticeMessage, PeerMessageNotice]);
+export const HeardEventKind = z.enum(['finished', 'failed', 'needs-permission', 'question', 'auto-blocked', 'verified', 'sent-back', 'gate-failed', 'needs-person', 'merged', 'main-ci-failing']);
+export type HeardEventKind = z.infer<typeof HeardEventKind>;
+
+/** The Needs you kinds: they go to the orchestrator at once, never batched behind the others. */
+export const HEARD_NEEDS_YOU: ReadonlySet<HeardEventKind> = new Set(['needs-permission', 'question', 'auto-blocked']);
+
+/** Bounds of an event notice: events per notice (the newest are kept), and the length of one event's detail. */
+export const HEARD_NOTICE_LIMITS = { events: 20, detail: 300 } as const;
+
+export const HeardEvent = z.object({
+  kind: HeardEventKind,
+  /** When it happened (ms since epoch). */
+  at: z.number(),
+  /** The agent it is about (not for `main-ci-failing`): its id (for `agent_read`) and title. */
+  agent: z.object({ agentId: Id, title: z.string().min(1).max(500) }).optional(),
+  /** The project's name. */
+  project: z.string().min(1).max(200).optional(),
+  /** `finished` only: how the turn ended. */
+  ended: z.enum(['ready-for-review', 'has-question', 'done']).optional(),
+  /** A short detail: the permission or question asked, the error, the gate's reason, the red workflow. Data. */
+  detail: z.string().max(HEARD_NOTICE_LIMITS.detail).optional(),
+});
+export type HeardEvent = z.infer<typeof HeardEvent>;
+
+/**
+ * `event`: what happened in oIDE that the orchestrator may want to tell the person, batched (main's
+ * OrchestratorHeardService). Sent to the orchestrator only; it decides whether any of it is worth saying aloud.
+ */
+export const HeardEventsNotice = z.object({
+  kind: z.literal('oide-notice'),
+  notice: z.literal('event'),
+  events: z.array(HeardEvent).min(1).max(HEARD_NOTICE_LIMITS.events),
+});
+export type HeardEventsNotice = z.infer<typeof HeardEventsNotice>;
+
+/**
+ * Short notes oIDE delivers itself (Focus shows each as one small oIDE line): an overlap heads-up, a landed
+ * notice, a changed checks list, a peer's note or (to the orchestrator) what happened. Built in main only:
+ * `agents.send` refuses them.
+ */
+export const OideNoticeMessage = z.discriminatedUnion('notice', [OverlapNoticeMessage, LandedNoticeMessage, ChecksNoticeMessage, PeerMessageNotice, HeardEventsNotice]);
 export type OideNoticeMessage = z.infer<typeof OideNoticeMessage>;
 
 /** At most this many artifacts ride on one `artifact` message (Focus and the artifact agent chat). */
