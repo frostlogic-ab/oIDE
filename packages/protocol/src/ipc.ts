@@ -12,6 +12,7 @@ import { ARTIFACT_FOLDER_LIMITS, ArtifactFiledVia, ArtifactFolder, ArtifactFolde
 import { BOARD_LIMITS, BoardOps, KanbanBoard } from './board.js';
 import { BOARD_PLAN_LIMITS, BoardPlanDesignSince, BoardPlanSource, DesignPlanned } from './board-plan.js';
 import { CARD_IMAGE_LIMITS, CardImageUpload } from './board-images.js';
+import { RESEARCH_LIMITS, ResearchDepth, ResearchSource } from './research.js';
 import { DesignShot, EVIDENCE_LIMITS, EvidenceId, EvidenceImage, ReviewDesign } from './evidence.js';
 import { AutopilotStatus, MainCheckOutcome } from './autopilot.js';
 import { ReadyWorktrees } from './ready-worktrees.js';
@@ -1352,6 +1353,37 @@ export const Commands = {
    * `artifacts.planBoard` starts with the design in its context.
    */
   'artifacts.designPlanned': cmd(z.object({ id: Id }), DesignPlanned.nullable()),
+  /**
+   * Research (ADR 0056, wiki research.md): creates a research record (a doc marked `ArtifactMeta.research`,
+   * version 1 `researchSkeleton(question)`, titled `title` or `researchTitle(question)`) in `location` and
+   * `folderId`, and starts its research agent (`AgentSpec.purpose: 'research'`, Claude Code only, in `mode`
+   * or the project's default capped at Auto, never Bypass) with `researchBrief` as its first message.
+   * It reads the project `projectId` read-only, the web through the user's own CLI and subagents' reports,
+   * and writes only its record. `from`: the artifact the research was started on (a board, for example).
+   * `context`: artifacts, files of the project and links (at most `RESEARCH_LIMITS.context`); main checks
+   * each as for `artifacts.planBoard`. `attachments`: as for `artifacts.startAgent`. `depth`: `thorough`
+   * (the default) or `quick`. `source`: where it was started, for telemetry only. The agent is one of the
+   * record's conversations and takes no Max running slot (ADR 0017 amendment 2026-12-07).
+   */
+  'artifacts.startResearch': cmd(
+    z
+      .object({
+        projectId: Id,
+        question: z.string().trim().min(1).max(RESEARCH_LIMITS.question),
+        title: z.string().trim().min(1).max(200).optional(),
+        location: z.enum(['repo', 'app-data']).default('app-data'),
+        folderId: Id.optional(),
+        from: Id.optional(),
+        context: z.array(ContextChip).max(RESEARCH_LIMITS.context, `At most ${RESEARCH_LIMITS.context} artifacts, files or links`).default([]),
+        attachments: MessageAttachments.optional(),
+        mode: PermissionMode.exclude(['bypassPermissions'], 'A research agent reads web pages: it never runs in Bypass.').optional(),
+        model: ModelSlot.optional(),
+        depth: ResearchDepth.default('thorough'),
+        source: ResearchSource,
+      })
+      .strict(),
+    z.object({ meta: ArtifactMeta, agent: AgentSummary }),
+  ),
   /**
    * A repo artifact's folder in its project's git checkout: whether it can be committed and how many
    * uncommitted files it has. App-data artifacts are never in a repository (`committable: false`).
