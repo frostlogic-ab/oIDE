@@ -6,6 +6,7 @@ import type {
   RealtimeFallbackReason,
   RealtimeVoiceEvent,
   VoiceEvent,
+  VoiceModelDownloadSource,
   VoiceOutEvent,
   VoiceOutStopReason,
   VoiceStatus,
@@ -28,6 +29,7 @@ export { RealtimeVoiceService } from './realtime/realtime-voice.js';
 export { utilityProcessSttHelper, type ForkSttHelper } from './stt-engine.js';
 export { utilityProcessTtsHelper, type ForkTtsHelper } from './tts-engine.js';
 export { VoiceOutService } from './voice-out.js';
+export { VoiceSetupService } from './voice-setup.js';
 
 /**
  * Voice in, put together for main (ADR 0060, wiki voice-in.md): the model store under `<userData>/voice/stt`, the
@@ -54,7 +56,7 @@ export interface VoiceInSetupDeps {
   send(text: string): Promise<void>;
   emit(e: VoiceEvent): void;
   track?(name: 'voice_utterance', props: { trigger: string; outcome: VoiceOutcome; early: boolean; latency: LatencyBucket }): void;
-  trackDownload?(props: { model: OrchestratorSettings['sttModel']; outcome: DownloadOutcome }): void;
+  trackDownload?(props: { model: OrchestratorSettings['sttModel']; outcome: DownloadOutcome; source: VoiceModelDownloadSource }): void;
   listening?(active: boolean): void;
   heard?(text: string): void;
   /** Speech started in a voice session: voice out's barge-in. */
@@ -145,7 +147,7 @@ export interface VoiceOutSetupDeps {
   emit(e: VoiceOutEvent): void;
   trackLine?(props: { source: VoiceOutSource; outcome: VoiceOutLineOutcome; latency: LatencyBucket }): void;
   trackStop?(props: { by: VoiceOutStopReason }): void;
-  trackDownload?(outcome: TtsDownloadOutcome): void;
+  trackDownload?(outcome: TtsDownloadOutcome, source: VoiceModelDownloadSource): void;
   log?(message: string, detail?: unknown): void;
   /** A cloud realtime voice mode: hand a `say` line to the cloud voice (true when it took it). */
   relay?(text: string): boolean;
@@ -168,7 +170,7 @@ export function createVoiceOut(d: VoiceOutSetupDeps): VoiceOutSetup {
   };
   const service = new VoiceOutService({
     settings: d.settings,
-    model: { isInstalled: () => models.isInstalled(), paths: () => models.paths(), status: () => models.status() },
+    model: { isInstalled: () => models.isInstalled(), paths: () => models.paths(), status: () => models.status(), downloading: () => models.downloading() },
     synthesizer,
     emit: d.emit,
     available: () => d.available,

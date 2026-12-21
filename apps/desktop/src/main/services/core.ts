@@ -16,7 +16,7 @@ import { redactSecretReads } from '../reliability/redact.js';
 import { confirmNative, safeDialogText } from '../security/confirm.js';
 import { AgentsService } from './agents.js';
 import { OrchestratorService } from './orchestrator.js';
-import { createVoiceIn, createVoiceOut, type VoiceInSetup, type VoiceOutSetup } from '../voice/index.js';
+import { createVoiceIn, createVoiceOut, VoiceSetupService, type VoiceInSetup, type VoiceOutSetup } from '../voice/index.js';
 import { OrchestratorAgentsService } from './orchestrator-agents.js';
 import { OrchestratorCommandsService } from './orchestrator-commands.js';
 import { OrchestratorDriveService } from './orchestrator-drive.js';
@@ -183,6 +183,8 @@ export interface Services {
   voice: VoiceInSetup;
   /** Voice out (ADR 0061): the orchestrator speaks with Kokoro in its voice helper process. */
   voiceOut: VoiceOutSetup;
+  /** Voice setup: one offer that downloads both on-device models (wiki voice-in.md › Setting up voice). */
+  voiceSetup: VoiceSetupService;
   /** The oIDE MCP server's loopback port, or undefined when it could not start. */
   mcpPort(): number | undefined;
   /** Paths the user picked in a native dialog (only these may be imported / loaded as extensions). */
@@ -1617,6 +1619,8 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
   // The cloud realtime voice (set once voice in is made, below): while it is connected it says the orchestrator's
   // replies and `say` lines in its own words, so local voice stays quiet.
   const realtimeVoice: { current?: VoiceInSetup['realtime'] } = {};
+  // Voice setup (made once both voice services are, below): each model status change moves its one progress line.
+  const voiceSetupLate: { current?: VoiceSetupService } = {};
   // Voice out (ADR 0061): the orchestrator's `say` lines and turn replies, spoken with Kokoro in the voice helper; the
   // audio goes to the window the person used last.
   const voiceOut = createVoiceOut({
@@ -1625,11 +1629,14 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     ...(platform.forkTts ? { forkTts: platform.forkTts } : {}),
     available: !platform.web,
     ...(platform.fetch ? { fetch: platform.fetch } : {}),
-    emit: (e) => (ctx.emitActive ?? ctx.emit)('voiceOut.event', e),
+    emit: (e) => {
+      (ctx.emitActive ?? ctx.emit)('voiceOut.event', e);
+      if (e.kind === 'model') voiceSetupLate.current?.modelChanged();
+    },
     // Where a line came from, how it ended and a latency bucket; how speech was stopped: never text or audio.
     trackLine: (props) => void ctx.telemetry?.service.track('voice_out_line', props),
     trackStop: (props) => void ctx.telemetry?.service.track('voice_out_stopped', props),
-    trackDownload: (outcome) => void ctx.telemetry?.service.track('voice_out_model_download', { outcome }),
+    trackDownload: (outcome, source) => void ctx.telemetry?.service.track('voice_out_model_download', { outcome, source }),
     log: (m, d) => ctx.log.warn('[voice-out]', m, d ?? ''),
     relay: (text) => realtimeVoice.current?.relay(text) ?? false,
   });
@@ -1661,7 +1668,10 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     available: !platform.web,
     ...(platform.fetch ? { fetch: platform.fetch } : {}),
     send: (text) => orchestrator.send(text, 'voice'),
-    emit: (e) => ctx.emit('voice.event', e),
+    emit: (e) => {
+      ctx.emit('voice.event', e);
+      if (e.kind === 'model') voiceSetupLate.current?.modelChanged();
+    },
     track: (name, props) => void ctx.telemetry?.service.track(name, props as never),
     trackDownload: (props) => void ctx.telemetry?.service.track('voice_model_download', props),
     listening: (active) => confirmations.setVoiceSession(active),
@@ -1677,6 +1687,19 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     trackFallback: (props) => void ctx.telemetry?.service.track('orchestrator_realtime_fallback', props),
   });
   realtimeVoice.current = voice.realtime;
+  // Voice setup: turning the orchestrator on offers both models at once; Set up downloads them one after the other.
+  const voiceSetup = new VoiceSetupService({
+    settings: () => settings.get().orchestrator,
+    available: !platform.web,
+    stt: voice.models,
+    tts: voiceOut.models,
+    emit: (e) => ctx.emit('voiceSetup.event', e),
+    prewarm: async () => void (await Promise.all([voice.service.prewarm(), voiceOut.service.prewarm()])),
+    // "Voice is ready" aloud when replies are spoken, unless a reply held for the voice is already being said.
+    announce: (text) => void (voiceOut.service.speaking ? undefined : voiceOut.service.reply(text).catch(() => undefined)),
+    log: (m, d) => ctx.log.warn('[voice-setup]', m, d ?? ''),
+  });
+  voiceSetupLate.current = voiceSetup;
   agents.supervisor.on('summary', (s) => orchestrator.onSummary(s));
   agents.supervisor.on('event', (e) => orchestrator.onEvent(e));
   agents.supervisor.on('removed', (id) => orchestrator.forget(id));
@@ -2834,6 +2857,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     drive,
     voice,
     voiceOut,
+    voiceSetup,
     cleanup: cleanupScheduler,
     ...(findHolders ? { findHolders } : {}),
     mcpPort: () => mcpPort,
@@ -2893,6 +2917,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
       landedNotices.dispose();
       // Before agents stop: their exits at quit are not crashes to restart.
       orchestrator.dispose();
+      voiceSetup.dispose();
       voice.dispose();
       orchestratorHeard.dispose();
       voiceOut.dispose();

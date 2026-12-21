@@ -4,7 +4,7 @@ import { mkdir, rename, rm, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
-import { STT_MODELS, sttModelFileUrl, type OrchestratorSttModel, type SttModelInfo, type VoiceModelStatus } from '@oide/protocol';
+import { STT_MODELS, sttModelFileUrl, type OrchestratorSttModel, type SttModelInfo, type VoiceModelDownloadSource, type VoiceModelStatus } from '@oide/protocol';
 import type { SttModelPaths } from './sherpa.js';
 
 /**
@@ -22,7 +22,7 @@ export interface SttModelStoreDeps {
   fetch?: typeof fetch;
   /** A model's status changed (download progress, installed, failed). */
   emit(status: VoiceModelStatus): void;
-  track?(props: { model: OrchestratorSttModel; outcome: DownloadOutcome }): void;
+  track?(props: { model: OrchestratorSttModel; outcome: DownloadOutcome; source: VoiceModelDownloadSource }): void;
   /** Progress events at most this often (default 250 ms). */
   progressMs?: number;
   now?(): number;
@@ -30,6 +30,7 @@ export interface SttModelStoreDeps {
 
 interface Running {
   model: OrchestratorSttModel;
+  source: VoiceModelDownloadSource;
   received: number;
   abort: AbortController;
   done: Promise<void>;
@@ -74,20 +75,37 @@ export class SttModelStore {
     };
   }
 
-  /** Download the model (one download at a time; a second call for the same model waits for the first). */
-  download(id: OrchestratorSttModel): Promise<void> {
+  /**
+   * Download the model (one download at a time; a second call for the same model waits for the first). `source`: where
+   * the click came from (telemetry).
+   */
+  download(id: OrchestratorSttModel, source: VoiceModelDownloadSource = 'prompt'): Promise<void> {
     if (this.running?.model === id) return this.running.done;
     if (this.running) this.cancel();
-    const r: Running = { model: id, received: 0, abort: new AbortController(), done: Promise.resolve() };
+    const r: Running = { model: id, source, received: 0, abort: new AbortController(), done: Promise.resolve() };
     this.running = r;
     this.errors.delete(id);
     r.done = this.run(r);
     return r.done;
   }
 
+  /** The download of this model under way, if any: it settles when the model is installed (or the download ends). */
+  downloading(id: OrchestratorSttModel): Promise<void> | undefined {
+    return this.running?.model === id ? this.running.done : undefined;
+  }
+
   /** Stop the download under way; its partial files are removed. */
   cancel(): void {
     this.running?.abort.abort();
+  }
+
+  /** Delete the model's files from this computer (Settings › Orchestrator › Remove). Refused while it downloads. */
+  async remove(id: OrchestratorSttModel): Promise<void> {
+    if (this.running?.model === id) throw new Error('The speech model is downloading; cancel the download first.');
+    this.installed.delete(id);
+    this.errors.delete(id);
+    await rm(join(this.d.dir, id), { recursive: true, force: true });
+    await this.emitStatus(id);
   }
 
   private async run(r: Running): Promise<void> {
@@ -114,7 +132,7 @@ export class SttModelStore {
       if (outcome === 'failed') throw err;
     } finally {
       if (this.running === r) this.running = undefined;
-      this.d.track?.({ model: r.model, outcome });
+      this.d.track?.({ model: r.model, outcome, source: r.source });
       await this.emitStatus(r.model);
     }
   }

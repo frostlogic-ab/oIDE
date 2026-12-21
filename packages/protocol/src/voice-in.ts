@@ -156,6 +156,11 @@ export const VoiceEvent = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('speech'), speaking: z.boolean() }),
   z.object({ kind: z.literal('model'), status: VoiceModelStatus }),
   /**
+   * The utterance was kept while the speech model downloads (voice setup): it is transcribed and sent once the model
+   * is ready, with no second press.
+   */
+  z.object({ kind: z.literal('waiting'), sessionId: SessionId }),
+  /**
    * The session ended on main's side: close the microphone. `ended`: it is over (a toggled utterance was sent at a
    * pause, nothing was said in time, the engine failed, or the window closed it). `replaced`: another session (maybe
    * in another window) took the one microphone slot; the window must not reopen its wake word session on its own.

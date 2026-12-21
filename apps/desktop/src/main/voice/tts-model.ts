@@ -1,6 +1,6 @@
 import { mkdir, rm, stat } from 'node:fs/promises';
 import { join } from 'node:path';
-import { KOKORO_MODEL, kokoroFileUrl, type KokoroModelFile, type VoiceOutModelStatus } from '@oide/protocol';
+import { KOKORO_MODEL, kokoroFileUrl, type KokoroModelFile, type VoiceModelDownloadSource, type VoiceOutModelStatus } from '@oide/protocol';
 import { fetchPinnedFile } from './stt-models.js';
 import type { KokoroPaths } from './kokoro.js';
 
@@ -17,13 +17,20 @@ export interface TtsModelStoreDeps {
   dir: string;
   fetch?: typeof fetch;
   emit(status: VoiceOutModelStatus): void;
-  track?(outcome: TtsDownloadOutcome): void;
+  track?(outcome: TtsDownloadOutcome, source: VoiceModelDownloadSource): void;
   progressMs?: number;
   now?(): number;
 }
 
+interface Running {
+  source: VoiceModelDownloadSource;
+  received: number;
+  abort: AbortController;
+  done: Promise<void>;
+}
+
 export class TtsModelStore {
-  private running: { received: number; abort: AbortController; done: Promise<void> } | undefined;
+  private running: Running | undefined;
   private installed = false;
   private error: string | undefined;
 
@@ -70,21 +77,35 @@ export class TtsModelStore {
     };
   }
 
-  /** Download it (a second call while one runs waits for the first). */
-  download(): Promise<void> {
+  /** Download it (a second call while one runs waits for the first). `source`: where the click came from (telemetry). */
+  download(source: VoiceModelDownloadSource = 'prompt'): Promise<void> {
     if (this.running) return this.running.done;
-    const r = { received: 0, abort: new AbortController(), done: Promise.resolve() };
+    const r: Running = { source, received: 0, abort: new AbortController(), done: Promise.resolve() };
     this.running = r;
     this.error = undefined;
     r.done = this.run(r);
     return r.done;
   }
 
+  /** The download under way, if any: it settles when the model is installed (or the download ends). */
+  downloading(): Promise<void> | undefined {
+    return this.running?.done;
+  }
+
   cancel(): void {
     this.running?.abort.abort();
   }
 
-  private async run(r: { received: number; abort: AbortController }): Promise<void> {
+  /** Delete the model's files from this computer (Settings › Orchestrator › Remove). Refused while it downloads. */
+  async remove(): Promise<void> {
+    if (this.running) throw new Error('The voice model is downloading; cancel the download first.');
+    this.installed = false;
+    this.error = undefined;
+    await rm(this.folder, { recursive: true, force: true });
+    await this.emitStatus();
+  }
+
+  private async run(r: Running): Promise<void> {
     let outcome: TtsDownloadOutcome = 'done';
     const now = () => this.d.now?.() ?? Date.now();
     try {
@@ -115,7 +136,7 @@ export class TtsModelStore {
       if (outcome === 'failed') throw err;
     } finally {
       this.running = undefined;
-      this.d.track?.(outcome);
+      this.d.track?.(outcome, r.source);
       await this.emitStatus();
     }
   }
