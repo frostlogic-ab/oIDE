@@ -170,7 +170,7 @@ export class VoiceInController {
     }
     if (e.type === 'keyup' && this.pressedAt !== undefined) {
       // Up on the key itself or on one of its modifiers ends the hold.
-      const k = keyCombo({ ...e, ctrlKey: false, altKey: false, shiftKey: false, metaKey: false });
+      const k = keyCombo({ type: e.type, key: e.key, ctrlKey: false, altKey: false, shiftKey: false, metaKey: false });
       if (k === key || ['Control', 'Alt', 'Shift', 'Meta'].includes(e.key)) {
         this.push(false);
         return k === key;
@@ -365,9 +365,20 @@ export class VoiceInController {
   }
 }
 
-/** The keymap's combo of a key event ("Ctrl+Space"). */
+/**
+ * The keymap's combo of a key event ("Ctrl+Space"). Fields are copied one by one: on a real KeyboardEvent they are
+ * prototype getters, which an object spread would drop.
+ */
 function keyCombo(e: VoiceKeyEvent): string {
-  return comboFromEvent({ ...e, target: null, preventDefault: () => undefined });
+  return comboFromEvent({
+    key: e.key,
+    ctrlKey: e.ctrlKey,
+    altKey: e.altKey,
+    shiftKey: e.shiftKey,
+    metaKey: e.metaKey,
+    target: null,
+    preventDefault: () => undefined,
+  });
 }
 
 /** A readable line for a microphone that would not open. */

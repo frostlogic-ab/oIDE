@@ -146,7 +146,9 @@ Event `voice.event`: `state` (idle, spotting, listening, transcribing), `partial
   With `OIDE_STT_MODEL_DIR` pointing at a folder with `<size>-encoder.int8.onnx`, `<size>-decoder.int8.onnx` and
   `<size>-tokens.txt`, it also runs the real engine on the fixture (skipped otherwise: tests never download).
 - `renderer/src/lib/voice/voiceIn.test.ts`: push-to-talk start and stop, tap, Esc, the global toggle, and the wake
-  word off never opening the microphone between pushes (on: one stream for both).
+  word off never opening the microphone between pushes (on: one stream for both). `voiceIn.keyboard.test.ts` (jsdom)
+  drives the same keys with real `KeyboardEvent`s: their key and modifier fields are prototype getters, so the
+  controller copies them one by one; spreading the event drops them (the shortcut threw on every key).
 - `stt-engine.test.ts`: a helper crash fails what was pending and the next request starts a new helper and reloads
   the model; the idle stop; nothing after dispose.
 - The always-run fixture test checks the engine gets the fixture's speech sample for sample (the transcriber is
