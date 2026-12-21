@@ -194,6 +194,17 @@ describe('VoiceInController: push-to-talk', () => {
     expect(useVoiceIn.getState().needsModel).toBe(true);
   });
 
+  it('with a cloud realtime voice, a press needs no local model: the session opens and main streams it to the provider', async () => {
+    const h = setup({ installed: false, settings: { voiceMode: 'openai-realtime' } });
+    h.c.connect();
+    await h.flush();
+    h.c.push(true);
+    await h.flush();
+    expect(h.openMicrophone).toHaveBeenCalledTimes(1);
+    expect(h.sent('voice.open')).toEqual([{ command: 'voice.open', input: { trigger: 'push' } }]);
+    expect(useVoiceIn.getState().needsModel).toBe(false);
+  });
+
   it("the global shortcut's toggle starts and stops it", async () => {
     const h = setup();
     h.c.connect();

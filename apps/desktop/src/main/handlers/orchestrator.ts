@@ -41,6 +41,8 @@ export function registerOrchestratorHandlers(router: IpcRouter, s: Services, _ct
         throw new IpcError('Secure storage (the OS keychain) is not available, so oIDE cannot save the key.', 'unavailable');
       }
     }
+    // A new (or removed) key is tried again at the next voice session, after a fallback for the old one.
+    s.voice?.realtime.keyChanged(provider);
     return o.status();
   });
 }

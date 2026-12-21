@@ -1,9 +1,10 @@
 import { z } from 'zod';
 import { AgentProvider } from '../../agent.js';
-import { OrchestratorAgentTool, OrchestratorConfirmFor, OrchestratorConfirmOutcome, OrchestratorPresentation, OrchestratorSource, OrchestratorVoiceMode } from '../../orchestrator.js';
+import { OrchestratorAgentTool, OrchestratorConfirmFor, OrchestratorConfirmOutcome, OrchestratorPresentation, OrchestratorRealtimeProvider, OrchestratorSource, OrchestratorVoiceMode } from '../../orchestrator.js';
 import { CountBucket } from '../buckets.js';
 import { def } from '../define.js';
 import { UiOpenOutcome, UiOpenTargetValue } from '../../ui-open.js';
+import { RealtimeFallbackReason } from '../../realtime-voice.js';
 
 /**
  * The shape of an IPC command name (`agents.spawn`, `artifacts.exportVideo`): an identifier, never free text. Main
@@ -63,5 +64,17 @@ export const ORCHESTRATOR_EVENTS = {
     question:
       "Do people use the orchestrator's top bar button: open its panel, pin it as a sidebar, stop a turn from it, follow an action line to what it touched, or hold it to talk? One per action; never the transcript, the request or what the line links to.",
     props: z.object({ action: z.enum(['open', 'pin', 'unpin', 'stop', 'link', 'push-to-talk']) }),
+  }),
+  orchestrator_voice_mode: def({
+    from: 'main',
+    question:
+      'Do people talk to the orchestrator with local voice or a cloud realtime voice (OpenAI Realtime, Gemini Live)? Once per app run when a voice session opens, and again when the mode in use changes (a fallback counts as local). Never audio, a transcript or the key.',
+    props: z.object({ mode: OrchestratorVoiceMode }),
+  }),
+  orchestrator_realtime_fallback: def({
+    from: 'main',
+    question:
+      'How often does the cloud realtime voice give way to local voice, and why (no key, the key refused, the provider unreachable, the connection dropped), so the setup help covers it? One per fallback. Never audio, a transcript, an error text or the key.',
+    props: z.object({ provider: OrchestratorRealtimeProvider, reason: RealtimeFallbackReason }),
   }),
 } as const;

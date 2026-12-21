@@ -5,7 +5,9 @@ import {
   pcm16ToFloat,
   VOICE_SAMPLE_RATE,
   VOICE_UTTERANCE_MAX_MS,
+  type OrchestratorRealtimeProvider,
   type OrchestratorSettings,
+  type OrchestratorVoiceMode,
   type VoiceEvent,
   type VoiceState,
   type VoiceTrigger,
@@ -13,6 +15,7 @@ import {
 import { IpcError } from '../ipc/router.js';
 import type { SttModelPaths, Transcriber } from './sherpa.js';
 import { EnergyVad } from './vad.js';
+import type { RealtimeLink } from './realtime/realtime-voice.js';
 
 /**
  * Voice in (ADR 0060, wiki voice-in.md): main's side of the person talking to the orchestrator. The renderer opens a
@@ -27,6 +30,11 @@ import { EnergyVad } from './vad.js';
  *   unless it starts with it. After the wake word it listens until a pause, sends, and goes back to waiting.
  * - `startOnPartial`: at the first short quiet, an utterance whose text reads as a complete request is sent at once,
  *   before the pause that would end it.
+ *
+ * With a cloud realtime voice (Settings › Orchestrator, ADR 0059 Decision 10, wiki realtime-voice.md), a push or a tap
+ * streams the microphone to the provider instead (`RealtimeVoiceService`), and the wake word is still spotted here, on
+ * the device: only what follows it goes to the provider. Pauses are still found here. When the provider is not
+ * available, the session carries on with local speech-to-text, starting with the audio the provider never got.
  */
 
 /** Quiet that ends a `toggle` or `wake` utterance. */
@@ -77,6 +85,15 @@ export interface VoiceInDeps {
   heard?(text: string): void;
   /** False in web mode: every session is refused. */
   available?(): boolean;
+  /** The cloud realtime voice (`RealtimeVoiceService`): absent or `provider()` undefined means local voice. */
+  realtime?: {
+    provider(): OrchestratorRealtimeProvider | undefined;
+    open(sessionId: string, link: RealtimeLink, initial?: Float32Array[]): void;
+    audio(sessionId: string, samples: Float32Array): void;
+    close(sessionId: string, cancel: boolean): void;
+  };
+  /** The voice mode a session uses, when it differs from the last one (`orchestrator_voice_mode`). */
+  trackMode?(mode: OrchestratorVoiceMode): void;
   now?(): number;
 }
 
@@ -105,12 +122,17 @@ class Session {
   listenSince = 0;
   closing = false;
   closed = false;
-  engine: Promise<Transcriber>;
+  /** The local speech engine; none while a cloud session has not fallen back. */
+  engine: Promise<Transcriber> | undefined;
+  /** The provider this utterance streams to (cloud realtime voice), if any. */
+  cloud: OrchestratorRealtimeProvider | undefined;
+  /** The cloud utterance ended here; waiting for the provider to take it (or to fall back). */
+  cloudEnding = false;
 
   constructor(
     readonly id: string,
     public trigger: VoiceTrigger,
-    engine: Promise<Transcriber>,
+    engine: Promise<Transcriber> | undefined,
   ) {
     this.phase = trigger === 'wake' ? 'spotting' : 'listening';
     this.engine = engine;
@@ -158,6 +180,7 @@ export class VoiceInService {
   /** One decode at a time: the helper process decodes in order. */
   private queue: Promise<unknown> = Promise.resolve();
   private busy = false;
+  private trackedMode: OrchestratorVoiceMode | undefined;
 
   constructor(private readonly d: VoiceInDeps) {}
 
@@ -165,16 +188,16 @@ export class VoiceInService {
   async open(trigger: VoiceTrigger): Promise<{ sessionId: string }> {
     if (this.d.available && !this.d.available()) throw new IpcError('Voice needs the desktop app.', 'unavailable');
     const o = this.d.settings();
-    if (o.voiceMode !== 'local') throw new IpcError('Cloud realtime voice is not available in this version of oIDE yet.', 'unavailable');
-    if (!(await this.d.model.isInstalled(o.sttModel))) throw new IpcError('Download the speech model first.', 'needs_model');
+    // A push or a tap talks to the cloud voice when one is chosen and available; the wake word is spotted locally.
+    const cloud = trigger === 'wake' ? undefined : this.d.realtime?.provider();
+    if (!cloud && !(await this.d.model.isInstalled(o.sttModel))) throw new IpcError('Download the speech model first.', 'needs_model');
     for (const s of [...this.sessions.values()]) this.drop(s, 'replaced');
-    const engine = this.d.transcriber(this.d.model.paths(o.sttModel));
-    // A failed load is reported once, when the session first needs the engine.
-    engine.catch(() => undefined);
-    const s = new Session(`v${(this.nextId++).toString(36)}`, trigger, engine);
+    const s = new Session(`v${(this.nextId++).toString(36)}`, trigger, cloud ? undefined : this.engine());
     this.sessions.set(s.id, s);
     this.d.listening?.(true);
     this.state(s, s.phase === 'spotting' ? 'spotting' : 'listening');
+    if (cloud) this.toCloud(s, cloud, []);
+    else if (trigger !== 'wake') this.mode('local');
     return { sessionId: s.id };
   }
 
@@ -201,6 +224,11 @@ export class VoiceInService {
     const s = this.sessions.get(sessionId);
     if (!s || s.closed) return;
     s.closing = true;
+    if (s.cloud) {
+      // The provider takes what was said (`ended`) or hands it back to local voice (`fallback`): the session ends then.
+      if (!s.cloudEnding) this.endCloud(s, cancel);
+      return;
+    }
     if (!cancel && s.phase === 'listening' && s.heard && !s.done) await this.finish(s, false);
     else if (cancel && s.phase === 'listening' && s.heard && !s.done) this.d.track?.({ trigger: s.trigger, outcome: 'cancelled', early: false, latency: '<300ms' });
     this.drop(s, 'ended');
@@ -225,6 +253,7 @@ export class VoiceInService {
   }
 
   private listen(s: Session, samples: Float32Array, started: boolean): void {
+    if (s.cloud) return this.listenCloud(s, samples, started);
     if (s.done) {
       // The last utterance went out; the next starts with new speech (a held push, a wake session).
       if (!started) return;
@@ -294,6 +323,16 @@ export class VoiceInService {
     if (!wake.matched) return;
     s.phase = 'listening';
     s.woke = true;
+    const cloud = this.d.realtime?.provider();
+    if (cloud) {
+      // The cloud voice hears what follows the wake word (and the stretch it was in, unless that was only "Hey oIDE").
+      s.listenSince = s.clock;
+      this.state(s, 'listening');
+      this.toCloud(s, cloud, ended && !wake.rest ? [] : [audio]);
+      if (ended && wake.rest) this.endCloud(s, false);
+      return;
+    }
+    this.mode('local');
     if (ended) {
       // "Hey oIDE, …" in one breath, then a pause: that is the whole request. A bare "Hey oIDE": listen for it.
       if (wake.rest) {
@@ -388,6 +427,7 @@ export class VoiceInService {
     const run = async () => {
       this.busy = true;
       try {
+        if (!s.engine) throw new Error('No speech engine for this session.');
         return await (await s.engine).transcribe(audio);
       } finally {
         this.busy = false;
@@ -409,6 +449,11 @@ export class VoiceInService {
   private drop(s: Session, reason: 'ended' | 'replaced'): void {
     if (s.closed) return;
     s.closed = true;
+    if (s.cloud) {
+      // Still streaming to the provider (replaced, quit): drop it there too.
+      s.cloud = undefined;
+      this.d.realtime?.close(s.id, true);
+    }
     s.chunks = [];
     s.samples = 0;
     this.sessions.delete(s.id);
@@ -416,6 +461,94 @@ export class VoiceInService {
     if (s.vad.speaking) this.d.emit({ kind: 'speech', speaking: false });
     this.d.emit({ kind: 'state', sessionId: s.id, state: 'idle' });
     this.d.emit({ kind: 'closed', sessionId: s.id, reason });
+  }
+
+  // ------------------------------------------------------------------ cloud realtime voice
+
+  private engine(): Promise<Transcriber> {
+    const o = this.d.settings();
+    const engine = this.d.transcriber(this.d.model.paths(o.sttModel));
+    // A failed load is reported once, when the session first needs the engine.
+    engine.catch(() => undefined);
+    return engine;
+  }
+
+  /** Stream this utterance to the provider; `initial` is audio heard before it (the wake word's stretch). */
+  private toCloud(s: Session, provider: OrchestratorRealtimeProvider, initial: Float32Array[]): void {
+    s.cloud = provider;
+    s.cloudEnding = false;
+    this.mode(provider);
+    this.d.realtime!.open(
+      s.id,
+      {
+        ended: () => this.cloudEnded(s),
+        fallback: (buffered) => void this.toLocal(s, buffered),
+      },
+      initial,
+    );
+  }
+
+  /** Audio of a cloud utterance: to the provider; pauses and timeouts are still found here. */
+  private listenCloud(s: Session, samples: Float32Array, started: boolean): void {
+    if (s.cloudEnding) return;
+    this.d.realtime!.audio(s.id, samples);
+    if (started) s.heard = true;
+    if (s.trigger === 'push') return;
+    if (!s.heard) {
+      // Tapped (or woken) and nothing said in time: nothing goes to the provider, the connection closes.
+      const limit = s.woke ? WAKE_LISTEN_MS : TOGGLE_LISTEN_MS;
+      if (s.clock - s.listenSince > ms(limit)) this.endCloud(s, true);
+      return;
+    }
+    if (s.vad.silenceMs >= PAUSE_MS) this.endCloud(s, false);
+  }
+
+  private endCloud(s: Session, cancel: boolean): void {
+    if (!s.cloud || s.cloudEnding) return;
+    s.cloudEnding = true;
+    this.d.realtime!.close(s.id, cancel);
+  }
+
+  /** The provider took the utterance: a wake session waits for the wake word again; any other session ends. */
+  private cloudEnded(s: Session): void {
+    if (s.closed || !s.cloud) return;
+    s.cloud = undefined;
+    s.cloudEnding = false;
+    if (s.trigger === 'wake' && !s.closing) this.backToSpotting(s);
+    else this.drop(s, 'ended');
+  }
+
+  /**
+   * The provider is not available: carry on with local speech-to-text, starting with the audio it never got. A session
+   * that already ended (let go, a pause) is transcribed and sent now.
+   */
+  private async toLocal(s: Session, buffered: Float32Array[]): Promise<void> {
+    if (s.closed || !s.cloud) return;
+    const ending = s.cloudEnding || s.closing;
+    s.cloud = undefined;
+    s.cloudEnding = false;
+    this.mode('local');
+    const o = this.d.settings();
+    if (!(await this.d.model.isInstalled(o.sttModel))) {
+      this.d.emit({ kind: 'error', message: 'Cloud voice is not available, and local voice needs the speech model: download it in Settings › Orchestrator.' });
+      return this.drop(s, 'ended');
+    }
+    if (s.closed) return;
+    s.engine ??= this.engine();
+    s.chunks = [...buffered];
+    s.samples = buffered.reduce((n, c) => n + c.length, 0);
+    s.heard = s.heard || s.samples > 0;
+    s.sinceDecode = s.samples;
+    if (!ending) return;
+    if (s.heard && s.samples) await this.finish(s, false);
+    if (s.closing || s.trigger !== 'wake') this.drop(s, 'ended');
+  }
+
+  /** `orchestrator_voice_mode`, once per change. */
+  private mode(m: OrchestratorVoiceMode): void {
+    if (m === this.trackedMode) return;
+    this.trackedMode = m;
+    this.d.trackMode?.(m);
   }
 
   private state(s: Session, state: VoiceState): void {
