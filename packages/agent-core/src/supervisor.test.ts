@@ -1368,7 +1368,7 @@ describe('a research agent (AgentSpec.purpose research, ADR 0056)', () => {
       await waitFor(() => webAsked(m!.id).length === 1, 5000, `web_capture asked in ${mode}`);
       const req = h.get(m!.id).pendingPermission!;
       expect(req.toolName).toBe('mcp__oide__web_capture');
-      expect(await h.sup.answerPermission(m!.id, { requestId: req.requestId, behavior: 'allow' })).toBe(true);
+      expect(await h.sup.answerPermission(m!.id, { requestId: req.requestId, behavior: 'allow', always: false })).toBe(true);
       expect((await pending).behavior).toBe('allow');
     }
   }, 60_000);
