@@ -68,8 +68,10 @@ without a separate acceptance. Project checks do not change that.
 
 ## Bypass mode
 
-Only offered when **Settings > Allow Bypass permissions** is on, always in a worktree, refused in the
-project folder, and the tile carries a persistent red badge.
+Only offered when **Settings > Allow Bypass permissions** is on, and only for Claude Code agents you start
+yourself (never for agents started by agents, Autopilot, schedules, reviewers or board planners). It works in a
+worktree or in the project folder; in the project folder it can change or delete files in your checkout,
+uncommitted work included, without asking. The tile carries a persistent red badge.
 
 ## Secrets
 
