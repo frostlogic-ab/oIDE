@@ -1,7 +1,7 @@
 import { useCallback, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import type { LineGraph as Graph, LineGraphNode, LineNode } from '@oide/protocol';
 import { Icon, Tooltip, cn } from '@oide/ui';
-import { GATE_ROW, LINE_ICONS, LINE_LAYOUT, LOOP_BACK, edgeSentence, flowOrder, laneRoom, routeEdges, stepNode, type Box } from './graph';
+import { GATE_ROW, LINE_ICONS, LINE_LAYOUT, LOOP_BACK, edgeSentence, flowOrder, isSelectableEdge, laneRoom, routeEdges, stepNode, type Box } from './graph';
 import { nodeStatText, timeFill, type LineStats, type LiveMarker, type TracedEdge } from './runs';
 
 /** Space between the main column and the side column: room for the edges that go around an off stage and turn across. */
@@ -32,7 +32,9 @@ export function LineGraph({
   graph,
   edges,
   selected,
+  selectedEdge,
   onSelect,
+  onSelectEdge,
   stats,
   live,
   onOpenAgent,
@@ -43,7 +45,11 @@ export function LineGraph({
   /** The edges to draw (the graph's, with past runs' counts); the graph's own when absent. */
   edges?: readonly TracedEdge[];
   selected: LineNode | undefined;
+  /** A selected send-back edge (its id). */
+  selectedEdge?: string | undefined;
   onSelect: (node: LineNode) => void;
+  /** Selects a send-back edge: a click or Enter on its line (the gate's loops back to Build). */
+  onSelectEdge?: (edge: string) => void;
   stats?: LineStats | undefined;
   live?: Partial<Record<LineNode, LiveMarker[]>>;
   onOpenAgent?: (agentId: string) => void;
@@ -182,7 +188,7 @@ export function LineGraph({
 
   const main = (id: LineNode) => block(id, { row: LINE_LAYOUT[id].row, col: 2 });
   const side = (id: LineNode) => block(id, { row: LINE_LAYOUT[id].row, col: 4, side: true });
-  const touches = (e: TracedEdge) => (trace ? Boolean(e.traced) : selected !== undefined && (e.from === selected || e.to === selected));
+  const touches = (e: TracedEdge) => (trace ? Boolean(e.traced) : e.id === selectedEdge || (selected !== undefined && (e.from === selected || e.to === selected)));
   const lane = laneRoom(drawnEdges);
   /** A count with past runs lists the runs that took the edge (not "×2" while a run is traced). */
   const clickable = (e: TracedEdge) => Boolean(onEdgeCount && !trace && e.count && (e.n ?? 0) > 0);
@@ -270,6 +276,38 @@ export function LineGraph({
         {main('landing')}
         {main('shipped')}
         {side('closed')}
+
+        {/* The send-back edges are selectable like the stages: a wide, invisible stroke over each, after the blocks in tab order. */}
+        {onSelectEdge && (
+          <svg className="absolute left-0 top-0 z-[3] pointer-events-none overflow-visible" width={size.w} height={size.h} aria-label="Send-back edges" role="group">
+            {routed
+              .filter(({ edge }) => isSelectableEdge(edge))
+              .map(({ edge, d }) => (
+                <path
+                  key={edge.id}
+                  data-edge-hit={edge.id}
+                  d={d}
+                  role="button"
+                  tabIndex={0}
+                  aria-label={edgeSentence(edge, nodes)}
+                  aria-current={edge.id === selectedEdge ? 'true' : undefined}
+                  fill="none"
+                  stroke="transparent"
+                  strokeWidth={12}
+                  strokeLinejoin="round"
+                  pointerEvents="stroke"
+                  className="cursor-pointer outline-none focus-visible:stroke-[var(--color-accent)] focus-visible:[stroke-opacity:0.35] hover:stroke-[var(--color-accent)] hover:[stroke-opacity:0.18]"
+                  onClick={() => onSelectEdge(edge.id)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      onSelectEdge(edge.id);
+                    }
+                  }}
+                />
+              ))}
+          </svg>
+        )}
       </div>
 
       <h2 className="sr-only">How work moves along the line</h2>

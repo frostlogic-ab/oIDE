@@ -23,7 +23,7 @@ claude -p --verbose --input-format stream-json --output-format stream-json
   --mcp-config <app-data>/agents/<id>/mcp.json
   --permission-prompt-tool mcp__oide__permission_prompt
   --append-system-prompt <oIDE contract + system-prompt techniques>
-  [--agents <json>]                # routed strategy only
+  [--agents <json>]                # routed strategy, and every research agent
   [--allowedTools a,b] [--disallowedTools c,d]
   <extra flags from Settings, shell-split, protocol flags removed>
 ```
@@ -368,6 +368,41 @@ planner's update with reason `subagent` ([kanban-boards](kanban-boards.md) › P
 `tool-use-origins.test.ts` replays this recording). With that, a planner's subagent reads the project and can
 neither edit, run commands nor change the board. Reviewers still deny `Agent` and `Task`
 (`REVIEWER_DISALLOWED_TOOLS`); a planner has its own `PLANNER_DISALLOWED_TOOLS` without them.
+
+## A research agent's subagents
+
+Recorded 2026-12-21 from the real CLI **2.1.333** on Windows 11 (`--model haiku`, init model `claude-haiku-5-5`) by
+`node tools/fake-claude/record.mjs --out <dir> --research`, to check the subagents a research agent gets
+([research](research.md) › Its subagents). The session is launched like a research agent in Edit automatically:
+`--permission-mode acceptEdits`, the project's path rules in `--settings` (`readOnlyRules` in the recorder, equal to
+`projectReadOnlyRules` by a test: `Read(//<project>/**)` allowed, `Edit`, `Write`, `MultiEdit`, `NotebookEdit` on it
+denied; never `--add-dir`), `--agents` with `code-researcher`, `web-researcher` and `fact-checker` (`RESEARCH_AGENTS`,
+equal to `researchAgents` by a test; the recording gives `code-researcher` a `model` and the other two none), and an
+`oide` server (`prompt-server.mjs --web`) whose prompt allows WebSearch and WebFetch, as the supervisor does for a
+research agent (`researchWebRead`), and denies the rest. The lead runs one WebSearch itself, then starts
+`code-researcher`, `general-purpose` (a permission probe) and `web-researcher`. Fixtures:
+`tools/fake-claude/fixtures/real-research-subagents.jsonl` and `real-research-subagents-prompt-calls.jsonl`.
+
+1. **The CLI accepts the definitions with and without `model`, and the lead starts them by `subagent_type`.**
+   `init.agents` lists `code-researcher`, `web-researcher` and `fact-checker` beside the built-in ones; there is no
+   error on stderr. The lead's `Agent` calls carry `subagent_type: "code-researcher"` and `"web-researcher"`; each
+   gets `task_started` with that `subagent_type` and ends with `task_notification` (async) and a report. The
+   definition without `model` ran on the lead's model (`claude-haiku-5-5` in its `assistant` lines), so
+   `researchAgents` leaves `model` out on `single` and `subagent-model`.
+2. **A subagent's Edit on a project file is refused by the path deny rule.** The probe read `README.md` (the Read
+   allow rule: `permission_decision {decision:"accept", source:"config", reason_type:"rule"}`), then its Edit got the
+   tool_result `File is in a directory that is denied by your permission settings.` (`is_error: true`,
+   `permission_decision {decision:"reject", source:"config", reason_type:"rule"}`). The prompt tool was never asked
+   and the file was unchanged: the session's path rules hold inside subagents. In three earlier runs the probe was
+   given to `code-researcher`, which declined to make the Edit at all (its prompt says it only reads), so the
+   recording hands the probe to a subagent without that instruction.
+3. **WebSearch and WebFetch asks arrive through the permission prompt tool, from the lead and from a subagent.** In
+   Edit automatically all three web calls (the lead's WebSearch, the subagent's WebSearch and WebFetch) reached
+   `mcp__oide__permission_prompt` with `tool_name` `WebSearch` / `WebFetch` and the call's own `tool_use_id`; for the
+   subagent's calls that is the subagent's tool_use id (its `assistant` line has the Agent call as
+   `parent_tool_use_id`), so the supervisor attributes the ask to the subagent. After the allow, the tool_result has
+   `permission_decision {decision:"accept", source:"user_temporary"}`. Both tools are deferred: each caller loads
+   them with `ToolSearch` first (accepted by `config`, no ask).
 
 ## Permission prompt tool contract
 

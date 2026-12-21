@@ -36,6 +36,8 @@ import {
   type ArtifactKind,
   type ContextMenuSurface,
   type DesignCheckRule,
+  type LineSettingKey,
+  type LineSettingPart,
   type SketchSurface,
   type TelemetryScreen,
   type TelemetryTrackInput,
@@ -335,6 +337,12 @@ export function trackAutopilotRunOpened(outcome: 'merged' | 'discarded' | 'archi
 export function trackReadinessAction(station: 'project' | 'board' | 'cards' | 'checks' | 'gate' | 'human-paths' | 'landing' | 'merge' | 'main-ci' | 'accounts' | 'limits'): void {
   if (!usageOn()) return;
   send({ type: 'event', name: 'autopilot_readiness_action', props: { station } });
+}
+
+/** A setting changed from the Autopilot screen's inspector: the part and the setting's name, never its value. */
+export function trackLineSetting(node: LineSettingPart, setting: LineSettingKey): void {
+  if (!usageOn()) return;
+  send({ type: 'event', name: 'autopilot_line_setting_changed', props: { node, setting } });
 }
 
 /** A Markdown or SVG tab in Files switched between its preview and editing beside it. Never the file. */

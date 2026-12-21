@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { AgentProvider } from '../../agent.js';
 import { AUTOPILOT_HOLD_REASONS } from '../../autopilot.js';
+import { LINE_SETTING_KEYS, LINE_SETTING_PARTS } from '../../autopilot-line.js';
 import { AUTOPILOT_PICKS, AUTOPILOT_POOL_BUCKETS } from '../../autopilot-pool.js';
 import { LINE_RUN_OUTCOMES } from '../../autopilot-runs.js';
 import { CountBucket } from '../buckets.js';
@@ -69,6 +70,12 @@ export const AUTOPILOT_EVENTS = {
     question:
       "Do people trace a past run through the line (the Autopilot screen's Runs tab, screen-autopilot.md › Runs), and which runs do they open: how did they end (merged, discarded, archived, still open) and how many send-backs did they take? Never the run's card, agent, title or id.",
     props: z.object({ outcome: z.enum(LINE_RUN_OUTCOMES), rounds: CountBucket }),
+  }),
+  autopilot_line_setting_changed: def({
+    from: 'renderer',
+    question:
+      "Do people change the line where they see it (screen-autopilot.md › Changing the line): from which part of the Autopilot screen's inspector (a stage, or the send-back edges) and which setting? Sent once per saved change; never the value, the project, the board or a technique.",
+    props: z.object({ node: z.enum(LINE_SETTING_PARTS), setting: z.enum(LINE_SETTING_KEYS) }),
   }),
   pool_saved: def({
     from: 'main',

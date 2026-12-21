@@ -173,6 +173,24 @@ describe('telemetry catalogue', () => {
     ).toBe(false);
   });
 
+  it('autopilot_line_setting_changed: the inspector part and the setting, enums only, from the renderer; never the value', () => {
+    const def = TELEMETRY_EVENTS.autopilot_line_setting_changed;
+    expect(def.from).toBe('renderer');
+    expect(Object.keys(def.props.shape).sort()).toEqual(['node', 'setting']);
+    for (const prop of Object.values(def.props.shape)) expect(prop.def.type).toBe('enum');
+    expect(validateTelemetryEvent('autopilot_line_setting_changed', { node: 'send_back', setting: 'max_rounds' }, 'renderer')).toEqual({
+      name: 'autopilot_line_setting_changed',
+      props: { node: 'send_back', setting: 'max_rounds' },
+    });
+    // A value never leaves: unknown keys are dropped, and a value in place of a name is refused.
+    expect(validateTelemetryEvent('autopilot_line_setting_changed', { node: 'dispatch', setting: 'usage_ceiling', value: 0.7 }, 'renderer')).toEqual({
+      name: 'autopilot_line_setting_changed',
+      props: { node: 'dispatch', setting: 'usage_ceiling' },
+    });
+    expect(validateTelemetryEvent('autopilot_line_setting_changed', { node: 'dispatch', setting: '70' }, 'renderer')).toBeNull();
+    expect(validateTelemetryEvent('autopilot_line_setting_changed', { node: 'needs_you', setting: 'reviewer' }, 'renderer')).toBeNull();
+  });
+
   it('artifact_video_take_played: a take bucket and where, from the renderer; never the note, the path or the goal', () => {
     expect(TELEMETRY_EVENTS.artifact_video_take_played.from).toBe('renderer');
     expect(Object.keys(TELEMETRY_EVENTS.artifact_video_take_played.props.shape).sort()).toEqual(['take', 'where']);

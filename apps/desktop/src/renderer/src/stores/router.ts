@@ -17,12 +17,13 @@ export interface ScreenParams {
   spawn: { projectId?: string; goal?: string; context?: ContextChip[]; card?: { boardId: string; cardId: string } };
   'source-control': Record<string, never>;
   /**
-   * The Autopilot line as a graph: `node` the selected stage (the inspector shows it), `tab` the inspector's tab,
-   * `range` past runs' range (7 days when absent), `by: 'any'` runs anyone started, not only Autopilot's.
-   * Runs tab: `through` lists the runs that reached a stage, `took` those that took an edge (its id), `runId` the
-   * run traced on the line (an agent id; selecting one pushes the route, so Back and Forward step through runs).
+   * The Autopilot line as a graph: `node` the selected stage (the inspector shows it), `edge` a selected send-back
+   * edge (`checks-build`) instead of a stage, `tab` the inspector's tab, `range` past runs' range (7 days when
+   * absent), `by: 'any'` runs anyone started, not only Autopilot's. Runs tab: `through` lists the runs that reached a
+   * stage, `took` those that took an edge (its id), `runId` the run traced on the line (an agent id; selecting one
+   * pushes the route, so Back and Forward step through runs).
    */
-  autopilot: { node?: LineNode; tab?: 'overview' | 'runs'; range?: UsageRange; by?: 'any'; through?: LineNode; took?: string; runId?: string };
+  autopilot: { node?: LineNode; edge?: string; tab?: 'overview' | 'runs'; range?: UsageRange; by?: 'any'; through?: LineNode; took?: string; runId?: string };
   /** `path`: a changed file to open on (Focus > Inspector rows); falls back to the first file if it is not in the diff. */
   review: { agentId: string; path?: string };
   files: { root?: string; path?: string; line?: number };
@@ -50,7 +51,7 @@ export interface ScreenParams {
 export type ScreenId = keyof ScreenParams;
 
 /** Blocks of Settings another screen can open on (the Autopilot readiness panel's actions). */
-export type SettingsAnchor = 'project' | 'checks' | 'landing' | 'keep-both' | 'leftovers' | 'verify' | 'autopilot' | 'human-paths';
+export type SettingsAnchor = 'project' | 'checks' | 'landing' | 'keep-both' | 'leftovers' | 'verify' | 'autopilot' | 'human-paths' | 'agent-landing';
 
 /** Blocks Settings shows once per project (Settings › Projects); the others are once per screen. */
 const PER_PROJECT_ANCHORS: ReadonlySet<SettingsAnchor> = new Set(['project', 'checks', 'landing', 'keep-both', 'leftovers']);
