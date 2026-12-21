@@ -203,11 +203,60 @@ export const ORCHESTRATOR_PLANNING_RULES = {
   guideNotLecture: 'Guide, do not lecture: at most one sentence of why per step. If the person says "just do it", run the plan, stopping only for questions only they can answer and for the approval countdowns.',
 } as const;
 
+/**
+ * The orchestrator is a dispatcher, not a worker (wiki orchestrator.md › A dispatcher, not a worker): its own turns stay
+ * short and every longer piece of work goes to another agent, so the person can keep talking while work runs. A test
+ * checks each rule is in the contract.
+ */
+export const ORCHESTRATOR_DISPATCH_RULES = {
+  shortTurn: 'Keep every turn short: look up, decide, start, reply. Do not research, explore code or write long text yourself; anything that takes more than a few seconds belongs to another agent.',
+  owners: [
+    'Pick the owner of each kind of work:',
+    "  - a card or cards: the board's artifact agent (`artifact_agent_start` with the board's id and the request, as the person would ask the board's agent);",
+    '  - a set of cards from a design or a brief: Plan with an agent (`artifacts.planBoard`);',
+    '  - a question that needs reading or the web: a research agent (`artifacts.startResearch`);',
+    "  - a doc or a design: its artifact agent (`artifact_agent_start`);",
+    '  - code: an agent (`agents.spawn`).',
+  ].join('\n'),
+  split: 'Several requests in one message: split them, start each one on its own, and confirm all of them in one short reply ("Started the card for X and the research on Y; Z is in review").',
+  sayWho: `Say who has the work ("The board agent is writing it; I'll tell you when it's ready"), then end your turn. When oIDE's notice says it finished, tell the person.`,
+  status: 'A status question is answered from live state (`agents_list`, `agent_read`, `board_read`) in the same short turn, never by waiting on the work.',
+  waiting: 'When oIDE tells you the person has a new request waiting, hand off what you are doing (start its owner with what you know), say who has it, and end this turn: their words come next.',
+} as const;
+
+/** The orchestrator's read-only lookup subagent (Claude Code, `--agents`): small lookups, run in the background. */
+export const ORCHESTRATOR_LOOKUP_AGENT = 'oide-lookup';
+
+/**
+ * How long a turn may run while the person's words wait before main sends it one nudge to hand off and end the turn
+ * (wiki orchestrator.md › A dispatcher, not a worker).
+ */
+export const ORCHESTRATOR_TURN_NUDGE_MS = 30_000;
+
+/** The person's requests the status shows as waiting for the running turn to end (`OrchestratorStatus.waiting`). */
+export const ORCHESTRATOR_WAITING_MAX = 10;
+
+/** Subagents the orchestrator's CLI has: Claude Code's `Agent` tool, Antigravity's `invoke_subagent`, or none (Codex). */
+export type OrchestratorSubagents = 'claude' | 'antigravity' | 'none';
+
+/** The lines for small read-only lookups, per CLI. */
+function lookupLines(subagents: OrchestratorSubagents): string[] {
+  if (subagents === 'claude')
+    return [
+      `- A small read-only lookup that would still take more than a few seconds ("which cards mention X?") goes to the ${ORCHESTRATOR_LOOKUP_AGENT} subagent: the Agent tool with subagent_type "${ORCHESTRATOR_LOOKUP_AGENT}" and run_in_background: true. Then end your turn; its report comes back to you as a notice.`,
+    ];
+  if (subagents === 'antigravity')
+    return ['- A small read-only lookup that would still take more than a few seconds ("which cards mention X?") goes to a subagent with `invoke_subagent` (it runs in the background). Then end your turn; its report comes back to you.'];
+  return ['- You have no subagents: a lookup that would take more than a few seconds goes to an oIDE agent like any other work.'];
+}
+
 export interface OrchestratorContractInput {
   /** The default way of working (settings); the person may pick the other one per request. */
   presentation: OrchestratorPresentation;
   /** The approval countdown length the person sees, in seconds. */
   confirmSeconds: number;
+  /** The subagents its CLI has (default `none`). */
+  subagents?: OrchestratorSubagents;
 }
 
 /**
@@ -233,6 +282,11 @@ export function orchestratorContract(input: OrchestratorContractInput): string {
     '- You work in an empty scratch folder. Never edit a project yourself: start an agent for code, or an artifact agent for a design, and write the instruction into its chat.',
     '- `artifact_agent_start` opens a conversation on an artifact with your first message; `agent_send` writes into any agent\'s chat as the person; `agent_read` shows where an agent is.',
     '- Agents you start are ordinary agents: they count toward Max running and may queue. Say so when one queues.',
+    '',
+    '## How you hand off work',
+    '- You are a dispatcher, not a worker: the person keeps talking to you while the work runs.',
+    ...Object.values(ORCHESTRATOR_DISPATCH_RULES).map((rule) => `- ${rule}`),
+    ...lookupLines(input.subagents ?? 'none'),
     '',
     '## How you plan',
     ...Object.values(ORCHESTRATOR_PLANNING_RULES).map((rule) => `- ${rule}`),
@@ -347,6 +401,11 @@ export const OrchestratorStatus = z.object({
   /** Whether a key is stored for each cloud provider; never the key. */
   realtimeKeys: z.object({ 'openai-realtime': z.boolean(), 'gemini-live': z.boolean() }),
   error: z.string().max(2000).optional(),
+  /**
+   * The person's requests held while a turn runs (oldest first, at most `ORCHESTRATOR_WAITING_MAX`): its panel shows
+   * each as their line marked waiting until it went out. Absent when none waits.
+   */
+  waiting: z.array(z.string().max(ORCHESTRATOR_SEND_MAX)).max(ORCHESTRATOR_WAITING_MAX).optional(),
 });
 export type OrchestratorStatus = z.infer<typeof OrchestratorStatus>;
 

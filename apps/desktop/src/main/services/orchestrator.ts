@@ -8,6 +8,8 @@ import {
   ORCHESTRATOR_HELLO,
   ORCHESTRATOR_RESTART_NOTE,
   ORCHESTRATOR_SEND_MAX,
+  ORCHESTRATOR_TURN_NUDGE_MS,
+  ORCHESTRATOR_WAITING_MAX,
   type AgentEvent,
   type AgentSpecInput,
   type AgentStatus,
@@ -35,7 +37,11 @@ import { heardWhileCounting, type ConfirmationService } from './orchestrator-app
  *   same session with `--resume`) or starts one; two starts at once start one.
  * - `send(text, source)` hands the person's words to it as their message. While a turn runs, the words wait here and
  *   go out together as the next turn (not mid-turn, where the CLI could fold them into the running one); a bare
- *   "stop" or "cancel" ends the running turn instead.
+ *   "stop" or "cancel" ends the running turn instead. The status lists them (`waiting`) so its panel shows them.
+ * - A dispatcher, not a worker (wiki orchestrator.md › A dispatcher, not a worker): a turn that ended while only its
+ *   background subagents run counts as idle (the agent's status stays `running` until they report), so the person's
+ *   words go out at once. A turn still running `ORCHESTRATOR_TURN_NUDGE_MS` after it began, with words waiting, gets one
+ *   `waiting` notice mid-turn: hand off and end the turn.
  * - When its CLI exits on its own, it is started again (`--resume`) and its next message carries a short note; at most
  *   `RESTART_LIMIT` times in `RESTART_WINDOW_MS`, never after a rate limit (hard rule 6).
  * - `orchestrator.event` pushes its state, each tool call as a short line and its replies.
@@ -63,6 +69,8 @@ export interface OrchestratorSupervisor {
   send(agentId: string, msg: UserMessage): void;
   /** Mid-turn to a running agent, else held until its next message; never wakes it (`now` or `held`). */
   sendOrHold(agentId: string, msg: UserMessage): 'now' | 'held';
+  /** Drop held notes (`sendOrHold`) `match` picks before they are delivered: the nudge once nothing waits. */
+  dropHeld?(agentId: string, match: (msg: UserMessage) => boolean): number;
   stop(agentId: string): Promise<void>;
   pause(agentId: string): Promise<void>;
   resume(agentId: string): Promise<void>;
@@ -92,6 +100,8 @@ export interface OrchestratorDeps {
   voice?: Pick<VoiceOutService, 'reply' | 'ack' | 'stop' | 'prewarm'>;
   /** Wait before starting an exited CLI again (default 2 s; tests pass 0). */
   restartDelayMs?: number;
+  /** How long a turn runs, with the person's words waiting, before its one nudge (default `ORCHESTRATOR_TURN_NUDGE_MS`). */
+  nudgeMs?: number;
   now?(): number;
 }
 
@@ -116,8 +126,19 @@ export class OrchestratorService {
   /** The status last published for its agent: an exit compares with what it was doing before. */
   private lastStatus: AgentStatus | undefined;
   private lastState: string | undefined;
-  /** The turn under way: where its request came from and its tool calls (telemetry). */
-  private turn: { source: OrchestratorSource; tools: number } | undefined;
+  /** The turn under way: where its request came from, its tool calls, whether words waited for it and it was nudged (telemetry). */
+  private turn: { source: OrchestratorSource; tools: number; waited?: boolean; nudged?: boolean } | undefined;
+  /**
+   * Its CLI ended the turn (a `result`) while background subagents still run: the agent's status stays `running` until
+   * they report, but nothing is under way for the person. Cleared when a turn starts again (ours, or the CLI's own
+   * when a subagent's report wakes it).
+   */
+  private turnOver = false;
+  /** Whether a turn was under way at the last look (`observe`), when it began, and whether it got its nudge. */
+  private wasWorking = false;
+  private turnStartedAt = 0;
+  private nudged = false;
+  private nudgeTimer: ReturnType<typeof setTimeout> | undefined;
   /** The last reply text of the running turn (its main thread): spoken when the turn ends. */
   private lastReply = '';
   /** The running turn answers the person or one of oIDE's notices (not its hello or restart): its reply is spoken. */
@@ -144,6 +165,7 @@ export class OrchestratorService {
       presentation: o.presentation,
       realtimeKeys: this.d.realtimeKeys?.() ?? { 'openai-realtime': false, 'gemini-live': false },
       ...(error ? { error: error.slice(0, 2000) } : {}),
+      ...(this.pending.length ? { waiting: this.pending.slice(-ORCHESTRATOR_WAITING_MAX).map((p) => p.text) } : {}),
     };
   }
 
@@ -159,7 +181,10 @@ export class OrchestratorService {
     this.on = false;
     this.pending = [];
     this.turn = undefined;
+    this.turnOver = false;
     this.clearRestart();
+    this.clearNudge();
+    if (this.agentId) this.dropNudge(this.agentId);
     this.d.confirmations?.cancelAll();
     const a = this.current();
     if (a && !ENDED.has(a.status)) await this.d.supervisor.stop(a.id);
@@ -182,11 +207,13 @@ export class OrchestratorService {
     if (this.d.confirmations && heardWhileCounting(this.d.confirmations, words)) return;
     const a = this.current();
     if (a && this.on && interrupting) {
+      // Also when only its background subagents run (its turn is over): "stop" ends them too.
       if (BUSY.has(a.status)) await this.interrupt(a.id);
       return;
     }
     this.d.drive?.newRequest();
     this.pending.push({ text: words, source });
+    if (this.turn && a && this.working(a)) this.turn.waited = true;
     // Heard: a short earcon before the model answers.
     if (source === 'voice') this.d.voice?.ack();
     if (!a || !this.on || ENDED.has(a.status)) {
@@ -194,6 +221,8 @@ export class OrchestratorService {
       return;
     }
     this.flush();
+    this.armNudge();
+    this.publish();
   }
 
   /**
@@ -204,6 +233,7 @@ export class OrchestratorService {
     this.d.voice?.stop(by);
     const a = this.current();
     // Esc twice reaches both voice out and drive mode's banner: one interrupt, not two pause/resume pairs at once.
+    // Also when only its background subagents run: they end with it.
     if (a && this.on && BUSY.has(a.status)) {
       this.interrupting ??= this.interrupt(a.id).finally(() => (this.interrupting = undefined));
       await this.interrupting;
@@ -214,8 +244,10 @@ export class OrchestratorService {
   onSummary(s: AgentSummary): void {
     if (s.kind !== 'orchestrator' || s.id !== this.current()?.id) return;
     this.lastStatus = s.status;
-    if (!BUSY.has(s.status)) this.d.drive?.turnEnded();
+    if (s.status !== 'running') this.turnOver = false;
+    if (!this.working(s)) this.d.drive?.turnEnded();
     this.flush();
+    this.observe();
     this.publish();
   }
 
@@ -224,6 +256,12 @@ export class OrchestratorService {
     if (e.agentId !== this.agentId) return;
     if (e.type === 'exit') return this.onExit();
     if (e.parentToolUseId) return;
+    // The CLI started a turn of its own (a background subagent's report woke it): under way again.
+    if (this.turnOver && (e.type === 'init' || e.type === 'assistant-text' || e.type === 'tool-use')) {
+      this.turnOver = false;
+      this.observe();
+      this.publish();
+    }
     if (e.type === 'tool-use') {
       if (this.turn) this.turn.tools++;
       this.d.emit({ kind: 'activity', text: toolLine(e.name, e.input) });
@@ -232,14 +270,23 @@ export class OrchestratorService {
       this.lastReply = e.text;
       this.d.emit({ kind: 'reply', text: e.text.slice(0, ORCHESTRATOR_SEND_MAX), speak: this.speaks() });
     } else if (e.type === 'result' && !e.localCommand) {
-      if (this.turn) this.d.track?.('orchestrator_turn', { source: this.turn.source, tools: countBucket(this.turn.tools) });
+      const t = this.turn;
+      if (t) this.d.track?.('orchestrator_turn', { source: t.source, tools: countBucket(t.tools), ...(t.waited ? { waited: true } : {}), ...(t.nudged ? { nudged: true } : {}) });
       this.turn = undefined;
+      // Still `running` after its result: only background subagents run. The turn is over; words that waited go now.
+      if (this.current()?.status === 'running') this.turnOver = true;
       // The final reply of a turn for the person or a notice (not oIDE's hello or restart note), when speak replies is on.
       const reply = this.lastReply;
       const speak = this.speakTurn;
       this.lastReply = '';
       this.speakTurn = false;
       if (speak && reply.trim()) void this.d.voice?.reply(reply).catch((err: unknown) => this.d.log?.('speaking the reply failed', (err as Error).message));
+      if (this.turnOver) {
+        this.d.drive?.turnEnded();
+        this.flush();
+        this.observe();
+        this.publish();
+      }
     }
   }
 
@@ -250,7 +297,7 @@ export class OrchestratorService {
   busy(): boolean {
     if (this.pending.length) return true;
     const a = this.on ? this.current() : undefined;
-    return a !== undefined && BUSY.has(a.status);
+    return a !== undefined && this.working(a);
   }
 
   /**
@@ -262,15 +309,20 @@ export class OrchestratorService {
   notify(msg: UserMessage): 'now' | 'held' | 'woke' | 'off' {
     const a = this.on && !this.error && !this.restartTimer ? this.current() : undefined;
     if (!a || ENDED.has(a.status) || a.status === 'paused' || a.status === 'queued' || a.status === 'starting' || a.status === 'rate-limited') return 'off';
-    if (BUSY.has(a.status)) return this.d.supervisor.sendOrHold(a.id, msg);
+    if (this.working(a)) return this.d.supervisor.sendOrHold(a.id, msg);
     // The person's words that waited go first, as their own turn; the notice rides behind them.
     if (this.pending.length) return this.d.supervisor.sendOrHold(a.id, msg);
+    const over = this.turnOver;
+    // Before the send: the status it publishes on the way must read as a turn under way.
+    this.turnOver = false;
     try {
       this.d.supervisor.send(a.id, msg);
       this.lastReply = '';
       this.speakTurn = true;
+      this.observe();
       return 'woke';
     } catch (err) {
+      this.turnOver = over;
       this.d.log?.('orchestrator notice failed', (err as Error).message);
       return 'off';
     }
@@ -289,6 +341,7 @@ export class OrchestratorService {
   dispose(): void {
     this.closed = true;
     this.clearRestart();
+    this.clearNudge();
   }
 
   // ------------------------------------------------------------------ internals
@@ -376,21 +429,86 @@ export class OrchestratorService {
     this.publish();
   }
 
+  /**
+   * A turn is under way (or about to be): its status says so, unless its CLI ended the turn and only background
+   * subagents keep it `running` (`turnOver`).
+   */
+  private working(a: AgentSummary): boolean {
+    return BUSY.has(a.status) && !(a.status === 'running' && this.turnOver && a.id === this.agentId);
+  }
+
+  /** Notes when a turn begins (each gets one nudge) and ends (no nudge). */
+  private observe(): void {
+    const a = this.on ? this.current() : undefined;
+    const working = a !== undefined && this.working(a);
+    if (working && !this.wasWorking) {
+      this.turnStartedAt = this.d.now?.() ?? Date.now();
+      this.nudged = false;
+    }
+    this.wasWorking = working;
+    if (!working) this.clearNudge();
+    else this.armNudge();
+  }
+
+  /** While a turn runs and the person's words wait: one nudge, once the turn is `nudgeMs` old. */
+  private armNudge(): void {
+    if (this.nudged || this.nudgeTimer || !this.pending.length || !this.wasWorking) return;
+    const now = this.d.now?.() ?? Date.now();
+    const delay = Math.max(0, this.turnStartedAt + (this.d.nudgeMs ?? ORCHESTRATOR_TURN_NUDGE_MS) - now);
+    this.nudgeTimer = setTimeout(() => {
+      this.nudgeTimer = undefined;
+      this.nudge();
+    }, delay);
+    this.nudgeTimer.unref?.();
+  }
+
+  private nudge(): void {
+    const a = this.on ? this.current() : undefined;
+    if (this.nudged || !a || !this.pending.length || !this.working(a)) return;
+    this.nudged = true;
+    if (this.turn) this.turn.nudged = true;
+    try {
+      // Mid-turn to a running turn; held behind an open prompt until it is answered (never a turn of its own).
+      this.d.supervisor.sendOrHold(a.id, { kind: 'oide-notice', notice: 'waiting' });
+    } catch (err) {
+      this.d.log?.('orchestrator nudge failed', (err as Error).message);
+    }
+  }
+
+  /** Drop a nudge the supervisor still holds (behind an open prompt): the words it was about are gone or went out. */
+  private dropNudge(agentId: string): void {
+    if (!this.nudged) return;
+    this.d.supervisor.dropHeld?.(agentId, (m) => m.kind === 'oide-notice' && m.notice === 'waiting');
+  }
+
+  private clearNudge(): void {
+    if (this.nudgeTimer) clearTimeout(this.nudgeTimer);
+    this.nudgeTimer = undefined;
+  }
+
   /** The words that waited go out as one message, once no turn runs. */
   private flush(): void {
     if (!this.on || !this.pending.length) return;
     const a = this.current();
-    if (!a || BUSY.has(a.status) || ENDED.has(a.status) || a.status === 'paused') return;
+    if (!a || this.working(a) || ENDED.has(a.status) || a.status === 'paused') return;
     const batch = this.pending.splice(0);
+    // The words go out now: a nudge still held behind a prompt (the turn ended without it) no longer applies.
+    this.dropNudge(a.id);
     const text = [...(this.restartNote ? [ORCHESTRATOR_RESTART_NOTE] : []), ...batch.map((p) => p.text)].join('\n\n');
     this.restartNote = false;
     this.turn = { source: batch[batch.length - 1]!.source, tools: 0 };
     this.lastReply = '';
     this.speakTurn = true;
+    const over = this.turnOver;
+    // Before the send: the status it publishes on the way must read as a turn under way (drive mode keeps its drive).
+    this.turnOver = false;
     try {
-      // An idle orchestrator wakes at once (it takes no running slot); one with no process resumes its session.
+      // An idle orchestrator wakes at once (it takes no running slot); one with no process resumes its session. One
+      // whose turn ended with background subagents still running reads them at once as its next turn.
       this.d.supervisor.send(a.id, { kind: 'text', text: text.slice(0, ORCHESTRATOR_SEND_MAX) });
+      this.observe();
     } catch (err) {
+      this.turnOver = over;
       this.pending.unshift(...batch);
       this.turn = undefined;
       this.error = (err as Error).message;
@@ -402,6 +520,9 @@ export class OrchestratorService {
   private async interrupt(agentId: string): Promise<void> {
     this.pending = [];
     this.turn = undefined;
+    this.clearNudge();
+    // Nothing waits any more: a nudge held behind a prompt must not reach it with the next message.
+    this.dropNudge(agentId);
     // What it says before the interrupt lands is not spoken.
     this.speakTurn = false;
     this.lastReply = '';
@@ -427,6 +548,7 @@ export class OrchestratorService {
     this.restarts.push(now);
     this.restartNote = true;
     this.turn = undefined;
+    this.turnOver = false;
     this.clearRestart();
     this.restartTimer = setTimeout(() => {
       this.restartTimer = undefined;
@@ -454,7 +576,7 @@ export class OrchestratorService {
       case 'starting':
         return 'starting';
       case 'running':
-        return 'working';
+        return this.working(a) ? 'working' : 'idle';
       case 'needs-permission':
         return 'needs-you';
       case 'error':
