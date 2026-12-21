@@ -17,9 +17,11 @@ function setup(web: boolean) {
     status: () => status,
     send: async (text: string, source: string) => void sent.push([text, source]),
   };
+  const answered: Array<[string, string]> = [];
+  const confirmations = { answer: (id: string, action: string) => id === 'confirm-1' && answered.push([id, action]) > 0 };
   const router = new IpcRouter();
-  registerOrchestratorHandlers(router, { platform: { web }, orchestrator } as unknown as Services, {} as MainContext);
-  return { sent, call: (command: string, input: unknown) => router.dispatch({ command, input }, meta) };
+  registerOrchestratorHandlers(router, { platform: { web }, orchestrator, confirmations } as unknown as Services, {} as MainContext);
+  return { sent, answered, call: (command: string, input: unknown) => router.dispatch({ command, input }, meta) };
 }
 
 /** The orchestrator's commands (ADR 0059) on main's orchestrator service; `unavailable` in web mode. */
@@ -38,6 +40,15 @@ describe('orchestrator handlers', () => {
     expect(await call('orchestrator.send', { text: 'hi', source: 'agent' })).toMatchObject({ ok: false, error: { code: 'invalid_input' } });
     // Cloud realtime keys arrive with the cloud realtime voice card.
     expect(await call('orchestrator.setRealtimeKey', { provider: 'openai-realtime', key: null })).toMatchObject({ ok: false, error: { code: 'unavailable' } });
+  });
+
+  it("confirmAnswer passes the pill's Cancel or Now on for the exact running countdown only", async () => {
+    const { call, answered } = setup(false);
+    expect(await call('orchestrator.confirmAnswer', { id: 'confirm-1', action: 'now' })).toMatchObject({ ok: true });
+    expect(await call('orchestrator.confirmAnswer', { id: 'confirm-2', action: 'cancel' })).toMatchObject({ ok: false, error: { code: 'not_found' } });
+    expect(await call('orchestrator.confirmAnswer', { id: 'confirm-1', action: 'allow' })).toMatchObject({ ok: false, error: { code: 'invalid_input' } });
+    expect(answered).toEqual([['confirm-1', 'now']]);
+    expect(await setup(true).call('orchestrator.confirmAnswer', { id: 'confirm-1', action: 'now' })).toMatchObject({ ok: false, error: { code: 'unavailable' } });
   });
 
   it('answer unavailable in web mode, after validating the input', async () => {

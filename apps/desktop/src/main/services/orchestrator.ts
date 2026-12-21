@@ -19,6 +19,7 @@ import {
   type UserMessage,
 } from '@oide/protocol';
 import { IpcError } from '../ipc/router.js';
+import { heardWhileCounting, type ConfirmationService } from './orchestrator-approvals.js';
 
 /**
  * The orchestrator service (ADR 0059, wiki orchestrator.md): main owns one long-lived orchestrator conversation that
@@ -74,6 +75,11 @@ export interface OrchestratorDeps {
   realtimeKeys?(): Record<OrchestratorRealtimeProvider, boolean>;
   track?(name: 'orchestrator_started' | 'orchestrator_turn', props: Record<string, unknown>): void;
   log?(message: string, detail?: unknown): void;
+  /**
+   * Voice approvals: a cancel word in the person's words cancels a running countdown here, with no model turn, and a
+   * stop cancels every countdown.
+   */
+  confirmations?: Pick<ConfirmationService, 'hear' | 'cancelAll'>;
   /** Wait before starting an exited CLI again (default 2 s; tests pass 0). */
   restartDelayMs?: number;
   now?(): number;
@@ -137,6 +143,7 @@ export class OrchestratorService {
     this.pending = [];
     this.turn = undefined;
     this.clearRestart();
+    this.d.confirmations?.cancelAll();
     const a = this.current();
     if (a && !ENDED.has(a.status)) await this.d.supervisor.stop(a.id);
     this.publish();
@@ -150,6 +157,9 @@ export class OrchestratorService {
   async send(text: string, source: OrchestratorSource): Promise<void> {
     const words = text.trim().slice(0, ORCHESTRATOR_SEND_MAX);
     if (!words) return;
+    // "No", "stop", "wait" while a countdown runs: cancelled here. Words that only cancel go no further (a bare
+    // "stop" must not end the turn that waits for the countdown's outcome); anything more waits for the next turn.
+    if (this.d.confirmations && heardWhileCounting(this.d.confirmations, words)) return;
     const a = this.current();
     if (a && this.on && isOrchestratorInterrupt(words)) {
       if (BUSY.has(a.status)) await this.interrupt(a.id);

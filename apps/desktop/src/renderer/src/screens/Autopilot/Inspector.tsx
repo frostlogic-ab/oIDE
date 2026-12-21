@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import type { LineGraphEdge, LineGraphNode, LineNode } from '@oide/protocol';
 import { Button, Icon, IconButton, Tabs, tabPanelProps } from '@oide/ui';
 import { ResizableAside } from '../../components/ResizableAside';
@@ -14,11 +15,16 @@ export interface PastRuns {
   loops: Array<{ id: string; text: string }>;
   /** "the last 7 days". */
   range: string;
+  /** Opens the Runs tab on the runs that went through the stage. */
+  onRuns?: () => void;
+  /** Opens the Runs tab on the runs that took a loop (its edge id). */
+  onLoop?: (edgeId: string) => void;
 }
 
 export type InspectorTab = NonNullable<ScreenParams['autopilot']['tab']>;
 
 const ID = 'autopilot-inspector';
+const LINK = 'p-0 bg-transparent border-0 font-[inherit] text-[inherit] text-link underline-offset-2 hover:underline cursor-pointer tabular-nums';
 const SECTION_LABEL = 'm-0 text-[11px] font-semibold tracking-[0.08em] uppercase text-ink-3';
 
 /** Why a stage is off, in the words of the setting that turned it off. */
@@ -34,8 +40,8 @@ export function openSettings(target: SettingsTarget, projectId: string | undefin
 }
 
 /**
- * The right side panel: Overview (the selected stage, or an introduction to the line) and Runs (a placeholder until
- * past runs are wired). Resizable; its width is kept in `settings.ui.panelWidths`.
+ * The right side panel: Overview (the selected stage, or an introduction to the line) and Runs (`runs`, the RunsTab;
+ * a placeholder without it). Resizable; its width is kept in `settings.ui.panelWidths`.
  */
 export function Inspector({
   node,
@@ -46,6 +52,7 @@ export function Inspector({
   past,
   onTab,
   onClear,
+  runs,
 }: {
   node: LineGraphNode | undefined;
   /** A selected send-back edge, instead of a stage. */
@@ -57,6 +64,8 @@ export function Inspector({
   past?: PastRuns | undefined;
   onTab: (tab: InspectorTab) => void;
   onClear: () => void;
+  /** The Runs tab's content. */
+  runs?: ReactNode;
 }) {
   return (
     <ResizableAside panel={PANELS.autopilotInspector} aria-label="Inspector" className="flex flex-col bg-panel border-l border-line box-border min-h-0">
@@ -74,9 +83,11 @@ export function Inspector({
       </div>
       <div {...tabPanelProps(ID, tab)} className="flex-1 min-h-0 overflow-auto px-4 py-4 flex flex-col gap-3 outline-none">
         {tab === 'runs' ? (
-          <p className="m-0 text-[12.5px] text-ink-3 leading-normal">
-            Past runs will show here: how many cards went through {node ? node.title : 'each stage'}, how long they stayed, and which were sent back.
-          </p>
+          (runs ?? (
+            <p className="m-0 text-[12.5px] text-ink-3 leading-normal">
+              Past runs will show here: how many cards went through {node ? node.title : 'each stage'}, how long they stayed, and which were sent back.
+            </p>
+          ))
         ) : edge ? (
           <EdgeOverview edge={edge} nodes={nodes} projectId={projectId} onClear={onClear} />
         ) : node ? (
@@ -207,7 +218,15 @@ function PastRunsBlock({ node, past }: { node: LineGraphNode; past: PastRuns }) 
       ) : (
         <dl className="m-0 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-[12.5px] tabular-nums">
           <dt className="text-ink-3">Runs</dt>
-          <dd className="m-0 text-ink">{plural(s.runs, 'run')}</dd>
+          <dd className="m-0 text-ink">
+            {past.onRuns ? (
+              <button type="button" onClick={past.onRuns} aria-label={`${plural(s.runs, 'run')}: list the runs through ${node.title}`} className={LINK}>
+                {plural(s.runs, 'run')}
+              </button>
+            ) : (
+              plural(s.runs, 'run')
+            )}
+          </dd>
           {timed && (
             <>
               <dt className="text-ink-3">Median</dt>
@@ -227,8 +246,19 @@ function PastRunsBlock({ node, past }: { node: LineGraphNode; past: PastRuns }) 
       {past.loops.length > 0 && (
         <ul aria-label={`Loops from ${node.title}`} className="m-0 p-0 list-none flex flex-wrap gap-1.5">
           {past.loops.map((l) => (
-            <li key={l.id} className="px-2 py-[3px] rounded-[6px] border border-line-2 text-[12px] text-ink-2 tabular-nums">
-              {l.text}
+            <li key={l.id} className="flex">
+              {past.onLoop ? (
+                <button
+                  type="button"
+                  onClick={() => past.onLoop!(l.id)}
+                  aria-label={`${l.text}: list these runs`}
+                  className="px-2 py-[3px] rounded-[6px] border border-line-2 bg-transparent text-[12px] text-ink-2 tabular-nums cursor-pointer font-[inherit] hover:border-line-3 hover:text-ink"
+                >
+                  {l.text}
+                </button>
+              ) : (
+                <span className="px-2 py-[3px] rounded-[6px] border border-line-2 text-[12px] text-ink-2 tabular-nums">{l.text}</span>
+              )}
             </li>
           ))}
         </ul>

@@ -1,4 +1,4 @@
-import type { AgentArtifactFileInput, ArtifactFile, ArtifactFileContent, ArtifactKind, ArtifactMeta, ArtifactUse, BoardOp, BoardOpResult, CheckResult, FileDiff, KanbanBoard, PermissionRequest, ProposeCardInput, ProposedBy, ReviewEvidence, ReviewVerdictInput, TriageCardInput, UiOpenInput, UiOpenResult, VideoExportFinish } from '@oide/protocol';
+import type { AgentArtifactFileInput, ArtifactFile, ArtifactFileContent, ArtifactKind, ArtifactMeta, ArtifactUse, BoardOp, BoardOpResult, CheckResult, FileDiff, KanbanBoard, PermissionRequest, ProposeCardInput, ProposedBy, ReviewEvidence, ReviewVerdictInput, TriageCardInput, UiOpenInput, UiOpenResult, VideoExportFinish, ListedPrompt, PromptAnswerInput, PromptAnswerOutcome } from '@oide/protocol';
 
 /**
  * Types shared with @oide/agent-core. They are declared here structurally (no dependency on
@@ -323,6 +323,16 @@ export interface OrchestratorBackend {
   isOrchestrator(agentId: string): boolean;
   /** Open what `input` names in the window the user used last; refused with a reason when an id is unknown or no window is open. */
   uiOpen(ctx: ArtifactContext, input: UiOpenInput): UiOpenResult | Promise<UiOpenResult>;
+  /**
+   * `prompts_list` (voice approvals): every pending permission prompt and question of the other agents. Without it
+   * (and `answerPrompt`) the prompt tools are not offered.
+   */
+  listPrompts?(ctx: ArtifactContext): ListedPrompt[];
+  /**
+   * `prompt_answer`: `deny` at once; `allow` and `always` only after the countdown the person can cancel (main's
+   * `PromptApprovals`). Throws with a reason the orchestrator can act on (unknown id, missing answers).
+   */
+  answerPrompt?(ctx: ArtifactContext, input: PromptAnswerInput, signal?: AbortSignal): Promise<{ outcome: PromptAnswerOutcome }>;
 }
 
 /** One other live branch agent of the caller's project, as `peers` shows it (ADR 0049). */
@@ -371,6 +381,61 @@ export interface AgentMessagesBackend {
   send(ctx: ArtifactContext, input: { agentId: string; text: string }): AgentMessageResult | Promise<AgentMessageResult>;
 }
 
+/** What `artifact_agent_start` gives main: the artifact, the person's first message, and the Agent panel's choices. */
+export interface OrchestratorArtifactStart {
+  artifactId: string;
+  text: string;
+  mode?: 'default' | 'acceptEdits' | 'plan' | 'auto';
+  /** A model alias or id for the conversation's lead; else the project's default, as the Agent panel. */
+  model?: string;
+}
+
+/** One message of an agent's conversation, as `agent_read` hands it back: from the person, the agent, or oIDE. */
+export interface OrchestratorReadMessage {
+  from: 'person' | 'agent' | 'oide';
+  text: string;
+}
+
+/** An agent as `agent_read` shows it to the orchestrator. Main gives the newest `last` messages, oldest first. */
+export interface OrchestratorAgentView {
+  agentId: string;
+  title: string;
+  /** Its status on the Wall (running, has-question, needs-permission, ready-for-review, …). */
+  status: string;
+  /** What it is: the agent of an artifact (its id), a branch agent, or something else oIDE runs. */
+  kind: 'artifact' | 'branch' | 'other';
+  artifactId?: string;
+  /** The permission prompt it waits on, in one line: the person answers it, never the orchestrator. */
+  pendingPermission?: string;
+  /** Its submit_for_review summary, when it submitted. */
+  review?: string;
+  messages: OrchestratorReadMessage[];
+}
+
+/** What `agent_send` did: delivered mid-turn, woke an idle agent, or queued it behind Max running. */
+export interface OrchestratorSendResult {
+  agentId: string;
+  title: string;
+  /** `now`: it was working and reads it in this turn; `woken`: it starts a turn on it; `queued`: it waits for a slot or a launch. */
+  delivered: 'now' | 'woken' | 'queued';
+}
+
+/**
+ * Implemented in main (`services/orchestrator-agents.ts`): the orchestrator (ADR 0059) starts artifact agents and
+ * writes to any live agent as the person. Only an orchestrator agent is offered the tools; main checks it again on
+ * every call and throws with a sentence the orchestrator can say.
+ */
+export interface OrchestratorAgentsBackend {
+  /** True for a live agent with `AgentSpec.kind: 'orchestrator'`: only then are the tools offered and run. */
+  isOrchestrator(agentId: string): boolean;
+  /** Open a conversation on the artifact as the person would from its Agent panel (the same cap and account rules). */
+  startArtifactAgent(ctx: ArtifactContext, input: OrchestratorArtifactStart): Promise<{ agentId: string; title: string; status: string }>;
+  /** Send `text` to a live agent as the person's own message (never an `oide-notice`): an idle agent wakes. */
+  send(ctx: ArtifactContext, input: { agentId: string; text: string }): OrchestratorSendResult | Promise<OrchestratorSendResult>;
+  /** The agent's status and its last `last` messages; the server caps the text it hands back. */
+  read(ctx: ArtifactContext, input: { agentId: string; last: number }): OrchestratorAgentView | Promise<OrchestratorAgentView>;
+}
+
 export interface OideMcpServerOptions {
   /** `<app-data>`; mcp.json files go to `<app-data>/agents/<id>/mcp.json`. */
   appDataDir: string;
@@ -388,6 +453,8 @@ export interface OideMcpServerOptions {
   videoExport?: VideoExportBackend;
   /** Research agents (ADR 0056): their short tool list, and the refusal of everything else oIDE offers. */
   research?: ResearchBackend;
+  /** The orchestrator's agent tools (ADR 0059): `artifact_agent_start`, `agent_send`, `agent_read`; orchestrator only. */
+  orchestratorAgents?: OrchestratorAgentsBackend;
   /** The orchestrator (ADR 0059): `ui_open`, offered only to the orchestrator agent. */
   orchestrator?: OrchestratorBackend;
   onArtifactUse?: (use: ArtifactUse) => void;

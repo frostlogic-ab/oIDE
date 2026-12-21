@@ -3,6 +3,7 @@ import { AgentProvider } from '../../agent.js';
 import { AUTOPILOT_HOLD_REASONS } from '../../autopilot.js';
 import { LINE_SETTING_KEYS, LINE_SETTING_PARTS } from '../../autopilot-line.js';
 import { AUTOPILOT_PICKS, AUTOPILOT_POOL_BUCKETS } from '../../autopilot-pool.js';
+import { LINE_RUN_OUTCOMES } from '../../autopilot-runs.js';
 import { CountBucket } from '../buckets.js';
 import { AgentMessageRefusal } from '../values.js';
 import { def } from '../define.js';
@@ -69,6 +70,12 @@ export const AUTOPILOT_EVENTS = {
     from: 'renderer',
     question: 'Which station of Autopilot readiness do people fix from the panel (its action: trust, roles, a card, checks, the gate, human paths, landing, merge, main CI, the accounts Autopilot uses, limits)?',
     props: z.object({ station: z.enum(['project', 'board', 'cards', 'checks', 'gate', 'human-paths', 'landing', 'merge', 'main-ci', 'accounts', 'limits']) }),
+  }),
+  autopilot_run_opened: def({
+    from: 'renderer',
+    question:
+      "Do people trace a past run through the line (the Autopilot screen's Runs tab, screen-autopilot.md › Runs), and which runs do they open: how did they end (merged, discarded, archived, still open) and how many send-backs did they take? Never the run's card, agent, title or id.",
+    props: z.object({ outcome: z.enum(LINE_RUN_OUTCOMES), rounds: CountBucket }),
   }),
   autopilot_line_setting_changed: def({
     from: 'renderer',

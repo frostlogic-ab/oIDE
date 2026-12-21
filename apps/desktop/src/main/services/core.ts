@@ -16,6 +16,7 @@ import { redactSecretReads } from '../reliability/redact.js';
 import { confirmNative, safeDialogText } from '../security/confirm.js';
 import { AgentsService } from './agents.js';
 import { OrchestratorService } from './orchestrator.js';
+import { OrchestratorAgentsService } from './orchestrator-agents.js';
 import { designRulesRef } from './design-rules.js';
 import { runAgentSetup } from './agent-setup.js';
 import { AgentStarterService } from './agent-starter.js';
@@ -56,6 +57,7 @@ import { PeersService } from './peers.js';
 import { OverlapNoticeService } from './overlap-notice.js';
 import { AgentMessageService } from './agent-message.js';
 import { uiOpen } from './ui-open.js';
+import { ConfirmationService, PromptApprovals } from './orchestrator-approvals.js';
 import { LandedNoticeService } from './landed-notice.js';
 import { DesignCompareService } from './design-compare.js';
 import { NpmRegistryService } from './npm-registry.js';
@@ -166,6 +168,8 @@ export interface Services {
   humanPaths: HumanPathsService;
   /** The orchestrator (ADR 0059): one long-lived agent the person talks to; no Max running slot. */
   orchestrator: OrchestratorService;
+  /** Voice approvals: the countdowns in front of the orchestrator's risky steps (the pill's Cancel and Now). */
+  confirmations: ConfirmationService;
   /** The oIDE MCP server's loopback port, or undefined when it could not start. */
   mcpPort(): number | undefined;
   /** Paths the user picked in a native dialog (only these may be imported / loaded as extensions). */
@@ -273,6 +277,8 @@ export interface McpArtifactsExtras {
   folders?: ArtifactFoldersRepo;
   /** The artifact an agent works on (its own artifact, or its card's board): its new artifacts go to that folder. */
   parentArtifactOf?: (agentId: string) => string | undefined;
+  /** The orchestrator (ADR 0059): parity with the person, so it sees every project's artifacts, trusted or not. */
+  seesAll?: (agentId: string) => boolean;
   /** An agent's new artifact was filed into a folder (the screen refreshes; telemetry: how, and whether folders were made). */
   onAgentFiled?: (how: 'named' | 'inherited', createdFolders: number) => void;
 }
@@ -281,7 +287,7 @@ export function mcpArtifacts(store: ArtifactStore, trusted: (projectId: string) 
   const hidden = (id: string) => `Artifact ${id} is not available to this agent (another project, or a repo artifact of an untrusted project).`;
   // An artifact agent always sees its own artifact: the user opened it and asked for the change.
   const visible = (ctx: { agentId?: string; projectId?: string }, m: ArtifactMeta) =>
-    (!!ctx.agentId && extras.artifactOf?.(ctx.agentId) === m.id) ||
+    (!!ctx.agentId && (extras.artifactOf?.(ctx.agentId) === m.id || extras.seesAll?.(ctx.agentId) === true)) ||
     ((!m.projectId || !ctx.projectId || m.projectId === ctx.projectId) && !(m.location === 'repo' && m.projectId && !trusted(m.projectId)));
   const requireVisible = (ctx: { agentId?: string; projectId?: string }, id: string): ArtifactMeta => {
     const m = store.metaOf(id);
@@ -674,6 +680,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     retrieval: () => late.retrieval,
     artifactOf: (agentId) => late.agents?.supervisor.spec(agentId)?.artifactId,
     videoExportOf: (agentId) => late.agents?.supervisor.spec(agentId)?.purpose === 'video-export',
+    seesAll: (agentId) => late.agents?.supervisor.spec(agentId)?.kind === 'orchestrator',
     agentTitle: (agentId) => late.agents?.supervisor.get(agentId)?.title,
     onBoardChange: (ops) => {
       ctx.telemetry?.service.track('board_changed', { by: 'agent', area: boardOpsArea(ops), ops: countBucket(ops.length) });
@@ -774,6 +781,25 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     track: (props) => void ctx.telemetry?.service.track('agent_message_sent', props),
     log: (m, d) => ctx.log.debug('[agent-message]', m, d ?? ''),
   });
+  // Voice approvals (ADR 0059 decision 8): the orchestrator's Allows go ahead only after a countdown the person can cancel.
+  const confirmations = new ConfirmationService({
+    emit: (e) => ctx.emit('orchestrator.event', e),
+    seconds: () => settings.get().orchestrator.confirmSeconds,
+    hasWindow: () => {
+      const w = ctx.getWindow();
+      return !!w && !w.isDestroyed();
+    },
+    // The outcome and what it was for only: never the prompt, the label or an id.
+    track: (props) => void ctx.telemetry?.service.track('orchestrator_confirmation', props),
+  });
+  const promptApprovals = new PromptApprovals({
+    supervisor: {
+      list: () => late.agents?.supervisor.list() ?? [],
+      pendingPermissions: (id) => late.agents?.supervisor.pendingPermissions(id) ?? [],
+      answerPermission: async (id, answer) => (await late.agents?.supervisor.answerPermission(id, answer)) ?? false,
+    },
+    confirmations,
+  });
   const mcp = new OideMcpServer({
     appDataDir: ctx.userDataDir,
     artifacts: agentArtifacts,
@@ -861,7 +887,24 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
           },
           input,
         ),
+      // Voice approvals: the other agents' pending prompts, and answers to them through the countdown.
+      listPrompts: () => promptApprovals.list(),
+      answerPrompt: (_c, input, signal) => promptApprovals.answer(input, signal),
     },
+    // The orchestrator's agent tools (ADR 0059): start an artifact's conversation as from its Agent panel, write to any
+    // live agent as the person (AgentsService.send: it wakes), and read an agent's last messages.
+    orchestratorAgents: new OrchestratorAgentsService({
+      agent: (id) => late.agents?.supervisor.get(id),
+      spec: (id) => late.agents?.supervisor.spec(id),
+      startArtifactAgent: (input) => (late.artifactAgents ? late.artifactAgents.start(input) : Promise.reject(new Error('oIDE is still starting. Try again in a moment.'))),
+      send: (id, msg) => {
+        if (!late.agents) throw new Error('oIDE is still starting. Try again in a moment.');
+        return late.agents.send(id, msg);
+      },
+      events: (id, limit) => late.agents?.events(id, undefined, limit) ?? [],
+      // The tool, the outcome and the kind of target only: never the text, an id or a title.
+      track: (props) => void ctx.telemetry?.service.track('orchestrator_agent_tool', props),
+    }),
     onArtifactUse: (u) => ctx.emit('artifacts.changed', u.artifactId && u.artifactId !== '*' ? { id: u.artifactId, change: 'used' } : {}),
     log: (m, d) => ctx.log.debug('[mcp]', m, d ?? ''),
     // SEC-11: secret-bearing custom stdio servers start through the launcher (needs an absolute node).
@@ -1450,6 +1493,11 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     emit: (e) => ctx.emit('orchestrator.event', e),
     track: (name, props) => void ctx.telemetry?.service.track(name, props as never),
     log: (m, d) => ctx.log.warn('[orchestrator]', m, d ?? ''),
+    confirmations,
+  });
+  // A prompt answered elsewhere (the window, a rule, its agent stopped) ends its countdown at once.
+  agents.supervisor.on('event', (e) => {
+    if (e.type === 'permission-resolved') promptApprovals.resolved(e.requestId);
   });
   agents.supervisor.on('summary', (s) => orchestrator.onSummary(s));
   agents.supervisor.on('event', (e) => orchestrator.onEvent(e));
@@ -2579,6 +2627,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     previewDrafts,
     humanPaths,
     orchestrator,
+    confirmations,
     cleanup: cleanupScheduler,
     ...(findHolders ? { findHolders } : {}),
     mcpPort: () => mcpPort,
@@ -2638,6 +2687,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
       landedNotices.dispose();
       // Before agents stop: their exits at quit are not crashes to restart.
       orchestrator.dispose();
+      confirmations.dispose();
       // No new board moves; the ones queued (a merge just before quit) are written before the store closes.
       boardFollow.dispose();
       await Promise.race([boardFollow.idle(), new Promise((r) => setTimeout(r, 5_000).unref?.())]);

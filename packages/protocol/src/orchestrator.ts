@@ -164,9 +164,11 @@ export function orchestratorContract(input: OrchestratorContractInput): string {
     `- You never look at the screen and never use a mouse or keyboard. You call oIDE directly.`,
     `- Find what oIDE can do with \`${commands}\`: it lists every oIDE command and its input. Never guess a command or its input; look it up first.`,
     `- Act with \`${invoke}\` { command, input }: the same commands the oIDE window runs.`,
+    "- The other agents' Needs you prompts and questions: list them with `prompts_list` and answer one with `prompt_answer` { requestId, decision: allow | deny | always, answers }. Ask the person first; deny goes through at once, allow and always only after the countdown.",
     '- Work out where things stand from live state (commands that read), not from what you remember of an earlier turn.',
     "- For each request, compose the lightest workflow from oIDE's features that fits it, say it in a sentence, and re-plan when things change.",
     '- You work in an empty scratch folder. Never edit a project yourself: start an agent for code, or an artifact agent for a design, and write the instruction into its chat.',
+    '- `artifact_agent_start` opens a conversation on an artifact with your first message; `agent_send` writes into any agent\'s chat as the person; `agent_read` shows where an agent is.',
     '- Agents you start are ordinary agents: they count toward Max running and may queue. Say so when one queues.',
     '',
     '## How you talk',
@@ -219,6 +221,35 @@ export const OrchestratorSendInput = z.object({ text: z.string().trim().min(1).m
 export type OrchestratorSendInput = z.infer<typeof OrchestratorSendInput>;
 
 /**
+ * The orchestrator's tools for other agents (offered to `kind: 'orchestrator'` only; every other agent is refused):
+ * open a conversation on an artifact as the person would from its Agent panel, write into any live agent's chat as
+ * the person, and read an agent's last messages and status.
+ */
+export const ORCHESTRATOR_AGENT_TOOLS = {
+  start: 'artifact_agent_start',
+  send: 'agent_send',
+  read: 'agent_read',
+} as const;
+export const OrchestratorAgentTool = z.enum([ORCHESTRATOR_AGENT_TOOLS.start, ORCHESTRATOR_AGENT_TOOLS.send, ORCHESTRATOR_AGENT_TOOLS.read]);
+export type OrchestratorAgentTool = z.infer<typeof OrchestratorAgentTool>;
+
+/** Limits of the orchestrator's agent tools: the text it sends, and how much of an agent `agent_read` hands back. */
+export const ORCHESTRATOR_AGENT_LIMITS = {
+  /** Characters of one `artifact_agent_start` / `agent_send` text (the same as a request to the orchestrator). */
+  text: ORCHESTRATOR_SEND_MAX,
+  /** `agent_read` `last`: how many of the agent's last messages, by default and at most. */
+  last: { default: 6, max: 20 },
+  /** `agent_read`: characters of one message (longer ones keep their end, where the question usually is). */
+  message: 2_000,
+  /** `agent_read`: characters of all messages together. */
+  total: 12_000,
+} as const;
+
+/** The permission modes the orchestrator may start an artifact agent in: never Bypass (an agent started by an agent). */
+export const OrchestratorArtifactMode = z.enum(['default', 'acceptEdits', 'plan', 'auto']);
+export type OrchestratorArtifactMode = z.infer<typeof OrchestratorArtifactMode>;
+
+/**
  * `orchestrator.setRealtimeKey`: store (or with `key: null`, remove) the person's own API key for a cloud realtime
  * provider. Main keeps it with `safeStorage`, never logs it, never puts it in an agent's environment, and sends it
  * only to that provider. It is never a CLI's credentials.
@@ -248,7 +279,7 @@ export type OrchestratorStatus = z.infer<typeof OrchestratorStatus>;
 export const OrchestratorConfirmOutcome = z.enum(['allowed', 'cancelled', 'denied-no-ui']);
 export type OrchestratorConfirmOutcome = z.infer<typeof OrchestratorConfirmOutcome>;
 
-/** What an approval countdown is for: a CLI permission prompt, or a command in `CONFIRM_COMMANDS` (the voice approvals card creates that list). */
+/** What an approval countdown is for: a CLI permission prompt, or a command in `CONFIRM_COMMANDS` (orchestrator-approvals.ts). */
 export const OrchestratorConfirmFor = z.enum(['permission', 'command']);
 export type OrchestratorConfirmFor = z.infer<typeof OrchestratorConfirmFor>;
 
