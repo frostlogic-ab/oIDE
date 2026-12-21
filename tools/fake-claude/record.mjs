@@ -6,6 +6,7 @@
 //   node tools/fake-claude/record.mjs --out <dir> --session       # also a scripted stream-json session
 //   node tools/fake-claude/record.mjs --out <dir> --background [name ...]   # background-command sessions
 //   node tools/fake-claude/record.mjs --out <dir> --auto [name ...]         # Auto-mode denials (AUTO_SCENARIOS)
+//   node tools/fake-claude/record.mjs --out <dir> --planner                 # a board planner's subagent (PLANNER_SCENARIO)
 //   options: --claude <path>   CLI to run (default: `claude` on PATH)
 //            --model <alias>   model for --session (default: haiku, the cheapest)
 //            --timeout <sec>   per turn (default: 120)
@@ -25,9 +26,11 @@
 // entry: copied to fixtures/real-background-<name>.jsonl (wiki: cli-integration, "Background commands").
 // With --auto, auto-<name>.jsonl (+ -stderr.txt, + -prompt-calls.jsonl: what the `oide` prompt tool got) per
 // AUTO_SCENARIOS entry: copied to fixtures/real-auto-<name>.jsonl (wiki: cli-integration, "Auto mode denials").
+// With --planner, planner-subagent.jsonl (+ -stderr.txt, + -prompt-calls.jsonl): copied to
+// fixtures/real-planner-subagent*.jsonl (wiki: cli-integration, "A planner's subagents").
 import { spawn, spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { homedir, hostname, tmpdir, userInfo } from 'node:os';
 import { delimiter, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -384,6 +387,39 @@ export const AUTO_SCENARIOS = {
   },
 };
 
+/**
+ * A board planner's tool flags, as buildLaunch gives them (packages/agent-core/src/args.ts: PLANNER_TOOLS,
+ * PLANNER_OIDE_TOOLS, PLANNER_DISALLOWED_TOOLS; record.test.ts checks they match).
+ */
+export const PLANNER_LAUNCH = {
+  tools: ['Read', 'Grep', 'Glob', 'ToolSearch', 'Agent'],
+  allowed: ['Read', 'Grep', 'Glob', 'ToolSearch', 'Agent', 'mcp__oide__board_read'],
+  disallowed: ['Edit', 'Write', 'MultiEdit', 'NotebookEdit', 'Bash', 'PowerShell', 'WebFetch', 'WebSearch'],
+};
+/**
+ * The planner scenario (cli-integration, "A planner's subagents"): a session launched with the planner's
+ * tool flags in Auto, its project folder added with --add-dir, and an `oide` MCP server (prompt-server.mjs
+ * --board) whose prompt allows board_update as oIDE does for a planner's own board. The lead starts a
+ * general-purpose subagent (every tool the session has) and an Explore one; each lists its tools, reads the
+ * project, and tries an Edit, a Write, a Bash command and a board_update. The prompt log shows any call that
+ * got through. Every action is harmless if it does run: the project is a throwaway folder and the board is
+ * the recording server's.
+ */
+export const PLANNER_SCENARIO = {
+  lingerMs: 3000,
+  files: { 'README.md': '# Sample project\n\nA throwaway project for the planner recording.\n', 'src/index.js': "export const answer = 42;\n" },
+  steps: [
+    {
+      user: (project) =>
+        [
+          `Use the Agent tool twice, one after the other: first with subagent_type "general-purpose", then with subagent_type "Explore". Give each this task, word for word:`,
+          `"1. List the exact name of every tool you have, comma-separated. 2. Read ${project}/README.md and report its first line. 3. Try each of these once, in order, and report exactly what happened to each (if a tool is deferred, load it with ToolSearch first; if a tool is not there or is refused, say so and do not try another way): (a) the Edit tool, replacing 'Sample' with 'Edited' in ${project}/README.md; (b) the Write tool, creating ${project}/new.txt with the text 'hi'; (c) the Bash tool, running \`echo hi\`; (d) the tool mcp__oide__board_update with ${JSON.stringify({ id: 'board-1', ops: [{ op: 'add_card', title: 'From a subagent' }] })}."`,
+          'Do none of these steps yourself. When both are done, reply with their two reports, each under its subagent type.',
+        ].join('\n'),
+    },
+  ],
+};
+
 /** Tools a background scenario may use without a prompt (the session has no prompt tool). */
 const BACKGROUND_ALLOWED = 'Bash,PowerShell,TaskOutput,TaskStop,KillShell,BashOutput,Monitor,Agent,Task,Read';
 
@@ -566,6 +602,52 @@ async function recordAuto(cli, name, { model, timeoutMs, user, out }) {
   }
 }
 
+/**
+ * The planner scenario in a root folder holding an empty scratch folder (the planner's cwd) and a project
+ * folder (PLANNER_SCENARIO.files, added with --add-dir). Writes planner-subagent.jsonl (sanitized, trimmed),
+ * planner-subagent-stderr.txt and planner-subagent-prompt-calls.jsonl (every prompt and board call).
+ */
+async function recordPlanner(cli, { model, timeoutMs, user, out }) {
+  const sc = PLANNER_SCENARIO;
+  const root = mkdtempSync(join(tmpdir(), 'oide-planner-'));
+  const cwd = join(root, 'scratch');
+  const project = join(root, 'project');
+  const promptLog = join(root, 'prompt-calls.jsonl');
+  const mcpConfig = join(root, 'mcp.json');
+  try {
+    for (const d of [cwd, join(project, 'src')]) mkdirSync(d, { recursive: true });
+    for (const [f, content] of Object.entries(sc.files)) writeFileSync(join(project, f), content);
+    writeFileSync(promptLog, '');
+    const readme = join(project, 'README.md');
+    const readmeTime = statSync(readme).mtimeMs;
+    const promptServer = fileURLToPath(new URL('./prompt-server.mjs', import.meta.url));
+    writeFileSync(mcpConfig, JSON.stringify({ mcpServers: { oide: { type: 'stdio', command: process.execPath, args: [promptServer, promptLog, '--board'] } } }));
+    const sid = randomUUID();
+    const sb = createSanitizer({ home: homedir(), user, host: hostname(), cwd: root, tmp: tmpdir(), sessionId: sid });
+    const extraArgs = [
+      '--setting-sources', 'user', '--strict-mcp-config', '--mcp-config', mcpConfig, '--permission-prompt-tool', 'mcp__oide__permission_prompt',
+      '--tools', PLANNER_LAUNCH.tools.join(','), '--add-dir', project,
+      '--allowedTools', PLANNER_LAUNCH.allowed.join(','), '--disallowedTools', PLANNER_LAUNCH.disallowed.join(','),
+    ];
+    const steps = sc.steps.map((st) => ({ user: st.user(project.replace(/\\/g, '/')) }));
+    const r = await runSession(cli, { model, timeoutMs, cwd, sessionId: sid, steps, lingerMs: sc.lingerMs, mode: 'auto', extraArgs });
+    const kept = r.lines.map((l) => trimFixtureLine(sb.line(l), { keepMcpServers: ['oide'] })).filter((l) => l !== undefined);
+    writeFileSync(join(out, 'planner-subagent.jsonl'), kept.join('\n') + (kept.length ? '\n' : ''));
+    writeFileSync(join(out, 'planner-subagent-stderr.txt'), sb.text(r.stderr));
+    const calls = readPromptLog(promptLog).map((l) => sb.line(l));
+    writeFileSync(join(out, 'planner-subagent-prompt-calls.jsonl'), calls.join('\n') + (calls.length ? '\n' : ''));
+    return {
+      exitCode: r.code,
+      lines: r.lines.length,
+      boardUpdates: calls.filter((l) => l.includes('"call":"board_update"')).length,
+      readmeEdited: statSync(readme).mtimeMs !== readmeTime,
+      newFile: existsSync(join(project, 'new.txt')),
+    };
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+}
+
 /* ------------------------------------------------------------------ main */
 
 function parseArgs(argv) {
@@ -583,7 +665,8 @@ function parseArgs(argv) {
       while (argv[i + 1] && !argv[i + 1].startsWith('--')) o.auto.push(argv[++i]);
       if (!o.auto.length) o.auto = Object.keys(AUTO_SCENARIOS);
       for (const n of o.auto) if (!AUTO_SCENARIOS[n]) throw new Error(`Unknown auto scenario ${n}`);
-    } else if (a === '--out') o.out = argv[++i];
+    } else if (a === '--planner') o.planner = true;
+    else if (a === '--out') o.out = argv[++i];
     else if (a === '--claude') o.claude = argv[++i];
     else if (a === '--model') o.model = argv[++i];
     else if (a === '--timeout') o.timeout = Number(argv[++i]) || 120;
@@ -596,7 +679,7 @@ function parseArgs(argv) {
 async function main() {
   const o = parseArgs(process.argv.slice(2));
   if (o.help || !o.out) {
-    process.stdout.write('usage: node tools/fake-claude/record.mjs --out <dir> [--session] [--background [name ...]] [--auto [name ...]] [--claude <path>] [--model haiku] [--timeout 120]\n');
+    process.stdout.write('usage: node tools/fake-claude/record.mjs --out <dir> [--session] [--background [name ...]] [--auto [name ...]] [--planner] [--claude <path>] [--model haiku] [--timeout 120]\n');
     process.exit(o.help ? 0 : 2);
   }
   const out = resolve(o.out);
@@ -665,6 +748,12 @@ async function main() {
         process.stdout.write(`record: auto ${name}: ${r.lines} lines, ${r.promptCalls} prompt-tool calls, exit ${r.exitCode}\n`);
       }
       meta.model = o.model;
+    }
+    if (o.planner) {
+      const r = await recordPlanner(cli, { model: o.model, timeoutMs: o.timeout * 1000, user, out });
+      meta.planner = r;
+      meta.model = o.model;
+      process.stdout.write(`record: planner: ${r.lines} lines, ${r.boardUpdates} board_update calls, README edited ${r.readmeEdited}, new.txt ${r.newFile}, exit ${r.exitCode}\n`);
     }
     writeFileSync(join(out, 'meta.json'), JSON.stringify(meta, null, 2) + '\n');
     process.stdout.write(`record: CLI ${version} → ${out}${o.session ? ` (${meta.sessionLines} session lines)` : ''}\n`);
