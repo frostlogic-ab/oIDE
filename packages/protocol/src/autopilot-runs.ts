@@ -5,8 +5,8 @@
  * titles go to this window only; no telemetry event, MCP tool or extension API reaches it.
  */
 import { z } from 'zod';
-import { AgentProvider, Id } from './agent.js';
-import { LineEdgeKind, LineNode } from './autopilot-line.js';
+import { AgentProvider, Id, type AgentSummary } from './agent.js';
+import { LINE_EDGES, LineEdgeKind, LineNode, lineNodeOf } from './autopilot-line.js';
 
 const Count = z.number().int().nonnegative();
 const Ms = z.number().nonnegative();
@@ -93,3 +93,89 @@ export const AutopilotRuns = z.object({
   more: z.boolean(),
 });
 export type AutopilotRuns = z.infer<typeof AutopilotRuns>;
+
+/**
+ * The Autopilot line in one project, as `project_status` reports it (wiki orchestrator.md › The feature map and project
+ * status): the last 7 days of `autopilot.runs` (its own answer, never a second count) in a few numbers, and the live
+ * agents on each stage. Absent for a project with no Autopilot run in the last 7 days.
+ */
+export interface StatusLine {
+  range: '7d';
+  /** Runs in the range, every outcome (`outcomes` added up). */
+  runs: number;
+  merged: number;
+  /** Still open (not merged, discarded or archived). */
+  open: number;
+  /** The median lead time of the merged runs (approval, else start, to merge); absent with none merged. */
+  medianLeadMs?: number;
+  /**
+   * The stage the runs spent the most time in (the bottleneck the screen shades): its share of all their time (0..1,
+   * two decimals) and the stage's median. Absent when no run spent time anywhere.
+   */
+  mostTime?: { stage: LineNode; share: number; medianMs?: number };
+  /** Send-backs by the step that sent them, over the runs (`unknown`: rounds recorded before the step was). */
+  sentBack: LineRun['sentBack'];
+  /** How many edges of each kind the runs took, by edge id (`checks-build`, `review-build`, `review-needs_you`, …). */
+  loops: Record<string, number>;
+  /** Live agents of the project on each stage now (`lineNodeOf`), any starter: as the screen's markers. */
+  live: Partial<Record<LineNode, number>>;
+  /** More than `LINE_RUNS_LIMIT` runs: times and send-backs cover the newest `LINE_RUNS_LIMIT`. */
+  more?: true;
+}
+
+/**
+ * `project_status`'s `line` part from an `autopilot.runs` answer (range `7d`, `startedBy: 'autopilot'`, the project)
+ * and the project's live agents. Times and send-backs come from the listed runs, as the screen's own stats do.
+ * Undefined when the answer holds no run.
+ */
+export function lineSummary(data: AutopilotRuns, liveAgents: readonly AgentSummary[]): StatusLine | undefined {
+  const o = data.outcomes;
+  const runs = o.merged + o.discarded + o.archived + o.open;
+  if (runs === 0) return undefined;
+  const totals = new Map<LineNode, number>();
+  let all = 0;
+  const sentBack = { checks: 0, review: 0, conflicts: 0, unknown: 0 };
+  const leads: number[] = [];
+  for (const r of data.runs) {
+    for (const [n, ms] of Object.entries(r.msByNode) as Array<[LineNode, number]>) {
+      totals.set(n, (totals.get(n) ?? 0) + ms);
+      all += ms;
+    }
+    sentBack.checks += r.sentBack.checks;
+    sentBack.review += r.sentBack.review;
+    sentBack.conflicts += r.sentBack.conflicts;
+    sentBack.unknown += r.sentBack.unknown;
+    if (r.outcome === 'merged' && r.leadMs !== undefined) leads.push(r.leadMs);
+  }
+  let mostTime: StatusLine['mostTime'];
+  if (all > 0) {
+    let best: LineNode | undefined;
+    for (const [n, ms] of totals) if (best === undefined || ms > totals.get(best)!) best = n;
+    const median = data.nodes[best!]?.medianMs;
+    mostTime = { stage: best!, share: Math.round((totals.get(best!)! / all) * 100) / 100, ...(median !== undefined ? { medianMs: median } : {}) };
+  }
+  leads.sort((a, b) => a - b);
+  const loops: Record<string, number> = {};
+  for (const e of data.edges) {
+    const def = LINE_EDGES.find((d) => d.id === e.id);
+    if (def && def.kind !== 'flow') loops[e.id] = e.n;
+  }
+  const live: StatusLine['live'] = {};
+  for (const a of liveAgents) {
+    const node = lineNodeOf(a);
+    if (node) live[node] = (live[node] ?? 0) + 1;
+  }
+  return {
+    range: '7d',
+    runs,
+    merged: o.merged,
+    open: o.open,
+    // Nearest-rank median, as `lineRuns` takes its stage medians.
+    ...(leads.length ? { medianLeadMs: leads[Math.max(0, Math.ceil(0.5 * leads.length) - 1)]! } : {}),
+    ...(mostTime ? { mostTime } : {}),
+    sentBack,
+    loops,
+    live,
+    ...(data.more ? { more: true as const } : {}),
+  };
+}

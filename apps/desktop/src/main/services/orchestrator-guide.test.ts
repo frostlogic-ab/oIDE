@@ -2,13 +2,14 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
-import { defaultBoard, serializeBoard, type AgentSummary, type IpcResult, type ProjectStatusAnswer } from '@oide/protocol';
-import { ArtifactStore, defaultSettings, openStore } from '@oide/store';
+import { defaultBoard, LINE_EDGES, serializeBoard, type AgentSummary, type AutopilotRuns, type FlowEventKind, type IpcResult, type LineNode, type ProjectStatusAnswer } from '@oide/protocol';
+import { ArtifactStore, defaultSettings, openStore, type FlowEvent } from '@oide/store';
 import type { MainContext } from '../context.js';
 import { registerArtifactHandlers } from '../handlers/artifacts.js';
 import { IpcError, IpcRouter, ORCHESTRATOR_SENDER } from '../ipc/router.js';
 import { AllowedRoots } from '../security/roots.js';
 import { PreviewDrafts } from './artifact-preview.js';
+import { autopilotRuns } from './autopilot-runs.js';
 import type { Services } from './index.js';
 import { bundledGuideSources, OrchestratorGuideService } from './orchestrator-guide.js';
 
@@ -74,6 +75,8 @@ function setup(opts: { projects?: number; trusted?: boolean; checks?: 'none' | '
     'providers.detect': () => ({ found: false }),
     'autopilot.status': () => ({ paused: false, boards: [] }),
     'agents.list': () => (opts.agents ?? []).map((a) => ({ projectId: projects[0]!.id, archived: false, ...a })),
+    // The Autopilot screen's own past runs, on the real store's flow events.
+    'autopilot.runs': (i) => autopilotRuns(db, i, now),
   };
   const commands: string[] = [];
   const dispatch = async (request: { command: string; input?: unknown }): Promise<IpcResult<unknown>> => {
@@ -112,6 +115,8 @@ describe('project_status', () => {
       autopilot: { paused: false, boardsOn: 0 },
       agents: { live: [], needsYou: [] },
     });
+    // No Autopilot run in the last 7 days: no line part.
+    expect(answer.status!.line).toBeUndefined();
   });
 
   it('a project with only a doc', async () => {
@@ -187,6 +192,56 @@ describe('project_status', () => {
     expect(commands).not.toContain('checks.forProject');
   });
 
+  it('a project with two Autopilot runs in the last 7 days: the line part says what autopilot.runs says', async () => {
+    const M = 60_000;
+    const { svc, db, projects, fakes } = setup({ agents: [{ id: 'agt-b', title: 'Add a todo', status: 'running', workIn: 'worktree-from-main', autopilot: { boardId: 'b1', cardId: 'c2' } }] });
+    const projectId = projects[0]!.id;
+    const builder = (id: string, cardId: string, title: string) =>
+      db.agents.insert({ id, projectId, title, spec: { projectId, title, goal: title, strategy: { kind: 'single' as const, lead: { model: 'opus' } }, autopilot: { boardId: 'b1', cardId, cardTitle: title } }, status: 'running' });
+    const now = 1_700_000_000_000;
+    const add = (agentId: string, kind: FlowEventKind, minutesAgo: number, extra: Partial<FlowEvent> = {}) => db.flow.add({ agentId, projectId, kind, at: now - minutesAgo * M, ...extra });
+    // Merged after one round the reviewer sent back: approved 5 hours ago, most of its time building.
+    builder('agt-a', 'c1', 'List todos');
+    add('agt-a', 'card_approved', 300, { boardId: 'b1', cardId: 'c1' });
+    add('agt-a', 'started', 290);
+    add('agt-a', 'submitted', 200);
+    add('agt-a', 'review_done', 180, { value: 20 * M });
+    add('agt-a', 'sent_back', 180, { value: 1 });
+    add('agt-a', 'submitted', 120);
+    add('agt-a', 'review_done', 110, { value: 10 * M });
+    add('agt-a', 'gate_verified', 110, { value: 1 });
+    add('agt-a', 'merged', 100);
+    // Still open: the checks sent it back once and it builds again.
+    builder('agt-b', 'c2', 'Add a todo');
+    add('agt-b', 'card_approved', 100, { boardId: 'b1', cardId: 'c2' });
+    add('agt-b', 'started', 95);
+    add('agt-b', 'submitted', 40);
+    add('agt-b', 'sent_back', 35, { value: 0 });
+
+    const line = (await svc.projectStatus(ORCH, {})).status!.line!;
+    const runs = fakes['autopilot.runs']!({ range: '7d', projectId }) as AutopilotRuns;
+    expect(runs.runs).toHaveLength(2);
+    expect(line).toMatchObject({ range: '7d', runs: 2, merged: 1, open: 1, sentBack: { checks: 1, review: 1, conflicts: 0, unknown: 0 }, live: { build: 1 } });
+    // The same numbers as autopilot.runs: counts, lead time, send-backs by step, loops and the stage with the most time.
+    const o = runs.outcomes;
+    expect(line.runs).toBe(o.merged + o.discarded + o.archived + o.open);
+    expect(line.merged).toBe(o.merged);
+    expect(line.medianLeadMs).toBe(runs.runs.find((r) => r.outcome === 'merged')!.leadMs);
+    for (const step of ['checks', 'review', 'conflicts', 'unknown'] as const) expect(line.sentBack[step], step).toBe(runs.runs.reduce((n, r) => n + r.sentBack[step], 0));
+    const loops = Object.fromEntries(runs.edges.filter((e) => LINE_EDGES.find((d) => d.id === e.id)!.kind !== 'flow').map((e) => [e.id, e.n]));
+    expect(line.loops).toEqual(loops);
+    expect(line.loops).toMatchObject({ 'checks-build': 1, 'review-build': 1 });
+    const totals = new Map<LineNode, number>();
+    for (const r of runs.runs) for (const [n, ms] of Object.entries(r.msByNode) as Array<[LineNode, number]>) totals.set(n, (totals.get(n) ?? 0) + ms);
+    const most = [...totals.entries()].sort((a, b) => b[1] - a[1])[0]!;
+    expect(line.mostTime).toMatchObject({ stage: most[0], medianMs: runs.nodes[most[0]]!.medianMs });
+    expect(line.mostTime!.stage).toBe('build');
+
+    // Another project's runs are not this project's line.
+    const { svc: other } = setup();
+    expect((await other.projectStatus(ORCH, {})).status!.line).toBeUndefined();
+  });
+
   it('with several projects and none named, lists them and asks which', async () => {
     const { svc } = setup({ projects: 2 });
     const answer = await svc.projectStatus(ORCH, {});
@@ -233,6 +288,15 @@ describe('oide_guide', () => {
     const r = svc.guide(ORCH, { search: 'How does the verification gate work?' }) as { hits: Array<{ source: string; ref: string; heading: string }> };
     expect(r.hits.some((h) => h.source === 'guide' && h.ref === 'worktrees-and-review.md' && h.heading.endsWith('The verification gate'))).toBe(true);
     expect((svc.guide(ORCH, { search: 'xylophone quasar' }) as { hits: unknown[]; note: string }).note).toMatch(/Nothing matched/);
+  });
+
+  it('gives the Autopilot line by its feature id, and finds it searching "bottleneck"', () => {
+    const f = svc.guide(ORCH, { feature: 'autopilot-line' }) as { id: string; screens: string[]; commands: string[]; text: string };
+    expect(f).toMatchObject({ id: 'autopilot-line', screens: ['autopilot'] });
+    expect(f.commands).toEqual(expect.arrayContaining(['autopilot.runs', 'settings.update', 'autopilot.setEnabled', 'autopilot.pause']));
+    expect(f.text).toMatch(/bottleneck/);
+    const r = svc.guide(ORCH, { search: 'bottleneck' }) as { hits: Array<{ source: string; ref: string }> };
+    expect(r.hits[0]).toMatchObject({ source: 'feature', ref: 'autopilot-line' });
   });
 
   it('refuses any agent but the orchestrator', () => {

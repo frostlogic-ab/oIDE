@@ -59,10 +59,12 @@ const registry = (): FeatureMapRegistry => ({
 describe('the feature map is current', () => {
   it('has a feature file for every capability the card names, and the examples', () => {
     const ids = Object.keys(sources.features).map((f) => f.replace(/\.md$/, ''));
-    for (const id of ['doc', 'design', 'design-comments', 'whiteboard', 'board', 'artifact-agents', 'video-export', 'artifact-folders-and-import', 'plan-with-an-agent', 'plan-the-build', 'single-agent', 'subagents-and-models', 'codex-and-antigravity', 'spawn', 'focus', 'wall', 'worktrees', 'verification-gate', 'landing-and-merge', 'review', 'source-control', 'autopilot', 'schedules', 'human-paths-and-permissions', 'projects', 'extensions-and-marketplace', 'usage-and-flow', 'settings']) {
+    for (const id of ['doc', 'design', 'design-comments', 'whiteboard', 'board', 'artifact-agents', 'video-export', 'artifact-folders-and-import', 'plan-with-an-agent', 'plan-the-build', 'single-agent', 'subagents-and-models', 'codex-and-antigravity', 'spawn', 'focus', 'wall', 'worktrees', 'verification-gate', 'landing-and-merge', 'review', 'source-control', 'autopilot', 'autopilot-line', 'schedules', 'human-paths-and-permissions', 'projects', 'extensions-and-marketplace', 'usage-and-flow', 'settings']) {
       expect(ids, id).toContain(id);
     }
     expect(sources.examples).toMatch(/^# Worked examples \(examples, not scripts\)/);
+    // The Autopilot screen's own file (the line, its past runs and settings); `autopilot` keeps the switch and readiness.
+    expect(Object.entries(sources.features).filter(([, t]) => parseFeatureFile(t).meta.screens.includes('autopilot')).map(([n]) => n)).toEqual(['autopilot-line.md']);
     expect(Object.keys(sources.guide)).toContain('worktrees-and-review.md');
   });
 

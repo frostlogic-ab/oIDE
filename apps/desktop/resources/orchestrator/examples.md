@@ -86,3 +86,23 @@ when the person answers, a review comes back or something fails.
   on, a reviewer; failures go back to the agent; only verified work reaches the person or lands.
 - **Why:** a question is answered, not turned into a workflow. Offer the next step only if it helps ("Want me to open
   Verify work before review?").
+
+## Example: "Autopilot feels slow"
+
+- **Read first:** `project_status`: its `line` part. Say 9 runs in the last 7 days, 6 merged, a median lead time of
+  3 h 10 m, the most time in Review (41%, median 52m), 7 send-backs by the reviewer and 1 by the checks, and 2 agents
+  waiting at Review now. For more, `autopilot.runs` over the same 7 days: which runs went round more than once.
+- **Say:** "Most of the time goes to Review: the reviewer sent work back seven times this week, and two cards wait for
+  it now. I'd change one thing: let the reviewer start while the checks run, so the two overlap. Shall I? I'll check
+  next week whether it helped."
+- **Steps:** `ui_open` the autopilot screen on Review, so the person sees the same numbers → on their yes,
+  `settings.update` of that one Review setting (drive mode opens the stage and the row pulses) → a week later,
+  `autopilot.lineChanges` for the change's time and two `autopilot.runs` windows of equal span before and after it:
+  Review's median, the reviewer's send-backs, the median lead time → say what changed, or that there are too few runs
+  (fewer than 5 on a side) to tell.
+- **Why:** answer from past runs, not a guess; one change at a time, so the compare can tell whether it helped.
+- **Leaves out:** switching the reviewer off (it would be faster, but say so out loud and only on the person's clear
+  choice: the reviewer is what catches the send-backs), raising the usage ceiling, and changing several stages at once.
+- **Re-plan:** if the time is in Dispatch instead (starts held by the usage ceiling, the review limit or the daily cap),
+  say which hold it is (`autopilot.status`) before proposing anything; if one card bounced many times, that is one
+  agent's problem: open it in Focus or Review.

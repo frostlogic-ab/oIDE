@@ -3,6 +3,7 @@ import {
   GUIDE_EXAMPLES_ID,
   guideSections,
   landingModeOf,
+  lineSummary,
   NEEDS_YOU,
   parseBoard,
   parseFeatureFile,
@@ -37,7 +38,8 @@ import { IpcError } from '../ipc/router.js';
  *   (`resources/orchestrator/examples.md`) and the user guide (`docs/site/guide/**`) are bundled into main as text, so
  *   the packaged app carries them with no file paths to resolve.
  * - `project_status` reads live state through `dispatch`, the window's own router, with the same commands the
- *   readiness panel calls, and runs the panel's own `readinessStations`. Nothing is remembered between calls.
+ *   readiness panel calls, and runs the panel's own `readinessStations`; its `line` part is `lineSummary` of the
+ *   Autopilot screen's own `autopilot.runs`. Nothing is remembered between calls.
  */
 
 // Bundled as text by electron-vite and Vitest (`import.meta.glob` with `?raw`).
@@ -168,7 +170,7 @@ export class OrchestratorGuideService implements OrchestratorGuideBackend {
   private async report(project: Project): Promise<ProjectStatusReport> {
     const projectId = project.id;
     const trusted = project.trusted;
-    const [settings, artifacts, folders, autopilot, agents, remote, gh] = await Promise.all([
+    const [settings, artifacts, folders, autopilot, agents, remote, gh, runs] = await Promise.all([
       this.tryRead('settings.get', undefined),
       this.read('artifacts.list', { projectId }),
       this.tryRead('artifacts.folders', {}),
@@ -176,6 +178,8 @@ export class OrchestratorGuideService implements OrchestratorGuideBackend {
       this.tryRead('agents.list', undefined),
       this.tryRead('git.prAvailable', { projectId }),
       this.tryRead('git.prAvailable', {}),
+      // The line: the Autopilot screen's own past runs (the same `lineRuns`), never a second count.
+      this.tryRead('autopilot.runs', { range: '7d', projectId }),
     ]);
 
     // Artifacts by kind and folder, newest first.
@@ -242,6 +246,8 @@ export class OrchestratorGuideService implements OrchestratorGuideBackend {
     const view = (a: AgentSummary): StatusAgent => ({ id: a.id, title: a.title, status: a.status, kind: agentKind(a) });
     const needsYou = live.filter((a) => NEEDS_YOU.has(a.status) || !!a.pendingPermission);
 
+    const line = runs ? lineSummary(runs, live) : undefined;
+
     const ghOk = gh ? gh.available : null;
     const remoteOk = remote ? remote.available || !/no git remote/i.test(remote.reason ?? '') : null;
     return {
@@ -263,6 +269,7 @@ export class OrchestratorGuideService implements OrchestratorGuideBackend {
       },
       boards,
       autopilot: { paused: autopilot?.paused === true, boardsOn: boards.filter((b) => b.autopilot.on).length },
+      ...(line ? { line } : {}),
       agents: { live: live.slice(0, PROJECT_STATUS_LIMITS.agents).map(view), needsYou: needsYou.map(view) },
     };
   }
