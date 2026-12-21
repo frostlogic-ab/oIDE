@@ -5,10 +5,10 @@ graph, served from Google Cloud Spanner (or a local Spanner Omni container), tha
 X work" with the verbatim source, the call paths and the blast radius in one tool call, for repos
 you cloned and repos you never did.
 
-The extension is manifest only. It does not bundle or install spannercg: it starts the `spannercg`
-program you installed, as an MCP server, for every agent in a project where the extension is on.
-It ships turned off (`oide.defaultEnabled: false`); turn it on in Marketplace, globally or for one
-project.
+The extension does not bundle or install spannercg: it starts the `spannercg` program you
+installed, as an MCP server, for every agent in a project where the extension is on, and adds
+**Set up spannercg** to that project's right-click menu (below). It ships turned off
+(`oide.defaultEnabled: false`); turn it on in Marketplace, globally or for one project.
 
 Everything below comes from the upstream repository (version **0.1.19**, read on 2026-12-21):
 [README.md](https://github.com/cloudspannerecosystem/spannercg/blob/main/README.md),
@@ -70,6 +70,25 @@ reloads on its next tool call.
   name. `spannercg repos` lists what the instance serves; `spannercg drop-repo <repoId>` deletes a
   repo's graph.
 
+## Set up spannercg (project right-click menu)
+
+Where the extension is on (globally, or for that one project), right-click a project in the
+Projects sidebar › **Set up spannercg** to prepare it without a terminal. The command
+(`spannercg.setupProject`, host code in `dist/host.js` and `dist/spannercg.js`) runs
+`spannercg index` in the project's main checkout:
+
+- It uses the program in `spannercg.path` (default `spannercg` from PATH) with the fixed argument
+  `index`, through `execFile`: no shell, and nothing from the project in the arguments. On Windows an
+  npm `spannercg.cmd` shim runs through `cmd.exe /d /s /c` with only its quoted path and `index`.
+- spannercg not installed: it says so and gives `npm i -g @google-cloud/spannercg`.
+- Already set up (a `.spannercg/` folder, or a committed `spannercg.json` with a `repoId`): it says
+  so and changes nothing. `spannercg.json` holding only `census` exclude patterns does not count.
+- Done: it names what was written (`.spannercg/`, and `spannercg.json` if spannercg changed it),
+  notes a local-only index when the machine is not connected (`spannercg connect`), and reminds you
+  that new agents in the project get the tools. A failure shows spannercg's own error text.
+- Indexing a large project takes longer than oIDE waits for a command (15 s): after 10 s the menu
+  answers "Setting up spannercg…", the run carries on, and its outcome goes to the extension log.
+
 ## What agents get
 
 The MCP server the upstream installer configures for Claude Code, which this extension declares as
@@ -116,7 +135,7 @@ question>"`, `spannercg query <name>`, `spannercg node`, `spannercg callers`, `s
 ## Settings and capabilities
 
 - `spannercg.path` (default `spannercg`): path to the spannercg program, for oIDE commands that run
-  the CLI. Agents start the MCP server as `spannercg` from PATH.
+  the CLI (Set up spannercg). Agents start the MCP server as `spannercg` from PATH.
 - Capabilities: `spawn` (the `spannercg` program), network `spanner.googleapis.com` and
   `oauth2.googleapis.com` (Cloud Spanner and Google sign-in tokens), and `localhost` (Spanner Omni,
   default `localhost:15000`).
