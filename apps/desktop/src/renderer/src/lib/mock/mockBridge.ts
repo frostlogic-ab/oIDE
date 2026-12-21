@@ -30,7 +30,7 @@ import { checksHandlers } from './checks';
 import { applyGateBatchDemo } from './gateBatch';
 import * as fx from './fixtures';
 import { focusDiffs, focusEvents, focusHandlers, patchFocusAgent, startFocusDemo } from './focus';
-import { libraryHandlers, seedLibrarySettings } from './library';
+import { libraryHandlers, mockTriage, seedLibrarySettings } from './library';
 import { createScmHandlers } from './scm';
 import { mockSubscriptionUsage, mockUsageStats } from './usage';
 import { seedAgents, seedArchived, seedArtifactConversations, seedLiveArtifactConversations, seedProjects, seedVideoEvents, seedVideoSessions, wallHandlers, wallMockMode } from './wall';
@@ -101,7 +101,8 @@ export function createMockBridge(opts: MockBridgeOptions = {}): OideBridge & { e
   const fixDemo = apParam === 'main-fixing' ? ('fixing' as const) : apParam === 'fix-waiting' ? ('waiting_person' as const) : undefined;
   const mainDemo = apParam === 'main-failing' || !!fixDemo;
   const fixer = fx.agents[0];
-  const autopilot = { paused: false, boards: new Set<string>(mainDemo ? ['art-backlog'] : []), mainFailing: mainDemo };
+  // `?autopilot=triage`: Autopilot on for Product Backlog while a simulated triage round runs (library.ts, ADR 0057).
+  const autopilot = { paused: false, boards: new Set<string>(mainDemo || apParam === 'triage' ? ['art-backlog'] : []), mainFailing: mainDemo };
   // `?autopilot=boards`: Autopilot on for three boards in two projects, nothing holds; `?autopilot=projects`: two
   // projects' mains fail, one of them with two boards (the status bar's popover); `?autopilot=pool`: as `boards`,
   // with two Claude Code accounts in the pool (the next start's account, and a whole-pool usage hold).
@@ -128,6 +129,8 @@ export function createMockBridge(opts: MockBridgeOptions = {}): OideBridge & { e
       : { at: issuesSyncedAt, outcome: 'ok' as const, added: 0, changed: 1, closed: 0, open: 12 };
     return { boardId, sources: 1, issues: 12, last, changedCards: [], importedCards: [], nextAt: issuesSyncedAt + 120_000, syncing: false };
   };
+  /** The simulated triage round's counts for Product Backlog (`?autopilot=triage`); nothing for other boards. */
+  const triageOf = (id: string) => (mockTriage.on && id === 'art-backlog' ? mockTriage.status() : { untriaged: 0, needsPerson: 0 });
   const autopilotStatus = (boardId?: string) => {
     if (multi) return { paused: autopilot.paused, boards: multiBoards() };
     const ids = new Set(autopilot.boards);
@@ -138,7 +141,8 @@ export function createMockBridge(opts: MockBridgeOptions = {}): OideBridge & { e
         boardId: id,
         ...(id === 'art-backlog' ? { title: 'Product Backlog', projectId: 'oide' } : {}),
         enabled: autopilot.boards.has(id),
-        ...(autopilot.boards.has(id) ? { holding: autopilot.paused ? ('paused' as const) : autopilot.mainFailing ? ('main_failing' as const) : ('nothing_eligible' as const) } : {}),
+        ...(autopilot.boards.has(id) ? { holding: autopilot.paused ? ('paused' as const) : autopilot.mainFailing ? ('main_failing' as const) : triageOf(id).untriaged ? ('triaging' as const) : ('nothing_eligible' as const) } : {}),
+        ...(autopilot.boards.has(id) ? triageOf(id) : {}),
         ...(autopilot.boards.has(id) && autopilot.mainFailing ? { mainFailing: 'Build' } : {}),
         ...(autopilot.boards.has(id) && autopilot.mainFailing && fixDemo
           ? { mainFix: { state: fixDemo, cardId: 'card-fix-main', ...(fixDemo === 'fixing' && fixer ? { agentId: fixer.id, agentTitle: 'Fix main: Build fails on 9f5b307' } : {}) } }
@@ -414,6 +418,13 @@ export function createMockBridge(opts: MockBridgeOptions = {}): OideBridge & { e
       emit('autopilot.changed', st);
       return st;
     },
+    // `?autopilot=triage`: Triage again gives the card left without a verdict one a few seconds later.
+    'autopilot.triageAgain': ({ boardId }) => {
+      mockTriage.again();
+      const st = autopilotStatus(boardId);
+      emit('autopilot.changed', st);
+      return st;
+    },
     // Only `?autopilot=main-failing` holds on main: Check main again finds Build passing after a moment.
     'autopilot.checkMain': async ({ boardId }) => {
       if (!autopilot.mainFailing) return { status: autopilotStatus(boardId), outcome: { state: 'none' as const } };
@@ -522,6 +533,7 @@ export function createMockBridge(opts: MockBridgeOptions = {}): OideBridge & { e
     // simpler artifacts.list / extensions.installed above.
     ...libraryHandlers({
       emit,
+      autopilotChanged: () => emit('autopilot.changed', autopilotStatus()),
       getSettings: () => settings,
       setSettings: (s) => {
         settings = s;

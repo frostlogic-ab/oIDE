@@ -2,7 +2,7 @@
 import { useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { AgentSummary, applyBoardOps, ArtifactMeta, cardContentHash, cardImagePath, defaultBoard, parseBoard, serializeBoard, Settings, TIP_IDS, type BoardOp, type CommandOutput, type KanbanBoard, type OideBridge, type TipId } from '@oide/protocol';
+import { AgentSummary, applyBoardOps, type AutopilotBoardStatus, ArtifactMeta, cardContentHash, cardImagePath, defaultBoard, parseBoard, serializeBoard, Settings, TIP_IDS, type BoardOp, type CommandOutput, type KanbanBoard, type OideBridge, type TipId } from '@oide/protocol';
 import { installFallbackBridge } from '../../../lib/bridge';
 import { settings as fxSettings } from '../../../lib/mock/fixtures';
 import { useSettings } from '../../../stores/settings';
@@ -1012,7 +1012,7 @@ describe('BoardViewer (ADR 0022)', () => {
 describe('Triage on the board (ADR 0057, autopilot.md › Triage before dispatch)', () => {
   const tile = (title: string) => within(column(/^Approved/)).getByRole('button', { name: title }).closest('li')!;
   const line = () => screen.getByTestId('autopilot-line');
-  const status = (over: Partial<typeof autopilot>) => act(() => useAutopilot.getState().apply({ paused: false, boards: [{ boardId: 'art-b', ...autopilot, ...over }] }));
+  const status = (over: Partial<typeof autopilot>) => act(() => useAutopilot.getState().apply({ paused: false, boards: [{ boardId: 'art-b', ...autopilot, ...over } as AutopilotBoardStatus] }));
 
   it('shows Triaging on an approved card waiting for triage and Needs you on one triage sent back; Next only on a card triaged ready', async () => {
     const [fix, dark] = board.cards.map((c) => c.id) as [string, string];
@@ -1092,7 +1092,7 @@ describe('Triage on the board (ADR 0057, autopilot.md › Triage before dispatch
     // Paused: no Triage again (nothing would start).
     status({ triageProblem: 'busy' });
     expect(screen.getByRole('button', { name: 'Triage again' })).toBeTruthy();
-    act(() => useAutopilot.getState().apply({ paused: true, boards: [{ boardId: 'art-b', ...autopilot, triageProblem: 'busy' }] }));
+    act(() => useAutopilot.getState().apply({ paused: true, boards: [{ boardId: 'art-b', ...autopilot, triageProblem: 'busy' } as AutopilotBoardStatus] }));
     expect(screen.queryByRole('button', { name: 'Triage again' })).toBeNull();
   });
 
