@@ -3,6 +3,7 @@ import {
   CODEX_DEFAULT_MODEL,
   countBucket,
   isOrchestratorInterrupt,
+  isOrchestratorQuietReply,
   ORCHESTRATOR_ACTIVITY_MAX,
   ORCHESTRATOR_HELLO,
   ORCHESTRATOR_RESTART_NOTE,
@@ -56,6 +57,8 @@ export interface OrchestratorSupervisor {
   list(): AgentSummary[];
   get(agentId: string): AgentSummary | undefined;
   send(agentId: string, msg: UserMessage): void;
+  /** Mid-turn to a running agent, else held until its next message; never wakes it (`now` or `held`). */
+  sendOrHold(agentId: string, msg: UserMessage): 'now' | 'held';
   stop(agentId: string): Promise<void>;
   pause(agentId: string): Promise<void>;
   resume(agentId: string): Promise<void>;
@@ -188,11 +191,43 @@ export class OrchestratorService {
     if (e.type === 'tool-use') {
       if (this.turn) this.turn.tools++;
       this.d.emit({ kind: 'activity', text: toolLine(e.name, e.input) });
-    } else if (e.type === 'assistant-text' && e.text.trim()) {
+    } else if (e.type === 'assistant-text' && e.text.trim() && !isOrchestratorQuietReply(e.text)) {
+      // A reply of only NOTHING_TO_SAY (an event notice not worth saying aloud) is neither shown nor spoken.
       this.d.emit({ kind: 'reply', text: e.text.slice(0, ORCHESTRATOR_SEND_MAX), speak: this.speaks() });
     } else if (e.type === 'result' && !e.localCommand && this.turn) {
       this.d.track?.('orchestrator_turn', { source: this.turn.source, tools: countBucket(this.turn.tools) });
       this.turn = undefined;
+    }
+  }
+
+  /**
+   * True while a turn runs (or is about to) or the person's words wait for one: oIDE's event notices go out at most
+   * every 20 s then (OrchestratorHeardService).
+   */
+  busy(): boolean {
+    if (this.pending.length) return true;
+    const a = this.on ? this.current() : undefined;
+    return a !== undefined && BUSY.has(a.status);
+  }
+
+  /**
+   * One of oIDE's notices (what happened, OrchestratorHeardService): mid-turn while a turn runs, held behind an open
+   * prompt until it is answered (`supervisor.sendOrHold`); an idle orchestrator is woken with it as its next turn, so
+   * it can tell the person unprompted (it takes no running slot). `off`: it is not running (off, starting, paused,
+   * ended, restarting): nothing was sent, the caller keeps it.
+   */
+  notify(msg: UserMessage): 'now' | 'held' | 'woke' | 'off' {
+    const a = this.on && !this.error && !this.restartTimer ? this.current() : undefined;
+    if (!a || ENDED.has(a.status) || a.status === 'paused' || a.status === 'queued' || a.status === 'starting' || a.status === 'rate-limited') return 'off';
+    if (BUSY.has(a.status)) return this.d.supervisor.sendOrHold(a.id, msg);
+    // The person's words that waited go first, as their own turn; the notice rides behind them.
+    if (this.pending.length) return this.d.supervisor.sendOrHold(a.id, msg);
+    try {
+      this.d.supervisor.send(a.id, msg);
+      return 'woke';
+    } catch (err) {
+      this.d.log?.('orchestrator notice failed', (err as Error).message);
+      return 'off';
     }
   }
 

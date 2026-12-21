@@ -181,3 +181,11 @@ usage ceiling of 5 % shows "Choose between 10 and 100" and saves nothing; a tech
 is saved with `settings.saveTechnique` and shows as a chip on Build; Pause every board; Landing's rows and its Open in
 Settings (`agent-landing`); a change in the settings store while the screen is open shows in the graph and the
 inspector without a reload; each saved change sends its event.
+
+The Playwright e2e `apps/desktop/e2e/autopilot-screen.spec.ts` runs one card through the line with tools/fake-claude
+(the same setup as `autopilot-line.spec.ts`, shared in `e2e/autopilot-setup.ts`: the check fails once, the agent
+fixes it, the person merges from Review), then opens the rail's Autopilot with the project in scope: Build reads 1 run,
+Checks → Build "Sent back · 1", the outcomes 1 merged; Runs lists the card, selecting it traces Checks → Build and
+lists the submit, the send-back, Verified and the merge in that order; Open card opens the board on the card. Send
+back at most 2, set on the selected send-back edge, comes back from `settings.get` as `maxRounds: 2` and shows in
+Settings › Agents. Both specs switch Triage before dispatch off in their setup (the fake CLI runs no triage agent).
