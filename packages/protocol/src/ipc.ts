@@ -14,6 +14,7 @@ import { BOARD_PLAN_LIMITS, BoardPlanDesignSince, BoardPlanSource, DesignPlanned
 import { CARD_IMAGE_LIMITS, CardImageUpload } from './board-images.js';
 import { DesignShot, EVIDENCE_LIMITS, EvidenceId, EvidenceImage, ReviewDesign } from './evidence.js';
 import { AutopilotStatus, MainCheckOutcome } from './autopilot.js';
+import { AutopilotRuns } from './autopilot-runs.js';
 import { ReadyWorktrees } from './ready-worktrees.js';
 import { LocalLandingStatus, LocalMergeId } from './local-landing.js';
 import { ScheduleSaveInput, ScheduleView } from './schedules.js';
@@ -1081,6 +1082,13 @@ export const Commands = {
    * Then Autopilot evaluates. The user's path only.
    */
   'autopilot.checkMain': cmd(z.object({ boardId: Id }), z.object({ status: AutopilotStatus, outcome: MainCheckOutcome })),
+  /**
+   * Past runs on the Autopilot line (autopilot.md › Past runs) over `range` (local calendar days, as Usage): per stage
+   * how many runs reached it and how long they stayed, how often each edge was taken, and the runs newest first
+   * with their steps. `startedBy`: `autopilot` (default) only Autopilot's agents; `any` adds schedule and
+   * hand-started branch agents. Local only: the user's path; no MCP tool, extension API or telemetry reaches it.
+   */
+  'autopilot.runs': cmd(z.object({ range: UsageRange, projectId: Id.optional(), startedBy: z.enum(['autopilot', 'any']).optional() }), AutopilotRuns),
   /**
    * Local landing (ADR 0038 amendment 2026-12-02): per project with "Merge Verified work into main on this
    * machine" on, what the merge queue works on, who waits, and why it holds; and the global Pause.
