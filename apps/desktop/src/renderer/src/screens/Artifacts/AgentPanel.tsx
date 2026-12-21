@@ -92,7 +92,7 @@ import { navigate } from '../../stores/router';
 import { useSettings } from '../../stores/settings';
 import { toast } from '../../stores/ui';
 import { CompactDialog } from '../Focus/components/CompactDialog';
-import { Composer } from '../Focus/components/Composer';
+import { COMPACT_COMPOSER, Composer } from '../Focus/components/Composer';
 import { PermissionPrompt } from '../Focus/components/PermissionPrompt';
 import { AutoBlockedBanner } from '../Focus/components/AutoBlockedBanner';
 import type { RowContext } from '../Focus/components/rows';
@@ -1522,7 +1522,9 @@ function StartAgent({
                 ))}
               </ul>
             )}
-            <div className="flex items-center gap-2">
+            {/* As the live conversation's compact Composer: the text on its own full-width row, the
+                tools on a row beneath it, Start the agent at its right end. */}
+            <div className={COMPACT_COMPOSER.rows}>
               <label htmlFor={inputId} className="sr-only">
                 Message a new agent for this artifact
               </label>
@@ -1541,36 +1543,38 @@ function StartAgent({
                     if (canSend) sendText();
                   }
                 }}
-                className="flex-1 min-w-0 resize-none border-0 outline-none bg-transparent text-ink text-[13px] leading-[20px] py-[5px] placeholder:text-ink-3 focus-visible:outline-none"
+                className={cn(COMPACT_COMPOSER.text, 'min-w-0 resize-none border-0 outline-none bg-transparent text-ink text-[13px] leading-[20px] py-[5px] placeholder:text-ink-3 focus-visible:outline-none')}
               />
-              <AttachFileButton state={atts} disabled={busy !== null} />
-              <SketchButton state={atts} surface="agent_panel" disabled={busy !== null} />
-              {pickFrom && (
+              <div role="group" aria-label="Message tools" className={COMPACT_COMPOSER.tools}>
+                <AttachFileButton state={atts} disabled={busy !== null} />
+                <SketchButton state={atts} surface="agent_panel" disabled={busy !== null} />
+                {pickFrom && (
+                  <button
+                    ref={pickerTrigger}
+                    type="button"
+                    aria-haspopup="dialog"
+                    aria-expanded={pickerOpen}
+                    aria-controls={pickerOpen ? pickerId : undefined}
+                    aria-label="Attach artifact"
+                    title="Attach artifact"
+                    disabled={busy !== null || artifacts.length >= MESSAGE_ARTIFACT_LIMIT}
+                    onClick={() => setPickerOpen((o) => !o)}
+                    className="w-[30px] h-[30px] shrink-0 rounded-[7px] border border-line-3 bg-transparent text-ink-2 flex items-center justify-center hover:bg-raised disabled:opacity-50"
+                  >
+                    <Icon name="artifacts" size={14} />
+                  </button>
+                )}
                 <button
-                  ref={pickerTrigger}
                   type="button"
-                  aria-haspopup="dialog"
-                  aria-expanded={pickerOpen}
-                  aria-controls={pickerOpen ? pickerId : undefined}
-                  aria-label="Attach artifact"
-                  title="Attach artifact"
-                  disabled={busy !== null || artifacts.length >= MESSAGE_ARTIFACT_LIMIT}
-                  onClick={() => setPickerOpen((o) => !o)}
-                  className="w-[30px] h-[30px] shrink-0 rounded-[7px] border border-line-3 bg-transparent text-ink-2 flex items-center justify-center hover:bg-raised disabled:opacity-50"
+                  aria-label={busy === 'text' ? 'Starting the agent' : 'Start the agent'}
+                  title="Start the agent (Enter)"
+                  disabled={!canSend}
+                  onClick={sendText}
+                  className={cn(COMPACT_COMPOSER.send, 'w-8 h-8 shrink-0 rounded-md border-0 bg-accent text-on-accent flex items-center justify-center hover:brightness-110 disabled:opacity-50')}
                 >
-                  <Icon name="artifacts" size={14} />
+                  <Icon name="arrow-up" size={18} />
                 </button>
-              )}
-              <button
-                type="button"
-                aria-label={busy === 'text' ? 'Starting the agent' : 'Start the agent'}
-                title="Start the agent (Enter)"
-                disabled={!canSend}
-                onClick={sendText}
-                className="w-8 h-8 shrink-0 rounded-md border-0 bg-accent text-on-accent flex items-center justify-center hover:brightness-110 disabled:opacity-50"
-              >
-                <Icon name="arrow-up" size={18} />
-              </button>
+              </div>
             </div>
           </div>
         </div>
