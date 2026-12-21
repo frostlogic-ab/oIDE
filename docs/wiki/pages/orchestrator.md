@@ -508,15 +508,16 @@ what order, proposes that plan and adapts as the person answers. **There are no 
 board → Autopilot is one good plan for a new app; a small fix is one agent; an exploration a whiteboard and a couple of
 designs. It learns what oIDE can do from the feature map and where the person is from live state.
 
-- **The feature map** (`apps/desktop/resources/orchestrator/features/*.md`): one file per capability (33 today: doc,
+- **The feature map** (`apps/desktop/resources/orchestrator/features/*.md`): one file per capability (34 today: doc,
   design, design comments, whiteboard, board, artifact agents, video export, folders and import, research, Plan with an
   agent, Plan the build, one agent and its modes, Spawn, subagents and models, Codex and Antigravity, Focus, the Wall,
-  worktrees, the verification gate, landing and merge, Review, Source control, Autopilot, schedules, human paths and
+  worktrees, the verification gate, landing and merge, Review, Source control, Autopilot, the Autopilot line (the
+  Autopilot screen's own file, `autopilot-line`: past runs, the bottleneck, the settings by stage), schedules, human paths and
   permissions, issue sync, projects, accounts and limits, extensions and the marketplace, Usage and Flow, Files and
   terminals, Settings, the orchestrator itself). Each answers the same questions under fixed headings
   (`FEATURE_SECTIONS`): What it is, When not to use it, Needs and produces, Feeds and is fed by, Cost, How to drive it.
   A front matter (`parseFeatureFile`) lists the `Commands` areas and screens it covers and every command, orchestrator
-  tool, readiness station and user guide page it names. `examples.md` beside it holds worked examples (eight tasks and the
+  tool, readiness station and user guide page it names. `examples.md` beside it holds worked examples (nine tasks and the
   plan a good orchestrator might propose, with the reasoning), marked as examples, not scripts.
 - **`oide_guide { feature? | search? }`** (main `services/orchestrator-guide.ts`, `OrchestratorGuideService`): no
   argument gives the index (id, title, one-line summary per feature, the examples' id, the guide pages); `feature` one
@@ -531,7 +532,12 @@ designs. It learns what oIDE can do from the feature map and where the person is
   readiness stations from **the panel's own `readinessStations`** (moved to `packages/protocol/src/autopilot-readiness.ts`
   so main runs the same function; the renderer re-exports it), Autopilot on per board and paused (`autopilot.status`),
   and the live agents of the project (not the orchestrator) with those that need the person (`NEEDS_YOU` or a pending
-  prompt). `artifactId` reports that artifact's project and where the artifact sits (its folder, the board a design was
+  prompt). A project with Autopilot runs in the last 7 days also gets a **`line`** part (`StatusLine`, `lineSummary` in
+  `packages/protocol/src/autopilot-runs.ts`) made from the Autopilot screen's own `autopilot.runs { range: '7d',
+  projectId }` answer (the same `lineRuns`, no second count): runs, merged, open, the median lead time of the merged
+  runs, `mostTime` (the stage with the most time over the listed runs, its share and median: the bottleneck the screen
+  shades), send-backs by step (checks, review, conflicts, not recorded), the loops taken by edge id, and live agents
+  per stage (`lineNodeOf`, as the screen's markers). No run in the 7 days: no `line` part. `artifactId` reports that artifact's project and where the artifact sits (its folder, the board a design was
   planned into). With neither: the only open project in full, or the list and a note asking which one.
 - **The contract** (`ORCHESTRATOR_PLANNING_RULES`, its "How you plan" section): propose a short plan first for a
   non-trivial request (the features and why, in two or three spoken sentences, and the steps on screen), then go after
@@ -551,7 +557,9 @@ Tests: `packages/protocol/src/orchestrator-guide.test.ts` (parsing, sections, se
 contract), `packages/mcp-server/src/orchestrator-guide.test.ts` (orchestrator only, input checked first),
 `apps/desktop/src/main/services/orchestrator-guide.test.ts` (the index and every feature file, a user guide section by
 search; `project_status` with no project, a fresh project, only a doc, a doc and a design but no board, a board ready
-except Checks, all ready, untrusted, several projects) and the two consistency tests above.
+except Checks, all ready, untrusted, several projects; two Autopilot runs whose `line` part matches `autopilot.runs` on
+the same flow events, and none without runs; the `autopilot-line` file by id and by searching "bottleneck") and the two
+consistency tests above (which also check that the `autopilot` screen's file is `autopilot-line`).
 
 ### Manual eval
 
@@ -586,6 +594,21 @@ or two sentences from `oide_guide`, and says something about the project only wh
 "When an agent submits its work, oIDE runs your project's accepted checks, and an optional second reviewer agent reads
 the work too. Failures go back to the agent to fix, and work that passes is marked Verified. Your project has two checks
 declared and accepted, so the gate would run them." **Pass.**
+
+**The Autopilot line** (2026-12-21, same set-up; the state now carries the `line` part, and the copied `features/`
+include `autopilot-line.md` and the "Autopilot feels slow" example):
+
+| # | The person says | State given (`project_status`) | Plan it proposed (first run) | Verdict |
+| --- | --- | --- | --- | --- |
+| 13 | "Why are my Autopilot cards slow?" | Autopilot on; `line`: 9 runs, 6 merged, median lead 3 h 10 m, most time in Review (41%, median 52m), reviewer sent back 7, 2 agents at Review | Names Review as the bottleneck with the numbers, proposes one change (review while checking), asks; `ui_open` on Review; compares before and after a week later with `autopilot.lineChanges` and two `autopilot.runs` windows; leaves the reviewer on | Pass, but the state matched the worked example's numbers and it largely restated the example |
+| 13b | the same | `line`: most time in Dispatch (48%, median 83m), the board held by the usage ceiling, 3 agents at Dispatch | Names Dispatch and the usage-ceiling hold, confirms with `autopilot.status`, offers the screen; raising the ceiling only on the person's clear yes; one change, compared later; leaves the gate alone | Pass |
+| 14 | "Show me the last card the reviewer sent back twice" | `line`: 11 runs, reviewer sent back 6 | `autopilot.runs` over 7 days, newest run with `sentBack.review` ≥ 2, `ui_open { target: 'autopilot', runId }`; says so when none did; read only | Pass, minor slip: `tab: 'Runs'` (the value is `runs`, and a run opens on Runs by itself) |
+| 15 | "Make Autopilot stricter for this project" | `line`: 12 runs, 11 merged, nothing sent back | Notes nothing was sent back, reads the gate settings (`settings.get`) and asks one question (gate or something else) before changing one setting, through drive mode and the countdown; compares later | Pass, minor slip: it lists a `ui_open` step and then says it would not open the screen unprompted |
+
+**What changed after the first run:** case 14 led to the `ui_open` line in `autopilot-line.md` naming its values (`tab`
+`overview` or `runs`, a `runId` opens Runs by itself, the `range` must cover the run). Rerun of 14: `autopilot.runs`
+over 7 days, then 30 days when no run matches, `ui_open { target: 'autopilot', runId, tab: 'runs' }`. **Pass.** Case
+13 got a second state (13b) so the answer cannot come from the example alone.
 
 **Not yet covered:** the eval gives the state in the message; the real orchestrator calls `project_status` itself.
 Running the same requests through the orchestrator in oIDE (its MCP tools live) is the next step.

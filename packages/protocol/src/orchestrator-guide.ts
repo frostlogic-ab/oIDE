@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import type { StatusLine } from './autopilot-runs.js';
 import { Id } from './id.js';
 
 /**
@@ -13,7 +14,7 @@ import { Id } from './id.js';
 export const ORCHESTRATOR_GUIDE_TOOLS = {
   /** The feature index, one feature file, or a search over the feature map and the user guide. */
   guide: 'oide_guide',
-  /** One project's live state: artifacts, boards, git, Autopilot readiness, live agents and Needs you. */
+  /** One project's live state: artifacts, boards, git, Autopilot readiness and its line, live agents and Needs you. */
   status: 'project_status',
 } as const;
 
@@ -275,6 +276,8 @@ export interface ProjectStatusReport {
   };
   boards: StatusBoard[];
   autopilot: { paused: boolean; boardsOn: number };
+  /** The Autopilot line over the last 7 days (`lineSummary` of `autopilot.runs`); absent with no Autopilot run in them. */
+  line?: StatusLine;
   agents: { live: StatusAgent[]; needsYou: StatusAgent[] };
 }
 

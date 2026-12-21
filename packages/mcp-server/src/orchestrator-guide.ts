@@ -26,7 +26,7 @@ export const ORCHESTRATOR_GUIDE_TOOL_DEFS = [
   },
   {
     name: status,
-    description: `Only for oIDE's orchestrator. Where the person is, read live now (never from memory): the project's artifacts by kind and folder, its boards with card counts per role and the designs each was planned from, git (repo, remote, gh signed in), each Autopilot readiness station's state per board (the readiness panel's own), whether Autopilot is on, and the live agents and those that need the person. Give projectId, or artifactId for the project that artifact belongs to; with neither, the projects open in oIDE, and the only one in full. Call it before you propose a plan, and build on what it shows. Read-only.`,
+    description: `Only for oIDE's orchestrator. Where the person is, read live now (never from memory): the project's artifacts by kind and folder, its boards with card counts per role and the designs each was planned from, git (repo, remote, gh signed in), each Autopilot readiness station's state per board (the readiness panel's own), whether Autopilot is on, the Autopilot line over the last 7 days when it ran (runs, merged, median lead time, the stage with the most time, send-backs by step, live agents per stage), and the live agents and those that need the person. Give projectId, or artifactId for the project that artifact belongs to; with neither, the projects open in oIDE, and the only one in full. Call it before you propose a plan, and build on what it shows. Read-only.`,
     inputSchema: {
       type: 'object',
       properties: {

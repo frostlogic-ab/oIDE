@@ -179,6 +179,12 @@ the range, project and Started by it reads, and `autopilot.setEnabled` and `auto
 When the route names `checks-build` and the settings no longer draw it (checks off), the other drawn send-back edge is
 selected: both edges share the one setting.
 
+It knows the screen from its feature file, `apps/desktop/resources/orchestrator/features/autopilot-line.md` (what the
+line is for, when not to use it, the commands and the settings by stage, which changes to say out loud first), and the
+line itself from `project_status`'s `line` part: the last 7 days of this screen's own `autopilot.runs` in a few
+numbers (runs, merged, median lead time, the stage with the most time, send-backs by step, live agents per stage); see
+[orchestrator › The feature map and project status](orchestrator.md#the-feature-map-and-project-status).
+
 ### A project's settings
 
 Part of how agents operate is set per project. With one project in the window's scope, the stages that shape it get a
