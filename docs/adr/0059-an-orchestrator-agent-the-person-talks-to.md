@@ -111,7 +111,13 @@ Details the decision did not settle:
 - **Connection lifetime.** "Open only while listening" includes saying the answer: after the person stops talking, the
   connection stays until the model and the orchestrator are done and 10 s pass with nothing new (at most 2 minutes).
   No audio is sent in that time. Esc closes it at once.
-- **The wake word stays on the device** in every voice mode; only what follows it goes to the provider.
+- **The wake word stays on the device** in every voice mode. After a bare "Hey oIDE", what follows streams as audio;
+  "Hey oIDE, …" in one breath is transcribed on the device and only the words after the wake word go to the provider,
+  as text. No audio of the wake word is sent.
+- **Esc twice** (and Stop) close the connection through voice out's `orchestrator.interrupt`, also while the
+  orchestrator is idle and the cloud voice talks.
+- **Lines it cannot say** (the fallback's line, a reply it took but could not say before its connection closed) are
+  said in the window with an on-device system voice, never added to the orchestrator's conversation.
 - **Telling a refused key from an unreachable provider.** A failed WebSocket handshake gives no status, so main asks
   the same provider's model list (`GET /v1/models` on the same key) once to classify it. It is the only other call,
   to the same provider, on the same key, with no content; it decides only which fallback toast to show.
