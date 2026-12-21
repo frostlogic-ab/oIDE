@@ -72,6 +72,7 @@ import { usePreviewSizes, usePreviewSizing } from './previewSizeStore';
 import { DesignCanvas, canvasPages } from './Canvas';
 import { FixImportPanel } from './FixImportPanel';
 import { usePlanBuild } from './PlanBuild';
+import { useResearchHandoff } from './Research/handoff';
 import { VisualCompare } from './VisualCompare';
 import { HistoryView } from './HistoryView';
 import type { VersionDiffHandle, VersionDiffStats } from './VersionDiff';
@@ -359,14 +360,18 @@ export function Viewer({
   const anyDirty = dirty || file.dirty || designDirty;
   // A design's Plan the build… (screen-artifacts.md › Plan the build): the header and More actions. The
   // planner reads the saved version, so unsaved edits make it Save and plan… (off with a conflict open).
-  const planBuild = usePlanBuild(meta, {
+  const saveEdits = {
     unsaved: anyDirty,
     canSave: !conflict && !file.conflict,
     save: async () => {
       if (file.dirty) await file.save();
       if (live.current.dirty || live.current.designDirty) await save();
     },
-  });
+  };
+  const planBuild = usePlanBuild(meta, saveEdits);
+  // A research record's hand-over (research.md › Hand-over): Plan cards…, Create design… and Write doc…,
+  // in the header before Save and in More actions; Save and … with unsaved edits, as Plan the build.
+  const handoff = useResearchHandoff(meta, saveEdits);
 
   // Live preview of unsaved design edits (draftStore.ts): main previews the entry's and the open
   // file's unsaved text, sent a moment after typing stops; dropped on save, discard and close.
@@ -1038,6 +1043,14 @@ export function Viewer({
                 {planBuild.label}
               </Button>
             )}
+            {handoff.available &&
+              !meta.brokenImport &&
+              !noFiles &&
+              ([handoff.plan, handoff.design, handoff.doc] as const).map((a, i) => (
+                <Button key={i} size={32} {...(i === 0 ? { icon: 'agents' as const } : {})} onClick={a.open} disabled={a.blocked !== undefined} title={a.hint}>
+                  {a.label}
+                </Button>
+              ))}
             {!meta.brokenImport && !noFiles && (
               <Button size={32} variant="primary" onClick={() => void (fileMode ? file.save() : save())} disabled={!canSave}>
                 {(fileMode ? file.saving : saving || savingDesign) ? 'Saving…' : 'Save'}
@@ -1085,6 +1098,25 @@ export function Viewer({
                         ...(planBuild.createHint ? { title: planBuild.createHint } : {}),
                         onSelect: planBuild.createBoard,
                       },
+                    ]
+                  : []),
+                ...(handoff.available && !meta.brokenImport && !noFiles
+                  ? [
+                      ...(['plan', 'design', 'doc'] as const).map((k) => {
+                        const a = handoff[k];
+                        return { id: `research-${k}`, label: a.label, disabled: a.blocked !== undefined, ...(a.hint ? { title: a.hint } : {}), onSelect: a.open };
+                      }),
+                      ...(handoff.plan.canCreateBoard
+                        ? [
+                            {
+                              id: 'research-new-board',
+                              label: 'New board',
+                              disabled: handoff.plan.creating || handoff.plan.createBlocked !== undefined,
+                              ...(handoff.plan.createHint ? { title: handoff.plan.createHint } : {}),
+                              onSelect: handoff.plan.createBoard,
+                            },
+                          ]
+                        : []),
                     ]
                   : []),
                 { id: 'rename', label: 'Rename', onSelect: onRename },
@@ -1526,6 +1558,7 @@ export function Viewer({
         }
       />
       {planBuild.dialog}
+      {handoff.dialog}
     </section>
   );
 }

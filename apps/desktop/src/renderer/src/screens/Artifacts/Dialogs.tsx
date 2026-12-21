@@ -60,7 +60,7 @@ const LINK_KIND_OPTIONS = KIND_OPTIONS.filter((o) => o.value !== 'board');
 const defaultLocation = (from: StartFrom, projectId: string): Location => (from === 'blank' && projectId ? 'repo' : 'app-data');
 
 /** "Where it lives": repo (.oide/artifacts, shared through git) or personal (app data). */
-function LocationField({ value, onChange, hasProject }: { value: Location; onChange: (l: Location) => void; hasProject: boolean }) {
+export function LocationField({ value, onChange, hasProject }: { value: Location; onChange: (l: Location) => void; hasProject: boolean }) {
   const name = useId();
   const opts: Array<{ v: Location; label: string; desc: string; disabled?: boolean }> = [
     { v: 'repo', label: "In the project's repo", desc: 'Saved in .oide/artifacts/ and shared with your team through git.', disabled: !hasProject },

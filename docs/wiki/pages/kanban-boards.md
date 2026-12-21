@@ -345,6 +345,14 @@ criteria, and [Autopilot](autopilot.md) orders by Priority and Blocked by.
     `artifacts.designChanges` under it. Start sends the chosen versions as `designSince`, and
     `designSinceChoice` (telemetry only: `last_planned`, `cards`, `first_build`, `picked_version`,
     `picked_whole`) for the first design, which `board_plan_started.design_since` reports.
+- **From a research record** ([research › Hand-over](research.md#hand-over), [screen-artifacts › Research hand-over](screen-artifacts.md#research-hand-over)):
+  a research record's **Plan cards…** opens this dialog on a board of the record's project (the **Board** select
+  with several, the most recently changed first, the board the research was started on, `research.from`,
+  preselected), with the record as an Artifact context chip and `researchPlanGoal({ title })` as the goal ("Plan the
+  work that the research … recommends. …"), both editable; `source: 'research'`. On success the board opens with
+  its Agent panel on the planning agent. The dialog's `notice` says "The research agent is still writing: the record
+  may change." while its research agent is on a turn, or "The record is still empty." at version 1, without
+  blocking Start. No board: **New board**; no project: off with the reason.
 - **Plan with an agent or the Agent panel**: both talk to an agent about the board, but Plan is for whole
   features, fixes and improvements (the planning brief, read-only project access, cards only into the
   plan column), and the Agent panel's chat is for small changes to the board itself. So a board's Agent
