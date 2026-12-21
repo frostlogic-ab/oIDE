@@ -31,7 +31,7 @@ import { AccountId, AccountKey, AccountLabel, AccountUsage, ClaudeAccount } from
 import { UpdateInstallTrigger, UpdateStatus, WhatsNew, WhatsNewClose } from './updates.js';
 import { FindByNameInput, FindByNameOutput, ReplaceInput, ReplaceOutput, SearchContentInput, SearchResultsEvent } from './search.js';
 // The orchestrator (ADR 0059). Its own line, so the lists above merge cleanly.
-import { OrchestratorEvent, OrchestratorSendInput, OrchestratorSetRealtimeKeyInput, OrchestratorStatus } from './orchestrator.js';
+import { OrchestratorDriveInput, OrchestratorEvent, OrchestratorSendInput, OrchestratorSetRealtimeKeyInput, OrchestratorStatus } from './orchestrator.js';
 import { OrchestratorConfirmAnswerInput } from './orchestrator-approvals.js';
 import { UiOpenRequest } from './ui-open.js';
 // Voice in (ADR 0060). Its own line, so the lists above merge cleanly.
@@ -1697,6 +1697,11 @@ export const Commands = {
    * Only the exact open countdown id is accepted (`not_found` otherwise).
    */
   'orchestrator.confirmAnswer': cmd(OrchestratorConfirmAnswerInput, Ok),
+  /**
+   * The person's controls over a drive (drive mode): `pause` (their own click, key or scroll in the window while it
+   * drives), `resume` (Go on) and `stop` (Stop, or Esc twice: the drive ends and the running turn stops).
+   */
+  'orchestrator.drive': cmd(OrchestratorDriveInput, Ok),
 } as const;
 
 export type CommandName = keyof typeof Commands;

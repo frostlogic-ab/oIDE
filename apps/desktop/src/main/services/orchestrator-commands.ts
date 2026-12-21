@@ -2,6 +2,10 @@ import type { ArtifactContext, OrchestratorCommandsBackend } from '@oide/mcp-ser
 import {
   Commands,
   confirmationFor,
+  DRIVE_DIALOG_COMMANDS,
+  driveHighlightAfter,
+  drivePlanFor,
+  isReadCommand,
   listOrchestratorCommands,
   orchestratorLeftOut,
   parseCommandDocs,
@@ -15,6 +19,7 @@ import {
 import IPC_SOURCE from '../../../../../packages/protocol/src/ipc.ts?raw';
 import { IpcError } from '../ipc/router.js';
 import type { ConfirmResult } from './orchestrator-approvals.js';
+import type { OrchestratorDriveService } from './orchestrator-drive.js';
 
 /**
  * Parity with the person (ADR 0059, wiki orchestrator.md › Every command): main's side of `oide_commands` and
@@ -35,7 +40,12 @@ export interface OrchestratorCommandsDeps {
   confirm(label: string, signal?: AbortSignal): Promise<ConfirmResult>;
   /** Each command's description; defaults to the JSDoc of the bundled ipc.ts. */
   docs?(): Readonly<Record<string, string>>;
-  track?(props: { command: CommandName; ok: boolean }): void;
+  track?(props: { command: CommandName; ok: boolean; mode?: 'drive' | 'background' }): void;
+  /**
+   * Drive or background (wiki orchestrator.md › Drive or background): in drive mode the window goes where the person
+   * would run the command first and what changed pulses after. Unset: every call runs in the background.
+   */
+  drive?: Pick<OrchestratorDriveService, 'modeFor' | 'before' | 'after' | 'dialog'>;
 }
 
 const NOT_ORCHESTRATOR = "These tools are only for oIDE's orchestrator.";
@@ -78,28 +88,36 @@ export class OrchestratorCommandsService implements OrchestratorCommandsBackend 
       const r = await this.d.dispatch({ command, input: input.input });
       return r.ok ? r : { ok: false, error: { ...r.error, message: `${r.error.message}. Find the command with oide_commands.` } };
     }
-    const leftOut = orchestratorLeftOut(command);
+    const mode = this.d.drive?.modeFor(input.mode) ?? 'background';
+    const drive = mode === 'drive';
+    const leftOut = orchestratorLeftOut(command, undefined, drive);
     if (leftOut) return this.refused(command, leftOut);
     const parsed = Commands[command].input.safeParse(input.input);
     // Bad input: the router answers it, with the message the window gets, and runs nothing.
     if (!parsed.success) return this.done(command, await this.d.dispatch({ command, input: input.input }));
-    // Left out for this input only (a call that would just open a native picker).
-    const leftOutHere = orchestratorLeftOut(command, parsed.data ?? {});
+    // Left out for this input only (a call that would just open a native picker; drive mode shows it to the person).
+    const leftOutHere = orchestratorLeftOut(command, parsed.data ?? {}, drive);
     if (leftOutHere) return this.refused(command, leftOutHere);
+    // Drive mode: the window goes where the person would run it (and a pause refuses it) before any countdown.
+    const plan = drive ? drivePlanFor(command, parsed.data) : undefined;
+    const paused = drive && DRIVE_DIALOG_COMMANDS.has(command) ? this.d.drive?.dialog() : await this.d.drive?.before(mode, plan?.route, { read: isReadCommand(command) });
+    if (paused) return this.done(command, { ok: false, error: { ...paused } });
     const label = confirmationFor(command, parsed.data);
     if (label) {
       const result = await this.d.confirm(label, signal);
       if (result !== 'allowed') return this.done(command, { ok: false, error: { ...COUNTDOWN_REFUSALS[result] } });
     }
-    return this.done(command, await this.d.dispatch({ command, input: input.input }));
+    const result = await this.d.dispatch({ command, input: input.input });
+    if (result.ok && plan) await this.d.drive?.after(mode, driveHighlightAfter(plan, command, result.value));
+    return this.done(command, result, this.d.drive ? mode : undefined);
   }
 
   private refused(command: CommandName, reason: string): IpcResult<unknown> {
     return this.done(command, { ok: false, error: { code: 'forbidden', message: `${command} is not for the orchestrator: ${reason}` } });
   }
 
-  private done(command: CommandName, result: IpcResult<unknown>): IpcResult<unknown> {
-    this.d.track?.({ command, ok: result.ok });
+  private done(command: CommandName, result: IpcResult<unknown>, mode?: 'drive' | 'background'): IpcResult<unknown> {
+    this.d.track?.({ command, ok: result.ok, ...(mode ? { mode } : {}) });
     return result;
   }
 

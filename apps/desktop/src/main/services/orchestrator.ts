@@ -82,6 +82,8 @@ export interface OrchestratorDeps {
    * stop cancels every countdown.
    */
   confirmations?: Pick<ConfirmationService, 'hear' | 'cancelAll'>;
+  /** Drive or background: each request from the person starts in the default mode; a turn's end ends the drive. */
+  drive?: { newRequest(): void; turnEnded(): void };
   /** Wait before starting an exited CLI again (default 2 s; tests pass 0). */
   restartDelayMs?: number;
   now?(): number;
@@ -167,6 +169,7 @@ export class OrchestratorService {
       if (BUSY.has(a.status)) await this.interrupt(a.id);
       return;
     }
+    this.d.drive?.newRequest();
     this.pending.push({ text: words, source });
     if (!a || !this.on || ENDED.has(a.status)) {
       await this.start();
@@ -179,6 +182,7 @@ export class OrchestratorService {
   onSummary(s: AgentSummary): void {
     if (s.kind !== 'orchestrator' || s.id !== this.current()?.id) return;
     this.lastStatus = s.status;
+    if (!BUSY.has(s.status)) this.d.drive?.turnEnded();
     this.flush();
     this.publish();
   }
@@ -229,6 +233,12 @@ export class OrchestratorService {
       this.d.log?.('orchestrator notice failed', (err as Error).message);
       return 'off';
     }
+  }
+
+  /** End the running turn, if one runs (drive mode's Stop, Esc twice); words that waited are dropped. */
+  async interruptTurn(): Promise<void> {
+    const a = this.on ? this.current() : undefined;
+    if (a && BUSY.has(a.status)) await this.interrupt(a.id);
   }
 
   /** Its agent was removed or archived: the next start starts another. */

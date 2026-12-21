@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { Commands, type CommandName } from './ipc.js';
 import { CONFIRM_COMMANDS } from './orchestrator-approvals.js';
+import { UiCallMode } from './ui-open.js';
 
 /**
  * Parity with the person (ADR 0059, wiki orchestrator.md › Every command): the orchestrator's `oide_commands` lists the
@@ -20,11 +21,15 @@ export const OideCommandsInput = z
   .strict();
 export type OideCommandsInput = z.infer<typeof OideCommandsInput>;
 
-/** `oide_invoke`: one command and its input, exactly as the window's `oide.invoke(command, input)`. */
+/**
+ * `oide_invoke`: one command and its input, exactly as the window's `oide.invoke(command, input)`. `mode`: drive or
+ * background for this call (the person said "show me" or "in the background"); unset follows the request's mode.
+ */
 export const OideInvokeInput = z
   .object({
     command: z.string().trim().min(1).max(120),
     input: z.unknown().optional(),
+    mode: UiCallMode.optional(),
   })
   .strict();
 export type OideInvokeInput = z.infer<typeof OideInvokeInput>;
@@ -54,7 +59,22 @@ export const ORCHESTRATOR_LEFT_OUT: Readonly<Record<string, string>> = {
   'orchestrator.confirmAnswer': "The countdown's Cancel and Now are the person's alone.",
   'orchestrator.send': 'That is how the person talks to you. Answer them in this conversation.',
   'orchestrator.setRealtimeKey': 'The person types their own API key in Settings › Orchestrator; never handle a key.',
+  'orchestrator.drive': "Pause, Go on and Stop of a drive are the person's alone.",
 };
+
+/**
+ * Native pickers the orchestrator cannot answer through a command. In drive mode they run anyway: the window comes
+ * forward and the person picks (the orchestrator first says what to pick); in background mode they stay left out.
+ */
+export const DRIVE_DIALOG_COMMANDS: ReadonlySet<string> = new Set([
+  'dialog.pickFolder',
+  'dialog.pickFile',
+  'dialog.pickFiles',
+  'dialog.pickArtifactFiles',
+  'dialog.pickCli',
+  'projects.open',
+  'extensions.addFromFolder',
+]);
 
 /**
  * Commands left out only for some input: the call that just opens a native picker (no path given). With a path they
@@ -71,8 +91,12 @@ export const ORCHESTRATOR_LEFT_OUT_WHEN: Readonly<Record<string, { when: (input:
   },
 };
 
-/** The reason the orchestrator may not run `command` (with this input, when given), or undefined when it may. */
-export function orchestratorLeftOut(command: string, input?: unknown): string | undefined {
+/**
+ * The reason the orchestrator may not run `command` (with this input, when given), or undefined when it may. `drive`:
+ * the call is in drive mode, where a native picker (`DRIVE_DIALOG_COMMANDS`) is shown to the person instead.
+ */
+export function orchestratorLeftOut(command: string, input?: unknown, drive = false): string | undefined {
+  if (drive && DRIVE_DIALOG_COMMANDS.has(command)) return undefined;
   if (Object.hasOwn(ORCHESTRATOR_LEFT_OUT, command)) return ORCHESTRATOR_LEFT_OUT[command];
   const rule = Object.hasOwn(ORCHESTRATOR_LEFT_OUT_WHEN, command) ? ORCHESTRATOR_LEFT_OUT_WHEN[command] : undefined;
   if (!rule || input === undefined) return undefined;
