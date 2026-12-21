@@ -45,7 +45,18 @@ export function rulesUnreadable(guard: Guard | null): boolean {
  * computer, off by default; trusted projects only. Turning it on the first time, and turning on "Merge
  * even without required checks", ask for a confirmation in main.
  */
-export function ProjectAutoMerge({ project, settings, onRulesUnreadable }: { project: Project; settings: Settings; onRulesUnreadable?: (unreadable: boolean) => void }) {
+export function ProjectAutoMerge({
+  project,
+  settings,
+  onRulesUnreadable,
+  onSaved,
+}: {
+  project: Project;
+  settings: Settings;
+  onRulesUnreadable?: (unreadable: boolean) => void;
+  /** A change was saved (the Autopilot screen counts it). */
+  onSaved?: () => void;
+}) {
   const cfg = settings.agents.landing.autoMerge[project.id];
   const on = cfg?.on === true;
   const withoutRequiredChecks = cfg?.withoutRequiredChecks === true;
@@ -72,8 +83,9 @@ export function ProjectAutoMerge({ project, settings, onRulesUnreadable }: { pro
 
   const save = async (patch: Record<string, unknown>) => {
     setBusy(true);
-    await savePatch({ agents: { landing: { autoMerge: { [project.id]: patch } } } });
+    const saved = await savePatch({ agents: { landing: { autoMerge: { [project.id]: patch } } } });
     setBusy(false);
+    if (saved) onSaved?.();
   };
 
   if (!project.trusted) {

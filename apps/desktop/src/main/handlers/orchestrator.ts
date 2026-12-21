@@ -1,3 +1,4 @@
+import { isOrchestratorInterrupt } from '@oide/protocol';
 import { secretKeys } from '@oide/store';
 import type { MainContext } from '../context.js';
 import { IpcError, type IpcRouter } from '../ipc/router.js';
@@ -19,13 +20,18 @@ export function registerOrchestratorHandlers(router: IpcRouter, s: Services, _ct
   router.register('orchestrator.start', () => service().start());
   router.register('orchestrator.stop', () => service().stop());
   router.register('orchestrator.send', async ({ text, source }) => {
+    // "stop" (Esc twice, the panel's Stop): the cloud realtime voice stops talking and closes too.
+    if (isOrchestratorInterrupt(text)) s.voice?.realtime.closeAll();
     await service().send(text, source);
     return { ok: true as const };
   });
   router.register('orchestrator.status', () => service().status());
   // Esc twice or its Stop button: stop speaking at once and end the running turn (voice out, ADR 0061).
   router.register('orchestrator.interrupt', async ({ by }) => {
-    await service().interruptTurn(by);
+    const o = service();
+    // The cloud realtime voice stops talking and closes too (wiki realtime-voice.md).
+    s.voice?.realtime.closeAll();
+    await o.interruptTurn(by);
     return { ok: true as const };
   });
   // The approval pill: Cancel (or Esc) and Now, for the exact running countdown only.
@@ -37,15 +43,16 @@ export function registerOrchestratorHandlers(router: IpcRouter, s: Services, _ct
   // Settings › Orchestrator › Voice mode: the key is written only to the secrets store and never logged or returned.
   router.register('orchestrator.setRealtimeKey', ({ provider, key }) => {
     const o = service();
-    const name = secretKeys.realtimeVoice(provider);
-    if (key === null) s.secrets.delete(name);
+    if (key === null) s.secrets.delete(secretKeys.realtimeVoice(provider));
     else {
       try {
-        s.secrets.set(name, key);
+        s.secrets.set(secretKeys.realtimeVoice(provider), key);
       } catch {
         throw new IpcError('Secure storage (the OS keychain) is not available, so oIDE cannot save the key.', 'unavailable');
       }
     }
+    // A new (or removed) key is tried again at the next voice session, after a fallback for the old one.
+    s.voice?.realtime.keyChanged(provider);
     return o.status();
   });
 }

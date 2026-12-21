@@ -258,9 +258,9 @@ describe('VoiceInService', () => {
     expect(events).toContainEqual({ kind: 'closed', sessionId, reason: 'ended' });
   });
 
-  it('refuses a session until the model is downloaded, and in cloud voice modes', async () => {
+  it('refuses a session until the model is downloaded; a cloud voice mode with no realtime service is local voice', async () => {
     await expect(setup({ installed: false }).service.open('push')).rejects.toMatchObject({ code: 'needs_model' });
-    await expect(setup({ settings: { voiceMode: 'openai-realtime' } }).service.open('push')).rejects.toMatchObject({ code: 'unavailable' });
+    await expect(setup({ settings: { voiceMode: 'openai-realtime' } }).service.open('push')).resolves.toMatchObject({ sessionId: expect.any(String) });
   });
 
   it('a failed send is reported, not retried', async () => {

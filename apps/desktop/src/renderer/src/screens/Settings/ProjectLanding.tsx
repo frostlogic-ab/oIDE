@@ -40,6 +40,7 @@ export function ProjectLanding({
   settings,
   checks: shared,
   onRulesUnreadable,
+  onSaved,
 }: {
   project: Project;
   settings: Settings;
@@ -47,6 +48,8 @@ export function ProjectLanding({
   checks?: ProjectChecksState;
   /** The forge switch could not read the base branch rules (the panel's "Can't read branch rules" chip). */
   onRulesUnreadable?: (unreadable: boolean) => void;
+  /** A change was saved (the Autopilot screen counts it): the choice, "And push main", the batch or the forge switch. */
+  onSaved?: (what: 'mode' | 'push' | 'batch' | 'auto_merge') => void;
 }) {
   const mode = landingModeOf(settings, project.id);
   const push = settings.agents.landing.localMerge[project.id]?.push === true;
@@ -70,18 +73,21 @@ export function ProjectLanding({
   const choose = async (next: LandingMode) => {
     setBusy(true);
     // "Merge into main" merges and pushes; "and push" can be turned off below it.
-    await savePatch({ agents: { landing: { mode: { [project.id]: next }, ...(next === 'merge_main' ? { localMerge: { [project.id]: { push: true } } } : {}) } } });
+    const saved = await savePatch({ agents: { landing: { mode: { [project.id]: next }, ...(next === 'merge_main' ? { localMerge: { [project.id]: { push: true } } } : {}) } } });
     setBusy(false);
+    if (saved) onSaved?.('mode');
   };
   const savePush = async (v: boolean) => {
     setBusy(true);
-    await savePatch({ agents: { landing: { localMerge: { [project.id]: { push: v } } } } });
+    const saved = await savePatch({ agents: { landing: { localMerge: { [project.id]: { push: v } } } } });
     setBusy(false);
+    if (saved) onSaved?.('push');
   };
   const saveBatch = async (n: number) => {
     setBusy(true);
-    await savePatch({ agents: { landing: { batch: { [project.id]: n } } } });
+    const saved = await savePatch({ agents: { landing: { batch: { [project.id]: n } } } });
     setBusy(false);
+    if (saved) onSaved?.('batch');
   };
 
   if (!project.trusted) {
@@ -133,7 +139,7 @@ export function ProjectLanding({
       {showForge && (
         <div className="pl-6">
           {mode === 'manual' && <Rd className="block pt-3">Still on from before: oIDE asks GitHub to merge the verified pull requests you open with the button.</Rd>}
-          <ProjectAutoMerge project={project} settings={settings} {...(onRulesUnreadable ? { onRulesUnreadable } : {})} />
+          <ProjectAutoMerge project={project} settings={settings} {...(onRulesUnreadable ? { onRulesUnreadable } : {})} {...(onSaved ? { onSaved: () => onSaved('auto_merge') } : {})} />
         </div>
       )}
       {mode === 'merge_main' && (

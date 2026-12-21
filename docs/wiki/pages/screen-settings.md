@@ -112,7 +112,8 @@ setting looks like it belongs to the neighbouring project.
 - **How it works:** Drive / Background (`presentation`; the copy says "in the background" or "show me" works per
   request) and Drive speed (slow / normal / fast).
 - **Voice mode** (radios): On this computer (default), OpenAI Realtime, Gemini Live. Picking a cloud mode with no key
-  stored shows the notice (audio and replies go to the provider, billed to the person's own key), a masked key field
+  stored shows the notice (`realtimeVoiceNotice`: "Your voice and the orchestrator's replies are sent to <provider> while
+  you talk. Usage is billed to your key."; [realtime voice](realtime-voice.md)), a masked key field
   and Save key; `voiceMode` is saved only once `orchestrator.setRealtimeKey` has stored the key. A stored key shows
   as dots with **Remove** (`key: null`; removing the key of the mode in use goes back to On this computer). The
   cloud mode's Model and Voice (`realtimeModel`, `realtimeVoice`) are identifier fields; empty uses the provider's

@@ -19,6 +19,7 @@ import { OrchestratorService } from './orchestrator.js';
 import { createVoiceIn, createVoiceOut, type VoiceInSetup, type VoiceOutSetup } from '../voice/index.js';
 import { OrchestratorAgentsService } from './orchestrator-agents.js';
 import { OrchestratorCommandsService } from './orchestrator-commands.js';
+import { OrchestratorGuideService } from './orchestrator-guide.js';
 import { OrchestratorHeardService } from './orchestrator-heard.js';
 import { designRulesRef } from './design-rules.js';
 import { runAgentSetup } from './agent-setup.js';
@@ -958,6 +959,15 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
       // The registered command name and the outcome only: never the input or output.
       track: (props) => void ctx.telemetry?.service.track('orchestrator_invoke', props),
     }),
+    // The orchestrator's knowledge (ADR 0059): the bundled feature map and user guide, and a project's live state read
+    // through the window's own commands (the readiness panel's, and its readinessStations).
+    orchestratorGuide: new OrchestratorGuideService({
+      isOrchestrator: (agentId) => {
+        const a = late.agents?.supervisor.get(agentId);
+        return !!a && !a.archived && late.agents?.supervisor.spec(agentId)?.kind === 'orchestrator';
+      },
+      dispatch: (request) => (ctx.invoke ? ctx.invoke(request) : Promise.resolve({ ok: false as const, error: { code: 'unavailable', message: 'oIDE is still starting. Try again in a moment.' } })),
+    }),
     onArtifactUse: (u) => ctx.emit('artifacts.changed', u.artifactId && u.artifactId !== '*' ? { id: u.artifactId, change: 'used' } : {}),
     log: (m, d) => ctx.log.debug('[mcp]', m, d ?? ''),
     // SEC-11: secret-bearing custom stdio servers start through the launcher (needs an absolute node).
@@ -1551,6 +1561,9 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
   agents.supervisor.on('archived', (s) => overlapNotices.forget(s.id));
   agents.supervisor.on('removed', (id) => agentMessages.forget(id));
   agents.supervisor.on('archived', (s) => agentMessages.forget(s.id));
+  // The cloud realtime voice (set once voice in is made, below): while it is connected it says the orchestrator's
+  // replies and `say` lines in its own words, so local voice stays quiet.
+  const realtimeVoice: { current?: VoiceInSetup['realtime'] } = {};
   // Voice out (ADR 0061): the orchestrator's `say` lines and turn replies, spoken with Kokoro in the voice helper; the
   // audio goes to the window the person used last.
   const voiceOut = createVoiceOut({
@@ -1565,6 +1578,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     trackStop: (props) => void ctx.telemetry?.service.track('voice_out_stopped', props),
     trackDownload: (outcome) => void ctx.telemetry?.service.track('voice_out_model_download', { outcome }),
     log: (m, d) => ctx.log.warn('[voice-out]', m, d ?? ''),
+    relay: (text) => realtimeVoice.current?.relay(text) ?? false,
   });
   // The orchestrator (ADR 0059): one long-lived conversation main owns, filed under the most recently opened project.
   const orchestrator = new OrchestratorService({
@@ -1572,7 +1586,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     spawn: (spec) => agents.spawnOrchestrator(spec),
     settings: () => settings.get(),
     homeProject: () => projects.list()[0]?.id,
-    emit: (e) => ctx.emit('orchestrator.event', e),
+    emit: (e) => ctx.emit('orchestrator.event', e.kind === 'reply' && e.speak && realtimeVoice.current?.relay(e.text) ? { ...e, speak: false } : e),
     track: (name, props) => void ctx.telemetry?.service.track(name, props as never),
     log: (m, d) => ctx.log.warn('[orchestrator]', m, d ?? ''),
     confirmations,
@@ -1600,7 +1614,14 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     // Barge-in: the person speaking stops the orchestrator's voice at once.
     speechStarted: () => voiceOut.service.bargeIn(),
     log: (m, d) => ctx.log.warn('[voice]', m, d ?? ''),
+    // The cloud realtime voice (ADR 0059 Decision 10): its key is read from the secrets store by it alone.
+    secrets,
+    orchestratorBusy: () => orchestrator.busy(),
+    emitRealtime: (e) => ctx.emit('realtime.event', e),
+    trackMode: (mode) => void ctx.telemetry?.service.track('orchestrator_voice_mode', { mode }),
+    trackFallback: (props) => void ctx.telemetry?.service.track('orchestrator_realtime_fallback', props),
   });
+  realtimeVoice.current = voice.realtime;
   agents.supervisor.on('summary', (s) => orchestrator.onSummary(s));
   agents.supervisor.on('event', (e) => orchestrator.onEvent(e));
   agents.supervisor.on('removed', (id) => orchestrator.forget(id));
