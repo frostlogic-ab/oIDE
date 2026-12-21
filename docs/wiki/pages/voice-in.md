@@ -104,6 +104,11 @@ Event `voice.event`: `state` (idle, spotting, listening, transcribing), `partial
   the model; the idle stop; nothing after dispose.
 - The always-run fixture test checks the engine gets the fixture's speech sample for sample (the transcriber is
   scripted there); the real Whisper run on the fixture needs `OIDE_STT_MODEL_DIR`, since tests never download a model.
+- `apps/desktop/e2e/orchestrator-design.spec.ts` plays `create-a-design.wav` through the window's microphone path in
+  the built app (the orchestrator button held) with `OIDE_E2E_STT` (unpackaged builds only, `Platform.scriptedStt`):
+  a scripted transcriber (`scriptedTranscriber`, text for speech, '' for quiet) stands in for Whisper and the model
+  counts as installed (`SttModelStore` `assumeInstalled`); `scripted-stt.test.ts` covers both
+  ([orchestrator](orchestrator.md#end-to-end-create-a-design-for-this-brief)).
 - `stt-models.test.ts` (checksums, cancel), `push-to-talk-shortcut.test.ts`, `permissions.test.ts`,
   `packages/protocol/src/voice-in.test.ts` (catalogue, wake word, complete requests).
 

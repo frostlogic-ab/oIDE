@@ -67,6 +67,12 @@ export interface Platform {
    */
   forkStt?: ForkSttHelper;
   /**
+   * E2E only (unpackaged builds, `OIDE_E2E_STT`): what every utterance with speech in it transcribes to. The speech
+   * model counts as installed and no model loads: the e2e plays a WAV fixture through the real microphone path
+   * (e2e/orchestrator-design.spec.ts) on a machine that never downloads a model.
+   */
+  scriptedStt?: string;
+  /**
    * Starts the voice helper (a `utilityProcess` running `out/main/tts-worker.js`, ADR 0061): Kokoro loads once there
    * and speaks the orchestrator's lines, never in main. None = it loads in this process (plain-Node tests).
    */
