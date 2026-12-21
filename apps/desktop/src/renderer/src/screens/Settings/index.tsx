@@ -17,6 +17,7 @@ import { CodexSection } from './CodexSection';
 import { ClaudeCodeSection } from './ClaudeCodeSection';
 import { DiagnosticsSection } from './DiagnosticsSection';
 import { KeysSection } from './KeysSection';
+import { OrchestratorSection } from './OrchestratorSection';
 import { AppearanceSection, ArtifactsSection, EditorSection, PrivacySection, ProjectsSection } from './OtherSections';
 import { PermissionsSection } from './PermissionsSection';
 import { useProjectPanels } from './ProjectPanels';
@@ -26,7 +27,7 @@ import { ExtensionSettingsSection } from '../../extensions/ExtensionSettingsSect
 import { ResizableAside } from '../../components/ResizableAside';
 import { PANELS } from '../../lib/panels';
 
-export type SectionId = 'cli' | 'models' | 'antigravity' | 'codex' | 'agents' | 'tech' | 'perms' | 'projects' | 'artifacts' | 'ext' | 'keys' | 'look' | 'editor' | 'privacy' | 'updates' | 'diag';
+export type SectionId = 'cli' | 'models' | 'antigravity' | 'codex' | 'agents' | 'orchestrator' | 'tech' | 'perms' | 'projects' | 'artifacts' | 'ext' | 'keys' | 'look' | 'editor' | 'privacy' | 'updates' | 'diag';
 export interface LoadError {
   projectId?: string;
   file: string;
@@ -54,6 +55,7 @@ export const SECTIONS: Array<{ id: SectionId; label: string; keywords: string; g
   { id: 'antigravity', label: 'Antigravity', group: 'clis', keywords: 'antigravity agy google gemini cli path version sign in subscription plan default model thinking level mode bypass permissions extra flags acp' },
   { id: 'codex', label: 'Codex', group: 'clis', keywords: 'codex openai chatgpt gpt cli path version sign in login plan usage default model mode bypass permissions extra flags app-server' },
   { id: 'agents', label: 'Agents', group: 'work', keywords: 'max running queue worktree location clean up context amber compact notifications fetch remotes default agent cli checks verification submit verify reviewer independent review send back rounds cross-vendor other cli same cli antigravity claude code' },
+  { id: 'orchestrator', label: 'Orchestrator', group: 'work', keywords: 'orchestrator voice talk tell me when agents finish need me announce events notices spoken on off start stop cli model effort faster drive background speed openai realtime gemini live api key microphone push to talk wake word speech model whisper start before i finish talking speak replies kokoro countdown approvals latency' },
   { id: 'tech', label: 'Techniques', group: 'work', keywords: 'techniques prompt adversarial review docs tests quality gates system prompt first message' },
   { id: 'perms', label: 'Permissions', group: 'work', keywords: 'permissions edit files shell commands network allowed denied rules' },
   { id: 'projects', label: 'Projects', group: 'work', keywords: 'projects trust trusted .oide folder checks commands typecheck lint test build verification accept landing auto-merge merge method pull request merge into main push verified changes check together batch branch rules agent branches worktrees leftover orphan clean up delete merged disk storage' },
@@ -259,6 +261,8 @@ export default function SettingsScreen() {
             <CodexSection settings={settings} />
           ) : section === 'agents' ? (
             <AgentsSection settings={settings} />
+          ) : section === 'orchestrator' ? (
+            <OrchestratorSection settings={settings} />
           ) : section === 'tech' ? (
             <TechniquesSection projects={projects} builtIns={builtIns?.techniques ?? null} />
           ) : section === 'perms' ? (

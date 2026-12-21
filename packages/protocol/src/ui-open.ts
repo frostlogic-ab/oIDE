@@ -15,7 +15,7 @@ export const UiScreen = z.enum(UI_SCREENS);
 export type UiScreen = z.infer<typeof UiScreen>;
 
 /** Settings sections, as the Settings screen's nav names them (`screens/Settings/index.tsx` `SECTIONS`; a test keeps them equal). */
-export const UI_SETTINGS_SECTIONS = ['cli', 'models', 'antigravity', 'codex', 'agents', 'tech', 'perms', 'projects', 'artifacts', 'ext', 'keys', 'look', 'editor', 'privacy', 'updates', 'diag'] as const;
+export const UI_SETTINGS_SECTIONS = ['cli', 'models', 'antigravity', 'codex', 'agents', 'orchestrator', 'tech', 'perms', 'projects', 'artifacts', 'ext', 'keys', 'look', 'editor', 'privacy', 'updates', 'diag'] as const;
 export const UiSettingsSection = z.enum(UI_SETTINGS_SECTIONS);
 export type UiSettingsSection = z.infer<typeof UiSettingsSection>;
 
