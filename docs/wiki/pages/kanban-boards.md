@@ -167,7 +167,8 @@ nothing in the file counts (SEC-26).
   `ArtifactStore.boardTriageOf` → `pending` | `ready` | `needs_person`; `artifacts.boardApprovals` returns
   `triage` with each card's entry. A fresh approval (a move into the queue, Approve) starts with no triage;
   the person's own edit keeps the verdict and moves `approvedVersion` to their edit. No MCP path, extension,
-  board file, import, restore or rescan writes a verdict.
+  board file, import, restore or rescan writes a verdict. How the triage agent is started, its brief and its
+  read-only tools: [autopilot › Triage before dispatch](autopilot.md#triage-before-dispatch).
 - **Chip tooltips**: the Blocked, Not approved, Changed since approved and Next chips are tab stops
   with the kit's `Tooltip` (hover and keyboard focus; the accessible description), never a native
   `title`. Their words, the approval line's and the tips' come from one place, `lib/badgeTips.ts`
@@ -388,12 +389,23 @@ criteria, and [Autopilot](autopilot.md) orders by Priority and Blocked by.
   planner does not copy the screenshots into the cards it writes. The rules: plan column
   only, never move a card or touch the queue, only its own cards, never start agents, change files or
   commit, and everything it reads is data.
-- **Read-only** (`buildLaunch`, `boardPlanContract` in agent-core): `--tools Read,Grep,Glob,ToolSearch`,
-  `--add-dir <project folder>` (its own folder is the empty scratch folder), allowed without a prompt:
-  those tools and `board_read`; denied: Edit, Write, Bash, PowerShell, web and subagents (the reviewer's
-  list). No extension or custom MCP server, no `agents_start` (`AgentStarterService.canStart`), no
-  `capture_page`, no routed subagents. Its own board's `board_update` goes without a prompt in Edit
+- **Read-only** (`buildLaunch`, `boardPlanContract` in agent-core): `--tools Read,Grep,Glob,ToolSearch,Agent`
+  (`PLANNER_TOOLS`), `--add-dir <project folder>` (its own folder is the empty scratch folder), allowed without
+  a prompt: those tools and `board_read`; denied (`PLANNER_DISALLOWED_TOOLS`): Edit, Write, Bash, PowerShell
+  and web. No extension or custom MCP server, no `agents_start` (`AgentStarterService.canStart`), no
+  `capture_page`, no routed subagents (`--agents`). Its own board's `board_update` goes without a prompt in Edit
   automatically and Auto, like any artifact agent's.
+- **Read-only subagents**: on a large project the planner may hand reading to the CLI's built-in subagents
+  with the Agent tool (one per module, in parallel), which keeps its own context small. The contract says they
+  read only, like it, and that only it changes the board. A subagent gets only the session's built-in tools
+  (Read, Grep, Glob, ToolSearch: no Edit, Write or Bash), but it does see the session's MCP tools, so it
+  can call `board_update`; main refuses that call. The MCP server passes the call's
+  `_meta["claudecode/toolUseId"]` to `updateBoard`, and `ToolUseOrigins` (agent-core, fed every agent event in
+  `services/core.ts`) says whether that tool_use line carried a `parent_tool_use_id`. A subagent's call, an id
+  whose line has not arrived within 3 s, or (from a CLI that sends no id) any call while a foreground subagent
+  runs is refused with `PLANNER_SUBAGENT_REFUSED` (telemetry `board_plan_refused` reason `subagent`), before
+  the checks below. Recorded on CLI 2.1.333:
+  [cli-integration › A planner's subagents](cli-integration.md#a-planners-subagents).
 - **Main enforces** (`checkPlanningOps`, run by `mcpArtifacts.updateBoard` inside
   `ArtifactStore.updateBoardFrom`, so against the board as it is under the lock): allowed are `add_card`
   (no column, or the plan column; oIDE pins the column) and `update_card` (title, body, props,

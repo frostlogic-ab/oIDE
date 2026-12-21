@@ -87,8 +87,8 @@ export interface WorktreePoolOptions {
 }
 
 /** A builder: the only kind of agent whose worktree goes into or comes out of the pool. */
-export function isBuilder(spec: Pick<AgentSpec, 'workIn' | 'reviewOf' | 'artifactId' | 'boardPlan'>): boolean {
-  return (spec.workIn === 'worktree-from-main' || spec.workIn === 'worktree-from-current') && spec.reviewOf === undefined && spec.artifactId === undefined && !spec.boardPlan;
+export function isBuilder(spec: Pick<AgentSpec, 'workIn' | 'reviewOf' | 'artifactId' | 'boardPlan' | 'boardTriage'>): boolean {
+  return (spec.workIn === 'worktree-from-main' || spec.workIn === 'worktree-from-current') && spec.reviewOf === undefined && spec.artifactId === undefined && !spec.boardPlan && !spec.boardTriage;
 }
 
 export class WorktreePool {

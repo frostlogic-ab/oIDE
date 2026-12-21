@@ -465,8 +465,13 @@ the user's plan without a click, so:
   board's triage agent gave it a verdict (hold reason `triaging`). That agent's edits of the approved cards of
   its round keep their approval, the one exception to "only the person's own edit keeps it"
   ([kanban-boards › Approval by a person](kanban-boards.md#approval-by-a-person)). Main alone decides which
-  batches are the triage agent's and which cards are in its round (`updateBoardFrom` with `triage.cardIds`)
-  and writes verdicts (`setBoardTriage`); no MCP path, extension or file can (`test/security/board-approval.test.ts`).
+  batches are the triage agent's and which cards are in its round (`updateBoardFrom` with `triage.cardIds`,
+  from `ArtifactAgentService`'s own record of the round) and writes verdicts (`setBoardTriage`); no other MCP
+  path, extension or file can (`test/security/board-approval.test.ts`). The triage agent's `board_update` passes
+  `checkTriageOps` under the board's lock: only title, body, existing-option props, blockers and comments of
+  its round's cards still in the queue; never a move, add, delete, design, column, property, role, source or
+  new option. Its `triage_card` (offered to no other agent) records a verdict only for a card of its round that
+  is still approved; the `needs_person` note is capped at 500 characters and shown as plain text.
   `AgentSpec.boardTriage` is set by main only: from Spawn, an agent or an extension it is `forbidden`
   (`assertSpawnTriage`); the supervisor refuses it outside a board's artifact folder, on another CLI or in
   Bypass, gives it no extension or custom MCP server, and it cannot start agents. Read-only on the project, no

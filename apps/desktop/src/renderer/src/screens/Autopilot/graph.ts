@@ -3,9 +3,10 @@
  * CSS grid (`LINE_LAYOUT`); the edges are one SVG overlay whose paths come from the blocks' measured boxes
  * (`routeEdges`). No DOM here, so the routing is tested without a layout engine.
  */
-import { LINE_NODES, type LineGraphEdge, type LineGraphNode, type LineNode } from '@oide/protocol';
+import { LINE_EDGES, LINE_NODES, type LineGraphEdge, type LineGraphNode, type LineNode } from '@oide/protocol';
 import type { IconName } from '@oide/ui';
 import type { SettingsAnchor } from '../../stores/router';
+import { UNRECORDED_EDGE, type DrawnEdge } from './runs';
 
 /** Where each stage sits: the main column top to bottom, Needs you and Closed beside it. The gate's stages share one row (its group box). */
 export const LINE_LAYOUT: Record<LineNode, { row: number; col: 'main' | 'side' }> = {
@@ -101,6 +102,7 @@ const TITLE_OF = (nodes: readonly LineGraphNode[], id: LineNode) => nodes.find((
 
 /** One sentence per edge, for the screen-reader list ("Checks sends work back to Build, at most 3 rounds"). */
 export function edgeSentence(edge: LineGraphEdge, nodes: readonly LineGraphNode[]): string {
+  if (edge.id === UNRECORDED_EDGE) return `The gate sends work back to ${TITLE_OF(nodes, edge.to)}, step not recorded`;
   const from = TITLE_OF(nodes, edge.from);
   const to = TITLE_OF(nodes, edge.to);
   const verb = { flow: 'goes on to', send_back: 'sends work back to', hand_over: 'hands work over to', feedback: 'answers', retry: 'sends work back to', close: 'ends in' }[edge.kind];
@@ -116,11 +118,14 @@ export interface Box {
 }
 
 export interface RoutedEdge {
-  edge: LineGraphEdge;
+  edge: DrawnEdge;
   /** SVG path data. */
   d: string;
-  /** Loop-backs: where the edge's label sits (drawn rotated, reading up along the lane). */
-  label?: { x: number; y: number; text: string };
+  /**
+   * Where the edge's text sits: its count with past runs, else a loop-back's settings label. `rotate`: drawn
+   * reading up along a vertical run (the lanes); else horizontal, starting at x (`start`) or centred on it.
+   */
+  label?: { x: number; y: number; text: string; rotate?: true; anchor?: 'start' };
 }
 
 /** Space between a block and the first lane on the left, and between lanes. */
@@ -159,22 +164,22 @@ function routeOf(edge: LineGraphEdge, boxes: Partial<Record<LineNode, Box>>): Ro
 /**
  * Paths for the edges, from the blocks' boxes. Forward edges in a column run bottom to top; one that would cross an
  * off stage goes around it on the right; hand-overs and closes turn across to the side column; loop-backs from the
- * main column run up a lane on the left (one lane per target and kind, the longest outermost) and the one from the
+ * main column run up a lane on the left (one lane per edge, the longest outermost, so each carries its own count) and the one from the
  * side column runs up beside it. Where several edges leave or enter one side of a block they are spread along it.
  */
-export function routeEdges(edges: readonly LineGraphEdge[], boxes: Partial<Record<LineNode, Box>>): RoutedEdge[] {
+export function routeEdges(edges: readonly DrawnEdge[], boxes: Partial<Record<LineNode, Box>>): RoutedEdge[] {
   const drawn = edges.filter((e) => boxes[e.from] && boxes[e.to]);
   const routes = new Map(drawn.map((e) => [e.id, routeOf(e, boxes)]));
 
-  // Lanes on the left, one per (target, kind): shorter spans inside, so no lane crosses another's entry.
+  // Lanes on the left, one per edge: shorter spans inside, so no lane crosses another's entry.
   const backs = drawn.filter((e) => routes.get(e.id)!.kind === 'back-left');
-  const laneKeys = [...new Set(backs.map((e) => `${e.to}:${e.kind}`))];
-  const span = (key: string) => Math.max(...backs.filter((e) => `${e.to}:${e.kind}` === key).map((e) => cy(boxes[e.from]!)));
-  laneKeys.sort((p, q) => span(p) - span(q));
+  const laneKeys = backs.map((e) => e.id);
+  const span = (id: string) => cy(boxes[backs.find((e) => e.id === id)!.from]!);
+  laneKeys.sort((p, q) => span(p) - span(q) || LINE_EDGE_ORDER(p) - LINE_EDGE_ORDER(q));
   const main = (Object.keys(boxes) as LineNode[]).filter((id) => LINE_LAYOUT[id].col === 'main').map((id) => boxes[id]!);
   const left = Math.min(...main.map((b) => b.x));
   const mainRight = Math.max(...main.map((b) => b.x + b.w));
-  const laneX = (e: LineGraphEdge) => left - LANE_GAP * (laneKeys.indexOf(`${e.to}:${e.kind}`) + 1);
+  const laneX = (e: LineGraphEdge) => left - LANE_GAP * (laneKeys.indexOf(e.id) + 1);
 
   // Ports: the edges on one side of a block, spread along it in the order that keeps them from crossing.
   const ports = new Map<string, { id: string; key: number }[]>();
@@ -209,34 +214,35 @@ export function routeEdges(edges: readonly LineGraphEdge[], boxes: Partial<Recor
     }
   };
 
-  const labelled = new Set<string>();
   return drawn.map((e) => {
     const route = routes.get(e.id)!;
     const s = portAt(e.from, route.out, e.id);
     const t = portAt(e.to, route.in, e.id);
+    // A count sits beside the edge's vertical run (or above its first leg across); without one only lanes say anything.
+    const beside = (x: number, y: number) => (e.count ? { label: { x: r(x), y: r(y), text: e.count, anchor: 'start' as const } } : {});
     switch (route.kind) {
       case 'down': {
-        if (Math.abs(s.x - t.x) < 0.5) return { edge: e, d: `M${r(s.x)} ${r(s.y)}V${r(t.y)}` };
         const midY = (s.y + t.y) / 2;
-        return { edge: e, d: `M${r(s.x)} ${r(s.y)}V${r(midY)}H${r(t.x)}V${r(t.y)}` };
+        if (Math.abs(s.x - t.x) < 0.5) return { edge: e, d: `M${r(s.x)} ${r(s.y)}V${r(t.y)}`, ...beside(s.x + 6, midY + 4) };
+        return { edge: e, d: `M${r(s.x)} ${r(s.y)}V${r(midY)}H${r(t.x)}V${r(t.y)}`, ...beside(Math.max(s.x, t.x) + 6, midY - 4) };
       }
       case 'bypass': {
         const x = mainRight + BYPASS_GAP;
-        return { edge: e, d: `M${r(s.x)} ${r(s.y)}H${r(x)}V${r(t.y)}H${r(t.x)}` };
+        return { edge: e, d: `M${r(s.x)} ${r(s.y)}H${r(x)}V${r(t.y)}H${r(t.x)}`, ...beside(x + 5, (s.y + t.y) / 2 + 4) };
       }
       case 'across': {
         const x = boxes[e.to]!.x - SIDE_TURN;
-        return { edge: e, d: `M${r(s.x)} ${r(s.y)}H${r(x)}V${r(t.y)}H${r(t.x)}` };
+        return { edge: e, d: `M${r(s.x)} ${r(s.y)}H${r(x)}V${r(t.y)}H${r(t.x)}`, ...beside(s.x + 6, s.y - 5) };
       }
-      case 'back-right':
-        return { edge: e, d: `M${r(s.x)} ${r(s.y)}V${r(t.y)}H${r(t.x)}` };
+      case 'back-right': {
+        const label = e.count ? { x: r(s.x - 5), y: r((s.y + t.y) / 2), text: e.count, rotate: true as const } : undefined;
+        return { edge: e, d: `M${r(s.x)} ${r(s.y)}V${r(t.y)}H${r(t.x)}`, ...(label ? { label } : {}) };
+      }
       case 'back-left': {
         const x = laneX(e);
-        const lane = `${e.to}:${e.kind}`;
-        const first = !labelled.has(lane);
-        labelled.add(lane);
-        // One label per lane, beside its vertical run, halfway up the longest edge in it.
-        const label = first && e.label ? { x: r(x - 5), y: r((t.y + span(lane)) / 2), text: e.label } : undefined;
+        // Beside the lane's vertical run, halfway up it.
+        const text = e.count ?? e.label;
+        const label = text ? { x: r(x - 5), y: r((t.y + s.y) / 2), text, rotate: true as const } : undefined;
         return { edge: e, d: `M${r(s.x)} ${r(s.y)}H${r(x)}V${r(t.y)}H${r(t.x)}`, ...(label ? { label } : {}) };
       }
     }
@@ -245,6 +251,12 @@ export function routeEdges(edges: readonly LineGraphEdge[], boxes: Partial<Recor
 
 /** The room the left lanes need, so the grid leaves it free. */
 export function laneRoom(edges: readonly LineGraphEdge[]): number {
-  const lanes = new Set(edges.filter((e) => LOOP_BACK.has(e.kind) && LINE_LAYOUT[e.from].col === 'main').map((e) => `${e.to}:${e.kind}`));
-  return LANE_GAP * (lanes.size + 1) + 14;
+  const lanes = edges.filter((e) => LOOP_BACK.has(e.kind) && LINE_LAYOUT[e.from].col === 'main').length;
+  return LANE_GAP * (lanes + 1) + 14;
 }
+
+/** Ties between lanes of one span (Checks' send-back and the unrecorded one): the line's own edge first. */
+const LINE_EDGE_ORDER = (id: string) => {
+  const i = LINE_EDGES.findIndex((e) => e.id === id);
+  return i < 0 ? LINE_EDGES.length : i;
+};

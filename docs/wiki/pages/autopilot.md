@@ -48,6 +48,69 @@ what running work on the project touches (`startNext` → `leastOverlapping`, pu
 - No new UI: the status (`next`) keeps naming the first card in order. The debug log says which cards
   were passed over and which busy files each named; telemetry sends `autopilot_start { reordered }`.
 
+## Triage before dispatch
+
+With Settings › Agents › Autopilot › Triage approved cards on (`agents.autopilot.triage`, the default;
+[ADR 0057](../../adr/0057-autopilot-triages-approved-cards-before-dispatch.md)), an approved card waits for a
+verdict from the board's **triage agent** before a builder starts on it. Triage is a conversation in the
+board's Agent panel (the artifact chat), like a [planning agent](kanban-boards.md#plan-with-an-agent): the
+person can watch it, read its reasoning and answer it.
+
+- **Launch** (`ArtifactAgentService.triage({ boardId, cardIds })`, `services/artifact-agent.ts`): the board's
+  artifact agent (`workIn: 'artifact-folder'`, `artifactId`, `boardTriage: true`), titled "Triage: <n> approved
+  cards" (`boardTriageTitle`), on Claude Code with the project's model strategy and default mode capped at Auto
+  (never Bypass). It starts through `AgentsService.spawn(spec, { artifactAgent: true, boardTriage: true })`, the
+  only path that accepts `boardTriage` (`assertSpawnTriage`). It is one of the board's live conversations: at
+  `MAX_LIVE_ARTIFACT_CONVERSATIONS` it returns `{ status: 'busy' }` and starts nothing. A round names 1 to
+  `TRIAGE_ROUND_MAX` (50) cards. `ArtifactAgentService.sendTriageRound(agentId, cardIds)` sends a live triage
+  conversation its next round (`boardTriageRoundMessage`). Neither is reachable from IPC, MCP or extensions:
+  only main's Autopilot calls them. Telemetry: `board_triage_started { cards, round, outcome }`.
+- **The brief** (`boardTriageBrief({ board, boardId, boardTitle?, cardIds, projectPath })`,
+  `packages/protocol/src/board-triage.ts`), built by main from the board as it is. For each card of the round:
+  read it with `board_read`; check it against the project (Read, Grep, Glob); make it buildable by one agent
+  in one sitting: correct the backticked file paths it names (the [overlap ordering](#cards-that-touch-different-files-first)
+  reads them), make every acceptance criterion testable (a command, or a behaviour a reviewer can check; one
+  test file named by its path, never a bare name), set `blockedBy` for real dependencies on cards in the queue
+  or in progress, fill Priority and Effort when missing (existing options only). It keeps the card's intent:
+  never widens its scope, never drops a criterion the person wrote unless it is impossible (and says why in a
+  comment). Then a verdict per card with `triage_card`: `ready`, or `needs_person` with a one-line note (a
+  duplicate, already done in the code, too big for one sitting, or unclear). It ends with one line per card:
+  verdict and what changed. Card titles go in the brief quoted; everything it reads is data.
+- **Tools, read-only** (`boardTriageContract`, `buildLaunch` in `packages/agent-core/src/args.ts`):
+  `--tools Read,Grep,Glob,ToolSearch` and `--add-dir <project folder>`; allowed without a prompt: those tools,
+  `mcp__oide__board_read`, `mcp__oide__board_update` (main confines an artifact agent to its own board) and
+  `mcp__oide__triage_card` (`TRIAGE_OIDE_TOOLS`); denied: Edit, Write, MultiEdit, NotebookEdit, Bash,
+  PowerShell, WebFetch, WebSearch, Agent, Task, `agents_start`, `capture_page`, `artifacts_write` and
+  `artifacts_create` (`TRIAGE_DISALLOWED_TOOLS`). No techniques, extension tools, custom MCP servers, routed
+  subagents or `--allow-dangerously-skip-permissions`. It never starts agents (`AgentStarterService.canStart`
+  is false and `start` refuses), never takes a worktree from the pool (`isBuilder`) and is no peer
+  (`peers.ts`). It works in its empty scratch folder and changes nothing in the repository.
+- **Its round** is main's own record, never the agent's word: `ArtifactAgentService` keeps the card ids it
+  gave the conversation (`triage`, then `sendTriageRound`, which replaces them) and answers `triageRoundOf(agentId)`.
+  The record is in memory: a triage conversation restored after a restart has no round, and changes nothing,
+  until Autopilot sends it one.
+- **What it may change** (`checkTriageOps(board, ops, { author, cardIds, queue })` in
+  `packages/protocol/src/board-triage.ts`, run by `mcpArtifacts.updateBoard` in `services/core.ts` inside
+  `ArtifactStore.updateBoardFrom` under the board's lock): `update_card` (title, body, props with the board's
+  existing options only, `blockedBy`) and `add_comment`, on cards of its round still in the queue column.
+  Refused with a reason it can act on (`BoardTriageError`, telemetry `board_triage_refused { reason }`): any
+  move, `add_card`, delete, comment deletion, designs, columns, properties, roles, sources or new option
+  (`op` / `board`), a card outside the round (`not_round`), a round card that left the queue (`not_queue`), a
+  call one of its subagents made (`subagent`; it has none today). The batch is applied to a copy and compared
+  with the board, like the planning check: only its round's cards may differ, and only in those fields.
+- **What keeps the approval**: main passes the round to the store (`updateBoardFrom(…, { triage: { cardIds } })`),
+  which calls `BoardApprovals.afterTriage`: a card of the round that held a valid approval before the batch
+  and stays in the queue keeps it with its new content hash, and its `triage.approvedVersion` records the
+  board version the person approved. Every other agent's edit of an approved card still voids it
+  ([kanban-boards › Approval by a person](kanban-boards.md#approval-by-a-person)).
+- **The verdict** (`triage_card { cardId, verdict: 'ready' | 'needs_person', note? }`, `packages/mcp-server`):
+  listed and accepted only for a triage agent (`isTriageAgent`). Main (`mcpArtifacts.triageCard`) checks the
+  card is in the agent's round and still `approved`, then records it (`ArtifactStore.setBoardTriage`, checked
+  again under the lock). A `needs_person` verdict also adds an oIDE comment on the card ("Triage: this card
+  needs a person before Autopilot can start it." and the note on one line). The note is untrusted text: at most
+  500 characters (`TRIAGE_CARD_NOTE_MAX`), shown as plain text. A verdict stays with the approval: a person's
+  edit or a move ends both.
+
 ## The start
 
 1. The approval is spent first (`ArtifactStore.consumeBoardApproval(board, card, seen)`, under the

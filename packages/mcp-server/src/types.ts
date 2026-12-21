@@ -1,4 +1,4 @@
-import type { AgentArtifactFileInput, ArtifactFile, ArtifactFileContent, ArtifactKind, ArtifactMeta, ArtifactUse, BoardOp, BoardOpResult, CheckResult, FileDiff, KanbanBoard, PermissionRequest, ProposeCardInput, ProposedBy, ReviewEvidence, ReviewVerdictInput, VideoExportFinish } from '@oide/protocol';
+import type { AgentArtifactFileInput, ArtifactFile, ArtifactFileContent, ArtifactKind, ArtifactMeta, ArtifactUse, BoardOp, BoardOpResult, CheckResult, FileDiff, KanbanBoard, PermissionRequest, ProposeCardInput, ProposedBy, ReviewEvidence, ReviewVerdictInput, TriageCardInput, VideoExportFinish } from '@oide/protocol';
 
 /**
  * Types shared with @oide/agent-core. They are declared here structurally (no dependency on
@@ -94,8 +94,12 @@ export interface ArtifactsBackend {
   ): Promise<ArtifactMeta>;
   /** A board artifact, parsed (ADR 0022). Refused when the agent may not see it. */
   readBoard?(ctx: ArtifactContext, id: string): Promise<{ meta: ArtifactMeta; board: KanbanBoard }>;
-  /** Apply board operations as one new version (all or nothing). Refused when the agent may not write it. */
-  updateBoard?(ctx: ArtifactContext, id: string, ops: BoardOp[]): Promise<{ meta: ArtifactMeta; results: BoardOpResult[] }>;
+  /**
+   * Apply board operations as one new version (all or nothing). Refused when the agent may not write it.
+   * `call.toolUseId`: the tool_use id the CLI sent with the call (`_meta["claudecode/toolUseId"]`), so main
+   * can tell a subagent's call from its lead's (a planner's subagents may not change the board).
+   */
+  updateBoard?(ctx: ArtifactContext, id: string, ops: BoardOp[], call?: { toolUseId?: string }): Promise<{ meta: ArtifactMeta; results: BoardOpResult[] }>;
   /**
    * The board card a `propose_card` from this agent hangs off (kanban-boards.md › Found on the way): the
    * card the agent was started for (`builder`), or for a reviewer the card of the builder it reviews
@@ -109,12 +113,31 @@ export interface ArtifactsBackend {
    * column; the agent gives only the text.
    */
   proposeCard?(ctx: ArtifactContext, input: ProposeCardInput): Promise<ProposeCardResult>;
+  /**
+   * Autopilot triage (ADR 0057): whether this agent is a board's triage agent (`AgentSpec.boardTriage`). Only
+   * then is `triage_card` offered (and accepted).
+   */
+  isTriageAgent?(agentId: string): boolean;
+  /**
+   * `triage_card`: record the triage agent's verdict on a card. Main checks the card is in the agent's round
+   * (its own record, never the agent's word) and still approved, then records it; a `needs_person` verdict
+   * also adds an oIDE comment with the note on the card. Refused with a reason the agent can act on.
+   */
+  triageCard?(ctx: ArtifactContext, input: TriageCardInput): Promise<TriageCardResult>;
   /** True when this agent was started by oIDE to retrieve an artifact (it then sees the retrieval tools). */
   isRetrievalAgent?(agentId: string): boolean;
   /** Stage files of a running retrieval. Refused unless `ctx.agentId` is that retrieval's agent. */
   retrievalAddFiles?(ctx: ArtifactContext, id: string, files: AgentArtifactFileInput[]): Promise<{ files: number; bytes: number }>;
   /** Finish a running retrieval: commit the staged files as one new version, or record why it failed. */
   retrievalFinish?(ctx: ArtifactContext, id: string, result: RetrievalResult): Promise<{ status: 'ready' | 'failed'; version: number; entry?: string; error?: string }>;
+}
+
+/** What `triage_card` recorded: the verdict on the card (its title as it is now) of the agent's board. */
+export interface TriageCardResult {
+  boardId: string;
+  cardId: string;
+  title: string;
+  verdict: TriageCardInput['verdict'];
 }
 
 /**
@@ -285,6 +308,12 @@ export interface VideoExportBackend {
   finish?(ctx: ArtifactContext, id: string, result: VideoExportFinish): Promise<VideoExportFinishResult>;
 }
 
+/** Implemented in main (research mode, ADR 0056): which agents are research agents. */
+export interface ResearchBackend {
+  /** True for an agent started as the research agent of a research record (`AgentSpec.purpose: 'research'`). */
+  isResearch(agentId: string): boolean;
+}
+
 /** One other live branch agent of the caller's project, as `peers` shows it (ADR 0049). */
 export interface PeerInfo {
   agentId: string;
@@ -346,6 +375,8 @@ export interface OideMcpServerOptions {
   messages?: AgentMessagesBackend;
   /** Video export sessions (ADR 0052): `video_export_finish`, and the read-only rules of such an agent. */
   videoExport?: VideoExportBackend;
+  /** Research agents (ADR 0056): their short tool list, and the refusal of everything else oIDE offers. */
+  research?: ResearchBackend;
   onArtifactUse?: (use: ArtifactUse) => void;
   /** Optional: deny a prompt nobody answered after this long. Default: wait for the user. */
   permissionTimeoutMs?: number;

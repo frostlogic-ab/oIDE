@@ -1,8 +1,12 @@
 import { isAbsolute, relative, resolve, sep } from 'node:path';
 import {
+  AGENT_PROVIDER_LABELS,
   artifactConversationCapMessage,
   BOARD_PLAN_DESIGN_CHANGES_INLINE,
   boardPlanBrief,
+  boardTriageBrief,
+  boardTriageRoundMessage,
+  boardTriageTitle,
   type BoardPlanCovered,
   type BoardPlanCoveredCard,
   DesignPlanned,
@@ -92,6 +96,15 @@ export interface ArtifactAgentDeps {
     /** Write `name` into an agent's scratch folder (the planning agent's working folder). */
     writeScratch?(agentId: string, name: string, text: string): Promise<void>;
   };
+  /**
+   * Autopilot triage (ADR 0057): `spawn` is `AgentsService.spawn(spec, { artifactAgent: true, boardTriage: true })`,
+   * the only way a triage agent starts; `send` hands a live one a message from main. The board and the project
+   * folder come from `plan`.
+   */
+  triage?: {
+    spawn(spec: AgentSpecInput): Promise<AgentSummary[]>;
+    send(agentId: string, text: string): void | Promise<void>;
+  };
   /** Repo artifacts: where projects and artifacts are on disk, and git (absent: never committable). */
   repo?: {
     projectPath(projectId: string): string | undefined;
@@ -120,11 +133,25 @@ export interface StartArtifactAgentInput {
   attachments?: MessageAttachment[];
   mode?: PermissionMode;
   model?: ModelSlot;
+  /** The Agent panel's preset (lead and subagents): wins over `model`. Claude Code only, but for `single`. */
+  strategy?: ModelStrategy;
   /** The agent CLI (ADR 0030); unset = Claude Code. */
   provider?: AgentProvider;
   /** Other artifacts of the project the first message hands the agent (artifact chips only). */
   context?: ContextChip[];
 }
+
+/** Autopilot triage of a board's approved cards (ADR 0057): the board and the card ids of the round, in order. */
+export interface TriageBoardInput {
+  boardId: string;
+  cardIds: readonly string[];
+}
+
+/** A triage start: the agent, or `busy` when the board has `MAX_LIVE_ARTIFACT_CONVERSATIONS` live already. */
+export type TriageStart = { status: 'started'; agent: AgentSummary } | { status: 'busy' };
+
+/** The most card ids one triage round names. */
+export const TRIAGE_ROUND_MAX = 50;
 
 export interface PlanBoardInput {
   id: string;
@@ -211,15 +238,43 @@ function accountOf(accountId: string | undefined, strategy: ModelStrategy): { ac
  * A `routed` preset on a CLI without `--agents` is left to the launch, which warns and starts without the
  * subagents, as it does for any agent started on that preset (main has no CLI features here; Spawn hides
  * Routed for such a CLI with `availableStrategies`).
+ * `picked`, the panel's preset (`artifacts.startAgent` `strategy`), wins over both: as picked on Claude Code
+ * (`single` under a custom lead), refused with `invalid_input` on another CLI unless it is `single`.
  */
-export function artifactAgentStrategy(project: ModelStrategy, model: ModelSlot | undefined, provider?: AgentProvider): ModelStrategy {
+export function artifactAgentStrategy(project: ModelStrategy, model: ModelSlot | undefined, provider?: AgentProvider, picked?: ModelStrategy): ModelStrategy {
+  if (picked) {
+    // The panel's preset: as picked, but subagents only on Claude Code and never under a custom lead.
+    if (provider && provider !== 'claude' && picked.kind !== 'single') throw new IpcError(`${AGENT_PROVIDER_LABELS[provider]} runs one model: pick its model, not a preset with subagents.`, 'invalid_input');
+    return picked.lead.model.startsWith('custom:') ? { kind: 'single', lead: picked.lead } : picked;
+  }
   if (!model) return project;
   if ((provider && provider !== 'claude') || model.model.startsWith('custom:')) return { kind: 'single', lead: model };
   return { ...project, lead: model };
 }
 
+/** A triage round's card ids: at least one, at most `TRIAGE_ROUND_MAX`, repeats dropped (order kept). */
+function triageRound(cardIds: readonly string[]): string[] {
+  const round = [...new Set(cardIds)];
+  if (!round.length) throw new IpcError('Give the approved cards to triage.', 'invalid_input');
+  if (round.length > TRIAGE_ROUND_MAX) throw new IpcError(`Triage at most ${TRIAGE_ROUND_MAX} cards in one round.`, 'invalid_input');
+  return round;
+}
+
 export class ArtifactAgentService {
+  /**
+   * Main's own record of each triage conversation's current round (ADR 0057): agent id → the card ids it was
+   * last given (`triage`, then `sendTriageRound`, which replaces it). Its board rights and `triage_card` reach
+   * only these cards (`triageRoundOf`); never the agent's word. In memory: a conversation restored after a
+   * restart has no round until Autopilot sends it one, and until then changes nothing.
+   */
+  private readonly triageRounds = new Map<string, readonly string[]>();
+
   constructor(private readonly d: ArtifactAgentDeps) {}
+
+  /** The card ids of a triage agent's current round (main's record); undefined when it has none. */
+  triageRoundOf(agentId: string): readonly string[] | undefined {
+    return this.triageRounds.get(agentId);
+  }
 
   /**
    * Start the artifact's agent with the user's first direction (its first message, as typed). The
@@ -236,7 +291,7 @@ export class ArtifactAgentService {
     const context = this.startContext(meta, projectId, input.context ?? []);
     const defaults = await this.d.defaults(projectId, input.provider);
     const mode = input.mode ?? defaults.mode;
-    const strategy = artifactAgentStrategy(defaults.strategy, input.model, input.provider);
+    const strategy = artifactAgentStrategy(defaults.strategy, input.model, input.provider, input.strategy);
     const other = input.provider && input.provider !== 'claude' ? input.provider : undefined;
     const [agent] = await this.d.spawn({
       ...(other ? { provider: other } : {}),
@@ -382,6 +437,72 @@ export class ArtifactAgentService {
       model: input.model ? modelFamilyOf(input.model.model) : 'default',
     });
     return agent;
+  }
+
+  /**
+   * Autopilot triage (ADR 0057, autopilot.md › Triage before dispatch): start the board's artifact agent in
+   * triage mode (`boardTriage`) for the approved cards `cardIds`, with a brief main builds from the board as it
+   * is. Claude Code, the project's model strategy, the project's default mode capped at Auto (never Bypass); it
+   * reads the project folder and changes nothing there. It is one of the board's live conversations: at
+   * `MAX_LIVE_ARTIFACT_CONVERSATIONS` it returns `busy` and starts nothing. Main's Autopilot only: no IPC, MCP
+   * or extension path reaches it.
+   */
+  async triage(input: TriageBoardInput): Promise<TriageStart> {
+    const cardIds = triageRound(input.cardIds);
+    const meta = this.meta(input.boardId);
+    if (meta.kind !== 'board') throw new IpcError(`${meta.title} is a ${meta.kind}, not a kanban board.`, 'invalid_input');
+    const plan = this.d.plan;
+    const triage = this.d.triage;
+    if (!plan || !triage) throw new IpcError('Triage is not available here.', 'unavailable');
+    const live = liveArtifactAgents(this.d.agents(), meta.id);
+    if (live.length >= MAX_LIVE_ARTIFACT_CONVERSATIONS) {
+      this.d.track?.('board_triage_started', { cards: countBucket(cardIds.length), round: 'first', outcome: 'busy' });
+      return { status: 'busy' };
+    }
+    const projectId = this.projectFor(meta, undefined);
+    const projectPath = plan.projectPath(projectId);
+    if (!projectPath) throw new IpcError("The board's project is not open in oIDE.", 'needs_project');
+    const { board } = await plan.readBoard(meta.id);
+    const defaults = await this.d.defaults(projectId);
+    // Never Bypass: its writes are its round's cards and verdicts, which Auto already makes without asking.
+    const mode: PermissionMode = defaults.mode === 'bypassPermissions' ? 'auto' : defaults.mode;
+    const strategy = defaults.strategy;
+    const [agent] = await triage.spawn({
+      projectId,
+      title: boardTriageTitle(cardIds.length),
+      goal: boardTriageBrief({ board, boardId: meta.id, boardTitle: meta.title, cardIds, projectPath }),
+      ...accountOf(defaults.accountId, strategy),
+      workIn: 'artifact-folder',
+      artifactId: meta.id,
+      boardTriage: true,
+      mode,
+      strategy,
+      context: [],
+      techniques: [],
+      extensions: [],
+    });
+    if (!agent) throw new IpcError('The triage agent could not be started.', 'internal');
+    this.triageRounds.set(agent.id, cardIds);
+    this.d.track?.('board_triage_started', { cards: countBucket(cardIds.length), round: 'first', outcome: 'started' });
+    return { status: 'started', agent };
+  }
+
+  /**
+   * Send a live triage conversation (ADR 0057) its next round: the approved cards `cardIds`. Refused with
+   * `not_found` when the agent is gone or archived, and `invalid_input` when it is not a triage agent.
+   */
+  async sendTriageRound(agentId: string, cardIds: readonly string[]): Promise<void> {
+    const round = triageRound(cardIds);
+    const triage = this.d.triage;
+    if (!triage) throw new IpcError('Triage is not available here.', 'unavailable');
+    const agent = this.d.agents().find((a) => a.id === agentId && !a.archived);
+    if (!agent) throw new IpcError('That triage conversation has ended.', 'not_found');
+    if (!agent.boardTriage || !agent.artifactId) throw new IpcError('That agent does not triage a board.', 'invalid_input');
+    const board = await this.d.plan?.readBoard(agent.artifactId).then((r) => r.board, () => undefined);
+    // The new round replaces the last one before the message goes: its cards are the ones it may change now.
+    this.triageRounds.set(agent.id, round);
+    await triage.send(agent.id, boardTriageRoundMessage(round, board));
+    this.d.track?.('board_triage_started', { cards: countBucket(round.length), round: 'next', outcome: 'started' });
   }
 
   /** The plan a design was last planned in (`artifacts.designPlanned`); null when never. */

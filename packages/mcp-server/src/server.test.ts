@@ -556,11 +556,13 @@ describe('board tools (ADR 0022)', () => {
     let board = defaultBoard();
     const meta: ArtifactMeta = { id: 'art-b', slug: 'backlog', title: 'Backlog', kind: 'board', location: 'app-data', version: 1, entry: 'board.json', createdAt: 1, updatedAt: 1 };
     const seen: unknown[] = [];
+    const calls: unknown[] = [];
     const backend: ArtifactsBackend = {
       ...memoryArtifacts(),
       readBoard: async () => ({ meta, board }),
-      updateBoard: async (_c, _id, ops) => {
+      updateBoard: async (_c, _id, ops, call) => {
         seen.push(ops);
+        calls.push(call);
         const out = applyBoardOps(board, ops, { author: 'agent:agent-1' });
         board = out.board;
         meta.version++;
@@ -576,7 +578,9 @@ describe('board tools (ADR 0022)', () => {
     const names = (await client.listTools()).tools.map((t) => t.name);
     expect(names).toEqual(expect.arrayContaining(['board_read', 'board_update']));
 
-    const up = JSON.parse(textOf(await client.callTool({ name: 'board_update', arguments: { id: 'art-b', ops: [{ op: 'add_card', title: 'Fix login', column: 'Approved', props: { Priority: 'P1' } }] } })));
+    // The tool_use id the CLI sends goes to main, which refuses a planner's subagent (kanban-boards.md › Plan with an agent).
+    const up = JSON.parse(textOf(await client.callTool({ name: 'board_update', arguments: { id: 'art-b', ops: [{ op: 'add_card', title: 'Fix login', column: 'Approved', props: { Priority: 'P1' } }] }, _meta: { 'claudecode/toolUseId': 'toolu_7' } })));
+    expect(calls).toEqual([{ toolUseId: 'toolu_7' }]);
     expect(up).toMatchObject({ ok: true, version: 2, results: [{ op: 'add_card', cardId: expect.any(String) }] });
     const read = JSON.parse(textOf(await client.callTool({ name: 'board_read', arguments: { id: 'art-b' } })));
     expect(read).toMatchObject({ id: 'art-b', title: 'Backlog', cards: [{ title: 'Fix login', column: 'Approved', props: { Priority: 'P1' } }] });
@@ -1436,6 +1440,87 @@ describe('video export agent (ADR 0052)', () => {
   });
 });
 
+describe('research agent (ADR 0056)', () => {
+  /** agent-research is the research agent of record rec-1; agent-plain is a builder; agent-doc is a doc's artifact agent. */
+  const AGENTS = ['agent-research', 'agent-plain', 'agent-doc'] as const;
+
+  async function setupResearch(opts: { research?: boolean } = {}) {
+    const appDataDir = mkdtempSync(join(tmpdir(), 'oide-mcp-research-'));
+    const reached: string[] = [];
+    const reviews: string[] = [];
+    const base = memoryArtifacts();
+    const artifacts: ArtifactsBackend = {
+      ...base,
+      write: async (ctx, id, content) => (reached.push(`write:${ctx.agentId}`), base.write(ctx, id, content)),
+      create: async (ctx, input) => (reached.push(`create:${ctx.agentId}`), base.create(ctx, input)),
+      readBoard: async () => {
+        throw new Error('no board here');
+      },
+      updateBoard: async (ctx) => {
+        reached.push(`board:${ctx.agentId}`);
+        throw new Error('not used');
+      },
+    };
+    const agents: AgentsBackend = {
+      canStart: () => true,
+      check: async (ctx, request) => (reached.push(`start:${ctx.agentId}`), { title: request.title ?? 'x', mode: 'default' }),
+      release: () => undefined,
+      start: async () => ({ id: 'agt-child', title: 'Child', status: 'queued', mode: 'default' }),
+      list: () => (reached.push('list'), []),
+    };
+    const server = new OideMcpServer({ appDataDir, artifacts, agents, ...(opts.research !== false ? { research: { isResearch: (id: string) => id === 'agent-research' } } : {}) });
+    servers.push(server);
+    await server.start();
+    const clients = {} as Record<(typeof AGENTS)[number], Awaited<ReturnType<typeof connect>>>;
+    for (const id of AGENTS) {
+      const rec = recorder();
+      rec.handlers.onReview = () => void reviews.push(id);
+      const reg = await server.registerAgent(id, rec.handlers, {}, { projectId: 'p1' });
+      clients[id] = await connect(reg.url, reg.secret);
+    }
+    return { clients, reached, reviews };
+  }
+  const names = async (c: Awaited<ReturnType<typeof connect>>) => (await c.listTools()).tools.map((t) => t.name);
+
+  it('lists exactly its six tools', async () => {
+    const { clients } = await setupResearch();
+    expect((await names(clients['agent-research'])).sort()).toEqual(['artifacts_list', 'artifacts_read', 'artifacts_write', 'board_read', 'permission_prompt', 'set_title']);
+  });
+
+  it('refuses board_update, artifacts_create, agents_start, submit_for_review and the rest on the call, before any backend', async () => {
+    const { clients, reached, reviews } = await setupResearch();
+    const research = clients['agent-research'];
+    for (const [name, args] of [
+      ['board_update', { id: 'art-1', ops: [{ op: 'add_card', title: 'x' }] }],
+      ['artifacts_create', { title: 'Other', kind: 'doc' }],
+      ['agents_start', { goal: 'Do it.' }],
+      ['agents_list', {}],
+      ['submit_for_review', { summary: 'Done.' }],
+      ['propose_card', { title: 'x', why: 'y', evidence: 'z' }],
+      ['capture_page', { url: 'http://localhost:5173' }],
+      ['peers', {}],
+      ['message_agent', { to: 'agent-plain', text: 'hi' }],
+    ] as const) {
+      const res = await research.callTool({ name, arguments: args });
+      expect(res.isError, name).toBe(true);
+      expect(textOf(res), name).toMatch(/^You research and write only your research record/);
+    }
+    expect(reached).toEqual([]);
+    expect(reviews).toEqual([]);
+    // Its own record still reads and writes.
+    expect((await research.callTool({ name: 'artifacts_read', arguments: { id: 'art-1' } })).isError).toBeFalsy();
+  });
+
+  it("leaves other agents' lists unchanged", async () => {
+    const withResearch = await setupResearch();
+    const without = await setupResearch({ research: false });
+    for (const id of ['agent-plain', 'agent-doc'] as const) {
+      expect(await names(withResearch.clients[id]), id).toEqual(await names(without.clients[id]));
+      expect(await names(withResearch.clients[id]), id).toEqual(expect.arrayContaining(['submit_for_review', 'artifacts_create', 'board_update', 'agents_start']));
+    }
+  });
+});
+
 describe('propose_card (found on the way)', () => {
   async function withProposals(opts: { reviewer?: boolean } = {}) {
     const calls: Array<{ agentId: string; title: string; priority?: string }> = [];
@@ -1532,6 +1617,85 @@ describe('propose_card (found on the way)', () => {
     expect((await free.listTools()).tools.map((t) => t.name).sort()).toEqual(['permission_prompt', 'review_diff', 'submit_verdict']);
     expect((await free.callTool({ name: 'propose_card', arguments: args })).isError).toBe(true);
     expect(calls).toEqual([{ agentId: 'agent-rev', title: args.title }]);
+  });
+});
+
+describe('triage_card (Autopilot triage, ADR 0057)', () => {
+  /**
+   * A backend over a real artifact store with approvals, wired like main's `mcpArtifacts`: agent-triage is the
+   * triage agent of a round of the first card (main's record); agent-board is the board's ordinary agent.
+   */
+  async function triageSetup() {
+    const s = openStore(':memory:');
+    const appDataDir = mkdtempSync(join(tmpdir(), 'oide-mcp-triage-'));
+    const store = new ArtifactStore({ db: s.database, appDataDir, projectPath: () => undefined, approvals: s.boardApprovals });
+    const board = await store.create({ title: 'Backlog', kind: 'board' });
+    const added = await store.updateBoard(board.id, [{ op: 'add_card', title: 'Add SSO', column: 'Approved' }, { op: 'add_card', title: 'Fix the redirect', column: 'Approved' }], { author: 'user' }, { approve: { seen: {} } });
+    const [inRound, other] = added.results.map((r) => r.cardId!) as [string, string];
+    const round: Record<string, string[]> = { 'agent-triage': [inRound] };
+    const calls: string[] = [];
+    const artifacts: ArtifactsBackend = {
+      ...memoryArtifacts(),
+      isTriageAgent: (agentId) => agentId in round,
+      triageCard: async (ctx, input) => {
+        calls.push(`${ctx.agentId}:${input.cardId}:${input.verdict}`);
+        if (!round[ctx.agentId]?.includes(input.cardId)) throw new Error(`Card ${input.cardId} is not in your triage round.`);
+        const card = (await store.readBoard(board.id)).board.cards.find((c) => c.id === input.cardId)!;
+        try {
+          await store.setBoardTriage(board.id, card.id, input.verdict, input.note);
+        } catch {
+          throw new Error(`"${card.title}" no longer holds a person's approval.`);
+        }
+        return { boardId: board.id, cardId: card.id, title: card.title, verdict: input.verdict };
+      },
+    };
+    const server = new OideMcpServer({ appDataDir, artifacts });
+    servers.push(server);
+    await server.start();
+    const connectAs = async (id: string) => {
+      const reg = await server.registerAgent(id, recorder().handlers, {}, { projectId: 'p1' });
+      return connect(reg.url, reg.secret);
+    };
+    return { store, boardId: board.id, inRound, other, calls, connectAs };
+  }
+
+  it('is listed only for a triage agent, and refused on the call for any other, before main', async () => {
+    const t = await triageSetup();
+    const triage = await t.connectAs('agent-triage');
+    const plain = await t.connectAs('agent-board');
+    expect((await triage.listTools()).tools.map((x) => x.name)).toContain('triage_card');
+    expect((await plain.listTools()).tools.map((x) => x.name)).not.toContain('triage_card');
+    const refused = await plain.callTool({ name: 'triage_card', arguments: { cardId: t.inRound, verdict: 'ready' } });
+    expect(refused.isError).toBe(true);
+    expect(textOf(refused)).toMatch(/only for the triage agent oIDE started for a board/);
+    expect(t.calls).toEqual([]);
+  });
+
+  it('is refused for a card outside the round or no longer approved, and records the verdict otherwise', async () => {
+    const t = await triageSetup();
+    const triage = await t.connectAs('agent-triage');
+    const outside = await triage.callTool({ name: 'triage_card', arguments: { cardId: t.other, verdict: 'ready' } });
+    expect(outside.isError).toBe(true);
+    expect(textOf(outside)).toMatch(/not in your triage round/);
+    expect(await t.store.boardTriageOf(t.boardId, t.other)).toBe('pending');
+    const ok = JSON.parse(textOf(await triage.callTool({ name: 'triage_card', arguments: { cardId: t.inRound, verdict: 'ready' } })));
+    expect(ok).toMatchObject({ ok: true, boardId: t.boardId, cardId: t.inRound, verdict: 'ready' });
+    expect(ok.next).toMatch(/is ready/);
+    expect(await t.store.boardTriageOf(t.boardId, t.inRound)).toBe('ready');
+    // Edited outside triage: no longer approved, so no verdict.
+    await t.store.updateBoard(t.boardId, [{ op: 'update_card', cardId: t.inRound, body: 'changed' }], { author: 'agent:agent-board' });
+    const stale = await triage.callTool({ name: 'triage_card', arguments: { cardId: t.inRound, verdict: 'needs_person', note: 'Too big.' } });
+    expect(stale.isError).toBe(true);
+    expect(textOf(stale)).toMatch(/no longer holds a person's approval/);
+  });
+
+  it('refuses a bad verdict and a note over 500 characters before main', async () => {
+    const t = await triageSetup();
+    const triage = await t.connectAs('agent-triage');
+    for (const bad of [{ cardId: t.inRound, verdict: 'approved' }, { cardId: t.inRound, verdict: 'needs_person', note: 'x'.repeat(501) }, { verdict: 'ready' }]) {
+      expect((await triage.callTool({ name: 'triage_card', arguments: bad })).isError).toBe(true);
+    }
+    expect(t.calls).toEqual([]);
   });
 });
 

@@ -6,7 +6,7 @@ import { isAbsolute, join } from 'node:path';
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { CallToolRequestSchema, ListResourcesRequestSchema, ListToolsRequestSchema, ReadResourceRequestSchema } from '@modelcontextprotocol/sdk/types.js';
-import { AGENT_START_LIMITS, AgentArtifactFileInput, answeredQuestionInput, ASK_USER_QUESTION_TOOL, cleanAgentTitle, ARTIFACT_FOLDER_LIMITS, ARTIFACT_LIMITS, ArtifactKind, ArtifactPath, boardForAgent, BoardOps, CARD_IMAGE_LIMITS, cardImageMime, cardImageProblem, cardImageRefs, EVIDENCE_LIMITS, isSafeArtifactPath, loopbackPageUrl, normalizeVerdict, PEER_MESSAGE_LIMITS, PermissionAnswer, PROPOSE_CARD_LIMITS, ProposeCardInput, REVIEW_LIMITS, ReviewVerdictInput, VIDEO_EXPORT_FINISH_TOOL, VIDEO_EXPORT_LIMITS, VideoExportFinish, type ArtifactMeta, type ArtifactUse, type CheckResult, type PermissionRequest } from '@oide/protocol';
+import { AGENT_START_LIMITS, AgentArtifactFileInput, answeredQuestionInput, ASK_USER_QUESTION_TOOL, cleanAgentTitle, ARTIFACT_FOLDER_LIMITS, ARTIFACT_LIMITS, ArtifactKind, ArtifactPath, boardForAgent, BoardOps, CARD_IMAGE_LIMITS, cardImageMime, cardImageProblem, cardImageRefs, EVIDENCE_LIMITS, isSafeArtifactPath, loopbackPageUrl, normalizeVerdict, PEER_MESSAGE_LIMITS, PermissionAnswer, PROPOSE_CARD_LIMITS, ProposeCardInput, REVIEW_LIMITS, ReviewVerdictInput, TRIAGE_CARD_NOTE_MAX, TriageCardInput, VIDEO_EXPORT_FINISH_TOOL, VIDEO_EXPORT_LIMITS, VideoExportFinish, type ArtifactMeta, type ArtifactUse, type CheckResult, type PermissionRequest } from '@oide/protocol';
 import { z } from 'zod';
 import { AGENT_SECRET_ENV, LAUNCHER_FILE, LAUNCHER_SOURCE, expandKnownPlaceholders, expandPlaceholders, placeholders } from './launcher.js';
 import { artifactChangedMessage, ArtifactWriteConflict } from './conflict.js';
@@ -438,6 +438,19 @@ const TOOLS = {
       required: ['title', 'why', 'evidence'],
     },
   },
+  triage_card: {
+    name: 'triage_card',
+    description: `Give a card of your triage round its verdict, once you have made it buildable (ADR 0057). verdict: ready when one agent can build and verify it in one sitting; needs_person when it cannot be (it duplicates another card, it is already done in the code, it is too big for one sitting, or it is unclear), with a one-line note saying why (at most ${TRIAGE_CARD_NOTE_MAX} characters, plain text): oIDE adds it to the card as a comment. Only for a card of your round that is still approved; Autopilot starts a builder only on a card you marked ready.`,
+    inputSchema: {
+      type: 'object',
+      properties: {
+        cardId: { type: 'string', description: 'A card of your triage round.' },
+        verdict: { type: 'string', enum: ['ready', 'needs_person'] },
+        note: { type: 'string', description: 'needs_person: why, in one line.' },
+      },
+      required: ['cardId', 'verdict'],
+    },
+  },
   agents_start: {
     name: 'agents_start',
     description:
@@ -589,6 +602,12 @@ const VIDEO_EXPORT_ONLY = `${VIDEO_EXPORT_FINISH_TOOL} is only for the agent oID
 /** What a video export agent (ADR 0052) may never do: it reads its design and starts nothing. */
 const VIDEO_EXPORT_REFUSED: ReadonlySet<string> = new Set(['artifacts_write', 'artifacts_create', 'board_update', 'agents_start', 'agents_list', 'propose_card']);
 const NOT_FOR_VIDEO_EXPORT = 'You make a video of the design and only read it: oIDE refuses changes to artifacts and boards, and starting agents. Work in your scratch folder and deliver takes with video_export_finish.';
+/**
+ * What a research agent (ADR 0056) may never call: it reads the project and the web and writes only its
+ * research record. Checked on the call, before any backend.
+ */
+const RESEARCH_REFUSED: ReadonlySet<string> = new Set(['submit_for_review', 'artifacts_create', 'board_update', 'agents_start', 'agents_list', 'propose_card', 'capture_page', 'artifact_capture', 'peers', 'message_agent', 'artifact_retrieval_add_files', 'artifact_retrieval_finish', VIDEO_EXPORT_FINISH_TOOL]);
+const NOT_FOR_RESEARCH = 'You research and write only your research record: oIDE refuses cards, other artifacts, agents, reviews and messages to peers. Write what you find with artifacts_write and keep proposals under Next steps.';
 const ARTIFACT_CAPTURE_UNAVAILABLE = 'artifact_capture is only for the agent of a design, in the oIDE desktop app. Describe what you changed instead.';
 const REVIEWER_TOOLS: ReadonlySet<string> = new Set(['permission_prompt', 'review_diff', 'submit_verdict', 'propose_card']);
 const NOT_FOR_REVIEWERS = 'This tool is not available to a reviewer agent. Review with Read, Grep, Glob and review_diff, then call submit_verdict once and end your turn.';
@@ -1005,6 +1024,9 @@ export class OideMcpServer {
       // plus propose_card when the builder it reviews was started for a board card (a board write only).
       tools: this.isReviewer(agent)
         ? [TOOLS.permission_prompt, TOOLS.review_diff, TOOLS.submit_verdict, ...(this.proposalCard(agent) ? [TOOLS.propose_card] : [])]
+        : this.isResearch(agent)
+          ? // A research agent (ADR 0056) reads its record and boards and writes only its record.
+            [TOOLS.permission_prompt, TOOLS.set_title, ...(backend ? [TOOLS.artifacts_list, TOOLS.artifacts_read, TOOLS.artifacts_write] : []), ...(backend?.readBoard ? [TOOLS.board_read] : [])]
         : this.videoExportOf(agent)
           ? // A video export agent (ADR 0052) reads its design, captures its pages and hands back takes: nothing that writes an artifact or starts agents.
             [
@@ -1023,6 +1045,8 @@ export class OideMcpServer {
             ...(backend?.readBoard && backend.updateBoard ? [TOOLS.board_read, TOOLS.board_update] : []),
             // Only for an agent started for a board card (kanban-boards.md › Found on the way).
             ...(this.proposalCard(agent) ? [TOOLS.propose_card] : []),
+            // Only for a board's triage agent (ADR 0057): main decides.
+            ...(this.isTriageAgent(agent) ? [TOOLS.triage_card] : []),
             ...(backend?.retrievalAddFiles && backend.isRetrievalAgent?.(agent.agentId) ? [TOOLS.artifact_retrieval_add_files, TOOLS.artifact_retrieval_finish] : []),
             ...(this.agentToolsFor(agent) ? [TOOLS.agents_start, TOOLS.agents_list] : []),
             // Ordinary agents in their own worktree (ADR 0049): main decides.
@@ -1043,6 +1067,7 @@ export class OideMcpServer {
         // Checked on every call, not only in the listing: a tool can be called without being listed.
         if (this.isReviewer(agent) && !REVIEWER_TOOLS.has(req.params.name)) return text(NOT_FOR_REVIEWERS, true);
         if (VIDEO_EXPORT_REFUSED.has(req.params.name) && this.videoExportOf(agent)) return text(NOT_FOR_VIDEO_EXPORT, true);
+        if (RESEARCH_REFUSED.has(req.params.name) && this.isResearch(agent)) return text(NOT_FOR_RESEARCH, true);
         switch (req.params.name) {
           case VIDEO_EXPORT_FINISH_TOOL:
             return await this.videoExportFinish(agent, args);
@@ -1081,9 +1106,11 @@ export class OideMcpServer {
           case 'board_read':
           case 'board_update':
             if (!backend?.readBoard || !backend.updateBoard) return text('Boards are not available', true);
-            return await this.boardTool(agent, req.params.name, args);
+            return await this.boardTool(agent, req.params.name, args, typeof meta['claudecode/toolUseId'] === 'string' ? (meta['claudecode/toolUseId'] as string) : undefined);
           case 'propose_card':
             return await this.proposeCard(agent, args);
+          case 'triage_card':
+            return await this.triageCard(agent, args);
           case 'agents_start':
             // Main refuses (and counts) a start when the setting is off or the agent was started by an agent.
             if (!this.opts.agents || this.isRetrievalAgent(agent)) return text(AGENTS_UNAVAILABLE, true);
@@ -1267,7 +1294,7 @@ export class OideMcpServer {
   }
 
   /** `board_read` and `board_update` (ADR 0022): main checks the agent may see (and write) the board. */
-  private async boardTool(agent: AgentEntry, name: string, args: unknown): Promise<ToolResult> {
+  private async boardTool(agent: AgentEntry, name: string, args: unknown, toolUseId?: string): Promise<ToolResult> {
     const backend = this.opts.artifacts!;
     const ctx = this.ctx(agent);
     if (name === 'board_read') {
@@ -1288,7 +1315,7 @@ export class OideMcpServer {
     if (!r.success) return text(`Invalid input: ${r.error.message}`, true);
     // Only the user sets column roles (ADR 0037); main refuses it too.
     if (r.data.ops.some((o) => o.op === 'set_roles')) return text('Only the user sets column roles (Board settings > Columns). Leave set_roles out and send the other operations again.', true);
-    const out = await backend.updateBoard!(ctx, r.data.id, r.data.ops);
+    const out = await backend.updateBoard!(ctx, r.data.id, r.data.ops, toolUseId ? { toolUseId } : {});
     this.logUse(agent, r.data.id, 'write');
     return text(JSON.stringify({ ok: true, id: out.meta.id, version: out.meta.version, results: out.results }));
   }
@@ -1368,6 +1395,35 @@ export class OideMcpServer {
           ? `A proposed card already has a close title: "${out.title}" (card ${out.cardId}). Your text was added to it as a comment instead of a new card. ${carryOn}`
           : `This is already tracked: "${out.title}" (card ${out.cardId}) is ${out.column ? `in "${out.column}"` : 'approved or in work'}. Nothing was added. ${carryOn}`;
     return text(JSON.stringify({ ok: true, outcome: out.outcome, boardId: out.boardId, cardId: out.cardId, next }));
+  }
+
+  /** A board's triage agent (ADR 0057): main decides, from the agent's spec. */
+  private isTriageAgent(agent: AgentEntry): boolean {
+    const backend = this.opts.artifacts;
+    if (!backend?.triageCard || !backend.isTriageAgent) return false;
+    try {
+      return backend.isTriageAgent(agent.agentId);
+    } catch (err) {
+      this.opts.log?.('artifacts.isTriageAgent threw', err);
+      return false;
+    }
+  }
+
+  /**
+   * `triage_card` (ADR 0057): the agent gives the card and its verdict; main checks the card is in its round
+   * and still approved, and records it. The note is untrusted text: capped by the schema, plain text.
+   */
+  private async triageCard(agent: AgentEntry, args: unknown): Promise<ToolResult> {
+    if (!this.isTriageAgent(agent)) return text(`${TOOLS.triage_card.name} is only for the triage agent oIDE started for a board. Do not call it.`, true);
+    const r = TriageCardInput.safeParse(args);
+    if (!r.success) return text(`Invalid input: ${r.error.message}`, true);
+    const out = await this.opts.artifacts!.triageCard!(this.ctx(agent), r.data);
+    this.logUse(agent, out.boardId, 'write');
+    const next =
+      out.verdict === 'ready'
+        ? `Recorded: "${out.title}" is ready. Autopilot may start a builder on it. Carry on with the other cards of your round.`
+        : `Recorded: "${out.title}" needs a person; your note is on the card as a comment. Autopilot will not start it. Carry on with the other cards of your round.`;
+    return text(JSON.stringify({ ok: true, boardId: out.boardId, cardId: out.cardId, verdict: out.verdict, next }));
   }
 
   private isReviewer(agent: AgentEntry): boolean {
@@ -1506,6 +1562,16 @@ export class OideMcpServer {
     return this.opts.artifacts?.isRetrievalAgent?.(agent.agentId) ?? false;
   }
 
+  /** A research agent (ADR 0056): set only for an agent main started for a research record. */
+  private isResearch(agent: AgentEntry): boolean {
+    try {
+      return this.opts.research?.isResearch(agent.agentId) === true;
+    } catch (err) {
+      this.opts.log?.('research.isResearch threw', err);
+      return false;
+    }
+  }
+
   /** The design a video export agent (ADR 0052) makes a video of; undefined for every other agent. */
   private videoExportOf(agent: AgentEntry): string | undefined {
     try {
@@ -1604,7 +1670,7 @@ export class OideMcpServer {
   private agentToolsFor(agent: AgentEntry): boolean {
     const b = this.opts.agents;
     // A retrieval agent, a reviewer or a video export agent does one job; it never starts agents.
-    if (!b || this.isRetrievalAgent(agent) || this.isReviewer(agent) || this.videoExportOf(agent)) return false;
+    if (!b || this.isRetrievalAgent(agent) || this.isReviewer(agent) || this.videoExportOf(agent) || this.isResearch(agent)) return false;
     try {
       return b.canStart(agent.agentId);
     } catch (err) {

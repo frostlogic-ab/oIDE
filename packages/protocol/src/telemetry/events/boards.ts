@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { BoardPlanDesignSince, BoardPlanSource } from '../../board-plan.js';
+import { BoardTriageRefusal } from '../../board-triage.js';
 import { CountBucket } from '../buckets.js';
 import { ModelFamilyValue } from '../values.js';
 import { def } from '../define.js';
@@ -72,6 +73,12 @@ export const BOARD_EVENTS = {
       model: z.union([z.literal('default'), ModelFamilyValue]),
     }),
   }),
+  board_triage_started: def({
+    from: 'main',
+    question:
+      "Does Autopilot triage approved cards before dispatch (ADR 0057): how often does a triage round start, how many approved cards does one carry, how often does a live triage conversation take the next round (`round`: first or next), and how often is the board's live-conversation cap in the way (`outcome`: busy)?",
+    props: z.object({ cards: CountBucket, round: z.enum(['first', 'next']), outcome: z.enum(['started', 'busy']) }),
+  }),
   card_proposed: def({
     from: 'main',
     question:
@@ -81,7 +88,13 @@ export const BOARD_EVENTS = {
   board_plan_refused: def({
     from: 'main',
     question:
-      "How often does oIDE refuse a planning agent's board change, and which rule did it break (an operation other than adding cards, a column other than the plan column, a card it did not add, the board's columns or properties)?",
-    props: z.object({ reason: z.enum(['op', 'column', 'not_own', 'board']) }),
+      "How often does oIDE refuse a planning agent's board change, and which rule did it break (an operation other than adding cards, a column other than the plan column, a card it did not add, the board's columns or properties, or a call made by one of its subagents)?",
+    props: z.object({ reason: z.enum(['op', 'column', 'not_own', 'board', 'subagent']) }),
+  }),
+  board_triage_refused: def({
+    from: 'main',
+    question:
+      "How often does oIDE refuse an Autopilot triage agent's board change (ADR 0057), and which rule did it break (an operation other than editing or commenting on a card, a card outside its round, a round card no longer in the queue, the board's properties, options or columns, or a call made by one of its subagents)?",
+    props: z.object({ reason: BoardTriageRefusal }),
   }),
 } as const;
