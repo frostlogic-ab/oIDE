@@ -167,6 +167,87 @@ describe('fake-claude', () => {
     });
   });
 
+  describe('research agent (ADR 0056)', () => {
+    /**
+     * A stdio MCP server named `oide`: artifacts_read answers the record's skeleton, artifacts_write a new version,
+     * permission_prompt answers an AskUserQuestion with the first option of each question. Calls go to `log`.
+     */
+    function oideStub(dir: string, log: string): string {
+      const file = join(dir, 'oide-stub.mjs');
+      writeFileSync(
+        file,
+        [
+          "import { appendFileSync } from 'node:fs';",
+          "import { createInterface } from 'node:readline';",
+          "const send = (m) => process.stdout.write(JSON.stringify(m) + '\\n');",
+          'let version = 1;',
+          "const text = (id, t) => send({ jsonrpc: '2.0', id, result: { content: [{ type: 'text', text: t }] } });",
+          "createInterface({ input: process.stdin }).on('line', (l) => {",
+          '  const m = JSON.parse(l);',
+          '  if (m.id === undefined) return;',
+          "  if (m.method === 'initialize') return send({ jsonrpc: '2.0', id: m.id, result: { protocolVersion: '2025-06-18', capabilities: { tools: {} }, serverInfo: { name: 'oide', version: '0' } } });",
+          "  if (m.method === 'tools/list') return send({ jsonrpc: '2.0', id: m.id, result: { tools: ['artifacts_read', 'artifacts_write', 'permission_prompt'].map((name) => ({ name, inputSchema: { type: 'object' } })) } });",
+          `  appendFileSync(${JSON.stringify(log)}, JSON.stringify(m.params) + '\\n');`,
+          '  const { name, arguments: a } = m.params;',
+          "  if (name === 'artifacts_read') return text(m.id, JSON.stringify({ meta: { id: a.id, title: 'Research: Should we add SSO?', kind: 'doc', version }, content: '# Research: Should we add SSO?\\n' }));",
+          "  if (name === 'artifacts_write') return text(m.id, JSON.stringify({ ok: true, version: ++version }));",
+          '  if (name === \'permission_prompt\') {',
+          '    const answers = Object.fromEntries(a.input.questions.map((q) => [q.question, q.options[0].label]));',
+          "    return text(m.id, JSON.stringify({ behavior: 'allow', updatedInput: { ...a.input, answers } }));",
+          '  }',
+          "  text(m.id, 'unknown tool');",
+          '});',
+        ].join('\n'),
+      );
+      return JSON.stringify({ mcpServers: { oide: { type: 'stdio', command: process.execPath, args: [file] } } });
+    }
+    const contract = 'You are running inside oIDE as the research agent "Research: SSO" (oIDE agent id a1) of one oIDE research record. Your research record has the oIDE artifact id "rec-1".';
+    const brief = (tag: string) => `Research this question for the person.\n\n## The question\n\nShould we add SSO? [fake-scenario:${tag}]\n\n## How to research\n\n1. Read the record.`;
+    const calls = (log: string) => readFileSync(log, 'utf8').trim().split('\n').map((l) => JSON.parse(l) as { name: string; arguments: Record<string, unknown> });
+    const args = (cwd: string, log: string, mode = 'auto') => [...BASE, '--permission-mode', mode, '--permission-prompt-tool', 'mcp__oide__permission_prompt', '--allowedTools', 'mcp__oide__artifacts_read', 'mcp__oide__artifacts_write', '--append-system-prompt', contract, '--mcp-config', oideStub(cwd, log)];
+
+    it('research: reads the record, writes doc.md and sources.md in one write, closes; a follow-up adds a line under Next steps', async () => {
+      const cwd = mkdtempSync(join(tmpdir(), 'fake-research-'));
+      const log = join(cwd, 'calls.jsonl');
+      const { code, lines } = await run(args(cwd, log), [user(brief('research')), user('Also look at SCIM provisioning')], {}, cwd);
+      expect(code).toBe(0);
+      const c = calls(log);
+      expect(c.map((x) => x.name)).toEqual(['artifacts_read', 'artifacts_write', 'artifacts_write']);
+      expect(c[0]!.arguments).toEqual({ id: 'rec-1' });
+      const files = c[1]!.arguments.files as Array<{ path: string; content: string }>;
+      expect(files.map((f) => f.path)).toEqual(['doc.md', 'sources.md']);
+      const doc = files[0]!.content;
+      for (const h of ['## Question', '## Summary', '## Findings', '## Open questions', '## Next steps']) expect(doc).toContain(h);
+      expect(doc).toContain('Should we add SSO?');
+      expect(doc).not.toContain('fake-scenario');
+      expect(doc).toMatch(/## Findings\n\n- .*\[S1\]/);
+      expect(files[1]!.content).toMatch(/^\[S1\] /m);
+      // The follow-up: an edit, not a rewrite, under Next steps.
+      expect(c[2]!.arguments).toMatchObject({ id: 'rec-1', edits: [{ path: 'doc.md', oldString: '- Plan cards for the first step on a board.', newString: '- Plan cards for the first step on a board.\n- Follow-up: Also look at SCIM provisioning' }] });
+      expect(c[2]!.arguments.files).toBeUndefined();
+      const results = lines.filter((l) => l.type === 'result');
+      expect(results[0]).toMatchObject({ is_error: false, result: expect.stringMatching(/^Done: the record has the summary/) });
+      expect(results[1]).toMatchObject({ is_error: false, result: 'Added a next step to the record (v3).' });
+    });
+
+    it('research-question: asks AskUserQuestion through the prompt tool, then writes with the answer (also in Plan mode)', async () => {
+      for (const mode of ['default', 'plan']) {
+        const cwd = mkdtempSync(join(tmpdir(), 'fake-research-'));
+        const log = join(cwd, 'calls.jsonl');
+        const { code, lines } = await run(args(cwd, log, mode), [user(brief('research-question'))], {}, cwd);
+        expect(code, mode).toBe(0);
+        const c = calls(log);
+        expect(c.map((x) => x.name), mode).toEqual(['artifacts_read', 'permission_prompt', 'artifacts_write']);
+        expect(c[1]!.arguments).toMatchObject({ tool_name: 'AskUserQuestion', input: { questions: [{ question: 'Which part of the product should the research cover?' }] } });
+        const toolResults = lines.filter((l) => l.type === 'user').flatMap((l) => (l.message as { content: Array<{ type: string; content?: unknown }> }).content).filter((b) => b.type === 'tool_result');
+        expect(toolResults[1]).toMatchObject({ content: 'User has answered your questions: "Which part of the product should the research cover?"="The desktop app". You can now continue with the user\'s answers in mind.' });
+        const doc = (c[2]!.arguments.files as Array<{ content: string }>)[0]!.content;
+        expect(doc).toContain('within The desktop app');
+        expect(lines.filter((l) => l.type === 'result').at(-1)).toMatchObject({ is_error: false });
+      }
+    });
+  });
+
   it('starts a stdio MCP server from --mcp-config and calls its tool by the CLI name (mcp-tool)', async () => {
     const server = fileURLToPath(new URL('../../../test/gates/fixtures/ext-textkit/server.mjs', import.meta.url));
     const config = JSON.stringify({ mcpServers: { textkit: { type: 'stdio', command: process.execPath, args: [server] } } });

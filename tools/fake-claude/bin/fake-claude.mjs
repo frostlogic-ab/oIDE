@@ -13,6 +13,12 @@
 //   artifact-update (reads the {"id":"…"} artifact in the message and writes a new version)
 //   research-handoff (a research agent: calls mcp__oide__research_handoff with the JSON on the message's
 //   `HANDOFF {…}` line, else { to: 'cards', brief }; replies with what oIDE answered; ADR 0056)
+//   research (a research agent, ADR 0056; picked by `[fake-scenario:research]` in its question and kept for the
+//   session): its first turn reads the record (artifacts_read), writes doc.md (Summary, Findings citing [S1], Open
+//   questions, Next steps) and sources.md in one artifacts_write, then closes in a few lines; a follow-up message
+//   gets one `edits` write adding `- Follow-up: <its first line>` under Next steps
+//   research-question (as research, but the first turn asks AskUserQuestion "Which part of the product should the
+//   research cover?" after the read and goes on with the answer once the person answers)
 //   triage (a board's triage agent, picked automatically for every turn of one; ADR 0057): for each card of the
 //   round it reads the card with board_read; a body with `[fake-triage:fix <from> => <to>]` gets that marker dropped
 //   and every <from> replaced by <to> with board_update, then the verdict ready; `[fake-triage:needs_person <note>]`
@@ -439,8 +445,8 @@ async function checkPermission(toolName, input, toolUseId) {
     // Past the limit the CLI leaves the command to the person (real-auto-denied-repeated: steps 5 and 6).
     return askPromptTool(toolName, input, toolUseId, { non_execution_kind: 'permission-rule', permission_decision: { decision: 'reject', source: 'user_reject' } });
   }
-  // ExitPlanMode is how plan mode ends: it asks the user (the real CLI's plan approval).
-  if (mode === 'plan' && toolName !== 'ExitPlanMode') return { behavior: 'deny', message: 'Plan mode: not allowed to change anything.' };
+  // ExitPlanMode is how plan mode ends: it asks the user (the real CLI's plan approval); AskUserQuestion asks in every mode.
+  if (mode === 'plan' && toolName !== 'ExitPlanMode' && toolName !== 'AskUserQuestion') return { behavior: 'deny', message: 'Plan mode: not allowed to change anything.' };
   return askPromptTool(toolName, input, toolUseId);
 }
 
@@ -556,6 +562,112 @@ const isTriageAgent = () => typeof flags['--append-system-prompt'] === 'string' 
 const isVideoAgent = () => typeof flags['--append-system-prompt'] === 'string' && flags['--append-system-prompt'].includes('as the video export agent');
 /** A video agent keeps the scenario its brief named (`[fake-scenario:video-export…]` in the goal; null: none). */
 let videoScenario;
+
+/** Only a research agent's contract names it (ADR 0056). */
+const isResearchAgent = () => typeof flags['--append-system-prompt'] === 'string' && flags['--append-system-prompt'].includes('of one oIDE research record');
+/** A research agent keeps the scenario its brief named (`[fake-scenario:research…]` in the question; null: none). */
+let researchScenario;
+/** The research record a research agent writes, from its contract. */
+function researchRecordId() {
+  const p = typeof flags['--append-system-prompt'] === 'string' ? flags['--append-system-prompt'] : '';
+  return safeJson(/Your research record has the oIDE artifact id ("[^"]*")/.exec(p)?.[1] ?? '""') || 'none';
+}
+/** The question of a research brief (its "## The question" section), without scenario tags. */
+function researchQuestion(text) {
+  const q = /## The question\s*\n\s*\n([\s\S]*?)(?:\n\s*\n|$)/.exec(text)?.[1] ?? text;
+  return q.replace(/\[fake-scenario:[^\]]*\]/g, '').trim() || 'the question';
+}
+/** The line a follow-up turn writes under Next steps, after this anchor. */
+const RESEARCH_NEXT_ANCHOR = '- Plan cards for the first step on a board.';
+/** Whether this session already wrote its report (a later turn is a follow-up). */
+let researchWrote = false;
+
+/**
+ * One turn of the research scenarios. The first: read the record, (ask: AskUserQuestion, waiting on the person),
+ * one artifacts_write with doc.md and sources.md, a short closing message. A follow-up: one `edits` write that adds
+ * a line under Next steps.
+ */
+async function researchTurn(userText, { ask }) {
+  const id = researchRecordId();
+  if (researchWrote) {
+    const said = userText.split(/\r?\n/)[0].replace(/\[fake-scenario:[^\]]*\]/g, '').trim().slice(0, 80) || 'the follow-up';
+    const w = await useTool('mcp__oide__artifacts_write', { id, edits: [{ path: 'doc.md', oldString: RESEARCH_NEXT_ANCHOR, newString: `${RESEARCH_NEXT_ANCHOR}\n- Follow-up: ${said}` }], note: 'Added a next step' });
+    const version = w.ok ? safeJson(w.text)?.version : undefined;
+    const text = w.ok ? `Added a next step to the record (v${version ?? '?'}).` : `Could not update the record: ${w.text}`;
+    await assistant([{ type: 'text', text }]);
+    await result(text);
+    return;
+  }
+  const question = researchQuestion(userText);
+  const read = await useTool('mcp__oide__artifacts_read', { id });
+  const title = (read.ok ? safeJson(read.text) : undefined)?.meta?.title ?? `Research: ${question.slice(0, 50)}`;
+  let scope = 'the whole product';
+  if (ask) {
+    const q = 'Which part of the product should the research cover?';
+    const a = await useTool(
+      'AskUserQuestion',
+      { questions: [{ question: q, header: 'Scope', multiSelect: false, options: [{ label: 'The desktop app', description: 'Only the Electron app' }, { label: 'The whole product', description: 'The app, the CLI drivers and the docs' }] }] },
+      {
+        run: (inp) => {
+          const answer = inp?.answers?.[q];
+          if (!answer) return 'The user did not answer the questions.';
+          scope = String(answer);
+          return `User has answered your questions: "${q}"="${scope}". You can now continue with the user's answers in mind.`;
+        },
+      },
+    );
+    if (!a.ok) scope = 'the whole product (the person skipped the question)';
+  }
+  const doc = [
+    `# ${title}`,
+    '',
+    '## Question',
+    '',
+    question,
+    '',
+    '## Summary',
+    '',
+    `The short answer: it can be done within ${scope}, with one change in the project and one library [S1].`,
+    '',
+    '## Findings',
+    '',
+    `- The project already has the place a change would go [S1].`,
+    '- A maintained library covers the rest; its docs were read on the day of this research [S2].',
+    '',
+    '## Options',
+    '',
+    '- Build it in the project, or use the library.',
+    '',
+    '## Recommendation',
+    '',
+    'Use the library behind a small adapter [S2].',
+    '',
+    '## Impact on the project',
+    '',
+    'One module changes [S1].',
+    '',
+    '## Risks',
+    '',
+    '- The library is young (unverified).',
+    '',
+    '## Open questions',
+    '',
+    '- Who owns the adapter?',
+    '',
+    '## Next steps',
+    '',
+    RESEARCH_NEXT_ANCHOR,
+    '',
+  ].join('\n');
+  const sources = ['# Sources', '', '[S1] README.md:1, where the change would go (read today).', '[S2] https://example.invalid/library-docs, the library\'s docs (read today).', ''].join('\n');
+  const w = await useTool('mcp__oide__artifacts_write', { id, files: [{ path: 'doc.md', content: doc }, { path: 'sources.md', content: sources }], note: 'Findings and sources' });
+  researchWrote = w.ok;
+  const text = w.ok
+    ? `Done: the record has the summary, the findings and two sources (${scope}). Open: who owns the adapter. Ask me for cards on a board, a design or a doc next.`
+    : `Could not write the record: ${w.text}`;
+  await assistant([{ type: 'text', text }]);
+  await result(text);
+}
 
 /** The design a video export agent films, from its contract. */
 function videoArtifactId() {
@@ -1271,6 +1383,16 @@ const SCENARIOS = {
     await result(text);
   },
 
+  // A research agent (ADR 0056), picked by `[fake-scenario:research]` in the question and kept for the session.
+  async research(userText) {
+    await researchTurn(userText, { ask: false });
+  },
+
+  // As research, but its first turn asks the person first (AskUserQuestion) and goes on once answered.
+  async 'research-question'(userText) {
+    await researchTurn(userText, { ask: true });
+  },
+
   // A board's triage agent (ADR 0057): each card of the round its message names (`- card id <id>: "<title>"`), on
   // the board its contract names. The card body's `[fake-triage:…]` marker says what to do (see the header).
   async triage(userText) {
@@ -1426,10 +1548,13 @@ async function runTurn(msg) {
       // A video export agent whose brief (the user's goal) names a video-export scenario keeps it for every turn of
       // the session: a reply carries no tag. Without one it is an ordinary turn (the integration tests deliver takes).
       if (isVideoAgent() && videoScenario === undefined) videoScenario = /\[fake-scenario:(video-export[A-Za-z0-9._-]*)\]/.exec(text)?.[1] ?? null;
+      // A research agent whose question names a research scenario keeps it: a follow-up message carries no tag.
+      if (isResearchAgent() && researchScenario === undefined) researchScenario = /\[fake-scenario:(research(?:-question)?)\]/.exec(text)?.[1] ?? null;
       const name =
         (isReviewer() ? reviewerScenario : undefined) ??
         (isVideoAgent() ? (videoScenario ?? undefined) : undefined) ??
         /\[fake-scenario:([A-Za-z0-9:._-]+)\]/.exec(text)?.[1] ??
+        (isResearchAgent() ? (researchScenario ?? undefined) : undefined) ??
         (isTriageAgent() ? 'triage' : undefined) ??
         (text.startsWith('[Sent by oIDE] Merge conflicts') ? 'resolve-conflicts' : undefined) ??
         (text.startsWith('[Sent by oIDE] Checks failed') ? 'fix-checks' : undefined) ??
