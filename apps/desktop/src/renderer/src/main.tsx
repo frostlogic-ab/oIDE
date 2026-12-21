@@ -73,7 +73,7 @@ async function boot() {
       const range = q.get('range');
       useRouter.getState().replace('usage', range === '30d' || range === '1y' ? { range } : {});
     }
-    // `?screen=autopilot[&node=review | &edge=checks-build][&runs=1][&run=<agentId>][&through=review][&scope=<projectId>]`
+    // `?screen=autopilot[&node=review | &edge=checks-build][&runs=1][&run=<agentId>][&through=review][&changes=1 | &linecompare=1][&scope=<projectId>]`
     // opens the Autopilot screen, with a stage or a send-back edge selected, or its Runs tab on a run or a stage, for
     // one project's scope (dev screenshots).
     if (screenName === 'autopilot') {
@@ -86,7 +86,14 @@ async function boot() {
       const through = LineNode.safeParse(q.get('through'));
       const runId = q.get('run');
       const runs = q.get('runs') === '1' || runId || through.success ? { tab: 'runs' as const, ...(runId ? { runId } : {}), ...(through.success ? { through: through.data } : {}) } : {};
-      useRouter.getState().replace('autopilot', { ...(edge ? { edge } : node.success ? { node: node.data } : {}), ...runs });
+      // `&changes=1` opens the Changes tab; `&linecompare=1` compares the newest change before and after.
+      let changes = {};
+      if (q.get('linecompare') === '1') {
+        const [{ oide }, { changeKey }] = await Promise.all([import('./lib/bridge'), import('./screens/Autopilot/changes')]);
+        const list = await oide.invoke('autopilot.lineChanges', {}).catch(() => []);
+        changes = { tab: 'changes' as const, ...(list[0] ? { change: changeKey(list[0]) } : {}) };
+      } else if (q.get('changes') === '1') changes = { tab: 'changes' as const };
+      useRouter.getState().replace('autopilot', { ...(edge ? { edge } : node.success ? { node: node.data } : {}), ...runs, ...changes });
     }
     // `?artifact=<id>[&card=<card id>]` opens that artifact (a board, say, on that card) in Artifacts; `&open=0`
     // selects it in the grid with its detail pane instead (dev screenshots).

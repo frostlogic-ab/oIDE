@@ -16,6 +16,7 @@ import { RESEARCH_LIMITS, ResearchDepth, ResearchSource } from './research.js';
 import { DesignShot, EVIDENCE_LIMITS, EvidenceId, EvidenceImage, ReviewDesign } from './evidence.js';
 import { AutopilotStatus, MainCheckOutcome } from './autopilot.js';
 import { AutopilotRuns } from './autopilot-runs.js';
+import { LINE_CHANGES_KEEP, LineChange } from './line-changes.js';
 import { ReadyWorktrees } from './ready-worktrees.js';
 import { LocalLandingStatus, LocalMergeId } from './local-landing.js';
 import { ScheduleSaveInput, ScheduleView } from './schedules.js';
@@ -1205,12 +1206,30 @@ export const Commands = {
    */
   'autopilot.triageAgain': cmd(z.object({ boardId: Id }), AutopilotStatus),
   /**
-   * Past runs on the Autopilot line (autopilot.md › Past runs) over `range` (local calendar days, as Usage): per stage
+   * Past runs on the Autopilot line (autopilot.md › Past runs) over `range` (local calendar days, as Usage), or over a
+   * `from`/`to` window instead (screen-autopilot.md › Before and after: the runs that began in `[from, to)`): per stage
    * how many runs reached it and how long they stayed, how often each edge was taken, and the runs newest first
    * with their steps. `startedBy`: `autopilot` (default) only Autopilot's agents; `any` adds schedule and
    * hand-started branch agents. Local only: the user's path; no MCP tool, extension API or telemetry reaches it.
    */
-  'autopilot.runs': cmd(z.object({ range: UsageRange, projectId: Id.optional(), startedBy: z.enum(['autopilot', 'any']).optional() }), AutopilotRuns),
+  'autopilot.runs': cmd(
+    z
+      .object({
+        range: UsageRange.optional(),
+        from: z.number().int().nonnegative().optional(),
+        to: z.number().int().nonnegative().optional(),
+        projectId: Id.optional(),
+        startedBy: z.enum(['autopilot', 'any']).optional(),
+      })
+      .refine((i) => (i.range !== undefined) !== (i.from !== undefined && i.to !== undefined) && (i.from === undefined) === (i.to === undefined), { message: 'Give a range, or a from and a to' })
+      .refine((i) => i.from === undefined || i.to === undefined || i.from <= i.to, { message: 'from must not be after to' }),
+    AutopilotRuns,
+  ),
+  /**
+   * The line's setting changes (screen-autopilot.md › Before and after), newest first: the global ones and, with
+   * `projectId`, that project's own (without it, every project's). Typed values only; local only, like `autopilot.runs`.
+   */
+  'autopilot.lineChanges': cmd(z.object({ projectId: Id.optional() }).optional(), z.array(LineChange).max(LINE_CHANGES_KEEP)),
   /**
    * Local landing (ADR 0038 amendment 2026-12-02): per project with "Merge Verified work into main on this
    * machine" on, what the merge queue works on, who waits, and why it holds; and the global Pause.

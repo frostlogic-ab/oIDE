@@ -1,4 +1,4 @@
-import { LINE_EDGES, LINE_NODES, USAGE_RANGE_DAYS, type AutopilotRuns, type LineEdgeKind, type LineNode, type LineRun, type UsageRange } from '@oide/protocol';
+import { LINE_EDGES, LINE_NODES, USAGE_RANGE_DAYS, type AutopilotRuns, type LineChange, type LineEdgeKind, type LineNode, type LineRun, type UsageRange } from '@oide/protocol';
 
 const M = 60_000;
 const MILESTONES: ReadonlySet<LineNode> = new Set(['approved', 'verified', 'shipped', 'closed']);
@@ -43,8 +43,13 @@ function run(base: Omit<LineRun, 'steps' | 'msByNode' | 'leadMs' | 'rounds' | 'e
 const none = { checks: 0, review: 0, conflicts: 0, unknown: 0 };
 
 /** Plausible, deterministic `autopilot.runs` for the browser mock (`pnpm dev:web`): a handful of runs, some with loops. */
-export function mockAutopilotRuns(input: { range: UsageRange; projectId?: string | undefined; startedBy?: 'autopilot' | 'any' | undefined }, now = Date.now()): AutopilotRuns {
-  const from = now - USAGE_RANGE_DAYS[input.range] * 86_400_000;
+export function mockAutopilotRuns(
+  input: { range?: UsageRange | undefined; from?: number | undefined; to?: number | undefined; projectId?: string | undefined; startedBy?: 'autopilot' | 'any' | undefined },
+  now = Date.now(),
+): AutopilotRuns {
+  // A window (Before and after) keeps the runs that began in it; a range those since its start.
+  const from = input.from ?? now - USAGE_RANGE_DAYS[input.range ?? '7d'] * 86_400_000;
+  const to = Math.min(input.to ?? now, now);
   // The Product Backlog board of the mock library; the invoice card's board was deleted since (Runs › Open card off).
   const card = (cardId: string, cardTitle: string, boardId = 'art-backlog') => ({ boardId, cardId, cardTitle });
   const built = [
@@ -67,7 +72,7 @@ export function mockAutopilotRuns(input: { range: UsageRange; projectId?: string
       ['setup', 'flow', 3], ['build', 'flow', 21], ['checks', 'flow', 9], ['review', 'flow', 4], ['verified', 'flow', 0], ['landing', 'flow', 6], ['shipped', 'flow', 0],
     ], now),
   ];
-  const kept = built.filter(({ run: r }) => (!input.projectId || r.projectId === input.projectId) && (input.startedBy === 'any' || r.startedBy === 'autopilot') && (r.approvedAt ?? r.startedAt ?? 0) >= from);
+  const kept = built.filter(({ run: r }) => (!input.projectId || r.projectId === input.projectId) && (input.startedBy === 'any' || r.startedBy === 'autopilot') && (r.approvedAt ?? r.startedAt ?? 0) >= from && (input.to === undefined || (r.approvedAt ?? r.startedAt ?? 0) < to));
   const outcomes = { merged: 0, discarded: 0, archived: 0, open: 0 };
   const edgeCount = new Map<string, number>();
   const reached = new Map<LineNode, number[]>();
@@ -98,5 +103,18 @@ export function mockAutopilotRuns(input: { range: UsageRange; projectId?: string
     nodes[n] = { runs: l.length, ...(ms.length ? { medianMs: at(0.5), p90Ms: at(0.9) } : {}) };
   }
   const runs = kept.map((k) => k.run).sort((a, b) => (b.approvedAt ?? b.startedAt ?? 0) - (a.approvedAt ?? a.startedAt ?? 0));
-  return { from, to: now, nodes, edges: LINE_EDGES.flatMap((e) => (edgeCount.get(e.id) ? [{ id: e.id, n: edgeCount.get(e.id)! }] : [])), outcomes, runs, more: false };
+  return { from, to, nodes, edges: LINE_EDGES.flatMap((e) => (edgeCount.get(e.id) ? [{ id: e.id, n: edgeCount.get(e.id)! }] : [])), outcomes, runs, more: false };
+}
+
+/** Plausible `autopilot.lineChanges` for the browser mock: a few changes of the last days, newest first. */
+export function mockLineChanges(input: { projectId?: string | undefined } | undefined, at = Date.now()): LineChange[] {
+  // On the hour, so a change's key stays the same between two calls.
+  const now = Math.floor(at / 3_600_000) * 3_600_000;
+  const list: LineChange[] = [
+    { at: now - 2 * 24 * 60 * M, setting: 'max_rounds', from: 3, to: 2 },
+    { at: now - 4 * 24 * 60 * M, setting: 'reviewer', from: false, to: true },
+    { at: now - 6 * 24 * 60 * M, setting: 'landing_mode', from: 'manual', to: 'merge_main', projectId: 'oide' },
+    { at: now - 9 * 24 * 60 * M, setting: 'max_running', from: 3, to: 4 },
+  ];
+  return list.filter((c) => !input?.projectId || !c.projectId || c.projectId === input.projectId);
 }

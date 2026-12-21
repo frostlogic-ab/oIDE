@@ -21,9 +21,10 @@ export interface ScreenParams {
    * edge (`checks-build`) instead of a stage, `tab` the inspector's tab, `range` past runs' range (7 days when
    * absent), `by: 'any'` runs anyone started, not only Autopilot's. Runs tab: `through` lists the runs that reached a
    * stage, `took` those that took an edge (its id), `runId` the run traced on the line (an agent id; selecting one
-   * pushes the route, so Back and Forward step through runs).
+   * pushes the route, so Back and Forward step through runs). Changes tab: `change` the setting change compared before
+   * and after (`changeKey`: its time and setting, and project).
    */
-  autopilot: { node?: LineNode; edge?: string; tab?: 'overview' | 'runs'; range?: UsageRange; by?: 'any'; through?: LineNode; took?: string; runId?: string };
+  autopilot: { node?: LineNode; edge?: string; tab?: 'overview' | 'runs' | 'changes'; range?: UsageRange; by?: 'any'; through?: LineNode; took?: string; runId?: string; change?: string };
   /** `path`: a changed file to open on (Focus > Inspector rows); falls back to the first file if it is not in the diff. */
   review: { agentId: string; path?: string };
   files: { root?: string; path?: string; line?: number };

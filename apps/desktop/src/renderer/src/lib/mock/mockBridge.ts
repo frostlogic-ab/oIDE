@@ -25,7 +25,7 @@ import {
   ScheduleView,
   type Scope,
 } from '@oide/protocol';
-import { mockAutopilotRuns } from './autopilotRuns';
+import { mockAutopilotRuns, mockLineChanges } from './autopilotRuns';
 import { checksHandlers } from './checks';
 import { applyGateBatchDemo } from './gateBatch';
 import * as fx from './fixtures';
@@ -429,6 +429,7 @@ export function createMockBridge(opts: MockBridgeOptions = {}): OideBridge & { e
     // Autopilot (ADR 0039): the switch and Pause only; the mock never starts agents on its own.
     'autopilot.status': (input) => autopilotStatus(input?.boardId),
     'autopilot.runs': (input) => mockAutopilotRuns(input),
+    'autopilot.lineChanges': (input) => mockLineChanges(input),
     'autopilot.setEnabled': ({ boardId, enabled }) => {
       if (enabled) autopilot.boards.add(boardId);
       else autopilot.boards.delete(boardId);

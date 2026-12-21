@@ -23,6 +23,7 @@ export * from './autopilot-pool.js';
 export * from './autopilot-readiness.js';
 export * from './autopilot-line.js';
 export * from './autopilot-runs.js';
+export * from './line-changes.js';
 export * from './local-landing.js';
 export * from './gate-batch.js';
 export * from './schedules.js';

@@ -13,8 +13,8 @@ const ROW_GAP = 36;
 const MAX_MARKERS = 5;
 
 /** What a node says to a screen reader: its title, who runs it, its chips, whether it is off, and its past runs. */
-export function nodeLabel(n: LineGraphNode, stat?: string): string {
-  return [n.title, `run by ${n.runBy}`, ...n.chips, ...(n.off ? ['off'] : []), ...(stat ? [stat] : [])].join(', ');
+export function nodeLabel(n: LineGraphNode, stat?: string, changed?: boolean): string {
+  return [n.title, `run by ${n.runBy}`, ...n.chips, ...(n.off ? ['off'] : []), ...(stat ? [stat] : []), ...(changed ? ['shaped by the compared change'] : [])].join(', ');
 }
 
 /**
@@ -40,6 +40,8 @@ export function LineGraph({
   onOpenAgent,
   trace,
   onEdgeCount,
+  statText,
+  outlined,
 }: {
   graph: Graph;
   /** The edges to draw (the graph's, with past runs' counts); the graph's own when absent. */
@@ -56,6 +58,10 @@ export function LineGraph({
   /** The stages a selected run went through; with it, the edges' `traced` say which it took. */
   trace?: ReadonlySet<LineNode> | undefined;
   onEdgeCount?: (edgeId: string) => void;
+  /** Before and after a change: what each stage says instead of its past runs ("median 14m → 9m"). */
+  statText?: Partial<Record<LineNode, string>> | undefined;
+  /** The stage the compared change shapes: outlined. */
+  outlined?: LineNode | undefined;
 }) {
   const drawnEdges: readonly DrawnEdge[] = edges ?? graph.edges;
   // A marker id from useId has characters url(#…) may not take.
@@ -107,7 +113,8 @@ export function LineGraph({
     const isSelected = selected === id;
     const traced = trace?.has(id);
     const s = stats?.nodes[id];
-    const stat = stats ? nodeStatText(id, s) : undefined;
+    const stat = statText ? statText[id] : stats ? nodeStatText(id, s) : undefined;
+    const changed = outlined === id;
     const fill = !isSelected && !n.off && s ? timeFill(s.share, maxShare) : undefined;
     const markers = live?.[id] ?? [];
     const shown = markers.slice(0, MAX_MARKERS);
@@ -125,12 +132,13 @@ export function LineGraph({
             else buttons.current.delete(id);
           }}
           data-node={id}
-          aria-label={nodeLabel(n, stat)}
+          aria-label={nodeLabel(n, stat, changed)}
           aria-current={isSelected ? 'true' : undefined}
           data-traced={trace ? String(Boolean(traced)) : undefined}
+          data-changed={changed ? 'true' : undefined}
           onClick={() => onSelect(id)}
           onKeyDown={(e) => onKeyDown(e, id)}
-          style={fill ? { backgroundColor: fill } : undefined}
+          style={{ ...(fill ? { backgroundColor: fill } : {}), ...(changed ? { outline: '2px dashed var(--color-accent)', outlineOffset: 3 } : {}) }}
           className={cn(
             'relative w-full min-w-0 text-left flex flex-col gap-1 px-3 py-2.5 rounded-[10px] border cursor-pointer font-[inherit] box-border',
             n.off ? 'border-dashed bg-ground text-ink-3' : 'bg-card text-ink',

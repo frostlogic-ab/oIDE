@@ -4,7 +4,7 @@ title: Autopilot and its readiness stations
 summary: A board's queue becomes a line: oIDE starts an agent for each card a person approved, within the plan's limits, then the gate verifies and landing ships the work.
 areas: [autopilot]
 screens: [autopilot]
-commands: [autopilot.status, autopilot.setEnabled, autopilot.pause, autopilot.checkMain, autopilot.triageAgain, autopilot.runs, projects.trust, settings.update, artifacts.boardApprove]
+commands: [autopilot.status, autopilot.setEnabled, autopilot.pause, autopilot.checkMain, autopilot.triageAgain, autopilot.runs, autopilot.lineChanges, projects.trust, settings.update, artifacts.boardApprove]
 tools: [project_status, board_read, board_update, oide_invoke, oide_commands, ui_open]
 stations: [project, board, cards, checks, gate, human-paths, landing, merge, main-ci, accounts, limits]
 guide: [agents-and-permissions.md, worktrees-and-review.md]
@@ -36,6 +36,7 @@ Each card is a full agent run: setup, build, checks, maybe a reviewer and fix ro
 - `autopilot.pause`: pause or resume every board at once.
 - `autopilot.checkMain`: re-run the failing check on main's tip to end a "main fails" hold.
 - `autopilot.triageAgain`: restart triage after it stopped.
-- `autopilot.runs`: past runs on the line.
+- `autopilot.runs`: past runs on the line, over a `range`, or over a `{ from, to }` window (the runs that began in it).
+- `autopilot.lineChanges`: the line's setting changes, newest first (`{ at, setting, from, to, projectId? }`, typed values only). To check whether a change helped, compare equal spans on each side of its `at` (at most 30 days each, cut at now) with two `autopilot.runs` windows: medians per stage, send-backs per edge, merged runs. Fewer than 5 runs on a side is too few to judge; say so. The person sees the same on the Autopilot screen's Changes tab (`ui_open` the autopilot screen).
 - `projects.trust` and `settings.update` fix the Project and Limits stations; `board_read` / `board_update` shape cards. Approval is the person's: only on their clear yes, through `artifacts.boardApprove` and its countdown.
 - `ui_open` shows the person the autopilot screen or a station's Settings block.

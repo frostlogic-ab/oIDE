@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { AgentProvider } from '../../agent.js';
 import { AUTOPILOT_HOLD_REASONS } from '../../autopilot.js';
-import { LINE_SETTING_KEYS, LINE_SETTING_PARTS } from '../../autopilot-line.js';
+import { LINE_NODES, LINE_SETTING_KEYS, LINE_SETTING_PARTS } from '../../autopilot-line.js';
 import { AUTOPILOT_PICKS, AUTOPILOT_POOL_BUCKETS } from '../../autopilot-pool.js';
 import { LINE_RUN_OUTCOMES } from '../../autopilot-runs.js';
 import { CountBucket } from '../buckets.js';
@@ -82,6 +82,12 @@ export const AUTOPILOT_EVENTS = {
     question:
       "Do people change the line where they see it (screen-autopilot.md › Changing the line): from which part of the Autopilot screen's inspector (a stage, or the send-back edges) and which setting? Sent once per saved change; never the value, the project, the board or a technique.",
     props: z.object({ node: z.enum(LINE_SETTING_PARTS), setting: z.enum(LINE_SETTING_KEYS) }),
+  }),
+  autopilot_line_compared: def({
+    from: 'renderer',
+    question:
+      "Do people check whether a settings change helped (screen-autopilot.md › Before and after): which stage of the line the compared change shapes, and were there enough runs on both sides to compare? Once per change compared; never the setting, its values, the project or when it changed.",
+    props: z.object({ stage: z.enum(LINE_NODES), enough: z.boolean() }),
   }),
   pool_saved: def({
     from: 'main',

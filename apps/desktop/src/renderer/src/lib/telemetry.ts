@@ -36,6 +36,7 @@ import {
   type ArtifactKind,
   type ContextMenuSurface,
   type DesignCheckRule,
+  type LineNode,
   type LineSettingKey,
   type LineSettingPart,
   type SketchSurface,
@@ -343,6 +344,12 @@ export function trackReadinessAction(station: 'project' | 'board' | 'cards' | 'c
 export function trackLineSetting(node: LineSettingPart, setting: LineSettingKey): void {
   if (!usageOn()) return;
   send({ type: 'event', name: 'autopilot_line_setting_changed', props: { node, setting } });
+}
+
+/** A setting change compared before and after on the Autopilot line: the stage it shapes and whether both sides had enough runs. Never the setting or its values. */
+export function trackLineCompared(stage: LineNode, enough: boolean): void {
+  if (!usageOn()) return;
+  send({ type: 'event', name: 'autopilot_line_compared', props: { stage, enough } });
 }
 
 /** A Markdown or SVG tab in Files switched between its preview and editing beside it. Never the file. */

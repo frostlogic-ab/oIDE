@@ -54,6 +54,7 @@ export function Inspector({
   onTab,
   onClear,
   runs,
+  changes,
 }: {
   node: LineGraphNode | undefined;
   /** A selected send-back edge, instead of a stage. */
@@ -67,6 +68,8 @@ export function Inspector({
   onClear: () => void;
   /** The Runs tab's content. */
   runs?: ReactNode;
+  /** The Changes tab's content (Before and after). */
+  changes?: ReactNode;
 }) {
   return (
     <ResizableAside panel={PANELS.autopilotInspector} aria-label="Inspector" className="flex flex-col bg-panel border-l border-line box-border min-h-0">
@@ -75,6 +78,7 @@ export function Inspector({
           tabs={[
             { id: 'overview', label: 'Overview' },
             { id: 'runs', label: 'Runs' },
+            { id: 'changes', label: 'Changes' },
           ]}
           value={tab}
           onChange={onTab}
@@ -83,7 +87,9 @@ export function Inspector({
         />
       </div>
       <div {...tabPanelProps(ID, tab)} className="flex-1 min-h-0 overflow-auto px-4 py-4 flex flex-col gap-3 outline-none">
-        {tab === 'runs' ? (
+        {tab === 'changes' ? (
+          (changes ?? <p className="m-0 text-[12.5px] text-ink-3 leading-normal">Open a project to see the line’s setting changes.</p>)
+        ) : tab === 'runs' ? (
           (runs ?? (
             <p className="m-0 text-[12.5px] text-ink-3 leading-normal">
               Past runs will show here: how many cards went through {node ? node.title : 'each stage'}, how long they stayed, and which were sent back.
