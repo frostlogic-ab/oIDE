@@ -254,7 +254,10 @@ export interface DiscoveredBuiltin {
   loaded: LoadedExtension;
 }
 
-/** Each subfolder of each dir with a valid `oide` manifest becomes a builtin, on globally by default. */
+/**
+ * Each subfolder of each dir with a valid `oide` manifest becomes a builtin, on globally unless its
+ * manifest says `oide.defaultEnabled: false`. `load()` keeps a stored record's enable state over this.
+ */
 export function discoverBuiltins(dirs: string[], opts: Pick<RegistryOptions, 'engineVersion' | 'onLoadError'> = {}): DiscoveredBuiltin[] {
   const out: DiscoveredBuiltin[] = [];
   const seen = new Set<string>();
@@ -278,7 +281,7 @@ export function discoverBuiltins(dirs: string[], opts: Pick<RegistryOptions, 'en
             source: 'builtin',
             path: full,
             enabledProjects: [],
-            enabledGlobally: true,
+            enabledGlobally: m.oide.defaultEnabled,
             disabledProjects: [],
             disabledTools: [],
             reviewed: true,

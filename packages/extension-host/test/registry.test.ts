@@ -26,9 +26,38 @@ describe('ExtensionRegistry', () => {
     const reg = new ExtensionRegistry({ repo, builtinDirs: [repoExtensions] });
     const list = await reg.load();
     expect(list.map((e) => e.name).sort()).toEqual(['@oide/ext-browser-preview', '@oide/ext-git', '@oide/ext-languages', '@oide/ext-themes']);
-    expect(list.every((e) => e.source === 'builtin' && e.reviewed && e.enabledGlobally)).toBe(true);
+    expect(list.every((e) => e.source === 'builtin' && e.reviewed)).toBe(true);
+    // Every built-in that does not opt out with `defaultEnabled: false` starts on; the shipped four all do.
+    expect(list.filter((e) => e.manifest.oide.defaultEnabled).every((e) => e.enabledGlobally)).toBe(true);
+    expect(list.filter((e) => e.enabledGlobally).map((e) => e.name).sort()).toEqual(['@oide/ext-browser-preview', '@oide/ext-git', '@oide/ext-languages', '@oide/ext-themes']);
     expect(reg.resolved('@oide/ext-browser-preview')?.tools[0]?.tool).toBe('preview_url');
     await expect(reg.remove('@oide/ext-git')).rejects.toThrow(/built in/);
+  });
+
+  it('starts a built-in with defaultEnabled: false off, and keeps it on once turned on', async () => {
+    const t = tempDir();
+    try {
+      const dir = path.join(t.dir, 'off-by-default');
+      mkdirSync(path.join(dir, 'dist'), { recursive: true });
+      writeFileSync(path.join(dir, 'package.json'), JSON.stringify(samplePkg({ name: '@oide/ext-off' }, { defaultEnabled: false })));
+      for (const f of ['host.js', 'mcp.js', 'panel.html']) writeFileSync(path.join(dir, 'dist', f), '');
+      const repo = memoryExtensionRepo();
+      const reg = new ExtensionRegistry({ repo, builtinDirs: [t.dir, repoExtensions] });
+      await reg.load();
+      const id = '@oide/ext-off';
+      expect(reg.get(id)?.source).toBe('builtin');
+      expect(reg.get(id)?.enabledGlobally).toBe(false);
+      expect(await reg.enablement(reg.get(id)!, 'p1')).toBe('off');
+      expect(reg.get('@oide/ext-git')?.enabledGlobally).toBe(true);
+
+      await reg.setEnabled(id, true);
+      const again = new ExtensionRegistry({ repo, builtinDirs: [t.dir, repoExtensions] });
+      await again.load();
+      expect(again.get(id)?.enabledGlobally).toBe(true);
+      expect(await again.isEnabledFor(again.get(id)!, 'p1')).toBe(true);
+    } finally {
+      t.cleanup();
+    }
   });
 
   it('persists enable state per project and globally, and emits changes', async () => {
