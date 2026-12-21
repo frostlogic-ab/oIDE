@@ -435,6 +435,28 @@ and expects a text content holding one of:
 - Prompts from subagents carry the **subagent's** tool_use id; oIDE maps it to the subagent through the
   `parent_tool_use_id` of the matching `tool-use` event.
 
+**How long the CLI waits for an answer** (measured 2026-12-22, CLI 2.1.354, Windows 11, `--model haiku`, with
+`node tools/fake-claude/record.mjs --out <dir> --unanswered`: an HTTP server like oIDE's leaves the call open and sends
+nothing). `prompt` is the permission prompt tool; `tool` is a pre-allowed MCP tool whose own call stays open, as
+`agents_start` and `oide_invoke` do while oIDE asks.
+
+| Server entry in `--mcp-config` | The CLI waited | How oIDE sees it end | The tool_result (`is_error: true`) |
+| --- | --- | --- | --- |
+| no `timeout` | **60 s** (60,005 ms, both) | the connection closes; no `notifications/cancelled` | `prompt`: `<tool_use_error>Error calling tool (Bash): The operation timed out.</tool_use_error>`, no `tool_result_meta`, not in `permission_denials`. `tool`: `The operation timed out.`, `mcp_error_source: "downstream_unreachable"` |
+| `"timeout": 100000000` | RAISED_RESULT | | |
+
+- So until 2026-12-22 every Claude Code agent's prompt died after a minute without an answer. The model read
+  "timed out", which is what the orchestrator repeated. oIDE itself sets no limit.
+- The limits are documented ([env-vars](https://code.claude.com/docs/en/env-vars), [mcp](https://code.claude.com/docs/en/mcp)):
+  an HTTP server's request ends after 60 s by default, and a call with no response or progress after 5 minutes. The
+  server entry's `timeout` (ms) raises both; `MCP_TOOL_TIMEOUT` does it for every server. The docs do not say how long
+  a permission prompt waits, nor name `timeout` for `--mcp-config` files: the second row is what shows it works there.
+- **oIDE passes `timeout: 100000000`** (about 28 hours, the CLI's own documented default for a whole tool call) on its
+  `oide` entry only (`CLI_CALL_TIMEOUT_MS`, `packages/mcp-server/src/server.ts`). Other servers keep the CLI's limits.
+- A call the CLI does drop withdraws the prompt with `permission-resolved.reason: 'expired'`
+  ([mcp-server.md](mcp-server.md)); Focus and the orchestrator's panel say so in one line. A CLI that dies while it asks
+  closes the connection the same way, so its prompt reads as expired too, next to the exit notice.
+
 ## MCP tool names (verified 2026-11-24, CLI 2.1.325)
 
 One real `claude -p --model haiku` run with a stdio MCP server `probe` that lists the tools `db.schema`,

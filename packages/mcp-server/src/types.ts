@@ -1,4 +1,4 @@
-import type { AgentArtifactFileInput, ArtifactFile, ArtifactFileContent, ArtifactKind, ArtifactMeta, ArtifactUse, BoardOp, BoardOpResult, CheckResult, FileDiff, KanbanBoard, PermissionRequest, ProposeCardInput, ProposedBy, ReviewEvidence, ReviewVerdictInput, TriageCardInput, UiOpenInput, UiOpenResult, VideoExportFinish, ListedPrompt, ResearchDocType, ResearchHandoffTo, PromptAnswerInput, PromptAnswerOutcome, CommandListing, IpcResult, OideCommandsInput, OideInvokeInput, OrchestratorPresentation, SayInput, BoardTriageScope, OideGuideInput, ProjectStatusAnswer, ProjectStatusInput, PlanUpdateInput } from '@oide/protocol';
+import type { AgentArtifactFileInput, ArtifactFile, ArtifactFileContent, ArtifactKind, ArtifactMeta, ArtifactUse, BoardOp, BoardOpResult, CheckResult, FileDiff, KanbanBoard, PermissionRequest, PermissionResolvedReason, ProposeCardInput, ProposedBy, ReviewEvidence, ReviewVerdictInput, TriageCardInput, UiOpenInput, UiOpenResult, VideoExportFinish, ListedPrompt, ResearchDocType, ResearchHandoffTo, PromptAnswerInput, PromptAnswerOutcome, CommandListing, IpcResult, OideCommandsInput, OideInvokeInput, OrchestratorPresentation, SayInput, BoardTriageScope, OideGuideInput, ProjectStatusAnswer, ProjectStatusInput, PlanUpdateInput } from '@oide/protocol';
 
 /**
  * Types shared with @oide/agent-core. They are declared here structurally (no dependency on
@@ -9,8 +9,8 @@ export type TitleResult = { ok: true; title: string } | { ok: false; message: st
 
 export interface AgentToolHandlers {
   onPermissionRequest(request: PermissionRequest): void;
-  /** `reason: 'quit'` when the prompt was denied because oIDE is shutting down. */
-  onPermissionResolved(requestId: string, behavior: 'allow' | 'deny', reason?: 'quit'): void;
+  /** `reason`: `quit` when the prompt was denied because oIDE is shutting down, `expired` when the CLI dropped the call that asked. */
+  onPermissionResolved(requestId: string, behavior: 'allow' | 'deny', reason?: PermissionResolvedReason): void;
   onReview(review: { summary: string; checks: CheckResult[]; pr?: { title: string; body: string }; evidence?: ReviewEvidence[] }): void;
   /**
    * `set_title`: the agent names its task. Returns the title oIDE kept, or why it was refused (the
@@ -20,7 +20,7 @@ export interface AgentToolHandlers {
 }
 
 export type McpServerEntry =
-  | { type: 'http' | 'sse'; url: string; headers?: Record<string, string> }
+  | { type: 'http' | 'sse'; url: string; headers?: Record<string, string>; /** The CLI's limit for one tool call, in ms. */ timeout?: number }
   | { type?: 'stdio'; command: string; args?: string[]; env?: Record<string, string> };
 
 /**

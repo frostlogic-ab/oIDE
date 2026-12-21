@@ -64,6 +64,8 @@
 // block ends the turn with an API-style 400 error result.
 // `/compact` (and other slash commands) work in every scenario. `--resume <id>` echoes the session id.
 // MCP servers from --mcp-config are reached over HTTP (`url`) or started over stdio (`command`).
+// --fake-mcp-timeout <ms>: give up on an HTTP MCP call after that long, as the real CLI does after its request limit
+// (recorded with record.mjs --unanswered: the connection closes, the tool_result says "The operation timed out.").
 // Flags --fake-record <file>, --fake-exit-code <n>, --fake-no-control mirror the env vars below.
 // Env: FAKE_CLAUDE_RECORD=<file> (append argv, env KEY NAMES and stdin lines), FAKE_CLAUDE_DELAY_MS,
 //      FAKE_CLAUDE_EXIT_CODE (crash), FAKE_CLAUDE_NO_CONTROL=1 (ignore control requests),
@@ -370,6 +372,9 @@ process.on('exit', () => {
   for (const c of stdioClients.values()) c.child.kill();
 });
 
+/** HTTP tool calls still open: an interrupt drops them, as the real CLI does. */
+const openCalls = new Set();
+
 async function mcpCall(serverName, tool, args, toolUseId) {
   const s = mcpServers[serverName];
   if (s && !s.url && s.command) {
@@ -380,9 +385,12 @@ async function mcpCall(serverName, tool, args, toolUseId) {
   }
   if (!s || !s.url) throw new Error(`MCP server ${serverName} is not configured over HTTP`);
   let sid;
+  const limit = Number(flags['--fake-mcp-timeout']) || 0;
+  const drop = new AbortController();
   const rpc = async (method, params, id) => {
     const res = await fetch(s.url, {
       method: 'POST',
+      signal: drop.signal,
       headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', 'user-agent': `fake-claude/${VERSION}`, ...(s.headers ?? {}), ...(sid ? { 'mcp-session-id': sid } : {}) },
       body: JSON.stringify(id === undefined ? { jsonrpc: '2.0', method, params } : { jsonrpc: '2.0', id, method, params }),
     });
@@ -403,7 +411,14 @@ async function mcpCall(serverName, tool, args, toolUseId) {
   };
   await rpc('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'fake-claude', version: VERSION } }, 1);
   await rpc('notifications/initialized', {});
-  return rpc('tools/call', { name: tool, arguments: args, _meta: { 'claudecode/toolUseId': toolUseId } }, 2);
+  const timer = limit ? setTimeout(() => drop.abort(new Error('The operation timed out.')), limit) : undefined;
+  openCalls.add(drop);
+  try {
+    return await rpc('tools/call', { name: tool, arguments: args, _meta: { 'claudecode/toolUseId': toolUseId } }, 2);
+  } finally {
+    clearTimeout(timer);
+    openCalls.delete(drop);
+  }
 }
 
 function ruleMatches(rule, toolName, input) {
@@ -475,7 +490,15 @@ const toolId = () => `toolu_fake_${String(++toolNo).padStart(4, '0')}`;
 async function useTool(name, input, { ptu = null, run } = {}) {
   const id = toolId();
   await assistant([{ type: 'tool_use', id, name, input, caller: { type: 'direct' } }], { ptu });
-  const decision = await checkPermission(name, input, id);
+  let decision;
+  try {
+    decision = await checkPermission(name, input, id);
+  } catch (err) {
+    if (current?.aborted) throw ABORT;
+    const text = `<tool_use_error>Error calling tool (${name}): ${err?.message ?? err}</tool_use_error>`;
+    await toolResult(id, text, { ptu, isError: true });
+    return { ok: false, text, id };
+  }
   if (current?.aborted) throw ABORT;
   if (decision.behavior === 'deny') {
     current?.denials.push({ tool_name: name, tool_use_id: id, tool_input: input });
@@ -1706,6 +1729,7 @@ function handleControl(msg) {
   const fail = (error) => out({ type: 'control_response', response: { subtype: 'error', request_id: msg.request_id, error } });
   if (sub === 'interrupt') {
     if (current) current.aborted = true;
+    for (const c of openCalls) c.abort(ABORT);
     reply({ still_queued: [] });
   } else if (sub === 'set_permission_mode') {
     if (!MODES.includes(msg.request.mode)) return fail(`Invalid permission mode: ${msg.request.mode}`);

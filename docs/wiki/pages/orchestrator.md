@@ -687,7 +687,9 @@ Running counts (`onWall` in `stores/agents.ts`). It is reached only here and in 
   Approved", "Opened *the Wall*", "Started agent *Fix it*", "Wrote to *Design chat*"). Reads (`board_read`,
   `oide_commands`, `artifacts.list`, `agent_read`, …) and the CLI's own tools make no line. Names come from ids and
   titles seen earlier in the same transcript. A line links to what it touched and routes as `ui_open` does
-  (`openUiRequest`); a refused or failed call says "Could not:" and has no link. With no agent yet (off), the
+  (`openUiRequest`); a refused or failed call says "Could not:" and has no link. A call whose permission prompt expired
+  unanswered shows "The permission request expired before it was answered: Open Landing page" in place of its line, so it
+  does not also read as a failure. With no agent yet (off), the
   transcript is that of the newest orchestrator agent, if any.
 - **The text box** sends with `orchestrator.send { source: 'text' }`; when it is off, the first message starts it.
 - **Stop** (and Esc twice within a second, `ESC_TWICE_MS`, in the panel or anywhere in the window) sends
