@@ -7,6 +7,7 @@ import { VIDEO_TAKE_SCHEME } from '@oide/protocol';
 import type { ArtifactStore } from '@oide/store';
 import type { MainContext } from '../context.js';
 import { utilityProcessDeleteHelper } from '../reliability/tree-deleter.js';
+import { utilityProcessSttHelper } from '../voice/stt-engine.js';
 import { TRUST_DETAIL, trustPromptText } from '../security/confirm.js';
 import { blockExternalOpen } from '../security/hardening.js';
 import { windowsHidden } from '../hidden-windows.js';
@@ -299,6 +300,8 @@ export function electronPlatform(ctx: MainContext, terminals: TerminalService): 
     hostEntry: join(import.meta.dirname, 'host-process.js'),
     // Worktree deletes run in their own utility process (reliability/tree-deleter.ts, ADR 0045).
     forkTreeDelete: utilityProcessDeleteHelper(utilityProcess, join(import.meta.dirname, 'tree-delete.js')),
+    // Voice in: the on-device speech model runs in its own utility process (voice/stt-engine.ts, ADR 0060).
+    forkStt: utilityProcessSttHelper(utilityProcess, join(import.meta.dirname, 'stt-worker.js')),
     builtinExtensionDirs: app.isPackaged ? [join(process.resourcesPath, 'extensions')] : [join(repoRoot, 'extensions')],
     languageServerDirs: app.isPackaged ? [join(process.resourcesPath, 'language-servers', 'node_modules')] : [join(repoRoot, 'node_modules')],
     bundledIndexPath: app.isPackaged ? join(process.resourcesPath, 'marketplace', 'index.json') : join(repoRoot, 'tools', 'marketplace-index', 'bundled', 'index.json'),

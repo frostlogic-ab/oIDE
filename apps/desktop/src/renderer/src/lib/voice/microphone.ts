@@ -1,0 +1,111 @@
+import { VOICE_SAMPLE_RATE } from '@oide/protocol';
+
+/**
+ * The microphone (ADR 0060, wiki voice-in.md): one audio stream out, 16 kHz mono samples in [-1, 1], about every
+ * 128 ms. Voice in sends it to main's on-device speech-to-text; the cloud realtime voice card sends the same stream
+ * to its provider. Nothing here stores or sends audio: whoever subscribes decides where it goes.
+ *
+ * `getUserMedia` asks for audio only (the Electron permission handler refuses anything else, and anything from a
+ * frame that is not oIDE's own page). `close()` stops every track, so the operating system's microphone light goes
+ * off.
+ */
+
+export interface MicrophoneStream {
+  /** Every chunk of samples (16 kHz mono). Returns an unsubscribe. */
+  onAudio(cb: (samples: Float32Array) => void): () => void;
+  /** Input level of the last chunk, 0..1 (for a meter). */
+  readonly level: number;
+  close(): void;
+}
+
+/** What `openMicrophone` needs of the browser (tests pass fakes). */
+export interface MicrophoneDeps {
+  getUserMedia(constraints: MediaStreamConstraints): Promise<MediaStream>;
+  createAudioContext(options: AudioContextOptions): AudioContext;
+}
+
+export const browserMicrophone: MicrophoneDeps = {
+  getUserMedia: (c) => navigator.mediaDevices.getUserMedia(c),
+  createAudioContext: (o) => new AudioContext(o),
+};
+
+/** Samples per processing block (2048 at 16 kHz: 128 ms). */
+const BLOCK = 2048;
+
+export async function openMicrophone(o: { deviceId?: string } = {}, deps: MicrophoneDeps = browserMicrophone): Promise<MicrophoneStream> {
+  const stream = await deps.getUserMedia({
+    audio: {
+      ...(o.deviceId ? { deviceId: { exact: o.deviceId } } : {}),
+      channelCount: 1,
+      echoCancellation: true,
+      noiseSuppression: true,
+      autoGainControl: true,
+    },
+    video: false,
+  });
+  let ctx: AudioContext;
+  try {
+    // Chromium resamples the microphone to the context's rate: 16 kHz is what Whisper takes.
+    ctx = deps.createAudioContext({ sampleRate: VOICE_SAMPLE_RATE });
+  } catch (err) {
+    for (const t of stream.getTracks()) t.stop();
+    throw err;
+  }
+  const source = ctx.createMediaStreamSource(stream);
+  // ScriptProcessor, not an AudioWorklet: a worklet module would need a script URL the CSP does not allow.
+  const proc = ctx.createScriptProcessor(BLOCK, 1, 1);
+  const listeners = new Set<(s: Float32Array) => void>();
+  let level = 0;
+  let closed = false;
+  proc.onaudioprocess = (e) => {
+    if (closed) return;
+    const raw = e.inputBuffer.getChannelData(0);
+    const samples = ctx.sampleRate === VOICE_SAMPLE_RATE ? raw.slice() : resample(raw, ctx.sampleRate, VOICE_SAMPLE_RATE);
+    let peak = 0;
+    for (let i = 0; i < samples.length; i++) peak = Math.max(peak, Math.abs(samples[i]!));
+    level = Math.min(1, peak);
+    for (const cb of [...listeners]) cb(samples);
+  };
+  source.connect(proc);
+  // The processor runs only when connected to the output; it writes nothing, so nothing is heard.
+  proc.connect(ctx.destination);
+  return {
+    onAudio(cb) {
+      listeners.add(cb);
+      return () => listeners.delete(cb);
+    },
+    get level() {
+      return level;
+    },
+    close() {
+      if (closed) return;
+      closed = true;
+      listeners.clear();
+      proc.onaudioprocess = null;
+      try {
+        source.disconnect();
+        proc.disconnect();
+      } catch {
+        /* already disconnected */
+      }
+      void ctx.close().catch(() => undefined);
+      for (const t of stream.getTracks()) t.stop();
+    },
+  };
+}
+
+/** Linear resampling (a context that would not run at 16 kHz). */
+export function resample(input: Float32Array, from: number, to: number): Float32Array {
+  if (from === to) return input.slice();
+  const n = Math.max(0, Math.floor((input.length * to) / from));
+  const out = new Float32Array(n);
+  const step = from / to;
+  for (let i = 0; i < n; i++) {
+    const x = i * step;
+    const a = Math.floor(x);
+    const b = Math.min(input.length - 1, a + 1);
+    const t = x - a;
+    out[i] = input[a]! * (1 - t) + input[b]! * t;
+  }
+  return out;
+}

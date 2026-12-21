@@ -11,6 +11,7 @@ import type { AgentSummary, OrchestratorEvent, OrchestratorPresentation, Orchest
 import { ipcErrorMessage, oide } from '../lib/bridge';
 import { trackOrchestratorPanel } from '../lib/telemetry';
 import { isWebMode } from '../lib/web/bridge';
+import { voiceIn } from '../lib/voice/voiceIn';
 import { toast } from './ui';
 
 /** What the button shows, from the most to the least urgent (see `orchestratorLook`). */
@@ -122,9 +123,10 @@ export const useOrchestrator = create<OrchestratorState>()((set, get) => ({
   },
   setVoice: (voice, level) => set({ voice, level: voice === 'listening' ? Math.max(0, Math.min(1, level ?? 0)) : 0 }),
   setPushToTalk: (down) => {
-    // The voice-in card hooks its microphone here (`voiceIn.push(down)`); until then the button shows listening.
+    // Voice in (ADR 0060): the button's hold is a hold (no tap); the listening look follows the voice session.
     if (down) trackOrchestratorPanel('push-to-talk');
-    get().setVoice(down ? 'listening' : null);
+    if (voiceIn) voiceIn.hold(down);
+    else get().setVoice(down ? 'listening' : null);
   },
   setNextPresentation: (p) => set({ nextPresentation: p }),
   send: async (text) => {

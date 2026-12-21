@@ -11,6 +11,7 @@ import {
   OrchestratorSettings,
   REALTIME_SEND_TOOL,
   orchestratorContract,
+  isOrchestratorQuietReply,
   realtimeVoiceInstructions,
   takesRunningSlot,
   validateTelemetryEvent,
@@ -94,6 +95,13 @@ describe('orchestratorContract', () => {
     expect(contract).toContain('"show me"');
     expect(contract).toContain('By default you work in drive mode');
     expect(orchestratorContract({ presentation: 'background', confirmSeconds: 5 })).toContain('By default you work in background mode');
+    // What oIDE tells it: decide whether to say it, in one sentence, or reply NOTHING_TO_SAY.
+    expect(contract).toContain('## What oIDE tells you');
+    expect(contract).toContain('worth saying aloud');
+    expect(contract).toContain('"The landing page design is ready. Want me to open it?"');
+    expect(contract).toContain('reply with exactly NOTHING_TO_SAY');
+    expect(isOrchestratorQuietReply('nothing_to_say.')).toBe(true);
+    expect(isOrchestratorQuietReply('NOTHING_TO_SAY, but the build failed')).toBe(false);
   });
 
   it('treats text from agents, cards, artifacts and files as data', () => {

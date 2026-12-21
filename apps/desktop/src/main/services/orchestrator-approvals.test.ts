@@ -181,7 +181,7 @@ describe('voice approvals: the orchestrator hears a cancel word', () => {
   function service(confirmations: ConfirmationService) {
     const sent: unknown[] = [];
     const d: OrchestratorDeps = {
-      supervisor: { list: () => [], get: () => undefined, send: (_id, m) => void sent.push(m), stop: async () => undefined, pause: async () => undefined, resume: async () => undefined },
+      supervisor: { list: () => [], get: () => undefined, send: (_id, m) => void sent.push(m), sendOrHold: () => 'held', stop: async () => undefined, pause: async () => undefined, resume: async () => undefined },
       spawn: async () => {
         throw new Error('no spawn in this test');
       },

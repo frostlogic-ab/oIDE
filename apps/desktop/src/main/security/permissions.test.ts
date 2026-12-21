@@ -18,8 +18,25 @@ describe('permissionAllowed', () => {
     expect(permissionAllowed('clipboard-read', undefined, isApp)).toBe(false);
   });
 
+  it('allows the microphone only for the app page itself, and audio only (voice in)', () => {
+    const app = { requestingUrl: 'file:///app/index.html', isMainFrame: true };
+    expect(permissionAllowed('media', { ...app, mediaTypes: ['audio'] }, isApp)).toBe(true);
+    expect(permissionAllowed('media', { ...app, mediaType: 'audio' }, isApp)).toBe(true);
+    // The camera, a screen, both, or nothing named: refused.
+    expect(permissionAllowed('media', { ...app, mediaTypes: ['video'] }, isApp)).toBe(false);
+    expect(permissionAllowed('media', { ...app, mediaTypes: ['audio', 'video'] }, isApp)).toBe(false);
+    expect(permissionAllowed('media', { ...app, mediaTypes: [] }, isApp)).toBe(false);
+    expect(permissionAllowed('media', { ...app, mediaType: 'video' }, isApp)).toBe(false);
+    expect(permissionAllowed('media', { ...app, mediaType: 'unknown' }, isApp)).toBe(false);
+    expect(permissionAllowed('media', app, isApp)).toBe(false);
+    // Artifact previews, extension panels (iframes) and other pages never get it.
+    expect(permissionAllowed('media', { requestingUrl: 'file:///app/index.html', isMainFrame: false, mediaTypes: ['audio'] }, isApp)).toBe(false);
+    expect(permissionAllowed('media', { requestingUrl: 'oide-artifact://a1/index.html', isMainFrame: true, mediaTypes: ['audio'] }, isApp)).toBe(false);
+    expect(permissionAllowed('media', { requestingUrl: 'oide-ext://x/panel.html', isMainFrame: true, mediaTypes: ['audio'] }, isApp)).toBe(false);
+  });
+
   it('denies everything else', () => {
-    for (const p of ['media', 'geolocation', 'notifications', 'openExternal', 'fullscreen'])
+    for (const p of ['geolocation', 'notifications', 'openExternal', 'fullscreen'])
       expect(permissionAllowed(p, { requestingUrl: 'file:///app/index.html', isMainFrame: true }, isApp)).toBe(false);
   });
 });

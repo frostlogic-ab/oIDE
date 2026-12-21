@@ -236,3 +236,67 @@ describe('toolLine', () => {
     expect(toolLine('Bash', { command: 'npm test' })).toBe('Bash');
   });
 });
+
+describe("OrchestratorService.notify: oIDE's event notices", () => {
+  const notice = { kind: 'oide-notice' as const, notice: 'event' as const, events: [{ kind: 'finished' as const, at: 1, agent: { agentId: 'a', title: 'Design' } }] };
+  function fake(status: AgentSummary['status'] | undefined) {
+    const calls: Array<[string, string]> = [];
+    const orch = status ? ({ id: 'o1', kind: 'orchestrator', status, createdAt: 1, title: 'Orchestrator' } as AgentSummary) : undefined;
+    const pushed: OrchestratorEvent[] = [];
+    const svc = new OrchestratorService({
+      supervisor: {
+        list: () => (orch ? [orch] : []),
+        get: (id) => (id === orch?.id ? orch : undefined),
+        send: (id) => void calls.push(['send', id]),
+        sendOrHold: (id) => {
+          calls.push(['sendOrHold', id]);
+          return status === 'running' ? 'now' : 'held';
+        },
+        stop: async () => undefined,
+        pause: async () => undefined,
+        resume: async () => undefined,
+      },
+      spawn: async () => {
+        throw new Error('no spawn');
+      },
+      settings: () => Settings.parse({ claude: {}, models: {}, agents: { notifications: {} }, permissions: {}, ui: {}, orchestrator: { enabled: true } }),
+      homeProject: () => 'p1',
+      emit: (e) => void pushed.push(e),
+    });
+    return { svc, calls, pushed };
+  }
+
+  it('off: nothing is sent', () => {
+    const { svc, calls } = fake('has-question');
+    expect(svc.notify(notice)).toBe('off');
+    expect(calls).toEqual([]);
+  });
+
+  it('mid-turn through sendOrHold; idle, it is woken with the notice as its next turn', async () => {
+    const running = fake('running');
+    await running.svc.start();
+    expect(running.svc.busy()).toBe(true);
+    expect(running.svc.notify(notice)).toBe('now');
+    expect(running.calls).toEqual([['sendOrHold', 'o1']]);
+
+    const prompt = fake('needs-permission');
+    await prompt.svc.start();
+    expect(prompt.svc.notify(notice)).toBe('held');
+
+    const idle = fake('has-question');
+    await idle.svc.start();
+    expect(idle.svc.busy()).toBe(false);
+    expect(idle.svc.notify(notice)).toBe('woke');
+    expect(idle.calls).toEqual([['send', 'o1']]);
+  });
+
+  it('a reply of only NOTHING_TO_SAY is neither shown nor spoken', async () => {
+    const { svc, pushed } = fake('has-question');
+    await svc.start();
+    const ev = (text: string) => ({ type: 'assistant-text', agentId: 'o1', seq: 1, ts: 1, text }) as AgentEvent;
+    svc.onEvent(ev('NOTHING_TO_SAY'));
+    svc.onEvent(ev(' nothing_to_say. '));
+    svc.onEvent(ev('The landing page design is ready. Want me to open it?'));
+    expect(pushed.filter((e) => e.kind === 'reply').map((e) => (e as { text: string }).text)).toEqual(['The landing page design is ready. Want me to open it?']);
+  });
+});

@@ -28,6 +28,7 @@ import { dirname, join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { checkBuiltFonts, collectFonts, readLicenseText, renderFonts, UPSTREAM_PACKAGE_TEXTS } from './fonts.mjs';
 import { renderVoices } from './voices.mjs';
+import { renderSpeech } from './speech.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const DESKTOP = join(ROOT, 'apps', 'desktop');
@@ -400,6 +401,8 @@ md += '\n---\n\n';
 md += renderFonts(fonts.records);
 md += '\n---\n\n';
 md += renderVoices();
+md += '\n---\n\n';
+md += renderSpeech();
 md = md.replace(/\n{3,}/g, '\n\n').trimEnd() + '\n';
 
 /* ------------------------------------------------------------------ output */
