@@ -1,0 +1,248 @@
+/**
+ * The orchestrator panel's transcript (ADR 0059, wiki orchestrator.md › The top bar button), read from its agent's own
+ * events: the person's lines (voice or typed), its replies, and each oIDE action it took as one short line
+ * ("Created design *Landing page*", "Moved *Fix header* to Approved") with what it touched, opened as `ui_open` would.
+ *
+ * Only oIDE's MCP tools make action lines, and only those that change or show something (reads such as `board_read`,
+ * `oide_commands` or `artifacts.list` are left out). Lines oIDE wrote itself (its hello, the restart note, notices)
+ * are not the person's and are left out too.
+ */
+import { ORCHESTRATOR_HELLO, ORCHESTRATOR_RESTART_NOTE, UiOpenInput, type AgentEvent, type UiOpenRequest } from '@oide/protocol';
+
+export type TranscriptLine =
+  | { key: string; kind: 'person'; text: string }
+  | { key: string; kind: 'reply'; text: string }
+  | {
+      key: string;
+      kind: 'action';
+      /** "Created design", "Moved", "Opened". */
+      verb: string;
+      /** What it touched, shown in italics ("Landing page"). */
+      name?: string;
+      /** After the name ("to Approved"). */
+      rest?: string;
+      /** Where a click goes (routed like `ui_open`); none for a line with nothing to show. */
+      open?: UiOpenRequest;
+      state: 'pending' | 'done' | 'failed';
+    };
+
+type ActionLine = Extract<TranscriptLine, { kind: 'action' }>;
+type Described = Omit<ActionLine, 'key' | 'state'> | null;
+
+/** oIDE's MCP tools that only read: no line. */
+const READ_TOOLS: ReadonlySet<string> = new Set([
+  'oide_commands',
+  'oide_guide',
+  'project_status',
+  'artifacts_list',
+  'artifacts_read',
+  'board_read',
+  'agents_list',
+  'agent_read',
+  'prompts_list',
+  'peers',
+]);
+
+/** A command whose last word reads only (`artifacts.list`, `agents.events`, `orchestrator.status`). */
+const READ_COMMAND = /\.(list|get|status|read|search|events|find|preview|summary|info)[A-Z]?[A-Za-z]*$/;
+
+const SCREEN_NAMES: Record<string, string> = {
+  wall: 'the Wall',
+  spawn: 'Spawn',
+  'source-control': 'Source control',
+  autopilot: 'Autopilot',
+  files: 'Files',
+  artifacts: 'Artifacts',
+  marketplace: 'Marketplace',
+  settings: 'Settings',
+  usage: 'Usage',
+};
+
+/** The tool's oIDE name, or undefined for a tool that is not oIDE's (the CLI's own Read, Bash, …). */
+export function oideToolName(name: string): string | undefined {
+  const m = /^mcp__oide__(.+)$/.exec(name) ?? /^mcp_oide_(.+)$/.exec(name);
+  return m?.[1];
+}
+
+function parseJson(text: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return undefined;
+  }
+}
+
+function obj(v: unknown): Record<string, unknown> | undefined {
+  return v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : undefined;
+}
+
+function str(v: unknown): string | undefined {
+  return typeof v === 'string' && v.trim() ? v.trim() : undefined;
+}
+
+/** Every `{ id, title }` pair in a tool's input or result, so later lines can name what an id is. */
+function collectTitles(v: unknown, into: Map<string, string>, depth = 0): void {
+  if (depth > 6 || !v || typeof v !== 'object') return;
+  if (Array.isArray(v)) {
+    for (const x of v) collectTitles(x, into, depth + 1);
+    return;
+  }
+  const o = v as Record<string, unknown>;
+  const id = str(o.id) ?? str(o.cardId);
+  const title = str(o.title);
+  if (id && title) into.set(id, title);
+  for (const x of Object.values(o)) if (x && typeof x === 'object') collectTitles(x, into, depth + 1);
+}
+
+/** The person's words, without what oIDE put around them. */
+function personText(e: Extract<AgentEvent, { type: 'user-text' }>): string | undefined {
+  if (e.origin === 'oide' || e.notice) return undefined;
+  let text = e.text;
+  if (text.startsWith(ORCHESTRATOR_RESTART_NOTE)) text = text.slice(ORCHESTRATOR_RESTART_NOTE.length);
+  text = text.trim();
+  return text && text !== ORCHESTRATOR_HELLO ? text : undefined;
+}
+
+function uiOpenLine(input: unknown, titles: Map<string, string>): Described {
+  const r = UiOpenInput.safeParse(input);
+  if (!r.success) return { kind: 'action', verb: 'Opened something' };
+  const t = r.data;
+  switch (t.target) {
+    case 'screen':
+      return { kind: 'action', verb: 'Opened', name: SCREEN_NAMES[t.id] ?? t.id, open: { to: 'screen', screen: t.id } };
+    case 'artifact':
+      return { kind: 'action', verb: 'Opened', name: titles.get(t.id) ?? 'an artifact', open: { to: 'artifact', artifactId: t.id } };
+    case 'card':
+      return { kind: 'action', verb: 'Opened', name: titles.get(t.id) ?? 'a card', open: { to: 'artifact', artifactId: t.boardId, cardId: t.id } };
+    case 'agent':
+      return { kind: 'action', verb: 'Opened', name: titles.get(t.id) ?? 'an agent', open: { to: 'agent', agentId: t.id } };
+    case 'settings':
+      return {
+        kind: 'action',
+        verb: 'Opened',
+        name: 'Settings',
+        open: { to: 'settings', ...(t.section ? { section: t.section } : {}), ...(t.anchor ? { anchor: t.anchor } : {}), ...(t.projectId ? { projectId: t.projectId } : {}) },
+      };
+  }
+}
+
+function boardLine(input: unknown, result: unknown, titles: Map<string, string>): Described {
+  const i = obj(input);
+  const boardId = str(i?.id);
+  const ops = Array.isArray(i?.ops) ? (i.ops as unknown[]).map(obj).filter((o): o is Record<string, unknown> => !!o) : [];
+  const results = Array.isArray(obj(result)?.results) ? (obj(result)!.results as unknown[]).map(obj) : [];
+  const board = boardId ? titles.get(boardId) : undefined;
+  const openBoard: UiOpenRequest | undefined = boardId ? { to: 'artifact', artifactId: boardId } : undefined;
+  if (ops.length === 1 && boardId) {
+    const op = ops[0]!;
+    const cardId = str(op.cardId) ?? str(results[0]?.cardId);
+    const card = (cardId && titles.get(cardId)) ?? str(op.title);
+    const openCard: UiOpenRequest | undefined = cardId ? { to: 'artifact', artifactId: boardId, cardId } : openBoard;
+    const column = str(op.column);
+    switch (op.op) {
+      case 'add_card':
+        return { kind: 'action', verb: 'Added', name: card ?? 'a card', ...(column ? { rest: `to ${column}` } : {}), ...(openCard ? { open: openCard } : {}) };
+      case 'move_card':
+        return { kind: 'action', verb: 'Moved', name: card ?? 'a card', ...(column ? { rest: `to ${column}` } : {}), ...(openCard ? { open: openCard } : {}) };
+      case 'update_card':
+        return { kind: 'action', verb: 'Changed', name: card ?? 'a card', ...(openCard ? { open: openCard } : {}) };
+      case 'add_comment':
+        return { kind: 'action', verb: 'Commented on', name: card ?? 'a card', ...(openCard ? { open: openCard } : {}) };
+      case 'delete_card':
+        return { kind: 'action', verb: 'Deleted', name: card ?? 'a card', ...(board ? { rest: `from ${board}` } : {}), ...(openBoard ? { open: openBoard } : {}) };
+    }
+  }
+  const n = Math.max(1, ops.length);
+  return { kind: 'action', verb: n === 1 ? 'Changed' : `Made ${n} changes to`, name: board ?? 'a board', ...(openBoard ? { open: openBoard } : {}) };
+}
+
+function invokeLine(input: unknown, result: unknown): Described {
+  const i = obj(input);
+  const command = str(i?.command);
+  if (!command || READ_COMMAND.test(command)) return null;
+  const args = obj(i?.input);
+  if (command === 'artifacts.create') {
+    const id = str(obj(result)?.id);
+    return { kind: 'action', verb: `Created ${str(args?.kind) ?? 'artifact'}`, name: str(args?.title) ?? str(obj(result)?.title) ?? 'an artifact', ...(id ? { open: { to: 'artifact', artifactId: id } } : {}) };
+  }
+  if (command === 'agents.spawn') {
+    const first = Array.isArray(result) ? obj(result[0]) : undefined;
+    const id = str(first?.id);
+    return { kind: 'action', verb: 'Started agent', name: str(first?.title) ?? str(args?.title) ?? 'an agent', ...(id ? { open: { to: 'agent', agentId: id } } : {}) };
+  }
+  return { kind: 'action', verb: 'Ran', name: command };
+}
+
+/** One oIDE tool call as a line, or null for a read. `result` is the parsed tool result (when there is one). */
+export function describeAction(tool: string, input: unknown, result: unknown, titles: Map<string, string>): Described {
+  if (READ_TOOLS.has(tool)) return null;
+  const i = obj(input);
+  switch (tool) {
+    case 'ui_open':
+      return uiOpenLine(input, titles);
+    case 'oide_invoke':
+      return invokeLine(input, result);
+    case 'artifacts_create': {
+      const id = str(obj(result)?.id);
+      return { kind: 'action', verb: `Created ${str(i?.kind) ?? 'artifact'}`, name: str(i?.title) ?? 'an artifact', ...(id ? { open: { to: 'artifact', artifactId: id } } : {}) };
+    }
+    case 'artifacts_write': {
+      const id = str(i?.id);
+      return { kind: 'action', verb: 'Changed', name: (id && titles.get(id)) ?? 'an artifact', ...(id ? { open: { to: 'artifact', artifactId: id } } : {}) };
+    }
+    case 'board_update':
+      return boardLine(input, result, titles);
+    default: {
+      const agentId = str(obj(result)?.agentId) ?? str(i?.agentId);
+      return { kind: 'action', verb: 'Used', name: tool.replace(/_/g, ' '), ...(agentId ? { open: { to: 'agent', agentId } } : {}) };
+    }
+  }
+}
+
+/** Its agent's events (oldest first) as the panel's lines. Subagent events are left out. */
+export function transcriptLines(events: readonly AgentEvent[]): TranscriptLine[] {
+  const out: TranscriptLine[] = [];
+  const titles = new Map<string, string>();
+  const calls = new Map<string, { tool: string; input: unknown; at: number }>();
+  for (const e of events) {
+    if (e.parentToolUseId) continue;
+    switch (e.type) {
+      case 'user-text': {
+        const text = personText(e);
+        if (text) out.push({ key: `u${e.seq}`, kind: 'person', text });
+        break;
+      }
+      case 'assistant-text':
+        if (e.text.trim()) out.push({ key: `a${e.seq}`, kind: 'reply', text: e.text.trim() });
+        break;
+      case 'tool-use': {
+        const tool = oideToolName(e.name);
+        if (!tool) break;
+        collectTitles(e.input, titles);
+        const line = describeAction(tool, e.input, undefined, titles);
+        calls.set(e.toolUseId, { tool, input: e.input, at: line ? out.length : -1 });
+        if (line) out.push({ ...line, key: `t${e.toolUseId}`, state: 'pending' });
+        break;
+      }
+      case 'tool-result': {
+        const call = calls.get(e.toolUseId);
+        if (!call) break;
+        const result = parseJson(e.content);
+        if (!e.isError) collectTitles(result, titles);
+        if (call.at < 0) break;
+        const failed = e.isError || obj(result)?.ok === false;
+        const line = describeAction(call.tool, call.input, result, titles);
+        if (!line) {
+          out.splice(call.at, 1, { ...(out[call.at] as ActionLine), state: failed ? 'failed' : 'done' });
+          break;
+        }
+        const { open, ...rest } = line;
+        out.splice(call.at, 1, { ...rest, ...(open && !failed ? { open } : {}), key: `t${e.toolUseId}`, state: failed ? 'failed' : 'done' });
+        break;
+      }
+      default:
+        break;
+    }
+  }
+  return out;
+}

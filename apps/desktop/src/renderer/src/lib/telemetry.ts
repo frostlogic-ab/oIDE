@@ -436,6 +436,12 @@ export function trackWallSearch(results: number, agents: number): void {
   send({ type: 'event', name: 'wall_search_used', props: { results: countBucket(results), agents: countBucket(agents) } });
 }
 
+/** The orchestrator's top bar button (ADR 0059): its panel opened, pinned or unpinned, Stop, an action line followed, or held to talk. */
+export function trackOrchestratorPanel(action: 'open' | 'pin' | 'unpin' | 'stop' | 'link' | 'push-to-talk'): void {
+  if (!usageOn()) return;
+  send({ type: 'event', name: 'orchestrator_panel', props: { action } });
+}
+
 /** Do not disturb was turned on (for how long) or off. */
 export function trackNotificationsSnoozed(duration: '1h' | '4h' | 'tomorrow' | 'off'): void {
   if (!usageOn()) return;

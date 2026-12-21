@@ -4,6 +4,8 @@ import {
   countBucket,
   isOrchestratorInterrupt,
   ORCHESTRATOR_ACTIVITY_MAX,
+  ORCHESTRATOR_HELLO,
+  ORCHESTRATOR_RESTART_NOTE,
   ORCHESTRATOR_SEND_MAX,
   type AgentEvent,
   type AgentSpecInput,
@@ -40,11 +42,8 @@ import { IpcError } from '../ipc/router.js';
 export const RESTART_LIMIT = 3;
 export const RESTART_WINDOW_MS = 10 * 60_000;
 
-/** Its first message when it starts with nothing from the person to say. */
-export const ORCHESTRATOR_HELLO = 'oIDE just started you. Say in one short sentence that you are ready, then wait for the person.';
-
-/** The line put before its next message after oIDE started its CLI again. */
-export const ORCHESTRATOR_RESTART_NOTE = '[Sent by oIDE] Your CLI exited and oIDE started it again in the same conversation. Check live state before you act on anything from before.';
+/** Its first message and the note after a restart live in `@oide/protocol`: its panel hides both lines. */
+export { ORCHESTRATOR_HELLO, ORCHESTRATOR_RESTART_NOTE };
 
 /** Statuses in which a turn is under way (or about to be): new words wait for the next turn. */
 const BUSY: ReadonlySet<AgentStatus> = new Set(['queued', 'starting', 'running', 'needs-permission']);
