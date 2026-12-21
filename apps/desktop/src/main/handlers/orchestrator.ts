@@ -1,3 +1,4 @@
+import { secretKeys } from '@oide/store';
 import type { MainContext } from '../context.js';
 import { IpcError, type IpcRouter } from '../ipc/router.js';
 import type { Services } from '../services/index.js';
@@ -7,7 +8,8 @@ export const ORCHESTRATOR_COMMANDS = ['orchestrator.start', 'orchestrator.stop',
 
 /**
  * The orchestrator's commands (ADR 0059), on main's `OrchestratorService`. In web mode each answers `unavailable`
- * (desktop first). `orchestrator.setRealtimeKey` stays `unavailable` until the cloud realtime voice card stores keys.
+ * (desktop first). `orchestrator.setRealtimeKey` stores (or removes) the person's own cloud realtime voice key in the
+ * secrets store (`safeStorage`, `voice:<provider>`); the key never comes back over IPC, only whether one is stored.
  */
 export function registerOrchestratorHandlers(router: IpcRouter, s: Services, _ctx: MainContext): void {
   const service = () => {
@@ -27,8 +29,18 @@ export function registerOrchestratorHandlers(router: IpcRouter, s: Services, _ct
     if (!s.confirmations.answer(id, action)) throw new IpcError('No approval countdown with that id is running.', 'not_found');
     return { ok: true as const };
   });
-  router.register('orchestrator.setRealtimeKey', () => {
-    service();
-    throw new IpcError('Cloud realtime voice is not available in this version of oIDE yet.', 'unavailable');
+  // Settings › Orchestrator › Voice mode: the key is written only to the secrets store and never logged or returned.
+  router.register('orchestrator.setRealtimeKey', ({ provider, key }) => {
+    const o = service();
+    const name = secretKeys.realtimeVoice(provider);
+    if (key === null) s.secrets.delete(name);
+    else {
+      try {
+        s.secrets.set(name, key);
+      } catch {
+        throw new IpcError('Secure storage (the OS keychain) is not available, so oIDE cannot save the key.', 'unavailable');
+      }
+    }
+    return o.status();
   });
 }

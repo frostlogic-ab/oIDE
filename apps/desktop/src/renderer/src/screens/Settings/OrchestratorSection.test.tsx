@@ -1,15 +1,254 @@
 // @vitest-environment jsdom
-import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
-import { Settings } from '@oide/protocol';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { Settings, type OideBridge, type OrchestratorStatus, type UiSettingsSection } from '@oide/protocol';
+import { installFallbackBridge } from '../../lib/bridge';
+import { useOrchestrator } from '../../stores/orchestrator';
+import { useRouter } from '../../stores/router';
 import { useSettings } from '../../stores/settings';
-import { SECTIONS } from './index';
-import { OrchestratorSection } from './OrchestratorSection';
+import SettingsScreen, { SECTIONS } from './index';
+import { OrchestratorSection, parseCountdown } from './OrchestratorSection';
 
-afterEach(cleanup);
+/** Settings › Orchestrator (ADR 0059): every control saves its own `orchestrator.*` key. */
 
-describe('Settings › Orchestrator: Tell me when agents finish or need me', () => {
-  it('is on by default, and turning it off saves orchestrator.announceEvents', () => {
+function deepMerge(base: unknown, patch: unknown): unknown {
+  if (!patch || typeof patch !== 'object' || Array.isArray(patch) || !base || typeof base !== 'object') return patch;
+  const out: Record<string, unknown> = { ...(base as Record<string, unknown>) };
+  for (const [k, v] of Object.entries(patch as Record<string, unknown>)) {
+    if (v === null) delete out[k];
+    else out[k] = deepMerge(out[k], v);
+  }
+  return out;
+}
+
+let current: Settings;
+let keys: OrchestratorStatus['realtimeKeys'];
+const status = (state: OrchestratorStatus['state']): OrchestratorStatus => ({ state, voiceMode: current.orchestrator.voiceMode, presentation: current.orchestrator.presentation, realtimeKeys: { ...keys } });
+
+const invoke = vi.fn(async (command: string, input: unknown): Promise<unknown> => {
+  switch (command) {
+    case 'settings.update':
+      current = Settings.parse(deepMerge(current, (input as { patch: unknown }).patch));
+      return current;
+    case 'settings.builtIns':
+      return { presets: [], techniques: [] };
+    case 'settings.loadErrors':
+      return [];
+    case 'orchestrator.status':
+      return status(current.orchestrator.enabled ? 'idle' : 'off');
+    case 'orchestrator.start':
+      return status('idle');
+    case 'orchestrator.stop':
+      return status('off');
+    case 'orchestrator.setRealtimeKey': {
+      const { provider, key } = input as { provider: keyof typeof keys; key: string | null };
+      keys = { ...keys, [provider]: key !== null };
+      return status('off');
+    }
+    default:
+      throw new Error(`[not_implemented] ${command}`);
+  }
+});
+const bridge: OideBridge = { invoke: invoke as unknown as OideBridge['invoke'], on: () => () => {}, platform: 'win32' };
+const calls = (command: string) => invoke.mock.calls.filter(([c]) => c === command).map(([, i]) => i);
+const patches = () => calls('settings.update').map((i) => (i as { patch: { orchestrator: Record<string, unknown> } }).patch.orchestrator);
+
+function seed(orchestrator: Record<string, unknown> = {}) {
+  current = Settings.parse({ claude: {}, models: {}, agents: { notifications: {} }, permissions: {}, ui: {}, orchestrator });
+  useSettings.setState({ settings: current });
+}
+
+async function open() {
+  act(() => useRouter.setState({ route: { screen: 'settings', params: { section: 'orchestrator' } }, back: [], forward: [] }));
+  const r = render(<SettingsScreen />);
+  await waitFor(() => expect(useOrchestrator.getState().status).not.toBeNull());
+  return r;
+}
+
+beforeEach(() => {
+  installFallbackBridge(bridge);
+  invoke.mockClear();
+  keys = { 'openai-realtime': false, 'gemini-live': false };
+  useOrchestrator.setState({ status: null });
+  seed();
+});
+afterEach(() => cleanup());
+
+describe('Settings › Orchestrator', () => {
+  it('has its own section under Work that the settings route and ui_open accept', () => {
+    const s = SECTIONS.find((x) => x.id === 'orchestrator');
+    expect(s).toMatchObject({ label: 'Orchestrator', group: 'work' });
+    expect(s!.keywords).toContain('tell me when agents finish');
+    const section: UiSettingsSection = 'orchestrator';
+    expect(section).toBe(s!.id);
+  });
+
+  it('each control saves its own key', async () => {
+    await open();
+    expect(screen.getByText('The orchestrator does not count toward Max running, but the agents it starts do.')).toBeTruthy();
+
+    fireEvent.change(screen.getByRole('combobox', { name: 'CLI' }), { target: { value: 'codex' } });
+    await waitFor(() => expect(patches().at(-1)).toEqual({ provider: 'codex', model: 'default' }));
+    fireEvent.change(screen.getByRole('combobox', { name: 'CLI' }), { target: { value: 'claude' } });
+    await waitFor(() => expect(patches().at(-1)).toEqual({ provider: 'claude', model: 'sonnet' }));
+    expect(screen.getByText(/A faster model answers sooner/)).toBeTruthy();
+    fireEvent.change(screen.getByRole('combobox', { name: 'Model' }), { target: { value: 'haiku' } });
+    await waitFor(() => expect(patches().at(-1)).toEqual({ model: 'haiku' }));
+    fireEvent.change(screen.getByRole('combobox', { name: 'Effort' }), { target: { value: 'low' } });
+    await waitFor(() => expect(patches().at(-1)).toEqual({ effort: 'low' }));
+
+    expect(screen.getByText(/You can also say “in the background” or “show me” in a request/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('radio', { name: 'Background' }));
+    await waitFor(() => expect(patches().at(-1)).toEqual({ presentation: 'background' }));
+    fireEvent.click(screen.getByRole('radio', { name: 'Fast' }));
+    await waitFor(() => expect(patches().at(-1)).toEqual({ driveSpeed: 'fast' }));
+
+    for (const [name, key, value] of [
+      ['Wake word', 'wakeWord', true],
+      ['Start working before I finish talking', 'startOnPartial', true],
+      ['Speak replies', 'speakReplies', false],
+      ['Tell me when agents finish or need me', 'announceEvents', false],
+    ] as const) {
+      fireEvent.click(screen.getByRole('switch', { name }));
+      await waitFor(() => expect(patches().at(-1)).toEqual({ [key]: value }));
+    }
+    fireEvent.click(screen.getByRole('switch', { name: 'Speak replies' }));
+    await waitFor(() => expect(patches().at(-1)).toEqual({ speakReplies: true }));
+
+    const stt = screen.getByRole('combobox', { name: 'Speech model' });
+    expect([...(stt as HTMLSelectElement).options].map((o) => o.textContent)).toEqual(['Whisper tiny: fastest (104 MB)', 'Whisper base: balanced (161 MB)', 'Whisper small: most accurate (375 MB)']);
+    fireEvent.change(stt, { target: { value: 'whisper-small' } });
+    await waitFor(() => expect(patches().at(-1)).toEqual({ sttModel: 'whisper-small' }));
+
+    // The video export voice picker, with its samples.
+    fireEvent.click(screen.getByRole('radio', { name: /Michael/ }));
+    await waitFor(() => expect(patches().at(-1)).toEqual({ voice: { id: 'am_michael', speed: 1 } }));
+
+    // The countdown, in range.
+    const countdown = screen.getByRole('spinbutton', { name: 'Countdown' });
+    fireEvent.change(countdown, { target: { value: '8' } });
+    fireEvent.blur(countdown);
+    await waitFor(() => expect(patches().at(-1)).toEqual({ confirmSeconds: 8 }));
+  });
+
+  it('push to talk uses the Keyboard shortcuts recorder and saves the combo', async () => {
+    await open();
+    expect(screen.getByText('Ctrl Space')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Change shortcut for Push to talk' }));
+    const rec = screen.getByTestId('record-push-to-talk');
+    fireEvent.keyDown(rec, { key: 'k', ctrlKey: true, shiftKey: true });
+    expect(rec.textContent).toBe('Ctrl Shift K');
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(patches().at(-1)).toEqual({ pushToTalk: 'Mod+Shift+K' }));
+    // Esc cancels without saving.
+    fireEvent.click(screen.getByRole('button', { name: 'Change shortcut for Push to talk' }));
+    fireEvent.keyDown(screen.getByTestId('record-push-to-talk'), { key: 'Escape' });
+    expect(screen.queryByTestId('record-push-to-talk')).toBeNull();
+    expect(patches()).toHaveLength(1);
+  });
+
+  it('lists the microphones and saves the one picked; System default clears it', async () => {
+    const devices = [
+      { kind: 'audioinput', deviceId: 'default', label: 'Default' },
+      { kind: 'audioinput', deviceId: 'mic-usb', label: 'USB microphone' },
+      { kind: 'videoinput', deviceId: 'cam', label: 'Camera' },
+    ];
+    Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: { enumerateDevices: async () => devices, addEventListener: () => {}, removeEventListener: () => {} } });
+    try {
+      await open();
+      const mic = screen.getByRole('combobox', { name: 'Microphone' });
+      await waitFor(() => expect([...(mic as HTMLSelectElement).options].map((o) => o.textContent)).toEqual(['System default', 'USB microphone']));
+      fireEvent.change(mic, { target: { value: 'mic-usb' } });
+      await waitFor(() => expect(patches().at(-1)).toEqual({ microphoneId: 'mic-usb' }));
+      fireEvent.change(mic, { target: { value: '' } });
+      await waitFor(() => expect(patches().at(-1)).toEqual({ microphoneId: null }));
+      expect(current.orchestrator.microphoneId).toBeUndefined();
+    } finally {
+      Reflect.deleteProperty(navigator, 'mediaDevices');
+    }
+  });
+
+  it('refuses an out-of-range countdown', async () => {
+    await open();
+    const countdown = screen.getByRole('spinbutton', { name: 'Countdown' });
+    for (const value of ['2', '16', '4.5', '']) {
+      fireEvent.change(countdown, { target: { value } });
+      fireEvent.blur(countdown);
+      expect(screen.getByRole('alert').textContent).toBe('Choose 3 to 15 seconds.');
+      expect(countdown.getAttribute('aria-invalid')).toBe('true');
+    }
+    expect(calls('settings.update')).toEqual([]);
+    expect([parseCountdown('3'), parseCountdown('15'), parseCountdown('0'), parseCountdown('99')]).toEqual([3, 15, null, null]);
+  });
+
+  it('turning it on starts the service and turning it off stops it', async () => {
+    await open();
+    const toggle = screen.getByRole('switch', { name: 'Orchestrator' });
+    expect(toggle.getAttribute('aria-checked')).toBe('false');
+    fireEvent.click(toggle);
+    await waitFor(() => expect(calls('orchestrator.start')).toHaveLength(1));
+    expect(patches()).toEqual([{ enabled: true }]);
+    expect(useOrchestrator.getState().status?.state).toBe('idle');
+
+    fireEvent.click(screen.getByRole('switch', { name: 'Orchestrator' }));
+    await waitFor(() => expect(calls('orchestrator.stop')).toHaveLength(1));
+    expect(patches().at(-1)).toEqual({ enabled: false });
+    expect(useOrchestrator.getState().status?.state).toBe('off');
+  });
+
+  it('a cloud mode without a key shows the key field and switches only once the key is saved', async () => {
+    await open();
+    expect(screen.queryByLabelText('OpenAI Realtime API key')).toBeNull();
+    fireEvent.click(screen.getByRole('radio', { name: /OpenAI Realtime/ }));
+    const field = screen.getByLabelText('OpenAI Realtime API key');
+    expect(screen.getByRole('note').textContent).toMatch(/your voice audio and the orchestrator's replies go to OpenAI, and usage is billed to your own API key/);
+    expect(field.getAttribute('type')).toBe('password');
+    expect(calls('settings.update')).toEqual([]);
+    expect(current.orchestrator.voiceMode).toBe('local');
+    // Local-only controls hide while a cloud mode is shown.
+    expect(screen.queryByRole('combobox', { name: 'Speech model' })).toBeNull();
+
+    fireEvent.change(field, { target: { value: 'sk-test-1234567890' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save key' }));
+    await waitFor(() => expect(patches().at(-1)).toEqual({ voiceMode: 'openai-realtime' }));
+    expect(calls('orchestrator.setRealtimeKey')).toEqual([{ provider: 'openai-realtime', key: 'sk-test-1234567890' }]);
+    expect(screen.getByLabelText('Key stored').textContent).not.toContain('sk-test');
+
+    // Its model and voice: identifiers only.
+    const model = screen.getByRole('textbox', { name: 'Model' });
+    fireEvent.change(model, { target: { value: 'gpt-realtime' } });
+    fireEvent.blur(model);
+    await waitFor(() => expect(patches().at(-1)).toEqual({ realtimeModel: 'gpt-realtime' }));
+    const voice = screen.getByRole('textbox', { name: 'Voice' });
+    fireEvent.change(voice, { target: { value: 'not a name!' } });
+    fireEvent.blur(voice);
+    expect(screen.getByRole('alert').textContent).toMatch(/Letters, digits/);
+    expect(patches().at(-1)).toEqual({ realtimeModel: 'gpt-realtime' });
+
+    // Back to local: saved at once.
+    fireEvent.click(screen.getByRole('radio', { name: /On this computer/ }));
+    await waitFor(() => expect(patches().at(-1)).toEqual({ voiceMode: 'local' }));
+  });
+
+  it('a cloud mode whose key is stored switches at once', async () => {
+    keys = { 'openai-realtime': false, 'gemini-live': true };
+    await open();
+    fireEvent.click(screen.getByRole('radio', { name: /Gemini Live/ }));
+    await waitFor(() => expect(patches().at(-1)).toEqual({ voiceMode: 'gemini-live' }));
+    expect(calls('orchestrator.setRealtimeKey')).toEqual([]);
+  });
+
+  it('Remove deletes the stored key and goes back to voice on this computer', async () => {
+    keys = { 'openai-realtime': true, 'gemini-live': false };
+    seed({ voiceMode: 'openai-realtime' });
+    await open();
+    fireEvent.click(screen.getByRole('button', { name: 'Remove the OpenAI Realtime API key' }));
+    await waitFor(() => expect(calls('orchestrator.setRealtimeKey')).toEqual([{ provider: 'openai-realtime', key: null }]));
+    await waitFor(() => expect(patches().at(-1)).toEqual({ voiceMode: 'local' }));
+    expect(keys['openai-realtime']).toBe(false);
+  });
+
+  it('renders on its own with the announce switch on by default', () => {
     const update = vi.fn(async () => null);
     useSettings.setState({ update } as never);
     render(<OrchestratorSection settings={Settings.parse({ claude: {}, models: {}, agents: { notifications: {} }, permissions: {}, ui: {} })} />);
@@ -17,11 +256,5 @@ describe('Settings › Orchestrator: Tell me when agents finish or need me', () 
     expect(toggle.getAttribute('aria-checked')).toBe('true');
     fireEvent.click(toggle);
     expect(update).toHaveBeenCalledWith({ orchestrator: { announceEvents: false } });
-  });
-
-  it('has its own section under Work, found by searching for it', () => {
-    const s = SECTIONS.find((x) => x.id === 'orchestrator');
-    expect(s).toMatchObject({ label: 'Orchestrator', group: 'work' });
-    expect(s!.keywords).toContain('tell me when agents finish');
   });
 });

@@ -1,5 +1,5 @@
 import type { BrowserWindow } from 'electron';
-import type { AgentEvent, WindowOpenTrigger } from '@oide/protocol';
+import type { AgentEvent, IpcResult, WindowOpenTrigger } from '@oide/protocol';
 import type { Emit, FrameBatcher } from './ipc/emit.js';
 import type { Logger } from './ipc/router.js';
 import type { ReliabilityContext, StartupTimer } from './reliability/index.js';
@@ -44,4 +44,9 @@ export interface MainContext {
   telemetry?: { service: TelemetryService; observers: TelemetryObservers };
   /** Start-up phase timings (reliability/startup-timing.ts); marked during the first start only. Absent in plain-Node tests. */
   startup?: StartupTimer;
+  /**
+   * Run one IPC command through the window's own router (`IpcRouter.dispatch`), set by src/main/index.ts once the
+   * router is built: the orchestrator's `oide_invoke` (ADR 0059). Absent in tests and before then.
+   */
+  invoke?(request: { command: string; input?: unknown }): Promise<IpcResult<unknown>>;
 }

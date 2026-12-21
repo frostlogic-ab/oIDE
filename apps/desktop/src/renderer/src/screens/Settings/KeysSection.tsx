@@ -1,11 +1,10 @@
-import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Button, Dialog, Kbd } from '@oide/ui';
-import { DEFAULT_BINDINGS, comboFromEvent, comboLabel, keymap, portableCombo, type Keymap } from '../../lib/keymap';
+import { DEFAULT_BINDINGS, comboLabel, keymap, type Keymap } from '../../lib/keymap';
 import { actionLabel as labelOf } from '../../lib/shortcuts';
 import { useKeymapVersion } from '../../lib/useKeymap';
-import { H1, Rd, Row, Sec, describedBy, outlineBtn } from './ui';
-
-const MODIFIER_KEYS = new Set(['Control', 'Shift', 'Alt', 'Meta', 'OS', 'AltGraph']);
+import { ComboRecorder } from './ComboRecorder';
+import { H1, Rd, Row, Sec, outlineBtn } from './ui';
 
 /**
  * Settings › Keyboard shortcuts. Change records the next key combo (Esc cancels); a combo another
@@ -35,22 +34,6 @@ export function KeysSection({ km = keymap }: { km?: Keymap }) {
     if (action) changeButtons.current.get(action)?.focus();
   }, [recording]);
 
-  const onRecordKey = (e: KeyboardEvent<HTMLElement>) => {
-    if (!recording) return;
-    // A plain Tab is never recorded: it moves focus on to Save/Cancel so the keyboard is not trapped.
-    // Shift+Tab stays recordable because it is a real shortcut (Switch permission mode).
-    if (e.key === 'Tab' && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey) return;
-    // Keep the key away from the app's own shortcuts while recording.
-    e.preventDefault();
-    e.stopPropagation();
-    if (MODIFIER_KEYS.has(e.key)) return;
-    if (e.key === 'Escape' && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey) {
-      setRecording(null);
-      return;
-    }
-    setRecording({ action: recording.action, combo: portableCombo(comboFromEvent(e.nativeEvent), mac) });
-  };
-
   return (
     <>
       <H1>Keyboard shortcuts</H1>
@@ -79,46 +62,20 @@ export function KeysSection({ km = keymap }: { km?: Keymap }) {
           >
             {({ titleId, errorId }) =>
               rec ? (
-                <span
-                  className="flex items-center gap-1.5 flex-wrap justify-end"
-                  onKeyDown={(e) => {
-                    // Esc still cancels after Tab moved focus on to Save / Cancel (the recorder stops its own keys).
-                    if (e.key !== 'Escape' || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
-                    e.preventDefault();
-                    e.stopPropagation();
+                <ComboRecorder
+                  title={title}
+                  titleId={titleId}
+                  {...(errorId ? { errorId } : {})}
+                  combo={rec.combo}
+                  mac={mac}
+                  onCombo={(combo) => setRecording({ action, combo })}
+                  onSave={(combo) => {
+                    km.assign(action, combo);
                     setRecording(null);
                   }}
-                >
-                  <button
-                    type="button"
-                    autoFocus
-                    onKeyDown={onRecordKey}
-                    aria-label={`New shortcut for ${title}`}
-                    aria-describedby={describedBy(`${titleId}-rec`, errorId)}
-                    className="h-[30px] min-w-[120px] px-3 rounded-[7px] border border-accent bg-card text-ink text-[12.5px] font-mono"
-                    data-testid={`record-${action}`}
-                  >
-                    {rec.combo ? comboLabel(rec.combo, mac) : 'Press keys…'}
-                  </button>
-                  <span id={`${titleId}-rec`} className="basis-full text-right text-[11.5px] text-ink-2 order-last">
-                    Press the new keys · Tab to move on · Esc to cancel
-                  </span>
-                  <button
-                    type="button"
-                    className={outlineBtn}
-                    disabled={!rec.combo}
-                    onClick={() => {
-                      if (!rec.combo) return;
-                      km.assign(action, rec.combo);
-                      setRecording(null);
-                    }}
-                  >
-                    Save
-                  </button>
-                  <button type="button" className={outlineBtn} onClick={() => setRecording(null)}>
-                    Cancel
-                  </button>
-                </span>
+                  onCancel={() => setRecording(null)}
+                  testId={`record-${action}`}
+                />
               ) : (
                 <span className="flex items-center gap-1.5 flex-wrap justify-end">
                   {combos.length === 0 && <span className="text-[12px] text-ink-3">Not set</span>}

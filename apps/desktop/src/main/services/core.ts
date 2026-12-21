@@ -7,7 +7,7 @@ import { Git, WorktreeManager, baseMergedInFiles, changedFiles as gitChangedFile
 import { ArtifactWriteConflict, OideMcpServer, type ArtifactsBackend as McpArtifactsBackend } from '@oide/mcp-server';
 import { z } from 'zod';
 import { forgeAutoMergeOn, landingModeOf, migrateLandingModes, appVersionValue, FLOW_CHECKS_HASH_LENGTH, shortCliVersion, BOARD_OIDE_AUTHOR, BOARD_OIDE_AUTHOR_NAME, BoardPlanError, BoardTriageError, boardDesignLinkActions, boardOpsArea, checkPlanningOps, checkTriageOps, resolveRoles, triageNeedsPersonComment, planProposal, type ProposalPlan, type ProposedBy, type BoardPlanRefusal, type BoardTriageRefusal, countBucket, durationBucket, landingTotalMs, DEFAULT_ACCOUNT, newAgentAccountId, reachCommands, parseBoard, PERMISSION_MODE_LABELS, autopilotAccountText, providerOf, resolveModel, serializeBoard, takesRunningSlot, type AgentArtifactFileInput, type ArtifactMeta, type BoardOp, type AgentProvider, type ModelStrategy, type PermissionMode } from '@oide/protocol';
-import { ArtifactError, ArtifactFolderError, ArtifactStore, SqliteSecretStore, type ArtifactFoldersRepo, openStore, readOideFile, type Store } from '@oide/store';
+import { ArtifactError, ArtifactFolderError, ArtifactStore, SqliteSecretStore, secretKeys, type ArtifactFoldersRepo, openStore, readOideFile, type Store } from '@oide/store';
 import type { MainContext } from '../context.js';
 import { CleanupQueue, CleanupScheduler, isLockedFileError, isRetryableDeleteError } from '../reliability/cleanup-queue.js';
 import { TreeDeleter } from '../reliability/tree-deleter.js';
@@ -18,6 +18,7 @@ import { AgentsService } from './agents.js';
 import { OrchestratorService } from './orchestrator.js';
 import { createVoiceIn, type VoiceInSetup } from '../voice/index.js';
 import { OrchestratorAgentsService } from './orchestrator-agents.js';
+import { OrchestratorCommandsService } from './orchestrator-commands.js';
 import { OrchestratorHeardService } from './orchestrator-heard.js';
 import { designRulesRef } from './design-rules.js';
 import { runAgentSetup } from './agent-setup.js';
@@ -923,6 +924,18 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
       // The tool, the outcome and the kind of target only: never the text, an id or a title.
       track: (props) => void ctx.telemetry?.service.track('orchestrator_agent_tool', props),
     }),
+    // Parity with the person (ADR 0059): every IPC command through the window's own router (`ctx.invoke`), a command in
+    // CONFIRM_COMMANDS only after the approval countdown.
+    orchestratorCommands: new OrchestratorCommandsService({
+      isOrchestrator: (agentId) => {
+        const a = late.agents?.supervisor.get(agentId);
+        return !!a && !a.archived && late.agents?.supervisor.spec(agentId)?.kind === 'orchestrator';
+      },
+      dispatch: (request) => (ctx.invoke ? ctx.invoke(request) : Promise.resolve({ ok: false as const, error: { code: 'unavailable', message: 'oIDE is still starting. Try again in a moment.' } })),
+      confirm: (label, signal) => confirmations.confirm({ for: 'command', label, ...(signal ? { signal } : {}) }),
+      // The registered command name and the outcome only: never the input or output.
+      track: (props) => void ctx.telemetry?.service.track('orchestrator_invoke', props),
+    }),
     onArtifactUse: (u) => ctx.emit('artifacts.changed', u.artifactId && u.artifactId !== '*' ? { id: u.artifactId, change: 'used' } : {}),
     log: (m, d) => ctx.log.debug('[mcp]', m, d ?? ''),
     // SEC-11: secret-bearing custom stdio servers start through the launcher (needs an absolute node).
@@ -1526,6 +1539,8 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     track: (name, props) => void ctx.telemetry?.service.track(name, props as never),
     log: (m, d) => ctx.log.warn('[orchestrator]', m, d ?? ''),
     confirmations,
+    // Whether a cloud realtime voice key is stored (Settings › Orchestrator); never the key.
+    realtimeKeys: () => ({ 'openai-realtime': secrets.has(secretKeys.realtimeVoice('openai-realtime')), 'gemini-live': secrets.has(secretKeys.realtimeVoice('gemini-live')) }),
   });
   // A prompt answered elsewhere (the window, a rule, its agent stopped) ends its countdown at once.
   agents.supervisor.on('event', (e) => {
