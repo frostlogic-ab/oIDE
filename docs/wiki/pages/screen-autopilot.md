@@ -135,6 +135,26 @@ line (`role="button"`, named by its edge sentence, Enter or a click) selects it 
 
 A value outside its range shows Settings' message ("Choose between 10 and 100") and saves nothing.
 
+### A project's settings
+
+Part of how agents operate is set per project. With one project in the window's scope, the stages that shape it get a
+**This project** part under their Settings (`ProjectSettings.tsx`), made of Settings › Projects' own blocks
+(`screens/Settings/Project*.tsx`, `HumanPathsBlock.tsx`), with their labels, confirmations and reasons. Nothing new goes
+to main; the blocks take an optional `onSaved`, only for telemetry.
+
+| Stage | This project |
+| --- | --- |
+| Approved | The project's boards that have a queue column (`artifacts.list`, each read with `artifacts.get`), each with its Autopilot switch (`autopilot.setEnabled`: main's first-time native confirmation as from the board header; when it can't go on, the board header's reason and fix, `autopilotBlocker`) and Open board |
+| Setup | Keep up to N ready worktrees (`ProjectReadyWorktrees`) and the setup line in the readiness panel's words (its Checks station, from `checks.forProject`), once the project declares checks |
+| Checks | The declared checks, names and commands, read only; Accept when they are not accepted on this computer (`checks.accept`, main confirms natively); Edit checks… (Settings › Projects, `checks` anchor); Check submitted work together (`ProjectGateBatch`) |
+| Needs you | Paths that always need a person, with the project's list (`HumanPathsBlock`; a list can only add paths) |
+| Landing | How work lands (`ProjectLanding`, with the forge auto-merge, And push main and the batch; Merge into main disabled without declared checks, with Settings' reason), Resolve conflicts where both sides only added lines (`ProjectKeepBoth`), Fix main on its own for this project (`agents.autopilot.fixMain`) |
+
+An untrusted project shows **Trust this project…** (Settings › Projects, `project` anchor) instead of Approved, Setup,
+Checks and Landing, so nothing there can be switched on; Needs you shows the project's list read only, as Settings
+does. With All projects each part says "Pick a project to change this", with a picker that sets the same scope as the
+header's switcher.
+
 ## Drawing
 
 HTML blocks laid out by CSS grid (a lane column on the left sized by `laneRoom`, the main column, a gap, the side
@@ -157,7 +177,7 @@ back to Build, at most 3 rounds"; `edgeSentence`).
 
 The `/autopilot` pageview, `autopilot_run_opened { outcome, rounds }` from the renderer when a run is selected in
 Runs (`trackAutopilotRunOpened`; rounds as a count bucket, never its title, card or id), and `autopilot_line_setting_changed { node, setting }` from the renderer once per saved
-change in a Settings part (`trackLineSetting`): the part (dispatch, build, checks, review, send_back, landing) and the
+change in a Settings or This project part (`trackLineSetting`): the part (approved, dispatch, setup, build, checks, review, send_back, needs_you, landing) and the
 setting's name (`LINE_SETTING_KEYS` in `autopilot-line.ts`), never its value, the project, the board or a technique
 ([telemetry](telemetry.md)). The account pool is counted by `pool_saved` in main.
 
@@ -181,6 +201,13 @@ usage ceiling of 5 % shows "Choose between 10 and 100" and saves nothing; a tech
 is saved with `settings.saveTechnique` and shows as a chip on Build; Pause every board; Landing's rows and its Open in
 Settings (`agent-landing`); a change in the settings store while the screen is open shows in the graph and the
 inspector without a reload; each saved change sends its event.
+`screens/Autopilot/ProjectSettings.test.tsx` (A project's settings): with a project in scope, Pull request on Landing
+saves `{ agents: { landing: { mode: { <project id>: 'pull_request' } } } }` and the Landing chip reads Pull request;
+Merge into main is disabled without declared checks, with Settings' reason; Fix main on its own saves the project's
+switch; a board's Autopilot switch calls `autopilot.setEnabled { boardId, enabled: true }` and Open board opens it;
+Checks lists the commands read only and Accept calls `checks.accept`; Setup words the lockfile install as the
+readiness panel does; with All projects Landing asks to pick a project; an untrusted project's Approved, Checks and
+Landing show Trust this project… and no switch, radio or select.
 
 The Playwright e2e `apps/desktop/e2e/autopilot-screen.spec.ts` runs one card through the line with tools/fake-claude
 (the same setup as `autopilot-line.spec.ts`, shared in `e2e/autopilot-setup.ts`: the check fails once, the agent
