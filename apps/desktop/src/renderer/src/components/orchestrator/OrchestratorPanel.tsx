@@ -181,8 +181,8 @@ export function OrchestratorPanel({ variant }: { variant: 'popover' | 'sidebar' 
       )}
 
       <div className="shrink-0 border-t border-line p-3 flex flex-col gap-2">
-        {/* Turned on (or started by the first message): the one voice setup offer, its progress and "Voice is ready". */}
-        <VoiceSetupHost offer={state !== 'off'} />
+        {/* Turned on (or started by the first message): the one voice setup offer (not while a prompt waits: it needs the room), its progress and "Voice is ready". */}
+        <VoiceSetupHost offer={state !== 'off' && !pending} />
         <div className="flex items-center gap-2">
           <SegmentedControl
             label="Next request"
