@@ -6,13 +6,14 @@ import { isAbsolute, join } from 'node:path';
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { CallToolRequestSchema, ListResourcesRequestSchema, ListToolsRequestSchema, ReadResourceRequestSchema } from '@modelcontextprotocol/sdk/types.js';
-import { AGENT_START_LIMITS, AgentArtifactFileInput, answeredQuestionInput, ASK_USER_QUESTION_TOOL, cleanAgentTitle, ARTIFACT_FOLDER_LIMITS, ARTIFACT_LIMITS, ArtifactKind, ArtifactPath, boardForAgent, BoardOps, CARD_IMAGE_LIMITS, cardImageMime, cardImageProblem, cardImageRefs, EVIDENCE_LIMITS, isSafeArtifactPath, loopbackPageUrl, normalizeVerdict, PEER_MESSAGE_LIMITS, PermissionAnswer, PROPOSE_CARD_LIMITS, ProposeCardInput, RESEARCH_HANDOFF_LIMITS, RESEARCH_HANDOFF_TOOL, ResearchDocType, ResearchHandoffTo, REVIEW_LIMITS, ReviewVerdictInput, TRIAGE_CARD_NOTE_MAX, TriageCardInput, ORCHESTRATOR_PROMPT_TOOLS, PROMPT_OUTCOME_LINES, PromptAnswerInput, UI_OPEN_TOOL, UI_SCREENS, UI_SETTINGS_ANCHORS, UI_SETTINGS_SECTIONS, UiOpenInput, VIDEO_EXPORT_FINISH_TOOL, VIDEO_EXPORT_LIMITS, VideoExportFinish, type ArtifactMeta, type ArtifactUse, type CheckResult, type PermissionRequest } from '@oide/protocol';
+import { AGENT_START_LIMITS, AgentArtifactFileInput, answeredQuestionInput, ASK_USER_QUESTION_TOOL, cleanAgentTitle, ARTIFACT_FOLDER_LIMITS, ARTIFACT_LIMITS, ArtifactKind, ArtifactPath, boardForAgent, BoardOps, CARD_IMAGE_LIMITS, cardImageMime, cardImageProblem, cardImageRefs, EVIDENCE_LIMITS, isSafeArtifactPath, loopbackPageUrl, normalizeVerdict, PEER_MESSAGE_LIMITS, PermissionAnswer, PROPOSE_CARD_LIMITS, ProposeCardInput, RESEARCH_HANDOFF_LIMITS, RESEARCH_HANDOFF_TOOL, ResearchDocType, ResearchHandoffTo, REVIEW_LIMITS, ReviewVerdictInput, TRIAGE_CARD_NOTE_MAX, TriageCardInput, OideCommandsInput, OideInvokeInput, ORCHESTRATOR_PROMPT_TOOLS, PROMPT_OUTCOME_LINES, PromptAnswerInput, UI_OPEN_TOOL, UI_SCREENS, UI_SETTINGS_ANCHORS, UI_SETTINGS_SECTIONS, UiOpenInput, VIDEO_EXPORT_FINISH_TOOL, VIDEO_EXPORT_LIMITS, VideoExportFinish, type ArtifactMeta, type ArtifactUse, type CheckResult, type PermissionRequest } from '@oide/protocol';
 import { z } from 'zod';
 import { AGENT_SECRET_ENV, LAUNCHER_FILE, LAUNCHER_SOURCE, expandKnownPlaceholders, expandPlaceholders, placeholders } from './launcher.js';
 import { artifactChangedMessage, ArtifactWriteConflict } from './conflict.js';
 import { suggestRule, summarizeTool } from './rules.js';
 import { cleanPeerNote, formatPeers, PEERS_LIMITS } from './peers.js';
 import { AgentReadInput, AgentSendInput, ArtifactAgentStartInput, AGENT_READ_LAST_DEFAULT, formatAgentRead, ORCHESTRATOR_AGENT_TOOL_DEFS, ORCHESTRATOR_AGENTS_ONLY } from './orchestrator-agents.js';
+import { formatInvokeResult, ORCHESTRATOR_COMMAND_TOOL_DEFS, ORCHESTRATOR_COMMANDS_ONLY } from './orchestrator-commands.js';
 import type { AcpMcpServer, AgentArtifactFolder, AgentToolHandlers, ArtifactContext, CaptureBackend, McpServerEntry, OideMcpServerOptions, ProposeCardResult, RegisteredAgent, RegisterOptions, ResearchHandoffRequest, ReviewsBackend, StartAgentRequest } from './types.js';
 
 /**
@@ -1150,6 +1151,8 @@ export class OideMcpServer {
             ...(this.ownsDesign(agent) ? [TOOLS.artifact_capture] : []),
             // Only for the orchestrator (ADR 0059): start artifact agents, write to agents as the person, read them.
             ...(this.orchestratorAgentsFor(agent) ? ORCHESTRATOR_AGENT_TOOL_DEFS : []),
+            // Only for the orchestrator (ADR 0059): every command the window runs, through the same router.
+            ...(this.orchestratorCommandsFor(agent) ? ORCHESTRATOR_COMMAND_TOOL_DEFS : []),
           ],
     }));
     server.setRequestHandler(CallToolRequestSchema, async (req, extra) => {
@@ -1229,6 +1232,10 @@ export class OideMcpServer {
             return await this.orchestratorAgentTool(agent, req.params.name, args);
           case UI_OPEN_TOOL:
             return await this.uiOpen(agent, args);
+          case 'oide_commands':
+          case 'oide_invoke':
+            if (!this.orchestratorCommandsFor(agent)) return text(ORCHESTRATOR_COMMANDS_ONLY, true);
+            return await this.orchestratorCommandTool(agent, req.params.name, args, signal);
           case 'artifact_retrieval_add_files':
           case 'artifact_retrieval_finish':
             if (!backend?.retrievalAddFiles || !backend.retrievalFinish) return text('Artifact retrieval is not available', true);
@@ -1912,6 +1919,34 @@ export class OideMcpServer {
       this.opts.log?.('orchestratorAgents.isOrchestrator threw', err);
       return false;
     }
+  }
+
+  /** Parity with the person (ADR 0059): main says which agent is the orchestrator. */
+  private orchestratorCommandsFor(agent: AgentEntry): boolean {
+    const b = this.opts.orchestratorCommands;
+    if (!b) return false;
+    try {
+      return b.isOrchestrator(agent.agentId);
+    } catch (err) {
+      this.opts.log?.('orchestratorCommands.isOrchestrator threw', err);
+      return false;
+    }
+  }
+
+  /** `oide_commands` / `oide_invoke`: the tool's own input checked here; main checks the caller and runs the command. */
+  private async orchestratorCommandTool(agent: AgentEntry, name: string, args: unknown, signal?: AbortSignal): Promise<ToolResult> {
+    const backend = this.opts.orchestratorCommands!;
+    const ctx = this.ctx(agent);
+    const invalid = (e: z.ZodError) => text(`Invalid input: ${e.issues.map((i) => `${i.path.join('.') || 'input'}: ${i.message}`).join('; ')}`, true);
+    if (name === 'oide_commands') {
+      const r = OideCommandsInput.safeParse(args);
+      if (!r.success) return invalid(r.error);
+      return text(JSON.stringify(await backend.list(ctx, r.data)));
+    }
+    const r = OideInvokeInput.safeParse(args);
+    if (!r.success) return invalid(r.error);
+    const out = formatInvokeResult(await backend.invoke(ctx, r.data, signal));
+    return text(out.text, out.isError);
   }
 
   /** `artifact_agent_start`, `agent_send`, `agent_read`: input checked here, every rule again in main. */

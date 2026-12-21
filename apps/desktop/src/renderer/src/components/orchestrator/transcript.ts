@@ -156,11 +156,22 @@ function boardLine(input: unknown, result: unknown, titles: Map<string, string>)
   return { kind: 'action', verb: n === 1 ? 'Changed' : `Made ${n} changes to`, name: board ?? 'a board', ...(openBoard ? { open: openBoard } : {}) };
 }
 
-function invokeLine(input: unknown, result: unknown): Described {
+function invokeLine(input: unknown, result: unknown, titles: Map<string, string>): Described {
   const i = obj(input);
   const command = str(i?.command);
   if (!command || READ_COMMAND.test(command)) return null;
   const args = obj(i?.input);
+  const id = str(args?.id);
+  const agentId = str(args?.agentId);
+  // The same line as board_update: "Moved *Fix header* to Approved".
+  if (command === 'artifacts.boardApply') return boardLine(args, result, titles);
+  if (command === 'artifacts.boardApprove' && id) {
+    const cardId = str(args?.cardId);
+    return { kind: 'action', verb: 'Approved', name: (cardId && titles.get(cardId)) ?? 'a card', open: { to: 'artifact', artifactId: id, ...(cardId ? { cardId } : {}) } };
+  }
+  if (command === 'artifacts.setPins' && id) return { kind: 'action', verb: 'Commented on', name: titles.get(id) ?? 'an artifact', open: { to: 'artifact', artifactId: id } };
+  if (command === 'settings.update') return { kind: 'action', verb: 'Changed', name: 'Settings', open: { to: 'settings' } };
+  if (command === 'git.mergeLocal' && agentId) return { kind: 'action', verb: 'Merged', name: titles.get(agentId) ?? "an agent's work", open: { to: 'agent', agentId } };
   if (command === 'artifacts.create') {
     const id = str(obj(result)?.id);
     return { kind: 'action', verb: `Created ${str(args?.kind) ?? 'artifact'}`, name: str(args?.title) ?? str(obj(result)?.title) ?? 'an artifact', ...(id ? { open: { to: 'artifact', artifactId: id } } : {}) };
@@ -181,7 +192,7 @@ export function describeAction(tool: string, input: unknown, result: unknown, ti
     case 'ui_open':
       return uiOpenLine(input, titles);
     case 'oide_invoke':
-      return invokeLine(input, result);
+      return invokeLine(input, result, titles);
     case 'artifacts_create': {
       const id = str(obj(result)?.id);
       return { kind: 'action', verb: `Created ${str(i?.kind) ?? 'artifact'}`, name: str(i?.title) ?? 'an artifact', ...(id ? { open: { to: 'artifact', artifactId: id } } : {}) };

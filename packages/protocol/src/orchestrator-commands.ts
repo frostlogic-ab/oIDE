@@ -1,0 +1,226 @@
+import { z } from 'zod';
+import { Commands, type CommandName } from './ipc.js';
+import { CONFIRM_COMMANDS } from './orchestrator-approvals.js';
+
+/**
+ * Parity with the person (ADR 0059, wiki orchestrator.md › Every command): the orchestrator's `oide_commands` lists the
+ * IPC `Commands` registry (each command's JSDoc in ipc.ts is its description, its input schema as JSON Schema) and
+ * `oide_invoke` runs one through the same router the window uses. No allow-list: a new command reaches the
+ * orchestrator with its JSDoc. Only `ORCHESTRATOR_LEFT_OUT` is refused, and `CONFIRM_COMMANDS` waits for the countdown.
+ */
+
+/** `oide_commands`: no argument lists the areas and their command names; `area` and/or `search` list commands in full. */
+export const OideCommandsInput = z
+  .object({
+    /** Words that must all occur in a command's name or description ("move card", "merge"). */
+    search: z.string().trim().max(200).optional(),
+    /** One area: the part of a command name before its dot (`agents`, `artifacts`, `settings`, `git`, …). */
+    area: z.string().trim().max(60).optional(),
+  })
+  .strict();
+export type OideCommandsInput = z.infer<typeof OideCommandsInput>;
+
+/** `oide_invoke`: one command and its input, exactly as the window's `oide.invoke(command, input)`. */
+export const OideInvokeInput = z
+  .object({
+    command: z.string().trim().min(1).max(120),
+    input: z.unknown().optional(),
+  })
+  .strict();
+export type OideInvokeInput = z.infer<typeof OideInvokeInput>;
+
+/** Most commands one `oide_commands` call lists in full (with schemas); it says how many more matched. */
+export const OIDE_COMMANDS_LIMIT = 40;
+
+/**
+ * Commands the orchestrator is refused, each with the sentence it is told. Only commands that exist to show the
+ * window itself (a native picker the person clicks, the window reporting its own screens), the person's own answer
+ * to a countdown or sign-in (hard rule 2), and the person's own channel to the orchestrator. Everything else in
+ * `Commands` is available.
+ */
+export const ORCHESTRATOR_LEFT_OUT: Readonly<Record<string, string>> = {
+  'dialog.pickFolder': 'It only opens a folder picker for the person to click. Ask them to pick the folder in the window, or give a command that takes a path.',
+  'dialog.pickFile': 'It only opens a file picker for the person to click. Ask them to pick the file in the window.',
+  'dialog.pickFiles': 'It only opens a file picker for the person to click. Ask them to attach the files in the window.',
+  'dialog.pickArtifactFiles': 'It only opens a file picker for the person to click. Ask them to choose the files in New artifact › From files.',
+  'dialog.pickCli': "It only opens a file picker for the person to click. Ask them to choose the CLI in Settings, or set its path with settings.update.",
+  'files.openDialog': 'It only opens a file picker for the person to click. Show the file with ui_open, or read it with files.read.',
+  'web.dialogAnswer': "oIDE's own dialogs are the person's to answer.",
+  'telemetry.track': 'The window reports its own screen views; there is nothing for you to report.',
+  'app.reportError': "The window reports its own screens' errors; there is nothing for you to report.",
+  'cli.openSignIn': "Sign-in is the person's own, in the CLI's login flow. Show them Settings › Accounts with ui_open and ask them to sign in.",
+  'accounts.openSignIn': "Sign-in is the person's own, in the CLI's login flow. Show them Settings › Accounts with ui_open and ask them to sign in.",
+  'providers.openSignIn': "Sign-in is the person's own, in the CLI's login flow. Show them Settings › Agent CLIs with ui_open and ask them to sign in.",
+  'orchestrator.confirmAnswer': "The countdown's Cancel and Now are the person's alone.",
+  'orchestrator.send': 'That is how the person talks to you. Answer them in this conversation.',
+  'orchestrator.setRealtimeKey': 'The person types their own API key in Settings › Orchestrator; never handle a key.',
+};
+
+/**
+ * Commands left out only for some input: the call that just opens a native picker (no path given). With a path they
+ * run, under the command's own rules (a folder the person picked this session or one already open in oIDE).
+ */
+export const ORCHESTRATOR_LEFT_OUT_WHEN: Readonly<Record<string, { when: (input: Record<string, unknown>) => boolean; reason: string }>> = {
+  'projects.open': {
+    when: (i) => typeof i.path !== 'string' || !i.path.trim(),
+    reason: 'Without a path it only opens a folder picker for the person to click. It takes the path of a project already open in oIDE; for a new folder, ask the person to open it in the window (Open folder).',
+  },
+  'extensions.addFromFolder': {
+    when: (i) => typeof i.path !== 'string' || !i.path.trim(),
+    reason: 'Without a path it only opens a folder picker for the person to click. Ask them to add the extension in Settings › Extensions.',
+  },
+};
+
+/** The reason the orchestrator may not run `command` (with this input, when given), or undefined when it may. */
+export function orchestratorLeftOut(command: string, input?: unknown): string | undefined {
+  if (Object.hasOwn(ORCHESTRATOR_LEFT_OUT, command)) return ORCHESTRATOR_LEFT_OUT[command];
+  const rule = Object.hasOwn(ORCHESTRATOR_LEFT_OUT_WHEN, command) ? ORCHESTRATOR_LEFT_OUT_WHEN[command] : undefined;
+  if (!rule || input === undefined) return undefined;
+  return rule.when(input && typeof input === 'object' ? (input as Record<string, unknown>) : {}) ? rule.reason : undefined;
+}
+
+/** A command's area: the part of its name before the first dot (`artifacts.boardApply` → `artifacts`). */
+export function commandArea(name: string): string {
+  const dot = name.indexOf('.');
+  return dot < 0 ? name : name.slice(0, dot);
+}
+
+/**
+ * Each command's JSDoc in the source of ipc.ts (the `Commands` object): name → the comment as one line. A command
+ * with no JSDoc directly above it (line comments may sit between) is left out; a blank line ends a JSDoc's reach, and
+ * two blocks in a row are joined.
+ * Main passes the source it bundled (`ipc.ts?raw`); the protocol test checks every command has one.
+ */
+export function parseCommandDocs(source: string): Record<string, string> {
+  const lines = source.split(/\r?\n/);
+  const start = lines.findIndex((l) => l.startsWith('export const Commands = {'));
+  const out: Record<string, string> = {};
+  if (start < 0) return out;
+  let doc: string | undefined;
+  for (let i = start + 1; i < lines.length; i++) {
+    const line = lines[i]!;
+    if (line.startsWith('}')) break;
+    if (/^ {2}\/\*\*/.test(line)) {
+      const parts: string[] = [];
+      let j = i;
+      for (; j < lines.length; j++) {
+        parts.push(lines[j]!);
+        if (lines[j]!.includes('*/')) break;
+      }
+      i = j;
+      const text = parts
+        .join('\n')
+        .replace(/^\s*\/\*\*/, '')
+        .replace(/\*\/\s*$/, '')
+        .split('\n')
+        .map((l) => l.replace(/^\s*\*(?!\/) ?/, '').trim())
+        .join(' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+      // Two JSDoc blocks in a row both describe the command below them.
+      doc = doc ? `${doc} ${text}` : text;
+      continue;
+    }
+    const m = /^ {2}'([A-Za-z0-9.]+)':/.exec(line);
+    if (m) {
+      if (doc) out[m[1]!] = doc;
+      doc = undefined;
+      continue;
+    }
+    if (!line.trim()) doc = undefined;
+  }
+  return out;
+}
+
+/** A JSON Schema object (`z.toJSONSchema`). */
+export type JsonSchema = Record<string, unknown>;
+
+const schemas = new Map<string, JsonSchema>();
+
+/** The JSON Schema of a command's input (what the router parses), cached. An input that cannot be drawn is `{}`. */
+export function commandInputSchema(name: CommandName): JsonSchema {
+  const hit = schemas.get(name);
+  if (hit) return hit;
+  let schema: JsonSchema;
+  try {
+    const { $schema: _drop, ...rest } = z.toJSONSchema(Commands[name].input, { io: 'input', unrepresentable: 'any' }) as JsonSchema;
+    schema = rest;
+  } catch {
+    schema = {};
+  }
+  schemas.set(name, schema);
+  return schema;
+}
+
+/** One command as `oide_commands` lists it in full. */
+export interface ListedCommand {
+  name: string;
+  area: string;
+  description: string;
+  /** JSON Schema of `input` for `oide_invoke`. */
+  input: JsonSchema;
+  /** Runs only after the person's countdown: what the pill says (and when only some input needs it). */
+  countdown?: string;
+}
+
+/** What `oide_commands` answers. */
+export type CommandListing =
+  | { areas: Array<{ area: string; commands: string[] }>; note: string }
+  | { commands: ListedCommand[]; total: number; note?: string };
+
+/** Every command the orchestrator may run, in registry order. */
+export function orchestratorCommandNames(): CommandName[] {
+  return (Object.keys(Commands) as CommandName[]).filter((c) => !orchestratorLeftOut(c));
+}
+
+/**
+ * `oide_commands`: with neither `area` nor `search`, the areas and their command names (small); otherwise the
+ * matching commands with description, input schema and countdown, at most `OIDE_COMMANDS_LIMIT`. `docs` comes from
+ * `parseCommandDocs`.
+ */
+export function listOrchestratorCommands(input: OideCommandsInput, docs: Readonly<Record<string, string>>): CommandListing {
+  const names = orchestratorCommandNames();
+  const area = input.area?.toLowerCase().replace(/\.\*?$/, '');
+  const words = (input.search ?? '').toLowerCase().split(/\s+/).filter(Boolean);
+  if (!area && !words.length) {
+    const byArea = new Map<string, string[]>();
+    for (const n of names) {
+      const a = commandArea(n);
+      byArea.set(a, [...(byArea.get(a) ?? []), n]);
+    }
+    return {
+      areas: [...byArea].map(([a, commands]) => ({ area: a, commands })),
+      note: 'Call oide_commands again with area (e.g. "agents") or search (e.g. "move card") for descriptions and input schemas, then run one with oide_invoke.',
+    };
+  }
+  const matches = names.filter((n) => {
+    if (area && commandArea(n).toLowerCase() !== area) return false;
+    if (!words.length) return true;
+    const hay = `${n} ${docs[n] ?? ''}`.toLowerCase();
+    return words.every((w) => hay.includes(w));
+  });
+  // Names that hold the words first: "merge" finds git.mergeLocal before commands that only mention merging.
+  if (words.length) {
+    const inName = (n: string) => words.every((w) => n.toLowerCase().includes(w));
+    matches.sort((a, b) => Number(inName(b)) - Number(inName(a)));
+  }
+  const commands = matches.slice(0, OIDE_COMMANDS_LIMIT).map((n): ListedCommand => {
+    const rule = Object.hasOwn(CONFIRM_COMMANDS, n) ? CONFIRM_COMMANDS[n] : undefined;
+    return {
+      name: n,
+      area: commandArea(n),
+      description: Object.hasOwn(ORCHESTRATOR_LEFT_OUT_WHEN, n) ? `${docs[n] ?? ''} (For you: ${ORCHESTRATOR_LEFT_OUT_WHEN[n]!.reason})` : (docs[n] ?? ''),
+      input: commandInputSchema(n),
+      ...(rule ? { countdown: rule.when ? `${rule.label} (only for some input)` : rule.label } : {}),
+    };
+  });
+  if (!matches.length) {
+    const areas = [...new Set(names.map(commandArea))].join(', ');
+    return { commands: [], total: 0, note: area && !names.some((n) => commandArea(n).toLowerCase() === area) ? `No area is named "${input.area}". Areas: ${areas}.` : 'No command matches. Try fewer or other words, or list an area.' };
+  }
+  return {
+    commands,
+    total: matches.length,
+    ...(matches.length > commands.length ? { note: `${matches.length - commands.length} more matched: narrow the search or name an area.` } : {}),
+  };
+}
