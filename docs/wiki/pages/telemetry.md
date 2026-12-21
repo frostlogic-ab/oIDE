@@ -476,4 +476,4 @@ the network. No test uses the real network.
 - Review screen actions (Send feedback, Viewed) and Artifacts (create, give to an agent) are not
   instrumented yet; add catalogue events when there is a product question for them.
 - Interrupted agents (Resume after a restart or crash) could get an `agent_resumed { reason }` event.
-- The `orchestrator_*` events are in the catalogue (ADR 0059) but not emitted yet: the orchestrator service, its MCP tools and voice approvals cards send them.
+- The orchestrator service sends `orchestrator_started` (each new orchestrator agent, not a resume) and `orchestrator_turn` (each finished turn the person asked for; not its greeting or an interrupted turn). `orchestrator_invoke` and `orchestrator_confirmation` are in the catalogue (ADR 0059) but not emitted yet: its MCP tools and voice approvals cards send them.
