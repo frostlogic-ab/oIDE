@@ -202,6 +202,22 @@ function accountOf(accountId: string | undefined, strategy: ModelStrategy): { ac
   return accountId && !strategy.lead.model.startsWith('custom:') ? { accountId } : {};
 }
 
+/**
+ * The model strategy of an artifact conversation: the project's (its preset, subagents included), with
+ * the model the Agent panel picked replacing only its lead. One model (`single`) when:
+ * - the agent runs on another CLI (Codex, Antigravity): their launches refuse other strategies;
+ * - the lead is a custom model ("Your models"): its env points the CLI at another endpoint, where the
+ *   Claude subagent models would not resolve.
+ * A `routed` preset on a CLI without `--agents` is left to the launch, which warns and starts without the
+ * subagents, as it does for any agent started on that preset (main has no CLI features here; Spawn hides
+ * Routed for such a CLI with `availableStrategies`).
+ */
+export function artifactAgentStrategy(project: ModelStrategy, model: ModelSlot | undefined, provider?: AgentProvider): ModelStrategy {
+  if (!model) return project;
+  if ((provider && provider !== 'claude') || model.model.startsWith('custom:')) return { kind: 'single', lead: model };
+  return { ...project, lead: model };
+}
+
 export class ArtifactAgentService {
   constructor(private readonly d: ArtifactAgentDeps) {}
 
@@ -220,7 +236,7 @@ export class ArtifactAgentService {
     const context = this.startContext(meta, projectId, input.context ?? []);
     const defaults = await this.d.defaults(projectId, input.provider);
     const mode = input.mode ?? defaults.mode;
-    const strategy: ModelStrategy = input.model ? { kind: 'single', lead: input.model } : defaults.strategy;
+    const strategy = artifactAgentStrategy(defaults.strategy, input.model, input.provider);
     const other = input.provider && input.provider !== 'claude' ? input.provider : undefined;
     const [agent] = await this.d.spawn({
       ...(other ? { provider: other } : {}),

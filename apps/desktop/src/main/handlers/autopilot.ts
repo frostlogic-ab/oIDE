@@ -1,6 +1,7 @@
 import type { MainContext } from '../context.js';
 import { IpcError, type IpcRouter } from '../ipc/router.js';
 import { AutopilotError } from '../services/autopilot.js';
+import { autopilotRuns } from '../services/autopilot-runs.js';
 import type { Services } from '../services/index.js';
 
 const wrap = async <T>(p: Promise<T>): Promise<T> => {
@@ -21,4 +22,6 @@ export function registerAutopilotHandlers(router: IpcRouter, s: Services, _ctx: 
   router.register('autopilot.setEnabled', ({ boardId, enabled }) => wrap(s.autopilot.setEnabled(boardId, enabled)));
   router.register('autopilot.pause', ({ paused }) => wrap(s.autopilot.setPaused(paused)));
   router.register('autopilot.checkMain', ({ boardId }) => wrap(s.autopilot.checkMain(boardId)));
+  // Past runs on the line (autopilot.md › Past runs): read from the local store, titles to this window only.
+  router.register('autopilot.runs', (input) => autopilotRuns(s.store, input));
 }

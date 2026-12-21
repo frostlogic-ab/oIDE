@@ -12,7 +12,7 @@ import type { FlowEvent } from '@oide/store';
 const DAY_MS = 86_400_000;
 
 /** One agent's trail, read once. */
-interface Trail {
+export interface Trail {
   agentId: string;
   projectId: string;
   startedAt?: number;
@@ -49,6 +49,11 @@ interface Trail {
   asks: Array<{ at: number; ms: number }>;
   /** A gate end that needed a person (needs a person, or handed over) → the feedback or merge that answered it. */
   personWaits: Array<{ from: number; to: number }>;
+  /**
+   * A wait for a person nothing answered: cut by the discard or archive (`to`), or still open at the end of the trail.
+   * Only past runs on the Autopilot line read it (`stagesOf` with `until`); Usage › Flow's numbers never do.
+   */
+  personOpen?: { from: number; to?: number };
   boards: Set<string>;
 }
 
@@ -107,11 +112,13 @@ export function trails(events: readonly FlowEvent[]): Trail[] {
           }
           break;
         case 'discarded':
+          if (personAt !== undefined && t.mergedAt === undefined) t.personOpen ??= { from: personAt, to: e.at };
           t.discardedAt ??= e.at;
           readyAt = undefined;
           personAt = undefined;
           break;
         case 'archived':
+          if (personAt !== undefined && t.mergedAt === undefined) t.personOpen ??= { from: personAt, to: e.at };
           t.closedAt ??= e.at;
           readyAt = undefined;
           personAt = undefined;
@@ -146,9 +153,11 @@ export function trails(events: readonly FlowEvent[]): Trail[] {
           t.asks.push({ at: e.at, ms: e.value ?? 0 });
           break;
         case 'pr_opened':
+        case 'sent_back':
           break;
       }
     }
+    if (personAt !== undefined && t.mergedAt === undefined) t.personOpen ??= { from: personAt };
     out.push(t);
   }
   return out;
@@ -295,21 +304,34 @@ const STAGE_PRIORITY: readonly Exclude<FlowStage, 'working'>[] = ['landing', 'wa
  * Where one merged trail's lead time went: milliseconds per stage, adding up to its lead time (absent: none in it).
  * Every stage is a set of spans, cut to approval (or start) → merge; an instant two stages share counts once, for the
  * first of `STAGE_PRIORITY`. An agent merged before the newer events existed simply has more under `working`.
+ *
+ * With `until` (past runs on the Autopilot line, for a trail that did not merge): approval (or start) → `until` instead,
+ * its unanswered wait for a person counted up to then, and before the start running to then while it never
+ * started. Usage › Flow never passes it.
  */
-export function stagesOf(t: Trail): Partial<Record<FlowStage, number>> | undefined {
-  const lead = leadOf(t);
-  if (!lead) return undefined;
-  const to = t.mergedAt!;
-  const from = to - lead.ms;
+export function stagesOf(t: Trail, until?: number): Partial<Record<FlowStage, number>> | undefined {
+  let from: number;
+  let to: number;
+  if (until === undefined) {
+    const lead = leadOf(t);
+    if (!lead) return undefined;
+    to = t.mergedAt!;
+    from = to - lead.ms;
+  } else {
+    const start = t.approvedAt ?? t.startedAt;
+    if (start === undefined || start > until) return undefined;
+    from = start;
+    to = until;
+  }
   const timed = (list: ReadonlyArray<{ at: number; ms: number }>) => list.map((x) => [x.at - x.ms, x.at] as const);
   const firstVerified = t.gateEnds.find((g) => g.verified && g.at <= to)?.at;
   const spans: Record<Exclude<FlowStage, 'working'>, ReadonlyArray<readonly [number, number]>> = {
-    before_start: t.approvedAt !== undefined && t.startedAt !== undefined ? [[t.approvedAt, t.startedAt]] : [],
+    before_start: t.approvedAt !== undefined && (t.startedAt !== undefined || until !== undefined) ? [[t.approvedAt, t.startedAt ?? to]] : [],
     setup: timed(t.setups),
     slot_wait: timed(t.slotWaits),
     checks: timed(t.checked),
     review: timed(t.reviews),
-    waiting_for_you: [...timed(t.asks), ...t.personWaits.map((w) => [w.from, w.to] as const)],
+    waiting_for_you: [...timed(t.asks), ...t.personWaits.map((w) => [w.from, w.to] as const), ...(until !== undefined && t.personOpen ? [[t.personOpen.from, t.personOpen.to ?? to] as const] : [])],
     landing: firstVerified !== undefined ? [[firstVerified, to]] : [],
   };
   // Cut every span to the lead time; the cut points split it into pieces each held by one stage at most.
