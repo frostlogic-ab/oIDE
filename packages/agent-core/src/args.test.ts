@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { AgentSpec, CliInfo, GATES_TECHNIQUE_TEXT, Technique } from '@oide/protocol';
-import { allowListEnv, artifactContract, askRuleCovers, prContract, videoExportContract, buildLaunch, projectReadOnlyRules, editStaysInside, requestTargetsProtectedPath, customModelEnv, disallowedModelEnvKeys, filterExtraFlags, isAllowedModelEnvEntry, isAllowedModelEnvKey, LaunchError, shellSplit, type LaunchContext } from './args.js';
+import { allowListEnv, ARTIFACT_SUBAGENTS_CONTRACT, artifactContract, askRuleCovers, prContract, videoExportContract, buildLaunch, projectReadOnlyRules, editStaysInside, requestTargetsProtectedPath, customModelEnv, disallowedModelEnvKeys, filterExtraFlags, isAllowedModelEnvEntry, isAllowedModelEnvKey, LaunchError, shellSplit, type LaunchContext } from './args.js';
 import { linkSync, mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tempDir, testSettings } from '../test/helpers.js';
@@ -908,6 +908,55 @@ describe('artifact agent contract', () => {
   });
 });
 
+describe('artifact agents and subagents (the lead writes the artifact)', () => {
+  const strategies = {
+    single: { kind: 'single', lead: { model: 'opus' } },
+    'subagent-model': { kind: 'subagent-model', lead: { model: 'opus' }, subagents: { model: 'haiku' } },
+    routed: { kind: 'routed', lead: { model: 'opus' }, simple: { model: 'haiku' }, standard: { model: 'sonnet' }, complex: { model: 'opus' } },
+  } as const;
+  const prompt = (kind: string, strategy: AgentSpec['strategy'], patch: Partial<AgentSpec> = {}) =>
+    flagValue(buildLaunch(spec({ artifactId: 'art-1', workIn: 'artifact-folder', strategy, ...patch }), ctx({ branch: undefined, baseRef: undefined, resolveArtifact: (id) => ({ id, title: 'A', kind }) })).args, '--append-system-prompt')!;
+
+  for (const kind of ['design', 'doc', 'board']) {
+    for (const [name, strategy] of Object.entries(strategies)) {
+      it(`a ${kind}'s artifact agent on ${name} may hand research to subagents and writes the artifact itself`, () => {
+        const p = prompt(kind, strategy);
+        expect(p).toContain(ARTIFACT_SUBAGENTS_CONTRACT);
+        expect(p.split(ARTIFACT_SUBAGENTS_CONTRACT)).toHaveLength(2);
+        const routedLine = p.indexOf('- Delegate with the Agent tool by task size.');
+        if (name === 'routed') expect(routedLine).toBeGreaterThan(p.indexOf(ARTIFACT_SUBAGENTS_CONTRACT));
+        else expect(routedLine).toBe(-1);
+      });
+    }
+  }
+
+  it('says what subagents do and that only the lead writes, one call per step', () => {
+    expect(ARTIFACT_SUBAGENTS_CONTRACT).toMatch(/reading and research .*to subagents with the Agent tool; give each the artifact id and say what to return/);
+    expect(ARTIFACT_SUBAGENTS_CONTRACT).toMatch(/make the changes to your own artifact yourself, from what they report, in one write call per step/);
+    expect(ARTIFACT_SUBAGENTS_CONTRACT).toContain('mcp__oide__artifacts_write');
+    expect(ARTIFACT_SUBAGENTS_CONTRACT).toContain('mcp__oide__board_update');
+  });
+
+  it('is not in the video export, planning or reviewer contracts', () => {
+    const video = flagValue(buildLaunch(spec({ artifactId: 'art-d', workIn: 'artifact-folder', purpose: 'video-export', strategy: strategies.routed }), ctx({ branch: undefined, baseRef: undefined, resolveArtifact: (id) => ({ id, title: 'Login', kind: 'design' }) })).args, '--append-system-prompt')!;
+    expect(video).toContain('video export agent');
+    expect(video).not.toContain(ARTIFACT_SUBAGENTS_CONTRACT);
+    const toolsCli = CliInfo.parse({ ...cli, features: { ...cli.features, tools: true } });
+    const planner = buildLaunch(spec({ artifactId: 'board-1', workIn: 'artifact-folder', boardPlan: true, strategy: strategies.routed }), ctx({ cli: toolsCli, cwd: '/app/artifact-agents/agt-1', startAgents: false }));
+    expect(planner.appendSystemPrompt).toContain('planning agent');
+    expect(planner.appendSystemPrompt).not.toContain(ARTIFACT_SUBAGENTS_CONTRACT);
+    const reviewer = buildLaunch(spec({ reviewOf: 'agt-builder', mode: 'default', strategy: strategies.routed }), ctx({ cli: toolsCli }));
+    expect(reviewer.appendSystemPrompt).toContain('reviewer agent');
+    expect(reviewer.appendSystemPrompt).not.toContain(ARTIFACT_SUBAGENTS_CONTRACT);
+  });
+
+  it('is left out for a CLI without the Agent tool (agentTool: false)', () => {
+    const base = { agentName: 'A', agentId: 'agt-1', cwd: '/w', artifactId: 'art-1', routed: false, agentTool: false };
+    expect(artifactContract({ ...base, kind: 'doc' })).not.toContain(ARTIFACT_SUBAGENTS_CONTRACT);
+    expect(artifactContract({ ...base, kind: 'board' })).not.toContain(ARTIFACT_SUBAGENTS_CONTRACT);
+  });
+});
+
 describe('video export agent contract (ADR 0052)', () => {
   const videoSpec = () => spec({ artifactId: 'art-d', workIn: 'artifact-folder', purpose: 'video-export', title: 'Video of Login' });
   const design = { resolveArtifact: (id: string) => ({ id, title: 'Login', kind: 'design' }), branch: undefined, baseRef: undefined, projectPath: '/repos/web', projectName: 'Web', capturePages: true };
@@ -1055,6 +1104,16 @@ describe('buildLaunch for a board planning agent (Plan with an agent)', () => {
 
   it('never runs in Bypass', () => {
     expect(() => buildLaunch(planner({ mode: 'bypassPermissions' }), pctx({ settings: { ...testSettings(), claude: { ...testSettings().claude, allowBypass: true } } }))).toThrow(LaunchError);
+  });
+
+  it('a board triage agent (ADR 0057) never runs in Bypass, and is never offered the live switch to it', () => {
+    const bypassOn = { settings: { ...testSettings(), claude: { ...testSettings().claude, allowBypass: true } } };
+    const triage = (patch: Partial<AgentSpec> = {}) => planner({ boardPlan: undefined, boardTriage: true, title: 'Triage: Backlog', mode: 'default', ...patch });
+    expect(() => buildLaunch(triage({ mode: 'bypassPermissions' }), pctx(bypassOn))).toThrow(/triage agent never runs in Bypass/);
+    const cliWithAllow = CliInfo.parse({ ...cli, features: { ...cli.features, tools: true, 'allow-dangerously-skip-permissions': true } });
+    expect(buildLaunch(triage(), pctx({ ...bypassOn, cli: cliWithAllow })).args).not.toContain('--allow-dangerously-skip-permissions');
+    // An ordinary board agent with the same settings is offered it.
+    expect(buildLaunch(triage({ boardTriage: undefined }), pctx({ ...bypassOn, cli: cliWithAllow })).args).toContain('--allow-dangerously-skip-permissions');
   });
 
   it('is an ordinary board agent without the flag', () => {

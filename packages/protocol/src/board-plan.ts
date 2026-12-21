@@ -42,10 +42,11 @@ export const BoardPlanRefusal = z.enum(BOARD_PLAN_REFUSALS);
 export type BoardPlanRefusal = z.infer<typeof BoardPlanRefusal>;
 
 /**
- * Where Plan with an agent… was opened: the board header, the Agent panel's empty state, or a design's
- * Plan the build… (screen-artifacts.md › Plan the build) (telemetry `board_plan_started`).
+ * Where Plan with an agent… was opened: the board header, the Agent panel's empty state, a design's
+ * Plan the build… (screen-artifacts.md › Plan the build), or a research record's hand-over to cards
+ * (`research`, ADR 0056) (telemetry `board_plan_started`).
  */
-export const BoardPlanSource = z.enum(['header', 'agent_panel', 'design']);
+export const BoardPlanSource = z.enum(['header', 'agent_panel', 'design', 'research']);
 export type BoardPlanSource = z.infer<typeof BoardPlanSource>;
 
 /**

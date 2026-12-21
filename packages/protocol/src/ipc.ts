@@ -12,8 +12,10 @@ import { ARTIFACT_FOLDER_LIMITS, ArtifactFiledVia, ArtifactFolder, ArtifactFolde
 import { BOARD_LIMITS, BoardOps, KanbanBoard } from './board.js';
 import { BOARD_PLAN_LIMITS, BoardPlanDesignSince, BoardPlanSource, DesignPlanned } from './board-plan.js';
 import { CARD_IMAGE_LIMITS, CardImageUpload } from './board-images.js';
+import { RESEARCH_LIMITS, ResearchDepth, ResearchSource } from './research.js';
 import { DesignShot, EVIDENCE_LIMITS, EvidenceId, EvidenceImage, ReviewDesign } from './evidence.js';
 import { AutopilotStatus, MainCheckOutcome } from './autopilot.js';
+import { AutopilotRuns } from './autopilot-runs.js';
 import { ReadyWorktrees } from './ready-worktrees.js';
 import { LocalLandingStatus, LocalMergeId } from './local-landing.js';
 import { ScheduleSaveInput, ScheduleView } from './schedules.js';
@@ -1047,11 +1049,23 @@ export const Commands = {
    * never in board.json. Cards without an approval are left out; `changed` means the title, body or
    * blockers changed after the approval (it no longer holds until the person approves again). `by: 'setting'`:
    * oIDE's own fixer card for a failing main, approved by the person's Fix main on its own setting, not by a
-   * move (ADR 0037 amendment 2026-12-07); unset means a person.
+   * move (ADR 0037 amendment 2026-12-07); unset means a person. `triage` (ADR 0057): Autopilot triage of the
+   * approval: when it last edited the card or decided, its verdict (unset while pending), its note (plain text,
+   * from the agent) and the board version that shows the card as the person approved it.
    */
   'artifacts.boardApprovals': cmd(
     z.object({ id: Id }),
-    z.object({ cards: z.record(z.string(), z.object({ at: z.number(), state: z.enum(['approved', 'changed']), by: z.enum(['person', 'setting']).optional() })) }),
+    z.object({
+      cards: z.record(
+        z.string(),
+        z.object({
+          at: z.number(),
+          state: z.enum(['approved', 'changed']),
+          by: z.enum(['person', 'setting']).optional(),
+          triage: z.object({ at: z.number(), verdict: z.enum(['ready', 'needs_person']).optional(), note: z.string().max(500).optional(), approvedVersion: z.number().int().nonnegative() }).optional(),
+        }),
+      ),
+    }),
   ),
   /**
    * The Approve button: the user approves a card in the queue column as it is now (refused unless the
@@ -1081,6 +1095,13 @@ export const Commands = {
    * Then Autopilot evaluates. The user's path only.
    */
   'autopilot.checkMain': cmd(z.object({ boardId: Id }), z.object({ status: AutopilotStatus, outcome: MainCheckOutcome })),
+  /**
+   * Past runs on the Autopilot line (autopilot.md › Past runs) over `range` (local calendar days, as Usage): per stage
+   * how many runs reached it and how long they stayed, how often each edge was taken, and the runs newest first
+   * with their steps. `startedBy`: `autopilot` (default) only Autopilot's agents; `any` adds schedule and
+   * hand-started branch agents. Local only: the user's path; no MCP tool, extension API or telemetry reaches it.
+   */
+  'autopilot.runs': cmd(z.object({ range: UsageRange, projectId: Id.optional(), startedBy: z.enum(['autopilot', 'any']).optional() }), AutopilotRuns),
   /**
    * Local landing (ADR 0038 amendment 2026-12-02): per project with "Merge Verified work into main on this
    * machine" on, what the merge queue works on, who waits, and why it holds; and the global Pause.
@@ -1352,6 +1373,37 @@ export const Commands = {
    * `artifacts.planBoard` starts with the design in its context.
    */
   'artifacts.designPlanned': cmd(z.object({ id: Id }), DesignPlanned.nullable()),
+  /**
+   * Research (ADR 0056, wiki research.md): creates a research record (a doc marked `ArtifactMeta.research`,
+   * version 1 `researchSkeleton(question)`, titled `title` or `researchTitle(question)`) in `location` and
+   * `folderId`, and starts its research agent (`AgentSpec.purpose: 'research'`, Claude Code only, in `mode`
+   * or the project's default capped at Auto, never Bypass) with `researchBrief` as its first message.
+   * It reads the project `projectId` read-only, the web through the user's own CLI and subagents' reports,
+   * and writes only its record. `from`: the artifact the research was started on (a board, for example).
+   * `context`: artifacts, files of the project and links (at most `RESEARCH_LIMITS.context`); main checks
+   * each as for `artifacts.planBoard`. `attachments`: as for `artifacts.startAgent`. `depth`: `thorough`
+   * (the default) or `quick`. `source`: where it was started, for telemetry only. The agent is one of the
+   * record's conversations and takes no Max running slot (ADR 0017 amendment 2026-12-07).
+   */
+  'artifacts.startResearch': cmd(
+    z
+      .object({
+        projectId: Id,
+        question: z.string().trim().min(1).max(RESEARCH_LIMITS.question),
+        title: z.string().trim().min(1).max(200).optional(),
+        location: z.enum(['repo', 'app-data']).default('app-data'),
+        folderId: Id.optional(),
+        from: Id.optional(),
+        context: z.array(ContextChip).max(RESEARCH_LIMITS.context, `At most ${RESEARCH_LIMITS.context} artifacts, files or links`).default([]),
+        attachments: MessageAttachments.optional(),
+        mode: PermissionMode.exclude(['bypassPermissions'], 'A research agent reads web pages: it never runs in Bypass.').optional(),
+        model: ModelSlot.optional(),
+        depth: ResearchDepth.default('thorough'),
+        source: ResearchSource,
+      })
+      .strict(),
+    z.object({ meta: ArtifactMeta, agent: AgentSummary }),
+  ),
   /**
    * A repo artifact's folder in its project's git checkout: whether it can be committed and how many
    * uncommitted files it has. App-data artifacts are never in a repository (`committable: false`).

@@ -220,3 +220,17 @@ describe('video export agents (ADR 0052)', () => {
     expect(r.error?.issues[0]).toMatchObject({ path: ['purpose'], message: expect.stringMatching(/Export video/) });
   });
 });
+
+describe('research agents (ADR 0056)', () => {
+  it('take no Max running slot and are one of their record’s conversations', () => {
+    expect(takesRunningSlot({ workIn: 'artifact-folder', purpose: 'research' })).toBe(false);
+    expect(isArtifactConversation({ artifactId: 'art-1', purpose: 'research' })).toBe(true);
+    const spec = AgentSpec.parse({ projectId: 'p1', title: 'Research: SSO', goal: 'Study it', workIn: 'artifact-folder', artifactId: 'art-1', purpose: 'research', strategy: { kind: 'single', lead: { model: 'sonnet' } } });
+    expect(takesRunningSlot(spec)).toBe(false);
+    expect(AgentSummary.parse({ ...base, workIn: 'artifact-folder', artifactId: 'art-1', purpose: 'research' }).purpose).toBe('research');
+  });
+
+  it('artifacts.startAgent refuses the research purpose (only artifacts.startResearch starts one)', () => {
+    expect(Commands['artifacts.startAgent'].input.safeParse({ id: 'art-1', text: 'Research it', purpose: 'research' }).success).toBe(false);
+  });
+});

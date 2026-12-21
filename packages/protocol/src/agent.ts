@@ -59,7 +59,8 @@ export function providerOf(x: { provider?: AgentProvider | undefined } | undefin
 /**
  * Whether an agent takes a Settings › Agents › Max running slot. Artifact agents (`workIn: 'artifact-folder'`)
  * do not (ADR 0017 §1): a chat in a scratch folder is not a builder's load, so it neither waits for a slot
- * nor holds one back from a builder, Autopilot or a schedule.
+ * nor holds one back from a builder, Autopilot or a schedule. A research agent (`purpose: 'research'`,
+ * ADR 0056) is one of those conversations and takes no slot either.
  */
 export function takesRunningSlot(x: { workIn?: string | undefined; purpose?: string | undefined } | undefined): boolean {
   // A video export (ADR 0052) renders for minutes in a headless browser: a builder's load, so it waits for a slot.
@@ -72,13 +73,18 @@ export function takesRunningSlot(x: { workIn?: string | undefined; purpose?: str
  * `artifactId` in its scratch folder. It reads the design and never writes it; every render is a take
  * handed back with `video_export_finish`. Set by main only (the video export service); refused from Spawn
  * and from `artifacts.startAgent`.
+ * `research` (ADR 0056, wiki research.md): the artifact agent of a research record (a doc marked
+ * `ArtifactMeta.research`). It reads the project read-only, the web and its subagents' reports, and writes
+ * only its record: no cards, no other artifact, no agents. Set by main only (`artifacts.startResearch`),
+ * Claude Code only, never in Bypass; refused from Spawn and from `artifacts.startAgent`.
  */
-export const AgentPurpose = z.enum(['video-export']);
+export const AgentPurpose = z.enum(['video-export', 'research']);
 export type AgentPurpose = z.infer<typeof AgentPurpose>;
 
 /**
  * Whether an agent is one of its artifact's design conversations (the Agent panel's tabs, counted toward
- * `MAX_LIVE_ARTIFACT_CONVERSATIONS`). A video export session is a Wall session, not a conversation.
+ * `MAX_LIVE_ARTIFACT_CONVERSATIONS`). A video export session is a Wall session, not a conversation; a
+ * research agent (`purpose: 'research'`, ADR 0056) is one of its record's conversations.
  */
 export function isArtifactConversation(x: { artifactId?: string | undefined; purpose?: string | undefined }): boolean {
   return x.artifactId !== undefined && x.purpose !== 'video-export';
@@ -263,8 +269,9 @@ export const AgentSpec = z.object({
    */
   artifactId: Id.optional(),
   /**
-   * What the agent is for (`AgentPurpose`): `video-export` only with `workIn: 'artifact-folder'` and
-   * `artifactId`, Claude Code only. Set by main only (the video export service); refused from Spawn.
+   * What the agent is for (`AgentPurpose`): `video-export` or `research`, only with `workIn: 'artifact-folder'`
+   * and `artifactId`, Claude Code only. Set by main only (the video export service, `artifacts.startResearch`);
+   * refused from Spawn.
    */
   purpose: AgentPurpose.optional(),
   /**
@@ -274,6 +281,13 @@ export const AgentSpec = z.object({
    * main only (`artifacts.planBoard`); refused from Spawn. Claude Code only.
    */
   boardPlan: z.literal(true).optional(),
+  /**
+   * A board's triage agent (ADR 0057): the artifact agent of the board `artifactId` that triages the
+   * approved cards of its round before Autopilot starts them; its edits of those cards keep their
+   * approval. Read-only on the project, never Bypass. Set by main only; refused from Spawn, agents and
+   * extensions. Claude Code only.
+   */
+  boardTriage: z.literal(true).optional(),
   /**
    * Started by another agent through `mcp__oide__agents_start` (ADR 0027): that agent's id. Set by
    * main only (refused from Spawn). An agent started by an agent cannot start agents itself.
@@ -1604,6 +1618,8 @@ export const AgentSummary = z.object({
   videoExport: VideoExportState.optional(),
   /** A board's planning agent (from its spec): it only adds cards to the board `artifactId`. */
   boardPlan: z.literal(true).optional(),
+  /** A board's triage agent (from its spec, ADR 0057): it triages approved cards of the board `artifactId`. */
+  boardTriage: z.literal(true).optional(),
   /** The agent that started this one through `mcp__oide__agents_start` (from its spec, ADR 0027). */
   startedBy: Id.optional(),
   /** Started by Autopilot for a board card (from its spec, ADR 0039). */
