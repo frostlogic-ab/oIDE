@@ -1004,6 +1004,9 @@ export class Supervisor {
       this.deps.broker.answer(req.requestId, { requestId: req.requestId, behavior: 'allow', always: false });
       return;
     }
+    // The orchestrator belongs to no project (ADR 0059): "Always" would write to its home project's rules, which its
+    // launch never reads. Dropped only here, after `alwaysAllows` applied the person's own rules in Settings.
+    if (rec.spec.kind === 'orchestrator') delete request.suggestedRule;
     const first = rec.pendingPermissions.size === 0;
     rec.pendingPermissions.set(request.requestId, request);
     if (first) this.emitDraft(rec, { type: 'permission-request', request });

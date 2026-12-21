@@ -550,7 +550,8 @@ not offered `agents_start` (`AgentStarterService.canStart`, and the launch defau
   Its system prompt is `orchestratorPrompt(settings)` (`orchestratorContract` with Settings › Orchestrator's
   presentation and countdown) in `buildLaunch`, `acp/launch.ts` and `codex/launch.ts`, with no techniques.
 - **Attention**: main's badge and notifications count it only while it waits on a permission prompt; the renderer
-  keeps it off the Wall (`onWall`) but lists those prompts in Needs you (`orchestratorPrompts`).
+  keeps it off the Wall (`onWall`) and shows those prompts in its panel. They carry no `suggestedRule` (it belongs to
+  no project): `onPermissionRequest` drops it after `alwaysAllows` applied the person's own rules.
 
 ## Reviewer agents
 

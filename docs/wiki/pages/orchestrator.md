@@ -47,8 +47,12 @@ no slot, launch, attention): [agent-supervisor](agent-supervisor.md#the-orchestr
   permission prompt, `error`; drive mode's state is its own `drive` event, below), `activity` per tool call of the main thread
   (`toolLine`: the tool name without its MCP prefix, plus the registered command of an `oide_invoke`; never input),
   and `reply` per assistant text (`speak` when a cloud voice mode is on, or speak replies with a voice picked).
-- **Its own permission prompts** use the normal prompt UI: the renderer lists them in Needs you, and they notify like
-  any agent's. The person answers them; `prompts_list` leaves them out, so it never approves itself. Nothing else about it notifies or counts on the badge.
+- **Its own permission prompts** show in its panel only ([below](#the-top-bar-button)), as it has no tile: Allow once
+  and Deny, or an AskUserQuestion's form. No Always: it belongs to no project, so the supervisor drops `suggestedRule`
+  from the prompt after its own rule check (`onPermissionRequest`), and the allow rules in Settings › Permissions still
+  apply. While the panel is closed they notify: a toast on every screen, the Wall included, with **Open**, and a desktop
+  notification; both open the panel (main sends `orchestrator.event { kind: 'open-panel' }` to the window used last).
+  The person answers them; `prompts_list` leaves them out, so it never approves itself. Nothing else about it notifies or counts on the badge.
 - **Handlers** `main/handlers/orchestrator.ts`: `start`, `stop`, `status`, `send` on the service, `confirmAnswer` on the countdowns; every command
   answers `unavailable` in web mode (validated input first).
 
@@ -439,7 +443,7 @@ commit. Tick each line; note the CLI version (`claude --version`) and any line t
    in one or two short sentences and asks exactly one question, then waits.
 3. Answer it. Within a minute: a design titled for the bike shop appears under Artifacts, the window moves to it
    (drive mode), and its Agent panel shows a first message from you with the brief, including your answer. If the
-   orchestrator's own CLI asks before creating the design or starting its agent, allow it in Needs you: that is its
+   orchestrator's own CLI asks before creating the design or starting its agent, allow it in its panel: that is its
    permission mode, not a failure.
 4. The design agent works on the page (the preview changes). When it needs a permission, the orchestrator says so in
    one sentence and asks whether to allow it. Say yes: the countdown pill shows under the top bar with the line and a
@@ -691,6 +695,10 @@ Running counts (`onWall` in `stores/agents.ts`). It is reached only here and in 
   unanswered shows "The permission request expired before it was answered: Open Landing page" in place of its line, so it
   does not also read as a failure. With no agent yet (off), the
   transcript is that of the newest orchestrator agent, if any.
+- **Its own permission prompt** or question, while one waits, sits between the transcript and the text box: Focus's
+  `PermissionPrompt` with `shortcuts={false}` (beside the Wall, the Allow and Deny keys answer the focused tile) and
+  `always={false}`. A second prompt shows once the first is answered. The panel being open or pinned is what
+  `promptOnScreen` asks for its toast (`agentPromptOnScreen` in `lib/boot.ts`); opening the panel drops that toast.
 - **The text box** sends with `orchestrator.send { source: 'text' }`; when it is off, the first message starts it.
 - **Stop** (and Esc twice within a second, `ESC_TWICE_MS`, in the panel or anywhere in the window) sends
   `orchestrator.interrupt` while a turn runs or it speaks: [voice out](voice-out.md#stopping) stops speaking and main
@@ -701,10 +709,12 @@ Running counts (`onWall` in `stores/agents.ts`). It is reached only here and in 
   screen, and left of the panel while that is open or pinned (`PILL_RIGHT`).
 
 Tests: `components/frame/OrchestratorButton.test.tsx` (in the header on every screen, each look, click and hold, pin,
-typing when off starts it, action lines link, Stop and Esc twice), `components/orchestrator/transcript.test.ts`, and
+typing when off starts it, action lines link, Stop and Esc twice), `components/orchestrator/OrchestratorPanel.test.tsx`
+(waiting words, its own prompts), `lib/boot.test.ts` (the prompt's toast and Open),
+`components/orchestrator/transcript.test.ts`, and
 `screens/Wall/Wall.test.tsx` (the orchestrator is not listed nor counted under Running). Telemetry:
 `orchestrator_panel`. In `pnpm dev:web`, `?orchestrator=idle|working|confirm` seeds its agent and transcript
-(`lib/mock/orchestrator.ts`) and `&panel=open|pinned` opens the panel.
+(`confirm` with a pending prompt; `lib/mock/orchestrator.ts`) and `&panel=open|pinned` opens the panel.
 
 ## What it is
 
@@ -769,7 +779,7 @@ typing when off starts it, action lines link, Stop and Esc twice), `components/o
 | `orchestrator.setRealtimeKey` | `{ provider: 'openai-realtime' \| 'gemini-live', key: string \| null }` (strict) → `OrchestratorStatus` |
 | `orchestrator.confirmAnswer` | `{ id, action: 'cancel' \| 'now' }` (strict; the exact running countdown, else `not_found`) → ok |
 | `orchestrator.drive` | `{ action: 'pause' \| 'resume' \| 'stop' }` (strict; the person's controls over a drive) → ok |
-| `orchestrator.event` (push) | `status`, `reply { text, speak }`, `activity { text }` (one tool call, at most 200 characters), `confirm { id, for, label, seconds }`, `confirm-ended { id, outcome }`, `drive { state: off \| driving \| paused }`, `highlight { highlight, ms }` |
+| `orchestrator.event` (push) | `status`, `reply { text, speak }`, `activity { text }` (one tool call, at most 200 characters), `confirm { id, for, label, seconds }`, `confirm-ended { id, outcome }`, `drive { state: off \| driving \| paused }`, `highlight { highlight, ms }`, `open-panel` (its desktop notification was clicked) |
 
 ### Telemetry
 

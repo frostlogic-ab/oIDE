@@ -149,6 +149,8 @@ export interface ToastView {
   projectId?: string;
   /** Set for an artifact agent: its prompt shows only in that artifact's Agent panel, never on the Wall. */
   artifactId?: string;
+  /** Set for the orchestrator only (ADR 0059): whether its panel is open or pinned, the one place its prompt shows. */
+  orchestratorPanel?: boolean;
 }
 
 /**
@@ -162,9 +164,11 @@ export function artifactReportOnScreen(artifactId: string | undefined, v: Pick<T
 /**
  * True when the agent's permission prompt is already on screen: its tile on the Wall (in scope) or
  * its own Focus view. A toast would only repeat it, and at small sizes it covered the tile's buttons.
- * An artifact agent's prompt is in its artifact's Agent panel only (it has no tile).
+ * An artifact agent's prompt is in its artifact's Agent panel only (it has no tile), and the orchestrator's in its
+ * own panel only, whatever the screen.
  */
 export function promptOnScreen(agentId: string, v: ToastView): boolean {
+  if (v.orchestratorPanel !== undefined) return v.orchestratorPanel;
   if (v.route.screen === 'focus') return v.route.params?.agentId === agentId;
   if (v.artifactId !== undefined) return artifactReportOnScreen(v.artifactId, v);
   if (v.route.screen === 'wall') return v.scope === 'all' || (v.projectId !== undefined && v.scope === v.projectId);
@@ -176,7 +180,8 @@ export function promptOnScreen(agentId: string, v: ToastView): boolean {
  * replaces it); none while that prompt is already on screen (`onScreen`), and no ready-for-review or
  * question toast while the turn it announces is on screen (`reviewOnScreen`: an artifact agent's own
  * open view, whose Agent panel shows it). `openFor` gives an agent's toasts an Open action: an
- * artifact agent has no tile on the Wall, so Open is the way to its artifact's Agent panel.
+ * artifact agent has no tile on the Wall, so Open is the way to its artifact's Agent panel (the
+ * orchestrator's to its own panel).
  */
 export function connectNotifications(
   onScreen: (agentId: string) => boolean = () => false,
@@ -213,6 +218,12 @@ async function revertLocalMerge(mergeId: string): Promise<void> {
   } catch (err) {
     toast(`Could not revert the merge: ${(err as Error).message}`, 'warning');
   }
+}
+
+/** Drop an agent's needs-permission toast: its prompt just came on screen (the orchestrator's panel opened). */
+export function dismissPromptToasts(agentId: string): void {
+  const { toasts, dismissToast } = useUi.getState();
+  for (const t of toasts) if (t.kind === 'needs-permission' && t.agentId === agentId) dismissToast(t.id);
 }
 
 /** The part of an agent summary that decides whether its toasts still apply. */
