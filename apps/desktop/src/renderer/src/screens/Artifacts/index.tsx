@@ -67,6 +67,7 @@ import {
   type Selection,
 } from './selection';
 import { PlanBuildSection, usePlanBuild } from './PlanBuild';
+import { ResearchHandoffSection, useResearchHandoff } from './Research/handoff';
 import { useArtifactsView } from './viewStore';
 import { OnceTip } from '../../components/OnceTip';
 import {
@@ -1325,6 +1326,7 @@ function DetailContent({ detail, projectName, agentTitle, agentStatus, onOpen, o
   const { meta, versions } = detail;
   const retrieval = useRetrieval(meta, onMeta);
   const planBuild = usePlanBuild(meta);
+  const handoff = useResearchHandoff(meta);
 
   const users = agentsUsing(detail.uses);
   // Open in claude.ai or Open in Figma (ADR 0047), for a link main lets the system browser open.
@@ -1452,6 +1454,7 @@ function DetailContent({ detail, projectName, agentTitle, agentStatus, onOpen, o
         )}
       </div>
       {!noFiles && !meta.brokenImport && <PlanBuildSection plan={planBuild} />}
+      {!noFiles && !meta.brokenImport && <ResearchHandoffSection handoff={handoff} />}
       {meta.importedFrom && !noFiles && !meta.brokenImport && (
         <span className="text-[11.5px] text-ink-3 -mt-1.5">
           {retrievedAt ? `Retrieved ${relativeTime(retrievedAt)}. ` : ''}
