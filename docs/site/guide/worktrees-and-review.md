@@ -10,7 +10,7 @@ keep working in main while several agents work in parallel.
 | --- | --- |
 | New worktree from main (default) | The default branch (`origin/HEAD`, else `main`, `master`, ...) |
 | New worktree from the current branch | Whatever your main checkout has checked out |
-| Project folder directly | No worktree: the agent works in your checkout. Only one agent at a time, and never in Bypass mode. |
+| Project folder directly | No worktree: the agent works in your checkout. Only one agent at a time. Bypass is allowed here when Settings > Allow Bypass is on, and then the agent edits your checkout without asking. |
 
 Worktrees live in oIDE's app data folder (`<app-data>/worktrees/<project>`) or, if you prefer, next
 to the repo (`<repo>.worktrees`), set in **Settings > Agents**. git runs with prompts turned off, so

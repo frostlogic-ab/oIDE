@@ -96,8 +96,8 @@ oIDE can also run Codex agents (OpenAI's `codex`) and Antigravity agents (Google
 CLI and your own plan. Open **Settings > Codex** (or **Settings > Antigravity**): the status card shows whether
 oIDE found the CLI and whether it is signed in. **Sign in** opens a terminal running your own `codex login` (or
 `agy`); oIDE never sees the credentials. Once a CLI is found, Spawn shows an **Agent CLI** picker. Codex and
-Antigravity agents always work in their own worktree, ask before commands through oIDE's usual prompts, and Max
-running applies to each sign-in on its own.
+Antigravity agents always work in their own worktree, ask before commands through oIDE's usual prompts, and count toward
+the same Max running: one limit for the whole computer, across every account and CLI.
 
 ## Open your first project
 
