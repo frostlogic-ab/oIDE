@@ -258,6 +258,20 @@ export function ownArtifactWrite(rec: { spec: Pick<AgentSpec, 'artifactId' | 'pu
   return input.id === id;
 }
 
+/** The web read tools a research agent uses (ADR 0056). */
+const RESEARCH_WEB_TOOLS: ReadonlySet<string> = new Set(['WebSearch', 'WebFetch']);
+/** Modes in which a research agent's web reads go without a prompt. Never Bypass: it never runs in it. */
+const RESEARCH_WEB_MODES: ReadonlySet<PermissionMode> = new Set(['acceptEdits', 'auto']);
+
+/**
+ * True for a research agent's WebSearch or WebFetch ask (its own or a subagent's) while its mode is Edit
+ * automatically or Auto (research.md › Launch): reading the web is its job. Manual and Plan still ask.
+ * Nothing goes into --allowedTools, so a switch to Manual asks again from the next call.
+ */
+export function researchWebRead(rec: { spec: Pick<AgentSpec, 'artifactId' | 'purpose'>; reducer: { summary: Pick<AgentSummary, 'mode'> } }, req: Pick<PermissionRequest, 'toolName'>): boolean {
+  return rec.spec.purpose === 'research' && !!rec.spec.artifactId && RESEARCH_WEB_TOOLS.has(req.toolName) && RESEARCH_WEB_MODES.has(rec.reducer.summary.mode);
+}
+
 export class Supervisor {
   private readonly agents = new Map<string, AgentRecord>();
   private readonly queue: QueueEntry[] = [];
@@ -377,6 +391,13 @@ export class Supervisor {
     // A video export session (ADR 0052) works in a scratch folder on one design, as one Claude Code agent.
     if (spec.purpose === 'video-export' && (!spec.artifactId || spec.workIn !== 'artifact-folder' || spec.boardPlan || spec.reviewOf !== undefined || n > 1 || provider !== 'claude')) {
       throw new LaunchError("A video export agent is one Claude Code agent in its design's scratch folder.");
+    }
+    // A research agent (ADR 0056) is the artifact agent of one research record: one Claude Code agent, never Bypass.
+    if (spec.purpose === 'research') {
+      if (!spec.artifactId || spec.workIn !== 'artifact-folder' || spec.boardPlan || spec.boardTriage || spec.reviewOf !== undefined || n > 1 || provider !== 'claude') {
+        throw new LaunchError("A research agent is one Claude Code agent in its research record's scratch folder.");
+      }
+      if (spec.mode === 'bypassPermissions') throw new LaunchError('A research agent never runs in Bypass.');
     }
     if (spec.mode === 'bypassPermissions') {
       if (!bypassSetting(settings, spec)) throw new LaunchError('Bypass mode is off in Settings');
@@ -967,7 +988,7 @@ export class Supervisor {
       this.deps.broker.answer(req.requestId, { requestId: req.requestId, behavior: 'deny', message: 'A deny rule of this project or of Settings › Permissions blocks this tool call.' });
       return;
     }
-    if (this.alwaysAllows(rec, request) || ownArtifactWrite(rec, request)) {
+    if (this.alwaysAllows(rec, request) || ownArtifactWrite(rec, request) || researchWebRead(rec, request)) {
       this.deps.broker.answer(req.requestId, { requestId: req.requestId, behavior: 'allow', always: false });
       return;
     }
@@ -1270,6 +1291,7 @@ export class Supervisor {
     if (rec.spec.reviewOf !== undefined && providerOf(rec.spec) !== 'claude') throw new LaunchError(`This ${AGENT_PROVIDER_LABELS[providerOf(rec.spec)]} reviewer stays in Plan mode.`);
     if (rec.spec.boardPlan && mode === 'bypassPermissions') throw new LaunchError('A planning agent never runs in Bypass.');
     if (rec.spec.boardTriage && mode === 'bypassPermissions') throw new LaunchError('A triage agent never runs in Bypass.');
+    if (rec.spec.purpose === 'research' && mode === 'bypassPermissions') throw new LaunchError('A research agent never runs in Bypass.');
     if (mode === 'bypassPermissions' && !bypassSetting(settings, rec.spec)) {
       throw new LaunchError('Bypass mode is not allowed for this agent');
     }

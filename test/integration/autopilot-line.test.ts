@@ -343,7 +343,9 @@ describe('the Autopilot line, end to end (main services, fake-claude, fake gh)',
     // Waits timed in memory (`slot_wait`, `review_done`, `asked`) are written only from one second up, so how many
     // there are depends on the machine: checked apart, below.
     const timed = new Set(['slot_wait', 'review_done', 'asked']);
-    expect(trail.filter((e) => !timed.has(e.kind)).map((e) => e.kind).sort()).toEqual(['card_approved', 'card_started', 'checks_done', 'checks_done', 'checks_done', 'gate_verified', 'merged', 'pr_opened', 'started', 'submitted', 'submitted', 'submitted'].sort());
+    expect(trail.filter((e) => !timed.has(e.kind)).map((e) => e.kind).sort()).toEqual(['card_approved', 'card_started', 'checks_done', 'checks_done', 'checks_done', 'gate_verified', 'merged', 'pr_opened', 'sent_back', 'sent_back', 'started', 'submitted', 'submitted', 'submitted'].sort());
+    // One `sent_back` per delivered send-back, saying which step sent it: the checks (0), then the reviewer (1).
+    expect(trail.filter((e) => e.kind === 'sent_back').map((e) => e.value)).toEqual([0, 1]);
     // At most one `review_done` per review the gate asked for (its two reviews), each a second or more.
     const reviews = trail.filter((e) => e.kind === 'review_done');
     expect(reviews.length).toBeLessThanOrEqual(2);
