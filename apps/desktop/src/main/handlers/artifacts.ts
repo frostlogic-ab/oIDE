@@ -188,9 +188,10 @@ export function registerArtifactHandlers(router: IpcRouter, s: Services, ctx: Ma
     if (metaOf(id).kind !== 'board') throw new IpcError('Only kanban boards have a flow line.', 'invalid_input');
     return boardFlow(s.store, id);
   });
-  router.register('artifacts.boardApprove', async ({ id, cardId, seen }) => {
+  router.register('artifacts.boardApprove', async ({ id, cardId, seen, ready }) => {
     if (metaOf(id).kind !== 'board') throw new IpcError('Only kanban boards have card approvals.', 'invalid_input');
-    const record = await wrap(a.approveBoardCard(id, cardId, seen));
+    // `ready`: Approve as it is (ADR 0057), the person's own verdict on a card triage sent back to them.
+    const record = await wrap(a.approveBoardCard(id, cardId, seen, ready ? { ready: true } : {}));
     return { at: record.approvedAt };
   });
   router.register('artifacts.restore', ({ id, version, baseVersion }) => wrap(a.restore(id, version, { author: 'user', ...(baseVersion !== undefined ? { baseVersion } : {}) })));

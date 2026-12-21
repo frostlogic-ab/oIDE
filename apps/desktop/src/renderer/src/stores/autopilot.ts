@@ -19,6 +19,10 @@ interface AutopilotState {
   checkingMain: Record<string, true>;
   /** Check main again for a board's project (the hold on main): says what the checks said in a toast. */
   checkMain(boardId: string): Promise<void>;
+  /** Boards whose Triage again is on its way to main. */
+  triagingAgain: Record<string, true>;
+  /** Triage again (a triage problem, ADR 0057): main forgets the problem and its wait and triages now. */
+  triageAgain(boardId: string): Promise<void>;
 }
 
 /** What Check main again found, in a toast. */
@@ -50,6 +54,21 @@ export const useAutopilot = create<AutopilotState>()((set, get) => ({
   setEnabled: async (boardId, enabled) => get().apply(await oide.invoke('autopilot.setEnabled', { boardId, enabled })),
   setPaused: async (paused) => get().apply(await oide.invoke('autopilot.pause', { paused })),
   checkingMain: {},
+  triagingAgain: {},
+  triageAgain: async (boardId) => {
+    if (get().triagingAgain[boardId]) return;
+    set((s) => ({ triagingAgain: { ...s.triagingAgain, [boardId]: true } }));
+    try {
+      get().apply(await oide.invoke('autopilot.triageAgain', { boardId }));
+    } catch (err) {
+      toast(`Could not start triage again: ${ipcErrorMessage(err)}`, 'error');
+    } finally {
+      set((s) => {
+        const { [boardId]: _, ...rest } = s.triagingAgain;
+        return { triagingAgain: rest };
+      });
+    }
+  },
   checkMain: async (boardId) => {
     if (get().checkingMain[boardId]) return;
     set((s) => ({ checkingMain: { ...s.checkingMain, [boardId]: true } }));
