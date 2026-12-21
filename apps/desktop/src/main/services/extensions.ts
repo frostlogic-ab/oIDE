@@ -445,6 +445,8 @@ export class ExtensionsService {
       projectTrusted: project?.trusted ?? false,
       proxy: this.proxy.routeFor(secret),
       secretStore: this.hostSecrets,
+      // `"command": "${setting:<key>}"`: the value from Settings › Extensions, else the declared default.
+      settingsGet: (name, key) => this.hostServices.settingsGet(name, key),
     });
     // SEC-10: this agent's proxy secret opens only the remote servers in its own config.
     const proxied = Object.entries(cfg.mcpServers)

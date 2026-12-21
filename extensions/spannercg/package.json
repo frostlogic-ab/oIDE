@@ -21,7 +21,7 @@
     "defaultEnabled": false,
     "mcpServers": {
       "spannercg": {
-        "command": "spannercg",
+        "command": "${setting:spannercg.path}",
         "args": ["serve", "--mcp"],
         "tools": {
           "spannercg_explore": { "risk": "read", "description": "Verbatim source of the symbols relevant to a question or a list of names, grouped by file, plus the call paths among them" },
@@ -38,7 +38,7 @@
     },
     "contributes": {
       "settings": {
-        "spannercg.path": { "type": "string", "default": "spannercg", "description": "Path to the spannercg program" }
+        "spannercg.path": { "type": "string", "default": "spannercg", "description": "Path to the spannercg program; agents start its MCP server with it" }
       }
     },
     "capabilities": { "network": ["spanner.googleapis.com", "oauth2.googleapis.com", "localhost"], "spawn": true }

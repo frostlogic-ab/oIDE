@@ -21,8 +21,13 @@ export class ManifestError extends Error {
 }
 
 export interface ResolvedMcpServer {
-  /** Executable (`node`, `uvx`, …) or an absolute path inside the package. */
+  /**
+   * Executable (`node`, `uvx`, …) or an absolute path inside the package. With `commandSetting`,
+   * the manifest's placeholder as written (`${setting:<key>}`); `buildMcpConfig` fills it in.
+   */
   command: string;
+  /** The extension setting whose value is the command (manifest `"command": "${setting:<key>}"`). */
+  commandSetting?: string;
   /** Args with package-relative paths made absolute. */
   args: string[];
   env: Record<string, string>;
@@ -102,6 +107,14 @@ export function isPathLikeArg(arg: string): boolean {
   return /^[\w.-]+([\\/][\w.@-]+)+$/.test(arg) || /\.(m?js|cjs|py|sh|ts)$/.test(arg);
 }
 
+/** `${setting:<key>}`: an MCP server command taken from one of the extension's own settings. */
+const SETTING_COMMAND = /^\$\{setting:([^{}]+)\}$/;
+
+/** The setting key an MCP server command names (`${setting:<key>}`), or undefined for a fixed command. */
+export function commandSettingKey(command: string): string | undefined {
+  return SETTING_COMMAND.exec(command)?.[1];
+}
+
 function isPathLikeCommand(cmd: string): boolean {
   return cmd.includes('/') || cmd.includes('\\') || cmd.startsWith('.');
 }
@@ -118,7 +131,18 @@ export function parseManifest(pkg: unknown, opts: Pick<LoadManifestOptions, 'eng
   const issues: string[] = [];
   if (!isValidVersion(m.version)) issues.push(`version: not a semver version: ${m.version}`);
   if (!isValidRange(m.oide.engine)) issues.push(`oide.engine: not a semver range: ${m.oide.engine}`);
-  for (const name of Object.keys(m.oide.mcpServers)) if (!SERVER_NAME.test(name)) issues.push(`oide.mcpServers.${name}: server names may only use letters, digits, _ and -`);
+  for (const [name, server] of Object.entries(m.oide.mcpServers)) {
+    if (!SERVER_NAME.test(name)) issues.push(`oide.mcpServers.${name}: server names may only use letters, digits, _ and -`);
+    const key = commandSettingKey(server.command);
+    if (key === undefined) {
+      if (server.command.includes('${setting:')) issues.push(`oide.mcpServers.${name}.command: a setting placeholder must be the whole command, as "\${setting:<key>}"`);
+      continue;
+    }
+    // Only a plain string setting: the command lands in the agent's mcp.json on disk, so never a secret.
+    const decl = m.oide.contributes.settings[key];
+    if (!decl) issues.push(`oide.mcpServers.${name}.command: setting ${key} is not in oide.contributes.settings`);
+    else if (decl.type !== 'string' || decl.secret) issues.push(`oide.mcpServers.${name}.command: setting ${key} must be a string setting that is not secret`);
+  }
   const dup = (ids: string[]) => ids.filter((id, i) => ids.indexOf(id) !== i);
   for (const d of dup(m.oide.contributes.panels.map((p) => p.id))) issues.push(`oide.contributes.panels: duplicate id ${d}`);
   for (const d of dup(m.oide.contributes.commands.map((c) => c.id))) issues.push(`oide.contributes.commands: duplicate id ${d}`);
@@ -190,8 +214,10 @@ export function resolveManifest(root: string, manifest: ExtensionManifest, requi
   const mcpServers: Record<string, ResolvedMcpServer> = {};
   const tools: LoadedExtension['tools'] = [];
   for (const [name, s] of Object.entries(o.mcpServers)) {
+    const commandSetting = commandSettingKey(s.command);
     mcpServers[name] = {
-      command: resolveCmd(s.command, `mcp server ${name} command`),
+      command: commandSetting === undefined ? resolveCmd(s.command, `mcp server ${name} command`) : s.command,
+      ...(commandSetting === undefined ? {} : { commandSetting }),
       args: resolveArgs(s.args, `mcp server ${name} args`),
       env: s.env,
       cwd: root,

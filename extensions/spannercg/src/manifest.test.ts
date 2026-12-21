@@ -32,9 +32,9 @@ describe('spannercg extension', () => {
     expect(l.manifest.oide.capabilities.network).toContain('spanner.googleapis.com');
   });
 
-  it('starts the spannercg MCP server from PATH, as upstream configures it', () => {
+  it('starts the spannercg MCP server with the spannercg.path setting, as upstream configures it', () => {
     const s = loadManifest(root).mcpServers.spannercg;
-    expect(s).toMatchObject({ command: 'spannercg', args: ['serve', '--mcp'], env: {} });
+    expect(s).toMatchObject({ command: '${setting:spannercg.path}', commandSetting: 'spannercg.path', args: ['serve', '--mcp'], env: {} });
   });
 
   it('declares every upstream tool, each read-only', () => {
@@ -55,11 +55,14 @@ describe('spannercg extension', () => {
 
   it('gives an agent mcp__spannercg__* tools only where it is on', () => {
     const loaded = loadManifest(root);
-    const record = { name: loaded.manifest.name, source: 'builtin', disabledTools: [] } as unknown as BuildMcpConfigInput['extensions'][number]['record'];
+    const record = { name: loaded.manifest.name, manifest: loaded.manifest, source: 'builtin', disabledTools: [] } as unknown as BuildMcpConfigInput['extensions'][number]['record'];
     const on = buildMcpConfig({ projectId: 'p', extensions: [{ record, loaded }], customServers: [] });
     expect(on.mcpServers.spannercg).toMatchObject({ type: 'stdio', command: 'spannercg', args: ['serve', '--mcp'] });
     expect(on.allowedTools).toEqual(TOOLS.map((t) => `mcp__spannercg__${t}`).sort());
     const off = buildMcpConfig({ projectId: 'p', extensions: [], customServers: [] });
     expect(off.mcpServers.spannercg).toBeUndefined();
+    // spannercg.path unset: `spannercg` from PATH; set: that program.
+    const custom = buildMcpConfig({ projectId: 'p', extensions: [{ record, loaded }], customServers: [], extensionSettings: { [loaded.manifest.name]: { 'spannercg.path': '/opt/spannercg/bin/spannercg' } } });
+    expect(custom.mcpServers.spannercg).toMatchObject({ command: '/opt/spannercg/bin/spannercg', args: ['serve', '--mcp'] });
   });
 });

@@ -90,6 +90,57 @@ describe('buildMcpConfig', () => {
     expect(mcpConfigFile(cfg)).not.toContain('k3y');
   });
 
+  describe('a command taken from a setting (${setting:<key>})', () => {
+    const withSetting = (decl: Record<string, unknown>) => {
+      const m = ExtensionManifest.parse(
+        samplePkg({}, { mcpServers: { tool: { command: '${setting:tool.path}', args: ['serve'], tools: { q: { risk: 'read' } } } }, contributes: { settings: { 'tool.path': { type: 'string', ...decl } } } }),
+      );
+      return { record: record({ manifest: m }), loaded: resolveManifest(dir, m, false) };
+    };
+
+    it('uses the stored value, else the declared default', () => {
+      const ext = withSetting({ default: 'tool' });
+      const stored = buildMcpConfig({ projectId: 'p1', extensions: [ext], customServers: [], extensionSettings: { [manifest.name]: { 'tool.path': ' /opt/tool/bin/tool ' } } });
+      expect(stored.mcpServers['tool']).toEqual({ type: 'stdio', command: '/opt/tool/bin/tool', args: ['serve'], cwd: dir });
+      expect(stored.allowedTools).toEqual(['mcp__tool__q']);
+      for (const value of [undefined, '', '  ', 3]) {
+        const def = buildMcpConfig({ projectId: 'p1', extensions: [ext], customServers: [], extensionSettings: { [manifest.name]: { 'tool.path': value } } });
+        expect(def.mcpServers['tool']).toMatchObject({ command: 'tool' });
+      }
+    });
+
+    it('skips the server with a warning when the setting has no value and no default', () => {
+      const cfg = buildMcpConfig({ projectId: 'p1', extensions: [withSetting({})], customServers: [] });
+      expect(cfg.mcpServers).toEqual({});
+      expect(cfg.allowedTools).toEqual([]);
+      expect(cfg.warnings[0]).toMatch(/tool\.path.*no value; skipped/);
+    });
+
+    it('never fills a command from a secret setting', () => {
+      const ext = withSetting({ default: 'tool' });
+      const m = { ...ext.record.manifest, oide: { ...ext.record.manifest.oide, contributes: { ...ext.record.manifest.oide.contributes, settings: { 'tool.path': { type: 'string' as const, secret: true } } } } };
+      const cfg = buildMcpConfig({ projectId: 'p1', extensions: [{ record: record({ manifest: m }), loaded: ext.loaded }], customServers: [], extensionSettings: { [manifest.name]: { 'tool.path': 's3cret' } } });
+      expect(cfg.mcpServers).toEqual({});
+      expect(mcpConfigFile(cfg)).not.toContain('s3cret');
+    });
+
+    it('resolveAgentMcpConfig reads the named setting through settingsGet', async () => {
+      const asked: string[] = [];
+      const cfg = await resolveAgentMcpConfig({
+        projectId: 'p1',
+        extensions: [withSetting({ default: 'tool' }), { record: record(), loaded }],
+        customServers: [],
+        secretStore: memorySecrets(),
+        settingsGet: async (ext, key) => {
+          asked.push(`${ext}:${key}`);
+          return 'C:\\Tools\\tool.exe';
+        },
+      });
+      expect(asked).toEqual([`${manifest.name}:tool.path`]);
+      expect(cfg.mcpServers['tool']).toMatchObject({ command: 'C:\\Tools\\tool.exe' });
+    });
+  });
+
   it('leaves .mcp.json servers to the CLI but still sets their lists and env, and skips them when untrusted', () => {
     const s = custom({ savedTo: 'project-mcp-json', transport: { kind: 'stdio', command: 'node', args: ['s.js'], envKeys: ['KEY'] }, tools: [{ name: 'q', risk: 'read' }] });
     const cfg = buildMcpConfig({ projectId: 'p1', extensions: [], customServers: [s], secrets: { c1: { KEY: 'v' } } });

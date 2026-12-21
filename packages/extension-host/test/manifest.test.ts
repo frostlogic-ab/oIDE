@@ -103,6 +103,18 @@ describe('loadManifest', () => {
     expect(codeOf(() => parseManifest(samplePkg({ version: 'one' })))).toBe('invalid');
   });
 
+  it('takes an MCP server command from a declared, non-secret string setting', () => {
+    const pkg = (command: string, settings: Record<string, unknown>) =>
+      samplePkg({}, { mcpServers: { s: { command, args: ['serve'], tools: {} } }, contributes: { settings } });
+    const ok = loadManifest(pkgDir(pkg('${setting:tool.path}', { 'tool.path': { type: 'string', default: 'tool' } })));
+    expect(ok.mcpServers['s']).toMatchObject({ command: '${setting:tool.path}', commandSetting: 'tool.path', args: ['serve'] });
+    expect(loadManifest(pkgDir(samplePkg())).mcpServers['sample']?.commandSetting).toBeUndefined();
+    expect(() => parseManifest(pkg('${setting:missing}', {}))).toThrow(/setting missing is not in oide\.contributes\.settings/);
+    expect(() => parseManifest(pkg('${setting:k}', { k: { type: 'string', secret: true } }))).toThrow(/not secret/);
+    expect(() => parseManifest(pkg('${setting:k}', { k: { type: 'number' } }))).toThrow(/must be a string setting/);
+    expect(() => parseManifest(pkg('bin/${setting:k}', { k: { type: 'string' } }))).toThrow(/whole command/);
+  });
+
   it('refuses a menu entry whose command is not in contributes.commands', () => {
     const contributes = (menus: unknown[]) => ({ contributes: { commands: [{ id: 'sample.hello', title: 'Hello' }], menus } });
     expect(parseManifest(samplePkg({}, contributes([{ command: 'sample.hello', context: 'project' }]))).oide.contributes.menus).toEqual([

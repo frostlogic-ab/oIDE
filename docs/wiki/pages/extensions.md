@@ -27,6 +27,13 @@ script args, language servers. Absolute paths, `..` segments and symlinks that r
 package are rejected (`ManifestError` code `path-escape`); referenced files must exist. Contributed
 commands imply `onCommand:<id>` activation.
 
+An MCP server's `command` may instead be exactly `${setting:<key>}`: the program comes from one of
+the extension's own settings, so a person can point agents at a CLI that is not on PATH (Settings ›
+Extensions). The key must be in `contributes.settings`, of type `string` and not `secret` (the
+command is written to the agent's `mcp.json` on disk), and the placeholder must be the whole command;
+otherwise the manifest is refused (`invalid`). The loaded server keeps the placeholder as `command`
+and the key as `commandSetting`; `buildMcpConfig` fills it in (below). Args and env stay fixed.
+
 ## Registry (`registry.ts`)
 
 `ExtensionRegistry` keeps the installed list through an injected `ExtensionRepository` (the
@@ -76,6 +83,11 @@ the URL, before it clones.
   lists and env, and are skipped entirely in untrusted projects.
 - Remote servers with OAuth or header tokens point at the loopback proxy with the agent's secret
   header ([marketplace.md](marketplace.md#loopback-proxy)).
+- A `${setting:<key>}` command takes the setting's stored value (trimmed), else its declared
+  default; with neither, the server is left out with a warning. `resolveAgentMcpConfig` reads the
+  values through `settingsGet` (`ExtensionsService.agentConfig` passes the host services' getter,
+  the same store Settings › Extensions writes), so a changed path reaches new agents; running agents
+  keep the server they started with. A secret setting never fills a command.
 
 ## Host process (`host-process.ts`, `host-client.ts`)
 
@@ -144,7 +156,7 @@ host code (`client.restart(name)`) and tells the supervisor the extension's MCP 
 | `@oide/ext-git` (Git) | Commands `git.openPullRequest` (`gh pr create --web --fill`) and `git.viewPullRequest` (`gh pr view --json …`, or `--web`) for an agent's worktree; no deploy targets, no agent tools. Capabilities: spawn, network github.com. |
 | `@oide/ext-browser-preview` (Browser preview) | Dependency-free stdio MCP server with one read-only tool `preview_url` (status, content type, redirect and `<title>` of a localhost URL; other hosts refused); inspector panel `browserPreview.panel` that iframes a localhost URL (posts `ready`, host answers `init` with the `browserPreview.defaultUrl` setting; no `<form>`, since the sandbox has no `allow-forms`); command `browserPreview.open` (opens the panel for the agent in Focus and navigates it). |
 | `@oide/ext-languages` (Languages) | Manifest only: language servers by command name, found on PATH (then the checkout's `node_modules/.bin`), else, for TypeScript/JavaScript, CSS, HTML, JSON and YAML, the copy that ships with oIDE run with the user's Node.js ([ADR 0020](../../adr/0020-bundle-common-language-servers.md)): `typescript-language-server --stdio` (.ts/.tsx/.js/.jsx/.mjs/.cjs/.mts/.cts), `pyright-langserver --stdio` (.py/.pyi), `rust-analyzer`, `gopls`, `clangd` (C/C++), `vscode-css-language-server` / `vscode-html-language-server` / `vscode-json-language-server --stdio` (from `vscode-langservers-extracted`, with `provideFormatter`), `yaml-language-server --stdio`, `bash-language-server start`. Each has an `install` command; when the server is missing the Files editor offers to run it in a terminal. Capabilities: spawn. |
-| `@oide/ext-spannercg` (spannercg) | Off by default (`oide.defaultEnabled: false`). Manifest only: MCP server `spannercg` started as `spannercg serve --mcp` from PATH (the user's own [SpannerCG](https://github.com/cloudspannerecosystem/spannercg) CLI, `npm i -g @google-cloud/spannercg`, connected once with `spannercg connect` or `spannercg setup`). Declares all nine upstream tools, every one `read` because upstream marks them read-only (`spannercg_explore`, `spannercg_list_repos`, `spannercg_search`, `spannercg_callers`, `spannercg_callees`, `spannercg_impact`, `spannercg_node`, `spannercg_status`, `spannercg_files`); the server itself lists only explore (and list_repos on a shared instance) unless `SPANNERCG_MCP_TOOLS` names more. Setting `spannercg.path`. Capabilities: spawn, network spanner.googleapis.com, oauth2.googleapis.com, localhost (Spanner Omni). Install, per-project setup and tools: `extensions/spannercg/README.md`. |
+| `@oide/ext-spannercg` (spannercg) | Off by default (`oide.defaultEnabled: false`). Manifest only: MCP server `spannercg` started as `<spannercg.path> serve --mcp` (`"command": "${setting:spannercg.path}"`; default `spannercg` from PATH) (the user's own [SpannerCG](https://github.com/cloudspannerecosystem/spannercg) CLI, `npm i -g @google-cloud/spannercg`, connected once with `spannercg connect` or `spannercg setup`). Declares all nine upstream tools, every one `read` because upstream marks them read-only (`spannercg_explore`, `spannercg_list_repos`, `spannercg_search`, `spannercg_callers`, `spannercg_callees`, `spannercg_impact`, `spannercg_node`, `spannercg_status`, `spannercg_files`); the server itself lists only explore (and list_repos on a shared instance) unless `SPANNERCG_MCP_TOOLS` names more. Setting `spannercg.path`. Capabilities: spawn, network spanner.googleapis.com, oauth2.googleapis.com, localhost (Spanner Omni). Install, per-project setup and tools: `extensions/spannercg/README.md`. |
 | `@oide/ext-themes` (Accent themes) | Manifest only: themes Blue `#7AA2F7`, Green `#7FC8A9`, Violet `#C4A7E7`, Amber `#F2C078` (tokens `accent`, `accent-contrast`). Its old `themes.nextAccent` host command changed a setting nothing read; the renderer's "Next accent colour" replaces it. |
 
 Their bundled code lives in `dist/` (plain ESM, checked with `checkJs`); `extensions/.gitignore`

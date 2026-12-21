@@ -46,6 +46,11 @@ export interface BuildMcpConfigInput {
   /** Replaces a manifest's `node` command, e.g. a bundled Node path. Default `node`. */
   nodeCommand?: string;
   /**
+   * Current values of the extension settings that MCP server commands name (`${setting:<key>}`),
+   * by extension name then key. A missing or empty value falls back to the setting's declared default.
+   */
+  extensionSettings?: Record<string, Record<string, unknown>>;
+  /**
    * Also list `.mcp.json` servers in `--mcp-config`. Default false: the CLI reads `.mcp.json`
    * natively, so oIDE only adds their allow/deny lists and env.
    */
@@ -82,6 +87,18 @@ export function customServerAppliesTo(server: CustomServer, projectId: string): 
   return server.allProjects || server.projects.includes(projectId);
 }
 
+/**
+ * The command a `${setting:<key>}` placeholder stands for: the stored value, else the declared
+ * default; undefined when neither is a non-empty string. Secret settings never fill a command
+ * (the command is written to the agent's mcp.json); the manifest loader already rejects them.
+ */
+function settingCommand(record: Pick<InstalledExtension, 'manifest'>, key: string, value: unknown): string | undefined {
+  const decl = record.manifest.oide.contributes.settings[key];
+  if (!decl || decl.secret) return undefined;
+  for (const v of [value, decl.default]) if (typeof v === 'string' && v.trim()) return v.trim();
+  return undefined;
+}
+
 export function buildMcpConfig(input: BuildMcpConfigInput): AgentMcpConfig {
   const out: AgentMcpConfig = { mcpServers: {}, allowedTools: [], disallowedTools: [], env: {}, warnings: [] };
   const taken = new Set<string>();
@@ -103,8 +120,17 @@ export function buildMcpConfig(input: BuildMcpConfigInput): AgentMcpConfig {
   for (const { record, loaded } of input.extensions) {
     const off = new Set(record.disabledTools);
     for (const [name, s] of Object.entries(loaded.mcpServers)) {
+      let fixed = s.command;
+      if (s.commandSetting !== undefined) {
+        const cmd = settingCommand(record, s.commandSetting, input.extensionSettings?.[record.name]?.[s.commandSetting]);
+        if (cmd === undefined) {
+          out.warnings.push(`${record.name}: MCP server "${name}" takes its command from setting ${s.commandSetting}, which has no value; skipped`);
+          continue;
+        }
+        fixed = cmd;
+      }
       if (!claim(name, record.name)) continue;
-      const command = s.command === 'node' && input.nodeCommand ? input.nodeCommand : s.command;
+      const command = fixed === 'node' && input.nodeCommand ? input.nodeCommand : fixed;
       const json: McpServerJson = { type: 'stdio', command, args: s.args, cwd: s.cwd };
       if (Object.keys(s.env).length) json.env = { ...s.env };
       out.mcpServers[name] = json;
@@ -171,8 +197,26 @@ export function customEnvSecretKey(serverId: string, key: string): string {
   return `custom/${serverId}/env/${key}`;
 }
 
-/** `buildMcpConfig` with custom servers' env secrets read from the keychain. */
-export async function resolveAgentMcpConfig(input: Omit<BuildMcpConfigInput, 'secrets'> & { secretStore: SecretStore }): Promise<AgentMcpConfig> {
+/**
+ * `buildMcpConfig` with custom servers' env secrets read from the keychain and, when `settingsGet`
+ * is given, the extension settings that MCP server commands name.
+ */
+export async function resolveAgentMcpConfig(
+  input: Omit<BuildMcpConfigInput, 'secrets' | 'extensionSettings'> & {
+    secretStore: SecretStore;
+    settingsGet?: (extension: string, key: string) => unknown;
+  },
+): Promise<AgentMcpConfig> {
+  const extensionSettings: Record<string, Record<string, unknown>> = {};
+  if (input.settingsGet) {
+    for (const { record, loaded } of input.extensions) {
+      for (const s of Object.values(loaded.mcpServers)) {
+        if (s.commandSetting === undefined) continue;
+        const v = await input.settingsGet(record.name, s.commandSetting);
+        (extensionSettings[record.name] ??= {})[s.commandSetting] = v;
+      }
+    }
+  }
   const secrets: Record<string, Record<string, string>> = {};
   for (const s of input.customServers) {
     if (s.transport.kind !== 'stdio' || !customServerAppliesTo(s, input.projectId)) continue;
@@ -183,8 +227,8 @@ export async function resolveAgentMcpConfig(input: Omit<BuildMcpConfigInput, 'se
     }
     secrets[s.id] = m;
   }
-  const { secretStore: _unused, ...rest } = input;
-  return buildMcpConfig({ ...rest, secrets });
+  const { secretStore: _unused, settingsGet: _get, ...rest } = input;
+  return buildMcpConfig({ ...rest, secrets, extensionSettings });
 }
 
 /** The file content for `<app-data>/agents/<id>/mcp.json` (no secret values, only placeholders). */
