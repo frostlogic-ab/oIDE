@@ -20,7 +20,7 @@ export type LineNode = z.infer<typeof LineNode>;
  * `autopilot_line_setting_changed` event: the part it was changed from (a stage, or the send-back edges) and which
  * setting. Names only, never a value.
  */
-export const LINE_SETTING_PARTS = ['dispatch', 'build', 'checks', 'review', 'send_back', 'landing'] as const;
+export const LINE_SETTING_PARTS = ['approved', 'dispatch', 'setup', 'build', 'checks', 'review', 'send_back', 'needs_you', 'landing'] as const;
 export type LineSettingPart = (typeof LINE_SETTING_PARTS)[number];
 export const LINE_SETTING_KEYS = [
   'usage_ceiling',
@@ -45,6 +45,18 @@ export const LINE_SETTING_KEYS = [
   'max_rounds',
   'keep_current',
   'auto_fix_prs',
+  // A project's own settings, with a project in the screen's scope (screen-autopilot.md › A project's settings).
+  'board_autopilot',
+  'ready_worktrees',
+  'checks_accept',
+  'gate_batch',
+  'human_paths',
+  'landing_mode',
+  'landing_push',
+  'landing_batch',
+  'forge_auto_merge',
+  'keep_both',
+  'fix_main',
 ] as const;
 export type LineSettingKey = (typeof LINE_SETTING_KEYS)[number];
 

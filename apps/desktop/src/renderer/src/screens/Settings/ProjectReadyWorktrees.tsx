@@ -15,14 +15,15 @@ const WHEN: Record<Settings['agents']['cleanup'], string> = {
  * Settings › Projects › Keep up to N ready worktrees (git-worktrees.md › Warm worktrees). Per project, on this
  * computer, 2 by default, 0 turns it off; trusted projects only (the panel shows it only there).
  */
-export function ProjectReadyWorktrees({ project, settings }: { project: Project; settings: Settings }) {
+export function ProjectReadyWorktrees({ project, settings, onSaved }: { project: Project; settings: Settings; /** A change was saved (the Autopilot screen counts it). */ onSaved?: () => void }) {
   const size = worktreePoolOf(settings, project.id);
   const now = readyWorktreesText(useReadyWorktrees(project.id));
   const [busy, setBusy] = useState(false);
   const save = async (n: number) => {
     setBusy(true);
-    await savePatch({ agents: { worktrees: { pool: { [project.id]: n } } } });
+    const saved = await savePatch({ agents: { worktrees: { pool: { [project.id]: n } } } });
     setBusy(false);
+    if (saved) onSaved?.();
   };
   return (
     <Row

@@ -1,0 +1,185 @@
+// @vitest-environment jsdom
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { Settings, defaultBoard, serializeBoard, type ArtifactMeta, type CommandOutput, type LineNode, type OideBridge, type Project } from '@oide/protocol';
+import { installFallbackBridge } from '../../lib/bridge';
+import { settings as fxSettings } from '../../lib/mock/fixtures';
+import { useAutopilot } from '../../stores/autopilot';
+import { useProjects } from '../../stores/projects';
+import { useRouter } from '../../stores/router';
+import { useScope } from '../../stores/scope';
+import { useSettings } from '../../stores/settings';
+import { NO_CHECKS_FOR_MERGE_MAIN } from '../Settings/ProjectLanding';
+import AutopilotScreen from './index';
+
+/** The Autopilot inspector's project parts (wiki screen-autopilot.md › A project's settings). */
+
+const PROJECT: Project = { id: 'p-shop', name: 'shop', path: '/code/shop', trusted: true, createdAt: 1764547200000 };
+const BOARD: ArtifactMeta = {
+  id: 'b-shop',
+  slug: 'shop-backlog',
+  title: 'Shop backlog',
+  kind: 'board',
+  projectId: PROJECT.id,
+  location: 'app-data',
+  version: 1,
+  entry: 'board.json',
+  createdAt: 1764547200000,
+  updatedAt: 1764547200000,
+};
+
+/** A deep merge like main's `settings.update`. */
+function merge(base: unknown, patch: unknown): unknown {
+  if (!patch || typeof patch !== 'object' || Array.isArray(patch) || !base || typeof base !== 'object' || Array.isArray(base)) return patch;
+  const out: Record<string, unknown> = { ...(base as Record<string, unknown>) };
+  for (const [k, v] of Object.entries(patch as Record<string, unknown>)) out[k] = merge(out[k], v);
+  return out;
+}
+
+let current: Settings;
+let checks: CommandOutput<'checks.forProject'>;
+const enabled = new Set<string>();
+const status = () => ({ paused: false, boards: [...enabled].map((boardId) => ({ boardId, enabled: true, waiting: 0, unapproved: 0 })) });
+
+const invoke = vi.fn(async (command: string, input: unknown): Promise<unknown> => {
+  switch (command) {
+    case 'settings.update':
+      current = Settings.parse(merge(current, (input as { patch: unknown }).patch));
+      return current;
+    case 'artifacts.list':
+      return [BOARD];
+    case 'artifacts.get':
+      return { meta: BOARD, content: serializeBoard(defaultBoard()), uses: [], versions: [] };
+    case 'autopilot.status':
+      return status();
+    case 'autopilot.setEnabled': {
+      const { boardId, enabled: on } = input as { boardId: string; enabled: boolean };
+      if (on) enabled.add(boardId);
+      else enabled.delete(boardId);
+      return status();
+    }
+    case 'checks.forProject':
+      return checks;
+    case 'settings.humanPaths':
+      return { builtIn: ['.github/workflows/**'], global: [], project: [], projectTrusted: true };
+    case 'git.prAvailable':
+      return { available: true };
+    default:
+      return null;
+  }
+});
+
+const inspector = () => screen.getByRole('complementary', { name: 'Inspector' });
+const part = () => within(inspector()).getByTestId('project-settings');
+const updates = () => invoke.mock.calls.filter((c) => c[0] === 'settings.update').map((c) => (c[1] as { patch: unknown }).patch);
+const tracked = () => invoke.mock.calls.filter((c) => c[0] === 'telemetry.track').map((c) => c[1]);
+
+function show(node: LineNode, scope: string = PROJECT.id) {
+  useScope.setState({ scope: scope as never });
+  useRouter.setState({ route: { screen: 'autopilot', params: { node } }, back: [], forward: [] });
+  render(<AutopilotScreen />);
+}
+
+beforeEach(() => {
+  installFallbackBridge({ invoke: invoke as unknown as OideBridge['invoke'], on: () => () => {}, platform: 'win32' });
+  invoke.mockClear();
+  enabled.clear();
+  checks = { checks: [], trusted: true, accepted: false, hash: 'h0', exists: false, errors: [] };
+  current = Settings.parse({ ...structuredClone(fxSettings), privacy: { usageAnalytics: true } });
+  useSettings.setState({ settings: current });
+  useProjects.setState({ list: [PROJECT], loaded: true });
+  useAutopilot.setState({ paused: false, boards: {} });
+});
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+  delete (window as { oide?: unknown }).oide;
+});
+
+describe("Autopilot inspector › a project's settings", () => {
+  it('Landing: Pull request saves the project’s choice and the Landing chip reads Pull request', async () => {
+    show('landing');
+    const pr = within(part()).getByRole('radio', { name: /^Pull request/ });
+    await act(async () => {
+      fireEvent.click(pr);
+    });
+    await waitFor(() => expect(updates()).toContainEqual({ agents: { landing: { mode: { [PROJECT.id]: 'pull_request' } } } }));
+    const chips = within(inspector()).getByRole('list', { name: 'Landing settings' });
+    expect(within(chips).getByText('Pull request')).toBeTruthy();
+    expect(tracked()).toContainEqual({ type: 'event', name: 'autopilot_line_setting_changed', props: { node: 'landing', setting: 'landing_mode' } });
+    // Keep both sides and Fix main on its own sit under it.
+    expect(within(part()).getByRole('switch', { name: 'Resolve conflicts where both sides only added lines' })).toBeTruthy();
+    expect(within(part()).getByRole('switch', { name: 'Fix main on its own in shop' })).toBeTruthy();
+  });
+
+  it("Landing: Merge into main is disabled without declared checks, with Settings' reason", async () => {
+    show('landing');
+    const mergeMain = within(part()).getByRole('radio', { name: /^Merge into main/ }) as HTMLInputElement;
+    await waitFor(() => expect(mergeMain.disabled).toBe(true));
+    expect(within(part()).getByText(NO_CHECKS_FOR_MERGE_MAIN)).toBeTruthy();
+  });
+
+  it('Landing: Fix main on its own saves the project’s switch', async () => {
+    show('landing');
+    await act(async () => {
+      fireEvent.click(within(part()).getByRole('switch', { name: 'Fix main on its own in shop' }));
+    });
+    expect(updates()).toContainEqual({ agents: { autopilot: { fixMain: { [PROJECT.id]: false } } } });
+    expect(tracked()).toContainEqual({ type: 'event', name: 'autopilot_line_setting_changed', props: { node: 'landing', setting: 'fix_main' } });
+  });
+
+  it("Approved: a board's Autopilot switch calls autopilot.setEnabled, and Open board opens it", async () => {
+    show('approved');
+    const sw = await within(part()).findByRole('switch', { name: 'Autopilot on Shop backlog' });
+    expect(sw.getAttribute('aria-checked')).toBe('false');
+    await act(async () => {
+      fireEvent.click(sw);
+    });
+    expect(invoke).toHaveBeenCalledWith('autopilot.setEnabled', { boardId: BOARD.id, enabled: true });
+    expect(within(part()).getByRole('switch', { name: 'Autopilot on Shop backlog' }).getAttribute('aria-checked')).toBe('true');
+    expect(tracked()).toContainEqual({ type: 'event', name: 'autopilot_line_setting_changed', props: { node: 'approved', setting: 'board_autopilot' } });
+    fireEvent.click(within(part()).getByRole('button', { name: 'Open board Shop backlog' }));
+    expect(useRouter.getState().route).toEqual({ screen: 'artifacts', params: { artifactId: BOARD.id, open: true } });
+  });
+
+  it('Checks: lists the declared checks read-only, and Accept asks main', async () => {
+    checks = { checks: [{ id: 'test', name: 'Tests', command: 'pnpm test', timeoutSec: 600 }], trusted: true, accepted: false, hash: 'h1', exists: true, errors: [] };
+    show('checks');
+    const list = await within(part()).findByRole('list', { name: 'Checks of shop' });
+    expect(list.textContent).toContain('pnpm test');
+    expect(within(part()).queryByRole('textbox')).toBeNull();
+    await act(async () => {
+      fireEvent.click(within(part()).getByRole('button', { name: 'Accept' }));
+    });
+    expect(invoke).toHaveBeenCalledWith('checks.accept', { projectId: PROJECT.id, hash: 'h1' });
+    expect(within(part()).getByRole('combobox', { name: 'Check submitted work together' })).toBeTruthy();
+    fireEvent.click(within(part()).getByRole('button', { name: 'Edit checks…' }));
+    expect(useRouter.getState().route).toEqual({ screen: 'settings', params: { section: 'projects', anchor: 'checks', projectId: PROJECT.id } });
+  });
+
+  it('Setup: the setup line in the words of the readiness panel', async () => {
+    checks = { checks: [{ id: 'test', name: 'Tests', command: 'pnpm test', timeoutSec: 600 }], trusted: true, accepted: false, hash: 'h1', exists: true, errors: [], setup: { kind: 'lockfile', lockfile: 'pnpm-lock.yaml', command: 'pnpm install' } };
+    show('setup');
+    expect((await within(part()).findByTestId('setup-line')).textContent).toContain('Worktrees install with `pnpm install` (from pnpm-lock.yaml)');
+    expect(within(part()).getByRole('combobox', { name: 'Keep up to N ready worktrees' })).toBeTruthy();
+  });
+
+  it('with All projects, Landing asks to pick a project', () => {
+    show('landing', 'all');
+    expect(within(part()).getByText('Pick a project to change this')).toBeTruthy();
+    expect(within(part()).queryByRole('radio')).toBeNull();
+    fireEvent.change(within(part()).getByRole('combobox', { name: 'Pick a project' }), { target: { value: PROJECT.id } });
+    expect(useScope.getState().scope).toBe(PROJECT.id);
+  });
+
+  it.each<LineNode>(['approved', 'checks', 'landing'])('an untrusted project: %s shows Trust this project… and nothing to switch on', (node) => {
+    useProjects.setState({ list: [{ ...PROJECT, trusted: false }], loaded: true });
+    show(node);
+    expect(within(part()).getByRole('button', { name: 'Trust this project…' })).toBeTruthy();
+    expect(within(part()).queryByRole('switch')).toBeNull();
+    expect(within(part()).queryByRole('radio')).toBeNull();
+    expect(within(part()).queryByRole('combobox')).toBeNull();
+    fireEvent.click(within(part()).getByRole('button', { name: 'Trust this project…' }));
+    expect(useRouter.getState().route).toEqual({ screen: 'settings', params: { section: 'projects', anchor: 'project', projectId: PROJECT.id } });
+  });
+});

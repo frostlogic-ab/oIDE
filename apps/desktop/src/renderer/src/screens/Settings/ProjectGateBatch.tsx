@@ -7,13 +7,14 @@ import { Row, inp, savePatch } from './ui';
  * Settings › Projects › Checks › "Check submitted work together" (ADR 0050): how many submissions the verification
  * gate may check in one run. Auto for every project until a person chooses; on this computer only.
  */
-export function ProjectGateBatch({ project, settings }: { project: Project; settings: Settings }) {
+export function ProjectGateBatch({ project, settings, onSaved }: { project: Project; settings: Settings; /** A change was saved (the Autopilot screen counts it). */ onSaved?: () => void }) {
   const [busy, setBusy] = useState(false);
   const value = gateBatchOf(settings, project.id);
   const save = async (v: GateBatch) => {
     setBusy(true);
-    await savePatch({ agents: { verification: { gateBatch: { [project.id]: v } } } });
+    const saved = await savePatch({ agents: { verification: { gateBatch: { [project.id]: v } } } });
     setBusy(false);
+    if (saved) onSaved?.();
   };
   return (
     <Row
