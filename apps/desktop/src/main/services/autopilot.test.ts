@@ -95,6 +95,8 @@ function harness(o: Opts = {}) {
   const triage = {
     starts: [] as string[][],
     rounds: [] as Array<{ agentId: string; cardIds: string[] }>,
+    /** Conversations on the board's proposed cards (a person's Start triage): main's round record says so. */
+    proposed: new Set<string>(),
     busy: false,
     fails: false,
     /** Every start or round asked for, including the refused ones. */
@@ -199,6 +201,7 @@ function harness(o: Opts = {}) {
         const a = live.find((x) => x.id === agentId);
         if (a) a.status = 'running';
       },
+      proposed: (agentId) => triage.proposed.has(agentId),
     },
     confirmEnable: async (info) => {
       confirms.push(`${info.boardTitle}/${info.queueColumn}/${info.mode}`);
@@ -2173,6 +2176,16 @@ describe('Autopilot triage before dispatch (ADR 0057, autopilot.md › Triage be
     const st = await h.status();
     expect(st.untriaged).toBeUndefined();
     expect(st.holding).toBe('nothing_eligible');
+  });
+
+  it("never sends an approved round to a person's live triage of proposed cards: it starts its own conversation", async () => {
+    const h = harness({ triage: true, titles: ['First'] });
+    h.live.push(summary('triage-p', { status: 'ready-for-review', title: 'Triage: 2 proposed cards', artifactId: 'board-1', boardTriage: true, createdAt: h.clock.now }));
+    h.triage.proposed.add('triage-p');
+    await ready(h, 'First');
+    await settle(h);
+    expect(h.triage.rounds).toEqual([]);
+    expect(h.triage.starts).toEqual([[h.cardOf('First')]]);
   });
 
   it('three cards approved within 30 s give one triage call with the three ids', async () => {

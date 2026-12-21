@@ -1,4 +1,4 @@
-import type { AgentArtifactFileInput, ArtifactFile, ArtifactFileContent, ArtifactKind, ArtifactMeta, ArtifactUse, BoardOp, BoardOpResult, CheckResult, FileDiff, KanbanBoard, PermissionRequest, ProposeCardInput, ProposedBy, ReviewEvidence, ReviewVerdictInput, TriageCardInput, UiOpenInput, UiOpenResult, VideoExportFinish, ListedPrompt, ResearchDocType, ResearchHandoffTo, PromptAnswerInput, PromptAnswerOutcome } from '@oide/protocol';
+import type { AgentArtifactFileInput, ArtifactFile, BoardTriageScope, ArtifactFileContent, ArtifactKind, ArtifactMeta, ArtifactUse, BoardOp, BoardOpResult, CheckResult, FileDiff, KanbanBoard, PermissionRequest, ProposeCardInput, ProposedBy, ReviewEvidence, ReviewVerdictInput, TriageCardInput, UiOpenInput, UiOpenResult, VideoExportFinish, ListedPrompt, ResearchDocType, ResearchHandoffTo, PromptAnswerInput, PromptAnswerOutcome } from '@oide/protocol';
 
 /**
  * Types shared with @oide/agent-core. They are declared here structurally (no dependency on
@@ -118,6 +118,11 @@ export interface ArtifactsBackend {
    * then is `triage_card` offered (and accepted).
    */
   isTriageAgent?(agentId: string): boolean;
+  /**
+   * What a triage agent's current round goes over (main's record, ADR 0057 amendment 2026-12-21): a `proposed`
+   * round's verdicts are comments, so `triage_card` is neither offered nor accepted for it.
+   */
+  triageScopeOf?(agentId: string): BoardTriageScope | undefined;
   /**
    * `triage_card`: record the triage agent's verdict on a card. Main checks the card is in the agent's round
    * (its own record, never the agent's word) and still approved, then records it; a `needs_person` verdict

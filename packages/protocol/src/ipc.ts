@@ -1387,6 +1387,16 @@ export const Commands = {
     AgentSummary,
   ),
   /**
+   * Start triage (ADR 0057 amendment 2026-12-21, autopilot.md › Triage of proposed cards): starts the board's
+   * triage agent (`AgentSpec.boardTriage`, the board's artifact agent, Claude Code, the project's default mode
+   * capped at Auto) on the cards in the board's plan column (`boardPlanColumn`), a proposed round main records
+   * itself. It may edit and comment on those cards while they stay in the plan column, never move one.
+   * `projectId`: the project it runs under when the board has none. Refused: not a board (`invalid_input`),
+   * no plan column or nothing in it (`conflict`), no open project (`needs_project`), a proposed triage already
+   * live on the board or the board's live-conversation cap (`busy`). The person's own: no agent starts it.
+   */
+  'artifacts.triageProposed': cmd(z.object({ id: Id, projectId: Id.optional() }).strict(), AgentSummary),
+  /**
    * The plan a design was last planned in (kanban-boards.md › Plan with an agent › From a design): the
    * design's version then, the board and when; null when it was never planned. Recorded by main when
    * `artifacts.planBoard` starts with the design in its context.
