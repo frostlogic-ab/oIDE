@@ -263,6 +263,60 @@ describe('VoiceInService', () => {
     await expect(setup({ settings: { voiceMode: 'openai-realtime' } }).service.open('push')).resolves.toMatchObject({ sessionId: expect.any(String) });
   });
 
+  it('a push during the speech model download is kept and sent once the model is ready, with no second press', async () => {
+    let installed = false;
+    let finish!: () => void;
+    const download = new Promise<void>((r) => (finish = r));
+    const seen: Float32Array[] = [];
+    const { service, events, send, deps } = setup({ transcriber: scripted('Create a design for this brief.', seen) });
+    deps.model = { ...deps.model, isInstalled: async () => installed, downloading: () => (installed ? undefined : download) };
+    const { sessionId } = await service.open('push');
+    await stream(service, sessionId, wav('create-a-design.wav'));
+    // Let go: the session ends at once (the microphone closes), what was said waits for the model.
+    await service.close(sessionId);
+    expect(events).toContainEqual({ kind: 'waiting', sessionId });
+    expect(events).toContainEqual({ kind: 'closed', sessionId, reason: 'ended' });
+    expect(send).not.toHaveBeenCalled();
+    // No partial transcripts while the model is not there.
+    expect(seen).toEqual([]);
+    expect(deps.transcriber).not.toHaveBeenCalled();
+    installed = true;
+    finish();
+    await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(1));
+    expect(send).toHaveBeenCalledWith('Create a design for this brief.');
+    expect(finals(events)).toEqual([{ kind: 'final', text: 'Create a design for this brief.', sent: true }]);
+    expect(seen.length).toBe(1);
+  });
+
+  it('a tap during the download ends at the pause and is sent after it; a failed download reports and sends nothing', async () => {
+    let fail!: (err: Error) => void;
+    const download = new Promise<void>((_r, j) => (fail = j));
+    const { service, events, send, deps } = setup();
+    deps.model = { ...deps.model, isInstalled: async () => false, downloading: () => download };
+    const { sessionId } = await service.open('toggle');
+    await stream(service, sessionId, wav('create-a-design.wav'));
+    await vi.waitFor(() => expect(events).toContainEqual({ kind: 'closed', sessionId, reason: 'ended' }));
+    expect(events).toContainEqual({ kind: 'waiting', sessionId });
+    fail(new Error('fetch failed'));
+    await vi.waitFor(() => expect(events.some((e) => e.kind === 'error' && /did not download/.test(e.message))).toBe(true));
+    expect(send).not.toHaveBeenCalled();
+    // With no download under way, a press is refused as before (the first-use offer).
+    deps.model = { ...deps.model, downloading: () => undefined };
+    await expect(service.open('push')).rejects.toMatchObject({ code: 'needs_model' });
+  });
+
+  it('prewarm loads the speech model once it is on this computer, in local voice only', async () => {
+    const { service, deps } = setup();
+    await service.prewarm();
+    expect(deps.transcriber).toHaveBeenCalledTimes(1);
+    const cloud = setup({ settings: { voiceMode: 'gemini-live' } });
+    await cloud.service.prewarm();
+    expect(cloud.deps.transcriber).not.toHaveBeenCalled();
+    const missing = setup({ installed: false });
+    await missing.service.prewarm();
+    expect(missing.deps.transcriber).not.toHaveBeenCalled();
+  });
+
   it('a failed send is reported, not retried', async () => {
     const { service, events, send } = setup();
     send.mockRejectedValueOnce(new Error('Add a project first'));

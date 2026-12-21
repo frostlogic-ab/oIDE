@@ -5,6 +5,7 @@ import { oide } from '../../lib/bridge';
 import { connectVoiceOut, useVoiceOut, voiceOut, webAudioOut, type VoiceOutView } from '../../lib/voice/voiceOut';
 import { useRealtimeVoice } from '../../lib/voice/realtimeVoice';
 import { orchestratorBusy, useOrchestrator } from '../../stores/orchestrator';
+import { useVoiceSetup } from '../../lib/voice/voiceSetup';
 
 /**
  * Voice out (ADR 0061, wiki voice-out.md): connects the window's player (lib/voice/voiceOut.ts) and shows a line at
@@ -33,11 +34,13 @@ export interface VoiceOutPillProps {
   onCancelDownload(): void;
   onDismiss(): void;
   onDismissError(): void;
+  /** Voice setup runs: its own line (panel, Settings) shows the progress, so this pill does not repeat it. */
+  setup?: boolean;
 }
 
-export function VoiceOutPill({ view, onStop, onDownload, onCancelDownload, onDismiss, onDismissError }: VoiceOutPillProps) {
+export function VoiceOutPill({ view, onStop, onDownload, onCancelDownload, onDismiss, onDismissError, setup = false }: VoiceOutPillProps) {
   const { model } = view;
-  if (model?.download) {
+  if (model?.download && !setup) {
     const pct = model.download.total ? Math.floor((model.download.received / model.download.total) * 100) : 0;
     return (
       <div role="status" aria-label="Voice model download" className={`${OFFER} border-line-2`}>
@@ -105,6 +108,7 @@ export function VoiceOutPill({ view, onStop, onDownload, onCancelDownload, onDis
 /** Mounted once (App, desktop only): the window's voice out, and its pill. */
 export function VoiceOutHost() {
   const view = useVoiceOut();
+  const setup = useVoiceSetup((s) => !!s.status?.download);
 
   useEffect(
     () =>
@@ -127,6 +131,7 @@ export function VoiceOutHost() {
   return (
     <VoiceOutPill
       view={view}
+      setup={setup}
       onStop={() => {
         voiceOut?.silence();
         void oide.invoke('voiceOut.stop', undefined).catch(() => undefined);

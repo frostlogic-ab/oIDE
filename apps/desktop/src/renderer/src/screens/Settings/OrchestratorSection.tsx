@@ -3,6 +3,7 @@ import {
   AGY_DEFAULT_MODEL,
   CODEX_DEFAULT_MODEL,
   DEFAULT_VIDEO_VOICE,
+  KOKORO_MODEL,
   ORCHESTRATOR_CONFIRM_SECONDS,
   ORCHESTRATOR_REALTIME_LABELS,
   ORCHESTRATOR_STT_MODELS,
@@ -19,6 +20,8 @@ import {
   type OrchestratorSttModel,
   type OrchestratorVoiceMode,
   type Settings,
+  type VoiceModelStatus,
+  type VoiceOutModelStatus,
 } from '@oide/protocol';
 import { Kbd, Toggle, cn } from '@oide/ui';
 import { ipcErrorMessage, oide } from '../../lib/bridge';
@@ -27,6 +30,8 @@ import { useAgy } from '../../stores/agy';
 import { useCodex } from '../../stores/codex';
 import { useOrchestrator } from '../../stores/orchestrator';
 import { toast } from '../../stores/ui';
+import { useVoiceSetup } from '../../lib/voice/voiceSetup';
+import { VoiceSetupHost } from '../../components/orchestrator/VoiceSetupLine';
 import { VoicePicker } from '../Artifacts/VoicePicker';
 import { ComboRecorder } from './ComboRecorder';
 import { H1, Pills, Rd, Row, Sec, describedBy, inp, inpInvalid, outlineBtn, savePatch } from './ui';
@@ -108,6 +113,10 @@ export function OrchestratorSection({ settings }: { settings: Settings }) {
   useEffect(() => {
     void useOrchestrator.getState().refresh();
   }, []);
+  // Both models' state follows the speech model size and the voice mode (main reads them from settings).
+  useEffect(() => {
+    void useVoiceSetup.getState().refresh();
+  }, [o.sttModel, o.voiceMode]);
 
   const setEnabled = async (on: boolean) => {
     if (!(await save({ enabled: on }))) return;
@@ -138,6 +147,8 @@ export function OrchestratorSection({ settings }: { settings: Settings }) {
       <Row title="Orchestrator" desc={o.enabled ? 'On: it is ready in the top bar. Turning it off stops it; its conversation is kept for next time.' : 'Off. Turn it on to start it and show its button in the top bar.'}>
         {({ titleId, descId }) => <Toggle aria-labelledby={titleId} aria-describedby={descId} checked={o.enabled} onChange={(v) => void setEnabled(v)} />}
       </Row>
+      {/* Turned on with local voice and a model missing: the one offer to download both, and its progress. */}
+      <VoiceSetupHost offer={o.enabled} className="mt-2" />
       <Rd className="block mt-2">The orchestrator does not count toward Max running, but the agents it starts do.</Rd>
 
       <Sec>Agent</Sec>
@@ -217,7 +228,7 @@ export function OrchestratorSection({ settings }: { settings: Settings }) {
       </Row>
       <MicrophoneRow value={o.microphoneId} />
       {shownMode === 'local' && (
-        <Row title="Speech model" desc="Smaller is faster, larger is more accurate. It downloads the first time you talk.">
+        <Row title="Speech model" desc="Smaller is faster, larger is more accurate. It downloads once and runs only on this computer.">
           {({ titleId, descId }) => (
             <select aria-labelledby={titleId} aria-describedby={descId} className={inp} value={o.sttModel} onChange={(e) => void save({ sttModel: e.target.value })}>
               {STT_CHOICES.map((m) => (
@@ -229,6 +240,7 @@ export function OrchestratorSection({ settings }: { settings: Settings }) {
           )}
         </Row>
       )}
+      {shownMode === 'local' && <ModelStateRow model="stt" title="Speech model on this computer" />}
       <Row title="Start working before I finish talking" desc="Sends a clearly complete request before your pause ends, so the answer comes sooner. It may sometimes start on half a sentence.">
         {({ titleId, descId }) => <Toggle aria-labelledby={titleId} aria-describedby={descId} checked={o.startOnPartial} onChange={(v) => void save({ startOnPartial: v })} />}
       </Row>
@@ -242,6 +254,7 @@ export function OrchestratorSection({ settings }: { settings: Settings }) {
           <VoicePicker value={o.voice ?? { id: DEFAULT_VIDEO_VOICE, speed: 1 }} onChange={(voice) => void save({ voice })} />
         </div>
       )}
+      {shownMode === 'local' && <ModelStateRow model="tts" title="Voice model on this computer" />}
 
       <Sec>Approvals</Sec>
       <CountdownRow value={o.confirmSeconds} />
@@ -249,6 +262,49 @@ export function OrchestratorSection({ settings }: { settings: Settings }) {
       <Sec>Events</Sec>
       <OrchestratorAnnounceSwitch settings={settings} />
     </>
+  );
+}
+
+/**
+ * One on-device model (Listening: the speech model of `sttModel`; Speaking: the Kokoro voice): Downloaded with Remove,
+ * or Not downloaded with Download (its size, from the model tables), or its download's progress with Cancel. Choosing
+ * a speech model size that is not downloaded shows its Download here at once.
+ */
+export function ModelStateRow({ model, title }: { model: 'stt' | 'tts'; title: string }) {
+  const status = useVoiceSetup((s) => s.status);
+  const m: VoiceModelStatus | VoiceOutModelStatus | undefined = model === 'stt' ? status?.stt : status?.tts;
+  if (!status?.available || !m) return null;
+  const v = useVoiceSetup.getState();
+  const size = formatModelSize(m.bytes);
+  const name = model === 'stt' ? m.label : KOKORO_MODEL.label;
+  const pct = m.download?.total ? Math.floor((m.download.received / m.download.total) * 100) : 0;
+  return (
+    <Row title={title} desc={`${name}, from Hugging Face. Remove it to free ${size}; voice needs it again to work on this computer.`} error={m.error}>
+      {({ titleId }) =>
+        m.download ? (
+          <span className="flex items-center gap-2 text-[12.5px] text-ink-2" aria-labelledby={titleId}>
+            Downloading {pct}%
+            <button type="button" className={outlineBtn} onClick={() => void v.cancelDownload(model)}>
+              Cancel
+            </button>
+          </span>
+        ) : m.installed ? (
+          <span className="flex items-center gap-2 text-[12.5px] text-ink-2">
+            <span>Downloaded</span>
+            <button type="button" className={outlineBtn} aria-label={`Remove the ${name} (${size})`} onClick={() => void v.remove(model)}>
+              Remove
+            </button>
+          </span>
+        ) : (
+          <span className="flex items-center gap-2 text-[12.5px] text-ink-3">
+            <span>Not downloaded ·</span>
+            <button type="button" className={outlineBtn} aria-label={`Download the ${name} (${size})`} disabled={!!status.download} onClick={() => void v.download(model)}>
+              Download ({size})
+            </button>
+          </span>
+        )
+      }
+    </Row>
   );
 }
 

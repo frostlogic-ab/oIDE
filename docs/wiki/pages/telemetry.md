@@ -384,10 +384,10 @@ The [orchestrator](orchestrator.md) ([ADR 0059](../../adr/0059-an-orchestrator-a
 | Event | From | Properties | Product question |
 | --- | --- | --- | --- |
 | `voice_utterance` | main | `trigger` [push, toggle, wake], `outcome` [sent, empty, cancelled, failed], `early` (boolean: sent by "start before I finish"), `latency` [<300ms, 300ms-1s, 1-3s, 3s+] (end of speech to text) | Do people talk to the orchestrator with push-to-talk (held or tapped) or the wake word, does what they say reach it, does starting early send sooner, and is the on-device model fast enough? One per utterance; never its text or audio. |
-| `voice_model_download` | main | `model` [whisper-tiny, whisper-base, whisper-small], `outcome` [done, failed, cancelled] | Which speech model size do people download, and do downloads finish, fail or get cancelled? One per download. |
+| `voice_model_download` | main | `model` [whisper-tiny, whisper-base, whisper-small], `outcome` [done, failed, cancelled], `source` [setup, settings, prompt] (the one voice setup offer, Settings › Orchestrator, or the first push-to-talk) | Which speech model size do people download, from where, and do downloads finish, fail or get cancelled? One per download. |
 | `voice_out_line` | main | `source` [say, reply], `outcome` [played, stopped, needs-model, failed], `latency` [<300ms, 300ms-1s, 1-3s, 3s+] (asked to first sound) | [Voice out](voice-out.md) (ADR 0061): are the orchestrator's `say` lines and spoken replies heard to the end, stopped by the person, or not spoken (no Kokoro model, synthesis failed), and how soon does the first sound come? One per line; never its text or audio. |
 | `voice_out_stopped` | main | `by` [barge-in, voice, esc, button] | How do people stop the orchestrator speaking: talking over it, saying stop or cancel, Esc twice or Stop? One per stop of speech under way. |
-| `voice_out_model_download` | main | `outcome` [done, failed, cancelled] | Do downloads of the Kokoro voice model finish, fail or get cancelled? One per download. |
+| `voice_out_model_download` | main | `outcome` [done, failed, cancelled], `source` [setup, settings, prompt] (the one voice setup offer, Settings › Orchestrator, or a reply that could not be spoken) | Do downloads of the Kokoro voice model finish, fail or get cancelled, and where did they start? One per download. |
 
 ### Which version each user runs
 
