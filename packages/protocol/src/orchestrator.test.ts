@@ -187,6 +187,10 @@ describe('orchestrator IPC', () => {
     expect(OrchestratorEvent.safeParse({ kind: 'confirm-ended', id: 'c1', outcome: 'denied-no-ui' }).success).toBe(true);
     expect(OrchestratorEvent.safeParse({ kind: 'confirm-ended', id: 'c1', outcome: 'maybe' }).success).toBe(false);
   });
+
+  it('the event push can ask a window to open the panel (a clicked desktop notification)', () => {
+    expect(OrchestratorEvent.parse({ kind: 'open-panel' })).toEqual({ kind: 'open-panel' });
+  });
 });
 
 describe('orchestrator telemetry', () => {

@@ -49,6 +49,15 @@ describe('showAgentFromNotification (a desktop notification was clicked)', () =>
     expect(emit).not.toHaveBeenCalled();
   });
 
+  it('the orchestrator (ADR 0059): the window comes forward and opens its panel, where its prompt is answered', () => {
+    const { win, emit, emitActive, ctx } = setup(true);
+    showAgentFromNotification(ctx, { id: 'o1', kind: 'orchestrator' });
+    expect(win.restore).toHaveBeenCalled();
+    expect(win.focus).toHaveBeenCalled();
+    expect(emitActive.mock.calls).toEqual([['orchestrator.event', { kind: 'open-panel' }]]);
+    expect(emit).not.toHaveBeenCalled();
+  });
+
   it('no window open: nothing to show it in', () => {
     const emit = vi.fn();
     showAgentFromNotification({ getWindow: () => null, emit }, { id: 'a-art', artifactId: 'art-site' });

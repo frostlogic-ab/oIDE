@@ -1,7 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { OideBridge } from '@oide/protocol';
+import type { AgentSummary, OideBridge } from '@oide/protocol';
 import { installFallbackBridge } from './bridge';
-import { connectUsage, USAGE_REFRESH_DEBOUNCE_MS } from './boot';
+import { agentPromptOnScreen, connectOrchestratorToasts, connectUsage, toastOpenFor, USAGE_REFRESH_DEBOUNCE_MS } from './boot';
+import { agents } from './mock/fixtures';
+import { useAgents } from '../stores/agents';
+import { connectOrchestrator, useOrchestrator } from '../stores/orchestrator';
+import { useRouter } from '../stores/router';
+import { connectNotifications, useUi } from '../stores/ui';
 
 const handlers = new Map<string, Set<(p: unknown) => void>>();
 const bridge: OideBridge = {
@@ -23,6 +28,53 @@ beforeEach(() => {
   vi.setSystemTime(new Date(2026, 10, 24, 12, 0, 0));
 });
 afterEach(() => vi.useRealTimers());
+
+describe("the orchestrator's permission prompt (ADR 0059)", () => {
+  const orch: AgentSummary = { ...structuredClone(agents[0]!), id: 'o1', title: 'Orchestrator', kind: 'orchestrator', status: 'needs-permission' };
+  const work: AgentSummary = { ...structuredClone(agents[0]!), id: 'a1', kind: undefined };
+  const prompt = (agentId: string, requestId: string) => emit('notify', { level: 'warning', message: `${agentId} needs permission: Run npm test`, agentId, kind: 'needs-permission', requestId });
+  const toasts = () => useUi.getState().toasts;
+  let offs: Array<() => void> = [];
+
+  beforeEach(() => {
+    for (const t of toasts()) useUi.getState().dismissToast(t.id);
+    useAgents.setState({ byId: { o1: orch, a1: work }, order: ['a1', 'o1'], loaded: true });
+    useRouter.setState({ route: { screen: 'wall', params: {} }, back: [], forward: [] });
+    useOrchestrator.setState({ panel: 'closed' });
+    // As startStores() wires them.
+    offs = [connectNotifications(agentPromptOnScreen, () => false, toastOpenFor), connectOrchestratorToasts(), connectOrchestrator()];
+  });
+  afterEach(() => offs.forEach((off) => off()));
+
+  it('panel closed, on the Wall: the toast shows with Open, which opens the panel and drops the toast', () => {
+    prompt('o1', 'r1');
+    // A Wall agent's prompt is on its tile already.
+    prompt('a1', 'r2');
+    expect(toasts().map((t) => [t.agentId, t.action?.label])).toEqual([['o1', 'Open']]);
+    toasts()[0]!.action!.run();
+    expect(useOrchestrator.getState().panel).toBe('open');
+    expect(toasts()).toEqual([]);
+  });
+
+  it('panel open or pinned: no toast, on any screen', () => {
+    for (const panel of ['open', 'pinned'] as const) {
+      useOrchestrator.setState({ panel });
+      for (const screen of ['wall', 'settings'] as const) {
+        useRouter.setState({ route: { screen, params: {} }, back: [], forward: [] });
+        prompt('o1', `r-${panel}-${screen}`);
+        expect(toasts(), `${panel} ${screen}`).toEqual([]);
+      }
+    }
+  });
+
+  it("a click on its desktop notification (main's open-panel) opens the panel; a pinned one stays pinned", () => {
+    emit('orchestrator.event', { kind: 'open-panel' });
+    expect(useOrchestrator.getState().panel).toBe('open');
+    useOrchestrator.setState({ panel: 'pinned' });
+    emit('orchestrator.event', { kind: 'open-panel' });
+    expect(useOrchestrator.getState().panel).toBe('pinned');
+  });
+});
 
 describe('connectUsage (status bar usage, M3)', () => {
   it('refreshes once per burst of agent and project events, never on a fixed 15 s poll', () => {
