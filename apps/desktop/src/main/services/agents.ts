@@ -228,6 +228,8 @@ export function prDraftFor(settings: Settings, projectId: string): boolean {
  */
 export function assertSpawnPurpose(input: AgentSpecInput, opts: { artifactAgent?: boolean; videoExport?: boolean; boardTriage?: boolean }): void {
   assertSpawnTriage(input, opts);
+  // `AgentSpec.kind` (the orchestrator, ADR 0059) is set only by main's orchestrator service, which does not spawn through here.
+  if (input.kind !== undefined) throw new IpcError('The orchestrator starts only from Settings › Orchestrator.', 'invalid_input');
   if (input.purpose !== undefined && !opts.videoExport) throw new IpcError('A video export agent starts only from a design’s Export video….', 'invalid_input');
   if (
     opts.videoExport &&
