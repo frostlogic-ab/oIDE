@@ -1173,9 +1173,11 @@ function uniq(xs: string[]): string[] {
 const OIDE_READ_TOOLS = ['mcp__oide__submit_for_review', 'mcp__oide__set_title', 'mcp__oide__artifacts_list', 'mcp__oide__artifacts_read', 'mcp__oide__board_read', 'mcp__oide__agents_list', 'mcp__oide__propose_card', 'mcp__oide__artifact_capture', 'mcp__oide__peers', 'mcp__oide__message_agent'];
 /**
  * oIDE tools that ask the user themselves, in every mode (ADR 0027: oIDE prompts before each agent it
- * starts). The CLI must not ask too, or skip asking in Auto and Bypass, so it is pre-allowed.
+ * starts). The CLI must not ask too, or skip asking in Auto and Bypass, so it is pre-allowed. The orchestrator's
+ * `prompt_answer` asks the person through its own countdown (voice approvals); `prompts_list` only reads, and both are
+ * offered to the orchestrator alone.
  */
-const OIDE_SELF_ASKING_TOOLS = ['mcp__oide__agents_start'];
+const OIDE_SELF_ASKING_TOOLS = ['mcp__oide__agents_start', 'mcp__oide__prompts_list', 'mcp__oide__prompt_answer'];
 
 /**
  * Files that configure the agent itself (SEC-12): oIDE's `.oide/` (permissions, setup, extensions),

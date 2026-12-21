@@ -1,0 +1,145 @@
+import { useEffect, useRef, useState } from 'react';
+import { Button } from '@oide/ui';
+import type { OrchestratorConfirmAction, OrchestratorEvent } from '@oide/protocol';
+import { oide } from '../../lib/bridge';
+import { useOrchestrator, type OrchestratorPanelMode } from '../../stores/orchestrator';
+
+/**
+ * Voice approvals (ADR 0059 decision 8, wiki orchestrator.md › Voice approvals): the Freefall-style countdown pill.
+ * Main pushes `orchestrator.event` `confirm` when the orchestrator is about to allow a prompt or run a risky command;
+ * the step goes ahead when the ring runs out (main decides that, not this pill). Cancel or Esc stops it; Now lets it go
+ * ahead at once. `confirm-ended` takes it away.
+ */
+
+type Confirm = Extract<OrchestratorEvent, { kind: 'confirm' }>;
+
+/** Ring geometry (px): a 28 px circle with a 2.5 px stroke. */
+const RING = { size: 28, stroke: 2.5 } as const;
+const RADIUS = (RING.size - RING.stroke) / 2;
+const CIRCUMFERENCE = 2 * Math.PI * RADIUS;
+/** How often the ring and the number move. */
+const TICK_MS = 100;
+
+/** Right offset (px) under the orchestrator's button: left of its 400px panel or 380px sidebar when one shows. */
+const PILL_RIGHT: Record<OrchestratorPanelMode, number> = { closed: 12, open: 424, pinned: 392 };
+
+export interface ApprovalPillProps {
+  /** What goes ahead ("Allow Run npm test for Fix the login"). */
+  label: string;
+  /** The countdown's length, as main sent it. */
+  seconds: number;
+  onCancel(): void;
+  onNow(): void;
+  /** Clock (tests). */
+  now?: () => number;
+}
+
+/** The pill itself: the line, a ring counting down from `seconds`, Cancel and Now. Esc cancels. */
+export function ApprovalPill({ label, seconds, onCancel, onNow, now = Date.now }: ApprovalPillProps) {
+  const panel = useOrchestrator((st) => st.panel);
+  const started = useRef(now());
+  const [elapsed, setElapsed] = useState(0);
+  const answered = useRef(false);
+  const answer = (fn: () => void) => {
+    if (answered.current) return;
+    answered.current = true;
+    fn();
+  };
+
+  useEffect(() => {
+    const t = setInterval(() => setElapsed(Math.min(seconds * 1000, now() - started.current)), TICK_MS);
+    return () => clearInterval(t);
+  }, [seconds, now]);
+
+  // Esc cancels from anywhere in the window, before any other Esc handler (a dialog, a panel) sees it.
+  const cancel = useRef(onCancel);
+  cancel.current = onCancel;
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      e.preventDefault();
+      e.stopPropagation();
+      answer(() => cancel.current());
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, []);
+
+  const total = seconds * 1000;
+  const left = Math.max(0, total - elapsed);
+  const shown = Math.ceil(left / 1000);
+  const offset = CIRCUMFERENCE * (1 - left / total);
+
+  return (
+    <div
+      role="group"
+      aria-label={`Confirm: ${label}`}
+      // Near the orchestrator's top bar button (right of the header), left of its panel while that is open or pinned.
+      style={{ right: PILL_RIGHT[panel] }}
+      className="fixed top-[52px] z-50 flex items-center gap-3 max-w-[min(640px,calc(100vw-32px))] rounded-[10px] border border-warn bg-card pl-2 pr-2 py-1.5 shadow-lg text-[13px] text-ink"
+    >
+      <div
+        role="progressbar"
+        aria-label="Seconds left"
+        aria-valuemin={0}
+        aria-valuemax={seconds}
+        aria-valuenow={shown}
+        className="relative shrink-0"
+        style={{ width: RING.size, height: RING.size }}
+      >
+        <svg width={RING.size} height={RING.size} viewBox={`0 0 ${RING.size} ${RING.size}`} aria-hidden="true" className="-rotate-90">
+          <circle cx={RING.size / 2} cy={RING.size / 2} r={RADIUS} fill="none" className="stroke-line-3" strokeWidth={RING.stroke} />
+          <circle
+            data-testid="approval-ring"
+            cx={RING.size / 2}
+            cy={RING.size / 2}
+            r={RADIUS}
+            fill="none"
+            className="stroke-warn"
+            strokeWidth={RING.stroke}
+            strokeLinecap="round"
+            strokeDasharray={CIRCUMFERENCE}
+            strokeDashoffset={offset}
+          />
+        </svg>
+        <span className="absolute inset-0 flex items-center justify-center font-mono text-[11px] text-ink-2">{shown}</span>
+      </div>
+      <span className="min-w-0 truncate" title={label}>
+        {label}
+      </span>
+      <div className="flex shrink-0 items-center gap-1.5">
+        <Button variant="secondary" kbd="Esc" onClick={() => answer(onCancel)}>
+          Cancel
+        </Button>
+        <Button variant="primary" onClick={() => answer(onNow)}>
+          Now
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * Mounted once (App): listens for the countdowns main runs and shows the newest one. Answers go to
+ * `orchestrator.confirmAnswer` with the exact countdown id; main ignores an id that already ended.
+ */
+export function ApprovalPillHost() {
+  const [open, setOpen] = useState<Confirm[]>([]);
+
+  useEffect(
+    () =>
+      oide.on('orchestrator.event', (e) => {
+        if (e.kind === 'confirm') setOpen((list) => [...list.filter((c) => c.id !== e.id), e]);
+        else if (e.kind === 'confirm-ended') setOpen((list) => list.filter((c) => c.id !== e.id));
+      }),
+    [],
+  );
+
+  const top = open[open.length - 1];
+  if (!top) return null;
+  const send = (action: OrchestratorConfirmAction) => {
+    setOpen((list) => list.filter((c) => c.id !== top.id));
+    void oide.invoke('orchestrator.confirmAnswer', { id: top.id, action }).catch(() => undefined);
+  };
+  return <ApprovalPill key={top.id} label={top.label} seconds={top.seconds} onCancel={() => send('cancel')} onNow={() => send('now')} />;
+}
