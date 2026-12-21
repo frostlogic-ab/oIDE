@@ -666,7 +666,7 @@ The Playwright e2e `apps/desktop/e2e/autopilot-line.spec.ts` walks the happy pat
 ## The line as a graph
 
 `packages/protocol/src/autopilot-line.ts` (pure, no I/O) is the one definition of the line that the Autopilot screen
-draws and edits and that main counts past runs against.
+draws and edits and that main counts past runs against. The [Autopilot screen](screen-autopilot.md) draws it.
 
 **Stages** (`LINE_NODES`, the Zod enum `LineNode`): `approved` (a person approved the card), `dispatch` (the
 governor: slot, plan usage, pace, daily cap, review limit), `setup` (worktree and setup), `build` (the builder
