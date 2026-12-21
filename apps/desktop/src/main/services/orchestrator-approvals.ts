@@ -169,8 +169,6 @@ export class PromptApprovals {
     private readonly d: {
       supervisor: ApprovalsSupervisor;
       confirmations: ConfirmationService;
-      /** The orchestrator's agent id: its own prompts are the person's to answer, never its own. */
-      orchestratorId(): string | undefined;
       now?(): number;
     },
   ) {}
@@ -246,10 +244,10 @@ export class PromptApprovals {
     this.waiting.get(requestId)?.abort();
   }
 
+  /** Every pending prompt of the other agents: the orchestrator's own are the person's to answer, never its own. */
   private *pendingAll(): Generator<[AgentSummary, PermissionRequest]> {
-    const self = this.d.orchestratorId();
     for (const a of this.d.supervisor.list()) {
-      if (a.archived || a.kind === 'orchestrator' || a.id === self) continue;
+      if (a.archived || a.kind === 'orchestrator') continue;
       for (const r of this.d.supervisor.pendingPermissions(a.id)) yield [a, r];
     }
   }

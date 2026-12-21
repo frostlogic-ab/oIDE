@@ -7,8 +7,8 @@ directly and never looks at the screen. Decision: [ADR 0059](../../adr/0059-an-o
 Related: [constraints](constraints.md) (the cloud voice exception), [protocol](protocol.md),
 [telemetry](telemetry.md#orchestrator-eventsorchestratorts), [artifacts](artifacts.md), [video-voices](video-voices.md).
 
-Status (2026-12-21): the contract is in `@oide/protocol` and main's orchestrator service runs it (below). Its MCP
-tools, voice in and out, voice approvals, the Settings › Orchestrator tab, its panel and top bar button, the feature
+Status (2026-12-21): the contract is in `@oide/protocol` and main's orchestrator service runs it (below). Voice
+approvals run (below). Its other MCP tools, voice in and out, the Settings › Orchestrator tab, its panel and top bar button, the feature
 map and the cloud realtime voice model are later cards that build on it. `orchestrator.setRealtimeKey` answers
 `unavailable` until the cloud realtime card stores keys.
 
@@ -40,9 +40,9 @@ no slot, launch, attention): [agent-supervisor](agent-supervisor.md#the-orchestr
   permission prompt, `error`; `paused` is drive mode's, later), `activity` per tool call of the main thread
   (`toolLine`: the tool name without its MCP prefix, plus the registered command of an `oide_invoke`; never input),
   and `reply` per assistant text (`speak` when a cloud voice mode is on, or speak replies with a voice picked).
-- **Its own permission prompts** use the normal prompt UI until the voice approvals card: the renderer lists them in
-  Needs you, and they notify like any agent's. Nothing else about it notifies or counts on the badge.
-- **Handlers** `main/handlers/orchestrator.ts`: `start`, `stop`, `status`, `send` on the service; every command
+- **Its own permission prompts** use the normal prompt UI: the renderer lists them in Needs you, and they notify like
+  any agent's. The person answers them; `prompts_list` leaves them out, so it never approves itself. Nothing else about it notifies or counts on the badge.
+- **Handlers** `main/handlers/orchestrator.ts`: `start`, `stop`, `status`, `send` on the service, `confirmAnswer` on the countdowns; every command
   answers `unavailable` in web mode (validated input first).
 
 Tests (fake CLI): `apps/desktop/src/main/services/orchestrator.test.ts` (starting twice keeps one; it never counts
@@ -76,6 +76,49 @@ Tests: `packages/mcp-server/src/ui-open.test.ts` (listed and accepted for the or
 `apps/desktop/src/main/services/ui-open.test.ts` (each target, unknown ids, no window),
 `apps/desktop/src/renderer/src/lib/uiOpen.test.ts` (each request routes).
 
+## Voice approvals (`main/services/orchestrator-approvals.ts`)
+
+If the person never touches the computer, the orchestrator answers the Needs you prompts and runs what the window asks
+to confirm. A misheard "yes" must not be final, so every risky step goes through a countdown the person can cancel (the
+Freefall pattern; ADR 0059 decision 8). Contract: `packages/protocol/src/orchestrator-approvals.ts`.
+
+- **MCP tools** (orchestrator only, through `OrchestratorBackend.listPrompts` / `answerPrompt`; refused on the call for
+  any other agent, pre-allowed in the CLI like `agents_start` because oIDE asks itself):
+  - `prompts_list {}`: every pending permission prompt and AskUserQuestion of the other agents, oldest first
+    (`ListedPrompt`: `requestId`, `agentId`, `agent` title, `kind` permission / question / plan / agent-start,
+    `summary`, `toolName`, `suggestedRule` for Always, `questions` with option labels, `waitingMs`). Its own prompts and
+    archived agents' are left out. Read-only: no countdown.
+  - `prompt_answer { requestId, decision: allow | deny | always, answers? }`: `deny` goes straight through. `allow` and
+    `always` go through the countdown first; `always` only where Always is offered (a permission with a suggested
+    rule); a question needs `answers` keyed by its exact question text. Answers `{ outcome, say }` (`PromptAnswerOutcome`:
+    allowed, always, denied, cancelled, denied-no-ui, gone; `say` from `PROMPT_OUTCOME_LINES`), so it can say "Done" or
+    "Cancelled". A cancelled or unseen countdown denies the prompt (`CANCELLED_APPROVAL_MESSAGE`,
+    `NO_UI_APPROVAL_MESSAGE`); a prompt answered elsewhere, or a tool call the CLI cancelled, ends it `gone`.
+- **`ConfirmationService`** runs each countdown: it pushes `orchestrator.event` `confirm { id, for, label, seconds }`
+  (`label` like "Allow Run npm test for Fix the login"; the voice-out card speaks the same line) and goes ahead when
+  `confirmSeconds` run out. The pill's Cancel or Esc (`orchestrator.confirmAnswer { id, action: 'cancel' }`), or a
+  cancel word ("cancel", "stop", "wait", "no", `hasCancelWord`) heard on the transcript, ends it `cancelled`; Now
+  (`action: 'now'`) ends it `allowed` at once. `confirm-ended { id, outcome }` follows every end. With no window
+  (`ctx.getWindow()`) and no voice session (`setVoiceSession`, set by the voice cards) it ends `denied-no-ui` at once.
+  `orchestrator.stop` and quit cancel every countdown. Telemetry: `orchestrator_confirmation` (outcome and what for).
+- **Cancel words with no model turn**: `OrchestratorService.send` hands the person's words to `hear` first. Words
+  that only cancel ("No.", "wait, wait") stop there (a bare "stop" must not end the turn that waits for the outcome);
+  anything more still goes to the orchestrator for its next turn.
+- **`CONFIRM_COMMANDS`** (protocol): the IPC commands that go through the same countdown (`for: 'command'`) when
+  `oide_invoke` runs them (the orchestrator-parity card calls `confirmationFor(command, input)`): deleting artifacts,
+  folders and board items, archiving, removing or deleting agents, starting in Bypass (`agents.spawn` with
+  `bypassPermissions`), an Allow through `agents.answerPermission`, approving cards, merging, pushing, reverting a
+  landing, and everything else the window asks to confirm (files, projects, accounts, settings, schedules, extensions,
+  updates, terminals). A new command with such an effect must be listed there. A test checks every name is registered.
+- **The pill** `renderer/src/components/orchestrator/ApprovalPill.tsx` (`ApprovalPillHost`, mounted once in `App.tsx`):
+  under the top bar, warn border, the line, a ring counting down from `seconds` (a `progressbar` with the seconds
+  left), Cancel (Esc) and Now. It shows the newest countdown; main decides when one ends.
+
+Tests: `apps/desktop/src/main/services/orchestrator-approvals.test.ts` (an allow goes ahead only after the countdown;
+Cancel or a spoken "stop" denies; Now at once; no window denies; deny goes straight through; gone; questions),
+`packages/mcp-server/src/prompt-tools.test.ts`, `packages/protocol/src/orchestrator-approvals.test.ts` and
+`ApprovalPill.test.tsx` (ring, Cancel, Now, Esc, the host).
+
 ## What it is
 
 - **One per computer**, an ordinary oIDE agent on the user's own unmodified CLI (Claude Code, Codex or Antigravity),
@@ -102,7 +145,7 @@ Tests: `packages/mcp-server/src/ui-open.test.ts` (listed and accepted for the or
 - **Local by default**: on-device speech-to-text (`sttModel`, push-to-talk `pushToTalk`, optional `wakeWord`), speech
   out with Kokoro (`voice`, the [video export voices](video-voices.md)). No audio is stored or sent.
 - **Approvals** (Freefall pattern): a countdown pill with Cancel and Now for permission Allows and for commands in
-  `CONFIRM_COMMANDS` (not defined yet: the voice approvals card creates it). It goes ahead when the countdown (`confirmSeconds`, 3 to 15, default 5) ends unless the person
+  `CONFIRM_COMMANDS` ([Voice approvals](#voice-approvals-mainservicesorchestrator-approvalsts)). It goes ahead when the countdown (`confirmSeconds`, 3 to 15, default 5) ends unless the person
   cancels; the cancel words `ORCHESTRATOR_CANCEL_WORDS` ("cancel", "stop", "wait", "no") are matched in oIDE. With no
   window and no voice session, every confirmation is denied (`denied-no-ui`).
 - **Cloud realtime voice (opt-in exception)**: `voiceMode: 'openai-realtime' | 'gemini-live'` puts a cloud realtime
@@ -128,6 +171,7 @@ Tests: `packages/mcp-server/src/ui-open.test.ts` (listed and accepted for the or
 | `orchestrator.start` / `orchestrator.stop` / `orchestrator.status` | none → `OrchestratorStatus` (`state` off, starting, idle, working, paused, needs-you, error; `agentId`; `voiceMode`; `presentation`; `realtimeKeys` per provider as booleans, never the key) |
 | `orchestrator.send` | `{ text, source: 'voice' \| 'text' }` (strict, 1 to 20,000 characters) → ok |
 | `orchestrator.setRealtimeKey` | `{ provider: 'openai-realtime' \| 'gemini-live', key: string \| null }` (strict) → `OrchestratorStatus` |
+| `orchestrator.confirmAnswer` | `{ id, action: 'cancel' \| 'now' }` (strict; the exact running countdown, else `not_found`) → ok |
 | `orchestrator.event` (push) | `status`, `reply { text, speak }`, `activity { text }` (one tool call, at most 200 characters), `confirm { id, for, label, seconds }`, `confirm-ended { id, outcome }` |
 
 ### Telemetry
