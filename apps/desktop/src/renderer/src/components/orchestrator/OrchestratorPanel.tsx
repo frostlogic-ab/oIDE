@@ -16,9 +16,10 @@ import { orchestratorAgentId, orchestratorBusy, useOrchestrator } from '../../st
 import { openUiRequest } from '../../lib/uiOpen';
 import { trackOrchestratorPanel } from '../../lib/telemetry';
 import { transcriptLines, type TranscriptLine } from './transcript';
+import { useRealtimeVoice } from '../../lib/voice/realtimeVoice';
 
 /** Two Esc presses this close together stop the turn (the CLI's own Esc twice). */
-const ESC_TWICE_MS = 800;
+export const ESC_TWICE_MS = 800;
 /** Events of its transcript loaded when the panel opens (newest). */
 const HISTORY_LIMIT = 300;
 
@@ -83,7 +84,8 @@ export function OrchestratorPanel({ variant }: { variant: 'popover' | 'sidebar' 
   const onKeyDown = (e: KeyboardEvent<HTMLElement>) => {
     if (e.key !== 'Escape') return;
     const now = Date.now();
-    if (busy) {
+    // Esc twice stops a running turn, and the cloud realtime voice while it talks (even with the orchestrator idle).
+    if (busy || useRealtimeVoice.getState().active) {
       e.preventDefault();
       e.stopPropagation();
       if (now - lastEsc.current < ESC_TWICE_MS) {

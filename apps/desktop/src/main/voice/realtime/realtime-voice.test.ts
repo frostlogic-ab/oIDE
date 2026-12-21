@@ -63,13 +63,15 @@ function setup(o: { provider?: OrchestratorRealtimeProvider; key?: string | null
     secrets,
     send,
     orchestratorBusy: () => false,
-    emit: (e) => emitted.push(e),
+    emit: (e) => {
+      emitted.push(e);
+      if (e.kind === 'speak-locally') spoken.push(e.text);
+    },
     voiceEvent: (e) => voiceEvents.push(e),
     heard: (t) => {
       heard.push(t);
       confirmations.hear(t);
     },
-    speakLocally: (t) => spoken.push(t),
     track: (p) => tracked.push(p),
     log: (...a) => logs.push(a),
     endpoints: { [provider]: o.endpoint ?? server.endpoint },
@@ -148,6 +150,33 @@ describe('RealtimeVoiceService: OpenAI Realtime', () => {
     conn.send({ type: 'response.output_audio.delta', delta: pcm(loud()) });
     await server.waitFor(() => t.emitted.some((e) => e.kind === 'audio'));
     expect(t.emitted.find((e) => e.kind === 'audio')).toMatchObject({ rate: 24_000 });
+  });
+
+  it('relay takes a reply only once the connection is ready; a reply it took but never said is said with local voice', async () => {
+    const t = setup();
+    t.service.open('v1', t.link);
+    // Still connecting: local voice says it.
+    expect(t.service.relay('An earlier reply.')).toBe(false);
+    const conn = await server.waitFor(() => server.connections.find((c) => c.received.length > 0));
+    conn.send({ type: 'session.updated' });
+    await server.waitFor(() => t.emitted.some((e) => e.kind === 'connection' && e.state === 'open'));
+    // The model is still speaking: the reply waits behind its response, then the connection breaks.
+    conn.send({ type: 'response.created' });
+    await tick();
+    expect(t.service.relay('The board is open.')).toBe(true);
+    conn.close(1011, 'server error');
+    await server.waitFor(() => t.spoken.includes('The board is open.'));
+  });
+
+  it('Esc twice (closeAll) drops what it had not said yet: the person asked for quiet', async () => {
+    const t = setup();
+    const conn = await connected(t);
+    conn.send({ type: 'response.created' });
+    await tick();
+    expect(t.service.relay('A long answer.')).toBe(true);
+    t.service.closeAll();
+    expect(t.spoken).toEqual([]);
+    expect(t.emitted).toContainEqual({ kind: 'audio-stop' });
   });
 
   it('barge-in: the provider hearing the person stops playback in the window', async () => {
@@ -310,6 +339,34 @@ describe('VoiceInService with the cloud realtime voice', () => {
     // The next session goes straight to local voice.
     await v.service.open('push');
     expect(server.connections).toHaveLength(0);
+  });
+
+  it('"Hey oIDE, open the board" in one breath: transcribed here, and only the words after the wake word reach the provider, as text', async () => {
+    const t = setup();
+    const v = voiceIn(t, { text: 'Hey oIDE, open the board.' });
+    const { sessionId } = await v.service.open('wake');
+    for (let i = 0; i < 10; i++) v.service.audio(sessionId, pcm(loud()));
+    for (let i = 0; i < 12; i++) v.service.audio(sessionId, pcm(quiet()));
+    const conn = await server.waitFor(() => server.connections.find((c) => c.received.length > 0));
+    conn.send({ type: 'session.updated' });
+    const item = await server.waitFor(() => conn.received.find((m) => m.type === 'conversation.item.create'));
+    expect(item).toMatchObject({ item: { role: 'user', content: [{ type: 'input_text', text: 'open the board.' }] } });
+    await server.waitFor(() => conn.received.some((m) => m.type === 'response.create'));
+    // No audio of the wake word (or anything else) went to the provider, and the words did not skip the model.
+    expect(conn.received.some((m) => m.type === 'input_audio_buffer.append')).toBe(false);
+    expect(v.send).not.toHaveBeenCalled();
+    expect(v.events).toContainEqual(expect.objectContaining({ kind: 'state', state: 'spotting' }));
+  });
+
+  it('after the wake word with the provider down, the words go to the orchestrator directly', async () => {
+    const t = setup({ key: null });
+    const v = voiceIn(t, { text: 'Hey oIDE, open the board.' });
+    const { sessionId } = await v.service.open('wake');
+    for (let i = 0; i < 10; i++) v.service.audio(sessionId, pcm(loud()));
+    for (let i = 0; i < 12; i++) v.service.audio(sessionId, pcm(quiet()));
+    await server.waitFor(() => v.send.mock.calls.length > 0);
+    expect(v.send).toHaveBeenCalledWith('open the board.');
+    expect(t.emitted).toContainEqual({ kind: 'fallback', provider: 'openai-realtime', reason: 'missing-key' });
   });
 
   it('a fallback with no speech model on this computer says so and ends the session', async () => {

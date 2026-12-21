@@ -1571,7 +1571,6 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     secrets,
     orchestratorBusy: () => orchestrator.busy(),
     emitRealtime: (e) => ctx.emit('realtime.event', e),
-    speakLocally: (text) => ctx.emit('orchestrator.event', { kind: 'reply', text, speak: true }),
     trackMode: (mode) => void ctx.telemetry?.service.track('orchestrator_voice_mode', { mode }),
     trackFallback: (props) => void ctx.telemetry?.service.track('orchestrator_realtime_fallback', props),
   });

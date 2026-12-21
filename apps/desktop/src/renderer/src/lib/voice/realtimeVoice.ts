@@ -1,11 +1,34 @@
+import { create } from 'zustand';
 import { realtimeFallbackMessage, type OideBridge, type RealtimeVoiceEvent } from '@oide/protocol';
 
 /**
  * The cloud realtime voice, the window's side (ADR 0059 Decision 10, wiki realtime-voice.md): main holds the
  * connection to OpenAI Realtime or Gemini Live; the window only plays the model's voice (`realtime.event` `audio`, in
  * order, with no gap), stops it at once on barge-in or Esc (`audio-stop`), and shows a toast when the cloud voice falls
- * back to local voice. No audio is kept.
+ * back to local voice. No audio is kept. `speak-locally` lines (the fallback's line, a reply the cloud voice could not
+ * say) are said with one of the system's on-device voices (`speechSynthesis`, `localService` voices only), until voice
+ * out's Kokoro takes them over.
  */
+
+/** The cloud voice is connected (or opening) or still playing: Esc twice anywhere in the window stops it. */
+export const useRealtimeVoice = create<{ active: boolean }>()(() => ({ active: false }));
+
+/** Say a line with an on-device system voice; nothing when the system has none (never a network voice). */
+export function speakOnDevice(text: string): void {
+  const synth = globalThis.speechSynthesis as SpeechSynthesis | undefined;
+  if (!synth || typeof SpeechSynthesisUtterance === 'undefined') return;
+  const local = synth.getVoices().filter((v) => v.localService);
+  const lang = (globalThis.navigator?.language ?? 'en').slice(0, 2);
+  const voice = local.find((v) => v.lang.startsWith(lang)) ?? local[0];
+  if (!voice) return;
+  const u = new SpeechSynthesisUtterance(text);
+  u.voice = voice;
+  synth.speak(u);
+}
+
+function hushOnDevice(): void {
+  (globalThis.speechSynthesis as SpeechSynthesis | undefined)?.cancel();
+}
 
 /** The parts of Web Audio the player uses (tests pass a fake). */
 export interface PlayerAudio {
@@ -27,6 +50,10 @@ export interface RealtimeVoiceDeps {
   /** The audio output (lazily: an AudioContext is only made when the model first speaks). */
   audio(): PlayerAudio;
   toast(message: string): void;
+  /** Say a line with local voice (default: an on-device system voice). */
+  say?(text: string): void;
+  /** Stop that local line (Esc twice). */
+  hush?(): void;
   /** The model is speaking (true) or stopped (false): the orchestrator button's speaking look. */
   speaking?(on: boolean): void;
 }
@@ -49,6 +76,7 @@ export class RealtimeVoicePlayer {
   /** When the queued audio ends (the output's clock). */
   private at = 0;
   private readonly playing = new Set<ReturnType<PlayerAudio['createBufferSource']>>();
+  private connected = false;
 
   constructor(private readonly d: RealtimeVoiceDeps) {}
 
@@ -65,14 +93,25 @@ export class RealtimeVoicePlayer {
       case 'audio':
         return this.play(e.pcm, e.rate);
       case 'audio-stop':
+        this.d.hush?.();
         return this.stop();
       case 'fallback':
         this.d.toast(realtimeFallbackMessage(e.provider, e.reason).toast);
         return;
+      case 'speak-locally':
+        this.d.say?.(e.text);
+        return;
       case 'connection':
+        this.connected = e.state !== 'closed';
         if (e.state === 'closed' && !this.playing.size) this.d.speaking?.(false);
+        this.syncActive();
         return;
     }
+  }
+
+  private syncActive(): void {
+    const active = this.connected || this.playing.size > 0;
+    if (useRealtimeVoice.getState().active !== active) useRealtimeVoice.setState({ active });
   }
 
   private play(pcm: string, rate: number): void {
@@ -92,9 +131,11 @@ export class RealtimeVoicePlayer {
     this.at = start + buffer.duration;
     this.playing.add(src);
     if (this.playing.size === 1) this.d.speaking?.(true);
+    this.syncActive();
     src.onended = () => {
       this.playing.delete(src);
       if (!this.playing.size) this.d.speaking?.(false);
+      this.syncActive();
     };
   }
 
@@ -112,11 +153,12 @@ export class RealtimeVoicePlayer {
     this.playing.clear();
     this.at = 0;
     if (was) this.d.speaking?.(false);
+    this.syncActive();
   }
 }
 
 /** The window's player (the voice pill host mounts it with `connectRealtimeVoice`). */
 export function connectRealtimeVoice(d: Omit<RealtimeVoiceDeps, 'audio'> & Partial<Pick<RealtimeVoiceDeps, 'audio'>>): () => void {
-  const player = new RealtimeVoicePlayer({ audio: () => new AudioContext() as unknown as PlayerAudio, ...d });
+  const player = new RealtimeVoicePlayer({ audio: () => new AudioContext() as unknown as PlayerAudio, say: speakOnDevice, hush: hushOnDevice, ...d });
   return player.connect();
 }

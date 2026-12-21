@@ -1704,6 +1704,8 @@ export const Commands = {
   'voice.tap': cmd(VoiceTapInput, Ok),
   /** End a session: what was heard is transcribed and sent, unless `cancel`. */
   'voice.close': cmd(VoiceCloseInput, Ok),
+  /** Esc twice (or Stop) while the cloud realtime voice is on: close its connection now and stop its voice. */
+  'voice.stopRealtime': cmd(Void, Ok),
   /**
    * The approval pill (voice approvals): Cancel (or Esc) denies the countdown `id`, Now lets it go ahead at once.
    * Only the exact open countdown id is accepted (`not_found` otherwise).

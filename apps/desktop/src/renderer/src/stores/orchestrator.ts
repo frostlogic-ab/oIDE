@@ -12,6 +12,7 @@ import { ipcErrorMessage, oide } from '../lib/bridge';
 import { trackOrchestratorPanel } from '../lib/telemetry';
 import { isWebMode } from '../lib/web/bridge';
 import { voiceIn } from '../lib/voice/voiceIn';
+import { useRealtimeVoice } from '../lib/voice/realtimeVoice';
 import { toast } from './ui';
 
 /** What the button shows, from the most to the least urgent (see `orchestratorLook`). */
@@ -148,6 +149,8 @@ export const useOrchestrator = create<OrchestratorState>()((set, get) => ({
   },
   stop: async () => {
     const state = get().status?.state;
+    // The cloud realtime voice stops talking and closes too, even when the orchestrator itself is idle.
+    if (useRealtimeVoice.getState().active) void oide.invoke('voice.stopRealtime', undefined).catch(() => undefined);
     // "stop" to an orchestrator that is off would start it with that word: only while a turn runs.
     if (!state || !BUSY.has(state)) return;
     trackOrchestratorPanel('stop');

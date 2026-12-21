@@ -33,7 +33,9 @@ import type { RealtimeLink } from './realtime/realtime-voice.js';
  *
  * With a cloud realtime voice (Settings › Orchestrator, ADR 0059 Decision 10, wiki realtime-voice.md), a push or a tap
  * streams the microphone to the provider instead (`RealtimeVoiceService`), and the wake word is still spotted here, on
- * the device: only what follows it goes to the provider. Pauses are still found here. When the provider is not
+ * the device: only what follows it goes to the provider. A bare "Hey oIDE" then a pause: the request that follows
+ * streams as audio. "Hey oIDE, …" in one breath: the request is transcribed here and only the words after the wake
+ * word go to the provider, as text (no audio of the wake word leaves the computer). Pauses are still found here. When the provider is not
  * available, the session carries on with local speech-to-text, starting with the audio the provider never got.
  */
 
@@ -89,6 +91,8 @@ export interface VoiceInDeps {
   realtime?: {
     provider(): OrchestratorRealtimeProvider | undefined;
     open(sessionId: string, link: RealtimeLink, initial?: Float32Array[]): void;
+    /** The person's words after the wake word, transcribed here; `fallback` when the provider is not available. */
+    ask(text: string, fallback: () => void): void;
     audio(sessionId: string, samples: Float32Array): void;
     close(sessionId: string, cancel: boolean): void;
   };
@@ -128,6 +132,8 @@ class Session {
   cloud: OrchestratorRealtimeProvider | undefined;
   /** The cloud utterance ended here; waiting for the provider to take it (or to fall back). */
   cloudEnding = false;
+  /** The wake word and the request came in one breath: transcribe here, hand the words to this provider as text. */
+  ask: OrchestratorRealtimeProvider | undefined;
 
   constructor(
     readonly id: string,
@@ -324,15 +330,17 @@ export class VoiceInService {
     s.phase = 'listening';
     s.woke = true;
     const cloud = this.d.realtime?.provider();
-    if (cloud) {
-      // The cloud voice hears what follows the wake word (and the stretch it was in, unless that was only "Hey oIDE").
+    if (cloud && ended && !wake.rest) {
+      // A bare "Hey oIDE": what the person says next streams to the cloud voice (none of the wake word's audio does).
       s.listenSince = s.clock;
       this.state(s, 'listening');
-      this.toCloud(s, cloud, ended && !wake.rest ? [] : [audio]);
-      if (ended && wake.rest) this.endCloud(s, false);
+      this.toCloud(s, cloud, []);
       return;
     }
-    this.mode('local');
+    // The request is in this stretch: it is transcribed here, and with a cloud voice only its words after the wake
+    // word go to the provider (`finish`).
+    s.ask = cloud;
+    this.mode(cloud ?? 'local');
     if (ended) {
       // "Hey oIDE, …" in one breath, then a pause: that is the whole request. A bare "Hey oIDE": listen for it.
       if (wake.rest) {
@@ -385,7 +393,15 @@ export class VoiceInService {
     try {
       const raw = text ?? (heard ? await this.decode(s, audio, false) : '');
       const words = this.strip(s, raw);
-      if (words) {
+      if (words && s.ask && this.d.realtime) {
+        // After the wake word with a cloud voice: the model gets the words, and answers or hands them on.
+        const realtime = this.d.realtime;
+        realtime.ask(words, () => {
+          this.mode('local');
+          void this.d.send(words).catch((err: unknown) => this.d.log?.('voice utterance failed', (err as Error).message));
+        });
+        outcome = 'sent';
+      } else if (words) {
         await this.d.send(words);
         outcome = 'sent';
       }
@@ -409,6 +425,7 @@ export class VoiceInService {
   private backToSpotting(s: Session): void {
     s.phase = 'spotting';
     s.woke = false;
+    s.ask = undefined;
     s.nextUtterance();
     this.state(s, 'spotting');
   }

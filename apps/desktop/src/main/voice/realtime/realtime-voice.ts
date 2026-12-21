@@ -27,7 +27,8 @@ import { adapterFor, REALTIME_DEFAULT_MODELS, REALTIME_ENDPOINTS, type ProviderE
  * - The connection is open only while a voice session listens, and for a short while after (to say the answer):
  *   until the model and the orchestrator are done and `LINGER_MS` pass with nothing new, at most `MAX_LINGER_MS`.
  * - A missing or refused key, or a provider it cannot reach, falls back to local voice (`fallback`): a toast, a
- *   spoken line, telemetry with the reason, and the session's audio so far is handed back to local speech-to-text.
+ *   spoken line (`speak-locally`), telemetry with the reason, and the session's audio so far is handed back to local
+ *   speech-to-text. A reply it took but could not say before the connection closed is said with local voice too.
  *
  * The key is read here and nowhere else (`secrets.get`), sent only to its provider, and never logged: every text
  * that could hold it (a URL, a provider error) goes through `scrub` first.
@@ -76,8 +77,6 @@ export interface RealtimeVoiceDeps {
   voiceEvent(e: VoiceEvent): void;
   /** Every input transcript, so a cancel word stops a countdown here, never decided by the model (`ConfirmationService.hear`). */
   heard(text: string): void;
-  /** Say one line with local voice (the fallback's spoken line). */
-  speakLocally?(text: string): void;
   track?(props: { provider: OrchestratorRealtimeProvider; reason: RealtimeFallbackReason }): void;
   log?(message: string, detail?: unknown): void;
   WebSocket?: RealtimeSocketCtor;
@@ -96,11 +95,19 @@ interface Attached {
   closing: boolean;
 }
 
+/** Text for the model: the orchestrator's reply to say, or the person's words (after the wake word, transcribed here). */
+interface Pending {
+  text: string;
+  from: 'orchestrator' | 'person';
+  /** The person's words when the provider never got them: they go to the orchestrator directly. */
+  fallback?: () => void;
+}
+
 class Connection {
   state: 'connecting' | 'ready' | 'closed' = 'connecting';
   session: Attached | undefined;
-  /** Text for the model to say, waiting for its current response to end. */
-  relays: string[] = [];
+  /** Text waiting for the connection, or for the model's current response to end. */
+  pending: Pending[] = [];
   responding = false;
   /** A response is due once the current one ends (OpenAI refuses two at once). */
   respondDue = false;
@@ -135,29 +142,17 @@ export class RealtimeVoiceService {
     return mode;
   }
 
-  /** Open (or reuse) the connection for a voice session; `initial` is audio heard before it (a wake word stretch). */
+  /** Open (or reuse) the connection for a voice session; `initial` is audio heard before it. */
   open(sessionId: string, link: RealtimeLink, initial: Float32Array[] = []): void {
-    const provider = this.d.settings().voiceMode;
-    if (provider === 'local') return link.fallback(initial, 'unreachable');
-    const key = this.readKey(provider);
-    if (!key) {
-      this.fallBack(provider, 'missing-key', false);
-      return link.fallback(initial, 'missing-key');
-    }
-    const config = this.configKey(provider, key);
-    let c = this.conn;
-    if (c && (c.state === 'closed' || c.config !== config)) {
-      this.closeConnection(c, false);
-      c = undefined;
-    }
-    if (c?.session) {
+    const got = this.acquire();
+    if (typeof got === 'string') return link.fallback(initial, got);
+    const c = got;
+    if (c.session) {
       // One microphone: an older session still attached gives way.
       const old = c.session;
       c.session = undefined;
       old.link.ended();
     }
-    c ??= this.connect(provider, key, config);
-    if (!c) return link.fallback(initial, 'unreachable');
     if (c.lingerTimer) clearTimeout(c.lingerTimer);
     c.lingerTimer = undefined;
     const s: Attached = { id: sessionId, link, buffered: [], samples: 0, closing: false };
@@ -196,16 +191,33 @@ export class RealtimeVoiceService {
   }
 
   /**
+   * The person's request, already transcribed on the device (the wake word and the request in one breath): only the
+   * words after the wake word go to the model, as text. `fallback` runs when the provider is not available (the words
+   * then go to the orchestrator directly).
+   */
+  ask(text: string, fallback: () => void): void {
+    const t = text.trim();
+    if (!t) return;
+    const got = this.acquire();
+    if (typeof got === 'string') return fallback();
+    got.lastActivity = this.now();
+    got.pending.push({ text: t.slice(0, 4000), from: 'person', fallback });
+    if (got.state === 'ready') this.flushPending(got);
+    else if (!got.session) got.detachedAt = this.now();
+  }
+
+  /**
    * The orchestrator's reply (or a line it says, or an oIDE notice it passes on): the model says it in its own words.
-   * True when an open connection took it (then local voice must stay quiet); false: no connection, speak it locally.
+   * True only when a ready connection took it (then local voice stays quiet); false: speak it locally. A reply it took
+   * but could not say before the connection closed is pushed back as `speak-locally`.
    */
   relay(text: string): boolean {
     const c = this.conn;
     const t = text.trim();
-    if (!c || c.state === 'closed' || !t) return false;
+    if (!c || c.state !== 'ready' || !t) return false;
     c.lastActivity = this.now();
-    c.relays.push(t.slice(0, 4000));
-    if (c.state === 'ready') this.flushRelays(c);
+    c.pending.push({ text: t.slice(0, 4000), from: 'orchestrator' });
+    this.flushPending(c);
     return true;
   }
 
@@ -235,6 +247,22 @@ export class RealtimeVoiceService {
   }
 
   // ------------------------------------------------------------------ internals
+
+  /** The connection for the chosen provider: the open one, or a new one; a fallback reason when there can be none. */
+  private acquire(): Connection | RealtimeFallbackReason {
+    const provider = this.d.settings().voiceMode;
+    if (provider === 'local') return 'unreachable';
+    const key = this.readKey(provider);
+    if (!key) {
+      this.fallBack(provider, 'missing-key', true);
+      return 'missing-key';
+    }
+    const config = this.configKey(provider, key);
+    const c = this.conn;
+    if (c && c.state !== 'closed' && c.config === config) return c;
+    if (c) this.closeConnection(c, false);
+    return this.connect(provider, key, config) ?? 'unreachable';
+  }
 
   /** The only read of the realtime voice key in oIDE (a test checks it). */
   private readKey(provider: OrchestratorRealtimeProvider): string | undefined {
@@ -320,7 +348,7 @@ export class RealtimeVoiceService {
           s.samples = 0;
           if (s.closing) this.endTurn(c);
         } else this.armLinger(c);
-        this.flushRelays(c);
+        this.flushPending(c);
         return;
       }
       case 'audio':
@@ -348,7 +376,7 @@ export class RealtimeVoiceService {
       case 'response-done':
         c.responding = false;
         c.lastActivity = this.now();
-        if (c.relays.length) this.flushRelays(c);
+        if (c.pending.length) this.flushPending(c);
         else if (c.respondDue) {
           c.respondDue = false;
           this.sendAll(c, c.adapter.respond());
@@ -376,7 +404,8 @@ export class RealtimeVoiceService {
       // Not awaited: the orchestrator may need a few seconds to start; its reply comes back through `relay`.
       void this.d.send(text.slice(0, 20_000)).catch((err: unknown) => {
         this.d.log?.('realtime voice: orchestrator_send failed', (err as Error)?.message);
-        this.relay(`The orchestrator could not take that request: ${String((err as Error)?.message ?? err).slice(0, 300)}`);
+        const line = `The orchestrator could not take that request: ${String((err as Error)?.message ?? err).slice(0, 300)}`;
+        if (!this.relay(line)) this.d.emit({ kind: 'speak-locally', text: line });
       });
       output = JSON.stringify({ ok: true, note: 'The orchestrator has the request. Its reply will come as a message. Do not say it is done before then.' });
     }
@@ -391,9 +420,9 @@ export class RealtimeVoiceService {
     else this.sendAll(c, msgs);
   }
 
-  private flushRelays(c: Connection): void {
-    if (c.state !== 'ready' || c.responding || !c.relays.length) return;
-    for (const t of c.relays.splice(0)) this.sendAll(c, c.adapter.say(t));
+  private flushPending(c: Connection): void {
+    if (c.state !== 'ready' || c.responding || !c.pending.length) return;
+    for (const p of c.pending.splice(0)) this.sendAll(c, p.from === 'person' ? c.adapter.userText(p.text) : c.adapter.say(p.text));
     c.respondDue = false;
     this.sendAll(c, c.adapter.respond());
     if (!c.session) this.armLinger(c);
@@ -419,7 +448,7 @@ export class RealtimeVoiceService {
       if (c.state === 'closed' || c.session) return;
       const now = this.now();
       const quiet = now - c.lastActivity >= LINGER_MS;
-      const busy = c.responding || c.relays.length > 0 || this.d.orchestratorBusy();
+      const busy = c.responding || c.pending.length > 0 || this.d.orchestratorBusy();
       if (now - c.detachedAt >= MAX_LINGER_MS || (quiet && !busy)) return this.closeConnection(c, false);
       c.lingerTimer = setTimeout(check, 1000);
       c.lingerTimer.unref?.();
@@ -455,8 +484,9 @@ export class RealtimeVoiceService {
     if (c.state === 'closed') return;
     const s = c.session;
     c.session = undefined;
+    const asked = c.pending.some((p) => p.from === 'person');
     this.closeConnection(c, false);
-    this.fallBack(c.provider, reason, !!s);
+    this.fallBack(c.provider, reason, !!s || asked);
     s?.link.fallback(s.buffered.splice(0), reason);
   }
 
@@ -470,14 +500,17 @@ export class RealtimeVoiceService {
     s?.link.fallback([], reason);
   }
 
-  /** Local voice takes over: toast, spoken line, telemetry; the provider rests a while (until the key changes, for a key problem). */
+  /**
+   * Local voice takes over: toast, spoken line (only when someone was talking to it), telemetry; the provider rests a
+   * while (until the key changes, for a key problem).
+   */
   private fallBack(provider: OrchestratorRealtimeProvider, reason: RealtimeFallbackReason, speak: boolean): void {
     const forever = reason === 'missing-key' || reason === 'refused';
     this.down.set(provider, { reason, until: forever ? Number.POSITIVE_INFINITY : this.now() + RETRY_AFTER_MS });
     this.d.emit({ kind: 'fallback', provider, reason });
     this.d.track?.({ provider, reason });
     this.d.log?.('realtime voice: falling back to local voice', reason);
-    if (speak || reason === 'missing-key') this.d.speakLocally?.(realtimeFallbackMessage(provider, reason).spoken);
+    if (speak) this.d.emit({ kind: 'speak-locally', text: realtimeFallbackMessage(provider, reason).spoken });
   }
 
   private closeConnection(c: Connection, stopVoice: boolean): void {
@@ -485,7 +518,12 @@ export class RealtimeVoiceService {
     c.state = 'closed';
     if (c.readyTimer) clearTimeout(c.readyTimer);
     if (c.lingerTimer) clearTimeout(c.lingerTimer);
-    c.relays = [];
+    // Nothing it took is lost: the person's words go to the orchestrator, its replies are said with local voice.
+    // After Esc (stopVoice) the person asked for quiet: replies are not said, only shown in the panel.
+    for (const p of c.pending.splice(0)) {
+      if (p.from === 'person') p.fallback?.();
+      else if (!stopVoice) this.d.emit({ kind: 'speak-locally', text: p.text });
+    }
     try {
       c.ws.close(1000, 'done');
     } catch {

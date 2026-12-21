@@ -6,8 +6,9 @@ import { comboLabel } from '../../lib/keymap';
 import { useSettings } from '../../stores/settings';
 import { useOrchestrator } from '../../stores/orchestrator';
 import { connectVoiceIn, useVoiceIn, voiceIn, type VoiceInView } from '../../lib/voice/voiceIn';
-import { connectRealtimeVoice } from '../../lib/voice/realtimeVoice';
+import { connectRealtimeVoice, useRealtimeVoice } from '../../lib/voice/realtimeVoice';
 import { toast } from '../../stores/ui';
+import { ESC_TWICE_MS } from './OrchestratorPanel';
 
 /**
  * Voice in (ADR 0060, wiki voice-in.md): the line at the bottom of the window while the person talks to the
@@ -142,12 +143,25 @@ export function VoicePillHost() {
         e.stopPropagation();
       }
     };
+    // Esc twice anywhere in the window while the cloud realtime voice is on: it stops talking and closes (the panel,
+    // when it has focus, handles its own Esc first and stops the event).
+    let lastEsc = 0;
+    const onEsc = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || e.defaultPrevented || !useRealtimeVoice.getState().active) return;
+      const now = performance.now();
+      if (now - lastEsc < ESC_TWICE_MS) {
+        lastEsc = 0;
+        void useOrchestrator.getState().stop();
+      } else lastEsc = now;
+    };
     // The window lost focus with the key down: its key-up goes elsewhere, so the hold ends here.
     const onBlur = () => voiceIn?.push(false);
     window.addEventListener('keydown', onKey, true);
     window.addEventListener('keyup', onKey, true);
     window.addEventListener('blur', onBlur);
+    window.addEventListener('keydown', onEsc);
     return () => {
+      window.removeEventListener('keydown', onEsc);
       window.removeEventListener('keydown', onKey, true);
       window.removeEventListener('keyup', onKey, true);
       window.removeEventListener('blur', onBlur);

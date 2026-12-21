@@ -44,6 +44,11 @@ export const RealtimeVoiceEvent = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('connection'), provider: OrchestratorRealtimeProvider, state: z.enum(['connecting', 'open', 'closed']) }),
   /** The cloud voice is not available right now: local voice takes over (the window shows a toast). */
   z.object({ kind: z.literal('fallback'), provider: OrchestratorRealtimeProvider, reason: RealtimeFallbackReason }),
+  /**
+   * Say this with local voice: the fallback's line, or an orchestrator reply the cloud voice took but could not say
+   * before its connection closed. The window speaks it on the device only.
+   */
+  z.object({ kind: z.literal('speak-locally'), text: z.string().min(1).max(4000) }),
 ]);
 export type RealtimeVoiceEvent = z.infer<typeof RealtimeVoiceEvent>;
 

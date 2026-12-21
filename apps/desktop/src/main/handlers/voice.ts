@@ -3,7 +3,7 @@ import { IpcError, type IpcRouter } from '../ipc/router.js';
 import type { Services } from '../services/index.js';
 
 /** The `voice.*` commands (ADR 0060, wiki voice-in.md), in registry order. */
-export const VOICE_COMMANDS = ['voice.status', 'voice.downloadModel', 'voice.cancelDownload', 'voice.open', 'voice.audio', 'voice.tap', 'voice.close'] as const;
+export const VOICE_COMMANDS = ['voice.status', 'voice.downloadModel', 'voice.cancelDownload', 'voice.open', 'voice.audio', 'voice.tap', 'voice.close', 'voice.stopRealtime'] as const;
 
 /**
  * Voice in (ADR 0060) on main's voice service. In web mode each answers `unavailable` except `voice.status`
@@ -37,6 +37,11 @@ export function registerVoiceHandlers(router: IpcRouter, s: Services, _ctx: Main
   });
   router.register('voice.close', async ({ sessionId, cancel }) => {
     await desktop().service.close(sessionId, cancel);
+    return { ok: true as const };
+  });
+  // Esc twice or Stop: the cloud realtime voice closes at once (wiki realtime-voice.md); a no-op when none is open.
+  router.register('voice.stopRealtime', () => {
+    desktop().realtime.closeAll();
     return { ok: true as const };
   });
 }

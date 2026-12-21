@@ -46,8 +46,6 @@ export interface VoiceInSetupDeps {
   /** The orchestrator is working on a turn: the cloud connection stays open to say its answer. */
   orchestratorBusy(): boolean;
   emitRealtime(e: RealtimeVoiceEvent): void;
-  /** Say one line with local voice (the cloud voice's fallback line). */
-  speakLocally?(text: string): void;
   trackMode?(mode: OrchestratorVoiceMode): void;
   trackFallback?(props: { provider: OrchestratorRealtimeProvider; reason: RealtimeFallbackReason }): void;
 }
@@ -75,7 +73,6 @@ export function createVoiceIn(d: VoiceInSetupDeps): VoiceInSetup {
     emit: d.emitRealtime,
     voiceEvent: d.emit,
     heard: (text) => d.heard?.(text),
-    ...(d.speakLocally ? { speakLocally: d.speakLocally } : {}),
     ...(d.trackFallback ? { track: d.trackFallback } : {}),
     ...(d.log ? { log: d.log } : {}),
     ...(d.fetch ? { fetch: d.fetch } : {}),

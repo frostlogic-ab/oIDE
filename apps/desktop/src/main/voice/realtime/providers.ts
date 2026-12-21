@@ -76,6 +76,8 @@ export interface RealtimeAdapter {
   toolOutput(call: { id: string; name: string }, output: string): unknown[];
   /** Text for the model to say in its own words (the orchestrator's reply, an oIDE notice). */
   say(text: string): unknown[];
+  /** The person's own words, transcribed on the device (what followed the wake word in the same breath). */
+  userText(text: string): unknown[];
   /** Ask for a response after `toolOutput` / `say` (OpenAI); Gemini answers on its own. */
   respond(): unknown[];
   /** Read one message from the socket. */
@@ -195,6 +197,7 @@ export function openAiAdapter(): RealtimeAdapter {
     endOfInput: () => [{ type: 'input_audio_buffer.append', audio: base64(new Uint8Array(Math.round(OPENAI_RATE * 0.7) * 2)) }],
     toolOutput: (call, output) => [{ type: 'conversation.item.create', item: { type: 'function_call_output', call_id: call.id, output } }],
     say: (t) => [{ type: 'conversation.item.create', item: { type: 'message', role: 'user', content: [{ type: 'input_text', text: `${ORCHESTRATOR_TEXT_PREFIX} ${t}` }] } }],
+    userText: (t) => [{ type: 'conversation.item.create', item: { type: 'message', role: 'user', content: [{ type: 'input_text', text: t }] } }],
     respond: () => [{ type: 'response.create' }],
     parse(data) {
       const m = json(data);
@@ -277,6 +280,7 @@ export function geminiAdapter(): RealtimeAdapter {
     endOfInput: () => [{ realtimeInput: { audioStreamEnd: true } }],
     toolOutput: (call, output) => [{ toolResponse: { functionResponses: [{ id: call.id, name: call.name, response: { result: output } }] } }],
     say: (t) => [{ clientContent: { turns: [{ role: 'user', parts: [{ text: `${ORCHESTRATOR_TEXT_PREFIX} ${t}` }] }], turnComplete: true } }],
+    userText: (t) => [{ clientContent: { turns: [{ role: 'user', parts: [{ text: t }] }], turnComplete: true } }],
     respond: () => [],
     parse(data) {
       const m = json(data);
