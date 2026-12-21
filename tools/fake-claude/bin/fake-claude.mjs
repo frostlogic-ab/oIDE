@@ -12,6 +12,10 @@
 //   artifact-update (reads the {"id":"…"} artifact in the message and writes a new version)
 //   research-handoff (a research agent: calls mcp__oide__research_handoff with the JSON on the message's
 //   `HANDOFF {…}` line, else { to: 'cards', brief }; replies with what oIDE answered; ADR 0056)
+//   triage (a board's triage agent, picked automatically for every turn of one; ADR 0057): for each card of the
+//   round it reads the card with board_read; a body with `[fake-triage:fix <from> => <to>]` gets that marker dropped
+//   and every <from> replaced by <to> with board_update, then the verdict ready; `[fake-triage:needs_person <note>]`
+//   gets needs_person with that note; any other card is ready as it is. Ends with one line per card.
 //   resolve-conflicts (runs the `git merge <ref>` an oIDE merge-conflicts message names, keeps both sides, commits,
 //   submits; picked automatically for a message starting "[Sent by oIDE] Merge conflicts")
 //   fix-checks (writes fixed.txt in cwd, commits it, submits again; picked automatically for oIDE's check-failure
@@ -543,6 +547,9 @@ async function fixAndSubmit(file, content, commitMessage, summary) {
 const isReviewer = () => typeof flags['--append-system-prompt'] === 'string' && flags['--append-system-prompt'].includes('oIDE reviewer contract');
 /** A reviewer keeps the scenario its first message named (`[fake-reviewer:<name>]`): the nudge carries none. */
 let reviewerScenario;
+
+/** Only a board triage agent's contract names it (ADR 0057): every turn of one runs the `triage` scenario. */
+const isTriageAgent = () => typeof flags['--append-system-prompt'] === 'string' && flags['--append-system-prompt'].includes('as the triage agent');
 
 /** Only a video export agent's contract names it (ADR 0052). */
 const isVideoAgent = () => typeof flags['--append-system-prompt'] === 'string' && flags['--append-system-prompt'].includes('as the video export agent');
@@ -1242,6 +1249,37 @@ const SCENARIOS = {
     await result(text);
   },
 
+  // A board's triage agent (ADR 0057): each card of the round its message names (`- card id <id>: "<title>"`), on
+  // the board its contract names. The card body's `[fake-triage:…]` marker says what to do (see the header).
+  async triage(userText) {
+    const contract = typeof flags['--append-system-prompt'] === 'string' ? flags['--append-system-prompt'] : '';
+    const boardId = safeJson(/Your board has the oIDE artifact id ("[^"]*")/.exec(contract)?.[1] ?? '""') || 'none';
+    const cardIds = [...userText.matchAll(/^- card id ([^\s:]+)/gm)].map((m) => m[1]);
+    const lines = [];
+    for (const cardId of cardIds) {
+      const read = await useTool('mcp__oide__board_read', { id: boardId, cardId });
+      const body = String((read.ok ? safeJson(read.text) : undefined)?.card?.body ?? '');
+      const back = /\[fake-triage:needs_person ([^\]]+)\]/.exec(body);
+      if (back) {
+        const r = await useTool('mcp__oide__triage_card', { cardId, verdict: 'needs_person', note: back[1].trim() });
+        lines.push(`${cardId}: ${r.ok ? 'needs_person' : `verdict refused: ${r.text}`} (unchanged)`);
+        continue;
+      }
+      const fix = /\[fake-triage:fix (.+?) => (.+?)\]/.exec(body);
+      let changed = 'unchanged';
+      if (fix) {
+        const fixed = body.replace(fix[0], '').split(fix[1]).join(fix[2]).replace(/[ \t]+$/gm, '').trimEnd();
+        const u = await useTool('mcp__oide__board_update', { id: boardId, ops: [{ op: 'update_card', cardId, body: fixed }] });
+        changed = u.ok ? `replaced ${fix[1]} with ${fix[2]}` : `edit refused: ${u.text}`;
+      }
+      const r = await useTool('mcp__oide__triage_card', { cardId, verdict: 'ready' });
+      lines.push(`${cardId}: ${r.ok ? 'ready' : `verdict refused: ${r.text}`} (${changed})`);
+    }
+    const text = lines.length ? lines.join('\n') : 'No cards in this round.';
+    await assistant([{ type: 'text', text }]);
+    await result(text);
+  },
+
   async slow() {
     const id = messageId();
     let text = '';
@@ -1370,6 +1408,7 @@ async function runTurn(msg) {
         (isReviewer() ? reviewerScenario : undefined) ??
         (isVideoAgent() ? (videoScenario ?? undefined) : undefined) ??
         /\[fake-scenario:([A-Za-z0-9:._-]+)\]/.exec(text)?.[1] ??
+        (isTriageAgent() ? 'triage' : undefined) ??
         (text.startsWith('[Sent by oIDE] Merge conflicts') ? 'resolve-conflicts' : undefined) ??
         (text.startsWith('[Sent by oIDE] Checks failed') ? 'fix-checks' : undefined) ??
         ((text.startsWith('Review feedback on your changes') || text.startsWith('Acceptance criteria not met') || text.startsWith('The built screens do not match')) && text.includes('[Sent by oIDE] An independent reviewer found problems') ? 'fix-review' : undefined) ??
