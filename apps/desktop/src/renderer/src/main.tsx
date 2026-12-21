@@ -119,6 +119,11 @@ async function boot() {
         useArtifactFeedback.getState().setView(view);
       }
     }
+    // `?research=1[&project=<id>]` opens Research with an agent… as the Command bar does (dev screenshots).
+    if (q.get('research') === '1') {
+      const { openResearch } = await import('./screens/Artifacts/Research/researchStore');
+      openResearch({ source: 'command_bar', projectId: q.get('project') ?? undefined });
+    }
     // `&click=<aria-label>` clicks that button once it renders, e.g. to open a dialog; several `&click`s run
     // in order (a variation's Comment, then More actions), then `&menuitem=<label start>` picks that item
     // of the open menu (dev screenshots).
