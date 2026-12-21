@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Button } from '@oide/ui';
 import type { OrchestratorConfirmAction, OrchestratorEvent } from '@oide/protocol';
 import { oide } from '../../lib/bridge';
+import { useOrchestrator, type OrchestratorPanelMode } from '../../stores/orchestrator';
 
 /**
  * Voice approvals (ADR 0059 decision 8, wiki orchestrator.md › Voice approvals): the Freefall-style countdown pill.
@@ -19,6 +20,9 @@ const CIRCUMFERENCE = 2 * Math.PI * RADIUS;
 /** How often the ring and the number move. */
 const TICK_MS = 100;
 
+/** Right offset (px) under the orchestrator's button: left of its 400px panel or 380px sidebar when one shows. */
+const PILL_RIGHT: Record<OrchestratorPanelMode, number> = { closed: 12, open: 424, pinned: 392 };
+
 export interface ApprovalPillProps {
   /** What goes ahead ("Allow Run npm test for Fix the login"). */
   label: string;
@@ -32,6 +36,7 @@ export interface ApprovalPillProps {
 
 /** The pill itself: the line, a ring counting down from `seconds`, Cancel and Now. Esc cancels. */
 export function ApprovalPill({ label, seconds, onCancel, onNow, now = Date.now }: ApprovalPillProps) {
+  const panel = useOrchestrator((st) => st.panel);
   const started = useRef(now());
   const [elapsed, setElapsed] = useState(0);
   const answered = useRef(false);
@@ -69,7 +74,9 @@ export function ApprovalPill({ label, seconds, onCancel, onNow, now = Date.now }
     <div
       role="group"
       aria-label={`Confirm: ${label}`}
-      className="fixed left-1/2 -translate-x-1/2 top-[52px] z-50 flex items-center gap-3 max-w-[min(640px,calc(100vw-32px))] rounded-[10px] border border-warn bg-card pl-2 pr-2 py-1.5 shadow-lg text-[13px] text-ink"
+      // Near the orchestrator's top bar button (right of the header), left of its panel while that is open or pinned.
+      style={{ right: PILL_RIGHT[panel] }}
+      className="fixed top-[52px] z-50 flex items-center gap-3 max-w-[min(640px,calc(100vw-32px))] rounded-[10px] border border-warn bg-card pl-2 pr-2 py-1.5 shadow-lg text-[13px] text-ink"
     >
       <div
         role="progressbar"

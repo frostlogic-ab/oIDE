@@ -7,6 +7,7 @@ import { toast, useUi } from '../../stores/ui';
 import { useShortcutLabel } from '../../lib/useKeymap';
 import type { ScreenDef } from '../../screens/registry';
 import { UpdateButton } from './UpdateButton';
+import { OrchestratorButton } from './OrchestratorButton';
 import { ipcErrorMessage, oide } from '../../lib/bridge';
 import { OnceTip } from '../OnceTip';
 
@@ -14,7 +15,7 @@ const SITE_URL = 'https://getoide.com';
 /** After the first-launch Settings tip (Rail.tsx), so that one comes first. */
 const COMMAND_TIP_DELAY_MS = 3000;
 
-/** 44px title bar: logo (opens getoide.com in the system browser), the Update button when an update is ready, title/breadcrumb slot and/or command-bar trigger, scope switcher, actions slot. No agent counters: the Wall already shows them. */
+/** 44px title bar: logo (opens getoide.com in the system browser), the Update button when an update is ready, title/breadcrumb slot and/or command-bar trigger, scope switcher, actions slot, then the orchestrator's highlighted button (OrchestratorButton.tsx, ADR 0059). No agent counters: the Wall already shows them. */
 export function Header({ def }: { def: ScreenDef }) {
   const setSlot = useUi((s) => s.setHeaderSlot);
   const titleRef = useCallback((el: HTMLDivElement | null) => setSlot('title', el), [setSlot]);
@@ -49,6 +50,9 @@ export function Header({ def }: { def: ScreenDef }) {
       )}
 
       <div ref={actionsRef} className="flex items-center gap-2 empty:hidden" />
+
+      {/* Part of the header itself (not a screen's slot), so the orchestrator is reachable on every screen. */}
+      <OrchestratorButton />
     </header>
   );
 }

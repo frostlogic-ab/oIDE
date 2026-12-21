@@ -11,10 +11,14 @@ import { Rail } from './Rail';
 import { StatusBar } from './StatusBar';
 import { Toasts } from './Toasts';
 import { SignInDialog } from '../terminal/SignInDialog';
+import { OrchestratorPanel } from '../orchestrator/OrchestratorPanel';
+import { useOrchestrator } from '../../stores/orchestrator';
+import { isWebMode } from '../../lib/web/bridge';
 
 /**
  * The app frame from the canvas: 44px header, 56px rail, screen, 26px status bar. Screens fill
- * the area between rail and the right edge (they own their sidebars and inspectors).
+ * the area between rail and the right edge (they own their sidebars and inspectors), or up to the
+ * orchestrator's panel when it is pinned as a right sidebar (ADR 0059).
  */
 export function AppFrame() {
   const route = useRouter((s) => s.route);
@@ -40,6 +44,7 @@ export function AppFrame() {
             </Suspense>
           </ScreenErrorBoundary>
         </div>
+        <OrchestratorSidebar />
       </div>
       <SpawnHost />
       <StatusBar />
@@ -76,6 +81,13 @@ function SpawnHost() {
       </Suspense>
     </ScreenErrorBoundary>
   );
+}
+
+/** The orchestrator's panel pinned as a right sidebar, over every screen (its top bar button pins it). */
+function OrchestratorSidebar() {
+  const pinned = useOrchestrator((s) => s.panel === 'pinned');
+  if (!pinned || isWebMode()) return null;
+  return <OrchestratorPanel variant="sidebar" />;
 }
 
 function ScreenLoading() {
