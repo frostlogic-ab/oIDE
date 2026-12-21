@@ -51,8 +51,10 @@ export const ExtensionManifest = z.object({
           )
           .default([]),
         deployTargets: z.array(z.object({ id: z.string(), title: z.string() })).default([]),
+        /** Commands (ids from `commands`) shown in a context menu; `project`: the Projects sidebar's right-click menu. */
+        menus: z.array(z.object({ command: z.string(), context: z.enum(['project']) })).default([]),
       })
-      .default({ panels: [], commands: [], settings: {}, themes: [], techniques: [], artifactTypes: [], languages: [], deployTargets: [] }),
+      .default({ panels: [], commands: [], settings: {}, themes: [], techniques: [], artifactTypes: [], languages: [], deployTargets: [], menus: [] }),
     capabilities: z
       .object({ network: z.array(z.string()).default([]), spawn: z.boolean().default(false), fs: z.array(z.string()).default([]) })
       .default({ network: [], spawn: false, fs: [] }),

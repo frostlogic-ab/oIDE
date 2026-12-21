@@ -12,7 +12,7 @@ export function wasPicked(s: Services, p: string): boolean {
 }
 
 /** extensions.* and custom.* */
-export function registerExtensionHandlers(router: IpcRouter, s: Services, _ctx: MainContext): void {
+export function registerExtensionHandlers(router: IpcRouter, s: Services, ctx: MainContext): void {
   const x = s.extensions;
   router.register('extensions.installed', () => x.installed());
   router.register('extensions.index', ({ refresh }) => x.index(refresh));
@@ -50,6 +50,10 @@ export function registerExtensionHandlers(router: IpcRouter, s: Services, _ctx: 
     return OK;
   });
   router.register('extensions.runDeployTarget', ({ extension, targetId, agentId }) => x.runDeployTarget(extension, targetId, agentId));
+  // Projects sidebar right-click menu. Telemetry: built in or not, ok or error; never the extension or command id.
+  router.register('extensions.runProjectCommand', ({ commandId, projectId }) =>
+    x.runProjectCommand(commandId, projectId, (r) => void ctx.telemetry?.service.track('extension_project_command_run', r)),
+  );
 
   const c = x.custom;
   router.register('custom.list', () => c.list());

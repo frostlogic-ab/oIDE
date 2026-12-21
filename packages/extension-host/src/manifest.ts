@@ -122,6 +122,8 @@ export function parseManifest(pkg: unknown, opts: Pick<LoadManifestOptions, 'eng
   const dup = (ids: string[]) => ids.filter((id, i) => ids.indexOf(id) !== i);
   for (const d of dup(m.oide.contributes.panels.map((p) => p.id))) issues.push(`oide.contributes.panels: duplicate id ${d}`);
   for (const d of dup(m.oide.contributes.commands.map((c) => c.id))) issues.push(`oide.contributes.commands: duplicate id ${d}`);
+  const commandIds = new Set(m.oide.contributes.commands.map((c) => c.id));
+  for (const menu of m.oide.contributes.menus) if (!commandIds.has(menu.command)) issues.push(`oide.contributes.menus: command ${menu.command} is not in oide.contributes.commands`);
   for (const a of m.oide.activation) if (!/^(\*|onStartup|onAgentSpawn|onCommand:.+)$/.test(a)) issues.push(`oide.activation: unknown event ${a}`);
   if (issues.length) throw new ManifestError('invalid', `Invalid oide manifest: ${issues.join('; ')}`, issues);
   const engineVersion = opts.engineVersion ?? ENGINE_VERSION;

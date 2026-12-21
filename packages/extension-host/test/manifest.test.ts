@@ -103,6 +103,24 @@ describe('loadManifest', () => {
     expect(codeOf(() => parseManifest(samplePkg({ version: 'one' })))).toBe('invalid');
   });
 
+  it('refuses a menu entry whose command is not in contributes.commands', () => {
+    const contributes = (menus: unknown[]) => ({ contributes: { commands: [{ id: 'sample.hello', title: 'Hello' }], menus } });
+    expect(parseManifest(samplePkg({}, contributes([{ command: 'sample.hello', context: 'project' }]))).oide.contributes.menus).toEqual([
+      { command: 'sample.hello', context: 'project' },
+    ]);
+    let err: unknown;
+    try {
+      parseManifest(samplePkg({}, contributes([{ command: 'sample.missing', context: 'project' }])));
+    } catch (e) {
+      err = e;
+    }
+    expect(err).toBeInstanceOf(ManifestError);
+    expect((err as ManifestError).code).toBe('invalid');
+    expect((err as ManifestError).message).toContain('oide.contributes.menus: command sample.missing is not in oide.contributes.commands');
+    expect(codeOf(() => parseManifest(samplePkg({}, contributes([{ command: 'sample.hello', context: 'agent' }]))))).toBe('schema');
+    expect(parseManifest(samplePkg()).oide.contributes.menus).toEqual([]);
+  });
+
   it('reports a missing package.json', () => {
     const t = tempDir();
     cleanups.push(t.cleanup);

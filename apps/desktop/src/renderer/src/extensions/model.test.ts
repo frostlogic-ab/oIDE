@@ -9,6 +9,7 @@ import {
   panelTabId,
   panelsAt,
   parsePanelTabId,
+  projectMenuCommandsFor,
   themeForAccent,
   themeOptions,
 } from './model';
@@ -98,6 +99,27 @@ describe('extension UI model', () => {
     expect(artifactTypeOf([sample], '@oide-test/ui:other')).toBeUndefined();
     expect(artifactTypeOf([sample], undefined)).toBeUndefined();
     expect(artifactTypeOf([{ ...sample, enabledProjects: [] }], '@oide-test/ui:diagram')).toBeUndefined();
+  });
+
+  it('project menu commands: only extensions on for the project, titled from contributes.commands', () => {
+    const spanner = ext(
+      '@oide-test/spanner',
+      {
+        commands: [
+          { id: 'spanner.setup', title: 'Set up spanner' },
+          { id: 'spanner.other', title: 'Not on a menu' },
+        ],
+        menus: [{ command: 'spanner.setup', context: 'project' }],
+      },
+      { enabledGlobally: false, enabledProjects: ['p1'] },
+    );
+    expect(projectMenuCommandsFor([spanner, preview, sample], 'p1')).toEqual([
+      { extension: '@oide-test/spanner', commandId: 'spanner.setup', title: 'Set up spanner' },
+    ]);
+    // Off for p2: nothing on that project's menu.
+    expect(projectMenuCommandsFor([spanner], 'p2')).toEqual([]);
+    expect(projectMenuCommandsFor([{ ...spanner, enabledGlobally: true, disabledProjects: ['p1'] }], 'p1')).toEqual([]);
+    expect(projectMenuCommandsFor([preview, sample], 'p1')).toEqual([]);
   });
 
   it('deploy targets per project, and their result text', () => {
