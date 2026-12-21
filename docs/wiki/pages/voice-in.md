@@ -88,9 +88,13 @@ Turning the orchestrator on is the only setup step (`main/voice/voice-setup.ts`,
   checks; a model already there is skipped). One progress line with the combined bytes and Cancel; the bottom pills do
   not repeat it. Cancel stops the download under way and its `.part` files are removed; the offer comes back. The
   stores do not resume a `.part` file: a download that stopped starts that file again (files already done are kept).
-- **When it ends**, both engines load (`VoiceInService.prewarm`, `VoiceOutService.prewarm`), the line says "Voice is
-  ready. Hold Ctrl Space to talk." and, when Speak replies is on, it is said aloud (`VOICE_READY_LINE`, unless a held
-  reply is already being spoken).
+- **When it ends**, both engines load (`VoiceInService.prewarm`, `VoiceOutService.prewarm`) and the voice makes
+  a very short piece of audio that is not played (`VoiceOutService.check`, the picked voice and speed; skipped with no
+  voice picked): loading can succeed on a computer where making audio fails. Then the line says "Voice is ready. Hold
+  Ctrl Space to talk." and, when Speak replies is on, it is said aloud (`VOICE_READY_LINE`, unless a held reply is
+  already being spoken). When the check fails, the line says "Voice is downloaded, but it could not speak on this
+  computer. Typing to the orchestrator still works." (`VOICE_CHECK_FAILED_MESSAGE`; the engine's reason goes to the log
+  only) with Retry, which downloads nothing and loads and checks again.
 - **Not now**: no offer again this session (main remembers it until quit). The first-use offers stay as the fallback
   and ask once more: the push-to-talk pill (the speech model) and the voice pill (a reply that could not be spoken).
   Not now on those too, and nothing asks again this session: a later press says "Voice is not set up. Set it up in
@@ -164,8 +168,8 @@ Event `voice.event`: `state` (idle, spotting, listening, transcribing), `partial
   counts as installed (`SttModelStore` `assumeInstalled`); `scripted-stt.test.ts` covers both
   ([orchestrator](orchestrator.md#end-to-end-create-a-design-for-this-brief)).
 - `voice-setup.test.ts` (the real stores, a fake Hugging Face): no download before Set up; both in order with combined
-  progress, then prewarm and "Voice is ready"; one model already there downloads only the other; Cancel removes the
-  partial files; offline gives one line and Retry works; Not now; cloud modes and web mode never offer.
+  progress, then prewarm, the check and "Voice is ready"; a failed check gives its own error and
+  Retry downloads nothing; one model already there downloads only the other; Cancel removes the partial files; offline gives one line and Retry works; Not now; cloud modes and web mode never offer.
   `voice-in.test.ts`: a push during the download is sent once the model is ready with no second press; a tap during it
   ends at the pause, and a failed download sends nothing. `VoiceSetupLine.test.tsx` (the panel) and
   `OrchestratorSection.test.tsx` (Settings): the offer and its sizes, Not now, progress and Cancel, Retry, ready, the

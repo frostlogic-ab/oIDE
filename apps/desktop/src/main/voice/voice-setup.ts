@@ -18,11 +18,16 @@ import {
  *
  * - One progress line: the combined bytes of the models it downloads (a model already there is skipped).
  * - Not now: no offer again this session; the first-use offers (push-to-talk, a reply) stay as the fallback.
- * - When both are in: both engines load (`prewarm`), the status says ready ("Voice is ready" in the panel), and it is
- *   said aloud when replies are spoken (`announce`).
+ * - When both are in: both engines load (`prewarm`) and the voice makes a short piece of audio nobody hears (`check`: it
+ *   can load and still not speak). Then the status says ready ("Voice is ready" in the panel), and it is said aloud when
+ *   replies are spoken (`announce`).
  * - A failure: one readable line, Set up retries. Typing to the orchestrator never waits for any of it.
  * - Cloud voice modes and web mode never offer it.
  */
+
+/** What the person sees when the voice is in but makes no audio; the engine's own reason goes to the log only. */
+export const VOICE_CHECK_FAILED_MESSAGE =
+  'Voice is downloaded, but it could not speak on this computer. Typing to the orchestrator still works.';
 
 export interface VoiceSetupModels {
   stt: {
@@ -46,6 +51,8 @@ export interface VoiceSetupDeps extends VoiceSetupModels {
   emit(e: VoiceSetupEvent): void;
   /** Load both engines once both models are in (`VoiceInService.prewarm`, `VoiceOutService.prewarm`). */
   prewarm(): Promise<void>;
+  /** Make a short piece of audio without playing it; rejects when the voice cannot speak (`VoiceOutService.check`). */
+  check(): Promise<void>;
   /** Say "Voice is ready" aloud (voice out decides whether replies are spoken). */
   announce?(text: string): void;
   log?(message: string, detail?: unknown): void;
@@ -170,6 +177,13 @@ export class VoiceSetupService {
       await this.d
         .prewarm()
         .catch((err: unknown) => this.d.log?.('voice prewarm failed', (err as Error)?.message));
+      try {
+        await this.d.check();
+      } catch (err) {
+        this.error = VOICE_CHECK_FAILED_MESSAGE;
+        this.d.log?.('voice check failed', (err as Error)?.message);
+        return;
+      }
       this.ready = true;
       this.d.announce?.(VOICE_READY_LINE);
     } catch (err) {
