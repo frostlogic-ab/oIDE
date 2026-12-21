@@ -39,6 +39,14 @@ export const AUTOPILOT_PACE_MS = 60_000;
  * up, so the start worked): this many ms after oIDE saw it running, if that comes before `AUTOPILOT_PACE_MS`.
  */
 export const AUTOPILOT_PACE_RUNNING_MS = 10_000;
+/** Autopilot triage (ADR 0057): new approvals wait this long so a person approving several cards gets one round. */
+export const AUTOPILOT_TRIAGE_COALESCE_MS = 30_000;
+/** A triage start or round that failed (`triageProblem`) is tried again at most this often per board (hard rule 6). */
+export const AUTOPILOT_TRIAGE_RETRY_MS = 10 * 60_000;
+/** The most cards Autopilot puts in one triage round. */
+export const AUTOPILOT_TRIAGE_ROUND_MAX = 20;
+export const AUTOPILOT_TRIAGE_PROBLEMS = ['busy', 'error', 'no_verdict'] as const;
+export type AutopilotTriageProblem = (typeof AUTOPILOT_TRIAGE_PROBLEMS)[number];
 /** The longest account label `nextAccount` carries (an account's own label is at most 40 too). */
 export const AUTOPILOT_ACCOUNT_LABEL_MAX = 40;
 
@@ -164,6 +172,15 @@ export const AutopilotBoardStatus = z.object({
   untriaged: z.number().int().nonnegative().optional(),
   /** With triage on (ADR 0057): approved cards the triage agent sent back to the person (`needs_person`). */
   needsPerson: z.number().int().nonnegative().optional(),
+  /** With triage on: the board's live triage conversation (the line opens the board's Agent panel on it). */
+  triageAgentId: z.string().min(1).max(128).optional(),
+  /**
+   * With triage on: why the last triage start or round did not give every card a verdict (autopilot.md › Triage before
+   * dispatch): the board had the most live conversations already (`busy`), the triage turn ended in an error, or it
+   * ended without a verdict for some cards. Autopilot tries again at `triageRetryAt`, or at once on Triage again.
+   */
+  triageProblem: z.enum(AUTOPILOT_TRIAGE_PROBLEMS).optional(),
+  triageRetryAt: z.number().int().nonnegative().optional(),
   /** Autopilot agents of this board still on the Wall and working (running, starting or queued). */
   running: z.number().int().nonnegative(),
   /** Starts from this board today (local day). */

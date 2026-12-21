@@ -33,6 +33,12 @@ export const AUTOPILOT_EVENTS = {
       pool: z.enum(AUTOPILOT_POOL_BUCKETS).optional(),
     }),
   }),
+  autopilot_triage: def({
+    from: 'main',
+    question:
+      'Autopilot triage before dispatch (ADR 0057, autopilot.md › Triage before dispatch): how often does Autopilot start a triage conversation for approved cards or send a live one the next round, how many cards does triage find ready or send back to the person (needs_person), and how often does a triage start or round fail (busy, an error, no verdict) and wait to be tried again? Sent per start, round, round outcome and failure; never card ids, titles or notes.',
+    props: z.object({ outcome: z.enum(['started', 'round', 'ready', 'needs_person', 'failed']), cards: CountBucket }),
+  }),
   autopilot_main_hold: def({
     from: 'main',
     question:
