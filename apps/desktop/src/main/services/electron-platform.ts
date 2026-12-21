@@ -303,6 +303,8 @@ export function electronPlatform(ctx: MainContext, terminals: TerminalService): 
     forkTreeDelete: utilityProcessDeleteHelper(utilityProcess, join(import.meta.dirname, 'tree-delete.js')),
     // Voice in: the on-device speech model runs in its own utility process (voice/stt-engine.ts, ADR 0060).
     forkStt: utilityProcessSttHelper(utilityProcess, join(import.meta.dirname, 'stt-worker.js')),
+    // E2E only (unpackaged builds): a scripted transcript stands in for the speech model (voice/index.ts).
+    ...(!app.isPackaged && process.env.OIDE_E2E_STT ? { scriptedStt: process.env.OIDE_E2E_STT } : {}),
     // Voice out: Kokoro speaks in its own long-lived utility process (voice/tts-engine.ts, ADR 0061).
     forkTts: utilityProcessTtsHelper(utilityProcess, join(import.meta.dirname, 'tts-worker.js')),
     builtinExtensionDirs: app.isPackaged ? [join(process.resourcesPath, 'extensions')] : [join(repoRoot, 'extensions')],

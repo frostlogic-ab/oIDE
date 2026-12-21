@@ -26,6 +26,8 @@ export interface SttModelStoreDeps {
   /** Progress events at most this often (default 250 ms). */
   progressMs?: number;
   now?(): number;
+  /** E2E only (`scriptedStt`): a scripted transcriber stands in, so every model counts as installed. */
+  assumeInstalled?: boolean;
 }
 
 interface Running {
@@ -50,7 +52,7 @@ export class SttModelStore {
 
   /** Every file of the model is on disk at its size (checked once per run, then remembered). */
   async isInstalled(id: OrchestratorSttModel): Promise<boolean> {
-    if (this.installed.has(id)) return true;
+    if (this.d.assumeInstalled || this.installed.has(id)) return true;
     const m = STT_MODELS[id];
     for (const f of m.files) {
       const s = await stat(join(this.d.dir, id, f.name)).catch(() => undefined);
