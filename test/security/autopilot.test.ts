@@ -42,7 +42,14 @@ function sources(dir: string): string {
 
 describe('Autopilot cannot be reached from agents, extensions or files', () => {
   it('no MCP tool and no extension API names Autopilot; agents cannot set roles or approve', async () => {
-    expect(sources(join(REPO, 'packages', 'mcp-server', 'src'))).not.toMatch(/autopilot/i);
+    // The MCP server may describe Autopilot in words (the triage agent's triage_card, the orchestrator's guide and
+    // ui_open, ADR 0057 and 0059), but no tool is named after it and none calls an `autopilot.*` command: the
+    // orchestrator reaches one only through oide_invoke, which runs the person's own IPC path behind its countdown.
+    const mcp = sources(join(REPO, 'packages', 'mcp-server', 'src'));
+    const toolNames = [...mcp.matchAll(/\bname: *['"`]([a-z_]+)['"`]/g)].map((m) => m[1]!);
+    expect(toolNames).toContain('submit_for_review');
+    expect(toolNames.filter((n) => /autopilot/i.test(n))).toEqual([]);
+    expect(mcp).not.toMatch(/['"`]autopilot\.[a-zA-Z]+/);
     expect(sources(join(REPO, 'packages', 'extension-api', 'src'))).not.toMatch(/autopilot/i);
     expect(sources(join(REPO, 'packages', 'extension-host', 'src'))).not.toMatch(/autopilot/i);
 

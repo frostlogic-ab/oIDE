@@ -30,6 +30,8 @@ async function setup(opts: { userData?: string; repo?: string } = {}) {
   if (!opts.repo) dirs.push(repo);
   h.allowOpen(repo);
   const project = (await h.call('projects.open', { path: repo }))!;
+  // Triage before dispatch (ADR 0057, on by default) is off: an approved card starts without a triage agent's verdict.
+  await h.call('settings.update', { patch: { agents: { autopilot: { triage: false } } } });
   return { h, clock, repo, project };
 }
 

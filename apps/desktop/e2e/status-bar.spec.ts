@@ -108,7 +108,7 @@ test('a full bar (three CLIs, plan meter, Rate limited, Autopilot holding, Landi
   const checks = (await invoke('checks.forProject', { projectId: project.id })) as { hash: string };
   await invoke('checks.accept', { projectId: project.id, hash: checks.hash });
   await invoke('settings.update', {
-    patch: { agents: { maxRunning: 4, verification: { gateBatch: { [project.id]: 1 } }, autopilot: { fixMain: { [project.id]: false } }, landing: { mode: { [project.id]: 'merge_main' }, localMerge: { [project.id]: { push: false } } } } },
+    patch: { agents: { maxRunning: 4, verification: { gateBatch: { [project.id]: 1 } }, autopilot: { fixMain: { [project.id]: false }, triage: false }, landing: { mode: { [project.id]: 'merge_main' }, localMerge: { [project.id]: { push: false } } } } },
   });
 
   const spawn = async (title: string, goal: string) =>
