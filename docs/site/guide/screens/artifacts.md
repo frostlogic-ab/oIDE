@@ -34,7 +34,7 @@ link is being retrieved; hover it to see why.
 
 ## The screen
 
-- Kind tabs (All, Designs, Docs, Whiteboards), the project scope, search and **New artifact**.
+- Kind tabs (All, Designs, Docs, Research, Whiteboards, Boards), the project scope, search, **Research…** and **New artifact**.
 - Each card says how agents use it: "Being written by an agent", "Read by 2 agents", "Not used by
   agents". While a link is being retrieved it says "Retrieving with an agent"; after a failure,
   "Retrieval failed" (or "Update failed" when the artifact already has files).
@@ -187,6 +187,54 @@ the planning agent runs on: it starts on your project's default, so leave it for
 stronger model for a large feature or a cheaper one for a small change. The choice is for this run only;
 the project's defaults stay as they are. The planning conversation in the Agent panel shows the model it
 runs on. The new cards land in the board's first column that is not the queue or done, and nothing starts until you move them to the queue.
+
+## Research with an agent
+
+**Research…** (in the Artifacts header, beside **Plan with an agent…** in a board's header, and
+**Research with an agent…** in the Command bar) asks an agent to study a question before anything is
+planned. Use it instead of Plan with an agent… when you want a feature but do not have the full picture
+yet: which library fits, how others solved it, what it would touch in the project, what could go wrong.
+Plan with an agent… turns a goal you already understand into cards; a research gives you a report to
+decide from, and puts **no card on any board** until you hand it over.
+
+Type the question and what you already know, and add links, artifacts, files of the project or
+screenshots as context. **Thorough** (the default) splits the question into several threads and checks
+the key claims against their sources; **Quick** keeps it to one or two threads. **Model** picks the
+Claude Code model it runs on (your project's default unless you change it). **Start research** opens the
+new record with its Agent panel on the research conversation; the strip under the header says
+"Researching…" while it works.
+
+**What the agent reads.** The project, **read-only** (it can never edit a file, commit or run your
+checks), the web through your own Claude Code CLI (WebSearch and WebFetch), and its own subagents
+working in parallel: one reads the code, one searches the web, one checks claims against their
+sources. It never puts your code, file contents or secrets into a search or a URL. Research runs on
+Claude Code only.
+
+**When it asks you.** In **Edit automatically** and **Auto** it searches and reads pages without asking.
+In **Manual** and **Plan** it asks before every search and every page it opens. It **never runs in
+Bypass**, even with Allow Bypass on: it reads pages from the open web. When something only you can
+answer would change what it researches, it asks a question first; the strip then says "The research agent
+has a question for you", and **Answer** opens the Agent panel on it. The research goes on once you answer.
+
+**Where the record lives.** A research record is a doc with a **Research** badge, under the **Research**
+tab of the grid (Docs leaves it out). `doc.md` is the report (Question, Summary, Findings, Options,
+Recommendation, Impact on the project, Risks, Open questions, Next steps), every claim citing a source
+such as `[S1]`; `sources.md` numbers the sources. **Keep it in** picks Personal (the default) or the
+project's repository, and it is filed in the folder you are in (or the board's folder when started from
+a board). Every write is a new version, so History, Compare and Restore work as for any doc, and the
+details pane shows the question and the artifact it was started from. Ask follow-up questions in the
+same conversation; the agent updates the record.
+
+**Hand it over.** When the record is ready, use its header (or More actions, or the details pane):
+
+- **Plan cards…** opens the board's Plan with an agent dialog with the record as context and a goal
+  that asks for what the research recommends; the board it was started from is preselected. The cards
+  land in the plan column as usual.
+- **Create design…** makes a new design next to the record, whose agent starts from it.
+- **Write doc…** makes a spec, PRD, ADR or summary from it, with its own agent.
+
+You can also ask in the research chat ("create the cards", "write the spec"): the research agent
+cannot do it itself, so oIDE asks you before it starts the agent that does.
 
 ## Acceptance criteria on board cards
 
