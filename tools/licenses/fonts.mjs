@@ -28,6 +28,7 @@ export const readLicenseText = (file) => readFileSync(join(HERE, 'texts', file),
 /** Upstream licence texts for shipped packages whose npm tarball has none. */
 export const UPSTREAM_PACKAGE_TEXTS = {
   '@excalidraw/excalidraw': { file: 'excalidraw-MIT.txt', from: 'https://github.com/excalidraw/excalidraw/blob/master/LICENSE' },
+  'sherpa-onnx-node': { file: 'sherpa-onnx-Apache-2.0.txt', from: 'https://github.com/k2-fsa/sherpa-onnx/blob/master/LICENSE' },
 };
 
 const EXCALIDRAW_FONTS = 'https://github.com/excalidraw/excalidraw/tree/master/packages/excalidraw/fonts';
