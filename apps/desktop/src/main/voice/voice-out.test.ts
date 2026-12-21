@@ -6,7 +6,7 @@ import { VOICE_FAILED_MESSAGE, VoiceOutService, type VoiceOutDeps } from './voic
 const PATHS: KokoroPaths = { model: 'm', voices: 'v', tokens: 't', lexicons: { us: 'us', gb: 'gb' }, dir: 'd' };
 
 /** A scripted Kokoro: each sentence becomes one sample per character (its text is kept to check the order). */
-function harness(opts: { settings?: Partial<OrchestratorSettings>; installed?: boolean; delays?: Record<string, number>; relay?: (text: string) => boolean; downloading?: () => Promise<void> | undefined; isInstalled?: () => boolean; fails?: (text: string) => boolean } = {}) {
+function harness(opts: { settings?: Partial<OrchestratorSettings>; installed?: boolean; delays?: Record<string, number>; relay?: (text: string) => boolean; downloading?: () => Promise<void> | undefined; isInstalled?: () => boolean; fails?: (text: string) => boolean; silent?: boolean } = {}) {
   let settings: OrchestratorSettings = { ...DEFAULT_ORCHESTRATOR_SETTINGS, enabled: true, ...opts.settings };
   const events: VoiceOutEvent[] = [];
   const spoken: Array<{ text: string; speaker: number; speed: number }> = [];
@@ -22,7 +22,7 @@ function harness(opts: { settings?: Partial<OrchestratorSettings>; installed?: b
       if (opts.delays?.[text] === -1) await new Promise<void>((r) => held.set(text, r));
       else if (opts.delays?.[text]) await new Promise((r) => setTimeout(r, opts.delays![text]));
       if (opts.fails?.(text)) throw new Error('TTS settlement failed');
-      return { samples: new Float32Array(text.length).fill(0.25), sampleRate: 24_000 };
+      return { samples: new Float32Array(opts.silent ? 0 : text.length).fill(0.25), sampleRate: 24_000 };
     },
   };
   const deps: VoiceOutDeps = {
@@ -237,6 +237,43 @@ describe('VoiceOutService', () => {
       expect(h.events).toEqual([{ kind: 'stop', reason }]);
       expect(h.logs).toEqual([]);
       expect(h.lines.map((l) => l.outcome)).toEqual(['stopped']);
+    });
+  });
+
+  describe('check (voice setup, before "Voice is ready")', () => {
+    /** Nothing reached the window, nothing was tracked, nothing plays. */
+    const quiet = (h: ReturnType<typeof harness>) => {
+      expect(h.events).toEqual([]);
+      expect(h.lines).toEqual([]);
+      expect(h.service.speaking).toBe(false);
+    };
+
+    it('makes one short piece of audio with the picked voice, speed and accent, and plays nothing', async () => {
+      const h = harness({ settings: { voice: { id: 'bm_george', speed: 1.1 } } });
+      await h.service.check();
+      expect(h.loads).toEqual(['gb']);
+      expect(h.spoken).toEqual([{ text: expect.any(String), speaker: 26, speed: 1.1 }]);
+      quiet(h);
+    });
+
+    it('rejects with the engine reason when synthesis throws', async () => {
+      const h = harness({ fails: () => true });
+      await expect(h.service.check()).rejects.toThrow('TTS settlement failed');
+      quiet(h);
+    });
+
+    it('rejects when synthesis returns no samples', async () => {
+      const h = harness({ silent: true });
+      await expect(h.service.check()).rejects.toThrow('no audio');
+      quiet(h);
+    });
+
+    it.each([{ voice: null }, { voiceMode: 'openai-realtime' as const }])('resolves without synthesizing when the local voice is not used (%o)', async (settings) => {
+      const h = harness({ settings });
+      await expect(h.service.check()).resolves.toBeUndefined();
+      expect(h.loads).toEqual([]);
+      expect(h.spoken).toEqual([]);
+      quiet(h);
     });
   });
 

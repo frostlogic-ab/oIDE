@@ -33,6 +33,9 @@ export type VoiceOutLineOutcome = 'played' | 'stopped' | 'needs-model' | 'failed
 /** What the person sees when a line fails; the engine's own reason goes to the log only. */
 export const VOICE_FAILED_MESSAGE = "The voice could not speak. Replies are still shown in the orchestrator's panel.";
 
+/** What `check` makes: one short word, never played. */
+const CHECK_TEXT = 'Ready.';
+
 /** Why a line is not spoken (the `say` tool tells the orchestrator). */
 export type NotSpoken = 'no-voice' | 'cloud-voice' | 'unavailable' | 'needs-model';
 
@@ -182,6 +185,19 @@ export class VoiceOutService {
     const v = this.d.settings().voice;
     if (this.notSpoken() || !v || !(await this.d.model.isInstalled())) return;
     await this.d.synthesizer(this.d.model.paths(), voiceAccent(v.id)).catch((err: unknown) => this.d.log?.('voice prewarm failed', (err as Error).message));
+  }
+
+  /**
+   * Make a very short piece of audio with the picked voice and speed, and throw when that fails or gives no samples:
+   * a voice can load and still not speak (voice setup asks before it says "Voice is ready"). Nothing is played, sent to
+   * the window or tracked. Does nothing when this computer's voice is not used (no voice picked, a cloud voice).
+   */
+  async check(): Promise<void> {
+    const v = this.d.settings().voice;
+    if (this.notSpoken() || !v) return;
+    const synth = await this.d.synthesizer(this.d.model.paths(), voiceAccent(v.id));
+    const out = await synth.synthesize(CHECK_TEXT, KOKORO_SPEAKER_IDS[v.id], v.speed);
+    if (!out.samples.length) throw new Error('The voice made no audio.');
   }
 
   dispose(): void {
