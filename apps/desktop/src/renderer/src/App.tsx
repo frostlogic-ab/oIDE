@@ -18,6 +18,7 @@ import { WebConnectionBanner } from './components/WebConnectionBanner';
 import { isWebMode } from './lib/web/bridge';
 import { ApprovalPillHost } from './components/orchestrator/ApprovalPill';
 import { VoicePillHost } from './components/orchestrator/VoicePill';
+import { VoiceOutHost } from './components/orchestrator/VoiceOutPill';
 
 export function App() {
   useEffect(() => startStores(), []);
@@ -43,6 +44,7 @@ export function App() {
       <DivergedDialog />
       <ApprovalPillHost />
       {!isWebMode() && <VoicePillHost />}
+      {!isWebMode() && <VoiceOutHost />}
       {isWebMode() && (
         <>
           <WebDialogs />

@@ -8,7 +8,7 @@ import { VIDEO_VOICE_SPEEDS, VIDEO_VOICES } from '../packages/protocol/src/video
 // @ts-expect-error plain ESM resource without type declarations
 import { SPEEDS, VOICES } from '../apps/desktop/resources/video/speak.mjs';
 
-/** Voices for video export (wiki video-voices.md): the bundled samples, the speak helper, and that oIDE never speaks. */
+/** Voices for video export (wiki video-voices.md): the bundled samples, the speak helper, and which TTS packages oIDE never loads. */
 
 const ROOT = join(fileURLToPath(new URL('.', import.meta.url)), '..');
 const SAMPLES = join(ROOT, 'apps', 'desktop', 'src', 'renderer', 'src', 'assets', 'voice-samples');
@@ -163,8 +163,10 @@ export class KokoroTTS {
   });
 });
 
-describe('no TTS inside oIDE', () => {
-  // Only the video agent runs speak.mjs, in its own scratch folder; oIDE's code never loads the model or a TTS service.
+describe('no kokoro-js, transformers.js or ONNX Runtime package inside oIDE', () => {
+  // Only the video agent runs speak.mjs (kokoro-js), in its own scratch folder. oIDE's own voice (voice out, ADR 0061)
+  // runs Kokoro through sherpa-onnx, the engine voice in ships, in its voice helper process: never these packages,
+  // and never a cloud TTS service.
   const TTS = /(?:from\s*|import\s*\(\s*|require\s*\(\s*)['"](?:kokoro-js|@huggingface\/transformers|onnxruntime-node|onnxruntime-web|onnxruntime-common)['"]/;
   const ALLOWED = new Set([SPEAK]);
   const SOURCE = /\.(?:[cm]?[jt]sx?)$/;

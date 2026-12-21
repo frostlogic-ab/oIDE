@@ -1,0 +1,138 @@
+import { useEffect } from 'react';
+import { Button } from '@oide/ui';
+import { formatModelSize } from '@oide/protocol';
+import { oide } from '../../lib/bridge';
+import { connectVoiceOut, useVoiceOut, voiceOut, webAudioOut, type VoiceOutView } from '../../lib/voice/voiceOut';
+import { orchestratorBusy, useOrchestrator } from '../../stores/orchestrator';
+
+/**
+ * Voice out (ADR 0061, wiki voice-out.md): connects the window's player (lib/voice/voiceOut.ts) and shows a line at
+ * the bottom of the window while the orchestrator speaks (Stop, and the Esc twice hint), the Kokoro model download the
+ * first time a line could not be spoken (its size stated), the download's progress, and a voice error.
+ */
+
+function SpeakerIcon({ className = '' }: { className?: string }) {
+  return (
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" className={className}>
+      <path d="M4 9v6h4l5 4V5L8 9H4z" />
+      <path d="M16.5 8.5a5 5 0 0 1 0 7" />
+      <path d="M19 6a8.5 8.5 0 0 1 0 12" />
+    </svg>
+  );
+}
+
+const SHELL = 'fixed left-1/2 -translate-x-1/2 z-50 flex items-center gap-3 max-w-[min(640px,calc(100vw-32px))] rounded-[10px] border bg-card px-3 py-1.5 shadow-lg text-[13px] text-ink';
+/** Above voice in's pill, which sits at 38px: an offer can show while the person talks. */
+const OFFER = `${SHELL} bottom-[84px]`;
+
+export interface VoiceOutPillProps {
+  view: VoiceOutView;
+  onStop(): void;
+  onDownload(): void;
+  onCancelDownload(): void;
+  onDismiss(): void;
+  onDismissError(): void;
+}
+
+export function VoiceOutPill({ view, onStop, onDownload, onCancelDownload, onDismiss, onDismissError }: VoiceOutPillProps) {
+  const { model } = view;
+  if (model?.download) {
+    const pct = model.download.total ? Math.floor((model.download.received / model.download.total) * 100) : 0;
+    return (
+      <div role="status" aria-label="Voice model download" className={`${OFFER} border-line-2`}>
+        <SpeakerIcon className="text-ink-3" />
+        <span className="min-w-0 truncate">
+          Downloading the {model.label} ({formatModelSize(model.bytes)}): {pct}%
+        </span>
+        <div className="h-1 w-24 shrink-0 overflow-hidden rounded-full bg-line-3" aria-hidden="true">
+          <div className="h-full bg-accent" style={{ width: `${pct}%` }} />
+        </div>
+        <Button variant="secondary" onClick={onCancelDownload}>
+          Cancel
+        </Button>
+      </div>
+    );
+  }
+  if (view.needsModel && model && !model.installed) {
+    return (
+      <div role="dialog" aria-label="Download the voice model" className={`${OFFER} border-line-2`}>
+        <SpeakerIcon className="text-ink-3" />
+        <span className="min-w-0">
+          To speak its replies, the orchestrator needs the {model.label} ({formatModelSize(model.bytes)}, downloaded once from Hugging Face). It speaks on this
+          computer; nothing is sent.
+          {model.error ? <span className="block text-bad">{model.error}</span> : null}
+        </span>
+        <div className="flex shrink-0 items-center gap-1.5">
+          <Button variant="secondary" onClick={onDismiss}>
+            Not now
+          </Button>
+          <Button variant="primary" onClick={onDownload}>
+            Download
+          </Button>
+        </div>
+      </div>
+    );
+  }
+  if (view.error) {
+    return (
+      <div role="alert" className={`${OFFER} border-bad-line`}>
+        <SpeakerIcon className="text-bad" />
+        <span className="min-w-0 truncate" title={view.error}>
+          {view.error}
+        </span>
+        <Button variant="secondary" onClick={onDismissError}>
+          Dismiss
+        </Button>
+      </div>
+    );
+  }
+  if (view.speaking) {
+    return (
+      <div role="status" aria-label="The orchestrator is speaking" className={`${SHELL} bottom-[38px] border-accent py-1`}>
+        <SpeakerIcon className="text-accent motion-safe:animate-pulse" />
+        <span className="text-ink-2">Speaking</span>
+        <span className="shrink-0 text-[11.5px] text-ink-4">Esc twice stops</span>
+        <Button variant="secondary" onClick={onStop}>
+          Stop
+        </Button>
+      </div>
+    );
+  }
+  return null;
+}
+
+/** Mounted once (App, desktop only): the window's voice out, and its pill. */
+export function VoiceOutHost() {
+  const view = useVoiceOut();
+
+  useEffect(
+    () =>
+      connectVoiceOut({
+        bridge: oide,
+        audio: webAudioOut(),
+        busy: () => orchestratorBusy(useOrchestrator.getState().status),
+        // The orchestrator button's speaking look (listening wins: the person is talking).
+        setSpeaking: (speaking) => {
+          const o = useOrchestrator.getState();
+          if (speaking && o.voice !== 'listening') o.setVoice('speaking');
+          else if (!speaking && o.voice === 'speaking') o.setVoice(null);
+        },
+        now: () => performance.now(),
+      }),
+    [],
+  );
+
+  return (
+    <VoiceOutPill
+      view={view}
+      onStop={() => {
+        voiceOut?.silence();
+        void oide.invoke('voiceOut.stop', undefined).catch(() => undefined);
+      }}
+      onDownload={() => void voiceOut?.downloadModel().catch((err: unknown) => useVoiceOut.setState({ error: String((err as Error).message) }))}
+      onCancelDownload={() => void voiceOut?.cancelDownload()}
+      onDismiss={() => voiceOut?.dismissModelPrompt()}
+      onDismissError={() => useVoiceOut.setState({ error: null })}
+    />
+  );
+}

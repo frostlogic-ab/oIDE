@@ -9,13 +9,14 @@ import { useAgents } from '../../stores/agents';
 import { useOrchestrator, type OrchestratorLook } from '../../stores/orchestrator';
 import { useRouter, type ScreenId } from '../../stores/router';
 import { OrchestratorPanel } from '../orchestrator/OrchestratorPanel';
+import { connectVoiceOut, type AudioOut } from '../../lib/voice/voiceOut';
 import { Header } from './Header';
 import { OrchestratorButton, PUSH_TO_TALK_HOLD_MS } from './OrchestratorButton';
 
 const ORCH = 'orch-1';
 
 const invoke = vi.fn(async (command: string, _input?: unknown): Promise<unknown> => {
-  if (command === 'orchestrator.send') return { ok: true };
+  if (command === 'orchestrator.send' || command === 'orchestrator.interrupt' || command === 'voiceOut.played') return { ok: true };
   if (command === 'orchestrator.status') return status('starting');
   if (command === 'agents.events') return [];
   throw new Error(`[not_implemented] ${command}`);
@@ -194,23 +195,66 @@ describe('Orchestrator panel', () => {
     expect(useRouter.getState().route).toEqual({ screen: 'artifacts', params: { artifactId: 'art-9', open: true } });
   });
 
-  it('interrupts the running turn with Stop and with Esc twice', async () => {
+  it('interrupts the running turn with Stop and with Esc twice (orchestrator.interrupt)', async () => {
     useOrchestrator.setState({ status: status('working', ORCH) });
     render(<OrchestratorPanel variant="popover" />);
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: /stop/i }));
     });
-    expect(invoke).toHaveBeenCalledWith('orchestrator.send', { text: 'stop', source: 'text' });
+    expect(invoke).toHaveBeenCalledWith('orchestrator.interrupt', { by: 'button' });
     invoke.mockClear();
     const box = screen.getByRole('textbox', { name: 'Message the orchestrator' });
     await act(async () => {
       fireEvent.keyDown(box, { key: 'Escape' });
     });
-    expect(invoke).not.toHaveBeenCalledWith('orchestrator.send', expect.anything());
+    expect(invoke).not.toHaveBeenCalledWith('orchestrator.interrupt', expect.anything());
     await act(async () => {
       fireEvent.keyDown(box, { key: 'Escape' });
     });
-    expect(invoke).toHaveBeenCalledWith('orchestrator.send', { text: 'stop', source: 'text' });
+    expect(invoke).toHaveBeenCalledWith('orchestrator.interrupt', { by: 'esc' });
+  });
+
+  it('Esc twice in the panel while it only speaks (idle) still tells main to stop, after silencing the window', async () => {
+    useOrchestrator.setState({ status: status('idle', ORCH) });
+    // The window's player, wired as VoiceOutHost wires it: silencing clears the speaking look.
+    const stopped: boolean[] = [];
+    const audio: AudioOut = {
+      currentTime: 0,
+      play: (samples, rate) => ({ duration: samples.length / rate, stop: () => void stopped.push(true) }),
+      earcon: () => undefined,
+    };
+    let push: ((e: unknown) => void) | undefined;
+    const off = connectVoiceOut({
+      bridge: { invoke: invoke as unknown as OideBridge['invoke'], on: ((_n: string, cb: (e: unknown) => void) => ((push = cb), () => undefined)) as unknown as OideBridge['on'] },
+      audio,
+      busy: () => false,
+      setSpeaking: (on) => {
+        const o = useOrchestrator.getState();
+        if (on) o.setVoice('speaking');
+        else if (o.voice === 'speaking') o.setVoice(null);
+      },
+      now: () => Date.now(),
+    });
+    try {
+      push!({ kind: 'audio', id: 's1', pcm: 'AAAAAA==', sampleRate: 24000, last: false });
+      expect(useOrchestrator.getState().voice).toBe('speaking');
+      render(<OrchestratorPanel variant="popover" />);
+      invoke.mockClear();
+      const box = screen.getByRole('textbox', { name: 'Message the orchestrator' });
+      await act(async () => {
+        fireEvent.keyDown(box, { key: 'Escape' });
+      });
+      expect(screen.getByRole('dialog', { name: 'Orchestrator' })).toBeTruthy();
+      await act(async () => {
+        fireEvent.keyDown(box, { key: 'Escape' });
+      });
+      expect(stopped).toEqual([true]);
+      expect(useOrchestrator.getState().voice).toBeNull();
+      // Main drops its queued sentences and lines too.
+      expect(invoke).toHaveBeenCalledWith('orchestrator.interrupt', { by: 'esc' });
+    } finally {
+      off();
+    }
   });
 
   it('shows no Stop while nothing runs', () => {

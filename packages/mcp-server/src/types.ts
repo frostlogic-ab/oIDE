@@ -1,4 +1,4 @@
-import type { AgentArtifactFileInput, ArtifactFile, BoardTriageScope, ArtifactFileContent, ArtifactKind, ArtifactMeta, ArtifactUse, BoardOp, BoardOpResult, CheckResult, FileDiff, KanbanBoard, PermissionRequest, ProposeCardInput, ProposedBy, ReviewEvidence, ReviewVerdictInput, TriageCardInput, UiOpenInput, UiOpenResult, VideoExportFinish, ListedPrompt, ResearchDocType, ResearchHandoffTo, PromptAnswerInput, PromptAnswerOutcome, CommandListing, IpcResult, OideCommandsInput, OideInvokeInput, OideGuideInput, ProjectStatusAnswer, ProjectStatusInput } from '@oide/protocol';
+import type { SayInput, AgentArtifactFileInput, ArtifactFile, BoardTriageScope, ArtifactFileContent, ArtifactKind, ArtifactMeta, ArtifactUse, BoardOp, BoardOpResult, CheckResult, FileDiff, KanbanBoard, PermissionRequest, ProposeCardInput, ProposedBy, ReviewEvidence, ReviewVerdictInput, TriageCardInput, UiOpenInput, UiOpenResult, VideoExportFinish, ListedPrompt, ResearchDocType, ResearchHandoffTo, PromptAnswerInput, PromptAnswerOutcome, CommandListing, IpcResult, OideCommandsInput, OideInvokeInput, OideGuideInput, ProjectStatusAnswer, ProjectStatusInput } from '@oide/protocol';
 
 /**
  * Types shared with @oide/agent-core. They are declared here structurally (no dependency on
@@ -380,6 +380,11 @@ export interface OrchestratorBackend {
    * `PromptApprovals`). Throws with a reason the orchestrator can act on (unknown id, missing answers).
    */
   answerPrompt?(ctx: ArtifactContext, input: PromptAnswerInput, signal?: AbortSignal): Promise<{ outcome: PromptAnswerOutcome }>;
+  /**
+   * `say` (voice out, ADR 0061): queue a short spoken line behind the ones before it. Answers whether it will be
+   * spoken, and why not (no voice picked, a cloud voice, the voice model not downloaded). Without it `say` is not offered.
+   */
+  say?(ctx: ArtifactContext, input: SayInput): Promise<{ spoken: boolean; reason?: string }>;
 }
 
 /** One other live branch agent of the caller's project, as `peers` shows it (ADR 0049). */

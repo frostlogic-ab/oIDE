@@ -29,7 +29,7 @@ beforeAll(async () => {
     appDataDir: dir,
     artifacts: { readBoard: never, updateBoard: never } as unknown as ArtifactsBackend,
     agents: { canStart: () => true } as unknown as AgentsBackend,
-    orchestrator: { isOrchestrator: orch, uiOpen: () => ({ ok: true }), listPrompts: () => [], answerPrompt: never },
+    orchestrator: { isOrchestrator: orch, uiOpen: () => ({ ok: true }), listPrompts: () => [], answerPrompt: never, say: never },
     orchestratorAgents: { isOrchestrator: orch, startArtifactAgent: never, send: never, read: never },
     orchestratorCommands: { isOrchestrator: orch, list: () => ({ areas: [], note: '' }), invoke: never },
     orchestratorGuide: { isOrchestrator: orch, guide: () => ({}), projectStatus: never },
