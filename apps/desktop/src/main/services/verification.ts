@@ -358,6 +358,11 @@ export interface VerificationOptions {
   fixesMain?(agentId: string): boolean;
   /** A round on check failures not caused by the branch (Usage › Flow): main's, or a no-change answer. */
   onNotBranch?(agentId: string): void;
+  /**
+   * A send-back was delivered (Usage › Flow, the Autopilot screen's loops): failed `checks`, the `review`er's findings, or
+   * merge `conflicts` with main as a gated round (the pre-flight, or `conflictRound`). Not called when the send failed.
+   */
+  onSentBack?(agentId: string, from: 'checks' | 'review' | 'conflicts'): void;
   /** The agent's Claude Code (or agy) account is rate-limited now. */
   accountLimited?(agentId: string): boolean;
   /**
@@ -1070,6 +1075,7 @@ export class VerificationService {
       this.o.log?.debug('verification gate: could not send the conflicts with main', { agent: agentId, error: err instanceof Error ? err.message : 'error' });
       return 'send_failed';
     }
+    this.sentBack(agentId, 'conflicts');
     this.o.log?.debug('verification gate: conflicts with main sent as a round', { agent: agentId, maxRounds: g.maxRounds });
     return true;
   }
@@ -1954,6 +1960,7 @@ export class VerificationService {
       await this.fail(g, 'oIDE could not send the conflicts with main to the agent. Ask to resolve, or merge it yourself.', err instanceof Error ? err.message : 'send failed');
       return;
     }
+    this.sentBack(g.agentId, 'conflicts');
     this.preflightOutcome(g.agentId, 'conflicts_sent', at.when, at.stopped);
     this.o.log?.debug('verification gate: pre-flight sent the conflicts with main', { agent: g.agentId, round: g.round, files, when: at.when, stopped: at.stopped });
   }
@@ -2246,6 +2253,12 @@ export class VerificationService {
     } catch {}
   }
 
+  private sentBack(agentId: string, from: 'checks' | 'review' | 'conflicts'): void {
+    try {
+      this.o.onSentBack?.(agentId, from);
+    } catch {}
+  }
+
   private async sendBackChecks(g: Gate, token: number, failed: FailedCheck[], fingerprint?: string, onMain: readonly FailedCheck[] = []): Promise<void> {
     if (!(await this.mayAsk(g, 'checks')) || token !== g.token) return;
     const items: CheckFailureMessage['failed'] = [];
@@ -2289,7 +2302,9 @@ export class VerificationService {
       if (!sent) throw new Error('nothing to send');
     } catch (err) {
       await this.fail(g, 'oIDE could not send the review findings to the agent.', err instanceof Error ? err.message : 'send failed');
+      return;
     }
+    this.sentBack(g.agentId, 'review');
   }
 
   private async sendBack(g: Gate, fixing: 'checks', msg: CheckFailureMessage): Promise<void> {
@@ -2308,7 +2323,9 @@ export class VerificationService {
       g.checkRounds = Math.max(0, (g.checkRounds ?? 1) - 1);
       delete g.failedOn;
       await this.fail(g, 'oIDE could not send the failed checks to the agent.', err instanceof Error ? err.message : 'send failed');
+      return;
     }
+    this.sentBack(g.agentId, 'checks');
   }
 
   private trackEnd(g: Gate, outcome: 'verified' | 'failed' | 'cancelled' | 'needs_person' | 'base_failing' | 'checks_missing', missing?: ChecksMissing, mergeOnly = false): void {
