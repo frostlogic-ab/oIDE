@@ -13,18 +13,42 @@ import type { KvRepo } from './repos/misc.js';
  *   approval is good for one stay in the queue.
  * - Tied to the card's content: `contentHash` covers its title, body and blockers. An edit after the
  *   approval makes it "changed" until the person approves again.
+ * - Autopilot triage (ADR 0056): the board's triage agent may edit an approved card of its round without
+ *   voiding the approval (`afterTriage`, called by main only for that agent's batches), and records a
+ *   verdict on it (`setTriage`). `triage.approvedVersion` keeps the board version that shows the card as
+ *   the person approved it, so the screen can show what triage changed.
  */
+export const TRIAGE_VERDICTS = ['ready', 'needs_person'] as const;
+export type TriageVerdict = (typeof TRIAGE_VERDICTS)[number];
+/** A triage verdict's note is untrusted text from an agent: capped, and shown as plain text. */
+export const TRIAGE_NOTE_MAX = 500;
+
+export const BoardTriageRecord = z.object({
+  /** When triage last edited the card or gave its verdict. */
+  at: z.number(),
+  /** Unset while triage edited the card but has not decided yet (`triageOf`: `pending`). */
+  verdict: z.enum(TRIAGE_VERDICTS).optional(),
+  note: z.string().max(TRIAGE_NOTE_MAX).optional(),
+  /** The board version that shows the card as the person approved it (before triage's first edit). */
+  approvedVersion: z.number().int().nonnegative(),
+});
+export type BoardTriageRecord = z.infer<typeof BoardTriageRecord>;
+
 export const BoardApprovalRecord = z.object({
   /** The queue column the card was approved in. */
   columnId: z.string().min(1).max(64),
   /** sha256 of `cardApprovalContent(card)` when it was approved. */
   contentHash: z.string().regex(/^[0-9a-f]{64}$/),
   approvedAt: z.number(),
+  /** Autopilot triage of this approval (ADR 0056). A fresh approval has none. */
+  triage: BoardTriageRecord.optional(),
 });
 export type BoardApprovalRecord = z.infer<typeof BoardApprovalRecord>;
 const Records = z.record(z.string().max(64), BoardApprovalRecord);
 
 export type BoardApprovalState = 'approved' | 'changed' | 'none';
+/** Where triage stands on an approved card: no verdict yet, or its verdict. */
+export type BoardTriageState = 'pending' | TriageVerdict;
 
 const KEY_PREFIX = 'boardapproval:';
 const keyOf = (boardId: string) => `${KEY_PREFIX}${boardId}`;
@@ -72,6 +96,26 @@ export class BoardApprovals {
     for (const card of board.cards) {
       const state = this.stateOf(boardId, board, card, records);
       if (state !== 'none') out[card.id] = { at: records[card.id]!.approvedAt, state };
+    }
+    return out;
+  }
+
+  /**
+   * Where triage stands on a card (ADR 0056): its verdict, or `pending` when there is none yet (also for a
+   * card that holds no valid approval: only an `approved` card can get one).
+   */
+  triageOf(boardId: string, board: KanbanBoard, card: BoardCard, records = this.records(boardId)): BoardTriageState {
+    if (this.stateOf(boardId, board, card, records) !== 'approved') return 'pending';
+    return records[card.id]?.triage?.verdict ?? 'pending';
+  }
+
+  /** The triage records of the approvals in the queue (cards without one are left out). */
+  triages(boardId: string, board: KanbanBoard): Record<string, BoardTriageRecord> {
+    const records = this.records(boardId);
+    const out: Record<string, BoardTriageRecord> = {};
+    for (const card of board.cards) {
+      const t = records[card.id]?.triage;
+      if (t && this.stateOf(boardId, board, card, records) !== 'none') out[card.id] = t;
     }
     return out;
   }
@@ -134,16 +178,14 @@ export class BoardApprovals {
    *    batch added it, or if `seen[cardId]` (the `cardContentHash` of the card as the screen showed
    *    it) matches the card before the batch: a card an agent or a pull changed after the user last
    *    saw it is moved but not approved.
-   * Returns the approved card ids.
+   * Returns the approved card ids. A kept approval keeps its triage verdict; when the batch edited that
+   * card, `version` (the board version this batch made) becomes its `triage.approvedVersion`: the person
+   * approved their own edit, so what triage changed is measured from there.
    */
-  afterUserApply(boardId: string, before: KanbanBoard, board: KanbanBoard, moves: readonly BoardCardMove[], seen: Readonly<Record<string, string>> = {}): string[] {
+  afterUserApply(boardId: string, before: KanbanBoard, board: KanbanBoard, moves: readonly BoardCardMove[], seen: Readonly<Record<string, string>> = {}, version?: number): string[] {
     const queue = resolveRoles(board).queue;
     const prior = this.records(boardId);
-    const kept = Object.keys(prior).filter((id) => {
-      const was = before.cards.find((c) => c.id === id);
-      const now = board.cards.find((c) => c.id === id);
-      return !!was && !!now && !!queue && now.column === queue && this.stateOf(boardId, before, was, prior) === 'approved' && prior[id]!.columnId === queue && !moves.some((m) => m.cardId === id && m.from === queue);
-    });
+    const kept = this.keptThrough(boardId, before, board, moves, prior, Object.keys(prior));
     this.prune(boardId, board, moves);
     if (!queue) return [];
     const entered = [...new Set(moves.filter((m) => m.to === queue).map((m) => m.cardId))].filter((id) => {
@@ -154,10 +196,67 @@ export class BoardApprovals {
     if (!kept.length && !entered.length) return [];
     const records = this.records(boardId);
     const at = this.now();
-    for (const id of kept) records[id] = { ...prior[id]!, contentHash: cardContentHash(board.cards.find((c) => c.id === id)!) };
+    for (const id of kept) {
+      const r = prior[id]!;
+      const hash = cardContentHash(board.cards.find((c) => c.id === id)!);
+      const triage = r.triage && version !== undefined && hash !== r.contentHash ? { ...r.triage, approvedVersion: version } : r.triage;
+      records[id] = { ...r, contentHash: hash, ...(triage ? { triage } : {}) };
+    }
     for (const id of entered) records[id] = { columnId: queue, contentHash: cardContentHash(board.cards.find((c) => c.id === id)!), approvedAt: at };
     this.write(boardId, records);
     return entered;
+  }
+
+  /** The cards that held a valid approval in `before` and are still in the queue in `board`, not having left it in `moves`. */
+  private keptThrough(boardId: string, before: KanbanBoard, board: KanbanBoard, moves: readonly BoardCardMove[], prior: Record<string, BoardApprovalRecord>, ids: readonly string[]): string[] {
+    const queue = resolveRoles(board).queue;
+    if (!queue) return [];
+    return ids.filter((id) => {
+      const was = before.cards.find((c) => c.id === id);
+      const now = board.cards.find((c) => c.id === id);
+      return !!was && !!now && now.column === queue && !!prior[id] && prior[id].columnId === queue && this.stateOf(boardId, before, was, prior) === 'approved' && !moves.some((m) => m.cardId === id && m.from === queue);
+    });
+  }
+
+  /**
+   * The board's triage agent's batch (ADR 0056), from `before` (board version `beforeVersion`) to `board`;
+   * main calls this only for that agent, with the card ids of its round (main's own record, never the
+   * agent's word). A card in `cardIds` that held a valid approval before the batch and stays in the queue
+   * keeps it with its new content, and its `triage.approvedVersion` (set to `beforeVersion` on triage's
+   * first edit, kept after); everything else is pruned as after any change. Approves nothing new.
+   */
+  afterTriage(boardId: string, before: KanbanBoard, board: KanbanBoard, moves: readonly BoardCardMove[], cardIds: readonly string[], beforeVersion: number): void {
+    const prior = this.records(boardId);
+    const kept = this.keptThrough(boardId, before, board, moves, prior, [...new Set(cardIds)]);
+    this.prune(boardId, board, moves);
+    if (!kept.length) return;
+    const records = this.records(boardId);
+    const at = this.now();
+    for (const id of kept) {
+      const r = prior[id]!;
+      const hash = cardContentHash(board.cards.find((c) => c.id === id)!);
+      if (hash === r.contentHash) continue;
+      records[id] = { ...r, contentHash: hash, triage: { ...r.triage, at, approvedVersion: r.triage?.approvedVersion ?? beforeVersion } };
+    }
+    this.write(boardId, records);
+  }
+
+  /**
+   * Record triage's verdict on a card (ADR 0056; main only, for the triage agent of the card's round).
+   * Refused unless the card holds a valid approval. `version` is the board version now: the card reads as
+   * approved in it, so it is the `approvedVersion` when triage did not edit the card before.
+   */
+  setTriage(boardId: string, board: KanbanBoard, cardId: string, verdict: TriageVerdict, note: string | undefined, version: number): BoardTriageRecord {
+    const card = board.cards.find((c) => c.id === cardId);
+    if (!card) throw new Error(`No card with id ${cardId}.`);
+    const records = this.records(boardId);
+    if (this.stateOf(boardId, board, card, records) !== 'approved') throw new Error('Only a card a person approved, unchanged since, can be triaged.');
+    const text = note?.trim().slice(0, TRIAGE_NOTE_MAX);
+    const r = records[cardId]!;
+    const triage: BoardTriageRecord = { at: this.now(), verdict, ...(text ? { note: text } : {}), approvedVersion: r.triage?.approvedVersion ?? version };
+    records[cardId] = { ...r, triage };
+    this.write(boardId, records);
+    return triage;
   }
 
   /** The board is gone: drop its records. */
