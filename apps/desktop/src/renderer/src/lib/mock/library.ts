@@ -31,6 +31,7 @@ import {
   IMPORT_NEEDS_CONTENT,
   applyBoardOps,
   boardPlanColumn,
+  boardTriageTitle,
   checkPlanningOps,
   cardApprovalContent,
   cardContentHash,
@@ -67,6 +68,7 @@ import {
 } from '@oide/protocol';
 import type { z } from 'zod';
 import { projects } from './fixtures';
+import { plural } from '../format';
 
 /** Handlers receive the input after Zod parsing (defaults applied), like main's handlers. */
 type ParsedInput<K extends CommandName> = z.output<(typeof Commands)[K]['input']>;
@@ -869,6 +871,8 @@ function createHandlers(ctx: LibraryMockContext): ParsedHandlers {
     if (live.length >= MAX_LIVE_ARTIFACT_CONVERSATIONS)
       fail('busy', artifactConversationCapMessage(live[0]?.title));
   };
+  /** The board triage conversations started on proposed cards (main's round scope 'proposed'). */
+  const proposedTriages = new Set<string>();
   const addConversation = (id: string, agentId: string) =>
     artifactAgents.set(id, [...(artifactAgents.get(id) ?? []), agentId]);
 
@@ -1208,6 +1212,37 @@ function createHandlers(ctx: LibraryMockContext): ParsedHandlers {
       // As main: where the next plan of each design starts (Plan the build's Changes since).
       for (const d of designs) designPlans.set(d, { version: getArt(d).meta.version, boardId: id, at: now });
       runPlanningAgent(a, agentId, goal, designs);
+      return summary;
+    },
+    // Start triage under the plan column (kanban-boards.md › Triage proposed cards), as main's triageProposed:
+    // one proposed triage per board, the conversation cap, a project, and cards in the plan column.
+    'artifacts.triageProposed': ({ id, projectId }) => {
+      const a = getArt(id);
+      if (a.meta.kind !== 'board') fail('invalid_input', `${a.meta.title} is a ${a.meta.kind}, not a kanban board.`);
+      const running = liveConversations(id).find((x) => proposedTriages.has(x.id));
+      if (running) fail('busy', `"${running.title}" is already triaging the proposed cards of ${a.meta.title}. Read its work, or end it in the Agent panel to start another.`);
+      roomForConversation(id);
+      const runIn = a.meta.projectId ?? projectId;
+      if (!runIn) fail('needs_project', "The board's project is not open in oIDE.");
+      const board = parseBoard(a.content);
+      const column = boardPlanColumn(board);
+      if (!column) return fail('conflict', 'This board has no column for proposed cards (every column is the queue or done). Add one, then triage.');
+      const cards = board.cards.filter((c) => c.column === column.id).slice(0, 50);
+      if (!cards.length) fail('conflict', `Nothing to triage in ${column.name}.`);
+      const agentId = newId('a-triage');
+      const now = Date.now();
+      const summary = AgentSummary.parse({ id: agentId, projectId: runIn, title: boardTriageTitle(cards.length, 'proposed'), status: 'running', mode: 'auto', model: 'opus', workIn: 'artifact-folder', artifactId: id, boardTriage: true, activity: ['Reading the proposed cards…'], contextUsed: 14_000, createdAt: now, updatedAt: now });
+      proposedTriages.add(agentId);
+      addConversation(id, agentId);
+      putAgent(summary);
+      ctx.addEvents?.(agentId, [{ type: 'user-text', text: `Triage the ${plural(cards.length, 'card')} in ${column.name} of ${a.meta.title}.` }]);
+      setTimeout(() => {
+        const cur = ctx.getAgent?.(agentId) ?? agentFor.get(agentId);
+        if (!cur || artifacts.get(a.meta.id) !== a) return;
+        const report = `Read ${plural(cards.length, 'proposed card')}: they say what to build. Approve the ones you want by moving them to the queue.`;
+        ctx.addEvents?.(agentId, [{ type: 'assistant-text', text: report }]);
+        putAgent({ ...cur, status: 'ready-for-review', activity: [], lastMessage: report, updatedAt: Date.now() });
+      }, 1500);
       return summary;
     },
     // Research with an agent (ADR 0056), as main's ResearchService: a doc marked `research`, filed where asked

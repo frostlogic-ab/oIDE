@@ -61,6 +61,10 @@ const stopCalls: unknown[] = [];
 const settingsPatches: unknown[] = [];
 /** rtifacts.planBoard calls (Plan with an agent…). */
 const planCalls: unknown[] = [];
+/** artifacts.triageProposed calls (Start triage under the plan column). */
+const triageCalls: unknown[] = [];
+/** What main refuses the next triageProposed with (an IPC error message), or null to start it. */
+let triageRefusal: string | null = null;
 /** artifacts.startResearch calls (Research with an agent…). */
 const researchCalls: unknown[] = [];
 /** The artifacts main lists (`artifacts.list`): the designs a card may link (kanban-boards.md › Designs). */
@@ -98,6 +102,11 @@ const invoke = vi.fn(async (command: string, input: unknown): Promise<unknown> =
     const record = ArtifactMeta.parse({ id: 'art-r', slug: 'research', title: 'Research: SSO?', kind: 'doc', projectId: 'oide', location: 'app-data', version: 1, entry: 'doc.md', research: { question: 'SSO?', from: 'art-b' }, createdAt: now, updatedAt: now });
     const agent = AgentSummary.parse({ id: 'a-research', projectId: 'oide', title: 'Research: SSO?', status: 'running', mode: 'auto', model: 'opus', workIn: 'artifact-folder', artifactId: 'art-r', purpose: 'research', createdAt: now, updatedAt: now });
     return { meta: record, agent };
+  }
+  if (command === 'artifacts.triageProposed') {
+    triageCalls.push(input);
+    if (triageRefusal) throw new Error(triageRefusal);
+    return AgentSummary.parse({ id: 'a-tri-p', projectId: 'oide', title: 'Triage: 1 proposed card', status: 'running', mode: 'auto', model: 'opus', workIn: 'artifact-folder', artifactId: 'art-b', boardTriage: true, createdAt: now, updatedAt: now });
   }
   if (command === 'settings.forProject') return { defaultMode: 'auto', presetId: 'preset-none', techniques: [] };
   if (command === 'agents.stopForCard') {
@@ -206,6 +215,8 @@ beforeEach(() => {
   useAgy.setState({ info: null, detected: true });
   useAccounts.setState({ usage: [] });
   planCalls.length = 0;
+  triageCalls.length = 0;
+  triageRefusal = null;
   researchCalls.length = 0;
   artifactList = [];
   invoke.mockClear();
@@ -1593,6 +1604,86 @@ describe('Autopilot readiness (autopilot.md › Setup)', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Autopilot readiness…' }));
     expect(await screen.findByTestId('readiness-panel')).toBeTruthy();
     expect(screen.queryByRole('dialog', { name: 'Columns and properties' })).toBeNull();
+  });
+});
+
+describe('Start triage under the plan column (kanban-boards.md › Triage proposed cards)', () => {
+  const startTriage = (col: HTMLElement) => within(col).queryByRole('button', { name: /^(Start triage|Triaging…)/ });
+  const propose = (titles: string[], into = 'Proposed') => {
+    board = applyBoardOps(board, titles.map((title) => ({ op: 'add_card' as const, title, column: into })), { author: 'user' }).board;
+  };
+
+  it('shows under the plan column only: Proposed on a default board, never under the queue, in progress, in review or done', () => {
+    render(<Harness />);
+    expect(startTriage(column(/^Proposed,/))).not.toBeNull();
+    for (const name of [/^Approved,/, /^In progress,/, /^In review,/, /^Shipped,/, /^Won't do,/]) expect(startTriage(column(name))).toBeNull();
+    expect(screen.getAllByRole('button', { name: /^(Start triage|Triaging…)/ })).toHaveLength(1);
+  });
+
+  it('follows the plan column when it is renamed and moved, not its name', () => {
+    const proposed = board.columns[0]!.id;
+    board = applyBoardOps(board, [{ op: 'update_column', column: proposed, name: 'Inbox' }, { op: 'move_column', column: proposed, index: 1 }], { author: 'user' }).board;
+    propose(['Idea'], 'Inbox');
+    render(<Harness />);
+    expect(board.columns.map((c) => c.name).slice(0, 2)).toEqual(['Approved', 'Inbox']);
+    const button = startTriage(column(/^Inbox,/))!;
+    expect(button).not.toBeNull();
+    expect(button.textContent).toBe('Start triage of 1 card in Inbox');
+    expect(startTriage(column(/^Approved,/))).toBeNull();
+    expect(screen.getAllByRole('button', { name: /^(Start triage|Triaging…)/ })).toHaveLength(1);
+  });
+
+  it('is disabled with the reason when the plan column is empty', () => {
+    render(<Harness />);
+    const button = startTriage(column(/^Proposed,/)) as HTMLButtonElement;
+    expect(button.disabled).toBe(true);
+    expect(button.title).toBe('No cards in Proposed to triage.');
+  });
+
+  it('a click asks main for the board and selects the new conversation in the Agent panel; Triaging… then opens it without a second start', async () => {
+    propose(['Idea', 'Another idea']);
+    useArtifactFeedback.setState({ panelOpen: false });
+    useUi.setState({ toasts: [] });
+    render(<Harness />);
+    const button = screen.getByRole('button', { name: 'Start triage of 2 cards in Proposed' }) as HTMLButtonElement;
+    expect(button.disabled).toBe(false);
+    // Keyboard-reachable: a real, enabled button in the tab order.
+    button.focus();
+    expect(document.activeElement).toBe(button);
+    fireEvent.click(button);
+    await waitFor(() => expect(triageCalls).toEqual([{ id: 'art-b' }]));
+    await waitFor(() => expect(useArtifactFeedback.getState().conversation['art-b']).toBe('a-tri-p'));
+    expect(useArtifactFeedback.getState().panelOpen).toBe(true);
+    expect(useAgents.getState().byId['a-tri-p']?.boardTriage).toBe(true);
+    expect(useUi.getState().toasts.some((t) => t.message === 'The triage agent is reading the proposed cards…')).toBe(true);
+    const live = await screen.findByRole('button', { name: 'Triaging…' });
+    act(() => useArtifactFeedback.setState({ panelOpen: false, conversation: {} }));
+    fireEvent.click(live);
+    expect(useArtifactFeedback.getState().panelOpen).toBe(true);
+    expect(useArtifactFeedback.getState().conversation['art-b']).toBe('a-tri-p');
+    expect(triageCalls).toHaveLength(1);
+  });
+
+  it('a proposed triage started elsewhere reads Triaging… and opens it; an approved-cards triage does not count', async () => {
+    propose(['Idea']);
+    const agent = (id: string, title: string) => AgentSummary.parse({ id, projectId: 'oide', title, status: 'running', mode: 'auto', model: 'opus', workIn: 'artifact-folder', artifactId: 'art-b', boardTriage: true, createdAt: now, updatedAt: now });
+    useAgents.setState({ byId: { 'a-tri': agent('a-tri', 'Triage: 3 approved cards') } });
+    render(<Harness />);
+    expect(screen.getByRole('button', { name: 'Start triage of 1 card in Proposed' })).toBeTruthy();
+    act(() => useAgents.setState({ byId: { 'a-tri': agent('a-tri', 'Triage: 3 approved cards'), 'a-other': agent('a-other', 'Triage: 1 proposed card') } }));
+    fireEvent.click(screen.getByRole('button', { name: 'Triaging…' }));
+    expect(useArtifactFeedback.getState().conversation['art-b']).toBe('a-other');
+    expect(triageCalls).toHaveLength(0);
+  });
+
+  it("main's refusal shows as an error toast with its message", async () => {
+    propose(['Idea']);
+    triageRefusal = '[busy] "Triage: 1 proposed card" is already triaging the proposed cards of Product Backlog.';
+    useUi.setState({ toasts: [] });
+    render(<Harness />);
+    fireEvent.click(screen.getByRole('button', { name: 'Start triage of 1 card in Proposed' }));
+    await waitFor(() => expect(useUi.getState().toasts.some((t) => t.level === 'error' && t.message === '"Triage: 1 proposed card" is already triaging the proposed cards of Product Backlog.')).toBe(true));
+    expect(screen.getByRole('button', { name: 'Start triage of 1 card in Proposed' })).toBeTruthy();
   });
 });
 
