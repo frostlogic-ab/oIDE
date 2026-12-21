@@ -854,6 +854,31 @@ its name written vertically, its card count and, while searching, how many of it
   announcement adds "The column is collapsed."). **New card** from the strip's menu expands it first.
 - Telemetry: `board_column_collapsed { role, cards }` on each collapse ([telemetry](telemetry.md)).
 
+### Triage proposed cards
+
+Under the plan column's **New card** row there is a **Start triage** button (agents icon, the same row style;
+its accessible name is "Start triage of <n> cards in <column>"). It goes on whichever column
+`boardPlanColumn(board)` returns, the column Plan with an agent and Found on the way put new cards in (Proposed
+on a new board), so a renamed or moved column keeps it; never on the queue, in progress, in review or done
+columns (`StartTriageButton` in `BoardView.tsx`, wired in `BoardViewer.tsx`).
+
+- **A click** sends `artifacts.triageProposed { id }`: main starts the board's triage agent on the cards in that
+  column ([autopilot › Triage of proposed cards](autopilot.md#triage-of-proposed-cards)). The new conversation is
+  selected in the Agent panel, which opens, and a toast says "The triage agent is reading the proposed cards…".
+  A refusal (`busy`, `conflict`, `needs_project`) shows as an error toast with main's message.
+- **Disabled, with a title saying why**, when the column has no cards, the board is in no project, or while
+  main has not answered the click.
+- **While a proposed triage is live** on the board it reads **Triaging…** and opens that conversation instead
+  of starting another. The screen knows it by the conversation it started, or by main's title "Triage: <n>
+  proposed cards" (`liveProposedTriage` in `boardModel.ts`; main keeps the round's scope to itself); one it
+  misses is still refused by main with `busy`, naming it.
+- **What the agent may change**: the title, description, properties (existing options only) and blockers of the
+  cards of its round while they stay in the plan column, and comments on them ("Triage: needs you —" and a reason on a
+  duplicate, done, too big or unclear card). It never moves, adds or deletes a card, never links designs,
+  never touches other cards, columns or properties, and gives no verdict (`checkProposedTriageOps`).
+- **The person still approves**: triage leaves every card where it was. A card is approved only when the
+  person moves it into the queue ([Approval by a person](#approval-by-a-person)).
+
 Tests: `packages/protocol/src/board.test.ts`, `packages/store/test/artifacts-board.test.ts`,
 `packages/store/test/board-approvals.test.ts`, `packages/mcp-server/src/server.test.ts` (board tools),
 `test/security/board-access.test.ts` (agents cannot set sources), `test/security/board-approval.test.ts` (every forgery path),
