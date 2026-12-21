@@ -31,6 +31,17 @@ function codeOf(fn: () => unknown): string | undefined {
   return undefined;
 }
 
+describe('oide.defaultEnabled', () => {
+  it('defaults to true when the manifest omits it', () => {
+    expect(parseManifest(samplePkg()).oide.defaultEnabled).toBe(true);
+    expect(parseManifest(samplePkg({}, { defaultEnabled: false })).oide.defaultEnabled).toBe(false);
+  });
+
+  it('refuses a non-boolean value, naming the field', () => {
+    expect(() => parseManifest(samplePkg({}, { defaultEnabled: 'no' }))).toThrow(/oide\.defaultEnabled/);
+  });
+});
+
 describe('loadManifest', () => {
   it('loads a valid manifest and resolves paths inside the package', () => {
     const dir = pkgDir(samplePkg());

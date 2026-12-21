@@ -23,6 +23,8 @@ export const ExtensionManifest = z.object({
     categories: z.array(z.string()).default([]),
     activation: z.array(z.string()).default([]),
     main: z.string().optional(),
+    /** Built-ins only: `false` ships the extension off until a person turns it on in Marketplace. Ignored for other sources. */
+    defaultEnabled: z.boolean().default(true),
     mcpServers: z.record(z.string(), ManifestMcpServer).default({}),
     contributes: z
       .object({
