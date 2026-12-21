@@ -33,8 +33,9 @@ Presets are editable in Settings > Models. Changing any slot by hand switches th
 
 ## Rules
 
-- Bypass is never allowed in the project folder, and is only offered when Settings > Allow Bypass is
-  on.
+- Bypass is only offered when Settings > Allow Bypass is on, and only for Claude Code agents. It works
+  in a worktree or in the project folder; in the project folder Spawn warns that the agent edits your
+  checkout directly, without asking.
 - More than one attempt needs worktrees.
 - Controls the installed CLI does not support (detected from `claude --help`) are hidden: unknown
   modes, effort, routed subagents, system-prompt techniques, extension tools.
