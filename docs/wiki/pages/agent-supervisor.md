@@ -533,6 +533,25 @@ not offered `agents_start` (`AgentStarterService.canStart`, and the launch defau
 `acp/launch.ts`). Autopilot never queues inside the supervisor: it starts only when
 `runningCount(account) < maxRunning` and nothing is queued on that account, so its agents start at once.
 
+## The orchestrator
+
+[ADR 0059](../../adr/0059-an-orchestrator-agent-the-person-talks-to.md), [orchestrator](orchestrator.md). A spec with
+`kind: 'orchestrator'` (`AgentSummary.kind` too) is the one agent the person talks to. Only main's
+`OrchestratorService` (`apps/desktop/src/main/services/orchestrator.ts`) starts it, through
+`AgentsService.spawnOrchestrator`; `agents.spawn` and every other path refuse `kind` (`assertSpawnPurpose`).
+- **Spawn**: `workIn: 'artifact-folder'` with no `artifactId`, one attempt, never Bypass (else `LaunchError`). Main's
+  worktree provider gives it `<userData>/orchestrator/<agentId>` before any project lookup, and deletes that folder
+  like an artifact agent's when it is removed. It is filed under a real project (the agents table needs one): the most
+  recently opened.
+- **No Max running slot**: `takesRunningSlot` is false for it, so it starts at once and its messages wake it whoever
+  waits (`startUnqueued`, `wake`); `runningCount` never counts it. The agents it starts are ordinary and do.
+- **Launch**: no project for it (no rules, untrusted: `--setting-sources user --strict-mcp-config`), oIDE's MCP server
+  only (no extension or custom servers, no extension tools or env), no gate checks, no designs, no `agents_start`.
+  Its system prompt is `orchestratorPrompt(settings)` (`orchestratorContract` with Settings › Orchestrator's
+  presentation and countdown) in `buildLaunch`, `acp/launch.ts` and `codex/launch.ts`, with no techniques.
+- **Attention**: main's badge and notifications count it only while it waits on a permission prompt; the renderer
+  keeps it off the Wall (`onWall`) but lists those prompts in Needs you (`orchestratorPrompts`).
+
 ## Reviewer agents
 
 [ADR 0034](../../adr/0034-reviewer-agents.md), [verification](verification.md). A spec with `reviewOf`
