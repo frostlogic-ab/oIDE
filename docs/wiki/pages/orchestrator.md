@@ -7,9 +7,9 @@ directly and never looks at the screen. Decision: [ADR 0059](../../adr/0059-an-o
 Related: [constraints](constraints.md) (the cloud voice exception), [protocol](protocol.md),
 [telemetry](telemetry.md#orchestrator-eventsorchestratorts), [artifacts](artifacts.md), [video-voices](video-voices.md).
 
-Status (2026-12-21): the contract is in `@oide/protocol` and main's orchestrator service runs it (below). Its MCP
-tools, voice in and out, voice approvals, the Settings › Orchestrator tab, its panel and top bar button, the feature
-map and the cloud realtime voice model are later cards that build on it. `orchestrator.setRealtimeKey` answers
+Status (2026-12-21): the contract is in `@oide/protocol`, main's orchestrator service runs it, and its top bar button
+and panel reach it (below). Voice in and out, voice approvals, the Settings › Orchestrator tab, the feature map and the
+cloud realtime voice model are later cards that build on it. `orchestrator.setRealtimeKey` answers
 `unavailable` until the cloud realtime card stores keys.
 
 ## The service (`apps/desktop/src/main/services/orchestrator.ts`)
@@ -101,6 +101,43 @@ Tests: `packages/mcp-server/src/orchestrator-agents.test.ts` (refused to other a
 caps), `apps/desktop/src/main/services/orchestrator-agents.test.ts` (the three-conversation cap, a `text` message to
 an artifact agent, never Bypass), `agent-starter.test.ts` and `core-artifacts.test.ts` (the orchestrator's parity).
 
+## The top bar button
+
+The orchestrator is not one more agent: it is never on the Wall, in the Wall sidebar, in Focus's agent list or in the
+Running counts (`onWall` in `stores/agents.ts`). It is reached only here and in its Settings section.
+
+- **The button** (`components/frame/OrchestratorButton.tsx`) is part of the header itself, after the screen's actions
+  slot, so it is on every screen ([desktop-shell](desktop-shell.md#screens-and-the-frame)). Accent-coloured with a soft
+  glow ring. Its look (`orchestratorLook`, `stores/orchestrator.ts`), most urgent first: **waiting for confirmation**
+  (an amber badge: a `confirm` countdown runs, or its own permission prompt waits), **listening** (a ring that follows
+  the microphone level) and **speaking** (a wave) from the voice cards (`setVoice`), then the turn: **thinking** (a slow
+  pulse while starting or working), **driving** (an offset ring once a `ui.open` arrived during the turn), **paused**
+  (drive mode, the person took the window), **idle**, **off** (dimmed) and **error** (a red badge). Animations are
+  `motion-safe` only. The tooltip names the push-to-talk shortcut (Settings `orchestrator.pushToTalk`).
+- **Hold** it (300 ms, `PUSH_TO_TALK_HOLD_MS`) for push-to-talk: `setPushToTalk(down)`, which the voice-in card wires
+  to its microphone (`voiceIn.push`); a hold never opens the panel.
+- **Click** opens its panel (`components/orchestrator/OrchestratorPanel.tsx`) under the button; a click outside or Esc
+  closes it. Its pin makes it a right sidebar beside every screen (`AppFrame`, kept in `localStorage`).
+- **The transcript** is its agent's own event log (`agents.events` plus the live tail; `transcriptLines` in
+  `components/orchestrator/transcript.ts`): the person's lines (voice or typed; oIDE's hello and restart note are left
+  out), its replies, and each oIDE action as a short line ("Created design *Landing page*", "Moved *Fix header* to
+  Approved", "Opened *the Wall*", "Started agent *Fix it*", "Wrote to *Design chat*"). Reads (`board_read`,
+  `oide_commands`, `artifacts.list`, `agent_read`, …) and the CLI's own tools make no line. Names come from ids and
+  titles seen earlier in the same transcript. A line links to what it touched and routes as `ui_open` does
+  (`openUiRequest`); a refused or failed call says "Could not:" and has no link. With no agent yet (off), the
+  transcript is that of the newest orchestrator agent, if any.
+- **The text box** sends with `orchestrator.send { source: 'text' }`; when it is off, the first message starts it.
+- **Stop** (and Esc twice within 800 ms in the panel) sends main's interrupt ("stop") while a turn runs; it is not
+  offered otherwise, so it never starts an orchestrator that is off.
+- **Show me / In the background** sets drive or background for the next request only: when it differs from the
+  default, the request ends with "(show me)" or "(in the background)", the phrases its contract honours.
+- **The countdown pill** is the voice approvals card's `ApprovalPill`, shown near the button over the current screen.
+
+Tests: `components/frame/OrchestratorButton.test.tsx` (in the header on every screen, each look, click and hold, pin,
+typing when off starts it, action lines link, Stop and Esc twice), `components/orchestrator/transcript.test.ts`, and
+`screens/Wall/Wall.test.tsx` (the orchestrator is not listed nor counted under Running). Telemetry:
+`orchestrator_panel`.
+
 ## What it is
 
 - **One per computer**, an ordinary oIDE agent on the user's own unmodified CLI (Claude Code, Codex or Antigravity),
@@ -111,7 +148,7 @@ an artifact agent, never Bypass), `agent-starter.test.ts` and `core-artifacts.te
 - **Not on the Wall**, not in Focus's agent list, **no Max running slot** (`takesRunningSlot` is false for it). The
   agents it starts are ordinary agents and count and queue as usual.
 - **Top bar button**: a highlighted button on the right of the top bar, on every screen, opens its transcript and
-  chat.
+  chat ([below](#the-top-bar-button)).
 - **Parity with the person**: `oide_commands` lists every IPC command with its input; `oide_invoke { command, input }`
   runs it through the same router as the window. No allow-list: new features reach it automatically.
 - **Composes workflows** from a feature map and the user docs (`oide_guide`), from live state (`project_status`),

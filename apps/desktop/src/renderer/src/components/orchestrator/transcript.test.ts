@@ -1,0 +1,63 @@
+import { describe, expect, it } from 'vitest';
+import { ORCHESTRATOR_HELLO, ORCHESTRATOR_RESTART_NOTE, type AgentEvent } from '@oide/protocol';
+import { transcriptLines } from './transcript';
+
+let seq = 0;
+function ev<T extends AgentEvent['type']>(type: T, fields: Omit<Extract<AgentEvent, { type: T }>, 'agentId' | 'seq' | 'ts' | 'type'>): AgentEvent {
+  return { agentId: 'o', seq: seq++, ts: 0, type, ...fields } as unknown as AgentEvent;
+}
+const call = (id: string, name: string, input: unknown, result: unknown, isError = false): AgentEvent[] => [
+  ev('tool-use', { toolUseId: id, name, input }),
+  ev('tool-result', { toolUseId: id, isError, content: typeof result === 'string' ? result : JSON.stringify(result) }),
+];
+
+describe('orchestrator transcript', () => {
+  it("hides oIDE's own lines and keeps the person's", () => {
+    const lines = transcriptLines([
+      ev('user-text', { text: ORCHESTRATOR_HELLO }),
+      ev('user-text', { text: `${ORCHESTRATOR_RESTART_NOTE}\n\nOpen the Wall` }),
+      ev('user-text', { text: 'merge conflicts', origin: 'oide' }),
+      ev('assistant-text', { text: 'Ready.' }),
+    ]);
+    expect(lines.map((l) => (l.kind === 'action' ? l.verb : `${l.kind}:${l.text}`))).toEqual(['person:Open the Wall', 'reply:Ready.']);
+  });
+
+  it('names a moved card from an earlier board_read and links to it on its board', () => {
+    const lines = transcriptLines([
+      ...call('r', 'mcp__oide__board_read', { id: 'b1' }, { board: { id: 'b1', title: 'Backlog' }, cards: [{ id: 'c_1', title: 'Fix header' }] }),
+      ...call('m', 'mcp__oide__board_update', { id: 'b1', ops: [{ op: 'move_card', cardId: 'c_1', column: 'Approved' }] }, { ok: true, id: 'b1', results: [{}] }),
+    ]);
+    expect(lines).toEqual([
+      { key: 'tm', kind: 'action', verb: 'Moved', name: 'Fix header', rest: 'to Approved', open: { to: 'artifact', artifactId: 'b1', cardId: 'c_1' }, state: 'done' },
+    ]);
+  });
+
+  it('links ui_open, oide_invoke agents.spawn and the agent tools, and leaves reads and CLI tools out', () => {
+    const lines = transcriptLines([
+      ...call('a', 'mcp__oide__ui_open', { target: 'screen', id: 'wall' }, { ok: true }),
+      ...call('b', 'mcp__oide__oide_invoke', { command: 'agents.list', input: {} }, []),
+      ...call('c', 'mcp__oide__oide_invoke', { command: 'agents.spawn', input: { title: 'Fix it' } }, [{ id: 'ag1', title: 'Fix it' }]),
+      ...call('d', 'Bash', { command: 'ls' }, 'x'),
+      ...call('e', 'mcp__oide__artifact_agent_start', { artifactId: 'art1', text: 'hi' }, { ok: true, agentId: 'ag2', title: 'Design chat' }),
+      ...call('f', 'mcp__oide__agent_send', { agentId: 'ag2', text: 'more' }, { ok: true }),
+    ]);
+    expect(lines.map((l) => l.kind === 'action' && [l.verb, l.name, l.open])).toEqual([
+      ['Opened', 'the Wall', { to: 'screen', screen: 'wall' }],
+      ['Started agent', 'Fix it', { to: 'agent', agentId: 'ag1' }],
+      ['Started a conversation on', 'an artifact', { to: 'agent', agentId: 'ag2', artifactId: 'art1' }],
+      ['Wrote to', 'Design chat', { to: 'agent', agentId: 'ag2' }],
+    ]);
+  });
+
+  it('marks a refused or failed action and drops its link; a call with no result yet is pending', () => {
+    const lines = transcriptLines([
+      ...call('a', 'mcp__oide__ui_open', { target: 'artifact', id: 'nope' }, { ok: false, reason: 'No such artifact.' }, true),
+      ev('tool-use', { toolUseId: 'b', name: 'mcp__oide__artifacts_create', input: { kind: 'doc', title: 'Notes' } }),
+    ]);
+    expect(lines).toMatchObject([
+      { verb: 'Opened', state: 'failed' },
+      { verb: 'Created doc', name: 'Notes', state: 'pending' },
+    ]);
+    expect(lines[0]).not.toHaveProperty('open');
+  });
+});

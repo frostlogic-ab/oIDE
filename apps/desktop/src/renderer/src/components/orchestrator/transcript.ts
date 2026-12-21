@@ -88,7 +88,7 @@ function collectTitles(v: unknown, into: Map<string, string>, depth = 0): void {
     return;
   }
   const o = v as Record<string, unknown>;
-  const id = str(o.id) ?? str(o.cardId);
+  const id = str(o.id) ?? str(o.cardId) ?? str(o.agentId);
   const title = str(o.title);
   if (id && title) into.set(id, title);
   for (const x of Object.values(o)) if (x && typeof x === 'object') collectTitles(x, into, depth + 1);
@@ -192,6 +192,16 @@ export function describeAction(tool: string, input: unknown, result: unknown, ti
     }
     case 'board_update':
       return boardLine(input, result, titles);
+    case 'artifact_agent_start': {
+      const artifactId = str(i?.artifactId);
+      const agentId = str(obj(result)?.agentId);
+      const open: UiOpenRequest | undefined = agentId ? { to: 'agent', agentId, ...(artifactId ? { artifactId } : {}) } : artifactId ? { to: 'artifact', artifactId } : undefined;
+      return { kind: 'action', verb: 'Started a conversation on', name: (artifactId && titles.get(artifactId)) ?? 'an artifact', ...(open ? { open } : {}) };
+    }
+    case 'agent_send': {
+      const agentId = str(i?.agentId);
+      return { kind: 'action', verb: 'Wrote to', name: (agentId && titles.get(agentId)) ?? 'an agent', ...(agentId ? { open: { to: 'agent', agentId } } : {}) };
+    }
     default: {
       const agentId = str(obj(result)?.agentId) ?? str(i?.agentId);
       return { kind: 'action', verb: 'Used', name: tool.replace(/_/g, ' '), ...(agentId ? { open: { to: 'agent', agentId } } : {}) };
