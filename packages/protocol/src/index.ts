@@ -44,3 +44,4 @@ export * from './video-export.js';
 export * from './tool-summary.js';
 export * from './orchestrator.js';
 export * from './orchestrator-approvals.js';
+export * from './ui-open.js';

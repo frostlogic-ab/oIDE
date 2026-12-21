@@ -33,6 +33,7 @@ import { FindByNameInput, FindByNameOutput, ReplaceInput, ReplaceOutput, SearchC
 // The orchestrator (ADR 0059). Its own line, so the lists above merge cleanly.
 import { OrchestratorEvent, OrchestratorSendInput, OrchestratorSetRealtimeKeyInput, OrchestratorStatus } from './orchestrator.js';
 import { OrchestratorConfirmAnswerInput } from './orchestrator-approvals.js';
+import { UiOpenRequest } from './ui-open.js';
 import { ProjectScript } from './scripts.js';
 import {
   LspAt,
@@ -1661,6 +1662,8 @@ export const Events = {
   'web.openUrl': z.object({ url: z.string().url() }),
   /** The orchestrator (ADR 0059): its status, a reply line, an approval countdown and how it ended. */
   'orchestrator.event': OrchestratorEvent,
+  /** The orchestrator's `ui_open` (ADR 0059): open this screen, artifact, card, agent or Settings block. Sent to the window the user used last. */
+  'ui.open': UiOpenRequest,
 } as const;
 
 export type EventName = keyof typeof Events;

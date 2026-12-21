@@ -30,6 +30,7 @@ import { CardChangeService } from './card-changes.js';
 import { ArtifactAgentService } from './artifact-agent.js';
 import { agentFileBytes, ArtifactRetrievalService } from './artifact-retrieval.js';
 import { ArtifactVideoExportService } from './artifact-video-export.js';
+import { ResearchService } from './research.js';
 import { AgyCliService, CliService, CodexCliService } from './cli.js';
 import { AccountsService } from './accounts.js';
 import { ExtensionsService } from './extensions.js';
@@ -54,6 +55,7 @@ import { PageCaptureService } from './page-capture.js';
 import { PeersService } from './peers.js';
 import { OverlapNoticeService } from './overlap-notice.js';
 import { AgentMessageService } from './agent-message.js';
+import { uiOpen } from './ui-open.js';
 import { LandedNoticeService } from './landed-notice.js';
 import { DesignCompareService } from './design-compare.js';
 import { NpmRegistryService } from './npm-registry.js';
@@ -116,6 +118,8 @@ export interface Services {
   artifactAgents: ArtifactAgentService;
   /** Export a design as a video made by an agent on the Wall (ADR 0052). */
   videoExport: ArtifactVideoExportService;
+  /** Research with an agent (ADR 0056): a research record and its research agent (`artifacts.startResearch`). */
+  research: ResearchService;
   /** Agents starting agents through `mcp__oide__agents_start` (ADR 0027). */
   agentStarter: AgentStarterService;
   /** Cards follow their agents: main moves a linked card to in progress, in review and done (kanban-boards.md). */
@@ -808,6 +812,8 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
         return svc.finish(c.agentId, id, result);
       },
     },
+    // Research agents (ADR 0056): from the spec's purpose; the server refuses them cards, other artifacts and agents.
+    research: { isResearch: (agentId) => late.agents?.supervisor.spec(agentId)?.purpose === 'research' },
     ...(capture.available
       ? {
           capture: {
@@ -824,6 +830,38 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
           },
         }
       : {}),
+    // The orchestrator (ADR 0059): `ui_open` moves the window the user used last to what it names, after main checks the ids.
+    orchestrator: {
+      isOrchestrator: (agentId) => late.agents?.supervisor.spec(agentId)?.kind === 'orchestrator',
+      uiOpen: (_c, input) =>
+        uiOpen(
+          {
+            agent: (id) => {
+              const s = late.agents?.supervisor.get(id);
+              return s ? { kind: late.agents?.supervisor.spec(id)?.kind, artifactId: s.artifactId, purpose: s.purpose } : undefined;
+            },
+            artifactExists: (id) => {
+              try {
+                return Boolean(artifacts.metaOf(id));
+              } catch {
+                return false;
+              }
+            },
+            boardCards: async (id) => (await artifacts.readBoard(id).catch(() => undefined))?.board.cards.map((c) => c.id),
+            projectExists: (id) => store.projects.get(id) !== undefined,
+            show: (request) => {
+              const w = ctx.getWindow();
+              if (!w || w.isDestroyed()) return false;
+              if (w.isMinimized()) w.restore();
+              w.focus();
+              return (ctx.emitActive ?? ctx.emit)('ui.open', request);
+            },
+            // The target kind and outcome only: never an id.
+            track: (target, outcome) => void ctx.telemetry?.service.track('orchestrator_ui_open', { target, outcome }),
+          },
+          input,
+        ),
+    },
     onArtifactUse: (u) => ctx.emit('artifacts.changed', u.artifactId && u.artifactId !== '*' ? { id: u.artifactId, change: 'used' } : {}),
     log: (m, d) => ctx.log.debug('[mcp]', m, d ?? ''),
     // SEC-11: secret-bearing custom stdio servers start through the launcher (needs an absolute node).
@@ -1284,6 +1322,8 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
       spawn: (spec) => agents.spawn(spec, { artifactAgent: true, boardTriage: true }),
       send: (agentId, text) => agents.send(agentId, { kind: 'text', text }),
     },
+    // A research record's conversations are research agents (ADR 0056).
+    research: { spawn: (spec) => agents.spawn(spec, { artifactAgent: true, research: true }) },
     repo: {
       projectPath: (id) => projects.get(id)?.path,
       dirOf: (id) => artifacts.dirOf(id),
@@ -1300,6 +1340,22 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
       lock: (id, fn) => artifacts.whileLocked(id, fn),
       changed: (projectId) => git.changed(projectId),
     },
+  });
+  // Research with an agent (ADR 0056): the only path that creates a research record and starts its first agent.
+  const research = new ResearchService({
+    project: (id) => projects.get(id),
+    metaOf: (id) => artifacts.metaOf(id),
+    folders: {
+      exists: (id) => !!store.artifactFolders.get(id),
+      folderOf: (id) => store.artifactFolders.folderOf(id),
+      place: (id, folderId) => store.artifactFolders.place([id], folderId),
+    },
+    create: (input) => artifacts.create(input),
+    delete: (id) => artifacts.delete(id),
+    defaults: (projectId) => agentDefaults(projectId),
+    spawn: (spec) => agents.spawn(spec, { artifactAgent: true, research: true }),
+    track: (name, props) => void ctx.telemetry?.service.track(name, props),
+    log: (m, err) => ctx.log.warn(`[research] ${m}`, err),
   });
   late.artifactAgents = artifactAgents;
   const agentStarter = new AgentStarterService({
@@ -2494,6 +2550,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     retrieval,
     artifactAgents,
     videoExport,
+    research,
     agentStarter,
     boardFollow,
     cardChanges,
