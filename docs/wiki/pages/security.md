@@ -407,7 +407,10 @@ in the app's document and never reach IPC directly.
   project; they are not runnable as plain commands.
 - **Settings.** `extensions.settings` never returns a secret value (only `hasValue`);
   `extensions.setSetting` writes secrets to the keychain under `ext:<name>/<key>` and checks the
-  declared type. Settings › Extensions uses password fields and never shows a stored value.
+  declared type. Settings › Extensions uses password fields and never shows a stored value. A
+  setting that names an MCP server's program (`"command": "${setting:<key>}"`) needs a native
+  confirmation with the exact value before a changed one is stored, and must be a program name or
+  an absolute path (SEC-07).
 - **Themes** can set only `--color-accent`, `--color-on-accent`, `--color-link` and
   `--color-link-hover`, and only to `#rrggbb` values.
 

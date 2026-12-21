@@ -23,7 +23,8 @@ export class ManifestError extends Error {
 export interface ResolvedMcpServer {
   /**
    * Executable (`node`, `uvx`, …) or an absolute path inside the package. With `commandSetting`,
-   * the manifest's placeholder as written (`${setting:<key>}`); `buildMcpConfig` fills it in.
+   * the setting's declared default resolved the same way, or `''` when it has none; a stored value
+   * replaces it (`effectiveMcpCommand`).
    */
   command: string;
   /** The extension setting whose value is the command (manifest `"command": "${setting:<key>}"`). */
@@ -117,6 +118,28 @@ export function commandSettingKey(command: string): string | undefined {
 
 function isPathLikeCommand(cmd: string): boolean {
   return cmd.includes('/') || cmd.includes('\\') || cmd.startsWith('.');
+}
+
+/**
+ * A person's value for a command setting, if usable: a program name (found on PATH) or an absolute
+ * path, trimmed. A relative path is refused: agents run in their own worktree, where a repository
+ * could supply that file.
+ */
+export function commandSettingValue(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined;
+  const v = value.trim();
+  if (!v) return undefined;
+  return isPathLikeCommand(v) && !isAbsoluteAnywhere(v) ? undefined : v;
+}
+
+/**
+ * The program a server runs: its fixed command, or for `${setting:<key>}` the stored setting value
+ * (`commandSettingValue`), else the resolved default. Undefined when neither is usable.
+ */
+export function effectiveMcpCommand(server: Pick<ResolvedMcpServer, 'command' | 'commandSetting'>, stored?: unknown): string | undefined {
+  if (server.commandSetting === undefined) return server.command;
+  if (typeof stored === 'string' && stored.trim()) return commandSettingValue(stored);
+  return server.command || undefined;
 }
 
 /** Parse and validate a package.json object (no file access). */
@@ -215,8 +238,11 @@ export function resolveManifest(root: string, manifest: ExtensionManifest, requi
   const tools: LoadedExtension['tools'] = [];
   for (const [name, s] of Object.entries(o.mcpServers)) {
     const commandSetting = commandSettingKey(s.command);
+    // A setting's default is checked like a fixed command: a path is made absolute and must stay inside the package.
+    const def = commandSetting === undefined ? undefined : o.contributes.settings[commandSetting]?.default;
+    const fallback = typeof def === 'string' ? def.trim() : '';
     mcpServers[name] = {
-      command: commandSetting === undefined ? resolveCmd(s.command, `mcp server ${name} command`) : s.command,
+      command: commandSetting === undefined ? resolveCmd(s.command, `mcp server ${name} command`) : fallback && resolveCmd(fallback, `setting ${commandSetting} default`),
       ...(commandSetting === undefined ? {} : { commandSetting }),
       args: resolveArgs(s.args, `mcp server ${name} args`),
       env: s.env,

@@ -116,6 +116,12 @@ describe('buildMcpConfig', () => {
       expect(cfg.warnings[0]).toMatch(/tool\.path.*no value; skipped/);
     });
 
+    it('refuses a stored relative path (it would resolve in the agent worktree) rather than fall back', () => {
+      const cfg = buildMcpConfig({ projectId: 'p1', extensions: [withSetting({ default: 'tool' })], customServers: [], extensionSettings: { [manifest.name]: { 'tool.path': 'bin/tool' } } });
+      expect(cfg.mcpServers).toEqual({});
+      expect(cfg.warnings[0]).toMatch(/not a program name or an absolute path; skipped/);
+    });
+
     it('never fills a command from a secret setting', () => {
       const ext = withSetting({ default: 'tool' });
       const m = { ...ext.record.manifest, oide: { ...ext.record.manifest.oide, contributes: { ...ext.record.manifest.oide.contributes, settings: { 'tool.path': { type: 'string' as const, secret: true } } } } };

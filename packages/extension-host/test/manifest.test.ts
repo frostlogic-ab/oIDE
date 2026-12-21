@@ -1,7 +1,7 @@
 import { mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { loadManifest, ManifestError, parseManifest } from '../src/manifest.js';
+import { commandSettingValue, effectiveMcpCommand, loadManifest, ManifestError, parseManifest } from '../src/manifest.js';
 import { compareVersions, satisfies } from '../src/semver.js';
 import { samplePkg, tempDir } from './helpers.js';
 
@@ -107,12 +107,35 @@ describe('loadManifest', () => {
     const pkg = (command: string, settings: Record<string, unknown>) =>
       samplePkg({}, { mcpServers: { s: { command, args: ['serve'], tools: {} } }, contributes: { settings } });
     const ok = loadManifest(pkgDir(pkg('${setting:tool.path}', { 'tool.path': { type: 'string', default: 'tool' } })));
-    expect(ok.mcpServers['s']).toMatchObject({ command: '${setting:tool.path}', commandSetting: 'tool.path', args: ['serve'] });
+    expect(ok.mcpServers['s']).toMatchObject({ command: 'tool', commandSetting: 'tool.path', args: ['serve'] });
     expect(loadManifest(pkgDir(samplePkg())).mcpServers['sample']?.commandSetting).toBeUndefined();
     expect(() => parseManifest(pkg('${setting:missing}', {}))).toThrow(/setting missing is not in oide\.contributes\.settings/);
     expect(() => parseManifest(pkg('${setting:k}', { k: { type: 'string', secret: true } }))).toThrow(/not secret/);
     expect(() => parseManifest(pkg('${setting:k}', { k: { type: 'number' } }))).toThrow(/must be a string setting/);
     expect(() => parseManifest(pkg('bin/${setting:k}', { k: { type: 'string' } }))).toThrow(/whole command/);
+  });
+
+  it("checks a command setting's default like a fixed command: inside the package, made absolute", () => {
+    const pkg = (def?: string) =>
+      samplePkg({}, { mcpServers: { s: { command: '${setting:k}', args: [], tools: {} } }, contributes: { settings: { k: { type: 'string', ...(def === undefined ? {} : { default: def }) } } } });
+    const dir = pkgDir(pkg('./bin/tool'));
+    expect(loadManifest(dir).mcpServers['s']?.command).toBe(path.join(dir, 'bin', 'tool'));
+    expect(codeOf(() => loadManifest(pkgDir(pkg('../../x'))))).toBe('path-escape');
+    expect(codeOf(() => loadManifest(pkgDir(pkg('/usr/bin/x'))))).toBe('path-escape');
+    expect(loadManifest(pkgDir(pkg())).mcpServers['s']?.command).toBe('');
+  });
+
+  it('commandSettingValue and effectiveMcpCommand accept a program name or an absolute path, never a relative path', () => {
+    expect(commandSettingValue(' tool ')).toBe('tool');
+    expect(commandSettingValue('/opt/tool')).toBe('/opt/tool');
+    expect(commandSettingValue('D:\\tools\\tool.exe')).toBe('D:\\tools\\tool.exe');
+    for (const v of ['./tool', 'bin/tool', '..\\tool', '', '  ', 3, null]) expect(commandSettingValue(v)).toBeUndefined();
+    const server = { command: 'tool', commandSetting: 'k' };
+    expect(effectiveMcpCommand(server, undefined)).toBe('tool');
+    expect(effectiveMcpCommand(server, '/opt/x')).toBe('/opt/x');
+    expect(effectiveMcpCommand(server, 'bin/x')).toBeUndefined();
+    expect(effectiveMcpCommand({ command: '', commandSetting: 'k' })).toBeUndefined();
+    expect(effectiveMcpCommand({ command: 'node' }, '/ignored')).toBe('node');
   });
 
   it('refuses a menu entry whose command is not in contributes.commands', () => {

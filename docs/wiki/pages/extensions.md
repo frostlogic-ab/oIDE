@@ -31,8 +31,16 @@ An MCP server's `command` may instead be exactly `${setting:<key>}`: the program
 the extension's own settings, so a person can point agents at a CLI that is not on PATH (Settings ›
 Extensions). The key must be in `contributes.settings`, of type `string` and not `secret` (the
 command is written to the agent's `mcp.json` on disk), and the placeholder must be the whole command;
-otherwise the manifest is refused (`invalid`). The loaded server keeps the placeholder as `command`
-and the key as `commandSetting`; `buildMcpConfig` fills it in (below). Args and env stay fixed.
+otherwise the manifest is refused (`invalid`). The setting's default is checked like a fixed command
+(a path is made absolute inside the package; `..` and absolute paths are refused) and becomes the
+loaded server's `command`, `''` without a default; the key is `commandSetting`. `effectiveMcpCommand`
+gives the program that runs: the stored value (`commandSettingValue`: a program name or an absolute
+path, never a relative one, which would resolve in the agent's worktree), else that default. Args
+and env stay fixed.
+
+Setting such a value from Settings › Extensions (`ExtensionsService.setSetting`) asks natively
+with the exact program first, like the CLI path (SEC-07); the first-run dialog for an unreviewed
+extension shows the program that would run and the setting it comes from.
 
 ## Registry (`registry.ts`)
 
@@ -83,11 +91,11 @@ the URL, before it clones.
   lists and env, and are skipped entirely in untrusted projects.
 - Remote servers with OAuth or header tokens point at the loopback proxy with the agent's secret
   header ([marketplace.md](marketplace.md#loopback-proxy)).
-- A `${setting:<key>}` command takes the setting's stored value (trimmed), else its declared
-  default; with neither, the server is left out with a warning. `resolveAgentMcpConfig` reads the
-  values through `settingsGet` (`ExtensionsService.agentConfig` passes the host services' getter,
-  the same store Settings › Extensions writes), so a changed path reaches new agents; running agents
-  keep the server they started with. A secret setting never fills a command.
+- A `${setting:<key>}` command runs `effectiveMcpCommand`: the stored value, else the resolved
+  default; with neither, or with a stored relative path, the server is left out with a warning.
+  `resolveAgentMcpConfig` reads only stored values through `settingsGet` (`ExtensionsService.agentConfig`
+  reads the store Settings › Extensions writes, without the raw default), so a changed path reaches
+  new agents; running agents keep the server they started with. A secret setting never fills a command.
 
 ## Host process (`host-process.ts`, `host-client.ts`)
 

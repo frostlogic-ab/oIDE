@@ -41,7 +41,7 @@ describe('spannercg extension', () => {
 
   it('starts the spannercg MCP server with the spannercg.path setting, as upstream configures it', () => {
     const s = loadManifest(root).mcpServers.spannercg;
-    expect(s).toMatchObject({ command: '${setting:spannercg.path}', commandSetting: 'spannercg.path', args: ['serve', '--mcp'], env: {} });
+    expect(s).toMatchObject({ command: 'spannercg', commandSetting: 'spannercg.path', args: ['serve', '--mcp'], env: {} });
   });
 
   it('declares every upstream tool, each read-only', () => {

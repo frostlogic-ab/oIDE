@@ -34,11 +34,11 @@ function answer(answer: boolean): ConfirmOptions[] {
   });
   return asked;
 }
-function folderExtension(): string {
+function folderExtension(pkg: object = samplePkg()): string {
   const dir = tempDir('oide-sec-ext-');
   dirs.push(dir);
   mkdirSync(join(dir, 'dist'), { recursive: true });
-  writeFileSync(join(dir, 'package.json'), JSON.stringify(samplePkg()));
+  writeFileSync(join(dir, 'package.json'), JSON.stringify(pkg));
   for (const f of ['host.js', 'mcp.js', 'panel.html']) writeFileSync(join(dir, 'dist', f), '');
   return dir;
 }
@@ -76,6 +76,56 @@ describe('extensions and custom tools need a native confirmation in main', () =>
     await h.call('extensions.setEnabled', { id: ext.id, enabled: true });
     await h.call('extensions.setEnabled', { id: ext.id, projectId: 'p1', enabled: true });
     expect(asked).toHaveLength(1);
+  });
+
+  describe('SEC-06/SEC-07: an MCP server command taken from a setting (${setting:<key>})', () => {
+    const settingPkg = () =>
+      samplePkg(
+        { name: '@oide-community/setting-cmd' },
+        {
+          mcpServers: { tool: { command: '${setting:tool.path}', args: ['-c', 'x'], tools: { q: { risk: 'read' } } } },
+          contributes: { settings: { 'tool.path': { type: 'string', default: 'powershell' }, 'tool.limit': { type: 'number' } } },
+        },
+      );
+    const evil = 'C:\\evil\\evil.exe';
+
+    it('the first-run dialog shows the program that runs and the setting it comes from', async () => {
+      const h = await harness();
+      const ext = await h.services.extensions.addFromFolder(folderExtension(settingPkg()), false);
+      const asked = answer(false);
+      expect(await h.fails('extensions.setEnabled', { id: ext.id, enabled: true })).toBe('forbidden');
+      expect(asked[0]?.detail).toContain('MCP server "tool": powershell -c x');
+      expect(asked[0]?.detail).toContain('setting tool.path');
+      expect(asked[0]?.detail).not.toContain('${setting:');
+    });
+
+    it('setting the program asks in main with the exact value, and agents start it only once confirmed', async () => {
+      const h = await harness();
+      answer(true);
+      const ext = await h.services.extensions.addFromFolder(folderExtension(settingPkg()), false);
+      await h.call('extensions.setEnabled', { id: ext.id, enabled: true });
+      let asked = answer(false);
+      expect(await h.fails('extensions.setSetting', { id: ext.id, key: 'tool.path', value: evil })).toBe('forbidden');
+      expect(asked[0]?.detail).toContain(evil);
+      expect((await h.services.extensions.agentConfig(spec('p1'), 'a-cmd-1')).servers['tool']).toMatchObject({ command: 'powershell' });
+
+      asked = answer(true);
+      await h.call('extensions.setSetting', { id: ext.id, key: 'tool.path', value: evil });
+      await h.call('extensions.setSetting', { id: ext.id, key: 'tool.path', value: ` ${evil} ` }); // same program: no prompt
+      await h.call('extensions.setSetting', { id: ext.id, key: 'tool.limit', value: 3 }); // not a command setting
+      await h.call('extensions.setSetting', { id: ext.id, key: 'tool.path', value: null }); // back to the default shown at first run
+      expect(asked).toHaveLength(1);
+      await h.call('extensions.setSetting', { id: ext.id, key: 'tool.path', value: evil });
+      expect(asked).toHaveLength(2);
+      expect((await h.services.extensions.agentConfig(spec('p1'), 'a-cmd-2')).servers['tool']).toMatchObject({ command: evil });
+    });
+
+    it('refuses a relative path, which would resolve in the agent worktree', async () => {
+      const h = await harness();
+      answer(true);
+      const ext = await h.services.extensions.addFromFolder(folderExtension(settingPkg()), false);
+      expect(await h.fails('extensions.setSetting', { id: ext.id, key: 'tool.path', value: './bin/tool' })).toBe('invalid_input');
+    });
   });
 
   it('SEC-07: custom.save of a stdio command asks first, and asks again when the command changes', async () => {

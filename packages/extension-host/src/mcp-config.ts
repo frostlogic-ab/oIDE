@@ -1,6 +1,6 @@
 import type { CustomServer, InstalledExtension } from '@oide/protocol';
 import type { SecretStore } from './interfaces.js';
-import type { LoadedExtension } from './manifest.js';
+import { effectiveMcpCommand, type LoadedExtension, type ResolvedMcpServer } from './manifest.js';
 
 /**
  * Builds the MCP part of an agent's launch: `mcpServers` for `--mcp-config`, plus the
@@ -46,8 +46,9 @@ export interface BuildMcpConfigInput {
   /** Replaces a manifest's `node` command, e.g. a bundled Node path. Default `node`. */
   nodeCommand?: string;
   /**
-   * Current values of the extension settings that MCP server commands name (`${setting:<key>}`),
-   * by extension name then key. A missing or empty value falls back to the setting's declared default.
+   * Stored values of the extension settings that MCP server commands name (`${setting:<key>}`),
+   * by extension name then key; only what a person set, not the declared default. A missing or
+   * empty value falls back to the (resolved) default; a relative path is refused.
    */
   extensionSettings?: Record<string, Record<string, unknown>>;
   /**
@@ -88,15 +89,14 @@ export function customServerAppliesTo(server: CustomServer, projectId: string): 
 }
 
 /**
- * The command a `${setting:<key>}` placeholder stands for: the stored value, else the declared
- * default; undefined when neither is a non-empty string. Secret settings never fill a command
- * (the command is written to the agent's mcp.json); the manifest loader already rejects them.
+ * The command a `${setting:<key>}` placeholder stands for (`effectiveMcpCommand`). Secret settings
+ * never fill a command (the command is written to the agent's mcp.json); the manifest loader
+ * already rejects them.
  */
-function settingCommand(record: Pick<InstalledExtension, 'manifest'>, key: string, value: unknown): string | undefined {
-  const decl = record.manifest.oide.contributes.settings[key];
+function settingCommand(record: Pick<InstalledExtension, 'manifest'>, server: ResolvedMcpServer, stored: unknown): string | undefined {
+  const decl = server.commandSetting === undefined ? undefined : record.manifest.oide.contributes.settings[server.commandSetting];
   if (!decl || decl.secret) return undefined;
-  for (const v of [value, decl.default]) if (typeof v === 'string' && v.trim()) return v.trim();
-  return undefined;
+  return effectiveMcpCommand(server, stored);
 }
 
 export function buildMcpConfig(input: BuildMcpConfigInput): AgentMcpConfig {
@@ -122,9 +122,11 @@ export function buildMcpConfig(input: BuildMcpConfigInput): AgentMcpConfig {
     for (const [name, s] of Object.entries(loaded.mcpServers)) {
       let fixed = s.command;
       if (s.commandSetting !== undefined) {
-        const cmd = settingCommand(record, s.commandSetting, input.extensionSettings?.[record.name]?.[s.commandSetting]);
+        const stored = input.extensionSettings?.[record.name]?.[s.commandSetting];
+        const cmd = settingCommand(record, s, stored);
         if (cmd === undefined) {
-          out.warnings.push(`${record.name}: MCP server "${name}" takes its command from setting ${s.commandSetting}, which has no value; skipped`);
+          const why = typeof stored === 'string' && stored.trim() ? 'is not a program name or an absolute path' : 'has no value';
+          out.warnings.push(`${record.name}: MCP server "${name}" takes its command from setting ${s.commandSetting}, which ${why}; skipped`);
           continue;
         }
         fixed = cmd;
@@ -204,6 +206,7 @@ export function customEnvSecretKey(serverId: string, key: string): string {
 export async function resolveAgentMcpConfig(
   input: Omit<BuildMcpConfigInput, 'secrets' | 'extensionSettings'> & {
     secretStore: SecretStore;
+    /** The stored value of an extension setting, or undefined when unset (not its declared default). */
     settingsGet?: (extension: string, key: string) => unknown;
   },
 ): Promise<AgentMcpConfig> {

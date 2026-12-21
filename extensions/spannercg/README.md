@@ -137,7 +137,8 @@ question>"`, `spannercg query <name>`, `spannercg node`, `spannercg callers`, `s
 - `spannercg.path` (default `spannercg`, found on PATH): path to the spannercg program. oIDE
   commands that run the CLI (Set up spannercg) use it, and agents start the MCP server with it (the
   manifest's `"command": "${setting:spannercg.path}"`), so set it in Settings › Extensions when the
-  CLI is not on PATH; new agents pick up the change.
+  CLI is not on PATH (a program name or an absolute path; oIDE asks you to confirm a new program);
+  new agents pick up the change.
 - Capabilities: `spawn` (the `spannercg` program), network `spanner.googleapis.com` and
   `oauth2.googleapis.com` (Cloud Spanner and Google sign-in tokens), and `localhost` (Spanner Omni,
   default `localhost:15000`).

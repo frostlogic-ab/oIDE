@@ -203,6 +203,15 @@ vulnerabilities. [Round 2](#round-2-2026-11-25) (2026-11-25) found 3 medium and 
   `dialog.pickFile` this session) or changed `claude.extraFlags`; Cancel leaves Settings as they
   were (`forbidden`). Clearing needs no confirmation. Files: `handlers/settings.ts`. Tests:
   `test/security/core-fixes.test.ts`.
+- **Status (extension command settings, 2026-12-21):** an extension MCP server whose `command` is
+  `${setting:<key>}` makes that setting an executable path every new agent starts.
+  `ExtensionsService.setSetting` asks through `confirmNative`, showing the exact program and the
+  setting, before it stores a changed non-empty value for such a key; it refuses a relative path
+  (it would resolve in the agent's worktree); clearing goes back to the default shown when the
+  extension was turned on. The first-run dialog (SEC-06) shows the program that would run (stored
+  value, else the default) and names the setting, never the bare placeholder. The orchestrator's
+  `extensions.setSetting` countdown covers every text value, not only clears. Tests:
+  `test/security/extension-confirm.test.ts`.
 
 ## Medium
 

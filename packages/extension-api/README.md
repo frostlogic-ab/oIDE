@@ -69,8 +69,10 @@ Rules oIDE enforces when it loads a manifest:
 - Agents see your tools as `mcp__<server>__<tool>`.
 - An MCP server's `command` can come from one of your settings: write it as exactly
   `"${setting:<key>}"`, with `<key>` a `string` setting that is not `secret` (give it a `default`,
-  such as the program's name on PATH). Agents then start the program the person set in
-  Settings › Extensions, else the default; with neither, the server is left out.
+  such as the program's name on PATH, or a path inside your package). Agents then start the
+  program the person set in Settings › Extensions, else the default; with neither, the server is
+  left out. oIDE asks the person to confirm a new program, and accepts only a program name or an
+  absolute path there.
 
 ## Host code
 
