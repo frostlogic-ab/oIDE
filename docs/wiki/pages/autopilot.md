@@ -821,7 +821,9 @@ rounds of fixes" (with the agent's summary), the PR, and "Merged (pull request #
 card gets one comment, "Needs a person: touches .github/workflows/ci.yml".
 
 The Playwright e2e `apps/desktop/e2e/autopilot-line.spec.ts` walks the happy path through the real UI
-(board → Wall → Review → board) with a local merge, since e2e has no fake `gh`.
+(board → Wall → Review → board) with a local merge, since e2e has no fake `gh`; its setup (shared with
+`autopilot-screen.spec.ts` in `e2e/autopilot-setup.ts`) switches Triage before dispatch off, as the fake CLI runs
+no triage agent.
 
 ## The line as a graph
 

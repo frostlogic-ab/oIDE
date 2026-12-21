@@ -1,15 +1,251 @@
-import type { Settings } from '@oide/protocol';
-import { Toggle } from '@oide/ui';
-import { H1, Row, savePatch } from './ui';
+import { useEffect, useState } from 'react';
+import {
+  AGY_DEFAULT_MODEL,
+  CODEX_DEFAULT_MODEL,
+  DEFAULT_VIDEO_VOICE,
+  ORCHESTRATOR_CONFIRM_SECONDS,
+  ORCHESTRATOR_REALTIME_LABELS,
+  ORCHESTRATOR_STT_MODELS,
+  OrchestratorSettings,
+  STT_MODELS,
+  formatModelSize,
+  type AgentProvider,
+  type CliModel,
+  type Effort,
+  type OrchestratorDriveSpeed,
+  type OrchestratorPresentation,
+  type OrchestratorRealtimeProvider,
+  type OrchestratorSttModel,
+  type OrchestratorVoiceMode,
+  type Settings,
+} from '@oide/protocol';
+import { Kbd, Toggle, cn } from '@oide/ui';
+import { ipcErrorMessage, oide } from '../../lib/bridge';
+import { comboLabel, keymap } from '../../lib/keymap';
+import { useAgy } from '../../stores/agy';
+import { useCodex } from '../../stores/codex';
+import { useOrchestrator } from '../../stores/orchestrator';
+import { toast } from '../../stores/ui';
+import { VoicePicker } from '../Artifacts/VoicePicker';
+import { ComboRecorder } from './ComboRecorder';
+import { H1, Pills, Rd, Row, Sec, describedBy, inp, inpInvalid, outlineBtn, savePatch } from './ui';
+
+type O = Settings['orchestrator'];
+
+const save = (patch: Partial<Record<keyof O, unknown>>) => savePatch({ orchestrator: patch });
+
+export const ORCHESTRATOR_CLIS: ReadonlyArray<{ value: AgentProvider; label: string }> = [
+  { value: 'claude', label: 'Claude Code' },
+  { value: 'codex', label: 'Codex' },
+  { value: 'antigravity', label: 'Antigravity' },
+];
+
+/** Claude Code aliases, fastest first (the service passes the alias to the CLI). */
+const CLAUDE_MODELS: ReadonlyArray<{ value: string; label: string }> = [
+  { value: 'haiku', label: 'Haiku: answers fastest' },
+  { value: 'sonnet', label: 'Sonnet: fast and capable' },
+  { value: 'opus', label: 'Opus: slower, most capable' },
+  { value: 'fable', label: 'Fable' },
+];
+
+/** The model a CLI starts on when the person picks it: Sonnet, or the other CLI's own default. */
+export function defaultOrchestratorModel(provider: AgentProvider): string {
+  return provider === 'codex' ? CODEX_DEFAULT_MODEL : provider === 'antigravity' ? AGY_DEFAULT_MODEL : 'sonnet';
+}
+
+const EFFORTS: ReadonlyArray<{ value: Effort; label: string }> = [
+  { value: 'low', label: 'Low' },
+  { value: 'medium', label: 'Medium' },
+  { value: 'high', label: 'High' },
+  { value: 'xhigh', label: 'X-High' },
+  { value: 'max', label: 'Max' },
+];
+
+const PRESENTATIONS: ReadonlyArray<{ value: OrchestratorPresentation; label: string }> = [
+  { value: 'drive', label: 'Drive' },
+  { value: 'background', label: 'Background' },
+];
+
+const SPEEDS: ReadonlyArray<{ value: OrchestratorDriveSpeed; label: string }> = [
+  { value: 'slow', label: 'Slow' },
+  { value: 'normal', label: 'Normal' },
+  { value: 'fast', label: 'Fast' },
+];
+
+const VOICE_MODES: ReadonlyArray<{ value: OrchestratorVoiceMode; label: string; desc: string }> = [
+  { value: 'local', label: 'On this computer', desc: 'Speech-to-text and the Kokoro voice run on this computer. No audio leaves it.' },
+  { value: 'openai-realtime', label: ORCHESTRATOR_REALTIME_LABELS['openai-realtime'], desc: 'The fastest conversation, on your own OpenAI API key.' },
+  { value: 'gemini-live', label: ORCHESTRATOR_REALTIME_LABELS['gemini-live'], desc: 'The fastest conversation, on your own Gemini API key.' },
+];
+
+/** The on-device speech-to-text models, smallest first, with their download sizes (`STT_MODELS`, voice-in). */
+const STT_HINT: Record<OrchestratorSttModel, string> = { 'whisper-tiny': 'fastest', 'whisper-base': 'balanced', 'whisper-small': 'most accurate' };
+export const STT_CHOICES: ReadonlyArray<{ value: OrchestratorSttModel; label: string; size: string }> = ORCHESTRATOR_STT_MODELS.map((id) => ({
+  value: id,
+  label: `${STT_MODELS[id].label}: ${STT_HINT[id]}`,
+  size: formatModelSize(STT_MODELS[id].bytes),
+}));
+
+const isCloud = (m: OrchestratorVoiceMode): m is OrchestratorRealtimeProvider => m !== 'local';
+
+/** A cloud provider's model or voice name, as `OrchestratorSettings` accepts it (an identifier). */
+const realtimeNameOk = (v: string) => OrchestratorSettings.shape.realtimeModel.safeParse(v).success;
 
 /**
- * Settings › Orchestrator (ADR 0059, wiki orchestrator.md). For now only what the orchestrator hears; the
- * Settings › Orchestrator tab card adds the rest (CLI, model, voice, approvals, drive or background).
+ * Settings › Orchestrator (ADR 0059, wiki orchestrator.md): the agent the person talks to. Every control saves its own
+ * `orchestrator.*` key on change; the on/off switch also starts or stops the service, and a cloud voice mode needs its
+ * key stored first (`orchestrator.setRealtimeKey`, `safeStorage` in main; the key never comes back).
  */
 export function OrchestratorSection({ settings }: { settings: Settings }) {
+  const o = settings.orchestrator;
+  const status = useOrchestrator((s) => s.status);
+  const keys = status?.realtimeKeys ?? { 'openai-realtime': false, 'gemini-live': false };
+  // A cloud mode picked without a stored key: shown (with its key field) but not saved until the key is.
+  const [pending, setPending] = useState<OrchestratorRealtimeProvider | null>(null);
+  const shownMode: OrchestratorVoiceMode = pending ?? o.voiceMode;
+
+  useEffect(() => {
+    void useOrchestrator.getState().refresh();
+  }, []);
+
+  const setEnabled = async (on: boolean) => {
+    if (!(await save({ enabled: on }))) return;
+    try {
+      useOrchestrator.getState().setStatus(await oide.invoke(on ? 'orchestrator.start' : 'orchestrator.stop', undefined));
+    } catch (err) {
+      toast(`Could not ${on ? 'start' : 'stop'} the orchestrator: ${ipcErrorMessage(err)}`, 'error');
+    }
+  };
+
+  const pickMode = (mode: OrchestratorVoiceMode) => {
+    if (isCloud(mode) && !keys[mode]) {
+      setPending(mode);
+      return;
+    }
+    setPending(null);
+    if (mode !== o.voiceMode) void save({ voiceMode: mode });
+  };
+
   return (
     <>
       <H1>Orchestrator</H1>
+      <Rd>
+        The orchestrator is the one agent you talk to, by voice or by typing, to run oIDE for you: it starts agents, opens designs, moves cards and answers for you after a countdown you can cancel.
+        It runs on your own agent CLI.
+      </Rd>
+
+      <Row title="Orchestrator" desc={o.enabled ? 'On: it is ready in the top bar. Turning it off stops it; its conversation is kept for next time.' : 'Off. Turn it on to start it and show its button in the top bar.'}>
+        {({ titleId, descId }) => <Toggle aria-labelledby={titleId} aria-describedby={descId} checked={o.enabled} onChange={(v) => void setEnabled(v)} />}
+      </Row>
+      <Rd className="block mt-2">The orchestrator does not count toward Max running, but the agents it starts do.</Rd>
+
+      <Sec>Agent</Sec>
+      <Row title="CLI" desc="The agent CLI it runs on: your own, with your own sign-in. A change applies the next time it starts.">
+        {({ titleId, descId }) => (
+          <select
+            aria-labelledby={titleId}
+            aria-describedby={descId}
+            className={inp}
+            value={o.provider}
+            onChange={(e) => {
+              const provider = e.target.value as AgentProvider;
+              void save({ provider, model: defaultOrchestratorModel(provider) });
+            }}
+          >
+            {ORCHESTRATOR_CLIS.map((c) => (
+              <option key={c.value} value={c.value}>
+                {c.label}
+              </option>
+            ))}
+          </select>
+        )}
+      </Row>
+      <Row title="Model" desc="A faster model answers sooner. It plans and talks; the agents it starts do the work on their own models.">
+        {({ titleId, descId }) => <ModelSelect provider={o.provider} model={o.model} labelledBy={titleId} describedById={descId} />}
+      </Row>
+      <Row title="Effort" desc="Lower effort answers sooner.">
+        {({ titleId, descId }) => (
+          <select aria-labelledby={titleId} aria-describedby={descId} className={inp} value={o.effort} onChange={(e) => void save({ effort: e.target.value })}>
+            {EFFORTS.map((e) => (
+              <option key={e.value} value={e.value}>
+                {e.label}
+              </option>
+            ))}
+          </select>
+        )}
+      </Row>
+
+      <Sec>How it works</Sec>
+      <Row
+        title="By default"
+        desc={
+          <>
+            Drive takes over the window so you can watch each step; your own clicks pause it. Background works without moving the window. You can also say &ldquo;in the background&rdquo; or
+            &ldquo;show me&rdquo; in a request.
+          </>
+        }
+      >
+        {() => <Pills label="Default way of working" options={PRESENTATIONS} value={o.presentation} onChange={(v) => void save({ presentation: v })} />}
+      </Row>
+      <Row title="Drive speed" desc="How fast drive mode moves between screens and highlights each change.">
+        {() => <Pills label="Drive speed" options={SPEEDS} value={o.driveSpeed} onChange={(v) => void save({ driveSpeed: v })} />}
+      </Row>
+
+      <Sec>Voice mode</Sec>
+      <VoiceModeRadios value={shownMode} onChange={pickMode} />
+      {isCloud(shownMode) && (
+        <CloudVoice
+          provider={shownMode}
+          stored={keys[shownMode]}
+          o={o}
+          onKeySaved={() => {
+            setPending(null);
+            void save({ voiceMode: shownMode });
+          }}
+          onKeyRemoved={() => {
+            setPending(null);
+            if (o.voiceMode === shownMode) void save({ voiceMode: 'local' });
+          }}
+        />
+      )}
+
+      <Sec>Listening</Sec>
+      <PushToTalkRow value={o.pushToTalk} />
+      <Row title="Wake word" desc="Say “Hey oIDE” to start listening, without pressing a key. With voice on this computer only; it is heard there and nowhere else.">
+        {({ titleId, descId }) => <Toggle aria-labelledby={titleId} aria-describedby={descId} checked={o.wakeWord} onChange={(v) => void save({ wakeWord: v })} />}
+      </Row>
+      <MicrophoneRow value={o.microphoneId} />
+      {shownMode === 'local' && (
+        <Row title="Speech model" desc="Smaller is faster, larger is more accurate. It downloads the first time you talk.">
+          {({ titleId, descId }) => (
+            <select aria-labelledby={titleId} aria-describedby={descId} className={inp} value={o.sttModel} onChange={(e) => void save({ sttModel: e.target.value })}>
+              {STT_CHOICES.map((m) => (
+                <option key={m.value} value={m.value}>
+                  {m.label} ({m.size})
+                </option>
+              ))}
+            </select>
+          )}
+        </Row>
+      )}
+      <Row title="Start working before I finish talking" desc="Sends a clearly complete request before your pause ends, so the answer comes sooner. It may sometimes start on half a sentence.">
+        {({ titleId, descId }) => <Toggle aria-labelledby={titleId} aria-describedby={descId} checked={o.startOnPartial} onChange={(v) => void save({ startOnPartial: v })} />}
+      </Row>
+
+      <Sec>Speaking</Sec>
+      <Row title="Speak replies" desc={shownMode === 'local' ? 'Off: replies are shown in its panel and not spoken.' : `Replies are spoken by ${ORCHESTRATOR_REALTIME_LABELS[shownMode]} in its own voice.`}>
+        {({ titleId, descId }) => <Toggle aria-labelledby={titleId} aria-describedby={descId} checked={o.speakReplies} onChange={(v) => void save({ speakReplies: v })} />}
+      </Row>
+      {shownMode === 'local' && o.speakReplies && (
+        <div className="py-3.5 border-b border-line-6">
+          <VoicePicker value={o.voice ?? { id: DEFAULT_VIDEO_VOICE, speed: 1 }} onChange={(voice) => void save({ voice })} />
+        </div>
+      )}
+
+      <Sec>Approvals</Sec>
+      <CountdownRow value={o.confirmSeconds} />
+
+      <Sec>Events</Sec>
       <OrchestratorAnnounceSwitch settings={settings} />
     </>
   );
@@ -29,6 +265,292 @@ export function OrchestratorAnnounceSwitch({ settings }: { settings: Settings })
           checked={settings.orchestrator.announceEvents}
           onChange={(v) => void savePatch({ orchestrator: { announceEvents: v } })}
         />
+      )}
+    </Row>
+  );
+}
+
+function ModelSelect({ provider, model, labelledBy, describedById }: { provider: AgentProvider; model: string; labelledBy: string; describedById?: string | undefined }) {
+  const codexModels = useCodex((s) => s.info?.models);
+  const agyModels = useAgy((s) => s.info?.models);
+  const listed: ReadonlyArray<{ value: string; label: string }> =
+    provider === 'claude'
+      ? CLAUDE_MODELS
+      : [
+          { value: defaultOrchestratorModel(provider), label: provider === 'codex' ? 'Codex’s default' : 'Antigravity’s default' },
+          ...((provider === 'codex' ? codexModels : agyModels) ?? []).map((m: CliModel) => ({ value: m.id, label: m.label })),
+        ];
+  const missing = !listed.some((m) => m.value === model);
+  return (
+    <select aria-labelledby={labelledBy} aria-describedby={describedById} className={inp} value={model} onChange={(e) => void save({ model: e.target.value })}>
+      {missing && <option value={model}>{model}</option>}
+      {listed.map((m) => (
+        <option key={m.value} value={m.value}>
+          {m.label}
+        </option>
+      ))}
+    </select>
+  );
+}
+
+function VoiceModeRadios({ value, onChange }: { value: OrchestratorVoiceMode; onChange(mode: OrchestratorVoiceMode): void }) {
+  return (
+    <div role="radiogroup" aria-label="Voice mode" className="flex flex-col gap-1 mt-2">
+      {VOICE_MODES.map((m) => {
+        const id = `orch-voice-${m.value}`;
+        return (
+          <label key={m.value} htmlFor={id} className={cn('flex items-start gap-2.5 px-3 py-2.5 rounded-lg border cursor-pointer', value === m.value ? 'border-line-3 bg-selected' : 'border-line-2 bg-transparent hover:bg-raised')}>
+            <input id={id} type="radio" name="orch-voice-mode" className="accent-accent mt-[3px]" checked={value === m.value} onChange={() => onChange(m.value)} aria-describedby={`${id}-d`} />
+            <span className="flex flex-col gap-0.5">
+              <span className="font-semibold text-[13px]">
+                {m.label}
+                {m.value === 'local' && <span className="ml-1.5 font-normal text-ink-3 text-[12px]">default</span>}
+              </span>
+              <Rd id={`${id}-d`}>{m.desc}</Rd>
+            </span>
+          </label>
+        );
+      })}
+    </div>
+  );
+}
+
+/** A cloud voice mode: the notice, the person's own key (masked once stored, with Remove), the model and the voice. */
+function CloudVoice({ provider, stored, o, onKeySaved, onKeyRemoved }: { provider: OrchestratorRealtimeProvider; stored: boolean; o: O; onKeySaved(): void; onKeyRemoved(): void }) {
+  const name = ORCHESTRATOR_REALTIME_LABELS[provider];
+  const vendor = provider === 'openai-realtime' ? 'OpenAI' : 'Google';
+  const [key, setKey] = useState('');
+  const [busy, setBusy] = useState(false);
+  useEffect(() => setKey(''), [provider]);
+
+  const setRealtimeKey = async (value: string | null) => {
+    setBusy(true);
+    try {
+      useOrchestrator.getState().setStatus(await oide.invoke('orchestrator.setRealtimeKey', { provider, key: value }));
+      return true;
+    } catch (err) {
+      toast(`Could not ${value === null ? 'remove' : 'save'} the key: ${ipcErrorMessage(err)}`, 'error');
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  };
+  const tooShort = key.trim().length > 0 && key.trim().length < 8;
+
+  return (
+    <div className="mt-2 flex flex-col">
+      <div role="note" className="mt-1 p-3 rounded-lg border border-warn-line bg-warn-bg text-[12.5px] leading-[1.45] text-ink-2">
+        With {name}, your voice audio and the orchestrator&apos;s replies go to {vendor}, and usage is billed to your own API key. {name} only talks: every action still runs through
+        your agent CLI, and approvals stay in oIDE.
+      </div>
+      <Row
+        title={`${name} API key`}
+        desc={stored ? 'Stored in your system keychain. oIDE never shows it again.' : `Paste your own ${vendor} API key. It is stored in your system keychain and sent only to ${vendor}.`}
+        error={tooShort ? 'That key looks too short.' : undefined}
+      >
+        {({ titleId, descId, errorId }) =>
+          stored ? (
+            <span className="flex items-center gap-2">
+              <span aria-label="Key stored" className="font-mono text-[12px] text-ink-2 tracking-[0.15em]">
+                ••••••••••••
+              </span>
+              <button type="button" className={outlineBtn} disabled={busy} aria-label={`Remove the ${name} API key`} onClick={() => void setRealtimeKey(null).then((ok) => ok && onKeyRemoved())}>
+                Remove
+              </button>
+            </span>
+          ) : (
+            <form
+              className="flex items-center gap-2"
+              onSubmit={(e) => {
+                e.preventDefault();
+                const value = key.trim();
+                if (value.length < 8) return;
+                void setRealtimeKey(value).then((ok) => {
+                  if (!ok) return;
+                  setKey('');
+                  onKeySaved();
+                });
+              }}
+            >
+              <input
+                type="password"
+                autoComplete="off"
+                spellCheck={false}
+                aria-labelledby={titleId}
+                aria-describedby={describedBy(descId, errorId)}
+                aria-invalid={tooShort || undefined}
+                className={cn(inp, 'w-[240px] font-mono', tooShort && inpInvalid)}
+                placeholder="API key"
+                value={key}
+                onChange={(e) => setKey(e.target.value)}
+              />
+              <button type="submit" className={outlineBtn} disabled={busy || key.trim().length < 8}>
+                Save key
+              </button>
+            </form>
+          )
+        }
+      </Row>
+      <RealtimeNameRow title="Model" field="realtimeModel" value={o.realtimeModel} desc={`The ${name} model. Empty uses ${vendor}’s default.`} />
+      <RealtimeNameRow title="Voice" field="realtimeVoice" value={o.realtimeVoice} desc={`The ${name} voice that speaks replies. Empty uses ${vendor}’s default.`} />
+    </div>
+  );
+}
+
+function RealtimeNameRow({ title, field, value, desc }: { title: string; field: 'realtimeModel' | 'realtimeVoice'; value: string | undefined; desc: string }) {
+  const [draft, setDraft] = useState(value ?? '');
+  useEffect(() => setDraft(value ?? ''), [value]);
+  const v = draft.trim();
+  const bad = v !== '' && !realtimeNameOk(v);
+  const commit = () => {
+    if (bad || v === (value ?? '')) return;
+    void save({ [field]: v === '' ? null : v });
+  };
+  return (
+    <Row title={title} desc={desc} error={bad ? 'Letters, digits, dots, colons, dashes and underscores only.' : undefined}>
+      {({ titleId, descId, errorId }) => (
+        <input
+          aria-labelledby={titleId}
+          aria-describedby={describedBy(descId, errorId)}
+          aria-invalid={bad || undefined}
+          className={cn(inp, 'w-[240px] font-mono', bad && inpInvalid)}
+          placeholder="Provider default"
+          value={draft}
+          onChange={(e) => setDraft(e.target.value)}
+          onBlur={commit}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') commit();
+          }}
+        />
+      )}
+    </Row>
+  );
+}
+
+function PushToTalkRow({ value }: { value: string }) {
+  const mac = keymap.mac;
+  const [recording, setRecording] = useState<{ combo?: string } | null>(null);
+  return (
+    <Row title="Push to talk" desc="In oIDE, hold it to talk and let go to send, or tap it to start and again to stop. From another app, each press starts or stops listening.">
+      {({ titleId }) =>
+        recording ? (
+          <ComboRecorder
+            title="Push to talk"
+            titleId={titleId}
+            combo={recording.combo}
+            mac={mac}
+            onCombo={(combo) => setRecording({ combo })}
+            onSave={(combo) => {
+              setRecording(null);
+              void save({ pushToTalk: combo });
+            }}
+            onCancel={() => setRecording(null)}
+            testId="record-push-to-talk"
+          />
+        ) : (
+          <span className="flex items-center gap-1.5">
+            <Kbd className="text-[12px] px-2 py-0.5">{comboLabel(value, mac)}</Kbd>
+            <button type="button" className={outlineBtn} aria-label="Change shortcut for Push to talk" onClick={() => setRecording({})}>
+              Change
+            </button>
+          </span>
+        )
+      }
+    </Row>
+  );
+}
+
+/** The audio inputs the system lists. Names show once the person has allowed the microphone. */
+function useMicrophones(): MediaDeviceInfo[] {
+  const [devices, setDevices] = useState<MediaDeviceInfo[]>([]);
+  useEffect(() => {
+    const md = typeof navigator !== 'undefined' ? navigator.mediaDevices : undefined;
+    if (!md?.enumerateDevices) return;
+    let live = true;
+    const load = () =>
+      void md
+        .enumerateDevices()
+        .then((all) => live && setDevices(all.filter((d) => d.kind === 'audioinput' && d.deviceId && d.deviceId !== 'default' && d.deviceId !== 'communications')))
+        .catch(() => undefined);
+    load();
+    md.addEventListener?.('devicechange', load);
+    return () => {
+      live = false;
+      md.removeEventListener?.('devicechange', load);
+    };
+  }, []);
+  return devices;
+}
+
+function MicrophoneRow({ value }: { value: string | undefined }) {
+  const mics = useMicrophones();
+  const missing = value !== undefined && !mics.some((m) => m.deviceId === value);
+  return (
+    <Row title="Microphone" desc="The microphone it listens with.">
+      {({ titleId, descId }) => (
+        <select
+          aria-labelledby={titleId}
+          aria-describedby={descId}
+          className={cn(inp, 'max-w-[280px]')}
+          value={value ?? ''}
+          onChange={(e) => void save({ microphoneId: e.target.value === '' ? null : e.target.value })}
+        >
+          <option value="">System default</option>
+          {missing && <option value={value}>A microphone that is not connected</option>}
+          {mics.map((m, i) => (
+            <option key={m.deviceId} value={m.deviceId}>
+              {m.label || `Microphone ${i + 1}`}
+            </option>
+          ))}
+        </select>
+      )}
+    </Row>
+  );
+}
+
+const { min: MIN_S, max: MAX_S } = ORCHESTRATOR_CONFIRM_SECONDS;
+
+/** Whole seconds from 3 to 15, or null for anything else (refused, not saved). */
+export function parseCountdown(text: string): number | null {
+  if (!/^\d{1,2}$/.test(text.trim())) return null;
+  const n = Number(text.trim());
+  return n >= MIN_S && n <= MAX_S ? n : null;
+}
+
+function CountdownRow({ value }: { value: number }) {
+  const [draft, setDraft] = useState(String(value));
+  useEffect(() => setDraft(String(value)), [value]);
+  const parsed = parseCountdown(draft);
+  const bad = parsed === null;
+  const commit = () => {
+    if (parsed !== null && parsed !== value) void save({ confirmSeconds: parsed });
+  };
+  return (
+    <Row
+      title="Countdown"
+      desc={`Before a risky step (merging, deleting, stopping agents, answering for you) the orchestrator says what it will do and waits this long; say “cancel” or press Cancel to stop it. ${MIN_S} to ${MAX_S} seconds.`}
+      error={bad ? `Choose ${MIN_S} to ${MAX_S} seconds.` : undefined}
+    >
+      {({ titleId, descId, errorId }) => (
+        <span className="flex items-center gap-2 text-[12.5px] text-ink-2">
+          <input
+            type="number"
+            min={MIN_S}
+            max={MAX_S}
+            step={1}
+            aria-labelledby={titleId}
+            aria-describedby={describedBy(descId, errorId)}
+            aria-invalid={bad || undefined}
+            className={cn(inp, 'w-[72px]', bad && inpInvalid)}
+            value={draft}
+            onChange={(e) => setDraft(e.target.value)}
+            onBlur={commit}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') commit();
+            }}
+          />
+          seconds
+        </span>
       )}
     </Row>
   );

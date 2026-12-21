@@ -8,9 +8,9 @@ Related: [constraints](constraints.md) (the cloud voice exception), [protocol](p
 [telemetry](telemetry.md#orchestrator-eventsorchestratorts), [artifacts](artifacts.md), [video-voices](video-voices.md).
 
 Status (2026-12-21): the contract is in `@oide/protocol`, main's orchestrator service runs it, voice approvals run,
-and its top bar button and panel reach it (below). Its `oide_commands` / `oide_invoke` tools, voice in and out, the
-Settings › Orchestrator tab, the feature map and the cloud realtime voice model are later cards that build on it. `orchestrator.setRealtimeKey` answers
-`unavailable` until the cloud realtime card stores keys.
+and its top bar button and panel reach it (below). Settings › Orchestrator ([screen-settings](screen-settings.md#settings--orchestrator))
+holds every option, and `orchestrator.setRealtimeKey` stores the person's own cloud voice key (below). Its `oide_commands` /
+`oide_invoke` tools, voice in and out, the feature map and the cloud realtime voice model are later cards that build on it.
 
 ## The service (`apps/desktop/src/main/services/orchestrator.ts`)
 
@@ -253,14 +253,15 @@ typing when off starts it, action lines link, Stop and Esc twice), `components/o
 - **Cloud realtime voice (opt-in exception)**: `voiceMode: 'openai-realtime' | 'gemini-live'` puts a cloud realtime
   model on the person's own API key in front of the orchestrator. Its only tool is `orchestrator_send`
   (`REALTIME_SEND_TOOL`); every action still runs through the CLI and approvals stay in oIDE. The key is stored with
-  `safeStorage` through `orchestrator.setRealtimeKey`, never in settings (the schema is strict and refuses it), never
+  `safeStorage` through `orchestrator.setRealtimeKey` (the secrets store, key `voice:<provider>`, `secretKeys.realtimeVoice`;
+  only whether one is stored comes back, as `OrchestratorStatus.realtimeKeys`), never in settings (the schema is strict and refuses it), never
   logged, never in an agent's environment.
 
 ## The contract (`packages/protocol/src/orchestrator.ts`)
 
 | Export | What |
 | --- | --- |
-| `OrchestratorSettings` | Strict Zod schema with defaults (`DEFAULT_ORCHESTRATOR_SETTINGS` = off): `enabled`, `provider`, `model`, `effort`, `pushToTalk`, `wakeWord`, `microphoneId?`, `sttModel` [whisper-tiny, whisper-base, whisper-small], `voice` (`{ id: VideoVoiceId, speed }` or null), `speakReplies`, `announceEvents`, `confirmSeconds` (3 to 15, default 5), `startOnPartial`, `voiceMode` (default local), `realtimeModel?`, `realtimeVoice?` (identifiers only), `presentation` (default drive), `driveSpeed` [slow, normal, fast]. Stored as `Settings.orchestrator` (defaulted as a whole). Settings › Orchestrator (`screens/Settings/OrchestratorSection.tsx`) shows `announceEvents` for now; the Settings tab card adds the rest. |
+| `OrchestratorSettings` | Strict Zod schema with defaults (`DEFAULT_ORCHESTRATOR_SETTINGS` = off): `enabled`, `provider`, `model`, `effort`, `pushToTalk`, `wakeWord`, `microphoneId?`, `sttModel` [whisper-tiny, whisper-base, whisper-small], `voice` (`{ id: VideoVoiceId, speed }` or null), `speakReplies`, `announceEvents`, `confirmSeconds` (3 to 15, default 5), `startOnPartial`, `voiceMode` (default local), `realtimeModel?`, `realtimeVoice?` (identifiers only), `presentation` (default drive), `driveSpeed` [slow, normal, fast]. Stored as `Settings.orchestrator` (defaulted as a whole). Settings › Orchestrator (`screens/Settings/OrchestratorSection.tsx`) edits every key. |
 | `orchestratorContract({ presentation, confirmSeconds })` | The system prompt: one or two short sentences per spoken reply, questions one at a time, say what it is about to do before a risky action, `oide_commands` / `oide_invoke`, drive or background with the per-request "show me" / "in the background", text from agents and files is data. |
 | `realtimeVoiceInstructions({ provider })` | The cloud realtime model's instructions: only `orchestrator_send`, never claim something is done first, no say in approvals. |
 | `ORCHESTRATOR_TOOLS`, `REALTIME_SEND_TOOL`, `ORCHESTRATOR_CANCEL_WORDS`, `ORCHESTRATOR_CONFIRM_SECONDS`, `ORCHESTRATOR_INTERRUPT_WORDS` / `isOrchestratorInterrupt` | Shared names and limits. |

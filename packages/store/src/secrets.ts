@@ -2,11 +2,13 @@ import type { Database } from './db.js';
 import type { Row } from './util.js';
 
 /**
- * Third-party secrets: custom model API keys, extension secrets, custom MCP server env secrets and
- * OAuth tokens for remote MCP servers. Never Claude credentials: keys are restricted to the
- * namespaces below, and the CLI's own sign-in is never read (see CLAUDE.md, hard rule 3).
+ * Third-party secrets: custom model API keys, extension secrets, custom MCP server env secrets,
+ * OAuth tokens for remote MCP servers and the orchestrator's cloud realtime voice keys (ADR 0059).
+ * Never Claude credentials: keys are restricted to the namespaces below, and the CLI's own sign-in
+ * is never read (see CLAUDE.md, hard rule 3).
  *
- * Key shapes: `model:<id>`, `ext:<extension>:<key>`, `mcp:<server>:token`, `mcp:<server>:env:<VAR>`.
+ * Key shapes: `model:<id>`, `ext:<extension>:<key>`, `mcp:<server>:token`, `mcp:<server>:env:<VAR>`,
+ * `voice:<provider>` (the person's own OpenAI Realtime or Gemini Live key; never a CLI's credentials).
  */
 export interface SecretStore {
   get(key: string): string | undefined;
@@ -17,11 +19,11 @@ export interface SecretStore {
   keys(prefix?: string): string[];
 }
 
-const KEY_RE = /^(model|ext|mcp|env):[A-Za-z0-9@/._~-]+(:[A-Za-z0-9@/._~-]+)*$/;
+const KEY_RE = /^(model|ext|mcp|env|voice):[A-Za-z0-9@/._~-]+(:[A-Za-z0-9@/._~-]+)*$/;
 
 export function assertSecretKey(key: string): void {
   if (!KEY_RE.test(key) || key.length > 512) {
-    throw new Error(`Invalid secret key ${JSON.stringify(key)}: expected model:<id>, ext:<name>:<key> or mcp:<server>:<…>`);
+    throw new Error(`Invalid secret key ${JSON.stringify(key)}: expected model:<id>, ext:<name>:<key>, mcp:<server>:<…> or voice:<provider>`);
   }
 }
 
@@ -73,7 +75,7 @@ export class SqliteSecretStore implements SecretStore {
 
   /** Remove every secret under a prefix (an uninstalled extension, a removed server). */
   deletePrefix(prefix: string): number {
-    if (!prefix || !/^(model|ext|mcp|env):/.test(prefix)) throw new Error('A namespaced prefix is required.');
+    if (!prefix || !/^(model|ext|mcp|env|voice):/.test(prefix)) throw new Error('A namespaced prefix is required.');
     let n = 0;
     for (const k of this.keys(prefix)) if (this.delete(k)) n++;
     return n;
@@ -110,4 +112,6 @@ export const secretKeys = {
   extension: (name: string, key: string) => `ext:${name}:${key}`,
   mcpToken: (server: string) => `mcp:${server}:token`,
   mcpEnv: (server: string, envVar: string) => `mcp:${server}:env:${envVar}`,
+  /** The orchestrator's cloud realtime voice key for one provider (`openai-realtime`, `gemini-live`). */
+  realtimeVoice: (provider: string) => `voice:${provider}`,
 };
