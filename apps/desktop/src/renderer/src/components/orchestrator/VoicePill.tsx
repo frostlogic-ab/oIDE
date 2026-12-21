@@ -4,6 +4,7 @@ import { formatModelSize, type OrchestratorSettings } from '@oide/protocol';
 import { oide } from '../../lib/bridge';
 import { comboLabel } from '../../lib/keymap';
 import { useSettings } from '../../stores/settings';
+import { useOrchestrator } from '../../stores/orchestrator';
 import { connectVoiceIn, useVoiceIn, voiceIn, type VoiceInView } from '../../lib/voice/voiceIn';
 
 /**
@@ -141,6 +142,18 @@ export function VoicePillHost() {
       off();
     };
   }, [isMac]);
+
+  // The orchestrator button's listening look and level ring follow the voice session (a spoken reply's look is voice out's).
+  useEffect(
+    () =>
+      useVoiceIn.subscribe((v) => {
+        const o = useOrchestrator.getState();
+        const listening = v.state === 'listening' || v.state === 'transcribing';
+        if (listening) o.setVoice('listening', v.level);
+        else if (o.voice === 'listening') o.setVoice(null);
+      }),
+    [],
+  );
 
   // The wake word follows Settings › Orchestrator.
   useEffect(() => {

@@ -118,6 +118,11 @@ mac:
   category: public.app-category.developer-tools
   artifactName: ${productName}-${version}-mac-${arch}.${ext}
   hardenedRuntime: true
+  # Voice in (ADR 0060): the microphone prompt's text, and the hardened runtime's audio-input entitlement.
+  entitlements: build/entitlements.mac.plist
+  entitlementsInherit: build/entitlements.mac.plist
+  extendInfo:
+    NSMicrophoneUsageDescription: oIDE listens while you hold push-to-talk (or say the wake word) so you can talk to the orchestrator. Speech is turned into text on this Mac; no audio is stored or sent.
   # Registered as an alternate editor: listed in Finder's Open With, never taking over a type on its
   # own. Make it the default with Get Info › Open with › Change All. Kept in sync with
   # src/main/file-associations.ts by file-associations.test.ts (Linux reuses this list).

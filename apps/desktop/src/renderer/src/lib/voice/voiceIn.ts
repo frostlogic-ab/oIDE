@@ -121,6 +121,13 @@ export class VoiceInController {
     void this.stop(false);
   }
 
+  /** The orchestrator button is held (`true`) or let go: always a hold, never a tap (the button tells them apart). */
+  hold(down: boolean): void {
+    if (down) return this.push(true);
+    this.pressedAt = this.pressedAt === undefined ? undefined : this.pressedAt - TAP_MS;
+    this.push(false);
+  }
+
   /** A tap from main's global shortcut (no oIDE window had focus). */
   toggle(): void {
     const s = this.session;
