@@ -3,7 +3,7 @@ import { UiOpenInput, type UiOpenOutcome, type UiOpenRequest, type UiOpenTarget 
 import { uiOpen, type UiOpenDeps } from './ui-open.js';
 
 /** Main's half of `ui_open` (ADR 0059): every id checked against live state, then the window the user used last. */
-function setup(opts: { window?: boolean } = {}) {
+function setup(opts: { window?: boolean; refuse?: () => string | undefined } = {}) {
   const shown: UiOpenRequest[] = [];
   const tracked: Array<[UiOpenTarget, UiOpenOutcome]> = [];
   const agents: Record<string, ReturnType<UiOpenDeps['agent']>> = {
@@ -23,6 +23,7 @@ function setup(opts: { window?: boolean } = {}) {
       return true;
     },
     track: (target, outcome) => void tracked.push([target, outcome]),
+    ...(opts.refuse ? { refuse: opts.refuse } : {}),
   };
   // Through the schema, as the MCP server hands it on.
   const open = (input: unknown) => uiOpen(deps, UiOpenInput.parse(input));
@@ -86,5 +87,12 @@ describe('ui_open in main', () => {
     const { open, tracked } = setup({ window: false });
     expect(await open({ target: 'screen', id: 'wall' })).toEqual({ ok: false, reason: 'No oIDE window is open to show it in.' });
     expect(tracked).toEqual([['screen', 'no-window']]);
+  });
+
+  it('background mode (or a paused drive) keeps the window where it is', async () => {
+    const { open, shown, tracked } = setup({ refuse: () => 'You work in the background for this request.' });
+    expect(await open({ target: 'card', id: 'c_1', boardId: 'board-1' })).toEqual({ ok: false, reason: 'You work in the background for this request.' });
+    expect(shown).toEqual([]);
+    expect(tracked).toEqual([['card', 'refused']]);
   });
 });
