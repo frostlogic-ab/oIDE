@@ -109,3 +109,47 @@ describe('reviewedByLine', () => {
     );
   });
 });
+
+describe('Settings › Agents: the rows shared with the Autopilot screen (autopilotRows.tsx)', () => {
+  const patches = () => invoke.mock.calls.filter((c) => c[0] === 'settings.update').map((c) => (c[1] as { patch: unknown }).patch);
+
+  it('render with their labels and save as before', async () => {
+    render(<AgentsSection settings={current} />);
+    await act(async () => {
+      fireEvent.change(screen.getByRole('spinbutton', { name: 'Hold starts at plan usage' }), { target: { value: '70' } });
+      fireEvent.change(screen.getByRole('spinbutton', { name: 'Starts per board per day' }), { target: { value: '12' } });
+      fireEvent.change(screen.getByRole('spinbutton', { name: 'Keep running slots free for work being verified' }), { target: { value: '2' } });
+      fireEvent.change(screen.getByRole('spinbutton', { name: 'Tokens per card' }), { target: { value: '500' } });
+      fireEvent.click(screen.getByRole('switch', { name: 'Keep waiting branches current with main' }));
+      fireEvent.click(screen.getByRole('checkbox', { name: 'Fix failing CI' }));
+      fireEvent.click(screen.getByRole('switch', { name: 'Ask an independent reviewer' }));
+      fireEvent.change(screen.getByRole('combobox', { name: 'Send back at most' }), { target: { value: '4' } });
+      fireEvent.click(screen.getByRole('radio', { name: 'Codex' }));
+    });
+    expect(patches()).toEqual([
+      { agents: { autopilot: { usageCeiling: 0.7 } } },
+      { agents: { autopilot: { startsPerDay: 12 } } },
+      { agents: { autopilot: { gateReserve: 2 } } },
+      { agents: { autopilot: { maxTokens: 500_000 } } },
+      { agents: { landing: { keepCurrent: true } } },
+      { agents: { autoFixPrs: { ci: false } } },
+      { agents: { verification: { reviewer: true } } },
+      { agents: { verification: { maxRounds: 4 } } },
+      { spawn: { defaultProvider: 'codex' } },
+    ]);
+  });
+
+  it('shows the same validation messages, and saves nothing out of range', () => {
+    render(<AgentsSection settings={current} />);
+    fireEvent.change(screen.getByRole('spinbutton', { name: 'Hold starts at plan usage' }), { target: { value: '5' } });
+    fireEvent.change(screen.getByRole('spinbutton', { name: 'Working time per card' }), { target: { value: '1.5' } });
+    expect(screen.getAllByRole('alert').map((a) => a.textContent)).toEqual(['Choose between 10 and 100', 'Enter a whole number']);
+    expect(patches()).toEqual([]);
+  });
+
+  it('groups the landing rows that are not per project under Landing (the Autopilot screen opens it)', () => {
+    render(<AgentsSection settings={current} />);
+    const heading = screen.getByRole('heading', { name: 'Landing' });
+    expect(heading.id).toBe('settings-agent-landing');
+  });
+});

@@ -69,9 +69,17 @@ export const LINE_SETTINGS: Partial<Record<LineNode, SettingsTarget>> = {
   review: { section: 'agents', anchor: 'verify' },
   needs_you: { section: 'perms', anchor: 'human-paths', withProject: true },
   verified: { section: 'agents', anchor: 'verify' },
-  landing: { section: 'projects', anchor: 'landing', withProject: true },
+  // Landing's Settings part edits the parts that are not per project (Settings › Agents › Landing); the project's
+  // own landing has its button beside it.
+  landing: { section: 'agents', anchor: 'agent-landing' },
   shipped: { section: 'projects', anchor: 'landing', withProject: true },
 };
+
+/** The Settings block of the send-back edges (Send back at most). */
+export const SEND_BACK_SETTINGS: SettingsTarget = { section: 'agents', anchor: 'verify' };
+
+/** The edges the inspector can select: the gate's send-backs. */
+export const isSelectableEdge = (e: LineGraphEdge): boolean => e.kind === 'send_back' && e.id !== UNRECORDED_EDGE;
 
 /** The stages in flow order: the order of the buttons and of the arrow keys. */
 export function flowOrder(nodes: readonly LineGraphNode[]): LineGraphNode[] {

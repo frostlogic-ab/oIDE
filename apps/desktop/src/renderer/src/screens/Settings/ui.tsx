@@ -1,7 +1,7 @@
 /**
  * Settings building blocks, copied from Settings.dc.html: `.row`, `.rl`, `.rt`, `.rd`, `.sec`, `.inp`.
  */
-import { useId, type ReactNode } from 'react';
+import { createContext, useContext, useId, type ReactNode } from 'react';
 import { Icon, Tooltip, cn } from '@oide/ui';
 import type { Settings } from '@oide/protocol';
 import { ipcErrorMessage } from '../../lib/bridge';
@@ -84,14 +84,20 @@ export function InfoTip({ label, children }: { label: string; children: ReactNod
 }
 
 /**
+ * Rows drawn narrow (the Autopilot screen's inspector): the description moves behind the info tip next to the title
+ * and the row stacks its control under the title. Settings itself leaves it off.
+ */
+export const CompactRows = createContext(false);
+
+/**
  * One settings row: title + description on the left, the control on the right. `control` receives
  * the ids to wire `aria-labelledby` / `aria-describedby`. `info`: the full explanation, behind an
  * info tooltip next to the title, when `desc` is the one-line version.
  */
 export function Row({
   title,
-  desc,
-  info,
+  desc: fullDesc,
+  info: fullInfo,
   children,
   error,
   className,
@@ -103,6 +109,9 @@ export function Row({
   className?: string;
   children: (ids: { titleId: string; descId?: string; errorId?: string }) => ReactNode;
 }) {
+  const compact = useContext(CompactRows);
+  const desc = compact ? undefined : fullDesc;
+  const info = compact ? (fullInfo ?? fullDesc) : fullInfo;
   const base = useId();
   const titleId = `${base}-t`;
   const descId = desc ? `${base}-d` : undefined;
@@ -117,14 +126,15 @@ export function Row({
       data-settings-row
       tabIndex={-1}
       className={cn(
-        'flex items-center gap-4 py-3.5 border-b border-line-6 flex-wrap scroll-mt-4 rounded-md outline-hidden',
+        'flex items-center border-b border-line-6 flex-wrap scroll-mt-4 rounded-md outline-hidden',
+        compact ? 'gap-x-3 gap-y-2 py-2.5' : 'gap-4 py-3.5',
         // Landed on by Search settings: the accent outline for a moment (index.tsx `FOUND_MS`), fading
         // out unless the person prefers reduced motion.
         'outline-offset-2 transition-[outline-color] duration-500 motion-reduce:transition-none data-found:outline-2 data-found:outline-solid data-found:outline-accent',
         className,
       )}
     >
-      <div className="flex-1 min-w-[260px] flex flex-col gap-[3px]">
+      <div className={cn('flex-1 flex flex-col gap-[3px]', compact ? 'min-w-[150px]' : 'min-w-[260px]')}>
         {info ? (
           <span className="flex items-center gap-1.5">
             {titleEl}
