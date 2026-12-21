@@ -112,6 +112,8 @@ export interface SettingsProvider {
   startAgents?(spec: AgentSpec, agentId: string): boolean;
   /** `mcp__oide__capture_page` is offered (desktop only, ADR 0041): the contract then asks for screenshots as evidence. */
   capturePages?(): boolean;
+  /** A research agent is offered `mcp__oide__research_handoff` (ADR 0056): its contract says when to call it. */
+  researchHandoff?(): boolean;
   /**
    * Designs linked on the board card this agent builds (artifact ids, still there and visible to its
    * project), asked at every launch: with capture_page offered, the contract asks for screenshots at the

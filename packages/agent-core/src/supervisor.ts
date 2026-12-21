@@ -728,6 +728,7 @@ export class Supervisor {
         ...(reviewer || planner || orchestrator ? { startAgents: false } : this.deps.settings.startAgents ? { startAgents: this.deps.settings.startAgents(rec.spec, rec.id) } : {}),
         ...(firstAttachments ? { firstAttachments } : {}),
         ...(capturePages ? { capturePages: true } : {}),
+        ...(rec.spec.purpose === 'research' && this.deps.settings.researchHandoff?.() === true ? { researchHandoff: true } : {}),
         ...(linkedDesigns?.length ? { linkedDesigns: linkedDesigns.slice(0, 10) } : {}),
         // A planning agent and an artifact agent read the project folder (artifacts.md › Artifact agents).
         ...((planner || rec.spec.artifactId) && project?.path ? { projectPath: project.path, ...(project.name ? { projectName: project.name } : {}) } : {}),
