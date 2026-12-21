@@ -23,13 +23,20 @@ describe('spannercg extension', () => {
   it('has a valid manifest that ships off and needs nothing bundled', () => {
     const l = loadManifest(root);
     expect(requireBundled(l)).toEqual([]);
-    expect(l.main).toBeUndefined();
+    expect(l.main).toBe(path.join(root, 'dist', 'host.js'));
     expect(l.manifest.name).toBe('@oide/ext-spannercg');
     expect(l.manifest.oide.displayName).toBe('spannercg');
     expect(l.manifest.oide.defaultEnabled).toBe(false);
     expect(l.manifest.oide.categories).toEqual(['agent-tools']);
     expect(l.manifest.oide.capabilities.spawn).toBe(true);
     expect(l.manifest.oide.capabilities.network).toContain('spanner.googleapis.com');
+  });
+
+  it('puts "Set up spannercg" on the project right-click menu, activated by that command', () => {
+    const l = loadManifest(root);
+    expect(l.manifest.oide.contributes.commands).toEqual([{ id: 'spannercg.setupProject', title: 'Set up spannercg' }]);
+    expect(l.manifest.oide.contributes.menus).toEqual([{ command: 'spannercg.setupProject', context: 'project' }]);
+    expect(l.activation).toEqual(['onCommand:spannercg.setupProject']);
   });
 
   it('starts the spannercg MCP server with the spannercg.path setting, as upstream configures it', () => {
