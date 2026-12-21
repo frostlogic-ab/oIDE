@@ -6,7 +6,7 @@ import { isAbsolute, join } from 'node:path';
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { CallToolRequestSchema, ListResourcesRequestSchema, ListToolsRequestSchema, ReadResourceRequestSchema } from '@modelcontextprotocol/sdk/types.js';
-import { AGENT_START_LIMITS, AgentArtifactFileInput, answeredQuestionInput, ASK_USER_QUESTION_TOOL, cleanAgentTitle, ARTIFACT_FOLDER_LIMITS, ARTIFACT_LIMITS, ArtifactKind, ArtifactPath, boardForAgent, BoardOps, CARD_IMAGE_LIMITS, cardImageMime, cardImageProblem, cardImageRefs, EVIDENCE_LIMITS, isSafeArtifactPath, loopbackPageUrl, publicPageUrl, WEB_CAPTURE_LIMITS, normalizeVerdict, PEER_MESSAGE_LIMITS, PermissionAnswer, PROPOSE_CARD_LIMITS, PROPOSED_TRIAGE_NO_VERDICT, ProposeCardInput, RESEARCH_HANDOFF_LIMITS, RESEARCH_HANDOFF_TOOL, ResearchDocType, ResearchHandoffTo, REVIEW_LIMITS, ReviewVerdictInput, TRIAGE_CARD_NOTE_MAX, TriageCardInput, OideCommandsInput, OideGuideInput, OideInvokeInput, ORCHESTRATOR_PROMPT_TOOLS, ProjectStatusInput, PROMPT_OUTCOME_LINES, PromptAnswerInput, SAY_MAX, SAY_TOOL, SayInput, UI_OPEN_TOOL, UI_SCREENS, UI_SETTINGS_ANCHORS, UI_SETTINGS_SECTIONS, UiOpenInput, VIDEO_EXPORT_FINISH_TOOL, VIDEO_EXPORT_LIMITS, VideoExportFinish, type ArtifactMeta, type ArtifactUse, type CheckResult, type PermissionRequest } from '@oide/protocol';
+import { AGENT_START_LIMITS, AgentArtifactFileInput, answeredQuestionInput, ASK_USER_QUESTION_TOOL, cleanAgentTitle, ARTIFACT_FOLDER_LIMITS, ARTIFACT_LIMITS, ArtifactKind, ArtifactPath, boardForAgent, BoardOps, CARD_IMAGE_LIMITS, cardImageMime, cardImageProblem, cardImageRefs, EVIDENCE_LIMITS, isSafeArtifactPath, loopbackPageUrl, publicPageUrl, WEB_CAPTURE_LIMITS, normalizeVerdict, PEER_MESSAGE_LIMITS, PermissionAnswer, PROPOSE_CARD_LIMITS, ProposeCardInput, RESEARCH_HANDOFF_LIMITS, RESEARCH_HANDOFF_TOOL, ResearchDocType, ResearchHandoffTo, REVIEW_LIMITS, ReviewVerdictInput, TRIAGE_CARD_NOTE_MAX, TriageCardInput, OideCommandsInput, OideInvokeInput, ORCHESTRATOR_PROMPT_TOOLS, PROMPT_OUTCOME_LINES, PromptAnswerInput, SET_PRESENTATION_TOOL, SetPresentationInput, UI_OPEN_TOOL, UI_SCREENS, UI_SETTINGS_ANCHORS, UI_SETTINGS_SECTIONS, UiOpenInput, VIDEO_EXPORT_FINISH_TOOL, VIDEO_EXPORT_LIMITS, VideoExportFinish, type ArtifactMeta, type ArtifactUse, type CheckResult, type PermissionRequest, PROPOSED_TRIAGE_NO_VERDICT, SAY_MAX, SAY_TOOL, SayInput, OideGuideInput, ProjectStatusInput } from '@oide/protocol';
 import { z } from 'zod';
 import { AGENT_SECRET_ENV, LAUNCHER_FILE, LAUNCHER_SOURCE, expandKnownPlaceholders, expandPlaceholders, placeholders } from './launcher.js';
 import { artifactChangedMessage, ArtifactWriteConflict } from './conflict.js';
@@ -592,9 +592,16 @@ const TOOLS = {
         section: { type: 'string', enum: [...UI_SETTINGS_SECTIONS], description: 'target settings only: the Settings section.' },
         anchor: { type: 'string', enum: [...UI_SETTINGS_ANCHORS], description: 'target settings only: the block of the section to scroll to.' },
         projectId: { type: 'string', description: 'target settings only: the project whose own block (project, checks, landing, keep-both, leftovers) to open.' },
+        mode: { type: 'string', enum: ['drive', 'background'], description: 'drive when the person asked to see it ("show me"); leave it out to follow the request’s mode. In background mode the window does not move.' },
       },
       required: ['target'],
     },
+  },
+  set_presentation: {
+    name: SET_PRESENTATION_TOOL,
+    description:
+      "Only for oIDE's orchestrator: drive or background for the rest of the person's current request. drive: oIDE moves the window to where the person would act before each oide_invoke and ui_open and pulses what changed; the person's own click, key or scroll pauses you. background: the window stays where the person is. Their next request goes back to the default from Settings. A call's own mode still wins.",
+    inputSchema: { type: 'object', properties: { mode: { type: 'string', enum: ['drive', 'background'] } }, required: ['mode'] },
   },
   agents_list: {
     name: 'agents_list',
@@ -1177,7 +1184,7 @@ export class OideMcpServer {
             // A note to a peer (ADR 0049 amendment 2026-12-09): branch agents of trusted projects only.
             ...(this.messagesFor(agent) ? [TOOLS.message_agent] : []),
             // Only for the orchestrator (ADR 0059): it moves the window for the person.
-            ...(this.isOrchestrator(agent) ? [TOOLS.ui_open] : []),
+            ...(this.isOrchestrator(agent) ? [TOOLS.ui_open, ...(this.opts.orchestrator?.setPresentation ? [TOOLS.set_presentation] : [])] : []),
             // Voice approvals (ADR 0059): the orchestrator answers the other agents' prompts through a countdown.
             ...(this.promptsFor(agent) ? [TOOLS.prompts_list, TOOLS.prompt_answer] : []),
             // Voice out (ADR 0061): the orchestrator speaks a short line mid-turn.
@@ -1274,6 +1281,8 @@ export class OideMcpServer {
             return await this.orchestratorAgentTool(agent, req.params.name, args);
           case UI_OPEN_TOOL:
             return await this.uiOpen(agent, args);
+          case SET_PRESENTATION_TOOL:
+            return await this.setPresentation(agent, args);
           case 'oide_commands':
           case 'oide_invoke':
             if (!this.orchestratorCommandsFor(agent)) return text(ORCHESTRATOR_COMMANDS_ONLY, true);
@@ -1826,6 +1835,16 @@ export class OideMcpServer {
     if (!r.success) return text(JSON.stringify({ ok: false, reason: `Invalid input: ${r.error.issues.map((i) => `${i.path.join('.') || 'input'}: ${i.message}`).join('; ')}` }), true);
     const out = await this.opts.orchestrator.uiOpen(this.ctx(agent), r.data);
     return text(JSON.stringify(out), !out.ok);
+  }
+
+  /** `set_presentation`: the orchestrator only; main keeps the mode until the person's next request. */
+  private async setPresentation(agent: AgentEntry, args: unknown): Promise<ToolResult> {
+    const o = this.opts.orchestrator;
+    if (!o?.setPresentation || !this.isOrchestrator(agent)) return text(ORCHESTRATOR_ONLY, true);
+    const r = SetPresentationInput.safeParse(args);
+    if (!r.success) return text(`Invalid input: ${r.error.issues.map((i) => `${i.path.join('.') || 'input'}: ${i.message}`).join('; ')}`, true);
+    await o.setPresentation(this.ctx(agent), r.data.mode);
+    return text(JSON.stringify({ ok: true, mode: r.data.mode }));
   }
 
   /** `say` (voice out, ADR 0061): orchestrator only; main queues the line behind the ones before it. */

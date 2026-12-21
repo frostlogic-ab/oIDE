@@ -12,6 +12,7 @@ import { StatusBar } from './StatusBar';
 import { Toasts } from './Toasts';
 import { SignInDialog } from '../terminal/SignInDialog';
 import { OrchestratorPanel } from '../orchestrator/OrchestratorPanel';
+import { DriveBanner } from '../orchestrator/DriveBanner';
 import { useOrchestrator } from '../../stores/orchestrator';
 import { isWebMode } from '../../lib/web/bridge';
 
@@ -37,12 +38,14 @@ export function AppFrame() {
       <Header def={def} />
       <div className="flex-1 min-h-0 flex">
         <Rail active={def.rail} />
-        <div className="flex-1 min-w-0 min-h-0 flex" data-screen={route.screen}>
+        <div className="relative flex-1 min-w-0 min-h-0 flex" data-screen={route.screen}>
           <ScreenErrorBoundary screen={route.screen}>
             <Suspense fallback={<ScreenLoading />}>
               <Base />
             </Suspense>
           </ScreenErrorBoundary>
+          {/* Drive mode: "The orchestrator is driving · Stop" over the top of the content area. */}
+          {!isWebMode() && <DriveBanner />}
         </div>
         <OrchestratorSidebar />
       </div>

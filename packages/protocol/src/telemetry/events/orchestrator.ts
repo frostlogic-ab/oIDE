@@ -32,8 +32,14 @@ export const ORCHESTRATOR_EVENTS = {
   orchestrator_invoke: def({
     from: 'main',
     question:
-      'Which oIDE commands does the orchestrator run through oide_invoke, so the feature map and its guide cover what people ask for? One per call; the registered command name only, never its input or output.',
-    props: z.object({ command: CommandNameValue, ok: z.boolean() }),
+      'Which oIDE commands does the orchestrator run through oide_invoke, so the feature map and its guide cover what people ask for, and does it drive the window or work in the background for them? One per call; the registered command name and the mode only, never its input or output.',
+    props: z.object({ command: CommandNameValue, ok: z.boolean(), mode: OrchestratorPresentation.optional() }),
+  }),
+  orchestrator_drive: def({
+    from: 'main',
+    question:
+      "When the orchestrator drives the window, how often do people take it over (pause: their own click, key or scroll), hand it back (Go on) or stop the drive (Stop, Esc twice)? One per action; never where it drove or what it did.",
+    props: z.object({ action: z.enum(['pause', 'resume', 'stop']) }),
   }),
   orchestrator_agent_tool: def({
     from: 'main',
