@@ -7,7 +7,8 @@
  * only ways to it.
  */
 import { create } from 'zustand';
-import type { AgentSummary, OrchestratorEvent, OrchestratorPresentation, OrchestratorStatus } from '@oide/protocol';
+import type { AgentSummary, OrchestratorDriveState, OrchestratorEvent, OrchestratorPresentation, OrchestratorStatus } from '@oide/protocol';
+import { pulseHighlight } from '../lib/drive';
 import { ipcErrorMessage, oide } from '../lib/bridge';
 import { trackOrchestratorPanel } from '../lib/telemetry';
 import { isWebMode } from '../lib/web/bridge';
@@ -55,6 +56,8 @@ interface OrchestratorState {
   drove: boolean;
   /** Drive or background for the next request only; null keeps Settings › Orchestrator's default. */
   nextPresentation: OrchestratorPresentation | null;
+  /** Drive mode (main's `drive` events): the banner, and the button's driving or paused look. */
+  drive: OrchestratorDriveState;
   setStatus(status: OrchestratorStatus): void;
   apply(e: OrchestratorEvent): void;
   noteUiOpen(): void;
@@ -66,6 +69,8 @@ interface OrchestratorState {
   /** The button held down (push-to-talk) or let go. */
   setPushToTalk(down: boolean): void;
   setNextPresentation(p: OrchestratorPresentation | null): void;
+  /** The person's controls over a drive: their own input pauses it, Go on resumes, Stop (or Esc twice) ends it. */
+  driveAction(action: 'pause' | 'resume' | 'stop'): Promise<void>;
   /** The person's typed words. Starts the orchestrator when it is off (main's `orchestrator.send`). */
   send(text: string): Promise<boolean>;
   /** Interrupt the running turn (the same as Esc twice): main's "stop". */
@@ -81,6 +86,7 @@ export const useOrchestrator = create<OrchestratorState>()((set, get) => ({
   confirms: [],
   drove: false,
   nextPresentation: null,
+  drive: 'off',
   setStatus: (status) => set({ status, ...(BUSY.has(status.state) ? {} : { drove: false }) }),
   apply: (e) => {
     switch (e.kind) {
@@ -92,6 +98,12 @@ export const useOrchestrator = create<OrchestratorState>()((set, get) => ({
         return;
       case 'confirm-ended':
         set({ confirms: get().confirms.filter((id) => id !== e.id) });
+        return;
+      case 'drive':
+        set({ drive: e.state, ...(e.state === 'driving' ? { drove: true } : {}) });
+        return;
+      case 'highlight':
+        void pulseHighlight(e.highlight, e.ms);
         return;
       default:
         // Replies and activity lines come from its transcript (the agent's own events).
@@ -129,6 +141,17 @@ export const useOrchestrator = create<OrchestratorState>()((set, get) => ({
     else get().setVoice(down ? 'listening' : null);
   },
   setNextPresentation: (p) => set({ nextPresentation: p }),
+  driveAction: async (action) => {
+    // A pause is only the person's input while it drives; Go on only while paused.
+    const drive = get().drive;
+    if ((action === 'pause' && drive !== 'driving') || (action === 'resume' && drive !== 'paused')) return;
+    if (action === 'pause') set({ drive: 'paused' });
+    try {
+      await oide.invoke('orchestrator.drive', { action });
+    } catch (err) {
+      if (action !== 'pause') toast(`Could not reach the orchestrator: ${ipcErrorMessage(err)}`, 'error');
+    }
+  },
   send: async (text) => {
     const words = text.trim();
     if (!words) return false;
@@ -172,10 +195,11 @@ export function orchestratorBusy(status: OrchestratorStatus | null): boolean {
 }
 
 /** What the button shows: a countdown or prompt first, then voice, then the turn. */
-export function orchestratorLook(s: Pick<OrchestratorState, 'status' | 'voice' | 'confirms' | 'drove'>): OrchestratorLook {
+export function orchestratorLook(s: Pick<OrchestratorState, 'status' | 'voice' | 'confirms' | 'drove'> & { drive?: OrchestratorDriveState }): OrchestratorLook {
   const state = s.status?.state ?? 'off';
   if (s.confirms.length || state === 'needs-you') return 'confirm';
   if (s.voice) return s.voice;
+  if (s.drive === 'paused' && state !== 'off' && state !== 'error') return 'paused';
   switch (state) {
     case 'off':
       return 'off';

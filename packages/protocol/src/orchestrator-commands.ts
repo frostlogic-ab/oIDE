@@ -63,18 +63,23 @@ export const ORCHESTRATOR_LEFT_OUT: Readonly<Record<string, string>> = {
 };
 
 /**
- * Native pickers the orchestrator cannot answer through a command. In drive mode they run anyway: the window comes
- * forward and the person picks (the orchestrator first says what to pick); in background mode they stay left out.
+ * Native pickers the orchestrator cannot answer through a command. In drive mode they run anyway, each only after the
+ * person's countdown (its line, below): the window comes forward and the person picks (the orchestrator first says
+ * what to pick); in background mode they stay left out. Never the CLI picker (a picked CLI skips its own confirmation)
+ * nor message attachments (their contents go to the agent).
  */
-export const DRIVE_DIALOG_COMMANDS: ReadonlySet<string> = new Set([
-  'dialog.pickFolder',
-  'dialog.pickFile',
-  'dialog.pickFiles',
-  'dialog.pickArtifactFiles',
-  'dialog.pickCli',
-  'projects.open',
-  'extensions.addFromFolder',
-]);
+export const DRIVE_DIALOG_COMMANDS: Readonly<Record<string, string>> = {
+  'dialog.pickFolder': 'Open a folder picker for you',
+  'dialog.pickFile': 'Open a file picker for you',
+  'dialog.pickArtifactFiles': 'Open a file picker for you (new artifact from files)',
+  'projects.open': 'Open a folder picker for you (open a project)',
+  'extensions.addFromFolder': 'Open a folder picker for you (add an extension)',
+};
+
+/** The countdown line of a native picker the orchestrator opens in drive mode, or undefined when it is not one. */
+export function driveDialogLabel(command: string): string | undefined {
+  return Object.hasOwn(DRIVE_DIALOG_COMMANDS, command) ? DRIVE_DIALOG_COMMANDS[command] : undefined;
+}
 
 /**
  * Commands left out only for some input: the call that just opens a native picker (no path given). With a path they
@@ -96,7 +101,7 @@ export const ORCHESTRATOR_LEFT_OUT_WHEN: Readonly<Record<string, { when: (input:
  * the call is in drive mode, where a native picker (`DRIVE_DIALOG_COMMANDS`) is shown to the person instead.
  */
 export function orchestratorLeftOut(command: string, input?: unknown, drive = false): string | undefined {
-  if (drive && DRIVE_DIALOG_COMMANDS.has(command)) return undefined;
+  if (drive && driveDialogLabel(command)) return undefined;
   if (Object.hasOwn(ORCHESTRATOR_LEFT_OUT, command)) return ORCHESTRATOR_LEFT_OUT[command];
   const rule = Object.hasOwn(ORCHESTRATOR_LEFT_OUT_WHEN, command) ? ORCHESTRATOR_LEFT_OUT_WHEN[command] : undefined;
   if (!rule || input === undefined) return undefined;

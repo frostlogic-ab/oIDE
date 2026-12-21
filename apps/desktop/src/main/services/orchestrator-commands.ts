@@ -2,7 +2,7 @@ import type { ArtifactContext, OrchestratorCommandsBackend } from '@oide/mcp-ser
 import {
   Commands,
   confirmationFor,
-  DRIVE_DIALOG_COMMANDS,
+  driveDialogLabel,
   driveHighlightAfter,
   drivePlanFor,
   isReadCommand,
@@ -100,9 +100,12 @@ export class OrchestratorCommandsService implements OrchestratorCommandsBackend 
     if (leftOutHere) return this.refused(command, leftOutHere);
     // Drive mode: the window goes where the person would run it (and a pause refuses it) before any countdown.
     const plan = drive ? drivePlanFor(command, parsed.data) : undefined;
-    const paused = drive && DRIVE_DIALOG_COMMANDS.has(command) ? this.d.drive?.dialog() : await this.d.drive?.before(mode, plan?.route, { read: isReadCommand(command) });
+    // Only a call that would just open a picker (`projects.open` with a path is an ordinary command).
+    const picker = drive && orchestratorLeftOut(command, parsed.data ?? {}) ? driveDialogLabel(command) : undefined;
+    const paused = picker ? this.d.drive?.dialog() : await this.d.drive?.before(mode, plan?.route, { read: isReadCommand(command) });
     if (paused) return this.done(command, { ok: false, error: { ...paused } });
-    const label = confirmationFor(command, parsed.data);
+    // A native picker in drive mode opens only after the person's countdown: the orchestrator chose to show it.
+    const label = picker ?? confirmationFor(command, parsed.data);
     if (label) {
       const result = await this.d.confirm(label, signal);
       if (result !== 'allowed') return this.done(command, { ok: false, error: { ...COUNTDOWN_REFUSALS[result] } });

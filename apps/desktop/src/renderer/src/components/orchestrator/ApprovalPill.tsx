@@ -74,6 +74,7 @@ export function ApprovalPill({ label, seconds, onCancel, onNow, now = Date.now }
     <div
       role="group"
       aria-label={`Confirm: ${label}`}
+      data-orchestrator-ui=""
       // Near the orchestrator's top bar button (right of the header), left of its panel while that is open or pinned.
       style={{ right: PILL_RIGHT[panel] }}
       className="fixed top-[52px] z-50 flex items-center gap-3 max-w-[min(640px,calc(100vw-32px))] rounded-[10px] border border-warn bg-card pl-2 pr-2 py-1.5 shadow-lg text-[13px] text-ink"
