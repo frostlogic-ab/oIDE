@@ -52,7 +52,7 @@ export function resolveBinary(bin, env = process.env, platform = process.platfor
   const exts = path.extname(bin) ? [''] : (env['PATHEXT'] ?? '.COM;.EXE;.BAT;.CMD').split(';').filter(Boolean);
   for (const dir of (env['PATH'] ?? env['Path'] ?? '').split(';').filter(Boolean)) {
     for (const e of exts) {
-      const file = path.win32.join(dir, bin + e.toLowerCase());
+      const file = path.join(dir, bin + e.toLowerCase());
       if (statSync(file, { throwIfNoEntry: false })?.isFile()) return file;
     }
   }

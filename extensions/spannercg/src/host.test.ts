@@ -136,7 +136,7 @@ describe('spannercg setup command line', () => {
   it('finds a Windows shim on PATH by PATHEXT, and leaves paths alone', () => {
     const bin = tmp('path');
     writeFileSync(path.join(bin, 'spannercg.cmd'), '@echo off\r\n');
-    expect(resolveBinary('spannercg', { PATH: bin, PATHEXT: '.COM;.EXE;.CMD' }, 'win32')).toBe(path.win32.join(bin, 'spannercg.cmd'));
+    expect(resolveBinary('spannercg', { PATH: bin, PATHEXT: '.COM;.EXE;.CMD' }, 'win32')).toBe(path.join(bin, 'spannercg.cmd'));
     expect(resolveBinary('spannercg', { PATH: '' }, 'win32')).toBe('spannercg');
     expect(resolveBinary('spannercg', { PATH: bin }, 'linux')).toBe('spannercg');
     expect(resolveBinary('/opt/spannercg', { PATH: bin }, 'win32')).toBe('/opt/spannercg');
