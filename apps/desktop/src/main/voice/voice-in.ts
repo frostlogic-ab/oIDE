@@ -489,7 +489,10 @@ export class VoiceInService {
     return wake.matched ? wake.rest : clean;
   }
 
-  /** Decode in order, always as English: a guessed language turns noisy English into another one. `optional` decodes (partials, wake checks) are skipped when one is already running. */
+  /**
+   * Decode in order, always as English: a guessed language turns noisy English into another one. `optional` decodes
+   * (partials, wake checks) are skipped when one is already running.
+   */
   private decode(s: Session, audio: Float32Array, optional: boolean): Promise<string> {
     if (optional && (this.busy || s.waitingForModel)) return Promise.resolve('');
     const run = async () => {
