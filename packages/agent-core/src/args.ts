@@ -1,6 +1,6 @@
 import { existsSync, lstatSync, realpathSync, statSync } from 'node:fs';
 import { delimiter, isAbsolute, posix, relative, resolve, win32 } from 'node:path';
-import { DEFAULT_ORCHESTRATOR_SETTINGS, ORCHESTRATOR_LOOKUP_AGENT, GATES_TECHNIQUE_ID, GATES_TECHNIQUE_TEXT, isValidPermissionRule, orchestratorContract, RESEARCH_HANDOFF_TOOL, VIDEO_EXPORT_FINISH_TOOL, VIDEO_EXPORT_PATHS } from '@oide/protocol';
+import { DEFAULT_ORCHESTRATOR_SETTINGS, ORCHESTRATOR_LOOKUP_AGENT, type OrchestratorSubagents, GATES_TECHNIQUE_ID, GATES_TECHNIQUE_TEXT, isValidPermissionRule, orchestratorContract, RESEARCH_HANDOFF_TOOL, VIDEO_EXPORT_FINISH_TOOL, VIDEO_EXPORT_PATHS } from '@oide/protocol';
 import type { AgentProvider, AgentSpec, CliInfo, CustomModel, Effort, MessageAttachment, ModelSlot, ModelStrategy, PermissionMode, Settings, SubagentTier, Technique } from '@oide/protocol';
 import { describeContext, textMessage, type ArtifactResolver, type DesignRulesRef, type StreamJsonUserMessage } from './messages.js';
 
@@ -1342,11 +1342,11 @@ export function askRuleCovers(rule: string, toolName: string, input: unknown): b
 /**
  * The orchestrator's system prompt (ADR 0059): `orchestratorContract` with the way of working and the countdown
  * length from Settings › Orchestrator, read at every launch. It is the whole of its instructions: no techniques.
+ * `subagents`: what the launch really gives it: Claude Code's `oide-lookup` only when `--agents` went out, agy's
+ * `invoke_subagent`, none on Codex.
  */
-export function orchestratorPrompt(settings: Pick<Settings, 'orchestrator'>): string {
+export function orchestratorPrompt(settings: Pick<Settings, 'orchestrator'>, subagents: OrchestratorSubagents): string {
   const o = settings.orchestrator ?? DEFAULT_ORCHESTRATOR_SETTINGS;
-  // Subagents where its CLI has them: Claude Code's Agent tool (with its lookup preset), agy's invoke_subagent; Codex none.
-  const subagents = o.provider === 'claude' ? 'claude' : o.provider === 'antigravity' ? 'antigravity' : 'none';
   return orchestratorContract({ presentation: o.presentation, confirmSeconds: o.confirmSeconds, subagents });
 }
 
@@ -1441,7 +1441,7 @@ export function buildLaunch(spec: AgentSpec, ctx: LaunchContext): LaunchPlan {
   const systemParts = reviewer
     ? [reviewerContract({ agentName, agentId: ctx.agentId, cwd: ctx.cwd, ...(ctx.branch ? { branch: ctx.branch } : {}), builderId: spec.reviewOf! })]
     : orchestrator
-      ? [orchestratorPrompt(settings)]
+      ? [orchestratorPrompt(settings, agentsFlag ? 'claude' : 'none')]
       : planner
       ? [boardPlanContract({ agentName, agentId: ctx.agentId, cwd: ctx.cwd, artifactId: spec.artifactId!, ...(ctx.projectPath ? { projectPath: ctx.projectPath } : {}) })]
       : triage

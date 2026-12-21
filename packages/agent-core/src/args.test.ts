@@ -1353,5 +1353,9 @@ describe('orchestrator launch: its lookup subagent (wiki orchestrator.md › A d
     const p = buildLaunch(orchSpec(), orchCtx({ cli: CliInfo.parse({ ...cli, features: { ...cli.features, agents: false } }) }));
     expect(p.args).not.toContain('--agents');
     expect(p.warnings.join('\n')).toContain("the orchestrator's subagents are not available");
+    // Its contract does not name a subagent the CLI was not given.
+    const prompt = flagValue(p.args, '--append-system-prompt')!;
+    expect(prompt).not.toContain('oide-lookup');
+    expect(prompt).toContain('You have no subagents');
   });
 });

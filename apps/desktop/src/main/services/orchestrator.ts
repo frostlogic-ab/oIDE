@@ -69,6 +69,8 @@ export interface OrchestratorSupervisor {
   send(agentId: string, msg: UserMessage): void;
   /** Mid-turn to a running agent, else held until its next message; never wakes it (`now` or `held`). */
   sendOrHold(agentId: string, msg: UserMessage): 'now' | 'held';
+  /** Drop held notes (`sendOrHold`) `match` picks before they are delivered: the nudge once nothing waits. */
+  dropHeld?(agentId: string, match: (msg: UserMessage) => boolean): number;
   stop(agentId: string): Promise<void>;
   pause(agentId: string): Promise<void>;
   resume(agentId: string): Promise<void>;
@@ -182,6 +184,7 @@ export class OrchestratorService {
     this.turnOver = false;
     this.clearRestart();
     this.clearNudge();
+    if (this.agentId) this.dropNudge(this.agentId);
     this.d.confirmations?.cancelAll();
     const a = this.current();
     if (a && !ENDED.has(a.status)) await this.d.supervisor.stop(a.id);
@@ -204,7 +207,8 @@ export class OrchestratorService {
     if (this.d.confirmations && heardWhileCounting(this.d.confirmations, words)) return;
     const a = this.current();
     if (a && this.on && interrupting) {
-      if (this.working(a)) await this.interrupt(a.id);
+      // Also when only its background subagents run (its turn is over): "stop" ends them too.
+      if (BUSY.has(a.status)) await this.interrupt(a.id);
       return;
     }
     this.d.drive?.newRequest();
@@ -229,7 +233,8 @@ export class OrchestratorService {
     this.d.voice?.stop(by);
     const a = this.current();
     // Esc twice reaches both voice out and drive mode's banner: one interrupt, not two pause/resume pairs at once.
-    if (a && this.on && this.working(a)) {
+    // Also when only its background subagents run: they end with it.
+    if (a && this.on && BUSY.has(a.status)) {
       this.interrupting ??= this.interrupt(a.id).finally(() => (this.interrupting = undefined));
       await this.interrupting;
     }
@@ -470,6 +475,12 @@ export class OrchestratorService {
     }
   }
 
+  /** Drop a nudge the supervisor still holds (behind an open prompt): the words it was about are gone or went out. */
+  private dropNudge(agentId: string): void {
+    if (!this.nudged) return;
+    this.d.supervisor.dropHeld?.(agentId, (m) => m.kind === 'oide-notice' && m.notice === 'waiting');
+  }
+
   private clearNudge(): void {
     if (this.nudgeTimer) clearTimeout(this.nudgeTimer);
     this.nudgeTimer = undefined;
@@ -481,6 +492,8 @@ export class OrchestratorService {
     const a = this.current();
     if (!a || this.working(a) || ENDED.has(a.status) || a.status === 'paused') return;
     const batch = this.pending.splice(0);
+    // The words go out now: a nudge still held behind a prompt (the turn ended without it) no longer applies.
+    this.dropNudge(a.id);
     const text = [...(this.restartNote ? [ORCHESTRATOR_RESTART_NOTE] : []), ...batch.map((p) => p.text)].join('\n\n');
     this.restartNote = false;
     this.turn = { source: batch[batch.length - 1]!.source, tools: 0 };
@@ -508,6 +521,8 @@ export class OrchestratorService {
     this.pending = [];
     this.turn = undefined;
     this.clearNudge();
+    // Nothing waits any more: a nudge held behind a prompt must not reach it with the next message.
+    this.dropNudge(agentId);
     // What it says before the interrupt lands is not spoken.
     this.speakTurn = false;
     this.lastReply = '';

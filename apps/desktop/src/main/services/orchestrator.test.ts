@@ -323,6 +323,23 @@ describe('OrchestratorService: the nudge when the person waits (wiki orchestrato
     expect(h.tracked.find(([name, p]) => name === 'orchestrator_turn' && p.nudged)?.[1]).toEqual({ source: 'voice', tools: '1', waited: true, nudged: true });
   });
 
+  it('"stop" after a nudge held behind a prompt drops the nudge: the next message does not carry it', async () => {
+    const h = await harness({ nudgeMs: 200 });
+    await h.svc.send('[fake-scenario:permission] Run the tests.', 'voice');
+    const orch = h.orchestrators()[0]!;
+    await h.statusOf(orch.id, 'needs-permission');
+    await h.svc.send('Also research sync engines.', 'voice');
+    // Nudged, and held behind the open prompt.
+    await new Promise((r) => setTimeout(r, 600));
+    await h.svc.send('stop', 'voice');
+    await h.idle();
+    expect(h.svc.status().waiting).toBeUndefined();
+    await h.svc.send('Hello again.', 'text');
+    await waitFor(() => h.pushed.some((e) => e.kind === 'reply' && e.text.includes('You said: Hello again.')), 'the next reply');
+    await h.idle();
+    expect(nudges(h, orch.id)).toEqual([]);
+  });
+
   it('a short turn gets none: its words go out when it ends', async () => {
     const h = await harness({ nudgeMs: 10_000 });
     await h.svc.send('[fake-scenario:permission] Run the tests.', 'voice');
@@ -355,6 +372,7 @@ describe('OrchestratorService on the recorded background subagent run', () => {
     const reducer = new AgentReducer(createSummary({ id: 'o1', projectId: 'p1', title: 'Orchestrator', mode: 'default', model: 'sonnet', kind: 'orchestrator', status: 'has-question', now: 1 }));
     const sent: UserMessage[] = [];
     const held: UserMessage[] = [];
+    const paused: string[] = [];
     const pushed: OrchestratorEvent[] = [];
     let seq = 1_000;
     const summary = () => reducer.summary;
@@ -370,7 +388,7 @@ describe('OrchestratorService on the recorded background subagent run', () => {
         },
         sendOrHold: (_id, msg) => (held.push(msg), 'held'),
         stop: async () => undefined,
-        pause: async () => undefined,
+        pause: async (id) => void paused.push(id),
         resume: async () => undefined,
       },
       spawn: async () => {
@@ -387,7 +405,7 @@ describe('OrchestratorService on the recorded background subagent run', () => {
       svc.onEvent(e);
       if (r.changed) svc.onSummary(summary());
     }
-    return { svc, reducer, sent, held, pushed, feed };
+    return { svc, reducer, sent, held, pushed, paused, feed };
   }
 
   it('the recording: turn ends with the subagent still running; the next message is answered; then its report wakes the lead', () => {
@@ -430,6 +448,17 @@ describe('OrchestratorService on the recorded background subagent run', () => {
     expect(replies.at(-1)).toMatch(/^The notes lookup finished/);
     // Nothing was held, so no nudge.
     expect(r.held).toEqual([]);
+  });
+
+  it('"stop" while only the background subagent runs still ends it (the turn is interrupted, its subagent with it)', async () => {
+    const r = replay();
+    await r.svc.start();
+    await r.svc.send('Read the notes in the background.', 'text');
+    for (const e of events.slice(0, results[0]! + 1)) r.feed(e);
+    expect(r.svc.status().state).toBe('idle');
+    await r.svc.send('stop', 'text');
+    expect(r.paused).toEqual(['o1']);
+    expect(r.sent).toHaveLength(1);
   });
 });
 
