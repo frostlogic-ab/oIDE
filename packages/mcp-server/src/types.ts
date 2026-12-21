@@ -1,4 +1,4 @@
-import type { AgentArtifactFileInput, ArtifactFile, ArtifactFileContent, ArtifactKind, ArtifactMeta, ArtifactUse, BoardOp, BoardOpResult, CheckResult, FileDiff, KanbanBoard, PermissionRequest, ProposeCardInput, ProposedBy, ReviewEvidence, ReviewVerdictInput, TriageCardInput, UiOpenInput, UiOpenResult, VideoExportFinish, ListedPrompt, ResearchDocType, ResearchHandoffTo, PromptAnswerInput, PromptAnswerOutcome, CommandListing, IpcResult, OideCommandsInput, OideInvokeInput, OrchestratorPresentation, SayInput, BoardTriageScope } from '@oide/protocol';
+import type { AgentArtifactFileInput, ArtifactFile, ArtifactFileContent, ArtifactKind, ArtifactMeta, ArtifactUse, BoardOp, BoardOpResult, CheckResult, FileDiff, KanbanBoard, PermissionRequest, ProposeCardInput, ProposedBy, ReviewEvidence, ReviewVerdictInput, TriageCardInput, UiOpenInput, UiOpenResult, VideoExportFinish, ListedPrompt, ResearchDocType, ResearchHandoffTo, PromptAnswerInput, PromptAnswerOutcome, CommandListing, IpcResult, OideCommandsInput, OideInvokeInput, OrchestratorPresentation, SayInput, BoardTriageScope, OideGuideInput, ProjectStatusAnswer, ProjectStatusInput } from '@oide/protocol';
 
 /**
  * Types shared with @oide/agent-core. They are declared here structurally (no dependency on
@@ -504,6 +504,20 @@ export interface OrchestratorCommandsBackend {
   invoke(ctx: ArtifactContext, input: OideInvokeInput, signal?: AbortSignal): Promise<IpcResult<unknown>>;
 }
 
+/**
+ * Implemented in main (`services/orchestrator-guide.ts`): the orchestrator's knowledge (ADR 0059). `oide_guide` reads the
+ * bundled feature map and user guide; `project_status` reads one project's live state through the window's own
+ * commands. Only the orchestrator is offered the tools; main checks it again.
+ */
+export interface OrchestratorGuideBackend {
+  /** True for a live agent with `AgentSpec.kind: 'orchestrator'`: only then are the tools offered and run. */
+  isOrchestrator(agentId: string): boolean;
+  /** The feature index, one feature file, or the sections matching a search. */
+  guide(ctx: ArtifactContext, input: OideGuideInput): unknown;
+  /** The projects open in oIDE and one project's live state. */
+  projectStatus(ctx: ArtifactContext, input: ProjectStatusInput): Promise<ProjectStatusAnswer>;
+}
+
 export interface OideMcpServerOptions {
   /** `<app-data>`; mcp.json files go to `<app-data>/agents/<id>/mcp.json`. */
   appDataDir: string;
@@ -525,6 +539,8 @@ export interface OideMcpServerOptions {
   orchestratorAgents?: OrchestratorAgentsBackend;
   /** Parity with the person (ADR 0059): `oide_commands` and `oide_invoke`; orchestrator only. */
   orchestratorCommands?: OrchestratorCommandsBackend;
+  /** The orchestrator's knowledge (ADR 0059): `oide_guide` and `project_status`; orchestrator only. */
+  orchestratorGuide?: OrchestratorGuideBackend;
   /** The orchestrator (ADR 0059): `ui_open`, offered only to the orchestrator agent. */
   orchestrator?: OrchestratorBackend;
   onArtifactUse?: (use: ArtifactUse) => void;

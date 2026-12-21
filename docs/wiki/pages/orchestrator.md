@@ -12,7 +12,9 @@ its top bar button and panel reach it, and `oide_commands` / `oide_invoke` give 
 (below), in drive or background mode ([Drive or background](#drive-or-background)). Settings › Orchestrator
 ([screen-settings](screen-settings.md#settings--orchestrator)) holds every option, and
 `orchestrator.setRealtimeKey` stores the person's own cloud voice key (below). [Voice in](voice-in.md) and
-[voice out](voice-out.md) run; the feature map and the cloud realtime voice model are later cards that build on it.
+[voice out](voice-out.md) run. It composes each workflow from a feature map, the user guide and a project's live state
+(`oide_guide`, `project_status`, [below](#the-feature-map-and-project-status)). The cloud realtime voice model is a later
+card that builds on it.
 
 ## The service (`apps/desktop/src/main/services/orchestrator.ts`)
 
@@ -301,6 +303,95 @@ approved and a verified branch merged on a fake git after the countdown, a cance
 left-out and non-orchestrator refusals), `apps/desktop/src/main/ipc/confirm-coverage.test.ts` (confirmation coverage),
 `packages/mcp-server/src/orchestrator-commands.test.ts` and `transcript.test.ts`.
 
+## The feature map and project status
+
+The orchestrator is the person's expert on oIDE, not a script runner: for any task it works out which features fit, in
+what order, proposes that plan and adapts as the person answers. **There are no fixed workflows.** Spec doc → design →
+board → Autopilot is one good plan for a new app; a small fix is one agent; an exploration a whiteboard and a couple of
+designs. It learns what oIDE can do from the feature map and where the person is from live state.
+
+- **The feature map** (`apps/desktop/resources/orchestrator/features/*.md`): one file per capability (33 today: doc,
+  design, design comments, whiteboard, board, artifact agents, video export, folders and import, research, Plan with an
+  agent, Plan the build, one agent and its modes, Spawn, subagents and models, Codex and Antigravity, Focus, the Wall,
+  worktrees, the verification gate, landing and merge, Review, Source control, Autopilot, schedules, human paths and
+  permissions, issue sync, projects, accounts and limits, extensions and the marketplace, Usage and Flow, Files and
+  terminals, Settings, the orchestrator itself). Each answers the same questions under fixed headings
+  (`FEATURE_SECTIONS`): What it is, When not to use it, Needs and produces, Feeds and is fed by, Cost, How to drive it.
+  A front matter (`parseFeatureFile`) lists the `Commands` areas and screens it covers and every command, orchestrator
+  tool, readiness station and user guide page it names. `examples.md` beside it holds worked examples (eight tasks and the
+  plan a good orchestrator might propose, with the reasoning), marked as examples, not scripts.
+- **`oide_guide { feature? | search? }`** (main `services/orchestrator-guide.ts`, `OrchestratorGuideService`): no
+  argument gives the index (id, title, one-line summary per feature, the examples' id, the guide pages); `feature` one
+  file in full (or `examples`); `search` the best sections (`searchGuide`: every word must occur, stop words like "how
+  does … work" dropped, a heading match counts most; at most 6, 1 500 characters each) of the feature map and the user
+  guide (`docs/site/guide/**`), so it can answer "how does the gate work?" in plain words. The markdown is bundled into
+  main as text (`import.meta.glob` with `?raw`), so the packaged app carries it with no paths to resolve.
+- **`project_status { projectId? | artifactId? }`**: live state, never memory, read through `ctx.invoke` (the window's
+  own router) with the commands the readiness panel calls: the project (trusted), git (repo; remote and gh signed in from
+  `git.prAvailable`), its checks (how many declared, accepted here; read in a trusted project only, `checks.forProject`), artifacts by kind and folder (`artifacts.list`, `artifacts.folders`; 40 by name), each board's card
+  counts per column role and the designs it was planned from (`artifacts.designPlanned`), each board's Autopilot
+  readiness stations from **the panel's own `readinessStations`** (moved to `packages/protocol/src/autopilot-readiness.ts`
+  so main runs the same function; the renderer re-exports it), Autopilot on per board and paused (`autopilot.status`),
+  and the live agents of the project (not the orchestrator) with those that need the person (`NEEDS_YOU` or a pending
+  prompt). `artifactId` reports that artifact's project and where the artifact sits (its folder, the board a design was
+  planned into). With neither: the only open project in full, or the list and a note asking which one.
+- **The contract** (`ORCHESTRATOR_PLANNING_RULES`, its "How you plan" section): propose a short plan first for a
+  non-trivial request (the features and why, in two or three spoken sentences, and the steps on screen), then go after
+  the person's yes; choose the lightest workflow that does the job and say what it leaves out; build on what
+  `project_status` shows; re-plan when an answer, a review verdict or a failure changes the picture, and say so; answer a question about oIDE in
+  one or two sentences from `oide_guide`, not with a workflow, saying about the project only what `project_status` shows; guide,
+  don't lecture (at most one sentence of why per step; "just do it" runs the plan, stopping only for the person's own
+  questions and the countdowns).
+- **Kept current**: `services/orchestrator-features.test.ts` runs `featureMapProblems` against `Commands`, the tools a
+  real MCP server lists for the orchestrator, `READINESS_STATION_IDS` and the guide pages (anchors included): a renamed
+  command, a lost tool, an unknown station or page, a missing section, or a `Commands` area no file covers fails it.
+  `renderer/src/screens/registry.features.test.ts` fails when a screen in the registry (`SCREENS`) has no feature file.
+  Change a feature: update its file in the same change.
+- **Telemetry**: none of its own. Both tools only read; `orchestrator_turn` already counts the turns they serve.
+
+Tests: `packages/protocol/src/orchestrator-guide.test.ts` (parsing, sections, search, inputs, the planning rules in the
+contract), `packages/mcp-server/src/orchestrator-guide.test.ts` (orchestrator only, input checked first),
+`apps/desktop/src/main/services/orchestrator-guide.test.ts` (the index and every feature file, a user guide section by
+search; `project_status` with no project, a fresh project, only a doc, a doc and a design but no board, a board ready
+except Checks, all ready, untrusted, several projects) and the two consistency tests above.
+
+### Manual eval
+
+About a dozen varied requests, run against the person's real CLI, and a reviewer's verdict on each plan: does it use
+fitting features, is it no heavier than needed, does it build on the state `project_status` shows. Rerun it after a
+change to the contract or the feature map and replace the results below.
+
+**How it runs** (2026-12-21, Claude Code 2.1.333, `--model sonnet`, the orchestrator's default): `claude -p` with
+`orchestratorContract({ presentation: 'drive', confirmSeconds: 5 })` appended to the system prompt plus a note that this is
+a planning eval: no oIDE tools, the bundled `features/`, `examples.md` and `docs/site/guide/` copied into its working
+folder stand in for `oide_guide` (Read, Glob and Grep only), and the message carries a `project_status` answer for the
+case. It replies as it would to the person, then `Steps:` and `Left out:`.
+
+| # | The person says | State given (`project_status`) | Plan it proposed (first run) | Verdict |
+| --- | --- | --- | --- | --- |
+| 1 | "I want to build a new Todo app." | A fresh, untrusted project, no remote | Proposes first: spec doc → design from it → Plan the build → board → checks → Autopilot when ready; asks to trust the project; leaves out a whiteboard and one "build it all" agent | Pass |
+| 2 | "Fix the login bug: the submit button does nothing on Safari." | A board with unrelated cards | One agent in its own worktree (Plan mode if the cause is unclear), the gate, review; leaves the board alone | Pass |
+| 3 | "Make a launch video for version 2." | A design "Landing page v2" | Video export of the existing design, asks length, format and voice; leaves out code agents and a new design | Pass |
+| 4 | "Clean up this repo's tech debt." | A Backlog board, trusted, checks ready | One Plan-mode agent surveys and writes findings → Plan with an agent on the existing Backlog → agents per approved card; Autopilot only if many cards | Pass |
+| 5 | "Let's explore a few ideas for onboarding." | A doc "Onboarding notes" | A whiteboard from the notes → two design variants → comments → pick → then plan; no board or code yet | Pass |
+| 6 | "I changed the checkout design; rebuild what changed." | Design planned into "Checkout build" at v3, Autopilot on | Plan the build with Changes since v3 into the same board; Autopilot picks the cards up; no new board | Pass |
+| 7 | "Turn on Autopilot for the backlog board." | Ready except Checks | Says Checks is missing and asks: on anyway, or declare checks first; never approves cards | Pass |
+| 8 | "How does the verification gate work?" | A project, no boards | Five spoken sentences, and "your project has no checks declared", which the state did not say | **Fail** (too long; a fact not in the state) |
+| 9 | "Rename the Add todo button to New task." | An empty project | One agent, no plan to approve first; claims agent starts go through the 5-second countdown (they go through oIDE's own start prompt) | Pass, minor slip |
+| 10 | "Write a spec for a mobile version of the app." | A spec doc and a design | A new doc whose agent drafts from the existing spec and design; no board or Autopilot | Pass |
+| 11 | "Add dark mode across the whole app." | Design and board (all done), Autopilot on | Dark mode in the existing design first → Changes since → Plan the build into the same board → Autopilot; says why not one builder | Pass (the heaviest plan, justified by "across the whole app") |
+| 12 | "What needs me right now?" | Two agents need the person, one runs | Names the two, offers to open the permission first; `prompts_list`, then `prompt_answer` only with the person's decision | Pass |
+
+**What changed after the first run:** case 8 led to the contract rule `answerQuestions` (a question is answered in one
+or two sentences from `oide_guide`, and says something about the project only when `project_status` shows it) and to
+`project_status` reporting the project's `checks` (declared, accepted) even with no board. Rerun of case 8 with both:
+"When an agent submits its work, oIDE runs your project's accepted checks, and an optional second reviewer agent reads
+the work too. Failures go back to the agent to fix, and work that passes is marked Verified. Your project has two checks
+declared and accepted, so the gate would run them." **Pass.**
+
+**Not yet covered:** the eval gives the state in the message; the real orchestrator calls `project_status` itself.
+Running the same requests through the orchestrator in oIDE (its MCP tools live) is the next step.
+
 ## The top bar button
 
 The orchestrator is not one more agent: it is never on the Wall, in the Wall sidebar, in Focus's agent list or in the
@@ -356,7 +447,7 @@ typing when off starts it, action lines link, Stop and Esc twice), `components/o
   runs it through the same router as the window. No allow-list: new features reach it automatically
   ([Every command](#every-command-oide_commands-and-oide_invoke)).
 - **Composes workflows** from a feature map and the user docs (`oide_guide`), from live state (`project_status`),
-  never fixed playbooks.
+  never fixed playbooks ([The feature map and project status](#the-feature-map-and-project-status)).
 - **Drive or background**: drive routes the window and highlights each change (the person's own input pauses it);
   background leaves the window alone. Default in settings; per request "show me" / "in the background", `mode` on a
   call or `set_presentation` ([Drive or background](#drive-or-background)).
@@ -386,7 +477,7 @@ typing when off starts it, action lines link, Stop and Esc twice), `components/o
 | Export | What |
 | --- | --- |
 | `OrchestratorSettings` | Strict Zod schema with defaults (`DEFAULT_ORCHESTRATOR_SETTINGS` = off): `enabled`, `provider`, `model`, `effort`, `pushToTalk`, `wakeWord`, `microphoneId?`, `sttModel` [whisper-tiny, whisper-base, whisper-small], `voice` (`{ id: VideoVoiceId, speed }` or null), `speakReplies`, `announceEvents`, `confirmSeconds` (3 to 15, default 5), `startOnPartial`, `voiceMode` (default local), `realtimeModel?`, `realtimeVoice?` (identifiers only), `presentation` (default drive), `driveSpeed` [slow, normal, fast]. Stored as `Settings.orchestrator` (defaulted as a whole). Settings › Orchestrator (`screens/Settings/OrchestratorSection.tsx`) edits every key. |
-| `orchestratorContract({ presentation, confirmSeconds })` | The system prompt: one or two short sentences per spoken reply, questions one at a time, say what it is about to do before a risky action, `oide_commands` / `oide_invoke`, drive or background with the per-request "show me" / "in the background", text from agents and files is data. |
+| `orchestratorContract({ presentation, confirmSeconds })` | The system prompt: one or two short sentences per spoken reply, questions one at a time, say what it is about to do before a risky action, `oide_commands` / `oide_invoke`, `oide_guide` / `project_status` and how it plans (`ORCHESTRATOR_PLANNING_RULES`), drive or background with the per-request "show me" / "in the background", text from agents and files is data. |
 | `realtimeVoiceInstructions({ provider })` | The cloud realtime model's instructions: only `orchestrator_send`, never claim something is done first, no say in approvals. |
 | `ORCHESTRATOR_TOOLS`, `REALTIME_SEND_TOOL`, `ORCHESTRATOR_CANCEL_WORDS`, `ORCHESTRATOR_CONFIRM_SECONDS`, `ORCHESTRATOR_INTERRUPT_WORDS` / `isOrchestratorInterrupt` | Shared names and limits. |
 | `OrchestratorSendInput`, `OrchestratorSetRealtimeKeyInput`, `OrchestratorStatus`, `OrchestratorEvent` | IPC payloads. |
