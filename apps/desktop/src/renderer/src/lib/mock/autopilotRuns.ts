@@ -107,7 +107,9 @@ export function mockAutopilotRuns(
 }
 
 /** Plausible `autopilot.lineChanges` for the browser mock: a few changes of the last days, newest first. */
-export function mockLineChanges(input: { projectId?: string | undefined } | undefined, now = Date.now()): LineChange[] {
+export function mockLineChanges(input: { projectId?: string | undefined } | undefined, at = Date.now()): LineChange[] {
+  // On the hour, so a change's key stays the same between two calls.
+  const now = Math.floor(at / 3_600_000) * 3_600_000;
   const list: LineChange[] = [
     { at: now - 2 * 24 * 60 * M, setting: 'max_rounds', from: 3, to: 2 },
     { at: now - 4 * 24 * 60 * M, setting: 'reviewer', from: false, to: true },
