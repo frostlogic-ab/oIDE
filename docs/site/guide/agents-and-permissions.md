@@ -34,7 +34,7 @@ works even when the cap is reached.
 | Edit automatically | `acceptEdits` | Edits files without asking; still asks for commands |
 | Plan | `plan` | Plans first, no changes |
 | Auto | `auto` | The CLI's auto mode (default in oIDE) |
-| Bypass | `bypassPermissions` | No prompts at all. Only when **Settings > Allow Bypass** is on, always in a worktree, never in your project folder. The tile carries a red warning badge. |
+| Bypass | `bypassPermissions` | No prompts at all. Only when **Settings > Allow Bypass** is on, for Claude Code agents, in a worktree or in your project folder (where it edits your checkout without asking). The tile carries a red warning badge. |
 
 Change an agent's mode from its Focus header or with Shift+Tab. oIDE sends the change to the
 running CLI; if the CLI cannot take it live, oIDE interrupts and resumes the session in the new mode.
