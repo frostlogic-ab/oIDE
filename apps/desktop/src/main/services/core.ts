@@ -1179,6 +1179,11 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
       kv: { get: (key) => store.ui.kv.get(key), set: (key, value) => store.ui.kv.set(key, value) },
       writeScratch: (agentId, name, text) => agents.writeArtifactAgentFile(agentId, name, text),
     },
+    // Autopilot triage (ADR 0057): the only path that starts a triage agent, and main's messages to it.
+    triage: {
+      spawn: (spec) => agents.spawn(spec, { artifactAgent: true, boardTriage: true }),
+      send: (agentId, text) => agents.send(agentId, { kind: 'text', text }),
+    },
     repo: {
       projectPath: (id) => projects.get(id)?.path,
       dirOf: (id) => artifacts.dirOf(id),

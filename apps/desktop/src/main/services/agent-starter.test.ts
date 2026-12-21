@@ -217,6 +217,15 @@ describe('AgentStarterService (ADR 0027)', () => {
     expect(h.spawned).toEqual([]);
   });
 
+  it('a board triage agent (ADR 0057) cannot start agents', async () => {
+    const h = harness({ spec: { workIn: 'artifact-folder', artifactId: 'board-1', boardTriage: true }, kind: 'board' });
+    expect(h.svc.canStart('caller')).toBe(false);
+    await expect(h.svc.start(CTX, { goal: 'x' })).rejects.toThrow(/triage agent does not start agents/);
+    expect(h.spawned).toEqual([]);
+    // The same board agent without the flag may.
+    expect(harness({ spec: { workIn: 'artifact-folder', artifactId: 'board-1' }, kind: 'board' }).svc.canStart('caller')).toBe(true);
+  });
+
   it('titleFromGoal takes the first non-empty line, cut to 60 characters', () => {
     expect(titleFromGoal('\n\n  Fix   the test  \nrest')).toBe('Fix the test');
     expect([...titleFromGoal('a'.repeat(100))]).toHaveLength(60);

@@ -211,6 +211,8 @@ export class AgentStarterService implements AgentsBackend {
     // A scheduled agent runs unattended: what it would start nobody chose (ADR 0039, Schedules).
     if (spec.schedule) throw new AgentStartError('You were started by a schedule, so you cannot start agents yourself. Do the task, or tell the user what else should be started.', 'nested');
     if (this.d.isRetrievalAgent?.(caller.id)) throw new AgentStartError('A retrieval agent does not start agents.', 'refused');
+    // A board's triage agent (ADR 0057) reads and edits its round's cards only; it never starts agents.
+    if (spec.boardTriage) throw new AgentStartError('A triage agent does not start agents.', 'refused');
     // The caller's own project, never one named by the agent (its settings and trust rules apply).
     if ((ctx.projectId && ctx.projectId !== caller.projectId) || !this.d.hasProject(caller.projectId)) throw new AgentStartError('Your project is not available any more.', 'refused');
     return { caller, spec };
