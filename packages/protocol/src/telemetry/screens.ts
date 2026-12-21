@@ -24,6 +24,7 @@ export const TELEMETRY_SCREENS = [
   'focus',
   'spawn',
   'source-control',
+  'autopilot',
   'review',
   'files',
   'artifacts',
