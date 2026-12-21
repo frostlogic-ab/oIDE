@@ -43,3 +43,4 @@ export * from './video-voices.js';
 export * from './video-export.js';
 export * from './tool-summary.js';
 export * from './orchestrator.js';
+export * from './orchestrator-approvals.js';
