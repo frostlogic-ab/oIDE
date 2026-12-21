@@ -118,6 +118,7 @@ import {
   conversationTabs,
   conversationToEnd,
   isAgentWorking,
+  isResearch,
   NEW_CONVERSATION,
   pinState,
   pinWhere,
@@ -132,6 +133,10 @@ import {
 const EMPTY_SUBS: Record<string, SubagentInfo> = {};
 
 export const AGENT_INTRO = "Tell an agent what to change. It can edit, add and delete this artifact's files; each change is a new version you can compare or restore.";
+/** The empty state on a research record (ADR 0056): follow-ups, and the hand-over when it is ready. */
+export const RESEARCH_AGENT_INTRO = 'Ask a follow-up or a new question about this research. When it is ready, ask what cards to create, or for a design or a doc.';
+/** The composer's placeholder on a research record. */
+export const RESEARCH_PLACEHOLDER = 'A follow-up, or ask for cards, a design or a doc…';
 
 /**
  * The artifact's live conversations (newest first) and the one its Agent panel shows: the selection kept
@@ -152,16 +157,20 @@ export function selectConversation(artifactId: string, agentId: string): void {
 }
 
 /** Bypass is allowed where main accepts it: an artifact agent works in its own folder, never a repo. */
-/** The modes the agent can use (Focus's `modeChoices`) and the options Shift+Tab cycles with, for its CLI (ADR 0030). */
-function useModeChoices(agent: AgentSummary | undefined, provider: AgentProvider = agent?.provider ?? 'claude'): { modes: readonly ModeChoice[]; opts: ModeOptions } {
+/**
+ * The modes the agent can use (Focus's `modeChoices`) and the options Shift+Tab cycles with, for its CLI (ADR 0030).
+ * `noBypass`: a research record's conversations never offer Bypass, not even off (main refuses it, ADR 0056).
+ */
+function useModeChoices(agent: AgentSummary | undefined, provider: AgentProvider = agent?.provider ?? 'claude', noBypass = false): { modes: readonly ModeChoice[]; opts: ModeOptions } {
   const other = provider !== 'claude';
   const allowBypass = useSettings((s) => (provider === 'claude' ? s.settings?.claude.allowBypass : s.settings?.[provider].allowBypass) ?? false);
   const claudeAuto = useCli((s) => s.info?.features['mode:auto']);
   const hasAuto = other ? true : claudeAuto !== false;
   return useMemo(() => {
-    const opts = { allowBypass, hasAuto, cliLabel: AGENT_PROVIDER_LABELS[provider] };
-    return { modes: modeChoices(opts), opts };
-  }, [allowBypass, hasAuto, provider]);
+    const opts = { allowBypass: allowBypass && !noBypass, hasAuto, cliLabel: AGENT_PROVIDER_LABELS[provider] };
+    const modes = modeChoices(opts);
+    return { modes: noBypass ? modes.filter((c) => c.mode !== 'bypassPermissions') : modes, opts };
+  }, [allowBypass, hasAuto, provider, noBypass]);
 }
 
 const fail = (err: unknown) => toast(ipcErrorMessage(err), 'error');
@@ -1043,7 +1052,8 @@ function AgentSession({
   const dangerAt = useSettings((s) => s.settings?.agents.contextSuggestCompactAt);
   const projects = useProjects((s) => s.list);
   const projectName = projects.find((p) => p.id === agent.projectId)?.name ?? agent.projectId;
-  const { modes, opts: modeOpts } = useModeChoices(agent);
+  const research = isResearch(meta);
+  const { modes, opts: modeOpts } = useModeChoices(agent, agent.provider ?? 'claude', research);
   const [compactOpen, setCompactOpen] = useState(false);
   const [sending, setSending] = useState(false);
   const hintId = useId();
@@ -1146,7 +1156,7 @@ function AgentSession({
           compact
           agentId={agent.id}
           projectId={agent.projectId}
-          placeholder="Tell the agent what to change, or type / for commands"
+          placeholder={research ? RESEARCH_PLACEHOLDER : 'Tell the agent what to change, or type / for commands'}
           commands={commands}
           onCompact={() => setCompactOpen(true)}
           onCycleMode={() => setMode(nextMode(agent.mode, modeOpts))}
@@ -1316,11 +1326,13 @@ function StartAgent({
   const codexFound = useCodex((s) => Boolean(s.info?.found) && s.info?.signedIn !== 'no');
   const [providerPick, setProviderPick] = useState<AgentProvider | null>(null);
   // Settings › Agents › Agent CLI for new agents, when that CLI was found (ADR 0030, ADR 0040).
+  // A research record's conversations are research agents: Claude Code only, never Bypass (main refuses both, ADR 0056).
+  const research = isResearch(meta);
   const preferred = settings?.spawn.defaultProvider;
-  const provider: AgentProvider = providerPick ?? (preferred === 'antigravity' && agyFound ? 'antigravity' : preferred === 'codex' && codexFound ? 'codex' : 'claude');
+  const provider: AgentProvider = research ? 'claude' : (providerPick ?? (preferred === 'antigravity' && agyFound ? 'antigravity' : preferred === 'codex' && codexFound ? 'codex' : 'claude'));
   const agyStart = provider === 'antigravity';
   const codexStart = provider === 'codex';
-  const { modes } = useModeChoices(undefined, provider);
+  const { modes } = useModeChoices(undefined, provider, research);
   const [projectDefaults, setProjectDefaults] = useState<{ defaultMode: PermissionMode; presetId: string; projectMode?: PermissionMode } | null>(null);
   const [mode, setModeState] = useState<PermissionMode | null>(null);
   const [slot, setSlot] = useState<ModelSlot | null>(null);
@@ -1467,8 +1479,8 @@ function StartAgent({
     <>
       <PanelHeader onCollapse={onCollapse} history={history} switcher={switcher} />
       <div className="flex-1 min-h-0 overflow-auto px-4 py-4 flex flex-col gap-3">
-        <p className="m-0 text-[12.5px] text-ink-2 leading-[1.55]">{AGENT_INTRO}</p>
-        {meta.kind === 'board' && plan ? (
+        <p className="m-0 text-[12.5px] text-ink-2 leading-[1.55]">{research ? RESEARCH_AGENT_INTRO : AGENT_INTRO}</p>
+        {research ? null : meta.kind === 'board' && plan ? (
           <BoardIntro meta={meta} board={plan.board} onPlan={plan.onPlan} {...(plan.onResearch ? { onResearch: plan.onResearch } : {})} />
         ) : (
           <p className="m-0 text-[12px] text-ink-3 leading-[1.5]">
@@ -1483,7 +1495,7 @@ function StartAgent({
       </div>
       <div className="flex flex-col gap-2 px-3 pb-3 pt-1 shrink-0">
         <div role="group" aria-label="New agent settings" className="flex flex-wrap items-center gap-1.5">
-          {(agyFound || codexFound || provider !== 'claude') && (
+          {!research && (agyFound || codexFound || provider !== 'claude') && (
             <select
               aria-label="Agent CLI"
               value={provider}
@@ -1608,7 +1620,7 @@ function StartAgent({
                 rows={2}
                 value={text}
                 disabled={busy !== null}
-                placeholder={atts.dragging ? 'Drop to attach' : meta.kind === 'board' ? 'A small change to this board…' : 'What should change?'}
+                placeholder={atts.dragging ? 'Drop to attach' : research ? RESEARCH_PLACEHOLDER : meta.kind === 'board' ? 'A small change to this board…' : 'What should change?'}
                 onChange={(e) => setText(e.target.value)}
                 onPaste={atts.onPaste}
                 onKeyDown={(e) => {
