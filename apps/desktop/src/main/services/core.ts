@@ -802,7 +802,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
   });
   // Drive or background (ADR 0059): drive mode routes the window before each orchestrator command and pulses what
   // changed; the person's own input pauses it. The orchestrator service is made later (its notices and Stop).
-  let orchestratorLate: OrchestratorService | undefined;
+  const orchestratorLate: { current?: OrchestratorService } = {};
   const showWindow = (request: UiOpenRequest): boolean => {
     const w = ctx.getWindow();
     if (!w || w.isDestroyed()) return false;
@@ -826,9 +826,9 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
       w.focus();
     },
     emit: (e) => ctx.emit('orchestrator.event', e),
-    notify: (msg) => void orchestratorLate?.notify(msg),
+    notify: (msg) => void orchestratorLate.current?.notify(msg),
     interrupt: async () => {
-      await orchestratorLate?.interruptTurn();
+      await orchestratorLate.current?.interruptTurn();
     },
     // The action only: never what it drove to.
     track: (props) => void ctx.telemetry?.service.track('orchestrator_drive', props),
@@ -1577,7 +1577,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     realtimeKeys: () => ({ 'openai-realtime': secrets.has(secretKeys.realtimeVoice('openai-realtime')), 'gemini-live': secrets.has(secretKeys.realtimeVoice('gemini-live')) }),
     drive,
   });
-  orchestratorLate = orchestrator;
+  orchestratorLate.current = orchestrator;
   // A prompt answered elsewhere (the window, a rule, its agent stopped) ends its countdown at once.
   agents.supervisor.on('event', (e) => {
     if (e.type === 'permission-resolved') promptApprovals.resolved(e.requestId);

@@ -47,6 +47,12 @@ async function boot() {
       const { useOrchestrator } = await import('./stores/orchestrator');
       useOrchestrator.setState({ panel: orchestratorPanel });
     }
+    // `?orchestrator=working&drive=driving|paused` shows drive mode's banner (dev screenshots).
+    const drive = q.get('drive');
+    if (drive === 'driving' || drive === 'paused') {
+      const { useOrchestrator } = await import('./stores/orchestrator');
+      useOrchestrator.getState().apply({ kind: 'drive', state: drive });
+    }
     // `?focus=<agentId>` opens that agent in Focus (dev screenshots; `&video=demo` for a video export session,
     // `&command=<id>` for one of its background commands).
     const focusAgent = q.get('focus');

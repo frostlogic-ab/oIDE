@@ -37,24 +37,34 @@ export function driveSelector(h: DriveHighlight): string | undefined {
 
 /**
  * Pulse what `h` names for `ms` (looking for it up to 1.5 s while its screen draws). Resolves true when it was found;
- * nothing happens when it is not on screen.
+ * nothing happens when it is not on screen. The screen may draw the element again while it pulses (a moved card
+ * renders in its new column), so the pulse follows whichever element matches until `ms` is over.
  */
 export function pulseHighlight(h: DriveHighlight, ms: number, root: ParentNode = document): Promise<boolean> {
   const selector = driveSelector(h);
   if (!selector) return Promise.resolve(false);
   const started = Date.now();
   return new Promise((resolve) => {
+    let found: number | undefined;
+    const marked = new Set<HTMLElement>();
     const look = () => {
+      const now = Date.now();
       const el = root.querySelector<HTMLElement>(selector);
-      if (el) {
+      if (el && !marked.has(el)) {
         el.setAttribute('data-drive-pulse', '');
         el.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
-        setTimeout(() => el.removeAttribute('data-drive-pulse'), ms);
+        marked.add(el);
+      }
+      if (el && found === undefined) {
+        found = now;
         resolve(true);
+      }
+      if (found === undefined && now - started >= FIND_MS) return resolve(false);
+      if (found !== undefined && now - found >= ms) {
+        for (const m of marked) m.removeAttribute('data-drive-pulse');
         return;
       }
-      if (Date.now() - started >= FIND_MS) resolve(false);
-      else setTimeout(look, FIND_STEP_MS);
+      setTimeout(look, found === undefined ? FIND_STEP_MS : Math.min(FIND_STEP_MS, Math.max(0, found + ms - now)));
     };
     look();
   });

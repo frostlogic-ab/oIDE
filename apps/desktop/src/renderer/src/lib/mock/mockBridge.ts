@@ -293,6 +293,11 @@ export function createMockBridge(opts: MockBridgeOptions = {}): OideBridge & { e
       return { ...orchestratorMockStatus(orchestratorState), realtimeKeys: { ...realtimeKeys } };
     },
     'orchestrator.send': () => ({ ok: true as const }),
+    // Drive mode (`?drive=driving|paused`): Pause, Go on and Stop answer as main would.
+    'orchestrator.drive': ({ action }) => {
+      emit('orchestrator.event', { kind: 'drive', state: action === 'pause' ? 'paused' : action === 'resume' ? 'driving' : 'off' });
+      return { ok: true as const };
+    },
     'agents.events': ({ agentId, beforeSeq, limit }) => {
       const all = events.get(agentId) ?? [];
       const filtered = beforeSeq === undefined ? all : all.filter((e) => e.seq < beforeSeq);
