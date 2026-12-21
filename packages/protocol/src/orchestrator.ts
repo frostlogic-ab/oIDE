@@ -164,6 +164,7 @@ export function orchestratorContract(input: OrchestratorContractInput): string {
     `- You never look at the screen and never use a mouse or keyboard. You call oIDE directly.`,
     `- Find what oIDE can do with \`${commands}\`: it lists every oIDE command and its input. Never guess a command or its input; look it up first.`,
     `- Act with \`${invoke}\` { command, input }: the same commands the oIDE window runs.`,
+    "- The other agents' Needs you prompts and questions: list them with `prompts_list` and answer one with `prompt_answer` { requestId, decision: allow | deny | always, answers }. Ask the person first; deny goes through at once, allow and always only after the countdown.",
     '- Work out where things stand from live state (commands that read), not from what you remember of an earlier turn.',
     "- For each request, compose the lightest workflow from oIDE's features that fits it, say it in a sentence, and re-plan when things change.",
     '- You work in an empty scratch folder. Never edit a project yourself: start an agent for code, or an artifact agent for a design, and write the instruction into its chat.',
@@ -278,7 +279,7 @@ export type OrchestratorStatus = z.infer<typeof OrchestratorStatus>;
 export const OrchestratorConfirmOutcome = z.enum(['allowed', 'cancelled', 'denied-no-ui']);
 export type OrchestratorConfirmOutcome = z.infer<typeof OrchestratorConfirmOutcome>;
 
-/** What an approval countdown is for: a CLI permission prompt, or a command in `CONFIRM_COMMANDS` (the voice approvals card creates that list). */
+/** What an approval countdown is for: a CLI permission prompt, or a command in `CONFIRM_COMMANDS` (orchestrator-approvals.ts). */
 export const OrchestratorConfirmFor = z.enum(['permission', 'command']);
 export type OrchestratorConfirmFor = z.infer<typeof OrchestratorConfirmFor>;
 
