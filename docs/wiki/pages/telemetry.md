@@ -371,6 +371,15 @@ The [orchestrator](orchestrator.md) ([ADR 0059](../../adr/0059-an-orchestrator-a
 | `orchestrator_agent_tool` | main | `tool` [artifact_agent_start, agent_send, agent_read], `outcome` [ok, busy, refused], `target` [artifact, branch, other] (optional) | Does the orchestrator start artifact agents, write to agents as the person and read them back, to which kind of agent, and how often is it refused (the conversation cap, an unknown or ended agent)? One per call that reaches main; never the text, an id or a title. |
 | `orchestrator_panel` | renderer | `action` [open, pin, unpin, stop, link, push-to-talk] | Do people use the orchestrator's top bar button: open its panel, pin it as a sidebar, stop a turn from it, follow an action line to what it touched, or hold it to talk? One per action; never the transcript, the request or what a line links to. |
 
+### Voice (`events/voice.ts`)
+
+[Voice in](voice-in.md) ([ADR 0060](../../adr/0060-on-device-speech-to-text-for-the-orchestrator.md)): on-device speech-to-text for the orchestrator. Never a transcript, audio, the microphone's name or how long the person spoke.
+
+| Event | From | Properties | Product question |
+| --- | --- | --- | --- |
+| `voice_utterance` | main | `trigger` [push, toggle, wake], `outcome` [sent, empty, cancelled, failed], `early` (boolean: sent by "start before I finish"), `latency` [<300ms, 300ms-1s, 1-3s, 3s+] (end of speech to text) | Do people talk to the orchestrator with push-to-talk (held or tapped) or the wake word, does what they say reach it, does starting early send sooner, and is the on-device model fast enough? One per utterance; never its text or audio. |
+| `voice_model_download` | main | `model` [whisper-tiny, whisper-base, whisper-small], `outcome` [done, failed, cancelled] | Which speech model size do people download, and do downloads finish, fail or get cancelled? One per download. |
+
 ### Which version each user runs
 
 The app version reaches Umami three ways, so it can be read from whichever view fits the question:
@@ -483,6 +492,7 @@ the network. No test uses the real network.
 - Interrupted agents (Resume after a restart or crash) could get an `agent_resumed { reason }` event.
 - The orchestrator service sends `orchestrator_started` (each new orchestrator agent, not a resume) and `orchestrator_turn` (each finished turn the person asked for; not its greeting or an interrupted turn). `orchestrator_invoke` is in the catalogue (ADR 0059) but not emitted yet: its MCP tools card sends it.
 - `orchestrator_confirmation` is sent by main's `ConfirmationService` (`main/services/orchestrator-approvals.ts`) once per approval countdown: allowed (it ran out, or Now), cancelled (Cancel, Esc or a cancel word), or denied-no-ui (no window and no voice session; sent at once). A countdown that ends because its prompt was answered elsewhere or the tool call was cancelled sends nothing.
+- `voice_utterance` and `voice_model_download` are sent by main's voice service and model store (`main/voice/`, wired in `services/core.ts`); the audio and the transcript never reach telemetry.
 - `orchestrator_ui_open` is sent by main's `ui_open` (`main/services/ui-open.ts`, wired in `services/core.ts`) after it checked the ids: the target kind and the outcome only. A call the MCP server refuses (not the orchestrator, invalid input) sends nothing.
 - `orchestrator_agent_tool` is sent by main's `OrchestratorAgentsService` (`main/services/orchestrator-agents.ts`, wired in `services/core.ts`) on each `artifact_agent_start`, `agent_send` and `agent_read` that reaches main: the tool, the outcome (`busy` only for the artifact's conversation cap) and the target's kind. A call the MCP server refuses first (not the orchestrator, invalid input) sends nothing.
 - `orchestrator_panel` is sent by the window (`trackOrchestratorPanel`, `stores/orchestrator.ts`): the panel opened from the top bar button, pinned or unpinned, Stop, an action line followed, or the button held for push-to-talk. Only the action.

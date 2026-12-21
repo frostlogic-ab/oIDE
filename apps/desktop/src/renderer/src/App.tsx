@@ -17,6 +17,7 @@ import { WebDialogs } from './components/WebDialogs';
 import { WebConnectionBanner } from './components/WebConnectionBanner';
 import { isWebMode } from './lib/web/bridge';
 import { ApprovalPillHost } from './components/orchestrator/ApprovalPill';
+import { VoicePillHost } from './components/orchestrator/VoicePill';
 
 export function App() {
   useEffect(() => startStores(), []);
@@ -41,6 +42,7 @@ export function App() {
       <ShortcutsOverlay />
       <DivergedDialog />
       <ApprovalPillHost />
+      {!isWebMode() && <VoicePillHost />}
       {isWebMode() && (
         <>
           <WebDialogs />

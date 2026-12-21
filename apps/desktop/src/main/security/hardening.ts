@@ -40,7 +40,7 @@ export function allowCaptureOrigin(contents: WebContents, origin: string): void 
 /**
  * Process-wide Electron hardening: every webContents (current and future) refuses navigation away
  * from the app, refuses window.open and <webview>, and opens allow-listed https links in the
- * system browser. Permissions are denied except clipboard writes (and clipboard reads by the app page).
+ * system browser. Permissions are denied except clipboard writes (and clipboard reads and the microphone, audio only, by the app page: permissions.ts).
  */
 export async function hardenApp(opts: { isAppUrl: (url: string) => boolean; dev: boolean }): Promise<void> {
   const guard = (contents: WebContents) => {

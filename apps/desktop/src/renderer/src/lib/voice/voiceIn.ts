@@ -1,0 +1,370 @@
+import { create } from 'zustand';
+import { floatToPcm16, type OideBridge, type OrchestratorSettings, type VoiceEvent, type VoiceModelStatus, type VoiceState, type VoiceTrigger } from '@oide/protocol';
+import { normalizeCombo, comboFromEvent, type KeyEventLike } from '../keymap';
+import { openMicrophone, type MicrophoneStream } from './microphone';
+
+/**
+ * Voice in, the window's side (ADR 0060, wiki voice-in.md).
+ *
+ * - **Push-to-talk.** The shortcut (Settings › Orchestrator, default Ctrl+Space) opens the microphone and a voice
+ *   session at once. Let go after a hold: the utterance ends and is sent. Let go after a tap (under `TAP_MS`): it
+ *   keeps listening until a pause, or until the next press. Esc drops what was heard. While no oIDE window has
+ *   focus, main's global shortcut sends `toggle` (a tap).
+ * - **Wake word** (off by default). Only while it is on does the microphone stay open between pushes; with it off,
+ *   the microphone opens on a press and closes when the session ends.
+ * - The microphone is one stream (`openMicrophone`); here it goes to main (`voice.audio`) and nowhere else.
+ */
+
+/** What `onKey` reads of a keyboard event. */
+export type VoiceKeyEvent = Pick<KeyEventLike, 'key' | 'ctrlKey' | 'altKey' | 'shiftKey' | 'metaKey'> & { type: string; repeat?: boolean };
+
+/** A press shorter than this is a tap (toggle), not a hold. */
+export const TAP_MS = 300;
+
+export interface VoiceInView {
+  state: VoiceState;
+  /** What was heard so far of the utterance. */
+  partial: string;
+  /** The last utterance's text, and whether it went to the orchestrator. */
+  last: { text: string; sent: boolean } | null;
+  /** Microphone level 0..1 while it is open. */
+  level: number;
+  model: VoiceModelStatus | null;
+  /** A press found no speech model on this computer: the pill offers the download. */
+  needsModel: boolean;
+  error: string | null;
+}
+
+export const useVoiceIn = create<VoiceInView>()(() => ({
+  state: 'idle',
+  partial: '',
+  last: null,
+  level: 0,
+  model: null,
+  needsModel: false,
+  error: null,
+}));
+
+type Bridge = Pick<OideBridge, 'invoke' | 'on'>;
+
+export interface VoiceInDeps {
+  bridge: Bridge;
+  /** Settings › Orchestrator, or null before settings load. */
+  settings(): OrchestratorSettings | null;
+  openMicrophone(o: { deviceId?: string }): Promise<MicrophoneStream>;
+  isMac: boolean;
+  now(): number;
+}
+
+interface Session {
+  id: string | undefined;
+  trigger: VoiceTrigger;
+  /** Chunks captured before main gave the session id. */
+  queued: string[];
+  ended: boolean;
+}
+
+export class VoiceInController {
+  private mic: MicrophoneStream | undefined;
+  private micOpening: Promise<MicrophoneStream> | undefined;
+  private offAudio: (() => void) | undefined;
+  private session: Session | undefined;
+  /** When the push-to-talk key went down (a hold or a tap is decided when it goes up). */
+  private pressedAt: number | undefined;
+  /** The press that is down started a session (not the one that stopped a toggled session). */
+  private pressStarted = false;
+  private levelTimer: ReturnType<typeof setInterval> | undefined;
+  private offEvents: (() => void) | undefined;
+  private wakeWanted = false;
+
+  constructor(private readonly d: VoiceInDeps) {}
+
+  /** Listen to main's `voice.event` and load the model status. Returns a stop. */
+  connect(): () => void {
+    this.offEvents = this.d.bridge.on('voice.event', (e) => this.onEvent(e));
+    void this.d.bridge
+      .invoke('voice.status', undefined)
+      .then((s) => useVoiceIn.setState({ model: s.model }))
+      .catch(() => undefined);
+    void this.syncWake();
+    return () => this.dispose();
+  }
+
+  /** The push-to-talk key (or the orchestrator button) went down (`true`) or up (`false`). */
+  push(down: boolean): void {
+    if (down) {
+      if (this.pressedAt !== undefined) return;
+      this.pressedAt = this.d.now();
+      const s = this.session;
+      if (s && s.trigger !== 'wake' && !s.ended) {
+        // A toggled session is listening: this press ends it.
+        this.pressStarted = false;
+        void this.stop(false);
+        return;
+      }
+      this.pressStarted = true;
+      void this.start('push');
+      return;
+    }
+    if (this.pressedAt === undefined) return;
+    const held = this.d.now() - this.pressedAt;
+    this.pressedAt = undefined;
+    if (!this.pressStarted) return;
+    this.pressStarted = false;
+    const s = this.session;
+    if (!s || s.trigger !== 'push' || s.ended) return;
+    if (held < TAP_MS) {
+      s.trigger = 'toggle';
+      if (s.id) void this.d.bridge.invoke('voice.tap', { sessionId: s.id }).catch(() => undefined);
+      return;
+    }
+    void this.stop(false);
+  }
+
+  /** The orchestrator button is held (`true`) or let go: always a hold, never a tap (the button tells them apart). */
+  hold(down: boolean): void {
+    if (down) return this.push(true);
+    this.pressedAt = this.pressedAt === undefined ? undefined : this.pressedAt - TAP_MS;
+    this.push(false);
+  }
+
+  /** A tap from main's global shortcut (no oIDE window had focus). */
+  toggle(): void {
+    const s = this.session;
+    if (s && s.trigger !== 'wake' && !s.ended) void this.stop(false);
+    else void this.start('toggle');
+  }
+
+  /** Esc: drop what was heard; nothing is sent. */
+  cancel(): boolean {
+    const s = this.session;
+    if (!s || s.trigger === 'wake' || s.ended) return false;
+    void this.stop(true);
+    return true;
+  }
+
+  /** The keydown/keyup handler for the window (capture phase). True when the event was push-to-talk's. */
+  onKey(e: VoiceKeyEvent): boolean {
+    const o = this.d.settings();
+    if (!o?.enabled) return false;
+    if (e.type === 'keydown' && e.key === 'Escape') return this.cancel();
+    const want = normalizeCombo(o.pushToTalk, this.d.isMac);
+    const key = want.split('+').pop();
+    if (e.type === 'keydown') {
+      if (keyCombo(e) !== want) return false;
+      if (!e.repeat) this.push(true);
+      return true;
+    }
+    if (e.type === 'keyup' && this.pressedAt !== undefined) {
+      // Up on the key itself or on one of its modifiers ends the hold.
+      const k = keyCombo({ ...e, ctrlKey: false, altKey: false, shiftKey: false, metaKey: false });
+      if (k === key || ['Control', 'Alt', 'Shift', 'Meta'].includes(e.key)) {
+        this.push(false);
+        return k === key;
+      }
+    }
+    return false;
+  }
+
+  /** Download the speech model (the pill's Download). */
+  async downloadModel(): Promise<void> {
+    useVoiceIn.setState({ needsModel: false, error: null });
+    const s = await this.d.bridge.invoke('voice.downloadModel', undefined);
+    useVoiceIn.setState({ model: s.model });
+  }
+
+  async cancelDownload(): Promise<void> {
+    const s = await this.d.bridge.invoke('voice.cancelDownload', undefined);
+    useVoiceIn.setState({ model: s.model });
+  }
+
+  dismissModelPrompt(): void {
+    useVoiceIn.setState({ needsModel: false });
+  }
+
+  /** Open or close the wake word's always-open session to match settings (on settings change). */
+  async syncWake(): Promise<void> {
+    const o = this.d.settings();
+    const want = !!o && o.enabled && o.wakeWord && o.voiceMode === 'local' && useVoiceIn.getState().model?.installed === true;
+    this.wakeWanted = want;
+    const s = this.session;
+    if (want && !s) await this.start('wake');
+    else if (!want && s?.trigger === 'wake') await this.stop(true);
+  }
+
+  dispose(): void {
+    this.offEvents?.();
+    this.offEvents = undefined;
+    const s = this.session;
+    if (s?.id) void this.d.bridge.invoke('voice.close', { sessionId: s.id, cancel: true }).catch(() => undefined);
+    this.session = undefined;
+    this.closeMic();
+  }
+
+  // ------------------------------------------------------------------ internals
+
+  private async start(trigger: VoiceTrigger): Promise<void> {
+    const o = this.d.settings();
+    if (!o?.enabled) return;
+    const model = useVoiceIn.getState().model;
+    if (model && !model.installed) {
+      if (trigger !== 'wake') useVoiceIn.setState({ needsModel: true });
+      return;
+    }
+    // One session at a time: a push takes over from the wake word's session (same microphone).
+    const before = this.session;
+    if (before) {
+      before.ended = true;
+      if (before.id) void this.d.bridge.invoke('voice.close', { sessionId: before.id, cancel: true }).catch(() => undefined);
+    }
+    const s: Session = { id: undefined, trigger, queued: [], ended: false };
+    this.session = s;
+    useVoiceIn.setState({ partial: '', error: null, needsModel: false });
+    try {
+      await this.ensureMic(o.microphoneId);
+      const { sessionId } = await this.d.bridge.invoke('voice.open', { trigger });
+      if (s.ended || this.session !== s) {
+        void this.d.bridge.invoke('voice.close', { sessionId, cancel: true }).catch(() => undefined);
+        return;
+      }
+      s.id = sessionId;
+      // A tap that came before main answered.
+      if (s.trigger === 'toggle' && trigger === 'push') void this.d.bridge.invoke('voice.tap', { sessionId }).catch(() => undefined);
+      for (const pcm of s.queued.splice(0)) this.sendAudio(sessionId, pcm);
+    } catch (err) {
+      if (this.session === s) this.session = undefined;
+      const message = String((err as Error)?.message ?? err);
+      if (message.startsWith('[needs_model]')) useVoiceIn.setState({ needsModel: true });
+      else useVoiceIn.setState({ error: micError(message) });
+      if (!this.session) this.closeMic();
+    }
+  }
+
+  /** End the session (sending what was heard unless `cancel`); with the wake word on, go back to its session. */
+  private async stop(cancel: boolean): Promise<void> {
+    const s = this.session;
+    if (!s || s.ended) return;
+    s.ended = true;
+    this.session = undefined;
+    if (s.id) await this.d.bridge.invoke('voice.close', { sessionId: s.id, cancel }).catch(() => undefined);
+    await this.afterSession(s);
+  }
+
+  private async afterSession(s: Session): Promise<void> {
+    if (this.session) return;
+    if (this.wakeWanted && s.trigger !== 'wake') return this.start('wake');
+    this.closeMic();
+  }
+
+  private async ensureMic(deviceId: string | undefined): Promise<MicrophoneStream> {
+    if (this.mic) return this.mic;
+    this.micOpening ??= this.d.openMicrophone(deviceId ? { deviceId } : {}).finally(() => (this.micOpening = undefined));
+    const mic = await this.micOpening;
+    if (this.mic) {
+      if (mic !== this.mic) mic.close();
+      return this.mic;
+    }
+    this.mic = mic;
+    this.offAudio = mic.onAudio((samples) => this.onAudio(samples));
+    this.levelTimer = setInterval(() => useVoiceIn.setState({ level: this.mic?.level ?? 0 }), 100);
+    return mic;
+  }
+
+  private closeMic(): void {
+    this.offAudio?.();
+    this.offAudio = undefined;
+    if (this.levelTimer) clearInterval(this.levelTimer);
+    this.levelTimer = undefined;
+    this.mic?.close();
+    this.mic = undefined;
+    useVoiceIn.setState({ level: 0 });
+  }
+
+  private onAudio(samples: Float32Array): void {
+    const s = this.session;
+    if (!s || s.ended) return;
+    const pcm = toBase64(floatToPcm16(samples));
+    if (!s.id) {
+      // Keep at most ~2 s while main opens the session.
+      if (s.queued.length < 16) s.queued.push(pcm);
+      return;
+    }
+    this.sendAudio(s.id, pcm);
+  }
+
+  private sendAudio(sessionId: string, pcm: string): void {
+    void this.d.bridge.invoke('voice.audio', { sessionId, pcm }).catch(() => undefined);
+  }
+
+  private onEvent(e: VoiceEvent): void {
+    const s = this.session;
+    switch (e.kind) {
+      case 'state':
+        // Another window's session is not ours to show.
+        if (e.sessionId && s?.id && e.sessionId !== s.id) return;
+        if (!s && e.state !== 'idle') return;
+        useVoiceIn.setState({ state: e.state, ...(e.state === 'idle' || e.state === 'spotting' ? { partial: '' } : {}) });
+        return;
+      case 'partial':
+        if (s) useVoiceIn.setState({ partial: e.text });
+        return;
+      case 'final':
+        if (s || e.sent) useVoiceIn.setState({ last: { text: e.text, sent: e.sent }, partial: '' });
+        return;
+      case 'model':
+        useVoiceIn.setState({ model: e.status, ...(e.status.error ? { error: e.status.error } : {}) });
+        if (e.status.installed) void this.syncWake();
+        return;
+      case 'closed':
+        if (s && s.id === e.sessionId) {
+          s.ended = true;
+          this.session = undefined;
+          // Main ended it (a toggle sent or timed out, an engine error) or gave the microphone slot to another
+          // session, maybe in another window: close this window's microphone. Only after an ordinary end does the
+          // wake word's session come back here; a replaced window leaves the slot to the one that took it.
+          if (e.reason === 'replaced') this.closeMic();
+          else void this.afterSession(s);
+        }
+        return;
+      case 'toggle':
+        this.toggle();
+        return;
+      case 'error':
+        if (s) useVoiceIn.setState({ error: e.message });
+        return;
+      case 'speech':
+        return;
+    }
+  }
+}
+
+/** The keymap's combo of a key event ("Ctrl+Space"). */
+function keyCombo(e: VoiceKeyEvent): string {
+  return comboFromEvent({ ...e, target: null, preventDefault: () => undefined });
+}
+
+/** A readable line for a microphone that would not open. */
+function micError(message: string): string {
+  if (/NotAllowed|Permission|denied/i.test(message)) return 'oIDE may not use the microphone. Allow it in your system settings, then try again.';
+  if (/NotFound|Requested device not found|Overconstrained/i.test(message)) return 'No microphone was found. Pick one in Settings › Orchestrator.';
+  return message.replace(/^\[[a-z_]+\]\s*/, '').slice(0, 300);
+}
+
+function toBase64(bytes: Uint8Array): string {
+  let bin = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(bin);
+}
+
+/** The window's controller (App mounts it with `connectVoiceIn`). */
+export let voiceIn: VoiceInController | undefined;
+
+export function connectVoiceIn(d: Omit<VoiceInDeps, 'openMicrophone'> & Partial<Pick<VoiceInDeps, 'openMicrophone'>>): () => void {
+  const c = new VoiceInController({ openMicrophone: (o) => openMicrophone(o), ...d });
+  voiceIn = c;
+  const off = c.connect();
+  return () => {
+    off();
+    if (voiceIn === c) voiceIn = undefined;
+  };
+}
