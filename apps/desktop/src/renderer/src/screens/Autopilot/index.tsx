@@ -13,6 +13,7 @@ import { useScope } from '../../stores/scope';
 import { useSettings } from '../../stores/settings';
 import { Inspector, type InspectorTab } from './Inspector';
 import { LineGraph } from './LineGraph';
+import { isSelectableEdge } from './graph';
 
 /** How many checks the project declares and how many paths need a person, for the Checks and Needs you chips. */
 function useLineCounts(projectId: string | undefined, trusted: boolean) {
@@ -60,12 +61,17 @@ export default function AutopilotScreen() {
   const { checksCount, humanPathsCount } = useLineCounts(projectId, project?.trusted === true);
 
   const graph = useMemo(() => (settings ? lineGraph(settings, { projectId, checksCount, humanPathsCount }) : null), [settings, projectId, checksCount, humanPathsCount]);
-  const selected = graph?.nodes.find((n) => n.id === params.node);
+  // A send-back edge is selected instead of a stage; one the settings no longer draw selects nothing.
+  const selectedEdge = graph?.edges.find((e) => e.id === params.edge && isSelectableEdge(e));
+  const selected = selectedEdge ? undefined : graph?.nodes.find((n) => n.id === params.node);
   const tab: InspectorTab = params.tab ?? 'overview';
 
   // The selection and tab replace the route: Back leaves the screen rather than stepping through stages.
   const go = (next: ScreenParams['autopilot']) => replace('autopilot', next);
-  const select = (node: LineNode | undefined) => go({ ...(node ? { node } : {}), ...(params.tab ? { tab: params.tab } : {}) });
+  const keepTab = params.tab ? { tab: params.tab } : {};
+  const select = (node: LineNode | undefined) => go({ ...(node ? { node } : {}), ...keepTab });
+  const selectEdge = (edge: string) => go({ edge, ...keepTab });
+  const selection = selectedEdge ? { edge: selectedEdge.id } : selected ? { node: selected.id } : {};
 
   return (
     <>
@@ -80,7 +86,7 @@ export default function AutopilotScreen() {
           </span>
         </div>
         {graph ? (
-          <LineGraph graph={graph} selected={selected?.id} onSelect={(n) => select(n)} />
+          <LineGraph graph={graph} selected={selected?.id} selectedEdge={selectedEdge?.id} onSelect={(n) => select(n)} onSelectEdge={selectEdge} />
         ) : (
           <p className="m-0 px-6 text-[12.5px] text-ink-3" role="status">
             Loading the line…
@@ -89,9 +95,11 @@ export default function AutopilotScreen() {
       </main>
       <Inspector
         node={selected}
+        edge={selectedEdge}
+        nodes={graph?.nodes ?? []}
         tab={tab}
         projectId={projectId}
-        onTab={(t) => go({ ...(params.node ? { node: params.node } : {}), ...(t === 'overview' ? {} : { tab: t }) })}
+        onTab={(t) => go({ ...selection, ...(t === 'overview' ? {} : { tab: t }) })}
         onClear={() => select(undefined)}
       />
     </>
