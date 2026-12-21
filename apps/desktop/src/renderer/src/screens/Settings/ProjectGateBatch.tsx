@@ -18,6 +18,7 @@ export function ProjectGateBatch({ project, settings, onSaved }: { project: Proj
   };
   return (
     <Row
+      setting={`agents.verification.gateBatch.${project.id}`}
       title="Check submitted work together"
       desc={`Auto checks up to ${GATE_BATCH_AUTO_CAP} submissions in one run, fewer when runs often fail, and waits at most 3 min for more. When a run fails, only the agent whose change broke it gets the failure.`}
     >

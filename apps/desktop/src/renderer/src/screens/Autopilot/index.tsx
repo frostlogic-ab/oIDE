@@ -15,7 +15,7 @@
  * spans before and after it: the stages and edges read "before → after" and the changed stage is outlined.
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { LINE_CHANGE_STAGE, lineGraph, type AutopilotRuns, type LineChange, type LineNode, type UsageRange } from '@oide/protocol';
+import { LINE_CHANGE_STAGE, LINE_EDGES, lineGraph, type AutopilotRuns, type LineChange, type LineNode, type UsageRange } from '@oide/protocol';
 import { Button, SegmentedControl, Spinner, cn } from '@oide/ui';
 import { invokeOr, ipcErrorMessage, oide } from '../../lib/bridge';
 import { trackLineCompared } from '../../lib/telemetry';
@@ -126,8 +126,11 @@ export default function AutopilotScreen() {
 
   const graph = useMemo(() => (settings ? lineGraph(settings, { projectId, checksCount, humanPathsCount }) : null), [settings, projectId, checksCount, humanPathsCount]);
   const edges = useMemo(() => (graph ? edgesWithRuns(graph, stats) : []), [graph, stats]);
-  // A send-back edge is selected instead of a stage; one the settings no longer draw selects nothing.
-  const selectedEdge = graph?.edges.find((e) => e.id === params.edge && isSelectableEdge(e));
+  // A send-back edge is selected instead of a stage. One the settings no longer draw selects another drawn send-back
+  // edge (they share one setting, the orchestrator names `checks-build`); with none drawn, nothing.
+  const selectedEdge = params.edge
+    ? (graph?.edges.find((e) => e.id === params.edge && isSelectableEdge(e)) ?? (LINE_EDGES.some((e) => e.id === params.edge && e.kind === 'send_back') ? graph?.edges.find(isSelectableEdge) : undefined))
+    : undefined;
   const selected = selectedEdge ? undefined : graph?.nodes.find((n) => n.id === params.node);
   const tab: InspectorTab = params.tab ?? 'overview';
   // The run traced on the line, while its runs are loaded.

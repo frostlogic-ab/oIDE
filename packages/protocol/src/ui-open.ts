@@ -1,5 +1,7 @@
 import { z } from 'zod';
 import { Id } from './id.js';
+import { LineNode } from './line-nodes.js';
+import { UsageRange } from './usage.js';
 
 /**
  * `ui_open` (ADR 0059, wiki orchestrator.md › Showing the person something): the orchestrator's MCP tool that moves
@@ -43,6 +45,25 @@ export const UI_PER_PROJECT_ANCHORS: ReadonlySet<UiSettingsAnchor> = new Set(['p
 /** A board card id. */
 const CardId = z.string().min(1).max(64);
 
+/** The Autopilot line's send-back edges, which the inspector selects instead of a stage (`ui_open { target: 'autopilot', edge }`). */
+export const UiLineEdge = z.enum(['checks-build', 'review-build']);
+/** The Autopilot inspector's tabs `ui_open` opens on (a run opens Runs). */
+export const UiAutopilotTab = z.enum(['overview', 'runs']);
+
+/**
+ * Where on the Autopilot screen (the screen's own route params, `stores/router.ts` › `autopilot`): a stage (`node`) or
+ * a send-back edge (`edge`) selected, the inspector's tab, past runs' range, and a run traced on the line (`runId`, an
+ * agent id). `projectId`: the window's scope switches to that project first, as the header's scope switcher does.
+ */
+const AutopilotWhere = {
+  projectId: Id.optional(),
+  node: LineNode.optional(),
+  edge: UiLineEdge.optional(),
+  runId: Id.optional(),
+  range: UsageRange.optional(),
+  tab: UiAutopilotTab.optional(),
+};
+
 /**
  * Drive or background for one call (`ui_open`, `oide_invoke`): the person asked "show me" or "in the background" for
  * this request. Unset: the request's mode (`set_presentation`), else Settings › Orchestrator's default. The same enum
@@ -63,10 +84,12 @@ export const UiOpenInput = z.discriminatedUnion('target', [
   z.object({ target: z.literal('agent'), id: Id, mode }).strict(),
   /** Settings, on a section and a block of it; `projectId` for a project's own block (`UI_PER_PROJECT_ANCHORS`). */
   z.object({ target: z.literal('settings'), section: UiSettingsSection.optional(), anchor: UiSettingsAnchor.optional(), projectId: Id.optional(), mode }).strict(),
+  /** The Autopilot screen on a stage, a send-back edge or a run, over a range; `projectId` switches the window's scope. */
+  z.object({ target: z.literal('autopilot'), ...AutopilotWhere, mode }).strict(),
 ]);
 export type UiOpenInput = z.infer<typeof UiOpenInput>;
 export type UiOpenTarget = UiOpenInput['target'];
-export const UI_OPEN_TARGETS = ['screen', 'artifact', 'card', 'agent', 'settings'] as const satisfies readonly UiOpenTarget[];
+export const UI_OPEN_TARGETS = ['screen', 'artifact', 'card', 'agent', 'settings', 'autopilot'] as const satisfies readonly UiOpenTarget[];
 export const UiOpenTargetValue = z.enum(UI_OPEN_TARGETS);
 
 /** Longest refusal reason `ui_open` gives. */
@@ -94,6 +117,8 @@ export const UiOpenRequest = z.discriminatedUnion('to', [
   z.object({ to: z.literal('settings'), section: UiSettingsSection.optional(), anchor: UiSettingsAnchor.optional(), projectId: Id.optional() }),
   /** Review on an agent's branch (drive mode, before a review or merge command). */
   z.object({ to: z.literal('review'), agentId: Id }),
+  /** The Autopilot screen (`ui_open { target: 'autopilot' }`, drive mode before a line change); `by: 'any'` runs anyone started. */
+  z.object({ to: z.literal('autopilot'), ...AutopilotWhere, by: z.literal('any').optional() }),
 ]);
 export type UiOpenRequest = z.infer<typeof UiOpenRequest>;
 
@@ -106,6 +131,8 @@ export const DriveHighlight = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('card'), cardId: CardId }),
   z.object({ kind: z.literal('pin'), pinId: z.string().min(1).max(64) }),
   z.object({ kind: z.literal('settings'), section: UiSettingsSection.optional(), anchor: UiSettingsAnchor.optional(), projectId: Id.optional() }),
+  /** A setting's row in the Autopilot inspector, by its `data-setting` (its settings path, `lineStageOfSetting`). */
+  z.object({ kind: z.literal('setting'), setting: z.string().min(1).max(200) }),
 ]);
 export type DriveHighlight = z.infer<typeof DriveHighlight>;
 
@@ -125,5 +152,22 @@ export function uiOpenRequestOf(t: UiOpenInput): UiOpenRequest {
       return { to: 'agent', agentId: t.id };
     case 'settings':
       return { to: 'settings', ...(t.section ? { section: t.section } : {}), ...(t.anchor ? { anchor: t.anchor } : {}), ...(t.projectId ? { projectId: t.projectId } : {}) };
+    case 'autopilot':
+      return autopilotRequestOf(t);
   }
+}
+
+/** The Autopilot screen for a `ui_open` input: a run opens the Runs tab on it; `by: 'any'` when someone else started it. */
+export function autopilotRequestOf(t: Omit<Extract<UiOpenInput, { target: 'autopilot' }>, 'target' | 'mode'>, by?: 'any'): Extract<UiOpenRequest, { to: 'autopilot' }> {
+  const tab = t.runId ? 'runs' : t.tab;
+  return {
+    to: 'autopilot',
+    ...(t.projectId ? { projectId: t.projectId } : {}),
+    ...(t.node ? { node: t.node } : {}),
+    ...(t.edge ? { edge: t.edge } : {}),
+    ...(t.runId ? { runId: t.runId } : {}),
+    ...(t.range ? { range: t.range } : {}),
+    ...(tab && tab !== 'overview' ? { tab } : {}),
+    ...(by ? { by } : {}),
+  };
 }

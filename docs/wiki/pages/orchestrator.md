@@ -184,7 +184,9 @@ MCP tool `ui_open` (`UI_OPEN_TOOL`; schemas in `packages/protocol/src/ui-open.ts
 - **Input** (`UiOpenInput`, strict per target; each also takes `mode?: 'drive' | 'background'`, the request's "show me"): `{ target: 'screen', id }` (a screen that needs no id, `UI_SCREENS`:
   wall, spawn, source-control, autopilot, files, artifacts, marketplace, settings, usage), `{ target: 'artifact', id }`,
   `{ target: 'card', id, boardId }`, `{ target: 'agent', id }`, `{ target: 'settings', section?, anchor?, projectId? }`
-  (`UI_SETTINGS_SECTIONS`, `UI_SETTINGS_ANCHORS`: the Settings screen's own lists, kept equal by a compile-time test).
+  (`UI_SETTINGS_SECTIONS`, `UI_SETTINGS_ANCHORS`: the Settings screen's own lists, kept equal by a compile-time test),
+  `{ target: 'autopilot', projectId?, node?, edge?, runId?, range?, tab? }` (the Autopilot line: see
+  [The Autopilot line](#the-autopilot-line)).
   The card's `page` is the Settings `anchor`, the router's name for a block of a section.
 - **Orchestrator only.** The MCP server lists it only for the agent whose spec has `kind: 'orchestrator'`
   (`OrchestratorBackend.isOrchestrator`) and refuses any other caller on the call, before main.
@@ -220,16 +222,19 @@ results arrive as transcript lines and spoken one-liners.
 - **Where it drives** (`drivePlanFor` in `packages/protocol/src/orchestrator-drive.ts`): a map from command to route. A
   card command (`artifacts.boardApply` with a card op, `artifacts.boardApprove`, `agents.stopForCard`) opens its board on
   the card; a design comment (`artifacts.setPins`) opens the design; another artifact write opens it; `settings.update`
-  opens the section of its first key (`SETTINGS_KEY_SECTION`), the project, permission, technique and model writes
-  theirs; review and merge commands (`review.*`, `git.mergeLocal`, `git.push`, `git.openPr`, …) open Review on that
-  branch; agent commands open Focus (a new or archived one: the Wall); Autopilot its screen. Reads (`isReadCommand`) and
-  unknown commands do not move the window.
+  whose patch touches only settings the Autopilot inspector shows opens that stage of the line and pulses the row
+  ([The Autopilot line](#the-autopilot-line)), any other patch opens the section of its first key
+  (`SETTINGS_KEY_SECTION`), the project, permission, technique and model writes theirs; review and merge commands (`review.*`, `git.mergeLocal`, `git.push`, `git.openPr`, …) open Review on that
+  branch; agent commands open Focus (a new or archived one: the Wall); `autopilot.runs` the Autopilot screen on the same
+  range, project and starter, `autopilot.setEnabled` its Approved stage, `autopilot.pause` Dispatch, any other
+  `autopilot.*` the screen. Other reads (`isReadCommand`) and unknown commands do not move the window.
 - **Paced** (`DRIVE_PACE`, Settings `driveSpeed`): `oide_invoke` routes first (`ui.open`), rests (`route` ms: 1400 /
   700 / 250 for slow, normal, fast), then the countdown if any, then the command, then pushes `orchestrator.event`
-  `highlight { highlight, ms }` (`DriveHighlight`: a card, a pin or a Settings section or block) and waits `highlight`
+  `highlight { highlight, ms }` (`DriveHighlight`: a card, a pin, a Settings section or block, or an Autopilot
+  inspector row by its `data-setting`) and waits `highlight`
   ms (1800 / 1100 / 500). `driveHighlightAfter` names a card only the output knows (`add_card`).
-- **The window** (`lib/drive.ts`): `pulseHighlight` finds `[data-card-id]`, `[data-pin-id]`, a Settings block id or
-  `[data-settings-section]` and gives it `data-drive-pulse` (an accent ring, pulsing only with motion allowed;
+- **The window** (`lib/drive.ts`): `pulseHighlight` finds `[data-card-id]`, `[data-pin-id]`, a Settings block id,
+  `[data-settings-section]` or `[data-setting]` and gives it `data-drive-pulse` (an accent ring, pulsing only with motion allowed;
   `styles/app.css`), following the element if the screen draws it again (a moved card in its new column).
 - **The banner** (`components/orchestrator/DriveBanner.tsx`, in `AppFrame`'s content area): on `drive { state }`
   events, "The orchestrator is driving · Stop" or "Paused: you took over · Go on · Stop". The button's look is
@@ -260,6 +265,56 @@ the pulse), `packages/mcp-server/src/ui-open.test.ts` (`set_presentation`, `mode
 `apps/desktop/e2e/orchestrator-drive.spec.ts` (the window on the Wall goes to the board, the banner shows, the moved
 card pulses; the fake CLI's `oide-invoke` scenario). In `pnpm dev:web`, `?orchestrator=working&drive=driving|paused`
 shows the banner.
+
+## The Autopilot line
+
+"Show me where my Autopilot runs lose time", "open the last run the reviewer sent back", "send work back at most
+twice": the orchestrator reads the line with `oide_invoke` (`autopilot.runs`, `settings.get`) and changes it with
+`settings.update`, as any command; on top of that it shows the person the [Autopilot screen](screen-autopilot.md) where
+the numbers and the settings are.
+
+- **`ui_open { target: 'autopilot' }`** takes the screen's own route params: `node` (a `LineNode`) selects a stage,
+  `edge` (`checks-build` or `review-build`) a send-back edge instead, `runId` (an agent id from `autopilot.runs`) traces
+  that run on the Runs tab, `range` (`UsageRange`) the past runs' range, `tab` `overview` or `runs`, and `projectId`
+  switches the window's scope to that project first, as the header's scope switcher does. The schema refuses an unknown
+  stage or edge; main (`main/services/ui-open.ts`) refuses an unknown project, both a stage and an edge, a run that is
+  not on the line in the range (7 days when none is given: "pass a longer range"), a run of another project than the
+  one named, and `tab: overview` with a run, each with one sentence. A run opens with its own project in scope, and among
+  anyone's runs (`by: 'any'`) when Autopilot did not start it. Main reads only whether the run is there and its project
+  and starter (`autopilotRuns`, `startedBy: 'any'`); nothing of the run goes back to the CLI but `{ ok }` or the reason.
+  The request is `UiOpenRequest { to: 'autopilot', … }` (`autopilotRequestOf`); the window (`lib/uiOpen.ts`) sets the
+  scope, then navigates to `autopilot` with the rest (a history step, so Back returns).
+- **Drive mode, line settings** (`lineSettingsPlan` in `orchestrator-drive.ts`): a `settings.update` whose every leaf
+  (`settingsPatchLeaves`) is a setting the Autopilot inspector shows, all on one stage and for one project
+  (`lineStageOfPatch`), routes to `{ to: 'autopilot', node | edge, projectId? }` and pulses
+  `{ kind: 'setting', setting }`, the row's `data-setting`. `lineStageOfSetting(path)` (next to `lineGraph` in
+  `packages/protocol/src/autopilot-line.ts`, from `LINE_SETTING_DEFS`) maps a settings path to its stage:
+  `agents.verification.reviewer` → Review, `agents.verification.maxRounds` → the send-back edge (`checks-build`; the
+  screen selects the other drawn send-back edge when the settings no longer draw it), `agents.autopilot.usageCeiling` →
+  Dispatch, `agents.landing.mode.<project>` → Landing with that project in scope, and so on for every row; undefined
+  for a setting it does not show (`ui.accent`). Any other patch (another setting, or settings on two stages) still
+  opens Settings.
+- **Drive mode, other commands**: `autopilot.runs` (now a read that still routes, `SHOWN_READS`) opens the screen on the
+  same range, project and Started by, so the person sees the numbers the orchestrator reads; `autopilot.setEnabled` the
+  Approved stage, `autopilot.pause` Dispatch.
+- **Background** never moves the window, as before. The transcript line names the stage (`lineSettingsChangeText`):
+  "Changed *Review* on the Autopilot line: reviewer on", "Changed *Send back* on the Autopilot line: send back at most
+  2", linking to the stage; a `ui_open` on the line reads "Opened *Review* on the Autopilot line".
+- **Confirmations**: nothing is added or skipped. `settings.update` keeps its countdown, and `autopilot.setEnabled`,
+  `checks.accept` and choosing Merge into main keep theirs (`CONFIRM_COMMANDS`).
+- **Telemetry**: `orchestrator_ui_open` gains the target value `autopilot` (target and outcome only, never an id).
+
+Tests: `packages/protocol/src/autopilot-line.test.ts` (`lineStageOfSetting` for every setting the inspector shows, and
+`ui.accent`; `lineStageOfPatch`, `lineSettingsChangeText`), `packages/protocol/src/orchestrator-drive.test.ts` (the
+routes), `apps/desktop/src/main/services/ui-open.test.ts` (Review over 30 days, a run on the Runs tab, unknown stage,
+project or run), `packages/mcp-server/src/ui-open.test.ts` (a non-orchestrator agent refused, the schema),
+`apps/desktop/src/main/services/orchestrator-commands.test.ts` (send back at most 2 routes to the edge and pulses its
+row; `ui.accent` still Settings; background never routes), `renderer/src/lib/uiOpen.test.ts`,
+`components/orchestrator/transcript.test.ts`, `screens/Autopilot/Inspector.test.tsx` and `ProjectSettings.test.tsx`
+(every row's `data-setting`), and `apps/desktop/e2e/orchestrator-autopilot.spec.ts`: with the fake CLI's `oide-invoke`
+scenario (`fake-ui-open:` lines are `ui_open` calls) and the person's Always allow for `ui_open`, one request opens
+Review over 30 days, the next sets send back at most to 2 in drive mode: the window shows the edge, the row pulses,
+and `settings.get` returns `maxRounds: 2`.
 
 ## Voice approvals (`main/services/orchestrator-approvals.ts`)
 

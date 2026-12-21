@@ -163,6 +163,22 @@ line (`role="button"`, named by its edge sentence, Enter or a click) selects it 
 
 A value outside its range shows Settings' message ("Choose between 10 and 100") and saves nothing.
 
+Each setting row carries a stable `data-setting="<settings path>"` (`Row`'s `setting` in `Settings/ui.tsx`; Settings
+shows the same attribute): `agents.verification.maxRounds`, `spawn.defaultProvider`, and for a project's own the path
+with the project (`agents.landing.mode.<project>`). `LINE_SETTING_DEFS` / `lineStageOfSetting` in
+`packages/protocol/src/autopilot-line.ts` list them with the stage that holds each row (a test renders every part and
+keeps them equal), so the orchestrator's drive mode can open the stage and pulse the row it changes.
+
+### The orchestrator on the line
+
+The [orchestrator](orchestrator.md#the-autopilot-line) opens this screen with `ui_open { target: 'autopilot', node?,
+edge?, runId?, range?, tab?, projectId? }`: the same route params the screen keeps (a run opens the Runs tab on it;
+`projectId` switches the window's scope first). In drive mode a `settings.update` of the line's settings goes to the
+stage that holds them (the send-back edge for send back at most) and pulses the row, `autopilot.runs` shows the screen on
+the range, project and Started by it reads, and `autopilot.setEnabled` and `autopilot.pause` go to Approved and Dispatch.
+When the route names `checks-build` and the settings no longer draw it (checks off), the other drawn send-back edge is
+selected: both edges share the one setting.
+
 ### A project's settings
 
 Part of how agents operate is set per project. With one project in the window's scope, the stages that shape it get a

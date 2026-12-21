@@ -63,6 +63,7 @@ import { PeersService } from './peers.js';
 import { OverlapNoticeService } from './overlap-notice.js';
 import { AgentMessageService } from './agent-message.js';
 import { uiOpen } from './ui-open.js';
+import { autopilotRuns } from './autopilot-runs.js';
 import { ConfirmationService, PromptApprovals } from './orchestrator-approvals.js';
 import { LandedNoticeService } from './landed-notice.js';
 import { DesignCompareService } from './design-compare.js';
@@ -974,6 +975,11 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
             },
             boardCards: async (id) => (await artifacts.readBoard(id).catch(() => undefined))?.board.cards.map((c) => c.id),
             projectExists: (id) => store.projects.get(id) !== undefined,
+            // A run to trace on the line: only whether it is there; its project and starter go back, never its title.
+            autopilotRun: (id, range) => {
+              const run = autopilotRuns(store, { range, startedBy: 'any' }).runs.find((r) => r.agentId === id);
+              return run ? { projectId: run.projectId, startedBy: run.startedBy } : undefined;
+            },
             // Background mode, or the person has the window (drive paused): the window stays.
             refuse: () => drive.open(drive.modeFor(input.mode)),
             show: showWindow,
