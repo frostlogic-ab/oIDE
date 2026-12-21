@@ -16,6 +16,7 @@ import { registerLspHandlers } from './lsp.js';
 import { registerDepsHandlers } from './deps.js';
 import { registerGitHandlers, registerReviewHandlers } from './git.js';
 import { registerAccountHandlers, registerCliHandlers, registerProjectHandlers } from './projects.js';
+import { registerOrchestratorHandlers } from './orchestrator.js';
 import { registerSettingsHandlers } from './settings.js';
 import { registerTelemetryHandlers } from './telemetry.js';
 import { registerTerminalHandlers } from './terminal.js';
@@ -45,4 +46,5 @@ export function registerDomainHandlers(router: IpcRouter, services: Services, ct
   registerIssueHandlers(router, services, ctx);
   registerUpdateHandlers(router, services, ctx);
   registerTelemetryHandlers(router, services, ctx);
+  registerOrchestratorHandlers(router, services, ctx);
 }

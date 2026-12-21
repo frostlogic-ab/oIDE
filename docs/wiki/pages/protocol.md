@@ -26,6 +26,7 @@ stay optional (for example `AgentSpecInput`).
 | `tool-summary.ts` | `summarizeTool(toolName, input)` (the short text of a tool call: a permission prompt's `summary`, an Auto block's `summary`), `splitClaudeMcpName` |
 | `id.ts` | `Id` (the id of an agent, project, artifact or card). A leaf module so modules `agent.ts` imports can use it without an import cycle; `agent.ts` re-exports it. |
 | `video-export.ts` | Export a design as a video ([video-export](video-export.md), ADR 0052): `VideoExportOptions` (strict), `VIDEO_EXPORT_LIMITS`, `VideoExportState` (`AgentSummary.videoExport`), `VideoExportFinish`, `VIDEO_EXPORT_PATHS`, `videoExportBrief`. Must not import `agent.ts`. Voices: `video-voices.ts` ([video-voices](video-voices.md)). |
+| `orchestrator.ts` | The orchestrator ([orchestrator](orchestrator.md), ADR 0059): `OrchestratorSettings` (strict, no API key), `orchestratorContract`, `realtimeVoiceInstructions`, `ORCHESTRATOR_TOOLS`, the `orchestrator.*` IPC payloads and `OrchestratorEvent`. `AgentKind` (`AgentSpec.kind: 'orchestrator'`) is in `agent.ts`. |
 | `research.ts` | Research records ([research](research.md), ADR 0056): `RESEARCH_LIMITS`, `ResearchDepth`, `RESEARCH_FILES`, `RESEARCH_SECTIONS`, `ResearchInfo` (`ArtifactMeta.research`), `ResearchSource`, `ResearchHandoffTo`, `ResearchDocType`, `researchTitle`, `researchSkeleton`, `researchBrief`, `researchPlanGoal`, `researchDesignBrief`, `researchDocBrief`. Imports only `id.ts` (`artifacts.ts` imports it). |
 
 ## JSON Schemas

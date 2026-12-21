@@ -22,6 +22,10 @@ unmodified `codex`, driven over its own app-server protocol (no adapter); sign-i
 reads `auth.json` in the Codex home or the "Codex Auth" keyring item (the credentials test checks both); no calls
 to OpenAI's API; its agents count toward the same Max running as every other agent.
 
+**Exception** ([ADR 0059](../../adr/0059-an-orchestrator-agent-the-person-talks-to.md), [orchestrator](orchestrator.md)): the
+orchestrator's optional cloud realtime voice model, on the person's own API key, voice only; it never acts in oIDE
+except through `orchestrator_send`.
+
 Non-goals for v1: a full manual-editing IDE, cloud or multi-user features, a hosted
 marketplace backend. Other agent CLIs were a non-goal until ADR 0030 (Antigravity first, then Codex over its own
 protocol in ADR 0040; Cursor later).

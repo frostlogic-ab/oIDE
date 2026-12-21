@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import type { ContextChip, UsageRange } from '@oide/protocol';
+import type { ContextChip, LineNode, UsageRange } from '@oide/protocol';
 
 /**
  * Typed in-app router. No URLs: a screen id plus typed params, with a back/forward history
@@ -16,6 +16,8 @@ export interface ScreenParams {
    */
   spawn: { projectId?: string; goal?: string; context?: ContextChip[]; card?: { boardId: string; cardId: string } };
   'source-control': Record<string, never>;
+  /** The Autopilot line as a graph: `node` the selected stage (the inspector shows it), `tab` the inspector's tab. */
+  autopilot: { node?: LineNode; tab?: 'overview' | 'runs' };
   /** `path`: a changed file to open on (Focus > Inspector rows); falls back to the first file if it is not in the diff. */
   review: { agentId: string; path?: string };
   files: { root?: string; path?: string; line?: number };
@@ -55,7 +57,7 @@ export function settingsAnchorId(anchor: SettingsAnchor, projectId?: string): st
 
 export type Route = { [K in ScreenId]: { screen: K; params: ScreenParams[K] } }[ScreenId];
 
-export const SCREEN_IDS: ScreenId[] = ['wall', 'focus', 'spawn', 'source-control', 'review', 'files', 'artifacts', 'marketplace', 'settings', 'usage', 'extension'];
+export const SCREEN_IDS: ScreenId[] = ['wall', 'focus', 'spawn', 'source-control', 'autopilot', 'review', 'files', 'artifacts', 'marketplace', 'settings', 'usage', 'extension'];
 
 interface RouterState {
   route: Route;

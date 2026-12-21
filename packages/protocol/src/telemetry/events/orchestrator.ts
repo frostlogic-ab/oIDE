@@ -1,0 +1,42 @@
+import { z } from 'zod';
+import { AgentProvider } from '../../agent.js';
+import { OrchestratorConfirmFor, OrchestratorConfirmOutcome, OrchestratorPresentation, OrchestratorSource, OrchestratorVoiceMode } from '../../orchestrator.js';
+import { CountBucket } from '../buckets.js';
+import { def } from '../define.js';
+
+/**
+ * The shape of an IPC command name (`agents.spawn`, `artifacts.exportVideo`): an identifier, never free text. Main
+ * reports only a name it found in the `Commands` registry (a test checks every registered name fits this shape).
+ */
+export const CommandNameValue = z
+  .string()
+  .max(64)
+  .regex(/^[a-z][A-Za-z0-9]*(\.[a-z][A-Za-z0-9]*)+$/);
+
+/** The orchestrator (ADR 0059): the agent the person talks to. Never transcript text, replies or command input. */
+export const ORCHESTRATOR_EVENTS = {
+  orchestrator_started: def({
+    from: 'main',
+    question:
+      'Do people run oIDE by talking to the orchestrator, on which CLI, with local or cloud realtime voice, and do they let it drive the window or work in the background by default? Never the model, the transcript or the key.',
+    props: z.object({ provider: AgentProvider, voice_mode: OrchestratorVoiceMode, presentation: OrchestratorPresentation }),
+  }),
+  orchestrator_turn: def({
+    from: 'main',
+    question:
+      'Do people talk to the orchestrator or type to it, and how many oIDE tool calls does one request take? One per finished turn. Never the request, the reply or the tools’ input.',
+    props: z.object({ source: OrchestratorSource, tools: CountBucket }),
+  }),
+  orchestrator_invoke: def({
+    from: 'main',
+    question:
+      'Which oIDE commands does the orchestrator run through oide_invoke, so the feature map and its guide cover what people ask for? One per call; the registered command name only, never its input or output.',
+    props: z.object({ command: CommandNameValue, ok: z.boolean() }),
+  }),
+  orchestrator_confirmation: def({
+    from: 'main',
+    question:
+      "How do the orchestrator's approval countdowns end: allowed (the countdown ran out or Now), cancelled by the person, or denied because no window or voice session could show them? For permission prompts or risky commands. Never the prompt, the command or its input.",
+    props: z.object({ outcome: OrchestratorConfirmOutcome, for: OrchestratorConfirmFor }),
+  }),
+} as const;
