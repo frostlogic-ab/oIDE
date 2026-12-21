@@ -3,7 +3,17 @@ import { Button, Icon, IconButton, Tabs, tabPanelProps } from '@oide/ui';
 import { ResizableAside } from '../../components/ResizableAside';
 import { PANELS } from '../../lib/panels';
 import { navigate, type ScreenParams } from '../../stores/router';
+import { flowDuration, plural } from '../../lib/format';
 import { LINE_DESCRIPTIONS, LINE_ICONS, LINE_SETTINGS, type SettingsTarget } from './graph';
+import { LINE_MILESTONES, shareText, type NodeStat } from './runs';
+
+/** The selected stage's past runs in the range: its numbers and the loops that leave it. */
+export interface PastRuns {
+  stat: NodeStat | undefined;
+  loops: Array<{ id: string; text: string }>;
+  /** "the last 7 days". */
+  range: string;
+}
 
 export type InspectorTab = NonNullable<ScreenParams['autopilot']['tab']>;
 
@@ -30,12 +40,14 @@ export function Inspector({
   node,
   tab,
   projectId,
+  past,
   onTab,
   onClear,
 }: {
   node: LineGraphNode | undefined;
   tab: InspectorTab;
   projectId: string | undefined;
+  past?: PastRuns | undefined;
   onTab: (tab: InspectorTab) => void;
   onClear: () => void;
 }) {
@@ -59,7 +71,7 @@ export function Inspector({
             Past runs will show here: how many cards went through {node ? node.title : 'each stage'}, how long they stayed, and which were sent back.
           </p>
         ) : node ? (
-          <NodeOverview node={node} projectId={projectId} onClear={onClear} />
+          <NodeOverview node={node} projectId={projectId} past={past} onClear={onClear} />
         ) : (
           <Intro />
         )}
@@ -83,7 +95,7 @@ function Intro() {
   );
 }
 
-function NodeOverview({ node, projectId, onClear }: { node: LineGraphNode; projectId: string | undefined; onClear: () => void }) {
+function NodeOverview({ node, projectId, past, onClear }: { node: LineGraphNode; projectId: string | undefined; past: PastRuns | undefined; onClear: () => void }) {
   const target = LINE_SETTINGS[node.id];
   return (
     <>
@@ -101,6 +113,8 @@ function NodeOverview({ node, projectId, onClear }: { node: LineGraphNode; proje
 
       <h3 className={SECTION_LABEL}>Run by</h3>
       <p className="m-0 text-[12.5px] text-ink">{node.runBy}</p>
+
+      {past && <PastRunsBlock node={node} past={past} />}
 
       {node.chips.length > 0 && (
         <>
@@ -128,5 +142,47 @@ function NodeOverview({ node, projectId, onClear }: { node: LineGraphNode; proje
         </div>
       )}
     </>
+  );
+}
+
+/** Runs, median and 90th percentile time, share of the lead time and the loops that leave the stage, for the range. */
+function PastRunsBlock({ node, past }: { node: LineGraphNode; past: PastRuns }) {
+  const s = past.stat;
+  const timed = s && !LINE_MILESTONES.has(node.id) && s.medianMs !== undefined;
+  return (
+    <section aria-label="Past runs" className="flex flex-col gap-2">
+      <h3 className={SECTION_LABEL}>Past runs · {past.range}</h3>
+      {!s || s.runs === 0 ? (
+        <p className="m-0 text-[12.5px] text-ink-3">No run reached {node.title} in {past.range}.</p>
+      ) : (
+        <dl className="m-0 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-[12.5px] tabular-nums">
+          <dt className="text-ink-3">Runs</dt>
+          <dd className="m-0 text-ink">{plural(s.runs, 'run')}</dd>
+          {timed && (
+            <>
+              <dt className="text-ink-3">Median</dt>
+              <dd className="m-0 text-ink">{flowDuration(s.medianMs!)}</dd>
+              {s.p90Ms !== undefined && (
+                <>
+                  <dt className="text-ink-3">90th percentile</dt>
+                  <dd className="m-0 text-ink">{flowDuration(s.p90Ms)}</dd>
+                </>
+              )}
+              <dt className="text-ink-3">Share of lead time</dt>
+              <dd className="m-0 text-ink">{shareText(s.share)}</dd>
+            </>
+          )}
+        </dl>
+      )}
+      {past.loops.length > 0 && (
+        <ul aria-label={`Loops from ${node.title}`} className="m-0 p-0 list-none flex flex-wrap gap-1.5">
+          {past.loops.map((l) => (
+            <li key={l.id} className="px-2 py-[3px] rounded-[6px] border border-line-2 text-[12px] text-ink-2 tabular-nums">
+              {l.text}
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
   );
 }

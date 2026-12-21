@@ -50,7 +50,10 @@ import {
   type ArtifactKind,
   type ArtifactVersion,
   type KanbanBoard,
+  type CliInfo,
+  type FocusPreset,
   type ModelSlot,
+  type ModelStrategy,
   type PermissionMode,
   type Settings,
   type SubagentInfo,
@@ -103,7 +106,7 @@ import { DEFAULT_SLASH_COMMANDS, MODE_LABEL, modeChoices, nextMode, type ModeCho
 import { isImeComposing } from '../../lib/ime';
 import { loadOlder, useFocusHistory, useTranscriptHistory } from '../Focus/model/history';
 import { buildRows, eventsFor, groupByParent, reportedSlashCommands } from '../Focus/model/transcript';
-import { FALLBACK_PRESETS, defaultModelFor, familyOf, presetsOf } from '../Spawn/spawnModel';
+import { FALLBACK_PRESETS, applyVersions, availableEfforts, availableStrategies, defaultModelFor, familyOf, presetsOf, slotsFromStrategy, strategySummary, toStrategy } from '../Spawn/spawnModel';
 import { useArtifactFeedback, useLostPins, usePins } from './feedbackStore';
 import { DesignRulesBar } from './DesignRules';
 import { HistoryButton, HistoryList, StopFirstDialog, useNow, type HistoryControl } from './AgentHistory';
@@ -173,7 +176,36 @@ export function defaultLeadSlot(settings: Settings | null, presetId?: string): M
   return { model: lead.model.toLowerCase() === fam ? defaultModelFor(fam, settings?.models.versions) : lead.model, effort: lead.effort };
 }
 
+/**
+ * The focus preset a new Claude Code conversation starts on (the start composer's Model preset): the one
+ * picked, else the project's (`projectDefaults.presetId`), else Settings › Models' default, as Spawn picks
+ * it; only presets the CLI can run (`availableStrategies`: no Routed without `--agents`), else the first it can.
+ */
+export function startPreset(settings: Settings | null, cli: CliInfo | null | undefined, presetId?: string): FocusPreset | undefined {
+  const strategies = availableStrategies(cli);
+  const offered = presetsOf(settings).filter((p) => strategies.includes(p.strategy.kind));
+  const wanted = presetId ?? settings?.models.defaultPresetId ?? 'balanced';
+  return offered.find((p) => p.id === wanted) ?? offered[0];
+}
+
+/** The strategy a new Claude Code conversation starts on: the preset's subagents (at the pinned versions), with `lead` as its lead. */
+export function startStrategy(preset: FocusPreset, lead: ModelSlot, settings: Settings | null): ModelStrategy {
+  return toStrategy(preset.strategy.kind, { ...applyVersions(slotsFromStrategy(preset.strategy), settings?.models.versions), lead });
+}
+
 /* ------------------------------------------------------------------ pickers */
+
+function PresetPicker({ presetId, presets, onChange, disabled, describedBy }: { presetId: string; presets: readonly FocusPreset[]; onChange: (id: string) => void; disabled?: boolean; describedBy: string }) {
+  return (
+    <select aria-label="Model preset" aria-describedby={describedBy} title="How subagents are used: Settings › Models › Presets" value={presetId} disabled={disabled} onChange={(e) => onChange(e.target.value)} className={SELECT}>
+      {presets.map((p) => (
+        <option key={p.id} value={p.id}>
+          {p.name}
+        </option>
+      ))}
+    </select>
+  );
+}
 
 function ModePicker({ mode, modes, onChange, disabled }: { mode: PermissionMode; modes: readonly ModeChoice[]; onChange: (mode: PermissionMode) => void; disabled?: boolean }) {
   return (
@@ -1278,6 +1310,9 @@ function StartAgent({
   const [projectDefaults, setProjectDefaults] = useState<{ defaultMode: PermissionMode; presetId: string; projectMode?: PermissionMode } | null>(null);
   const [mode, setModeState] = useState<PermissionMode | null>(null);
   const [slot, setSlot] = useState<ModelSlot | null>(null);
+  // Claude Code: the focus preset (lead and subagents) picked, else the project's.
+  const cli = useCli((s) => s.info);
+  const [presetPick, setPresetPick] = useState<string | null>(null);
   // The first message typed so far (text and attachments) comes back after leaving the artifact or the screen.
   const [kept] = useState(() => getFirstMessageDraft(meta.id));
   const [text, setText] = useState(kept?.text ?? '');
@@ -1324,8 +1359,13 @@ function StartAgent({
   // Codex falls back to Edit automatically, never Auto (ADR 0040).
   const fallbackMode: PermissionMode = codexStart ? 'acceptEdits' : 'auto';
   const effectiveMode: PermissionMode = mode ?? (allowed(wantedMode) ? wantedMode : allowed(fallbackMode) ? fallbackMode : 'default');
+  const preset = provider === 'claude' ? startPreset(settings, cli, presetPick ?? projectDefaults?.presetId) : undefined;
   const effectiveSlot =
-    slot ?? (agyStart ? { model: settings?.antigravity.defaultModel ?? AGY_DEFAULT } : codexStart ? { model: settings?.codex.defaultModel ?? CODEX_DEFAULT_MODEL } : defaultLeadSlot(settings, projectDefaults?.presetId));
+    slot ?? (agyStart ? { model: settings?.antigravity.defaultModel ?? AGY_DEFAULT } : codexStart ? { model: settings?.codex.defaultModel ?? CODEX_DEFAULT_MODEL } : defaultLeadSlot(settings, preset?.id ?? projectDefaults?.presetId));
+  // The lead picked in Model replaces only the preset's lead: its subagents stay.
+  const strategy = preset ? startStrategy(preset, effectiveSlot, settings) : undefined;
+  const presetSummary = strategy ? strategySummary(strategy.kind, slotsFromStrategy(strategy), settings?.models.custom ?? [], availableEfforts(cli).length > 0) : '';
+  const presetSummaryId = useId();
 
   // Preselect the first project, never over a pick: this effect can run after the user's change
   // event (it reads `projectId` from the render that showed the picker), so it updates from the
@@ -1346,6 +1386,7 @@ function StartAgent({
         text: body,
         mode: effectiveMode,
         model: effectiveSlot,
+        ...(strategy ? { strategy } : {}),
         ...(provider !== 'claude' ? { provider } : {}),
         ...(runUnder ? { projectId: runUnder } : {}),
         ...attachments,
@@ -1437,6 +1478,7 @@ function StartAgent({
                 // Model and mode are per CLI: start again from the new CLI's defaults.
                 setProviderPick(e.target.value as AgentProvider);
                 setSlot(null);
+                setPresetPick(null);
                 setModeState(null);
               }}
               className={SELECT}
@@ -1451,11 +1493,29 @@ function StartAgent({
             </select>
           )}
           <ModePicker mode={effectiveMode} modes={modes} onChange={setModeState} disabled={busy !== null} />
+          {preset && (
+            <PresetPicker
+              presetId={preset.id}
+              presets={presetsOf(settings).filter((p) => availableStrategies(cli).includes(p.strategy.kind))}
+              describedBy={presetSummaryId}
+              disabled={busy !== null}
+              onChange={(id) => {
+                // A preset brings its own lead: the model picked before it goes.
+                setPresetPick(id);
+                setSlot(null);
+              }}
+            />
+          )}
           <ModelPickers provider={provider} slot={effectiveSlot} onChange={setSlot} disabled={busy !== null} hintId={hintId} />
           <span id={hintId} className="sr-only">
             {MODEL_HINT}
           </span>
         </div>
+        {strategy && (
+          <p id={presetSummaryId} className="m-0 -mt-1 text-[11.5px] text-ink-3 leading-[1.45] truncate" title={presetSummary}>
+            {presetSummary}
+          </p>
+        )}
         {askProject && (
           <form
             className="flex items-end gap-2 flex-wrap rounded-lg border border-line-2 bg-card p-2.5"

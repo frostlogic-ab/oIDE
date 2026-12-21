@@ -1,5 +1,6 @@
 import { isAbsolute, relative, resolve, sep } from 'node:path';
 import {
+  AGENT_PROVIDER_LABELS,
   artifactConversationCapMessage,
   BOARD_PLAN_DESIGN_CHANGES_INLINE,
   boardPlanBrief,
@@ -132,6 +133,8 @@ export interface StartArtifactAgentInput {
   attachments?: MessageAttachment[];
   mode?: PermissionMode;
   model?: ModelSlot;
+  /** The Agent panel's preset (lead and subagents): wins over `model`. Claude Code only, but for `single`. */
+  strategy?: ModelStrategy;
   /** The agent CLI (ADR 0030); unset = Claude Code. */
   provider?: AgentProvider;
   /** Other artifacts of the project the first message hands the agent (artifact chips only). */
@@ -235,8 +238,15 @@ function accountOf(accountId: string | undefined, strategy: ModelStrategy): { ac
  * A `routed` preset on a CLI without `--agents` is left to the launch, which warns and starts without the
  * subagents, as it does for any agent started on that preset (main has no CLI features here; Spawn hides
  * Routed for such a CLI with `availableStrategies`).
+ * `picked`, the panel's preset (`artifacts.startAgent` `strategy`), wins over both: as picked on Claude Code
+ * (`single` under a custom lead), refused with `invalid_input` on another CLI unless it is `single`.
  */
-export function artifactAgentStrategy(project: ModelStrategy, model: ModelSlot | undefined, provider?: AgentProvider): ModelStrategy {
+export function artifactAgentStrategy(project: ModelStrategy, model: ModelSlot | undefined, provider?: AgentProvider, picked?: ModelStrategy): ModelStrategy {
+  if (picked) {
+    // The panel's preset: as picked, but subagents only on Claude Code and never under a custom lead.
+    if (provider && provider !== 'claude' && picked.kind !== 'single') throw new IpcError(`${AGENT_PROVIDER_LABELS[provider]} runs one model: pick its model, not a preset with subagents.`, 'invalid_input');
+    return picked.lead.model.startsWith('custom:') ? { kind: 'single', lead: picked.lead } : picked;
+  }
   if (!model) return project;
   if ((provider && provider !== 'claude') || model.model.startsWith('custom:')) return { kind: 'single', lead: model };
   return { ...project, lead: model };
@@ -251,7 +261,20 @@ function triageRound(cardIds: readonly string[]): string[] {
 }
 
 export class ArtifactAgentService {
+  /**
+   * Main's own record of each triage conversation's current round (ADR 0057): agent id → the card ids it was
+   * last given (`triage`, then `sendTriageRound`, which replaces it). Its board rights and `triage_card` reach
+   * only these cards (`triageRoundOf`); never the agent's word. In memory: a conversation restored after a
+   * restart has no round until Autopilot sends it one, and until then changes nothing.
+   */
+  private readonly triageRounds = new Map<string, readonly string[]>();
+
   constructor(private readonly d: ArtifactAgentDeps) {}
+
+  /** The card ids of a triage agent's current round (main's record); undefined when it has none. */
+  triageRoundOf(agentId: string): readonly string[] | undefined {
+    return this.triageRounds.get(agentId);
+  }
 
   /**
    * Start the artifact's agent with the user's first direction (its first message, as typed). The
@@ -268,7 +291,7 @@ export class ArtifactAgentService {
     const context = this.startContext(meta, projectId, input.context ?? []);
     const defaults = await this.d.defaults(projectId, input.provider);
     const mode = input.mode ?? defaults.mode;
-    const strategy = artifactAgentStrategy(defaults.strategy, input.model, input.provider);
+    const strategy = artifactAgentStrategy(defaults.strategy, input.model, input.provider, input.strategy);
     const other = input.provider && input.provider !== 'claude' ? input.provider : undefined;
     const [agent] = await this.d.spawn({
       ...(other ? { provider: other } : {}),
@@ -459,6 +482,7 @@ export class ArtifactAgentService {
       extensions: [],
     });
     if (!agent) throw new IpcError('The triage agent could not be started.', 'internal');
+    this.triageRounds.set(agent.id, cardIds);
     this.d.track?.('board_triage_started', { cards: countBucket(cardIds.length), round: 'first', outcome: 'started' });
     return { status: 'started', agent };
   }
@@ -475,6 +499,8 @@ export class ArtifactAgentService {
     if (!agent) throw new IpcError('That triage conversation has ended.', 'not_found');
     if (!agent.boardTriage || !agent.artifactId) throw new IpcError('That agent does not triage a board.', 'invalid_input');
     const board = await this.d.plan?.readBoard(agent.artifactId).then((r) => r.board, () => undefined);
+    // The new round replaces the last one before the message goes: its cards are the ones it may change now.
+    this.triageRounds.set(agent.id, round);
     await triage.send(agent.id, boardTriageRoundMessage(round, board));
     this.d.track?.('board_triage_started', { cards: countBucket(round.length), round: 'next', outcome: 'started' });
   }

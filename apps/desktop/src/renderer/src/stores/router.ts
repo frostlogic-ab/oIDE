@@ -16,8 +16,11 @@ export interface ScreenParams {
    */
   spawn: { projectId?: string; goal?: string; context?: ContextChip[]; card?: { boardId: string; cardId: string } };
   'source-control': Record<string, never>;
-  /** The Autopilot line as a graph: `node` the selected stage (the inspector shows it), `tab` the inspector's tab. */
-  autopilot: { node?: LineNode; tab?: 'overview' | 'runs' };
+  /**
+   * The Autopilot line as a graph: `node` the selected stage (the inspector shows it), `tab` the inspector's tab,
+   * `range` past runs' range (7 days when absent), `by: 'any'` runs anyone started, not only Autopilot's.
+   */
+  autopilot: { node?: LineNode; tab?: 'overview' | 'runs'; range?: UsageRange; by?: 'any' };
   /** `path`: a changed file to open on (Focus > Inspector rows); falls back to the first file if it is not in the diff. */
   review: { agentId: string; path?: string };
   files: { root?: string; path?: string; line?: number };

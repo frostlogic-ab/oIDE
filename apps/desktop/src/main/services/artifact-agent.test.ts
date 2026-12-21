@@ -408,6 +408,9 @@ describe('ArtifactAgentService.triage (Autopilot triage, ADR 0057)', () => {
     expect(spec.goal).toContain(PROJECT);
     expect(spec.goal).toContain('triage_card');
     expect(track).toHaveBeenCalledWith('board_triage_started', { cards: '2-5', round: 'first', outcome: 'started' });
+    // Main's own record of the round: the board rights and triage_card reach only these cards.
+    expect(svc.triageRoundOf('triage-1')).toEqual(['c_a', 'c_b', 'c_c']);
+    expect(svc.triageRoundOf('other')).toBeUndefined();
   });
 
   it('caps the mode at Auto: never Bypass', async () => {
@@ -457,6 +460,8 @@ describe('ArtifactAgentService.triage (Autopilot triage, ADR 0057)', () => {
     expect(text).toContain('card id c_d');
     expect(text).toContain('card id c_e');
     expect(track).toHaveBeenCalledWith('board_triage_started', { cards: '2-5', round: 'next', outcome: 'started' });
+    // The next round replaces the last one in main's record.
+    expect(svc.triageRoundOf('triage-1')).toEqual(['c_d', 'c_e']);
   });
 
   it('sendTriageRound refuses an agent that is gone, archived or not a triage agent', async () => {
@@ -470,6 +475,7 @@ describe('ArtifactAgentService.triage (Autopilot triage, ADR 0057)', () => {
     await expect(code(svc.sendTriageRound('gone', ['c_a']))).resolves.toBe('not_found');
     await expect(code(svc.sendTriageRound('chat', ['c_a']))).resolves.toBe('invalid_input');
     expect(send).not.toHaveBeenCalled();
+    for (const id of ['nope', 'gone', 'chat']) expect(svc.triageRoundOf(id)).toBeUndefined();
   });
 });
 
@@ -544,6 +550,28 @@ describe('ArtifactAgentService.start (the Agent panel)', () => {
 
     it('uses one model for a custom lead ("Your models": Claude subagent models would not resolve at its endpoint)', async () => {
       expect(await strategyOf(ROUTED, { model: { model: 'custom:local1' } })).toEqual({ kind: 'single', lead: { model: 'custom:local1' } });
+    });
+
+    it("runs on the preset the panel picked (strategy), over the project's strategy and the model", async () => {
+      expect(await strategyOf(ROUTED, { strategy: SUBAGENT, model: picked })).toEqual(SUBAGENT);
+      const quality: ModelStrategy = { kind: 'single', lead: { model: 'claude-opus-5-5', effort: 'high' } };
+      expect(await strategyOf(ROUTED, { strategy: quality })).toEqual(quality);
+      expect(await strategyOf(SUBAGENT, { strategy: ROUTED })).toEqual(ROUTED);
+    });
+
+    it('runs a picked preset under a custom lead on that one model', async () => {
+      expect(await strategyOf(ROUTED, { strategy: { ...SUBAGENT, lead: { model: 'custom:local1' } } })).toEqual({ kind: 'single', lead: { model: 'custom:local1' } });
+    });
+
+    it('refuses a preset with subagents on Codex and Antigravity (invalid_input), and takes a single one', async () => {
+      for (const provider of ['codex', 'antigravity'] as const) {
+        for (const strategy of [ROUTED, SUBAGENT]) {
+          const { svc, spawn } = starter([], undefined, ROUTED);
+          await expect(svc.start({ id: 'art-1', text: 'Make the header blue', provider, strategy })).rejects.toMatchObject({ code: 'invalid_input' });
+          expect(spawn).not.toHaveBeenCalled();
+        }
+        expect(await strategyOf(ROUTED, { provider, strategy: { kind: 'single', lead: { model: 'gpt-5' } } })).toEqual({ kind: 'single', lead: { model: 'gpt-5' } });
+      }
     });
   });
 
