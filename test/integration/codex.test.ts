@@ -104,8 +104,8 @@ describe('Codex agents (main services, replayed real Codex)', () => {
     const [a] = await first.h.call('agents.spawn', spec(first.project.id, { goal: 'Remember the word "pelican". Reply with just: OK' }));
     const idle = await waitFor(async () => {
       const s = await agent(first.h, a!.id);
-      // "OK" asks nothing, and nothing was submitted.
-      return s?.status === 'turn-ended' && s;
+      // The recorded turn submits for review before it says "OK".
+      return s?.status === 'ready-for-review' && s;
     }, 'the first turn');
     expect(idle.sessionId).toBe('01a233e2-5680-7ed3-a230-148764dc2740');
     open.splice(open.indexOf(first.h), 1);
@@ -117,7 +117,8 @@ describe('Codex agents (main services, replayed real Codex)', () => {
     await second.call('agents.send', { agentId: a!.id, message: { kind: 'text', text: 'Which word did I ask you to remember? Reply with just the word.' } });
     const back = await waitFor(async () => {
       const s = await agent(second, a!.id);
-      return s?.status === 'turn-ended' && s.lastMessage?.includes('pelican') && s;
+      // The reply asks nothing: the earlier review stands (ADR 0016).
+      return s?.status === 'ready-for-review' && s.lastMessage?.includes('pelican') && s;
     }, 'the resumed turn');
     expect(back.sessionId).toBe('01a233e2-5680-7ed3-a230-148764dc2740');
   });
