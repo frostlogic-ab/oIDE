@@ -45,7 +45,8 @@ when the person answers, a review comes back or something fails.
 - **Say:** "Tech debt is wide and vague, so first one agent in Plan mode surveys the code and writes a doc of findings.
   Then I'll plan the worthwhile items into cards on a board, and agents work through them."
 - **Steps:** one agent in Plan mode (or a research record) → a doc of findings → Plan with an agent on a board (new or
-  existing) → the person approves the cards they want → agents per card, or Autopilot when the line is ready.
+  existing) → the person approves the cards they want, on the board or by asking you ("approve the first three":
+  `board_read`, then `cards_approve`) → agents per card, or Autopilot when the line is ready.
 - **Why:** uncertainty first, then many independent parts: a survey to find them, a board to hold them.
 - **Leaves out:** a design (no UI). Autopilot only if there are many cards and checks guard the work.
 
