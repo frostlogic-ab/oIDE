@@ -12,10 +12,12 @@ import {
   type AgentSummary,
   type ArtifactMeta,
   type AutopilotStatus,
+  type FlowDispatch,
   type KanbanBoard,
   type PermissionMode,
 } from '@oide/protocol';
 import { AUTOPILOT_KV_KEY, AutopilotService, orderQueue, waitsForPerson, type AutopilotConfirmInfo, type AutopilotDeps, type AutopilotTimers } from './autopilot.js';
+import { DISPATCH_WAITS_KV_KEY } from './dispatch-waits.js';
 import type { GhWorkflowRun, RunJob } from '@oide/git';
 import { BaseChecksService, type BaseChecksGit, type MainFailing } from './base-checks.js';
 import type { MainCiFailure } from './main-ci.js';
@@ -108,6 +110,10 @@ function harness(o: Opts = {}) {
   const spawned: AgentSpecInput[] = [];
   const events: Array<{ name: string; props: unknown }> = [];
   const started: Array<{ agentId: string; boardId: string; cardId: string; approvedAt: number | undefined }> = [];
+  /** card id → why it waited, as `onStarted` got it. */
+  const waited = new Map<string, FlowDispatch | undefined>();
+  /** card id → when the person approved it (default 1). */
+  const approvedAt = new Map<string, number>();
   const emitted: AutopilotStatus[] = [];
   const notices: string[] = [];
   const confirms: string[] = [];
@@ -145,7 +151,7 @@ function harness(o: Opts = {}) {
       for (const c of board.cards) {
         const h = approvals.get(c.id);
         const t = triageRecords.get(c.id);
-        if (h && c.column === queue) out[c.id] = { at: 1, state: h === cardContentHash(c) ? 'approved' : 'changed', ...(t ? { triage: { ...t } } : {}) };
+        if (h && c.column === queue) out[c.id] = { at: approvedAt.get(c.id) ?? 1, state: h === cardContentHash(c) ? 'approved' : 'changed', ...(t ? { triage: { ...t } } : {}) };
       }
       return out;
     },
@@ -210,7 +216,10 @@ function harness(o: Opts = {}) {
     emit: (s) => void emitted.push(s),
     notify: (_l, m) => void notices.push(m),
     track: (name, props) => void events.push({ name, props }),
-    onStarted: (agentId, boardId, cardId, approvedAt) => void started.push({ agentId, boardId, cardId, approvedAt }),
+    onStarted: (agentId, boardId, cardId, at, waits) => {
+      started.push({ agentId, boardId, cardId, approvedAt: at });
+      waited.set(cardId, waits);
+    },
     now: () => clock.now,
     timers,
   };
@@ -255,6 +264,8 @@ function harness(o: Opts = {}) {
       approvals.set(id, cardContentHash(board.cards.find((c) => c.id === id)!));
     },
     started,
+    waited,
+    approvedAt,
     live,
     specs,
     spawned,
@@ -342,7 +353,7 @@ describe('AutopilotService (ADR 0039)', () => {
     expect(h.board.columns.find((x) => x.id === c.column)!.name).toBe('In progress');
     expect(h.approvals.has(c.id)).toBe(false);
     expect(h.events).toContainEqual({ name: 'autopilot_toggled', props: { enabled: true } });
-    expect(h.events).toContainEqual({ name: 'autopilot_start', props: { outcome: 'started', reordered: false } });
+    expect(h.events).toContainEqual({ name: 'autopilot_start', props: { outcome: 'started', reordered: false, waited: '1h+', waited_most: 'off' } });
     // Flow (Usage › Flow): the card and the time the person approved it, reported once.
     expect(h.started).toEqual([{ agentId: 'agt-1', boardId: 'board-1', cardId: c.id, approvedAt: 1 }]);
   });
@@ -390,7 +401,7 @@ describe('AutopilotService (ADR 0039)', () => {
       expect(h.spawned.map((s) => s.title)).toEqual(['X one']);
       await next(h);
       expect(h.spawned.map((s) => s.title)).toEqual(['X one', 'Y']);
-      expect(h.events).toContainEqual({ name: 'autopilot_start', props: { outcome: 'started', reordered: true } });
+      expect(h.events).toContainEqual({ name: 'autopilot_start', props: { outcome: 'started', reordered: true, waited: '1h+', waited_most: 'off' } });
       // Every card left overlaps: the first in order starts, as before.
       await next(h);
       expect(h.spawned.map((s) => s.title)).toEqual(['X one', 'Y', 'X two']);
@@ -1906,7 +1917,7 @@ describe('AutopilotService: the account pool (autopilot.md › Which account a s
     ]);
     // The default account is named by no accountId, never by `default`.
     expect('accountId' in h.spawned[0]!).toBe(false);
-    expect(h.events).toContainEqual({ name: 'autopilot_start', props: { outcome: 'started', reordered: false, pick: 'round_robin', pool: '2' } });
+    expect(h.events).toContainEqual({ name: 'autopilot_start', props: { outcome: 'started', reordered: false, pick: 'round_robin', pool: '2', waited: '1h+', waited_most: 'off' } });
     // Nothing in telemetry names an account.
     expect(JSON.stringify(h.events)).not.toMatch(/acc-second|Second\b.*label|Default/);
   });
@@ -1996,7 +2007,7 @@ describe('AutopilotService: the account pool (autopilot.md › Which account a s
     g.usage[0]!.windows = [window(0.6)];
     await ready(g, 'First');
     expect(g.spawned.map((s) => s.accountId)).toEqual([undefined]);
-    expect(g.events).toContainEqual({ name: 'autopilot_start', props: { outcome: 'started', reordered: false, pick: 'least_usage', pool: '2' } });
+    expect(g.events).toContainEqual({ name: 'autopilot_start', props: { outcome: 'started', reordered: false, pick: 'least_usage', pool: '2', waited: '1h+', waited_most: 'off' } });
   });
 
   it('a rate-limited member is skipped while another starts', async () => {
@@ -2057,7 +2068,7 @@ describe('AutopilotService: the account pool (autopilot.md › Which account a s
     expect(h.spawned[0]).toMatchObject({ provider: 'codex', mode: 'default', strategy: { kind: 'single', lead: { model: 'gpt-5' } } });
     expect('accountId' in h.spawned[0]!).toBe(false);
     expect(asked.every((p) => p === 'codex')).toBe(true);
-    expect(h.events).toContainEqual({ name: 'autopilot_start', props: { outcome: 'started', reordered: false, pick: 'round_robin', pool: '1' } });
+    expect(h.events).toContainEqual({ name: 'autopilot_start', props: { outcome: 'started', reordered: false, pick: 'round_robin', pool: '1', waited: '1h+', waited_most: 'off' } });
   });
 
   it('names the account the next start would use; Spawn default names none', async () => {
@@ -2346,5 +2357,102 @@ describe('Autopilot triage before dispatch (ADR 0057, autopilot.md › Triage be
     expect(h.triage.rounds).toEqual([{ agentId: 'triage-1', cardIds: [h.cardOf('Second')] }]);
     expect(h.triage.starts).toHaveLength(1);
     svc.dispose();
+  });
+});
+
+describe('Why a card waited (autopilot.md › Why a card waited)', () => {
+  type H = ReturnType<typeof harness>;
+  const minutes = async (h: H, n: number) => {
+    for (let i = 0; i < n; i++) {
+      h.clock.now += 60_000;
+      await h.svc.evaluate();
+    }
+  };
+  const ledger = (h: H) => h.kvStore.get(DISPATCH_WAITS_KV_KEY) as { boards: Record<string, { cards: Record<string, { reason: string }> }> } | undefined;
+  const reasonOf = (h: H, title: string) => ledger(h)?.boards['board-1']?.cards[h.cardOf(title)]?.reason;
+
+  it('a started card hands its waits to onStarted, and telemetry gets how long and what took the most', async () => {
+    const h = harness({ titles: ['First'] });
+    h.approvedAt.set(h.cardOf('First'), h.clock.now);
+    h.clock.now += 2 * 60_000;
+    await h.svc.setPaused(true);
+    await ready(h, 'First');
+    expect(reasonOf(h, 'First')).toBe('paused');
+    await minutes(h, 4);
+    h.usage[0]!.signedIn = 'no';
+    await h.svc.setPaused(false);
+    expect(reasonOf(h, 'First')).toBe('signed_out');
+    await minutes(h, 1);
+    h.usage[0]!.signedIn = 'yes';
+    await h.svc.evaluate();
+    expect(h.waited.get(h.cardOf('First'))).toEqual({ ms: { off: 2 * 60_000, paused: 4 * 60_000, signed_out: 60_000 } });
+    expect(h.events).toContainEqual({ name: 'autopilot_start', props: { outcome: 'started', reordered: false, waited: '5-15m', waited_most: 'paused' } });
+    // Started: its entry is gone.
+    expect(ledger(h)!.boards['board-1']!.cards).toEqual({});
+  });
+
+  it('waits on no_slot when another card was started first, on blocked whatever triage says, and on off with the board', async () => {
+    const h = harness({ titles: ['First', 'Second', 'Third'] });
+    h.edit([{ op: 'update_card', cardId: h.cardOf('Third'), blockedBy: [h.cardOf('Second')] }]);
+    await ready(h, 'First', 'Second', 'Third');
+    expect(h.spawned).toHaveLength(1);
+    expect(reasonOf(h, 'First')).toBeUndefined();
+    expect(reasonOf(h, 'Second')).toBe('no_slot');
+    expect(reasonOf(h, 'Third')).toBe('blocked');
+    await h.svc.setEnabled('board-1', false);
+    expect(reasonOf(h, 'Second')).toBe('off');
+    expect(reasonOf(h, 'Third')).toBe('off');
+    h.svc.forget('board-1');
+    expect(ledger(h)!.boards).toEqual({});
+
+    const t = harness({ triage: true, titles: ['First', 'Second'] });
+    t.edit([{ op: 'update_card', cardId: t.cardOf('Second'), blockedBy: [t.cardOf('First')] }]);
+    await ready(t, 'First', 'Second');
+    expect(reasonOf(t, 'First')).toBe('triaging');
+    expect(reasonOf(t, 'Second')).toBe('blocked');
+    t.verdict('First', 'needs_person');
+    await t.svc.evaluate();
+    expect(reasonOf(t, 'First')).toBe('needs_person');
+  });
+
+  it('an entry goes when the card loses its approval, and when its start fails', async () => {
+    const h = harness({ titles: ['First', 'Second'], spawnFails: true });
+    await h.svc.setPaused(true);
+    await ready(h, 'First', 'Second');
+    expect(reasonOf(h, 'Second')).toBe('paused');
+    h.approvals.delete(h.cardOf('Second'));
+    await h.svc.evaluate();
+    expect(reasonOf(h, 'First')).toBe('paused');
+    expect(reasonOf(h, 'Second')).toBeUndefined();
+    await h.svc.setPaused(false);
+    expect(reasonOf(h, 'First')).toBeUndefined();
+    expect(h.waited.size).toBe(0);
+  });
+
+  it('status() before the first evaluation writes no ledger', async () => {
+    const h = harness();
+    h.approve(h.cardOf('First'));
+    h.kvStore.set(AUTOPILOT_KV_KEY, { boards: ['board-1'], confirmed: ['board-1'], paused: true, starts: {}, lastStart: {} });
+    const svc = new AutopilotService(h.deps);
+    await svc.status('board-1');
+    expect(ledger(h)).toBeUndefined();
+    await svc.evaluate();
+    expect(reasonOf(h, 'First')).toBe('paused');
+  });
+
+  it('an untriaged card whose triage is held by the usage ceiling waits on usage_ceiling, also when the board holds on something else', async () => {
+    const h = harness({ triage: true, titles: ['First'] });
+    h.usage[0]!.windows = [{ window: 'five_hour', status: 'allowed_warning', utilization: 0.9, seenAt: T0 }];
+    // The review limit is the board's own hold.
+    h.settings.agents.autopilot.reviewWip = 1;
+    h.live.push(summary('agt-waits', { status: 'has-question' }));
+    h.specs['agt-waits'] = { accountId: 'acc-second', autopilot: { boardId: 'board-1', cardId: 'c_other', cardTitle: 'Other' } } as unknown as AgentSpec;
+    await ready(h, 'First');
+    // New approvals coalesce for 30 s before a round is due.
+    expect(reasonOf(h, 'First')).toBe('triaging');
+    await minutes(h, 1);
+    expect(h.triage.attempts).toBe(0);
+    expect(reasonOf(h, 'First')).toBe('usage_ceiling');
+    expect((await h.status()).holding).toBe('review_wip');
   });
 });

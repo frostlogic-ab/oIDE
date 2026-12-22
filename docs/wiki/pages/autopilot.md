@@ -786,7 +786,7 @@ jobs that produced no result are simply not reported as failures.
 
 ## Telemetry
 
-`autopilot_toggled { enabled }`, `autopilot_start { outcome: started | held, reason?, reordered?, pick?, pool? }` (`pick` and `pool` [1, 2, 3+]: how a start picks its account and from how many, [above](#which-account-a-start-uses), never which; a hold once
+`autopilot_toggled { enabled }`, `autopilot_start { outcome: started | held, reason?, reordered?, pick?, pool?, waited?, waited_most? }` (`waited` and `waited_most` on a start: how long the card waited since its approval, a bucket, and the reason that took the most of it, [below](#why-a-card-waited); `pick` and `pool` [1, 2, 3+]: how a start picks its account and from how many, [above](#which-account-a-start-uses), never which; a hold once
 per change of reason per board; `reordered` on a start: it passed over cards of the same priority that name
 files running work touches, [above](#cards-that-touch-different-files-first); `main_failing` among the reasons), `autopilot_main_hold { kind: started | ended | check_again, outcome? }` (a hold on main starting, ending and why, and each Check main again with its answer), `autopilot_budget_hit { kind: tokens | time }` (once per hit), `autopilot_triage { outcome: started | round | ready | needs_person | failed, cards }` ([How Autopilot drives triage](#how-autopilot-drives-triage); `cards` a count bucket), `main_fix { outcome: started | landed | failed | waiting_person, source: checks | ci | both }` ([Fix main on its own](#fix-main-on-its-own), once per step per fixer; `source`: what was red, a declared check, main's CI or both), `main_ci_watch { outcome: red | green }` (once per change, per
 workflow), setting keys `agents.autopilot.*`; from the renderer
@@ -801,6 +801,33 @@ Each start is reported through the `onStarted` dependency, with the card and the
 approved it (read during the evaluation, before the approval is spent). Core records it as the
 agent's `card_started` and `card_approved` flow events, so the Usage screen's lead time and the
 board header's line run from the approval ([screen-usage](screen-usage.md#flow)). Local only, never sent.
+
+### Why a card waited
+
+The same `card_approved` event says why the card waited until then: `dispatch` (`FlowDispatch`, `{ ms }`), milliseconds
+per `DispatchWaitReason`, which add up to approval → start. The total and every Usage › Flow number are unchanged. A
+card a person started by hand has none, nor has the [fixer of a failing main](#fix-main-on-its-own).
+
+The reasons are the [governor's](#the-governor-hard-rule-6) without `nothing_eligible`, plus `blocked`, `needs_person`,
+`off` and `closed`. One holds at a time, the first that applies (`dispatchWaitReason`):
+
+1. `blocked`: a card in Blocked by is not done, whatever triage says;
+2. `untrusted` or `paused`;
+3. no `ready` verdict yet: `needs_person`, or the account line that holds the triage itself (also while the board names
+   another hold), or `triaging`;
+4. the board's hold; `main_failing` while only main's fixer may start; `no_slot` when nothing holds and another card was
+   started first. An approved card whose own live agent keeps it from starting counts as `no_slot` too.
+
+`off` is Autopilot off for the board, from the switch or, for a card approved before the board was switched on, from
+its approval; it stays `off` while oIDE is closed. On other boards `closed` is the time from the last saved evaluation
+to the first one after a start, and any gap of more than 5 minutes between evaluations (the computer slept).
+
+The ledger is `DispatchWaits` (`services/dispatch-waits.ts`), kept in `ui_state` under `autopilot:waits`: the last
+evaluation's time and, per board and card, the approval's time, the reason now, since when, and the milliseconds before.
+Only dispatching evaluations touch it (a plain status read writes nothing), once each at their end, after triage; the
+switch and a deleted board write it too. A new approval starts a new entry. An entry goes when its card starts, leaves
+the queue or loses its approval, and with its board. A board that could not be read keeps its entries. On the first run
+with the ledger, a card that already waited on a board that was on counts from then: nobody recorded why it had waited.
 
 ## The line, end to end
 
@@ -920,7 +947,10 @@ each loop was taken, and the runs themselves with their steps.
 `apps/desktop/src/main/services/autopilot.test.ts` (fake clock and timers, fakes for the supervisor,
 accounts and store: eligibility, order, every governor line, reasons, the switch, restart, several
 boards taking turns, cards that touch different files first: a `src/y.ts` card before a second `src/x.ts`
-card, a P0 that overlaps before a P1 that does not, a running agent's changed files),
+card, a P0 that overlaps before a P1 that does not, a running agent's changed files; why a card waited: the waits
+handed to `onStarted`, no ledger from a status read, triage held by the usage ceiling),
+`apps/desktop/src/main/services/dispatch-waits.test.ts` (the ledger: times that add up, the order of the reasons, a
+restart, sleep, the board off and on, a new approval, one write per evaluation),
 `apps/desktop/src/main/services/autopilot-runs.test.ts` (past runs: a merge after a checks and a review send-back
 whose stages add up to its lead time, a discard while it needed the person, an open run cut at now, rounds from
 before `sent_back` under `unknown`, retries, starters, the project filter, 200 runs and `more`, an archived agent's
