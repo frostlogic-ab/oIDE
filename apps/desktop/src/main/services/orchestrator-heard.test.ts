@@ -1,10 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { AgentSummary, HeardEventsNotice, UserMessage } from '@oide/protocol';
+import { HeardEventsNotice, type AgentSummary, type UserMessage } from '@oide/protocol';
+import type { AutopilotSwitches } from './autopilot.js';
 import { BATCH_MS, BUSY_GAP_MS, OrchestratorHeardService, type OrchestratorHeardDeps } from './orchestrator-heard.js';
 
 const agent = (id: string, patch: Partial<AgentSummary> = {}): AgentSummary => ({ id, title: `Agent ${id}`, projectId: 'p1', status: 'running', createdAt: 0, ...patch }) as AgentSummary;
 
-function setup(o: { enabled?: boolean; busy?: boolean; delivery?: 'now' | 'held' | 'woke' | 'off'; gateHolds?: boolean } = {}) {
+function setup(o: { enabled?: boolean; busy?: boolean; delivery?: 'now' | 'held' | 'woke' | 'off'; gateHolds?: boolean; autopilot?: () => AutopilotSwitches | undefined } = {}) {
   const state = { enabled: o.enabled ?? true, busy: o.busy ?? false, delivery: o.delivery ?? 'woke', gateHolds: o.gateHolds ?? false };
   const sent: HeardEventsNotice[] = [];
   const tracked: unknown[] = [];
@@ -18,6 +19,7 @@ function setup(o: { enabled?: boolean; busy?: boolean; delivery?: 'now' | 'held'
     ignored: (id) => id === 'orch' || id === 'rev',
     gateHolds: () => state.gateHolds,
     projectName: () => 'shop',
+    ...(o.autopilot ? { autopilot: o.autopilot } : {}),
     track: (p) => void tracked.push(p),
     now: () => Date.now(),
   };
@@ -212,5 +214,53 @@ describe('OrchestratorHeardService: what counts', () => {
     t.svc.archived(agent('b', { status: 'done', archived: { at: 1, reason: 'completed', worktreeRemoved: false } }));
     vi.advanceTimersByTime(BATCH_MS);
     expect(t.kinds()).toEqual([['merged']]);
+  });
+});
+
+describe('OrchestratorHeardService: how Autopilot stands', () => {
+  it('is read when the notice is sent, not when the event happened', () => {
+    const now: AutopilotSwitches = { paused: false, boards: [] };
+    const t = setup({ autopilot: () => now });
+    t.turn('a', { status: 'done' });
+    vi.advanceTimersByTime(1_000);
+    now.boards = [{ boardId: 'b1', title: 'Backlog', projectId: 'p1' }];
+    vi.advanceTimersByTime(BATCH_MS);
+    expect(t.sent).toHaveLength(1);
+    expect(t.sent[0]!.autopilot).toEqual({ at: 1_000_000 + BATCH_MS, paused: false, boards: [{ boardId: 'b1', title: 'Backlog', project: 'shop' }], more: 0 });
+    expect(HeardEventsNotice.parse(t.sent[0])).toEqual(t.sent[0]);
+
+    now.paused = true;
+    t.turn('b', { status: 'done' });
+    vi.advanceTimersByTime(BATCH_MS);
+    expect(t.sent[1]!.autopilot).toMatchObject({ paused: true });
+  });
+
+  it("a triage agent's finished turn names the board as on", () => {
+    const t = setup({ autopilot: () => ({ paused: false, boards: [{ boardId: 'b1', title: 'Backlog', projectId: 'p1', hold: { reason: 'triaging' } }] }) });
+    t.turn('triage', { status: 'has-question', artifactId: 'b1', boardTriage: true, lastMessage: '20 approved cards passed triage' });
+    vi.advanceTimersByTime(BATCH_MS);
+    expect(t.sent[0]!.events).toMatchObject([{ kind: 'finished', detail: '20 approved cards passed triage' }]);
+    expect(t.sent[0]!.autopilot).toMatchObject({ paused: false, boards: [{ title: 'Backlog', project: 'shop', hold: { reason: 'triaging' } }] });
+  });
+
+  it('names at most 10 boards and counts the rest', () => {
+    const boards = Array.from({ length: 13 }, (_, i) => ({ boardId: `b${i}`, title: `Board ${i}` }));
+    const t = setup({ autopilot: () => ({ paused: false, boards }) });
+    t.turn('a', { status: 'done' });
+    vi.advanceTimersByTime(BATCH_MS);
+    expect(t.sent[0]!.autopilot!.boards).toHaveLength(10);
+    expect(t.sent[0]!.autopilot!.more).toBe(3);
+  });
+
+  it('when it cannot be read, the notice still goes out, without it', () => {
+    const t = setup({
+      autopilot: () => {
+        throw new Error('database is locked');
+      },
+    });
+    t.turn('a', { status: 'done' });
+    vi.advanceTimersByTime(BATCH_MS);
+    expect(t.kinds()).toEqual([['finished']]);
+    expect(t.sent[0]).not.toHaveProperty('autopilot');
   });
 });
