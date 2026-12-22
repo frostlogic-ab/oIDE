@@ -60,6 +60,14 @@ describe('orchestrator plans', () => {
     expect(markDoneByHand({ ...plan, ended: true }, status([{ id: 'doc-1', kind: 'doc' }]), 2).marked).toBe(0);
   });
 
+  it('marks an Autopilot step done only when a board has it on, not when it could not be read (null)', () => {
+    const plan = applyPlanUpdate(undefined, input([['Switch Autopilot on', 'todo', 'autopilot']]), { id: 'p', now: 1 });
+    const board = (on: boolean | null): ProjectStatusReport['boards'][number] => ({ id: 'b1', title: 'Backlog', cards: { queue: 0, inProgress: 0, inReview: 0, done: 0, other: 0, total: 0 }, plannedFrom: [], autopilot: { on }, readiness: { ready: 0, total: 0, stations: [] } });
+    expect(markDoneByHand(plan, status([], { boards: [board(null)], autopilot: { paused: null, boardsOn: null } }), 2).marked).toBe(0);
+    expect(markDoneByHand(plan, status([], { boards: [board(false)] }), 2).marked).toBe(0);
+    expect(markDoneByHand(plan, status([], { boards: [board(true)], autopilot: { paused: false, boardsOn: 1 } }), 2).marked).toBe(1);
+  });
+
   it("never credits what the plan made itself, gives one new artifact to one step, and leaves a step under way alone", () => {
     const step = (name: string, state: 'todo' | 'doing' | 'done', feature: string, produced?: string) => ({ name, state, feature, ...(produced ? { produced: { target: 'artifact' as const, id: produced } } : {}) });
     const plan = (steps: ReturnType<typeof step>[], artifacts?: string[]) =>
