@@ -1,5 +1,5 @@
 import type { AgentInfo, ArtifactContent, ConfirmOptions, ProjectInfo, SettingValue } from '@oide/extension-api';
-import type { InstalledExtension } from '@oide/protocol';
+import { ProjectStateName, type InstalledExtension } from '@oide/protocol';
 import type { HostServices } from './host-client.js';
 import type { MaybePromise, SecretStore, SettingsStore } from './interfaces.js';
 
@@ -16,6 +16,8 @@ export interface HostServicesDeps {
   postMessage(agentId: string, text: string): MaybePromise<void>;
   openPanel(ext: string, panelId: string, opts: { agentId?: string; projectId?: string }): MaybePromise<void>;
   postPanelMessage(ext: string, panelId: string, data: unknown): MaybePromise<void>;
+  /** Called with a valid state name, for a project the extension is on for. */
+  setProjectState(ext: string, projectId: string, state: string): MaybePromise<void>;
   /** `projectId` is the artifact's project, if any; it is checked here and not passed on. */
   readArtifact(id: string): MaybePromise<ArtifactContent & { projectId?: string | undefined }>;
   confirm(ext: string, options: ConfirmOptions, signal: AbortSignal): MaybePromise<boolean>;
@@ -93,6 +95,12 @@ export function createHostServices(d: HostServicesDeps): HostServices {
     },
     openPanel: (name, panelId, opts) => d.openPanel(name, panelId, opts),
     postPanelMessage: (name, panelId, data) => d.postPanelMessage(name, panelId, data),
+    async setProjectState(name, projectId, state) {
+      const parsed = ProjectStateName.safeParse(state);
+      if (!parsed.success) throw new Error(`bad project state: ${parsed.error.issues[0]?.message}`);
+      if (!(await d.isEnabledFor(ext(name), projectId))) throw new Error(`${name} is not on for this project`);
+      await d.setProjectState(name, projectId, parsed.data);
+    },
     // Only artifacts of projects the extension is on for, plus project-less ones (SEC-23).
     async readArtifact(name, id) {
       const e = ext(name);

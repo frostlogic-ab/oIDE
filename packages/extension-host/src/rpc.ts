@@ -28,6 +28,7 @@ export type HostRequestMethod =
   | 'projects.subscribeFiles'
   | 'panels.open'
   | 'panels.postMessage'
+  | 'menus.setProjectState'
   | 'artifacts.read'
   | 'ui.confirm'
   | 'ui.openExternal'

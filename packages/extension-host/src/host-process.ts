@@ -177,6 +177,11 @@ function buildContext(ext: HostInit): ExtensionContext {
         return disposable(() => set.delete(listener));
       },
     },
+    menus: {
+      setProjectState: async (projectId, state) => {
+        await request('menus.setProjectState', projectId, state);
+      },
+    },
     artifacts: {
       read: (id) => request('artifacts.read', id) as never,
     },

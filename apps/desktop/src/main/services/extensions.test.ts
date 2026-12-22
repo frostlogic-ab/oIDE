@@ -81,6 +81,95 @@ describe('extensions.runProjectCommand (runProjectMenuCommand)', () => {
   });
 });
 
+describe('project states (ctx.menus.setProjectState)', () => {
+  const cleanups: Array<() => unknown> = [];
+  afterEach(async () => {
+    for (const f of cleanups.splice(0).reverse()) await f();
+  });
+  const NAME = '@acme/spanner';
+
+  /** The real service and project list over one store; `@acme/spanner` is on for project a and off for b. `restart` starts them again. */
+  async function setup() {
+    const dir = mkdtempSync(join(tmpdir(), 'oide-project-state-'));
+    cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
+    const store = openStore(':memory:');
+    cleanups.push(() => store.close());
+    const emitted: unknown[] = [];
+    const start = async () => {
+      const ctx = {
+        userDataDir: dir,
+        emit: (name: string, payload: unknown) => void (name === 'extensions.projectStateChanged' && emitted.push(payload)),
+        roots: { add() {}, remove() {} },
+        log: { debug() {}, info() {}, warn() {}, error() {} },
+      } as unknown as MainContext;
+      const projects = new ProjectsService({ ctx, store } as unknown as ConstructorParameters<typeof ProjectsService>[0]);
+      const service = new ExtensionsService({
+        ctx,
+        store,
+        secrets: { get: () => undefined, set: () => undefined, delete: () => undefined, keys: () => [] } as unknown as SecretStore,
+        platform: { builtinExtensionDirs: [], openExternal: async () => undefined } as unknown as Platform,
+        projects,
+        agents: { list: () => [], send: () => undefined },
+        readArtifact: async () => Promise.reject(new Error('not used')),
+      });
+      projects.onRemoved((p) => service.projectRemoved(p.id));
+      cleanups.push(() => service.dispose());
+      await service.start();
+      return { service, projects, set: async (projectId: string, state: string) => service.hostServices.setProjectState(NAME, projectId, state) };
+    };
+    const app = await start();
+    const [a, b] = ['a', 'b'].map((name) => store.projects.open(join(dir, name)).id) as [string, string];
+    const path = join(dir, 'spanner');
+    mkdirSync(path);
+    writeFileSync(join(path, 'package.json'), JSON.stringify({ name: NAME, version: '1.0.0', oide: { engine: '^1.0.0', displayName: 'Spanner' } }));
+    const { id } = await app.service.addFromFolder(path, false);
+    await app.service.registry.setEnabled(id, true, a);
+    return { ...app, restart: start, a, b, id, emitted };
+  }
+
+  it('survives a restart of the service, and is gone after the project is removed', async () => {
+    const { set, restart, a, emitted } = await setup();
+    await set(a, 'indexing');
+    await set(a, 'ready');
+    await set(a, 'ready');
+    const ready = { extension: NAME, projectId: a, state: 'ready' };
+    expect(emitted).toEqual([{ ...ready, state: 'indexing' }, ready]);
+
+    const next = await restart();
+    expect(next.service.projectStates()).toEqual([ready]);
+    await next.projects.remove(a);
+    expect(next.service.projectStates()).toEqual([]);
+    expect(emitted.at(-1)).toEqual({ ...ready, state: 'none' });
+    expect((await restart()).service.projectStates()).toEqual([]);
+  });
+
+  it('refuses a state for a project where the extension is off, one oIDE does not have, and a malformed name', async () => {
+    const { service, set, a, b, id, emitted } = await setup();
+    await expect(set(b, 'ready')).rejects.toThrow('@acme/spanner is not on for this project');
+    await expect(set(a, 'Not Ready')).rejects.toThrow(/bad project state: a state name is lower-case letters/);
+    await expect(set(a, '')).rejects.toThrow(/bad project state/);
+    await service.registry.setEnabled(id, true);
+    await expect(set('nope', 'ready')).rejects.toThrow('@acme/spanner is not on for this project');
+    expect(service.projectStates()).toEqual([]);
+    expect(emitted).toEqual([]);
+  });
+
+  it('none clears the state, and uninstalling the extension drops its states', async () => {
+    const { service, set, a, id } = await setup();
+    await set(a, 'ready');
+    await set(a, 'none');
+    expect(service.projectStates()).toEqual([]);
+    await set(a, 'ready');
+    const { path } = service.registry.get(id)!;
+    await service.uninstall(id);
+    // Another extension of the same name must not inherit them.
+    mkdirSync(path, { recursive: true });
+    writeFileSync(join(path, 'package.json'), JSON.stringify({ name: NAME, version: '1.0.0', oide: { engine: '^1.0.0', displayName: 'Spanner' } }));
+    await service.addFromFolder(path, false);
+    expect(service.projectStates()).toEqual([]);
+  });
+});
+
 describe('ctx.ui: an extension asks the person, or opens a page', () => {
   const cleanups: Array<() => unknown> = [];
   afterEach(async () => {

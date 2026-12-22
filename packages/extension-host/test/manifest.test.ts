@@ -163,6 +163,31 @@ describe('loadManifest', () => {
     expect(parseManifest(samplePkg()).oide.contributes.menus).toEqual([]);
   });
 
+  it('accepts state names and danger on a menu entry, and refuses a malformed `when` with a readable error', () => {
+    const menu = (extra: Record<string, unknown>) => samplePkg({}, { contributes: { commands: [{ id: 'sample.hello', title: 'Hello' }], menus: [{ command: 'sample.hello', context: 'project', ...extra }] } });
+    expect(parseManifest(menu({ when: ['none', 'index-failed'], danger: true })).oide.contributes.menus).toEqual([
+      { command: 'sample.hello', context: 'project', when: ['none', 'index-failed'], danger: true },
+    ]);
+    const message = (when: unknown) => {
+      try {
+        parseManifest(menu({ when }));
+      } catch (e) {
+        expect(e).toBeInstanceOf(ManifestError);
+        return (e as ManifestError).message;
+      }
+      return 'accepted';
+    };
+    for (const bad of ['', ' ', 'Ready', 'not ready', '1st', '-x', 'x-', 'a--b', 'a_b']) {
+      expect(message(['none', bad])).toBe(
+        'Invalid oide manifest: oide.contributes.menus.0.when.1: a state name is lower-case letters, digits and single dashes, and starts with a letter (for example "ready")',
+      );
+    }
+    expect(message(['x'.repeat(41)])).toContain('oide.contributes.menus.0.when.0: a state name has at most 40 characters');
+    expect(message([])).toContain('oide.contributes.menus.0.when: name at least one state');
+    expect(message('none')).toContain('oide.contributes.menus.0.when: ');
+    expect(message([3])).toContain('oide.contributes.menus.0.when.0: ');
+  });
+
   it('reports a missing package.json', () => {
     const t = tempDir();
     cleanups.push(t.cleanup);

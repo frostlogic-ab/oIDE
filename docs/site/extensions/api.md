@@ -49,10 +49,10 @@ Both shapes work: named `activate` / `deactivate` exports, or a default export w
 
 | Export | What it is |
 | --- | --- |
-| `API_VERSION` | `'1.1.0'`. Declare a range for it in `oide.engine`: `^1.0.0` still loads, `^1.1.0` when you need `ctx.projects`, `ctx.status`, `ctx.ui` or `storagePath`. |
+| `API_VERSION` | `'1.1.0'`. Declare a range for it in `oide.engine`: `^1.0.0` still loads, `^1.1.0` when you need `ctx.projects`, `ctx.menus`, `ctx.status`, `ctx.ui` or `storagePath`. |
 | `defineExtension(module)` | Identity helper that types your module. |
 | `ExtensionContext`, `ExtensionModule` | The types below. |
-| `CommandsApi`, `SettingsApi`, `AgentsApi`, `ProjectsApi`, `PanelsApi`, `ArtifactsApi`, `StatusApi`, `UiApi`, `Logger` | The parts of `ctx`. |
+| `CommandsApi`, `SettingsApi`, `AgentsApi`, `ProjectsApi`, `PanelsApi`, `MenusApi`, `ArtifactsApi`, `StatusApi`, `UiApi`, `Logger` | The parts of `ctx`. |
 | `AgentInfo`, `AgentStatus`, `AgentEventInfo`, `ProjectInfo`, `ProjectFilesChange`, `ArtifactContent`, `StatusUpdate`, `StatusAction`, `ConfirmOptions`, `ExtensionInfo` | Data types. |
 | `Disposable`, `CommandHandler`, `SettingValue`, `ActivationEvent` | Helper types. |
 
@@ -67,6 +67,7 @@ Both shapes work: named `activate` / `deactivate` exports, or a default export w
 | `agents` | `AgentsApi` | Agents in projects where you are enabled. |
 | `projects` | `ProjectsApi` | Projects where you are enabled, and changes to their files (1.1.0). |
 | `panels` | `PanelsApi` | Your panels. |
+| `menus` | `MenusApi` | Which of your project menu items show (since `1.1.0`). |
 | `artifacts` | `ArtifactsApi` | Read local artifacts. |
 | `ui` | `UiApi` | Ask the person, or open a page in their browser (since `1.1.0`). |
 | `status` | `StatusApi` | Show what you are doing, its progress and errors (since `1.1.0`). |
@@ -165,6 +166,17 @@ for the given agent (or the agent already in Focus) when its `location` is `insp
 full screen. `postMessage` reaches every loaded frame of that panel (messages are queued until the
 frame loads). A message from a panel starts stopped host code first. See
 [Panels](/extensions/contributions#panels).
+
+### `ctx.menus`
+
+Since API `1.1.0`: declare `"engine": "^1.1.0"` when you use it.
+
+```ts
+setProjectState(projectId: string, state: string): Promise<void>
+```
+
+Says what state a project is in, for `contributes.menus` entries with `when`. Rejects when your extension is off for the
+project or the name is malformed. See [Menus](/extensions/contributions#items-that-depend-on-the-project).
 
 ### `ctx.artifacts`
 

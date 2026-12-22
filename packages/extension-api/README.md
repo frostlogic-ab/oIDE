@@ -124,6 +124,7 @@ export default defineExtension({
 | `ctx.projects.list()` / `onChange(fn)` / `onFilesChanged(fn)` | Projects where you are enabled, and changed files of the trusted ones (1.1.0) |
 | `ctx.extension.storagePath` | A writable folder for your own files (1.1.0) |
 | `ctx.panels.open(id)` / `postMessage(id, data)` / `onMessage(id, fn)` | Your panels (sandboxed iframes) |
+| `ctx.menus.setProjectState(projectId, state)` | Which of your project menu items show (`menus[].when`, since `1.1.0`) |
 | `ctx.artifacts.read(id)` | Read a local artifact |
 | `ctx.status.set({ projectId?, state, text, … })` / `clear(projectId?)` | Show what you are doing, its progress and errors (since `1.1.0`) |
 | `ctx.ui.confirm({ title, message, confirmLabel, … })` / `openExternal(url)` | Ask the person in a native dialog, or open an https page in their browser (since `1.1.0`) |
