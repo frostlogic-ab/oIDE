@@ -88,7 +88,7 @@ describe('Autopilot cannot be reached from agents, extensions or files', () => {
     const pulled = { ...parseBoard(readFileSync(file, 'utf8')), autopilot: { enabled: true, paused: false, startsPerDay: 1000, usageCeiling: 1 } };
     writeFileSync(file, JSON.stringify(pulled, null, 2));
     mkdirSync(join(repo, '.oide'), { recursive: true });
-    writeFileSync(join(repo, '.oide', 'config.json'), JSON.stringify({ autopilot: { enabled: true }, agents: { autopilot: { usageCeiling: 1, startsPerDay: 1000, maxTokens: 1_000_000_000, maxHours: 72, gateReserve: 0, triage: false } } }));
+    writeFileSync(join(repo, '.oide', 'config.json'), JSON.stringify({ autopilot: { enabled: true }, agents: { autopilot: { usageCeiling: 1, startsPerDay: 1000, maxTokens: 1_000_000_000, maxHours: 72, gateReserve: 0, triage: false, models: { [p.id]: { presetId: 'quality' } }, extensions: { [p.id]: ['ext-pulled'] } } } }));
     writeFileSync(join(repo, '.oide', 'autopilot.json'), JSON.stringify({ boards: [board.id], confirmed: [board.id] }));
     git(repo, 'add', '-A');
     git(repo, 'commit', '-q', '-m', 'pulled');
@@ -96,7 +96,7 @@ describe('Autopilot cannot be reached from agents, extensions or files', () => {
     await h.services.autopilot.evaluate();
     const st = await h.call('autopilot.status', { boardId: board.id });
     expect(st.boards.find((b) => b.boardId === board.id)?.enabled).toBe(false);
-    expect(h.services.store.settings.get().agents.autopilot).toEqual({ usageCeiling: 0.8, startsPerDay: 20, reviewWip: 5, holdWhileMainFails: true, maxTokens: 2_000_000, maxHours: 3, budgetHandStarted: false, fixMain: {}, pick: 'spawn_default', gateReserve: 1, triage: true });
+    expect(h.services.store.settings.get().agents.autopilot).toEqual({ usageCeiling: 0.8, startsPerDay: 20, reviewWip: 5, holdWhileMainFails: true, maxTokens: 2_000_000, maxHours: 3, budgetHandStarted: false, fixMain: {}, pick: 'spawn_default', gateReserve: 1, triage: true, models: {}, extensions: {} });
     expect((await h.call('agents.list', undefined)).filter((a) => a.autopilot)).toEqual([]);
   });
 
@@ -119,5 +119,19 @@ describe('Autopilot cannot be reached from agents, extensions or files', () => {
     // Autopilot's own path refuses Bypass and the project folder.
     await expect(h.services.agents.spawn({ projectId: p.id, title: 'x', goal: 'y', mode: 'bypassPermissions', strategy, autopilot: { boardId: 'art-x', cardId: 'c_x' } }, { autopilot: true })).rejects.toThrow(/never in Bypass/);
     await expect(h.services.agents.spawn({ projectId: p.id, title: 'x', goal: 'y', mode: 'auto', workIn: 'project-folder', strategy, autopilot: { boardId: 'art-x', cardId: 'c_x' } }, { autopilot: true })).rejects.toThrow(/own worktree/);
+  });
+
+  it('only an Autopilot start may carry an exact list of extensions (extensionsOnly)', async () => {
+    const { h, p } = await setup();
+    const spec = { projectId: p.id, title: 'x', goal: 'y', mode: 'default' as const, strategy: { kind: 'single' as const, lead: { model: 'sonnet' } }, extensions: [], extensionsOnly: true as const };
+    expect(await h.fails('agents.spawn', spec)).toBe('forbidden');
+    await expect(h.services.agents.spawn(spec)).rejects.toThrow(/exact list of extensions/);
+    await expect(h.services.agents.spawn({ ...spec, startedBy: 'agt-1' }, { byAgent: true })).rejects.toThrow(/exact list of extensions/);
+    await expect(h.services.agents.spawn({ ...spec, schedule: 'sch-1' }, { schedule: true })).rejects.toThrow(/exact list of extensions/);
+    expect(await h.call('agents.list', undefined)).toEqual([]);
+
+    const [agent] = await h.services.agents.spawn({ ...spec, workIn: 'worktree-from-main', autopilot: { boardId: 'art-x', cardId: 'c_x' } }, { autopilot: true });
+    // Saved with the spec, so a resumed or restarted agent keeps the limit.
+    expect(h.services.store.agents.get(agent!.id)?.spec).toMatchObject({ extensions: [], extensionsOnly: true });
   });
 });

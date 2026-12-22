@@ -35,7 +35,9 @@ property values, no comments and no column or board names, since an agent can ch
 voiding the approval (the card asked for "comments a person wrote"; a comment authored `user` can also
 arrive in a pulled `board.json`, so none are included).
 
-**The start is an ordinary agent, marked.** Spawn's defaults (the project's model strategy, techniques
+**The start is an ordinary agent, marked.** Spawn's defaults (the project's model strategy, unless the project chose
+another for Autopilot: [amendment 2026-12-22](#amendment-2026-12-22-a-projects-own-model-for-autopilots-agents); every extension on for
+the project, unless it has a list: [amendment 2026-12-22](#amendment-2026-12-22-the-extensions-autopilots-agents-may-use); techniques
 on by default, the CLI and account Spawn preselects), `workIn: 'worktree-from-main'`, the board as a
 context chip, the project's default mode capped at Auto: **never Bypass**. `AgentSpec.autopilot
 { boardId, cardId, cardTitle }` is set by main only; `AgentsService.spawn` refuses it from Spawn, from
@@ -293,3 +295,35 @@ other governor line are unchanged. No new telemetry.
 approved cards on (`agents.autopilot.triage`, the default), an approved card starts only after the board's triage
 agent gave it the verdict `ready`; until then the board holds with `triaging`, and a `needs_person` verdict waits for
 the person. The status counts `untriaged` and `needsPerson` cards. Off: dispatch as above.
+
+## Amendment (2026-12-22): a project's own model for Autopilot's agents
+
+"Spawn's defaults" tied unattended work to what Spawn preselects for the person: giving Autopilot's agents a cheaper or
+a stronger model meant changing the default of every agent started by hand. `agents.autopilot.models[projectId]` now
+holds an optional choice per agent CLI: `presetId` (a focus preset) or `model` (one Claude Code model and effort for
+everything; it wins when both are set), and a model slug for `codex` and `antigravity`.
+
+- It applies in `AutopilotService.startPlan`, after the pool picked the CLI and account, so it covers approved cards
+  and the fixer of a failing main. A project that is not listed, or a CLI with no value, starts as before.
+- Spawn, schedules, artifact agents, reviewers and triage keep reading the shared defaults. Triage also keeps picking its
+  account from the project's own default model.
+- A preset or a "Your models" entry that was deleted falls back to the project's default, never to Balanced.
+- "Custom (last used)" is not offered: it changes with every Spawn, which is what this setting is there to avoid.
+- Only the model changes: the mode is still the project's, capped at Auto, never Bypass.
+- Local settings only, like the rest of `agents.autopilot`: nothing in `.oide/` or a board can set it, so a pulled file
+  cannot raise what unattended work costs.
+
+## Amendment (2026-12-22): the extensions Autopilot's agents may use
+
+Spawn lets the person pick extensions for each agent; nobody is there to pick when Autopilot starts one, so its agents
+got the tools of every extension on for the project. `agents.autopilot.extensions[projectId]` now holds an optional
+allow list of extension ids.
+
+- A project that is not listed starts as before: every extension on for it. A listed project's agents get only those
+  ids, and `[]` means none. An extension installed or switched on later is not allowed until the person ticks it.
+- `AutopilotService.startNext` passes the list with `AgentSpec.extensionsOnly`, so it covers approved cards and the fixer
+  of a failing main, on every agent CLI. It is saved with the agent: a later change applies to the next start.
+- It only narrows: a listed extension that is off for the project stays off. Custom MCP servers are not extensions and
+  are not covered. Triage agents and reviewers already get no extension tools.
+- Local settings only: nothing in `.oide/` or a board can set it, so a pulled file cannot widen what unattended agents
+  reach.

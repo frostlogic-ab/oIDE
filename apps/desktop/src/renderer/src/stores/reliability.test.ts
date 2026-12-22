@@ -58,7 +58,8 @@ describe('extension host crash handling (client side)', () => {
     expect(toasts).toHaveLength(2);
     expect(toasts[0]).toMatch(/^warning:Extension git stopped unexpectedly; restarting/);
     expect(toasts[1]).toMatch(/^success:Extension git is running again/);
+    // Giving up is announced by the extension's status, which offers Restart (extensions/statuses.ts).
     apply({ name: 'git', state: 'failed', panelIds: ['git.panel'], error: 'crashed 6 times' });
-    expect(useUi.getState().toasts.at(-1)!.level).toBe('error');
+    expect(useUi.getState().toasts).toHaveLength(2);
   });
 });

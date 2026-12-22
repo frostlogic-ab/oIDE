@@ -211,7 +211,7 @@ that column ([kanban-boards › Triage proposed cards](kanban-boards.md#triage-p
    board's lock, only if the card still hashes to the content the goal was built from). One approval,
    one start; a crash or a restart after this never starts the card again.
 2. `AgentsService.spawn(spec, { autopilot: true })` with Spawn's defaults: the project's default model
-   strategy, the techniques on by default, the CLI Spawn preselects (`spawn.defaultProvider` when that
+   strategy (or [its own choice for Autopilot](#the-model-a-start-uses)), the project's extensions (or [its allow list](#the-extensions-a-start-may-use)), the techniques on by default, the CLI Spawn preselects (`spawn.defaultProvider` when that
    CLI is found) and its account (`spawnDefaultAccount`), `workIn: 'worktree-from-main'`, the board as a
    context chip, the project's default mode **capped at Auto** (never Bypass), title = the card's title,
    `autopilot: { boardId, cardId, cardTitle }`.
@@ -302,8 +302,8 @@ Autopilot › Accounts Autopilot uses (one shared picker).
   lowest tightest-window share (Claude Code: `tightestWindow` of `accounts()`; Codex: `codexUtilization`; a
   member with no window counts as 0; Antigravity reports none and goes after every other member), ties to fewer
   `tokensToday`, then pool order. The start then uses that member's CLI, account (`accountId` only for a
-  Claude Code account other than `default`; none for Codex or Antigravity) and Spawn's mode and model for that
-  CLI (`defaults(projectId, provider)`, capped at Auto).
+  Claude Code account other than `default`; none for Codex or Antigravity), Spawn's mode for that CLI
+  (`defaults(projectId, provider)`, capped at Auto) and [the model of the project](#the-model-a-start-uses) for it.
 - **A held member is skipped** while another starts: a rate-limited, signed-out, at-the-ceiling or paced
   account no longer holds the board. A free slot is not per member: Max running is one limit for the whole
   computer (ADR 0024 amendment 2026-12-10), so once the agents on every account and CLI reach it, every member
@@ -343,6 +343,49 @@ rate-limit change (`AccountsService` `onChange`, not token counts), a settings c
 plus a 60 second safety net (`AUTOPILOT_TICK_MS`) and a wake-up at the end of the pace or the margin.
 Events are coalesced (250 ms). A failed start counts toward the pace. A rate-limited agent is never
 resumed by oIDE.
+
+### The model a start uses
+
+`agents.autopilot.models[projectId]` (Settings › Projects › Autopilot, and the Build stage of the
+[Autopilot screen](screen-autopilot.md#a-projects-settings); `ProjectAutopilotModels.tsx`) gives Autopilot's builders in
+one project their own model, without changing what Spawn preselects
+([ADR 0039 amendment 2026-12-22](../../adr/0039-autopilot-dispatch.md#amendment-2026-12-22-a-projects-own-model-for-autopilots-agents)).
+All fields are optional:
+
+| Field | For | Starts with |
+| --- | --- | --- |
+| `presetId` | Claude Code | that focus preset's strategy |
+| `model` | Claude Code | one model and effort for everything (`single`); wins over `presetId` |
+| `codex`, `antigravity` | that CLI | that model slug |
+
+`AutopilotService.startPlan` asks `autopilotStrategyFor(settings, projectId, provider)` (`@oide/protocol`) for the CLI the
+pool picked, and uses `defaults(projectId, provider)` when it answers nothing: a project not listed, a CLI with no value,
+or a preset or `custom:<id>` model that was deleted (the project's default then, not Balanced). Family aliases follow
+Model versions through `resolveStrategy`, which `agentDefaults` in `core.ts` uses too. It covers approved cards and the
+fixer of a failing main. The mode does not change, and Spawn, schedules, reviewers, artifact agents and triage (its
+account pick included) never read it. Local settings only.
+
+### The extensions a start may use
+
+`agents.autopilot.extensions[projectId]` (Settings › Projects › Autopilot, and the Build stage of the
+[Autopilot screen](screen-autopilot.md#a-projects-settings); `ProjectAutopilotExtensions.tsx`) is an allow list of extension
+ids for Autopilot's builders in one project
+([ADR 0039 amendment 2026-12-22](../../adr/0039-autopilot-dispatch.md#amendment-2026-12-22-the-extensions-autopilots-agents-may-use)).
+
+| Entry | A start gets |
+| --- | --- |
+| none | the tools of every extension on for the project (`extensions: []`) |
+| ids | only those (`extensions: ids`, `extensionsOnly: true`) |
+| `[]` | no extension tools (`extensions: []`, `extensionsOnly: true`) |
+
+`AutopilotService.startNext` reads it through `autopilotExtensionsFor` (`@oide/protocol`) for approved cards and the fixer of
+a failing main, on every agent CLI. The agent's spec keeps the list, so a change applies to the next start. An extension
+installed or switched on later stays out until it is ticked. The list only narrows (one that is off for the project stays
+off), and custom MCP servers are not covered. Triage agents and reviewers get no extension tools either way. Local
+settings only.
+
+Limit: the renderer does not know which extensions only the project's `.oide/extensions.json` turns on
+([extensions](extensions.md)), so the block does not offer them, and Only these leaves them out.
 
 ### The pace
 
@@ -946,7 +989,7 @@ without a merge).
 | `agents.verification.checks` | off: `checks` is off; work passes it by on its flow edges, it sends nothing back and hands nothing over |
 | `agents.verification.maxRounds` | both send-back edges read "at most N rounds" |
 | `agents.autopilot` | dispatch chips: usage ceiling %, starts per day, review limit, gate reserve |
-| `spawn.defaultProvider`, `techniques` (on by default), `agents.autopilot.maxTokens`/`maxHours` | build chips and "Builder agent · <CLI>" |
+| `spawn.defaultProvider`, `techniques` (on by default), `agents.autopilot.maxTokens`/`maxHours` | build chips and "Builder agent · <CLI>" (a project's `agents.autopilot.models` and `extensions` are not drawn) |
 | `landingModeOf(settings, projectId)` | the landing chip (Manual, Pull request, Merge into main; "Per project" with no project); Manual is run by You, the others by oIDE |
 
 **Where a live agent is** (`lineNodeOf(summary)`): queued for a slot → dispatch; starting → setup; running, asking
@@ -1035,6 +1078,11 @@ or a checks list waiting for an accept; reviewers, artifact agents, archived bui
 not counted; the fixer of a failing main past it, Pause still holding it. `checks-slots.test.ts`: its cards are not
 "about to start" for the batch planner. `badgeTips.test.ts`, `Board.test.tsx` and `Settings.test.tsx`: its tip, line
 and setting.
+The model a start uses (`autopilot.test.ts`): a preset, One model, Codex and Antigravity slugs, Model versions, an
+unlisted project as before, a deleted preset or custom model, the fixer, and triage's pool untouched; the block in
+`screens/Settings/ProjectAutopilotModels.test.tsx`.
+The extensions a start may use (`autopilot.test.ts`): an unlisted project as before, a list, an empty list, Codex and
+Antigravity, the fixer; the block in `screens/Settings/ProjectAutopilotExtensions.test.tsx`.
 Account pool: `packages/protocol/src/autopilot-pool.test.ts` (settings defaults and validation, the effective
 pool, round robin and its wrap-around, least usage and its tie-breaks, the pool's one hold and earliest retry). The pool in `autopilot.test.ts`: round robin over two Claude Code
 accounts (A then B, `accountId` absent for `default`), alternating with the pace, the cursor

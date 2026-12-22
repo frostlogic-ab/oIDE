@@ -41,6 +41,8 @@ export const LINE_CHANGE_LABELS: Record<LineChangeSetting, string> = {
   reviewer_cli: 'Reviewer CLI',
   max_rounds: 'Send back at most',
   keep_current: 'Keep branches current',
+  builder_models: 'Builder model',
+  builder_extensions: 'Builder extensions',
   gate_batch: 'Gate batch',
   landing_mode: 'How work lands',
   landing_push: 'Push after merging',
@@ -57,6 +59,12 @@ const ENUM_TEXT: Record<string, string> = {
   other: 'Another CLI',
   same: 'The same CLI',
   auto: 'Auto',
+  project_default: 'Project’s default',
+  cheap: 'Cheap',
+  balanced: 'Balanced',
+  quality: 'Quality',
+  own: 'Own choice',
+  all: 'All',
 };
 
 /** A recorded value as the setting shows it: "80%", "2M", "3 h", "on", "Codex", "Merge into main". */
@@ -70,6 +78,8 @@ export function changeValueText(setting: LineChangeSetting, v: LineChangeValue):
       return budgetTokens(v);
     case 'max_hours':
       return budgetHours(v * 3_600_000);
+    case 'builder_extensions':
+      return v > 0 ? String(v) : 'none';
     case 'gate_reserve':
       return v > 0 ? String(v) : 'off';
     default:

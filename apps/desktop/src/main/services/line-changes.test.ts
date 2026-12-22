@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { LINE_CHANGES_KEEP, LineChange } from '@oide/protocol';
+import { LINE_CHANGES_KEEP, LINE_CHANGE_STAGE, LineChange } from '@oide/protocol';
 import { openStore } from '@oide/store';
 import { LINE_CHANGES_KEY, LineChanges, lineChangesBetween } from './line-changes.js';
 
@@ -59,6 +59,42 @@ describe('line changes', () => {
     ]);
     expect(changes.list('p2').map((c) => c.setting)).toEqual(['starts_per_day']);
     for (const c of list) expect(LineChange.parse(c)).toEqual(c);
+  });
+
+  it("records the builders' model per project as an enum value, never a model or an own preset's name", () => {
+    const { changes, save } = setup();
+    const models = (m: Record<string, unknown>) => save({ agents: { autopilot: { models: { p1: m } } } });
+    models({ presetId: 'cheap' });
+    models({ presetId: null, model: { model: 'claude-secret-1', effort: 'high' } });
+    models({ model: null });
+    models({ presetId: 'my-secret-preset' });
+    expect(changes.list('p1').map((c) => [c.setting, c.from, c.to, c.projectId])).toEqual([
+      ['builder_models', 'project_default', 'own', 'p1'],
+      ['builder_models', 'own', 'project_default', 'p1'],
+      ['builder_models', 'cheap', 'own', 'p1'],
+      ['builder_models', 'project_default', 'cheap', 'p1'],
+    ]);
+    expect(changes.list('p2')).toEqual([]);
+    expect(LINE_CHANGE_STAGE.builder_models).toBe('build');
+    expect(JSON.stringify(changes.list())).not.toContain('secret');
+  });
+
+  it("records the builders' extensions per project as all or how many, never an id", () => {
+    const { changes, save } = setup();
+    const extensions = (ids: string[] | null) => save({ agents: { autopilot: { extensions: { p1: ids } } } });
+    extensions(['secret-one', 'secret-two']);
+    extensions(['secret-two']);
+    extensions([]);
+    extensions(null);
+    expect(changes.list('p1').map((c) => [c.setting, c.from, c.to, c.projectId])).toEqual([
+      ['builder_extensions', 0, 'all', 'p1'],
+      ['builder_extensions', 1, 0, 'p1'],
+      ['builder_extensions', 2, 1, 'p1'],
+      ['builder_extensions', 'all', 2, 'p1'],
+    ]);
+    expect(changes.list('p2')).toEqual([]);
+    expect(LINE_CHANGE_STAGE.builder_extensions).toBe('build');
+    expect(JSON.stringify(changes.list())).not.toContain('secret');
   });
 
   it('counts techniques on by default and paths that need a person, never their text', () => {

@@ -7,7 +7,8 @@ import { toast } from './ui';
  * Extension host process state from main (`extensions.hostState`). When a host crashes, main
  * restarts it with backoff and sends `reloading`; panels of that extension read
  * `usePanelReloading(panelId)` to show "Reloading…" instead of a dead iframe. The user hears about
- * a crash once (and when it is back, or when main gives up after repeated crashes).
+ * a crash once, and when it is back. When main gives up, the extension's status says so, with its own
+ * toast and Restart (extensions/statuses.ts).
  */
 export type HostState = EventPayload<'extensions.hostState'>['state'];
 
@@ -23,7 +24,6 @@ export const useExtensionHosts = create<HostsState>()((set, get) => ({
     set({ byName: { ...get().byName, [e.name]: { state: e.state, panelIds: e.panelIds, ...(e.error ? { error: e.error } : {}) } } });
     if (e.state === 'reloading' && prev !== 'reloading') toast(`Extension ${e.name} stopped unexpectedly; restarting it. Agents are not affected.`, 'warning');
     else if (e.state === 'running' && prev === 'reloading') toast(`Extension ${e.name} is running again.`, 'success');
-    else if (e.state === 'failed' && prev !== 'failed') toast(`Extension ${e.name} keeps crashing and was turned off until oIDE restarts${e.error ? ` (${e.error})` : ''}.`, 'error');
   },
 }));
 

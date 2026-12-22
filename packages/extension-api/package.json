@@ -1,6 +1,6 @@
 {
   "name": "@oide/extension-api",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Typed API for writing oIDE extensions: commands, settings, agents, panels, artifacts.",
   "license": "MIT",
   "type": "module",

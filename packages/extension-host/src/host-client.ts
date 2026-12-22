@@ -90,6 +90,9 @@ export interface HostServices {
   openPanel(ext: string, panelId: string, opts: { agentId?: string; projectId?: string }): MaybePromise<void>;
   postPanelMessage(ext: string, panelId: string, data: unknown): MaybePromise<void>;
   readArtifact(ext: string, id: string): MaybePromise<ArtifactContent>;
+  /** `status` is what host code sent, unchecked: the implementation validates it. */
+  setStatus(ext: string, status: unknown): MaybePromise<void>;
+  clearStatus(ext: string, projectId?: string): MaybePromise<void>;
   /** Whether `ext` may see events of agents in `projectId`. */
   canSeeProject(ext: string, projectId: string): MaybePromise<boolean>;
   log(ext: string, level: 'debug' | 'info' | 'warn' | 'error', message: string): void;
@@ -528,6 +531,10 @@ export class ExtensionHostClient {
               }
               case 'artifacts.read':
                 return s.readArtifact(name, str(0));
+              case 'status.set':
+                return s.setStatus(name, p[0]);
+              case 'status.clear':
+                return s.clearStatus(name, p[0] === undefined || p[0] === null ? undefined : str(0));
               default:
                 throw new Error('unknown method');
             }

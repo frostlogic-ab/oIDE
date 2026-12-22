@@ -31,6 +31,7 @@ import { readOideFile, type SecretStore, type Store } from '@oide/store';
 import type { MainContext } from '../context.js';
 import { IpcError } from '../ipc/router.js';
 import { confirmNative, safeDialogText as q } from '../security/confirm.js';
+import { ExtensionStatuses } from './extension-status.js';
 import { clonePanelMessage, extensionOrigin, extensionUrl, panelFrameSrc, type ExtensionUiSite } from './extension-ui.js';
 import type { Platform } from './platform.js';
 import type { ProjectsService } from './projects.js';
@@ -70,6 +71,8 @@ export class ExtensionsService {
   readonly hostSecrets: HostSecretStore;
   /** The extension API as main implements it (also used by Settings › Extensions without host code). */
   readonly hostServices: HostServices;
+  /** What extensions report they are doing (`ctx.status`). */
+  readonly statuses: ExtensionStatuses;
   private readonly dev: DevModeWatcher;
   private readonly agentSecrets = new Map<string, string>();
   private readonly memo = new Map<string, { at: number; p: Promise<AgentExtensionConfig> }>();
@@ -131,6 +134,13 @@ export class ExtensionsService {
       },
       ...(platform.fetch ? { fetch: platform.fetch } : {}),
     });
+    this.statuses = new ExtensionStatuses({
+      extension: (name) => this.registry.getByName(name),
+      isEnabledFor: (ext, projectId) => this.registry.isEnabledFor(ext, projectId),
+      project: (id) => o.projects.get(id),
+      host: () => this.host,
+      changed: (e) => ctx.emit('extensions.statusChanged', e),
+    });
     const settingsKv = store.ui.kv;
     const base = createHostServices({
       extension: (name) => this.registry.getByName(name),
@@ -151,6 +161,8 @@ export class ExtensionsService {
       openPanel: (ext, panelId, opts) => this.openPanel(ext, panelId, opts),
       postPanelMessage: (ext, panelId, data) => this.postPanelMessage(ext, panelId, data),
       readArtifact: (id) => o.readArtifact(id),
+      setStatus: (ext, status) => this.statuses.set(ext, status),
+      clearStatus: (ext, projectId) => this.statuses.clear(ext, projectId),
       log: (ext, level, message) => (level === 'error' ? ctx.log.error : level === 'warn' ? ctx.log.warn : ctx.log.debug)(`[ext ${ext}]`, message),
     });
     this.hostServices = {
@@ -183,7 +195,9 @@ export class ExtensionsService {
       this.memo.clear();
       this.o.ctx.emit('extensions.changed', list);
       this.syncHost();
+      void this.statuses.extensionsChanged();
     });
+    this.host?.onState((s) => void this.statuses.hostState(s));
     this.host?.onState((s) => this.o.ctx.emit('extensions.hostState', { name: s.name, state: s.state, panelIds: s.panelIds, ...(s.error ? { error: s.error } : {}) }));
     this.syncHost();
     for (const e of this.registry.list()) if (e.source === 'folder' && e.devMode) this.tryWatch(e);
@@ -422,7 +436,8 @@ export class ExtensionsService {
   /**
    * Extension and custom MCP servers for one agent: the servers for its mcp.json, the tool refs
    * (risk labels → --allowedTools / --disallowedTools) and the env secrets for `${VAR}` placeholders.
-   * `spec.extensions` narrows to those ids; empty means every extension on for the project.
+   * `spec.extensions` narrows the extensions on for the project to those ids. Empty means all of them, or
+   * none when `spec.extensionsOnly` is set. Custom servers are not extensions: neither field narrows them.
    */
   agentConfig(spec: AgentSpec, agentId: string): Promise<AgentExtensionConfig> {
     const hit = this.memo.get(agentId);
@@ -435,7 +450,7 @@ export class ExtensionsService {
   private async computeConfig(spec: AgentSpec, agentId: string): Promise<AgentExtensionConfig> {
     const project = this.o.projects.get(spec.projectId);
     let enabled = await this.registry.enabledFor(spec.projectId);
-    if (spec.extensions.length) enabled = enabled.filter((e) => spec.extensions.includes(e.id));
+    if (spec.extensionsOnly || spec.extensions.length) enabled = enabled.filter((e) => spec.extensions.includes(e.id));
     const extensions = enabled.flatMap((record) => {
       const loaded = this.registry.resolved(record.id);
       return loaded ? [{ record, loaded }] : [];

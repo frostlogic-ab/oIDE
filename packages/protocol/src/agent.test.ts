@@ -55,6 +55,25 @@ describe('repairAgentSummary', () => {
   });
 });
 
+describe('AgentSpec.extensionsOnly', () => {
+  const input = { projectId: 'p1', title: 'Fix login', goal: 'Fix it', strategy: { kind: 'single', lead: { model: 'sonnet' } } };
+
+  it('a spec without it parses as before, with no such key', () => {
+    const spec = AgentSpec.parse({ ...input, extensions: ['e1'] });
+    expect(spec.extensions).toEqual(['e1']);
+    expect(spec).not.toHaveProperty('extensionsOnly');
+    expect(AgentSpec.parse(input).extensions).toEqual([]);
+  });
+
+  it('is kept when the spec is written to JSON and parsed again; only `true` is a value', () => {
+    const spec = AgentSpec.parse({ ...input, extensions: [], extensionsOnly: true });
+    const saved = AgentSpec.parse(JSON.parse(JSON.stringify(spec)));
+    expect(saved).toEqual(spec);
+    expect(saved).toMatchObject({ extensions: [], extensionsOnly: true });
+    expect(AgentSpec.safeParse({ ...input, extensionsOnly: false }).success).toBe(false);
+  });
+});
+
 describe('archive contract', () => {
   it('accepts archive info and the new commands and event', () => {
     const s = AgentSummary.parse({ ...base, status: 'stopped', archived: { at: 5, reason: 'merged', mergeCommit: 'abc' }, interrupted: { at: 4, reason: 'crash' }, costUsd: 1.5 });

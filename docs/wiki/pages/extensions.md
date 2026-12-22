@@ -11,7 +11,7 @@ are on [marketplace.md](marketplace.md).
 
 | Package | What it holds |
 | --- | --- |
-| `packages/extension-api` (`@oide/extension-api`, published to npm) | Types for authors: `activate(ctx)` / `deactivate()`, `ExtensionContext`, `defineExtension`, `API_VERSION` (1.0.0). No runtime dependencies. `tsc -p tsconfig.build.json` builds `dist/`; `publishConfig.exports` points npm at `dist/` while the repo uses `src/` (ADR 0002). |
+| `packages/extension-api` (`@oide/extension-api`, published to npm) | Types for authors: `activate(ctx)` / `deactivate()`, `ExtensionContext`, `defineExtension`, `API_VERSION` (1.1.0). No runtime dependencies. `tsc -p tsconfig.build.json` builds `dist/`; `publishConfig.exports` points npm at `dist/` while the repo uses `src/` (ADR 0002). |
 | `packages/extension-host` (`@oide/extension-host`) | Manifest loader, registry, installer, MCP config, host process and client, custom tools, OAuth, loopback proxy, developer mode. |
 | `extensions/*` | Built-ins: `@oide/ext-git`, `@oide/ext-browser-preview`, `@oide/ext-languages`, `@oide/ext-themes`, `@oide/ext-spannercg` (off by default). |
 | `tools/marketplace-index` | Index validation and the bundled offline index. |
@@ -120,6 +120,36 @@ or panel message that waits for that restart gets its outcome, and fails ("host 
 extension is disabled, restarted or disposed during the backoff instead of hanging (2026-11-29).
 `host-process.ts` only has `node:` and type-only imports so Node can run it directly.
 
+## Status (`ctx.status`)
+
+Host code says what it is doing with `ctx.status.set({ projectId?, state, text, detail?, progress?, actions? })`
+and `ctx.status.clear(projectId?)` (API 1.1.0). `state` is `working`, `ok`, `attention` or `error`.
+`ExtensionStatuses` (`apps/desktop/src/main/services/extension-status.ts`) keeps the latest one per extension
+and project, in memory only.
+
+- **Checks** (`ExtensionStatusInput`): text 1 to 200 characters, detail up to 2000, progress 0 to 1 (rounded to
+  whole percents), up to three actions that name the extension's own commands. A project counts only where the
+  extension is on. Anything else rejects; oIDE never shortens the text.
+- **Order.** Every change goes through one queue, so quick `set` calls keep their order and none lands after the
+  extension was turned off. An identical status emits nothing.
+- **Dropped** when the extension is turned off (or off for that project), its process is stopped, or the project
+  is removed. A crash drops `working` ones only. A host that failed for good loses them all and gets one overall
+  error, "Stopped after an error", with **Restart** (`oide.restartHost`, which no extension can offer).
+- **IPC.** `extensions.statuses` (a window reads it when it loads), the event `extensions.statusChanged`, and
+  `extensions.runStatusAction { extension, projectId?, command }`. Main runs a command only if the current status
+  offers it, and passes `{ projectId, projectPath, projectName }` from its own project list. The orchestrator's
+  call waits for the countdown (`CONFIRM_COMMANDS`).
+- **Shown** by `renderer/src/extensions/statuses.ts` and `ExtensionStatusView.tsx`: lines under the extension's
+  name in Settings › Extensions; one icon per project row in the Projects sidebar (the most urgent of `error`,
+  `attention`, `working`; nothing for `ok`; a click opens Settings › Extensions); and one toast when a status
+  turns to `error` or its error text changes, with the first action. The toast goes when the error is over.
+- An error from before any window was open is marked `unseen`, so the first window shows its toast.
+- Telemetry: `builtin_extension_status` ([telemetry](telemetry.md)).
+
+The browser mock shows examples with `?extstatus=demo`.
+
+## Host process limits
+
 The utility process is separation, not a sandbox (SEC-14): host code has full Node (files, network,
 child processes) as the user. Node's permission model would map `fs` and `spawn` to
 `--allow-fs-*` / `--allow-child-process`, but Electron 45's utilityProcess ignores `--permission` in
@@ -173,7 +203,7 @@ re-includes `dist/` and `.gitattributes` pins LF so packed hashes match across O
 ## Gaps
 
 - Declared `capabilities` are shown for consent, not enforced (open question 12, SEC-14): see Host
-  process above. Revisit when Electron's utilityProcess supports Node's permission model.
+  process limits above. Revisit when Electron's utilityProcess supports Node's permission model.
 - Language servers (ADR 0019): no rename, code actions, semantic tokens, inlay hints or workspace
   symbols yet. Typed artifacts cannot be created from the UI yet (ADR 0009).
 - UI loads for extensions that are on globally or in some project; one that only a team file

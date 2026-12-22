@@ -11,6 +11,7 @@ import {
   type AgentSpecInput,
   type AgentSummary,
   type ArtifactMeta,
+  type AutopilotModels,
   type AutopilotStatus,
   type FlowDispatch,
   type KanbanBoard,
@@ -296,6 +297,120 @@ async function ready(h: ReturnType<typeof harness>, ...titles: string[]) {
   for (const t of titles) h.approve(h.cardOf(t));
   await h.svc.setEnabled('board-1', true);
 }
+
+const CHEAP = { id: 'cheap', name: 'Cheap', description: '', builtIn: true, strategy: { kind: 'subagent-model', lead: { model: 'sonnet', effort: 'medium' }, subagents: { model: 'haiku', effort: 'low' } } };
+const BALANCED = { id: 'balanced', name: 'Balanced', description: '', builtIn: true, strategy: { kind: 'single', lead: { model: 'fable' } } };
+
+/** `agents.autopilot.models` for a project (default p1), with the saved presets, Your models and Model versions it reads. */
+function chooseModels(h: ReturnType<typeof harness>, own: AutopilotModels, o: { projectId?: string; presets?: unknown[]; custom?: string[]; versions?: Record<string, string> } = {}) {
+  Object.assign(h.settings.agents.autopilot, { models: { [o.projectId ?? 'p1']: own } });
+  Object.assign(h.settings, { models: { presets: o.presets ?? [CHEAP, BALANCED], custom: (o.custom ?? []).map((id) => ({ id, name: id })), versions: o.versions ?? {} } });
+}
+
+describe("The model Autopilot's builders start with (agents.autopilot.models, ADR 0039 amendment 2026-12-22)", () => {
+  const strategyOf = async (h: ReturnType<typeof harness>) => {
+    await ready(h, 'First');
+    expect(h.spawned).toHaveLength(1);
+    return h.spawned[0]!.strategy;
+  };
+  const onlyMember = (h: ReturnType<typeof harness>, provider: 'codex' | 'antigravity') => {
+    Object.assign(h.settings.agents.autopilot, { pick: 'round_robin', pool: [{ provider }] });
+    h.deps.codexFound = () => true;
+  };
+
+  it("a project with a preset starts with that preset's strategy, in the project's own mode", async () => {
+    const h = harness({ defaultMode: 'bypassPermissions' });
+    chooseModels(h, { presetId: 'cheap' });
+    expect(await strategyOf(h)).toEqual(CHEAP.strategy);
+    // The mode is still the project's, capped at Auto.
+    expect(h.spawned[0]!.mode).toBe('auto');
+    expect(h.spawned[0]!.accountId).toBe('acc-second');
+  });
+
+  it('One model starts with a single strategy, and wins over a preset saved beside it', async () => {
+    const h = harness();
+    chooseModels(h, { model: { model: 'sonnet', effort: 'high' }, presetId: 'cheap' });
+    expect(await strategyOf(h)).toEqual({ kind: 'single', lead: { model: 'sonnet', effort: 'high' } });
+  });
+
+  it('family aliases follow Settings › Models › Model versions, in every slot', async () => {
+    const h = harness();
+    chooseModels(h, { presetId: 'cheap' }, { versions: { sonnet: '5.5', haiku: 'latest' } });
+    expect(await strategyOf(h)).toEqual({ kind: 'subagent-model', lead: { model: 'claude-sonnet-5-5', effort: 'medium' }, subagents: { model: 'haiku', effort: 'low' } });
+  });
+
+  it.each(['codex', 'antigravity'] as const)('a %s member gets its own slug, never the Claude Code choice', async (provider) => {
+    const h = harness();
+    onlyMember(h, provider);
+    chooseModels(h, { presetId: 'cheap', codex: 'gpt-5.5', antigravity: 'gemini-3-pro' });
+    expect(await strategyOf(h)).toEqual({ kind: 'single', lead: { model: provider === 'codex' ? 'gpt-5.5' : 'gemini-3-pro' } });
+    expect(h.spawned[0]!.provider).toBe(provider);
+  });
+
+  it('a CLI with no value, and a project that is not listed, start exactly as before', async () => {
+    const before = harness();
+    await strategyOf(before);
+    const unlisted = harness();
+    chooseModels(unlisted, { presetId: 'cheap', codex: 'gpt-5.5' }, { projectId: 'p2' });
+    await strategyOf(unlisted);
+    const { goal: _a, autopilot: _b, context: _c, ...want } = before.spawned[0]!;
+    expect(unlisted.spawned[0]).toMatchObject(want);
+    expect(want.strategy).toEqual(STRATEGY);
+
+    const codex = harness();
+    onlyMember(codex, 'codex');
+    chooseModels(codex, { presetId: 'cheap' });
+    expect(await strategyOf(codex)).toEqual(STRATEGY);
+  });
+
+  it.each<[string, AutopilotModels, unknown[]?]>([
+    ['a deleted preset', { presetId: 'mine' }],
+    ['a deleted custom model', { model: { model: 'custom:gone' } }],
+    ['a preset led by a deleted custom model', { presetId: 'local' }, [BALANCED, { ...CHEAP, id: 'local', strategy: { kind: 'single', lead: { model: 'custom:gone' } } }]],
+  ])("%s falls back to the project's default, not to Balanced", async (_name, own, presets) => {
+    const h = harness();
+    chooseModels(h, own, { custom: ['here'], ...(presets ? { presets } : {}) });
+    expect(await strategyOf(h)).toEqual(STRATEGY);
+  });
+
+  it('a custom model that exists starts as custom:<id>', async () => {
+    const h = harness();
+    chooseModels(h, { model: { model: 'custom:here' } }, { custom: ['here'] });
+    expect(await strategyOf(h)).toEqual({ kind: 'single', lead: { model: 'custom:here' } });
+  });
+});
+
+/** `agents.autopilot.extensions` for a project (default p1). */
+const allowExtensions = (h: ReturnType<typeof harness>, ids: string[], projectId = 'p1') => Object.assign(h.settings.agents.autopilot, { extensions: { [projectId]: ids } });
+
+describe("The extensions Autopilot's builders may use (agents.autopilot.extensions, ADR 0039 amendment 2026-12-22)", () => {
+  it('a project that is not listed starts with every extension on for it, as before', async () => {
+    const h = harness();
+    allowExtensions(h, ['ext-docs'], 'p2');
+    await ready(h, 'First');
+    expect(h.spawned).toHaveLength(1);
+    expect(h.spawned[0]!.extensions).toEqual([]);
+    expect(h.spawned[0]).not.toHaveProperty('extensionsOnly');
+  });
+
+  it.each([[['ext-docs', 'ext-deploy']], [[]]])('a listed project starts with exactly %j', async (ids) => {
+    const h = harness();
+    allowExtensions(h, ids);
+    await ready(h, 'First');
+    expect(h.spawned).toHaveLength(1);
+    expect(h.spawned[0]).toMatchObject({ extensions: ids, extensionsOnly: true });
+  });
+
+  it.each(['codex', 'antigravity'] as const)('covers a %s start too', async (provider) => {
+    const h = harness();
+    Object.assign(h.settings.agents.autopilot, { pick: 'round_robin', pool: [{ provider }] });
+    h.deps.codexFound = () => true;
+    allowExtensions(h, ['ext-docs']);
+    await ready(h, 'First');
+    expect(h.spawned).toHaveLength(1);
+    expect(h.spawned[0]).toMatchObject({ provider, extensions: ['ext-docs'], extensionsOnly: true });
+  });
+});
 
 describe('AutopilotService (ADR 0039)', () => {
   it("gives the agent the card's linked designs as context chips and brief lines (kanban-boards.md › Designs)", async () => {
@@ -1295,6 +1410,26 @@ describe('Fix main on its own (ADR 0039 amendment 2026-12-07)', () => {
     await h.svc.evaluate();
     expect(h.spawned).toHaveLength(1);
     expect(h.spawned[0]!.autopilot?.mainFix).toBe(true);
+  });
+
+  it("starts with the project's own choice for Autopilot's agents (agents.autopilot.models)", async () => {
+    const { h, fix } = fixing();
+    chooseModels(h, { model: { model: 'sonnet', effort: 'high' } });
+    await ready(h, 'First');
+    await fix.mainChanged('p1');
+    await h.svc.evaluate();
+    expect(h.spawned).toHaveLength(1);
+    expect(h.spawned[0]).toMatchObject({ autopilot: { mainFix: true }, strategy: { kind: 'single', lead: { model: 'sonnet', effort: 'high' } } });
+  });
+
+  it.each([[['ext-docs']], [[]]])("follows the project's list of extensions (agents.autopilot.extensions): %j", async (ids) => {
+    const { h, fix } = fixing();
+    allowExtensions(h, ids);
+    await ready(h, 'First');
+    await fix.mainChanged('p1');
+    await h.svc.evaluate();
+    expect(h.spawned).toHaveLength(1);
+    expect(h.spawned[0]).toMatchObject({ autopilot: { mainFix: true }, extensions: ids, extensionsOnly: true });
   });
 
   it('goes past the daily cap and the review limit, never past Pause', async () => {
@@ -2450,6 +2585,25 @@ describe('Autopilot triage before dispatch (ADR 0057, autopilot.md › Triage be
       await ready(custom, 'First');
       await settle(custom);
       expect(custom.triage.accounts).toEqual(['default']);
+    });
+
+    it("picks its account from the project's own default model, not from agents.autopilot.models", async () => {
+      // A `custom:` choice for the builders leaves triage on the pool: the project's default runs on a plan.
+      const h = pooled({ b: 0.85, a: 0.1 });
+      chooseModels(h, { model: { model: 'custom:local1' } }, { custom: ['local1'] });
+      await ready(h, 'First');
+      await settle(h);
+      expect(h.triage.accounts).toEqual(['default']);
+
+      // And a plan model for the builders does not put triage on the pool when the project's default is `custom:`.
+      const custom = pooled({ b: 0.85, a: 0.1 });
+      chooseModels(custom, { model: { model: 'opus' } }, { custom: ['local1'] });
+      custom.deps.defaults = async () => ({ mode: 'acceptEdits', strategy: { kind: 'single', lead: { model: 'custom:local1' } } });
+      await ready(custom, 'First');
+      await settle(custom);
+      expect(custom.triage.accounts).toEqual([]);
+      expect(custom.triage.attempts).toBe(0);
+      expect((await custom.status()).holding).toBe('usage_ceiling');
     });
 
     it('starts with every running slot taken', async () => {
