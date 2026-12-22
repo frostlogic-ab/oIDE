@@ -39,6 +39,10 @@ otherwise), and the window that owns it closes its microphone:
   decoded and kept only when it starts with "Hey oIDE" (`matchWakeWord`: "Hey oIDE", "Hey, O.I.D.E.", "Hey OID",
   "Heyo ID"…). The rest of that stretch, or the next utterance after a bare "Hey oIDE" (within 8 s), is the request;
   it ends at a pause and is sent without the wake word. Nothing of speech without the wake word is shown or kept.
+  A bare "Hey oIDE" is often matched before its pause has passed; when the utterance then ends with only the wake word
+  in it, the session listens for the request (`awaitRequest`) just as when it is matched at the pause. Speech that
+  starts while the wake word is still being transcribed is kept. An utterance after it with no words (a cough, noise)
+  goes back to waiting for the wake word.
   A push takes over the wake session on the same microphone stream and gives it back when it ends.
 
 Esc drops what a push or toggle heard (`voice.close { cancel: true }`). An utterance is at most 28 s (Whisper hears
@@ -82,7 +86,9 @@ stops offering it. English works best; quality differs between languages.
   final text; a change applies to the next utterance.
 - **The wake word is always checked in English.** For "Hey oIDE, …" in one breath with another language, that audio is
   decoded again in the spoken language, and those words are sent (also to a cloud voice, `realtime.ask`); the English
-  text is never shown or sent. When the second text has no recognizable wake word it is sent as heard. In English the
+  text is never shown or sent. When the second text has no recognizable wake word it is sent as heard, unless
+  only the wake word had been found so far and an English check of the whole audio finds nothing after it: then it was a
+  bare "Hey oIDE", and the request is still to come. In English the
   check's own text is used, with no second decode.
 - **Still English**: spoken replies ([voice out](voice-out.md)), "Hey oIDE" and the cancel words. Those are matched on
   the transcript, so a language written in another script may not show a spoken "cancel" as that word; Cancel and Esc
@@ -200,7 +206,8 @@ Event `voice.event`: `state` (idle, spotting, listening, transcribing), `partial
 - `main/voice/voice-in.test.ts` replays WAV fixtures (`main/voice/fixtures/`, speech made with the Windows speech
   synthesizer, padded with 0.5 s of quiet before and 1.5 s after) 100 ms at a time: transcribed and sent once (push),
   toggle ends at the pause, cancel, `startOnPartial` early and not, the wake word with and without it, the language each decode asks for (English, another one, a change between two
-  utterances, "Hey oIDE, …" in one breath), refusals.
+  utterances, "Hey oIDE, …" in one breath), a bare "Hey oIDE" matched before its pause (then a request, nothing for 8 s,
+  noise, a cloud voice, another language), refusals.
   With `OIDE_STT_MODEL_DIR` pointing at a folder with `<size>-encoder.int8.onnx`, `<size>-decoder.int8.onnx` and
   `<size>-tokens.txt`, it also runs the real engine on the fixture and checks that it
   reports each offered language's code back (skipped otherwise: tests never download).
@@ -276,6 +283,6 @@ Run before a release that touches voice, on Windows and on macOS, from a package
 10. `startOnPartial` on: a full sentence is sent before the pause ends; "Create a design for the…" then a pause waits.
 11. With another app focused, press Ctrl+Space (a tap) and speak: it sends; oIDE's window does not need focus.
 12. Wake word on: "Hey oIDE, open the board" sends "open the board"; ordinary talk without it sends nothing and shows
-    nothing. Note the CPU use while people talk nearby.
+    nothing. "Hey oIDE", a pause of a few seconds, then "open the board" sends it too. Note the CPU use while people talk nearby.
 13. Hold the orchestrator button in the top bar: same as holding the shortcut; its ring follows the level.
 14. Pick another microphone (`microphoneId`) and unplug it: the pill says no microphone was found.
