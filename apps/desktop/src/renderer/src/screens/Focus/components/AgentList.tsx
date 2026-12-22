@@ -2,9 +2,9 @@ import { memo, useState } from 'react';
 import type { AgentSummary, BackgroundCommandInfo } from '@oide/protocol';
 import { ContextMeter, Icon, Kbd, agentStatusMeta, contextFraction, modelLetter, subagentStatusMeta, useContextMenu } from '@oide/ui';
 import { agentListLine } from '../model/focus';
-import { commandElapsed, commandLabel, commandStatusMeta, isCommandRunning, splitCommands } from '../model/background';
-import { clockText } from '../model/transcript';
-import { useSecondClock } from './BackgroundCommand';
+import { commandElapsed, commandLabel, commandStatusMeta, isCommandRunning, splitCommands } from '../../../lib/background';
+import { clockText } from '../../../lib/format';
+import { useSecondClock } from '../../../lib/useSecondClock';
 import { ResizableAside } from '../../../components/ResizableAside';
 import { agentMenuItems, agentMenuLabel } from '../../../lib/agentMenu';
 import { PANELS } from '../../../lib/panels';
@@ -81,7 +81,9 @@ export const AgentList = memo(function AgentList({ agents, currentId, subagentId
 
 function AgentCard({ agent, current, project, warnAt, dangerAt, onSelect }: { agent: AgentSummary; current: boolean; project: string; warnAt?: number; dangerAt?: number; onSelect(id: string): void }) {
   const meta = agentStatusMeta(agent.status);
-  const line = agentListLine(agent);
+  // Its line counts the time only while it waits on a job oIDE cannot name.
+  const now = useSecondClock(!current && agent.status === 'waiting-on-job' && !agent.backgroundCommands.some(isCommandRunning));
+  const line = agentListLine(agent, now);
   const needs = meta.tone === 'needs' || meta.tone === 'error';
   const used = contextFraction(agent.contextUsed, agent.contextWindow);
   // Right-click or the Menu key: the agent's menu, so another agent can be stopped or archived without leaving this one.
@@ -101,7 +103,7 @@ function AgentCard({ agent, current, project, warnAt, dangerAt, onSelect }: { ag
       {current ? (
         <span className="font-mono text-[10.5px] text-ink-3 truncate">{project} · viewing</span>
       ) : (
-        <span className={`truncate ${line.mono ? 'font-mono text-[10.5px]' : 'text-[11px]'} ${line.tone === 'warn' ? 'text-warn' : 'text-ink-3'}`}>{line.text}</span>
+        <span title={line.text} className={`truncate ${line.mono ? 'font-mono text-[10.5px]' : 'text-[11px]'} ${line.tone === 'warn' ? 'text-warn' : 'text-ink-3'}`}>{line.text}</span>
       )}
       <span className="sr-only">, {meta.label}</span>
     </>

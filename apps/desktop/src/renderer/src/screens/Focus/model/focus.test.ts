@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { AgentEvent, AgentSummary, type AgentEventDraft } from '@oide/protocol';
-import { agentListLine, composeMessage, modeChoices, nextMode, permissionCopy, sortAgentList, subagentStatusText, subagentSummary, subagentTokenShare, timeline, toolCallTarget, worktreeRelativePath } from './focus';
+import { agentListLine, agentRank, composeMessage, modeChoices, nextMode, permissionCopy, sortAgentList, subagentStatusText, subagentSummary, subagentTokenShare, timeline, toolCallTarget, worktreeRelativePath } from './focus';
 import { mergeOlder, mergeTail } from './history';
 
 const agent = (over: Partial<AgentSummary> & { id: string }) =>
@@ -89,9 +89,17 @@ describe('agent list', () => {
   it('describes each agent in one line', () => {
     expect(agentListLine(agent({ id: 'q', status: 'has-question' }))).toMatchObject({ text: 'Has a question', tone: 'warn' });
     expect(agentListLine(agent({ id: 'e', status: 'turn-ended' }))).toMatchObject({ text: 'Turn ended', tone: 'dim' });
-    expect(agentListLine(agent({ id: 'j', status: 'waiting-on-job' }))).toMatchObject({ text: 'Waiting on a job', tone: 'dim' });
     const running = agent({ id: 'r', activity: ['Bash pnpm build', '⎿ built 48 pages'], subagents: [{ id: 's', agentId: 'r', name: 'x', task: 't', status: 'running' }] });
     expect(agentListLine(running)).toMatchObject({ text: 'Bash pnpm build · 1 sub', mono: true });
+  });
+  it('names the job an agent waits on, in the dim tone, and ranks it with the running ones', () => {
+    const command = { id: 'c', agentId: 'j', toolUseId: 't', command: 'pnpm publish', startedAt: 0 };
+    const job = agent({ id: 'j', status: 'waiting-on-job', backgroundCommands: [{ ...command, id: 'old', description: 'Lint', status: 'done' }, { ...command, description: 'Publish the emulator image', status: 'running' }] });
+    expect(agentListLine(job)).toEqual({ text: 'Waiting on Publish the emulator image', tone: 'dim', mono: false });
+    // The tracker did not see what started it: how long it has waited instead of a name.
+    const unnamed = agent({ id: 'u', status: 'waiting-on-job', jobWaitSince: 1_000 });
+    expect(agentListLine(unnamed, 71_000)).toEqual({ text: 'Waiting on a background job · 1m 10s', tone: 'dim', mono: false });
+    expect(agentRank(job)).toBe(agentRank(agent({ id: 'r', status: 'running' })));
   });
 });
 

@@ -4,7 +4,8 @@ import { AgentEvent, type AgentEventDraft } from '@oide/protocol';
 import readImageRecording from '../../../../../../../../tools/fake-claude/fixtures/real-read-image.jsonl?raw';
 import exitRecording from '../../../../../../../../tools/fake-claude/fixtures/real-background-exit.jsonl?raw';
 import { parseTranscript } from '../../../../../../../../packages/agent-core/src/parser';
-import { buildRows, captureShotId, clockText, eventsFor, isRunningCommand, groupByParent, lineDiff, MCP_INPUT_MAX, readImagePath, reportedSlashCommands, subagentFiles, subagentSteps, toolCommand, toolDiff, toolInputDetail, toolLabel, toolLineLabel, toolMeta, videoTakeOf, type TranscriptRow } from './transcript';
+import { clockText } from '../../../lib/format';
+import { buildRows, captureShotId, eventsFor, isRunningCommand, groupByParent, lineDiff, MCP_INPUT_MAX, readImagePath, reportedSlashCommands, subagentFiles, subagentSteps, toolCommand, toolDiff, toolInputDetail, toolLabel, toolLineLabel, toolMeta, videoTakeOf, type TranscriptRow } from './transcript';
 
 const mk = (drafts: Array<AgentEventDraft>): AgentEvent[] => drafts.map((d, i) => AgentEvent.parse({ ...d, agentId: 'a1', seq: i, ts: 1000 + i }));
 const kinds = (rows: TranscriptRow[]) => rows.map((r) => r.kind);

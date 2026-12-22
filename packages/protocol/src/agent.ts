@@ -469,6 +469,22 @@ export const BackgroundCommandInfo = z.object({
 export type BackgroundCommandInfo = z.infer<typeof BackgroundCommandInfo>;
 
 /**
+ * A background command's name: the agent's description of it, else the start of its first command line. The agent
+ * wrote it, so it is made one line without control or bidi characters, at most `max` characters.
+ */
+export function commandLabel(c: Pick<BackgroundCommandInfo, 'command' | 'description'>, max = 48): string {
+  const clean = (s: string) =>
+    s
+      // eslint-disable-next-line no-control-regex -- stripping control and bidi characters is the point
+      .replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2066-\u2069]/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+  const text = clean(c.description ?? '') || c.command.split('\n').map(clean).find(Boolean) || 'Background command';
+  const chars = [...text];
+  return chars.length > max ? `${chars.slice(0, max - 1).join('')}…` : text;
+}
+
+/**
  * What a Stop on one background command came to (ADR 0054): `stopped` (the CLI confirmed it), `failed` (the CLI
  * refused, or it was still running after a few seconds: it stays `running`), `already_ended` (it ended by itself first).
  */

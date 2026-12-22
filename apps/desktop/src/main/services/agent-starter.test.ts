@@ -258,4 +258,12 @@ describe('AgentStarterService for the orchestrator (ADR 0059: no caller limits b
     other.live.push(summary('person-agent'));
     expect(other.svc.list(CTX)).toEqual([]);
   });
+
+  it('lists the running commands of an agent that waits on a job', () => {
+    const h = harness({ spec: orchestrator });
+    const command = { id: 'c', agentId: 'waits', toolUseId: 't', command: 'pnpm publish', status: 'running' as const, startedAt: 1_000 };
+    h.live.push(summary('waits', { status: 'waiting-on-job', backgroundCommands: [command, { ...command, id: 'd', status: 'done' }] }), summary('works', { status: 'running', backgroundCommands: [command] }));
+    const byId = Object.fromEntries(h.svc.list(CTX).map((a) => [a.id, a.runningCommands]));
+    expect(byId).toEqual({ waits: [{ label: 'pnpm publish', startedAt: new Date(1_000).toISOString() }], works: undefined });
+  });
 });

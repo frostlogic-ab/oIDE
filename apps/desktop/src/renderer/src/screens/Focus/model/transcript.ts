@@ -11,6 +11,7 @@
  *   components re-render only when their own content changed.
  */
 import { CLI_IMAGE_NOTE, permissionExpiredText, type AgentEvent, type CheckResult, type MessageAttachment } from '@oide/protocol';
+import { clockText } from '../../../lib/format';
 
 export interface ToolCall {
   id: string;
@@ -304,15 +305,6 @@ export function diffCounts(lines: readonly DiffLine[]): { additions: number; del
 }
 
 const firstLine = (s: string): string => clip(s.split('\n').find((l) => l.trim()) ?? '', 60);
-
-/** "12s", "1m 12s", "1h 05m": a running command's elapsed or remaining time. */
-export function clockText(ms: number): string {
-  const s = Math.max(0, Math.floor(ms / 1000));
-  if (s < 60) return `${s}s`;
-  const m = Math.floor(s / 60);
-  if (m < 60) return `${m}m ${s % 60}s`;
-  return `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, '0')}m`;
-}
 
 /**
  * The exit code a finished command's result reports, in the forms the CLIs were recorded writing:

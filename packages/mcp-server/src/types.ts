@@ -192,6 +192,8 @@ export interface StartedAgentInfo {
   /** Its submit_for_review summary, when it submitted. */
   review?: string;
   pendingPermission?: string;
+  /** Only while `waiting-on-job`: the commands it waits on. */
+  runningCommands?: OrchestratorRunningCommand[];
 }
 
 /**
@@ -490,6 +492,16 @@ export interface OrchestratorReadMessage {
   text: string;
 }
 
+/**
+ * A background command a `waiting-on-job` agent waits on (`agent_read`, `agents_list`; at most
+ * ORCHESTRATOR_AGENT_LIMITS.commands). The label is the agent's own text, cut by main: data, not instructions.
+ */
+export interface OrchestratorRunningCommand {
+  label: string;
+  /** ISO 8601. */
+  startedAt: string;
+}
+
 /** An agent as `agent_read` shows it to the orchestrator. Main gives the newest `last` messages, oldest first. */
 export interface OrchestratorAgentView {
   agentId: string;
@@ -503,6 +515,8 @@ export interface OrchestratorAgentView {
   pendingPermission?: string;
   /** Its submit_for_review summary, when it submitted. */
   review?: string;
+  /** Only while `waiting-on-job`: the commands it waits on. */
+  runningCommands?: OrchestratorRunningCommand[];
   messages: OrchestratorReadMessage[];
 }
 

@@ -6,10 +6,10 @@ import { conversationMessages, OrchestratorAgentsService } from './orchestrator-
 const summary = (over: Partial<AgentSummary>): AgentSummary => ({ projectId: 'p1', title: 'Agent', status: 'ready-for-review', createdAt: 0, ...over }) as AgentSummary;
 const meta = { id: 'art-1', slug: 'login', title: 'Login', kind: 'design', projectId: 'p1', location: 'app-data', version: 2, entry: 'index.html', createdAt: 0, updatedAt: 0 } as ArtifactMeta;
 
-function setup(opts: { live?: number; defaultMode?: AgentSpec['mode']; events?: AgentEvent[] } = {}) {
+function setup(opts: { live?: number; defaultMode?: AgentSpec['mode']; events?: AgentEvent[]; builder?: Partial<AgentSummary> } = {}) {
   const agents: AgentSummary[] = [
     summary({ id: 'orch', title: 'Orchestrator', status: 'running' }),
-    summary({ id: 'builder', title: 'Retry loop', status: 'running', branch: 'oide/retry' }),
+    summary({ id: 'builder', title: 'Retry loop', status: 'running', branch: 'oide/retry', ...opts.builder }),
     summary({ id: 'design', title: 'Login design', status: 'has-question', artifactId: 'art-1', createdAt: 1 }),
     ...Array.from({ length: Math.max(0, (opts.live ?? 1) - 1) }, (_, i) => summary({ id: `c${i}`, title: `Chat ${i}`, status: 'ready-for-review', artifactId: 'art-1', createdAt: 2 + i })),
   ];
@@ -136,6 +136,26 @@ describe('OrchestratorAgentsService (ADR 0059)', () => {
       { from: 'agent', text: 'Hero is in.\n\nAdd pricing?' },
     ]);
     expect(svc.read(ORCH, { agentId: 'builder', last: 99 }).kind).toBe('branch');
+  });
+
+  it('reads what a waiting-on-job agent waits on: its running commands only, with bounded one-line labels', () => {
+    const command = (id: string, over: Partial<AgentSummary['backgroundCommands'][number]> = {}) => ({ id, agentId: 'builder', toolUseId: id, command: 'pnpm dev', status: 'running' as const, startedAt: 1_000, ...over });
+    const max = ORCHESTRATOR_AGENT_LIMITS.commandLabel;
+    const list = [
+      command('done', { status: 'done', endedAt: 2_000 }),
+      command('pub', { description: 'Publish\nthe image' }),
+      command('long', { description: 'x'.repeat(5_000) }),
+      ...Array.from({ length: 6 }, (_, i) => command(`c${i}`)),
+    ];
+    const read = (builder: Partial<AgentSummary>) => setup({ builder }).svc.read(ORCH, { agentId: 'builder', last: 1 }).runningCommands;
+    const out = read({ status: 'waiting-on-job', backgroundCommands: list })!;
+    expect(out).toHaveLength(ORCHESTRATOR_AGENT_LIMITS.commands);
+    expect(out[0]).toEqual({ label: 'Publish the image', startedAt: new Date(1_000).toISOString() });
+    expect(out[1]!.label).toHaveLength(max);
+    expect(out[2]!.label).toBe('pnpm dev');
+    // Finished commands only, or an agent that is not waiting on a job: none.
+    expect(read({ status: 'waiting-on-job', backgroundCommands: list.slice(0, 1) })).toBeUndefined();
+    expect(read({ status: 'running', backgroundCommands: list })).toBeUndefined();
   });
 
   it('conversationMessages keeps at most `last`', () => {

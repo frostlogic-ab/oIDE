@@ -1,5 +1,6 @@
 import { AGENT_START_LIMITS, AGY_DEFAULT_MODEL, CODEX_DEFAULT_MODEL, cleanAgentTitle, type AgentProvider, type AgentSpec, type AgentSpecInput, type AgentSummary, type ArtifactKind, type ModelStrategy, type PermissionMode, type Settings, type TelemetryEventName, type TelemetryEventProps } from '@oide/protocol';
 import type { AgentsBackend, ArtifactContext, StartAgentRequest, StartApproval, StartedAgentInfo } from '@oide/mcp-server';
+import { runningCommands } from './orchestrator-agents.js';
 
 /**
  * Agents starting agents (ADR 0027): main's side of `mcp__oide__agents_start` and `agents_list`.
@@ -98,6 +99,7 @@ export function startedAgentInfo(a: AgentSummary): StartedAgentInfo {
     ...(a.lastMessage ? { lastMessage: cut(a.lastMessage, 600)! } : {}),
     ...(a.review ? { review: cut(a.review.summary, 2000)! } : {}),
     ...(a.pendingPermission ? { pendingPermission: a.pendingPermission.summary } : {}),
+    ...runningCommands(a),
   };
 }
 

@@ -1,5 +1,5 @@
-import type { ArtifactContext, OrchestratorAgentsBackend, OrchestratorAgentView, OrchestratorArtifactStart, OrchestratorReadMessage, OrchestratorSendResult } from '@oide/mcp-server';
-import { ORCHESTRATOR_AGENT_LIMITS, type AgentEvent, type AgentSpec, type AgentSummary, type OrchestratorAgentTool, type UserMessage } from '@oide/protocol';
+import type { ArtifactContext, OrchestratorAgentsBackend, OrchestratorAgentView, OrchestratorArtifactStart, OrchestratorRunningCommand, OrchestratorReadMessage, OrchestratorSendResult } from '@oide/mcp-server';
+import { commandLabel, ORCHESTRATOR_AGENT_LIMITS, type AgentEvent, type AgentSpec, type AgentSummary, type OrchestratorAgentTool, type UserMessage } from '@oide/protocol';
 import { IpcError } from '../ipc/router.js';
 import type { StartArtifactAgentInput } from './artifact-agent.js';
 
@@ -102,6 +102,7 @@ export class OrchestratorAgentsService implements OrchestratorAgentsBackend {
       ...(artifactId ? { artifactId } : {}),
       ...(a.pendingPermission ? { pendingPermission: a.pendingPermission.summary } : {}),
       ...(a.review ? { review: a.review.summary } : {}),
+      ...runningCommands(a),
       messages: conversationMessages(this.d.events(a.id, EVENTS_READ), last),
     };
   }
@@ -142,6 +143,19 @@ export class OrchestratorAgentsService implements OrchestratorAgentsBackend {
     if (spec && !spec.reviewOf && spec.kind !== 'orchestrator' && (spec.workIn === 'worktree-from-main' || spec.workIn === 'worktree-from-current')) return 'branch';
     return 'other';
   }
+}
+
+/**
+ * What a `waiting-on-job` agent waits on, for `agent_read` and `agents_list`: its running commands, oldest first,
+ * within ORCHESTRATOR_AGENT_LIMITS. Nothing for any other status, or when no running command is listed.
+ */
+export function runningCommands(a: AgentSummary): { runningCommands?: OrchestratorRunningCommand[] } {
+  if (a.status !== 'waiting-on-job') return {};
+  const running = a.backgroundCommands
+    .filter((c) => c.status === 'running')
+    .slice(0, ORCHESTRATOR_AGENT_LIMITS.commands)
+    .map((c) => ({ label: commandLabel(c, ORCHESTRATOR_AGENT_LIMITS.commandLabel), startedAt: new Date(c.startedAt).toISOString() }));
+  return running.length ? { runningCommands: running } : {};
 }
 
 /**
