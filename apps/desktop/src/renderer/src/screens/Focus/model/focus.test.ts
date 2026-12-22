@@ -89,6 +89,7 @@ describe('agent list', () => {
   it('describes each agent in one line', () => {
     expect(agentListLine(agent({ id: 'q', status: 'has-question' }))).toMatchObject({ text: 'Has a question', tone: 'warn' });
     expect(agentListLine(agent({ id: 'e', status: 'turn-ended' }))).toMatchObject({ text: 'Turn ended', tone: 'dim' });
+    expect(agentListLine(agent({ id: 'j', status: 'waiting-on-job' }))).toMatchObject({ text: 'Waiting on a job', tone: 'dim' });
     const running = agent({ id: 'r', activity: ['Bash pnpm build', '⎿ built 48 pages'], subagents: [{ id: 's', agentId: 'r', name: 'x', task: 't', status: 'running' }] });
     expect(agentListLine(running)).toMatchObject({ text: 'Bash pnpm build · 1 sub', mono: true });
   });

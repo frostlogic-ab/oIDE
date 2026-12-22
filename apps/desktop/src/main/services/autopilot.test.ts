@@ -876,6 +876,11 @@ describe('AutopilotService (ADR 0039)', () => {
     expect(waitsForPerson(summary('a', { status: 'turn-ended' }))).toBe(true);
     expect(waitsForPerson(summary('a', { status: 'needs-permission' }))).toBe(true);
     expect(waitsForPerson(summary('a', { status: 'running' }))).toBe(false);
+    // Busy with a command it left running; after an hour somebody has to look (a dev server never ends).
+    const min = 60_000;
+    const onJob = summary('a', { status: 'waiting-on-job', jobWaitSince: 1_000 });
+    expect(waitsForPerson(onJob, 1_000 + 5 * min)).toBe(false);
+    expect(waitsForPerson(onJob, 1_000 + 61 * min)).toBe(true);
     // Checks that fail on main too: it waits for main, not for the person.
     expect(waitsForPerson(summary('a', { status: 'ready-for-review', verification: { state: 'base-failing' } as never }))).toBe(false);
   });

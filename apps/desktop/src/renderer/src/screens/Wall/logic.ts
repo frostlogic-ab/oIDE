@@ -280,7 +280,7 @@ export function modeBadge(mode: PermissionMode, defaultMode: PermissionMode): Mo
 export type TileBodyKind = 'permission' | 'interrupted' | 'interrupted-run' | 'stopped-for-card' | 'over-budget' | 'question' | 'review' | 'artifact-review' | 'video' | 'queued' | 'rate-limited' | 'error' | 'activity';
 
 /** Statuses in which an agent waits for the user (nothing is running on its own). */
-const IDLE_FOR_USER = new Set<AgentSummary['status']>(['has-question', 'turn-ended', 'stopped', 'paused', 'done']);
+const IDLE_FOR_USER = new Set<AgentSummary['status']>(['has-question', 'turn-ended', 'waiting-on-job', 'stopped', 'paused', 'done']);
 
 /** A video export session (ADR 0052, wiki video-export.md): a Wall session whose turns deliver numbered takes. */
 export function isVideoExport(a: Pick<AgentSummary, 'purpose'>): boolean {
@@ -290,8 +290,11 @@ export function isVideoExport(a: Pick<AgentSummary, 'purpose'>): boolean {
 /** The reply box of a video export session, on its tile and in Focus: a reply asks for the next take. */
 export const VIDEO_REPLY_PLACEHOLDER = 'Ask for changes to the video…';
 
+/** A turn that ended without a submit: it asked something, asked nothing, or left a command running. */
+const TURN_OVER = new Set<AgentSummary['status']>(['has-question', 'turn-ended', 'waiting-on-job']);
+
 /** A video session between turns: its turn ended (an artifact agent's report reads as ready for review). */
-const VIDEO_IDLE = new Set<AgentSummary['status']>(['has-question', 'turn-ended', 'ready-for-review', 'stopped', 'paused', 'done']);
+const VIDEO_IDLE = new Set<AgentSummary['status']>(['has-question', 'turn-ended', 'waiting-on-job', 'ready-for-review', 'stopped', 'paused', 'done']);
 
 export function tileBodyKind(a: AgentSummary): TileBodyKind {
   if (a.status === 'needs-permission' && a.pendingPermission) return 'permission';
@@ -308,10 +311,10 @@ export function tileBodyKind(a: AgentSummary): TileBodyKind {
     const v = a.videoExport;
     if (v && (v.takes.length > 0 || v.lastFailure)) return 'video';
     // No take yet: the reply box, never review actions (there is nothing to commit, merge or open a PR for).
-    if (a.status === 'has-question' || a.status === 'turn-ended' || a.status === 'ready-for-review') return 'question';
+    if (TURN_OVER.has(a.status) || a.status === 'ready-for-review') return 'question';
   }
   // A turn that ended without a submit reads the same whether it asked or not: its last message and the reply box.
-  if (a.status === 'has-question' || a.status === 'turn-ended') return 'question';
+  if (TURN_OVER.has(a.status)) return 'question';
   // An artifact agent's finished turn: its changes are versions of the artifact (no branch, diff or PR).
   // A reviewer (ADR 0034) has nothing to review, merge or open a pull request for: it reports to its builder.
   if (a.status === 'ready-for-review') return a.artifactId ? 'artifact-review' : a.reviewOf ? 'activity' : 'review';
@@ -322,7 +325,7 @@ export function tileBodyKind(a: AgentSummary): TileBodyKind {
 }
 
 /** Statuses an agent can be archived from (main refuses the others): not working on a turn. */
-const ARCHIVABLE = new Set<AgentSummary['status']>(['has-question', 'turn-ended', 'ready-for-review', 'paused', 'stopped', 'rate-limited', 'error', 'done']);
+const ARCHIVABLE = new Set<AgentSummary['status']>(['has-question', 'turn-ended', 'waiting-on-job', 'ready-for-review', 'paused', 'stopped', 'rate-limited', 'error', 'done']);
 
 export function canArchive(a: Pick<AgentSummary, 'status'>): boolean {
   return ARCHIVABLE.has(a.status);

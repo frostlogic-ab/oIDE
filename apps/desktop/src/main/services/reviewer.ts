@@ -217,7 +217,7 @@ const BUILDER_BUSY: ReadonlySet<AgentStatus> = new Set(['queued', 'starting', 'r
 /** A builder that moves to one of these during a review (a message, Stop) cancels it. */
 const BUILDER_CANCELS: ReadonlySet<AgentStatus> = new Set(['queued', 'starting', 'running', 'needs-permission', 'stopped']);
 /** The reviewer ended its turn. */
-const TURN_ENDED: ReadonlySet<AgentStatus> = new Set(['has-question', 'turn-ended', 'ready-for-review', 'done']);
+const TURN_ENDED: ReadonlySet<AgentStatus> = new Set(['has-question', 'turn-ended', 'waiting-on-job', 'ready-for-review', 'done']);
 /** The reviewer is still working on its turn. */
 const REVIEWER_WORKING: ReadonlySet<AgentStatus> = new Set(['queued', 'starting', 'running', 'needs-permission']);
 

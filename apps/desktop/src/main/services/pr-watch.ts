@@ -29,7 +29,7 @@ export const CHECKS_EXPECT_MS = 10 * 60_000;
 const MIN_INTERVAL_MS = 60_000;
 
 /** Statuses at which an agent's branch may have a PR worth discovering (its work is done or paused). */
-const DISCOVER: ReadonlySet<AgentSummary['status']> = new Set(['ready-for-review', 'has-question', 'turn-ended', 'stopped', 'done', 'error', 'paused']);
+const DISCOVER: ReadonlySet<AgentSummary['status']> = new Set(['ready-for-review', 'has-question', 'turn-ended', 'waiting-on-job', 'stopped', 'done', 'error', 'paused']);
 
 export type PollReason = 'timer' | 'focus' | 'manual' | 'checks';
 export type PollSkip = 'busy' | 'offline' | 'backoff' | 'throttled' | 'gh-unavailable';

@@ -355,7 +355,7 @@ export function createMockBridge(opts: MockBridgeOptions = {}): OideBridge & { e
       if (message.kind === 'command' && message.command === '/compact') {
         emit('notify', { level: 'info', message: `Sent /compact to ${a.title}. Compacting…`, agentId });
       }
-      if (a.status === 'has-question' || a.status === 'turn-ended') updateAgent(agentId, { status: 'running', lastMessage: undefined });
+      if (a.status === 'has-question' || a.status === 'turn-ended' || a.status === 'waiting-on-job') updateAgent(agentId, { status: 'running', lastMessage: undefined });
       // Echo text messages into the transcript (with pasted images and files) so dev:web shows them.
       if (message.kind === 'text') {
         const list = events.get(agentId) ?? [];

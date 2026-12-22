@@ -86,7 +86,7 @@ export interface ArchiveOptions {
 /** Shown on a tile instead of Resume when the worktree the session ran in is gone. */
 export const WORKTREE_GONE = 'Its worktree was deleted, so this session cannot be resumed. Open it to read the transcript.';
 
-/** Statuses that hold a "running" slot. Idle agents (has-question, turn-ended, ready-for-review) do not. */
+/** Statuses that hold a "running" slot. Idle agents (has-question, turn-ended, waiting-on-job, ready-for-review) do not. */
 const ACTIVE: ReadonlySet<AgentStatus> = new Set(['starting', 'running', 'needs-permission']);
 /** How long a Stop on a background command waits for the CLI to report it ended (ADR 0054). */
 const BACKGROUND_STOP_WAIT_MS = 5000;
@@ -103,8 +103,14 @@ export interface BackgroundStopReport {
 const RIDERS_MAX = 10;
 /** The status an agent goes back to when it resumes with nothing to send. */
 const idleStatusOf = (rec: AgentRecord): AgentStatus => rec.idleStatus ?? rec.reducer.settledStatus;
-/** A saved `has-question` from before `turn-ended` existed (ADR 0064): only a last message that asks something is one. */
-const savedStatus = (s: AgentSummary): AgentStatus => (s.status === 'has-question' && !asksUser(s.lastMessage) ? 'turn-ended' : s.status);
+/**
+ * The status of a summary whose process is gone. `waiting-on-job`: its command ended with the process. A `has-question`
+ * from before `turn-ended` existed (ADR 0064): only a last message that asks something is one.
+ */
+function settleSaved(s: AgentSummary): void {
+  delete s.jobWaitSince;
+  if (s.status === 'waiting-on-job' || (s.status === 'has-question' && !asksUser(s.lastMessage))) s.status = 'turn-ended';
+}
 /**
  * Remove / Archive: how long they wait for a launch in progress to unwind (its setup ended, a process that was
  * starting disposed) before they delete the worktree anyway (it then goes to the background cleanup queue).
@@ -1158,7 +1164,7 @@ export class Supervisor {
       return;
     }
     rec.held.push(msg);
-    // An idle process (has a question, turn ended, ready for review) starts working again: that takes a slot.
+    // An idle process (has a question, turn ended, waiting on a job, ready for review) starts working again: that takes a slot.
     if (rec.handle?.alive) void this.wake(rec);
     else this.enqueueResume(rec);
   }
@@ -1914,6 +1920,7 @@ export class Supervisor {
     const s = rec.reducer.summary;
     delete s.pendingPermission;
     delete s.interrupted;
+    settleSaved(s);
     s.archived = { at: now, reason: opts.reason, ...(opts.mergeCommit ? { mergeCommit: opts.mergeCommit } : {}), worktreeRemoved };
     if (worktreeRemoved) s.resumeBlocked = WORKTREE_GONE;
     s.updatedAt = now;
@@ -1941,7 +1948,7 @@ export class Supervisor {
     delete s.pendingPermission;
     delete s.interrupted;
     if (ACTIVE.has(s.status) || s.status === 'queued' || s.status === 'paused') s.status = 'stopped';
-    s.status = savedStatus(s);
+    settleSaved(s);
     if (entry.resumeBlocked) s.resumeBlocked = entry.resumeBlocked;
     else delete s.resumeBlocked;
     s.updatedAt = Date.now();
@@ -1983,7 +1990,7 @@ export class Supervisor {
       // on the Wall until it runs again. A clean quit already saved these as stopped.
       if (ACTIVE.has(s.status) || interruption) s.interrupted = { at: now, reason: interruption ?? 'restart' };
       if (ACTIVE.has(s.status) || s.status === 'paused') s.status = 'stopped';
-      s.status = savedStatus(s);
+      settleSaved(s);
       // Saved before the spec followed the CLI's own mode changes: the summary's mode is the real one.
       const parsed = specFromSaved(spec, s);
       s.workIn = parsed.workIn;

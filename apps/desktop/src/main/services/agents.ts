@@ -28,6 +28,7 @@ import type { AgyCliService, CliService, CodexCliService, ProviderCliService } f
 import type { ExtensionsService } from './extensions.js';
 import { FlowWaits } from './flow-waits.js';
 import type { GitService } from './git.js';
+import { JobEndHold } from './job-end-hold.js';
 import type { Platform } from './platform.js';
 import type { ProjectsService } from './projects.js';
 import { UNKNOWN_SETUP_KEY, isBuilder, type WorktreePool } from './worktree-pool.js';
@@ -46,7 +47,7 @@ export const worktreeFolderLeftover = (branch: string) =>
 /** Statuses an agent can be archived from by hand: its process is not working on a turn. */
 /** The cleanup key's reason for a worktree delete the archive decided (Discard is the person's own, as by hand). */
 const DECIDED_REASON = { merged: 'merged', discarded: 'archived-by-user', completed: 'completed', 'archived-by-user': 'archived-by-user' } as const satisfies Record<ArchiveReason, 'merged' | 'completed' | 'archived-by-user'>;
-const ARCHIVABLE: ReadonlySet<AgentStatus> = new Set(['has-question', 'turn-ended', 'ready-for-review', 'paused', 'stopped', 'rate-limited', 'error', 'done']);
+const ARCHIVABLE: ReadonlySet<AgentStatus> = new Set(['has-question', 'turn-ended', 'waiting-on-job', 'ready-for-review', 'paused', 'stopped', 'rate-limited', 'error', 'done']);
 /** How long after a stop the leftover-process check waits (taskkill /T finishing). */
 const LEFTOVER_CHECK_DELAY_MS = 3000;
 
@@ -215,7 +216,7 @@ export function notificationsSnoozed(n: { snoozedUntil?: number }, now = Date.no
  * desktop notifications and tracks which files agents are editing.
  */
 /** Statuses at which GitService.notePushedTo looks whether the agent pushed its work to another branch's PR. */
-const PUSHED_TO_FROM: ReadonlySet<AgentSummary['status']> = new Set(['ready-for-review', 'has-question', 'turn-ended', 'done', 'stopped']);
+const PUSHED_TO_FROM: ReadonlySet<AgentSummary['status']> = new Set(['ready-for-review', 'has-question', 'turn-ended', 'waiting-on-job', 'done', 'stopped']);
 
 /**
  * Builders are asked for a pull request draft (`LaunchContext.prDraft`) unless their project's How work lands
@@ -324,6 +325,7 @@ export class AgentsService {
   /** Agents that started in a ready worktree (their setup updates what is there): a finished agent's, or one prepared ahead. */
   private readonly reused = new Map<string, 'reused' | 'prewarmed'>();
   private readonly lastStatus = new Map<string, AgentStatus>();
+  private readonly jobEnds = new JobEndHold();
   /** The last Auto-mode block each agent's notice told the person about (`autoBlocked.last.toolUseId`): told once. */
   private readonly autoBlockTold = new Map<string, string>();
   /** Agents whose summary failed the contract (logged once each; repaired or left out of `agents.list`). */
@@ -396,6 +398,7 @@ export class AgentsService {
       this.o.pool?.forgetAgent(id);
       this.reused.delete(id);
       this.lastStatus.delete(id);
+      this.jobEnds.cancel(id);
       this.autoBlockTold.delete(id);
       this.editing.clear(id);
       this.extensions?.revokeAgent(id);
@@ -412,6 +415,7 @@ export class AgentsService {
       this.verification?.forget(s.id);
       this.reused.delete(s.id);
       this.lastStatus.delete(s.id);
+      this.jobEnds.cancel(s.id);
       this.autoBlockTold.delete(s.id);
       this.editing.clear(s.id);
       this.extensions?.revokeAgent(s.id);
@@ -969,6 +973,7 @@ export class AgentsService {
       return;
     }
     this.lastStatus.set(s.id, s.status);
+    this.jobEnds.cancel(s.id);
     // Its turn ended with an action Auto mode blocked (one the person has not heard about yet): it needs them.
     const autoBlock = this.newAutoBlock(s, prev);
     // Flow: a wait for a running slot or for a person's answer ends (written when a second or more), another may begin.
@@ -996,6 +1001,11 @@ export class AgentsService {
     // With the gate on, "ready for review" fires when the gate ends (notifyGateEnded), not on the submit.
     // A turn Auto mode stopped is told now, in place of that notice (the gate's own notice still follows).
     if (s.status === 'ready-for-review' && gateHolds && !autoBlock) return;
+    // The command it waited on ended: its CLI usually wakes it at once, and then there is nothing to tell.
+    if (prev === 'waiting-on-job' && s.status === 'turn-ended') {
+      this.jobEnds.hold(s.id, () => this.notifyFor(this.supervisor.get(s.id) ?? s));
+      return;
+    }
     this.notifyFor(s, autoBlock);
   }
 
@@ -1886,6 +1896,7 @@ export class AgentsService {
   async shutdown(): Promise<void> {
     const live = this.list().filter((a) => ACTIVE.has(a.status) || this.deferredResume.includes(a.id)).map((a) => a.id);
     this.o.store.ui.kv.set(RESUME_KEY, live);
+    this.jobEnds.dispose();
     await this.o.mcp.close().catch(() => undefined);
     await this.supervisor.shutdown();
     this.eventWriter.flush();

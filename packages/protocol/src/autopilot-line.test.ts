@@ -125,6 +125,7 @@ describe('lineNodeOf', () => {
   it('gate failed → needs_you', () => expect(of({ status: 'ready-for-review', ...gate('failed', { round: 3 }) })).toBe('needs_you'));
   it('needs a person → needs_you', () => expect(of({ status: 'ready-for-review', ...gate('needs-person') })).toBe('needs_you'));
   it('ended its turn without a submit or a question → needs_you', () => expect(of({ status: 'turn-ended' })).toBe('needs_you'));
+  it('waits on a command it left running → build', () => expect(of({ status: 'waiting-on-job' })).toBe('build'));
   it('over budget → needs_you', () => {
     expect(of({ status: 'paused', ...overBudget })).toBe('needs_you');
     expect(of({ status: 'stopped', ...overBudget, ...gate('checking') })).toBe('needs_you');

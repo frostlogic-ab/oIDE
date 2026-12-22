@@ -246,16 +246,64 @@ describe('AgentReducer', () => {
   // The turn ends while the shell command still runs; the CLI wakes the lead again once it ends.
   const backgroundCommandFixtures = ['real-background-turn-end.jsonl', 'real-background-stop-task.jsonl'];
 
-  it.each(backgroundCommandFixtures)('a shell command left running (%s) does not keep the agent running after its result', (fixture) => {
+  it.each(backgroundCommandFixtures)('a shell command left running (%s): the agent waits on the job after its result, and works again when it ends', (fixture) => {
     const events = [ev({ type: 'status', status: 'running' }), ...fixtureEvents(fixture)];
     const firstResult = events.findIndex((e) => e.type === 'result');
     const { s } = run(events.slice(0, firstResult + 1));
     expect(s.backgroundTasks).toBe(1);
     expect(s.workingBackgroundTasks).toBe(0);
-    expect(s.status).toBe('turn-ended');
-    // Woken by the command's end, the lead works again, then settles.
+    expect(s.status).toBe('waiting-on-job');
+    expect(s.jobWaitSince).toBe(events[firstResult]!.ts);
+    // The CLI takes the command off its list just before it wakes the lead, which works again, then settles.
     const all = run(events);
-    expect(all.statuses).toEqual(['running', 'turn-ended', 'running', 'turn-ended']);
+    expect(all.statuses).toEqual(['running', 'waiting-on-job', 'turn-ended', 'running', 'turn-ended']);
+    expect(all.s).not.toHaveProperty('jobWaitSince');
+  });
+
+  /** A turn that left `node publish.js` running, as the CLI lists it; `text` is its final message. */
+  const leftRunning = (text: string) => [
+    ev({ type: 'status', status: 'running' }),
+    ev({ type: 'background-tasks', count: 1, tasks: [{ taskId: 'b1', taskType: 'local_bash' }] }),
+    ev({ type: 'assistant-text', text }),
+    ev({ type: 'result', subtype: 'success', isError: false, text }),
+  ];
+
+  it('a real question wins over a running command', () => {
+    const { s } = run(leftRunning('Which region should I publish to?'));
+    expect(s.status).toBe('has-question');
+    expect(s).not.toHaveProperty('jobWaitSince');
+  });
+
+  it('a live shell task the command tracker does not know (not started by Bash) is a job too', () => {
+    const { r, s } = run(leftRunning('Publishing.'));
+    expect(r.background.running()).toBe(0);
+    expect(s.status).toBe('waiting-on-job');
+  });
+
+  it('the last command ending (stopped by the person, no wake) or the process exiting ends the wait as turn-ended', () => {
+    const stopped = run([...leftRunning('Publishing.'), ev({ type: 'background-tasks', count: 0, tasks: [] })]);
+    expect(stopped.statuses).toEqual(['running', 'waiting-on-job', 'turn-ended']);
+    expect(stopped.s).not.toHaveProperty('jobWaitSince');
+    for (const code of [0, 1]) {
+      const gone = run([...leftRunning('Publishing.'), ev({ type: 'exit', code, signal: null })]);
+      expect(gone.statuses).toEqual(['running', 'waiting-on-job', 'turn-ended']);
+      expect(gone.s.error).toBeUndefined();
+      expect(gone.s).not.toHaveProperty('jobWaitSince');
+    }
+    // One of two commands ended: it still waits, since the same moment.
+    const two = run([
+      ev({ type: 'status', status: 'running' }),
+      ev({ type: 'background-tasks', count: 2, tasks: [{ taskId: 'b1', taskType: 'local_bash' }, { taskId: 'b2', taskType: 'local_bash' }] }),
+      ev({ type: 'result', subtype: 'success', isError: false, text: 'Publishing.' }),
+    ]);
+    const since = two.s.jobWaitSince;
+    two.r.apply(ev({ type: 'background-tasks', count: 1, tasks: [{ taskId: 'b2', taskType: 'local_bash' }] }));
+    expect(two.r.summary).toMatchObject({ status: 'waiting-on-job', jobWaitSince: since });
+  });
+
+  it('going back to waiting-on-job (a resume, a restarted process) with no command left is turn-ended', () => {
+    const { r } = run([ev({ type: 'status', status: 'paused' }), ev({ type: 'status', status: 'waiting-on-job', detail: 'resume' })]);
+    expect(r.summary.status).toBe('turn-ended');
   });
 
   it.each(backgroundCommandFixtures)('an artifact agent with a shell command left running (%s) is ready for review after its result', (fixture) => {
@@ -286,7 +334,7 @@ describe('AgentReducer', () => {
       ev({ type: 'background-tasks', count: 1, tasks: [{ taskId: 'b1', taskType: 'local_bash' }] }),
       ev({ type: 'result', subtype: 'success', isError: false, text: 'Started it.' }),
     ]);
-    expect(shell.s.status).toBe('turn-ended');
+    expect(shell.s.status).toBe('waiting-on-job');
     const other = run([
       ev({ type: 'status', status: 'running' }),
       ev({ type: 'background-tasks', count: 2, tasks: [{ taskId: 'b1', taskType: 'local_bash' }, { taskId: 'a1' }] }),

@@ -379,6 +379,7 @@ export const AgentStatus = z.enum([
   'needs-permission',
   'has-question',
   'turn-ended',
+  'waiting-on-job',
   'ready-for-review',
   'paused',
   'stopped',
@@ -388,7 +389,10 @@ export const AgentStatus = z.enum([
 ]);
 export type AgentStatus = z.infer<typeof AgentStatus>;
 
-/** Statuses that count as "Needs you" on the Wall. `turn-ended` (a turn that submitted nothing and asked nothing) is not one. */
+/**
+ * Statuses that count as "Needs you" on the Wall. `turn-ended` (a turn that submitted nothing and asked nothing) is not
+ * one, nor is `waiting-on-job` (such a turn, with a command the agent started still running in the background).
+ */
 export const NEEDS_YOU: ReadonlySet<AgentStatus> = new Set(['needs-permission', 'has-question', 'error', 'rate-limited']);
 
 export const SubagentTier = z.enum(['simple', 'standard', 'complex', 'custom']);
@@ -1036,6 +1040,7 @@ export function prFixHeldLine(held: AgentPrFixHeld, a: Pick<AgentSummary, 'title
 const HELD_STATUS: Partial<Record<AgentStatus, string>> = {
   'has-question': 'is waiting for your answer',
   'turn-ended': 'ended its turn without submitting its work',
+  'waiting-on-job': 'waits on a command it left running',
   error: 'stopped with an error',
   paused: 'is paused',
   'rate-limited': 'is rate-limited',
@@ -1613,10 +1618,11 @@ export type AutoBlocked = z.infer<typeof AutoBlocked>;
 /**
  * Its turn ended with an action Auto mode blocked still undone: it waits on the person (Needs you, the app icon
  * badge, the Artifacts rail mark) until they write or change the mode, which clears `autoBlocked`. A turn that
- * ended with a question already waits; this adds the turn that ended "ready for review" or asked nothing (`turn-ended`).
+ * ended with a question already waits; this adds the turn that ended "ready for review" or asked nothing (`turn-ended`,
+ * or `waiting-on-job`: a command left running does not do what was blocked).
  */
 export function waitsAfterAutoBlock(a: Pick<AgentSummary, 'status' | 'autoBlocked'>): boolean {
-  return a.autoBlocked !== undefined && (a.status === 'ready-for-review' || a.status === 'has-question' || a.status === 'turn-ended');
+  return a.autoBlocked !== undefined && (a.status === 'ready-for-review' || a.status === 'has-question' || a.status === 'turn-ended' || a.status === 'waiting-on-job');
 }
 
 export const AgentSummary = z.object({
@@ -1700,6 +1706,8 @@ export const AgentSummary = z.object({
   workingBackgroundTasks: z.number().int().nonnegative().optional(),
   /** Commands the agent left running in the background, and how they ended (oldest first). */
   backgroundCommands: z.array(BackgroundCommandInfo).default([]),
+  /** Only while `waiting-on-job`: since when (its turn ended with a background command still running). */
+  jobWaitSince: z.number().optional(),
   /** Archived agents only (Archived view); never set on the Wall. */
   archived: AgentArchiveInfo.optional(),
   /** Stopped by an oIDE restart or crash while working (see AgentInterruption). */

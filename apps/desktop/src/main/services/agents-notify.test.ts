@@ -1,6 +1,73 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { BrowserWindow } from 'electron';
-import { autoBlockedText, quietGateEnd, showAgentFromNotification } from './agents.js';
+import type { AgentStatus, AgentSummary, Project } from '@oide/protocol';
+import { defaultSettings, openStore } from '@oide/store';
+import { AgentsService, autoBlockedText, quietGateEnd, showAgentFromNotification } from './agents.js';
+import { JOB_END_HOLD_MS } from './job-end-hold.js';
+
+describe('AgentsService: notices of an agent that waits on a job (ADR 0064)', () => {
+  beforeEach(() => void vi.useFakeTimers());
+  afterEach(() => void vi.useRealTimers());
+
+  function setup() {
+    const db = openStore(':memory:');
+    const project = { ...db.projects.open('/code/demo', { name: 'demo' }), trusted: true } as Project;
+    const settings = defaultSettings();
+    const toasts: Array<{ message: string; kind?: string }> = [];
+    const desktop: string[] = [];
+    const svc = new AgentsService({
+      ctx: {
+        log: { debug() {}, info() {}, warn() {}, error() {} },
+        emit: (event: string, payload: { message: string; kind?: string }) => (event === 'notify' && toasts.push(payload), true),
+        userDataDir: '/app-data',
+        agentEvents: { push() {} },
+        roots: { add: () => {}, remove: () => {}, list: () => [] },
+        getWindow: () => undefined,
+      } as never,
+      store: db,
+      settings: { get: () => settings, onChange: () => () => {}, forProject: async () => settings } as never,
+      secrets: {} as never,
+      worktrees: {} as never,
+      mcp: {} as never,
+      projects: { get: () => project, require: () => project } as never,
+      cli: {} as never,
+      platform: { notify: (title: string) => void desktop.push(title) } as never,
+    });
+    const go = (...path: AgentStatus[]) => {
+      for (const status of path) {
+        const s = { id: 'a1', projectId: project.id, title: 'Publish', status, workIn: 'worktree-from-main', model: 'sonnet', mode: 'default', lastMessage: 'Publishing.', createdAt: 1, updatedAt: 1 } as AgentSummary;
+        (svc as unknown as { onSummary(s: AgentSummary): void }).onSummary(s);
+      }
+    };
+    return { go, toasts, desktop };
+  }
+
+  it('a turn that leaves a command running notifies nothing', () => {
+    const t = setup();
+    t.go('starting', 'running', 'waiting-on-job');
+    vi.advanceTimersByTime(JOB_END_HOLD_MS * 4);
+    expect([t.toasts, t.desktop]).toEqual([[], []]);
+  });
+
+  it('the command ends and the CLI wakes the agent within 5 s: nothing', () => {
+    const t = setup();
+    t.go('starting', 'running', 'waiting-on-job', 'turn-ended');
+    vi.advanceTimersByTime(JOB_END_HOLD_MS - 1);
+    t.go('running');
+    vi.advanceTimersByTime(JOB_END_HOLD_MS * 4);
+    expect([t.toasts, t.desktop]).toEqual([[], []]);
+  });
+
+  it('the command ends and nothing wakes the agent: one "ended its turn"', () => {
+    const t = setup();
+    t.go('starting', 'running', 'waiting-on-job', 'turn-ended', 'turn-ended');
+    vi.advanceTimersByTime(JOB_END_HOLD_MS - 1);
+    expect(t.toasts).toEqual([]);
+    vi.advanceTimersByTime(JOB_END_HOLD_MS * 4);
+    expect(t.toasts).toEqual([expect.objectContaining({ kind: 'turn-ended', message: 'Publish ended its turn' })]);
+    expect(t.desktop).toEqual(['Publish ended its turn']);
+  });
+});
 
 describe('quietGateEnd (the "ready for review" notice after the gate)', () => {
   it('a merge-only re-verify, on a submit or on its own, says nothing; a failure or a feature change speaks', () => {

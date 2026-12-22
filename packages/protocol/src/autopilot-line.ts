@@ -208,12 +208,12 @@ export function lineGraph(settings: Settings, opts: LineGraphOptions = {}): Line
   return { nodes, edges };
 }
 
-/** Statuses of a builder at work: running, or asking the person mid-turn. */
-const BUILDING: ReadonlySet<AgentSummary['status']> = new Set(['running', 'needs-permission', 'has-question', 'rate-limited']);
+/** Statuses of a builder at work: running, waiting on a command it left running, or asking the person mid-turn. */
+const BUILDING: ReadonlySet<AgentSummary['status']> = new Set(['running', 'waiting-on-job', 'needs-permission', 'has-question', 'rate-limited']);
 
 /**
  * The stage a live branch agent is in now: queued for a slot → dispatch; starting or in setup → setup; running,
- * asking or fixing a send-back → build; the gate checking → checks; reviewing → review; the gate failed, paths that
+ * waiting on its background command, asking or fixing a send-back → build; the gate checking → checks; reviewing → review; the gate failed, paths that
  * need a person, checks that did not run, an error, a turn that ended without a submit or a question, or over budget → needs_you; Verified, waiting to land or in the
  * landing queue → landing. A gate held because main fails the same checks waits at checks (it runs again when main
  * is merged in). Undefined for reviewers, artifact agents, agents in the project folder and archived ones.

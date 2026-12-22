@@ -94,6 +94,8 @@ import type { ReviewOutcome, ReviewTrigger } from './reviewer.js';
 const WORKING: ReadonlySet<AgentStatus> = new Set(['queued', 'starting', 'running', 'needs-permission']);
 /** The agent's turn ended and nothing waits on the user. */
 const SETTLED: ReadonlySet<AgentStatus> = new Set(['ready-for-review', 'done']);
+/** The turn ended with no submit: it asked something, asked nothing, or left a command running. */
+const NO_SUBMIT: ReadonlySet<AgentStatus> = new Set(['has-question', 'turn-ended', 'waiting-on-job']);
 /** The gate waits while the agent is in one of these (never resumes it). */
 const HOLD: ReadonlySet<AgentStatus> = new Set(['paused', 'rate-limited']);
 
@@ -810,7 +812,7 @@ export class VerificationService {
     if (g.phase === 'turn-ended') return this.maybeStart(s);
     if (g.phase === 'submitted' && (s.status === 'stopped' || s.status === 'error')) return this.drop(g, 'cancelled');
     // Waiting to run the checks again: an agent that stopped, asked something or ended a turn no longer waits for them.
-    if (g.phase === 'retrying' && (s.status === 'stopped' || s.status === 'error' || s.status === 'has-question' || s.status === 'turn-ended')) return this.drop(g, 'cancelled');
+    if (g.phase === 'retrying' && (s.status === 'stopped' || s.status === 'error' || NO_SUBMIT.has(s.status))) return this.drop(g, 'cancelled');
     if (g.phase !== 'fixing') return;
     if (WORKING.has(s.status)) {
       g.sawWorking = true;
@@ -818,7 +820,7 @@ export class VerificationService {
     }
     if (!g.sawWorking || HOLD.has(s.status)) return;
     // The fix turn ended without a new submit.
-    if (s.status === 'has-question' || s.status === 'turn-ended') return this.drop(g, 'cancelled');
+    if (NO_SUBMIT.has(s.status)) return this.drop(g, 'cancelled');
     if (s.status === 'error' || s.status === 'stopped') return this.drop(g, 'cancelled');
     if (SETTLED.has(s.status)) void this.fail(g, `${s.title} ended its turn without submitting again.`, 'ended without a new submit');
   }
@@ -1240,7 +1242,7 @@ export class VerificationService {
     if (!g || g.phase !== 'turn-ended' || this.closed) return;
     if (WORKING.has(a.status) || HOLD.has(a.status) || a.mergeConflict) return;
     if (a.status === 'stopped' || a.status === 'error') return this.drop(g, 'cancelled');
-    if (a.status === 'has-question' || a.status === 'turn-ended') return this.drop(g, 'cancelled');
+    if (NO_SUBMIT.has(a.status)) return this.drop(g, 'cancelled');
     if (!this.applies(a.id)) {
       this.drop(g, undefined);
       // The gate said `checking` when it took the submit (or before a restart): nothing checks it now.

@@ -522,6 +522,25 @@ describe('Supervisor with fake-claude and the oIDE MCP server', () => {
     expect(said).toContain('stopped by the user or by the app');
   });
 
+  it('an agent waiting on its own background command holds no running slot, and is turn-ended after a restart', async () => {
+    const h = await harness({ extraFlags: '--fake-scenario replay:real-background-stop-task.jsonl', maxRunning: 1 });
+    const [a] = await h.sup.spawn(spec());
+    const waiting = await status(h, a!.id, 'waiting-on-job');
+    expect(waiting.jobWaitSince).toBeGreaterThan(0);
+    expect(h.sup.runningCount()).toBe(0);
+    // The one slot is free: another agent starts.
+    const [b] = await h.sup.spawn(spec({ title: 'B' }));
+    await status(h, b!.id, 'waiting-on-job');
+
+    const h2 = await harness({ extraFlags: '--fake-scenario basic' });
+    const [restored] = h2.sup.restore([{ spec: h.sup.spec(a!.id)!, summary: structuredClone(waiting), lastSeq: 1 }]);
+    expect(restored!.status).toBe('turn-ended');
+    expect(restored).not.toHaveProperty('jobWaitSince');
+    expect(restored!.interrupted).toBeUndefined();
+    // Archived while it waits: the archived agent does not wait for a command that is gone.
+    expect((await h.sup.archive(b!.id, { reason: 'archived-by-user' })).status).toBe('turn-ended');
+  });
+
   it('stopBackgroundCommand reports failed, and the command stays running, when the CLI never reports the end', async () => {
     // FAKE_CLAUDE_NO_CONTROL-like: the handle swallows the stop.
     const h = await harness({
