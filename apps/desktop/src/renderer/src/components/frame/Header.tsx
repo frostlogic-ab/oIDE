@@ -15,7 +15,7 @@ const SITE_URL = 'https://getoide.com';
 /** After the first-launch Settings tip (Rail.tsx), so that one comes first. */
 const COMMAND_TIP_DELAY_MS = 3000;
 
-/** 44px title bar: logo (opens getoide.com in the system browser), the Update button when an update is ready, title/breadcrumb slot and/or command-bar trigger, scope switcher, actions slot, then the orchestrator's highlighted button (OrchestratorButton.tsx, ADR 0059). No agent counters: the Wall already shows them. */
+/** 44px title bar: logo (opens getoide.com in the system browser), the Update button when an update is ready, title/breadcrumb slot and/or command-bar trigger, scope switcher, actions slot, then the orchestrator's animated circle (OrchestratorButton.tsx, ADR 0059). No agent counters: the Wall already shows them. */
 export function Header({ def }: { def: ScreenDef }) {
   const setSlot = useUi((s) => s.setHeaderSlot);
   const titleRef = useCallback((el: HTMLDivElement | null) => setSlot('title', el), [setSlot]);
