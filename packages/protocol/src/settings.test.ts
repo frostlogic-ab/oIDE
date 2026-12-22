@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { AutopilotModels, GATE_BATCH_AUTO_CAP, LANDING_BATCH_DEFAULT, LANDING_MODES, Settings, autopilotModelsValue, forgeAutoMergeOn, gateBatchCap, gateBatchOf, landingBatchOf, landingModeOf, migrateLandingModes } from './settings.js';
+import { type AutopilotModels, GATE_BATCH_AUTO_CAP, LANDING_BATCH_DEFAULT, LANDING_MODES, Settings, autopilotModelsValue, forgeAutoMergeOn, gateBatchCap, gateBatchOf, landingBatchOf, landingModeOf, migrateLandingModes } from './settings.js';
 
 const base = { claude: {}, models: {}, agents: { notifications: {} }, permissions: {}, ui: {} };
 

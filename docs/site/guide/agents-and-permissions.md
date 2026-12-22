@@ -123,6 +123,10 @@ further click.
   (and for two minutes after the reset), or while plan usage is at or above the ceiling; at most one
   start a minute, a daily number of starts per board, and none while too many Autopilot agents wait
   for your review. Set these in **Settings › Agents › Autopilot**.
+- Agents start with the model Spawn would pick for the project. To give unattended work another one,
+  open **Settings › Projects**, your project, **Autopilot** (or the **Build** step of the Autopilot page) and
+  choose a preset or one model for Claude Code, and a model for Codex and Antigravity. It applies to the
+  agents Autopilot starts from then on; Spawn, triage and the reviewer keep their own settings.
 - The board says what comes next or why it holds back; the status bar shows Autopilot with **Pause**.
 - The switch is kept on this computer only, never in the board's file or the repository, and works
   only for trusted projects. The first time you switch a board on, oIDE explains what will happen and
