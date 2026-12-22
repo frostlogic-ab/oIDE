@@ -6,7 +6,7 @@
  * `LINE_CHANGES_KEEP`; local only: no telemetry event, MCP tool or extension API reads the values or the names.
  */
 import { z } from 'zod';
-import { AgentProvider, Id } from './agent.js';
+import { AGENT_PROVIDER_LABELS, AgentProvider, budgetHours, budgetTokens, Id } from './agent.js';
 import type { LineNode } from './autopilot-line.js';
 import { BUILTIN_PRESET_IDS, LANDING_MODES, ReviewerCli } from './settings.js';
 
@@ -107,6 +107,75 @@ export const LineChange = z.object({
   projectId: Id.optional(),
 });
 export type LineChange = z.infer<typeof LineChange>;
+
+/** What a setting is called in a change: "Send back at most 3 → 2". */
+export const LINE_CHANGE_LABELS: Record<LineChangeSetting, string> = {
+  max_running: 'Max running',
+  default_provider: 'Builder CLI',
+  technique_default: 'Techniques on by default',
+  human_paths: 'Your paths that need a person',
+  usage_ceiling: 'Usage ceiling',
+  starts_per_day: 'Starts per day',
+  review_wip: 'Review limit',
+  gate_reserve: 'Gate reserve',
+  hold_while_main_fails: 'Hold while main fails',
+  triage: 'Triage',
+  max_tokens: 'Tokens per card',
+  max_hours: 'Working time per card',
+  budget_hand_started: 'Budget for agents started by hand',
+  checks: 'Run checks',
+  rerun_failed_checks: 'Re-run failed checks',
+  rerun_only_failed: 'Re-run only the failed checks',
+  reviewer: 'Reviewer',
+  review_while_checking: 'Review while checking',
+  reviewer_cli: 'Reviewer CLI',
+  max_rounds: 'Send back at most',
+  keep_current: 'Keep branches current',
+  builder_models: 'Builder model',
+  builder_extensions: 'Builder extensions',
+  gate_batch: 'Gate batch',
+  landing_mode: 'How work lands',
+  landing_push: 'Push after merging',
+  landing_batch: 'Land together',
+  forge_auto_merge: 'Ask the forge to merge',
+  keep_both: 'Keep both sides',
+  fix_main: 'Fix main on its own',
+};
+
+const ENUM_TEXT: Record<string, string> = {
+  manual: 'Manual',
+  pull_request: 'Pull request',
+  merge_main: 'Merge into main',
+  other: 'Another CLI',
+  same: 'The same CLI',
+  auto: 'Auto',
+  project_default: 'Project’s default',
+  cheap: 'Cheap',
+  balanced: 'Balanced',
+  quality: 'Quality',
+  own: 'Own choice',
+  all: 'All',
+};
+
+/** A recorded value as the setting shows it: "80%", "2M", "3 h", "on", "Codex", "Merge into main". */
+export function changeValueText(setting: LineChangeSetting, v: LineChangeValue): string {
+  if (typeof v === 'boolean') return v ? 'on' : 'off';
+  if (typeof v === 'string') return (AGENT_PROVIDER_LABELS as Record<string, string | undefined>)[v] ?? ENUM_TEXT[v] ?? v;
+  switch (setting) {
+    case 'usage_ceiling':
+      return `${Math.round(v * 100)}%`;
+    case 'max_tokens':
+      return budgetTokens(v);
+    case 'max_hours':
+      return budgetHours(v * 3_600_000);
+    case 'builder_extensions':
+      return v > 0 ? String(v) : 'none';
+    case 'gate_reserve':
+      return v > 0 ? String(v) : 'off';
+    default:
+      return String(v);
+  }
+}
 
 /** The longest span compared on each side of a change. */
 export const LINE_COMPARE_MAX_MS = 30 * 24 * 60 * 60 * 1000;

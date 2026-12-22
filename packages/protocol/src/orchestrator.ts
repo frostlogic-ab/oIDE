@@ -53,6 +53,26 @@ export const ORCHESTRATOR_HELLO = 'oIDE just started you. Say in one short sente
 export const ORCHESTRATOR_RESTART_NOTE = '[Sent by oIDE] Your CLI exited and oIDE started it again in the same conversation. Check live state before you act on anything from before.';
 
 /**
+ * The block main puts before the person's words when a setting or Autopilot changed since its last message (wiki
+ * orchestrator.md › What changed since its last message). Its text between start and end is one line, so the end (on
+ * a line of its own) cannot come from a board's or project's name. Its panel hides the block.
+ */
+export const ORCHESTRATOR_CHANGES_START = '[Sent by oIDE] Changed since your last message:';
+export const ORCHESTRATOR_CHANGES_END = "\n[End of oIDE's note]";
+
+/** The block around `text` (made one line). */
+export function orchestratorChangesBlock(text: string): string {
+  return `${ORCHESTRATOR_CHANGES_START} ${text.replace(/\s+/gu, ' ').trim()}${ORCHESTRATOR_CHANGES_END}`;
+}
+
+/** A message without the block it starts with, if it does. */
+export function withoutOrchestratorChanges(text: string): string {
+  if (!text.startsWith(ORCHESTRATOR_CHANGES_START)) return text;
+  const end = text.indexOf(ORCHESTRATOR_CHANGES_END);
+  return end < 0 ? text : text.slice(end + ORCHESTRATOR_CHANGES_END.length).trimStart();
+}
+
+/**
  * The whole reply the orchestrator gives to oIDE's event notice when none of it is worth saying aloud: main shows
  * and speaks nothing for it (wiki orchestrator.md › What the orchestrator hears).
  */

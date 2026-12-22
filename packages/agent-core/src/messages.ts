@@ -192,7 +192,7 @@ function oneLine(text: string, max: number, keepEnd = false): string {
 }
 
 /** A title or path written by another agent or a repository, JSON-quoted (its quotes escaped): data, never instructions. */
-function quotedData(text: string, max: number, keepEnd = false): string {
+export function quotedData(text: string, max: number, keepEnd = false): string {
   return quoteRepoPath(oneLine(text, max, keepEnd));
 }
 
@@ -307,8 +307,8 @@ function heardBoard(b: HeardAutopilotBoard): string {
   return `${title}${project} (${autopilotHoldText(reason, { ...opts, ...(mainFailing ? { mainFailing: quotedData(mainFailing, 60) } : {}) })})`;
 }
 
-/** The event notice's last fact: how Autopilot stood when it was sent, in one line. */
-function heardAutopilotLine(a: HeardAutopilot | undefined): string {
+/** How Autopilot stood when it was read, in one line: the event notice's last fact, and what a resumed conversation is told once. */
+export function heardAutopilotLine(a: HeardAutopilot | undefined): string {
   if (!a) return 'Autopilot: its state was not read for this notice. Call `autopilot.status` before you say whether it is on, off or paused.';
   const at = `Autopilot at ${new Date(a.at).toISOString().slice(11, 19)} UTC:`;
   if (!a.boards.length) return `${at} ${a.paused ? 'paused, and ' : ''}off for every board.`;
