@@ -115,6 +115,18 @@ describe('loadManifest', () => {
     expect(() => parseManifest(pkg('bin/${setting:k}', { k: { type: 'string' } }))).toThrow(/whole command/);
   });
 
+  it('accepts ${project.path} as a whole MCP argument or env value and refuses any other project placeholder', () => {
+    const pkg = (server: Record<string, unknown>) => samplePkg({}, { mcpServers: { s: { command: 'tool', tools: {}, ...server } } });
+    const ok = loadManifest(pkgDir(pkg({ args: ['serve', '--path', '${project.path}', '${HOME}'], env: { ROOT: '${project.path}' }, instructions: ' Use it. ' })));
+    expect(ok.mcpServers['s']).toMatchObject({ args: ['serve', '--path', '${project.path}', '${HOME}'], env: { ROOT: '${project.path}' }, instructions: 'Use it.' });
+    expect(() => parseManifest(pkg({ args: ['serve', '${project.name}'] }))).toThrow('oide.mcpServers.s.args.1: unknown placeholder ${project.name}; the only project placeholder is ${project.path}');
+    expect(() => parseManifest(pkg({ env: { ROOT: '${project.path:-/x}' } }))).toThrow('oide.mcpServers.s.env.ROOT: unknown placeholder ${project.path:-/x}');
+    expect(() => parseManifest(pkg({ args: ['--path=${project.path}'] }))).toThrow('oide.mcpServers.s.args.0: ${project.path} must be the whole value');
+    expect(() => parseManifest(pkg({ env: { ROOT: '${project.path}/src' } }))).toThrow(/env\.ROOT: .* must be the whole value/);
+    expect(() => parseManifest(pkg({ command: '${project.path}/tool' }))).toThrow(/command: project placeholders work only in args and env/);
+    expect(codeOf(() => parseManifest(pkg({ instructions: 'x'.repeat(2001) })))).toBe('schema');
+  });
+
   it("checks a command setting's default like a fixed command: inside the package, made absolute", () => {
     const pkg = (def?: string) =>
       samplePkg({}, { mcpServers: { s: { command: '${setting:k}', args: [], tools: {} } }, contributes: { settings: { k: { type: 'string', ...(def === undefined ? {} : { default: def }) } } } });

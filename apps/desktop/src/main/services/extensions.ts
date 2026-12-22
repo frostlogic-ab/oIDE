@@ -1,5 +1,5 @@
 import { join, relative } from 'node:path';
-import type { ExtensionToolRef, McpServerEntry } from '@oide/agent-core';
+import type { ExtensionInstructions, ExtensionToolRef, McpServerEntry } from '@oide/agent-core';
 import {
   CustomTools,
   DevModeWatcher,
@@ -51,10 +51,15 @@ export function hostSecretAdapter(s: SecretStore): HostSecretStore {
   };
 }
 
+/** Carries a main checkout path that itself contains `${…}` to an extension's MCP server (`computeConfig`). */
+const PROJECT_PATH_ENV = 'OIDE_PROJECT_PATH';
+
 export interface AgentExtensionConfig {
   servers: Record<string, McpServerEntry>;
   tools: ExtensionToolRef[];
   env: Record<string, string>;
+  /** System prompt text from built-in extensions about their servers above. */
+  instructions: ExtensionInstructions[];
   warnings: string[];
 }
 
@@ -461,8 +466,12 @@ export class ExtensionsService {
       secret = this.proxy.issueAgentSecret(agentId, []);
       this.agentSecrets.set(agentId, secret);
     }
+    // `${project.path}`: always the main checkout from oIDE's own project list, also for an agent in a worktree. The
+    // CLIs expand `${…}` in their MCP config, so a folder with that in its name goes in through a variable instead.
+    const viaEnv = project?.path.includes('${') ?? false;
     const cfg = await resolveAgentMcpConfig({
       projectId: spec.projectId,
+      ...(project ? { projectPath: viaEnv ? `\${${PROJECT_PATH_ENV}}` : project.path } : {}),
       extensions,
       customServers,
       projectTrusted: project?.trusted ?? false,
@@ -491,7 +500,8 @@ export class ExtensionsService {
       for (const t of s.tools) tools.push({ server: s.name, tool: t.name, risk: t.risk, enabled: t.enabled });
     }
     for (const w of cfg.warnings) this.o.ctx.log.warn('[mcp config]', w);
-    return { servers, tools, env: cfg.env, warnings: cfg.warnings };
+    const env = project && viaEnv ? { ...cfg.env, [PROJECT_PATH_ENV]: project.path } : cfg.env;
+    return { servers, tools, env, instructions: cfg.instructions, warnings: cfg.warnings };
   }
 
   // ---------------------------------------------------------------- extension UI contributions

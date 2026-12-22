@@ -128,6 +128,15 @@ describe('buildCodexLaunch for a reviewer (cross-vendor review, ADR 0034)', () =
   const reviewer = (over: Partial<AgentSpecInput> = {}) => spec({ reviewOf: 'agt-builder1', title: 'Review: Add a sum helper', techniques: ['t1'], ...over });
   const techniques = [{ id: 't1', name: 'T', placement: 'system-prompt' as const, text: 'TECHNIQUE TEXT', enabledByDefault: true, builtIn: false }];
 
+  it('adds what built-in extensions say about their servers to an agent’s instructions, never to a reviewer’s', () => {
+    const c = ctx();
+    // Codex does not get a server with a name it cannot use (codexServerNameOk), nor its text.
+    const withText = { ...c, extensionInstructions: [{ server: 'index', text: 'THE INDEX SHOWS THE MAIN CHECKOUT' }, { server: 'oide_x', text: 'NOT PASSED' }] };
+    const plain = buildCodexLaunch(spec(), c).codex.developerInstructions;
+    expect(buildCodexLaunch(spec(), withText).codex.developerInstructions).toBe(`${plain}\n\nTHE INDEX SHOWS THE MAIN CHECKOUT`);
+    expect(buildCodexLaunch(reviewer(), withText).codex.developerInstructions).not.toContain('THE INDEX');
+  });
+
   it('sends the reviewer contract with Codex’s read tools, and no technique', () => {
     const c = ctx({ agentId: 'agt-reviewer1', branch: 'oide/review-add-a-sum-helper', techniques });
     const plan = buildCodexLaunch(reviewer(), c);

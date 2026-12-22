@@ -735,6 +735,7 @@ export class Supervisor {
         ...(project?.rules ? { projectRules: project.rules } : {}),
         trusted: project?.trusted ?? false,
         extensionTools: reviewer || planner || orchestrator ? [] : ((await this.deps.settings.extensionTools?.(rec.spec, rec.id)) ?? []),
+        extensionInstructions: reviewer || planner || orchestrator ? [] : ((await this.deps.settings.extensionInstructions?.(rec.spec, rec.id)) ?? []),
         extraEnv: agentEnv,
         mcpConfigPath: rec.mcpConfigPath,
         ...(customModel ? { customModel } : {}),
