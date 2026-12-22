@@ -443,7 +443,7 @@ nothing). `prompt` is the permission prompt tool; `tool` is a pre-allowed MCP to
 | Server entry in `--mcp-config` | The CLI waited | How oIDE sees it end | The tool_result (`is_error: true`) |
 | --- | --- | --- | --- |
 | no `timeout` | **60 s** (60,005 ms, both) | the connection closes; no `notifications/cancelled` | `prompt`: `<tool_use_error>Error calling tool (Bash): The operation timed out.</tool_use_error>`, no `tool_result_meta`, not in `permission_denials`. `tool`: `The operation timed out.`, `mcp_error_source: "downstream_unreachable"` |
-| `"timeout": 100000000` | RAISED_RESULT | | |
+| `"timeout": 100000000` | **more than 30 minutes**: still waiting at 31 min (`--hold 31 --server-timeout 100000000`), when the recording answered | it does not end; the late answer is taken as usual | the answer (the deny message; `tool` got its result) |
 
 - So until 2026-12-22 every Claude Code agent's prompt died after a minute without an answer. The model read
   "timed out", which is what the orchestrator repeated. oIDE itself sets no limit.
