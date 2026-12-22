@@ -10,6 +10,7 @@ import { join } from 'node:path';
  *    (a link to `/private/var/…`) and GitHub's Windows runners give `C:\Users\RUNNER~1\…` (an 8.3
  *    short name). git, `realpath` and the path guards report the real path, so comparisons with
  *    paths built from the temp folder failed, and a `~` looks like a protected path to SEC-12.
+ *    It is the run's own folder (run-temp.ts), deleted when the run ends, so nothing here cleans up.
  * 2. No system or global git config. GitHub's Windows runners set `core.autocrlf=true`, which turned
  *    files merged by the tests into CRLF; a developer's signing, hooks or default branch would leak
  *    in the same way. Tests that need an identity set it on their repo or with `GIT_CONFIG_GLOBAL`.
