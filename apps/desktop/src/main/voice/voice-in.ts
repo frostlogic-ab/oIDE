@@ -153,6 +153,11 @@ class Session {
   cloud: OrchestratorRealtimeProvider | undefined;
   /** The cloud utterance ended here; waiting for the provider to take it (or to fall back). */
   cloudEnding = false;
+  /**
+   * The cloud voice fell back and the speech model is being checked (`toLocal`): the microphone's audio since then,
+   * not looked at yet. It is fed to the session once the session has its engine and the audio before it.
+   */
+  held: Float32Array[] | undefined;
   /** The wake word and the request came in one breath: transcribe here, hand the words to this provider as text. */
   ask: OrchestratorRealtimeProvider | undefined;
   /**
@@ -253,7 +258,8 @@ export class VoiceInService {
     const s = this.sessions.get(sessionId);
     if (!s || s.closed || s.closing) return;
     const samples = pcm16ToFloat(new Uint8Array(Buffer.from(pcm, 'base64')));
-    this.feed(s, samples);
+    if (s.held) s.held.push(samples);
+    else this.feed(s, samples);
   }
 
   /** The key was only tapped: a held session ends at the next pause instead of when the key goes up. */
@@ -276,6 +282,8 @@ export class VoiceInService {
       if (!s.cloudEnding) this.endCloud(s, cancel);
       return;
     }
+    // Falling back to local voice: `toLocal` ends the session once it holds everything that was said.
+    if (s.held && !cancel) return;
     if (!cancel && s.phase === 'listening' && s.heard && !s.done) {
       const sent = this.finish(s, false);
       // Kept for the speech model (voice setup): the session ends now, its utterance is sent once the model is ready.
@@ -462,7 +470,7 @@ export class VoiceInService {
     if (s.done) return;
     s.done = true;
     const audio = s.audio();
-    const heard = s.heard;
+    const heard = s.heard && audio.length > 0;
     const { utt, bareWake } = s;
     const language = this.languageOf(s);
     // From here the session holds only what comes after this utterance.
@@ -580,6 +588,7 @@ export class VoiceInService {
   private drop(s: Session, reason: 'ended' | 'replaced'): void {
     if (s.closed) return;
     s.closed = true;
+    s.held = undefined;
     if (s.cloud) {
       // Still streaming to the provider (replaced, quit): drop it there too.
       s.cloud = undefined;
@@ -667,27 +676,39 @@ export class VoiceInService {
   /**
    * The provider is not available: carry on with local speech-to-text, starting with the audio it never got. A session
    * that already ended (let go, a pause) is transcribed and sent now. `heard` stays as the voice activity detector left
-   * it: the provider gets quiet too, so audio handed back does not mean that the person has spoken.
+   * it: the provider gets quiet too, so audio handed back does not mean that the person has spoken. What the microphone
+   * sends while the model is checked waits in `held` and follows that audio, so a pause in it ends the whole request.
    */
   private async toLocal(s: Session, buffered: Float32Array[]): Promise<void> {
     if (s.closed || !s.cloud) return;
     const ending = s.cloudEnding || s.closing;
     s.cloud = undefined;
     s.cloudEnding = false;
+    s.held = [];
     this.mode('local');
     const o = this.d.settings();
-    if (!(await this.d.model.isInstalled(o.sttModel))) {
+    const installed = await this.d.model.isInstalled(o.sttModel);
+    // Cancelled, replaced or quit during the check.
+    if (s.closed) return;
+    if (!installed) {
       this.d.emit({ kind: 'error', message: 'Cloud voice is not available, and local voice needs the speech model: download it in Settings › Orchestrator.' });
       return this.drop(s, 'ended');
     }
-    if (s.closed) return;
+    const held = s.held;
+    s.held = undefined;
     s.engine ??= this.engine();
     s.chunks = [...buffered];
     s.samples = buffered.reduce((n, c) => n + c.length, 0);
     s.sinceDecode = s.samples;
-    if (!ending) return;
-    if (s.heard && s.samples) await this.finish(s, false);
-    if (s.closing || s.trigger !== 'wake') this.drop(s, 'ended');
+    const sent = ending && s.heard && s.samples ? this.finish(s, false) : undefined;
+    // A tapped or held session that already ended takes nothing more; a wake session goes on listening.
+    if (!ending || s.trigger === 'wake') {
+      for (const samples of held) if (!s.closed) this.feed(s, samples);
+    }
+    await sent;
+    // Let go before or during the check: what is not sent yet is sent now, and the session ends.
+    if (s.closing) await this.close(s.id);
+    else if (ending && s.trigger !== 'wake') this.drop(s, 'ended');
   }
 
   /** `orchestrator_voice_mode`, once per change. */

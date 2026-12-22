@@ -85,7 +85,9 @@ computer. If the provider is not available, those words go to the orchestrator d
 Each fallback pushes `realtime.event` `fallback` (a warning toast), and, when someone was talking to it, one
 `speak-locally` line ("<provider> is not available, so I'm using local voice."); both are the window's own, never a
 line in the orchestrator's conversation. It sends `orchestrator_realtime_fallback { provider, reason }`. If the speech model is not on this computer either, the
-session ends with an error that says to download it.
+session ends with an error that says to download it. What the microphone sends while oIDE checks for the model is held
+and follows the audio handed back, in order: a pause in it, or the key let go meanwhile, ends the whole request only
+once the session has its speech engine and that audio.
 
 ## Tests
 
