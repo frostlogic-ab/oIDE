@@ -167,10 +167,13 @@ describe('tile helpers', () => {
     // An artifact agent's finished turn: open the artifact or commit it, no diff or PR.
     expect(tileBodyKind({ ...base, status: 'ready-for-review', artifactId: 'art-1' })).toBe('artifact-review');
     expect(tileBodyKind({ ...base, status: 'has-question', artifactId: 'art-1' })).toBe('question');
+    // A turn that asked nothing: the same last message and reply box.
+    expect(tileBodyKind({ ...base, status: 'turn-ended' })).toBe('question');
     expect(tileBodyKind({ ...base, status: 'needs-permission' })).toBe('activity'); // no request yet
     // A prompt cut off by quitting oIDE shows its note while the agent waits for the user.
     const cut = { ...base, interruptedPermission: { toolName: 'Bash', summary: 'Run npm i', at: 1 } };
     expect(tileBodyKind({ ...cut, status: 'has-question' })).toBe('interrupted');
+    expect(tileBodyKind({ ...cut, status: 'turn-ended' })).toBe('interrupted');
     expect(tileBodyKind({ ...cut, status: 'stopped' })).toBe('interrupted');
     expect(tileBodyKind({ ...cut, status: 'running' })).toBe('activity');
   });
@@ -197,7 +200,7 @@ describe('tile helpers', () => {
     expect(isVideoExport(base)).toBe(true);
     expect(isVideoExport({ purpose: undefined })).toBe(false);
     // Idle with at least one take, or with a failure: the takes and the reply box.
-    for (const status of ['ready-for-review', 'has-question', 'stopped', 'paused', 'done'] as const) {
+    for (const status of ['ready-for-review', 'has-question', 'turn-ended', 'stopped', 'paused', 'done'] as const) {
       expect(tileBodyKind({ ...base, status, videoExport: { ...state, takes: [take] } })).toBe('video');
       expect(tileBodyKind({ ...base, status, videoExport: { ...state, lastFailure: { reason: 'No Chrome', at: 5 } } })).toBe('video');
     }

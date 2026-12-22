@@ -46,6 +46,7 @@ export type AgentStatus =
   | 'running'
   | 'needs-permission'
   | 'has-question'
+  | 'turn-ended'
   | 'ready-for-review'
   | 'paused'
   | 'stopped'

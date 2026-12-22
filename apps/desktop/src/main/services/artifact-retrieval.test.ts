@@ -314,12 +314,12 @@ describe('ArtifactRetrievalService', () => {
     expect(artifacts.metaOf(art.id).retrieval?.status).toBe('retrieving');
   });
 
-  it('the agent ending while retrieving fails it; needs-permission and has-question keep it', async () => {
+  it('the agent ending while retrieving fails it; needs-permission, has-question and turn-ended keep it', async () => {
     const { artifacts, fake, svc, events, projectId } = setup();
     await svc.recover();
     const art = await artifacts.createLinked({ url: LINK, projectId });
     await svc.start(art.id, 'import', projectId);
-    for (const s of ['starting', 'running', 'needs-permission', 'has-question', 'rate-limited'] as const) fake.setStatus('agt-1', s);
+    for (const s of ['starting', 'running', 'needs-permission', 'has-question', 'turn-ended', 'rate-limited'] as const) fake.setStatus('agt-1', s);
     await tick();
     expect(artifacts.metaOf(art.id).retrieval?.status).toBe('retrieving');
     fake.setStatus('agt-1', 'done');

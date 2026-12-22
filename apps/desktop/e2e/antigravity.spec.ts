@@ -80,6 +80,6 @@ test('an Antigravity agent asks on its Wall tile, and the answer goes back to ag
   await prompt.getByRole('button', { name: /Deny/ }).click();
   await expect
     .poll(async () => ((await invoke('agents.list', undefined)) as Array<{ id: string; status: string }>).find((a) => a.id === agent!.id)?.status, { timeout: 30_000 })
-    .toBe('has-question');
+    .toBe('turn-ended');
   expect(ctx.consoleErrors).toEqual([]);
 });

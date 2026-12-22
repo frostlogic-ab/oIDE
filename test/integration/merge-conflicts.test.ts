@@ -217,7 +217,7 @@ describe('merge conflicts go back to the agent (main services, fake-claude)', ()
     // An agent in the project folder has no branch: no prediction and no action.
     await h.call('settings.update', { patch: { claude: { extraFlags: '--fake-scenario basic' } } });
     const [pf] = await h.call('agents.spawn', { projectId: project.id, title: 'In place', goal: 'Say hi', workIn: 'project-folder', mode: 'acceptEdits', strategy });
-    await until(h, pf!.id, 'has-question');
+    await until(h, pf!.id, 'turn-ended');
     expect(await h.call('git.predictMerge', { agentId: pf!.id })).toMatchObject({ status: 'unavailable', canAsk: false, reason: expect.stringMatching(/project folder/) });
     expect(await h.fails('git.askToResolve', { agentId: pf!.id })).toBe('conflict');
   }, 90_000);

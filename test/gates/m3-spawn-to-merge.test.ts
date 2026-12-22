@@ -122,7 +122,7 @@ describe('M3 gate: Spawn → Review → feedback → merge locally', { timeout: 
         agentId: id,
         message: { kind: 'text', text: '[fake-scenario:commit-all] Commit everything, then I will merge.' },
       });
-      await driveTo(h, id, 'has-question');
+      await driveTo(h, id, 'turn-ended');
       merged = await h.call('git.mergeLocal', { agentId: id });
     }
     expect(merged).toEqual({ ok: true, conflicts: [] });

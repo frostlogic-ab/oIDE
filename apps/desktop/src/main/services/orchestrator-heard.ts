@@ -38,7 +38,7 @@ const MAX_TIMER = 2 ** 31 - 1;
 
 /** Statuses a turn runs in: a change from one of these to an idle status is a finished turn. */
 const IN_TURN: ReadonlySet<AgentStatus> = new Set(['starting', 'running', 'needs-permission']);
-const TURN_ENDS: ReadonlySet<AgentStatus> = new Set(['ready-for-review', 'has-question', 'done']);
+const TURN_ENDS: ReadonlySet<AgentStatus> = new Set(['ready-for-review', 'has-question', 'turn-ended', 'done']);
 
 /** What a gate end says (`VerificationService.notifyReady`). */
 export interface HeardGateEnd {
@@ -123,7 +123,7 @@ export class OrchestratorHeardService {
       return;
     }
     const detail = s.status === 'ready-for-review' ? (s.review?.summary ?? s.lastMessage) : s.lastMessage;
-    this.push({ kind: 'finished', ...base, ended: s.status as 'ready-for-review' | 'has-question' | 'done', ...(detail?.trim() ? { detail } : {}) });
+    this.push({ kind: 'finished', ...base, ended: s.status as NonNullable<HeardEvent['ended']>, ...(detail?.trim() ? { detail } : {}) });
   }
 
   /** The verification gate ended on an agent (`notifyReady`): Verified, over to a person, or stepped aside. */

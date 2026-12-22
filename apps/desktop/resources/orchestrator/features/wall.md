@@ -13,9 +13,9 @@ guide: [screens/wall.md, agents-and-permissions.md]
 # The Wall
 
 ## What it is
-The Wall is oIDE's main screen: one tile per agent across every open project, a projects sidebar, filter chips All, Needs you, Running and Review with counts, Next that needs you, and Spawn agent. A tile shows project and branch, status (Running, Needs permission, Has a question, Ready for review, Paused by plan limit, Queued, Error), the context ring, a mode badge when the mode differs from the default (Bypass in red), subagent chips, and actions that fit its state: Allow once, Always in the project, Deny, an inline reply, Review diff, Open PR, Resume.
+The Wall is oIDE's main screen: one tile per agent across every open project, a projects sidebar, filter chips All, Needs you, Running and Review with counts, Next that needs you, and Spawn agent. A tile shows project and branch, status (Running, Needs permission, Has a question, Turn ended, Ready for review, Paused by plan limit, Queued, Error), the context ring, a mode badge when the mode differs from the default (Bypass in red), subagent chips, and actions that fit its state: Allow once, Always in the project, Deny, an inline reply, Review diff, Open PR, Resume.
 
-It is where the person sees the whole fleet at once and works the Needs you queue. It is the best answer to "what is going on" and "what needs me".
+It is where the person sees the whole fleet at once and works the Needs you queue. Turn ended (it submitted nothing and asked nothing) is not in Needs you. It is the best answer to "what is going on" and "what needs me".
 
 ## When not to use it
 - One agent in depth (transcript, diff, terminal): Focus.
@@ -30,7 +30,7 @@ Needs open projects; with no agents it is empty. It produces nothing itself, but
 Fed by every way an agent starts: Spawn, `agents_start`, board cards, Autopilot, schedules. Feeds Focus, Review and the verification gate (Ready for review tiles show the gate's result, such as Verified or Gate failed).
 
 ## Cost
-Agents that work take a slot of Settings › Agents › Max running (default 3, one limit for the whole computer across every account and CLI); the rest show as Queued, "Waiting for a free slot", and start in order as slots free. Agents with a question or ready for review hold no slot, so replying to them works at the cap. Changing Max running takes effect at once. A tile Paused by plan limit shows the reset time; oIDE never retries on its own, the person resumes.
+Agents that work take a slot of Settings › Agents › Max running (default 3, one limit for the whole computer across every account and CLI); the rest show as Queued, "Waiting for a free slot", and start in order as slots free. Agents with a question, ready for review or whose turn ended hold no slot, so replying to them works at the cap. Changing Max running takes effect at once. A tile Paused by plan limit shows the reset time; oIDE never retries on its own, the person resumes.
 
 ## How to drive it
 - `agents_list` or `agents.list`: every live agent with status, project, branch, pending prompt and review.

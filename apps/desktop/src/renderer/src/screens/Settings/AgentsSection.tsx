@@ -246,7 +246,7 @@ export function AgentsSection({ settings }: { settings: Settings }) {
               [
                 ['needsPermission', 'needs permission'],
                 ['hasQuestion', 'has a question'],
-                ['readyForReview', 'is ready for review'],
+                ['readyForReview', 'is ready for review or ends its turn'],
                 ['error', 'hits an error'],
               ] as const
             ).map(([key, label]) => (

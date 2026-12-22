@@ -378,6 +378,7 @@ export const AgentStatus = z.enum([
   'running',
   'needs-permission',
   'has-question',
+  'turn-ended',
   'ready-for-review',
   'paused',
   'stopped',
@@ -387,7 +388,7 @@ export const AgentStatus = z.enum([
 ]);
 export type AgentStatus = z.infer<typeof AgentStatus>;
 
-/** Statuses that count as "Needs you" on the Wall. */
+/** Statuses that count as "Needs you" on the Wall. `turn-ended` (a turn that submitted nothing and asked nothing) is not one. */
 export const NEEDS_YOU: ReadonlySet<AgentStatus> = new Set(['needs-permission', 'has-question', 'error', 'rate-limited']);
 
 export const SubagentTier = z.enum(['simple', 'standard', 'complex', 'custom']);
@@ -1034,6 +1035,7 @@ export function prFixHeldLine(held: AgentPrFixHeld, a: Pick<AgentSummary, 'title
 
 const HELD_STATUS: Partial<Record<AgentStatus, string>> = {
   'has-question': 'is waiting for your answer',
+  'turn-ended': 'ended its turn without submitting its work',
   error: 'stopped with an error',
   paused: 'is paused',
   'rate-limited': 'is rate-limited',
@@ -1611,10 +1613,10 @@ export type AutoBlocked = z.infer<typeof AutoBlocked>;
 /**
  * Its turn ended with an action Auto mode blocked still undone: it waits on the person (Needs you, the app icon
  * badge, the Artifacts rail mark) until they write or change the mode, which clears `autoBlocked`. A turn that
- * ended with a question already waits; this adds the turn that ended "ready for review".
+ * ended with a question already waits; this adds the turn that ended "ready for review" or asked nothing (`turn-ended`).
  */
 export function waitsAfterAutoBlock(a: Pick<AgentSummary, 'status' | 'autoBlocked'>): boolean {
-  return a.autoBlocked !== undefined && (a.status === 'ready-for-review' || a.status === 'has-question');
+  return a.autoBlocked !== undefined && (a.status === 'ready-for-review' || a.status === 'has-question' || a.status === 'turn-ended');
 }
 
 export const AgentSummary = z.object({
@@ -2032,7 +2034,7 @@ export const HeardEvent = z.object({
   /** The project's name. */
   project: z.string().min(1).max(200).optional(),
   /** `finished` only: how the turn ended. */
-  ended: z.enum(['ready-for-review', 'has-question', 'done']).optional(),
+  ended: z.enum(['ready-for-review', 'has-question', 'turn-ended', 'done']).optional(),
   /** A short detail: the permission or question asked, the error, the gate's reason, the red workflow. Data. */
   detail: z.string().max(HEARD_NOTICE_LIMITS.detail).optional(),
 });

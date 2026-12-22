@@ -228,13 +228,13 @@ describe('reviewer agents (main services, fake-claude)', { timeout: 60_000 }, ()
     const { h, project } = await setup();
     expect(await h.fails('agents.spawn', { projectId: project.id, title: 'x', goal: 'y', mode: 'default', strategy, reviewOf: 'agt-x' })).toBe('forbidden');
     const [pf] = await h.call('agents.spawn', { projectId: project.id, title: 'In place', goal: 'Say hi [fake-scenario:basic]', mode: 'default', workIn: 'project-folder', strategy });
-    await until(h, pf!.id, (s) => s.status === 'has-question', 'project-folder agent idle');
+    await until(h, pf!.id, (s) => s.status === 'turn-ended', 'project-folder agent idle');
     expect(await h.call('review.reviewerState', { agentId: pf!.id })).toMatchObject({ canStart: false, reason: expect.stringMatching(/project folder/) });
     expect(await h.fails('review.requestReview', { agentId: pf!.id })).toBe('conflict');
 
     const u = await setup({ trust: false });
     const [ub] = await u.h.call('agents.spawn', { projectId: u.project.id, title: 'Untrusted', goal: 'Say hi [fake-scenario:basic]', mode: 'default', strategy });
-    await until(u.h, ub!.id, (s) => s.status === 'has-question', 'untrusted agent idle');
+    await until(u.h, ub!.id, (s) => s.status === 'turn-ended', 'untrusted agent idle');
     expect(await u.h.call('review.reviewerState', { agentId: ub!.id })).toMatchObject({ canStart: false, reason: expect.stringMatching(/not trusted/) });
     expect(await u.h.fails('review.requestReview', { agentId: ub!.id })).toBe('conflict');
   });
