@@ -13,7 +13,7 @@ import { flowDuration } from '../../lib/format';
 import { trackAutopilotRunOpened } from '../../lib/telemetry';
 import { useAgents } from '../../stores/agents';
 import { navigate } from '../../stores/router';
-import { GATE_TEXT, OUTCOME_LABEL, STARTER_LABEL, clockText, filterRuns, roundsText, runTitle, startedText, stepText, tookText } from './runs';
+import { GATE_TEXT, OUTCOME_LABEL, STARTER_LABEL, clockText, filterRuns, roundsText, runTitle, runWaits, startedText, stepText, tookText } from './runs';
 
 const SECTION_LABEL = 'm-0 text-[11px] font-semibold tracking-[0.08em] uppercase text-ink-3';
 
@@ -205,6 +205,7 @@ function RunDetail({ run, title, onClear }: { run: LineRun; title: (node: LineNo
   const card = run.boardId && run.cardId ? { boardId: run.boardId, cardId: run.cardId } : undefined;
   const boards = useBoards(Boolean(card));
   const boardGone = card && boards ? !boards.has(card.boardId) : false;
+  const waits = runWaits(run);
   const reviewable = agent && !agent.archived && Boolean(agent.worktreePath);
   return (
     <section aria-label="Run" className="flex flex-col gap-2 pb-3 border-b border-line">
@@ -247,6 +248,13 @@ function RunDetail({ run, title, onClear }: { run: LineRun; title: (node: LineNo
           {run.steps.map((s, i) => (
             <li key={i} data-step={s.node} className={cn('pl-3 border-l-2', s.kind === 'flow' ? 'border-line-2 text-ink-2' : 'border-accent text-ink')}>
               {stepText(s, title)}
+              {s.node === 'dispatch' && waits.length > 0 && (
+                <ul aria-label="Why it waited" className="m-0 mt-0.5 p-0 pl-2.5 list-none flex flex-col gap-0.5 text-[12px] text-ink-3">
+                  {waits.map((w) => (
+                    <li key={w}>{w}</li>
+                  ))}
+                </ul>
+              )}
             </li>
           ))}
           {run.gate && (

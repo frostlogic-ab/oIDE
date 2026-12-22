@@ -981,12 +981,20 @@ each loop was taken, and the runs themselves with their steps.
 - **Send-backs.** `sentBack { checks, review, conflicts, unknown }` from the `sent_back` events; the rounds a gate end
   counts beyond the `sent_back` events since the gate end before it were recorded before those events existed and
   go under `unknown`. `rounds` is their sum.
+- **Why cards waited** (`LineRun.dispatch`, `AutopilotRuns.dispatch`), from the `dispatch` value of the run's
+  `card_approved` event ([Why a card waited](#why-a-card-waited)): milliseconds per `DispatchWaitReason`, with the time
+  queued for a running slot after the start (`slot_wait`) added to `no_slot`. Reasons that exceed the time before the
+  start are cut to it in proportion. What is left of `msByNode.dispatch` is not recorded (`dispatchUnrecordedMs`): runs
+  from before the recording, and short gaps. So the parts always add up to the run's Dispatch time. The range's total
+  (`LineDispatch`, summed by `dispatchTotals` over every run, not only the listed ones) has `ms` and `runs` per reason,
+  `groupRuns` (each run once per group: `blocked`, `slot` for `no_slot` and `gate_reserve`, `held` for the rest;
+  `dispatchWaitGroup`), `unrecordedMs` and `unrecordedRuns`. Both are absent when there is nothing to say.
 - **Totals.** `nodes` (runs that reached each stage, median and p90 of the time of those that spent any), `edges`
   and `outcomes` (merged, discarded, archived, open) count every run of the range; `runs` lists the newest 200 (by
   approval, else start; `LINE_RUNS_LIMIT`) and `more` says there were others.
 - **Local only.** Titles and card titles go to the window that asked; no telemetry event carries any of it, and no
   MCP tool or extension API reaches the command. The browser mock (`pnpm dev:web`, `lib/mock/autopilotRuns.ts`)
-  answers with six runs, some with loops.
+  answers with six runs, some with loops, one that waited days on Dispatch and one with no recorded reasons.
 
 ## Tests
 
@@ -1000,7 +1008,7 @@ and 4 h, once per reason, a restart, blocked and stuck cards, a board switched o
 restart, sleep, the board off and on, a new approval, one write per evaluation; the long waits),
 `apps/desktop/src/main/services/autopilot-runs.test.ts` (past runs: a merge after a checks and a review send-back
 whose stages add up to its lead time, a discard while it needed the person, an open run cut at now, rounds from
-before `sent_back` under `unknown`, retries, starters, the project filter, 200 runs and `more`, an archived agent's
+before `sent_back` under `unknown`, why cards waited adding up to Dispatch, retries, starters, the project filter, 200 runs and `more`, an archived agent's
 title and the card title from the store), `apps/desktop/src/main/handlers/autopilot.test.ts` (`autopilot.runs`
 refuses an unknown range),
 `apps/desktop/src/main/services/card-files.test.ts` (`cardFiles` finds paths and ignores code,

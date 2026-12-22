@@ -22,7 +22,8 @@ export function nodeLabel(n: LineGraphNode, stat?: string, changed?: boolean): s
  * group box), and one SVG overlay with the edges, routed from the buttons' measured boxes (ResizeObserver). Arrow keys
  * move along the flow; Enter or a click selects a stage. A list only screen readers see names every edge.
  *
- * With past runs (`stats`), each stage says how many runs reached it and their median time, filled with the accent
+ * With past runs (`stats`), each stage says how many runs reached it and their median time (Dispatch its 90th
+ * percentile too; the text wraps, never cut), filled with the accent
  * as strongly as its share of the time; each edge carries its count, and edges no run took are thin. `live` puts a
  * marker for each agent at work on its stage; a click opens it. `trace` (a run selected in the Runs tab) highlights the
  * stages that run went through and the edges it took (`DrawnEdge.traced`, "×2" on a loop taken twice) and dims the rest.
@@ -152,7 +153,7 @@ export function LineGraph({
           </span>
           <span className="text-[12px] text-ink-3 truncate">{n.runBy}</span>
           {stat && (
-            <span data-stat={id} className="text-[12px] text-ink-2 tabular-nums truncate">
+            <span data-stat={id} className="text-[12px] text-ink-2 tabular-nums leading-normal">
               {stat}
             </span>
           )}

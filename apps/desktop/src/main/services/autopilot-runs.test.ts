@@ -2,7 +2,7 @@ import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
-import { AutopilotRuns, type FlowEventKind, type LineRun } from '@oide/protocol';
+import { AutopilotRuns, dispatchUnrecordedMs, type FlowDispatch, type FlowEventKind, type LineRun } from '@oide/protocol';
 import { openStore, type FlowEvent } from '@oide/store';
 import { autopilotRuns, lineRuns, type LineAgent } from './autopilot-runs.js';
 
@@ -13,7 +13,7 @@ const at = (min: number) => T0 + min * M;
 
 type Ev = [FlowEventKind, number, number?];
 /** A trail: `[kind, minute, value]`, with value in minutes for timed kinds (setup, slot_wait, review_done, asked). */
-function trail(agentId: string, list: Ev[], opts: { projectId?: string; boardId?: string; cardId?: string; landing?: FlowEvent['landing'] } = {}): FlowEvent[] {
+function trail(agentId: string, list: Ev[], opts: { projectId?: string; boardId?: string; cardId?: string; landing?: FlowEvent['landing']; dispatch?: FlowDispatch['ms'] } = {}): FlowEvent[] {
   const timed = new Set<FlowEventKind>(['setup', 'slot_wait', 'review_done', 'asked']);
   return list.map(([kind, min, value]) => ({
     agentId,
@@ -23,6 +23,7 @@ function trail(agentId: string, list: Ev[], opts: { projectId?: string; boardId?
     ...(value !== undefined ? { value: timed.has(kind) ? value * M : value } : {}),
     ...(kind === 'card_approved' || kind === 'card_started' ? { boardId: opts.boardId ?? 'b1', cardId: opts.cardId ?? `c-${agentId}` } : {}),
     ...(kind === 'merged' && opts.landing ? { landing: opts.landing } : {}),
+    ...(kind === 'card_approved' && opts.dispatch ? { dispatch: { ms: opts.dispatch } } : {}),
   }));
 }
 
@@ -198,6 +199,59 @@ describe('lineRuns', () => {
     expect(out.outcomes.merged).toBe(201);
     expect(out.nodes.shipped?.runs).toBe(201);
     expect(() => AutopilotRuns.parse(out)).not.toThrow();
+  });
+});
+
+describe('why cards waited on Dispatch', () => {
+  const recorded = (r: LineRun) => Object.values(r.dispatch ?? {}).reduce((a, b) => a + b, 0);
+
+  it('a run blocked for 2 hours and paused for 1 hour shows both, adding up to its Dispatch time', () => {
+    const out = lineRuns(trail('d', [['card_approved', 0], ['started', 180], ['merged', 200]], { dispatch: { blocked: 120 * M, paused: 60 * M } }), [agent('d')], range);
+    const r = out.runs[0]!;
+    expect(r.dispatch).toEqual({ blocked: 120 * M, paused: 60 * M });
+    expect(recorded(r)).toBe(r.msByNode.dispatch);
+    expect(out.dispatch).toEqual({ ms: { blocked: 120 * M, paused: 60 * M }, runs: { blocked: 1, paused: 1 }, groupRuns: { blocked: 1, held: 1 }, unrecordedMs: 0, unrecordedRuns: 0 });
+    expect(AutopilotRuns.parse(out)).toEqual(out);
+  });
+
+  it('a wait for a running slot after the start counts as no_slot', () => {
+    const r = lineRuns(trail('d', [['card_approved', 0], ['slot_wait', 30, 20], ['started', 30], ['merged', 60]], { dispatch: { no_slot: 4 * M, blocked: 6 * M } }), [agent('d')], range).runs[0]!;
+    expect(r.dispatch).toEqual({ blocked: 6 * M, no_slot: 24 * M });
+    expect(recorded(r)).toBe(r.msByNode.dispatch);
+  });
+
+  it('a run without recorded reasons is all unrecorded; so is the gap of one with some', () => {
+    const ev = [...trail('old', [['card_approved', 0], ['started', 45], ['merged', 60]]), ...trail('gap', [['card_approved', 0], ['started', 11], ['merged', 60]], { dispatch: { closed: 10 * M } })];
+    const out = lineRuns(ev, [agent('old'), agent('gap')], range);
+    const old = out.runs.find((r) => r.agentId === 'old')!;
+    expect(old.dispatch).toBeUndefined();
+    expect(dispatchUnrecordedMs(old)).toBe(45 * M);
+    expect(out.dispatch).toEqual({ ms: { closed: 10 * M }, runs: { closed: 1 }, groupRuns: { held: 1 }, unrecordedMs: 46 * M, unrecordedRuns: 2 });
+  });
+
+  it('reasons that exceed the Dispatch time are cut to it', () => {
+    const out = lineRuns(trail('d', [['card_approved', 0], ['started', 60], ['merged', 90]], { dispatch: { blocked: 60 * M, paused: 30 * M, off: 30 * M } }), [agent('d')], range);
+    expect(out.runs[0]!.dispatch).toEqual({ blocked: 30 * M, paused: 15 * M, off: 15 * M });
+    expect(out.runs[0]!.msByNode.dispatch).toBe(60 * M);
+    expect(out.dispatch!.unrecordedMs).toBe(0);
+  });
+
+  it('a run held for two reasons counts once in its group; no Dispatch time gives no totals', () => {
+    const out = lineRuns(trail('d', [['card_approved', 0], ['started', 60], ['merged', 90]], { dispatch: { paused: 30 * M, closed: 30 * M } }), [agent('d')], range);
+    expect(out.dispatch).toMatchObject({ runs: { paused: 1, closed: 1 }, groupRuns: { held: 1 } });
+    expect(lineRuns(trail('h', [['started', 0], ['merged', 9]]), [agent('h')], range).dispatch).toBeUndefined();
+  });
+
+  it('the totals cover every run of the range, also past the 200 listed', () => {
+    const ev: FlowEvent[] = [];
+    const agents: LineAgent[] = [];
+    for (let i = 0; i < 205; i++) {
+      ev.push(...trail(`n${i}`, [['card_approved', i], ['started', i + 3], ['merged', i + 10]], { dispatch: { blocked: 2 * M } }));
+      agents.push(agent(`n${i}`));
+    }
+    const out = lineRuns(ev, agents, range);
+    expect(out.runs).toHaveLength(200);
+    expect(out.dispatch).toEqual({ ms: { blocked: 410 * M }, runs: { blocked: 205 }, groupRuns: { blocked: 205 }, unrecordedMs: 205 * M, unrecordedRuns: 205 });
   });
 });
 

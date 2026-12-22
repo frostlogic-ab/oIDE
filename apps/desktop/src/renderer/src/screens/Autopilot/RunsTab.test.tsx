@@ -256,6 +256,23 @@ describe('Autopilot screen › Runs', () => {
     expect(within(inspector()).queryByRole('list', { name: 'Timeline' })).toBeNull();
   });
 
+  it('an opened run’s Dispatch step lists its reasons and times, largest first', async () => {
+    const answer = structuredClone(RUNS);
+    const r = answer.runs[0]!;
+    r.msByNode.dispatch = 200 * M;
+    r.dispatch = { paused: 60 * M, blocked: 120 * M, no_slot: 10_000 };
+    r.steps[1]!.ms = 200 * M;
+    invoke.mockImplementation(async (command: string) => (command === 'autopilot.runs' ? answer : null));
+    render(<AutopilotScreen />);
+    await selectRun('Fix login');
+    const timeline = within(inspector()).getByRole('list', { name: 'Timeline' });
+    const step = timeline.querySelector<HTMLElement>('[data-step="dispatch"]')!;
+    expect(step.textContent).toContain('Dispatch · 11:50 · 3.3 h');
+    const waits = within(step).getByRole('list', { name: 'Why it waited' });
+    expect(within(waits).getAllByRole('listitem').map((li) => li.textContent)).toEqual(['Blocked by another card · 2 h', 'Autopilot paused · 1 h', 'Waiting for a slot · <1m', 'Not recorded · 20m']);
+    expect(within(timeline).getAllByRole('list', { name: 'Why it waited' })).toHaveLength(1);
+  });
+
   it('moves through the list with the arrow keys; Enter selects', async () => {
     render(<AutopilotScreen />);
     await waitFor(() => expect(options()).toHaveLength(3));
