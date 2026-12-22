@@ -7,6 +7,7 @@ import { SpeechLevelReporter } from './speechLevel';
  * and sends each sentence's audio here (`voiceOut.event`, to the window the person used last); this plays them in
  * order with Web Audio, and tells main when a line has been heard (`voiceOut.played`).
  *
+ * - `end`: a line failed after its first sentence and gets no more audio; it is reported once what came has played.
  * - `stop` (barge-in, "stop", Esc twice, Stop) silences it at once and drops every queued sentence.
  * - `ack`: a voice request reached the orchestrator; a short two-note earcon says it was heard.
  * - Esc twice within `ESC_TWICE_MS` while the orchestrator works or speaks: silence now, and main interrupts the turn
@@ -127,6 +128,8 @@ export class VoiceOutController {
     switch (e.kind) {
       case 'audio':
         return this.enqueue(e.id, e.pcm, e.sampleRate, e.last);
+      case 'end':
+        return this.endLine(e.id);
       case 'stop':
         return this.silence();
       case 'ack':
@@ -205,12 +208,23 @@ export class VoiceOutController {
     this.level.add(samples, sampleRate, at);
   }
 
+  /** No more audio for this line: its last queued sentence reports it, or this does when none is left. */
+  private endLine(id: string): void {
+    const queued = this.playing.findLast((p) => p.id === id);
+    if (queued) queued.last = true;
+    else this.reportPlayed(id);
+  }
+
+  private reportPlayed(id: string): void {
+    void this.d.bridge.invoke('voiceOut.played', { id }).catch(() => undefined);
+  }
+
   private ended(entry: Playing): void {
     const i = this.playing.indexOf(entry);
     // Already silenced: main dropped the line itself.
     if (i < 0) return;
     this.playing.splice(i, 1);
-    if (entry.last) void this.d.bridge.invoke('voiceOut.played', { id: entry.id }).catch(() => undefined);
+    if (entry.last) this.reportPlayed(entry.id);
     if (!this.playing.length) {
       this.playhead = 0;
       this.level.stop();

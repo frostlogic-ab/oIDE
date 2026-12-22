@@ -109,7 +109,9 @@ Injected interfaces (`ports.ts`):
   reply to one (or held messages flushed on Resume) would start it working again, so it goes through
   `wake()`: delivered at once only if the computer has a free slot and nobody is queued ahead (on any account); otherwise the agent
   turns `queued` (detail `resume`) with its process still alive and its messages held, and `pump()`
-  hands them over (no relaunch) when a slot frees. Replies to an agent that is already working
+  hands them over (no relaunch) when a slot frees. A message that arrives while a launch is ending (a summary
+  listener that sends on its idle status, as the orchestrator service does) is held, and goes through `wake()` as soon as
+  the launch is over; a restart that waits (`restartWhenIdle`) goes first and its launch delivers it. Replies to an agent that is already working
   (`running`, `needs-permission`) go straight in, since it already holds a slot.
 - **Artifact agents take no slot** ([ADR 0017](../../adr/0017-artifact-agents.md) amendment, 2026-12-07):
   `runningCount` skips agents with `workIn: 'artifact-folder'` (`takesRunningSlot` in protocol), so they
