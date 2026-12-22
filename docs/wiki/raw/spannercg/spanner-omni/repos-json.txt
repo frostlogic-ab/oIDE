@@ -1,0 +1,25 @@
+spannercg: 0.1.19 (npm @google-cloud/spannercg)
+node: v24.11.1
+os: Windows 11 Enterprise 10.0.26300 x64
+date: 2026-12-22
+cwd: <work>\empty
+env set for this run: {}
+stdin: not a terminal
+$ spannercg repos --json
+exit code: 0
+
+--- stdout
+[
+  {
+    "repoId": "acme/payments",
+    "graphDatabase": "cg-acme-payments",
+    "headSha": "07696f1db94772676325ea7a534ca03a26f72f17",
+    "languages": null,
+    "updatedAt": "2026-12-22T21:54:39.856855000Z"
+  }
+]
+
+--- stderr
+
+--- files written (+ new, ~ changed, - removed)
+(none)

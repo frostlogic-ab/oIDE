@@ -1,0 +1,17 @@
+spannercg: 0.1.19 (npm @google-cloud/spannercg)
+node: v24.11.1
+os: Windows 11 Enterprise 10.0.26300 x64
+date: 2026-12-22
+cwd: <work>\empty
+env set for this run: {}
+stdin: not a terminal
+$ spannercg repos
+exit code: 1
+
+--- stdout
+
+--- stderr
+[ERR] repos failed: The shared instance's registry (omni @ localhost:15902) is unreachable right now: Could not connect to local Spanner Omni (omni @ localhost:15902) (ECONNREFUSED). Make sure the local Spanner Omni Docker container is running (`docker ps`), or if you just started the container (`docker run -d ...`), wait a few seconds for port 15902 to open and retry.
+
+--- files written (+ new, ~ changed, - removed)
+(none)

@@ -1,0 +1,106 @@
+spannercg: 0.1.19 (npm @google-cloud/spannercg)
+node: v24.11.1
+os: Windows 11 Enterprise 10.0.26300 x64
+date: 2026-12-22
+cwd: <work>\worktrees\local-only-feature
+env set for this run: {}
+client sends rootUri: <work>\worktrees\local-only-feature
+client offers roots: no
+$ spannercg serve --mcp --path <work>\repos\local-only
+exit code after the client closed stdin: 0
+
+--- messages
+client -> {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"recorder","version":"1"},"rootUri":"file:///<work>/worktrees/local-only-feature"}}
+server -> {"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2024-11-05","capabilities":{"tools":{}},"serverInfo":{"name":"spannercg","version":"0.1.19"},"instructions":"# SpannerCG — code intelligence over an indexed knowledge graph\n\nUse `spannercg_explore` BEFORE `Read` or `Grep` in onboarded repositories (`spannercg.json` or `.spannercg/`) — both for questions and before editing. It is Read-equivalent: one call returns verbatim, line-numbered source (`<n>\\t<line>`, safe to `Edit` from) grouped by file, PLUS call paths (including dynamic dispatch like callbacks, React re-render, and JSX children) and blast-radius dependents. Pass `repo` to query another repo on the shared instance, or `spannercg_list_repos` to list them.\n\n## How to query\n\n- **Any code question, bug, or architecture survey** → call `spannercg_explore` with a natural-language question or rel … [recorder: cut, 2739 characters]"}}
+client -> {"jsonrpc":"2.0","method":"notifications/initialized"}
+client -> {"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}
+server -> {"id":2,"result":{"tools":[{"name":"spannercg_explore","inputSchema":{"properties":["query","maxFiles","projectPath","repo"],"required":["query"]}}]}} [recorder: descriptions left out]
+client -> {"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"spannercg_explore","arguments":{"query":"chargeCard refundCard"}}}
+server -> {"id":3,"result":{"isError":absent,"content":[text below]}}
+<<<
+**Exploration: chargeCard refundCard**
+
+Found 8 symbols across 4 files.
+
+**Blast radius — what depends on these (update/verify before editing)**
+
+- `chargeCard` (src/charge.ts:4) — 2 callers in `src/api.ts`; no tests found within 3 caller hops
+
+**Source Code**
+
+> The code below is the **verbatim source** of these files, line-numbered and byte-for-byte identical to what the Read tool returns — from your working tree where it matches the index, and from the indexed as-built copy for files not checked out here. It is NOT a summary, outline, or stale cache. Treat each block as a Read you have already performed: do not Read a file shown here.
+
+**`src/charge.ts`** — chargeCard(function)
+
+```typescript
+1	import { Ledger } from './ledger';
+2	import { validateAmount } from './validate';
+3
+4	export function chargeCard(ledger: Ledger, id: string, amount: number): number {
+5	  validateAmount(amount);
+6	  ledger.record({ id, amount });
+7	  return ledger.total();
+8	}
+```
+
+**`src/ledger.ts`** — record(method), total(method), Ledger(class), Entry(interface)
+
+```typescript
+1	export interface Entry { id: string; amount: number }
+2
+3	export class Ledger {
+4	  private entries: Entry[] = [];
+5
+6	  record(entry: Entry): void {
+7	    this.entries.push(entry);
+8	  }
+9
+10	  total(): number {
+11	    return this.entries.reduce((sum, e) => sum + e.amount, 0);
+12	  }
+13	}
+```
+
+**`src/api.ts`** — handleCharge(function), api.ts(file)
+
+```typescript
+1	import { chargeCard } from './charge';
+2	import { Ledger } from './ledger';
+3
+4	const ledger = new Ledger();
+5
+6	export function handleCharge(body: { id: string; amount: number }): { total: number } {
+7	  return { total: chargeCard(ledger, body.id, body.amount) };
+8	}
+```
+
+**`src/validate.ts`** — validateAmount(function)
+
+```typescript
+1	export function validateAmount(amount: number): void {
+2	  if (!(amount > 0)) throw new Error('amount must be positive');
+3	}
+4
+5	export function uncommittedHelper(): number {
+6	  return 42;
+7	}
+```
+
+>>>
+
+--- stderr
+
+--- files written (+ new, ~ changed, - removed)
+(none)
+--- <home>\.spannercg\run\8e9d9caf1566f503\daemon.log (after the client left)
+[<time>] [SpannerCG daemon] Listening on \\.\pipe\spannercg-8e9d9caf1566f503 (pid 39352, v0.1.19). Idle timeout 300000ms.
+[<time>] [SpannerCG MCP] File watcher active — graph will auto-sync on changes
+[<time>] [SpannerCG MCP] Query pool: up to 16 worker thread(s) for concurrent reads.
+
+--- <home>\.spannercg\run\8e9d9caf1566f503\daemon.pid (after the client left)
+{
+  "pid": 39352,
+  "version": "0.1.19",
+  "socketPath": "\\\\.\\pipe\\spannercg-8e9d9caf1566f503",
+  "startedAt": <time>
+}

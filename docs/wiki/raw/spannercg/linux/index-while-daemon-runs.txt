@@ -1,0 +1,35 @@
+spannercg: 0.1.19 (npm @google-cloud/spannercg)
+node: v24.22.3
+os: Debian 12 container (node:24-bookworm, linux/amd64) on Docker Desktop for Windows
+date: 2026-12-22
+note: the background daemon of the earlier serve run is still up
+cwd: <work>/repos/lx-remote
+env set for this run: {}
+stdin: not a terminal
+$ spannercg index
+exit code: 0
+
+--- stdout
+ℹ No remote backend configured — building local knowledge only (run `spannercg setup` to create one).
+ℹ Corpus: no excludes configured
+┌  Building codebase knowledge
+│
+Scanning files...
+Parsing code... 4/4
+Connecting symbol references... 19/19
+Linking indirect calls... 40/40
+│
+◆  Indexed 4 files
+│
+●  17 symbols, 29 relationships in <time>
+│
+└  Done
+
+
+--- stderr
+
+--- files written (+ new, ~ changed, - removed)
++ <home>/.spannercg/update-check.json (31 bytes 061d487c)
+- <work>/repos/lx-remote/.spannercg/spannercg.db-shm
+- <work>/repos/lx-remote/.spannercg/spannercg.db-wal
+~ <work>/repos/lx-remote/.spannercg/spannercg.db (176128 bytes 8afa4170 -> 176128 bytes f9b217c8)
