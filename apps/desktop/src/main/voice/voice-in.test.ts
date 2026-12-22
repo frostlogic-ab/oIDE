@@ -508,6 +508,106 @@ describe('VoiceInService', () => {
       expect(lastState(events)).toBe('spotting');
     });
 
+    describe('with a cloud voice that turns out not to be available', () => {
+      /** A provider still connecting: it keeps the audio, and `fail` hands it back as `RealtimeVoiceService` does. */
+      function connecting(deps: VoiceInDeps) {
+        const buffered: Float32Array[] = [];
+        let link: RealtimeLink | undefined;
+        const realtime = {
+          provider: () => 'openai-realtime' as const,
+          open: vi.fn((_id: string, l: RealtimeLink, initial: Float32Array[] = []) => {
+            link = l;
+            buffered.push(...initial);
+          }),
+          ask: vi.fn(),
+          audio: vi.fn((_id: string, samples: Float32Array) => void buffered.push(samples)),
+          // Not cancelled: the turn waits for the connection, which here only ever fails.
+          close: vi.fn((_id: string, cancel: boolean) => {
+            if (cancel) link?.ended();
+          }),
+        };
+        deps.realtime = realtime;
+        const fail = async () => {
+          const audio = buffered.splice(0);
+          link!.fallback(audio, 'unreachable');
+          await settle();
+          return audio;
+        };
+        return { realtime, fail };
+      }
+
+      /** A session that streams to the provider, with nothing said to it yet; `decoded` is the audio transcribed since. */
+      async function start(trigger: 'wake' | 'toggle') {
+        const decoded: Float32Array[] = [];
+        const engine = speaker(english);
+        const r = setup({ settings, transcriber: { transcribe: (audio, ...rest) => (decoded.push(audio), engine.transcribe(audio, ...rest)) } });
+        const c = connecting(r.deps);
+        const sessionId = trigger === 'wake' ? await sayHeyOide(r.service, r.events) : (await r.service.open('toggle')).sessionId;
+        expect(c.realtime.open).toHaveBeenCalledTimes(1);
+        decoded.length = 0;
+        /** The wake session waits for the wake word again; the tapped one closed. */
+        const over = () => (trigger === 'wake' ? lastState(r.events) === 'spotting' : r.events.some((e) => e.kind === 'closed'));
+        return { ...r, ...c, decoded, sessionId, over };
+      }
+
+      describe.each(['wake', 'toggle'] as const)('%s session, fallback', (trigger) => {
+        it('before the person speaks: the request that follows is sent once', async () => {
+          const { service, send, fail, sessionId, over } = await start(trigger);
+          await stream(service, sessionId, quiet(1500));
+          const handed = await fail();
+          expect(handed.length).toBeGreaterThan(0);
+          expect(handed.some(hasSpeech)).toBe(false);
+          await stream(service, sessionId, quiet(1500));
+          await settle();
+          expect(over()).toBe(false);
+          await stream(service, sessionId, request);
+          await vi.waitFor(() => expect(over()).toBe(true));
+          expect(send.mock.calls).toEqual([['Create a design for this brief.']]);
+        });
+
+        it('and nothing said after it: nothing is sent, and it ends at its usual limit', async () => {
+          const { service, send, fail, decoded, sessionId, over } = await start(trigger);
+          await stream(service, sessionId, quiet(1500));
+          await fail();
+          // Counted from when it began to listen, not from the fallback.
+          const limit = trigger === 'wake' ? WAKE_LISTEN_MS : TOGGLE_LISTEN_MS;
+          await stream(service, sessionId, quiet(limit - 2500));
+          await settle();
+          expect(over()).toBe(false);
+          await stream(service, sessionId, quiet(1500));
+          await settle();
+          expect(over()).toBe(true);
+          expect(decoded).toEqual([]);
+          await stream(service, sessionId, request);
+          await settle();
+          expect(send).not.toHaveBeenCalled();
+        });
+
+        it('in the middle of the request: the whole request is sent once', async () => {
+          const { service, send, fail, decoded, sessionId, over } = await start(trigger);
+          const half = VOICE_SAMPLE_RATE;
+          await stream(service, sessionId, request.subarray(0, half));
+          await fail();
+          await stream(service, sessionId, request.subarray(half));
+          await vi.waitFor(() => expect(over()).toBe(true));
+          expect(send.mock.calls).toEqual([['Create a design for this brief.']]);
+          expect(holds(decoded.at(-1)!, request.subarray(0, half))).toBe(true);
+          expect(holds(decoded.at(-1)!, request.subarray(half))).toBe(true);
+        });
+
+        it('after the pause that ended the request: the whole request is sent once', async () => {
+          const { service, send, fail, decoded, realtime, sessionId, over } = await start(trigger);
+          await stream(service, sessionId, request);
+          expect(realtime.close).toHaveBeenCalledWith(sessionId, false);
+          expect(over()).toBe(false);
+          await fail();
+          await vi.waitFor(() => expect(over()).toBe(true));
+          expect(send.mock.calls).toEqual([['Create a design for this brief.']]);
+          expect(decoded).toHaveLength(1);
+        });
+      });
+    });
+
     // Whisper asked for Swedish may write the wake word in a way `matchWakeWord` does not know.
     it.each(['Hey oIDE.', 'Hej Åjdi.'])('with another spoken language the request is decoded in it (the wake word reads "%s" there)', async (wakeInSwedish) => {
       const decodes: Decode[] = [];
