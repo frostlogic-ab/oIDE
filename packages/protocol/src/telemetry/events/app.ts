@@ -3,7 +3,8 @@ import { UpdateChannel, UpdateInstallTrigger, WhatsNewClose } from '../../update
 import { WindowOpenTrigger } from '../../windows.js';
 import { AppMenuItem } from '../../menu.js';
 import { CountBucket, MemoryBucket, ShellPathOutcome, CliVersionBucket, AppVersion, AppVersionValue } from '../buckets.js';
-import { TELEMETRY_SETTING_KEYS, MarketplaceExtensionId, CliEventType } from '../values.js';
+import { TELEMETRY_SETTING_KEYS, BuiltinExtensionId, MarketplaceExtensionId, CliEventType } from '../values.js';
+import { ExtensionStatusState } from '../../extensions.js';
 import { Ms, SmallCount, def } from '../define.js';
 
 /** App lifecycle, updates, windows, menus, settings, extensions and performance. */
@@ -83,6 +84,12 @@ export const APP_EVENTS = {
     question:
       'Do people turn built-in extensions on or off, especially the ones that ship off (spannercg), and for every project or one? (Built-ins only.)',
     props: z.object({ extension: MarketplaceExtensionId, enabled: z.boolean(), scope: z.enum(['global', 'project']) }),
+  }),
+  builtin_extension_status: def({
+    from: 'main',
+    question:
+      'Does the background work of built-in extensions succeed, or does it end in an error or wait for the person, and is that for one project or the whole extension? (Built-ins only; never the text.)',
+    props: z.object({ extension: BuiltinExtensionId, state: ExtensionStatusState, scope: z.enum(['global', 'project']) }),
   }),
   extension_project_command_run: def({
     from: 'main',

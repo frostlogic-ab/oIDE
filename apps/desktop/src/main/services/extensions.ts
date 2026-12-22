@@ -32,6 +32,7 @@ import { readOideFile, type SecretStore, type Store } from '@oide/store';
 import type { MainContext } from '../context.js';
 import { IpcError } from '../ipc/router.js';
 import { confirmNative, safeDialogText as q } from '../security/confirm.js';
+import { ExtensionStatuses } from './extension-status.js';
 import { clonePanelMessage, extensionOrigin, extensionUrl, panelFrameSrc, type ExtensionUiSite } from './extension-ui.js';
 import type { Platform } from './platform.js';
 import type { ProjectsService } from './projects.js';
@@ -71,6 +72,8 @@ export class ExtensionsService {
   readonly hostSecrets: HostSecretStore;
   /** The extension API as main implements it (also used by Settings › Extensions without host code). */
   readonly hostServices: HostServices;
+  /** What extensions report they are doing (`ctx.status`). */
+  readonly statuses: ExtensionStatuses;
   private readonly dev: DevModeWatcher;
   private readonly agentSecrets = new Map<string, string>();
   private readonly memo = new Map<string, { at: number; p: Promise<AgentExtensionConfig> }>();
@@ -132,6 +135,13 @@ export class ExtensionsService {
       },
       ...(platform.fetch ? { fetch: platform.fetch } : {}),
     });
+    this.statuses = new ExtensionStatuses({
+      extension: (name) => this.registry.getByName(name),
+      isEnabledFor: (ext, projectId) => this.registry.isEnabledFor(ext, projectId),
+      project: (id) => o.projects.get(id),
+      host: () => this.host,
+      changed: (e) => ctx.emit('extensions.statusChanged', e),
+    });
     const settingsKv = store.ui.kv;
     const base = createHostServices({
       extension: (name) => this.registry.getByName(name),
@@ -153,6 +163,8 @@ export class ExtensionsService {
       postPanelMessage: (ext, panelId, data) => this.postPanelMessage(ext, panelId, data),
       setProjectState: (ext, projectId, state) => this.setProjectState(ext, projectId, state),
       readArtifact: (id) => o.readArtifact(id),
+      setStatus: (ext, status) => this.statuses.set(ext, status),
+      clearStatus: (ext, projectId) => this.statuses.clear(ext, projectId),
       log: (ext, level, message) => (level === 'error' ? ctx.log.error : level === 'warn' ? ctx.log.warn : ctx.log.debug)(`[ext ${ext}]`, message),
     });
     this.hostServices = {
@@ -185,7 +197,9 @@ export class ExtensionsService {
       this.memo.clear();
       this.o.ctx.emit('extensions.changed', list);
       this.syncHost();
+      void this.statuses.extensionsChanged();
     });
+    this.host?.onState((s) => void this.statuses.hostState(s));
     this.host?.onState((s) => this.o.ctx.emit('extensions.hostState', { name: s.name, state: s.state, panelIds: s.panelIds, ...(s.error ? { error: s.error } : {}) }));
     this.syncHost();
     for (const e of this.registry.list()) if (e.source === 'folder' && e.devMode) this.tryWatch(e);

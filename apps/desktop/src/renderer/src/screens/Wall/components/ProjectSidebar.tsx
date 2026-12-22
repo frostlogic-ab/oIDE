@@ -20,6 +20,7 @@ import { CommitDialog } from '../../SourceControl/CommitDialog';
 import { DeleteProjectDialog, RemoveProjectDialog, projectMenuItems, type ProjectDialog } from './ProjectMenu';
 import { projectMenuCommandsFor } from '../../../extensions/model';
 import { useExtensions } from '../../../extensions/store';
+import { ProjectStatusIcon } from '../../../extensions/ExtensionStatusView';
 
 /** Opens the New project dialog (open a folder, clone a repository, or create one). */
 export function openProject(): void {
@@ -123,6 +124,7 @@ function ProjectGroup({ project, selected, first, onDialog }: { project: Project
           <span className="flex-1 truncate">{project.name}</span>
           <span className="text-ink-3 text-[12px] font-normal">{ids.length}</span>
         </button>
+        <ProjectStatusIcon projectId={project.id} />
         <PullButton project={project} />
       </div>
       {menu.open && menu.menu(projectMenuItems(project, useGit.getState().byProject[project.id]?.sync, onDialog, projectMenuCommandsFor(useExtensions.getState().installed, project.id, useExtensions.getState().projectStates[project.id])), `Actions for ${project.name}`)}

@@ -192,6 +192,34 @@ export const ExtensionSettingField = z.object({
 });
 export type ExtensionSettingField = z.infer<typeof ExtensionSettingField>;
 
+export const ExtensionStatusState = z.enum(['working', 'ok', 'attention', 'error']);
+export type ExtensionStatusState = z.infer<typeof ExtensionStatusState>;
+
+/** What host code passes to `ctx.status.set`. Main refuses anything longer; it never shortens an extension's text. */
+export const ExtensionStatusInput = z.object({
+  /** Without it, the extension's overall status. */
+  projectId: Id.optional(),
+  state: ExtensionStatusState,
+  text: z.string().trim().min(1).max(200),
+  detail: z.string().trim().max(2000).optional(),
+  progress: z.number().min(0).max(1).optional(),
+  /** The extension's own commands. */
+  actions: z
+    .array(z.object({ command: z.string().min(1).max(200), title: z.string().trim().min(1).max(40) }))
+    .max(3)
+    .default([]),
+});
+export type ExtensionStatusInput = z.infer<typeof ExtensionStatusInput>;
+
+/** The latest status of an extension, overall or for one project. */
+export const ExtensionStatus = ExtensionStatusInput.extend({
+  /** The extension's name. */
+  extension: z.string(),
+  /** An error from before any window was open: the first window to read it shows its toast. */
+  unseen: z.boolean().optional(),
+});
+export type ExtensionStatus = z.infer<typeof ExtensionStatus>;
+
 /** Add custom: all four routes end in this record. */
 export const CustomTool = z.object({
   name: z.string(),

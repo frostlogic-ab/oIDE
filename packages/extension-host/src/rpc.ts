@@ -23,7 +23,9 @@ export type HostRequestMethod =
   | 'panels.open'
   | 'panels.postMessage'
   | 'menus.setProjectState'
-  | 'artifacts.read';
+  | 'artifacts.read'
+  | 'status.set'
+  | 'status.clear';
 
 export type MainToHost =
   | { t: 'init'; ext: HostInit }

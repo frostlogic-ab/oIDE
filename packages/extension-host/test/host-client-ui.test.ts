@@ -31,6 +31,8 @@ function services() {
     postPanelMessage: (_e, panelId, data) => void panelOut.push({ panelId, data }),
     setProjectState: () => undefined,
     readArtifact: (_e, id) => ({ id, title: 'x', kind: 'doc', content: '' }),
+    setStatus: () => undefined,
+    clearStatus: () => undefined,
     canSeeProject: () => true,
     log: () => undefined,
   };

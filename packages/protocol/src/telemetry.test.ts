@@ -1,6 +1,8 @@
+import { readdirSync, readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import {
   appVersionValue,
+  BuiltinExtensionId,
   BUILTIN_SLASH_COMMANDS,
   cliVersionBucket,
   countBucket,
@@ -66,6 +68,22 @@ describe('telemetry catalogue', () => {
     expect(
       validateTelemetryEvent('cli_unknown_event', { event_type: 'system/C:\\Users\\x', count: 1 }),
     ).toBeNull();
+  });
+
+  it('builtin_extension_status carries the built-in id, state and scope only, for built-in extensions only, from main only', () => {
+    const ok = { extension: '@oide/ext-spannercg', state: 'error', scope: 'project' };
+    expect(validateTelemetryEvent('builtin_extension_status', { ...ok, text: 'Could not index C:\\code\\secret', detail: 'ENOSPC', projectId: 'p1', progress: 0.4 })).toEqual({ name: 'builtin_extension_status', props: ok });
+    for (const state of ['working', 'ok', 'attention']) expect(validateTelemetryEvent('builtin_extension_status', { ...ok, state, scope: 'global' })).not.toBeNull();
+    for (const extension of ['my-local-thing', 'oide-playwright-runner', '@oide/ext-acme-internal']) expect(validateTelemetryEvent('builtin_extension_status', { ...ok, extension })).toBeNull();
+    expect(validateTelemetryEvent('builtin_extension_status', { ...ok, state: 'Indexing failed' })).toBeNull();
+    expect(validateTelemetryEvent('builtin_extension_status', { ...ok, scope: 'p1' })).toBeNull();
+    expect(validateTelemetryEvent('builtin_extension_status', ok, 'renderer')).toBeNull();
+    // The ids are the extensions in extensions/.
+    const dir = new URL('../../../extensions/', import.meta.url);
+    const shipped = readdirSync(dir, { withFileTypes: true })
+      .filter((e) => e.isDirectory() && e.name !== 'node_modules')
+      .map((e) => (JSON.parse(readFileSync(new URL(`${e.name}/package.json`, dir), 'utf8')) as { name: string }).name);
+    expect([...BuiltinExtensionId.options].sort()).toEqual(shipped.sort());
   });
 
   it('artifact retrieval events take enums and buckets only, from main only (ADR 0014)', () => {

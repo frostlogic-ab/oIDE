@@ -6,6 +6,7 @@ import { navigate, useRouter } from '../stores/router';
 import { useSettings } from '../stores/settings';
 import { findPanel, panelTabId, themeForAccent, themeOptions, THEME_TOKEN_VARS } from './model';
 import { connectPanelBridge } from './panelBridge';
+import { connectExtensionStatuses } from './statuses';
 
 type HostState = EventPayload<'extensions.hostState'>;
 
@@ -107,6 +108,7 @@ export function connectExtensions(): () => void {
       openPanel(extension, panelId, agentId),
     ),
     connectPanelBridge(),
+    connectExtensionStatuses(),
     useSettings.subscribe((s, prev) => {
       if (s.settings?.ui.accent !== prev.settings?.ui.accent) applyTheme();
     }),

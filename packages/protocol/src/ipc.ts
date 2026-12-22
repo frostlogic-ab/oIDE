@@ -23,7 +23,7 @@ import { ScheduleSaveInput, ScheduleView } from './schedules.js';
 import { IssueSyncStatus } from './issue-sync.js';
 import { MainCiStatus } from './main-ci.js';
 import { AgentEvent } from './events.js';
-import { CustomServer, ExtensionProjectState, ExtensionSettingField, ExtensionSettingValue, ExtensionUpdate, InstalledExtension, MarketplaceEntry } from './extensions.js';
+import { CustomServer, ExtensionProjectState, ExtensionSettingField, ExtensionSettingValue, ExtensionStatus, ExtensionUpdate, InstalledExtension, MarketplaceEntry } from './extensions.js';
 import { CloneProgress, CloneUrl, FolderName, GithubRepo } from './newProject.js';
 import { AgentLeftovers, BranchList, BranchSource, CommitInfo, FileChanges, FileDiff, FileNode, MergePrediction, OpenFileRequest, OverlapWarning, Project, ReviewComment, SyncState, WorktreeInfo } from './project.js';
 import { CliInfo, CustomModel, FocusPreset, ProjectCheck, ProjectSetupInfo, Settings, SetupTypical, Technique } from './settings.js';
@@ -938,6 +938,13 @@ export const Commands = {
   'extensions.runProjectCommand': cmd(z.object({ commandId: z.string().min(1).max(200), projectId: Id }), z.unknown()),
   /** The state each extension gave each project, for `contributes.menus[].when`. For display only: a command checks for itself. */
   'extensions.projectStates': cmd(Void, z.array(ExtensionProjectState)),
+  /** What extensions report they are doing (`ctx.status`): the latest status of each, overall and per project. */
+  'extensions.statuses': cmd(Void, z.array(ExtensionStatus)),
+  /**
+   * Runs an action an extension's current status offers. Main refuses any other command, and passes a project's
+   * `{ projectId, projectPath, projectName }` itself; never a renderer path.
+   */
+  'extensions.runStatusAction': cmd(z.object({ extension: z.string().min(1).max(214), projectId: Id.optional(), command: z.string().min(1).max(200) }), z.unknown()),
   /** Custom MCP servers the user added. */
   'custom.list': cmd(Void, z.array(CustomServer)),
   /** Installed extensions with a newer version in the marketplace. */
@@ -1824,6 +1831,8 @@ export const Events = {
   'extensions.panelMessage': z.object({ extension: z.string(), panelId: z.string(), data: z.unknown() }),
   /** An extension setting changed (Settings › Extensions or host code). Secret values are never sent. */
   'extensions.settingChanged': z.object({ id: Id, key: z.string() }),
+  /** An extension's status changed, overall or for one project; `status: null` clears it. `builtin`: it ships with oIDE. */
+  'extensions.statusChanged': z.object({ extension: z.string(), projectId: Id.optional(), builtin: z.boolean(), status: ExtensionStatus.nullable() }),
   /**
    * An artifact (or the list) changed. `change` says what happened; for `saved`, `version` and
    * `author` (`user` or `agent:<id>`) let an open editor say "updated by <agent>" without a refetch.
