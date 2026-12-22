@@ -29,9 +29,11 @@ export interface ResolvedMcpServer {
   command: string;
   /** The extension setting whose value is the command (manifest `"command": "${setting:<key>}"`). */
   commandSetting?: string;
-  /** Args with package-relative paths made absolute. */
+  /** Args with package-relative paths made absolute. Args and env values may be `PROJECT_PATH_PLACEHOLDER`. */
   args: string[];
   env: Record<string, string>;
+  /** Text for the agent's system prompt; used for built-ins only (`buildMcpConfig`). */
+  instructions?: string;
   cwd: string;
   tools: Record<string, { risk: ToolRisk; description?: string | undefined }>;
 }
@@ -116,6 +118,17 @@ export function commandSettingKey(command: string): string | undefined {
   return SETTING_COMMAND.exec(command)?.[1];
 }
 
+/** An MCP server argument or env value that stands for the main checkout of the agent's project. */
+export const PROJECT_PATH_PLACEHOLDER = '${project.path}';
+
+/** Why a manifest string's use of `${project.…}` is refused, or undefined when it is fine. */
+function projectPlaceholderIssue(value: string): string | undefined {
+  if (value === PROJECT_PATH_PLACEHOLDER) return undefined;
+  const unknown = [...value.matchAll(/\$\{project\.[^{}]*\}?/g)].map((m) => m[0]).find((p) => p !== PROJECT_PATH_PLACEHOLDER);
+  if (unknown !== undefined) return `unknown placeholder ${unknown}; the only project placeholder is ${PROJECT_PATH_PLACEHOLDER}`;
+  return value.includes(PROJECT_PATH_PLACEHOLDER) ? `${PROJECT_PATH_PLACEHOLDER} must be the whole value` : undefined;
+}
+
 function isPathLikeCommand(cmd: string): boolean {
   return cmd.includes('/') || cmd.includes('\\') || cmd.startsWith('.');
 }
@@ -156,6 +169,11 @@ export function parseManifest(pkg: unknown, opts: Pick<LoadManifestOptions, 'eng
   if (!isValidRange(m.oide.engine)) issues.push(`oide.engine: not a semver range: ${m.oide.engine}`);
   for (const [name, server] of Object.entries(m.oide.mcpServers)) {
     if (!SERVER_NAME.test(name)) issues.push(`oide.mcpServers.${name}: server names may only use letters, digits, _ and -`);
+    if (server.command.includes('${project.')) issues.push(`oide.mcpServers.${name}.command: project placeholders work only in args and env`);
+    for (const [where, value] of [...server.args.map((a, i) => [`args.${i}`, a] as const), ...Object.entries(server.env).map(([k, v]) => [`env.${k}`, v] as const)]) {
+      const issue = projectPlaceholderIssue(value);
+      if (issue) issues.push(`oide.mcpServers.${name}.${where}: ${issue}`);
+    }
     const key = commandSettingKey(server.command);
     if (key === undefined) {
       if (server.command.includes('${setting:')) issues.push(`oide.mcpServers.${name}.command: a setting placeholder must be the whole command, as "\${setting:<key>}"`);
@@ -246,6 +264,7 @@ export function resolveManifest(root: string, manifest: ExtensionManifest, requi
       ...(commandSetting === undefined ? {} : { commandSetting }),
       args: resolveArgs(s.args, `mcp server ${name} args`),
       env: s.env,
+      ...(s.instructions ? { instructions: s.instructions } : {}),
       cwd: root,
       tools: s.tools,
     };

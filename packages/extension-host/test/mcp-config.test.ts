@@ -147,6 +147,54 @@ describe('buildMcpConfig', () => {
     });
   });
 
+  describe('the project folder (${project.path})', () => {
+    const withServer = (server: Record<string, unknown>, over: Partial<InstalledExtension> = {}) => {
+      const m = ExtensionManifest.parse(samplePkg({}, { mcpServers: { index: { command: 'tool', tools: { q: { risk: 'read' } }, ...server } } }));
+      return { record: record({ manifest: m, ...over }), loaded: resolveManifest(dir, m, false) };
+    };
+    const ext = withServer({ args: ['serve', '--path', '${project.path}', '${HOME}', '--flag=1'], env: { ROOT: '${project.path}', OTHER: '${HOME}/x' } });
+    const build = (projectPath?: string) => buildMcpConfig({ projectId: 'p1', ...(projectPath === undefined ? {} : { projectPath }), extensions: [ext], customServers: [] });
+
+    it('becomes the main checkout in args and env, whatever characters it has; everything else is untouched', () => {
+      for (const p of ['/repos/shop', 'C:\\Users\\A B\\R&D 100%\\shop', '/repos/%PATH%/a&b', '/repos/${x}/$&/$1', '/repos/${project.path}', '${project.path}/shop']) {
+        expect(build(p).mcpServers['index']).toEqual({
+          type: 'stdio',
+          command: 'tool',
+          args: ['serve', '--path', p, '${HOME}', '--flag=1'],
+          env: { ROOT: p, OTHER: '${HOME}/x' },
+          cwd: dir,
+        });
+      }
+      // The loaded manifest keeps the placeholder: the next agent may be in another project.
+      expect(ext.loaded.mcpServers['index']?.args[2]).toBe('${project.path}');
+      expect(ext.loaded.mcpServers['index']?.env['ROOT']).toBe('${project.path}');
+    });
+
+    it('leaves the server out with a warning when the folder is not known; a server that does not use it stays', () => {
+      const cfg = build();
+      expect(cfg.mcpServers).toEqual({});
+      expect(cfg.allowedTools).toEqual([]);
+      expect(cfg.warnings[0]).toMatch(/"index" needs the project's folder.*skipped/);
+      expect(Object.keys(buildMcpConfig({ projectId: 'p1', extensions: [withServer({ args: ['serve'] })], customServers: [] }).mcpServers)).toEqual(['index']);
+    });
+
+    it('returns the instructions of a built-in server in the config, and ignores those of any other source with a warning', () => {
+      const instructions = 'Use the index first.';
+      const cfg = (source: InstalledExtension['source'], server: Record<string, unknown> = {}) =>
+        buildMcpConfig({ projectId: 'p1', extensions: [withServer({ instructions, ...server }, { source })], customServers: [] });
+      expect(cfg('builtin')).toMatchObject({ instructions: [{ server: 'index', text: instructions }], warnings: [] });
+      for (const source of ['folder', 'git', 'marketplace'] as const) {
+        const other = cfg(source);
+        expect(other.instructions).toEqual([]);
+        expect(Object.keys(other.mcpServers)).toEqual(['index']);
+        expect(other.warnings).toEqual([expect.stringMatching(/instructions of MCP server "index" are ignored: only built-in/)]);
+      }
+      // A server that is left out of the config brings no instructions.
+      expect(cfg('builtin', { args: ['${project.path}'] }).instructions).toEqual([]);
+      expect(buildMcpConfig({ projectId: 'p1', extensions: [], customServers: [] }).instructions).toEqual([]);
+    });
+  });
+
   it('leaves .mcp.json servers to the CLI but still sets their lists and env, and skips them when untrusted', () => {
     const s = custom({ savedTo: 'project-mcp-json', transport: { kind: 'stdio', command: 'node', args: ['s.js'], envKeys: ['KEY'] }, tools: [{ name: 'q', risk: 'read' }] });
     const cfg = buildMcpConfig({ projectId: 'p1', extensions: [], customServers: [s], secrets: { c1: { KEY: 'v' } } });

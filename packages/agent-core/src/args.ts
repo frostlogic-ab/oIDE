@@ -17,6 +17,12 @@ export interface ExtensionToolRef {
   enabled: boolean;
 }
 
+/** A built-in extension's text about its MCP server (manifest `instructions`). */
+export interface ExtensionInstructions {
+  server: string;
+  text: string;
+}
+
 export interface LaunchContext {
   agentId: string;
   /** New agents: passed as `--session-id`. With `resume: true`, passed as `--resume`. */
@@ -35,6 +41,8 @@ export interface LaunchContext {
   projectRules?: { allow: string[]; ask?: string[]; deny: string[] };
   trusted?: boolean;
   extensionTools?: ExtensionToolRef[];
+  /** What built-in extensions say about their MCP servers in this agent's config; added to the system prompt. */
+  extensionInstructions?: readonly ExtensionInstructions[];
   /** Path of the generated `<app-data>/agents/<id>/mcp.json` (written by the MCP server). */
   mcpConfigPath?: string;
   customModel?: CustomModel;
@@ -1463,6 +1471,7 @@ export function buildLaunch(spec: AgentSpec, ctx: LaunchContext): LaunchPlan {
       ? artifactContract({ agentName, agentId: ctx.agentId, cwd: ctx.cwd, artifactId: spec.artifactId, routed, startAgents, ...(ctx.capturePages ? { capturePages: true } : {}), ...artifactRefOpts(ctx, spec.artifactId, !!projectRead), ...(projectRead ? { projectPath: ctx.projectPath!, ...(ctx.projectName ? { projectName: ctx.projectName } : {}) } : {}) })
       : oideContract({ agentName, agentId: ctx.agentId, cwd: ctx.cwd, ...(ctx.branch ? { branch: ctx.branch } : {}), ...(ctx.baseRef ? { baseRef: ctx.baseRef } : {}), routed, startAgents, ...(spec.autoTitle ? { autoTitle: true } : {}), ...(ctx.capturePages ? { capturePages: true } : {}), ...(ctx.linkedDesigns?.length ? { linkedDesigns: ctx.linkedDesigns } : {}), ...(gateChecks?.length ? { gateChecks } : {}), ...(ctx.prDraft === false ? { prDraft: false } : {}) }),
     ...picked.filter((t) => t.placement === 'system-prompt').map((t) => t.text.trim()),
+    ...(ctx.extensionInstructions ?? []).map((i) => i.text),
   ];
   const appendSystemPrompt = systemParts.filter(Boolean).join('\n\n');
   args.push('--append-system-prompt', appendSystemPrompt);
