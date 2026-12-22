@@ -36,7 +36,8 @@ voiding the approval (the card asked for "comments a person wrote"; a comment au
 arrive in a pulled `board.json`, so none are included).
 
 **The start is an ordinary agent, marked.** Spawn's defaults (the project's model strategy, unless the project chose
-another for Autopilot: [amendment 2026-12-22](#amendment-2026-12-22-a-projects-own-model-for-autopilots-agents); techniques
+another for Autopilot: [amendment 2026-12-22](#amendment-2026-12-22-a-projects-own-model-for-autopilots-agents); every extension on for
+the project, unless it has a list: [amendment 2026-12-22](#amendment-2026-12-22-the-extensions-autopilots-agents-may-use); techniques
 on by default, the CLI and account Spawn preselects), `workIn: 'worktree-from-main'`, the board as a
 context chip, the project's default mode capped at Auto: **never Bypass**. `AgentSpec.autopilot
 { boardId, cardId, cardTitle }` is set by main only; `AgentsService.spawn` refuses it from Spawn, from
@@ -311,3 +312,18 @@ everything; it wins when both are set), and a model slug for `codex` and `antigr
 - Only the model changes: the mode is still the project's, capped at Auto, never Bypass.
 - Local settings only, like the rest of `agents.autopilot`: nothing in `.oide/` or a board can set it, so a pulled file
   cannot raise what unattended work costs.
+
+## Amendment (2026-12-22): the extensions Autopilot's agents may use
+
+Spawn lets the person pick extensions for each agent; nobody is there to pick when Autopilot starts one, so its agents
+got the tools of every extension on for the project. `agents.autopilot.extensions[projectId]` now holds an optional
+allow list of extension ids.
+
+- A project that is not listed starts as before: every extension on for it. A listed project's agents get only those
+  ids, and `[]` means none. An extension installed or switched on later is not allowed until the person ticks it.
+- `AutopilotService.startNext` passes the list with `AgentSpec.extensionsOnly`, so it covers approved cards and the fixer
+  of a failing main, on every agent CLI. It is saved with the agent: a later change applies to the next start.
+- It only narrows: a listed extension that is off for the project stays off. Custom MCP servers are not extensions and
+  are not covered. Triage agents and reviewers already get no extension tools.
+- Local settings only: nothing in `.oide/` or a board can set it, so a pulled file cannot widen what unattended agents
+  reach.

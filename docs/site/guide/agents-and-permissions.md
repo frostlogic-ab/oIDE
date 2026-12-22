@@ -127,6 +127,10 @@ further click.
   open **Settings › Projects**, your project, **Autopilot** (or the **Build** step of the Autopilot page) and
   choose a preset or one model for Claude Code, and a model for Codex and Antigravity. It applies to the
   agents Autopilot starts from then on; Spawn, triage and the reviewer keep their own settings.
+- Agents get the tools of every extension that is on for the project. To allow only some, choose
+  **Only these** under **Extensions Autopilot's agents may use**, in the same two places, and untick the
+  rest; with none ticked they get no extension tools. An extension you add later stays out until you tick
+  it. Running agents keep what they started with, and custom MCP servers are not covered.
 - The board says what comes next or why it holds back; the status bar shows Autopilot with **Pause**.
 - The switch is kept on this computer only, never in the board's file or the repository, and works
   only for trusted projects. The first time you switch a board on, oIDE explains what will happen and

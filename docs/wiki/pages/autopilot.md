@@ -211,7 +211,7 @@ that column ([kanban-boards › Triage proposed cards](kanban-boards.md#triage-p
    board's lock, only if the card still hashes to the content the goal was built from). One approval,
    one start; a crash or a restart after this never starts the card again.
 2. `AgentsService.spawn(spec, { autopilot: true })` with Spawn's defaults: the project's default model
-   strategy (or [its own choice for Autopilot](#the-model-a-start-uses)), the techniques on by default, the CLI Spawn preselects (`spawn.defaultProvider` when that
+   strategy (or [its own choice for Autopilot](#the-model-a-start-uses)), the project's extensions (or [its allow list](#the-extensions-a-start-may-use)), the techniques on by default, the CLI Spawn preselects (`spawn.defaultProvider` when that
    CLI is found) and its account (`spawnDefaultAccount`), `workIn: 'worktree-from-main'`, the board as a
    context chip, the project's default mode **capped at Auto** (never Bypass), title = the card's title,
    `autopilot: { boardId, cardId, cardTitle }`.
@@ -364,6 +364,28 @@ or a preset or `custom:<id>` model that was deleted (the project's default then,
 Model versions through `resolveStrategy`, which `agentDefaults` in `core.ts` uses too. It covers approved cards and the
 fixer of a failing main. The mode does not change, and Spawn, schedules, reviewers, artifact agents and triage (its
 account pick included) never read it. Local settings only.
+
+### The extensions a start may use
+
+`agents.autopilot.extensions[projectId]` (Settings › Projects › Autopilot, and the Build stage of the
+[Autopilot screen](screen-autopilot.md#a-projects-settings); `ProjectAutopilotExtensions.tsx`) is an allow list of extension
+ids for Autopilot's builders in one project
+([ADR 0039 amendment 2026-12-22](../../adr/0039-autopilot-dispatch.md#amendment-2026-12-22-the-extensions-autopilots-agents-may-use)).
+
+| Entry | A start gets |
+| --- | --- |
+| none | the tools of every extension on for the project (`extensions: []`) |
+| ids | only those (`extensions: ids`, `extensionsOnly: true`) |
+| `[]` | no extension tools (`extensions: []`, `extensionsOnly: true`) |
+
+`AutopilotService.startNext` reads it through `autopilotExtensionsFor` (`@oide/protocol`) for approved cards and the fixer of
+a failing main, on every agent CLI. The agent's spec keeps the list, so a change applies to the next start. An extension
+installed or switched on later stays out until it is ticked. The list only narrows (one that is off for the project stays
+off), and custom MCP servers are not covered. Triage agents and reviewers get no extension tools either way. Local
+settings only.
+
+Limit: the renderer does not know which extensions only the project's `.oide/extensions.json` turns on
+([extensions](extensions.md)), so the block does not offer them, and Only these leaves them out.
 
 ### The pace
 
@@ -967,7 +989,7 @@ without a merge).
 | `agents.verification.checks` | off: `checks` is off; work passes it by on its flow edges, it sends nothing back and hands nothing over |
 | `agents.verification.maxRounds` | both send-back edges read "at most N rounds" |
 | `agents.autopilot` | dispatch chips: usage ceiling %, starts per day, review limit, gate reserve |
-| `spawn.defaultProvider`, `techniques` (on by default), `agents.autopilot.maxTokens`/`maxHours` | build chips and "Builder agent · <CLI>" (a project's `agents.autopilot.models` is not drawn) |
+| `spawn.defaultProvider`, `techniques` (on by default), `agents.autopilot.maxTokens`/`maxHours` | build chips and "Builder agent · <CLI>" (a project's `agents.autopilot.models` and `extensions` are not drawn) |
 | `landingModeOf(settings, projectId)` | the landing chip (Manual, Pull request, Merge into main; "Per project" with no project); Manual is run by You, the others by oIDE |
 
 **Where a live agent is** (`lineNodeOf(summary)`): queued for a slot → dispatch; starting → setup; running, asking
@@ -1059,6 +1081,8 @@ and setting.
 The model a start uses (`autopilot.test.ts`): a preset, One model, Codex and Antigravity slugs, Model versions, an
 unlisted project as before, a deleted preset or custom model, the fixer, and triage's pool untouched; the block in
 `screens/Settings/ProjectAutopilotModels.test.tsx`.
+The extensions a start may use (`autopilot.test.ts`): an unlisted project as before, a list, an empty list, Codex and
+Antigravity, the fixer; the block in `screens/Settings/ProjectAutopilotExtensions.test.tsx`.
 Account pool: `packages/protocol/src/autopilot-pool.test.ts` (settings defaults and validation, the effective
 pool, round robin and its wrap-around, least usage and its tie-breaks, the pool's one hold and earliest retry). The pool in `autopilot.test.ts`: round robin over two Claude Code
 accounts (A then B, `accountId` absent for `default`), alternating with the pace, the cursor
