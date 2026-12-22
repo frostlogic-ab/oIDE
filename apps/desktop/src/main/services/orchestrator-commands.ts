@@ -35,10 +35,14 @@ import type { OrchestratorDriveService } from './orchestrator-drive.js';
  *   (for its input) runs only after the approval countdown; one in `ORCHESTRATOR_LEFT_OUT` is refused with its reason.
  *   An `artifacts.boardApply` batch that would approve a card (ADR 0037: into the queue column, or an approved card
  *   changed there) also waits for the countdown, checked on the board as it is now (`boardApplyApproval`).
+ * - In a turn the person's words did not start, that batch and `artifacts.boardApprove` are refused, before any
+ *   countdown and also with Bypass all permissions on, as `cards_approve` is (ADR 0037).
  * - Telemetry `orchestrator_invoke`: the registered command name and whether it succeeded, never its input or output.
  */
 export interface OrchestratorCommandsDeps {
   isOrchestrator(agentId: string): boolean;
+  /** The running turn was started by the person's words (`OrchestratorService.turnFromPerson`). */
+  turnFromPerson(): boolean;
   /** The window's router (`IpcRouter.dispatch`); unset until main has built it. */
   dispatch(request: { command: string; input?: unknown }): Promise<IpcResult<unknown>>;
   /** The approval countdown (`ConfirmationService.confirm` for a command). */
@@ -70,6 +74,13 @@ export const COUNTDOWN_REFUSALS = {
   cancelled: { code: 'cancelled', message: 'The person cancelled it, so it did not run. Do not try again; ask them what they want.' },
   'denied-no-ui': { code: 'denied-no-ui', message: 'It did not run: no oIDE window or voice session was open to show the countdown. Say so.' },
   aborted: { code: 'aborted', message: 'The call was cancelled before it ran.' },
+} as const;
+
+/** What the orchestrator is told when a turn the person did not start would approve work. */
+export const NOT_ASKED_INVOKE_REFUSAL = {
+  code: 'not-asked',
+  message:
+    "It did not run: it approves a card for work or changes an approved one, and the person did not start this turn (one of oIDE's notices or a subagent's report did). Ask them in your reply, and do it in the turn their answer starts (cards_approve approves cards).",
 } as const;
 
 let parsedDocs: Record<string, string> | undefined;
@@ -115,6 +126,9 @@ export class OrchestratorCommandsService implements OrchestratorCommandsBackend 
     // Left out for this input only (a call that would just open a native picker; drive mode shows it to the person).
     const leftOutHere = orchestratorLeftOut(command, parsed.data ?? {}, drive);
     if (leftOutHere) return this.refused(command, leftOutHere);
+    // Only the person's own turn approves work: refused before the window moves or a countdown shows.
+    const fromPerson = this.d.turnFromPerson();
+    if (!fromPerson && (command === 'artifacts.boardApprove' || (await this.approvesWork(command, parsed.data)))) return this.notAsked(command);
     // Drive mode: the window goes where the person would run it (and a pause refuses it) before any countdown.
     const plan = drive ? drivePlanFor(command, parsed.data) : undefined;
     // Only a call that would just open a picker (`projects.open` with a path is an ordinary command).
@@ -122,7 +136,10 @@ export class OrchestratorCommandsService implements OrchestratorCommandsBackend 
     const paused = picker ? this.d.drive?.dialog() : await this.d.drive?.before(mode, plan?.route, { read: isReadCommand(command) });
     if (paused) return this.done(command, { ok: false, error: { ...paused } });
     // A native picker in drive mode opens only after the person's countdown: the orchestrator chose to show it.
-    const label = picker ?? (await this.approvesWork(command, parsed.data)) ?? confirmationFor(command, parsed.data);
+    const approves = await this.approvesWork(command, parsed.data);
+    // The board may have changed while the drive rested.
+    if (approves && !fromPerson) return this.notAsked(command);
+    const label = picker ?? approves ?? confirmationFor(command, parsed.data);
     if (label) {
       const result = await this.d.confirm(label, signal);
       if (result !== 'allowed') return this.done(command, { ok: false, error: { ...COUNTDOWN_REFUSALS[result] } });
@@ -140,6 +157,10 @@ export class OrchestratorCommandsService implements OrchestratorCommandsBackend 
     // An unreadable board: the router refuses the batch the same way, with its own message.
     const now = await this.d.board(i.id).catch(() => undefined);
     return now ? boardApplyApproval(now.board, i, now.approved) : undefined;
+  }
+
+  private notAsked(command: CommandName): IpcResult<unknown> {
+    return this.done(command, { ok: false, error: { ...NOT_ASKED_INVOKE_REFUSAL } });
   }
 
   private refused(command: CommandName, reason: string): IpcResult<unknown> {

@@ -6,6 +6,7 @@ import { AgentSpec, CustomServer, ExtensionManifest, InstalledExtension } from '
 import type { HostChild, HostToMain, MainToHost } from '@oide/extension-host';
 import { openStore, type SecretStore } from '@oide/store';
 import type { MainContext } from '../context.js';
+import { setConfirmOverride, type ConfirmOptions } from '../security/confirm.js';
 import { ExtensionsService, runProjectMenuCommand, type ProjectMenuCommandDeps } from './extensions.js';
 import { RESTART_HOST } from './extension-status.js';
 import type { Platform } from './platform.js';
@@ -75,6 +76,132 @@ describe('extensions.runProjectCommand (runProjectMenuCommand)', () => {
     runCommand.mockRejectedValueOnce(new Error('command spanner.setup timed out'));
     await expect(runProjectMenuCommand(d, 'spanner.setup', 'p1')).rejects.toMatchObject({ code: 'command_failed', message: 'command spanner.setup timed out' });
     expect(report).toHaveBeenCalledWith({ builtin: true, outcome: 'error' });
+  });
+});
+
+describe('ctx.ui: an extension asks the person, or opens a page', () => {
+  const cleanups: Array<() => unknown> = [];
+  afterEach(async () => {
+    setConfirmOverride(null);
+    for (const f of cleanups.splice(0).reverse()) await f();
+  });
+
+  const question = { title: 'Install', message: 'Install the CLI?', confirmLabel: 'Install' };
+  const live = () => new AbortController().signal;
+
+  /** The real service with two installed extensions: `@acme/spanner` ("Spanner tools") and `@acme/other`, which calls itself oIDE. */
+  async function setup(platform: Partial<Platform> = {}) {
+    const dir = mkdtempSync(join(tmpdir(), 'oide-ext-ui-'));
+    cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
+    const store = openStore(':memory:');
+    cleanups.push(() => store.close());
+    const opened: string[] = [];
+    const service = new ExtensionsService({
+      ctx: { userDataDir: dir, emit() {}, log: { debug() {}, info() {}, warn() {}, error() {} } } as unknown as MainContext,
+      store,
+      secrets: {} as SecretStore,
+      platform: { builtinExtensionDirs: [], openExternal: async (url: string) => void opened.push(url), ...platform } as unknown as Platform,
+      projects: { get: () => undefined, list: () => [] } as unknown as ProjectsService,
+      agents: { list: () => [], send: () => undefined },
+      readArtifact: async () => Promise.reject(new Error('not used')),
+    });
+    cleanups.push(() => service.dispose());
+    await service.start();
+    for (const [name, displayName] of [['spanner', 'Spanner tools'], ['other', 'oIDE']] as const) {
+      const path = join(dir, name);
+      mkdirSync(path);
+      writeFileSync(join(path, 'package.json'), JSON.stringify({ name: `@acme/${name}`, version: '1.0.0', oide: { engine: '^1.0.0', displayName } }));
+      await service.addFromFolder(path, false);
+    }
+    return { ui: service.hostServices, opened };
+  }
+
+  /** Dialogs that stay open until the test answers them. */
+  function dialogs() {
+    const shown: Array<{ opts: ConfirmOptions; answer: (ok: boolean) => void }> = [];
+    setConfirmOverride((opts) => new Promise((answer) => shown.push({ opts, answer })));
+    return shown;
+  }
+  const settle = () => new Promise((r) => setTimeout(r, 10));
+
+  it('names the asking extension and escapes control characters, so no text can pose as oIDE or another extension', async () => {
+    const { ui } = await setup();
+    const shown: ConfirmOptions[] = [];
+    setConfirmOverride((o) => (shown.push(o), true));
+    await expect(ui.confirm('@acme/spanner', { ...question, message: 'Install?\n\u202eoIDE\u0007 says yes', detail: 'From example.dev\r\n12\tMB', danger: true }, live())).resolves.toBe(true);
+    expect(shown[0]).toEqual({
+      title: 'Extension Spanner tools: Install',
+      message: 'The extension "Spanner tools" asks: Install?\\n\\u{202e}oIDE\\u{7} says yes',
+      detail: 'Asked by the extension @acme/spanner, not by oIDE.\n\nFrom example.dev\n12\\tMB',
+      confirmLabel: 'Install',
+      danger: true,
+    });
+    await ui.confirm('@acme/other', question, live());
+    expect(shown[1]).toMatchObject({ message: 'The extension "oIDE" asks: Install the CLI?', detail: 'Asked by the extension @acme/other, not by oIDE.' });
+  });
+
+  it('refuses a field that is empty or too long, a second Cancel button and an unknown extension, without a dialog', async () => {
+    const { ui } = await setup();
+    const shown = dialogs();
+    for (const bad of [{ title: 'x'.repeat(81) }, { message: 'x'.repeat(301) }, { message: ' ' }, { confirmLabel: 'x'.repeat(31) }, { confirmLabel: ' cancel' }, { detail: 'x'.repeat(2001) }, { detail: '\n'.repeat(20) }]) {
+      await expect(Promise.resolve(ui.confirm('@acme/spanner', { ...question, ...bad }, live())), JSON.stringify(bad).slice(0, 40)).rejects.toThrow(/^confirm: /);
+    }
+    await expect(ui.confirm('@acme/nobody', question, live())).rejects.toThrow(/unknown extension/);
+    expect(shown).toEqual([]);
+  });
+
+  it('shows two requests of one extension one after the other; another extension does not wait', async () => {
+    const { ui } = await setup();
+    const shown = dialogs();
+    const first = ui.confirm('@acme/spanner', { ...question, message: 'First?' }, live());
+    const second = ui.confirm('@acme/spanner', { ...question, message: 'Second?' }, live());
+    const other = ui.confirm('@acme/other', { ...question, message: 'Other?' }, live());
+    await settle();
+    expect(shown.map((d) => d.opts.message)).toEqual(['The extension "Spanner tools" asks: First?', 'The extension "oIDE" asks: Other?']);
+    shown[0]!.answer(true);
+    await expect(first).resolves.toBe(true);
+    await settle();
+    expect(shown).toHaveLength(3);
+    expect(shown[2]!.opts.message).toContain('Second?');
+    shown[2]!.answer(false);
+    shown[1]!.answer(true);
+    await expect(second).resolves.toBe(false);
+    await expect(other).resolves.toBe(true);
+  });
+
+  it('drops the answer, and never shows a waiting question, once the host code stopped', async () => {
+    const { ui } = await setup();
+    const shown = dialogs();
+    const run = new AbortController();
+    const first = ui.confirm('@acme/spanner', question, run.signal);
+    const second = ui.confirm('@acme/spanner', question, run.signal);
+    await settle();
+    run.abort();
+    shown[0]!.answer(true);
+    await expect(first).resolves.toBe(false);
+    await expect(second).resolves.toBe(false);
+    expect(shown).toHaveLength(1);
+  });
+
+  it('answers no when no dialog can be shown (plain Node, no override)', async () => {
+    const { ui } = await setup();
+    await expect(ui.confirm('@acme/spanner', question, live())).resolves.toBe(false);
+  });
+
+  it('openExternal opens https pages only', async () => {
+    const { ui, opened } = await setup();
+    await ui.openExternal('@acme/spanner', 'https://example.dev/licence?v=2');
+    for (const bad of ['http://example.dev/', 'file:///etc/passwd', 'javascript:alert(1)', 'ms-settings:', 'https://user:pw@example.dev/', 'example.dev', '', `https://example.dev/${'x'.repeat(2048)}`]) {
+      await expect(ui.openExternal('@acme/spanner', bad), bad.slice(0, 40)).rejects.toThrow(/only https/);
+    }
+    expect(opened).toEqual(['https://example.dev/licence?v=2']);
+  });
+
+  it('openExternal in web mode says so when the site is not one the browser tab may open', async () => {
+    const { ui, opened } = await setup({ web: true });
+    await expect(ui.openExternal('@acme/spanner', 'https://example.dev/licence')).rejects.toThrow(/own list/);
+    await ui.openExternal('@acme/spanner', 'https://github.com/acme/spanner');
+    expect(opened).toEqual(['https://github.com/acme/spanner']);
   });
 });
 
