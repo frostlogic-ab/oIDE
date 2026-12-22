@@ -205,7 +205,7 @@ export function OrchestratorPanel({ variant }: { variant: 'popover' | 'sidebar' 
       <div className="shrink-0 border-t border-line p-3 flex flex-col gap-2">
         {/* Turned on (or started by the first message): the one voice setup offer (not while a prompt waits: it needs the room), its progress and "Voice is ready". */}
         <VoiceSetupHost offer={state !== 'off' && !pending} />
-        {pausedUntil && <p className="text-[12px] text-ink-3">Voice paused until {formatResetTime(pausedUntil)}. Resume from the bell in the status bar.</p>}
+        {pausedUntil && <p className="text-[11.5px] text-ink-3 text-balance">Voice paused until {formatResetTime(pausedUntil)}. Resume from the bell in the status bar.</p>}
         <div className="flex items-center gap-2">
           <SegmentedControl
             label="Next request"
