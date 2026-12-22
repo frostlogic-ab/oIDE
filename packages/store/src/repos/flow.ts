@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { FlowChecksList, FlowEventKind, FlowGateBatch, FlowLanding, FlowOideVersion } from '@oide/protocol';
+import { FlowChecksList, FlowDispatch, FlowEventKind, FlowGateBatch, FlowLanding, FlowOideVersion } from '@oide/protocol';
 import { cachedStatement, type Database } from '../db.js';
 import { num, opt, type Row } from '../util.js';
 
@@ -26,6 +26,8 @@ export const FlowEvent = z.object({
   landing: FlowLanding.optional(),
   /** `gate_batch` (migration 14): how many it checked, the check runs it cost and how it ended. */
   gateBatch: FlowGateBatch.optional(),
+  /** `card_approved` of a card Autopilot started (migration 19): why it waited until then. */
+  dispatch: FlowDispatch.optional(),
 });
 export type FlowEvent = z.infer<typeof FlowEvent>;
 
@@ -34,6 +36,17 @@ function toLanding(v: unknown): FlowLanding | undefined {
   if (typeof v !== 'string') return undefined;
   try {
     const parsed = FlowLanding.safeParse(JSON.parse(v));
+    return parsed.success ? parsed.data : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Waits this build cannot read (another version's reasons) are left out; the approval still counts. */
+function toDispatch(v: unknown): FlowDispatch | undefined {
+  if (typeof v !== 'string') return undefined;
+  try {
+    const parsed = FlowDispatch.safeParse(JSON.parse(v));
     return parsed.success ? parsed.data : undefined;
   } catch {
     return undefined;
@@ -64,12 +77,13 @@ function toEvent(r: Row): FlowEvent | undefined {
     checksList: opt(r.checks_list as string | null),
     landing: toLanding(r.landing),
     gateBatch: toGateBatch(r.gate_batch),
+    dispatch: toDispatch(r.dispatch),
   });
   if (!parsed.success || (parsed.data.kind === 'gate_batch' && !parsed.data.gateBatch)) return undefined;
   return parsed.data;
 }
 
-const COLUMNS = 'agent_id, project_id, kind, at, value, board_id, card_id, oide_version, checks_list, landing, gate_batch';
+const COLUMNS = 'agent_id, project_id, kind, at, value, board_id, card_id, oide_version, checks_list, landing, gate_batch, dispatch';
 
 export class FlowRepo {
   constructor(private readonly d: Database) {}
@@ -81,9 +95,9 @@ export class FlowRepo {
    */
   add(input: z.input<typeof FlowEvent>, opts: { once?: boolean } = {}): boolean {
     const e = FlowEvent.parse(input);
-    const args = [e.agentId, e.projectId, e.kind, e.at, e.value ?? null, e.boardId ?? null, e.cardId ?? null, e.oideVersion ?? null, e.checksList ?? null, e.landing ? JSON.stringify(e.landing) : null, e.gateBatch ? JSON.stringify(e.gateBatch) : null, e.agentId];
+    const args = [e.agentId, e.projectId, e.kind, e.at, e.value ?? null, e.boardId ?? null, e.cardId ?? null, e.oideVersion ?? null, e.checksList ?? null, e.landing ? JSON.stringify(e.landing) : null, e.gateBatch ? JSON.stringify(e.gateBatch) : null, e.dispatch ? JSON.stringify(e.dispatch) : null, e.agentId];
     const once = opts.once ? ' AND NOT EXISTS (SELECT 1 FROM flow_events WHERE agent_id = ? AND kind = ? AND COALESCE(card_id, \'\') = ?)' : '';
-    const sql = `INSERT INTO flow_events (${COLUMNS}) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM agents WHERE id = ?)${once}`;
+    const sql = `INSERT INTO flow_events (${COLUMNS}) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM agents WHERE id = ?)${once}`;
     const run = cachedStatement(this.d.db, sql);
     const res = opts.once ? run.run(...args, e.agentId, e.kind, e.cardId ?? '') : run.run(...args);
     return Number(res.changes) > 0;

@@ -43,7 +43,7 @@ const approveCalls: unknown[] = [];
 /** Main's flow line for the board (`usage.boardFlow`). */
 let boardFlow: { shipped: number; medianLeadMs?: number; leadFrom?: 'approval' | 'start' | 'mixed' };
 /** Main's Autopilot state for this board (ADR 0039), as `autopilot.status` returns it. */
-let autopilot: { enabled: boolean; next?: string; holding?: string; eligible: number; waiting: number; unapproved: number; running: number; startsToday: number; untriaged?: number; needsPerson?: number; triageAgentId?: string; triageProblem?: 'busy' | 'error' | 'no_verdict' };
+let autopilot: { enabled: boolean; next?: string; holding?: string; eligible: number; waiting: number; unapproved: number; running: number; startsToday: number; title?: string; longWait?: AutopilotBoardStatus['longWait']; untriaged?: number; needsPerson?: number; triageAgentId?: string; triageProblem?: 'busy' | 'error' | 'no_verdict' };
 const autopilotCalls: unknown[] = [];
 const seenCalls: Array<Record<string, string>> = [];
 /** Images sent with `artifacts.boardApply` (kanban-boards.md › Images). */
@@ -940,6 +940,17 @@ describe('BoardViewer (ADR 0022)', () => {
     act(() => useAutopilot.getState().apply({ paused: false, boards: [{ boardId: 'art-b', enabled: true, holding: 'nothing_eligible', eligible: 0, waiting: 3, unapproved: 3, running: 0, startsToday: 0 }] }));
     expect(line().textContent).toBe('3 cards are not approved by a person');
     expect(within(column(/^Approved/)).queryByText('Next')).toBeNull();
+  });
+
+  it("Autopilot: the state line's tooltip says which approved cards have waited too long, whatever the line says", async () => {
+    const longWait = { cards: 2, reason: 'paused' as const, since: 1 };
+    autopilot = { ...autopilot, enabled: true, title: 'Product Backlog', next: board.cards[0]!.id, holding: 'paused', eligible: 2, longWait };
+    render(<Harness />);
+    const line = await screen.findByTestId('autopilot-line');
+    await waitFor(() => expect(tipOf(line)).toContain('2 approved cards on Product Backlog have waited more than 4 hours: Autopilot is paused.'));
+    act(() => useAutopilot.getState().apply({ paused: false, boards: [{ boardId: 'art-b', ...autopilot, holding: undefined, longWait: { ...longWait, reason: 'no_slot' } }] }));
+    expect(line.textContent).toBe('Next: Fix login · starting');
+    expect(tipOf(line)).toBe('2 approved cards on Product Backlog have waited more than 4 hours: waiting for a free slot.');
   });
 
   it('Autopilot holding on main: the line says why (the machine, when the check could not run) and Check main again ends it', async () => {

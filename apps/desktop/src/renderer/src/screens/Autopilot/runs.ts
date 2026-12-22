@@ -4,12 +4,19 @@
  * Pure: no store, no DOM.
  */
 import {
+  DISPATCH_WAIT_GROUPS,
+  DISPATCH_WAIT_REASONS,
   LINE_EDGES,
   LINE_NODES,
   NEEDS_YOU,
+  dispatchUnrecordedMs,
+  dispatchWaitGroup,
   lineNodeOf,
   type AgentSummary,
   type AutopilotRuns,
+  type DispatchWaitGroup,
+  type DispatchWaitReason,
+  type LineDispatch,
   type LineGraph,
   type LineGraphEdge,
   type LineNode,
@@ -82,11 +89,80 @@ export function lineStats(data: AutopilotRuns): LineStats {
   return { total: o.merged + o.discarded + o.archived + o.open, nodes, edges, outcomes: o };
 }
 
-/** "12 runs · median 14m"; a milestone, or a stage nobody stayed in, only "12 runs". Undefined: no run reached it. */
+/**
+ * "12 runs · median 14m"; a milestone, or a stage nobody stayed in, only "12 runs". Dispatch adds "· 90th 2.5 d": a few
+ * cards that wait for days make most of its time, which its median hides. Undefined: no run reached it.
+ */
 export function nodeStatText(id: LineNode, s: NodeStat | undefined): string | undefined {
   if (!s || s.runs === 0) return undefined;
   const runs = plural(s.runs, 'run');
-  return LINE_MILESTONES.has(id) || s.medianMs === undefined ? runs : `${runs} · median ${flowDuration(s.medianMs)}`;
+  if (LINE_MILESTONES.has(id) || s.medianMs === undefined) return runs;
+  const p90 = id === 'dispatch' && s.p90Ms !== undefined ? ` · 90th ${flowDuration(s.p90Ms)}` : '';
+  return `${runs} · median ${flowDuration(s.medianMs)}${p90}`;
+}
+
+// ── Why cards waited on Dispatch ────────────────────────────────────────────────────────────────────────────────────
+
+/** Each reason in a few words, under Held and on one run's Dispatch step. */
+export const WAIT_REASON_LABEL: Record<DispatchWaitReason, string> = {
+  blocked: 'Blocked by another card',
+  no_slot: 'Waiting for a slot',
+  gate_reserve: 'Slot kept for work being verified',
+  paused: 'Autopilot paused',
+  off: 'Autopilot off for the board',
+  closed: 'oIDE closed or computer asleep',
+  usage_ceiling: 'Plan usage at the ceiling',
+  rate_limited: 'Plan rate-limited',
+  signed_out: 'CLI not signed in',
+  daily_cap: 'Starts for the day used up',
+  review_wip: 'Too many agents waiting for you',
+  main_failing: 'Main failing a check',
+  triaging: 'Waiting for triage',
+  needs_person: 'Sent back to you by triage',
+  untrusted: 'Project not trusted',
+};
+
+const WAIT_GROUP_LABEL: Record<DispatchWaitGroup, string> = { blocked: 'Blocked by another card', held: 'Held', slot: 'Waiting for a slot' };
+
+/** Less than this shows as "0m": such a gap without a reason (Autopilot's start to the agent's) is not worth a line. */
+const SHOWN_MS = 30_000;
+
+/** "45m", "2.5 d"; "<1m" instead of "0m". */
+export const waitText = (ms: number): string => (ms < SHOWN_MS ? '<1m' : flowDuration(ms));
+
+export interface WaitGroup {
+  id: DispatchWaitGroup | 'unrecorded';
+  label: string;
+  ms: number;
+  /** Of all Dispatch time (0..1). */
+  share: number;
+  runs: number;
+  /** Held only: its reasons, largest first. */
+  reasons: Array<{ reason: DispatchWaitReason; label: string; ms: number; runs: number }>;
+}
+
+/** Dispatch time by what cards waited for, largest group first, Not recorded last. Empty: no reason was recorded. */
+export function waitGroups(d: LineDispatch): WaitGroup[] {
+  const reasons = DISPATCH_WAIT_REASONS.filter((r) => d.ms[r])
+    .map((reason) => ({ reason, label: WAIT_REASON_LABEL[reason], ms: d.ms[reason]!, runs: d.runs[reason] ?? 0 }))
+    .sort((a, b) => b.ms - a.ms);
+  if (!reasons.length) return [];
+  const total = reasons.reduce((n, r) => n + r.ms, d.unrecordedMs);
+  const groups: WaitGroup[] = DISPATCH_WAIT_GROUPS.flatMap((id) => {
+    const own = reasons.filter((r) => dispatchWaitGroup(r.reason) === id);
+    const ms = own.reduce((n, r) => n + r.ms, 0);
+    return ms > 0 ? [{ id, label: WAIT_GROUP_LABEL[id], ms, share: ms / total, runs: d.groupRuns[id] ?? 0, reasons: id === 'held' ? own : [] }] : [];
+  }).sort((a, b) => b.ms - a.ms);
+  if (d.unrecordedMs >= SHOWN_MS) groups.push({ id: 'unrecorded', label: 'Not recorded', ms: d.unrecordedMs, share: d.unrecordedMs / total, runs: d.unrecordedRuns, reasons: [] });
+  return groups;
+}
+
+/** One run's reasons, largest first, then the time without one: "Autopilot paused · 1 h". Empty: nothing recorded. */
+export function runWaits(r: Pick<LineRun, 'dispatch' | 'msByNode'>): string[] {
+  const own = DISPATCH_WAIT_REASONS.filter((w) => r.dispatch?.[w]).sort((a, b) => r.dispatch![b]! - r.dispatch![a]!);
+  if (!own.length) return [];
+  const left = dispatchUnrecordedMs(r);
+  return [...own.map((w) => `${WAIT_REASON_LABEL[w]} · ${waitText(r.dispatch![w]!)}`), ...(left >= SHOWN_MS ? [`Not recorded · ${waitText(left)}`] : [])];
 }
 
 /** What an edge says it was taken: "Sent back · 7", "Handed to you · 2", "4 runs". */

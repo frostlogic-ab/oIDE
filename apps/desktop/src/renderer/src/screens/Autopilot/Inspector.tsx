@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import type { LineGraphEdge, LineGraphNode, LineNode } from '@oide/protocol';
+import type { LineDispatch, LineGraphEdge, LineGraphNode, LineNode } from '@oide/protocol';
 import { Button, Icon, IconButton, Tabs, tabPanelProps } from '@oide/ui';
 import { ResizableAside } from '../../components/ResizableAside';
 import { PANELS } from '../../lib/panels';
@@ -8,11 +8,13 @@ import { flowDuration, plural } from '../../lib/format';
 import { LINE_DESCRIPTIONS, LINE_ICONS, LINE_SETTINGS, SEND_BACK_SETTINGS, edgeSentence, type SettingsTarget } from './graph';
 import { LINE_SETTING_NODES, LineSettings } from './LineSettings';
 import { PROJECT_SETTING_NODES, ProjectSettings, type ProjectPart } from './ProjectSettings';
-import { LINE_MILESTONES, shareText, type NodeStat } from './runs';
+import { LINE_MILESTONES, shareText, waitGroups, waitText, type NodeStat } from './runs';
 
 /** The selected stage's past runs in the range: its numbers and the loops that leave it. */
 export interface PastRuns {
   stat: NodeStat | undefined;
+  /** Why the range's cards waited; shown on Dispatch only. */
+  dispatch?: LineDispatch | undefined;
   loops: Array<{ id: string; text: string }>;
   /** "the last 7 days". */
   range: string;
@@ -220,6 +222,45 @@ function EdgeOverview({ edge, nodes, projectId, onClear }: { edge: LineGraphEdge
   );
 }
 
+/** What the cards waited for on Dispatch: each group with its share of the time, its total and its runs, largest first. */
+function WaitsBlock({ dispatch }: { dispatch: LineDispatch }) {
+  const groups = waitGroups(dispatch);
+  return (
+    <div className="flex flex-col gap-2 mt-1">
+      <h4 className="m-0 text-[12.5px] font-semibold text-ink">Why cards waited</h4>
+      {groups.length === 0 ? (
+        <p className="m-0 text-[12.5px] text-ink-3 leading-normal">oIDE records why cards wait from this version on; these runs started before it.</p>
+      ) : (
+        <ul aria-label="Why cards waited" className="m-0 p-0 list-none flex flex-col gap-2 text-[12.5px] tabular-nums">
+          {groups.map((g) => (
+            <li key={g.id} data-wait={g.id} className="flex flex-col gap-0.5">
+              <span className="flex items-baseline gap-3">
+                <span className={`flex-1 min-w-0 ${g.id === 'unrecorded' ? 'text-ink-3' : 'text-ink'}`}>{g.label}</span>
+                <span className="shrink-0 text-ink">{shareText(g.share)}</span>
+              </span>
+              <span className="text-[12px] text-ink-3">
+                {waitText(g.ms)} · {plural(g.runs, 'run')}
+              </span>
+              {g.reasons.length > 0 && (
+                <ul aria-label={`${g.label} by reason`} className="m-0 mt-0.5 p-0 pl-2.5 list-none flex flex-col gap-1 border-l-2 border-line-2 text-[12px]">
+                  {g.reasons.map((r) => (
+                    <li key={r.reason} data-wait-reason={r.reason} className="flex items-baseline gap-3">
+                      <span className="flex-1 min-w-0 text-ink-2">{r.label}</span>
+                      <span className="shrink-0 text-ink-3">
+                        {waitText(r.ms)} · {plural(r.runs, 'run')}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
 /** Runs, median and 90th percentile time, share of the lead time and the loops that leave the stage, for the range. */
 function PastRunsBlock({ node, past }: { node: LineGraphNode; past: PastRuns }) {
   const s = past.stat;
@@ -257,6 +298,7 @@ function PastRunsBlock({ node, past }: { node: LineGraphNode; past: PastRuns }) 
           )}
         </dl>
       )}
+      {node.id === 'dispatch' && past.dispatch && <WaitsBlock dispatch={past.dispatch} />}
       {past.loops.length > 0 && (
         <ul aria-label={`Loops from ${node.title}`} className="m-0 p-0 list-none flex flex-wrap gap-1.5">
           {past.loops.map((l) => (

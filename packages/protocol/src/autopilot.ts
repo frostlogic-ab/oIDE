@@ -30,6 +30,39 @@ export const AUTOPILOT_HOLD_REASONS = ['no_slot', 'rate_limited', 'usage_ceiling
 export const AutopilotHoldReason = z.enum(AUTOPILOT_HOLD_REASONS);
 export type AutopilotHoldReason = z.infer<typeof AutopilotHoldReason>;
 
+/**
+ * Why one approved card waits for Autopilot to start it (autopilot.md › Why a card waited): a hold reason of its board, or
+ *
+ * - `blocked`: a card in Blocked by is not done;
+ * - `needs_person`: triage sent it back to the person (ADR 0057);
+ * - `off`: Autopilot is off for the board;
+ * - `closed`: oIDE was closed, or the computer asleep.
+ *
+ * `no_slot` is also a card that waits its turn: nothing holds, and another card was started first.
+ */
+export const DISPATCH_WAIT_REASONS = [...AUTOPILOT_HOLD_REASONS.filter((r) => r !== 'nothing_eligible'), 'blocked', 'needs_person', 'off', 'closed'] as const;
+export const DispatchWaitReason = z.enum(DISPATCH_WAIT_REASONS);
+export type DispatchWaitReason = z.infer<typeof DispatchWaitReason>;
+
+/**
+ * An approved card has waited too long (autopilot.md › Cards that wait too long): this long without the time it was
+ * `blocked`, or blocked this long with nobody working on what blocks it.
+ */
+export const AUTOPILOT_LONG_WAIT_MS = 4 * 60 * 60_000;
+
+/** A board's approved cards that have waited too long. */
+export const AutopilotLongWait = z.object({
+  /** All of them. */
+  cards: z.number().int().positive(),
+  /** What most of them wait on now. */
+  reason: DispatchWaitReason,
+  /** How many of `cards` wait on something else (unset: none). */
+  others: z.number().int().positive().optional(),
+  /** When a person approved the one that waits the longest. */
+  since: z.number().int().nonnegative(),
+});
+export type AutopilotLongWait = z.infer<typeof AutopilotLongWait>;
+
 /** Margin after an account's rate-limit reset before Autopilot starts on it again (ms). */
 export const AUTOPILOT_RATE_LIMIT_MARGIN_MS = 2 * 60_000;
 /** At most one Autopilot start per account per this many ms (the pace: a start that fails is never retried in a tight loop). */
@@ -185,6 +218,8 @@ export const AutopilotBoardStatus = z.object({
   running: z.number().int().nonnegative(),
   /** Starts from this board today (local day). */
   startsToday: z.number().int().nonnegative(),
+  /** Approved cards that have waited more than `AUTOPILOT_LONG_WAIT_MS`, also while paused (unset: none). */
+  longWait: AutopilotLongWait.optional(),
 });
 export type AutopilotBoardStatus = z.infer<typeof AutopilotBoardStatus>;
 
@@ -272,4 +307,53 @@ export function autopilotHoldText(reason: AutopilotHoldReason, opts: { usageCeil
     case 'triaging':
       return 'triaging approved cards';
   }
+}
+
+/** The numbers and names `autopilotHoldText` puts in its words. */
+type HoldTextOpts = NonNullable<Parameters<typeof autopilotHoldText>[1]>;
+
+/** `autopilotHoldText` for every reason a card can wait on. */
+export function dispatchWaitText(reason: DispatchWaitReason, opts: HoldTextOpts = {}): string {
+  switch (reason) {
+    case 'blocked':
+      return 'blocked by cards that are not approved and have no agent';
+    case 'needs_person':
+      return 'triage sent them back to you';
+    case 'off':
+      return 'Autopilot is off';
+    case 'closed':
+      return 'oIDE was closed';
+    default:
+      return autopilotHoldText(reason, opts);
+  }
+}
+
+/** The reason after a count: "because Autopilot is paused", "waiting for a free slot". */
+function becauseText(reason: DispatchWaitReason, opts: HoldTextOpts): string {
+  const text = dispatchWaitText(reason, opts);
+  if (reason === 'no_slot' || reason === 'blocked') return text;
+  if (reason === 'gate_reserve' || reason === 'triaging') return `because Autopilot is ${text}`;
+  return `because ${text.replace(/^plan usage above/, 'plan usage is above')}`;
+}
+
+/**
+ * "6 approved cards on Backlog have waited more than 4 hours: Autopilot is paused", or with several reasons
+ * "…: 4 because Autopilot is paused, 2 for other reasons". No full stop: the toast adds it.
+ */
+export function autopilotLongWaitText(wait: AutopilotLongWait, opts: HoldTextOpts & { board?: string } = {}): string {
+  const { cards, reason, others = 0 } = wait;
+  const what = `${cards} approved card${cards === 1 ? '' : 's'}${opts.board ? ` on ${opts.board}` : ''}`;
+  const why = others > 0 ? `${cards - others} ${becauseText(reason, opts)}, ${others} for other reasons` : dispatchWaitText(reason, opts);
+  return `${what} ${cards === 1 ? 'has' : 'have'} waited more than ${AUTOPILOT_LONG_WAIT_MS / 3_600_000} hours: ${why}`;
+}
+
+/** `autopilotLongWaitText` of a board's status, with the names and numbers the status carries. Undefined: no long wait. */
+export function boardLongWaitText(status: Pick<AutopilotBoardStatus, 'longWait' | 'title' | 'mainFailing' | 'poolSize'>, usageCeiling?: number): string | undefined {
+  if (!status.longWait) return undefined;
+  return autopilotLongWaitText(status.longWait, {
+    ...(status.title ? { board: status.title } : {}),
+    ...(usageCeiling !== undefined ? { usageCeiling } : {}),
+    ...(status.mainFailing ? { mainFailing: status.mainFailing } : {}),
+    ...(status.poolSize !== undefined ? { pool: status.poolSize } : {}),
+  });
 }

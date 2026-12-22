@@ -31,7 +31,8 @@ rewriting others. Related: [agent-supervisor](agent-supervisor.md), [cli-integra
 - Agent tests never need a Claude login: they run against `tools/fake-claude`.
 - `test/no-credentials.test.ts` fails the build if a Claude credential location appears in code.
 - `test/setup/env.ts` (Vitest `setupFiles`) makes the machine irrelevant: `TMPDIR`/`TEMP`/`TMP` point
-  at the *real* temp path, and git runs with no system or global config (`GIT_CONFIG_NOSYSTEM`, an empty
+  at the *real* path of the run's own temp folder ([Load and flakes](#load-and-flakes)),
+  and git runs with no system or global config (`GIT_CONFIG_NOSYSTEM`, an empty
   `GIT_CONFIG_GLOBAL`). Without it the suite passed on a developer's Windows machine but failed on
   GitHub's runners: macOS's `/var/folders` is a link to `/private/var` and Windows runners use an 8.3
   short temp path (`RUNNER~1`), so paths git reports never matched the ones tests built; and the
@@ -69,6 +70,18 @@ through the gate, so the suite must pass under load.
   `line-alarm.test.ts`, `machine-load.test.ts`, and `verification-machine.test.ts` (several agents; the
   retry timers are fake `setTimeout`, the gate's async steps run on real immediates).
 
+- **Each run has its own temp folder** (`test/setup/run-temp.ts`, the root config's `globalSetup`, so runs started in
+  `apps/desktop` get it too). Before the workers start it makes `oide-vt-XXXXXX` in the temp folder (a short name, for
+  Windows' path limit) and points `TEMP`, `TMP` and `TMPDIR` at it; the end of the run deletes it with everything the
+  tests left in it. Before this, leftovers piled up to 1.38 million entries in one `%TEMP%` (2026-12-22), and
+  file-writing tests hit their 20 s limit there. A test should still remove what it makes, but a folder it leaves no
+  longer outlives the run.
+  - A killed run leaves its folder. The next run deletes `oide-vt-XXXXXX` folders older than a day, and nothing else;
+    a run that stays open (`pnpm test:watch`) touches its folder every hour so that it never looks old.
+  - A delete that fails (a file still held on Windows) is tried once more when the process exits and never fails the
+    run; what is left waits for that sweep.
+  - Fixed names that tools share between runs, such as Node's `node-compile-cache`, can still appear in the temp folder.
+  - Tests: `test/run-temp.test.ts`.
 - **Worker limits** (`vitest.config.ts`): a third of the CPUs (at least 2), a quarter when
   `OIDE_CHECK_RUN=1` (`ChecksService` sets it on every check command). Vitest's default (one per CPU but
   one) let one run fill every core, and tests that start processes (git, fake-claude, node) starved

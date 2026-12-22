@@ -603,7 +603,7 @@ describe('board tools (ADR 0022)', () => {
         const out = applyBoardOps(board, ops, { author: 'agent:agent-1' });
         board = out.board;
         meta.version++;
-        return { meta, results: out.results };
+        return { meta, ...out };
       },
     };
     const uses: ArtifactUse[] = [];
@@ -648,7 +648,7 @@ describe('board tools (ADR 0022)', () => {
     const backend: ArtifactsBackend = {
       ...memoryArtifacts(),
       readBoard: async () => ({ meta, board }),
-      updateBoard: async () => ({ meta, results: [] }),
+      updateBoard: async () => ({ meta, board, results: [], moves: [] }),
       readFile: async (_c, _id, path) => {
         const f = files[path];
         if (!f) throw new Error(`Unknown artifact file ${path}`);
@@ -688,7 +688,7 @@ describe('board tools (ADR 0022)', () => {
         const out = applyBoardOps(board, ops, { author: 'agent:agent-1' });
         board = out.board;
         meta.version++;
-        return { meta, results: out.results };
+        return { meta, ...out };
       },
     };
     const server = new OideMcpServer({ appDataDir: mkdtempSync(join(tmpdir(), 'oide-mcp-')), artifacts: backend });
@@ -721,6 +721,96 @@ describe('board tools (ADR 0022)', () => {
     expect(roles.isError).toBe(true);
     expect(textOf(roles)).toMatch(/Only the user sets column roles/);
     expect(seen).toHaveLength(calls);
+  });
+
+  describe('a move into the queue approves nothing, and the answer says so (ADR 0037)', () => {
+    /** One board with the cards A (Proposed), B (Approved) and C (In progress), an orchestrator and an ordinary agent. */
+    async function withBoard(opts: { approve?: boolean } = {}) {
+      const { applyBoardOps, defaultBoard } = await import('@oide/protocol');
+      const start = applyBoardOps(defaultBoard(), [{ op: 'add_card', title: 'A' }, { op: 'add_card', title: 'B', column: 'Approved' }, { op: 'add_card', title: 'C', column: 'In progress' }], { author: 'user' });
+      const [a, b, c] = start.results.map((r) => r.cardId!) as [string, string, string];
+      let board = start.board;
+      const meta: ArtifactMeta = { id: 'art-b', slug: 'backlog', title: 'Backlog', kind: 'board', location: 'app-data', version: 1, entry: 'board.json', createdAt: 1, updatedAt: 1 };
+      const backend: ArtifactsBackend = {
+        ...memoryArtifacts(),
+        readBoard: async () => ({ meta, board }),
+        // As main's: the store's whole answer, approvals included. The server must pass none of it on.
+        updateBoard: async (_c, _id, ops) => {
+          const before = board;
+          const out = applyBoardOps(board, ops, { author: 'agent:x' });
+          board = out.board;
+          meta.version++;
+          return { meta, ...out, before, approved: ['c_secret'], contentHash: 'h_secret' };
+        },
+      };
+      const server = new OideMcpServer({
+        appDataDir: mkdtempSync(join(tmpdir(), 'oide-mcp-')),
+        artifacts: backend,
+        orchestrator: { isOrchestrator: (id) => id === 'agt-orch', uiOpen: () => ({ ok: true }), ...(opts.approve === false ? {} : { approveCards: () => Promise.reject(new Error('not in this test')) }) },
+      });
+      servers.push(server);
+      await server.start();
+      const client = async (id: string) => {
+        const reg = await server.registerAgent(id, recorder().handlers);
+        return connect(reg.url, reg.secret);
+      };
+      const update = async (from: Client, ops: unknown[]) => {
+        const raw = textOf(await from.callTool({ name: 'board_update', arguments: { id: 'art-b', ops } }));
+        expect(raw).not.toMatch(/approvedAt|"approved"|contentHash|seen|_secret/);
+        const answer = JSON.parse(raw) as { ok: boolean; note?: string };
+        expect(answer.ok).toBe(true);
+        expect(Object.keys(answer).filter((k) => k !== 'note')).toEqual(['ok', 'id', 'version', 'results']);
+        return answer;
+      };
+      return { a, b, c, orchestrator: await client('agt-orch'), plain: await client('agt-plain'), update };
+    }
+
+    it('a move or an add into the queue carries the note, worded for who asks', async () => {
+      const { a, orchestrator, plain, update } = await withBoard();
+      const moved = await update(orchestrator, [{ op: 'move_card', cardId: a, column: 'Approved' }]);
+      expect(moved.note).toBe('The card you put into the queue is not approved: a move approves nothing. If the person asked you to approve it, call cards_approve.');
+      expect((await update(orchestrator, [{ op: 'add_card', title: 'D', column: 'Approved' }])).note).toMatch(/not approved.*cards_approve/);
+
+      const added = await update(plain, [{ op: 'add_card', title: 'E', column: 'Approved' }, { op: 'add_card', title: 'F', column: 'Approved' }]);
+      expect(added.note).toBe('The 2 cards you put into the queue are not approved: a person has to approve them in oIDE.');
+      await update(plain, [{ op: 'move_card', cardId: a, column: 'Proposed' }]);
+      const back = await update(plain, [{ op: 'move_card', cardId: a, column: 'Approved' }]);
+      expect(back.note).toMatch(/not approved: a person has to approve it/);
+      expect(back.note).not.toContain('cards_approve');
+    });
+
+    it('counts cards a deleted column sends into the queue, and one that left and came back', async () => {
+      const { b, plain, update } = await withBoard();
+      expect((await update(plain, [{ op: 'delete_column', column: 'Proposed', moveCardsTo: 'Approved' }])).note).toMatch(/^The card you put/);
+      expect((await update(plain, [{ op: 'move_card', cardId: b, column: 'In review' }, { op: 'move_card', cardId: b, column: 'Approved' }])).note).toMatch(/^The card you put/);
+    });
+
+    it('any other change carries no note: another column, a reorder in the queue, a card that did not stay', async () => {
+      const { a, b, c, orchestrator, plain, update } = await withBoard();
+      for (const from of [orchestrator, plain]) {
+        expect(await update(from, [{ op: 'move_card', cardId: c, column: 'In review' }])).not.toHaveProperty('note');
+        expect(await update(from, [{ op: 'move_card', cardId: b, column: 'Approved', index: 0 }])).not.toHaveProperty('note');
+        expect(await update(from, [{ op: 'move_card', cardId: a, column: 'Approved' }, { op: 'move_card', cardId: a, column: 'Proposed' }])).not.toHaveProperty('note');
+        expect(await update(from, [{ op: 'add_card', title: 'New' }, { op: 'update_card', cardId: a, title: 'A2' }])).not.toHaveProperty('note');
+      }
+    });
+
+    it("the description names cards_approve in the orchestrator's tool list only", async () => {
+      const { orchestrator, plain } = await withBoard();
+      const description = async (from: Client) => (await from.listTools()).tools.find((t) => t.name === 'board_update')!.description!;
+      expect(await description(plain)).not.toContain('cards_approve');
+      expect(await description(plain)).toMatch(/only the user approves cards/);
+      expect(await description(orchestrator)).toMatch(/into the queue column approves nothing: cards_approve does/);
+      expect(await description(orchestrator)).not.toMatch(/only the user approves cards/);
+      // The rest of the description is the same for both.
+      expect((await description(orchestrator)).split('Column roles')[0]).toBe((await description(plain)).split('Column roles')[0]);
+    });
+
+    it('an orchestrator without cards_approve is told what every agent is told', async () => {
+      const { a, orchestrator, update } = await withBoard({ approve: false });
+      expect((await orchestrator.listTools()).tools.find((t) => t.name === 'board_update')!.description).not.toContain('cards_approve');
+      expect((await update(orchestrator, [{ op: 'move_card', cardId: a, column: 'Approved' }])).note).toMatch(/a person has to approve it/);
+    });
   });
 
   it('artifacts_create makes a default board without content (and still wants content for other kinds)', async () => {

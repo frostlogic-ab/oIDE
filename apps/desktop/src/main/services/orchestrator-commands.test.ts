@@ -128,7 +128,9 @@ function setup(opts: { presentation?: OrchestratorPresentation; window?: boolean
   });
   /** Waits for the countdown's pill, then the person answers it. */
   const answer = async (action: 'cancel' | 'now') => {
-    for (let i = 0; i < 50 && !pills.length; i++) await new Promise((r) => setTimeout(r, 5));
+    // By time, not by tries: a board command reads the board from disk first, which is slow on a loaded computer.
+    const deadline = Date.now() + 10_000;
+    while (!pills.length && Date.now() < deadline) await new Promise((r) => setTimeout(r, 5));
     const pill = pills.shift();
     if (!pill) throw new Error('no countdown was shown');
     expect(confirmations.answer(pill.id, action)).toBe(true);

@@ -29,7 +29,7 @@ beforeAll(async () => {
     appDataDir: dir,
     artifacts: { readBoard: never, updateBoard: never } as unknown as ArtifactsBackend,
     agents: { canStart: () => true } as unknown as AgentsBackend,
-    orchestrator: { isOrchestrator: orch, uiOpen: () => ({ ok: true }), listPrompts: () => [], answerPrompt: never, say: never },
+    orchestrator: { isOrchestrator: orch, uiOpen: () => ({ ok: true }), listPrompts: () => [], answerPrompt: never, approveCards: never, say: never },
     orchestratorAgents: { isOrchestrator: orch, startArtifactAgent: never, send: never, read: never },
     orchestratorCommands: { isOrchestrator: orch, list: () => ({ areas: [], note: '' }), invoke: never },
     orchestratorGuide: { isOrchestrator: orch, guide: () => ({}), projectStatus: never },
@@ -69,7 +69,17 @@ describe('the feature map is current', () => {
   });
 
   it('the orchestrator has the tools the files may name', () => {
-    for (const t of ['oide_guide', 'project_status', 'oide_commands', 'oide_invoke', 'ui_open', 'artifact_agent_start', 'agent_send', 'agent_read', 'board_read', 'board_update', 'agents_start']) expect(orchestratorTools, t).toContain(t);
+    for (const t of ['oide_guide', 'project_status', 'oide_commands', 'oide_invoke', 'ui_open', 'artifact_agent_start', 'agent_send', 'agent_read', 'board_read', 'board_update', 'cards_approve', 'agents_start']) expect(orchestratorTools, t).toContain(t);
+  });
+
+  it('approves cards with cards_approve, never with artifacts.boardApprove (it needs a hash the orchestrator does not have)', () => {
+    for (const name of ['board.md', 'autopilot.md', 'orchestrator.md']) {
+      const { meta, body } = parseFeatureFile(sources.features[name]!);
+      expect(meta.tools, name).toContain('cards_approve');
+      expect(body, name).toContain('`cards_approve`');
+    }
+    expect(sources.examples).toContain('`cards_approve`');
+    for (const [name, text] of [...Object.entries(sources.features), ['examples.md', sources.examples] as const]) expect(text, name).not.toContain('artifacts.boardApprove');
   });
 
   it('names only commands, tools, stations, screens and guide pages that exist, and covers every Commands area', () => {

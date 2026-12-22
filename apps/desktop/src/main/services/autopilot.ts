@@ -1,16 +1,21 @@
 import { z } from 'zod';
 import {
+  AUTOPILOT_LONG_WAIT_MS,
   AUTOPILOT_PACE_MS,
   AUTOPILOT_PACE_RUNNING_MS,
   AUTOPILOT_TICK_MS,
   AUTOPILOT_TRIAGE_COALESCE_MS,
   AUTOPILOT_TRIAGE_RETRY_MS,
   AUTOPILOT_TRIAGE_ROUND_MAX,
+  blockersOf,
+  boardLongWaitText,
   buildableDesigns,
   cardContentHash,
   chooseAccount,
   countBucket,
+  durationBucket,
   DEFAULT_ACCOUNT,
+  DISPATCH_WAIT_REASONS,
   goalForCard,
   isOverBudget,
   isBlocked,
@@ -30,6 +35,7 @@ import {
   type ArtifactMeta,
   type AutopilotBoardStatus,
   type AutopilotHoldReason,
+  type AutopilotLongWait,
   type AutopilotNextAccount,
   type AutopilotPick,
   type AutopilotStatus,
@@ -37,6 +43,8 @@ import {
   type BoardCard,
   type BoardOp,
   type CliInfo,
+  type DispatchWaitReason,
+  type FlowDispatch,
   type GovernorHold,
   type KanbanBoard,
   type MainCheckOutcome,
@@ -51,6 +59,7 @@ import {
   type TelemetryEventProps,
 } from '@oide/protocol';
 import { cardFiles, foldPath, pickLeastOverlapping, type OverlapPick } from './card-files.js';
+import { DispatchWaits, dispatchWaitReason, waitedMost, type WaitingCard } from './dispatch-waits.js';
 import { AccountGovernor, accountKeyOf, codexUtilization } from './governor.js';
 import { MAIN_FIX_GOAL } from './main-fix.js';
 
@@ -92,6 +101,9 @@ import { MAIN_FIX_GOAL } from './main-fix.js';
  * It uses the plan, so it keeps Pause, the account lines and the pace, and starts on the Claude Code member of the
  * account pool the same pick chooses, but takes no running slot (artifact agents do not). A start or round that fails
  * waits 10 minutes per board (`triageProblem`), or for the person's Triage again.
+ *
+ * Cards that wait too long (autopilot.md): approved cards that have waited 4 hours are said on the board's status
+ * (`longWait`) and in one warning per board and reason. It only tells: no card, approval or setting changes.
  */
 
 /** Per-board state kept in oIDE's own database (ui_state): never in a repository. */
@@ -203,12 +215,14 @@ export interface AutopilotDeps {
   confirmEnable(info: AutopilotConfirmInfo): Promise<boolean>;
   emit(status: AutopilotStatus): void;
   notify?(level: 'info' | 'warning', message: string, agentId?: string): void;
+  /** Approved cards on the board have waited too long: a warning that opens the board. The first may come before the window has loaded. */
+  notifyLongWait?(message: string, boardId: string): void;
   track?<K extends TelemetryEventName>(name: K, props: TelemetryEventProps<K>): void;
   log?(message: string, detail?: unknown): void;
   /** The debug log (why a card was passed over). */
   debug?(message: string, detail?: unknown): void;
-  /** An agent started on a card, with the time the person approved it: a flow moment (local only, never sent). */
-  onStarted?(agentId: string, boardId: string, cardId: string, approvedAt: number | undefined): void;
+  /** An agent started on a card, with the time the person approved it and why it waited since: a flow moment (local only, never sent). */
+  onStarted?(agentId: string, boardId: string, cardId: string, approvedAt: number | undefined, waits: FlowDispatch | undefined): void;
   now?(): number;
   /** Timers (tests use fake ones). Default: Node's, unref'd. */
   timers?: AutopilotTimers;
@@ -313,6 +327,16 @@ export function waitsForPerson(a: AgentSummary): boolean {
   return a.status === 'ready-for-review' && v !== 'verified' && !(v && GATE_BUSY.has(v));
 }
 
+/**
+ * A blocked card nobody will unblock: none of its open blockers has a live agent or is itself an approved queue card
+ * (`approved`: Autopilot starts that one, or it is the one that waits).
+ */
+function isStuck(board: KanbanBoard, card: BoardCard, hasAgent: (c: BoardCard) => boolean, approved: (c: BoardCard) => boolean): boolean {
+  const { done, queue } = resolveRoles(board);
+  const open = blockersOf(board, card).filter((b) => !done.includes(b.column));
+  return open.length > 0 && !open.some((b) => hasAgent(b) || (b.column === queue && approved(b)));
+}
+
 /** The start of the local day of `now`. */
 function dayStart(now: number): number {
   const d = new Date(now);
@@ -374,6 +398,10 @@ interface BoardEval {
   toTriage?: BoardCard[];
   /** With triage on: the verdict of each approved queue card that has one. */
   verdicts?: Map<string, 'ready' | 'needs_person'>;
+  /** Every approved queue card, for the wait ledger (dispatch-waits.ts); a fixer's card is not one. */
+  waits?: Map<string, WaitingCard>;
+  /** The account line that held this pass's triage, whatever the board itself holds on. */
+  triageHold?: DispatchWaitReason;
 }
 
 /** Autopilot's triage of one board, in memory (verdicts live in the approval record, so they survive a restart). */
@@ -410,11 +438,15 @@ export class AutopilotService {
   private readonly timers: AutopilotTimers;
   private readonly governor: AccountGovernor;
   private readonly triages = new Map<string, BoardTriage>();
+  private readonly waits: DispatchWaits;
+  /** The reasons each board's long wait was warned about since it last had none. In memory: a restart warns again. */
+  private readonly longWarned = new Map<string, Set<DispatchWaitReason>>();
 
   constructor(private readonly d: AutopilotDeps) {
     this.state = d.kv.get(AUTOPILOT_KV_KEY, Persisted) ?? Persisted.parse({});
     this.timers = d.timers ?? NODE_TIMERS;
     this.governor = d.governor ?? new AccountGovernor(d);
+    this.waits = new DispatchWaits(d.kv);
   }
 
   private get now(): number {
@@ -509,6 +541,8 @@ export class AutopilotService {
       if (was) {
         this.state.boards = this.state.boards.filter((b) => b !== boardId);
         this.save();
+        this.waits.switchedOff(boardId, this.now);
+        this.longWarned.delete(boardId);
         this.d.track?.('autopilot_toggled', { enabled: false });
       }
       return this.status(boardId, true);
@@ -540,7 +574,10 @@ export class AutopilotService {
       this.state.confirmed = [...this.state.confirmed.filter((b) => b !== boardId), boardId].slice(-500);
     }
     // Re-read: the dialog may have stayed open while something changed.
-    if (!this.state.boards.includes(boardId)) this.state.boards = [...this.state.boards, boardId].slice(-500);
+    if (!this.state.boards.includes(boardId)) {
+      this.state.boards = [...this.state.boards, boardId].slice(-500);
+      this.waits.switchedOn(boardId, this.now);
+    }
     this.save();
     this.d.track?.('autopilot_toggled', { enabled: true });
     return this.status(boardId, true);
@@ -570,6 +607,8 @@ export class AutopilotService {
 
   /** A board is gone (deleted): forget it. */
   forget(boardId: string): void {
+    this.waits.forget(boardId, this.now);
+    this.longWarned.delete(boardId);
     if (!this.state.boards.includes(boardId) && !this.state.confirmed.includes(boardId) && !this.state.starts[boardId]) return;
     this.state.boards = this.state.boards.filter((b) => b !== boardId);
     this.state.confirmed = this.state.confirmed.filter((b) => b !== boardId);
@@ -766,6 +805,17 @@ export class AutopilotService {
     return Math.min(want, n);
   }
 
+  /** Whether a live agent is linked to a card of the board, or Autopilot started one for it (a link batch that failed). */
+  private hasAgent(boardId: string): (c: BoardCard) => boolean {
+    const live = this.d.agents();
+    const liveIds = new Set(live.map((a) => a.id));
+    const autopilotCards = new Set(live.flatMap((a) => {
+      const m = this.d.spec(a.id)?.autopilot;
+      return m?.boardId === boardId ? [m.cardId] : [];
+    }));
+    return (c) => c.agents.some((id) => liveIds.has(id)) || autopilotCards.has(c.id);
+  }
+
   /** The board's status (without the governor's global lines) and its eligible cards in order. */
   private async evalBoard(meta: ArtifactMeta, enabled: boolean): Promise<BoardEval> {
     const base: AutopilotBoardStatus = {
@@ -795,11 +845,7 @@ export class AutopilotService {
     const queueName = board.columns.find((c) => c.id === queue)?.name;
     if (queueName) base.queueName = queueName.slice(0, 200);
     const inQueue = queue ? board.cards.filter((c) => c.column === queue) : [];
-    const liveIds = new Set(live.map((a) => a.id));
-    const autopilotCards = new Set(live.flatMap((a) => {
-      const m = this.d.spec(a.id)?.autopilot;
-      return m?.boardId === meta.id ? [m.cardId] : [];
-    }));
+    const hasAgent = this.hasAgent(meta.id);
     const eligible: BoardCard[] = [];
     let unapproved = 0;
     let blocked = 0;
@@ -809,12 +855,12 @@ export class AutopilotService {
     const toTriage: BoardCard[] = [];
     const verdicts = new Map<string, 'ready' | 'needs_person'>();
     let needsPerson = 0;
+    const waits = new Map<string, WaitingCard>();
     // Fix main on its own: oIDE's fixer card, approved by the setting while it reads as oIDE wrote it.
     const fix = project?.trusted && meta.projectId ? this.d.mainFix?.fixerFor(meta.projectId, meta.id) : undefined;
     let fixer: BoardCard | undefined;
     for (const c of inQueue) {
-      // No live agent linked to it, nor a live Autopilot agent started for it (a link batch that failed).
-      const busy = c.agents.some((id) => liveIds.has(id)) || autopilotCards.has(c.id);
+      const busy = hasAgent(c);
       if (fix && c.id === fix.cardId && cardContentHash(c) === fix.hash) {
         if (isBlocked(board, c)) blocked++;
         else if (busy) withAgent++;
@@ -826,17 +872,27 @@ export class AutopilotService {
         unapproved++;
         continue;
       }
+      // The wait ledger asks for the blockers first, whatever triage said.
+      const at = approvals[c.id]?.at;
+      const wait: WaitingCard = { approvedAt: at ?? 0, blocked: isBlocked(board, c), busy };
+      if (wait.blocked) wait.stuck = isStuck(board, c, hasAgent, (b) => approvals[b.id]?.state === 'approved' || b.id === fix?.cardId);
+      if (at !== undefined) waits.set(c.id, wait);
       if (triageOn && !busy) {
         const triage = approvals[c.id]?.triage;
         if (triage?.verdict) verdicts.set(c.id, triage.verdict);
         if (triage?.verdict !== 'ready') {
           // Sent back to the person: it waits, until the person edits it (a re-approval clears the verdict).
-          if (triage?.verdict === 'needs_person' && !this.editedSinceSentBack(meta.id, c, triage.at)) needsPerson++;
-          else toTriage.push(c);
+          if (triage?.verdict === 'needs_person' && !this.editedSinceSentBack(meta.id, c, triage.at)) {
+            needsPerson++;
+            wait.triage = 'needs_person';
+          } else {
+            toTriage.push(c);
+            wait.triage = 'triaging';
+          }
           continue;
         }
       }
-      if (isBlocked(board, c)) blocked++;
+      if (wait.blocked) blocked++;
       else if (busy) withAgent++;
       else eligible.push(c);
     }
@@ -876,6 +932,7 @@ export class AutopilotService {
       status,
       eligible: startable,
       approvedAt,
+      waits,
       ...(fixer ? { fixer: fixer.id } : {}),
       ...(triageOn ? { toTriage: orderQueue(board, toTriage), verdicts } : {}),
     };
@@ -924,13 +981,18 @@ export class AutopilotService {
   }
 
   private async evaluateOnce(dispatch: boolean): Promise<void> {
+    if (dispatch) this.waits.begin(this.now);
     const s = this.d.settings();
     const metas = new Map((await this.d.boards()).filter((m) => m.kind === 'board').map((m) => [m.id, m]));
     // Boards that were deleted lose their switch.
     const gone = this.state.boards.filter((id) => !metas.has(id));
     if (gone.length) {
       this.state.boards = this.state.boards.filter((id) => metas.has(id));
-      for (const id of gone) delete this.state.lastServed[id];
+      for (const id of gone) {
+        delete this.state.lastServed[id];
+        this.waits.forget(id, this.now);
+        this.longWarned.delete(id);
+      }
       this.save();
     }
     const evals: BoardEval[] = [];
@@ -1002,9 +1064,107 @@ export class AutopilotService {
       }
       this.triageStatus(ev.meta.id, ev.status);
     }
+    const when = this.evaluated ? 'running' : 'start';
+    this.noteWaits(evals, global === 'paused');
     this.publish(evals, pool);
+    this.warnLongWaits(evals, when);
+    await this.warnSwitchedOff(metas, when);
     // A start changes the slots and the pace: look again (the next start waits for the pace anyway).
     if (started) this.again = true;
+  }
+
+  /** The wait ledger after a dispatching pass: what each approved card that did not start waits on now. */
+  private noteWaits(evals: readonly BoardEval[], paused: boolean): void {
+    const out = new Map<string, Map<string, { approvedAt: number; reason: DispatchWaitReason }>>();
+    for (const { meta, status, waits, triageHold } of evals) {
+      // A board that could not be read keeps its entries; one switched off meanwhile waits on `off`.
+      if (!waits || !this.state.boards.includes(meta.id)) continue;
+      const board = { paused, holding: status.holding, triageHold, mainFailing: status.mainFailing !== undefined };
+      out.set(meta.id, new Map([...waits].map(([id, w]) => [id, { approvedAt: w.approvedAt, reason: dispatchWaitReason(w, board) }])));
+    }
+    this.waits.update(out, this.now);
+    for (const { meta, status, waits } of evals) {
+      const longWait = waits && out.has(meta.id) ? this.longWait(meta.id, waits) : undefined;
+      if (longWait) status.longWait = longWait;
+    }
+  }
+
+  /**
+   * The board's cards that have waited too long, by the ledger: not one a live agent works on, and a blocked one only
+   * when it is stuck (otherwise the card that blocks it is the one that waits, or is being worked on).
+   */
+  private longWait(boardId: string, waits: ReadonlyMap<string, WaitingCard>): AutopilotLongWait | undefined {
+    const counts = new Map<DispatchWaitReason, number>();
+    let cards = 0;
+    let since = Infinity;
+    for (const [id, { approvedAt, reason }] of this.waits.longWaits(boardId, this.now, AUTOPILOT_LONG_WAIT_MS)) {
+      const w = waits.get(id);
+      if (!w || w.approvedAt !== approvedAt || w.busy || (w.blocked && !w.stuck)) continue;
+      cards++;
+      counts.set(reason, (counts.get(reason) ?? 0) + 1);
+      since = Math.min(since, approvedAt);
+    }
+    if (!cards) return undefined;
+    // The reason of the most cards; a tie keeps the order of the reasons.
+    const reason = DISPATCH_WAIT_REASONS.reduce((most, r) => ((counts.get(r) ?? 0) > (counts.get(most) ?? 0) ? r : most));
+    const others = cards - counts.get(reason)!;
+    return { cards, reason, ...(others ? { others } : {}), since };
+  }
+
+  /**
+   * One warning per board and reason, until the board has no long wait (then it may come again). A reason that comes back
+   * meanwhile (a full computer, then the plan, then a full computer) is not said twice.
+   */
+  private warnLongWaits(evals: readonly BoardEval[], when: 'running' | 'start'): void {
+    for (const { meta, status, waits } of evals) {
+      // Not read this time: nothing is known about its cards.
+      if (!waits || !this.state.boards.includes(meta.id)) continue;
+      if (!status.longWait) {
+        this.longWarned.delete(meta.id);
+        continue;
+      }
+      const said = this.longWarned.get(meta.id) ?? new Set();
+      if (said.has(status.longWait.reason)) continue;
+      this.longWarned.set(meta.id, said.add(status.longWait.reason));
+      this.warnLongWait(status, status.longWait, when);
+    }
+  }
+
+  /**
+   * A board switched off while approved cards waited: one warning once they have waited too long (the ledger knows only
+   * boards that were on). Its approvals are read first, so cards started, moved or no longer approved do not count.
+   */
+  private async warnSwitchedOff(metas: ReadonlyMap<string, ArtifactMeta>, when: 'running' | 'start'): Promise<void> {
+    for (const id of this.waits.offWithLongWaits(this.state.boards, this.now, AUTOPILOT_LONG_WAIT_MS)) {
+      const meta = metas.get(id);
+      if (!meta) continue;
+      const waits = new Map<string, WaitingCard>();
+      try {
+        const { board } = await this.d.readBoard(id);
+        const approvals = await this.d.approvals(id);
+        const hasAgent = this.hasAgent(id);
+        const approved = (c: BoardCard) => approvals[c.id]?.state === 'approved';
+        for (const c of board.cards) {
+          if (approved(c)) waits.set(c.id, { approvedAt: approvals[c.id]!.at, blocked: isBlocked(board, c), stuck: isStuck(board, c, hasAgent, approved), busy: hasAgent(c) });
+        }
+      } catch (err) {
+        this.d.log?.('autopilot: a board that is off could not be read', err);
+        continue;
+      }
+      // Switched on again, or quitting, while it was read.
+      if (this.disposed) return;
+      if (this.state.boards.includes(id)) continue;
+      this.waits.keep(id, waits, this.now);
+      const longWait = this.longWait(id, waits);
+      if (!longWait) continue;
+      this.waits.warnedOff(id, this.now);
+      this.warnLongWait({ boardId: id, title: meta.title.slice(0, 200), longWait }, longWait, when);
+    }
+  }
+
+  private warnLongWait(status: Parameters<typeof boardLongWaitText>[0] & { boardId: string }, longWait: AutopilotLongWait, when: 'running' | 'start'): void {
+    this.d.notifyLongWait?.(`${boardLongWaitText(status, this.d.settings().agents.autopilot.usageCeiling)}.`, status.boardId);
+    this.d.track?.('autopilot_long_wait', { reason: longWait.reason, cards: countBucket(longWait.cards), when });
   }
 
   private publish(evals: BoardEval[], pool: Pool): void {
@@ -1083,6 +1243,7 @@ export class AutopilotService {
     if (!next) choice = this.chooseMember(await this.triagePool(projectId, (id) => triage.account(id)), 'triage');
     if (!choice?.member) {
       // `no_slot` here is the pace: nothing to name, and `chooseMember` set the wake-up at its end.
+      if (choice && choice.hold.reason !== 'no_slot') ev.triageHold = choice.hold.reason;
       if (choice && choice.hold.reason !== 'no_slot' && ev.status.holding === 'triaging') {
         ev.status.holding = choice.hold.reason;
         if (choice.hold.usage !== undefined) ev.status.usage = choice.hold.usage;
@@ -1224,6 +1385,8 @@ export class AutopilotService {
     // One approval, one start: spend it first, under the board's lock, only if the card still reads
     // as the goal above was built from. A crash after this never starts the card again.
     else if (!(await this.d.consumeApproval(meta.id, card.id, cardContentHash(card)))) return false;
+    // Its approval is spent: started or not, the card waits no longer.
+    ev.waits?.delete(card.id);
     // Paused, switched off or quitting while the approval was being spent: nothing starts. The approval
     // is spent (one approval, one start, even an abandoned one), so the person is told.
     if (this.disposed || this.state.paused || !this.state.boards.includes(meta.id)) {
@@ -1275,10 +1438,20 @@ export class AutopilotService {
     }
     this.lastAgent.set(plan.account, { id: agent.id });
     if (isFix) this.d.mainFix!.started(projectId, agent);
-    this.d.track?.('autopilot_start', { outcome: 'started', reordered: !!choice?.reordered, ...this.poolProps(pool) });
-    // Flow (Usage › Flow): the card it started on and when the person approved it (the approval is spent now).
+    const approvedAt = ev.approvedAt?.[card.id];
+    const startedAt = this.now;
+    const waits = approvedAt === undefined ? undefined : this.waits.take(meta.id, card.id, approvedAt, startedAt);
+    const most = waits && waitedMost(waits);
+    this.d.track?.('autopilot_start', {
+      outcome: 'started',
+      reordered: !!choice?.reordered,
+      ...this.poolProps(pool),
+      ...(approvedAt !== undefined ? { waited: durationBucket(startedAt - approvedAt) } : {}),
+      ...(most ? { waited_most: most } : {}),
+    });
+    // Flow (Usage › Flow): the card it started on, when the person approved it (the approval is spent now) and why it waited.
     try {
-      this.d.onStarted?.(agent.id, meta.id, card.id, ev.approvedAt?.[card.id]);
+      this.d.onStarted?.(agent.id, meta.id, card.id, approvedAt, waits);
     } catch {}
     // Link the agent and move the card to the in-progress column, in one batch (author `oide`).
     const doing = resolveRoles(board).inProgress;

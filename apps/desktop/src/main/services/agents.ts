@@ -5,7 +5,7 @@ import { LaunchError, Supervisor, WORKTREE_GONE, type AgentDriver, type DesignRu
 import { BranchGoneError, Git, WorktreePathTakenError, isInside, pathKey, samePath, type CreatedWorktree, type CreateWorktreeOptions, type WorktreeManager } from '@oide/git';
 import type { OideMcpServer } from '@oide/mcp-server';
 import { ENTRY_FILES, entryFileOf, readOideFile, type PlanUsageRepo, type SecretStore, type SettingsService, type Store } from '@oide/store';
-import { askedQuestions, budgetHeld, landingModeOf, cleanAgentTitle, DEFAULT_ACCOUNT, isArtifactConversation, isEmptyOideBoard, isOverBudget, overBudgetText, providerOf, waitsAfterAutoBlock, isImportStubContent, modelFamilyOf, needsPerson, isSafeArtifactPath, LEGACY_IMPORT_STUB_MAX_BYTES, repairAgentSummary, type AgentEvent, type AgentSpec, type AgentSpecInput, type AgentStatus, type AgentSummary, type ArchiveReason, type ArtifactKind, type AutoBlocked, type Effort, type FlowEventKind, type FlowGateBatch, type PermissionAnswer, type PermissionMode, type Project, type Settings, type UserMessage } from '@oide/protocol';
+import { askedQuestions, budgetHeld, landingModeOf, cleanAgentTitle, DEFAULT_ACCOUNT, isArtifactConversation, isEmptyOideBoard, isOverBudget, overBudgetText, providerOf, waitsAfterAutoBlock, isImportStubContent, modelFamilyOf, needsPerson, isSafeArtifactPath, LEGACY_IMPORT_STUB_MAX_BYTES, repairAgentSummary, type AgentEvent, type AgentSpec, type AgentSpecInput, type AgentStatus, type AgentSummary, type ArchiveReason, type ArtifactKind, type AutoBlocked, type Effort, type FlowDispatch, type FlowEventKind, type FlowGateBatch, type PermissionAnswer, type PermissionMode, type Project, type Settings, type UserMessage } from '@oide/protocol';
 import type { MainContext } from '../context.js';
 import { IpcError } from '../ipc/router.js';
 import { boundModelKey } from '../security/model-keys.js';
@@ -1746,7 +1746,7 @@ export class AgentsService {
    * titles, goals or paths). Only branch work counts: reviewers and artifact agents are left out.
    * Local only: no telemetry event carries any of it. Never throws.
    */
-  noteFlow(agentId: string, kind: FlowEventKind, extra: { at?: number; value?: number; boardId?: string; cardId?: string; oideVersion?: string; checksList?: string; gateBatch?: FlowGateBatch } = {}, opts: { once?: boolean } = {}): void {
+  noteFlow(agentId: string, kind: FlowEventKind, extra: { at?: number; value?: number; boardId?: string; cardId?: string; oideVersion?: string; checksList?: string; gateBatch?: FlowGateBatch; dispatch?: FlowDispatch } = {}, opts: { once?: boolean } = {}): void {
     try {
       const spec = this.supervisor.spec(agentId) ?? this.o.store.agents.get(agentId)?.spec;
       if (!spec || spec.reviewOf !== undefined || spec.artifactId !== undefined || spec.workIn === 'artifact-folder' || spec.workIn === 'project-folder') return;
@@ -1764,6 +1764,7 @@ export class AgentsService {
           ...(extra.oideVersion ? { oideVersion: extra.oideVersion } : {}),
           ...(extra.checksList ? { checksList: extra.checksList } : {}),
           ...(extra.gateBatch ? { gateBatch: extra.gateBatch } : {}),
+          ...(extra.dispatch ? { dispatch: extra.dispatch } : {}),
         },
         opts,
       );
@@ -1791,11 +1792,11 @@ export class AgentsService {
    * `card_started`, and `card_approved` at the time a person approved that card (ADR 0037), when they
    * did. The caller reads the approval before the board changes (a change can drop it) and passes it
    * only when it still holds; Autopilot, which spends the approval before it starts the agent, passes
-   * the time it spent.
+   * the time it spent, and why the card waited since (`dispatch`).
    */
-  noteCardStarted(agentId: string, boardId: string, cardId: string, approvedAt?: number): void {
+  noteCardStarted(agentId: string, boardId: string, cardId: string, approvedAt?: number, dispatch?: FlowDispatch): void {
     this.noteFlow(agentId, 'card_started', { boardId, cardId }, { once: true });
-    if (approvedAt !== undefined) this.noteFlow(agentId, 'card_approved', { at: approvedAt, boardId, cardId }, { once: true });
+    if (approvedAt !== undefined) this.noteFlow(agentId, 'card_approved', { at: approvedAt, boardId, cardId, ...(dispatch ? { dispatch } : {}) }, { once: true });
   }
 
   /**

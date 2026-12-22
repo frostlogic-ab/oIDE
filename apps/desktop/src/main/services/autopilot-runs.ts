@@ -1,4 +1,4 @@
-import { LINE_EDGES, LINE_NODES, LINE_RUNS_LIMIT, type AgentProvider, type AgentSpec, type AutopilotRuns, type FlowStage, type LineEdgeKind, type LineNode, type LineRun, type LineRunStep, type UsageRange } from '@oide/protocol';
+import { DISPATCH_WAIT_REASONS, LINE_EDGES, LINE_NODES, LINE_RUNS_LIMIT, dispatchTotals, type AgentProvider, type AgentSpec, type AutopilotRuns, type FlowDispatch, type FlowStage, type LineEdgeKind, type LineNode, type LineRun, type LineRunStep, type UsageRange } from '@oide/protocol';
 import { localOffsetMs, type FlowEvent, type Store } from '@oide/store';
 import { rangeStart } from './usage-stats.js';
 import { stagesOf, trails, type Trail } from './usage-flow.js';
@@ -189,6 +189,27 @@ function walk(events: readonly FlowEvent[], end: number | undefined, now: number
   return w;
 }
 
+/**
+ * Why a run waited on Dispatch: its recorded reasons (`FlowDispatch`, approval → start), cut in proportion when they
+ * exceed the time before its start, and its waits for a running slot after the start under `no_slot`. Undefined: nothing recorded.
+ */
+function dispatchOf(recorded: FlowDispatch | undefined, parts: Partial<Record<FlowStage, number>>): LineRun['dispatch'] {
+  const out: NonNullable<LineRun['dispatch']> = {};
+  const before = parts.before_start ?? 0;
+  const reasons = DISPATCH_WAIT_REASONS.filter((r) => recorded?.ms[r]);
+  const total = reasons.reduce((n, r) => n + recorded!.ms[r]!, 0);
+  let left = Math.min(total, before);
+  // Largest first, so what rounding leaves over goes to the smallest, never past the whole.
+  reasons.sort((a, b) => recorded!.ms[b]! - recorded!.ms[a]!);
+  reasons.forEach((r, i) => {
+    const ms = total <= before ? recorded!.ms[r]! : i === reasons.length - 1 ? left : Math.min(left, Math.round((recorded!.ms[r]! * before) / total));
+    left -= ms;
+    if (ms > 0) out[r] = ms;
+  });
+  if (parts.slot_wait) out.no_slot = (out.no_slot ?? 0) + parts.slot_wait;
+  return Object.keys(out).length ? out : undefined;
+}
+
 /** One trail on the line: its run, the edges it took and the stages it reached. */
 function lineRun(t: Trail, events: readonly FlowEvent[], a: LineAgent, now: number): { run: LineRun; edges: Map<string, number>; reached: Set<LineNode> } {
   const outcome: LineRun['outcome'] = t.mergedAt !== undefined ? 'merged' : t.discardedAt !== undefined ? 'discarded' : t.closedAt !== undefined ? 'archived' : 'open';
@@ -205,6 +226,7 @@ function lineRun(t: Trail, events: readonly FlowEvent[], a: LineAgent, now: numb
       leadMs += ms;
     }
   }
+  const dispatch = parts && dispatchOf(events.find((e) => e.kind === 'card_approved' && e.dispatch)?.dispatch, parts);
   const w = walk(events, endedAt, now);
   const card = events.find((e) => e.kind === 'card_approved' || e.kind === 'card_started');
   const boardId = a.spec.autopilot?.boardId ?? card?.boardId;
@@ -231,6 +253,7 @@ function lineRun(t: Trail, events: readonly FlowEvent[], a: LineAgent, now: numb
     sentBack: w.sentBack,
     ...(leadMs !== undefined ? { leadMs } : {}),
     msByNode,
+    ...(dispatch ? { dispatch } : {}),
     steps: w.steps,
   };
   return { run, edges: w.edges, reached };
@@ -287,10 +310,12 @@ export function lineRuns(events: readonly FlowEvent[], agents: readonly LineAgen
     const ms = times.get(n)?.sort((a, b) => a - b);
     nodes[n] = { runs, ...(ms?.length ? { medianMs: rank(ms, 0.5), p90Ms: rank(ms, 0.9) } : {}) };
   }
+  const dispatch = dispatchTotals(all.map((r) => r.run));
   return {
     from,
     to,
     nodes,
+    ...(dispatch ? { dispatch } : {}),
     edges: LINE_EDGES.flatMap((e) => (edges.get(e.id) ? [{ id: e.id, n: edges.get(e.id)! }] : [])),
     outcomes,
     runs: all.slice(0, LINE_RUNS_LIMIT).map((r) => r.run),

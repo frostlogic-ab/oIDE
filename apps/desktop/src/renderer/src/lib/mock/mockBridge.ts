@@ -95,6 +95,10 @@ export function createMockBridge(opts: MockBridgeOptions = {}): OideBridge & { e
     for (const fn of listeners.get(event) ?? []) fn(parsed);
   };
 
+  if (typeof location !== 'undefined' && new URLSearchParams(location.search).get('autopilot') === 'long-wait') {
+    setTimeout(() => emit('notify', { level: 'warning', message: '6 approved cards on Product Backlog have waited more than 4 hours: 4 because Autopilot is paused, 2 for other reasons.', openArtifact: { id: 'art-backlog' } }), 300);
+  }
+
   // Claude Code accounts (ADR 0021): made-up usage so the status bar shows meters in dev:web.
   const accountUsage = (): AccountUsage[] =>
     accountKeys(settings.accounts).map((key, i) => ({
@@ -115,16 +119,19 @@ export function createMockBridge(opts: MockBridgeOptions = {}): OideBridge & { e
   const autopilot = { paused: false, boards: new Set<string>(mainDemo || apParam === 'triage' || apParam === 'triage-done' ? ['art-backlog'] : []), mainFailing: mainDemo };
   // `?autopilot=boards`: Autopilot on for three boards in two projects, nothing holds; `?autopilot=projects`: two
   // projects' mains fail, one of them with two boards (the status bar's popover); `?autopilot=pool`: as `boards`,
-  // with two Claude Code accounts in the pool (the next start's account, and a whole-pool usage hold).
-  const multi = apParam === 'boards' || apParam === 'projects' || apParam === 'pool' ? apParam : undefined;
+  // with two Claude Code accounts in the pool (the next start's account, and a whole-pool usage hold);
+  // `?autopilot=long-wait`: paused, and approved cards on Product Backlog have waited more than 4 hours (the toast too).
+  const multi = apParam === 'boards' || apParam === 'projects' || apParam === 'pool' || apParam === 'long-wait' ? apParam : undefined;
+  if (multi === 'long-wait') autopilot.paused = true;
   const base = { waiting: 0, unapproved: 0, startsToday: 0, enabled: true };
   const multiBoards = () => {
     const held = multi === 'projects' && !autopilot.paused;
     const hold = (check: string) => (held ? { holding: 'main_failing' as const, mainFailing: check } : {});
+    const longWait = multi === 'long-wait' ? { longWait: { cards: 6, reason: 'paused' as const, others: 2, since: Date.now() - 26 * 3_600_000 } } : {};
     const pool = multi === 'pool' ? { poolSize: 2 } : {};
     const next = multi === 'pool' ? { nextAccount: { provider: 'claude' as const, label: 'Work' } } : {};
     return [
-      { ...base, boardId: 'art-backlog', title: 'Product Backlog', projectId: 'oide', running: 1, eligible: 2, next: 'c1', nextTitle: 'Split the status bar line by project', queueName: 'Approved', ...pool, ...next, ...hold('Build'), ...(held && fixer ? { mainFix: { state: 'fixing' as const, cardId: 'card-fix-main', agentId: fixer.id, agentTitle: 'Fix main: Build fails on 9f5b307' } } : {}) },
+      { ...base, boardId: 'art-backlog', title: 'Product Backlog', projectId: 'oide', running: 1, eligible: 2, next: 'c1', nextTitle: 'Split the status bar line by project', queueName: 'Approved', ...longWait, ...pool, ...next, ...hold('Build'), ...(held && fixer ? { mainFix: { state: 'fixing' as const, cardId: 'card-fix-main', agentId: fixer.id, agentTitle: 'Fix main: Build fails on 9f5b307' } } : {}) },
       { ...base, boardId: 'art-mock-bugs', title: 'Bugs', projectId: 'oide', running: 0, eligible: 0, unapproved: 2, waiting: 2, queueName: 'Queue', ...(held ? hold('Build') : { holding: 'nothing_eligible' as const }) },
       { ...base, boardId: 'art-mock-billing', title: 'Billing roadmap', projectId: 'billing-api', running: 1, eligible: 3, next: 'c9', nextTitle: 'Retry failed webhooks', queueName: 'Ready', ...pool, ...(held ? hold('Test') : { holding: 'usage_ceiling' as const, usage: 0.84 }) },
     ];

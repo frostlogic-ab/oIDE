@@ -199,7 +199,7 @@ export interface Services {
   /** Files opened from outside the app (file manager, command line, Dock) or Files › Open file…. */
   openFiles: OpenFiles;
   /** Notices raised before the window could show them (sent after load). */
-  notices: Array<{ level: 'info' | 'warning' | 'error'; message: string }>;
+  notices: Array<{ level: 'info' | 'warning' | 'error'; message: string; openArtifact?: { id: string } }>;
   /** Settles when the background start-up worktree cleanup is done (startup-cleanup.ts); never rejects. */
   startupCleanup: Promise<void>;
   flushNotices(): void;
@@ -1878,7 +1878,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     spawn: (spec) => agents.spawn(spec, { autopilot: true }),
     // Cards that touch different files first (autopilot.md): what a live agent changed in its worktree.
     changedFiles: async (a) => (a.worktreePath && a.baseRef && existsSync(a.worktreePath) ? gitChangedFiles(a.worktreePath, a.baseRef) : []),
-    onStarted: (id, boardId, cardId, approvedAt) => agents.noteCardStarted(id, boardId, cardId, approvedAt),
+    onStarted: (id, boardId, cardId, approvedAt, waits) => agents.noteCardStarted(id, boardId, cardId, approvedAt, waits),
     // Triage before dispatch (ADR 0057): the board's triage conversation, on the pool member Autopilot picked.
     triage: {
       account: async (projectId) => (await agentDefaults(projectId)).accountId ?? DEFAULT_ACCOUNT,
@@ -1913,6 +1913,8 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
       late.prewarmer?.poke();
     },
     notify: (level, message, agentId) => void ctx.emit('notify', { level, message, ...(agentId ? { agentId } : {}) }),
+    // The first evaluation after a start may come before the window has loaded: it waits for `flushNotices` then.
+    notifyLongWait: (message, id) => notify({ level: 'warning', message, openArtifact: { id } }),
     track: (name, props) => void ctx.telemetry?.service.track(name, props),
     log: (m, d) => ctx.log.warn(m, d ?? ''),
     debug: (m, d) => ctx.log.debug(m, d ?? ''),
