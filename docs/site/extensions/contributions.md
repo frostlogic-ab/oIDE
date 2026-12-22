@@ -62,6 +62,34 @@ ctx.commands.register('spanner.setup', async ({ projectId, projectPath, projectN
 - The result becomes a toast: a string, or `{ message, url }` (the `url` adds an Open link, https only).
   A thrown error toasts its message.
 
+### Items that depend on the project
+
+An item can show only while a project is in certain states, for example "Set up" before and "Remove" after:
+
+```json
+"menus": [
+  { "command": "spanner.setup", "context": "project", "when": ["none"] },
+  { "command": "spanner.sync", "context": "project", "when": ["ready", "sync-failed"] },
+  { "command": "spanner.remove", "context": "project", "when": ["ready", "sync-failed"], "danger": true }
+]
+```
+
+```js
+await ctx.menus.setProjectState(projectId, 'ready');
+```
+
+- `when` lists state names. Without it the item always shows. You name the states: lower-case letters, digits
+  and single dashes, starting with a letter, at most 40 characters. An empty list or a malformed name refuses the manifest.
+- A project you have not set a state for is `none`. Setting `none` clears the state.
+- oIDE keeps the last state across restarts, so the menu is right before your code has started. It forgets it when the
+  project is removed from oIDE or your extension is uninstalled. The state is per extension; you cannot see another's.
+- `setProjectState` rejects for a project where your extension is off.
+- `danger: true` shows the item in the menu's red style. Use it for commands that remove or delete something. It
+  adds no confirmation.
+- **The state only decides what the menu shows.** It can change between opening the menu and clicking, so your
+  command handler must still check for itself.
+- This needs extension API `1.1.0`: declare `"engine": "^1.1.0"`.
+
 ## Settings
 
 ```json

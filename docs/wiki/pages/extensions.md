@@ -156,6 +156,23 @@ and project, in memory only.
 
 The browser mock shows examples with `?extstatus=demo`.
 
+## Project state (`ctx.menus`)
+
+A `contributes.menus` entry with `when: [<state>, …]` shows only for projects in one of those states; without `when` it
+always shows. `danger: true` gives it the menu's danger style. State names (`ProjectStateName` in the protocol) are
+lower-case letters, digits and single dashes, at most 40 characters; an empty `when` or a malformed name refuses the manifest.
+
+- **Set** by host code: `ctx.menus.setProjectState(projectId, state)` (API 1.1.0). Refused for a malformed name, a project
+  where the extension is off and one oIDE does not have.
+- **Stored** by main (`ExtensionsService`) in the `ui_state` table under `ext-project-states:<name>`, so the menu is right after a
+  restart, before host code runs. `none` is the same as no state and is not stored. Dropped when the project is
+  removed (`projectRemoved`) or the extension uninstalled; turning the extension off keeps it.
+- **IPC.** `extensions.projectStates` (a window reads it when it loads) and the event `extensions.projectStateChanged`
+  (`none` when dropped). An unchanged state emits nothing.
+- **Shown** through `projectMenuCommandsFor` (`renderer/src/extensions/model.ts`), read when the menu renders.
+- **For display only.** `runProjectMenuCommand` does not look at the state: it can change between opening the menu and
+  clicking, so the command handler checks for itself.
+
 ## Host process limits
 
 The utility process is separation, not a sandbox (SEC-14): host code has full Node (files, network,
@@ -177,7 +194,7 @@ Every v1 contribution point reaches the product. Security details: [security](se
 | `settings` | Settings › Extensions | `extensions.settings` / `extensions.setSetting` (type-checked; `extensions.settingChanged` event). Secret fields are password inputs; values go to the keychain (`ext:<name>/<key>`) and never come back, only `hasValue`. Clear on a secret field asks "Clear <key>?" first and toasts "Cleared <key>". Text fields save on blur; a field the user has edited keeps its text when the section reloads (a late load or `settingChanged`), and follows the saved value only while unedited. Host code reads them with `ctx.settings.get`. |
 | `themes` | Settings › Appearance lists the themes of extensions that are on (falls back to the canvas's four accents); "Next accent colour" in Ctrl K | The choice is stored as `ui.accent` (the theme's `accent` token). `extensions/store.ts` `applyTheme` sets allow-listed tokens: `accent`, `accent-contrast` (→ `--color-on-accent`), `link`, `link-hover`, `#rrggbb` only. |
 | `techniques` | Spawn agent › Advanced techniques, and a read-only "From extensions" list in Settings › Techniques | Main appends them to `settings.techniques` and to the supervisor's technique list as `ext:<name>:<id>` with `extension` = display name, off by default. Editing or deleting one is `forbidden`; a settings file cannot mark its own techniques as an extension's. |
-| `menus` | The Projects sidebar's right-click menu (`context: 'project'`), under its own separator above Remove, in projects where the extension is on | `extensions.runProjectCommand({ commandId, projectId })`: main finds the extension whose `menus` names the command, checks it is on for the project (else `not_found`) and that no other extension owns the id in the host, then calls `host.runCommand(commandId, [{ projectId, projectPath, projectName }])` with the path from its own project list. Manifests whose `menus` name a command missing from `commands` are refused. The result toasts like a deploy target's (`deployResultText`); `extension_project_command_run` counts it (builtin, ok/error). |
+| `menus` | The Projects sidebar's right-click menu (`context: 'project'`), under its own separator above Remove, in projects where the extension is on | `extensions.runProjectCommand({ commandId, projectId })`: main finds the extension whose `menus` names the command, checks it is on for the project (else `not_found`) and that no other extension owns the id in the host, then calls `host.runCommand(commandId, [{ projectId, projectPath, projectName }])` with the path from its own project list. Manifests whose `menus` name a command missing from `commands` are refused. The result toasts like a deploy target's (`deployResultText`); `extension_project_command_run` counts it (builtin, ok/error). `when` and `danger`: [Project state](#project-state-ctxmenus). |
 | `deployTargets` | Review's summary column, above Open pull request | `extensions.runDeployTarget({ extension, targetId, agentId })` checks the agent and that the extension is on for its project, then calls the host command registered under the target id with `{ agentId, projectId, title, branch, baseRef, worktreePath }`. Deploy targets are not plain commands (Ctrl K and `runCommand` cannot run them). A result `{ message, url }` becomes a toast with an Open link (https only). |
 | `artifactTypes` | Artifacts › Open, for artifacts whose `artifact.json` has `type: "<name>:<type id>"` | The extension's entry in the same sandboxed iframe (`ExtensionArtifactView.tsx`). It receives `{ type: 'oide:artifact', artifact: { id, title, kind, type, version, content } }` on load (or when it posts `oide:ready`) and saves with `{ type: 'oide:artifact.save', content }`, a new version of that artifact only. Storage stays one of the three kinds (ADR [0009](../../adr/0009-extension-artifact-types-use-existing-storage-kinds.md)). |
 | `languages` | Files editor: hover, completions, go to definition, references, symbols, Format Document, diagnostics (markers, tree colours, Problems list) | Main starts the server (`command` + `args`; optional `name`, `install`, `initializationOptions`) per (language, checkout) for trusted projects where the extension is on and declares `capabilities.spawn` (without it the languages are ignored), ADR [0019](../../adr/0019-language-servers-in-main-with-a-monaco-bridge.md). Folder and git extensions list the command line in the first-run consent. Details: [screen-files](screen-files.md#language-servers). |

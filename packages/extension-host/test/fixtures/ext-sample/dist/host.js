@@ -11,6 +11,10 @@ export async function activate(ctx) {
       setTimeout(() => process.exit(7), 10);
       return 'bye';
     }),
+    ctx.commands.register('sample.state', async (state) => {
+      await ctx.menus.setProjectState('p1', state);
+      return 'set';
+    }),
     ctx.commands.register('sample.lazy', async () => {
       await ctx.panels.open('sample.panel', { agentId: 'a1' });
       return 'opened';
