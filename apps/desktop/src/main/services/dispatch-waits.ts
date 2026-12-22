@@ -13,7 +13,8 @@ import type { AutopilotKv } from './autopilot.js';
  * between passes) count as `closed`, except on a board that is off, whose cards stay `off`.
  *
  * Kept in `ui_state` under its own key. Written once at the end of a pass, and when a board is switched on or off or
- * deleted; never in between.
+ * deleted; never in between. A board that is off is written only when cards left it or its warning was given (`keep`,
+ * `warnedOff`).
  */
 export const DISPATCH_WAITS_KV_KEY = 'autopilot:waits';
 /** A longer gap between two passes (the safety net runs every minute): the computer slept. */
@@ -26,13 +27,15 @@ const Entry = z.object({
   reason: DispatchWaitReason,
   since: Ms,
   ms: z.partialRecord(DispatchWaitReason, Ms),
+  /** While `reason` is `blocked`: since when, the time oIDE was closed meanwhile included (`since` starts again after that). */
+  blockedSince: Ms.optional(),
 });
 type Entry = z.infer<typeof Entry>;
 
 const Persisted = z.object({
   /** The last dispatching pass. */
   at: Ms.optional(),
-  boards: z.record(z.string(), z.object({ /** When Autopilot was last switched on for it. */ onAt: Ms.optional(), cards: z.record(z.string(), Entry) })).default({}),
+  boards: z.record(z.string(), z.object({ /** When Autopilot was last switched on for it. */ onAt: Ms.optional(), /** Off: the person was told that its cards wait. */ offWarned: z.boolean().optional(), cards: z.record(z.string(), Entry) })).default({}),
 });
 type Persisted = z.infer<typeof Persisted>;
 
@@ -43,6 +46,10 @@ export interface WaitingCard {
   blocked: boolean;
   /** With triage on and no `ready` verdict: sent back to the person, or waiting for the verdict. */
   triage?: 'needs_person' | 'triaging';
+  /** Blocked, and nobody works on what blocks it: no open blocker has a live agent or is an approved queue card. */
+  stuck?: boolean;
+  /** A live agent already works on it. */
+  busy?: boolean;
 }
 
 /** What holds the card's board in a pass. */
@@ -56,7 +63,7 @@ export interface BoardHolds {
 }
 
 /** The one reason a card waits on: the first that applies. */
-export function dispatchWaitReason(card: Omit<WaitingCard, 'approvedAt'>, board: BoardHolds): DispatchWaitReason {
+export function dispatchWaitReason(card: Pick<WaitingCard, 'blocked' | 'triage'>, board: BoardHolds): DispatchWaitReason {
   if (card.blocked) return 'blocked';
   if (board.holding === 'untrusted') return 'untrusted';
   if (board.paused) return 'paused';
@@ -142,6 +149,7 @@ export class DispatchWaits {
     if (onAt !== undefined) spend(e, 'off', Math.min(onAt, now));
     // Approved before oIDE kept this ledger, on a board that was on already: nobody knows why it waited until now.
     else if (this.pass.first) e.since = Math.max(e.since, now);
+    if (reason === 'blocked') e.blockedSince = e.since;
     this.spendTo(e, reason, now);
     return e;
   }
@@ -158,6 +166,8 @@ export class DispatchWaits {
           if (e.reason !== reason) {
             this.spendTo(e, e.reason, now);
             e.reason = reason;
+            if (reason === 'blocked') e.blockedSince = now;
+            else delete e.blockedSince;
           }
           next[cardId] = e;
         }
@@ -178,9 +188,48 @@ export class DispatchWaits {
     return { ms: e.ms };
   }
 
+  /**
+   * The board's cards that have waited `ms` or more by `now`, with the reason they wait on: without the time they were
+   * blocked, or for a card that is blocked, the time it has been.
+   */
+  longWaits(boardId: string, now: number, ms: number): Map<string, { approvedAt: number; reason: DispatchWaitReason }> {
+    const out = new Map<string, { approvedAt: number; reason: DispatchWaitReason }>();
+    for (const [cardId, e] of Object.entries(this.state.boards[boardId]?.cards ?? {})) {
+      let waited = now - e.since;
+      if (e.reason === 'blocked') waited = now - (e.blockedSince ?? e.since);
+      else for (const r of DISPATCH_WAIT_REASONS) if (r !== 'blocked') waited += e.ms[r] ?? 0;
+      if (waited >= ms) out.set(cardId, { approvedAt: e.approvedAt, reason: e.reason });
+    }
+    return out;
+  }
+
+  /** The boards switched off with such cards, not warned about yet (`on`: the boards that are on). */
+  offWithLongWaits(on: readonly string[], now: number, ms: number): string[] {
+    return Object.keys(this.state.boards).filter((id) => !on.includes(id) && !this.state.boards[id]!.offWarned && this.longWaits(id, now, ms).size > 0);
+  }
+
+  /** The approved queue cards of a board that is off, as read just now: entries of other cards go, as in `update`. */
+  keep(boardId: string, cards: ReadonlyMap<string, Pick<WaitingCard, 'approvedAt'>>, now: number): void {
+    const board = this.state.boards[boardId];
+    if (!board) return;
+    const gone = Object.keys(board.cards).filter((id) => cards.get(id)?.approvedAt !== board.cards[id]!.approvedAt);
+    for (const id of gone) delete board.cards[id];
+    if (gone.length) this.save(now);
+  }
+
+  /** The person was told that cards wait on a board that is off: once, until it is on again (restarts included). */
+  warnedOff(boardId: string, now: number): void {
+    const board = this.state.boards[boardId];
+    if (!board) return;
+    board.offWarned = true;
+    this.save(now);
+  }
+
   /** Autopilot went on for the board: a card approved before that waited on `off`. */
   switchedOn(boardId: string, now: number): void {
-    (this.state.boards[boardId] ??= { cards: {} }).onAt = now;
+    const board = (this.state.boards[boardId] ??= { cards: {} });
+    board.onAt = now;
+    delete board.offWarned;
     this.save(now);
   }
 
@@ -193,6 +242,7 @@ export class DispatchWaits {
     for (const e of Object.values(board.cards)) {
       this.spendTo(e, e.reason, now, closed);
       e.reason = 'off';
+      delete e.blockedSince;
     }
     this.save(now);
   }

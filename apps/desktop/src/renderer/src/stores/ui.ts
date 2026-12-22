@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import { oide } from '../lib/bridge';
 import { showMainChanges } from '../lib/showChanges';
+import { navigate } from './router';
 
 export type ToastLevel = 'info' | 'success' | 'warning' | 'error';
 
@@ -188,7 +189,7 @@ export function connectNotifications(
   reviewOnScreen: (agentId: string) => boolean = () => false,
   openFor: (agentId: string) => (() => void) | undefined = () => undefined,
 ): () => void {
-  return oide.on('notify', ({ level, message, agentId, kind, requestId, url, revert, showChanges }) => {
+  return oide.on('notify', ({ level, message, agentId, kind, requestId, url, revert, showChanges, openArtifact }) => {
     if ((kind === 'needs-permission' || kind === 'has-question') && agentId && onScreen(agentId)) return;
     if ((kind === 'ready-for-review' || kind === 'has-question') && agentId && reviewOnScreen(agentId)) return;
     const open = kind && agentId ? openFor(agentId) : undefined;
@@ -205,6 +206,8 @@ export function connectNotifications(
       ...(revert ? { action: { label: 'Revert this merge', run: () => void revertLocalMerge(revert.mergeId) }, duration: 15000 } : {}),
       // A landing hold on the main checkout (said once a hold): Show changes opens Source control on the project.
       ...(showChanges ? { action: { label: 'Show changes', run: () => showMainChanges(showChanges.projectId) }, duration: 30000, key: `landing-hold:${showChanges.projectId}` } : {}),
+      // Approved cards on a board wait too long (once per board and reason): the newest text replaces an older one.
+      ...(openArtifact ? { action: { label: 'Open board', run: () => navigate('artifacts', { artifactId: openArtifact.id, open: true }) }, duration: 30000, key: `open-artifact:${openArtifact.id}` } : {}),
       ...(kind && agentId ? { key: `${kind}:${agentId}` } : {}),
     });
   });

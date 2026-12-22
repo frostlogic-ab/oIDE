@@ -4,8 +4,8 @@ title: Autopilot and its readiness stations
 summary: A board's queue becomes a line: oIDE starts an agent for each card a person approved, within the plan's limits, then the gate verifies and landing ships the work.
 areas: [autopilot]
 screens: []
-commands: [autopilot.status, autopilot.setEnabled, autopilot.pause, autopilot.checkMain, autopilot.triageAgain, projects.trust, settings.update, artifacts.boardApprove]
-tools: [project_status, board_read, board_update, oide_invoke, oide_commands, ui_open]
+commands: [autopilot.status, autopilot.setEnabled, autopilot.pause, autopilot.checkMain, autopilot.triageAgain, projects.trust, settings.update]
+tools: [project_status, board_read, board_update, cards_approve, oide_invoke, oide_commands, ui_open]
 stations: [project, board, cards, checks, gate, human-paths, landing, merge, main-ci, accounts, limits]
 guide: [agents-and-permissions.md, worktrees-and-review.md]
 ---
@@ -37,5 +37,5 @@ Each card is a full agent run: setup, build, checks, maybe a reviewer and fix ro
 - `autopilot.checkMain`: re-run the failing check on main's tip to end a "main fails" hold.
 - `autopilot.triageAgain`: restart triage after it stopped.
 - Past runs, the bottleneck, line changes and whether one helped: the `autopilot-line` feature (`oide_guide { feature: 'autopilot-line' }`), and the `line` part of `project_status`.
-- `projects.trust` and `settings.update` fix the Project and Limits stations; `board_read` / `board_update` shape cards. Approval is the person's: only on their clear yes, through `artifacts.boardApprove` and its countdown.
+- `projects.trust` and `settings.update` fix the Project and Limits stations; `board_read` / `board_update` shape cards. Approval is the person's: when they ask you to approve cards or get them started, read them with `board_read` and call `cards_approve` (one countdown for all), only for the cards they named. Its answer says whether Autopilot is on, off or paused here and what a card waits for: tell them when nothing starts yet.
 - `ui_open` shows the person the Autopilot screen or a station's Settings block.

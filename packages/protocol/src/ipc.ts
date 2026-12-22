@@ -1839,6 +1839,8 @@ export const Events = {
     revert: z.object({ mergeId: LocalMergeId }).optional(),
     /** A landing hold on the main checkout: the toast offers Show changes (Source control on that project). */
     showChanges: z.object({ projectId: Id }).optional(),
+    /** A board the notice is about (approved cards that wait too long): the toast offers Open board. */
+    openArtifact: z.object({ id: Id }).optional(),
   }),
   /**
    * The user clicked a desktop notification about an artifact agent (needs permission, a question,

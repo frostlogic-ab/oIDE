@@ -177,7 +177,7 @@ export default function AutopilotScreen() {
   const noRuns = stats !== undefined && stats.total === 0 && !runs.stale;
   const past =
     selected && stats
-      ? { stat: stats.nodes[selected.id], loops: loopsFrom(selected.id, edges), range: RANGE_PHRASE[range], onRuns: () => openRuns({ through: selected.id }), onLoop: (took: string) => openRuns({ took }) }
+      ? { stat: stats.nodes[selected.id], dispatch: runs.data?.dispatch, loops: loopsFrom(selected.id, edges), range: RANGE_PHRASE[range], onRuns: () => openRuns({ through: selected.id }), onLoop: (took: string) => openRuns({ took }) }
       : undefined;
 
   return (

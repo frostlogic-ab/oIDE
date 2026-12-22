@@ -6,7 +6,7 @@ import { isAbsolute, join } from 'node:path';
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { CallToolRequestSchema, ListResourcesRequestSchema, ListToolsRequestSchema, ReadResourceRequestSchema } from '@modelcontextprotocol/sdk/types.js';
-import { AGENT_START_LIMITS, AgentArtifactFileInput, answeredQuestionInput, ASK_USER_QUESTION_TOOL, cleanAgentTitle, ARTIFACT_FOLDER_LIMITS, ARTIFACT_LIMITS, ArtifactKind, ArtifactPath, boardForAgent, BoardOps, CARD_IMAGE_LIMITS, cardImageMime, cardImageProblem, cardImageRefs, EVIDENCE_LIMITS, isSafeArtifactPath, loopbackPageUrl, publicPageUrl, WEB_CAPTURE_LIMITS, normalizeVerdict, PEER_MESSAGE_LIMITS, PermissionAnswer, PROPOSE_CARD_LIMITS, ProposeCardInput, RESEARCH_HANDOFF_LIMITS, RESEARCH_HANDOFF_TOOL, ResearchDocType, ResearchHandoffTo, REVIEW_LIMITS, ReviewVerdictInput, TRIAGE_CARD_NOTE_MAX, TriageCardInput, OideCommandsInput, OideInvokeInput, ORCHESTRATOR_PROMPT_TOOLS, PROMPT_OUTCOME_LINES, PromptAnswerInput, CARDS_APPROVE_MAX, CARDS_APPROVE_TOOL, CardsApproveInput, SET_PRESENTATION_TOOL, SetPresentationInput, UI_OPEN_TARGETS, UI_OPEN_TOOL, UI_SCREENS, UI_SETTINGS_ANCHORS, UI_SETTINGS_SECTIONS, UiAutopilotTab, UiLineEdge, UiOpenInput, LINE_NODES, USAGE_RANGES, VIDEO_EXPORT_FINISH_TOOL, VIDEO_EXPORT_LIMITS, VideoExportFinish, type ArtifactMeta, type ArtifactUse, type CheckResult, type PermissionRequest, type PermissionResolvedReason, PROPOSED_TRIAGE_NO_VERDICT, SAY_MAX, SAY_TOOL, SayInput, OideGuideInput, ProjectStatusInput, PlansListInput, PlanUpdateInput } from '@oide/protocol';
+import { AGENT_START_LIMITS, AgentArtifactFileInput, answeredQuestionInput, ASK_USER_QUESTION_TOOL, cleanAgentTitle, ARTIFACT_FOLDER_LIMITS, ARTIFACT_LIMITS, ArtifactKind, ArtifactPath, boardForAgent, BoardOps, resolveRoles, type BoardCardMove, type KanbanBoard, CARD_IMAGE_LIMITS, cardImageMime, cardImageProblem, cardImageRefs, EVIDENCE_LIMITS, isSafeArtifactPath, loopbackPageUrl, publicPageUrl, WEB_CAPTURE_LIMITS, normalizeVerdict, PEER_MESSAGE_LIMITS, PermissionAnswer, PROPOSE_CARD_LIMITS, ProposeCardInput, RESEARCH_HANDOFF_LIMITS, RESEARCH_HANDOFF_TOOL, ResearchDocType, ResearchHandoffTo, REVIEW_LIMITS, ReviewVerdictInput, TRIAGE_CARD_NOTE_MAX, TriageCardInput, OideCommandsInput, OideInvokeInput, ORCHESTRATOR_PROMPT_TOOLS, PROMPT_OUTCOME_LINES, PromptAnswerInput, CARDS_APPROVE_MAX, CARDS_APPROVE_TOOL, CardsApproveInput, SET_PRESENTATION_TOOL, SetPresentationInput, UI_OPEN_TARGETS, UI_OPEN_TOOL, UI_SCREENS, UI_SETTINGS_ANCHORS, UI_SETTINGS_SECTIONS, UiAutopilotTab, UiLineEdge, UiOpenInput, LINE_NODES, USAGE_RANGES, VIDEO_EXPORT_FINISH_TOOL, VIDEO_EXPORT_LIMITS, VideoExportFinish, type ArtifactMeta, type ArtifactUse, type CheckResult, type PermissionRequest, type PermissionResolvedReason, PROPOSED_TRIAGE_NO_VERDICT, SAY_MAX, SAY_TOOL, SayInput, OideGuideInput, ProjectStatusInput, PlansListInput, PlanUpdateInput } from '@oide/protocol';
 import { z } from 'zod';
 import { AGENT_SECRET_ENV, LAUNCHER_FILE, LAUNCHER_SOURCE, expandKnownPlaceholders, expandPlaceholders, placeholders } from './launcher.js';
 import { artifactChangedMessage, ArtifactWriteConflict } from './conflict.js';
@@ -253,6 +253,11 @@ const FILE_SCHEMA = {
   required: ['path'],
 } as const;
 
+/** `board_update`'s description on approvals (ADR 0037): for every agent, and for the orchestrator, which has `cards_approve`. */
+const BOARD_APPROVAL_LINE =
+  "Column roles are set only by the user. A card in the queue column is not approved by you moving it there: only the user approves cards, and a card you move out of the queue, or whose title, body, blockedBy or designs you change, needs the user's approval again.";
+const ORCHESTRATOR_BOARD_APPROVAL_LINE = `Column roles are set only by the user. Moving or adding a card into the queue column approves nothing: ${CARDS_APPROVE_TOOL} does, for the cards the person asked you to approve (it moves them into the queue itself). A card you move out of the queue, or whose title, body, blockedBy or designs you change, needs approval again.`;
+
 const TOOLS = {
   permission_prompt: {
     name: 'permission_prompt',
@@ -448,7 +453,7 @@ const TOOLS = {
       'Cards: {op:"add_card", title, column?, index?, props?, body?, designs?} (returns its cardId); {op:"update_card", cardId, title?, body?, props?, blockedBy?, designs?}; {op:"move_card", cardId, column, index?} (index 0 = top); {op:"delete_card", cardId}; {op:"add_comment", cardId, text}; {op:"delete_comment", cardId, commentId} (your own).',
       'blockedBy is the whole list of card ids this card waits for (at most 20; [] clears it): a card is blocked while one of them is outside the done columns. A card cannot wait for itself, ids must be cards on this board, and loops (A waits for B, B waits for A) are refused. To lay out a chain, add the cards first, then set blockedBy with the ids add_card returned.',
       'Designs: {op:"link_artifact", cardId, artifactId} links a design or whiteboard artifact to the card (at most 10; the agent that builds the card gets it as context); {op:"unlink_artifact", cardId, artifactId}. designs on add_card / update_card is the whole list ([] clears it). Only a design or whiteboard of this project (or of no project) can be linked: find ids with artifacts_list.',
-      "Column roles are set only by the user. A card in the queue column is not approved by you moving it there: only the user approves cards, and a card you move out of the queue, or whose title, body, blockedBy or designs you change, needs the user's approval again.",
+      BOARD_APPROVAL_LINE,
       'props is an object of property name to value: select = an option name (a new name adds the option), multi_select = a list of option names, text/url = a string, number, date = "YYYY-MM-DD", checkbox = true/false, null clears it. body is Markdown.',
       'Columns: {op:"add_column", name, color?, index?}; {op:"update_column", column, name?, color?}; {op:"move_column", column, index}; {op:"delete_column", column, moveCardsTo?}.',
       'Properties: {op:"add_property", name, type: select|multi_select|text|number|date|checkbox|url, options?: [{name, color?}], showOnCard?}; {op:"update_property", property, name?, type?, showOnCard?} (a new type converts the values that fit); {op:"move_property", property, index}; {op:"delete_property", property}; {op:"add_option", property, name, color?}; {op:"update_option", property, option, name?, color?}; {op:"delete_option", property, option}.',
@@ -731,6 +736,9 @@ const TOOLS = {
   },
 } as const;
 
+/** `board_update` as the orchestrator sees it, where it has `cards_approve`. */
+const ORCHESTRATOR_BOARD_UPDATE = { ...TOOLS.board_update, description: TOOLS.board_update.description.replace(BOARD_APPROVAL_LINE, ORCHESTRATOR_BOARD_APPROVAL_LINE) };
+
 /** `submit_for_review` where oIDE cannot capture pages (web mode, ADR 0041): no `evidence` property. */
 const SUBMIT_WITHOUT_EVIDENCE = (() => {
   const { evidence: _evidence, ...properties } = TOOLS.submit_for_review.inputSchema.properties;
@@ -868,6 +876,20 @@ const AGENTS_UNAVAILABLE = 'Starting agents is not available to you: it is off i
 
 type ToolResult = { content: Array<{ type: 'text'; text: string } | { type: 'image'; data: string; mimeType: string }>; isError?: boolean };
 const text = (t: string, isError = false): ToolResult => ({ content: [{ type: 'text', text: t }], ...(isError ? { isError: true } : {}) });
+
+/** How many cards a batch put into the queue column and left there (a reorder inside the queue is no move). */
+function enteredQueue(board: KanbanBoard, moves: readonly BoardCardMove[]): number {
+  const queue = resolveRoles(board).queue;
+  if (!queue) return 0;
+  const entered = new Set(moves.filter((m) => m.to === queue).map((m) => m.cardId));
+  return board.cards.filter((c) => c.column === queue && entered.has(c.id)).length;
+}
+
+/** `board_update`'s `note` when cards entered the queue: a batch approves nothing (ADR 0037), and here is who does. */
+function queuedNote(cards: number, approves: boolean): string {
+  const what = cards === 1 ? 'The card you put into the queue is not approved' : `The ${cards} cards you put into the queue are not approved`;
+  return approves ? `${what}: a move approves nothing. If the person asked you to approve ${cards === 1 ? 'it' : 'them'}, call ${CARDS_APPROVE_TOOL}.` : `${what}: a person has to approve ${cards === 1 ? 'it' : 'them'} in oIDE.`;
+}
 
 export class OideMcpServer {
   private http?: HttpServer;
@@ -1201,7 +1223,7 @@ export class OideMcpServer {
             this.opts.capture ? TOOLS.submit_for_review : SUBMIT_WITHOUT_EVIDENCE,
             TOOLS.set_title,
             ...(backend ? [TOOLS.artifacts_list, TOOLS.artifacts_read, TOOLS.artifacts_write, TOOLS.artifacts_create] : []),
-            ...(backend?.readBoard && backend.updateBoard ? [TOOLS.board_read, TOOLS.board_update] : []),
+            ...(backend?.readBoard && backend.updateBoard ? [TOOLS.board_read, this.approvesCards(agent) ? ORCHESTRATOR_BOARD_UPDATE : TOOLS.board_update] : []),
             // Only for an agent started for a board card (kanban-boards.md › Found on the way).
             ...(this.proposalCard(agent) ? [TOOLS.propose_card] : []),
             // Only for a board's triage agent (ADR 0057): main decides.
@@ -1217,7 +1239,7 @@ export class OideMcpServer {
             // Voice approvals (ADR 0059): the orchestrator answers the other agents' prompts through a countdown.
             ...(this.promptsFor(agent) ? [TOOLS.prompts_list, TOOLS.prompt_answer] : []),
             // Approving cards for the person (ADR 0037 amendment 2026-12-22): main checks the turn and runs the countdown.
-            ...(this.opts.orchestrator?.approveCards && this.isOrchestrator(agent) ? [TOOLS.cards_approve] : []),
+            ...(this.approvesCards(agent) ? [TOOLS.cards_approve] : []),
             // Voice out (ADR 0061): the orchestrator speaks a short line mid-turn.
             ...(this.opts.orchestrator?.say && this.isOrchestrator(agent) ? [TOOLS.say] : []),
             // Desktop only (ADR 0041): web mode has no capture backend, so the tool is not offered.
@@ -1525,7 +1547,13 @@ export class OideMcpServer {
     if (r.data.ops.some((o) => o.op === 'set_roles')) return text('Only the user sets column roles (Board settings > Columns). Leave set_roles out and send the other operations again.', true);
     const out = await backend.updateBoard!(ctx, r.data.id, r.data.ops, toolUseId ? { toolUseId } : {});
     this.logUse(agent, r.data.id, 'write');
-    return text(JSON.stringify({ ok: true, id: out.meta.id, version: out.meta.version, results: out.results }));
+    const queued = enteredQueue(out.board, out.moves);
+    return text(JSON.stringify({ ok: true, id: out.meta.id, version: out.meta.version, results: out.results, ...(queued ? { note: queuedNote(queued, this.approvesCards(agent)) } : {}) }));
+  }
+
+  /** `cards_approve` is for this agent: the orchestrator, when main can approve. */
+  private approvesCards(agent: AgentEntry): boolean {
+    return !!this.opts.orchestrator?.approveCards && this.isOrchestrator(agent);
   }
 
   /**
