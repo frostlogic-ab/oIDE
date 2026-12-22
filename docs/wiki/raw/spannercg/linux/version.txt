@@ -1,0 +1,78 @@
+spannercg: 0.1.19 (npm @google-cloud/spannercg)
+node: v24.22.3
+os: Debian 12 container (node:24-bookworm, linux/amd64) on Docker Desktop for Windows
+date: 2026-12-22
+cwd: <work>/empty
+env set for this run: {}
+stdin: not a terminal
+$ spannercg --version
+exit code: 0
+
+--- stdout
+0.1.19
+
+--- stderr
+
+--- files written (+ new, ~ changed, - removed)
++ <home>/AppData\Local\Temp/node-compile-cache/v24.22.3-x64-222ce69d-0/03c343a4 (8676 bytes 575432bb)
++ <home>/AppData\Local\Temp/node-compile-cache/v24.22.3-x64-222ce69d-0/0b3e2cd8 (1388 bytes 27f4ce3d)
++ <home>/AppData\Local\Temp/node-compile-cache/v24.22.3-x64-222ce69d-0/155a91d0 (3588 bytes 18479d77)
++ <home>/AppData\Local\Temp/node-compile-cache/v24.22.3-x64-222ce69d-0/1e0363f8 (2572 bytes 1ebb54db)
++ <home>/AppData\Local\Temp/node-compile-cache/v24.22.3-x64-222ce69d-0/1e08cc9d (1692 bytes 6e3836fa)
++ <home>/AppData\Local\Temp/node-compile-cache/v24.22.3-x64-222ce69d-0/1e78770f (3356 bytes 8044d9e4)
++ <home>/AppData\Local\Temp/node-compile-cache/v24.22.3-x64-222ce69d-0/218bc1a2 (5884 bytes fc1f1e88)
++ <home>/AppData\Local\Temp/node-compile-cache/v24.22.3-x64-222ce69d-0/3233a14f (9948 bytes bde1b59f)
++ <home>/AppData\Local\Temp/node-compile-cache/v24.22.3-x64-222ce69d-0/35e2b6c5 (4892 bytes 584c6a0a)
++ <home>/AppData\Local\Temp/node-compile-cache/v24.22.3-x64-222ce69d-0/3d4d4289 (3804 bytes 5090a686)
++ <home>/AppData\Local\Temp/node-compile-cache/v24.22.3-x64-222ce69d-0/41fe0616 (4244 bytes dad48384)
++ <home>/AppData\Local\Temp/node-compile-cache/v24.22.3-x64-222ce69d-0/48f29d78 (3564 bytes 84c94112)
++ <home>/AppData\Local\Temp/node-compile-cache/v24.22.3-x64-222ce69d-0/57619cfd (13524 bytes 5dc143a9)
++ <home>/AppData\Local\Temp/node-compile-cache/v24.22.3-x64-222ce69d-0/65ec528e (5324 bytes 5ff45031)
++ <home>/AppData\Local\Temp/node-compile-cache/v24.22.3-x64-222ce69d-0/7f56eafc (988 bytes f8c50d07)
++ <home>/AppData\Local\Temp/node-compile-cache/v24.22.3-x64-222ce69d-0/809934f4 (5548 bytes d2cc5fb8)
++ <home>/AppData\Local\Temp/node-compile-cache/v24.22.3-x64-222ce69d-0/8355a8de (1564 bytes f0b480ab)
++ <home>/AppData\Local\Temp/node-compile-cache/v24.22.3-x64-222ce69d-0/90d5b877 (1756 bytes ea5e9003)
++ <home>/AppData\Local\Temp/node-compile-cache/v24.22.3-x64-222ce69d-0/9576ccc6 (956 bytes dbb1d3c0)
++ <home>/AppData\Local\Temp/node-compile-cache/v24.22.3-x64-222ce69d-0/9c46c5f3 (972 bytes bfaf7cf7)
++ <home>/AppData\Local\Temp/node-compile-cache/v24.22.3-x64-222ce69d-0/a24c4f02 (988 bytes 9790ec1a)
++ <home>/AppData\Local\Temp/node-compile-cache/v24.22.3-x64-222ce69d-0/a313deca (1996 bytes 8573996e)
++ <home>/AppData\Local\Temp/node-compile-cache/v24.22.3-x64-222ce69d-0/c6d18e1d (4020 bytes f83295b0)
++ <home>/AppData\Local\Temp/node-compile-cache/v24.22.3-x64-222ce69d-0/c7edd27b (1980 bytes 06491741)
++ <home>/AppData\Local\Temp/node-compile-cache/v24.22.3-x64-222ce69d-0/cc3b78c6 (33908 bytes ab1c9ea9)
++ <home>/AppData\Local\Temp/node-compile-cache/v24.22.3-x64-222ce69d-0/d7ef4146 (5956 bytes ddde5af5)
++ <home>/AppData\Local\Temp/node-compile-cache/v24.22.3-x64-222ce69d-0/e4384b70 (15684 bytes e6c96c6f)
++ <home>/AppData\Local\Temp/node-compile-cache/v24.22.3-x64-222ce69d-0/e9ea426d (5428 bytes 68058254)
++ <home>/AppData\Local\Temp/node-compile-cache/v24.22.3-x64-222ce69d-0/f0ae6aa8 (1316 bytes 11ae60d0)
++ <home>/AppData\Local\Temp/node-compile-cache/v24.22.3-x64-222ce69d-0/f4f6b39a (3100 bytes bd37d265)
++ <home>/AppData\Local\Temp/node-compile-cache/v24.22.3-x64-222ce69d-0/fd42324e (3724 bytes ed484989)
++ <home>/AppData\Local\Temp/node-compile-cache/v24.22.3-x64-964aae3f-0/03c343a4 (8676 bytes 94ba1fe3)
++ <home>/AppData\Local\Temp/node-compile-cache/v24.22.3-x64-964aae3f-0/0b3e2cd8 (1388 bytes fdfaf9e8)
++ <home>/AppData\Local\Temp/node-compile-cache/v24.22.3-x64-964aae3f-0/155a91d0 (3588 bytes 8ecc796f)
++ <home>/AppData\Local\Temp/node-compile-cache/v24.22.3-x64-964aae3f-0/1e0363f8 (2572 bytes 586d7ac7)
++ <home>/AppData\Local\Temp/node-compile-cache/v24.22.3-x64-964aae3f-0/1e08cc9d (1692 bytes 157e0dde)
++ <home>/AppData\Local\Temp/node-compile-cache/v24.22.3-x64-964aae3f-0/1e78770f (3356 bytes ccaa4ae6)
++ <home>/AppData\Local\Temp/node-compile-cache/v24.22.3-x64-964aae3f-0/218bc1a2 (5884 bytes 88d1c35e)
++ <home>/AppData\Local\Temp/node-compile-cache/v24.22.3-x64-964aae3f-0/3233a14f (9948 bytes 57f3acec)
++ <home>/AppData\Local\Temp/node-compile-cache/v24.22.3-x64-964aae3f-0/35e2b6c5 (4892 bytes 3f75d4a9)
++ <home>/AppData\Local\Temp/node-compile-cache/v24.22.3-x64-964aae3f-0/3d4d4289 (3804 bytes 8e78ed63)
++ <home>/AppData\Local\Temp/node-compile-cache/v24.22.3-x64-964aae3f-0/41fe0616 (4244 bytes 5b42d92c)
++ <home>/AppData\Local\Temp/node-compile-cache/v24.22.3-x64-964aae3f-0/48f29d78 (3564 bytes ea48a77d)
++ <home>/AppData\Local\Temp/node-compile-cache/v24.22.3-x64-964aae3f-0/57619cfd (13524 bytes d3c9ecfc)
++ <home>/AppData\Local\Temp/node-compile-cache/v24.22.3-x64-964aae3f-0/65ec528e (5324 bytes 4f84eae5)
++ <home>/AppData\Local\Temp/node-compile-cache/v24.22.3-x64-964aae3f-0/7f56eafc (988 bytes d875a289)
++ <home>/AppData\Local\Temp/node-compile-cache/v24.22.3-x64-964aae3f-0/809934f4 (5548 bytes 591ac850)
++ <home>/AppData\Local\Temp/node-compile-cache/v24.22.3-x64-964aae3f-0/8355a8de (1564 bytes b79ae016)
++ <home>/AppData\Local\Temp/node-compile-cache/v24.22.3-x64-964aae3f-0/90d5b877 (1756 bytes 5f7dadc8)
++ <home>/AppData\Local\Temp/node-compile-cache/v24.22.3-x64-964aae3f-0/9576ccc6 (956 bytes b44d8ac4)
++ <home>/AppData\Local\Temp/node-compile-cache/v24.22.3-x64-964aae3f-0/9c46c5f3 (972 bytes a6d95d08)
++ <home>/AppData\Local\Temp/node-compile-cache/v24.22.3-x64-964aae3f-0/a24c4f02 (988 bytes 26a1872e)
++ <home>/AppData\Local\Temp/node-compile-cache/v24.22.3-x64-964aae3f-0/a313deca (1996 bytes 45be4bf1)
++ <home>/AppData\Local\Temp/node-compile-cache/v24.22.3-x64-964aae3f-0/c6d18e1d (4020 bytes d9c9048c)
++ <home>/AppData\Local\Temp/node-compile-cache/v24.22.3-x64-964aae3f-0/c7edd27b (1980 bytes ca9f32b9)
++ <home>/AppData\Local\Temp/node-compile-cache/v24.22.3-x64-964aae3f-0/cc3b78c6 (33916 bytes d10595bb)
++ <home>/AppData\Local\Temp/node-compile-cache/v24.22.3-x64-964aae3f-0/d7ef4146 (5956 bytes 00bbedc2)
++ <home>/AppData\Local\Temp/node-compile-cache/v24.22.3-x64-964aae3f-0/e4384b70 (15684 bytes 5e3f893d)
++ <home>/AppData\Local\Temp/node-compile-cache/v24.22.3-x64-964aae3f-0/e9ea426d (5428 bytes 74428b51)
++ <home>/AppData\Local\Temp/node-compile-cache/v24.22.3-x64-964aae3f-0/f0ae6aa8 (1316 bytes e2422171)
++ <home>/AppData\Local\Temp/node-compile-cache/v24.22.3-x64-964aae3f-0/f4f6b39a (3100 bytes b694ef35)
++ <home>/AppData\Local\Temp/node-compile-cache/v24.22.3-x64-964aae3f-0/fd42324e (3724 bytes f402ebe9)

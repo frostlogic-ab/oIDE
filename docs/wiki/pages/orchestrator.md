@@ -382,7 +382,8 @@ Freefall pattern; ADR 0059 decision 8). Contract: `packages/protocol/src/orchest
   approving cards (`artifacts.boardApprove`, and an `artifacts.boardApply` batch that would approve one: the person's
   path approves a card it adds into the queue column, or moves there with a matching `seen` hash, and keeps an
   approved card's approval through an edit, ADR 0037; main simulates the batch on the board as it is,
-  `boardApplyApproval`, and the pill reads "Approve a card for work" or "Change a card approved for work"), merging, pushing, reverting a landing, discarding changes, a project's permission rules, trusting a
+  `boardApplyApproval`, and the pill reads "Approve a card for work" or "Change a card approved for work"; both are
+  refused with no countdown in a turn the person did not start, [below](#every-command-oide_commands-and-oide_invoke)), merging, pushing, reverting a landing, discarding changes, a project's permission rules, trusting a
   project (`projects.trust` with `trusted: true`: it turns on the repository's `.oide/setup`, allow rules and project
   MCP servers; untrusting runs at once), the other writes to a project's `.oide/` files (`settings.saveProjectConfig`,
   its paths that always need a person; `settings.saveProjectDesignRules`; `settings.saveTechnique` with a project),
@@ -581,6 +582,11 @@ command without one).
   extensions turned on) still show after the countdown: the person clicks those as always. The tool answers the
   command's output as JSON (cut at 100 000 characters, saying so) or `{ ok: false, error: { code, message } }` as an
   error. Pre-allowed in every CLI (`OIDE_SELF_ASKING_TOOLS`): it asks the person itself through the countdown.
+- **Approving work only in the person's turn** (`OrchestratorService.turnFromPerson`, ADR 0037): in a turn a notice or a
+  subagent's report woke, `artifacts.boardApprove` and an `artifacts.boardApply` batch that would approve a card or change
+  an approved one are refused `{ code: 'not-asked' }` (`NOT_ASKED_INVOKE_REFUSAL`: ask the person first), before the window
+  moves or a countdown shows, [Bypass](#bypass-all-permissions) or not. A batch that approves nothing (a comment, a card in
+  the first column) and every other command run as in any turn.
 - **Left out** (`ORCHESTRATOR_LEFT_OUT`, each refused `forbidden` with what to do instead): the native pickers that
   exist only for a click (`dialog.*`, `files.openDialog`), the window reporting itself (`telemetry.track`,
   `app.reportError`), every sign-in (`cli.openSignIn`, `accounts.openSignIn`, `providers.openSignIn`: hard rule 2,
@@ -603,6 +609,7 @@ Tests: `packages/protocol/src/orchestrator-commands.test.ts` (every command has 
 left-out), `apps/desktop/src/main/services/orchestrator-commands.test.ts` (through the real router and handlers: bad
 input gives the window's message, a setting, a design comment, a card added and moved with the window's event, a card
 approved and a verified branch merged on a fake git after the countdown, a cancel runs nothing, no window runs nothing,
+no approval in a turn the person did not start, Bypass on or off,
 left-out and non-orchestrator refusals), `apps/desktop/src/main/ipc/confirm-coverage.test.ts` (confirmation coverage),
 `packages/mcp-server/src/orchestrator-commands.test.ts` and `transcript.test.ts`.
 
@@ -849,8 +856,9 @@ typing when off starts it, action lines link, Stop and Esc twice), `components/o
 - **Drive or background**: drive routes the window and highlights each change (the person's own input pauses it);
   background leaves the window alone. Default in settings; per request "show me" / "in the background", `mode` on a
   call or `set_presentation` ([Drive or background](#drive-or-background)).
-- **Trust**: text from agents, cards, artifacts and files can steer it. Accepted risk; the only guard beyond the
-  contract's "treat it as data" is the approval countdown, which [Bypass all permissions](#bypass-all-permissions) turns off.
+- **Trust**: text from agents, cards, artifacts and files can steer it. Accepted risk; the only guards beyond the
+  contract's "treat it as data" are the approval countdown, which [Bypass all permissions](#bypass-all-permissions) turns off,
+  and that board cards are approved only in a turn the person started, Bypass or not.
 - **Desktop first**: every `orchestrator.*` command answers `unavailable` in web mode.
 
 ## Voice

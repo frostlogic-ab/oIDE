@@ -1,6 +1,6 @@
 import { fork as cpFork } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import type { AgentInfo, ArtifactContent, SettingValue } from '@oide/extension-api';
+import type { AgentInfo, ArtifactContent, ConfirmOptions, SettingValue } from '@oide/extension-api';
 import type { MaybePromise } from './interfaces.js';
 import type { HostToMain, MainToHost } from './rpc.js';
 
@@ -97,6 +97,10 @@ export interface HostServices {
   clearStatus(ext: string, projectId?: string): MaybePromise<void>;
   /** Whether `ext` may see events of agents in `projectId`. */
   canSeeProject(ext: string, projectId: string): MaybePromise<boolean>;
+  /** Ask the person, one dialog per extension at a time. `signal` aborts when the host code stops; its answer is then dropped. */
+  confirm(ext: string, options: ConfirmOptions, signal: AbortSignal): MaybePromise<boolean>;
+  /** Open a page in the system browser; refuses anything but https. */
+  openExternal(ext: string, url: string): MaybePromise<void>;
   log(ext: string, level: 'debug' | 'info' | 'warn' | 'error', message: string): void;
 }
 
@@ -144,6 +148,40 @@ export interface HostClientOptions {
   backoff?: BackoffOptions;
   /** Activation and command timeout (default 15 s). */
   timeoutMs?: number;
+  /** Command timeout alone; defaults to `timeoutMs`. */
+  commandTimeoutMs?: number;
+}
+
+/** A command's timeout. It stands still while a dialog of its extension is open. */
+class CallClock {
+  private timer: NodeJS.Timeout | undefined;
+  private since = 0;
+
+  constructor(
+    private left: number,
+    private readonly onTimeout: () => void,
+  ) {
+    this.run();
+  }
+
+  run(): void {
+    if (this.timer) return;
+    this.since = performance.now();
+    this.timer = setTimeout(this.onTimeout, Math.max(0, this.left));
+  }
+
+  pause(): void {
+    if (!this.timer) return;
+    clearTimeout(this.timer);
+    this.timer = undefined;
+    this.left -= performance.now() - this.since;
+  }
+}
+
+/** The questions one run of the host code asked: how many are open or waiting, and whether that run ended. */
+interface Asking {
+  open: number;
+  readonly ended: AbortController;
 }
 
 interface Runner {
@@ -154,7 +192,8 @@ interface Runner {
   commands: Set<string>;
   subscribed: boolean;
   ready: Promise<void> | null;
-  pending: Map<number, { resolve: (v: unknown) => void; reject: (e: Error) => void; timer: NodeJS.Timeout }>;
+  pending: Map<number, { resolve: (v: unknown) => void; reject: (e: Error) => void; clock: CallClock }>;
+  asking: Asking;
   crashes: number[];
   stopping: boolean;
   restartTimer: NodeJS.Timeout | null;
@@ -180,10 +219,12 @@ export class ExtensionHostClient {
   private stateListeners = new Set<(s: HostStateChange) => void>();
   private nextReq = 1;
   private readonly timeoutMs: number;
+  private readonly commandTimeoutMs: number;
   private readonly backoff: Required<BackoffOptions>;
 
   constructor(private readonly opts: HostClientOptions) {
     this.timeoutMs = opts.timeoutMs ?? 15_000;
+    this.commandTimeoutMs = opts.commandTimeoutMs ?? this.timeoutMs;
     this.backoff = { initialMs: 500, maxMs: 30_000, maxRestarts: 5, windowMs: 120_000, ...opts.backoff };
   }
 
@@ -287,7 +328,7 @@ export class ExtensionHostClient {
   }
 
   private newRunner(ext: HostExtension): Runner {
-    return { ext, child: null, state: 'stopped', activatedBy: null, commands: new Set(), subscribed: false, ready: null, pending: new Map(), crashes: [], stopping: false, restartTimer: null, restartWaiters: null, generation: 0 };
+    return { ext, child: null, state: 'stopped', activatedBy: null, commands: new Set(), subscribed: false, ready: null, pending: new Map(), asking: { open: 0, ended: new AbortController() }, crashes: [], stopping: false, restartTimer: null, restartWaiters: null, generation: 0 };
   }
 
   /** Deploy targets are not commands: only `runDeployTarget` (Review, with a checked agent) runs them. */
@@ -334,6 +375,7 @@ export class ExtensionHostClient {
     r.stopping = false;
     r.commands = new Set();
     r.subscribed = false;
+    r.asking = { open: 0, ended: new AbortController() };
     const gen = ++r.generation;
     if (r.state !== 'reloading') this.setState(r, 'starting');
     const ready = new Promise<void>((resolve, reject) => {
@@ -378,8 +420,9 @@ export class ExtensionHostClient {
       child.onExit((code) => {
         if (gen !== r.generation) return;
         r.child = null;
+        r.asking.ended.abort();
         for (const [, p] of r.pending) {
-          clearTimeout(p.timer);
+          p.clock.pause();
           p.reject(new Error(`${r.ext.name} host exited`));
         }
         r.pending.clear();
@@ -433,6 +476,7 @@ export class ExtensionHostClient {
       return;
     }
     r.stopping = true;
+    r.asking.ended.abort();
     await new Promise<void>((resolve) => {
       const t = setTimeout(() => {
         child.kill();
@@ -453,13 +497,30 @@ export class ExtensionHostClient {
     if (!child) return Promise.reject(new Error(`${r.ext.name} is not running`));
     const reqId = this.nextReq++;
     return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => {
+      const clock = new CallClock(this.commandTimeoutMs, () => {
         r.pending.delete(reqId);
         reject(new Error(`${what} timed out`));
-      }, this.timeoutMs);
-      r.pending.set(reqId, { resolve, reject, timer });
+      });
+      if (r.asking.open) clock.pause();
+      r.pending.set(reqId, { resolve, reject, clock });
       child.postMessage({ ...msg, reqId });
     });
+  }
+
+  /** `ctx.ui.confirm`: the clocks of the extension's commands stand still until its last question is answered. */
+  private async confirm(r: Runner, options: ConfirmOptions): Promise<boolean> {
+    const { asking } = r;
+    const { signal } = asking.ended;
+    const stopped = () => new Error(`${r.ext.name} host stopped`);
+    if (signal.aborted) throw stopped();
+    if (++asking.open === 1) for (const p of r.pending.values()) p.clock.pause();
+    try {
+      const ok = await this.opts.services.confirm(r.ext.name, options, signal);
+      if (signal.aborted) throw stopped();
+      return ok === true;
+    } finally {
+      if (--asking.open === 0 && r.asking === asking) for (const p of r.pending.values()) p.clock.run();
+    }
   }
 
   private onMessage(r: Runner, child: HostChild, msg: HostToMain): void {
@@ -476,7 +537,7 @@ export class ExtensionHostClient {
         const p = r.pending.get(msg.reqId);
         if (!p) break;
         r.pending.delete(msg.reqId);
-        clearTimeout(p.timer);
+        p.clock.pause();
         if (msg.ok) p.resolve(msg.value);
         else p.reject(new Error(msg.error));
         break;
@@ -535,6 +596,15 @@ export class ExtensionHostClient {
                 return s.setProjectState(name, str(0), str(1));
               case 'artifacts.read':
                 return s.readArtifact(name, str(0));
+              case 'ui.confirm': {
+                const o = obj(0);
+                const [title, message, confirmLabel, detail] = ['title', 'message', 'confirmLabel', 'detail'].map((k) => optStr(o, k));
+                if (title === undefined || message === undefined || confirmLabel === undefined) throw new Error('confirm needs title, message and confirmLabel');
+                if (o.detail !== undefined && detail === undefined) throw new Error('confirm: detail must be a string');
+                return this.confirm(r, { title, message, confirmLabel, ...(detail !== undefined ? { detail } : {}), danger: o.danger === true });
+              }
+              case 'ui.openExternal':
+                return s.openExternal(name, str(0));
               case 'status.set':
                 return s.setStatus(name, p[0]);
               case 'status.clear':

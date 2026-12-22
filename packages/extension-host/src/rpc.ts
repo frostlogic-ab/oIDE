@@ -24,6 +24,8 @@ export type HostRequestMethod =
   | 'panels.postMessage'
   | 'menus.setProjectState'
   | 'artifacts.read'
+  | 'ui.confirm'
+  | 'ui.openExternal'
   | 'status.set'
   | 'status.clear';
 

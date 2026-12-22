@@ -1,0 +1,41 @@
+spannercg: 0.1.19 (npm @google-cloud/spannercg)
+node: v24.22.3
+os: Debian 12 container (node:24-bookworm, linux/amd64) on Docker Desktop for Windows
+date: 2026-12-22
+cwd: <work>/repos/lx-remote
+env set for this run: {"SPANNERCG_REGISTRY_REPO_ID":"acme/lx-remote"}
+stdin: not a terminal
+$ spannercg index
+exit code: 0
+
+--- stdout
+ℹ Backend: omni @ localhost:15000 · repo "acme/lx-remote"   (machine config from setup)
+ℹ Corpus: no excludes configured
+ℹ Initialized .spannercg/ in <work>/repos/lx-remote
+┌  Building codebase knowledge
+│
+Scanning files...
+Parsing code... 4/4
+Connecting symbol references... 19/19
+Linking indirect calls... 40/40
+│
+◆  Indexed 4 files
+│
+●  17 symbols, 29 relationships in <time>
+│
+◆  Remote codebase knowledge: updated 4 files (0 unchanged) in <time>
+│
+◆  Symbol catalog: recorded 4 files (0 unchanged) in <time>
+│
+└  Done
+
+
+--- stderr
+
+--- files written (+ new, ~ changed, - removed)
++ <home>/AppData\Local\Temp/node-compile-cache/v24.22.3-x64-222ce69d-0/5f11617c (1196 bytes baa489c1)
++ <home>/AppData\Local\Temp/node-compile-cache/v24.22.3-x64-222ce69d-0/638906f5 (5588 bytes e48d9b07)
++ <home>/AppData\Local\Temp/node-compile-cache/v24.22.3-x64-222ce69d-0/66f91992 (2980 bytes 384395fb)
++ <home>/AppData\Local\Temp/node-compile-cache/v24.22.3-x64-222ce69d-0/d37bbd5c (1180 bytes cb345143)
++ <work>/repos/lx-remote/.spannercg/.gitignore (229 bytes 3b53f6ca)
++ <work>/repos/lx-remote/.spannercg/spannercg.db (180224 bytes 8166268d)

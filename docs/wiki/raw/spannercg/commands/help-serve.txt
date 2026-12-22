@@ -1,0 +1,27 @@
+spannercg: 0.1.19 (npm @google-cloud/spannercg)
+node: v24.11.1
+os: Windows 11 Enterprise 10.0.26300 x64
+date: 2026-12-22
+cwd: <work>\empty
+env set for this run: {}
+stdin: not a terminal
+$ spannercg serve --help
+exit code: 0
+
+--- stdout
+Usage: spannercg serve [options]
+
+Start SpannerCG as an MCP server for AI assistants
+
+Options:
+  -p, --path <path>  Project path (optional for MCP mode, uses rootUri from
+                     client)
+  --mcp              Run as MCP server (stdio transport)
+  --no-watch         Disable the file watcher (no auto-sync; useful on slow
+                     filesystems like WSL2 /mnt drives)
+  -h, --help         display help for command
+
+--- stderr
+
+--- files written (+ new, ~ changed, - removed)
+(none)

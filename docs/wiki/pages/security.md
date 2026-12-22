@@ -473,7 +473,8 @@ everything in `board.json` is untrusted text).
   [orchestrator](orchestrator.md#approving-cards-cards_approve)), for the orchestrator only and checked again on the call.
   Main refuses it in a turn the person's words did not start, so an agent's notice cannot steer it into approving, also
   with Bypass all permissions on; it approves only cards that hash as they did at the version the orchestrator read,
-  before and after a countdown that names them.
+  before and after a countdown that names them. `oide_invoke` refuses both commands in such a turn too, when they would
+  approve a card or change an approved one ([orchestrator](orchestrator.md#every-command-oide_commands-and-oide_invoke)).
   Risk accepted: the pill shows titles, not descriptions, and in the person's own turn Bypass skips the countdown.
 - Accepted risk (ADR 0037): roles are in the file, so an agent can move the queue through git; no
   approval survives that, and a new one still needs the user.
@@ -844,6 +845,14 @@ on, text from agents, cards and files that steers the orchestrator meets no coun
   visible escapes, so a value cannot add, hide or reorder text; only display names are shortened
   (from the middle). The custom model confirmation shows the endpoint origin in full on its own
   line (SEC-31). The trust dialog escapes the folder name and path the same way (SEC-38).
+- An extension's own question (`ctx.ui.confirm`, `services/extension-dialogs.ts`) is such a native confirmation, so
+  neither the window nor an agent can answer it. The extension writes the text, so the title and message start with its
+  display name, and the first line of the detail gives its package name ("Asked by the extension …, not by oIDE."),
+  which no other installed extension can have. Fields over their limit are refused, not cut, as is a yes button
+  labelled "Cancel". One dialog per extension at a time; no dialog, or host code that stopped, means no.
+  The question protects the person from surprises, not from a hostile extension, which has full Node anyway (SEC-14).
+- `ctx.ui.openExternal` opens any `https:` URL without credentials, with no "Open link?" question: host code could start
+  a browser itself. In web mode only allow-listed sites open.
 
 ## Custom model test ("Test connection")
 

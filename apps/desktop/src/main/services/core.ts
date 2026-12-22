@@ -1032,6 +1032,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
         const a = late.agents?.supervisor.get(agentId);
         return !!a && !a.archived && late.agents?.supervisor.spec(agentId)?.kind === 'orchestrator';
       },
+      turnFromPerson: () => orchestratorLate.current?.turnFromPerson() === true,
       dispatch: (request) => (ctx.invoke ? ctx.invoke(request) : Promise.resolve({ ok: false as const, error: { code: 'unavailable', message: 'oIDE is still starting. Try again in a moment.' } })),
       bypass: () => settings.get().orchestrator.bypassApprovals,
       confirm: (label, signal) => confirmations.confirm({ for: 'command', label, ...(signal ? { signal } : {}) }),

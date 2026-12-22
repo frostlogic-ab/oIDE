@@ -1,4 +1,4 @@
-import type { AgentInfo, ArtifactContent, SettingValue } from '@oide/extension-api';
+import type { AgentInfo, ArtifactContent, ConfirmOptions, SettingValue } from '@oide/extension-api';
 import { ProjectStateName, type InstalledExtension } from '@oide/protocol';
 import type { HostServices } from './host-client.js';
 import type { MaybePromise, SecretStore, SettingsStore } from './interfaces.js';
@@ -18,6 +18,8 @@ export interface HostServicesDeps {
   setProjectState(ext: string, projectId: string, state: string): MaybePromise<void>;
   /** `projectId` is the artifact's project, if any; it is checked here and not passed on. */
   readArtifact(id: string): MaybePromise<ArtifactContent & { projectId?: string | undefined }>;
+  confirm(ext: string, options: ConfirmOptions, signal: AbortSignal): MaybePromise<boolean>;
+  openExternal(url: string): MaybePromise<void>;
   setStatus(ext: string, status: unknown): MaybePromise<void>;
   clearStatus(ext: string, projectId?: string): MaybePromise<void>;
   log(ext: string, level: 'debug' | 'info' | 'warn' | 'error', message: string): void;
@@ -101,6 +103,8 @@ export function createHostServices(d: HostServicesDeps): HostServices {
     setStatus: (name, status) => d.setStatus(name, status),
     clearStatus: (name, projectId) => d.clearStatus(name, projectId),
     canSeeProject: (name, projectId) => d.isEnabledFor(ext(name), projectId),
+    confirm: (name, options, signal) => d.confirm(name, options, signal),
+    openExternal: (_name, url) => d.openExternal(url),
     log: d.log,
   };
 }
