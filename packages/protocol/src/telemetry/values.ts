@@ -240,6 +240,9 @@ export const MarketplaceExtensionId = z
   .string()
   .regex(/^(?:@[a-z0-9][a-z0-9._-]{0,50}\/)?[a-z0-9][a-z0-9._-]{0,80}$/);
 
+/** The extensions that ship with oIDE (`extensions/`), for events that may name only those. */
+export const BuiltinExtensionId = z.enum(['@oide/ext-browser-preview', '@oide/ext-git', '@oide/ext-languages', '@oide/ext-spannercg', '@oide/ext-themes']);
+
 /** CLI stream-json event types oIDE did not recognise (`system/foo`), counted per type. */
 export const CliEventType = z.string().regex(/^[a-z][a-z0-9_]{0,39}(?:\/[a-z][a-z0-9_]{0,39})?$/);
 

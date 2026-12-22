@@ -103,6 +103,10 @@ the number asks first, because the deleted versions cannot be brought back.
 
 ## Extensions
 
+An extension that works in the background shows its status under its name: what it is doing, how far it is,
+what failed, and buttons for what to do next. There is one line for the extension and one per project. An
+extension that stopped after an error has a **Restart** button.
+
 **Marketplace index URL**, empty by default: the Marketplace then lists only the extensions built into
 oIDE and downloads no list. Set an https address to also list the extensions an index offers; oIDE
 asks you to confirm it, because whoever controls that address decides what you are offered.

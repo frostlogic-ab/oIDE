@@ -81,6 +81,8 @@ export interface ObserverState {
   readonly predicted: Set<string>;
   /** Agents resolving merge conflicts oIDE sent them, and since when. */
   readonly resolving: Map<string, number>;
+  /** Last reported status state per built-in extension and project, so progress is not counted. */
+  readonly extensionStatus: Map<string, string>;
 }
 
 export function emptySearch(): SearchAgg {
@@ -104,6 +106,7 @@ export function createObserverState(): ObserverState {
     autoBlocked: new Map(),
     predicted: new Set(),
     resolving: new Map(),
+    extensionStatus: new Map(),
   };
 }
 

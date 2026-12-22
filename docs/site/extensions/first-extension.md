@@ -51,7 +51,7 @@ word-count/
 }
 ```
 
-- `engine` is a semver range of the extension API this works with (`API_VERSION` is `1.0.0`).
+- `engine` is a semver range of the extension API this works with (`API_VERSION` is `1.1.0`).
 - The tool is labelled `read`: it changes nothing, so agents may call it without a prompt in
   projects where the extension is on. Anything that writes, deletes, spends money or reaches the
   network on the user's behalf should be `ask`.
