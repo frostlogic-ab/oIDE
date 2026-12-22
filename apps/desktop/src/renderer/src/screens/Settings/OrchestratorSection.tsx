@@ -8,6 +8,7 @@ import {
   ORCHESTRATOR_REALTIME_LABELS,
   ORCHESTRATOR_STT_MODELS,
   OrchestratorSettings,
+  STT_LANGUAGES,
   STT_MODELS,
   formatModelSize,
   realtimeVoiceNotice,
@@ -227,6 +228,22 @@ export function OrchestratorSection({ settings }: { settings: Settings }) {
         {({ titleId, descId }) => <Toggle aria-labelledby={titleId} aria-describedby={descId} checked={o.wakeWord} onChange={(v) => void save({ wakeWord: v })} />}
       </Row>
       <MicrophoneRow value={o.microphoneId} />
+      {shownMode === 'local' && (
+        <Row
+          title="Spoken language"
+          desc="The language you speak to it. English works best; quality differs between languages. Spoken replies, “Hey oIDE” and “cancel” stay in English."
+        >
+          {({ titleId, descId }) => (
+            <select aria-labelledby={titleId} aria-describedby={descId} className={inp} value={o.sttLanguage} onChange={(e) => void save({ sttLanguage: e.target.value })}>
+              {STT_LANGUAGES.map((l) => (
+                <option key={l.code} value={l.code}>
+                  {l.name}
+                </option>
+              ))}
+            </select>
+          )}
+        </Row>
+      )}
       {shownMode === 'local' && (
         <Row title="Speech model" desc="Smaller is faster, larger is more accurate. It downloads once and runs only on this computer.">
           {({ titleId, descId }) => (

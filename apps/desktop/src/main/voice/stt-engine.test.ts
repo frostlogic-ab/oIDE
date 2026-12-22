@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { whisperLanguage } from './sherpa.js';
+import { sttLanguageOrEnglish } from '@oide/protocol';
 import { SttEngine, type SttHelper, type SttReply, type SttRequest } from './stt-engine.js';
 
 /**
@@ -47,10 +47,10 @@ const OTHER = { encoder: 'e2.onnx', decoder: 'd2.onnx', tokens: 't2.txt' };
 
 afterEach(() => vi.useRealTimers());
 
-describe('whisperLanguage (what stt-worker.ts decodes in)', () => {
-  it('keeps a code Whisper knows and turns anything else into English', () => {
-    expect(['en', 'sv', 'jw'].map(whisperLanguage)).toEqual(['en', 'sv', 'jw']);
-    expect([undefined, null, '', 'auto', 'EN', 'xx', 7, {}].map(whisperLanguage)).toEqual(Array(8).fill('en'));
+describe('sttLanguageOrEnglish (what stt-worker.ts decodes in)', () => {
+  it('keeps an offered code and turns anything else into English, Russian included', () => {
+    expect(['en', 'sv', 'jw'].map(sttLanguageOrEnglish)).toEqual(['en', 'sv', 'jw']);
+    expect([undefined, null, '', 'auto', 'EN', 'xx', 'ru', 7, {}].map(sttLanguageOrEnglish)).toEqual(Array(9).fill('en'));
   });
 });
 
