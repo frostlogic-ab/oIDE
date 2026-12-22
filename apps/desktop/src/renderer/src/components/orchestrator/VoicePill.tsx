@@ -148,6 +148,11 @@ export function VoicePillHost() {
         if (on) o.setVoice('speaking');
         else if (o.voice === 'speaking') o.setVoice(null);
       },
+      // Only while it already shows speaking: a level never replaces the listening look.
+      level: (level) => {
+        const o = useOrchestrator.getState();
+        if (o.voice === 'speaking') o.setVoice('speaking', level);
+      },
     });
     const onKey = (e: KeyboardEvent) => {
       if (voiceIn?.onKey(e)) {

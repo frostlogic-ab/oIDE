@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import { realtimeFallbackMessage, type OideBridge, type RealtimeVoiceEvent } from '@oide/protocol';
+import { SpeechLevelReporter } from './speechLevel';
 
 /**
  * The cloud realtime voice, the window's side (ADR 0059 Decision 10, wiki realtime-voice.md): main holds the
@@ -56,6 +57,8 @@ export interface RealtimeVoiceDeps {
   hush?(): void;
   /** The model is speaking (true) or stopped (false): the orchestrator button's speaking look. */
   speaking?(on: boolean): void;
+  /** How loud it speaks right now (0..1), about every 50 ms while something plays, and 0 once it ends. */
+  level?(level: number): void;
 }
 
 /** Signed 16-bit little-endian PCM (base64) to samples in [-1, 1]. */
@@ -77,8 +80,11 @@ export class RealtimeVoicePlayer {
   private at = 0;
   private readonly playing = new Set<ReturnType<PlayerAudio['createBufferSource']>>();
   private connected = false;
+  private readonly level: SpeechLevelReporter;
 
-  constructor(private readonly d: RealtimeVoiceDeps) {}
+  constructor(private readonly d: RealtimeVoiceDeps) {
+    this.level = new SpeechLevelReporter(() => this.out?.currentTime ?? 0, d.level?.bind(d));
+  }
 
   connect(): () => void {
     const off = this.d.bridge.on('realtime.event', (e) => this.onEvent(e));
@@ -131,10 +137,14 @@ export class RealtimeVoicePlayer {
     this.at = start + buffer.duration;
     this.playing.add(src);
     if (this.playing.size === 1) this.d.speaking?.(true);
+    this.level.add(samples, rate, start);
     this.syncActive();
     src.onended = () => {
       this.playing.delete(src);
-      if (!this.playing.size) this.d.speaking?.(false);
+      if (!this.playing.size) {
+        this.level.stop();
+        this.d.speaking?.(false);
+      }
       this.syncActive();
     };
   }
@@ -152,6 +162,7 @@ export class RealtimeVoicePlayer {
     const was = this.playing.size > 0;
     this.playing.clear();
     this.at = 0;
+    this.level.stop();
     if (was) this.d.speaking?.(false);
     this.syncActive();
   }
