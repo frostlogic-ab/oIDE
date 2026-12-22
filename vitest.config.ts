@@ -34,6 +34,8 @@ export default defineConfig({
     include: ['packages/*/src/**/*.test.ts', 'packages/*/test/**/*.test.ts', 'tools/*/test/**/*.test.ts', 'apps/desktop/src/**/*.test.{ts,tsx}', 'extensions/*/src/**/*.test.ts', 'test/**/*.test.ts'],
     exclude: ['**/node_modules/**', '**/dist/**', 'apps/desktop/e2e/**', ...(soakNamed ? [] : [GATE_BATCH_SOAK])],
     environment: 'node',
+    // One temp folder per run, deleted at its end (wiki testing.md, "Load and flakes").
+    globalSetup: ['./test/setup/run-temp.ts'],
     setupFiles: ['./test/setup/env.ts'],
     testTimeout: 20000,
     maxWorkers,
