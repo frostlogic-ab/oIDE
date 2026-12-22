@@ -6,7 +6,7 @@ import { BATCH_MS, BUSY_GAP_MS, OrchestratorHeardService, type OrchestratorHeard
 const agent = (id: string, patch: Partial<AgentSummary> = {}): AgentSummary => ({ id, title: `Agent ${id}`, projectId: 'p1', status: 'running', createdAt: 0, ...patch }) as AgentSummary;
 
 function setup(o: { enabled?: boolean; busy?: boolean; delivery?: 'now' | 'held' | 'woke' | 'off'; gateHolds?: boolean; autopilot?: () => AutopilotSwitches | undefined } = {}) {
-  const state = { enabled: o.enabled ?? true, busy: o.busy ?? false, delivery: o.delivery ?? 'woke', gateHolds: o.gateHolds ?? false };
+  const state = { enabled: o.enabled ?? true, busy: o.busy ?? false, delivery: o.delivery ?? 'woke', gateHolds: o.gateHolds ?? false, pausedUntil: 0 };
   const sent: HeardEventsNotice[] = [];
   const tracked: unknown[] = [];
   const deps: OrchestratorHeardDeps = {
@@ -16,6 +16,7 @@ function setup(o: { enabled?: boolean; busy?: boolean; delivery?: 'now' | 'held'
       return state.delivery;
     },
     busy: () => state.busy,
+    pausedUntil: () => state.pausedUntil,
     ignored: (id) => id === 'orch' || id === 'rev',
     gateHolds: () => state.gateHolds,
     projectName: () => 'shop',
@@ -167,6 +168,137 @@ describe('OrchestratorHeardService: the switch and an orchestrator that is not r
     expect(t.sent).toHaveLength(1);
     expect(t.sent[0]!.events).toHaveLength(20);
     expect(t.svc.waiting).toEqual([]);
+  });
+});
+
+describe('OrchestratorHeardService: notifications paused', () => {
+  const HOUR = 3_600_000;
+  const prompt = (requestId: string): Partial<AgentSummary> => ({ status: 'needs-permission', pendingPermission: { requestId, toolName: 'Bash', input: {}, summary: `Run ${requestId}` } as never });
+  const pause = (t: ReturnType<typeof setup>, ms: number) => {
+    t.state.pausedUntil = ms ? Date.now() + ms : 0;
+    t.svc.settingsChanged();
+  };
+
+  it('holds a finished agent and a permission prompt; Resume sends them as one notice, in order', () => {
+    const t = setup();
+    pause(t, HOUR);
+    t.turn('a', { status: 'done' });
+    vi.advanceTimersByTime(BUSY_GAP_MS);
+    t.turn('b', prompt('r1'));
+    vi.advanceTimersByTime(BUSY_GAP_MS);
+    t.turn('c', { status: 'error', error: 'CLI exited' });
+    t.svc.orchestratorChanged();
+    vi.advanceTimersByTime(BUSY_GAP_MS);
+    expect(t.sent).toEqual([]);
+
+    pause(t, 0);
+    expect(t.kinds()).toEqual([['finished', 'needs-permission', 'failed']]);
+    expect(JSON.stringify(t.sent)).not.toContain('requestId');
+    expect(t.tracked).toEqual([{ events: 3, needs_you: true, delivery: 'woke' }]);
+    vi.advanceTimersByTime(HOUR * 2);
+    expect(t.sent).toHaveLength(1);
+  });
+
+  it('the end time passing sends the notice with no settings change', () => {
+    const t = setup();
+    pause(t, HOUR);
+    t.turn('a', { status: 'done' });
+    t.turn('b', prompt('r1'));
+    vi.advanceTimersByTime(HOUR - 1);
+    expect(t.sent).toEqual([]);
+    vi.advanceTimersByTime(1);
+    expect(t.kinds()).toEqual([['finished', 'needs-permission']]);
+  });
+
+  it('a longer pause set during a pause holds the events until the new end', () => {
+    const t = setup();
+    pause(t, HOUR);
+    t.turn('a', { status: 'done' });
+    vi.advanceTimersByTime(HOUR / 2);
+    pause(t, 4 * HOUR);
+    vi.advanceTimersByTime(4 * HOUR - 1);
+    expect(t.sent).toEqual([]);
+    vi.advanceTimersByTime(1);
+    expect(t.kinds()).toEqual([['finished']]);
+  });
+
+  it('a pause longer than a timer can wait still holds until its end', () => {
+    const t = setup();
+    const long = 2 ** 31 + HOUR;
+    pause(t, long);
+    t.turn('b', prompt('r1'));
+    vi.advanceTimersByTime(long - 1);
+    expect(t.sent).toEqual([]);
+    vi.advanceTimersByTime(1);
+    expect(t.kinds()).toEqual([['needs-permission']]);
+  });
+
+  it('a prompt answered during the pause is left out, one that still waits is told', () => {
+    const t = setup();
+    pause(t, HOUR);
+    t.turn('a', prompt('r1'));
+    t.svc.observe(agent('a'));
+    // Answered one prompt, waits on another.
+    t.turn('b', prompt('r2'));
+    t.svc.observe(agent('b', prompt('r3')));
+    // Its agent was removed.
+    t.turn('c', prompt('r4'));
+    t.svc.forget('c');
+    pause(t, 0);
+    expect(t.sent).toHaveLength(1);
+    expect(t.sent[0]!.events.map((e) => e.detail)).toEqual(['Run r3']);
+  });
+
+  it('every held prompt answered: nothing is sent', () => {
+    const t = setup();
+    pause(t, HOUR);
+    t.turn('a', prompt('r1'));
+    t.svc.observe(agent('a'));
+    pause(t, 0);
+    vi.advanceTimersByTime(HOUR);
+    expect(t.sent).toEqual([]);
+    expect(t.svc.waiting).toEqual([]);
+  });
+
+  it('only the newest 20 are held', () => {
+    const t = setup();
+    pause(t, HOUR);
+    for (let i = 0; i < 30; i++) t.turn(`a${i}`, { status: 'done' });
+    pause(t, 0);
+    vi.advanceTimersByTime(BATCH_MS);
+    expect(t.sent).toHaveLength(1);
+    expect(t.sent[0]!.events).toHaveLength(20);
+    expect(t.sent[0]!.events[0]).toMatchObject({ agent: { agentId: 'a10' } });
+  });
+
+  it('the switch off wins: nothing is kept, also when it goes off during the pause', () => {
+    const t = setup({ enabled: false });
+    pause(t, HOUR);
+    t.turn('a', prompt('r1'));
+    pause(t, 0);
+    expect(t.sent).toEqual([]);
+
+    t.state.enabled = true;
+    pause(t, HOUR);
+    t.turn('b', { status: 'done' });
+    vi.advanceTimersByTime(BATCH_MS);
+    expect(t.svc.waiting).toHaveLength(1);
+    t.state.enabled = false;
+    t.svc.settingsChanged();
+    expect(t.svc.waiting).toEqual([]);
+    t.state.enabled = true;
+    pause(t, 0);
+    vi.advanceTimersByTime(HOUR);
+    expect(t.sent).toEqual([]);
+  });
+
+  it('a settings change outside a pause does not cut the 3 s batch short', () => {
+    const t = setup();
+    t.turn('a', { status: 'done' });
+    t.svc.settingsChanged();
+    expect(t.sent).toEqual([]);
+    vi.advanceTimersByTime(BATCH_MS);
+    expect(t.sent).toHaveLength(1);
   });
 });
 
