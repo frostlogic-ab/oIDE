@@ -2,6 +2,7 @@ import { z } from 'zod';
 import {
   LINE_CHANGES_KEEP,
   LineChange,
+  autopilotExtensionsValue,
   autopilotModelsValue,
   fixMainOn,
   gateBatchOf,
@@ -65,7 +66,7 @@ function projectIds(...list: Settings[]): string[] {
   const ids = new Set<string>();
   for (const s of list) {
     const l = s.agents.landing;
-    for (const rec of [l.mode, l.localMerge, l.batch, l.autoMerge, l.keepBoth, s.agents.verification.gateBatch, s.agents.autopilot.fixMain, s.agents.autopilot.models]) {
+    for (const rec of [l.mode, l.localMerge, l.batch, l.autoMerge, l.keepBoth, s.agents.verification.gateBatch, s.agents.autopilot.fixMain, s.agents.autopilot.models, s.agents.autopilot.extensions]) {
       for (const id of Object.keys(rec ?? {})) ids.add(id);
     }
   }
@@ -78,6 +79,7 @@ function projectValues(s: Settings, projectId: string): Value[] {
   const p = (setting: LineChangeSetting, value: LineChangeValue): Value => ({ setting, projectId, value });
   return [
     p('builder_models', autopilotModelsValue(s, projectId)),
+    p('builder_extensions', autopilotExtensionsValue(s, projectId)),
     p('gate_batch', gateBatchOf(s, projectId)),
     p('landing_mode', landingModeOf(s, projectId)),
     p('landing_push', l.localMerge[projectId]?.push === true),

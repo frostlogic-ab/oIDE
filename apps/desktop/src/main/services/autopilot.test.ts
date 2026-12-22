@@ -380,6 +380,38 @@ describe("The model Autopilot's builders start with (agents.autopilot.models, AD
   });
 });
 
+/** `agents.autopilot.extensions` for a project (default p1). */
+const allowExtensions = (h: ReturnType<typeof harness>, ids: string[], projectId = 'p1') => Object.assign(h.settings.agents.autopilot, { extensions: { [projectId]: ids } });
+
+describe("The extensions Autopilot's builders may use (agents.autopilot.extensions, ADR 0039 amendment 2026-12-22)", () => {
+  it('a project that is not listed starts with every extension on for it, as before', async () => {
+    const h = harness();
+    allowExtensions(h, ['ext-docs'], 'p2');
+    await ready(h, 'First');
+    expect(h.spawned).toHaveLength(1);
+    expect(h.spawned[0]!.extensions).toEqual([]);
+    expect(h.spawned[0]).not.toHaveProperty('extensionsOnly');
+  });
+
+  it.each([[['ext-docs', 'ext-deploy']], [[]]])('a listed project starts with exactly %j', async (ids) => {
+    const h = harness();
+    allowExtensions(h, ids);
+    await ready(h, 'First');
+    expect(h.spawned).toHaveLength(1);
+    expect(h.spawned[0]).toMatchObject({ extensions: ids, extensionsOnly: true });
+  });
+
+  it.each(['codex', 'antigravity'] as const)('covers a %s start too', async (provider) => {
+    const h = harness();
+    Object.assign(h.settings.agents.autopilot, { pick: 'round_robin', pool: [{ provider }] });
+    h.deps.codexFound = () => true;
+    allowExtensions(h, ['ext-docs']);
+    await ready(h, 'First');
+    expect(h.spawned).toHaveLength(1);
+    expect(h.spawned[0]).toMatchObject({ provider, extensions: ['ext-docs'], extensionsOnly: true });
+  });
+});
+
 describe('AutopilotService (ADR 0039)', () => {
   it("gives the agent the card's linked designs as context chips and brief lines (kanban-boards.md › Designs)", async () => {
     const h = harness();
@@ -1388,6 +1420,16 @@ describe('Fix main on its own (ADR 0039 amendment 2026-12-07)', () => {
     await h.svc.evaluate();
     expect(h.spawned).toHaveLength(1);
     expect(h.spawned[0]).toMatchObject({ autopilot: { mainFix: true }, strategy: { kind: 'single', lead: { model: 'sonnet', effort: 'high' } } });
+  });
+
+  it.each([[['ext-docs']], [[]]])("follows the project's list of extensions (agents.autopilot.extensions): %j", async (ids) => {
+    const { h, fix } = fixing();
+    allowExtensions(h, ids);
+    await ready(h, 'First');
+    await fix.mainChanged('p1');
+    await h.svc.evaluate();
+    expect(h.spawned).toHaveLength(1);
+    expect(h.spawned[0]).toMatchObject({ autopilot: { mainFix: true }, extensions: ids, extensionsOnly: true });
   });
 
   it('goes past the daily cap and the review limit, never past Pause', async () => {
