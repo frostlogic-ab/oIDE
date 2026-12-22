@@ -1,0 +1,30 @@
+spannercg: 0.1.19 (npm @google-cloud/spannercg)
+node: v24.11.1
+os: Windows 11 Enterprise 10.0.26300 x64
+date: 2026-12-22
+note: the daemon already put the change in the local index
+cwd: <work>\repos\sync-lab
+env set for this run: {"SPANNERCG_REGISTRY_REPO_ID":"sync-lab"}
+stdin: not a terminal
+$ spannercg sync
+exit code: 0
+
+--- stdout
+T  Syncing codebase knowledge
+|
+Scanning files...
+|
+•  Already up to date
+|
+*  Remote codebase knowledge: updated 1 file (3 unchanged) in <time>
+|
+*  Symbol catalog: recorded 1 file (3 unchanged) in <time>
+|
+—  Done
+
+
+--- stderr
+
+--- files written (+ new, ~ changed, - removed)
+~ <work>\repos\sync-lab\.spannercg\spannercg.db-shm (32768 bytes ccfc2409 -> 32768 bytes 8dee966d)
+~ <work>\repos\sync-lab\.spannercg\spannercg.db-wal (16512 bytes 8b929ab2 -> 8272 bytes 6680baf9)

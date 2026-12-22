@@ -1,0 +1,11 @@
+spannercg: 0.1.19 (npm @google-cloud/spannercg)
+node: v24.11.1
+os: Windows 11 Enterprise 10.0.26300 x64
+date: 2026-12-22
+$ docker run -d --name oide-rec-l --label oide.recording=1 --network oide-rec-l --cpus=4 --memory=8g -p 127.0.0.1:15907:15000 -v oide-rec-l:/spanner us-docker.pkg.dev/spanner-omni/images/spanner-omni:2026.r4-lts.1 start-single-server --listen-addresses 0.0.0.0
+exit code: 0
+
+--- stdout
+c678c34fd8f1288d08923b1841d8c414d9c5a7cf6f3247c6fda4a2c20e21af57
+
+--- stderr

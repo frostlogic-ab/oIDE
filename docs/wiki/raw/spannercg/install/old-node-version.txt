@@ -1,0 +1,32 @@
+spannercg: 0.1.19 (npm @google-cloud/spannercg)
+node: v22.15.1
+os: Windows 11 Enterprise 10.0.26300 x64
+date: 2026-12-22
+note: run with Node.js v22.15.1
+cwd: <work>\empty
+env set for this run: {}
+stdin: not a terminal
+$ spannercg --version
+exit code: 1
+
+--- stdout
+
+--- stderr
+------------------------------------------------------------------------
+[SpannerCG] Unsupported Node.js version: 22.15.1
+------------------------------------------------------------------------
+SpannerCG requires Node.js 22.16.0 or newer (22.16+ or 24+).
+Older Node.js releases lack required built-in runtime APIs and are not
+supported.
+
+Fix: install a current Node.js release:
+  nvm install --lts && nvm use --lts   # nvm
+  brew install node                    # Homebrew (or: brew upgrade node)
+  or download from https://nodejs.org/
+
+To override (NOT recommended - unsupported):
+  SPANNERCG_ALLOW_UNSAFE_NODE=1 spannercg ...
+------------------------------------------------------------------------
+
+--- files written (+ new, ~ changed, - removed)
+(none)

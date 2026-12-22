@@ -1,0 +1,24 @@
+spannercg: 0.1.19 (npm @google-cloud/spannercg)
+node: v24.11.1
+os: Windows 11 Enterprise 10.0.26300 x64
+date: 2026-12-22
+cwd: <work>\repos\local-only
+env set for this run: {}
+stdin: not a terminal
+$ spannercg sync
+exit code: 0
+
+--- stdout
+T  Syncing codebase knowledge
+|
+Scanning files...
+|
+•  Already up to date
+|
+—  Done
+
+
+--- stderr
+
+--- files written (+ new, ~ changed, - removed)
+(none)

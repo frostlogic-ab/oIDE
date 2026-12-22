@@ -1,0 +1,22 @@
+spannercg: 0.1.19 (npm @google-cloud/spannercg)
+node: v24.11.1
+os: Windows 11 Enterprise 10.0.26300 x64
+date: 2026-12-22
+note: a second full clone of the repo already indexed as acme/payments, given the same id
+cwd: <work>\repos\second-clone
+env set for this run: {"SPANNERCG_REGISTRY_REPO_ID":"acme/payments"}
+stdin: not a terminal
+$ spannercg index
+exit code: 1
+
+--- stdout
+[i] Backend: omni @ localhost:15902 · repo "acme/payments"   (machine config from setup)
+[i] Corpus: no excludes configured
+[i] To update it with your changes:   spannercg sync
+[i] To rebuild it from scratch:       spannercg drop-repo acme/payments   then   spannercg index
+
+--- stderr
+[ERR] "acme/payments" already has remote codebase knowledge (built from 07696f1db947).
+
+--- files written (+ new, ~ changed, - removed)
+(none)
