@@ -264,7 +264,10 @@ export function OrchestratorSection({ settings }: { settings: Settings }) {
       </Row>
 
       <Sec>Speaking</Sec>
-      <Row title="Speak replies" desc={shownMode === 'local' ? 'Off: replies are shown in its panel and not spoken.' : `Replies are spoken by ${ORCHESTRATOR_REALTIME_LABELS[shownMode]} in its own voice.`}>
+      <Row
+        title="Speak replies"
+        desc={`${shownMode === 'local' ? 'Off: replies are shown in its panel and not spoken.' : `Replies are spoken by ${ORCHESTRATOR_REALTIME_LABELS[shownMode]} in its own voice.`} The bell in the status bar pauses its voice for a while.`}
+      >
         {({ titleId, descId }) => <Toggle aria-labelledby={titleId} aria-describedby={descId} checked={o.speakReplies} onChange={(v) => void save({ speakReplies: v })} />}
       </Row>
       {shownMode === 'local' && o.speakReplies && (

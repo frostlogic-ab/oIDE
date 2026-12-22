@@ -252,7 +252,7 @@ Each points at a spot that is easy to miss or to misread, the first time it matt
 | `status.plan-meter` | status bar plan meter | a meter is shown | the CLI's own session and week limits; hover for resets |
 | `status.rate-limited` | status bar "Rate limited" | a limit was hit | oIDE never retries on its own; Resume each agent after the reset |
 | `status.usage` | status bar › Tokens today | an agent exists | the Usage screen (its only way in) |
-| `status.notifications` | status bar bell | an agent exists | pause desktop notifications |
+| `status.notifications` | status bar bell | an agent exists | pause desktop notifications and the orchestrator's voice |
 | `status.autopilot` | status bar › Autopilot › Pause | Autopilot is on for a board, not paused | Pause stops every Autopilot start at once; running agents keep going; pressing Pause closes it (`acted`) ([autopilot](autopilot.md#ui)) |
 | `wall.keyboard` | Wall filter chips | 2+ agents | J / K, N, Y / D, Enter, ? (the user's labels) |
 | `wall.project-scope` | first project row in the sidebar | it has an agent | click scopes Wall, Files, Source control; right-click for actions |

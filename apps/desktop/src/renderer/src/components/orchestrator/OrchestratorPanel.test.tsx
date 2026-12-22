@@ -15,6 +15,7 @@ const { useOrchestrator } = await import('../../stores/orchestrator');
 const { useAgents } = await import('../../stores/agents');
 const { useRouter } = await import('../../stores/router');
 const { useSettings } = await import('../../stores/settings');
+const { formatResetTime } = await import('../../lib/format');
 const { agents } = await import('../../lib/mock/fixtures');
 const { useKeymapScope } = await import('../../lib/useKeymap');
 const { keymap } = await import('../../lib/keymap');
@@ -159,5 +160,35 @@ describe('OrchestratorPanel: Bypass on', () => {
 
     act(() => setBypass(false));
     expect(screen.queryByText('Bypass on')).toBeNull();
+  });
+});
+
+describe('OrchestratorPanel: voice paused', () => {
+  const setSnooze = (snoozedUntil: number) =>
+    useSettings.setState({ settings: Settings.parse({ claude: {}, models: {}, agents: { notifications: { snoozedUntil } }, permissions: {}, ui: {} }) });
+  afterEach(() => {
+    vi.useRealTimers();
+    useSettings.setState({ settings: null });
+  });
+
+  it('says until when and where to resume, adds no button, and goes away when the pause ends', () => {
+    vi.useFakeTimers();
+    setSnooze(0);
+    render(<OrchestratorPanel variant="sidebar" />);
+    expect(screen.queryByText(/^Voice paused/)).toBeNull();
+    const buttons = screen.getAllByRole('button').length;
+
+    const until = Date.now() + 60_000;
+    act(() => setSnooze(until));
+    const line = screen.getByText(/^Voice paused/);
+    expect(line.textContent).toBe(`Voice paused until ${formatResetTime(until)}. Resume from the bell in the status bar.`);
+    expect(line.closest('button, a')).toBeNull();
+    expect(within(line).queryByRole('button')).toBeNull();
+    expect(screen.getAllByRole('button')).toHaveLength(buttons);
+
+    act(() => void vi.advanceTimersByTime(59_000));
+    expect(screen.queryByText(/^Voice paused/)).not.toBeNull();
+    act(() => void vi.advanceTimersByTime(2_000));
+    expect(screen.queryByText(/^Voice paused/)).toBeNull();
   });
 });

@@ -869,6 +869,9 @@ Running counts (`onWall` in `stores/agents.ts`). It is reached only here and in 
   `PermissionPrompt` with `shortcuts={false}` (beside the Wall, the Allow and Deny keys answer the focused tile) and
   `always={false}`. A second prompt shows once the first is answered. The panel being open or pinned is what
   `promptOnScreen` asks for its toast (`agentPromptOnScreen` in `lib/boot.ts`); opening the panel drops that toast.
+- **While notifications are paused** ([Do not disturb](desktop-shell.md)), one line above the text box: "Voice paused until
+  14:30. Resume from the bell in the status bar." Text only, no button; it goes away when the pause ends
+  (`useSnoozedUntil`).
 - **The text box** sends with `orchestrator.send { source: 'text' }`; when it is off, the first message starts it.
 - **Stop** (and Esc twice within a second, `ESC_TWICE_MS`, in the panel or anywhere in the window) sends
   `orchestrator.interrupt` while a turn runs or it speaks: [voice out](voice-out.md#stopping) stops speaking and main
@@ -881,7 +884,7 @@ Running counts (`onWall` in `stores/agents.ts`). It is reached only here and in 
 Tests: `components/frame/OrchestratorButton.test.tsx` (in the header on every screen, each look, the voice's level never over listening, click and hold, pin,
 typing when off starts it, action lines link, Stop and Esc twice), `components/orchestrator/OrchestratorOrb.test.tsx`
 (scale by level while listening and speaking, what moves in each look, still shapes), `test/orchestrator-keyframes.test.ts`, `components/orchestrator/OrchestratorPanel.test.tsx`
-(waiting words, its own prompts, Bypass on), `lib/boot.test.ts` (the prompt's toast and Open),
+(waiting words, its own prompts, Bypass on, voice paused), `lib/boot.test.ts` (the prompt's toast and Open),
 `components/orchestrator/transcript.test.ts`, and
 `screens/Wall/Wall.test.tsx` (the orchestrator is not listed nor counted under Running). Telemetry:
 `orchestrator_panel`. In `pnpm dev:web`, `?orchestrator=idle|working|confirm` seeds its agent and transcript

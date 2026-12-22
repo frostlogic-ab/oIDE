@@ -1,38 +1,29 @@
-import { useEffect, useState } from 'react';
 import { Icon, Menu, type MenuItem } from '@oide/ui';
 import { formatResetTime } from '../../lib/format';
-import { resumeNotifications, snoozeNotifications, snoozedUntilOf } from '../../lib/snooze';
+import { resumeNotifications, snoozeNotifications, useSnoozedUntil } from '../../lib/snooze';
 import { useSettings } from '../../stores/settings';
-
-/** setTimeout stores its delay in 32 bits: longer waits fire at once. */
-const MAX_TIMER = 2 ** 31 - 1;
 
 /**
  * Status bar bell (Do not disturb). Pause desktop notifications for 1 hour, 4 hours or until
  * tomorrow 08:00; while paused the bell is crossed out and amber, and the menu offers Resume. Main
  * applies it (`agents.notifications.snoozedUntil`); in-app toasts keep showing. The bar re-renders
- * when the pause ends.
+ * when the pause ends (`useSnoozedUntil`). While the orchestrator is on, a disabled line says the
+ * pause covers its voice too.
  */
 export function NotificationsMenu() {
-  const until = useSettings((s) => snoozedUntilOf(s.settings));
-  const [, tick] = useState(0);
-  useEffect(() => {
-    if (!until) return;
-    const t = setTimeout(() => tick((n) => n + 1), Math.min(Math.max(until - Date.now(), 0) + 50, MAX_TIMER));
-    return () => clearTimeout(t);
-  }, [until]);
-  // `until` came from the store at render time; a re-render after expiry must read the clock again.
-  const active = until !== undefined && until > Date.now() ? until : undefined;
+  const active = useSnoozedUntil();
+  const orchestratorOn = useSettings((s) => s.settings?.orchestrator.enabled ?? false);
 
   const items: MenuItem[] = active
     ? [
         { id: 'resume', label: 'Resume notifications', icon: 'bell', onSelect: () => void resumeNotifications() },
-        { id: 'until', label: `Paused until ${formatResetTime(active)}`, disabled: true, onSelect: () => {} },
+        { id: 'until', label: `${orchestratorOn ? 'Pop-ups and orchestrator voice paused' : 'Paused'} until ${formatResetTime(active)}`, disabled: true, onSelect: () => {} },
       ]
     : [
         { id: '1h', label: 'Pause notifications for 1 hour', onSelect: () => void snoozeNotifications('1h') },
         { id: '4h', label: 'Pause notifications for 4 hours', onSelect: () => void snoozeNotifications('4h') },
         { id: 'tomorrow', label: 'Pause notifications until tomorrow', onSelect: () => void snoozeNotifications('tomorrow') },
+        ...(orchestratorOn ? [{ id: 'orchestrator', label: 'Also silences the orchestrator', disabled: true, onSelect: () => {} }] : []),
       ];
 
   // The name says it when paused: the crossed-out amber bell alone does not reach a screen reader.
