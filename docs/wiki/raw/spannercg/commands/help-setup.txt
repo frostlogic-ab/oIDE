@@ -1,0 +1,33 @@
+spannercg: 0.1.19 (npm @google-cloud/spannercg)
+node: v24.11.1
+os: Windows 11 Enterprise 10.0.26300 x64
+date: 2026-12-22
+cwd: <work>\empty
+env set for this run: {}
+stdin: not a terminal
+$ spannercg setup --help
+exit code: 0
+
+--- stdout
+Usage: spannercg setup [options]
+
+Guided setup of the codebase-knowledge backend (Google Cloud Spanner or local
+Spanner Omni)
+
+Options:
+  --reconfigure           Re-ask for the connection settings even when this
+                          machine is already configured
+  --backend <backend>     Backend kind: "cloud" or "omni"
+  --endpoint <host:port>  Local Spanner Omni loopback endpoint (e.g.
+                          localhost:15000)
+  --project <id>          Google Cloud project id (for --backend cloud)
+  --instance <id>         Google Cloud Spanner instance id (for --backend cloud)
+  --registry-db <name>    Catalog database name (default: codegraph-registry)
+  --provision             Create or verify a Google Cloud Spanner Enterprise
+                          instance
+  -h, --help              display help for command
+
+--- stderr
+
+--- files written (+ new, ~ changed, - removed)
+(none)

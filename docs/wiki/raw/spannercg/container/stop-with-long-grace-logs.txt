@@ -1,0 +1,30 @@
+spannercg: 0.1.19 (npm @google-cloud/spannercg)
+node: v24.11.1
+os: Windows 11 Enterprise 10.0.26300 x64
+date: 2026-12-22
+note: one container started with start-single-server --listen-addresses 0.0.0.0, then docker stop -t 120, then docker start; repeated lines and clock times left out
+$ docker logs oide-rec-a
+container exit code after docker stop -t 120: 0
+
+--- stdout and stderr
+Writing to: /spanner
+Waiting for Spanner to be ready.
+Starting base_services
+Starting server
+Starting zone_services
+Waiting for Spanner to be ready.
+Spanner is ready
+Start to shutdown due to signal: terminated
+Sending signal terminated to child process "server" with pid 19.
+Finished waiting for process "server" with pid 19 to exit.
+Sending signal terminated to child process "zone_services" with pid 20.
+Finished waiting for process "zone_services" with pid 20 to exit.
+Sending signal terminated to child process "base_services" with pid 18.
+Finished waiting for process "base_services" with pid 18 to exit.
+Writing to: /spanner
+Waiting for Spanner to be ready.
+Starting zone_services
+Starting server
+Starting base_services
+Waiting for Spanner to be ready.
+Spanner is ready

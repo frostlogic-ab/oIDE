@@ -1,0 +1,41 @@
+spannercg: 0.1.19 (npm @google-cloud/spannercg)
+node: v24.11.1
+os: Windows 11 Enterprise 10.0.26300 x64
+date: 2026-12-22
+cwd: <work>\empty
+env set for this run: {}
+stdin: not a terminal
+$ spannercg serve
+exit code: 0
+
+--- stdout
+
+--- stderr
+
+SpannerCG MCP Server
+
+[i] Use --mcp flag to start the MCP server
+
+To use with Claude Code, add to your MCP configuration:
+
+{
+  "mcpServers": {
+    "spannercg": {
+      "command": "spannercg",
+      "args": ["serve", "--mcp"]
+    }
+  }
+}
+
+Available tools:
+  spannercg_explore   - Primary: source of the relevant symbols for any question
+  spannercg_search    - Search for code symbols
+  spannercg_callers   - Find callers of a symbol
+  spannercg_callees   - Find what a symbol calls
+  spannercg_impact    - Analyze impact of changes
+  spannercg_node      - Get symbol details
+  spannercg_files     - Get project file structure
+  spannercg_status    - Get index status
+
+--- files written (+ new, ~ changed, - removed)
+(none)

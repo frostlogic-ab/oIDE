@@ -1,0 +1,151 @@
+spannercg: 0.1.19 (npm @google-cloud/spannercg)
+node: v24.11.1
+os: Windows 11 Enterprise 10.0.26300 x64
+date: 2026-12-22
+note: layer sizes are the compressed download
+$ docker manifest inspect -v us-docker.pkg.dev/spanner-omni/images/spanner-omni:2026.r4-lts.1
+exit code: 0
+
+--- stdout
+[
+	{
+		"Ref": "us-docker.pkg.dev/spanner-omni/images/spanner-omni:2026.r4-lts.1@sha256:341ff6e7b268ce92140c708e6f983420a5bfae174dd7b2352ab9334b649eed1b",
+		"Descriptor": {
+			"mediaType": "application/vnd.oci.image.manifest.v1+json",
+			"digest": "sha256:341ff6e7b268ce92140c708e6f983420a5bfae174dd7b2352ab9334b649eed1b",
+			"size": 2006,
+			"platform": {
+				"architecture": "amd64",
+				"os": "linux"
+			}
+		},
+		"Raw": "ewogICJzY2hlbWFWZXJzaW9uIjogMiwKICAibWVkaWFUeXBlIjogImFwcGxpY2F0aW9uL3ZuZC5vY2kuaW1hZ2UubWFuaWZlc3QudjEranNvbiIsCiAgImNvbmZpZyI6IHsKICAgICJtZWRpYVR5cGUiOiAiYXBwbGljYXRpb24vdm5kLm9jaS5pbWFnZS5jb25maWcudjEranNvbiIsCiAgICAiZGlnZXN0IjogInNoYTI1Njo3MTYzNDMxNGZhY2ZjNTkyMzViY2NjOWU5NzI4ZDVlZjlhM2Y5OTA0NWE1ZTUxZWI5OWE0OTdmYjY2MGJjOGMzIiwKICAgICJzaXplIjogMjQyOQogIH0sCiAgImxheWVycyI6IFsKICAgIHsKICAgICAgIm1lZGlhVHlwZSI6ICJhcHBsaWNhdGlvbi92bmQub2NpLmltYWdlLmxheWVyLnYxLnRhcitnemlwIiwKICAgICAgImRpZ2VzdCI6ICJzaGEyNTY6YWUxNGEwNzJlNzFkYTVjNGE2YzY1ZmIzODQwYjMyNjJlNDMwOTE2OGNlYzdjNDlhYTAyZDYxMGIwZGY4OTRkOCIsCiAgICAgICJzaXplIjogMjgzCiAgICB9LAogICAgewogICAgICAibWVkaWFUeXBlIjogImFwcGxpY2F0aW9uL3ZuZC5vY2kuaW1hZ2UubGF5ZXIudjEudGFyK2d6aXAiLAogICAgICAiZGlnZXN0IjogInNoYTI1NjplMTZhMmI1MDEyNjVjNDI1ZWE3ODRjODM2ZjU2MGM0NWZmODgzZWJhYzhiMGY1MGY1Y2IzZTk5ZDdjMzk5NzA3IiwKICAgICAgInNpemUiOiAxMDMyNDUKICAgIH0sCiAgICB7CiAgICAgICJtZWRpYVR5cGUiOiAiYXBwbGljYXRpb24vdm5kLm9jaS5pbWFnZS5sYXllci52MS50YXIrZ3ppcCIsCiAgICAgICJkaWdlc3QiOiAic2hhMjU2OjVjYTRhYTVkMjc3YjA4YmFiOTZmNmY5NmFlNmQzMTlmNjEyYTVmZjBiNjhkM2UzMGRmZTI3YTBiYTZiODhmZDEiLAogICAgICAic2l6ZSI6IDI4MjY2NwogICAgfSwKICAgIHsKICAgICAgIm1lZGlhVHlwZSI6ICJhcHBsaWNhdGlvbi92bmQub2NpLmltYWdlLmxheWVyLnYxLnRhcitnemlwIiwKICAgICAgImRpZ2VzdCI6ICJzaGEyNTY6OGY5ZGYyNWM5ZTg4YmY5Zjg3ZTliMDA0MjdkMjA4OWMyNjg5NTkyOGIzNThlZTIxMjI2NTVjZDY1OTc4N2RmMyIsCiAgICAgICJzaXplIjogMzk3CiAgICB9LAogICAgewogICAgICAibWVkaWFUeXBlIjogImFwcGxpY2F0aW9uL3ZuZC5vY2kuaW1hZ2UubGF5ZXIudjEudGFyK2d6aXAiLAogICAgICAiZGlnZXN0IjogInNoYTI1NjozODFkNjNjZjhmZTVjNjkyMTg4NWRjZDY5NjMxMWNhNTkyYzljOWZkY2M1YmZhZmQ2MWQzNGZmYjI2Y2UzOWIzIiwKICAgICAgInNpemUiOiAxMjAKICAgIH0sCiAgICB7CiAgICAgICJtZWRpYVR5cGUiOiAiYXBwbGljYXRpb24vdm5kLm9jaS5pbWFnZS5sYXllci52MS50YXIrZ3ppcCIsCiAgICAgICJkaWdlc3QiOiAic2hhMjU2OjVlYmZkMzk5NmE2N2ExNmMxNTJkZTZmODg1NWI2YjYwZjYyYzUwZTVjNTE5YjVkYmQ5OTlmYjBjY2ZhMDc4ZmMiLAogICAgICAic2l6ZSI6IDE0NjUxNjAKICAgIH0sCiAgICB7CiAgICAgICJtZWRpYVR5cGUiOiAiYXBwbGljYXRpb24vdm5kLm9jaS5pbWFnZS5sYXllci52MS50YXIrZ3ppcCIsCiAgICAgICJkaWdlc3QiOiAic2hhMjU2OjE3M2FiM2FjN2RkZGViYmUzNjQ5ZGUxYmRiNDA3ZDNjYjJmMWU5YTE2ZTMwOTZjMzZjZWVkNWE3M2U3M2U4OGEiLAogICAgICAic2l6ZSI6IDkxNjg0OAogICAgfSwKICAgIHsKICAgICAgIm1lZGlhVHlwZSI6ICJhcHBsaWNhdGlvbi92bmQub2NpLmltYWdlLmxheWVyLnYxLnRhcitnemlwIiwKICAgICAgImRpZ2VzdCI6ICJzaGEyNTY6NWVhYmIxZTI3NGVlMGE5N2E3MzU4NzhlMjllYzJkNjQzNTdiMzU0NTgwMjJjMzE4NWVhZmZmMWIyNzRhMzgxNyIsCiAgICAgICJzaXplIjogMzAyMDI2MDI5CiAgICB9LAogICAgewogICAgICAibWVkaWFUeXBlIjogImFwcGxpY2F0aW9uL3ZuZC5vY2kuaW1hZ2UubGF5ZXIudjEudGFyK2d6aXAiLAogICAgICAiZGlnZXN0IjogInNoYTI1Njo2NDM4OTU1OTJhZjU1NDliMTc1NmU5MDJjNzc4Y2E2OGFiYzRlNzkyMWE3ODQxZDBlMGVkNmM4YjQyYWI3YTc1IiwKICAgICAgInNpemUiOiAxNTgzODYwOTUKICAgIH0KICBdCn0=",
+		"OCIManifest": {
+			"schemaVersion": 2,
+			"mediaType": "application/vnd.oci.image.manifest.v1+json",
+			"config": {
+				"mediaType": "application/vnd.oci.image.config.v1+json",
+				"digest": "sha256:71634314facfc59235bccc9e9728d5ef9a3f99045a5e51eb99a497fb660bc8c3",
+				"size": 2429
+			},
+			"layers": [
+				{
+					"mediaType": "application/vnd.oci.image.layer.v1.tar+gzip",
+					"digest": "sha256:ae14a072e71da5c4a6c65fb3840b3262e4309168cec7c49aa02d610b0df894d8",
+					"size": 283
+				},
+				{
+					"mediaType": "application/vnd.oci.image.layer.v1.tar+gzip",
+					"digest": "sha256:e16a2b501265c425ea784c836f560c45ff883ebac8b0f50f5cb3e99d7c399707",
+					"size": 103245
+				},
+				{
+					"mediaType": "application/vnd.oci.image.layer.v1.tar+gzip",
+					"digest": "sha256:5ca4aa5d277b08bab96f6f96ae6d319f612a5ff0b68d3e30dfe27a0ba6b88fd1",
+					"size": 282667
+				},
+				{
+					"mediaType": "application/vnd.oci.image.layer.v1.tar+gzip",
+					"digest": "sha256:8f9df25c9e88bf9f87e9b00427d2089c26895928b358ee2122655cd659787df3",
+					"size": 397
+				},
+				{
+					"mediaType": "application/vnd.oci.image.layer.v1.tar+gzip",
+					"digest": "sha256:381d63cf8fe5c6921885dcd696311ca592c9c9fdcc5bfafd61d34ffb26ce39b3",
+					"size": 120
+				},
+				{
+					"mediaType": "application/vnd.oci.image.layer.v1.tar+gzip",
+					"digest": "sha256:5ebfd3996a67a16c152de6f8855b6b60f62c50e5c519b5dbd999fb0ccfa078fc",
+					"size": 1465160
+				},
+				{
+					"mediaType": "application/vnd.oci.image.layer.v1.tar+gzip",
+					"digest": "sha256:173ab3ac7dddebbe3649de1bdb407d3cb2f1e9a16e3096c36ceed5a73e73e88a",
+					"size": 916848
+				},
+				{
+					"mediaType": "application/vnd.oci.image.layer.v1.tar+gzip",
+					"digest": "sha256:5eabb1e274ee0a97a735878e29ec2d64357b35458022c3185eafff1b274a3817",
+					"size": 302026029
+				},
+				{
+					"mediaType": "application/vnd.oci.image.layer.v1.tar+gzip",
+					"digest": "sha256:643895592af5549b1756e902c778ca68abc4e7921a7841d0e0ed6c8b42ab7a75",
+					"size": 158386095
+				}
+			]
+		}
+	},
+	{
+		"Ref": "us-docker.pkg.dev/spanner-omni/images/spanner-omni:2026.r4-lts.1@sha256:5e3cf199f5abf3a09cd2348ab36c129b3268966eb4eb72fca278fe58252fcbdb",
+		"Descriptor": {
+			"mediaType": "application/vnd.oci.image.manifest.v1+json",
+			"digest": "sha256:5e3cf199f5abf3a09cd2348ab36c129b3268966eb4eb72fca278fe58252fcbdb",
+			"size": 2006,
+			"platform": {
+				"architecture": "arm64",
+				"os": "linux"
+			}
+		},
+		"Raw": "ewogICJzY2hlbWFWZXJzaW9uIjogMiwKICAibWVkaWFUeXBlIjogImFwcGxpY2F0aW9uL3ZuZC5vY2kuaW1hZ2UubWFuaWZlc3QudjEranNvbiIsCiAgImNvbmZpZyI6IHsKICAgICJtZWRpYVR5cGUiOiAiYXBwbGljYXRpb24vdm5kLm9jaS5pbWFnZS5jb25maWcudjEranNvbiIsCiAgICAiZGlnZXN0IjogInNoYTI1NjpjOWRlMWRhNDc4N2RiZjY2MTdlNjQ5NjVjYTQzY2Y0MDM0N2RjNjcyNmQ0YmM1MzA1OTZmYzY3ZWM3MTdmMzMzIiwKICAgICJzaXplIjogMjQ2OAogIH0sCiAgImxheWVycyI6IFsKICAgIHsKICAgICAgIm1lZGlhVHlwZSI6ICJhcHBsaWNhdGlvbi92bmQub2NpLmltYWdlLmxheWVyLnYxLnRhcitnemlwIiwKICAgICAgImRpZ2VzdCI6ICJzaGEyNTY6YWUxNGEwNzJlNzFkYTVjNGE2YzY1ZmIzODQwYjMyNjJlNDMwOTE2OGNlYzdjNDlhYTAyZDYxMGIwZGY4OTRkOCIsCiAgICAgICJzaXplIjogMjgzCiAgICB9LAogICAgewogICAgICAibWVkaWFUeXBlIjogImFwcGxpY2F0aW9uL3ZuZC5vY2kuaW1hZ2UubGF5ZXIudjEudGFyK2d6aXAiLAogICAgICAiZGlnZXN0IjogInNoYTI1NjplMTZhMmI1MDEyNjVjNDI1ZWE3ODRjODM2ZjU2MGM0NWZmODgzZWJhYzhiMGY1MGY1Y2IzZTk5ZDdjMzk5NzA3IiwKICAgICAgInNpemUiOiAxMDMyNDUKICAgIH0sCiAgICB7CiAgICAgICJtZWRpYVR5cGUiOiAiYXBwbGljYXRpb24vdm5kLm9jaS5pbWFnZS5sYXllci52MS50YXIrZ3ppcCIsCiAgICAgICJkaWdlc3QiOiAic2hhMjU2OjVjYTRhYTVkMjc3YjA4YmFiOTZmNmY5NmFlNmQzMTlmNjEyYTVmZjBiNjhkM2UzMGRmZTI3YTBiYTZiODhmZDEiLAogICAgICAic2l6ZSI6IDI4MjY2NwogICAgfSwKICAgIHsKICAgICAgIm1lZGlhVHlwZSI6ICJhcHBsaWNhdGlvbi92bmQub2NpLmltYWdlLmxheWVyLnYxLnRhcitnemlwIiwKICAgICAgImRpZ2VzdCI6ICJzaGEyNTY6OGY5ZGYyNWM5ZTg4YmY5Zjg3ZTliMDA0MjdkMjA4OWMyNjg5NTkyOGIzNThlZTIxMjI2NTVjZDY1OTc4N2RmMyIsCiAgICAgICJzaXplIjogMzk3CiAgICB9LAogICAgewogICAgICAibWVkaWFUeXBlIjogImFwcGxpY2F0aW9uL3ZuZC5vY2kuaW1hZ2UubGF5ZXIudjEudGFyK2d6aXAiLAogICAgICAiZGlnZXN0IjogInNoYTI1NjozODFkNjNjZjhmZTVjNjkyMTg4NWRjZDY5NjMxMWNhNTkyYzljOWZkY2M1YmZhZmQ2MWQzNGZmYjI2Y2UzOWIzIiwKICAgICAgInNpemUiOiAxMjAKICAgIH0sCiAgICB7CiAgICAgICJtZWRpYVR5cGUiOiAiYXBwbGljYXRpb24vdm5kLm9jaS5pbWFnZS5sYXllci52MS50YXIrZ3ppcCIsCiAgICAgICJkaWdlc3QiOiAic2hhMjU2OjEwNTY1NjRiMjg0YjhiOTQ4MjhlZTNhOTE3MmVkODMzOTM5YjUwNDM5OTdlYTVkMzM4MWQwMzdmOTMwMjNlNzYiLAogICAgICAic2l6ZSI6IDEzMTU1NjIKICAgIH0sCiAgICB7CiAgICAgICJtZWRpYVR5cGUiOiAiYXBwbGljYXRpb24vdm5kLm9jaS5pbWFnZS5sYXllci52MS50YXIrZ3ppcCIsCiAgICAgICJkaWdlc3QiOiAic2hhMjU2OjMwMzczZTIyNzU3MjczZWJmMDUyZWU2MmI2YTNhNzgzMGYwZDQ0MmQyNDhlNzM4ZjQxNjE3MzdiZTA5YjI5M2UiLAogICAgICAic2l6ZSI6IDg3NzMzNgogICAgfSwKICAgIHsKICAgICAgIm1lZGlhVHlwZSI6ICJhcHBsaWNhdGlvbi92bmQub2NpLmltYWdlLmxheWVyLnYxLnRhcitnemlwIiwKICAgICAgImRpZ2VzdCI6ICJzaGEyNTY6YzJlZmRkODc1ZDY2NDRlMmMwMDJhYWMyNTM2OGY3N2NkNTJjNTRmZTdhZjFhM2FhOGU4NTBiNTFkODEwNDliNSIsCiAgICAgICJzaXplIjogMjg3Nzc0OTI3CiAgICB9LAogICAgewogICAgICAibWVkaWFUeXBlIjogImFwcGxpY2F0aW9uL3ZuZC5vY2kuaW1hZ2UubGF5ZXIudjEudGFyK2d6aXAiLAogICAgICAiZGlnZXN0IjogInNoYTI1NjoxOWE3MTI3NTgxMTFhYzE4MGExMGE1ZDk0MjQzMjE4MGI4YmE2NzJmOWNhZmE5NzVkZTQ5YjVhNWNkOTMxNTNhIiwKICAgICAgInNpemUiOiAxNTc5MzM3NDQKICAgIH0KICBdCn0=",
+		"OCIManifest": {
+			"schemaVersion": 2,
+			"mediaType": "application/vnd.oci.image.manifest.v1+json",
+			"config": {
+				"mediaType": "application/vnd.oci.image.config.v1+json",
+				"digest": "sha256:c9de1da4787dbf6617e64965ca43cf40347dc6726d4bc530596fc67ec717f333",
+				"size": 2468
+			},
+			"layers": [
+				{
+					"mediaType": "application/vnd.oci.image.layer.v1.tar+gzip",
+					"digest": "sha256:ae14a072e71da5c4a6c65fb3840b3262e4309168cec7c49aa02d610b0df894d8",
+					"size": 283
+				},
+				{
+					"mediaType": "application/vnd.oci.image.layer.v1.tar+gzip",
+					"digest": "sha256:e16a2b501265c425ea784c836f560c45ff883ebac8b0f50f5cb3e99d7c399707",
+					"size": 103245
+				},
+				{
+					"mediaType": "application/vnd.oci.image.layer.v1.tar+gzip",
+					"digest": "sha256:5ca4aa5d277b08bab96f6f96ae6d319f612a5ff0b68d3e30dfe27a0ba6b88fd1",
+					"size": 282667
+				},
+				{
+					"mediaType": "application/vnd.oci.image.layer.v1.tar+gzip",
+					"digest": "sha256:8f9df25c9e88bf9f87e9b00427d2089c26895928b358ee2122655cd659787df3",
+					"size": 397
+				},
+				{
+					"mediaType": "application/vnd.oci.image.layer.v1.tar+gzip",
+					"digest": "sha256:381d63cf8fe5c6921885dcd696311ca592c9c9fdcc5bfafd61d34ffb26ce39b3",
+					"size": 120
+				},
+				{
+					"mediaType": "application/vnd.oci.image.layer.v1.tar+gzip",
+					"digest": "sha256:1056564b284b8b94828ee3a9172ed833939b5043997ea5d3381d037f93023e76",
+					"size": 1315562
+				},
+				{
+					"mediaType": "application/vnd.oci.image.layer.v1.tar+gzip",
+					"digest": "sha256:30373e22757273ebf052ee62b6a3a7830f0d442d248e738f4161737be09b293e",
+					"size": 877336
+				},
+				{
+					"mediaType": "application/vnd.oci.image.layer.v1.tar+gzip",
+					"digest": "sha256:c2efdd875d6644e2c002aac25368f77cd52c54fe7af1a3aa8e850b51d81049b5",
+					"size": 287774927
+				},
+				{
+					"mediaType": "application/vnd.oci.image.layer.v1.tar+gzip",
+					"digest": "sha256:19a712758111ac180a10a5d942432180b8ba672f9cafa975de49b5a5cd93153a",
+					"size": 157933744
+				}
+			]
+		}
+	}
+]
+
+--- stderr

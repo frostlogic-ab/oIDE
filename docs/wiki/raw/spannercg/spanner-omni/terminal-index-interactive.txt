@@ -1,0 +1,64 @@
+spannercg: 0.1.19 (npm @google-cloud/spannercg)
+node: v24.11.1
+os: Windows 11 Enterprise 10.0.26300 x64
+date: 2026-12-22
+note: run in a terminal (pty); Enter pressed at both questions, so the defaults were taken
+cwd: <work>\repos\pty
+stdin: a terminal
+$ spannercg index
+exit code: 0
+
+--- terminal output
+|
+•  Backend: omni @ localhost:15902   (machine config from setup)
+]0;<node>\node.exe|
+*  Publish this repo's codebase knowledge as "acme/pty-shop" (database cg-acme-pty-shop)?
+|  > Yes /   No
+—o  Publish this repo's codebase knowledge as "acme/pty-shop" (database cg-acme-pty-shop)?
+|  Yes
+|
+*  Bound — repoId written to spannercg.json (commit it; corpus settings kept, no cloud coordinates stored)    
+[i] Corpus: no excludes configured
+
+|
+o  Store source code in Spanner?
+|  Queries run inside a local clone of this repo always read source files directly from disk (unaffected by   
+|  this setting).
+|  When this repo is queried remotely (without the repo cloned on disk):
+|  • Yes: responses include full source code snippets
+|  • No:  responses include symbol signatures, file:line locations, and call relationships only
+|  No
+|
+•  Source storage: disabled — symbol-only remote mode (storeSource: false written to spannercg.json)
+
+[i] Initialized .spannercg/ in <work>\repos\pty
+T  Building codebase knowledge
+|
+|  . Scanning files...
+|  . Scanning files...|  * Scanning files - 4 found
+|  . Scanning files... 4 found
+|  . Parsing code  -------------------------  0%
+|  . Parsing code  -------------------------  0%
+|  . Parsing code  #########################  100%|  * Parsing code - done
+|  * Connecting symbol references  -------------------------  0%|  * Connecting symbol references - done      
+|  * Linking indirect calls  #########################  100%
+|  * Linking indirect calls - done
+|
+*  Indexed 4 files
+|
+•  17 symbols, 29 relationships in <time>
+|
+*  Remote codebase knowledge: updated 4 files (0 unchanged) in <time>
+|
+*  Symbol catalog: recorded 4 files (0 unchanged) in <time>
+|
+—  Done
+--- files written
++ <work>\repos\pty\.spannercg\.gitignore (229 bytes 3b53f6ca)
++ <work>\repos\pty\.spannercg\spannercg.db (180224 bytes 5ab398c8)
++ <work>\repos\pty\spannercg.json (56 bytes a442091c)
+--- content of spannercg.json
+{
+  "repoId": "acme/pty-shop",
+  "storeSource": false
+}

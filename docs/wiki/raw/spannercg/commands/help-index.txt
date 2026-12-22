@@ -1,0 +1,44 @@
+spannercg: 0.1.19 (npm @google-cloud/spannercg)
+node: v24.11.1
+os: Windows 11 Enterprise 10.0.26300 x64
+date: 2026-12-22
+cwd: <work>\empty
+env set for this run: {}
+stdin: not a terminal
+$ spannercg index --help
+exit code: 0
+
+--- stdout
+Usage: spannercg index [options] [path]
+
+Build a repo's codebase knowledge and publish it — first-time onboarding and
+rebuilds (bootstraps and binds automatically; use `sync` for updates)
+
+Options:
+  -f, --force        Index even if the path looks like your home directory or a
+                     filesystem root
+  -q, --quiet        Suppress progress output
+  -v, --verbose      Show detailed worker lifecycle and memory info
+  --scip <paths...>  Apply user-supplied SCIP index(es) — repeatable; each a
+                     .scip file or targetroot dir (one per compiler toolchain in
+                     mixed-language repos). spannercg never runs your build —
+                     produce them in CI (see docs/examples/scip-build-recipes)
+  --no-scip-guard    Acknowledge publishing WITHOUT a SCIP artifact over remote
+                     codebase knowledge that has compiler-verified coverage
+                     (downgrades verified results to best-effort matching)
+  --store-source     Store verbatim source code in Spanner to enable remote repo
+                     context for agents
+  --no-store-source  Do not store verbatim source code in Spanner (symbol-only
+                     remote mode)
+  --no-local-state   Do not create or persist a local .spannercg/ directory in
+                     the repository; index using a disposable scratch workspace
+                     in $TMPDIR (os.tmpdir(), deleted on exit) and publish to
+                     Spanner. Requires a Spanner backend; automatically enabled
+                     for env-pinned CI writers (SPANNERCG_SPANNER_*) with no
+                     local .spannercg/. Requires no prior init.
+  -h, --help         display help for command
+
+--- stderr
+
+--- files written (+ new, ~ changed, - removed)
+(none)
