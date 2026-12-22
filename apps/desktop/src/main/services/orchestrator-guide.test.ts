@@ -183,6 +183,22 @@ describe('project_status', () => {
     expect(answer.status!.checks).toEqual({ declared: 1, accepted: true });
   });
 
+  it('says whether Autopilot is on and paused, and null (never off) when autopilot.status could not be read', async () => {
+    const { svc, create, fakes } = setup({ trusted: true, checks: 'accepted' });
+    const on = await create('Todo backlog', 'board', serializeBoard(defaultBoard()));
+    const off = await create('Ideas', 'board', serializeBoard(defaultBoard()));
+    const autopilotOf = async () => {
+      const status = (await svc.projectStatus(ORCH, {})).status!;
+      return { line: status.autopilot, boards: Object.fromEntries(status.boards.map((b) => [b.id, b.autopilot])) };
+    };
+    fakes['autopilot.status'] = () => ({ paused: true, boards: [{ boardId: on.id, enabled: true, holding: 'Autopilot is paused' }] });
+    expect(await autopilotOf()).toEqual({ line: { paused: true, boardsOn: 1 }, boards: { [on.id]: { on: true, blocked: 'Autopilot is paused' }, [off.id]: { on: false } } });
+    fakes['autopilot.status'] = () => {
+      throw new Error('autopilot.status failed');
+    };
+    expect(await autopilotOf()).toEqual({ line: { paused: null, boardsOn: null }, boards: { [on.id]: { on: null }, [off.id]: { on: null } } });
+  });
+
   it('an untrusted project reads no checks: Project is missing and the stations after it wait', async () => {
     const { svc, create, commands } = setup({ trusted: false });
     await create('Todo backlog', 'board', serializeBoard(defaultBoard()));

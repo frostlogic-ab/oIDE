@@ -127,6 +127,7 @@ describe('orchestratorContract', () => {
     // What oIDE tells it: decide whether to say it, in one sentence, or reply NOTHING_TO_SAY.
     expect(contract).toContain('## What oIDE tells you');
     expect(contract).toContain('worth saying aloud');
+    expect(contract).toContain('That replaces anything you remember about Autopilot.');
     expect(contract).toContain('"The landing page design is ready. Want me to open it?"');
     expect(contract).toContain('reply with exactly NOTHING_TO_SAY');
     expect(isOrchestratorQuietReply('nothing_to_say.')).toBe(true);
@@ -184,6 +185,28 @@ describe('orchestratorContract: approving cards', () => {
     it(`never hands approving to the board's agent (Bypass ${bypassApprovals ? 'on' : 'off'})`, () => {
       expect(rule).toContain("never the board's agent's");
       expect(contract).toMatch(/a card or cards: the board's artifact agent [^\n]*except approving them, which you do yourself/);
+    });
+  }
+});
+
+describe('orchestratorContract: a setting is read before it is stated', () => {
+  for (const bypassApprovals of [false, true]) {
+    const lines = orchestratorContract({ presentation: 'drive', confirmSeconds: 5, bypassApprovals }).split('\n');
+    const bypass = `Bypass ${bypassApprovals ? 'on' : 'off'}`;
+
+    it(`requires a read in the same turn, and names the reads (${bypass})`, () => {
+      const rule = lines.find((l) => l.startsWith('- Before you say what a setting or switch is'))!;
+      expect(rule).toMatch(/Autopilot on, off or paused, what holds it, Max running, the gate, landing, any other setting/);
+      expect(rule).toContain('read it in the same turn: `autopilot.status` with the `boardId`, `settings.get`, or `project_status`');
+      expect(rule).toContain('what you set or read in an earlier turn does not count');
+      expect(rule).toContain('If the read fails, or answers null, say it could not be checked.');
+    });
+
+    it(`holds for a reply to a notice (${bypass})`, () => {
+      const start = lines.indexOf('## What oIDE tells you');
+      const section = lines.slice(start, lines.findIndex((l, i) => i > start && l.startsWith('## '))).join('\n');
+      expect(section).toMatch(/Replying to a notice, the same rule holds: read a setting or switch in this turn before you say what it is/);
+      expect(section).toMatch(/cards that passed triage, for example, say nothing about whether Autopilot is on now/);
     });
   }
 });
@@ -284,7 +307,7 @@ describe('orchestratorContract: a dispatcher, not a worker', () => {
     // Say who has the work, report back on the finished notice.
     expect(contract).toContain(`"The board agent is writing it; I'll tell you when it's ready"`);
     // Status from live state, in the same short turn.
-    expect(contract).toMatch(/A status question is answered from live state \(`agents_list`, `agent_read`, `board_read`\) in the same short turn/);
+    expect(contract).toMatch(/A status question is answered from live state \(`agents_list`, `agent_read`, `board_read`, `autopilot\.status`, `settings\.get`\) in the same short turn/);
     // The nudge.
     expect(contract).toMatch(/the person has a new request waiting, hand off what you are doing[^\n]*end this turn/);
   });
