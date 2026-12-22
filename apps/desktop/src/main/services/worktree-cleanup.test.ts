@@ -18,6 +18,11 @@ afterEach(() => {
 });
 
 const DAY = 24 * 60 * 60_000;
+/**
+ * The limit of a wait for a cleanup running in the background: it runs several real git commands and deletes a folder,
+ * which takes more than Vitest's default second on a loaded computer. Well inside the 60 s of the `describe` blocks.
+ */
+const GIT_WORK = { timeout: 15_000 };
 const run = (cwd: string, ...a: string[]) => execFileSync('git', ['-c', 'core.autocrlf=false', ...a], { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
 const branchExists = (cwd: string, b: string) => run(cwd, 'branch', '--list', b).trim() !== '';
 
@@ -97,8 +102,8 @@ describe('Clean up worktrees: every archived agent (real repositories)', { timeo
     t.svc.noteArchived(t.row.summary, 'completed');
     // Until the delete settles, the next start would finish it.
     expect(t.kv.get('wtcleanup:a1')).toEqual({ at: expect.any(Number), reason: 'completed' });
-    await vi.waitFor(() => expect(existsSync(t.wt)).toBe(false));
-    await vi.waitFor(() => expect(t.kv.has('wtcleanup:a1')).toBe(false));
+    await vi.waitFor(() => expect(existsSync(t.wt)).toBe(false), GIT_WORK);
+    await vi.waitFor(() => expect(t.kv.has('wtcleanup:a1')).toBe(false), GIT_WORK);
     expect(t.removeWorktreeOf).toHaveBeenCalledWith('a1', { archivedOnly: true, deleteBranch: false });
     expect(branchExists(t.main, 'oide/a1')).toBe(true);
     expect(run(t.main, 'rev-parse', 'oide/a1').trim()).toBe(t.work);
@@ -110,8 +115,10 @@ describe('Clean up worktrees: every archived agent (real repositories)', { timeo
   it('Right away: Archive by hand deletes the folder and keeps an unmerged branch', async () => {
     const t = setup({ cleanup: 'right-away', reason: 'archived-by-user' });
     t.svc.noteArchived(t.row.summary, 'archived-by-user');
-    await vi.waitFor(() => expect(t.kv.has('wtcleanup:a1')).toBe(false));
-    expect(existsSync(t.wt)).toBe(false);
+    await vi.waitFor(() => {
+      expect(t.kv.has('wtcleanup:a1')).toBe(false);
+      expect(existsSync(t.wt)).toBe(false);
+    }, GIT_WORK);
     expect(run(t.main, 'rev-parse', 'oide/a1').trim()).toBe(t.work);
     expect(t.tracked).toEqual([{ name: 'worktree_cleanup', props: { reason: 'archived_by_user', when: 'right_away', outcome: 'removed' } }]);
     await t.svc.dispose();
@@ -120,8 +127,10 @@ describe('Clean up worktrees: every archived agent (real repositories)', { timeo
   it('Right away: a branch whose commits are all in main goes with the folder', async () => {
     const t = setup({ cleanup: 'right-away', reason: 'archived-by-user', merged: true });
     t.svc.noteArchived(t.row.summary, 'archived-by-user');
-    await vi.waitFor(() => expect(t.kv.has('wtcleanup:a1')).toBe(false));
-    expect(existsSync(t.wt)).toBe(false);
+    await vi.waitFor(() => {
+      expect(t.kv.has('wtcleanup:a1')).toBe(false);
+      expect(existsSync(t.wt)).toBe(false);
+    }, GIT_WORK);
     expect(t.removeWorktreeOf).toHaveBeenCalledWith('a1', { archivedOnly: true, deleteBranch: true });
     expect(branchExists(t.main, 'oide/a1')).toBe(false);
     await t.svc.dispose();
@@ -137,7 +146,7 @@ describe('Clean up worktrees: every archived agent (real repositories)', { timeo
         dirty(t.wt);
         t.svc.noteArchived(t.row.summary, reason);
         if (cleanup === 'after-7-days') expect(await t.svc.sweepArchived(Date.now() + 8 * DAY)).toEqual([]);
-        await vi.waitFor(() => expect(t.kv.has('wtcleanup:a1')).toBe(false));
+        await vi.waitFor(() => expect(t.kv.has('wtcleanup:a1')).toBe(false), GIT_WORK);
         expect(existsSync(t.wt)).toBe(true);
         expect(t.removeWorktreeOf).not.toHaveBeenCalled();
         expect(t.tracked).toEqual([{ name: 'worktree_cleanup', props: { reason: reason === 'completed' ? 'completed' : 'archived_by_user', when: cleanup === 'right-away' ? 'right_away' : 'after_7_days', outcome: 'kept_uncommitted' } }]);
@@ -209,7 +218,7 @@ describe('Clean up worktrees: every archived agent (real repositories)', { timeo
     const t = setup({ cleanup: 'right-away', reason: 'completed' });
     run(t.main, 'worktree', 'lock', t.wt);
     t.svc.noteArchived(t.row.summary, 'completed');
-    await vi.waitFor(() => expect(t.kv.has('wtcleanup:a1')).toBe(false));
+    await vi.waitFor(() => expect(t.kv.has('wtcleanup:a1')).toBe(false), GIT_WORK);
     expect(t.removeWorktreeOf).not.toHaveBeenCalled();
     expect(existsSync(t.wt)).toBe(true);
     await t.svc.dispose();
@@ -369,7 +378,7 @@ describe('Worktree cleanup never gets lost: the sweep on every cleanup tick, no 
     t.removeWorktreeOf.mockImplementationOnce(() => new Promise<boolean>((r) => (finish = r)));
     const first = t.svc.sweepArchived();
     expect(t.svc.sweepArchived()).toBe(first);
-    await vi.waitFor(() => expect(t.removeWorktreeOf).toHaveBeenCalledTimes(1));
+    await vi.waitFor(() => expect(t.removeWorktreeOf).toHaveBeenCalledTimes(1), GIT_WORK);
     // Right away's own delete while the sweep's runs: it leaves the key to the running one.
     t.svc.noteArchived(t.row.summary, 'completed');
     await new Promise((r) => setTimeout(r, 50));

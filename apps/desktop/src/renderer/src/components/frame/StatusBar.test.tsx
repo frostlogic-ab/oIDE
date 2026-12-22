@@ -131,6 +131,34 @@ describe('StatusBar', () => {
     expect(screen.queryByRole('dialog')).toBeNull();
   });
 
+  it('approved cards that waited too long: their count and reason in amber in the line and the popover, also while paused', () => {
+    useProjects.setState({ list: projects.slice(0, 2), loaded: true });
+    const b = (id: string, extra: object = {}) => ({ boardId: id, title: `Board ${id}`, projectId: 'oide', enabled: true, running: 0, eligible: 1, waiting: 0, unapproved: 0, startsToday: 0, next: 'c1', nextTitle: 'Fix the parser', ...extra });
+    const paused = b('a', { holding: 'paused' as const, longWait: { cards: 6, reason: 'paused' as const, others: 2, since: 1 } });
+    const text = '6 approved cards on Board a have waited more than 4 hours: 4 because Autopilot is paused, 2 for other reasons';
+    useAutopilot.setState({ paused: true, boards: { a: paused } });
+    render(<StatusBar />);
+    const trigger = screen.getByTestId('autopilot-status');
+    expect(trigger.textContent).toBe(`Autopilot · ${text}`);
+    expect(trigger.className).toContain('text-warn');
+    fireEvent.click(trigger);
+    const row = within(screen.getByRole('dialog', { name: 'Autopilot paused for 1 board' })).getByTestId('autopilot-board');
+    expect(within(row).getByText(text).className).toContain('text-warn');
+    expect(row.getAttribute('aria-label')).toContain(text);
+
+    // Not paused: the board with the most cards, with its own hold's number, and how many more boards have some.
+    act(() =>
+      useAutopilot.setState({
+        paused: false,
+        boards: { a: b('a', { longWait: { cards: 1, reason: 'no_slot' as const, since: 1 } }), c: b('c', { holding: 'usage_ceiling' as const, longWait: { cards: 3, reason: 'usage_ceiling' as const, since: 1 } }) },
+      }),
+    );
+    expect(trigger.textContent).toBe('Autopilot · 3 approved cards on Board c have waited more than 4 hours: plan usage above 80% · 1 more board');
+    expect(trigger.className).toContain('text-warn');
+    const rows = within(screen.getByRole('dialog')).getAllByTestId('autopilot-board');
+    expect(within(rows[1]!).getByText('1 approved card on Board a has waited more than 4 hours: waiting for a free slot')).toBeTruthy();
+  });
+
   it('with an account pool the popover names the account of the next start, and a hold of the whole pool', () => {
     useProjects.setState({ list: projects.slice(0, 2), loaded: true });
     const b = (id: string, projectId: string, extra: object = {}) => ({ boardId: id, title: `Board ${id}`, projectId, enabled: true, running: 0, eligible: 1, waiting: 0, unapproved: 0, startsToday: 0, poolSize: 2, ...extra });
