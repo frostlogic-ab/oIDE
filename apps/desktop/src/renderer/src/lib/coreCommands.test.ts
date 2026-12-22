@@ -71,6 +71,7 @@ describe('core commands for search, shortcuts and Do not disturb', () => {
   it('the pause command pauses for an hour, then reads "Resume notifications" and resumes', async () => {
     const c = commands.get('oide.notifications.snooze')!;
     expect(c.title).toBe('Pause notifications for 1 hour');
+    expect(c.keywords).toEqual(expect.arrayContaining(['voice', 'orchestrator', 'speech']));
     await commands.run(c.id);
     await vi.waitFor(() => expect(useSettings.getState().settings!.agents.notifications.snoozedUntil).toBeGreaterThan(Date.now()));
     expect(commands.get(c.id)!.title).toBe('Resume notifications');

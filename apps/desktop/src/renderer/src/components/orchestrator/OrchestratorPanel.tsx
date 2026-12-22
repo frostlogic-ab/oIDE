@@ -12,11 +12,14 @@
  * - Stop interrupts the running turn, as does Esc twice.
  * - Show me / In the background: drive or background for the next request only.
  * - "Bypass on" in the header while Settings › Orchestrator › Bypass all permissions is on (ADR 0063); it opens that setting.
+ * - While notifications are paused: one line that its voice is paused and until when. Text only; the status bar bell resumes.
  * - Voice setup: once it is on with local voice and a model missing, the one offer to download both (`VoiceSetupLine`).
  */
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { Button, Icon, IconButton, SegmentedControl, Spinner, cn } from '@oide/ui';
 import { ESC_TWICE_MS, type OrchestratorPresentation, type OrchestratorState, type UiOpenRequest } from '@oide/protocol';
+import { formatResetTime } from '../../lib/format';
+import { useSnoozedUntil } from '../../lib/snooze';
 import { voiceOut } from '../../lib/voice/voiceOut';
 import { conversationArtifact, useAgentHistory, useAgents } from '../../stores/agents';
 import { orchestratorAgentId, orchestratorBusy, useOrchestrator } from '../../stores/orchestrator';
@@ -68,6 +71,7 @@ export function OrchestratorPanel({ variant }: { variant: 'popover' | 'sidebar' 
   const pending = useAgents((s) => (agentId ? s.byId[agentId]?.pendingPermission : undefined));
   const lines = useMemo(() => transcriptLines(events), [events]);
   const bypass = useSettings((s) => s.settings?.orchestrator.bypassApprovals ?? false);
+  const pausedUntil = useSnoozedUntil();
   const busy = orchestratorBusy(status);
   const waiting = status?.waiting ?? EMPTY;
   const state = status?.state ?? 'off';
@@ -201,6 +205,7 @@ export function OrchestratorPanel({ variant }: { variant: 'popover' | 'sidebar' 
       <div className="shrink-0 border-t border-line p-3 flex flex-col gap-2">
         {/* Turned on (or started by the first message): the one voice setup offer (not while a prompt waits: it needs the room), its progress and "Voice is ready". */}
         <VoiceSetupHost offer={state !== 'off' && !pending} />
+        {pausedUntil && <p className="text-[12px] text-ink-3">Voice paused until {formatResetTime(pausedUntil)}. Resume from the bell in the status bar.</p>}
         <div className="flex items-center gap-2">
           <SegmentedControl
             label="Next request"

@@ -131,7 +131,7 @@ setting looks like it belongs to the neighbouring project.
   Wake word, Microphone (`enumerateDevices` audio inputs; System default clears `microphoneId`), Spoken
   language (`sttLanguage`, local mode only; `STT_LANGUAGES`, English first and the default, no Russian and no automatic
   choice; [voice in](voice-in.md#the-spoken-language)), Speech model (local mode only; `STT_MODELS` labels and download sizes), Start working before I finish talking (`startOnPartial`).
-- **Speaking:** Speak replies; in local mode the video export voice picker with its samples and pace (`voice`).
+- **Speaking:** Speak replies (its description says the status bar bell pauses the voice); in local mode the video export voice picker with its samples and pace (`voice`).
 - **Approvals** (anchor `orchestrator-approvals`, opened by the panel's "Bypass on"): Bypass all permissions
   (`bypassApprovals`, off by default; [orchestrator](orchestrator.md#bypass-all-permissions)), with a `text-warn` warning in its
   description while it is on: what can influence it, and what still waits for the person. Countdown, whole seconds 3 to 15 (`ORCHESTRATOR_CONFIRM_SECONDS`), saved on blur or Enter; anything

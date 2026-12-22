@@ -509,6 +509,50 @@ describe('StatusBar notifications (Do not disturb)', () => {
     expect(savedUntil()).toEqual([0]);
   });
 
+  describe('with the orchestrator on', () => {
+    const turnOn = (snoozedUntil: number) => {
+      setSnooze(snoozedUntil);
+      const s = useSettings.getState().settings!;
+      useSettings.setState({ settings: { ...s, orchestrator: { ...s.orchestrator, enabled: true } } });
+    };
+
+    it('says under the choices that a pause also silences the orchestrator; 1 hour saves the same end', async () => {
+      turnOn(0);
+      render(<StatusBar />);
+      fireEvent.click(screen.getByRole('button', { name: 'Notifications' }));
+      const items = within(screen.getByRole('menu')).getAllByRole('menuitem') as HTMLButtonElement[];
+      expect(items.map((i) => [i.textContent, i.disabled])).toEqual([
+        ['Pause notifications for 1 hour', false],
+        ['Pause notifications for 4 hours', false],
+        ['Pause notifications until tomorrow', false],
+        ['Also silences the orchestrator', true],
+      ]);
+      const before = Date.now();
+      await act(async () => {
+        fireEvent.click(items[0]!);
+      });
+      expect(savedUntil()).toHaveLength(1);
+      expect(savedUntil()[0]).toBeGreaterThanOrEqual(before + HOUR_MS);
+      expect(savedUntil()[0]).toBeLessThanOrEqual(Date.now() + HOUR_MS);
+    });
+
+    it('while paused, names pop-ups and voice with the end time; the bell keeps its name and Resume saves 0', async () => {
+      const until = Date.now() + 2 * HOUR_MS;
+      turnOn(until);
+      render(<StatusBar />);
+      fireEvent.click(screen.getByRole('button', { name: `Notifications paused until ${formatResetTime(until)}` }));
+      const items = within(screen.getByRole('menu')).getAllByRole('menuitem') as HTMLButtonElement[];
+      expect(items.map((i) => [i.textContent, i.disabled])).toEqual([
+        ['Resume notifications', false],
+        [`Pop-ups and orchestrator voice paused until ${formatResetTime(until)}`, true],
+      ]);
+      await act(async () => {
+        fireEvent.click(items[0]!);
+      });
+      expect(savedUntil()).toEqual([0]);
+    });
+  });
+
   it('goes back to the normal bell when the pause ends', () => {
     vi.useFakeTimers();
     setSnooze(Date.now() + 60_000);

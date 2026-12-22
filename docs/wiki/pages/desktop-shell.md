@@ -373,7 +373,12 @@ notifications, and main sends no desktop notification and no taskbar flash (toas
 nothing aloud either: what it is saying stops at once ([voice out](voice-out.md#what-is-spoken), the
 [cloud voice](realtime-voice.md#what-it-may-do), the line of an approval countdown); it still listens, and its replies
 show in the panel. One check for all of it: `notificationsPausedUntil` (`packages/protocol/src/settings.ts`). The menu opens
-upward (`Menu side="top"`). Command bar: "Pause notifications for 1 hour" / "Resume notifications".
+upward (`Menu side="top"`). While the orchestrator is on (`settings.orchestrator.enabled`) the menu says so with one disabled
+line: "Also silences the orchestrator" under the choices, or "Pop-ups and orchestrator voice paused until 14:30" under
+Resume. The orchestrator's panel shows "Voice paused until 14:30. Resume from the bell in the status bar." (text, no
+button). Both read `useSnoozedUntil` (`lib/snooze.ts`), which re-renders them when the pause ends. Command bar: "Pause
+notifications for 1 hour" / "Resume notifications", also found by "voice", "orchestrator" and "speech". The bell and
+that command are the only pause controls in the window.
 
 **Keyboard shortcuts overlay** (`components/ShortcutsOverlay.tsx`, `lib/shortcuts.ts`): `?` (`shortcuts.show`,
 default `?`, rebindable; a single punctuation key matches by the character typed, Shift ignored, so `/` and `?` work on QWERTZ, AZERTY and Nordic layouts too; this also applies to extension `keybinding`s: `ctrl+shift+/` now means `Ctrl+/`, so extensions should bind the character typed, e.g. `ctrl+?`) outside text fields, editors and terminals, or the command bar's "Keyboard
