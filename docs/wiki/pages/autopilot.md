@@ -150,12 +150,15 @@ starts, as in ADR 0039).
   same function as a builder's start (`chooseMember(pool, 'triage')`,
   [Which account a start uses](#which-account-a-start-uses)), among the pool's **Claude Code members only**. With
   `spawn_default`, no Claude Code member in the pool, or a project whose lead model is `custom:…`, it is the
-  project's default account (`deps.triage.account`). It does not move the round-robin cursor. **Start triage** on
+  project's default account (`deps.triage.account`). Round robin goes on from `lastPicked`, also when that is a Codex or
+  Antigravity member, and does not move it. **Start triage** on
   proposed cards always uses the default account.
 - **A live conversation** stays on the account it started on (its spec), so a round checks that account. When an
   account line holds it, Autopilot starts a new conversation on a member that is free, which is then the board's live
-  one (`busy` at the board's limit of live conversations). It waits instead for the pace (at most a minute) and for a
-  conversation still on a turn, one paused by a rate limit included.
+  one (`busy` at the board's limit of live conversations). So does a conversation that hit the rate limit during its
+  turn, as oIDE never resumes one by itself: the new one gets its cards that still have no verdict, and main empties
+  the old one's round, so it changes nothing if a person resumes it. Autopilot waits instead for the pace (at most a
+  minute) and for a conversation otherwise on a turn.
 - **The hold it names**: the board's `triaging` hold names an account line only when every member triage may use
   holds, with the pool's one reason and lowest usage (`poolSize` counts those members). When a member is only held by
   the pace, it names none and tries again when the pace ends.

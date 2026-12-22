@@ -87,5 +87,7 @@ function and account lines as a builder's start. The differences:
 
 A live conversation cannot change account. When its account is held and another member is free, Autopilot starts a new
 conversation there; the new one is then the board's live one, and the board's limit of live conversations still
-applies. Waiting for the pace does not lead to a new conversation: it ends within a minute. The person's own Start
+applies. This includes a conversation that hit the rate limit during its turn: oIDE never resumes one by itself, so
+waiting would stop the board until a person acts. The new conversation takes over the cards without a verdict, and
+main empties the old one's round, so two conversations never write to the same cards. Waiting for the pace does not lead to a new conversation: it ends within a minute. The person's own Start
 triage (the proposed round) stays on the default account.

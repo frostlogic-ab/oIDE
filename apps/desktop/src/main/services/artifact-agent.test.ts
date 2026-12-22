@@ -428,6 +428,16 @@ describe('ArtifactAgentService.triage (Autopilot triage, ADR 0057)', () => {
     expect(await accountFor({ accountId: 'acc-other1' }, { strategy })).toBe('none');
   });
 
+  it("takes over the round of the board's earlier approved conversation, which may then change no card", async () => {
+    const agents = [agent({ id: 'triage-0', artifactId: 'board-1', boardTriage: true, status: 'done' })];
+    const { svc } = triager({ agents });
+    await svc.sendTriageRound('triage-0', ['c_a', 'c_b']);
+    agents[0]!.status = 'rate-limited';
+    await svc.triage({ boardId: 'board-1', cardIds: ['c_b'] });
+    expect(svc.triageRoundOf('triage-0')).toEqual({ scope: 'approved', cardIds: [] });
+    expect(svc.triageRoundOf('triage-1')).toEqual({ scope: 'approved', cardIds: ['c_b'] });
+  });
+
   it('caps the mode at Auto: never Bypass', async () => {
     const { svc, spawn } = triager({ mode: 'bypassPermissions' });
     await svc.triage({ boardId: 'board-1', cardIds: ['c_a'] });

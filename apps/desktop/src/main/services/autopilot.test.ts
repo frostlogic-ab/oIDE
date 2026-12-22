@@ -2489,6 +2489,77 @@ describe('Autopilot triage before dispatch (ADR 0057, autopilot.md › Triage be
       expect(h.triage.starts).toHaveLength(2);
     });
 
+    it('a conversation that hits the rate limit mid-turn hands its round to a new one on the free account', async () => {
+      const h = pooled({ opts: { titles: ['First', 'Second', 'Third'] } });
+      await ready(h, 'First', 'Second');
+      await settle(h);
+      expect(h.triage.accounts).toEqual(['acc-second']);
+      await h.svc.evaluate();
+      h.verdict('First', 'needs_person');
+      agent(h).status = 'rate-limited';
+      h.clock.now += 5_000;
+      h.limits.set('acc-second', h.clock.now + 60 * 60_000);
+      h.approve(h.cardOf('Third'));
+      await h.svc.evaluate();
+      // The cards it left without a verdict, and the one approved since.
+      expect(h.triage.accounts).toEqual(['acc-second', 'default']);
+      expect(h.triage.starts.at(-1)).toEqual([h.cardOf('Second'), h.cardOf('Third')]);
+      expect(await h.status()).toMatchObject({ holding: 'triaging', triageAgentId: 'triage-2' });
+      expect(h.events).toContainEqual({ name: 'autopilot_triage', props: { outcome: 'needs_person', cards: '1' } });
+      expect(h.events).not.toContainEqual(expect.objectContaining({ props: expect.objectContaining({ outcome: 'failed' }) }));
+      // Once: the new conversation is on its turn.
+      await settle(h);
+      expect(h.triage.attempts).toBe(2);
+      expect(h.triage.rounds).toEqual([]);
+    });
+
+    it('a rate-limited conversation restored after a restart (no round in memory) also leads to a new one', async () => {
+      const h = pooled();
+      await ready(h, 'First');
+      await settle(h);
+      h.svc.dispose();
+      agent(h).status = 'rate-limited';
+      h.clock.now += 61_000;
+      const svc = new AutopilotService(h.deps);
+      await svc.evaluate();
+      h.clock.now += 30_000;
+      await svc.evaluate();
+      expect(h.triage.accounts).toEqual(['acc-second', 'default']);
+      svc.dispose();
+    });
+
+    it('a rate-limited conversation with no free account waits, and the board names the hold', async () => {
+      const h = pooled({ a: 0.9 });
+      await ready(h, 'First');
+      await settle(h);
+      agent(h).status = 'rate-limited';
+      h.clock.now += 61_000;
+      await h.svc.evaluate();
+      expect(h.triage.attempts).toBe(1);
+      expect(await h.status()).toMatchObject({ holding: 'rate_limited', poolSize: 2 });
+      // The person resumes it: its round goes on, and nothing else starts.
+      agent(h).status = 'running';
+      h.usage[1]!.windows = [];
+      await h.svc.evaluate();
+      expect(h.triage.attempts).toBe(1);
+      expect((await h.status()).holding).toBe('triaging');
+    });
+
+    it('round robin goes on after a Codex member the last builder start went to', async () => {
+      for (const [lastKey, want] of [['codex', 'acc-second'], ['claude:default', 'acc-second'], ['claude:acc-second', 'default']] as const) {
+        const h = pooled({ pool: [A, CODEX, B] });
+        h.kvStore.set(AUTOPILOT_KV_KEY, { boards: ['board-1'], confirmed: ['board-1'], lastPicked: lastKey });
+        const svc = new AutopilotService(h.deps);
+        h.approve(h.cardOf('First'));
+        await svc.evaluate();
+        h.clock.now += 30_000;
+        await svc.evaluate();
+        expect(h.triage.accounts, lastKey).toEqual([want]);
+        expect(lastPicked(h)).toBe(lastKey);
+        svc.dispose();
+      }
+    });
+
     it('a triage start leaves the round-robin cursor as it was, and counts for the pace of its account', async () => {
       const h = pooled({ pool: [A, B], opts: { titles: ['First', 'Second'] } });
       await ready(h, 'First');

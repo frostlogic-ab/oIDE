@@ -489,7 +489,8 @@ export class ArtifactAgentService {
    * is. Claude Code on `accountId` (the account Autopilot picked; none for a `custom:` lead), the project's model
    * strategy, the project's default mode capped at Auto (never Bypass); it
    * reads the project folder and changes nothing there. It is one of the board's live conversations: at
-   * `MAX_LIVE_ARTIFACT_CONVERSATIONS` it returns `busy` and starts nothing. Main's Autopilot only: no IPC, MCP
+   * `MAX_LIVE_ARTIFACT_CONVERSATIONS` it returns `busy` and starts nothing. It takes over the round of the board's earlier approved triage
+   * conversations, which then have no cards they may change. Main's Autopilot only: no IPC, MCP
    * or extension path reaches it.
    */
   async triage(input: TriageBoardInput): Promise<TriageStart> {
@@ -529,6 +530,11 @@ export class ArtifactAgentService {
       extensions: [],
     });
     if (!agent) throw new IpcError('The triage agent could not be started.', 'internal');
+    // One conversation triages the board's approved cards: an earlier one (its account was held) that a person resumes
+    // later may no longer change cards or give a verdict.
+    for (const a of this.d.agents()) {
+      if (a.id !== agent.id && a.artifactId === meta.id && this.triageRounds.get(a.id)?.scope === 'approved') this.triageRounds.set(a.id, { scope: 'approved', cardIds: [] });
+    }
     this.triageRounds.set(agent.id, { scope: 'approved', cardIds });
     this.d.track?.('board_triage_started', { scope: 'approved', cards: countBucket(cardIds.length), round: 'first', outcome: 'started', alongside: countBucket(live.length) });
     return { status: 'started', agent };

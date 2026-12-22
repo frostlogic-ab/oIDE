@@ -667,11 +667,13 @@ export class AutopilotService {
   /**
    * The pool a new triage conversation picks from: the pool's Claude Code members (triage runs on Claude Code only).
    * The project's default account alone with `spawn_default`, no Claude Code member, or a "Your models" lead
-   * (`custom:…`: it has no Claude plan, so no account to pick).
+   * (`custom:…`: it has no Claude plan, so no account to pick). For round robin the members come in turn order after
+   * `lastPicked`, which may be a Codex or Antigravity member that is not in the result.
    */
   private async triagePool(projectId: string, account: (projectId: string) => Promise<string>): Promise<Pool> {
     const pool = this.pool();
-    const members = pool.members.filter((m) => m.provider === 'claude');
+    const last = pool.pick === 'round_robin' ? pool.members.findIndex((m) => poolMemberKey(m) === this.state.lastPicked) : -1;
+    const members = [...pool.members.slice(last + 1), ...pool.members.slice(0, last + 1)].filter((m) => m.provider === 'claude');
     if (pool.pick !== 'spawn_default' && members.length) {
       const { strategy } = await this.d.defaults(projectId, 'claude');
       if (!strategy.lead.model.startsWith('custom:')) return { ...pool, members };
@@ -1044,19 +1046,18 @@ export class AutopilotService {
     if (t.round) {
       const round = t.round;
       const a = this.d.agents().find((x) => x.id === round.agentId && !x.archived);
+      const limited = a?.status === 'rate-limited';
       if (a && TRIAGE_ON_TURN.has(a.status)) round.seenOnTurn = true;
       else if (!a || round.seenOnTurn || now - round.at >= TRIAGE_ROUND_STALL_MS) {
         // The round ended: what it decided, and what it left without a verdict.
         t.round = undefined;
+        this.trackVerdicts(ev, round.cardIds, waiting);
         const left = round.cardIds.filter((id) => waiting.has(id));
-        const ready = round.cardIds.filter((id) => !waiting.has(id) && ev.verdicts?.get(id) === 'ready').length;
-        const back = round.cardIds.filter((id) => !waiting.has(id) && ev.verdicts?.get(id) === 'needs_person').length;
-        if (ready) this.d.track?.('autopilot_triage', { outcome: 'ready', cards: countBucket(ready) });
-        if (back) this.d.track?.('autopilot_triage', { outcome: 'needs_person', cards: countBucket(back) });
         if (left.length) this.triageFailed(t, !a || a.status === 'error' ? 'error' : 'no_verdict', left.length);
       } else if (now - round.at < TRIAGE_ROUND_STALL_MS) this.wakeAt(round.at + TRIAGE_ROUND_STALL_MS);
-      // Cards approved meanwhile wait for the next round.
-      if (t.round) return;
+      // Cards approved meanwhile wait for the next round. A rate-limited conversation does not go on by itself (oIDE never
+      // retries), so its round may move to a free account below.
+      if (t.round && !limited) return;
     }
     if (!waiting.size) return;
     // Never retried in a loop: a failed start or round waits 10 minutes (or the person's Triage again).
@@ -1072,10 +1073,11 @@ export class AutopilotService {
     }
     if (this.state.paused) return;
     const live = this.liveTriage(meta.id);
-    if (live && TRIAGE_ON_TURN.has(live.status)) return;
+    if (live && live.status !== 'rate-limited' && TRIAGE_ON_TURN.has(live.status)) return;
     // The account lines (hard rule 6), but not Max running: an artifact agent takes no running slot (ADR 0017).
     // A live conversation stays on the account it started on: only when an account line holds that one does a new
-    // conversation start on another member. Its pace is at most a minute, so that is waited for.
+    // conversation start on another member (the governor holds the account of a rate-limited one until it goes on or
+    // ends). Its pace is at most a minute, so that is waited for.
     let choice = live ? this.chooseMember(oneAccount(accountKeyOf(this.d.spec(live.id) ?? live)), 'triage') : undefined;
     const next = choice && (choice.member || choice.hold.reason === 'no_slot') ? live : undefined;
     if (!next) choice = this.chooseMember(await this.triagePool(projectId, (id) => triage.account(id)), 'triage');
@@ -1126,8 +1128,18 @@ export class AutopilotService {
       return;
     }
     this.lastAgent.set(account, { id: started.agentId });
+    // A rate-limited conversation's round ends here: the new one took over its cards (ArtifactAgentService.triage).
+    if (t.round) this.trackVerdicts(ev, t.round.cardIds, waiting);
     t.round = { agentId: started.agentId, cardIds, at: now, seenOnTurn: false };
     this.d.track?.('autopilot_triage', { outcome: 'started', cards: countBucket(cardIds.length), ...this.poolProps(this.pool()) });
+  }
+
+  /** Telemetry of a round that ended: how many of its cards got each verdict. */
+  private trackVerdicts(ev: BoardEval, cardIds: readonly string[], waiting: ReadonlySet<string>): void {
+    for (const outcome of ['ready', 'needs_person'] as const) {
+      const n = cardIds.filter((id) => !waiting.has(id) && ev.verdicts?.get(id) === outcome).length;
+      if (n) this.d.track?.('autopilot_triage', { outcome, cards: countBucket(n) });
+    }
   }
 
   /** A triage start or round that left cards without a verdict: say why, and wait 10 minutes before the next try. */
