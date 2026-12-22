@@ -168,6 +168,7 @@ export const TELEMETRY_SETTING_KEYS = [
   'agents.autopilot.gateReserve',
   'agents.autopilot.triage',
   'agents.autopilot.models',
+  'agents.autopilot.extensions',
   'agents.verification.reviewerCli',
   'agents.verification.reviewerOrder',
   'agents.verification.rerunFailedChecks',

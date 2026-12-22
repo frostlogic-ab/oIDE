@@ -79,6 +79,24 @@ describe('line changes', () => {
     expect(JSON.stringify(changes.list())).not.toContain('secret');
   });
 
+  it("records the builders' extensions per project as all or how many, never an id", () => {
+    const { changes, save } = setup();
+    const extensions = (ids: string[] | null) => save({ agents: { autopilot: { extensions: { p1: ids } } } });
+    extensions(['secret-one', 'secret-two']);
+    extensions(['secret-two']);
+    extensions([]);
+    extensions(null);
+    expect(changes.list('p1').map((c) => [c.setting, c.from, c.to, c.projectId])).toEqual([
+      ['builder_extensions', 0, 'all', 'p1'],
+      ['builder_extensions', 1, 0, 'p1'],
+      ['builder_extensions', 2, 1, 'p1'],
+      ['builder_extensions', 'all', 2, 'p1'],
+    ]);
+    expect(changes.list('p2')).toEqual([]);
+    expect(LINE_CHANGE_STAGE.builder_extensions).toBe('build');
+    expect(JSON.stringify(changes.list())).not.toContain('secret');
+  });
+
   it('counts techniques on by default and paths that need a person, never their text', () => {
     const { store } = setup();
     const before = store.settings.get();
