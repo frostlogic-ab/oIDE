@@ -103,3 +103,8 @@ Fields added after the first cut (all optional or defaulted):
   `AgentPurpose` gains `research` (no Max running slot, one of its record's conversations); `ArtifactMeta.research`
   (lenient `ResearchInfo`); `ArtifactCreatedFrom` and `BoardPlanSource` gain `research`; IPC `artifacts.startResearch`
   (strict; never Bypass) → `{ meta, agent }`; telemetry `research_started` and `research_handoff`. See [research](research.md).
+- Exact extension list (2026-12-22): `AgentSpec.extensionsOnly` (optional, only `true`). Without it, an empty
+  `extensions` means every extension on for the project; with it, `extensions` is the exact list and an empty one means
+  none. It only narrows (an extension off for the project stays off) and never touches custom MCP servers. Set by main
+  only, for an agent Autopilot starts (`agents.spawn` refuses it otherwise); saved with the spec, so a resumed agent
+  keeps it. Autopilot does not set it yet.

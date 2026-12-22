@@ -120,4 +120,18 @@ describe('Autopilot cannot be reached from agents, extensions or files', () => {
     await expect(h.services.agents.spawn({ projectId: p.id, title: 'x', goal: 'y', mode: 'bypassPermissions', strategy, autopilot: { boardId: 'art-x', cardId: 'c_x' } }, { autopilot: true })).rejects.toThrow(/never in Bypass/);
     await expect(h.services.agents.spawn({ projectId: p.id, title: 'x', goal: 'y', mode: 'auto', workIn: 'project-folder', strategy, autopilot: { boardId: 'art-x', cardId: 'c_x' } }, { autopilot: true })).rejects.toThrow(/own worktree/);
   });
+
+  it('only an Autopilot start may carry an exact list of extensions (extensionsOnly)', async () => {
+    const { h, p } = await setup();
+    const spec = { projectId: p.id, title: 'x', goal: 'y', mode: 'default' as const, strategy: { kind: 'single' as const, lead: { model: 'sonnet' } }, extensions: [], extensionsOnly: true as const };
+    expect(await h.fails('agents.spawn', spec)).toBe('forbidden');
+    await expect(h.services.agents.spawn(spec)).rejects.toThrow(/exact list of extensions/);
+    await expect(h.services.agents.spawn({ ...spec, startedBy: 'agt-1' }, { byAgent: true })).rejects.toThrow(/exact list of extensions/);
+    await expect(h.services.agents.spawn({ ...spec, schedule: 'sch-1' }, { schedule: true })).rejects.toThrow(/exact list of extensions/);
+    expect(await h.call('agents.list', undefined)).toEqual([]);
+
+    const [agent] = await h.services.agents.spawn({ ...spec, workIn: 'worktree-from-main', autopilot: { boardId: 'art-x', cardId: 'c_x' } }, { autopilot: true });
+    // Saved with the spec, so a resumed or restarted agent keeps the limit.
+    expect(h.services.store.agents.get(agent!.id)?.spec).toMatchObject({ extensions: [], extensionsOnly: true });
+  });
 });
