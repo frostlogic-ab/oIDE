@@ -65,6 +65,21 @@ describe('Autopilot cannot be reached from agents, extensions or files', () => {
     expect((await h.call('agents.list', undefined)).filter((a) => a.autopilot)).toEqual([]);
   });
 
+  it("a card the orchestrator moves into the queue with board_update is not approved, and Autopilot leaves it", async () => {
+    const { h, p } = await setup({ confirm: 'accept' });
+    const board = await h.call('artifacts.create', { title: 'Backlog', kind: 'board', projectId: p.id, location: 'app-data' });
+    const added = await h.call('artifacts.boardApply', { id: board.id, ops: [{ op: 'add_card', title: 'Fix login', column: 'Proposed' }] });
+    const cardId = added.results[0]!.cardId!;
+    // Main's MCP backend as the orchestrator has it: it sees every artifact (ADR 0059), and still approves nothing.
+    const orchestrator = mcpArtifacts(h.services.artifacts, () => true, { seesAll: (id) => id === 'agt-orch' });
+    const moved = await orchestrator.updateBoard!({ agentId: 'agt-orch', projectId: p.id }, board.id, [{ op: 'move_card', cardId, column: 'Approved' }]);
+    expect(moved.board.columns.find((c) => c.id === moved.board.cards.find((k) => k.id === cardId)!.column)?.name).toBe('Approved');
+    expect(await h.call('artifacts.boardApprovals', { id: board.id })).toEqual({ cards: {} });
+    await h.call('autopilot.setEnabled', { boardId: board.id, enabled: true });
+    await h.services.autopilot.evaluate();
+    expect((await h.call('agents.list', undefined)).filter((a) => a.autopilot)).toEqual([]);
+  });
+
   it('a board.json or .oide file that claims Autopilot is on changes nothing', async () => {
     const { h, repo, p } = await setup();
     const board = await h.call('artifacts.create', { title: 'Backlog', kind: 'board', projectId: p.id, location: 'repo' });

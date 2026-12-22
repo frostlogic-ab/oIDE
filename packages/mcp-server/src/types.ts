@@ -1,4 +1,4 @@
-import type { AgentArtifactFileInput, ArtifactFile, ArtifactFileContent, ArtifactKind, ArtifactMeta, ArtifactUse, BoardOp, BoardOpResult, CheckResult, FileDiff, KanbanBoard, PermissionRequest, PermissionResolvedReason, ProposeCardInput, ProposedBy, ReviewEvidence, ReviewVerdictInput, TriageCardInput, UiOpenInput, UiOpenResult, VideoExportFinish, ListedPrompt, ResearchDocType, ResearchHandoffTo, PromptAnswerInput, PromptAnswerOutcome, CommandListing, IpcResult, OideCommandsInput, OideInvokeInput, OrchestratorPresentation, SayInput, BoardTriageScope, OideGuideInput, ProjectStatusAnswer, ProjectStatusInput, PlanUpdateInput } from '@oide/protocol';
+import type { AgentArtifactFileInput, ArtifactFile, ArtifactFileContent, ArtifactKind, ArtifactMeta, ArtifactUse, BoardOp, BoardOpResult, CheckResult, FileDiff, KanbanBoard, PermissionRequest, PermissionResolvedReason, ProposeCardInput, ProposedBy, ReviewEvidence, ReviewVerdictInput, TriageCardInput, UiOpenInput, UiOpenResult, VideoExportFinish, ListedPrompt, ResearchDocType, ResearchHandoffTo, PromptAnswerInput, PromptAnswerOutcome, CardsApproveAnswer, CardsApproveInput, CommandListing, IpcResult, OideCommandsInput, OideInvokeInput, OrchestratorPresentation, SayInput, BoardTriageScope, OideGuideInput, ProjectStatusAnswer, ProjectStatusInput, PlanUpdateInput } from '@oide/protocol';
 
 /**
  * Types shared with @oide/agent-core. They are declared here structurally (no dependency on
@@ -415,6 +415,12 @@ export interface OrchestratorBackend {
    * `PromptApprovals`). Throws with a reason the orchestrator can act on (unknown id, missing answers).
    */
   answerPrompt?(ctx: ArtifactContext, input: PromptAnswerInput, signal?: AbortSignal): Promise<{ outcome: PromptAnswerOutcome }>;
+  /**
+   * `cards_approve` (ADR 0037 amendment 2026-12-22): approve board cards for the person, as they read at
+   * `input.version`, after one countdown (main's `OrchestratorCardApprovals`). Throws with a reason the orchestrator
+   * can act on (a turn the person did not start, no queue column). Without it the tool is not offered.
+   */
+  approveCards?(ctx: ArtifactContext, input: CardsApproveInput, signal?: AbortSignal): Promise<CardsApproveAnswer>;
   /**
    * `say` (voice out, ADR 0061): queue a short spoken line behind the ones before it. Answers whether it will be
    * spoken, and why not (no voice picked, a cloud voice, the voice model not downloaded). Without it `say` is not offered.
