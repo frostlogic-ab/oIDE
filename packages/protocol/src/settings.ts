@@ -1170,3 +1170,35 @@ export function notificationsPausedUntil(n: { snoozedUntil?: number | undefined 
   const until = n?.snoozedUntil ?? 0;
   return until > now ? until : undefined;
 }
+
+/** The lengths the status bar bell offers. */
+export type SnoozeChoice = '1h' | '4h' | 'tomorrow';
+
+const HOUR_MS = 3_600_000;
+
+/** 08:00 local time on the next calendar day ("until tomorrow"), even when it is before 08:00 now. */
+export function nextMorning(now: number): number {
+  const d = new Date(now);
+  d.setDate(d.getDate() + 1);
+  d.setHours(8, 0, 0, 0);
+  return d.getTime();
+}
+
+/** When a pause that starts now ends: the bell's choices, or a length in minutes (`notifications.pause`). */
+export function snoozeEnd(choice: SnoozeChoice | { minutes: number }, now: number): number {
+  if (typeof choice === 'object') return now + choice.minutes * 60_000;
+  return choice === '1h' ? now + HOUR_MS : choice === '4h' ? now + 4 * HOUR_MS : nextMorning(now);
+}
+
+/** Shortest and longest pause `notifications.pause` takes in minutes. */
+export const PAUSE_MINUTES = { min: 5, max: 1440 } as const;
+
+/** `notifications.pause`: a length in whole minutes, or until tomorrow (`nextMorning`). */
+export const NotificationsPauseInput = z.union([z.strictObject({ minutes: z.number().int().min(PAUSE_MINUTES.min).max(PAUSE_MINUTES.max) }), z.strictObject({ until: z.literal('tomorrow') })], {
+  error: `Give minutes (a whole number from ${PAUSE_MINUTES.min} to ${PAUSE_MINUTES.max}) or until: 'tomorrow'`,
+});
+export type NotificationsPauseInput = z.infer<typeof NotificationsPauseInput>;
+
+/** What `notifications.pause` and `notifications.resume` answer: the pause's end (ms since the epoch, and as local time text), or that notifications are on. */
+export const NotificationsPauseState = z.discriminatedUnion('paused', [z.object({ paused: z.literal(true), until: z.number().int(), untilText: z.string() }), z.object({ paused: z.literal(false) })]);
+export type NotificationsPauseState = z.infer<typeof NotificationsPauseState>;

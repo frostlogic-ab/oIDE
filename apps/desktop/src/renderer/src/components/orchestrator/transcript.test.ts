@@ -116,6 +116,17 @@ describe('orchestrator transcript', () => {
     ]);
   });
 
+  it('a pause of notifications says until when; resuming it is its own line', () => {
+    const lines = transcriptLines([
+      ...call('p', 'mcp__oide__oide_invoke', { command: 'notifications.pause', input: { minutes: 60 } }, { paused: true, until: 1, untilText: '2:30 PM' }),
+      ...call('r', 'mcp__oide__oide_invoke', { command: 'notifications.resume' }, { paused: false }),
+    ]);
+    expect(lines.map((l) => l.kind === 'action' && [l.verb, l.name, l.rest])).toEqual([
+      ['Paused', 'Notifications', 'until 2:30 PM'],
+      ['Resumed', 'Notifications', undefined],
+    ]);
+  });
+
   it('names an artifact it created when it opens it', () => {
     const lines = transcriptLines([
       ...call('a', 'mcp__oide__artifacts_create', { kind: 'design', title: 'Landing page' }, { ok: true, id: 'art1', version: 1 }),

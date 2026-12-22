@@ -143,7 +143,8 @@ Web mode: `voiceOut.status` says `available: false`; every other `voiceOut.*` an
   checksum rules.
 - `apps/desktop/e2e/voice-pause.spec.ts`: in the app, with the real model and the fake CLI (muted): a pause from the bell
   while it speaks stops it at once, the reply stays in the panel, a reply during the pause makes no audio, and after
-  Resume the next one is spoken. Also skipped without `OIDE_TTS_MODEL_DIR`.
+  Resume the next one is spoken; then the same by asking the orchestrator (`notifications.pause`, `notifications.resume`):
+  the bell follows, the reply to the pause makes no audio and the reply to the resume does. Also skipped without `OIDE_TTS_MODEL_DIR`.
 - `test/video-voices.test.ts` still fails if any source imports kokoro-js, transformers.js or ONNX Runtime.
 
 ## Manual checks

@@ -239,7 +239,7 @@ export function AgentsSection({ settings }: { settings: Settings }) {
       />
 
       <Sec>Notifications</Sec>
-      <Row title="Notify me when an agent" desc="Desktop notifications while oIDE is in the background.">
+      <Row title="Notify me when an agent" desc="Desktop notifications while oIDE is in the background. The bell in the status bar pauses them for a while.">
         {({ titleId }) => (
           <fieldset aria-labelledby={titleId} className="m-0 p-0 border-0 flex flex-col gap-1.5">
             {(

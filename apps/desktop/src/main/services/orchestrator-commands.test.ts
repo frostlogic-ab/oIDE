@@ -14,7 +14,7 @@ import { AllowedRoots } from '../security/roots.js';
 import { PreviewDrafts } from './artifact-preview.js';
 import type { Services } from './index.js';
 import { ConfirmationService } from './orchestrator-approvals.js';
-import { bundledCommandDocs, NOT_ASKED_INVOKE_REFUSAL, OrchestratorCommandsService } from './orchestrator-commands.js';
+import { bundledCommandDocs, NOT_ASKED_INVOKE_REFUSAL, NOT_ASKED_PAUSE_REFUSAL, OrchestratorCommandsService } from './orchestrator-commands.js';
 import { DRIVE_PAUSED_REFUSAL, OrchestratorDriveService } from './orchestrator-drive.js';
 
 const dirs: string[] = [];
@@ -208,6 +208,49 @@ describe('oide_invoke with Bypass all permissions on', () => {
       expect(db.settings.get().orchestrator).toMatchObject({ bypassApprovals: on, confirmSeconds: 5 });
     }
     expect(pills).toEqual([]);
+  });
+});
+
+describe('oide_invoke: pausing notifications is the person\'s to ask for', () => {
+  const pausedUntil = (t: ReturnType<typeof setup>) => t.db.settings.get().agents.notifications.snoozedUntil;
+
+  for (const bypass of [false, true]) {
+    const on = bypass ? 'Bypass on' : 'Bypass off';
+
+    it(`pauses and resumes with no countdown in the person's turn (${on})`, async () => {
+      const t = setup({ presentation: 'drive' });
+      t.db.settings.update({ orchestrator: { bypassApprovals: bypass } });
+      const before = Date.now();
+      const r = await t.svc.invoke(ORCH, { command: 'notifications.pause', input: { minutes: 60 } });
+      expect(r).toMatchObject({ ok: true, value: { paused: true, until: pausedUntil(t), untilText: expect.any(String) } });
+      expect(pausedUntil(t)).toBeGreaterThanOrEqual(before + 3_600_000);
+      expect(await t.svc.invoke(ORCH, { command: 'notifications.resume' })).toEqual({ ok: true, value: { paused: false } });
+      expect(pausedUntil(t)).toBe(0);
+      expect(t.pills).toEqual([]);
+      expect(t.routes).toEqual([]);
+      expect(t.tracked.map((c) => [c.command, c.ok])).toEqual([['notifications.pause', true], ['notifications.resume', true]]);
+    });
+
+    it(`refuses both, with their own message, in a turn a notice started (${on})`, async () => {
+      const t = setup();
+      t.db.settings.update({ orchestrator: { bypassApprovals: bypass } });
+      t.turn.person = false;
+      const refusal = { ok: false, error: NOT_ASKED_PAUSE_REFUSAL };
+      expect(await t.svc.invoke(ORCH, { command: 'notifications.pause', input: { until: 'tomorrow' } })).toEqual(refusal);
+      expect(pausedUntil(t)).toBe(0);
+      t.db.settings.update({ agents: { notifications: { snoozedUntil: 9_999_999_999_999 } } });
+      expect(await t.svc.invoke(ORCH, { command: 'notifications.resume' })).toEqual(refusal);
+      expect(pausedUntil(t)).toBe(9_999_999_999_999);
+      expect(NOT_ASKED_PAUSE_REFUSAL.message).not.toMatch(/card/);
+      expect(t.pills).toEqual([]);
+      expect(t.dispatched).toEqual([]);
+    });
+  }
+
+  it('oide_commands describes both and marks neither with a countdown', () => {
+    const r = setup().svc.list(ORCH, { area: 'notifications' });
+    expect('commands' in r && r.commands.map((c) => [c.name, c.countdown])).toEqual([['notifications.pause', undefined], ['notifications.resume', undefined]]);
+    expect('commands' in r && r.commands[0]!.description).toMatch(/5 to 1440.*tomorrow/);
   });
 });
 

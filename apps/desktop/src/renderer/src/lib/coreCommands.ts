@@ -141,7 +141,7 @@ export function registerCoreCommands(): () => void {
         return snoozedUntilOf(useSettings.getState().settings) ? 'Resume notifications' : 'Pause notifications for 1 hour';
       },
       group: 'Agents',
-      keywords: ['do not disturb', 'dnd', 'mute', 'silence', 'snooze', 'notifications', 'pause', 'quiet'],
+      keywords: ['do not disturb', 'dnd', 'mute', 'silence', 'snooze', 'notifications', 'pause', 'quiet', 'voice', 'orchestrator', 'speech'],
       run: () => (snoozedUntilOf(useSettings.getState().settings) ? void resumeNotifications() : void snoozeNotifications('1h')),
     },
     {

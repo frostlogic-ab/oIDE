@@ -7,6 +7,7 @@ import { KEEP_PLANNING_MESSAGE } from '@oide/protocol';
 import { fakeCli, tempDir, testSettings, waitFor } from '../test/helpers.js';
 import { ClaudeCliDriver, type AgentHandle, type DriverStartOptions } from './driver.js';
 import { CHECK_FAILURE_HEADER } from './messages.js';
+import type { ExtensionInstructions } from './args.js';
 import type { AttachmentProvider, EventSink, SettingsProvider, WorktreeProvider } from './ports.js';
 import { ownArtifactWrite, researchWebRead, Supervisor } from './supervisor.js';
 
@@ -26,7 +27,7 @@ afterEach(async () => {
   while (cleanups.length) await cleanups.pop()!();
 });
 
-async function harness(opts: { extraFlags: string; maxRunning?: number; beforeCreate?: () => Promise<void>; runSetup?: WorktreeProvider['runSetup']; removeWorktree?: WorktreeProvider['remove']; attachments?: AttachmentProvider; ask?: string[]; customModels?: CustomModel[]; accounts?: Record<string, string>; agents?: AgentsBackend; bypass?: () => boolean; onLaunch?: (launch: DriverStartOptions['launch']) => void; afterStart?: (handle: AgentHandle) => Promise<void> }): Promise<Harness> {
+async function harness(opts: { extraFlags: string; maxRunning?: number; beforeCreate?: () => Promise<void>; runSetup?: WorktreeProvider['runSetup']; removeWorktree?: WorktreeProvider['remove']; attachments?: AttachmentProvider; ask?: string[]; customModels?: CustomModel[]; accounts?: Record<string, string>; agents?: AgentsBackend; bypass?: () => boolean; extensionInstructions?: ExtensionInstructions[]; onLaunch?: (launch: DriverStartOptions['launch']) => void; afterStart?: (handle: AgentHandle) => Promise<void> }): Promise<Harness> {
   const settings = testSettings({ extraFlags: opts.extraFlags, maxRunning: opts.maxRunning ?? 3 });
   const mcp = new OideMcpServer({ appDataDir: tempDir('oide-app-'), ...(opts.agents ? { agents: opts.agents } : {}) });
   await mcp.start();
@@ -58,6 +59,7 @@ async function harness(opts: { extraFlags: string; maxRunning?: number; beforeCr
     addAllowRule: (p, r) => void rules.push([p, r]),
     ...(opts.customModels ? { customModel: (id: string) => opts.customModels!.find((m) => m.id === id) } : {}),
     ...(opts.bypass ? { orchestratorBypass: opts.bypass } : {}),
+    ...(opts.extensionInstructions ? { extensionInstructions: () => opts.extensionInstructions! } : {}),
     ...(opts.accounts ? { accountConfigDir: (id: string) => opts.accounts![id] } : {}),
   };
   // The real Claude Code driver (on fake-claude), seen by the test: the exact launch plan of each start.
@@ -1621,6 +1623,16 @@ describe('model and effort changes, artifact agents', () => {
     expect(settings(ordinary!).permissions.allow).toBeUndefined();
   }, 30_000);
 });
+
+it('gives an agent what built-in extensions say about their servers, and a triage agent, which gets no extension server, nothing', async () => {
+  const launches: Array<DriverStartOptions['launch']> = [];
+  const h = await harness({ extraFlags: '--fake-scenario basic', extensionInstructions: [{ server: 'index', text: 'THE INDEX TEXT' }], onLaunch: (l) => void launches.push(l) });
+  await h.sup.spawn(spec());
+  await waitFor(() => launches.length === 1, 10_000, 'the agent launched');
+  await h.sup.spawn(spec({ artifactId: 'board-1', workIn: 'artifact-folder', boardTriage: true }));
+  await waitFor(() => launches.length === 2, 10_000, 'the triage agent launched');
+  expect(launches.map((l) => l.appendSystemPrompt.includes('THE INDEX TEXT'))).toEqual([true, false]);
+}, 30_000);
 
 describe('a board triage agent (AgentSpec.boardTriage, ADR 0057)', () => {
   const triage = (patch: Partial<AgentSpecInput> = {}) => spec({ title: 'Triage: Backlog', artifactId: 'board-1', workIn: 'artifact-folder', boardTriage: true, ...patch });

@@ -6,8 +6,11 @@ export type ToolRisk = z.infer<typeof ToolRisk>;
 
 export const ManifestMcpServer = z.object({
   command: z.string(),
+  /** An argument (or an `env` value) may be exactly `${project.path}`: the main checkout of the agent's project. */
   args: z.array(z.string()).default([]),
   env: z.record(z.string(), z.string()).default({}),
+  /** Built-ins only: added to the system prompt of every agent that gets this server. Ignored for other sources. */
+  instructions: z.string().trim().min(1).max(2000).optional(),
   tools: z.record(z.string(), z.object({ risk: ToolRisk, description: z.string().optional() })).default({}),
 });
 

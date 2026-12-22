@@ -192,6 +192,11 @@ function invokeLine(input: unknown, result: unknown, titles: Map<string, string>
     }
     return { kind: 'action', verb: 'Changed', name: 'Settings', open: { to: 'settings' } };
   }
+  if (command === 'notifications.pause') {
+    const until = str(obj(result)?.untilText);
+    return { kind: 'action', verb: 'Paused', name: 'Notifications', ...(until ? { rest: `until ${until}` } : {}) };
+  }
+  if (command === 'notifications.resume') return { kind: 'action', verb: 'Resumed', name: 'Notifications' };
   if (command === 'git.mergeLocal' && agentId) return { kind: 'action', verb: 'Merged', name: titles.get(agentId) ?? "an agent's work", open: { to: 'agent', agentId } };
   if (command === 'artifacts.create') {
     const id = str(obj(result)?.id);

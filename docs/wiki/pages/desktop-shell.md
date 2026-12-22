@@ -367,13 +367,18 @@ reset time and countdown. Before main has a window it falls back to a single met
 reset time, never a guessed percentage ("Context ring and plan usage" in the
 [build brief](../raw/build-brief.md); [ADR 0007](../../adr/0007-plan-usage-meters-from-rate-limit-events.md)).
 **Do not disturb** (`components/frame/NotificationsMenu.tsx`, the status bar bell): Pause notifications for 1 hour,
-4 hours or until tomorrow (next 08:00 local) sets `agents.notifications.snoozedUntil` (`lib/snooze.ts`); while it is
+4 hours or until tomorrow (next 08:00 local; `snoozeEnd` in `packages/protocol/src/settings.ts`) sets `agents.notifications.snoozedUntil` (`lib/snooze.ts`; the orchestrator sets the same pause with [`notifications.pause`](orchestrator.md#every-command-oide_commands-and-oide_invoke)); while it is
 in the future the bell is amber `bell-off` ("Notifications paused until 14:30"), the menu offers Resume
 notifications, and main sends no desktop notification and no taskbar flash (toasts still show). The orchestrator says
 nothing aloud either: what it is saying stops at once ([voice out](voice-out.md#what-is-spoken), the
 [cloud voice](realtime-voice.md#what-it-may-do), the line of an approval countdown); it still listens, and its replies
 show in the panel. One check for all of it: `notificationsPausedUntil` (`packages/protocol/src/settings.ts`). The menu opens
-upward (`Menu side="top"`). Command bar: "Pause notifications for 1 hour" / "Resume notifications".
+upward (`Menu side="top"`). While the orchestrator is on (`settings.orchestrator.enabled`) the menu says so with one disabled
+line: "Also silences the orchestrator" under the choices, or "Pop-ups and orchestrator voice paused until 14:30" under
+Resume. The orchestrator's panel shows "Voice paused until 14:30. Resume from the bell in the status bar." (text, no
+button). Both read `useSnoozedUntil` (`lib/snooze.ts`), which re-renders them when the pause ends. Command bar: "Pause
+notifications for 1 hour" / "Resume notifications", also found by "voice", "orchestrator" and "speech". The bell and
+that command are the only pause controls in the window.
 
 **Keyboard shortcuts overlay** (`components/ShortcutsOverlay.tsx`, `lib/shortcuts.ts`): `?` (`shortcuts.show`,
 default `?`, rebindable; a single punctuation key matches by the character typed, Shift ignored, so `/` and `?` work on QWERTZ, AZERTY and Nordic layouts too; this also applies to extension `keybinding`s: `ctrl+shift+/` now means `Ctrl+/`, so extensions should bind the character typed, e.g. `ctrl+?`) outside text fields, editors and terminals, or the command bar's "Keyboard
