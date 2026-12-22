@@ -100,6 +100,31 @@ describe('GitService diff refresh notifications', () => {
   });
 });
 
+describe('GitService.onCheckoutChange', () => {
+  it('passes the paths the watcher reported, and still refreshes the diff and emits git.changed', async () => {
+    let fire: (paths: string[] | null) => void = () => {};
+    const { svc, wt, diffs, changed } = service({
+      diffStat: async () => ({ files: 1, additions: 1, deletions: 0 }),
+      watch: async (_dir, onChange) => {
+        fire = onChange;
+        return { unsubscribe: async () => {} };
+      },
+    });
+    const seen: unknown[] = [];
+    svc.onCheckoutChange((...a) => void seen.push(a));
+    svc.watch(wt, 'p1');
+    fire([join(wt, 'a.ts')]);
+    fire(null);
+    expect(seen).toEqual([
+      [wt, 'p1', [join(wt, 'a.ts')]],
+      [wt, 'p1', null],
+    ]);
+    await vi.waitFor(() => expect(diffs).toHaveLength(1));
+    await vi.waitFor(() => expect(changed.length).toBeGreaterThan(0));
+    await svc.dispose();
+  });
+});
+
 describe('GitService shutdown', () => {
   it('dispose waits for an in-flight diff refresh and drops its result', async () => {
     let finished = false;
@@ -585,6 +610,15 @@ describe('GitService PR auto-fix', () => {
     await t.svc.dispose();
   });
 
+  it('a turn that ended without a submit or a question drops the mark (nobody\'s answer continues it)', async () => {
+    const { repo, main } = conflictRepo();
+    const t = fixer({ worktree: repo, status: 'running', agent: { mergeConflict: markOf(main) } });
+    t.svc.noteSummary({ ...t.agent });
+    t.svc.noteSummary({ ...t.agent, status: 'turn-ended' });
+    expect(t.setMergeConflict).toHaveBeenCalledWith('a1', undefined);
+    await t.svc.dispose();
+  });
+
   it('a question in the middle of a resolution keeps the mark (the answer continues it)', async () => {
     const { repo, main } = conflictRepo();
     const t = fixer({ worktree: repo, status: 'running', agent: { mergeConflict: markOf(main) } });
@@ -699,7 +733,7 @@ describe('GitService PR auto-fix', () => {
     await Promise.all([off.svc.dispose(), noConflicts.svc.dispose()]);
   });
 
-  it.each(['running', 'has-question', 'paused', 'needs-permission', 'queued', 'error'] as const)('sends nothing while the agent is %s', async (status) => {
+  it.each(['running', 'has-question', 'turn-ended', 'paused', 'needs-permission', 'queued', 'error'] as const)('sends nothing while the agent is %s', async (status) => {
     const t = fixer({ status });
     await t.svc.autoFixPr(t.agent, prOf());
     expect(t.sent).toEqual([]);

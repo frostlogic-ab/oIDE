@@ -146,15 +146,18 @@ const WORKTREE_DELETED = "Its worktree was deleted, so the agent can't resolve c
 interface Subscription {
   unsubscribe(): Promise<void>;
 }
-export type WatchFn = (dir: string, onChange: () => void) => Promise<Subscription>;
+/** `paths`: the absolute paths that changed; null when the watcher could not say which (it dropped events). */
+export type WatchFn = (dir: string, onChange: (paths: string[] | null) => void) => Promise<Subscription>;
+export type CheckoutChangeFn = (path: string, projectId: string, paths: string[] | null) => void;
 
 /** `@parcel/watcher`, ignoring `.git` and `node_modules`. Loaded lazily (native module). */
 export const parcelWatch: WatchFn = async (dir, onChange) => {
   const watcher = await import('@parcel/watcher');
   return watcher.subscribe(
     dir,
-    (err) => {
-      if (!err) onChange();
+    (err, events) => {
+      // An error means events were lost: something changed, but not known what.
+      onChange(err ? null : events.map((e) => e.path));
     },
     // On Windows pick the native backend: the default probes watchman through cmd, which prints
     // "'watchman' is not recognized" on every start (m4).
@@ -243,13 +246,13 @@ const AUTOFIX_FROM: ReadonlySet<AgentStatus> = new Set(['ready-for-review', 'don
 /** The agent is (about to be) working on the fix. */
 const WORKING: ReadonlySet<AgentStatus> = new Set(['queued', 'starting', 'running', 'needs-permission']);
 /** The agent's turn ended: push a submitted fix, or drop one it did not submit. */
-const FIX_OVER: ReadonlySet<AgentStatus> = new Set(['ready-for-review', 'done', 'stopped', 'error', 'has-question']);
+const FIX_OVER: ReadonlySet<AgentStatus> = new Set(['ready-for-review', 'done', 'stopped', 'error', 'has-question', 'turn-ended']);
 /**
  * Merge conflicts oIDE sent: the turn that had them ended without a submit. A question keeps them (the
  * person's answer continues the same resolution), and so does a person's Stop (they took over: nothing of
  * oIDE's resumes the agent for them).
  */
-const CONFLICT_OVER: ReadonlySet<AgentStatus> = new Set(['ready-for-review', 'done', 'error']);
+const CONFLICT_OVER: ReadonlySet<AgentStatus> = new Set(['turn-ended', 'ready-for-review', 'done', 'error']);
 /** Merge conflicts oIDE sent are still on their way to the agent, or it works on them: never dropped. */
 const CONFLICT_PENDING: ReadonlySet<AgentStatus> = new Set([...WORKING, 'paused', 'rate-limited']);
 /** Merge conflicts sent this recently are never dropped because the PR merges cleanly (the agent may not have started). */
@@ -3681,10 +3684,13 @@ export class GitService {
     return this.inflight.size;
   }
 
-  private readonly checkoutListeners = new Set<(path: string, projectId: string) => void>();
+  private readonly checkoutListeners = new Set<CheckoutChangeFn>();
 
-  /** Called (undebounced) on every watcher change of a checkout, e.g. so the quick-open index refreshes. */
-  onCheckoutChange(fn: (path: string, projectId: string) => void): () => void {
+  /**
+   * Called (undebounced) on every watcher change of a checkout, e.g. so the quick-open index refreshes.
+   * `paths` are absolute, or null when the watcher could not say which changed.
+   */
+  onCheckoutChange(fn: CheckoutChangeFn): () => void {
     this.checkoutListeners.add(fn);
     return () => this.checkoutListeners.delete(fn);
   }
@@ -3698,8 +3704,8 @@ export class GitService {
   /** Watch a checkout; changes refresh the diff of the agents working there and emit `git.changed`. */
   watch(path: string, projectId: string): void {
     if (!this.o.watch || this.closed || this.watchers.has(path) || !existsSync(path)) return;
-    const onChange = () => {
-      for (const fn of this.checkoutListeners) fn(path, projectId);
+    const onChange = (paths: string[] | null) => {
+      for (const fn of this.checkoutListeners) fn(path, projectId, paths);
       for (const a of this.o.agents.list()) if (a.worktreePath && samePath(a.worktreePath, path)) this.scheduleDiff(a.id);
       const key = `project:${projectId}`;
       if (this.timers.has(key)) return;

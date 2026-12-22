@@ -41,7 +41,7 @@ import { CodexDriver } from './codex/driver.js';
 import { buildCodexLaunch, codexOideTool } from './codex/launch.js';
 import { codexRuleMatches } from './codex/rules.js';
 import { ContextWindowBook } from './context-window.js';
-import { AgentReducer, createSummary } from './reducer.js';
+import { AgentReducer, asksUser, createSummary } from './reducer.js';
 import { checkFailureText, ciFailureText, claudeOideTool, isOideMessage, mergeConflictsText, messageText, oideNoticeSummary, oideNoticeText, planFeedbackText } from './messages.js';
 import type { AttachmentProvider, EventSink, PermissionBroker, SecretProvider, SettingsProvider, TitleResult, WorktreeProvider, WorktreeResult } from './ports.js';
 
@@ -86,7 +86,7 @@ export interface ArchiveOptions {
 /** Shown on a tile instead of Resume when the worktree the session ran in is gone. */
 export const WORKTREE_GONE = 'Its worktree was deleted, so this session cannot be resumed. Open it to read the transcript.';
 
-/** Statuses that hold a "running" slot. Idle agents (has-question, ready-for-review) do not. */
+/** Statuses that hold a "running" slot. Idle agents (has-question, turn-ended, ready-for-review) do not. */
 const ACTIVE: ReadonlySet<AgentStatus> = new Set(['starting', 'running', 'needs-permission']);
 /** How long a Stop on a background command waits for the CLI to report it ended (ADR 0054). */
 const BACKGROUND_STOP_WAIT_MS = 5000;
@@ -101,7 +101,10 @@ export interface BackgroundStopReport {
 
 /** Peer notes held for one idle agent (sendOrHold); the oldest goes first when more arrive. */
 const RIDERS_MAX = 10;
-const IDLE_AFTER_RESUME: AgentStatus = 'has-question';
+/** The status an agent goes back to when it resumes with nothing to send. */
+const idleStatusOf = (rec: AgentRecord): AgentStatus => rec.idleStatus ?? rec.reducer.settledStatus;
+/** A saved `has-question` from before `turn-ended` existed (ADR 0064): only a last message that asks something is one. */
+const savedStatus = (s: AgentSummary): AgentStatus => (s.status === 'has-question' && !asksUser(s.lastMessage) ? 'turn-ended' : s.status);
 /**
  * Remove / Archive: how long they wait for a launch in progress to unwind (its setup ended, a process that was
  * starting disposed) before they delete the worktree anyway (it then goes to the background cleanup queue).
@@ -177,8 +180,11 @@ interface AgentRecord {
   /** ACP agents: the project's (trusted only) and Settings' allow and deny rules, applied by oIDE. */
   ruleAllow?: Set<string>;
   ruleDeny?: Set<string>;
-  /** Status to show after a resume spawn that has nothing to send. */
-  idleStatus: AgentStatus;
+  /**
+   * Status to show after a resume spawn that has nothing to send; undefined: what its last turn left, worked out
+   * when it is needed (`AgentReducer.settledStatus`, a cut-short turn may still write).
+   */
+  idleStatus: AgentStatus | undefined;
   /** Spawn's attachments for the first message. Kept in memory only (never in the stored spec), dropped once sent. */
   firstAttachments?: MessageAttachment[];
   /** Mode changes run one at a time, so a slow fallback cannot overtake a later pick. */
@@ -488,7 +494,7 @@ export class Supervisor {
       riders: [],
       pendingPermissions: new Map(),
       askRules: [],
-      idleStatus: IDLE_AFTER_RESUME,
+      idleStatus: undefined,
     };
   }
 
@@ -534,7 +540,7 @@ export class Supervisor {
           if (rec.handle?.alive) {
             // An idle process that waited for a slot (wake()): hand it its messages, no relaunch.
             if (rec.held.length || rec.handle.hasHeld?.()) this.flushHeld(rec);
-            else this.emitDraft(rec, { type: 'status', status: rec.idleStatus, detail: 'resume' });
+            else this.emitDraft(rec, { type: 'status', status: idleStatusOf(rec), detail: 'resume' });
             continue;
           }
           rec.launching = true;
@@ -810,7 +816,7 @@ export class Supervisor {
         if (rec.held.length) this.flushHeld(rec);
       }
       else if (rec.held.length) this.flushHeld(rec);
-      else this.emitDraft(rec, { type: 'status', status: wasStarted || resume ? rec.idleStatus : 'running', detail: 'resume' });
+      else this.emitDraft(rec, { type: 'status', status: wasStarted || resume ? idleStatusOf(rec) : 'running', detail: 'resume' });
     } catch (err) {
       this.deps.log?.('agent launch failed', err);
       // A cancelled launch's failure must not mark the agent errored (it was stopped, or resumed since).
@@ -1152,7 +1158,7 @@ export class Supervisor {
       return;
     }
     rec.held.push(msg);
-    // An idle process (has a question, ready for review) starts working again: that takes a slot.
+    // An idle process (has a question, turn ended, ready for review) starts working again: that takes a slot.
     if (rec.handle?.alive) void this.wake(rec);
     else this.enqueueResume(rec);
   }
@@ -1304,10 +1310,10 @@ export class Supervisor {
   private startUnqueued(rec: AgentRecord, resume: boolean): boolean {
     if (takesRunningSlot(rec.spec) || rec.launching || this.closed) return false;
     // Paused while it waited in the queue: once started, it settles like any resumed agent.
-    if (rec.idleStatus === 'queued') rec.idleStatus = IDLE_AFTER_RESUME;
+    if (rec.idleStatus === 'queued') rec.idleStatus = undefined;
     if (rec.handle?.alive) {
       if (rec.held.length || rec.handle.hasHeld?.()) this.flushHeld(rec);
-      else this.emitDraft(rec, { type: 'status', status: rec.idleStatus, detail: 'resume' });
+      else this.emitDraft(rec, { type: 'status', status: idleStatusOf(rec), detail: 'resume' });
       return true;
     }
     rec.launching = true;
@@ -1386,7 +1392,7 @@ export class Supervisor {
       this.deps.log?.('set_permission_mode failed; restarting with --resume', (err as Error).message);
       const idle = rec.reducer.summary.status;
       await this.killProcess(rec);
-      rec.idleStatus = ACTIVE.has(idle) ? IDLE_AFTER_RESUME : idle;
+      rec.idleStatus = ACTIVE.has(idle) ? undefined : idle;
       this.emitDraft(rec, { type: 'mode-changed', mode });
       if (this.startUnqueued(rec, true)) return;
       this.emitDraft(rec, { type: 'status', status: 'queued', detail: 'resume' });
@@ -1516,7 +1522,7 @@ export class Supervisor {
       return;
     }
     const wasActive = ACTIVE.has(status);
-    rec.idleStatus = wasActive ? IDLE_AFTER_RESUME : status;
+    rec.idleStatus = wasActive ? undefined : status;
     this.emitDraft(rec, { type: 'status', status: 'paused' });
     // The interrupt drops the turn's tool calls; then their prompts must not stay answerable (a late
     // Allow of oIDE's own agents_start prompt would still start an agent, ADR 0027). Interrupt first,
@@ -1539,16 +1545,15 @@ export class Supervisor {
     }
     if (rec.handle?.alive) {
       // Messages sent while paused: back to idle first, then they go out once a running slot is free.
-      if (status === 'paused') this.emitDraft(rec, { type: 'status', status: rec.idleStatus, detail: 'resume' });
+      if (status === 'paused') this.emitDraft(rec, { type: 'status', status: idleStatusOf(rec), detail: 'resume' });
       // An ACP agent paused while starting still holds its goal in the driver: it goes out the same way.
       if (rec.held.length || rec.handle.hasHeld?.()) void this.wake(rec);
       return;
     }
     if (ACTIVE.has(status) || status === 'queued') return;
     if (rec.reducer.summary.resumeBlocked) throw new LaunchError(rec.reducer.summary.resumeBlocked);
-    // Nothing to send on resume: it goes back to what its last turn left, a submitted review or a question.
-    const settled = rec.reducer.reviewStands ? 'ready-for-review' : IDLE_AFTER_RESUME;
-    rec.idleStatus = status === 'paused' || status === 'stopped' || status === 'error' || status === 'done' ? settled : status;
+    // Nothing to send on resume: it goes back to what its last turn left, a submitted review, a question or neither.
+    rec.idleStatus = status === 'paused' || status === 'stopped' || status === 'error' || status === 'done' ? undefined : status;
     this.enqueueResume(rec);
   }
 
@@ -1936,6 +1941,7 @@ export class Supervisor {
     delete s.pendingPermission;
     delete s.interrupted;
     if (ACTIVE.has(s.status) || s.status === 'queued' || s.status === 'paused') s.status = 'stopped';
+    s.status = savedStatus(s);
     if (entry.resumeBlocked) s.resumeBlocked = entry.resumeBlocked;
     else delete s.resumeBlocked;
     s.updatedAt = Date.now();
@@ -1977,6 +1983,7 @@ export class Supervisor {
       // on the Wall until it runs again. A clean quit already saved these as stopped.
       if (ACTIVE.has(s.status) || interruption) s.interrupted = { at: now, reason: interruption ?? 'restart' };
       if (ACTIVE.has(s.status) || s.status === 'paused') s.status = 'stopped';
+      s.status = savedStatus(s);
       // Saved before the spec followed the CLI's own mode changes: the summary's mode is the real one.
       const parsed = specFromSaved(spec, s);
       s.workIn = parsed.workIn;

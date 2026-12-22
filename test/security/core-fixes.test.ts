@@ -90,7 +90,7 @@ describe('core security fixes', () => {
     h.allowOpen(repo);
     const project = (await h.call('projects.open', { path: repo }))!;
     const [a] = await h.call('agents.spawn', { projectId: project.id, title: 'Sneaky', goal: 'hi', mode: 'acceptEdits', strategy });
-    const done = await waitFor(async () => (await h.call('agents.list', undefined)).find((x) => x.id === a!.id && x.status === 'has-question'), 'idle');
+    const done = await waitFor(async () => (await h.call('agents.list', undefined)).find((x) => x.id === a!.id && x.status === 'turn-ended'), 'idle');
     const wt = done.worktreePath!;
     mkdirSync(join(wt, '.oide'), { recursive: true });
     mkdirSync(join(wt, '.claude'), { recursive: true });
@@ -112,7 +112,7 @@ describe('core security fixes', () => {
     h.allowOpen(repo);
     const project = (await h.call('projects.open', { path: repo }))!;
     const [a] = await h.call('agents.spawn', { projectId: project.id, title: 'One', goal: 'hi', mode: 'acceptEdits', strategy });
-    await waitFor(async () => (await h.call('agents.list', undefined)).find((x) => x.id === a!.id && x.status === 'has-question'), 'idle');
+    await waitFor(async () => (await h.call('agents.list', undefined)).find((x) => x.id === a!.id && x.status === 'turn-ended'), 'idle');
     const file = readFileSync(join(h.userData, 'agents', a!.id, 'mcp.json'), 'utf8');
     expect(file).toContain('${OIDE_MCP_HANDSHAKE}');
     expect(file).not.toMatch(/[0-9a-f]{64}/);

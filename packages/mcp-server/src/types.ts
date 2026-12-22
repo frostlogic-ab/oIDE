@@ -494,7 +494,7 @@ export interface OrchestratorReadMessage {
 export interface OrchestratorAgentView {
   agentId: string;
   title: string;
-  /** Its status on the Wall (running, has-question, needs-permission, ready-for-review, …). */
+  /** Its status on the Wall (running, has-question, turn-ended, needs-permission, ready-for-review, …). */
   status: string;
   /** What it is: the agent of an artifact (its id), a branch agent, or something else oIDE runs. */
   kind: 'artifact' | 'branch' | 'other';

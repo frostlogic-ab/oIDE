@@ -56,7 +56,7 @@ describe('Supervisor.archive / unarchive', () => {
   it('archives a finished agent: leaves the supervisor, keeps its saved summary, frees nothing it should not', async () => {
     const h = await harness('--fake-scenario basic');
     const [a] = await h.sup.spawn(spec());
-    const idle = await h.status(a!.id, 'has-question');
+    const idle = await h.status(a!.id, 'turn-ended');
     const archivedEvents: AgentSummary[] = [];
     h.sup.on('archived', (s) => archivedEvents.push(s));
 
@@ -89,13 +89,13 @@ describe('Supervisor.archive / unarchive', () => {
   it('unarchive brings it back stopped and resumable with --resume; a deleted worktree blocks Resume', async () => {
     const h = await harness('--fake-scenario basic');
     const [a] = await h.sup.spawn(spec());
-    const first = await h.status(a!.id, 'has-question');
+    const first = await h.status(a!.id, 'turn-ended');
     const archived = await h.sup.archive(a!.id, { reason: 'archived-by-user' });
     const specA = spec();
 
     const back = h.sup.unarchive({ spec: specA, summary: archived, lastSeq: 900 });
     expect(back.archived).toBeUndefined();
-    expect(back.status).toBe('has-question');
+    expect(back.status).toBe('turn-ended');
     expect(h.sup.list().map((x) => x.id)).toEqual([a!.id]);
     expect(h.saved.get(a!.id)?.archived).toBeUndefined();
     h.sup.send(a!.id, { kind: 'text', text: 'carry on' });
@@ -103,7 +103,7 @@ describe('Supervisor.archive / unarchive', () => {
     expect(h.events.filter((e) => e.agentId === a!.id && e.seq > 900).length).toBeGreaterThan(0);
 
     // Archived with its worktree deleted: back on the Wall, but Resume and replies are refused.
-    await h.status(a!.id, 'has-question');
+    await h.status(a!.id, 'turn-ended');
     const gone = await h.sup.archive(a!.id, { reason: 'discarded', deleteWorktree: true });
     const blocked = h.sup.unarchive({ spec: specA, summary: gone, resumeBlocked: WORKTREE_GONE });
     expect(blocked.resumeBlocked).toBe(WORKTREE_GONE);
@@ -118,7 +118,7 @@ describe('Supervisor.archive / unarchive', () => {
       return { ok: true };
     });
     const [a] = await h.sup.spawn(spec());
-    const first = await h.status(a!.id, 'has-question');
+    const first = await h.status(a!.id, 'turn-ended');
     expect(setups).toEqual([first.worktreePath]);
     const gone = await h.sup.archive(a!.id, { reason: 'archived-by-user', deleteWorktree: true });
     // As AgentsService.unarchive after WorktreeManager.restore: the new folder, and the note that it was recreated.
@@ -201,7 +201,7 @@ describe('Supervisor.restore: interrupted agents', () => {
     const restored = h.sup.restore([
       { spec: spec({ title: 'working' }), summary: base('working', 'running'), interruption: 'crash' },
       { spec: spec({ title: 'asking' }), summary: base('asking', 'needs-permission') },
-      { spec: spec({ title: 'idle' }), summary: base('idle', 'has-question') },
+      { spec: spec({ title: 'idle' }), summary: base('idle', 'turn-ended') },
       { spec: spec({ title: 'paused' }), summary: base('paused1', 'paused') },
       { spec: spec({ title: 'archived' }), summary: { ...base('archived', 'stopped'), archived: { at: 1, reason: 'merged', worktreeRemoved: true } } },
     ]);
@@ -214,7 +214,7 @@ describe('Supervisor.restore: interrupted agents', () => {
     expect(by.paused1!.interrupted).toBeUndefined();
 
     await h.sup.resume('working');
-    await h.status('working', 'has-question');
+    await h.status('working', 'turn-ended');
     expect(h.get('working').interrupted).toBeUndefined();
   }, 30_000);
 });

@@ -272,7 +272,7 @@ const WORKING = new Set(['queued', 'starting', 'running']);
  * States an agent reaches only after it ran: its worktree, setup and CLI were up, so the start worked (the pace may
  * end early). `stopped` is not one (a person may stop it during setup); `error` keeps the full minute.
  */
-const RAN = new Set(['running', 'needs-permission', 'has-question', 'ready-for-review', 'paused', 'rate-limited', 'done']);
+const RAN = new Set(['running', 'needs-permission', 'has-question', 'turn-ended', 'ready-for-review', 'paused', 'rate-limited', 'done']);
 /** Agents whose work no longer competes for files (merged, or stopped for good). */
 const ENDED = new Set(['done', 'stopped']);
 /** Statuses that hold or wait for a running slot: a builder in one of them is not idle. */
@@ -321,7 +321,8 @@ export function reviewedBuilders(agents: readonly AgentSummary[]): Set<string> {
 
 /**
  * An Autopilot agent that waits for the person: ready for review and not Verified, a failed gate, a
- * question, a permission, or an error (as the Wall's "Needs you" counts it). An error counts so that a
+ * question, a permission, or an error (as the Wall's "Needs you" counts it), or a turn that ended without a
+ * submit or a question (not in Needs you, but someone has to look at it). An error counts so that a
  * broken setup (an expired sign-in) cannot use up the queue one start a minute. Work whose checks fail on
  * main too (`base-failing`) waits for main, not for a person (main failing holds starts on its own).
  */
@@ -329,7 +330,7 @@ export function waitsForPerson(a: AgentSummary): boolean {
   const v = a.verification?.state;
   // Over its budget per card: paused after its turn, waiting for the person's Continue.
   if (isOverBudget(a)) return true;
-  if (a.status === 'needs-permission' || a.status === 'has-question' || a.status === 'error') return true;
+  if (a.status === 'needs-permission' || a.status === 'has-question' || a.status === 'turn-ended' || a.status === 'error') return true;
   if (v === 'failed' || v === 'needs-person' || v === 'checks-missing') return true;
   if (v === 'base-failing') return false;
   // Its check run waits until a person accepts the project's changed list (verification.md › A changed list).

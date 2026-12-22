@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { files as mockFiles, mockHash } from '../../lib/mock/scm';
 import { keymap } from '../../lib/keymap';
+import { useAgents } from '../../stores/agents';
 import { useScope } from '../../stores/scope';
 import { useUi } from '../../stores/ui';
 import { useRouter } from '../../stores/router';
@@ -145,6 +146,22 @@ describe('Files tree', () => {
     // opening another project's tree
     fireEvent.click(screen.getByRole('button', { name: /^billing-api/ }));
     expect(await screen.findByRole('tree', { name: 'billing-api (main)' })).toBeTruthy();
+  });
+
+  it('says an agent changed the open file, not that it is editing it, once its turn ended', async () => {
+    const title = 'Wire the Claude Code CLI bridge';
+    await setupMockApp({ screen: 'files', params: { root: OIDE, path: 'src/main/cli/parser.ts' } });
+    render(<FilesScreen />);
+    const banner = () => screen.getAllByRole('status').find((el) => el.textContent?.includes(title))?.textContent;
+    await waitFor(() => expect(banner()).toContain(`${title} is changing this file in its worktree and is waiting on you.`));
+    expect(screen.getByText(/^waiting on you · worktree/)).toBeTruthy();
+
+    act(() => useAgents.setState((s) => ({ byId: { ...s.byId, 'a-bridge': { ...s.byId['a-bridge']!, status: 'turn-ended' } } })));
+    expect(banner()).toContain(`${title} changed this file in its worktree and its turn ended. You're viewing main`);
+    expect(screen.getByText(/^turn ended · worktree/)).toBeTruthy();
+    expect(screen.queryByText(/^editing now/)).toBeNull();
+    const tree = screen.getByRole('tree', { name: 'oide (main)' });
+    expect(within(tree).getAllByRole('img', { name: `Changed by ${title} (turn ended)` }).length).toBeGreaterThan(0);
   });
 
   it('switches a project to an agent worktree with its menu', async () => {

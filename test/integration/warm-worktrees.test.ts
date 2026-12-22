@@ -51,7 +51,7 @@ async function start(h: Harness, p: Project, title: string, extra: Record<string
   const [a] = await h.call('agents.spawn', { projectId: p.id, title, goal: 'hi', mode: 'acceptEdits', strategy, ...extra });
   return waitFor(async () => {
     const s = (await h.call('agents.list', undefined)).find((x) => x.id === a!.id);
-    return s?.status === 'has-question' && s;
+    return s?.status === 'turn-ended' && s;
   }, `${title} idle`);
 }
 
@@ -192,7 +192,7 @@ describe('warm worktrees', { timeout: 120_000 }, () => {
     await h.call('agents.resume', { agentId: b!.id });
     const back = await waitFor(async () => {
       const s = (await h.call('agents.list', undefined)).find((x) => x.id === b!.id);
-      return s?.status === 'has-question' && s;
+      return s?.status === 'turn-ended' && s;
     }, 'B resumed');
     expect(same(back.worktreePath, failed.worktreePath)).toBe(true);
   });
@@ -363,7 +363,7 @@ describe('warm worktrees', { timeout: 120_000 }, () => {
     // The builder ends its turn: the next card starts in a ready worktree.
     const before = new Set((await h.call('agents.list', undefined)).map((a) => a.id));
     await h.call('agents.answerPermission', { agentId: builder.id, answer: { requestId: builder.pendingPermission!.requestId, behavior: 'deny' } });
-    await waitFor(async () => (await h.call('agents.list', undefined)).find((a) => a.id === builder.id)?.status === 'has-question', 'the builder ends its turn');
+    await waitFor(async () => (await h.call('agents.list', undefined)).find((a) => a.id === builder.id)?.status === 'turn-ended', 'the builder ends its turn');
     clock.now += 61_000;
     await h.services.autopilot.evaluate();
     const next = await waitFor(async () => (await h.call('agents.list', undefined)).find((a) => !before.has(a.id) && a.worktreePath), 'the next Autopilot agent');

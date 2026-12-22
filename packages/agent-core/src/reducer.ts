@@ -27,7 +27,8 @@ import { SubagentTracker } from './subagents.js';
 /**
  * Events → AgentSummary (the Wall tile). Status table from the build brief:
  * Queued (supervisor), Running (a message was sent, no result yet), Needs permission (pending MCP prompt),
- * Has a question (result without submit_for_review), Ready for review (submit_for_review called),
+ * Has a question (result without submit_for_review whose last message asks the user something), Turn ended
+ * (such a result that asks nothing, or a turn that failed; ADR 0064), Ready for review (submit_for_review called),
  * Error (non-zero exit, auth error), Paused by plan limit (rate-limit event; no auto retry).
  * One refinement (ADR 0016): a follow-up turn on an agent that already submitted for review goes back
  * to Ready for review when its last message asks the user nothing (a status report, "CI is green").
@@ -44,9 +45,9 @@ export interface ReducerOptions {
 
 const EPHEMERAL = new Set(['Thinking…', 'Writing…']);
 /** Idle statuses a turn the CLI starts on its own (no message from the user) turns back into running. */
-const WOKEN: ReadonlySet<AgentStatus> = new Set(['has-question', 'ready-for-review']);
+const WOKEN: ReadonlySet<AgentStatus> = new Set(['has-question', 'turn-ended', 'ready-for-review']);
 /** A turn ended and settled: the process exiting afterwards is not a crash of that work. */
-const SETTLED: ReadonlySet<AgentStatus> = new Set(['has-question', 'ready-for-review', 'done']);
+const SETTLED: ReadonlySet<AgentStatus> = new Set(['has-question', 'turn-ended', 'ready-for-review', 'done']);
 const MAX_LINE = 90;
 /** The window assumed when a request outgrows the table's guess (the largest window the CLI reports today). */
 const LARGE_WINDOW = 1_000_000;
@@ -316,6 +317,15 @@ export class AgentReducer {
    */
   get reviewStands(): boolean {
     return (this.reviewSinceSend && Boolean(this.summary.review)) || this.artifactTurnDone;
+  }
+
+  /**
+   * What the agent goes back to when it resumes with nothing to send: what its last turn left. A review that
+   * stands, else a question when its last message asks one, else a turn that ended.
+   */
+  get settledStatus(): AgentStatus {
+    if (this.reviewStands) return 'ready-for-review';
+    return asksUser(this.summary.lastMessage) ? 'has-question' : 'turn-ended';
   }
 
   /** Tokens of the lead only (subagents excluded), for the token share. */
@@ -616,7 +626,8 @@ export class AgentReducer {
     // An artifact agent ends every turn with a short report instead of submit_for_review: its changes
     // are already versions of the artifact, so a turn that asks nothing leaves them ready for review.
     if (s.artifactId && !e.isError && !asksUser(e.text ?? s.lastMessage)) return 'ready-for-review';
-    return 'has-question';
+    // Nothing submitted: it waits on the person only when it asked something (a turn cut short or failed did not).
+    return !e.isError && asksUser(e.text ?? s.lastMessage) ? 'has-question' : 'turn-ended';
   }
 }
 

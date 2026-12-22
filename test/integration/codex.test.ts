@@ -84,7 +84,7 @@ describe('Codex agents (main services, replayed real Codex)', () => {
       const s = await agent(h, a!.id);
       return s && s.status !== 'needs-permission' && s.status !== 'running' && s.status !== 'starting' && s;
     }, 'the turn to end');
-    expect(after.status).toBe('has-question');
+    expect(after.status).toBe('turn-ended');
   });
 
   it('Stop ends the turn while a prompt is open, and the prompt goes away', async () => {
@@ -104,8 +104,8 @@ describe('Codex agents (main services, replayed real Codex)', () => {
     const [a] = await first.h.call('agents.spawn', spec(first.project.id, { goal: 'Remember the word "pelican". Reply with just: OK' }));
     const idle = await waitFor(async () => {
       const s = await agent(first.h, a!.id);
-      // "OK" asks nothing: the turn ends ready for review.
-      return (s?.status === 'has-question' || s?.status === 'ready-for-review') && s;
+      // The recorded turn submits for review before it says "OK".
+      return s?.status === 'ready-for-review' && s;
     }, 'the first turn');
     expect(idle.sessionId).toBe('01a233e2-5680-7ed3-a230-148764dc2740');
     open.splice(open.indexOf(first.h), 1);
@@ -117,7 +117,8 @@ describe('Codex agents (main services, replayed real Codex)', () => {
     await second.call('agents.send', { agentId: a!.id, message: { kind: 'text', text: 'Which word did I ask you to remember? Reply with just the word.' } });
     const back = await waitFor(async () => {
       const s = await agent(second, a!.id);
-      return (s?.status === 'has-question' || s?.status === 'ready-for-review') && s.lastMessage?.includes('pelican') && s;
+      // The reply asks nothing: the earlier review stands (ADR 0016).
+      return s?.status === 'ready-for-review' && s.lastMessage?.includes('pelican') && s;
     }, 'the resumed turn');
     expect(back.sessionId).toBe('01a233e2-5680-7ed3-a230-148764dc2740');
   });

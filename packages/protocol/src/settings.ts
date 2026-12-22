@@ -403,6 +403,7 @@ export const Settings = z.object({
       (v) => (v && typeof v === 'object' && !Array.isArray(v) && !('hasQuestion' in v) && (v as { needsPermission?: unknown }).needsPermission === false ? { ...v, hasQuestion: false } : v),
       z.object({
       needsPermission: z.boolean().default(true),
+      /** An agent is ready for review, or ended its turn without submitting or asking anything (`turn-ended`). */
       readyForReview: z.boolean().default(true),
       error: z.boolean().default(true),
       /** An agent finished its turn with a question for you (`has-question`). */

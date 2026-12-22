@@ -156,7 +156,7 @@ happened. `OrchestratorHeardService` (wired in `services/core.ts`) builds `Heard
 
 | Event (`HeardEventKind`) | From |
 | --- | --- |
-| `finished` (with `ended`: ready-for-review, has-question, done), `failed` | `supervisor.on('summary')`: a turn status (starting, running, needs-permission) to an idle one; any change to `error` |
+| `finished` (with `ended`: ready-for-review, has-question, turn-ended ("finished its turn without submitting work or asking anything", never "waits for an answer"), done), `failed` | `supervisor.on('summary')`: a turn status (starting, running, needs-permission) to an idle one; any change to `error` |
 | `needs-permission`, `question` (AskUserQuestion), `auto-blocked` (Auto mode stopped it): **Needs you** | a new `pendingPermission.requestId`; a new `autoBlocked` block on a turn end |
 | `sent-back` | `verification.state` becomes `fixing` (the gate sent failures back to the builder) |
 | `verified`, `gate-failed` (failed or checks missing), `needs-person` | `VerificationService.notifyReady` (core's wrapper). A quiet re-verify (`again`, `mergeOnly`, `quiet`) and one-per-line / held-list repeats say nothing. With the gate holding a submit, its `finished` waits for the verdict; a gate that steps aside (`skipped`) tells the `finished` then. |

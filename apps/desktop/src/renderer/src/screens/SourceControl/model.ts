@@ -89,6 +89,7 @@ export function statusView(status: AgentStatus | undefined, orphaned = false): {
   if (status === 'ready-for-review') return { label: 'Ready for review', color: C.review };
   if (status === 'running' || status === 'starting') return { label: 'Running', color: C.ok };
   if (status === 'queued') return { label: 'Queued', color: C.ink3 };
+  if (status === 'turn-ended') return { label: 'Turn ended', color: C.ink3 };
   if (status === 'paused') return { label: 'Paused', color: C.ink3 };
   if (status === 'done') return { label: 'Done', color: C.ok };
   return { label: 'Stopped', color: C.ink3 };

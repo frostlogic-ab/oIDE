@@ -653,7 +653,7 @@ export default function FilesScreen() {
                     {a.title}
                   </a>
                   <span className="text-[11.5px] text-ink-3">
-                    {NEEDS_YOU.has(a.status) ? 'waiting on you' : 'editing now'}
+                    {NEEDS_YOU.has(a.status) ? 'waiting on you' : a.status === 'turn-ended' ? 'turn ended' : 'editing now'}
                     {w ? ` · worktree ${shortBranch(w.branch)}` : ''}
                   </span>
                 </li>
@@ -720,20 +720,24 @@ function Banner({
   canSwitch: boolean;
 }) {
   const waiting = NEEDS_YOU.has(agent.status);
+  const ended = agent.status === 'turn-ended';
   const tone = waiting
     ? { bg: 'bg-warn-bg', border: 'border-warn-line', text: 'text-[#EBDDBF]', link: 'text-warn', dot: C.warn }
-    : { bg: 'bg-ok-bg-2', border: 'border-ok-line', text: 'text-[#C9E9DA]', link: 'text-ok-bright', dot: C.ok };
+    : ended
+      ? { bg: 'bg-card', border: 'border-line-2', text: 'text-ink-2', link: 'text-link', dot: C.ink3 }
+      : { bg: 'bg-ok-bg-2', border: 'border-ok-line', text: 'text-[#C9E9DA]', link: 'text-ok-bright', dot: C.ok };
   return (
     <div role="status" className={`flex items-center gap-2.5 mt-3 mx-4 px-3 py-2.5 rounded-lg border flex-wrap ${tone.bg} ${tone.border}`}>
       <span aria-hidden="true" className="w-2 h-2 rounded-full shrink-0" style={{ background: tone.dot }} />
       <span className={`flex-1 min-w-[240px] ${tone.text}`}>
         {viewingAgentCopy ? (
           <>
-            You're viewing the worktree of <b>{agent.title}</b>, which is changing this file. Your edits go straight into its work.
+            You're viewing the worktree of <b>{agent.title}</b>, which {ended ? 'changed' : 'is changing'} this file. Your edits go straight into its work.
           </>
         ) : (
           <>
-            <b>{agent.title}</b> is changing this file in its worktree{waiting ? ' and is waiting on you' : ''}. You're viewing{' '}
+            <b>{agent.title}</b> {ended ? 'changed this file in its worktree and its turn ended' : `is changing this file in its worktree${waiting ? ' and is waiting on you' : ''}`}. You're
+            viewing{' '}
             <span className="font-mono text-[12px]">{checkout}</span>, so your edits won't clash.
           </>
         )}
@@ -829,6 +833,7 @@ function ProblemsList({ list, onOpen, onFix }: { list: LspDiagnostic[]; onOpen(d
 function markerFor(a: AgentSummary): Marker {
   if (NEEDS_YOU.has(a.status)) return { agentId: a.id, color: C.warn, title: `Being edited by ${a.title} (waiting on you)` };
   if (a.status === 'ready-for-review') return { agentId: a.id, color: C.review, title: `Ready for review: ${a.title}` };
+  if (a.status === 'turn-ended') return { agentId: a.id, color: C.ink3, title: `Changed by ${a.title} (turn ended)` };
   return { agentId: a.id, color: C.ok, title: `Being edited by ${a.title}` };
 }
 

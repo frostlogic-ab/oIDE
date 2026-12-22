@@ -125,13 +125,13 @@ describe.skipIf(!enabled)('M1 gate with the real claude CLI (opt-in)', () => {
     });
     note('spawned', { id: a!.id, status: a!.status, sessionId: a!.sessionId, worktree: a!.worktreePath });
 
-    const asking = await until(h, a!.id, (s) => s.status === 'needs-permission' || ['has-question', 'ready-for-review', 'error'].includes(s.status), 'permission prompt');
+    const asking = await until(h, a!.id, (s) => s.status === 'needs-permission' || ['has-question', 'turn-ended', 'ready-for-review', 'error'].includes(s.status), 'permission prompt');
     note('after spawn', { status: asking.status, pending: asking.pendingPermission, error: asking.error });
     expect(asking.status).toBe('needs-permission');
     expect(asking.pendingPermission?.toolName).toBe('Bash');
 
     await h.call('agents.answerPermission', { agentId: a!.id, answer: { requestId: asking.pendingPermission!.requestId, behavior: 'allow' } });
-    const done = await until(h, a!.id, (s) => ['has-question', 'ready-for-review', 'error', 'stopped', 'done'].includes(s.status), 'turn end');
+    const done = await until(h, a!.id, (s) => ['turn-ended', 'ready-for-review', 'error', 'stopped', 'done'].includes(s.status), 'turn end');
     const evs1 = await h.call('agents.events', { agentId: a!.id, limit: 500 });
     note('turn 1 done', { status: done.status, error: done.error, context: done.context, sessionId: done.sessionId });
     note('turn 1 events', evs1.map(brief));
@@ -152,7 +152,7 @@ describe.skipIf(!enabled)('M1 gate with the real claude CLI (opt-in)', () => {
 
     const before = (await h.call('agents.events', { agentId: a!.id, limit: 5000 })).at(-1)?.seq ?? 0;
     await h.call('agents.send', { agentId: a!.id, message: { kind: 'text', text: 'What number did that command print earlier? Answer with only the number.' } });
-    const replied = await until(h, a!.id, (s) => ['has-question', 'ready-for-review', 'error'].includes(s.status), 'follow-up reply');
+    const replied = await until(h, a!.id, (s) => ['turn-ended', 'ready-for-review', 'error'].includes(s.status), 'follow-up reply');
     const evs2 = (await h.call('agents.events', { agentId: a!.id, limit: 5000 })).filter((e) => (e as { seq: number }).seq > before);
     note('turn 2 done', { status: replied.status, error: replied.error, sessionId: replied.sessionId });
     note('turn 2 events', evs2.map(brief));

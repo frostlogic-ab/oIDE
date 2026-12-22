@@ -46,7 +46,7 @@ export const worktreeFolderLeftover = (branch: string) =>
 /** Statuses an agent can be archived from by hand: its process is not working on a turn. */
 /** The cleanup key's reason for a worktree delete the archive decided (Discard is the person's own, as by hand). */
 const DECIDED_REASON = { merged: 'merged', discarded: 'archived-by-user', completed: 'completed', 'archived-by-user': 'archived-by-user' } as const satisfies Record<ArchiveReason, 'merged' | 'completed' | 'archived-by-user'>;
-const ARCHIVABLE: ReadonlySet<AgentStatus> = new Set(['has-question', 'ready-for-review', 'paused', 'stopped', 'rate-limited', 'error', 'done']);
+const ARCHIVABLE: ReadonlySet<AgentStatus> = new Set(['has-question', 'turn-ended', 'ready-for-review', 'paused', 'stopped', 'rate-limited', 'error', 'done']);
 /** How long after a stop the leftover-process check waits (taskkill /T finishing). */
 const LEFTOVER_CHECK_DELAY_MS = 3000;
 
@@ -215,7 +215,7 @@ export function notificationsSnoozed(n: { snoozedUntil?: number }, now = Date.no
  * desktop notifications and tracks which files agents are editing.
  */
 /** Statuses at which GitService.notePushedTo looks whether the agent pushed its work to another branch's PR. */
-const PUSHED_TO_FROM: ReadonlySet<AgentSummary['status']> = new Set(['ready-for-review', 'has-question', 'done', 'stopped']);
+const PUSHED_TO_FROM: ReadonlySet<AgentSummary['status']> = new Set(['ready-for-review', 'has-question', 'turn-ended', 'done', 'stopped']);
 
 /**
  * Builders are asked for a pull request draft (`LaunchContext.prDraft`) unless their project's How work lands
@@ -1153,7 +1153,7 @@ export class AgentsService {
     // The orchestrator (ADR 0059) answers the person in its own panel: only its permission prompts notify.
     if (s.kind === 'orchestrator' && s.status !== 'needs-permission') return;
     // Auto mode blocked an action and the agent ended its turn: it needs the person, like a permission prompt (same
-    // setting), in place of "ready for review" or "has a question". Open goes to the agent (an artifact's Agent panel).
+    // setting), in place of "ready for review", "has a question" or "ended its turn". Open goes to the agent (an artifact's Agent panel).
     if (autoBlock && s.autoBlocked) {
       if (!n.needsPermission) return;
       const what = autoBlockedText(s.autoBlocked);
@@ -1186,6 +1186,10 @@ export class AgentsService {
       const question = (s.lastMessage ?? '').replace(/\s+/g, ' ').trim().slice(0, 200);
       this.o.ctx.emit('notify', { level: 'info', message: `${s.title} has a question`, agentId: s.id, kind: 'has-question' });
       desktop(`${s.title} has a question`, question, focus);
+    } else if (s.status === 'turn-ended' && n.readyForReview) {
+      // It submitted nothing and asked nothing: a turn to look at, like a review (same setting), never a question.
+      this.o.ctx.emit('notify', { level: 'info', message: `${s.title} ended its turn`, agentId: s.id, kind: 'turn-ended' });
+      desktop(`${s.title} ended its turn`, (s.lastMessage ?? '').replace(/\s+/g, ' ').trim().slice(0, 200), focus);
     }
   }
 

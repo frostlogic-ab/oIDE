@@ -394,6 +394,31 @@ describe('permission answers', () => {
     expect(useRouter.getState().route.screen).toBe('wall');
   });
 
+  it('a turn that asked nothing: its last message and the reply box without amber; it can be answered and archived (ADR 0064)', async () => {
+    const base = useAgents.getState().byId['a-invoice']!;
+    useAgents.setState((s) => ({ byId: { ...s.byId, 'a-invoice': { ...base, status: 'turn-ended', lastMessage: 'All done.' } } }));
+    render(<WallScreen />);
+    const t = tile('a-invoice');
+    expect(within(t).getByText('Turn ended')).toBeTruthy();
+    expect(within(t).getByText('All done.')).toBeTruthy();
+    expect(within(t).queryByText('Has a question')).toBeNull();
+    const input = within(t).getByLabelText(/Reply to/);
+    expect(t.className).not.toMatch(/warn/);
+    expect(input.className).not.toMatch(/warn/);
+    expect(within(t).getByRole('button', { name: 'Send' }).className).not.toMatch(/warn/);
+    fireEvent.change(input, { target: { value: 'Now add a test' } });
+    await act(async () => {
+      fireEvent.click(within(t).getByRole('button', { name: 'Send' }));
+    });
+    expect(invoke).toHaveBeenCalledWith('agents.send', { agentId: 'a-invoice', message: { kind: 'text', text: 'Now add a test' } });
+
+    fireEvent.contextMenu(tile('a-invoice'));
+    await act(async () => {
+      fireEvent.click(within(screen.getByRole('menu')).getByRole('menuitem', { name: 'Archive' }));
+    });
+    expect(invoke).toHaveBeenCalledWith('agents.archive', { agentId: 'a-invoice' });
+  });
+
   it('sends the inline reply', async () => {
     render(<WallScreen />);
     const input = within(tile('a-invoice')).getByLabelText(/Reply to/);

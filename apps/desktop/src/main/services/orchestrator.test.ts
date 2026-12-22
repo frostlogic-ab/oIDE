@@ -391,7 +391,7 @@ describe('OrchestratorService: Bypass all permissions', { timeout: 30_000 }, () 
     await h.statusOf(id, 'running');
     await h.svc.send('stop', 'text');
     await h.idle();
-    expect(h.sup.get(id)!.status).toBe('has-question');
+    expect(h.sup.get(id)!.status).toBe('turn-ended');
   });
 
   it('its CLI is never launched in bypassPermissions, whatever the settings', async () => {
@@ -561,7 +561,7 @@ describe('OrchestratorService on the recorded background subagent run', () => {
     for (const e of events.slice(results[1]! + 1, init + 1)) r.feed(e);
     expect(r.svc.status().state).toBe('working');
     for (const e of events.slice(init + 1)) r.feed(e);
-    expect(r.reducer.summary.status).toBe('has-question');
+    expect(r.reducer.summary.status).toBe('turn-ended');
     expect(r.svc.status().state).toBe('idle');
     const replies = r.pushed.filter((e): e is Extract<OrchestratorEvent, { kind: 'reply' }> => e.kind === 'reply').map((e) => e.text);
     expect(replies[0]).toMatch(/oide-lookup agent has the work/);

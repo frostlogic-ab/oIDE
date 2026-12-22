@@ -18,6 +18,17 @@ describe('agent selectors (design fixtures)', () => {
     expect(c.subagentsActive).toBeGreaterThan(0);
   });
 
+  it('a turn that ended without a question is not in Needs you, Running or Review (ADR 0064)', () => {
+    const ended = { ...byId['a-invoice']!, status: 'turn-ended' as const };
+    expect([isNeedsYou(ended), isRunning(ended), isReview(ended)]).toEqual([false, false, false]);
+    const list = fixtureAgents.map((a) => (a.id === ended.id ? ended : a));
+    expect(countAgents(list)).toMatchObject({ total: 6, running: 3, needsYou: 1, review: 1 });
+    expect(nextNeedsYou(list, 'a-bridge')?.id).toBe('a-bridge');
+    const art = { ...ended, artifactId: 'art-1', workIn: 'artifact-folder' as const };
+    expect(artifactAgentWaits(art)).toBe(false);
+    expect(artifactAgentMarks([art]).has('art-1')).toBe(false);
+  });
+
   it('N jumps to the next agent that needs you, wrapping', () => {
     expect(nextNeedsYou(fixtureAgents)?.id).toBe('a-bridge');
     expect(nextNeedsYou(fixtureAgents, 'a-bridge')?.id).toBe('a-invoice');
@@ -72,7 +83,7 @@ describe('agent selectors (design fixtures)', () => {
 
     it('a turn Auto mode stopped (autoBlocked): Needs you, not Review, until the person writes; a running turn is not', () => {
       const autoBlocked = { count: 1, last: { toolUseId: 't1', tool: 'Bash', summary: 'Run curl', at: 1 } };
-      for (const status of ['ready-for-review', 'has-question'] as const) {
+      for (const status of ['ready-for-review', 'has-question', 'turn-ended'] as const) {
         const a = { ...webhook, status, autoBlocked };
         expect([isNeedsYou(a), isRunning(a), isReview(a)]).toEqual([true, false, false]);
       }

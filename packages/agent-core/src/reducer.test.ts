@@ -19,10 +19,10 @@ let seq = 1000;
 const ev = (d: AgentEventDraft): AgentEvent => ({ ...d, agentId: 'agent-1', seq: seq++, ts: seq }) as AgentEvent;
 
 describe('AgentReducer', () => {
-  it('real basic session: running → has-question, context ring from the result window, mode, compaction', () => {
+  it('real basic session: running → turn-ended, context ring from the result window, mode, compaction', () => {
     const { s, statuses } = run([ev({ type: 'status', status: 'running' }), ...fixtureEvents('real-basic-multiturn.jsonl')]);
     expect(statuses[0]).toBe('running');
-    expect(s.status).toBe('has-question');
+    expect(s.status).toBe('turn-ended');
     expect(s.sessionId).toBe('11111111-2222-4333-8444-555555555555');
     expect(s.model).toBe('claude-haiku-5-5');
     expect(s.mode).toBe('plan');
@@ -164,9 +164,38 @@ describe('AgentReducer', () => {
     expect(s.review?.summary).toBe('x');
   });
 
-  it('without an earlier review, a turn that ends without submitting is still has-question', () => {
-    const { s } = run([ev({ type: 'status', status: 'running' }), ev({ type: 'result', subtype: 'success', isError: false, text: 'All done.' })]);
-    expect(s.status).toBe('has-question');
+  it.each([
+    ['All done.', 'turn-ended'],
+    ['Which option?', 'has-question'],
+    ['Let me know which you prefer.', 'has-question'],
+  ])('without a submit, a turn that ends with "%s" is %s (ADR 0064)', (text, status) => {
+    const { s, statuses } = run([ev({ type: 'status', status: 'running' }), ev({ type: 'result', subtype: 'success', isError: false, text })]);
+    expect(s.status).toBe(status);
+    expect(statuses).toEqual(['running', status]);
+    // A result without its own text is judged by the last message.
+    const byMessage = run([ev({ type: 'status', status: 'running' }), ev({ type: 'assistant-text', text }), ev({ type: 'result', subtype: 'success', isError: false })]);
+    expect(byMessage.s.status).toBe(status);
+  });
+
+  it('an interrupted turn is turn-ended, whatever its last message asked, also after an earlier review', () => {
+    const cut = [
+      ev({ type: 'status', status: 'running' }),
+      ev({ type: 'assistant-text', text: 'Which option?' }),
+      ev({ type: 'result', subtype: 'error_during_execution', isError: true }),
+    ];
+    expect(run(cut).s.status).toBe('turn-ended');
+    const review = ev({ type: 'review-submitted', review: { agentId: 'agent-1', summary: 'x', checks: [], submittedAt: 1 } });
+    expect(run([review, ev({ type: 'result', subtype: 'success', isError: false }), ...cut]).s.status).toBe('turn-ended');
+  });
+
+  it('the exit of an idle process leaves turn-ended as it was, and a turn the CLI starts wakes it', () => {
+    const { r } = run([ev({ type: 'status', status: 'running' }), ev({ type: 'result', subtype: 'success', isError: false, text: 'All done.' })]);
+    r.apply(ev({ type: 'assistant-text', text: 'The build finished.' }));
+    expect(r.summary.status).toBe('running');
+    r.apply(ev({ type: 'result', subtype: 'success', isError: false, text: 'The build finished.' }));
+    r.apply(ev({ type: 'exit', code: 3221225786, signal: null }));
+    expect(r.summary.status).toBe('turn-ended');
+    expect(r.summary.error).toBeUndefined();
   });
 
   it('an artifact agent that reports back (it never submits) is ready for review; a question stays a question', () => {
@@ -189,7 +218,7 @@ describe('AgentReducer', () => {
     // A failed turn is not work to review.
     apply({ type: 'status', status: 'running' });
     apply({ type: 'result', subtype: 'error_during_execution', isError: true, text: 'Interrupted' });
-    expect(r.summary.status).toBe('has-question');
+    expect(r.summary.status).toBe('turn-ended');
   });
 
   it('a restored artifact agent that was ready for review still stands (resume goes back to it)', () => {
@@ -200,7 +229,7 @@ describe('AgentReducer', () => {
 
   it('background subagents keep the agent running after the lead result', () => {
     const { s, statuses } = run([ev({ type: 'status', status: 'running' }), ...fixtureEvents('real-subagent.jsonl')]);
-    expect(statuses).toEqual(['running', 'has-question']);
+    expect(statuses).toEqual(['running', 'turn-ended']);
     expect(s.backgroundTasks).toBe(0);
     expect(s.subagents).toHaveLength(1);
     expect(s.subagents[0]!.status).toBe('done');
@@ -223,10 +252,10 @@ describe('AgentReducer', () => {
     const { s } = run(events.slice(0, firstResult + 1));
     expect(s.backgroundTasks).toBe(1);
     expect(s.workingBackgroundTasks).toBe(0);
-    expect(s.status).toBe('has-question');
+    expect(s.status).toBe('turn-ended');
     // Woken by the command's end, the lead works again, then settles.
     const all = run(events);
-    expect(all.statuses).toEqual(['running', 'has-question', 'running', 'has-question']);
+    expect(all.statuses).toEqual(['running', 'turn-ended', 'running', 'turn-ended']);
   });
 
   it.each(backgroundCommandFixtures)('an artifact agent with a shell command left running (%s) is ready for review after its result', (fixture) => {
@@ -239,7 +268,7 @@ describe('AgentReducer', () => {
 
   it('a command that ends inside the turn (real-background-finish) leaves the turn to settle as usual', () => {
     const { s, statuses } = run([ev({ type: 'status', status: 'running' }), ...fixtureEvents('real-background-finish.jsonl')]);
-    expect(statuses).toEqual(['running', 'has-question']);
+    expect(statuses).toEqual(['running', 'turn-ended']);
     expect(s.workingBackgroundTasks).toBe(0);
   });
 
@@ -257,7 +286,7 @@ describe('AgentReducer', () => {
       ev({ type: 'background-tasks', count: 1, tasks: [{ taskId: 'b1', taskType: 'local_bash' }] }),
       ev({ type: 'result', subtype: 'success', isError: false, text: 'Started it.' }),
     ]);
-    expect(shell.s.status).toBe('has-question');
+    expect(shell.s.status).toBe('turn-ended');
     const other = run([
       ev({ type: 'status', status: 'running' }),
       ev({ type: 'background-tasks', count: 2, tasks: [{ taskId: 'b1', taskType: 'local_bash' }, { taskId: 'a1' }] }),
@@ -273,7 +302,7 @@ describe('AgentReducer', () => {
     expect(r.summary.status).toBe('running');
   });
 
-  it('a turn the CLI starts on its own (a subagent report woke the lead) is running, not has-question', () => {
+  it('a turn the CLI starts on its own (a subagent report woke the lead) is running, not turn-ended', () => {
     const { s, statuses } = run([
       ev({ type: 'status', status: 'running' }),
       ev({ type: 'result', subtype: 'success', isError: false, text: 'The last audit is back too. Waiting on the others.' }),
@@ -284,7 +313,7 @@ describe('AgentReducer', () => {
       ev({ type: 'background-tasks', count: 1 }),
       ev({ type: 'result', subtype: 'success', isError: false, text: 'Fixers are running.' }),
     ]);
-    expect(statuses).toEqual(['running', 'has-question', 'running']);
+    expect(statuses).toEqual(['running', 'turn-ended', 'running']);
     expect(s.status).toBe('running');
   });
 

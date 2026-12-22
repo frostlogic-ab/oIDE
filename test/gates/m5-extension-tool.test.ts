@@ -87,7 +87,7 @@ describe('M5 gate: marketplace extension → agent tool', { timeout: 60_000 }, (
       mode: 'default',
       strategy: single,
     });
-    const { agent, prompts } = await driveTo(h, spawned!.id, 'has-question');
+    const { agent, prompts } = await driveTo(h, spawned!.id, 'turn-ended');
     // `read` risk from a marketplace extension: pre-allowed, no permission prompt.
     expect(prompts).toEqual([]);
 
@@ -137,7 +137,7 @@ describe('M5 gate: marketplace extension → agent tool', { timeout: 60_000 }, (
       mode: 'default',
       strategy: single,
     });
-    const done = await driveTo(h, other!.id, 'has-question');
+    const done = await driveTo(h, other!.id, 'turn-ended');
     const evB = await h.call('agents.events', { agentId: done.agent.id, limit: 200 });
     expect(evB.some((e) => e.type === 'assistant-text' && e.text === 'No MCP tool is available.')).toBe(true);
     const launchB = launches(record).at(-1)!;
