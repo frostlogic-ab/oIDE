@@ -169,7 +169,7 @@ export function VoicePillHost() {
     };
   }, [isMac]);
 
-  // The orchestrator button's listening look and level ring follow the voice session (a spoken reply's look is voice out's).
+  // The orchestrator button's listening look and level follow the voice session (a spoken reply's look is voice out's).
   useEffect(
     () =>
       useVoiceIn.subscribe((v) => {

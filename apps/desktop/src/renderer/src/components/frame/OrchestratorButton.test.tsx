@@ -85,11 +85,22 @@ describe('Orchestrator top bar button', () => {
     render(<OrchestratorButton />);
     const b = button();
     expect(b.dataset.look).toBe(look);
-    expect(!!screen.queryByTestId('orchestrator-wave')).toBe(look === 'speaking');
-    expect(!!screen.queryByTestId('orchestrator-badge')).toBe(look === 'confirm' || look === 'error');
-    if (look === 'listening') expect(b.style.boxShadow).toContain('5px');
-    if (look === 'thinking') expect(b.className).toContain('animate-orch-pulse');
-    if (look === 'driving') expect(b.className).toContain('outline-ok');
+    // The circle alone: no visible text, so its name says the state.
+    expect(b.textContent).toBe('');
+    expect(b.getAttribute('aria-label')).toMatch(/^Orchestrator, \S/);
+    expect(within(b).getByTestId('orchestrator-orb')).toBeTruthy();
+    const badge = screen.queryByTestId('orchestrator-badge');
+    expect(badge?.className.match(/bg-(warn|bad)/)?.[0]).toBe(look === 'confirm' ? 'bg-warn' : look === 'error' ? 'bg-bad' : undefined);
+    const ring = screen.queryByTestId('orchestrator-ring');
+    expect(ring?.className.match(/border-(ok|dashed)/)?.[0]).toBe(look === 'driving' ? 'border-ok' : look === 'paused' ? 'border-dashed' : undefined);
+  });
+
+  it('gives the microphone level to the circle and keeps its own size', () => {
+    useOrchestrator.setState({ status: status('idle'), voice: 'listening', level: 1 });
+    render(<OrchestratorButton />);
+    expect(screen.getByTestId('orchestrator-orb').style.getPropertyValue('--orb-scale')).toBe('1.25');
+    expect(button().className).toContain('size-[30px]');
+    expect(button().getAttribute('style')).toBeNull();
   });
 
   it('shows a permission prompt as waiting for confirmation, and a ui.open during a turn as driving', () => {
