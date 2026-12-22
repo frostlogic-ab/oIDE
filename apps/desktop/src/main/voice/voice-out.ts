@@ -69,6 +69,8 @@ interface Line {
   queuedAt: number;
   /** When its first sentence's audio went out. */
   firstAudioAt?: number;
+  /** It failed after its first sentence and was tracked as that: the window still plays what it got. */
+  failed?: boolean;
 }
 
 export class VoiceOutService {
@@ -166,7 +168,7 @@ export class VoiceOutService {
     this.current = undefined;
     this.playing.clear();
     if (!was) return false;
-    for (const l of dropped) this.trackLine(l, 'stopped');
+    for (const l of dropped) if (!l.failed) this.trackLine(l, 'stopped');
     this.d.emit({ kind: 'stop', reason });
     this.d.trackStop?.({ by: reason });
     return true;
@@ -177,7 +179,7 @@ export class VoiceOutService {
     const l = this.playing.get(id);
     if (!l) return;
     this.playing.delete(id);
-    this.trackLine(l, 'played');
+    if (!l.failed) this.trackLine(l, 'played');
   }
 
   /** Load the voice ahead of the first line (the orchestrator started), so the first line is not slowed by it. */
@@ -254,6 +256,11 @@ export class VoiceOutService {
           if (!this.failureShown) this.d.emit({ kind: 'error', message: VOICE_FAILED_MESSAGE });
           this.failureShown = true;
           this.trackLine(line, 'failed');
+          // Its first sentences may still play: it counts as speaking, so a stop silences them, until the window is done.
+          if (this.playing.has(line.id)) {
+            line.failed = true;
+            this.d.emit({ kind: 'end', id: line.id });
+          }
         } finally {
           if (this.current === line) this.current = undefined;
         }

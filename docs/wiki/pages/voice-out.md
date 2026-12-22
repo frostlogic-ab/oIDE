@@ -80,6 +80,10 @@ quiet until a line has been synthesized to its end, and a failure after that is 
 logged with the engine's reason (`voice line failed`) and tracked (`voice_out_line`, outcome `failed`). A line that
 fails after a stop says and logs nothing.
 
+A line that fails after its first sentence gets no `last` audio, so main sends `end { id }`: the window answers
+`voiceOut.played` when that line's last queued sentence ends, or at once if none is left. Until then the line counts as
+speaking, so a barge-in or Stop still silences it. It is tracked once, as `failed`, never again as played or stopped.
+
 ## IPC
 
 | Command / event | Input → output |
@@ -87,10 +91,10 @@ fails after a stop says and logs nothing.
 | `voiceOut.status` | none → `VoiceOutStatus { available, model, speaking }` |
 | `voiceOut.downloadModel` | `{ source?: settings \| prompt }` (telemetry) → `VoiceOutStatus` (progress on `voiceOut.event { model }`) |
 | `voiceOut.cancelDownload` / `voiceOut.removeModel` | none → `VoiceOutStatus` |
-| `voiceOut.played` | `{ id }` → ok: the window played the line to its end |
+| `voiceOut.played` | `{ id }` → ok: the window played the line to its end (or all it got of a line that failed) |
 | `voiceOut.stop` | none → ok: stop speaking (the turn goes on) |
 | `orchestrator.interrupt` | `{ by: 'esc' \| 'button' }` → ok: stop speaking and interrupt the running turn (never starts it) |
-| `voiceOut.event` (push, to the window used last) | `audio { id, pcm, sampleRate, last }` per sentence, `stop { reason }`, `ack`, `model { status }`, `needs-model { status }`, `error { message }` |
+| `voiceOut.event` (push, to the window used last) | `audio { id, pcm, sampleRate, last }` per sentence, `end { id }` (the line failed after its first sentence: no more audio), `stop { reason }`, `ack`, `model { status }`, `needs-model { status }`, `error { message }` |
 
 Web mode: `voiceOut.status` says `available: false`; every other `voiceOut.*` and `orchestrator.interrupt` answers
 `unavailable`.
@@ -102,13 +106,15 @@ Web mode: `voiceOut.status` says `available: false`; every other `voiceOut.*` an
   dropped, late audio is not sent); a line after a stop; a reply cut to two sentences; **`speakReplies` off speaks only
   `say` lines**; no voice or a cloud voice; the model offer; Markdown read as speech; the earcon; **a reply during the
   Kokoro download is spoken when it ends, not after a newer turn or a stop**, with no offer meanwhile; **lines that fail show one plain message**
-  (again only after a line that was spoken), each logged with the engine's reason and tracked; nothing after a stop;
+  (again only after a line that was spoken), each logged with the engine's reason and tracked; nothing after a stop; a line that
+  fails after its first sentence ends in the window, stays stoppable while that plays, and is tracked once;
   `check` rejects when synthesis throws or gives no samples, and never sends an event or tracks a line.
 - `main/voice/voice-in.test.ts`: barge-in end to end: a recorded WAV streamed while it speaks stops its voice, and the
   utterance is still sent.
 - `main/services/orchestrator.test.ts` (fake CLI): the final reply of a person's turn is spoken (never the hello) and a
   voice request is acked; "stop" stops speech and the turn; **Esc twice (`interruptTurn`) interrupts the turn**.
-- `renderer/src/lib/voice/voiceOut.test.ts`: sentences back to back and `voiceOut.played`; stop silences at once;
+- `renderer/src/lib/voice/voiceOut.test.ts`: sentences back to back and `voiceOut.played`, also for a line that ends early (`end`);
+  stop silences at once;
   Esc twice within a second interrupts (once, not on a slow pair, a repeat or while idle); Escs that belong to an
   editor, terminal, dialog or menu do not count and break a pair; the earcon.
 - `components/frame/OrchestratorButton.test.tsx`: the panel's Stop and Esc twice send `orchestrator.interrupt`, also
