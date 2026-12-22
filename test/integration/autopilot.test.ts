@@ -22,8 +22,8 @@ afterEach(async () => {
 const BODY = 'Write the file. [fake-scenario:review]';
 
 /** A harness with Autopilot's clock under the test's control, a trusted project and a default board. */
-async function setup(opts: { userData?: string; repo?: string } = {}) {
-  const clock = { now: Date.now() };
+async function setup(opts: { userData?: string; repo?: string; /** Autopilot's clock starts this long after now. */ later?: number } = {}) {
+  const clock = { now: Date.now() + (opts.later ?? 0) };
   const h = await startHarness({ confirm: 'accept', autopilotNow: () => clock.now, ...(opts.userData ? { userData: opts.userData } : {}) });
   open.push(h);
   const repo = opts.repo ?? makeRepo();
@@ -158,6 +158,32 @@ describe('Autopilot dispatch (main services, fake-claude)', () => {
     await nextMinute(again.h, again.clock);
     const agents = await autopilotAgents(again.h);
     expect(agents.map((a) => a.id)).toEqual([started.id]);
+  });
+
+  it('approved cards that waited while oIDE was closed: the warning of the next start waits for flushNotices, and opens the board', async () => {
+    const first = await setup();
+    const userData = first.h.userData;
+    dirs.push(userData);
+    const board = await first.h.call('artifacts.create', { title: 'Backlog', kind: 'board', projectId: first.project.id, location: 'app-data' });
+    await first.h.call('artifacts.boardApply', { id: board.id, ops: [{ op: 'add_card', title: 'Waits', column: 'Approved', body: BODY }] });
+    await first.h.call('autopilot.pause', { paused: true });
+    await first.h.call('autopilot.setEnabled', { boardId: board.id, enabled: true });
+    await first.h.close();
+    open.splice(open.indexOf(first.h), 1);
+
+    const again = await setup({ userData, repo: first.repo, later: 5 * 60 * 60_000 });
+    await again.h.services.autopilot.evaluate();
+    const warnings = () => again.h.eventsOf('notify').filter((n) => n.openArtifact);
+    // No window yet: it waits in the start-up notices.
+    expect(warnings()).toEqual([]);
+    again.h.services.flushNotices();
+    expect(warnings()).toEqual([{ level: 'warning', message: '1 approved card on Backlog has waited more than 4 hours: Autopilot is paused.', openArtifact: { id: board.id } }]);
+    // Once: neither a second flush nor the next evaluations say it again.
+    again.h.services.flushNotices();
+    await nextMinute(again.h, again.clock);
+    expect(warnings()).toHaveLength(1);
+    expect(await autopilotAgents(again.h)).toEqual([]);
+    expect(again.h.emitErrors).toEqual([]);
   });
 });
 

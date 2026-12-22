@@ -2684,3 +2684,164 @@ describe('Why a card waited (autopilot.md › Why a card waited)', () => {
     expect((await h.status()).holding).toBe('review_wip');
   });
 });
+
+describe('Cards that wait too long (autopilot.md › Cards that wait too long)', () => {
+  type H = ReturnType<typeof harness>;
+  const MIN = 60_000;
+  const HOUR = 60 * MIN;
+  /** The harness with the long-wait notices recorded, all cards approved at the clock's time. */
+  const long = (o: Opts = {}) => {
+    const h = harness({ titles: ['First', 'Second', 'Third'], ...o });
+    const warned: Array<{ message: string; boardId: string }> = [];
+    h.deps.notifyLongWait = (message, boardId) => void warned.push({ message, boardId });
+    for (const c of h.board.cards) h.approvedAt.set(c.id, h.clock.now);
+    return Object.assign(h, { warned });
+  };
+  /** Evaluations every minute (a longer gap counts as the computer asleep) until `ms` after now. */
+  const pass = async (h: H, ms: number, svc = h.svc) => {
+    const end = h.clock.now + ms;
+    while (h.clock.now < end) {
+      h.clock.now = Math.min(end, h.clock.now + 4 * MIN);
+      await svc.evaluate();
+    }
+  };
+  const texts = (h: { warned: Array<{ message: string }> }) => h.warned.map((w) => w.message);
+  const sent = (h: H) => h.events.filter((e) => e.name === 'autopilot_long_wait').map((e) => e.props);
+  const PAUSED = '3 approved cards on Backlog have waited more than 4 hours: Autopilot is paused.';
+
+  it('nothing at 3 h 59 min; at 4 h one warning with the count and the reason, and none at the next evaluations', async () => {
+    const h = long();
+    await h.svc.setPaused(true);
+    await ready(h, 'First', 'Second', 'Third');
+    await pass(h, 4 * HOUR - MIN);
+    expect(h.warned).toEqual([]);
+    expect((await h.status()).longWait).toBeUndefined();
+    await pass(h, MIN);
+    expect(h.warned).toEqual([{ message: PAUSED, boardId: 'board-1' }]);
+    expect((await h.status()).longWait).toEqual({ cards: 3, reason: 'paused', since: T0 });
+    expect(sent(h)).toEqual([{ reason: 'paused', cards: '2-5', when: 'running' }]);
+    await pass(h, 2 * HOUR);
+    expect(h.warned).toHaveLength(1);
+    // It only tells: nothing started, and the approvals, the cards and the switches are as they were.
+    expect(h.spawned).toHaveLength(0);
+    expect(h.approvals.size).toBe(3);
+    expect(h.board.cards.every((c) => c.column === h.board.roles?.queue)).toBe(true);
+    expect(h.svc.paused).toBe(true);
+    expect(h.svc.watches('board-1')).toBe(true);
+  });
+
+  it('warns again when the reason changes, once per reason, and again after the board had no long wait', async () => {
+    const h = long();
+    await h.svc.setPaused(true);
+    await ready(h, 'First', 'Second', 'Third');
+    await pass(h, 4 * HOUR);
+    h.usage[0]!.signedIn = 'no';
+    await h.svc.setPaused(false);
+    expect(texts(h)).toEqual([PAUSED, '3 approved cards on Backlog have waited more than 4 hours: the Claude Code CLI is not signed in (sign in from Settings › Claude Code).']);
+    // Back to a reason already said: not again.
+    await h.svc.setPaused(true);
+    expect(h.warned).toHaveLength(2);
+    // Approved anew: no long wait any more, so the same reason is said again 4 hours later.
+    for (const c of h.board.cards) h.approvedAt.set(c.id, h.clock.now);
+    await h.svc.evaluate();
+    expect((await h.status()).longWait).toBeUndefined();
+    await pass(h, 4 * HOUR);
+    expect(texts(h).slice(2)).toEqual([PAUSED]);
+  });
+
+  it('names the reason of the most cards and counts the rest', async () => {
+    const h = long({ triage: true });
+    await ready(h, 'First', 'Second', 'Third');
+    for (const t of ['First', 'Second', 'Third']) h.verdict(t, 'needs_person');
+    await pass(h, 4 * HOUR - 4 * MIN);
+    // Edited by the person: Third waits for triage again.
+    h.personEdit('Third', 'More.');
+    h.usage[0]!.signedIn = 'no';
+    await pass(h, 4 * MIN);
+    expect(texts(h)).toEqual(['3 approved cards on Backlog have waited more than 4 hours: 2 because triage sent them back to you, 1 for other reasons.']);
+    expect((await h.status()).longWait).toEqual({ cards: 3, reason: 'needs_person', others: 1, since: T0 });
+  });
+
+  it('a restart with cards still waiting warns once more, with the reason of its first evaluation (never closed); time closed counts', async () => {
+    const h = long();
+    await h.svc.setPaused(true);
+    await ready(h, 'First', 'Second', 'Third');
+    await pass(h, HOUR);
+    h.svc.dispose();
+    expect(h.warned).toEqual([]);
+    h.clock.now += 3 * HOUR;
+    const again = new AutopilotService(h.deps);
+    await again.evaluate();
+    expect(texts(h)).toEqual([PAUSED]);
+    expect(sent(h)).toEqual([{ reason: 'paused', cards: '2-5', when: 'start' }]);
+    await pass(h, 10 * MIN, again);
+    expect(h.warned).toHaveLength(1);
+    again.dispose();
+    // The next start says it again.
+    await new AutopilotService(h.deps).evaluate();
+    expect(texts(h)).toEqual([PAUSED, PAUSED]);
+  });
+
+  it('a card blocked by running work or by an approved card never warns; one blocked by an unapproved card does after 4 h blocked', async () => {
+    const h = long({ titles: ['Running', 'Waits for running', 'Stuck', 'Unapproved'] });
+    h.edit([
+      { op: 'update_card', cardId: h.cardOf('Waits for running'), blockedBy: [h.cardOf('Running')] },
+      { op: 'update_card', cardId: h.cardOf('Stuck'), blockedBy: [h.cardOf('Unapproved')] },
+    ]);
+    await ready(h, 'Running', 'Waits for running');
+    expect(h.spawned).toHaveLength(1);
+    await pass(h, 6 * HOUR);
+    expect(h.warned).toEqual([]);
+    h.approvedAt.set(h.cardOf('Stuck'), h.clock.now);
+    h.approve(h.cardOf('Stuck'));
+    await pass(h, 4 * HOUR - MIN);
+    expect(h.warned).toEqual([]);
+    await pass(h, MIN);
+    expect(texts(h)).toEqual(['1 approved card on Backlog has waited more than 4 hours: blocked by cards that are not approved and have no agent.']);
+    // Its blocker is approved: that one waits now, not the card behind it.
+    await h.svc.setPaused(true);
+    h.approvedAt.set(h.cardOf('Unapproved'), h.clock.now);
+    h.approve(h.cardOf('Unapproved'));
+    await h.svc.evaluate();
+    expect((await h.status()).longWait).toBeUndefined();
+  });
+
+  it('a card a live agent already works on does not count', async () => {
+    const h = long({ titles: ['By hand'] });
+    h.live.push(summary('agt-hand'));
+    h.edit([{ op: 'link_agent', cardId: h.cardOf('By hand'), agentId: 'agt-hand' }]);
+    await ready(h, 'By hand');
+    await pass(h, 5 * HOUR);
+    expect(h.warned).toEqual([]);
+  });
+
+  it('a board switched off while cards waited warns once, also over a restart; cards started or moved by hand do not count', async () => {
+    const h = long();
+    await h.svc.setPaused(true);
+    await ready(h, 'First', 'Second', 'Third');
+    await pass(h, HOUR);
+    await h.svc.setEnabled('board-1', false);
+    // Moved by hand (its approval goes), and one started by hand.
+    h.edit([{ op: 'move_card', cardId: h.cardOf('First'), column: 'In progress' }]);
+    h.live.push(summary('agt-hand'));
+    h.edit([{ op: 'link_agent', cardId: h.cardOf('Second'), agentId: 'agt-hand' }]);
+    await pass(h, 3 * HOUR - MIN);
+    expect(h.warned).toEqual([]);
+    await pass(h, MIN);
+    expect(h.warned).toEqual([{ message: '1 approved card on Backlog has waited more than 4 hours: Autopilot is off.', boardId: 'board-1' }]);
+    expect(sent(h)).toEqual([{ reason: 'off', cards: '1', when: 'running' }]);
+    await pass(h, HOUR);
+    await new AutopilotService(h.deps).evaluate();
+    expect(h.warned).toHaveLength(1);
+    expect(h.spawned).toHaveLength(0);
+  });
+
+  it('a board that never had Autopilot on does not warn', async () => {
+    const h = long();
+    for (const t of ['First', 'Second', 'Third']) h.approve(h.cardOf(t));
+    await pass(h, 6 * HOUR);
+    await h.svc.status('board-1', true);
+    expect(h.warned).toEqual([]);
+    expect(sent(h)).toEqual([]);
+  });
+});

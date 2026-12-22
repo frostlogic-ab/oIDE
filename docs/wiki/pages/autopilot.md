@@ -569,7 +569,8 @@ No MCP tool, extension API or file reaches these ([security](security.md#autopil
 - **State line tooltip**: the line is a tab stop; while Autopilot holds, its `Tooltip`
   (`autopilotLineTip`, also its accessible description) says why, with its number ("Plan usage 84%,
   ceiling 80%.", "20 of 20 starts used today.", "Max running 3") from `AUTOPILOT_HOLD_TIPS` in
-  `lib/badgeTips.ts`. Otherwise it keeps a plain `title` that shows a line cut short in full. The
+  `lib/badgeTips.ts`. Approved cards that [waited too long](#cards-that-wait-too-long) are its last line, also when
+  nothing holds. Otherwise it keeps a plain `title` that shows a line cut short in full. The
   one-time tips `board.autopilot-next`, `board.autopilot-holding` and `wall.started-by-autopilot` take
   their words from the same module.
 - **Nothing eligible** (`nothingEligibleText`): the line names the reason with a count, from the
@@ -612,12 +613,14 @@ No MCP tool, extension API or file reaches these ([security](security.md#autopil
   | One project's main fails (one or more of its boards) | `Autopilot · <Project>: main fails Build · fixing (…)`, with "(2 boards)" when more than one holds |
   | Several projects' mains fail | `Autopilot · 2 projects holding · 2 running · 5 queued` |
   | Paused | `Autopilot paused · 3 boards · 2 running` |
+  | Approved cards [waited too long](#cards-that-wait-too-long), before all of the above, also while paused | `Autopilot · 6 approved cards on Backlog have waited more than 4 hours: Autopilot is paused` (the board with the most; "· 1 more board") |
 
   On a narrow bar the line gives way first ([desktop-shell › Status bar layout](desktop-shell.md)): it truncates, with
   the full line and "Click for every board" in a tooltip on hover and keyboard focus, while the chevron and Pause stay
   whole.
 
-  Only main failing (grouped by project: main fails per project, every board of it holds) and Pause turn it amber;
+  Only main failing (grouped by project: main fails per project, every board of it holds), Pause and cards that waited too
+  long turn it amber;
   a board's own holds (a slot, the plan's usage…) stay in the popover. Beside it, **Pause / Resume** (tooltip
   "Pauses every board"): global, like before. Clicking the line opens a popover (`role="dialog"`): a header
   "Autopilot on for 3 boards" with Pause / Resume all boards; then one section per project (held projects first).
@@ -626,8 +629,8 @@ No MCP tool, extension API or file reaches these ([security](security.md#autopil
   (`navigate('focus')`), and the hold's tooltip text (`AUTOPILOT_HOLD_TIPS.main_failing`, `mainUnknown` included).
   Then a row per board (held, then running, then by title): its title (opens the board), its line
   (`autopilotLineFromStatus`, the board header's `autopilotLine` from main's `nextTitle` and `queueName`, triage
-  lines included while the setting is on) and
-  "n running · n queued". Arrow keys, Home / End and Tab move between the controls, Enter acts, Esc closes back to
+  lines included while the setting is on),
+  "n running · n queued" and, in amber, its cards that waited too long. Arrow keys, Home / End and Tab move between the controls, Enter acts, Esc closes back to
   the line. `AutopilotBoardStatus` carries the board's `title` and `projectId` for this; project names come from
   the projects store.
 - **Wall tile**: a "Started by Autopilot" badge (tooltip: the card it was started for); **Focus header**: "Started by Autopilot · <card title>".
@@ -638,7 +641,7 @@ No MCP tool, extension API or file reaches these ([security](security.md#autopil
   ends with "triage on" or "triage off".
 - **Dev build**: `?autopilot=triage` runs a simulated triage round on Product Backlog (`lib/mock/library.ts`
   `mockTriage`): one card edited and ready, one sent back with a note, one left without a verdict (Triage stopped);
-  Triage again settles it.
+  Triage again settles it. `?autopilot=long-wait`: paused, with cards that waited too long (status bar and toast).
 - **Over its budget**: the tile's body "Over its budget: 2.1M tokens / 3 h" with Continue; `BudgetNote`
   in Focus and Review ([Budget per card](#budget-per-card)).
 - **Teaching tips** (`OnceTip`, once each; the board and status-bar ones only with Autopilot on;
@@ -805,7 +808,7 @@ jobs that produced no result are simply not reported as failures.
 
 `autopilot_toggled { enabled }`, `autopilot_start { outcome: started | held, reason?, reordered?, pick?, pool?, waited?, waited_most? }` (`waited` and `waited_most` on a start: how long the card waited since its approval, a bucket, and the reason that took the most of it, [below](#why-a-card-waited); `pick` and `pool` [1, 2, 3+]: how a start picks its account and from how many, [above](#which-account-a-start-uses), never which; a hold once
 per change of reason per board; `reordered` on a start: it passed over cards of the same priority that name
-files running work touches, [above](#cards-that-touch-different-files-first); `main_failing` among the reasons), `autopilot_main_hold { kind: started | ended | check_again, outcome? }` (a hold on main starting, ending and why, and each Check main again with its answer), `autopilot_budget_hit { kind: tokens | time }` (once per hit), `autopilot_triage { outcome: started | round | ready | needs_person | failed, cards, pick?, pool? }` ([How Autopilot drives triage](#how-autopilot-drives-triage); `cards` a count bucket), `main_fix { outcome: started | landed | failed | waiting_person, source: checks | ci | both }` ([Fix main on its own](#fix-main-on-its-own), once per step per fixer; `source`: what was red, a declared check, main's CI or both), `main_ci_watch { outcome: red | green }` (once per change, per
+files running work touches, [above](#cards-that-touch-different-files-first); `main_failing` among the reasons), `autopilot_main_hold { kind: started | ended | check_again, outcome? }` (a hold on main starting, ending and why, and each Check main again with its answer), `autopilot_budget_hit { kind: tokens | time }` (once per hit), `autopilot_triage { outcome: started | round | ready | needs_person | failed, cards, pick?, pool? }` ([How Autopilot drives triage](#how-autopilot-drives-triage); `cards` a count bucket), `autopilot_long_wait { reason, cards, when: running | start }` (with each warning that [cards wait too long](#cards-that-wait-too-long)), `main_fix { outcome: started | landed | failed | waiting_person, source: checks | ci | both }` ([Fix main on its own](#fix-main-on-its-own), once per step per fixer; `source`: what was red, a declared check, main's CI or both), `main_ci_watch { outcome: red | green }` (once per change, per
 workflow), setting keys `agents.autopilot.*`; from the renderer
 `autopilot_readiness_opened { from, ready }` and `autopilot_readiness_action { station }` (`accounts` for the
 Accounts station's Choose…); from main `pool_saved { pick, size }` when the account pool or its strategy is
@@ -845,6 +848,32 @@ Only dispatching evaluations touch it (a plain status read writes nothing), once
 switch and a deleted board write it too. A new approval starts a new entry. An entry goes when its card starts, leaves
 the queue or loses its approval, and with its board. A board that could not be read keeps its entries. On the first run
 with the ledger, a card that already waited on a board that was on counts from then: nobody recorded why it had waited.
+
+### Cards that wait too long
+
+An approved card has waited too long once its waits in the ledger, without the time it was `blocked`, reach 4 hours
+(`AUTOPILOT_LONG_WAIT_MS`, a constant). The time oIDE was closed counts. Two exceptions (`AutopilotService.longWait`):
+
+- a **blocked** card counts only when it is stuck: blocked for 4 hours (`blockedSince`, closed time included) and none of
+  its open blockers has a live agent or is itself an approved card in the queue (that one waits, or is worked on);
+- a card a live agent already works on does not count.
+
+`AutopilotBoardStatus.longWait { cards, reason, others?, since }` says it: all such cards, what most of them wait on now,
+how many wait on something else, and when the one that waits the longest was approved. The text is the same everywhere
+(`boardLongWaitText` in `packages/protocol/src/autopilot.ts`, in the words of `autopilotHoldText`): "6 approved cards on
+Backlog have waited more than 4 hours: Autopilot is paused", or "…: 4 because Autopilot is paused, 2 for other reasons". It
+shows in the status bar, its popover and the board line's tooltip ([UI](#ui)), and in one warning toast with **Open board**
+(`notify` with `openArtifact`).
+
+- **How often**: once per board and reason. A new reason warns again; a reason already said comes again only after the
+  board had no long wait in between, so holds that take turns (a full computer, then the plan) do not repeat.
+- **At the next start** the first evaluation warns again, with the reason it finds, never "closed". It goes through the
+  start-up notices (`notify` / `flushNotices` in `core.ts`), so it is not lost before the window has loaded.
+- **A board switched off** while approved cards waited is warned about once ("Autopilot is off"), also over a restart
+  (`offWarned` in the ledger), until it is on again. Its approvals are read first: cards started or moved by hand do not
+  count. A board that never had Autopilot on is not in the ledger, so it never warns.
+
+The warning only tells: it starts nothing and changes no card, approval or setting.
 
 ## The line, end to end
 
@@ -973,9 +1002,10 @@ each loop was taken, and the runs themselves with their steps.
 accounts and store: eligibility, order, every governor line, reasons, the switch, restart, several
 boards taking turns, cards that touch different files first: a `src/y.ts` card before a second `src/x.ts`
 card, a P0 that overlaps before a P1 that does not, a running agent's changed files; why a card waited: the waits
-handed to `onStarted`, no ledger from a status read, triage held by the usage ceiling),
+handed to `onStarted`, no ledger from a status read, triage held by the usage ceiling; cards that wait too long: 3 h 59
+and 4 h, once per reason, a restart, blocked and stuck cards, a board switched off or never on),
 `apps/desktop/src/main/services/dispatch-waits.test.ts` (the ledger: times that add up, the order of the reasons, a
-restart, sleep, the board off and on, a new approval, one write per evaluation),
+restart, sleep, the board off and on, a new approval, one write per evaluation; the long waits),
 `apps/desktop/src/main/services/autopilot-runs.test.ts` (past runs: a merge after a checks and a review send-back
 whose stages add up to its lead time, a discard while it needed the person, an open run cut at now, rounds from
 before `sent_back` under `unknown`, why cards waited adding up to Dispatch, retries, starters, the project filter, 200 runs and `more`, an archived agent's
@@ -990,7 +1020,7 @@ untrusted/offline/no gh, back-off, the hold), the
 `main stays green` cases in `git.test.ts` (auto-merge held while red; the watch runs before the round's PR
 poll), `readiness.test.ts`,
 `test/integration/autopilot.test.ts` (fake-claude `review` scenario: two cards with Max running 1, a
-card an agent moved or edited, a blocked card, restart), `test/integration/autopilot-line.test.ts` (the
+card an agent moved or edited, a blocked card, restart, the long-wait warning held until `flushNotices`), `test/integration/autopilot-line.test.ts` (the
 whole line, [above](#the-line-end-to-end)), `test/security/autopilot.test.ts` (no agent,
 extension or file reaches the switch; untrusted projects; Spawn cannot forge the mark),
 `Board.test.tsx`, `StatusBar.test.tsx`, `Wall.test.tsx` (each tip's moment, none with Autopilot off), `Settings.test.tsx`.

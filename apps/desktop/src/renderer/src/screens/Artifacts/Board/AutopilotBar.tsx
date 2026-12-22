@@ -14,7 +14,7 @@
  * station is missing opens that panel too, once main's first-time dialog has closed (whatever the answer).
  */
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
-import { autopilotAccountText, autopilotHoldText, resolveRoles, type AutopilotBoardStatus, type AutopilotTriageProblem, type ArtifactMeta, type KanbanBoard } from '@oide/protocol';
+import { autopilotAccountText, autopilotHoldText, boardLongWaitText, resolveRoles, type AutopilotBoardStatus, type AutopilotTriageProblem, type ArtifactMeta, type KanbanBoard } from '@oide/protocol';
 import { Toggle, Tooltip } from '@oide/ui';
 import { TIP_TRIGGER, TipLines } from '../../../components/TipLines';
 import { AUTOPILOT_HOLDING_TIP, AUTOPILOT_HOLD_TIPS, TRIAGE_PROBLEM_TEXT, triageProblemTip } from '../../../lib/badgeTips';
@@ -135,13 +135,18 @@ export function autopilotBlocker(
 
 /**
  * The state line's tooltip, while Autopilot holds: why, and the number behind it ("Plan usage 84%,
- * ceiling 80%."). It does not repeat the line, which a screen reader already reads. Empty when
- * nothing holds it (the line then keeps a plain `title` for when it is cut short).
+ * ceiling 80%."), then the approved cards that have waited too long. It does not repeat the line, which a screen
+ * reader already reads. Empty when nothing holds it and no card waited too long (the line then keeps a plain `title`
+ * for when it is cut short).
  */
-export function autopilotLineTip(
-  status: AutopilotBoardStatus,
-  opts: { paused?: boolean; usageCeiling?: number; startsPerDay?: number; reviewWip?: number; maxRunning?: number; triage?: boolean; now?: number } = {},
-): string[] {
+export function autopilotLineTip(status: AutopilotBoardStatus, opts: LineTipOpts = {}): string[] {
+  const long = boardLongWaitText(status, opts.usageCeiling);
+  return long ? [...holdTipOf(status, opts), `${long}.`] : holdTipOf(status, opts);
+}
+
+type LineTipOpts = { paused?: boolean; usageCeiling?: number; startsPerDay?: number; reviewWip?: number; maxRunning?: number; triage?: boolean; now?: number };
+
+function holdTipOf(status: AutopilotBoardStatus, opts: LineTipOpts): string[] {
   const reason = opts.paused ? 'paused' : status.holding;
   const stopped = !status.next ? triageStopped(status, opts) : undefined;
   if (stopped) return triageProblemTip(stopped, status.triageRetryAt, opts.now);
@@ -280,8 +285,8 @@ export function AutopilotBar({
       )}
       {line && (
         // One element whether or not Autopilot holds, so focus and the live region survive a hold
-        // starting or ending. While it holds, the tooltip (and accessible description) says why, with
-        // its number; otherwise a plain title shows a line cut short in full.
+        // starting or ending. While it holds, or cards wait too long, the tooltip (and accessible description)
+        // says why, with its number; otherwise a plain title shows a line cut short in full.
         <Tooltip content={<TipLines lines={cut ? [line, ...holdTip] : holdTip} />} disabled={!holdTip.length} placement="bottom-start" portal anchorClassName="min-w-0">
           <span
             ref={lineRef}

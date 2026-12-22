@@ -201,3 +201,49 @@ describe('dispatchWaitReason: one reason, the first that applies', () => {
     expect(DispatchWaitReason.safeParse('nothing_eligible').success).toBe(false);
   });
 });
+
+describe('longWaits: the cards that have waited too long (autopilot.md › Cards that wait too long)', () => {
+  const H4 = 4 * HOUR;
+  const ids = (w: DispatchWaits, at: number) => [...w.longWaits('b1', at, H4).keys()];
+
+  it('leaves out the time a card was blocked, and counts the time oIDE was closed', () => {
+    const s = store();
+    const w = running(s);
+    every(w, T0, T0 + 2 * HOUR, 'blocked');
+    every(w, T0 + 2 * HOUR + MIN, T0 + 3 * HOUR, 'paused');
+    // Closed for 3 hours: with the 59 minutes paused, 1 minute short of 4 hours.
+    const back = new DispatchWaits(s.kv);
+    pass(back, T0 + 6 * HOUR, { c1: { approvedAt: T0, reason: 'no_slot' } });
+    expect(ids(back, T0 + 6 * HOUR)).toEqual([]);
+    expect(back.longWaits('b1', T0 + 6 * HOUR + MIN, H4)).toEqual(new Map([['c1', { approvedAt: T0, reason: 'no_slot' }]]));
+  });
+
+  it('a blocked card counts from when it was last blocked, the time oIDE was closed meanwhile included', () => {
+    const s = store();
+    const w = running(s);
+    every(w, T0, T0 + 3 * HOUR, 'paused');
+    pass(w, T0 + 3 * HOUR + MIN, { c1: { approvedAt: T0, reason: 'blocked' } });
+    const back = new DispatchWaits(s.kv);
+    pass(back, T0 + 6 * HOUR, { c1: { approvedAt: T0, reason: 'blocked' } });
+    expect(ids(back, T0 + 7 * HOUR)).toEqual([]);
+    expect(ids(back, T0 + 7 * HOUR + MIN)).toEqual(['c1']);
+  });
+
+  it('a board that is off is listed until it was warned about, again once it was on and off anew, and never without its cards', () => {
+    const s = store();
+    const w = running(s);
+    every(w, T0, T0 + HOUR, 'paused');
+    expect(w.offWithLongWaits(['b1'], T0 + 9 * HOUR, H4)).toEqual([]);
+    w.switchedOff('b1', T0 + HOUR);
+    expect(w.offWithLongWaits([], T0 + H4 - MIN, H4)).toEqual([]);
+    expect(w.offWithLongWaits([], T0 + H4, H4)).toEqual(['b1']);
+    w.warnedOff('b1', T0 + H4);
+    expect(new DispatchWaits(s.kv).offWithLongWaits([], T0 + 9 * HOUR, H4)).toEqual([]);
+    w.switchedOn('b1', T0 + 5 * HOUR);
+    w.switchedOff('b1', T0 + 5 * HOUR + MIN);
+    expect(w.offWithLongWaits([], T0 + 9 * HOUR, H4)).toEqual(['b1']);
+    // The card left the queue (or was approved anew): its entry goes.
+    w.keep('b1', new Map([['c1', { approvedAt: T0 + MIN }]]), T0 + 9 * HOUR);
+    expect(w.offWithLongWaits([], T0 + 9 * HOUR, H4)).toEqual([]);
+  });
+});
