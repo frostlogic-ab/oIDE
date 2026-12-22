@@ -28,6 +28,7 @@ export class ProjectsService {
   private readonly opened = new Set<ProjectHook>();
   private readonly removed = new Set<ProjectHook>();
   private readonly trustChanged = new Set<ProjectHook>();
+  private readonly listChanged = new Set<() => void>();
   /** The running clone (one at a time), so `cancelClone` can stop it. */
   private cloning: AbortController | undefined;
 
@@ -51,6 +52,10 @@ export class ProjectsService {
   }
   onTrustChanged(fn: ProjectHook): void {
     this.trustChanged.add(fn);
+  }
+  /** After any change, when `list()` already shows it (`onRemoved` runs before the project is gone). */
+  onListChanged(fn: () => void): void {
+    this.listChanged.add(fn);
   }
 
   list(): Project[] {
@@ -349,6 +354,7 @@ export class ProjectsService {
 
   emitChanged(): void {
     this.o.ctx.emit('projects.changed', this.list());
+    for (const fn of this.listChanged) fn();
   }
 
   private async fire(set: Set<ProjectHook>, p: Project, opts?: RemoveOptions): Promise<void> {

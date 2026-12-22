@@ -4,11 +4,14 @@
  * knows which extension sent a request from the channel itself; a message cannot claim another
  * extension's identity.
  */
+import type { ProjectFilesChange, ProjectInfo } from '@oide/extension-api';
 
 export interface HostInit {
   name: string;
   version: string;
   dir: string;
+  /** Writable folder of this extension; exists before the process starts. */
+  storagePath: string;
   main: string;
   activationEvent: string;
 }
@@ -20,6 +23,9 @@ export type HostRequestMethod =
   | 'agents.list'
   | 'agents.postMessage'
   | 'agents.subscribe'
+  | 'projects.list'
+  | 'projects.subscribe'
+  | 'projects.subscribeFiles'
   | 'panels.open'
   | 'panels.postMessage'
   | 'artifacts.read';
@@ -28,6 +34,8 @@ export type MainToHost =
   | { t: 'init'; ext: HostInit }
   | { t: 'run'; reqId: number; commandId: string; args: unknown[] }
   | { t: 'event'; event: unknown }
+  | { t: 'projects'; projects: ProjectInfo[] }
+  | { t: 'files'; change: ProjectFilesChange }
   | { t: 'panel'; panelId: string; data: unknown }
   | { t: 'result'; reqId: number; ok: true; value: unknown }
   | { t: 'result'; reqId: number; ok: false; error: string }

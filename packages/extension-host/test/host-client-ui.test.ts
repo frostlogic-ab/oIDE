@@ -1,3 +1,4 @@
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -11,6 +12,7 @@ const ext: HostExtension = {
   name: loaded.manifest.name,
   version: loaded.manifest.version,
   dir: loaded.dir,
+  storagePath: path.join(os.tmpdir(), 'oide-ext-ui-storage'),
   main: loaded.main as string,
   activation: loaded.activation,
   panelIds: loaded.panels.map((p) => p.id),
@@ -26,6 +28,7 @@ function services() {
       key === 'uiSample.token' ? 'secret' : key === 'uiSample.limit' ? 7 : undefined,
     settingsSet: () => undefined,
     listAgents: () => [],
+    listProjects: () => [],
     postMessage: () => undefined,
     openPanel: (_e, id, o) => void opened.push(`${id} ${o.agentId ?? ''}`.trim()),
     postPanelMessage: (_e, panelId, data) => void panelOut.push({ panelId, data }),

@@ -1,15 +1,22 @@
+import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, describe, expect, it } from 'vitest';
 import { ExtensionHostClient, nodeFork, type HostExtension, type HostServices, type HostStateChange } from '../src/host-client.js';
 import { loadManifest } from '../src/manifest.js';
+import { createHostServices } from '../src/services.js';
+import { recordFromLoaded } from '../src/registry.js';
+import { memorySecrets, tempDir } from './helpers.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const loaded = loadManifest(path.join(here, 'fixtures', 'ext-sample'));
+const storage = tempDir('oide-ext-storage-');
+afterAll(() => storage.cleanup());
 const ext: HostExtension = {
   name: loaded.manifest.name,
   version: loaded.manifest.version,
   dir: loaded.dir,
+  storagePath: path.join(storage.dir, 'sample'),
   main: loaded.main as string,
   activation: loaded.activation,
   panelIds: loaded.panels.map((p) => p.id),
@@ -29,6 +36,7 @@ function services(over: Partial<HostServices> = {}) {
       calls.push(`list ${e}`);
       return [{ id: 'a1', projectId: 'p1', title: 't', status: 'running', model: 'm' }];
     },
+    listProjects: () => [],
     postMessage: (e, agentId, text) => {
       calls.push(`post ${e} ${agentId} ${text}`);
     },
@@ -142,5 +150,95 @@ describe('ExtensionHostClient (child_process.fork)', () => {
     await c.restart(ext.name);
     expect(c.state(ext.name)).toBe('running');
     await waitFor(() => logs.filter((l) => l.includes('activated by')).length >= 2);
+  });
+});
+
+describe('ctx.projects and storagePath', () => {
+  const P = (id: string, trusted = true) => ({ id, name: id.toUpperCase(), path: `/code/${id}`, trusted });
+
+  /** The sample extension over the real HostServices, with a project list and enable state the test changes. */
+  function projectClient(on: string[], projects = [P('p1'), P('p2', false), P('off')]) {
+    const seen: Array<{ kind: string; value: unknown }> = [];
+    const record = recordFromLoaded(loaded, 'folder');
+    const state = { on: new Set(on), projects };
+    const s = createHostServices({
+      extension: (name) => (name === record.name ? record : undefined),
+      isEnabledFor: (_e, id) => state.on.has(id),
+      settings: { get: () => undefined, set: () => undefined },
+      secrets: memorySecrets(),
+      listAgents: () => [],
+      listProjects: () => state.projects,
+      postMessage: () => undefined,
+      openPanel: () => undefined,
+      postPanelMessage: (_e, _p, data) => void seen.push(data as { kind: string; value: unknown }),
+      readArtifact: (id) => ({ id, title: '', kind: 'doc', content: '' }),
+      log: () => undefined,
+    });
+    return { c: client(s), state, seen, of: (kind: string) => seen.filter((x) => x.kind === kind).map((x) => x.value) };
+  }
+
+  it('lists only the projects the extension is on for, and onChange gets the new list when one is added', async () => {
+    const { c, state, of } = projectClient(['p1', 'p2', 'p3']);
+    await c.activate('onStartup');
+    expect(await c.runCommand('sample.projects')).toEqual([P('p1'), P('p2', false)]);
+    await c.runCommand('sample.watch');
+
+    state.projects = [...state.projects, P('p3')];
+    await c.dispatchProjectsChanged();
+    await waitFor(() => of('projects').length > 0);
+    expect(of('projects')).toEqual([[P('p1'), P('p2', false), P('p3')]]);
+  });
+
+  it('says nothing when only a project where it is off changed', async () => {
+    const { c, state, of } = projectClient(['p1']);
+    await c.activate('onStartup');
+    await c.runCommand('sample.watch');
+    state.projects = [P('p1'), P('off'), P('other')];
+    await c.dispatchProjectsChanged();
+    state.on.delete('p1'); // turned off: the next list it gets is the first message
+    await c.dispatchProjectsChanged();
+    await waitFor(() => of('projects').length > 0);
+    expect(of('projects')).toEqual([[]]);
+  });
+
+  it('forwards file changes only of projects it is on for', async () => {
+    const { c, of } = projectClient(['p1']);
+    await c.activate('onStartup');
+    await c.runCommand('sample.watch');
+    await c.dispatchFilesChanged({ projectId: 'off', paths: ['secret.ts'] });
+    await c.dispatchFilesChanged({ projectId: 'p1', paths: ['src/a.ts'] });
+    await c.dispatchFilesChanged({ projectId: 'p1', paths: null });
+    await waitFor(() => of('files').length > 1);
+    expect(of('files')).toEqual([
+      { projectId: 'p1', paths: ['src/a.ts'] },
+      { projectId: 'p1', paths: null },
+    ]);
+  });
+
+  it('gives the extension a folder that exists and that it can write to', async () => {
+    const { s } = services();
+    const c = client(s);
+    const storagePath = path.join(storage.dir, 'fresh', 'sample');
+    c.setExtensions([{ ...ext, storagePath }]);
+    expect(existsSync(storagePath)).toBe(false);
+    const file = (await c.runCommand('sample.store', ['hello'])) as string;
+    expect(path.dirname(file)).toBe(storagePath);
+    expect(readFileSync(file, 'utf8')).toBe('hello');
+  });
+
+  it('activateStopped starts an extension once, also when it was turned off and on again while stopping', async () => {
+    const { s, logs } = services();
+    const c = client(s);
+    const activations = () => logs.filter((l) => l.includes('activated by onStartup')).length;
+    await Promise.all([c.activateStopped('onStartup'), c.activateStopped('onStartup')]);
+    await c.activateStopped('onStartup');
+    expect(c.state(ext.name)).toBe('running');
+    await waitFor(() => activations() === 1);
+    c.setExtensions([]);
+    c.setExtensions([ext]);
+    await c.activateStopped('onStartup');
+    expect(c.state(ext.name)).toBe('running');
+    await waitFor(() => activations() === 2);
+    expect(await c.runCommand('sample.echo')).toMatchObject({ args: [] });
   });
 });

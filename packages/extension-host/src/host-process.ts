@@ -8,7 +8,7 @@
  */
 import { pathToFileURL } from 'node:url';
 import { format } from 'node:util';
-import type { AgentEventInfo, CommandHandler, Disposable, ExtensionContext, ExtensionModule, Logger } from '@oide/extension-api';
+import type { AgentEventInfo, CommandHandler, Disposable, ExtensionContext, ExtensionModule, Logger, ProjectFilesChange, ProjectInfo } from '@oide/extension-api';
 import type { HostInit, HostRequestMethod, HostToMain, MainToHost } from './rpc.js';
 
 interface Port {
@@ -44,7 +44,10 @@ const pending = new Map<number, { resolve: (v: unknown) => void; reject: (e: Err
 const commands = new Map<string, CommandHandler>();
 const panelListeners = new Map<string, Set<(data: unknown) => void>>();
 const eventListeners = new Set<(e: AgentEventInfo) => void>();
-let subscribed = false;
+const projectListeners = new Set<(projects: ProjectInfo[]) => void>();
+const fileListeners = new Set<(change: ProjectFilesChange) => void>();
+/** Event streams main was asked for (once each, on the first listener). */
+const subscriptions = new Set<HostRequestMethod>();
 let mod: ExtensionModule | null = null;
 let ctx: ExtensionContext | null = null;
 
@@ -54,6 +57,22 @@ function request(method: HostRequestMethod, ...params: unknown[]): Promise<unkno
     pending.set(reqId, { resolve, reject });
     port.send({ t: 'request', reqId, method, params });
   });
+}
+
+function subscribe(method: HostRequestMethod): void {
+  if (subscriptions.has(method)) return;
+  subscriptions.add(method);
+  void request(method).catch(() => subscriptions.delete(method));
+}
+
+function notify<T>(listeners: Iterable<(v: T) => void>, value: T, what: string): void {
+  for (const l of listeners) {
+    try {
+      l(value);
+    } catch (e) {
+      log('error', [`${what} listener failed:`, errorText(e)]);
+    }
+  }
 }
 
 function toCloneable(v: unknown): unknown {
@@ -99,7 +118,7 @@ function buildContext(ext: HostInit): ExtensionContext {
     error: (...a) => log('error', a),
   };
   return {
-    extension: { name: ext.name, version: ext.version, path: ext.dir },
+    extension: { name: ext.name, version: ext.version, path: ext.dir, storagePath: ext.storagePath },
     activationEvent: ext.activationEvent,
     subscriptions: [],
     log: logger,
@@ -127,13 +146,21 @@ function buildContext(ext: HostInit): ExtensionContext {
       },
       onEvent(listener) {
         eventListeners.add(listener);
-        if (!subscribed) {
-          subscribed = true;
-          void request('agents.subscribe').catch(() => {
-            subscribed = false;
-          });
-        }
+        subscribe('agents.subscribe');
         return disposable(() => eventListeners.delete(listener));
+      },
+    },
+    projects: {
+      list: () => request('projects.list') as never,
+      onChange(listener) {
+        projectListeners.add(listener);
+        subscribe('projects.subscribe');
+        return disposable(() => projectListeners.delete(listener));
+      },
+      onFilesChanged(listener) {
+        fileListeners.add(listener);
+        subscribe('projects.subscribeFiles');
+        return disposable(() => fileListeners.delete(listener));
       },
     },
     panels: {
@@ -207,22 +234,16 @@ port.onMessage((msg) => {
       break;
     }
     case 'event':
-      for (const l of eventListeners) {
-        try {
-          l(msg.event as AgentEventInfo);
-        } catch (e) {
-          log('error', ['agent event listener failed:', errorText(e)]);
-        }
-      }
+      notify(eventListeners, msg.event as AgentEventInfo, 'agent event');
+      break;
+    case 'projects':
+      notify(projectListeners, msg.projects, 'project change');
+      break;
+    case 'files':
+      notify(fileListeners, msg.change, 'file change');
       break;
     case 'panel':
-      for (const l of panelListeners.get(msg.panelId) ?? []) {
-        try {
-          l(msg.data);
-        } catch (e) {
-          log('error', ['panel listener failed:', errorText(e)]);
-        }
-      }
+      notify(panelListeners.get(msg.panelId) ?? [], msg.data, 'panel');
       break;
     case 'result': {
       const p = pending.get(msg.reqId);

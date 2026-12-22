@@ -1,3 +1,6 @@
+import { writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+
 /** @param {import('@oide/extension-api').ExtensionContext} ctx */
 export async function activate(ctx) {
   ctx.log.info('activated by', ctx.activationEvent);
@@ -14,6 +17,18 @@ export async function activate(ctx) {
     ctx.commands.register('sample.lazy', async () => {
       await ctx.panels.open('sample.panel', { agentId: 'a1' });
       return 'opened';
+    }),
+    ctx.commands.register('sample.projects', () => ctx.projects.list()),
+    // Reports what the listeners get to the panel, where the test reads it.
+    ctx.commands.register('sample.watch', async () => {
+      ctx.projects.onChange((value) => void ctx.panels.postMessage('sample.panel', { kind: 'projects', value }));
+      ctx.projects.onFilesChanged((value) => void ctx.panels.postMessage('sample.panel', { kind: 'files', value }));
+      await ctx.projects.list();
+    }),
+    ctx.commands.register('sample.store', (text) => {
+      const file = join(ctx.extension.storagePath, 'note.txt');
+      writeFileSync(file, String(text));
+      return file;
     }),
   );
   const seen = [];

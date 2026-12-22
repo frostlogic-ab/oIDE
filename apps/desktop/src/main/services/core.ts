@@ -1402,6 +1402,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     },
   });
   agents.extensions = extensions;
+  git.onCheckoutChange((path, projectId, paths) => extensions.checkoutChanged(path, projectId, paths));
   late.agents = agents;
   // Files editor language servers: from extensions that are on for the project, trusted projects only.
   const lsp = new LanguageServerService({

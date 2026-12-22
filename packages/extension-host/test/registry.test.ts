@@ -171,6 +171,7 @@ describe('createHostServices', () => {
       isEnabledFor: (e, p) => reg.isEnabledFor(e, p),
       settings: { get: (k) => plain.get(k), set: (k, v) => void plain.set(k, v) },
       secrets,
+      listProjects: () => [],
       listAgents: () => [
         { id: 'a1', projectId: 'p1', title: '', status: 'running', model: '' },
         { id: 'a2', projectId: 'p2', title: '', status: 'running', model: '' },

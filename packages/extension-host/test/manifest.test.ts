@@ -1,7 +1,7 @@
 import { mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { commandSettingValue, effectiveMcpCommand, loadManifest, ManifestError, parseManifest } from '../src/manifest.js';
+import { commandSettingValue, effectiveMcpCommand, ENGINE_VERSION, loadManifest, ManifestError, parseManifest } from '../src/manifest.js';
 import { compareVersions, satisfies } from '../src/semver.js';
 import { samplePkg, tempDir } from './helpers.js';
 
@@ -52,6 +52,13 @@ describe('loadManifest', () => {
     expect(l.mcpServers['sample']?.command).toBe('node');
     expect(l.activation).toEqual(['onAgentSpawn', 'onCommand:sample.hello']);
     expect(l.tools.map((t) => `${t.tool}:${t.risk}`)).toEqual(['db.schema:read', 'db.write:ask']);
+  });
+
+  it('API 1.1.0 still loads an extension written for ^1.0.0, and 1.1.0 can be asked for', () => {
+    expect(ENGINE_VERSION).toBe('1.1.0');
+    expect(loadManifest(pkgDir(samplePkg({}, { engine: '^1.0.0' }))).manifest.oide.engine).toBe('^1.0.0');
+    expect(loadManifest(pkgDir(samplePkg({}, { engine: '^1.1.0' }))).manifest.oide.engine).toBe('^1.1.0');
+    expect(codeOf(() => loadManifest(pkgDir(samplePkg({}, { engine: '^1.2.0' }))))).toBe('engine');
   });
 
   it('rejects a main that escapes the package', () => {

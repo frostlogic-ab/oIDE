@@ -1,6 +1,7 @@
 import { fork as cpFork } from 'node:child_process';
+import { mkdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import type { AgentInfo, ArtifactContent, SettingValue } from '@oide/extension-api';
+import type { AgentInfo, ArtifactContent, ProjectFilesChange, ProjectInfo, SettingValue } from '@oide/extension-api';
 import type { MaybePromise } from './interfaces.js';
 import type { HostToMain, MainToHost } from './rpc.js';
 
@@ -86,11 +87,13 @@ export interface HostServices {
   settingsSet(ext: string, key: string, value: SettingValue): MaybePromise<void>;
   /** Only agents in projects where `ext` is enabled. */
   listAgents(ext: string, filter: { projectId?: string }): MaybePromise<AgentInfo[]>;
+  /** Only projects where `ext` is enabled. */
+  listProjects(ext: string): MaybePromise<ProjectInfo[]>;
   postMessage(ext: string, agentId: string, text: string): MaybePromise<void>;
   openPanel(ext: string, panelId: string, opts: { agentId?: string; projectId?: string }): MaybePromise<void>;
   postPanelMessage(ext: string, panelId: string, data: unknown): MaybePromise<void>;
   readArtifact(ext: string, id: string): MaybePromise<ArtifactContent>;
-  /** Whether `ext` may see events of agents in `projectId`. */
+  /** Whether `ext` may see events of agents, and file changes, in `projectId`. */
   canSeeProject(ext: string, projectId: string): MaybePromise<boolean>;
   log(ext: string, level: 'debug' | 'info' | 'warn' | 'error', message: string): void;
 }
@@ -99,6 +102,8 @@ export interface HostExtension {
   name: string;
   version: string;
   dir: string;
+  /** Absolute path of this extension's own writable folder; made before its host code starts. */
+  storagePath: string;
   /** Absolute path of the host module. */
   main: string;
   activation: string[];
@@ -148,10 +153,18 @@ interface Runner {
   activatedBy: string | null;
   commands: Set<string>;
   subscribed: boolean;
+  projectsSubscribed: boolean;
+  filesSubscribed: boolean;
+  /** The project list this process was last told (JSON), so only a list that differs is sent. */
+  toldProjects: string | undefined;
+  /** Project lists are read and sent one after another, so an older list never arrives last. */
+  projectsQueue: Promise<unknown>;
   ready: Promise<void> | null;
   pending: Map<number, { resolve: (v: unknown) => void; reject: (e: Error) => void; timer: NodeJS.Timeout }>;
   crashes: number[];
   stopping: boolean;
+  /** Set while the process is being stopped; a start asked for meanwhile waits for it. */
+  stopJob: Promise<void> | null;
   restartTimer: NodeJS.Timeout | null;
   /** Settles the `ready` promise handed out while a crash restart waits for its backoff timer. */
   restartWaiters: { resolve: () => void; reject: (e: Error) => void } | null;
@@ -172,6 +185,8 @@ export function matchesActivation(activation: string[], event: string): boolean 
  */
 export class ExtensionHostClient {
   private runners = new Map<string, Runner>();
+  /** Extensions of the last `setExtensions`: a runner still stopping after it was removed is not among them. */
+  private wanted = new Set<string>();
   private stateListeners = new Set<(s: HostStateChange) => void>();
   private nextReq = 1;
   private readonly timeoutMs: number;
@@ -184,8 +199,14 @@ export class ExtensionHostClient {
 
   /** Replace the set of extensions with host code (enabled ones). Removed ones are stopped. */
   setExtensions(list: HostExtension[]): void {
-    const names = new Set(list.map((e) => e.name));
-    for (const [name, r] of this.runners) if (!names.has(name)) void this.stopRunner(r).then(() => this.runners.delete(name));
+    this.wanted = new Set(list.map((e) => e.name));
+    for (const [name, r] of this.runners) {
+      if (this.wanted.has(name)) continue;
+      // Turned on again while it was stopping: the runner stays and starts afresh.
+      void this.stopRunner(r).then(() => {
+        if (!this.wanted.has(name) && this.runners.get(name) === r) this.runners.delete(name);
+      });
+    }
     for (const ext of list) {
       const r = this.runners.get(ext.name);
       if (r) r.ext = ext;
@@ -205,6 +226,16 @@ export class ExtensionHostClient {
   /** Fire an activation event (`onStartup`, `onAgentSpawn`, `onCommand:<id>`). */
   async activate(event: string): Promise<void> {
     const jobs = [...this.runners.values()].filter((r) => matchesActivation(r.ext.activation, event)).map((r) => this.ensureStarted(r, event).catch(() => undefined));
+    await Promise.all(jobs);
+  }
+
+  /**
+   * Fire `event` for extensions that are not running (or are just stopping): one turned on after oIDE
+   * started. Running ones are left alone, and so are failed ones, so this can follow every change of
+   * the extension list.
+   */
+  async activateStopped(event: string): Promise<void> {
+    const jobs = [...this.runners.values()].filter((r) => this.wanted.has(r.ext.name) && (r.state === 'stopped' || r.stopJob) && matchesActivation(r.ext.activation, event)).map((r) => this.ensureStarted(r, event).catch(() => undefined));
     await Promise.all(jobs);
   }
 
@@ -230,6 +261,24 @@ export class ExtensionHostClient {
       if (!r.subscribed || r.state !== 'running' || !r.child) continue;
       if (!(await this.opts.services.canSeeProject(r.ext.name, projectId))) continue;
       r.child.postMessage({ t: 'event', event });
+    }
+  }
+
+  /**
+   * Projects or enablement changed: every extension that listens gets its new list when that list
+   * differs from what it was last told, so it never learns of a change in a project where it is off.
+   */
+  async dispatchProjectsChanged(): Promise<void> {
+    await Promise.all([...this.runners.values()].filter((r) => r.projectsSubscribed).map((r) => this.inOrder(r, () => this.sendProjects(r)).catch(() => undefined)));
+  }
+
+  /** Files changed in the main checkout of `change.projectId`: to listening extensions that are on for it. */
+  async dispatchFilesChanged(change: ProjectFilesChange): Promise<void> {
+    for (const r of this.runners.values()) {
+      const child = r.child;
+      if (!r.filesSubscribed || !child || r.stopping) continue;
+      if (!(await this.opts.services.canSeeProject(r.ext.name, change.projectId))) continue;
+      if (r.child === child) child.postMessage({ t: 'files', change });
     }
   }
 
@@ -277,12 +326,13 @@ export class ExtensionHostClient {
   }
 
   async dispose(): Promise<void> {
+    this.wanted.clear();
     await Promise.all([...this.runners.values()].map((r) => this.stopRunner(r)));
     this.runners.clear();
   }
 
   private newRunner(ext: HostExtension): Runner {
-    return { ext, child: null, state: 'stopped', activatedBy: null, commands: new Set(), subscribed: false, ready: null, pending: new Map(), crashes: [], stopping: false, restartTimer: null, restartWaiters: null, generation: 0 };
+    return { ext, child: null, state: 'stopped', activatedBy: null, commands: new Set(), subscribed: false, projectsSubscribed: false, filesSubscribed: false, toldProjects: undefined, projectsQueue: Promise.resolve(), ready: null, pending: new Map(), crashes: [], stopping: false, stopJob: null, restartTimer: null, restartWaiters: null, generation: 0 };
   }
 
   /** Deploy targets are not commands: only `runDeployTarget` (Review, with a checked agent) runs them. */
@@ -301,7 +351,30 @@ export class ExtensionHostClient {
     for (const l of this.stateListeners) l(change);
   }
 
+  private inOrder<T>(r: Runner, job: () => Promise<T>): Promise<T> {
+    const p = r.projectsQueue.then(job);
+    r.projectsQueue = p.catch(() => undefined);
+    return p;
+  }
+
+  /** Send the project list if it differs from what this process was last told. Call through `inOrder`. */
+  private async sendProjects(r: Runner): Promise<void> {
+    const child = r.child;
+    if (!child || r.stopping) return;
+    const projects = await this.opts.services.listProjects(r.ext.name);
+    const key = JSON.stringify(projects);
+    if (r.child !== child || key === r.toldProjects) return;
+    r.toldProjects = key;
+    child.postMessage({ t: 'projects', projects });
+  }
+
   private ensureStarted(r: Runner, event: string): Promise<void> {
+    if (r.stopJob) {
+      return r.stopJob.then(() => {
+        if (!this.wanted.has(r.ext.name)) throw new Error(`${r.ext.name} host stopped`);
+        return this.ensureStarted(r, event);
+      });
+    }
     if (r.state === 'running' && r.child) return Promise.resolve();
     if (r.ready && (r.state === 'starting' || r.state === 'reloading')) return r.ready;
     if (r.state === 'failed' && r.activatedBy === event) return Promise.reject(new Error(`${r.ext.name} failed to start`));
@@ -329,6 +402,10 @@ export class ExtensionHostClient {
     r.stopping = false;
     r.commands = new Set();
     r.subscribed = false;
+    r.projectsSubscribed = false;
+    r.filesSubscribed = false;
+    r.toldProjects = undefined;
+    r.projectsQueue = Promise.resolve();
     const gen = ++r.generation;
     if (r.state !== 'reloading') this.setState(r, 'starting');
     const ready = new Promise<void>((resolve, reject) => {
@@ -348,6 +425,7 @@ export class ExtensionHostClient {
       }, this.timeoutMs);
       let child: HostChild;
       try {
+        mkdirSync(r.ext.storagePath, { recursive: true });
         child = this.opts.fork(this.opts.entry ?? HOST_PROCESS_ENTRY, { serviceName: `oIDE extension: ${r.ext.name}`, env: this.buildEnv(), cwd: r.ext.dir });
       } catch (e) {
         settle(e as Error);
@@ -386,7 +464,7 @@ export class ExtensionHostClient {
         settle(new Error(`${r.ext.name} host exited with code ${code}`));
         this.scheduleRestart(r, code);
       });
-      child.postMessage({ t: 'init', ext: { name: r.ext.name, version: r.ext.version, dir: r.ext.dir, main: r.ext.main, activationEvent: event } });
+      child.postMessage({ t: 'init', ext: { name: r.ext.name, version: r.ext.version, dir: r.ext.dir, storagePath: r.ext.storagePath, main: r.ext.main, activationEvent: event } });
     });
     r.ready = ready;
     if (waiters) ready.then(waiters.resolve, waiters.reject);
@@ -414,7 +492,14 @@ export class ExtensionHostClient {
     r.ready.catch(() => undefined);
   }
 
-  private async stopRunner(r: Runner): Promise<void> {
+  private stopRunner(r: Runner): Promise<void> {
+    r.stopJob ??= this.stopNow(r).finally(() => {
+      r.stopJob = null;
+    });
+    return r.stopJob;
+  }
+
+  private async stopNow(r: Runner): Promise<void> {
     if (r.restartTimer) {
       clearTimeout(r.restartTimer);
       r.restartTimer = null;
@@ -490,49 +575,68 @@ export class ExtensionHostClient {
         };
         const obj = (i: number) => (p[i] && typeof p[i] === 'object' ? (p[i] as Record<string, unknown>) : {});
         const optStr = (o: Record<string, unknown>, k: string) => (typeof o[k] === 'string' ? (o[k] as string) : undefined);
-        void reply(
-          (async () => {
-            switch (msg.method) {
-              case 'settings.get':
-                return s.settingsGet(name, str(0));
-              case 'settings.set': {
-                const v = p[1];
-                if (!(v === null || ['string', 'number', 'boolean'].includes(typeof v))) throw new Error('settings values must be string, number, boolean or null');
-                return s.settingsSet(name, str(0), v as SettingValue);
-              }
-              case 'agents.list': {
-                const f = obj(0);
-                const projectId = optStr(f, 'projectId');
-                return s.listAgents(name, projectId ? { projectId } : {});
-              }
-              case 'agents.postMessage':
-                return s.postMessage(name, str(0), str(1));
-              case 'agents.subscribe':
-                r.subscribed = true;
-                return true;
-              case 'panels.open': {
-                const id = str(0);
-                if (!r.ext.panelIds.includes(id)) throw new Error(`unknown panel ${id}`);
-                const o = obj(1);
-                const opts: { agentId?: string; projectId?: string } = {};
-                const a = optStr(o, 'agentId');
-                const pr = optStr(o, 'projectId');
-                if (a) opts.agentId = a;
-                if (pr) opts.projectId = pr;
-                return s.openPanel(name, id, opts);
-              }
-              case 'panels.postMessage': {
-                const id = str(0);
-                if (!r.ext.panelIds.includes(id)) throw new Error(`unknown panel ${id}`);
-                return s.postPanelMessage(name, id, p[1]);
-              }
-              case 'artifacts.read':
-                return s.readArtifact(name, str(0));
-              default:
-                throw new Error('unknown method');
+        const handle = async () => {
+          switch (msg.method) {
+            case 'settings.get':
+              return s.settingsGet(name, str(0));
+            case 'settings.set': {
+              const v = p[1];
+              if (!(v === null || ['string', 'number', 'boolean'].includes(typeof v))) throw new Error('settings values must be string, number, boolean or null');
+              return s.settingsSet(name, str(0), v as SettingValue);
             }
-          })(),
-        );
+            case 'agents.list': {
+              const f = obj(0);
+              const projectId = optStr(f, 'projectId');
+              return s.listAgents(name, projectId ? { projectId } : {});
+            }
+            case 'agents.postMessage':
+              return s.postMessage(name, str(0), str(1));
+            case 'agents.subscribe':
+              r.subscribed = true;
+              return true;
+            case 'projects.list': {
+              const projects = await s.listProjects(name);
+              if (r.child === child) r.toldProjects = JSON.stringify(projects);
+              return projects;
+            }
+            case 'projects.subscribe':
+              r.projectsSubscribed = true;
+              // A change between its `list()` and this subscription still reaches it.
+              if (r.toldProjects !== undefined) await this.sendProjects(r);
+              else {
+                const told = JSON.stringify(await s.listProjects(name));
+                if (r.child === child) r.toldProjects = told;
+              }
+              return true;
+            case 'projects.subscribeFiles':
+              r.filesSubscribed = true;
+              return true;
+            case 'panels.open': {
+              const id = str(0);
+              if (!r.ext.panelIds.includes(id)) throw new Error(`unknown panel ${id}`);
+              const o = obj(1);
+              const opts: { agentId?: string; projectId?: string } = {};
+              const a = optStr(o, 'agentId');
+              const pr = optStr(o, 'projectId');
+              if (a) opts.agentId = a;
+              if (pr) opts.projectId = pr;
+              return s.openPanel(name, id, opts);
+            }
+            case 'panels.postMessage': {
+              const id = str(0);
+              if (!r.ext.panelIds.includes(id)) throw new Error(`unknown panel ${id}`);
+              return s.postPanelMessage(name, id, p[1]);
+            }
+            case 'artifacts.read':
+              return s.readArtifact(name, str(0));
+            default:
+              throw new Error('unknown method');
+          }
+        };
+        const run = () => reply(handle());
+        // Answered in order with the project changes sent to this process, so the last list it gets is the newest.
+        if (msg.method === 'projects.list' || msg.method === 'projects.subscribe') void this.inOrder(r, run);
+        else void run();
         break;
       }
       default:

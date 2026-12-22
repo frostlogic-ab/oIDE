@@ -1,4 +1,4 @@
-import type { AgentInfo, ArtifactContent, SettingValue } from '@oide/extension-api';
+import type { AgentInfo, ArtifactContent, ProjectInfo, SettingValue } from '@oide/extension-api';
 import type { InstalledExtension } from '@oide/protocol';
 import type { HostServices } from './host-client.js';
 import type { MaybePromise, SecretStore, SettingsStore } from './interfaces.js';
@@ -11,6 +11,8 @@ export interface HostServicesDeps {
   secrets: SecretStore;
   /** All agents; filtered here to projects where the extension is enabled. */
   listAgents(): MaybePromise<AgentInfo[]>;
+  /** Every open project; filtered here to those where the extension is enabled. */
+  listProjects(): MaybePromise<ProjectInfo[]>;
   postMessage(agentId: string, text: string): MaybePromise<void>;
   openPanel(ext: string, panelId: string, opts: { agentId?: string; projectId?: string }): MaybePromise<void>;
   postPanelMessage(ext: string, panelId: string, data: unknown): MaybePromise<void>;
@@ -73,6 +75,12 @@ export function createHostServices(d: HostServicesDeps): HostServices {
         if (filter.projectId && a.projectId !== filter.projectId) continue;
         if (await d.isEnabledFor(e, a.projectId)) out.push(a);
       }
+      return out;
+    },
+    async listProjects(name) {
+      const e = ext(name);
+      const out: ProjectInfo[] = [];
+      for (const p of await d.listProjects()) if (await d.isEnabledFor(e, p.id)) out.push({ id: p.id, name: p.name, path: p.path, trusted: p.trusted });
       return out;
     },
     async postMessage(name, agentId, text) {
