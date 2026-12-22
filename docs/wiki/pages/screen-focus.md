@@ -352,6 +352,9 @@ Focus composer, Wall question reply and Spawn's goal share `components/Attachmen
   (the broker denies it with `permission-resolved.reason: 'quit'`). Focus shows "oIDE closed while waiting for
   your answer; send a message to continue." above the composer until the user sends a message (the reducer
   clears it on the lead's next `user-text`). `Resumed.test.tsx` covers the note and the `/` menu.
+- A prompt the CLI gave up on (`permission-resolved.reason: 'expired'`, [cli-integration.md](cli-integration.md#permission-prompt-tool-contract))
+  is one amber notice in the transcript: "The permission request expired before it was answered: Run npm test"
+  (`permissionExpiredText` in `@oide/protocol`). An answered prompt gets no line of its own.
 
 ## Mock data (`lib/mock/focus.ts`)
 

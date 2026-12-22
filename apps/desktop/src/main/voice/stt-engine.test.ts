@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { whisperLanguage } from './sherpa.js';
+import { sttLanguageOrEnglish, sttMaxTokensPerSecond, type SttLanguageInfo } from '@oide/protocol';
 import { SttEngine, type SttHelper, type SttReply, type SttRequest } from './stt-engine.js';
 
 /**
@@ -47,10 +47,10 @@ const OTHER = { encoder: 'e2.onnx', decoder: 'd2.onnx', tokens: 't2.txt' };
 
 afterEach(() => vi.useRealTimers());
 
-describe('whisperLanguage (what stt-worker.ts decodes in)', () => {
-  it('keeps a code Whisper knows and turns anything else into English', () => {
-    expect(['en', 'sv', 'jw'].map(whisperLanguage)).toEqual(['en', 'sv', 'jw']);
-    expect([undefined, null, '', 'auto', 'EN', 'xx', 7, {}].map(whisperLanguage)).toEqual(Array(8).fill('en'));
+describe('sttLanguageOrEnglish (what stt-worker.ts decodes in)', () => {
+  it('keeps an offered code and turns anything else into English, Russian included', () => {
+    expect(['en', 'sv', 'jw'].map(sttLanguageOrEnglish)).toEqual(['en', 'sv', 'jw']);
+    expect([undefined, null, '', 'auto', 'EN', 'xx', 'ru', 7, {}].map(sttLanguageOrEnglish)).toEqual(Array(9).fill('en'));
   });
 });
 
@@ -75,6 +75,22 @@ describe('SttEngine', () => {
     await t.transcribe(new Float32Array(16), 'en');
     await t.transcribe(new Float32Array(8), 'sv');
     expect(helpers[0]!.requests.map((r) => (r.type === 'transcribe' ? `transcribe ${r.language}` : r.type))).toEqual(['load', 'transcribe en', 'transcribe sv']);
+    engine.dispose();
+  });
+
+  it('sends a language’s token limit with the request; a language without one sends none', async () => {
+    const languages: SttLanguageInfo[] = [
+      { code: 'en', name: 'English' },
+      { code: 'pl', name: 'Polish', maxTokensPerSecond: 20 },
+    ];
+    const { fork, helpers } = fakeFork();
+    const engine = new SttEngine({ fork });
+    const t = await engine.transcriber(PATHS);
+    for (const code of ['pl', 'en'] as const) await t.transcribe(new Float32Array(16), code, sttMaxTokensPerSecond(code, languages));
+    const [, polish, english] = helpers[0]!.requests;
+    expect(polish).toMatchObject({ type: 'transcribe', language: 'pl', maxTokensPerSecond: 20 });
+    expect(english).toMatchObject({ type: 'transcribe', language: 'en' });
+    expect(english).not.toHaveProperty('maxTokensPerSecond');
     engine.dispose();
   });
 

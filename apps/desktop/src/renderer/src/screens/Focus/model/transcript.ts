@@ -10,7 +10,7 @@
  * - Every row carries `v`, the seq of the newest event that changed it, so memoized row
  *   components re-render only when their own content changed.
  */
-import { CLI_IMAGE_NOTE, type AgentEvent, type CheckResult, type MessageAttachment } from '@oide/protocol';
+import { CLI_IMAGE_NOTE, permissionExpiredText, type AgentEvent, type CheckResult, type MessageAttachment } from '@oide/protocol';
 
 export interface ToolCall {
   id: string;
@@ -524,7 +524,6 @@ const INVISIBLE: ReadonlySet<AgentEvent['type']> = new Set([
   'status',
   'partial',
   'permission-request',
-  'permission-resolved',
   'todos',
   'subagent',
   'subagent-task',
@@ -559,10 +558,13 @@ export function buildRows(events: readonly AgentEvent[]): TranscriptRow[] {
     rows.push(row);
   };
 
+  /** What each permission prompt asked, by request id: named when it expires. */
+  const asked = new Map<string, string>();
   let prev: AgentEvent | undefined;
   for (const e of events) {
     const before = prev;
     prev = e;
+    if (e.type === 'permission-request') asked.set(e.request.requestId, e.request.summary);
     if (e.type === 'tool-result') {
       const sub = subRows.get(e.toolUseId);
       if (sub) {
@@ -680,6 +682,10 @@ export function buildRows(events: readonly AgentEvent[]): TranscriptRow[] {
         break;
       case 'title-changed':
         push({ ...base, kind: 'notice', tone: 'info', text: e.by === 'user' ? `Renamed to “${e.title}”` : `Named the task “${e.title}”` });
+        break;
+      case 'permission-resolved':
+        // An answer shows in the call's own result; only a prompt nobody answered in time gets a line.
+        if (e.reason === 'expired') push({ ...base, kind: 'notice', tone: 'warn', text: permissionExpiredText(asked.get(e.requestId)) });
         break;
       case 'exit':
         if (e.code !== 0 || e.signal) push({ ...base, kind: 'notice', tone: 'bad', text: `The CLI process exited${e.code !== null ? ` with code ${e.code}` : ''}${e.signal ? ` (${e.signal})` : ''}` });

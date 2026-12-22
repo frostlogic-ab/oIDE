@@ -1,4 +1,5 @@
-import type { SttModelPaths, Transcriber, WhisperLanguage } from './sherpa.js';
+import type { SttLanguage } from '@oide/protocol';
+import type { SttModelPaths, Transcriber } from './sherpa.js';
 
 /**
  * Main's side of the speech helper process (stt-worker.ts, ADR 0060): one helper, started on the first utterance,
@@ -8,7 +9,7 @@ import type { SttModelPaths, Transcriber, WhisperLanguage } from './sherpa.js';
 
 export type SttRequest =
   | { id: number; type: 'load'; paths: SttModelPaths; threads?: number }
-  | { id: number; type: 'transcribe'; samples: Float32Array; language: WhisperLanguage };
+  | { id: number; type: 'transcribe'; samples: Float32Array; language: SttLanguage; maxTokensPerSecond?: number };
 
 export type SttReply = { id: number; ok: true; text: string; ms?: number } | { id: number; ok: false; error: string };
 
@@ -71,9 +72,10 @@ export class SttEngine {
       this.loadedKey = key;
     }
     return {
-      transcribe: async (samples, language) => {
+      transcribe: async (samples, language, maxTokensPerSecond) => {
         if (this.loadedKey !== key) await this.request({ id: 0, type: 'load', paths, threads: this.o.threads ?? 2 }).then(() => (this.loadedKey = key));
-        return (await this.request({ id: 0, type: 'transcribe', samples, language })).text;
+        const limit = maxTokensPerSecond === undefined ? {} : { maxTokensPerSecond };
+        return (await this.request({ id: 0, type: 'transcribe', samples, language, ...limit })).text;
       },
     };
   }

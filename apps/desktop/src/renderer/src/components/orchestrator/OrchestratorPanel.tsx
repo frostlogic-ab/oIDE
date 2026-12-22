@@ -240,6 +240,13 @@ function Line({ line }: { line: TranscriptLine }) {
           {line.text}
         </li>
       );
+    case 'expired':
+      return (
+        <li className="flex items-start gap-1.5 text-[12px] text-warn">
+          <Icon name="alert-circle" size={12} className="mt-[3px] shrink-0" />
+          <span className="min-w-0 break-words">{line.text}</span>
+        </li>
+      );
     case 'action': {
       const body = (
         <>

@@ -63,7 +63,7 @@ Fields added after the first cut (all optional or defaulted):
   `from: 'header' | 'settings'` ([ADR 0018](../../adr/0018-updates-download-and-install-on-quit-by-default.md)).
 - Conformance UX fixes (2026-11-24): `Settings.keybindings` (action → combos, default `{}`);
   `ReviewComment.side` and `review.addComment { side }` (`old` | `new`, default `new`), `side` on
-  `review-feedback` comments; `permission-resolved.reason` (`quit`); `AgentSummary.interruptedPermission`;
+  `review-feedback` comments; `permission-resolved.reason` (`quit`, `expired`); `AgentSummary.interruptedPermission`;
   `notify.kind` / `notify.requestId`. The `init.slashCommands` field is now filled by the parser.
 - Integration (2026-11-25): IPC `settings.forProject { projectId } → { defaultMode, presetId, techniques }`, the
   project's effective Spawn defaults (`.oide/config.json` under trust, as launches use them).

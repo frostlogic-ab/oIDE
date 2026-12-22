@@ -15,7 +15,7 @@ const request = (requestId: string, agentId: string, over: Partial<PermissionReq
   ...over,
 });
 
-function setup(opts: { window?: boolean; seconds?: number } = {}) {
+function setup(opts: { window?: boolean; seconds?: number; bypass?: boolean } = {}) {
   const events: OrchestratorEvent[] = [];
   const tracked: unknown[] = [];
   const answers: Array<[string, PermissionAnswer]> = [];
@@ -26,10 +26,12 @@ function setup(opts: { window?: boolean; seconds?: number } = {}) {
     ['agt-old', [request('perm-old', 'agt-old')]],
   ]);
   let window = opts.window ?? true;
+  let bypass = opts.bypass ?? false;
   const confirmations = new ConfirmationService({
     emit: (e) => events.push(e),
     seconds: () => opts.seconds ?? 5,
     hasWindow: () => window,
+    bypass: () => bypass,
     track: (p) => tracked.push(p),
   });
   const approvals = new PromptApprovals({
@@ -49,11 +51,39 @@ function setup(opts: { window?: boolean; seconds?: number } = {}) {
     now: () => 3_000,
   });
   const lastConfirm = () => events.filter((e): e is Extract<OrchestratorEvent, { kind: 'confirm' }> => e.kind === 'confirm').at(-1)!;
-  return { events, tracked, answers, pending, confirmations, approvals, lastConfirm, setWindow: (w: boolean) => (window = w) };
+  return { events, tracked, answers, pending, confirmations, approvals, lastConfirm, setWindow: (w: boolean) => (window = w), setBypass: (b: boolean) => (bypass = b) };
 }
 
 beforeEach(() => vi.useFakeTimers());
 afterEach(() => vi.useRealTimers());
+
+describe('voice approvals: Bypass all permissions', () => {
+  it("an allow answers another agent's prompt at once, with no pill and no window, tracked as skipped", async () => {
+    const t = setup({ bypass: true, window: false });
+    expect(await t.approvals.answer({ requestId: 'perm-1', decision: 'allow' })).toEqual({ outcome: 'allowed' });
+    expect(t.answers).toEqual([['agt-1', { requestId: 'perm-1', behavior: 'allow', always: false }]]);
+    expect(t.events).toEqual([]);
+    expect(t.tracked).toEqual([{ outcome: 'skipped', for: 'permission' }]);
+  });
+
+  it('turned off again, the next allow waits for its countdown', async () => {
+    const t = setup({ bypass: true });
+    expect(await t.confirmations.confirm({ for: 'command', label: 'Merge work' })).toBe('allowed');
+    t.setBypass(false);
+    const out = t.approvals.answer({ requestId: 'perm-1', decision: 'allow' });
+    await vi.advanceTimersByTimeAsync(4_900);
+    expect(t.answers).toEqual([]);
+    expect(t.lastConfirm()).toMatchObject({ for: 'permission', seconds: 5 });
+    await vi.advanceTimersByTimeAsync(100);
+    expect(await out).toEqual({ outcome: 'allowed' });
+  });
+
+  it('a call that was already cancelled does not go ahead', async () => {
+    const t = setup({ bypass: true });
+    expect(await t.confirmations.confirm({ for: 'command', label: 'Merge work', signal: AbortSignal.abort() })).toBe('aborted');
+    expect(t.tracked).toEqual([]);
+  });
+});
 
 describe('voice approvals: prompt_answer', () => {
   it('an allow goes ahead only after the countdown', async () => {

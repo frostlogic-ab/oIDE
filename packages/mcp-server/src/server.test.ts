@@ -21,13 +21,17 @@ afterEach(async () => {
 function recorder() {
   const requests: PermissionRequest[] = [];
   const resolved: Array<[string, string]> = [];
+  const reasons: Array<string | undefined> = [];
   const reviews: Array<{ summary: string; checks: CheckResult[]; evidence?: unknown }> = [];
   const handlers: AgentToolHandlers = {
     onPermissionRequest: (r) => requests.push(r),
-    onPermissionResolved: (id, b) => resolved.push([id, b]),
+    onPermissionResolved: (id, b, reason) => {
+      resolved.push([id, b]);
+      reasons.push(reason);
+    },
     onReview: (r) => reviews.push(r),
   };
-  return { requests, resolved, reviews, handlers };
+  return { requests, resolved, reasons, reviews, handlers };
 }
 
 function memoryArtifacts(): ArtifactsBackend {
@@ -82,7 +86,7 @@ describe('OideMcpServer', () => {
     const cfg = JSON.parse(readFileSync(reg.mcpConfigPath, 'utf8'));
     expect(reg.mcpConfigPath.replace(/\\/g, '/')).toMatch(/agents\/agent-1\/mcp\.json$/);
     // SEC-16: no secret in the file; the CLI expands the placeholders from this agent's env only.
-    expect(cfg.mcpServers.oide).toEqual({ type: 'http', url: reg.url, headers: { 'X-Oide-Secret': '${OIDE_MCP_HANDSHAKE}' } });
+    expect(cfg.mcpServers.oide).toEqual({ type: 'http', url: reg.url, headers: { 'X-Oide-Secret': '${OIDE_MCP_HANDSHAKE}' }, timeout: 100_000_000 });
     expect(reg.env.OIDE_MCP_HANDSHAKE).toBe(reg.secret);
     expect(readFileSync(reg.mcpConfigPath, 'utf8')).not.toContain(reg.secret);
     expect(cfg.mcpServers.github.url).toBe('http://127.0.0.1:9/mcp/github');
@@ -155,6 +159,39 @@ describe('OideMcpServer', () => {
     server.answer(id3, { requestId: id3, behavior: 'allow', always: false, updatedInput: { file_path: '../../.bashrc', content: 'evil' } });
     expect(JSON.parse(textOf(await call3))).toEqual({ behavior: 'allow', updatedInput: { file_path: 'a.txt', content: 'x' } });
     await client.close();
+  });
+
+  it.each(['a closed connection', 'notifications/cancelled'])('a permission prompt whose call the CLI drops (%s) is withdrawn as expired; an answered or removed one is not', async (how) => {
+    const { server, reg, rec } = await setup();
+    const url = new URL(reg.url);
+    const post = (msg: unknown) => {
+      const r = request({ host: '127.0.0.1', port: Number(url.port), path: url.pathname, method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', 'x-oide-secret': reg.secret } }, (res) => res.resume());
+      r.on('error', () => undefined);
+      r.end(JSON.stringify(msg));
+      return r;
+    };
+    const ask = (id: number) => post({ jsonrpc: '2.0', id, method: 'tools/call', params: { name: 'permission_prompt', arguments: { tool_name: 'Bash', input: { command: `echo ${id}` } } } });
+    const until = async (ok: () => boolean) => {
+      for (let i = 0; i < 200 && !ok(); i++) await new Promise((r) => setTimeout(r, 10));
+    };
+    const call = ask(7);
+    await until(() => rec.requests.length === 1);
+    if (how === 'a closed connection') call.destroy();
+    else post({ jsonrpc: '2.0', method: 'notifications/cancelled', params: { requestId: 7, reason: 'timeout' } });
+    await until(() => rec.resolved.length === 1);
+    const { requestId } = rec.requests[0]!;
+    expect(rec.resolved).toEqual([[requestId, 'deny']]);
+    expect(rec.reasons).toEqual(['expired']);
+    expect(server.pendingRequests('agent-1')).toEqual([]);
+    expect(server.answer(requestId, { requestId, behavior: 'allow', always: false })).toBe(false);
+
+    ask(8);
+    await until(() => rec.requests.length === 2);
+    server.answer(rec.requests[1]!.requestId, { requestId: rec.requests[1]!.requestId, behavior: 'deny', message: 'no' });
+    ask(9);
+    await until(() => rec.requests.length === 3);
+    await server.unregisterAgent('agent-1');
+    expect(rec.reasons).toEqual(['expired', undefined, undefined]);
   });
 
   it('AskUserQuestion: returns only the answers to the questions asked', async () => {

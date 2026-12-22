@@ -1,5 +1,5 @@
 import { createRequire } from 'node:module';
-import { VOICE_SAMPLE_RATE } from '@oide/protocol';
+import { VOICE_SAMPLE_RATE, type SttLanguage } from '@oide/protocol';
 
 /**
  * The on-device speech engine (ADR 0060): Whisper through sherpa-onnx (`sherpa-onnx-node`, Apache-2.0, with ONNX
@@ -14,28 +14,18 @@ export interface SttModelPaths {
   tokens: string;
 }
 
-/** The language codes multilingual Whisper (tiny, base, small) knows; they are its own (Javanese is `jw`). */
-export const WHISPER_LANGUAGES = [
-  'en', 'zh', 'de', 'es', 'ru', 'ko', 'fr', 'ja', 'pt', 'tr', 'pl', 'ca', 'nl', 'ar', 'sv', 'it', 'id', 'hi', 'fi',
-  'vi', 'he', 'uk', 'el', 'ms', 'cs', 'ro', 'da', 'hu', 'ta', 'no', 'th', 'ur', 'hr', 'bg', 'lt', 'la', 'mi', 'ml',
-  'cy', 'sk', 'te', 'fa', 'lv', 'bn', 'sr', 'az', 'sl', 'kn', 'et', 'mk', 'br', 'eu', 'is', 'hy', 'ne', 'mn', 'bs',
-  'kk', 'sq', 'sw', 'gl', 'mr', 'pa', 'si', 'km', 'sn', 'yo', 'so', 'af', 'oc', 'ka', 'be', 'tg', 'sd', 'gu', 'am',
-  'yi', 'lo', 'uz', 'fo', 'ht', 'ps', 'tk', 'nn', 'mt', 'sa', 'lb', 'my', 'bo', 'tl', 'mg', 'as', 'tt', 'haw', 'ln',
-  'ha', 'ba', 'jw', 'su',
-] as const;
-export type WhisperLanguage = (typeof WHISPER_LANGUAGES)[number];
-
 /**
- * The language to decode in for a value from another process: a code Whisper knows, else English. The engine must
- * never see anything else: for an unknown code it returns empty text with no error, and for '' it guesses.
+ * What the engine does for the voice service: turn 16 kHz mono samples, spoken in `language`, into text.
+ * `maxTokensPerSecond` raises how much text it may write per second of audio; without it the engine stops at its own
+ * default (6), wherever the text is by then.
  */
-export function whisperLanguage(value: unknown): WhisperLanguage {
-  return WHISPER_LANGUAGES.find((l) => l === value) ?? 'en';
+export interface Transcriber {
+  transcribe(samples: Float32Array, language: SttLanguage, maxTokensPerSecond?: number): Promise<string>;
 }
 
-/** What the engine does for the voice service: turn 16 kHz mono samples, spoken in `language`, into text. */
-export interface Transcriber {
-  transcribe(samples: Float32Array, language: WhisperLanguage): Promise<string>;
+/** The loaded Whisper model. `decode` also says which language the engine used ('' when it refused the code). */
+export interface WhisperTranscriber extends Transcriber {
+  decode(samples: Float32Array, language: SttLanguage, maxTokensPerSecond?: number): Promise<{ text: string; language: string }>;
 }
 
 interface OfflineStream {
@@ -44,14 +34,14 @@ interface OfflineStream {
 }
 interface OfflineRecognizer {
   createStream(): OfflineStream;
-  decodeAsync(s: OfflineStream): Promise<{ text?: string }>;
+  decodeAsync(s: OfflineStream): Promise<{ text?: string; lang?: string }>;
 }
 interface SherpaModule {
   OfflineRecognizer: { createAsync(config: unknown): Promise<OfflineRecognizer> };
 }
 
 /** Load a Whisper model; `threads` CPU threads per decode (2 keeps the rest of the computer responsive). */
-export async function loadWhisper(paths: SttModelPaths, threads = 2): Promise<Transcriber> {
+export async function loadWhisper(paths: SttModelPaths, threads = 2): Promise<WhisperTranscriber> {
   const sherpa = createRequire(import.meta.url)('sherpa-onnx-node') as SherpaModule;
   const recognizer = await sherpa.OfflineRecognizer.createAsync({
     featConfig: { sampleRate: VOICE_SAMPLE_RATE, featureDim: 80 },
@@ -65,14 +55,17 @@ export async function loadWhisper(paths: SttModelPaths, threads = 2): Promise<Tr
       debug: 0,
     },
   });
+  const decode: WhisperTranscriber['decode'] = async (samples, language, maxTokensPerSecond) => {
+    const stream = recognizer.createStream();
+    stream.setOption('language', language);
+    if (maxTokensPerSecond !== undefined) stream.setOption('max_tokens_per_second', String(maxTokensPerSecond));
+    stream.acceptWaveform({ sampleRate: VOICE_SAMPLE_RATE, samples });
+    const result = await recognizer.decodeAsync(stream);
+    return { text: typeof result.text === 'string' ? result.text.trim() : '', language: result.lang ?? '' };
+  };
   return {
-    async transcribe(samples, language) {
-      if (samples.length === 0) return '';
-      const stream = recognizer.createStream();
-      stream.setOption('language', language);
-      stream.acceptWaveform({ sampleRate: VOICE_SAMPLE_RATE, samples });
-      const result = await recognizer.decodeAsync(stream);
-      return typeof result.text === 'string' ? result.text.trim() : '';
-    },
+    decode,
+    transcribe: async (samples, language, maxTokensPerSecond) =>
+      samples.length === 0 ? '' : (await decode(samples, language, maxTokensPerSecond)).text,
   };
 }

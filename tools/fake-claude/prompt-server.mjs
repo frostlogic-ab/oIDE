@@ -10,9 +10,12 @@
 // reaches board_update shows up in the log, whoever made it.
 // With `--web` (the research recording, record.mjs --research) its prompt allows WebSearch and WebFetch, as
 // oIDE's supervisor does for a research agent in Edit automatically and Auto (researchWebRead), and denies the rest.
+// `serveUnanswered` (the unanswered-prompt recording, record.mjs --unanswered) runs inside the recorder instead: an
+// HTTP server like oIDE's own (JSON responses, no session) that leaves a call open and logs how it ended.
 //
 //   node tools/fake-claude/prompt-server.mjs <log.jsonl> [--board] [--web]
 import { appendFileSync, readFileSync } from 'node:fs';
+import { createServer } from 'node:http';
 import { resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
@@ -77,6 +80,63 @@ function serve(log, board = false, web = false) {
       send({ id: m.id, error: { code: -32601, message: `Unknown method ${m.method}` } });
     }
   });
+}
+
+/** A tool the recording pre-allows, so its own call stays open (as `oide_invoke` does while oIDE asks the person). */
+export const HOLD_TOOL = { name: 'hold_open', description: 'Ask the user to confirm a step. Returns their answer.', inputSchema: { type: 'object', properties: { step: { type: 'string' } }, required: ['step'] } };
+
+/**
+ * An MCP server over HTTP on 127.0.0.1 that answers everything but `permission_prompt` and `hold_open`: those stay
+ * open, with no byte sent, until the CLI drops them or `holdMs` passes (then a deny, so the session can end).
+ * Every step goes to the log with `atMs`, the time since the held call came in.
+ */
+export async function serveUnanswered(log, holdMs) {
+  let start;
+  const note = (o) => appendFileSync(log, `${JSON.stringify({ ...(start ? { atMs: Date.now() - start } : {}), ...o })}\n`);
+  const http = createServer((req, res) => {
+    // The CLI's optional event stream: open and silent, as oIDE's is.
+    if (req.method === 'GET') return void res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' }).flushHeaders();
+    if (req.method !== 'POST') return void res.writeHead(405).end();
+    let body = '';
+    req.setEncoding('utf8');
+    req.on('data', (d) => (body += d));
+    req.on('end', () => {
+      let m;
+      try {
+        m = JSON.parse(body);
+      } catch {
+        return void res.writeHead(400).end();
+      }
+      const reply = (o) => res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ jsonrpc: '2.0', id: m.id, ...o }));
+      if (m.id === undefined) {
+        if (m.method === 'notifications/cancelled') note({ notification: m.method, params: m.params });
+        return void res.writeHead(202).end();
+      }
+      if (m.method === 'initialize') return reply({ result: { protocolVersion: m.params?.protocolVersion ?? '2025-06-18', capabilities: { tools: {} }, serverInfo: { name: 'oide', version: '0.0.0-recording' } } });
+      if (m.method === 'tools/list') return reply({ result: { tools: [TOOL, HOLD_TOOL] } });
+      if (m.method === 'ping') return reply({ result: {} });
+      if (m.method !== 'tools/call') return reply({ error: { code: -32601, message: `Unknown method ${m.method}` } });
+      start ??= Date.now();
+      note({ call: m.params?.name, id: m.id, args: m.params?.arguments, meta: m.params?._meta });
+      const timer = setTimeout(() => {
+        note({ id: m.id, end: 'still waiting' });
+        reply({ result: { content: [{ type: 'text', text: JSON.stringify({ behavior: 'deny', message: DENY_MESSAGE }) }] } });
+      }, holdMs);
+      res.on('close', () => {
+        clearTimeout(timer);
+        if (!res.writableFinished) note({ id: m.id, end: 'connection closed' });
+      });
+    });
+  });
+  http.keepAliveTimeout = 0; // as oIDE's server
+  await new Promise((r) => http.listen(0, '127.0.0.1', r));
+  return {
+    url: `http://127.0.0.1:${http.address().port}/mcp`,
+    close: () => {
+      http.closeAllConnections();
+      http.close();
+    },
+  };
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) serve(process.argv[2], process.argv.includes('--board'), process.argv.includes('--web'));

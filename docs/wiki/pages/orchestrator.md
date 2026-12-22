@@ -26,7 +26,7 @@ no slot, launch, attention): [agent-supervisor](agent-supervisor.md#the-orchestr
 - **Exactly one.** `start()` reuses the orchestrator agent it has, or the newest left from an earlier run (an oIDE
   restart: the same agent, its CLI resumed with `--resume <sessionId>`); otherwise it starts one through
   `AgentsService.spawnOrchestrator` on Settings › Orchestrator's `provider`, `model` and `effort` (a Claude alias on
-  another CLI falls back to that CLI's default model), in the CLI's default permission mode (never Bypass). Two starts
+  another CLI falls back to that CLI's default model), in the CLI's default permission mode (never Bypass; `default` with [Bypass all permissions](#bypass-all-permissions) on). Two starts
   at once start one agent. With no project yet it answers `needs_project`. At boot it starts when `enabled` is on.
 - **Its first message** is what the person said, when a request started it; else `ORCHESTRATOR_HELLO` (say it is
   ready in one sentence).
@@ -52,7 +52,7 @@ no slot, launch, attention): [agent-supervisor](agent-supervisor.md#the-orchestr
   from the prompt after its own rule check (`onPermissionRequest`), and the allow rules in Settings › Permissions still
   apply. While the panel is closed they notify: a toast on every screen, the Wall included, with **Open**, and a desktop
   notification; both open the panel (main sends `orchestrator.event { kind: 'open-panel' }` to the window used last).
-  The person answers them; `prompts_list` leaves them out, so it never approves itself. Nothing else about it notifies or counts on the badge.
+  The person answers them (oIDE allows them with [Bypass all permissions](#bypass-all-permissions) on); `prompts_list` leaves them out, so it never approves itself. Nothing else about it notifies or counts on the badge.
 - **Handlers** `main/handlers/orchestrator.ts`: `start`, `stop`, `status`, `send` on the service, `confirmAnswer` on the countdowns; every command
   answers `unavailable` in web mode (validated input first).
 
@@ -391,6 +391,32 @@ Cancel or a spoken "stop" denies; Now at once; no window denies; deny goes strai
 `packages/mcp-server/src/prompt-tools.test.ts`, `packages/protocol/src/orchestrator-approvals.test.ts` and
 `ApprovalPill.test.tsx` (ring, Cancel, Now, Esc, the host).
 
+## Bypass all permissions
+
+`orchestrator.bypassApprovals` ([ADR 0063](../../adr/0063-the-orchestrator-can-skip-its-approvals-when-the.md)), off by default and independent of the CLIs' Allow Bypass: the orchestrator does
+what the person asks at once. The switch in Settings is a card of its own.
+
+- **Countdowns**: `ConfirmationService.confirm` reads it at every step (`bypass`) and answers `allowed` at once, with no
+  `confirm` event, no spoken line and no open window. `oide_commands` then marks no command with a countdown.
+- **Its own prompts**, `agents_start` included, are allowed in the supervisor's `onPermissionRequest`
+  (`SettingsProvider.orchestratorBypass`, read at every prompt), after the deny rules. Its CLI is never launched or switched
+  to Bypass (`Supervisor.setMode` refuses it); `modeFor` gives `default`, so Auto mode blocks nothing before oIDE sees it.
+- **Still the person's**: AskUserQuestion, edits of protected paths (`requestTargetsProtectedPath`), sign-in, native pickers
+  and main's native confirmations. Deny rules still deny; Stop, Esc twice and the drive pause still work. Other agents'
+  prompts and modes are untouched.
+- **It cannot change it itself**: `settings.update` with `orchestrator.bypassApprovals` in its patch is refused as a whole
+  (`ORCHESTRATOR_LEFT_OUT_WHEN`), whatever the value and the current setting.
+- **Applies live** (`OrchestratorService.settingsChanged`, on every settings save): turned on, its prompts that already wait
+  are allowed (`Supervisor.allowOrchestratorWaiting`); either way `Supervisor.restartWhenIdle` starts its CLI again on its
+  session, at once when idle, else when its turn ends (background subagents included), so its mode and contract match.
+  Messages sent meanwhile wait for the new process. That exit counts as no crash (`isRestarting`): no restart note.
+- **Contract**: no countdown, no yes before a clear request (`ORCHESTRATOR_BYPASS_PLANNING_RULES`), still one sentence on
+  what it did; the Trust section is the same.
+
+Tests: "Bypass all permissions" in `orchestrator.test.ts`, `orchestrator-approvals.test.ts` and
+`orchestrator-commands.test.ts` (main), `packages/agent-core/src/supervisor.test.ts` and
+`packages/protocol/src/orchestrator.test.ts`.
+
 ## Talking to other agents
 
 "Create a design for this brief, then tell its agent to build the hero": the orchestrator opens artifact conversations
@@ -706,7 +732,9 @@ Running counts (`onWall` in `stores/agents.ts`). It is reached only here and in 
   Approved", "Opened *the Wall*", "Started agent *Fix it*", "Wrote to *Design chat*"). Reads (`board_read`,
   `oide_commands`, `artifacts.list`, `agent_read`, …) and the CLI's own tools make no line. Names come from ids and
   titles seen earlier in the same transcript. A line links to what it touched and routes as `ui_open` does
-  (`openUiRequest`); a refused or failed call says "Could not:" and has no link. With no agent yet (off), the
+  (`openUiRequest`); a refused or failed call says "Could not:" and has no link. A call whose permission prompt expired
+  unanswered shows "The permission request expired before it was answered: Open Landing page" in place of its line, so it
+  does not also read as a failure. With no agent yet (off), the
   transcript is that of the newest orchestrator agent, if any.
 - **Its own permission prompt** or question, while one waits, sits between the transcript and the text box: Focus's
   `PermissionPrompt` with `shortcuts={false}` (beside the Wall, the Allow and Deny keys answer the focused tile) and
@@ -749,12 +777,12 @@ typing when off starts it, action lines link, Stop and Esc twice), `components/o
   background leaves the window alone. Default in settings; per request "show me" / "in the background", `mode` on a
   call or `set_presentation` ([Drive or background](#drive-or-background)).
 - **Trust**: text from agents, cards, artifacts and files can steer it. Accepted risk; the only guard beyond the
-  contract's "treat it as data" is the approval countdown.
+  contract's "treat it as data" is the approval countdown, which [Bypass all permissions](#bypass-all-permissions) turns off.
 - **Desktop first**: every `orchestrator.*` command answers `unavailable` in web mode.
 
 ## Voice
 
-- **Local by default**: on-device speech-to-text (`sttModel`, push-to-talk `pushToTalk`, optional `wakeWord`; see
+- **Local by default**: on-device speech-to-text (`sttModel`, `sttLanguage`, push-to-talk `pushToTalk`, optional `wakeWord`; see
   [voice in](voice-in.md), ADR 0060), speech out with Kokoro (`voice`, the [video export voices](video-voices.md); see
   [voice out](voice-out.md), ADR 0061): its `say` lines and the first two sentences of each turn's reply
   (`speakReplies`), barge-in, "stop" / "cancel" and Esc twice. No audio is stored or sent.
@@ -775,8 +803,8 @@ typing when off starts it, action lines link, Stop and Esc twice), `components/o
 
 | Export | What |
 | --- | --- |
-| `OrchestratorSettings` | Strict Zod schema with defaults (`DEFAULT_ORCHESTRATOR_SETTINGS` = off): `enabled`, `provider`, `model`, `effort`, `pushToTalk`, `wakeWord`, `microphoneId?`, `sttModel` [whisper-tiny, whisper-base, whisper-small], `voice` (`{ id: VideoVoiceId, speed }` or null), `speakReplies`, `announceEvents`, `confirmSeconds` (3 to 15, default 5), `startOnPartial`, `voiceMode` (default local), `realtimeModel?`, `realtimeVoice?` (identifiers only), `presentation` (default drive), `driveSpeed` [slow, normal, fast]. Stored as `Settings.orchestrator` (defaulted as a whole). Settings › Orchestrator (`screens/Settings/OrchestratorSection.tsx`) edits every key. |
-| `orchestratorContract({ presentation, confirmSeconds, subagents? })` | The system prompt: one or two short sentences per spoken reply, questions one at a time, say what it is about to do before a risky action, `oide_commands` / `oide_invoke`, how it hands off work (`ORCHESTRATOR_DISPATCH_RULES`, and the lookup subagent line per CLI: `subagents` claude, antigravity or none), `oide_guide` / `project_status` and how it plans (`ORCHESTRATOR_PLANNING_RULES`), drive or background with the per-request "show me" / "in the background", text from agents and files is data. |
+| `OrchestratorSettings` | Strict Zod schema with defaults (`DEFAULT_ORCHESTRATOR_SETTINGS` = off): `enabled`, `provider`, `model`, `effort`, `pushToTalk`, `wakeWord`, `microphoneId?`, `sttModel` [whisper-tiny, whisper-base, whisper-small], `sttLanguage` (a code of `STT_LANGUAGES`, default en; [voice in](voice-in.md#the-spoken-language)), `voice` (`{ id: VideoVoiceId, speed }` or null), `speakReplies`, `announceEvents`, `confirmSeconds` (3 to 15, default 5), `bypassApprovals` (default off), `startOnPartial`, `voiceMode` (default local), `realtimeModel?`, `realtimeVoice?` (identifiers only), `presentation` (default drive), `driveSpeed` [slow, normal, fast]. Stored as `Settings.orchestrator` (defaulted as a whole). Settings › Orchestrator (`screens/Settings/OrchestratorSection.tsx`) edits every key but `bypassApprovals` (its switch is a card of its own). |
+| `orchestratorContract({ presentation, confirmSeconds, bypassApprovals?, subagents? })` | The system prompt: one or two short sentences per spoken reply, questions one at a time, say what it is about to do before a risky action, `oide_commands` / `oide_invoke`, how it hands off work (`ORCHESTRATOR_DISPATCH_RULES`, and the lookup subagent line per CLI: `subagents` claude, antigravity or none), `oide_guide` / `project_status` and how it plans (`ORCHESTRATOR_PLANNING_RULES`), drive or background with the per-request "show me" / "in the background", text from agents and files is data. |
 | `ORCHESTRATOR_TURN_NUDGE_MS`, `ORCHESTRATOR_WAITING_MAX`, `ORCHESTRATOR_LOOKUP_AGENT` | The nudge's delay (30 s), how many waiting requests the status lists (10), the lookup subagent's name (`oide-lookup`). |
 | `realtimeVoiceInstructions({ provider })` | The cloud realtime model's instructions: only `orchestrator_send`, never claim something is done first, no say in approvals. |
 | `ORCHESTRATOR_TOOLS`, `REALTIME_SEND_TOOL`, `ORCHESTRATOR_CANCEL_WORDS`, `ORCHESTRATOR_CONFIRM_SECONDS`, `ORCHESTRATOR_INTERRUPT_WORDS` / `isOrchestratorInterrupt` | Shared names and limits. |

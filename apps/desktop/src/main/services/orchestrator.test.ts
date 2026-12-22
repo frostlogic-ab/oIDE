@@ -61,6 +61,7 @@ async function harness(opts: { maxRunning?: number; restore?: Array<{ spec: Agen
     get: () => settings,
     cli: () => fakeCli,
     project: () => ({ path: '/repo', name: 'repo', trusted: true, rules: { allow: [], deny: [] } }),
+    orchestratorBypass: () => settings.orchestrator.bypassApprovals,
   };
   const launches: Array<{ agentId: string; args: string[] }> = [];
   const real = new ClaudeCliDriver();
@@ -96,7 +97,12 @@ async function harness(opts: { maxRunning?: number; restore?: Array<{ spec: Agen
   const statusOf = (id: string, s: string) => waitFor(() => sup.get(id)?.status === s && sup.get(id), `${id} → ${s} (now ${sup.get(id)?.status})`);
   const idle = () => waitFor(() => svc.status().state === 'idle' && svc.status(), `orchestrator idle (now ${svc.status().state})`);
   const userTexts = (id: string) => events.filter((e): e is Extract<AgentEvent, { type: 'user-text' }> => e.agentId === id && e.type === 'user-text').map((e) => e.text);
-  return { sup, mcp, settings, svc, events, saved, pushed, tracked, launches, orchestrators, statusOf, idle, userTexts };
+  /** Settings › Orchestrator › Bypass all permissions, as main's settings store says it changed. */
+  const setBypass = (on: boolean) => {
+    settings.orchestrator.bypassApprovals = on;
+    svc.settingsChanged();
+  };
+  return { sup, mcp, settings, setBypass, svc, events, saved, pushed, tracked, launches, orchestrators, statusOf, idle, userTexts };
 }
 
 const builder = (patch: Partial<AgentSpecInput> = {}): AgentSpecInput => ({
@@ -291,6 +297,108 @@ describe('OrchestratorService with fake-claude (ADR 0059)', { timeout: 20_000 },
     await h.idle();
     expect(h.orchestrators().map((a) => a.id)).toEqual([id]);
     expect(h.launches.filter((l) => l.agentId === id).map((l) => l.args.includes('--resume'))).toEqual([false, true]);
+  });
+});
+
+describe('OrchestratorService: Bypass all permissions', { timeout: 30_000 }, () => {
+  type Harness = Awaited<ReturnType<typeof harness>>;
+  const launchesOf = (h: Harness, id: string) => h.launches.filter((l) => l.agentId === id).map((l) => l.args);
+  const flag = (args: string[], name: string) => args[args.indexOf(name) + 1]!;
+  const prompts = (h: Harness, id: string) => h.events.filter((e) => e.agentId === id && e.type === 'permission-request');
+
+  it('toggled while idle: it restarts on its session with the matching mode and contract, and is no crash', async () => {
+    const h = await harness();
+    h.settings.claude.defaultMode = 'auto';
+    await h.svc.send('Hello.', 'text');
+    await h.idle();
+    const id = h.orchestrators()[0]!.id;
+    const sessionId = h.sup.get(id)!.sessionId!;
+    h.setBypass(true);
+    await waitFor(() => launchesOf(h, id).length === 2, 'the restart');
+    await h.idle();
+    await h.svc.send('[fake-scenario:permission] Run the tests.', 'text');
+    await waitFor(() => h.pushed.some((e) => e.kind === 'reply' && e.text.startsWith('Tests ran')), 'the turn on the new process');
+    await h.idle();
+    h.setBypass(false);
+    await waitFor(() => launchesOf(h, id).length === 3, 'the second restart');
+    await h.idle();
+
+    const [first, on, off] = launchesOf(h, id);
+    expect([first!, on!, off!].map((a) => flag(a, '--permission-mode'))).toEqual(['auto', 'default', 'auto']);
+    for (const a of [on!, off!]) expect(flag(a, '--resume')).toBe(sessionId);
+    expect(flag(first!, '--append-system-prompt')).toContain('countdown');
+    expect(flag(on!, '--append-system-prompt')).not.toContain('countdown');
+    expect(flag(off!, '--append-system-prompt')).toBe(flag(first!, '--append-system-prompt'));
+    // The same agent, nothing asked while it was on, and no "your CLI exited" note.
+    expect(h.orchestrators().map((a) => a.id)).toEqual([id]);
+    expect(prompts(h, id)).toEqual([]);
+    expect(h.userTexts(id)).toEqual(['Hello.', '[fake-scenario:permission] Run the tests.']);
+    expect(h.svc.status().error).toBeUndefined();
+  });
+
+  it('turned on mid-turn: the prompt that waits is allowed, the turn runs on, and it restarts when the turn ends', async () => {
+    const h = await harness();
+    await h.svc.send('[fake-scenario:permission] Run the tests.', 'text');
+    const id = h.orchestrators()[0]!.id;
+    await h.statusOf(id, 'needs-permission');
+    await h.svc.send('And the lint?', 'text');
+    h.setBypass(true);
+    // The same process finished the turn: not cut, not started again before its result.
+    await waitFor(() => h.pushed.some((e) => e.kind === 'reply' && e.text.startsWith('Tests ran')), 'the turn to finish');
+    await waitFor(() => launchesOf(h, id).length === 2, 'the restart after the turn');
+    await waitFor(() => h.userTexts(id).includes('And the lint?'), 'the words that waited');
+    await h.idle();
+    const kinds = h.events.filter((e) => e.agentId === id && (e.type === 'result' || e.type === 'exit')).map((e) => e.type);
+    expect(kinds.slice(0, 2)).toEqual(['result', 'exit']);
+    expect(h.events.some((e) => e.agentId === id && e.type === 'result' && e.isError)).toBe(false);
+    expect(h.userTexts(id)).toEqual(['[fake-scenario:permission] Run the tests.', 'And the lint?']);
+    expect(launchesOf(h, id)[1]).toContain('--resume');
+  });
+
+  it('turned off, its next prompt reaches the person again', async () => {
+    const h = await harness();
+    h.setBypass(true);
+    await h.svc.send('[fake-scenario:permission] Run the tests.', 'text');
+    await h.idle();
+    const id = h.orchestrators()[0]!.id;
+    expect(prompts(h, id)).toEqual([]);
+    h.setBypass(false);
+    // At once: the words wait for the new process, none are lost.
+    await h.svc.send('[fake-scenario:permission] Run them again.', 'text');
+    await h.statusOf(id, 'needs-permission');
+    expect(h.userTexts(id).at(-1)).toBe('[fake-scenario:permission] Run them again.');
+    expect(h.svc.status().state).toBe('needs-you');
+  });
+
+  it('"stop" still ends its turn', async () => {
+    const h = await harness();
+    h.setBypass(true);
+    await h.svc.send('[fake-scenario:slow] Count.', 'text');
+    const id = h.orchestrators()[0]!.id;
+    await h.statusOf(id, 'running');
+    await h.svc.send('stop', 'text');
+    await h.idle();
+    expect(h.sup.get(id)!.status).toBe('has-question');
+  });
+
+  it('its CLI is never launched in bypassPermissions, whatever the settings', async () => {
+    const h = await harness();
+    h.settings.claude.allowBypass = true;
+    h.settings.claude.defaultMode = 'bypassPermissions';
+    h.setBypass(true);
+    await h.svc.start();
+    await h.idle();
+    const id = h.orchestrators()[0]!.id;
+    h.setBypass(false);
+    await waitFor(() => launchesOf(h, id).length === 2, 'the restart');
+    await h.idle();
+    await expect(h.sup.setMode(id, 'bypassPermissions')).rejects.toThrow(/orchestrator never runs in Bypass/);
+    for (const args of launchesOf(h, id)) {
+      expect(flag(args, '--permission-mode')).toBe('default');
+      expect(args).not.toContain('bypassPermissions');
+      expect(args).not.toContain('--dangerously-skip-permissions');
+    }
+    expect(h.tracked[0]).toEqual(['orchestrator_started', expect.objectContaining({ bypass_approvals: true })]);
   });
 });
 

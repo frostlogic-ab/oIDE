@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { AgentProvider } from '../../agent.js';
-import { OrchestratorAgentTool, OrchestratorConfirmFor, OrchestratorConfirmOutcome, OrchestratorPresentation, OrchestratorRealtimeProvider, OrchestratorSource, OrchestratorVoiceMode } from '../../orchestrator.js';
+import { OrchestratorAgentTool, OrchestratorConfirmationResult, OrchestratorConfirmFor, OrchestratorPresentation, OrchestratorRealtimeProvider, OrchestratorSource, OrchestratorVoiceMode } from '../../orchestrator.js';
 import { CountBucket } from '../buckets.js';
 import { def } from '../define.js';
 import { UiOpenOutcome, UiOpenTargetValue } from '../../ui-open.js';
@@ -20,8 +20,8 @@ export const ORCHESTRATOR_EVENTS = {
   orchestrator_started: def({
     from: 'main',
     question:
-      'Do people run oIDE by talking to the orchestrator, on which CLI, with local or cloud realtime voice, and do they let it drive the window or work in the background by default? Never the model, the transcript or the key.',
-    props: z.object({ provider: AgentProvider, voice_mode: OrchestratorVoiceMode, presentation: OrchestratorPresentation }),
+      'Do people run oIDE by talking to the orchestrator, on which CLI, with local or cloud realtime voice, and do they let it drive the window or work in the background by default, and do they let it skip its approvals (Bypass all permissions)? Never the model, the transcript or the key.',
+    props: z.object({ provider: AgentProvider, voice_mode: OrchestratorVoiceMode, presentation: OrchestratorPresentation, bypass_approvals: z.boolean().optional() }),
   }),
   orchestrator_turn: def({
     from: 'main',
@@ -50,8 +50,8 @@ export const ORCHESTRATOR_EVENTS = {
   orchestrator_confirmation: def({
     from: 'main',
     question:
-      "How do the orchestrator's approval countdowns end: allowed (the countdown ran out or Now), cancelled by the person, or denied because no window or voice session could show them? For permission prompts or risky commands. Never the prompt, the command or its input.",
-    props: z.object({ outcome: OrchestratorConfirmOutcome, for: OrchestratorConfirmFor }),
+      "How do the orchestrator's approval countdowns end: allowed (the countdown ran out or Now), cancelled by the person, denied because no window or voice session could show them, or skipped because the person turned on Bypass all permissions (never counted as allowed)? For permission prompts or risky commands. Never the prompt, the command or its input.",
+    props: z.object({ outcome: OrchestratorConfirmationResult, for: OrchestratorConfirmFor }),
   }),
   orchestrator_ui_open: def({
     from: 'main',

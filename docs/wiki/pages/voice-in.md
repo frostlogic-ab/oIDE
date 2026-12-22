@@ -63,15 +63,63 @@ ends ([orchestrator](orchestrator.md#voice-approvals-mainservicesorchestrator-ap
 | `whisper-small` | 375 MB | Most accurate; slower on older CPUs. |
 
 Multilingual Whisper (OpenAI, MIT weights), int8 ONNX exports by the sherpa-onnx project
-(`csukuangfj/sherpa-onnx-whisper-<size>` on Hugging Face). Every decode (partials, the
-final text, wake word checks) is in English: the language goes with each `transcribe` request and is set on that
-utterance's stream, so another language needs no second load. It is never left for Whisper to guess: it guessed again
-on each decode, and noisy English came out as fluent text in another language. The helper decodes a request with no
-valid code (`WHISPER_LANGUAGES`, `main/voice/sherpa.ts`) in English, because the engine answers an unknown code with
-empty text and no error. Voice setup (below) offers it
+(`csukuangfj/sherpa-onnx-whisper-<size>` on Hugging Face). Voice setup (below) offers it
 with the Kokoro voice when the orchestrator is turned on; the first press with no model offers it on its own (the pill
 states the size). `voice.downloadModel` / `voice.cancelDownload` / `voice.removeModel`, progress on
 `voice.event { model }`. Downloads only: nothing is uploaded.
+
+## The spoken language
+
+Settings › Orchestrator › Spoken language (`sttLanguage`, default `en`; local voice only). The offered languages are
+one list, `STT_LANGUAGES` in `packages/protocol/src/stt-languages.ts`: every language of multilingual Whisper tiny,
+base and small except Russian (decided 2026-12-22), with Whisper's own codes (Javanese is `jw`). Removing a line there
+stops offering it. English works best; quality differs between languages.
+
+- **Never guessed**: there is no automatic choice. Whisper guessed again on each decode, and noisy English came out as
+  fluent text in another language. The language goes with each `transcribe` request and is set on that utterance's
+  stream, so another language needs no second model load.
+- **One utterance, one language**: it is read when the utterance's speech starts and used for its partials and its
+  final text; a change applies to the next utterance.
+- **The wake word is always checked in English.** For "Hey oIDE, …" in one breath with another language, that audio is
+  decoded again in the spoken language, and those words are sent (also to a cloud voice, `realtime.ask`); the English
+  text is never shown or sent. When the second text has no recognizable wake word it is sent as heard. In English the
+  check's own text is used, with no second decode.
+- **Still English**: spoken replies ([voice out](voice-out.md)), "Hey oIDE" and the cancel words. Those are matched on
+  the transcript, so a language written in another script may not show a spoken "cancel" as that word; Cancel and Esc
+  always work. `isClearlyComplete` (`startOnPartial`) also knows only English open endings and `.`, `?`, `!`.
+- The helper decodes a request with no offered code in English (`sttLanguageOrEnglish`), because the engine answers an
+  unknown code with empty text and no error.
+- **How much text**: the engine writes at most 6 tokens per second of audio and stops there, wherever the text is.
+  A language can have a higher limit, `maxTokensPerSecond` in `STT_LANGUAGES`, sent with each `transcribe` request and
+  set on that utterance's stream. No language has one today.
+
+### Checking a language
+
+`apps/desktop/src/main/voice/languages.eval.test.ts` shows, from recordings of people, whether the default limit cuts
+a language's transcripts short. It never downloads anything, and **recordings are never committed**: keep them in a
+folder outside the repository.
+
+1. In that folder, make one folder per language, named with its code in `STT_LANGUAGES`. Put in `<name>.wav` (16-bit PCM,
+   16 kHz, mono) and, beside it, `<name>.txt` with the spoken words. Say requests as you would to the orchestrator, at
+   a normal and at a fast pace. Leave under half a second of quiet at each end: the limit counts every second of audio,
+   so a long quiet hides a cut.
+2. Point `OIDE_STT_MODEL_DIR` at a downloaded model (`<userData>/voice/stt/whisper-base`) and `OIDE_STT_RECORDINGS_DIR`
+   at the folder, then run
+   `pnpm vitest run apps/desktop/src/main/voice/languages.eval.test.ts --reporter=default` (the reporter Vitest picks
+   when an agent runs it hides the printout). Without both variables only its unit tests run.
+3. Each recording is decoded at the default limit and at 20, and gets one line with the expected text, both results and
+   whether the default was cut short (the second text goes on exactly where the first stops). One line per language
+   counts them.
+4. Add a row below. Set `maxTokensPerSecond` only for a language whose recordings were cut short, and only when the
+   longer text is what was said: a transcript that repeats itself also gets longer. The
+   engine prints a warning when it stops at a limit, also at 20.
+
+**Tested so far: only English was tried**, with oIDE's two fixtures (synthetic speech). No recordings of people were
+supplied yet, so no other language is judged and no limit is set.
+
+| Language | Date | Model | Recordings | Result | Limit |
+| --- | --- | --- | --- | --- | --- |
+| English (`en`) | 2026-12-22 | `whisper-small` | 2, synthetic (the test fixtures) | 0 cut short, 0 different text | none (default) |
 
 ## Setting up voice
 
@@ -151,14 +199,18 @@ Event `voice.event`: `state` (idle, spotting, listening, transcribing), `partial
 
 - `main/voice/voice-in.test.ts` replays WAV fixtures (`main/voice/fixtures/`, speech made with the Windows speech
   synthesizer, padded with 0.5 s of quiet before and 1.5 s after) 100 ms at a time: transcribed and sent once (push),
-  toggle ends at the pause, cancel, `startOnPartial` early and not, the wake word with and without it, English asked for in every decode, refusals.
+  toggle ends at the pause, cancel, `startOnPartial` early and not, the wake word with and without it, the language each decode asks for (English, another one, a change between two
+  utterances, "Hey oIDE, …" in one breath), refusals.
   With `OIDE_STT_MODEL_DIR` pointing at a folder with `<size>-encoder.int8.onnx`, `<size>-decoder.int8.onnx` and
-  `<size>-tokens.txt`, it also runs the real engine on the fixture (skipped otherwise: tests never download).
+  `<size>-tokens.txt`, it also runs the real engine on the fixture and checks that it
+  reports each offered language's code back (skipped otherwise: tests never download).
 - `renderer/src/lib/voice/voiceIn.test.ts`: push-to-talk start and stop, tap, Esc, the global toggle, and the wake
   word off never opening the microphone between pushes (on: one stream for both). `voiceIn.keyboard.test.ts` (jsdom)
   drives the same keys with real `KeyboardEvent`s: their key and modifier fields are prototype getters, so the
   controller copies them one by one; spreading the event drops them (the shortcut threw on every key).
-- `stt-engine.test.ts`: the language goes with each request and another one does not load the model again; a helper crash fails what was pending and the next request starts a new helper and reloads
+- `languages.eval.test.ts`: what counts as cut short (always run), and the check of real recordings
+  ([Checking a language](#checking-a-language); skipped without its two variables).
+- `stt-engine.test.ts`: the language goes with each request and another one does not load the model again; a language's token limit goes with it, and none is sent for a language without one; a helper crash fails what was pending and the next request starts a new helper and reloads
   the model; the idle stop; nothing after dispose.
 - The always-run fixture test checks the engine gets the fixture's speech sample for sample (the transcriber is
   scripted there); the real Whisper run on the fixture needs `OIDE_STT_MODEL_DIR`, since tests never download a model.

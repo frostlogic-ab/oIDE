@@ -29,6 +29,26 @@ describe('buildRows: event → transcript row mapping', () => {
     expect(rows[1]).toMatchObject({ kind: 'thinking', text: 'Plan A\n\nPlan B' });
   });
 
+  it('says once when a permission prompt expired, naming what it asked; answered ones and a quit get no line', () => {
+    const request = (requestId: string): AgentEventDraft => ({ type: 'permission-request', request: { requestId, agentId: 'a1', toolName: 'Bash', input: { command: 'npm test' }, summary: 'Run npm test', createdAt: 1 } });
+    const rows = buildRows(
+      mk([
+        request('p1'),
+        { type: 'permission-resolved', requestId: 'p1', behavior: 'allow' },
+        request('p2'),
+        { type: 'permission-resolved', requestId: 'p2', behavior: 'deny', reason: 'quit' },
+        request('p3'),
+        { type: 'permission-resolved', requestId: 'p3', behavior: 'deny', reason: 'expired' },
+        // Its request is not in the loaded events.
+        { type: 'permission-resolved', requestId: 'p4', behavior: 'deny', reason: 'expired' },
+      ]),
+    );
+    expect(rows).toMatchObject([
+      { kind: 'notice', tone: 'warn', text: 'The permission request expired before it was answered: Run npm test' },
+      { kind: 'notice', tone: 'warn', text: 'The permission request expired before it was answered.' },
+    ]);
+  });
+
   it('keeps oIDE as the origin of a message oIDE wrote (merge conflicts), so it shows as "Sent by oIDE"', () => {
     const rows = buildRows(mk([{ type: 'user-text', text: 'Mine' }, { type: 'user-text', text: '[Sent by oIDE] Merge conflicts: …', origin: 'oide' }]));
     expect(rows.map((r) => (r.kind === 'user' ? r.origin : 'x'))).toEqual([undefined, 'oide']);

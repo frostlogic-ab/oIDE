@@ -125,3 +125,9 @@ Details the decision did not settle:
   WHATWG WebSocket cannot set headers; Gemini's in the URL. Neither is ever logged (the service scrubs both forms).
 - **Only one reader.** The key is read by `RealtimeVoiceService` alone; `test/realtime-voice-key.test.ts` fails the
   build otherwise.
+
+## Amendment 2026-12-21: Bypass all permissions
+
+[ADR 0063](0063-the-orchestrator-can-skip-its-approvals-when-the.md) amends Decision 8: a setting only the person can
+change (`orchestrator.bypassApprovals`, off by default) skips the countdowns and has oIDE allow the orchestrator's own
+prompts, except its questions and edits of protected paths.

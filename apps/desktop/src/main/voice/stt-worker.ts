@@ -3,7 +3,8 @@
  * It loads the Whisper model once and turns audio into text for main's voice service. Audio arrives as samples in
  * memory and is never written anywhere; text goes back to main only.
  */
-import { loadWhisper, whisperLanguage, type SttModelPaths, type Transcriber } from './sherpa.js';
+import { sttLanguageOrEnglish } from '@oide/protocol';
+import { loadWhisper, type SttModelPaths, type Transcriber } from './sherpa.js';
 import type { SttReply, SttRequest } from './stt-engine.js';
 
 interface ParentPortLike {
@@ -51,10 +52,11 @@ onMessage((raw) => {
   if (m.type === 'transcribe') {
     const samples = m.samples instanceof Float32Array ? m.samples : Array.isArray(m.samples) ? Float32Array.from(m.samples as number[]) : undefined;
     if (!engine || !samples) return fail(new Error('The speech model is not loaded.'));
-    const language = whisperLanguage(m.language);
+    const language = sttLanguageOrEnglish(m.language);
+    const limit = typeof m.maxTokensPerSecond === 'number' && m.maxTokensPerSecond > 0 ? m.maxTokensPerSecond : undefined;
     const started = Date.now();
     engine.t
-      .then((t) => t.transcribe(samples, language))
+      .then((t) => t.transcribe(samples, language, limit))
       .then(
         (text) => send({ id, ok: true, text, ms: Date.now() - started }),
         (err: unknown) => fail(err),

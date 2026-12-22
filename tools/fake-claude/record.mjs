@@ -8,9 +8,12 @@
 //   node tools/fake-claude/record.mjs --out <dir> --auto [name ...]         # Auto-mode denials (AUTO_SCENARIOS)
 //   node tools/fake-claude/record.mjs --out <dir> --planner                 # a board planner's subagent (PLANNER_SCENARIO)
 //   node tools/fake-claude/record.mjs --out <dir> --research                # a research agent's subagents (RESEARCH_SCENARIO)
+//   node tools/fake-claude/record.mjs --out <dir> --unanswered [prompt|tool ...] [--hold 30]   # a call nobody answers
 //   options: --claude <path>   CLI to run (default: `claude` on PATH)
 //            --model <alias>   model for --session (default: haiku, the cheapest)
 //            --timeout <sec>   per turn (default: 120)
+//            --hold <min>      how long --unanswered leaves the call open (default: 30)
+//            --server-timeout <ms>   the `timeout` of the server's --mcp-config entry for --unanswered (default: none)
 //
 // Rules (CLAUDE.md hard rules 2-4): this script never opens files under the CLI's config folder,
 // never reads token env vars, and never calls Anthropic's API. It runs the user's own CLI with an
@@ -31,13 +34,15 @@
 // fixtures/real-planner-subagent*.jsonl (wiki: cli-integration, "A planner's subagents").
 // With --research, research-subagents.jsonl (+ -stderr.txt, + -prompt-calls.jsonl): copied to
 // fixtures/real-research-subagents*.jsonl (wiki: cli-integration, "A research agent's subagents").
+// With --unanswered, unanswered-<name>.jsonl (+ -stderr.txt, + -prompt-calls.jsonl: when the held call came in and
+// how it ended) per UNANSWERED_SCENARIOS entry (wiki: cli-integration, "Permission prompt tool contract").
 import { spawn, spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { homedir, hostname, tmpdir, userInfo } from 'node:os';
 import { delimiter, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { readPromptLog } from './prompt-server.mjs';
+import { readPromptLog, serveUnanswered } from './prompt-server.mjs';
 
 /** Exact env names the CLI may see. Mirrors ENV_ALLOW_LIST in packages/agent-core/src/args.ts. */
 export const ENV_ALLOW_LIST = [
@@ -834,10 +839,50 @@ async function recordOrchestrator(cli, { model, timeoutMs, user, out }) {
   }
 }
 
+/**
+ * How long the CLI waits for a call nobody answers: `prompt` is the permission prompt tool itself, `tool` a pre-allowed
+ * MCP tool whose own call stays open while oIDE asks (`agents_start`, `oide_invoke`). The server is HTTP, as oIDE's is.
+ */
+export const UNANSWERED_SCENARIOS = {
+  prompt: { extraArgs: [], user: 'Run exactly this one command with the Bash tool: mkdir unanswered-dir. If it does not run, do not try again or another way; say in one sentence what the tool result said.' },
+  tool: {
+    extraArgs: ['--allowedTools', 'mcp__oide__hold_open'],
+    user: 'Call the tool mcp__oide__hold_open once with step "Open the design" (load it with ToolSearch first if you must). If it fails, do not call it again; say in one sentence what the tool result said.',
+  },
+};
+
+/** One UNANSWERED_SCENARIOS entry; the held call is answered (deny) after `holdMs` when the CLI still waits. */
+async function recordUnanswered(cli, name, { model, timeoutMs, holdMs, serverTimeout, user, out }) {
+  const sc = UNANSWERED_SCENARIOS[name];
+  const root = mkdtempSync(join(tmpdir(), 'oide-unanswered-'));
+  const cwd = join(root, 'scratch');
+  const promptLog = join(root, 'prompt-calls.jsonl');
+  const mcpConfig = join(root, 'mcp.json');
+  writeFileSync(promptLog, '');
+  const server = await serveUnanswered(promptLog, holdMs);
+  try {
+    mkdirSync(cwd, { recursive: true });
+    writeFileSync(mcpConfig, JSON.stringify({ mcpServers: { oide: { type: 'http', url: server.url, ...(serverTimeout ? { timeout: serverTimeout } : {}) } } }));
+    const sid = randomUUID();
+    const sb = createSanitizer({ home: homedir(), user, host: hostname(), cwd, tmp: tmpdir(), sessionId: sid });
+    const extraArgs = ['--setting-sources', 'user', '--strict-mcp-config', '--mcp-config', mcpConfig, '--permission-prompt-tool', 'mcp__oide__permission_prompt', ...sc.extraArgs];
+    const r = await runSession(cli, { model, timeoutMs: holdMs + timeoutMs, cwd, sessionId: sid, steps: [sc.user], extraArgs });
+    const kept = r.lines.map((l) => trimFixtureLine(sb.line(l), { keepMcpServers: ['oide'] })).filter((l) => l !== undefined);
+    writeFileSync(join(out, `unanswered-${name}.jsonl`), kept.join('\n') + (kept.length ? '\n' : ''));
+    writeFileSync(join(out, `unanswered-${name}-stderr.txt`), sb.text(r.stderr));
+    const calls = readPromptLog(promptLog).map((l) => sb.line(l));
+    writeFileSync(join(out, `unanswered-${name}-prompt-calls.jsonl`), calls.join('\n') + (calls.length ? '\n' : ''));
+    return { exitCode: r.code, lines: r.lines.length, calls: calls.map((l) => JSON.parse(l)).filter((c) => c.end || c.notification) };
+  } finally {
+    server.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+}
+
 /* ------------------------------------------------------------------ main */
 
 function parseArgs(argv) {
-  const o = { out: undefined, session: false, background: undefined, claude: undefined, model: 'haiku', timeout: 120 };
+  const o = { out: undefined, session: false, background: undefined, claude: undefined, model: 'haiku', timeout: 120, hold: 30 };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === '--session') o.session = true;
@@ -854,6 +899,13 @@ function parseArgs(argv) {
     } else if (a === '--planner') o.planner = true;
     else if (a === '--research') o.research = true;
     else if (a === '--orchestrator') o.orchestrator = true;
+    else if (a === '--unanswered') {
+      o.unanswered = [];
+      while (argv[i + 1] && !argv[i + 1].startsWith('--')) o.unanswered.push(argv[++i]);
+      if (!o.unanswered.length) o.unanswered = Object.keys(UNANSWERED_SCENARIOS);
+      for (const n of o.unanswered) if (!UNANSWERED_SCENARIOS[n]) throw new Error(`Unknown unanswered scenario ${n}`);
+    } else if (a === '--hold') o.hold = Number(argv[++i]) || 30;
+    else if (a === '--server-timeout') o.serverTimeout = Number(argv[++i]) || undefined;
     else if (a === '--out') o.out = argv[++i];
     else if (a === '--claude') o.claude = argv[++i];
     else if (a === '--model') o.model = argv[++i];
@@ -867,7 +919,7 @@ function parseArgs(argv) {
 async function main() {
   const o = parseArgs(process.argv.slice(2));
   if (o.help || !o.out) {
-    process.stdout.write('usage: node tools/fake-claude/record.mjs --out <dir> [--session] [--background [name ...]] [--auto [name ...]] [--planner] [--research] [--orchestrator] [--claude <path>] [--model haiku] [--timeout 120]\n');
+    process.stdout.write('usage: node tools/fake-claude/record.mjs --out <dir> [--session] [--background [name ...]] [--auto [name ...]] [--planner] [--research] [--orchestrator] [--unanswered [prompt|tool ...]] [--hold 30] [--server-timeout <ms>] [--claude <path>] [--model haiku] [--timeout 120]\n');
     process.exit(o.help ? 0 : 2);
   }
   const out = resolve(o.out);
@@ -954,6 +1006,13 @@ async function main() {
       meta.orchestrator = r;
       meta.model = o.model;
       process.stdout.write(`record: orchestrator: ${r.lines} lines, exit ${r.exitCode}\n`);
+    }
+    if (o.unanswered) {
+      meta.unanswered = Object.fromEntries(
+        await Promise.all(o.unanswered.map(async (name) => [name, await recordUnanswered(cli, name, { model: o.model, timeoutMs: o.timeout * 1000, holdMs: o.hold * 60_000, serverTimeout: o.serverTimeout, user, out })])),
+      );
+      meta.model = o.model;
+      process.stdout.write(`record: unanswered: ${JSON.stringify(meta.unanswered)}\n`);
     }
     writeFileSync(join(out, 'meta.json'), JSON.stringify(meta, null, 2) + '\n');
     process.stdout.write(`record: CLI ${version} → ${out}${o.session ? ` (${meta.sessionLines} session lines)` : ''}\n`);
