@@ -49,22 +49,23 @@ Both shapes work: named `activate` / `deactivate` exports, or a default export w
 
 | Export | What it is |
 | --- | --- |
-| `API_VERSION` | `'1.0.0'`. Declare a range for it in `oide.engine`. |
+| `API_VERSION` | `'1.1.0'`. Declare a range for it in `oide.engine`: `^1.0.0` still loads, `^1.1.0` when you need `ctx.projects` or `storagePath`. |
 | `defineExtension(module)` | Identity helper that types your module. |
 | `ExtensionContext`, `ExtensionModule` | The types below. |
-| `CommandsApi`, `SettingsApi`, `AgentsApi`, `PanelsApi`, `ArtifactsApi`, `Logger` | The parts of `ctx`. |
-| `AgentInfo`, `AgentStatus`, `AgentEventInfo`, `ArtifactContent`, `ExtensionInfo` | Data types. |
+| `CommandsApi`, `SettingsApi`, `AgentsApi`, `ProjectsApi`, `PanelsApi`, `ArtifactsApi`, `Logger` | The parts of `ctx`. |
+| `AgentInfo`, `AgentStatus`, `AgentEventInfo`, `ProjectInfo`, `ProjectFilesChange`, `ArtifactContent`, `ExtensionInfo` | Data types. |
 | `Disposable`, `CommandHandler`, `SettingValue`, `ActivationEvent` | Helper types. |
 
 ## `ExtensionContext`
 
 | Member | Type | Meaning |
 | --- | --- | --- |
-| `extension` | `{ name, version, path }` | Your package; `path` is its absolute folder. |
+| `extension` | `{ name, version, path, storagePath }` | Your package; `path` is its absolute folder. `storagePath` (1.1.0) is a writable folder for your own files. |
 | `activationEvent` | string | The event that started you (`onStartup`, `onAgentSpawn`, `onCommand:<id>`). |
 | `commands` | `CommandsApi` | Command handlers. |
 | `settings` | `SettingsApi` | Your settings and secrets. |
 | `agents` | `AgentsApi` | Agents in projects where you are enabled. |
+| `projects` | `ProjectsApi` | Projects where you are enabled, and changes to their files (1.1.0). |
 | `panels` | `PanelsApi` | Your panels. |
 | `artifacts` | `ArtifactsApi` | Read local artifacts. |
 | `log` | `Logger` | `debug`, `info`, `warn`, `error` into oIDE's log. |
@@ -108,6 +109,46 @@ Only agents in projects where your extension is enabled are visible. `AgentInfo`
 `tool-result`, `status`). `postMessage` sends a user message to the agent, as if typed in its tile;
 use it sparingly and only in response to the user.
 
+### `ctx.projects`
+
+Since API 1.1.0.
+
+```ts
+list(): Promise<{ id, name, path, trusted }[]>
+onChange(listener: (projects: ProjectInfo[]) => void): Disposable
+onFilesChanged(listener: (change: { projectId: string; paths: string[] | null }) => void): Disposable
+```
+
+Only projects where your extension is enabled are visible.
+
+- `list` includes projects the user has not trusted, with `trusted: false`. Do not run anything from
+  an untrusted project's files.
+- `onChange` fires when a project was added, removed or trusted, or your extension was turned on or
+  off for one. The listener gets the new list.
+- `onFilesChanged` reports changes in a project's main checkout, in batches about half a second apart.
+  `paths` are relative to the project's `path` with `/` separators on every OS, and include deleted
+  files. `paths: null` means too many changed to list (over 1,000), or the file watcher lost track: look
+  at the whole project again. Agents' worktrees, `.git`, `node_modules` and untrusted projects send
+  nothing. Files you write into the project are reported to you too, so do not answer every change
+  with a write.
+
+```js
+export async function activate(ctx) {
+  const sync = (p) => ctx.log.info('syncing', p.name);
+  ctx.subscriptions.push(
+    ctx.projects.onChange((projects) => projects.filter((p) => p.trusted).forEach(sync)),
+    ctx.projects.onFilesChanged(({ projectId, paths }) => ctx.log.info(projectId, paths ?? 'many files')),
+  );
+  (await ctx.projects.list()).filter((p) => p.trusted).forEach(sync);
+}
+```
+
+### `ctx.extension.storagePath`
+
+A folder in oIDE's user data for this extension only: caches, indexes, downloaded files. It exists when
+`activate` runs, survives updates and is deleted when the extension is uninstalled. Keep secrets in
+[`ctx.settings`](#ctx-settings) instead.
+
 ### `ctx.panels`
 
 ```ts
@@ -133,6 +174,8 @@ Artifacts of projects where you are enabled, and personal artifacts that belong 
 ## Lifecycle
 
 - The host process starts on the first matching activation event and stays up while oIDE runs.
+- `onStartup` fires when oIDE starts and when your extension is turned on (or updated) while oIDE runs.
+  Turning it on for a second project does not restart it; `ctx.projects.onChange` tells you.
 - If it crashes, oIDE restarts it with exponential backoff (500 ms up to 30 s) and gives up after 5
   crashes in 2 minutes; the extension then shows as failed.
 - On uninstall, disable or quit, oIDE calls `deactivate()` and disposes `ctx.subscriptions`.
@@ -141,6 +184,6 @@ Artifacts of projects where you are enabled, and personal artifacts that belong 
 
 ## Limits
 
-Extensions cannot read other extensions' secrets or settings, or agents, events and artifacts of
+Extensions cannot read other extensions' secrets or settings, or agents, events, file changes and artifacts of
 projects where they are not enabled. They are **not sandboxed** beyond that: see
 [Capabilities and consent](/extensions/capabilities).

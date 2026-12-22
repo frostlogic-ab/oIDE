@@ -11,7 +11,7 @@ are on [marketplace.md](marketplace.md).
 
 | Package | What it holds |
 | --- | --- |
-| `packages/extension-api` (`@oide/extension-api`, published to npm) | Types for authors: `activate(ctx)` / `deactivate()`, `ExtensionContext`, `defineExtension`, `API_VERSION` (1.0.0). No runtime dependencies. `tsc -p tsconfig.build.json` builds `dist/`; `publishConfig.exports` points npm at `dist/` while the repo uses `src/` (ADR 0002). |
+| `packages/extension-api` (`@oide/extension-api`, published to npm) | Types for authors: `activate(ctx)` / `deactivate()`, `ExtensionContext`, `defineExtension`, `API_VERSION` (1.1.0; `^1.0.0` manifests still load). No runtime dependencies. `tsc -p tsconfig.build.json` builds `dist/`; `publishConfig.exports` points npm at `dist/` while the repo uses `src/` (ADR 0002). |
 | `packages/extension-host` (`@oide/extension-host`) | Manifest loader, registry, installer, MCP config, host process and client, custom tools, OAuth, loopback proxy, developer mode. |
 | `extensions/*` | Built-ins: `@oide/ext-git`, `@oide/ext-browser-preview`, `@oide/ext-languages`, `@oide/ext-themes`, `@oide/ext-spannercg` (off by default). |
 | `tools/marketplace-index` | Index validation and the bundled offline index. |
@@ -118,6 +118,29 @@ emits `reloading` with the extension's panel ids (`extensions.hostState`), resta
 exponential backoff (500 ms → 30 s) and gives up as `failed` after 5 crashes in 2 minutes. A command
 or panel message that waits for that restart gets its outcome, and fails ("host stopped") when the
 extension is disabled, restarted or disposed during the backoff instead of hanging (2026-11-29).
+
+**Projects** (API 1.1.0, `ctx.projects`). `list()` and `onChange` go through `HostServices.listProjects`,
+which keeps only projects where the extension is on (untrusted ones with `trusted: false`).
+`ExtensionsService` calls `dispatchProjectsChanged` on every registry change, `ProjectsService.onListChanged`
+(runs once `list()` shows the change; `onRemoved` runs before) and an edit of `.oide/extensions.json`; the
+client sends an extension its list only when it differs from the one it was last told, so a change in
+a project where it is off is silent. Lists are read and sent in order per process.
+
+`onFilesChanged`: `GitService.onCheckoutChange` passes the absolute paths `@parcel/watcher` reported (null
+when it lost events), and `ExtensionsService.checkoutChanged` keeps only the main checkout of a trusted
+project (SEC-03, checked again when the batch goes out), makes them relative with `/`, drops paths of
+other projects, agents' worktrees or oIDE's user data nested in that folder, and sends one batch per 500 ms
+(`FILES_BATCH_MS`), `paths: null` over 1,000 (`MAX_CHANGED_PATHS`). `canSeeProject` decides per extension.
+
+**Own folder**: `ctx.extension.storagePath` is `<userData>/extension-data/<name>-<hash of name>`, made just
+before the process starts, deleted on uninstall (like the secrets, so another extension of that name
+inherits nothing).
+
+**Turned on while oIDE runs**: `syncHost` runs on every registry change and calls `activateStopped('onStartup')`,
+which starts extensions that list `onStartup` (or `*`) and are not running: just turned on, or stopped by an
+update. A running one is not restarted by a second project, and a failed one is not retried. An extension
+turned off and on again while its process is still stopping starts once that process has ended.
+
 `host-process.ts` only has `node:` and type-only imports so Node can run it directly.
 
 The utility process is separation, not a sandbox (SEC-14): host code has full Node (files, network,

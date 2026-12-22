@@ -26,7 +26,7 @@ useful kind.
 
 ## What works today
 
-oIDE is in preview and the extension API is at version `1.0.0`. Honest status:
+oIDE is in preview and the extension API is at version `1.1.0`. Honest status:
 
 | Feature | Status |
 | --- | --- |
@@ -34,7 +34,7 @@ oIDE is in preview and the extension API is at version `1.0.0`. Honest status:
 | MCP servers and tools with risk labels, per-project and per-tool enablement | Built |
 | Host code (`activate` / `deactivate`), separate process per extension, crash restarts | Built |
 | Commands in Ctrl/Cmd+K, run in host code | Built |
-| `ctx.settings` (plain and secret), `ctx.agents`, `ctx.artifacts.read`, `ctx.log` | Built |
+| `ctx.settings` (plain and secret), `ctx.agents`, `ctx.projects`, `ctx.artifacts.read`, `ctx.log` | Built |
 | Marketplace index, integrity-checked install, update consent | Built |
 | Add from folder or git, developer mode | Built |
 | Panels in a sandboxed `oide-ext://` iframe: a Focus inspector tab or a full screen, with `ctx.panels.open` / `postMessage` / `onMessage` | Built |
