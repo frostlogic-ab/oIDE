@@ -78,8 +78,11 @@ export const agentEventHandlers: AgentEventHandlers = {
     capOldest(ctx.state.pending, 500);
   },
   'permission-resolved': (ctx, e) => {
-    // Answered for the user (oIDE quitting): not a decision, so it is never reported.
-    if (e.reason === 'quit') ctx.state.pending.delete(e.requestId);
+    // Ended without the user: no `permission_answered`. A quit is not reported; an expired prompt is.
+    if (!e.reason) return;
+    const p = ctx.state.pending.get(e.requestId);
+    ctx.state.pending.delete(e.requestId);
+    if (e.reason === 'expired') ctx.emit('permission_expired', { tool: p?.tool ?? 'other', wait: durationBucket(p ? Math.max(0, e.ts - p.at) : 0) });
   },
   error: (ctx, e) => {
     const code = e.code && ERROR_CODES.has(e.code) ? e.code : 'other';

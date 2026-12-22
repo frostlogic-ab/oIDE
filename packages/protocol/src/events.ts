@@ -1,6 +1,13 @@
 import { z } from 'zod';
 import { AgentStatus, Effort, Id, MessageAttachments, PermissionRequest, ReviewSubmission, SubagentInfo, TodoItem, TokenUsage } from './agent.js';
 
+/** Why a permission prompt ended without the person's answer (`permission-resolved`). */
+export const PermissionResolvedReason = z.enum(['quit', 'expired']);
+export type PermissionResolvedReason = z.infer<typeof PermissionResolvedReason>;
+
+/** The transcript line for a prompt that ended `expired`; `summary` is what the prompt asked (`PermissionRequest.summary`). */
+export const permissionExpiredText = (summary?: string): string => `The permission request expired before it was answered${summary ? `: ${summary}` : '.'}`;
+
 /**
  * Normalized agent events. `packages/agent-core` parses raw CLI stream-json into these.
  * Raw CLI JSON is stored alongside (see store `events.raw`) so a newer parser can re-read old sessions.
@@ -191,8 +198,8 @@ export const AgentEvent = z.discriminatedUnion('type', [
     type: z.literal('permission-resolved'),
     requestId: z.string(),
     behavior: z.enum(['allow', 'deny']),
-    /** Set when oIDE answered for the user: `quit` = denied because oIDE was closing. */
-    reason: z.enum(['quit']).optional(),
+    /** Set when nobody answered it: `quit` = denied because oIDE was closing, `expired` = the CLI gave up waiting. */
+    reason: PermissionResolvedReason.optional(),
   }),
   z.object({ ...base, type: z.literal('todos'), todos: z.array(TodoItem) }),
   z.object({ ...base, type: z.literal('subagent'), subagent: SubagentInfo }),

@@ -137,6 +137,18 @@ describe('agents', () => {
     ]);
   });
 
+  it('a prompt that expired: tool category and wait only; a quit and an answer report no expiry', () => {
+    const { o, events } = make();
+    const ask = (requestId: string) => o.agentEvent(ev({ type: 'permission-request', request: { requestId, agentId: 'a1', toolName: 'Bash', input: { command: 'acme' }, summary: 'Run acme', createdAt: clock.now } }));
+    for (const id of ['x1', 'x2', 'x3']) ask(id);
+    clock.now += 60_000;
+    o.agentEvent(ev({ type: 'permission-resolved', requestId: 'x1', behavior: 'deny', reason: 'expired' }));
+    o.agentEvent(ev({ type: 'permission-resolved', requestId: 'x2', behavior: 'deny', reason: 'quit' }));
+    o.agentEvent(ev({ type: 'permission-resolved', requestId: 'x3', behavior: 'deny' }));
+    expect(events).toEqual([{ name: 'permission_expired', props: { tool: 'Bash', wait: expect.any(String) } }]);
+    expect(JSON.stringify(events)).not.toContain('acme');
+  });
+
   it('approving a plan reports the mode it is implemented in (never the plan text)', () => {
     const { o, events } = make();
     o.agentEvent(ev({ type: 'permission-request', request: { requestId: 'r3', agentId: 'a1', toolName: 'ExitPlanMode', input: { plan: 'acme secret plan' }, summary: 'Approve its plan', createdAt: clock.now } }));

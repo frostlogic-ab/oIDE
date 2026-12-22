@@ -6,7 +6,7 @@ import { isAbsolute, join } from 'node:path';
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { CallToolRequestSchema, ListResourcesRequestSchema, ListToolsRequestSchema, ReadResourceRequestSchema } from '@modelcontextprotocol/sdk/types.js';
-import { AGENT_START_LIMITS, AgentArtifactFileInput, answeredQuestionInput, ASK_USER_QUESTION_TOOL, cleanAgentTitle, ARTIFACT_FOLDER_LIMITS, ARTIFACT_LIMITS, ArtifactKind, ArtifactPath, boardForAgent, BoardOps, CARD_IMAGE_LIMITS, cardImageMime, cardImageProblem, cardImageRefs, EVIDENCE_LIMITS, isSafeArtifactPath, loopbackPageUrl, publicPageUrl, WEB_CAPTURE_LIMITS, normalizeVerdict, PEER_MESSAGE_LIMITS, PermissionAnswer, PROPOSE_CARD_LIMITS, ProposeCardInput, RESEARCH_HANDOFF_LIMITS, RESEARCH_HANDOFF_TOOL, ResearchDocType, ResearchHandoffTo, REVIEW_LIMITS, ReviewVerdictInput, TRIAGE_CARD_NOTE_MAX, TriageCardInput, OideCommandsInput, OideInvokeInput, ORCHESTRATOR_PROMPT_TOOLS, PROMPT_OUTCOME_LINES, PromptAnswerInput, SET_PRESENTATION_TOOL, SetPresentationInput, UI_OPEN_TARGETS, UI_OPEN_TOOL, UI_SCREENS, UI_SETTINGS_ANCHORS, UI_SETTINGS_SECTIONS, UiAutopilotTab, UiLineEdge, UiOpenInput, LINE_NODES, USAGE_RANGES, VIDEO_EXPORT_FINISH_TOOL, VIDEO_EXPORT_LIMITS, VideoExportFinish, type ArtifactMeta, type ArtifactUse, type CheckResult, type PermissionRequest, PROPOSED_TRIAGE_NO_VERDICT, SAY_MAX, SAY_TOOL, SayInput, OideGuideInput, ProjectStatusInput, PlansListInput, PlanUpdateInput } from '@oide/protocol';
+import { AGENT_START_LIMITS, AgentArtifactFileInput, answeredQuestionInput, ASK_USER_QUESTION_TOOL, cleanAgentTitle, ARTIFACT_FOLDER_LIMITS, ARTIFACT_LIMITS, ArtifactKind, ArtifactPath, boardForAgent, BoardOps, CARD_IMAGE_LIMITS, cardImageMime, cardImageProblem, cardImageRefs, EVIDENCE_LIMITS, isSafeArtifactPath, loopbackPageUrl, publicPageUrl, WEB_CAPTURE_LIMITS, normalizeVerdict, PEER_MESSAGE_LIMITS, PermissionAnswer, PROPOSE_CARD_LIMITS, ProposeCardInput, RESEARCH_HANDOFF_LIMITS, RESEARCH_HANDOFF_TOOL, ResearchDocType, ResearchHandoffTo, REVIEW_LIMITS, ReviewVerdictInput, TRIAGE_CARD_NOTE_MAX, TriageCardInput, OideCommandsInput, OideInvokeInput, ORCHESTRATOR_PROMPT_TOOLS, PROMPT_OUTCOME_LINES, PromptAnswerInput, SET_PRESENTATION_TOOL, SetPresentationInput, UI_OPEN_TARGETS, UI_OPEN_TOOL, UI_SCREENS, UI_SETTINGS_ANCHORS, UI_SETTINGS_SECTIONS, UiAutopilotTab, UiLineEdge, UiOpenInput, LINE_NODES, USAGE_RANGES, VIDEO_EXPORT_FINISH_TOOL, VIDEO_EXPORT_LIMITS, VideoExportFinish, type ArtifactMeta, type ArtifactUse, type CheckResult, type PermissionRequest, type PermissionResolvedReason, PROPOSED_TRIAGE_NO_VERDICT, SAY_MAX, SAY_TOOL, SayInput, OideGuideInput, ProjectStatusInput, PlansListInput, PlanUpdateInput } from '@oide/protocol';
 import { z } from 'zod';
 import { AGENT_SECRET_ENV, LAUNCHER_FILE, LAUNCHER_SOURCE, expandKnownPlaceholders, expandPlaceholders, placeholders } from './launcher.js';
 import { artifactChangedMessage, ArtifactWriteConflict } from './conflict.js';
@@ -31,6 +31,14 @@ export const SECRET_HEADER = 'x-oide-secret';
 const AGENT_ID = /^[A-Za-z0-9._-]{1,128}$/;
 /** Largest MCP request body: a batch of files is base64 in JSON (the SDK's own default is 4 MB). */
 const MAX_BODY = 16 * 1024 * 1024;
+/**
+ * How long the CLI waits for one call to oIDE's server (`timeout` of its mcp.json entry). Without it the CLI gives up
+ * on an HTTP server after 60 s, so on every prompt the person does not answer within a minute. This is the CLI's own
+ * default limit for a tool call, about 28 hours (docs/wiki/pages/cli-integration.md, "Permission prompt tool contract").
+ */
+const CLI_CALL_TIMEOUT_MS = 100_000_000;
+/** Abort reason of a tool call its CLI dropped (connection closed, or `notifications/cancelled`). */
+const CALL_DROPPED = Symbol('call dropped');
 /** Largest file `artifacts_read` returns (bigger ones would only flood the agent's context). */
 const MAX_READ_FILE = 4 * 1024 * 1024;
 
@@ -961,7 +969,7 @@ export class OideMcpServer {
     }
     // Values no launched server consumed stay in the agent env (e.g. a project .mcp.json read by the CLI itself).
     for (const [k, v] of Object.entries(secretEnv)) if (!consumed.has(k)) env[k] = v;
-    servers.oide = { type: 'http', url, headers: { 'X-Oide-Secret': `\${${AGENT_SECRET_ENV}}` } };
+    servers.oide = { type: 'http', url, headers: { 'X-Oide-Secret': `\${${AGENT_SECRET_ENV}}` }, timeout: CLI_CALL_TIMEOUT_MS };
     await mkdir(dir, { recursive: true });
     await writeFile(mcpConfigPath, `${JSON.stringify({ mcpServers: servers }, null, 2)}\n`, { encoding: 'utf8', mode: 0o600 });
     const entry: AgentEntry = { agentId, url, secret, mcpConfigPath, env, handlers, ...(options.projectId ? { projectId: options.projectId } : {}) };
@@ -1010,7 +1018,7 @@ export class OideMcpServer {
     return true;
   }
 
-  private settle(requestId: string, result: PromptResult, reason?: 'quit'): void {
+  private settle(requestId: string, result: PromptResult, reason?: PermissionResolvedReason): void {
     const p = this.pending.get(requestId);
     if (!p) return;
     this.pending.delete(requestId);
@@ -1095,7 +1103,7 @@ export class OideMcpServer {
       for (const k of callKeys) this.calls.set(k, gone);
       const server = this.mcpFor(agent, gone.signal);
       res.on('close', () => {
-        if (!res.writableFinished) gone.abort();
+        if (!res.writableFinished) gone.abort(CALL_DROPPED);
         for (const k of callKeys) if (this.calls.get(k) === gone) this.calls.delete(k);
         void transport.close();
         void server.close();
@@ -1115,7 +1123,7 @@ export class OideMcpServer {
     const c = this.calls.get(key);
     if (!c) return;
     this.calls.delete(key);
-    c.abort();
+    c.abort(CALL_DROPPED);
   }
 
   private static sameSecret(given: string | string[] | undefined, expected: string): boolean {
@@ -1226,7 +1234,7 @@ export class OideMcpServer {
             if (!this.opts.reviews || !this.isReviewer(agent)) return text(REVIEWERS_ONLY, true);
             return await this.reviewTool(agent, req.params.name, args);
           case 'permission_prompt':
-            return await this.permissionPrompt(agent, args, typeof meta['claudecode/toolUseId'] === 'string' ? (meta['claudecode/toolUseId'] as string) : undefined);
+            return await this.permissionPrompt(agent, args, typeof meta['claudecode/toolUseId'] === 'string' ? (meta['claudecode/toolUseId'] as string) : undefined, signal);
           case 'submit_for_review': {
             const r = SubmitInput.safeParse(args);
             if (!r.success) return text(`Invalid input: ${r.error.message}`, true);
@@ -2206,11 +2214,11 @@ export class OideMcpServer {
     return text(JSON.stringify({ ok: true, ...out, next: 'The retrieval is finished. End your turn now; do not change the repository.' }));
   }
 
-  private async permissionPrompt(agent: AgentEntry, args: unknown, metaToolUseId: string | undefined): Promise<ToolResult> {
+  private async permissionPrompt(agent: AgentEntry, args: unknown, metaToolUseId: string | undefined, signal?: AbortSignal): Promise<ToolResult> {
     const r = PermissionPromptInput.safeParse(args);
     if (!r.success) return text(JSON.stringify({ behavior: 'deny', message: 'Malformed permission request' }));
     const { tool_name: toolName, input = {}, tool_use_id } = r.data;
-    const { byUser: _byUser, ...result } = (await this.ask(agent, toolName, input, tool_use_id ?? metaToolUseId)) as PromptResult & { byUser?: true };
+    const { byUser: _byUser, ...result } = (await this.ask(agent, toolName, input, tool_use_id ?? metaToolUseId, signal)) as PromptResult & { byUser?: true };
     return text(JSON.stringify(result));
   }
 
@@ -2230,7 +2238,7 @@ export class OideMcpServer {
   /**
    * Show the user a permission prompt for this agent and wait for the answer (the CLI's prompts
    * through permission_prompt, and oIDE's own for `agents_start`). Settled by `answer`, the timeout,
-   * `unregisterAgent` or `close`.
+   * `unregisterAgent`, `close` or `signal`: with reason `expired` when the CLI dropped the call.
    */
   private ask(agent: AgentEntry, toolName: string, input: unknown, toolUseId: string | undefined, signal?: AbortSignal): Promise<PromptResult> {
     if (signal?.aborted) return Promise.resolve({ behavior: 'deny', message: 'The tool call was cancelled' });
@@ -2257,7 +2265,7 @@ export class OideMcpServer {
         pending.timer = setTimeout(() => this.settle(requestId, { behavior: 'deny', message: 'No answer from the user in time' }), this.opts.permissionTimeoutMs);
       }
       this.pending.set(requestId, pending);
-      signal?.addEventListener('abort', () => this.settle(requestId, { behavior: 'deny', message: 'The tool call was cancelled' }), { once: true });
+      signal?.addEventListener('abort', () => this.settle(requestId, { behavior: 'deny', message: 'The tool call was cancelled' }, signal.reason === CALL_DROPPED ? 'expired' : undefined), { once: true });
       try {
         agent.handlers.onPermissionRequest(request);
       } catch (err) {
