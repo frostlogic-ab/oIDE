@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
-import { LINE_NODES, LINE_SETTING_DEFS, Settings, type OideBridge, type Technique } from '@oide/protocol';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { AutopilotRuns, LINE_NODES, LINE_SETTING_DEFS, Settings, type LineDispatch, type OideBridge, type Technique } from '@oide/protocol';
 import { installFallbackBridge } from '../../lib/bridge';
 import { settings as fxSettings } from '../../lib/mock/fixtures';
 import { useAutopilot } from '../../stores/autopilot';
@@ -32,6 +32,7 @@ function merge(base: unknown, patch: unknown): unknown {
 }
 
 let current: Settings;
+let runs: AutopilotRuns | null = null;
 const invoke = vi.fn(async (command: string, input: unknown): Promise<unknown> => {
   switch (command) {
     case 'settings.update':
@@ -39,6 +40,8 @@ const invoke = vi.fn(async (command: string, input: unknown): Promise<unknown> =
       return current;
     case 'settings.saveTechnique':
       return (input as { technique: Technique }).technique;
+    case 'autopilot.runs':
+      return runs;
     case 'autopilot.pause':
       return { paused: (input as { paused: boolean }).paused, boards: [] };
     default:
@@ -75,6 +78,7 @@ function layOut() {
 beforeEach(() => {
   installFallbackBridge({ invoke: invoke as unknown as OideBridge['invoke'], on: () => () => {}, platform: 'win32' });
   invoke.mockClear();
+  runs = null;
   current = Settings.parse({ ...structuredClone(fxSettings), techniques: [TECHNIQUE], privacy: { usageAnalytics: true } });
   useSettings.setState({ settings: current });
   useRouter.setState({ route: { screen: 'autopilot', params: {} }, back: [], forward: [] });
@@ -85,6 +89,66 @@ afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
   delete (window as { oide?: unknown }).oide;
+});
+
+describe('Autopilot inspector › Why cards waited', () => {
+  const H = 3_600_000;
+  const answer = (dispatch: LineDispatch): AutopilotRuns =>
+    AutopilotRuns.parse({
+      from: 0,
+      to: 1,
+      nodes: { dispatch: { runs: 9, medianMs: H, p90Ms: 60 * H }, build: { runs: 9, medianMs: H, p90Ms: 2 * H } },
+      dispatch,
+      edges: [],
+      outcomes: { merged: 9, discarded: 0, archived: 0, open: 0 },
+      runs: [],
+      more: false,
+    });
+  const waits = async () => within(await screen.findByRole('region', { name: 'Past runs' })).findByRole('list', { name: 'Why cards waited' });
+  const rows = (list: HTMLElement) => [...list.querySelectorAll<HTMLElement>('[data-wait]')];
+
+  it('lists the three groups by size with their shares, Held with its reasons, and Not recorded last', async () => {
+    runs = answer({
+      ms: { no_slot: 9 * H, gate_reserve: H, blocked: 20 * H, paused: 10 * H, closed: 20 * H },
+      runs: { no_slot: 5, gate_reserve: 2, blocked: 3, paused: 2, closed: 4 },
+      groupRuns: { slot: 6, blocked: 3, held: 5 },
+      unrecordedMs: 40 * H,
+      unrecordedRuns: 1,
+    });
+    open({ node: 'dispatch' });
+    render(<AutopilotScreen />);
+    const list = await waits();
+    // Not recorded is the largest here, and still last.
+    expect(rows(list).map((r) => r.getAttribute('data-wait'))).toEqual(['held', 'blocked', 'slot', 'unrecorded']);
+    const [held, blocked, slot, unrecorded] = rows(list).map((r) => r.textContent);
+    expect(held).toContain('Held30%30 h · 5 runs');
+    expect(blocked).toBe('Blocked by another card20%20 h · 3 runs');
+    expect(slot).toBe('Waiting for a slot10%10 h · 6 runs');
+    expect(unrecorded).toBe('Not recorded40%40 h · 1 run');
+    expect(within(within(list).getByRole('list', { name: 'Held by reason' })).getAllByRole('listitem').map((li) => li.textContent)).toEqual([
+      'oIDE closed or computer asleep20 h · 4 runs',
+      'Autopilot paused10 h · 2 runs',
+    ]);
+  });
+
+  it('leaves Not recorded out when everything was recorded, and shows no split on another stage', async () => {
+    runs = answer({ ms: { blocked: 3 * H, no_slot: H }, runs: { blocked: 1, no_slot: 1 }, groupRuns: { blocked: 1, slot: 1 }, unrecordedMs: 0, unrecordedRuns: 0 });
+    open({ node: 'dispatch' });
+    render(<AutopilotScreen />);
+    expect(rows(await waits()).map((r) => r.getAttribute('data-wait'))).toEqual(['blocked', 'slot']);
+    expect(inspector().textContent).not.toContain('Not recorded');
+    fireEvent.click(nodeButton('Build'));
+    await waitFor(() => expect(within(inspector()).getByRole('region', { name: 'Past runs' }).textContent).toContain('90th percentile'));
+    expect(inspector().textContent).not.toContain('Why cards waited');
+  });
+
+  it('says the reasons are recorded from this version on when none was', async () => {
+    runs = answer({ ms: {}, runs: {}, groupRuns: {}, unrecordedMs: 9 * H, unrecordedRuns: 9 });
+    open({ node: 'dispatch' });
+    render(<AutopilotScreen />);
+    expect(await within(inspector()).findByText(/records why cards wait from this version on/)).toBeTruthy();
+    expect(within(inspector()).queryByRole('list', { name: 'Why cards waited' })).toBeNull();
+  });
 });
 
 describe('Autopilot inspector › Settings', () => {

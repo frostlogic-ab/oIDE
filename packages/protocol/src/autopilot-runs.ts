@@ -6,6 +6,7 @@
  */
 import { z } from 'zod';
 import { AgentProvider, Id, type AgentSummary } from './agent.js';
+import { DISPATCH_WAIT_REASONS, DispatchWaitReason } from './autopilot.js';
 import { LINE_EDGES, LineEdgeKind, LineNode, lineNodeOf } from './autopilot-line.js';
 
 const Count = z.number().int().nonnegative();
@@ -67,6 +68,11 @@ export const LineRun = z.object({
   leadMs: Ms.optional(),
   /** Milliseconds in each stage (dispatch, setup, build, checks, review, needs_you, landing); absent: none. */
   msByNode: z.partialRecord(LineNode, Ms),
+  /**
+   * Why it waited on Dispatch: milliseconds per reason, a wait for a running slot after the start under `no_slot`. Never
+   * more than `msByNode.dispatch`; what is missing from it was not recorded (`dispatchUnrecordedMs`). Absent: nothing was.
+   */
+  dispatch: z.partialRecord(DispatchWaitReason, Ms).optional(),
   steps: z.array(LineRunStep),
 });
 export type LineRun = z.infer<typeof LineRun>;
@@ -80,11 +86,67 @@ export const LineNodeRuns = z.object({
 });
 export type LineNodeRuns = z.infer<typeof LineNodeRuns>;
 
+/** What the reasons a card waited on come down to: another card, something that held it (a setting, a person, oIDE), a slot. */
+export const DISPATCH_WAIT_GROUPS = ['blocked', 'held', 'slot'] as const;
+export const DispatchWaitGroup = z.enum(DISPATCH_WAIT_GROUPS);
+export type DispatchWaitGroup = z.infer<typeof DispatchWaitGroup>;
+
+export function dispatchWaitGroup(reason: DispatchWaitReason): DispatchWaitGroup {
+  return reason === 'blocked' ? 'blocked' : reason === 'no_slot' || reason === 'gate_reserve' ? 'slot' : 'held';
+}
+
+/** Why the runs of a range waited on Dispatch. `ms` and `unrecordedMs` add up to their `msByNode.dispatch`. */
+export const LineDispatch = z.object({
+  ms: z.partialRecord(DispatchWaitReason, Ms),
+  /** Runs that waited on each reason; a run can count under several. */
+  runs: z.partialRecord(DispatchWaitReason, Count),
+  /** Runs that waited on any reason of a group, each once. */
+  groupRuns: z.partialRecord(DispatchWaitGroup, Count),
+  /** Dispatch time with no reason: runs from before the reasons were recorded, and short gaps. */
+  unrecordedMs: Ms,
+  /** Runs with such time. */
+  unrecordedRuns: Count,
+});
+export type LineDispatch = z.infer<typeof LineDispatch>;
+
+/** The part of a run's Dispatch time no reason was recorded for. */
+export function dispatchUnrecordedMs(r: Pick<LineRun, 'dispatch' | 'msByNode'>): number {
+  const recorded = Object.values(r.dispatch ?? {}).reduce((a, b) => a + b, 0);
+  return Math.max(0, (r.msByNode.dispatch ?? 0) - recorded);
+}
+
+/** The Dispatch waits of runs, summed. Undefined when none of them spent time there. */
+export function dispatchTotals(runs: Iterable<Pick<LineRun, 'dispatch' | 'msByNode'>>): LineDispatch | undefined {
+  const out: LineDispatch = { ms: {}, runs: {}, groupRuns: {}, unrecordedMs: 0, unrecordedRuns: 0 };
+  let any = false;
+  for (const r of runs) {
+    if (!r.msByNode.dispatch) continue;
+    any = true;
+    const groups = new Set<DispatchWaitGroup>();
+    for (const reason of DISPATCH_WAIT_REASONS) {
+      const ms = r.dispatch?.[reason];
+      if (!ms) continue;
+      out.ms[reason] = (out.ms[reason] ?? 0) + ms;
+      out.runs[reason] = (out.runs[reason] ?? 0) + 1;
+      groups.add(dispatchWaitGroup(reason));
+    }
+    for (const g of groups) out.groupRuns[g] = (out.groupRuns[g] ?? 0) + 1;
+    const left = dispatchUnrecordedMs(r);
+    if (left > 0) {
+      out.unrecordedMs += left;
+      out.unrecordedRuns++;
+    }
+  }
+  return any ? out : undefined;
+}
+
 export const AutopilotRuns = z.object({
   from: At,
   to: At,
   /** Per stage, over every run of the range (not only the listed ones). */
   nodes: z.partialRecord(LineNode, LineNodeRuns),
+  /** Why cards waited on Dispatch, over every run of the range; absent when none waited there. */
+  dispatch: LineDispatch.optional(),
   /** How often each edge of `LINE_EDGES` was taken (by id); `flow` edges once per run that took them. */
   edges: z.array(z.object({ id: z.string().min(1).max(64), n: Count })),
   outcomes: z.object({ merged: Count, discarded: Count, archived: Count, open: Count }),

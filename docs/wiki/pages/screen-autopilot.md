@@ -44,7 +44,8 @@ the controls, as on [Usage](screen-usage.md).
 
 - **Above the graph**: "N merged · N discarded · N archived without a merge · N still open".
 - **On each stage**: "12 runs · median 14m" (`nodeStatText`; the milestones Approved, Verified, Shipped and Closed show
-  only their count), also in the button's name. A quiet accent fill (`timeFill`, at most 22% accent over the card)
+  only their count), also in the button's name. Dispatch adds its 90th percentile, "82 runs · median 45m · 90th 2.5 d":
+  a few cards that wait for days make most of its time, which its median hides. The text wraps rather than being cut. A quiet accent fill (`timeFill`, at most 22% accent over the card)
   follows the stage's share of the time the listed runs spent on the line, relative to the largest share, so the
   bottleneck stands out; never a status colour, and not on an off or the selected stage.
 - **On each edge**: its count (`edgeCountText`): "N runs" on a forward edge, "Sent back · 7", "Handed to you · 2",
@@ -80,7 +81,11 @@ A right side panel (resizable, `PANELS.autopilotInspector`, width in `settings.u
   (Agents › Verify).
   Back from Settings returns to the line with the stage selected. With past runs, a **Past runs · the last 7 days**
   block: runs, median and 90th percentile time and its share of the lead time (timed stages), and the loops that
-  leave it with their counts ("Sent back · 3", "Handed to you · 1").
+  leave it with their counts ("Sent back · 3", "Handed to you · 1"). On Dispatch it also has **Why cards waited**
+  (`waitGroups` in `runs.ts`, from `AutopilotRuns.dispatch`): Blocked by another card, Held (with one line per reason:
+  Autopilot paused, oIDE closed or computer asleep, …) and Waiting for a slot (`no_slot` and `gate_reserve`), each with
+  its share of Dispatch time, its total and its runs, largest first, then **Not recorded** when there is half a minute or
+  more of it. With no reason recorded in the range, one sentence says they are recorded from this version on.
 - **Runs**: the runs themselves; see [Runs](#runs). In Overview a stage's run count ("3 runs") and each loop's count
   ("Sent back · 2") are buttons that open Runs filtered to them.
 
@@ -102,7 +107,7 @@ By schedule, By hand). A search field filters by title. With `more` a line says 
   rest; counts and settings labels on edges are hidden meanwhile, and the screen-reader edge list says "taken 2 times
   by this run" or "not taken by this run". The panel shows the run: title, outcome, lead time, send-backs, and its
   timeline from `steps`, one line per step ("Checks · 12:04 · 6m"; "· sent back", "· handed to you" for a step
-  entered by a loop), then the gate's end ("Gate: verified") and the outcome with its time.
+  entered by a loop; the Dispatch step lists its own reasons and times, "Blocked by another card · 2 h"), then the gate's end ("Gate: verified") and the outcome with its time.
 - **Actions**: **Open agent** (Focus; an archived agent opens read-only there), **Open card** (Artifacts on its board
   with `cardId`, `open: true`; disabled with "The card's board was deleted" when `artifacts.list` has no such board;
   absent without a card), **Review changes** while the agent is live with a worktree.
@@ -239,11 +244,11 @@ the setting, its values, the project or when it changed.
 past runs' counts on the edges and the unrecorded lane, the bypass around an off Review, edge sentences) and
 `Autopilot.test.tsx` (buttons in flow order, Review off and Overview saying so, turning the reviewer on in the store
 redraws it, Open in Settings on Checks → `verify`, Runs without past runs; with a mocked `autopilot.runs`: Build reads
-"3 runs · median 40m", Checks → Build "Sent back · 2", the outcomes, the overview's numbers and loops, 30 days asks
+"3 runs · median 40m", Dispatch its 90th percentile too, Checks → Build "Sent back · 2", the outcomes, the overview's numbers and loops, 30 days asks
 for `30d` and Back restores 7 days, Anyone, the empty state with the line drawn, no project; live markers on Build
 named by title and status, moving to Checks, a click opening Focus). `RunsTab.test.tsx` (order and fields, the search,
 Review's count opening Runs through Review and its chip, a loop's count, a run the checks sent back twice tracing
-Checks → Build ×2 with its steps in order, Esc, arrow keys and Enter, Back and Forward, Open agent on an archived run,
+Checks → Build ×2 with its steps in order, the reasons under a Dispatch step, Esc, arrow keys and Enter, Back and Forward, Open agent on an archived run,
 Open card disabled for a deleted board and opening its card, Review changes); `graph.test.ts` also covers `runTrace`,
 `edgesWithTrace`, `roundsText`, `filterRuns` and `tookText`. `components/frame/Rail.test.tsx` checks the rail item's place, `aria-current` and Back.
 `screens/Autopilot/Compare.test.tsx` (Before and after): the change listed with its stage, choosing it asks for both
@@ -257,7 +262,8 @@ click (and Enter on the other), send back at most 2 saves `maxRounds: 2` and bot
 usage ceiling of 5 % shows "Choose between 10 and 100" and saves nothing; a technique turned on by default from Build
 is saved with `settings.saveTechnique` and shows as a chip on Build; Pause every board; Landing's rows and its Open in
 Settings (`agent-landing`); a change in the settings store while the screen is open shows in the graph and the
-inspector without a reload; each saved change sends its event.
+inspector without a reload; each saved change sends its event; why cards waited on Dispatch: the groups by size, Not
+recorded, no split on another stage.
 `screens/Autopilot/ProjectSettings.test.tsx` (A project's settings): with a project in scope, Pull request on Landing
 saves `{ agents: { landing: { mode: { <project id>: 'pull_request' } } } }` and the Landing chip reads Pull request;
 Merge into main is disabled without declared checks, with Settings' reason; Fix main on its own saves the project's
