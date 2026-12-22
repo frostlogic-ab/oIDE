@@ -281,11 +281,6 @@ export function strategySummary(kind: StrategyKind, slots: Slots, custom: Custom
 
 // ---------- extensions ----------
 
-export function extensionEnabledFor(ext: InstalledExtension, projectId: string): boolean {
-  if (ext.enabledProjects.includes(projectId)) return true;
-  return ext.enabledGlobally && !ext.disabledProjects.includes(projectId);
-}
-
 /** Tool names and risks an extension gives agents (minus tools the user turned off). */
 export function extensionTools(ext: InstalledExtension): Array<{ name: string; risk: ToolRisk }> {
   const out: Array<{ name: string; risk: ToolRisk }> = [];
@@ -305,10 +300,11 @@ export function extensionRisk(ext: InstalledExtension): 'read' | 'ask' | 'none' 
 
 /**
  * Extensions offered in Spawn and whether each starts on: the user's last selection
- * (`settings.spawn.lastExtensions`) when there is one, else whether it is enabled for the project.
+ * (`settings.spawn.lastExtensions`) when there is one, else whether it is on for the project
+ * (`on`: the ids main answers, `useProjectExtensions`).
  */
-export function defaultExtensions(list: InstalledExtension[], projectId: string, last: Record<string, boolean> = {}): Record<string, boolean> {
-  return Object.fromEntries(list.filter((e) => extensionTools(e).length).map((e) => [e.id, last[e.id] ?? extensionEnabledFor(e, projectId)]));
+export function defaultExtensions(list: InstalledExtension[], on: ReadonlySet<string>, last: Record<string, boolean> = {}): Record<string, boolean> {
+  return Object.fromEntries(list.filter((e) => extensionTools(e).length).map((e) => [e.id, last[e.id] ?? on.has(e.id)]));
 }
 
 export function defaultTechniques(list: Technique[]): Record<string, boolean> {

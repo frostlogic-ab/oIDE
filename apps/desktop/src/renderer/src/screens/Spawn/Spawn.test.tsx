@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
-import { AgentSummary, type AgentSpec, type OideBridge } from '@oide/protocol';
+import { AgentSummary, InstalledExtension, type AgentSpec, type OideBridge } from '@oide/protocol';
 import { installFallbackBridge } from '../../lib/bridge';
 import { keymap } from '../../lib/keymap';
 import { projects, settings } from '../../lib/mock/fixtures';
@@ -33,8 +33,13 @@ const invoke = vi.fn(async (command: string, input?: unknown): Promise<unknown> 
     const d = projectDefaults[(input as { projectId: string }).projectId];
     if (d) return { ...d, techniques: [] };
   }
+  if (command === 'extensions.installed' && installed.length) return installed;
+  if (command === 'extensions.enabledFor' && installed.length) return enabledFor[(input as { projectId: string }).projectId] ?? [];
   throw new Error(`[not_implemented] ${command}`);
 });
+/** The installed extensions (none: not implemented), and the ids main answers as on per project. */
+let installed: InstalledExtension[] = [];
+let enabledFor: Record<string, string[]> = {};
 /** `settings.forProject` answers per project (`.oide/config.json` under trust); others are not implemented. */
 let projectDefaults: Record<string, { defaultMode: string; presetId: string }> = {};
 installFallbackBridge({ invoke: invoke as unknown as OideBridge['invoke'], on: () => () => {}, platform: 'win32' });
@@ -44,6 +49,8 @@ let detach: () => void;
 beforeEach(() => {
   invoke.mockClear();
   projectDefaults = {};
+  installed = [];
+  enabledFor = {};
   useAgents.setState({ byId: {}, order: [], events: {}, loaded: true });
   useProjects.setState({ list: projects, loaded: true });
   useSettings.setState({ settings: { ...settings, claude: { ...settings.claude, allowBypass: true } } });
@@ -91,6 +98,50 @@ describe('Spawn', () => {
     expect(useRouter.getState().route.screen).toBe('wall');
     expect(Object.keys(useWall.getState().highlighted)).toEqual(['new-0', 'new-1', 'new-2']);
     expect(useAgents.getState().order).toHaveLength(3);
+  });
+
+  describe('Tools from extensions', () => {
+    const ext = (id: string, displayName: string) =>
+      InstalledExtension.parse({
+        id,
+        name: id,
+        version: '1.0.0',
+        displayName,
+        source: 'marketplace',
+        path: `/ext/${id}`,
+        manifest: { name: id, version: '1.0.0', oide: { engine: '^1.0.0', displayName, mcpServers: { [id]: { command: 'node', args: [], tools: { run: { risk: 'read' } } } } } },
+      });
+    const box = (name: string) => screen.findByRole('checkbox', { name: new RegExp(`^${name}`) }) as Promise<HTMLInputElement>;
+    beforeEach(() => {
+      // Off in both records: only main knows that oide's .oide/extensions.json turns Team tools on.
+      installed = [ext('team', 'Team tools'), ext('other', 'Other tools')];
+      enabledFor = { oide: ['team'], 'billing-api': ['other'] };
+    });
+
+    it('starts with the ones main says are on for the project ticked, and follows the project', async () => {
+      render(<SpawnScreen />);
+      expect((await box('Team tools')).checked).toBe(true);
+      expect((await box('Other tools')).checked).toBe(false);
+      fireEvent.change(screen.getByLabelText('Project'), { target: { value: 'billing-api' } });
+      expect((await box('Team tools')).checked).toBe(false);
+      expect((await box('Other tools')).checked).toBe(true);
+    });
+
+    it('the last selection wins over what is on for the project', async () => {
+      const s = useSettings.getState().settings!;
+      useSettings.setState({ settings: { ...s, spawn: { ...s.spawn, lastExtensions: { team: false, other: true } } } });
+      render(<SpawnScreen />);
+      expect((await box('Team tools')).checked).toBe(false);
+      expect((await box('Other tools')).checked).toBe(true);
+    });
+
+    it('a choice made in the dialog stays when the project changes', async () => {
+      render(<SpawnScreen />);
+      fireEvent.click(await box('Team tools'));
+      fireEvent.change(screen.getByLabelText('Project'), { target: { value: 'billing-api' } });
+      expect((await box('Team tools')).checked).toBe(false);
+      expect((await box('Other tools')).checked).toBe(false);
+    });
   });
 
   it('shows no account picker with a single Claude Code account', () => {
