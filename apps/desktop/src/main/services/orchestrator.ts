@@ -315,7 +315,7 @@ export class OrchestratorService {
 
   /**
    * True while the running turn was started by the person's words: false in a turn one of oIDE's notices or a
-   * subagent's report woke, and in its hello. `cards_approve` approves only in the person's own turn.
+   * subagent's report woke, and in its hello. `cards_approve` and `oide_invoke` approve cards only in the person's own turn.
    */
   turnFromPerson(): boolean {
     return this.turn !== undefined;

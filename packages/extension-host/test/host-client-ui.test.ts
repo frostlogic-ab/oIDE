@@ -33,6 +33,8 @@ function services() {
     setStatus: () => undefined,
     clearStatus: () => undefined,
     canSeeProject: () => true,
+    confirm: () => false,
+    openExternal: () => undefined,
     log: () => undefined,
   };
   return { s, panelOut, opened };

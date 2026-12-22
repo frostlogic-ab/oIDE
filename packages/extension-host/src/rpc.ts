@@ -23,6 +23,8 @@ export type HostRequestMethod =
   | 'panels.open'
   | 'panels.postMessage'
   | 'artifacts.read'
+  | 'ui.confirm'
+  | 'ui.openExternal'
   | 'status.set'
   | 'status.clear';
 
