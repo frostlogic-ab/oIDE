@@ -48,7 +48,7 @@ interface OrchestratorState {
   panel: OrchestratorPanelMode;
   /** Voice in and out (the voice cards set these): listening while push-to-talk is held, speaking while a reply plays. */
   voice: 'listening' | 'speaking' | null;
-  /** Microphone level 0..1 while listening (the live level ring). */
+  /** Microphone level 0..1 while listening (the button's circle grows with it). */
   level: number;
   /** Approval countdowns that run (`confirm` until `confirm-ended`): the amber badge. The pill itself is ApprovalPill's. */
   confirms: string[];

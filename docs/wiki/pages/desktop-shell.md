@@ -352,10 +352,11 @@ there is an update to act on: downloaded → "Update" opens a confirm (agents st
 available with Download automatically off → "Update" starts the download; a build that cannot install
 itself → "Update" opens the release page ([packaging](packaging.md#auto-update-m7)). At the right end, after the
 screen's actions slot, the header itself (not a slot, so on every screen) shows the **orchestrator button**
-(`components/frame/OrchestratorButton.tsx`, [orchestrator](orchestrator.md#the-top-bar-button)): accent-coloured with a
-soft glow ring, unlike every other header control; idle, listening (a live level ring), thinking (a slow pulse),
-speaking (a wave), driving (an offset green ring), paused (a dashed ring) and an amber badge while a confirmation
-waits. A click opens its panel under it; the panel's pin turns it into a right sidebar beside every screen
+(`components/frame/OrchestratorButton.tsx`, [orchestrator](orchestrator.md#the-top-bar-button)): a round 30 px
+button with an animated circle of thin accent-coloured rings and no text, unlike every other header control; idle (turns
+slowly), listening (one open circle that grows with the microphone level), thinking (twists faster), speaking (ripples),
+driving (a green ring around it), paused (a dashed ring, still), an amber badge while a confirmation waits and a red one
+after an error. A click opens its panel under it; the panel's pin turns it into a right sidebar beside every screen
 (`AppFrame`'s `OrchestratorSidebar`, remembered in `localStorage`). Holding the button is push-to-talk. Not in web mode. The status bar shows the
 Session and Week plan meters of the account (`AccountChip` in `components/frame/AccountsUsage.tsx`, from
 main's per-account windows, see [claude-accounts](claude-accounts.md)); hovering lists each window with its
