@@ -1,8 +1,10 @@
-// Host code for the spannercg extension: "Set up spannercg" on a project's right-click menu.
+// Host code for the spannercg extension: installs the CLI after asking (install.js), and "Set up spannercg" on a
+// project's right-click menu.
 import { statSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
-import { checkProjectPath, existingSetup, INSTALL_COMMAND, NotInstalledError, runSetup } from './spannercg.js';
+import { startInstaller } from './install.js';
+import { checkProjectPath, existingSetup, NotInstalledError, runSetup } from './spannercg.js';
 
 /** Command handlers time out after 15 s; answer before that and let a longer setup finish in the background. */
 export const ANSWER_WITHIN_MS = 10_000;
@@ -17,8 +19,9 @@ async function spannercgPath(ctx) {
 
 /** @param {string} bin */
 export function notInstalledMessage(bin) {
-  const where = bin === 'spannercg' ? 'on PATH' : `at ${bin} (Settings › spannercg.path)`;
-  return `spannercg is not installed ${where}. Install it with: ${INSTALL_COMMAND} (needs Node.js 22.16 or later), then choose Set up spannercg again.`;
+  return bin === 'spannercg'
+    ? 'spannercg is not installed. Choose Install in Settings › Extensions › spannercg, then Set up spannercg again.'
+    : `spannercg is not at ${bin}. Correct spannercg.path in Settings › Extensions, or empty it to let oIDE install spannercg.`;
 }
 
 /**
@@ -93,6 +96,7 @@ export function setupProjectHandler(ctx, opts = {}) {
 /** @param {import('@oide/extension-api').ExtensionContext} ctx */
 export function activate(ctx) {
   ctx.subscriptions.push(ctx.commands.register('spannercg.setupProject', setupProjectHandler(ctx)));
+  startInstaller(ctx);
 }
 
 export function deactivate() {}

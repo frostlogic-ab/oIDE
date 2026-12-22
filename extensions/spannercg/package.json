@@ -2,7 +2,7 @@
   "name": "@oide/ext-spannercg",
   "version": "1.0.0",
   "private": true,
-  "description": "Gives agents SpannerCG: a shared code graph served from Google Cloud Spanner (or local Spanner Omni) that answers how code works with verbatim source, call paths and blast radius. Uses the spannercg CLI you have installed and connected.",
+  "description": "Gives agents SpannerCG: a shared code graph served from Google Cloud Spanner (or local Spanner Omni) that answers how code works with verbatim source, call paths and blast radius. Uses your spannercg CLI, or installs one for oIDE after asking.",
   "license": "MIT",
   "type": "module",
   "files": ["dist", "README.md"],
@@ -17,7 +17,7 @@
     "displayName": "spannercg",
     "publisher": "oide",
     "categories": ["agent-tools"],
-    "activation": [],
+    "activation": ["onStartup"],
     "defaultEnabled": false,
     "main": "dist/host.js",
     "mcpServers": {
@@ -41,7 +41,7 @@
       "commands": [{ "id": "spannercg.setupProject", "title": "Set up spannercg" }],
       "menus": [{ "command": "spannercg.setupProject", "context": "project" }],
       "settings": {
-        "spannercg.path": { "type": "string", "default": "spannercg", "description": "Path to the spannercg program; agents start its MCP server with it" }
+        "spannercg.path": { "type": "string", "default": "spannercg", "description": "Path to the spannercg program; agents start its MCP server with it. Leave it empty to use the one on PATH or the copy oIDE installs" }
       }
     },
     "capabilities": { "network": ["spanner.googleapis.com", "oauth2.googleapis.com", "localhost"], "spawn": true }

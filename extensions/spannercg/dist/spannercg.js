@@ -5,8 +5,6 @@ import { statSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 
-export const INSTALL_COMMAND = 'npm i -g @google-cloud/spannercg';
-
 /** The per-project setup: `spannercg index` builds the project's graph (local `.spannercg/`, published when the machine is connected). */
 export const SETUP_ARGS = Object.freeze(['index']);
 
@@ -60,19 +58,51 @@ export function resolveBinary(bin, env = process.env, platform = process.platfor
 }
 
 /**
- * The program and arguments for the setup. A Windows `.cmd`/`.bat` shim (what `npm i -g` installs) only runs
+ * The full path of a program on PATH, or undefined. Unlike `resolveBinary` it also looks on Linux and macOS, so a
+ * missing program is known without starting anything.
+ * @param {string} bin a bare name
+ * @param {Record<string, string | undefined>} [env]
+ * @param {NodeJS.Platform} [platform]
+ * @returns {string | undefined}
+ */
+export function findOnPath(bin, env = process.env, platform = process.platform) {
+  if (platform === 'win32') {
+    const file = resolveBinary(bin, env, platform);
+    return file === bin ? undefined : file;
+  }
+  for (const dir of (env['PATH'] ?? '').split(':').filter(Boolean)) {
+    const file = path.join(dir, bin);
+    const st = statSync(file, { throwIfNoEntry: false });
+    if (st?.isFile() && st.mode & 0o111) return file;
+  }
+  return undefined;
+}
+
+/**
+ * The program and arguments to start. A Windows `.cmd`/`.bat` shim (what `npm i -g` installs) only runs
  * through cmd.exe; it gets the fixed arguments and the quoted shim path, never shell syntax from anywhere else.
  * @param {string} bin the resolved program
+ * @param {readonly string[]} args fixed arguments, without spaces or characters cmd.exe reads
  * @param {NodeJS.Platform} [platform]
  * @param {Record<string, string | undefined>} [env]
  * @returns {{ file: string, args: string[], verbatim: boolean }}
  */
-export function setupCommand(bin, platform = process.platform, env = process.env) {
+export function programCommand(bin, args, platform = process.platform, env = process.env) {
   if (platform === 'win32' && /\.(cmd|bat)$/i.test(bin)) {
-    if (/["%^&|<>\r\n]/.test(bin)) throw new Error(`spannercg.path has characters cmd.exe cannot run safely: ${bin}`);
-    return { file: env['ComSpec'] || 'cmd.exe', args: ['/d', '/s', '/c', `""${bin}" ${SETUP_ARGS.join(' ')}"`], verbatim: true };
+    if (/["%^&|<>\r\n]/.test(bin)) throw new Error(`The program's path has characters cmd.exe cannot run safely: ${bin}`);
+    return { file: env['ComSpec'] || 'cmd.exe', args: ['/d', '/s', '/c', `""${bin}" ${args.join(' ')}"`], verbatim: true };
   }
-  return { file: bin, args: [...SETUP_ARGS], verbatim: false };
+  return { file: bin, args: [...args], verbatim: false };
+}
+
+/**
+ * The command for the setup.
+ * @param {string} bin the resolved program
+ * @param {NodeJS.Platform} [platform]
+ * @param {Record<string, string | undefined>} [env]
+ */
+export function setupCommand(bin, platform = process.platform, env = process.env) {
+  return programCommand(bin, SETUP_ARGS, platform, env);
 }
 
 /** Thrown when the spannercg program is missing. */

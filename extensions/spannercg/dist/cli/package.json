@@ -1,0 +1,9 @@
+{
+  "name": "oide-spannercg-cli",
+  "version": "0.0.0",
+  "private": true,
+  "description": "The spannercg CLI that oIDE installs after the person accepts (install.js).",
+  "dependencies": {
+    "@google-cloud/spannercg": "0.1.19"
+  }
+}
