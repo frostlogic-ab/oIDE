@@ -719,13 +719,22 @@ The orchestrator is not one more agent: it is never on the Wall, in the Wall sid
 Running counts (`onWall` in `stores/agents.ts`). It is reached only here and in its Settings section.
 
 - **The button** (`components/frame/OrchestratorButton.tsx`) is part of the header itself, after the screen's actions
-  slot, so it is on every screen ([desktop-shell](desktop-shell.md#screens-and-the-frame)). Accent-coloured with a soft
-  glow ring. Its look (`orchestratorLook`, `stores/orchestrator.ts`), most urgent first: **waiting for confirmation**
-  (an amber badge: a `confirm` countdown runs, or its own permission prompt waits), **listening** (a ring that follows
-  the microphone level) and **speaking** (a wave) from the voice cards (`setVoice`), then the turn: **thinking** (a slow
-  pulse while starting or working), **driving** (an offset ring once a `ui.open` arrived during the turn), **paused**
-  (drive mode, the person took the window), **idle**, **off** (dimmed) and **error** (a red badge). Animations are
-  `motion-safe` only. The tooltip names the active plan and step ([Plans](#plans)) and the push-to-talk shortcut (Settings `orchestrator.pushToTalk`).
+  slot, so it is on every screen ([desktop-shell](desktop-shell.md#screens-and-the-frame)). A round 30 px
+  button with no visible text: it holds an animated circle, and its `aria-label` ("Orchestrator, ready") and tooltip name
+  the state. Its look (`orchestratorLook`, `stores/orchestrator.ts`), most urgent first: **waiting for confirmation**
+  (an amber badge: a `confirm` countdown runs, or its own permission prompt waits), **listening** (the rings open into
+  one circle that grows with the microphone level) and **speaking** (the rings ripple outward) from the voice cards
+  (`setVoice`), then the turn: **thinking** (the rings twist faster while starting or working), **driving** (a green ring
+  around the circle once a `ui.open` arrived during the turn), **paused** (a dashed ring, the circle still: drive mode,
+  the person took the window), **idle** (the rings turn slowly, with a gentle breath), **off** (dim and still) and
+  **error** (a red badge, still).
+- **The circle** (`components/orchestrator/OrchestratorOrb.tsx`: `look`, `level`, `size`) is three thin rings in
+  `var(--color-accent)`, each turning in 3D at its own speed. It is on every screen all day, so it moves only by CSS
+  keyframes on `transform` and `opacity` (`--animate-orch-*` in `packages/ui/src/tokens.css`): no frame loop, no canvas.
+  Listening scales the drawing, never the button, by the level with the voice pill's gain (`level * 2.5`, at most
+  1.25x). Everything that moves is `motion-safe`; with reduced motion listening (one circle), thinking (narrow loops) and
+  speaking (circles inside each other) keep different still shapes.
+- **The tooltip** names the active plan and step ([Plans](#plans)) and the push-to-talk shortcut (Settings `orchestrator.pushToTalk`).
 - **Hold** it (300 ms, `PUSH_TO_TALK_HOLD_MS`) for push-to-talk: `setPushToTalk(down)` calls [voice in](voice-in.md)'s
   `voiceIn.hold(down)` (always a hold, never a tap); a hold never opens the panel.
 - **Click** opens its panel (`components/orchestrator/OrchestratorPanel.tsx`) under the button; a click outside or Esc
@@ -754,12 +763,14 @@ Running counts (`onWall` in `stores/agents.ts`). It is reached only here and in 
   screen, and left of the panel while that is open or pinned (`PILL_RIGHT`).
 
 Tests: `components/frame/OrchestratorButton.test.tsx` (in the header on every screen, each look, click and hold, pin,
-typing when off starts it, action lines link, Stop and Esc twice), `components/orchestrator/OrchestratorPanel.test.tsx`
+typing when off starts it, action lines link, Stop and Esc twice), `components/orchestrator/OrchestratorOrb.test.tsx`
+(scale by level, what moves in each look, still shapes), `test/orchestrator-keyframes.test.ts`, `components/orchestrator/OrchestratorPanel.test.tsx`
 (waiting words, its own prompts, Bypass on), `lib/boot.test.ts` (the prompt's toast and Open),
 `components/orchestrator/transcript.test.ts`, and
 `screens/Wall/Wall.test.tsx` (the orchestrator is not listed nor counted under Running). Telemetry:
 `orchestrator_panel`. In `pnpm dev:web`, `?orchestrator=idle|working|confirm` seeds its agent and transcript
-(`confirm` with a pending prompt; `lib/mock/orchestrator.ts`) and `&panel=open|pinned` opens the panel.
+(`confirm` with a pending prompt; `lib/mock/orchestrator.ts`), `&panel=open|pinned` opens the panel and
+`&voice=listening|speaking&level=0.6` shows the circle in that voice look.
 
 ## What it is
 

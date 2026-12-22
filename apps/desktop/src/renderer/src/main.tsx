@@ -53,6 +53,24 @@ async function boot() {
       const { useOrchestrator } = await import('./stores/orchestrator');
       useOrchestrator.getState().apply({ kind: 'drive', state: drive });
     }
+    // `?orchestrator=idle&voice=listening|speaking[&level=0.6]` shows the top bar circle in that voice look (dev screenshots).
+    const voice = q.get('voice');
+    if (voice === 'listening' || voice === 'speaking') {
+      const [{ useOrchestrator }, { useVoiceIn }] = await Promise.all([import('./stores/orchestrator'), import('./lib/voice/voiceIn')]);
+      const level = Number(q.get('level')) || 0;
+      const started = Date.now();
+      // Once the button is there: the voice controller clears the level as it mounts.
+      const tick = () => {
+        if (!document.querySelector('[data-orchestrator-ui] button[data-look]')) {
+          if (Date.now() - started < 5000) setTimeout(tick, 100);
+          return;
+        }
+        // The listening look follows the voice session (VoicePillHost), so the session listens too.
+        if (voice === 'listening') useVoiceIn.setState({ state: 'listening', level });
+        useOrchestrator.getState().setVoice(voice, level);
+      };
+      setTimeout(tick, 100);
+    }
     // `?focus=<agentId>` opens that agent in Focus (dev screenshots; `&video=demo` for a video export session,
     // `&command=<id>` for one of its background commands).
     const focusAgent = q.get('focus');

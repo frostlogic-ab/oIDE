@@ -98,7 +98,8 @@
   --shadow-dialog: 0 20px 60px rgb(0 0 0 / 0.5);
   --shadow-toast: 0 10px 30px rgb(0 0 0 / 0.4);
 
-  /* The orchestrator's top bar button (ADR 0059): thinking is a slow pulse, speaking a wave. Use with `motion-safe:`. */
+  /* The orchestrator (ADR 0059): a slow pulse for its panel's marks, then the top bar's circle (OrchestratorOrb.tsx, which
+     sets each ring's duration). Only `transform` and `opacity`: the circle is always on screen. Use with `motion-safe:`. */
   --animate-orch-pulse: orch-pulse 1.8s ease-in-out infinite;
   @keyframes orch-pulse {
     0%,
@@ -109,14 +110,46 @@
       opacity: 0.55;
     }
   }
-  --animate-orch-wave: orch-wave 0.9s ease-in-out infinite;
-  @keyframes orch-wave {
+  --animate-orch-breathe: orch-breathe 5s ease-in-out infinite;
+  @keyframes orch-breathe {
     0%,
     100% {
-      transform: scaleY(0.4);
+      transform: scale(0.96);
+      opacity: 0.8;
     }
     50% {
-      transform: scaleY(1);
+      transform: scale(1.04);
+      opacity: 1;
+    }
+  }
+  --animate-orch-spin: orch-spin 12s linear infinite;
+  @keyframes orch-spin {
+    to {
+      transform: rotate(360deg);
+    }
+  }
+  --animate-orch-tilt: orch-tilt 5s ease-in-out infinite alternate;
+  @keyframes orch-tilt {
+    from {
+      transform: rotateX(28deg);
+    }
+    to {
+      transform: rotateX(74deg);
+    }
+  }
+  --animate-orch-ripple: orch-ripple 1.8s linear infinite;
+  @keyframes orch-ripple {
+    0% {
+      transform: scale(0.25);
+      opacity: 0;
+    }
+    25%,
+    55% {
+      opacity: 1;
+    }
+    100% {
+      transform: scale(1.2);
+      opacity: 0;
     }
   }
 
