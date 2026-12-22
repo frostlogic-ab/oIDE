@@ -47,8 +47,8 @@ The full list is in **Settings > Keyboard shortcuts**.
 
 ## Notifications
 
-oIDE shows a desktop notification when an agent needs permission, is ready for review, or hits an
-error (each can be turned off in **Settings > Agents**). Clicking it brings the window forward.
+oIDE shows a desktop notification when an agent needs permission, has a question, is ready for review
+or ends its turn, or hits an error (each can be turned off in **Settings > Agents**). Clicking it brings the window forward.
 
 ## Schedules
 

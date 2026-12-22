@@ -48,7 +48,7 @@ test('paste a screenshot into the Focus composer → delivered to the CLI as an 
   const [agent] = (await invoke('agents.spawn', { projectId: project.id, title: 'E2E attach', goal: 'Say hello', mode: 'acceptEdits', strategy: { kind: 'single', lead: { model: 'sonnet' } } })) as Array<{ id: string }>;
   await expect
     .poll(async () => ((await invoke('agents.list', undefined)) as Array<{ id: string; status: string }>).find((a) => a.id === agent!.id)?.status, { timeout: 30_000 })
-    .toBe('has-question');
+    .toBe('turn-ended');
 
   // A click on the tile (outside its controls) opens Focus.
   await page.getByRole('article', { name: 'E2E attach' }).getByRole('heading', { name: 'E2E attach' }).click();

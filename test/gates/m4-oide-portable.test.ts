@@ -128,7 +128,7 @@ async function spawnWithDefaults(m: Machine): Promise<{ agentId: string; session
     strategy: preset.strategy,
     techniques,
   });
-  const done = await driveTo(h, a!.id, 'has-question');
+  const done = await driveTo(h, a!.id, 'turn-ended');
   const rec = launches(m.record).slice(before);
   const launch = rec.find((l) => l.argv)!;
   const stdin = rec.find((l) => l.stdin)?.stdin as

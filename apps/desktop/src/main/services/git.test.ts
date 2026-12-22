@@ -585,6 +585,15 @@ describe('GitService PR auto-fix', () => {
     await t.svc.dispose();
   });
 
+  it('a turn that ended without a submit or a question drops the mark (nobody\'s answer continues it)', async () => {
+    const { repo, main } = conflictRepo();
+    const t = fixer({ worktree: repo, status: 'running', agent: { mergeConflict: markOf(main) } });
+    t.svc.noteSummary({ ...t.agent });
+    t.svc.noteSummary({ ...t.agent, status: 'turn-ended' });
+    expect(t.setMergeConflict).toHaveBeenCalledWith('a1', undefined);
+    await t.svc.dispose();
+  });
+
   it('a question in the middle of a resolution keeps the mark (the answer continues it)', async () => {
     const { repo, main } = conflictRepo();
     const t = fixer({ worktree: repo, status: 'running', agent: { mergeConflict: markOf(main) } });
@@ -699,7 +708,7 @@ describe('GitService PR auto-fix', () => {
     await Promise.all([off.svc.dispose(), noConflicts.svc.dispose()]);
   });
 
-  it.each(['running', 'has-question', 'paused', 'needs-permission', 'queued', 'error'] as const)('sends nothing while the agent is %s', async (status) => {
+  it.each(['running', 'has-question', 'turn-ended', 'paused', 'needs-permission', 'queued', 'error'] as const)('sends nothing while the agent is %s', async (status) => {
     const t = fixer({ status });
     await t.svc.autoFixPr(t.agent, prOf());
     expect(t.sent).toEqual([]);

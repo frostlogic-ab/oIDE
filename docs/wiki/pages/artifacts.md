@@ -269,7 +269,7 @@ API, never reads a Figma token and never touches Claude credentials (CLAUDE.md h
   `wrong_kind`). Not ok, or files the store refuses → status `failed` with the reason, staging
   removed, the current version untouched, the agent left on the Wall so the user can read it.
 - The agent ending while `retrieving` (done, stopped, error, ready-for-review, archived or removed) fails
-  it with "The agent stopped before it handed over the files." `needs-permission`, `has-question`,
+  it with "The agent stopped before it handed over the files." `needs-permission`, `has-question`, `turn-ended`,
   `rate-limited` and `queued` keep it retrieving (the user can Cancel).
 - `cancel(artifactId)`: status `failed` "Cancelled", then the agent is stopped.
 - `recover()` at startup (after `agents.restore()`): a `retrieving` artifact whose agent is gone or ended
