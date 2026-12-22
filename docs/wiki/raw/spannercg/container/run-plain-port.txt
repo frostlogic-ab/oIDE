@@ -1,0 +1,12 @@
+spannercg: 0.1.19 (npm @google-cloud/spannercg)
+node: v24.11.1
+os: Windows 11 Enterprise 10.0.26300 x64
+date: 2026-12-22
+note: bridge network, server listens on its default address (localhost inside the container)
+$ docker run -d --name oide-rec-k --cpus=4 --memory=8g -p 127.0.0.1:15906:15000 -v oide-rec-k:/spanner us-docker.pkg.dev/spanner-omni/images/spanner-omni:2026.r4-lts.1 start-single-server
+exit code: 0
+
+--- stdout
+579e01cd14ce23a6cb5ea4c0cffbf743b76b8ce9a0a2e338a9ef88ad5a9ab0f2
+
+--- stderr

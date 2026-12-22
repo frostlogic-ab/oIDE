@@ -1,0 +1,35 @@
+spannercg: 0.1.19 (npm @google-cloud/spannercg)
+node: v24.11.1
+os: Windows 11 Enterprise 10.0.26300 x64
+date: 2026-12-22
+cwd: <work>\repos\with-remote
+env set for this run: {"SPANNERCG_REGISTRY_REPO_ID":"acme/payments"}
+stdin: not a terminal
+$ spannercg index
+exit code: 0
+
+--- stdout
+[i] Backend: omni @ localhost:15902 · repo "acme/payments"   (machine config from setup)
+[i] Corpus: no excludes configured
+T  Building codebase knowledge
+|
+Scanning files...
+Parsing code... 4/4
+Connecting symbol references... 19/19
+Linking indirect calls... 40/40
+|
+*  Indexed 4 files
+|
+•  17 symbols, 29 relationships in <time>
+|
+*  Remote codebase knowledge: updated 4 files (0 unchanged) in <time>
+|
+*  Symbol catalog: recorded 4 files (0 unchanged) in <time>
+|
+—  Done
+
+
+--- stderr
+
+--- files written (+ new, ~ changed, - removed)
+~ <work>\repos\with-remote\.spannercg\spannercg.db (176128 bytes be1bd748 -> 180224 bytes 0ed55ded)

@@ -1,0 +1,11 @@
+spannercg: 0.1.19 (npm @google-cloud/spannercg)
+node: v24.11.1
+os: Windows 11 Enterprise 10.0.26300 x64
+date: 2026-12-22
+$ docker network create oide-rec-l
+exit code: 0
+
+--- stdout
+e1d6341ef3b63f36bc01127e0528ead30eae0b7b0af68bba94573d3167ada8af
+
+--- stderr

@@ -1,0 +1,12 @@
+spannercg: 0.1.19 (npm @google-cloud/spannercg)
+node: v24.11.1
+os: Windows 11 Enterprise 10.0.26300 x64
+date: 2026-12-22
+note: after spannercg index in a repo whose .gitignore does not name .spannercg/
+$ git status --short --untracked-files=all
+exit code: 0
+
+--- stdout
+?? .spannercg/.gitignore
+
+--- stderr
