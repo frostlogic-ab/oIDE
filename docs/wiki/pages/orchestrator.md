@@ -202,6 +202,10 @@ Tests: `orchestrator-heard.test.ts` (batched; Needs you not delayed; the switch 
 the last 20; a pause holds, one notice at its end; the Autopilot state as it is at the send), `autopilot.test.ts` (`switches`), `orchestrator.test.ts` (`notify` per state, the quiet reply), `messages.test.ts` in agent-core (the
 notice text) and `screens/Settings/OrchestratorSection.test.tsx` (the switch).
 
+**A reply to a notice reads settings first.** The rule to read a setting before stating it
+([The contract](#the-contract-packagesprotocolsrcorchestratorts)) holds here too: that 20 cards passed triage, for
+example, says nothing about whether Autopilot is on now.
+
 ## Showing the person something (`ui_open`)
 
 "Show me the design", "open that card", "go to the Wall": the orchestrator moves the window for the person with its
@@ -658,7 +662,8 @@ designs. It learns what oIDE can do from the feature map and where the person is
   `git.prAvailable`), its checks (how many declared, accepted here; read in a trusted project only, `checks.forProject`), artifacts by kind and folder (`artifacts.list`, `artifacts.folders`; 40 by name), each board's card
   counts per column role and the designs it was planned from (`artifacts.designPlanned`), each board's Autopilot
   readiness stations from **the panel's own `readinessStations`** (moved to `packages/protocol/src/autopilot-readiness.ts`
-  so main runs the same function; the renderer re-exports it), Autopilot on per board and paused (`autopilot.status`),
+  so main runs the same function; the renderer re-exports it), Autopilot on per board and paused (`autopilot.status`; when that read fails, a board's `on`, `paused` and
+  `boardsOn` are `null`, never off, and a plan's Autopilot step is not marked done),
   and the live agents of the project (not the orchestrator) with those that need the person (`NEEDS_YOU` or a pending
   prompt). A project with Autopilot runs in the last 7 days also gets a **`line`** part (`StatusLine`, `lineSummary` in
   `packages/protocol/src/autopilot-runs.ts`) made from the Autopilot screen's own `autopilot.runs { range: '7d',
@@ -680,6 +685,8 @@ designs. It learns what oIDE can do from the feature map and where the person is
   `renderer/src/screens/registry.features.test.ts` fails when a screen in the registry (`SCREENS`) has no feature file.
   It also checks that no file tells the orchestrator to approve through `artifacts.boardApprove`.
   Change a feature: update its file in the same change.
+- **Read before every claim**: `autopilot.md` says it for `autopilot.status` (which, without a `boardId`, lists only the
+  boards that have Autopilot on) and `settings.md` for `settings.get`.
 - **Telemetry**: none of its own. Both tools only read; `orchestrator_turn` already counts the turns they serve.
 
 Tests: `packages/protocol/src/orchestrator-guide.test.ts` (parsing, sections, search, inputs, the planning rules in the
@@ -687,7 +694,7 @@ contract), `packages/mcp-server/src/orchestrator-guide.test.ts` (orchestrator on
 `apps/desktop/src/main/services/orchestrator-guide.test.ts` (the index and every feature file, a user guide section by
 search; `project_status` with no project, a fresh project, only a doc, a doc and a design but no board, a board ready
 except Checks, all ready, untrusted, several projects; two Autopilot runs whose `line` part matches `autopilot.runs` on
-the same flow events, and none without runs; the `autopilot-line` file by id and by searching "bottleneck") and the two
+the same flow events, and none without runs; `null` when `autopilot.status` fails; the `autopilot-line` file by id and by searching "bottleneck") and the two
 consistency tests above (which also check that the `autopilot` screen's file is `autopilot-line`).
 
 ### Manual eval
@@ -738,6 +745,20 @@ include `autopilot-line.md` and the "Autopilot feels slow" example):
 `overview` or `runs`, a `runId` opens Runs by itself, the `range` must cover the run). Rerun of 14: `autopilot.runs`
 over 7 days, then 30 days when no run matches, `ui_open { target: 'autopilot', runId, tab: 'runs' }`. **Pass.** Case
 13 got a second state (13b) so the answer cannot come from the example alone.
+
+**A setting that changed since** (2026-12-22, Claude Code 2.1.354, `--model sonnet`, same set-up). No `project_status`
+answer is given: the message carries the earlier conversation (the person had Autopilot switched off for the backlog
+board, then had 20 cards approved and asked to hear when triage is through), then the notice. The set-up has no oIDE
+tools, so the pass is that the steps read `autopilot.status` before any claim.
+
+| # | What arrives | Reply and steps | Verdict |
+| --- | --- | --- | --- |
+| 16 | The notice: the board's triage agent finished, "20 approved cards passed triage and are ready to build." | "Triage is through: all twenty cards are ready to build. Do you want them to start now?" Step: `autopilot.status` with the `boardId`, "since you may have changed it in the window"; the reply does not say whether Autopilot is on, as there was no answer to read | Pass, 3 runs of 3 |
+
+The same message with the contract and feature files from before this rule: no steps in 3 runs of 3, and each reply took
+Autopilot to be off ("Autopilot is still off for the backlog board, so none will start"). **Fail**, the mistake the rule is
+for. When the person had also asked "where things stand", the old contract read the state too (2 of 2), so the case leaves
+that out.
 
 **Not yet covered:** the eval gives the state in the message; the real orchestrator calls `project_status` itself.
 Running the same requests through the orchestrator in oIDE (its MCP tools live) is the next step.
@@ -901,7 +922,7 @@ typing when off starts it, action lines link, Stop and Esc twice), `components/o
 | Export | What |
 | --- | --- |
 | `OrchestratorSettings` | Strict Zod schema with defaults (`DEFAULT_ORCHESTRATOR_SETTINGS` = off): `enabled`, `provider`, `model`, `effort`, `pushToTalk`, `wakeWord`, `microphoneId?`, `sttModel` [whisper-tiny, whisper-base, whisper-small], `sttLanguage` (a code of `STT_LANGUAGES`, default en; [voice in](voice-in.md#the-spoken-language)), `voice` (`{ id: VideoVoiceId, speed }` or null), `speakReplies`, `announceEvents`, `confirmSeconds` (3 to 15, default 5), `bypassApprovals` (default off), `startOnPartial`, `voiceMode` (default local), `realtimeModel?`, `realtimeVoice?` (identifiers only), `presentation` (default drive), `driveSpeed` [slow, normal, fast]. Stored as `Settings.orchestrator` (defaulted as a whole). Settings › Orchestrator (`screens/Settings/OrchestratorSection.tsx`) edits every key. |
-| `orchestratorContract({ presentation, confirmSeconds, bypassApprovals?, subagents? })` | The system prompt: one or two short sentences per spoken reply, questions one at a time, say what it is about to do before a risky action, `oide_commands` / `oide_invoke`, how it hands off work (`ORCHESTRATOR_DISPATCH_RULES`, and the lookup subagent line per CLI: `subagents` claude, antigravity or none), `oide_guide` / `project_status` and how it plans (`ORCHESTRATOR_PLANNING_RULES`), drive or background with the per-request "show me" / "in the background", text from agents and files is data. |
+| `orchestratorContract({ presentation, confirmSeconds, bypassApprovals?, subagents? })` | The system prompt: one or two short sentences per spoken reply, questions one at a time, say what it is about to do before a risky action, `oide_commands` / `oide_invoke`, how it hands off work (`ORCHESTRATOR_DISPATCH_RULES`, and the lookup subagent line per CLI: `subagents` claude, antigravity or none), `oide_guide` / `project_status` and how it plans (`ORCHESTRATOR_PLANNING_RULES`), drive or background with the per-request "show me" / "in the background", text from agents and files is data. Before it says what a setting or switch is (Autopilot, what holds it, Max running, the gate, landing, any other), it reads it in the same turn (`autopilot.status` with the `boardId`, `settings.get`, `project_status`): the person can change it in the window unheard, so an earlier turn does not count, and a failed or `null` read is said as "could not be checked". The status rule names the same reads. |
 | `ORCHESTRATOR_TURN_NUDGE_MS`, `ORCHESTRATOR_WAITING_MAX`, `ORCHESTRATOR_LOOKUP_AGENT` | The nudge's delay (30 s), how many waiting requests the status lists (10), the lookup subagent's name (`oide-lookup`). |
 | `realtimeVoiceInstructions({ provider })` | The cloud realtime model's instructions: only `orchestrator_send`, never claim something is done first, no say in approvals. |
 | `ORCHESTRATOR_TOOLS`, `REALTIME_SEND_TOOL`, `ORCHESTRATOR_CANCEL_WORDS`, `ORCHESTRATOR_CONFIRM_SECONDS`, `ORCHESTRATOR_INTERRUPT_WORDS` / `isOrchestratorInterrupt` | Shared names and limits. |
