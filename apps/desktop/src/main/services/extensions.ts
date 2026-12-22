@@ -324,6 +324,11 @@ export class ExtensionsService {
     return this.registry.list();
   }
 
+  /** Ids of the extensions on for a project, the same ones `agentConfig` starts from. */
+  async enabledFor(projectId: string): Promise<string[]> {
+    return (await this.registry.enabledFor(projectId)).map((e) => e.id);
+  }
+
   async index(refresh: boolean): Promise<MarketplaceEntry[]> {
     return (await this.installer.getIndex({ refresh })).index.extensions;
   }

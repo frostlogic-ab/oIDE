@@ -917,6 +917,11 @@ export const Commands = {
   // Extensions & marketplace
   /** Installed extensions. */
   'extensions.installed': cmd(Void, z.array(InstalledExtension)),
+  /**
+   * Ids of the extensions on for one project: what its agents get tools from. Unlike the installed records it counts the
+   * project's `.oide/extensions.json` (trusted projects only), so ask this instead of working it out from them.
+   */
+  'extensions.enabledFor': cmd(z.object({ projectId: Id }), z.array(Id)),
   /** The marketplace index (`refresh` reads it again). */
   'extensions.index': cmd(z.object({ refresh: z.boolean().default(false) }), z.array(MarketplaceEntry)),
   /** Installs an extension from the marketplace (by name, optionally a version). */

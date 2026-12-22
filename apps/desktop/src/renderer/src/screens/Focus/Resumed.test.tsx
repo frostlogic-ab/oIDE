@@ -33,7 +33,7 @@ const events: AgentEvent[] = [
 const invoke = vi.fn(async (command: string): Promise<unknown> => {
   if (command === 'agents.events') return events;
   if (command === 'artifacts.uses') return {};
-  if (command === 'artifacts.list' || command === 'extensions.installed' || command === 'git.diff') return [];
+  if (command === 'artifacts.list' || command === 'extensions.installed' || command === 'extensions.enabledFor' || command === 'git.diff') return [];
   return { ok: true };
 });
 
