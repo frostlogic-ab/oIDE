@@ -3,7 +3,8 @@ import { join } from 'node:path';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { DEFAULT_ORCHESTRATOR_SETTINGS, floatToPcm16, STT_LANGUAGES, VOICE_SAMPLE_RATE, type OrchestratorSettings, type SttLanguage, type VoiceEvent, type VoiceOutEvent } from '@oide/protocol';
 import { loadWhisper, type Transcriber, type WhisperTranscriber } from './sherpa.js';
-import { TOGGLE_LISTEN_MS, VoiceInService, type VoiceInDeps } from './voice-in.js';
+import { TOGGLE_LISTEN_MS, VoiceInService, WAKE_LISTEN_MS, type VoiceInDeps } from './voice-in.js';
+import type { RealtimeLink } from './realtime/realtime-voice.js';
 import { readWav } from './wav.js';
 import { VoiceOutService } from './voice-out.js';
 
@@ -375,6 +376,151 @@ describe('VoiceInService', () => {
       await vi.waitFor(() => expect(ask).toHaveBeenCalledTimes(1));
       expect(ask.mock.calls[0]![0]).toBe('öppna tavlan.');
       expect(send).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('a bare "Hey oIDE" matched before the pause, then the pause', () => {
+    const settings = { wakeWord: true } as const;
+    const heyOide = wav('hey-oide-open-the-board.wav').subarray(VOICE_SAMPLE_RATE * 0.5, VOICE_SAMPLE_RATE * 1.6);
+    const request = wav('create-a-design.wav').subarray(VOICE_SAMPLE_RATE * 0.5);
+    /** `audio` holds the 10 ms around the clip's loudest sample (within the 16-bit round trip of `voice.audio`). */
+    const holds = (audio: Float32Array, clip: Float32Array) => {
+      const peak = clip.reduce((best, x, i) => (Math.abs(x) > Math.abs(clip[best]!) ? i : best), 0);
+      const mark = clip.subarray(Math.max(0, peak - 80), peak + 80);
+      for (let i = 0; i + mark.length <= audio.length; i++) if (mark.every((x, k) => Math.abs(audio[i + k]! - x) < 1 / 16_000)) return true;
+      return false;
+    };
+
+    interface Decode {
+      language: string;
+      wake: boolean;
+      request: boolean;
+    }
+    /** Tells the wake word's audio from the request's; `hold` keeps a decode waiting. */
+    function speaker(text: (d: Decode) => string, decodes: Decode[] = [], hold?: (d: Decode) => Promise<void> | undefined): Transcriber {
+      return {
+        async transcribe(samples, language) {
+          const d = { language, wake: holds(samples, heyOide), request: holds(samples, request) };
+          decodes.push(d);
+          await hold?.(d);
+          return text(d);
+        },
+      };
+    }
+    const english = (d: Decode) => [d.wake && 'Hey oIDE.', d.request && 'Create a design for this brief.'].filter(Boolean).join(' ');
+    const lastState = (events: VoiceEvent[]) => events.filter((e) => e.kind === 'state').at(-1)?.state;
+    const settle = () => new Promise((r) => setTimeout(r, 20));
+
+    /** Wake session open, "Hey oIDE" said and matched while it is still being said, then its pause. */
+    async function sayHeyOide(service: VoiceInService, events: VoiceEvent[]) {
+      const { sessionId } = await service.open('wake');
+      await stream(service, sessionId, quiet(500));
+      await stream(service, sessionId, heyOide);
+      await stream(service, sessionId, quiet(300));
+      // Matched before the pause (900 ms) has passed.
+      expect(lastState(events)).toBe('listening');
+      await stream(service, sessionId, quiet(1000));
+      await settle();
+      return sessionId;
+    }
+
+    function cloud(deps: VoiceInDeps) {
+      const streamed: Float32Array[] = [];
+      const realtime = {
+        provider: () => 'openai-realtime' as const,
+        open: vi.fn((_id: string, _link: RealtimeLink, initial?: Float32Array[]) => void streamed.push(...(initial ?? []))),
+        ask: vi.fn(),
+        audio: vi.fn((_id: string, samples: Float32Array) => void streamed.push(samples)),
+        close: vi.fn((_id: string, _cancel: boolean) => realtime.open.mock.calls.at(-1)![1].ended()),
+      };
+      deps.realtime = realtime;
+      return { realtime, sent: () => Float32Array.from(streamed.flatMap((c) => [...c])) };
+    }
+
+    it('the request that follows within 8 s is sent once, without the wake word', async () => {
+      const { service, events, send, track } = setup({ settings, transcriber: speaker(english) });
+      const sessionId = await sayHeyOide(service, events);
+      expect(lastState(events)).toBe('listening');
+      await stream(service, sessionId, quiet(WAKE_LISTEN_MS - 3000));
+      await stream(service, sessionId, request);
+      await vi.waitFor(() => expect(lastState(events)).toBe('spotting'));
+      expect(send.mock.calls).toEqual([['Create a design for this brief.']]);
+      expect(finals(events)).toEqual([{ kind: 'final', text: 'Create a design for this brief.', sent: true }]);
+      expect(track).toHaveBeenCalledTimes(1);
+    });
+
+    it('nothing said for 8 s: back to spotting, nothing sent', async () => {
+      const { service, events, send } = setup({ settings, transcriber: speaker(english) });
+      const sessionId = await sayHeyOide(service, events);
+      await stream(service, sessionId, quiet(WAKE_LISTEN_MS - 1000));
+      expect(lastState(events)).toBe('listening');
+      await stream(service, sessionId, quiet(1500));
+      expect(lastState(events)).toBe('spotting');
+      // What is said later has no wake word: dropped.
+      await stream(service, sessionId, request);
+      await settle();
+      expect(send).not.toHaveBeenCalled();
+    });
+
+    it('noise after it goes back to spotting: it cannot keep the session listening', async () => {
+      const { service, events, send } = setup({ settings, transcriber: speaker((d) => (d.wake ? 'Hey oIDE.' : '[coughs]')) });
+      const sessionId = await sayHeyOide(service, events);
+      expect(lastState(events)).toBe('listening');
+      await stream(service, sessionId, request);
+      await vi.waitFor(() => expect(lastState(events)).toBe('spotting'));
+      expect(send).not.toHaveBeenCalled();
+    });
+
+    it('a request that starts while the wake word is still being transcribed is kept whole', async () => {
+      let release!: () => void;
+      const held = new Promise<void>((r) => (release = r));
+      const decodes: Decode[] = [];
+      // The first decode is the check that matches; the second is the one at the pause.
+      const { service, events, send, deps } = setup({ settings, transcriber: speaker(english, decodes, () => (decodes.length === 2 ? held : undefined)) });
+      const { realtime, sent } = cloud(deps);
+      const sessionId = await sayHeyOide(service, events);
+      expect(decodes).toHaveLength(2);
+      const half = VOICE_SAMPLE_RATE;
+      await stream(service, sessionId, request.subarray(0, half));
+      release();
+      await settle();
+      await stream(service, sessionId, request.subarray(half));
+      await vi.waitFor(() => expect(lastState(events)).toBe('spotting'));
+      const audio = sent();
+      expect(holds(audio, request.subarray(0, half))).toBe(true);
+      expect(holds(audio, request.subarray(half))).toBe(true);
+      expect(holds(audio, heyOide)).toBe(false);
+      expect(realtime.ask).not.toHaveBeenCalled();
+      expect(send).not.toHaveBeenCalled();
+    });
+
+    it('with a cloud voice: the request streams to the provider, and none of the audio of the wake word does', async () => {
+      const { service, events, send, deps } = setup({ settings, transcriber: speaker(english) });
+      const { realtime, sent } = cloud(deps);
+      const sessionId = await sayHeyOide(service, events);
+      expect(realtime.open).toHaveBeenCalledTimes(1);
+      await stream(service, sessionId, request);
+      await vi.waitFor(() => expect(realtime.close).toHaveBeenCalledWith(sessionId, false));
+      expect(holds(sent(), request)).toBe(true);
+      expect(holds(sent(), heyOide)).toBe(false);
+      expect(realtime.ask).not.toHaveBeenCalled();
+      expect(send).not.toHaveBeenCalled();
+      expect(lastState(events)).toBe('spotting');
+    });
+
+    // Whisper asked for Swedish may write the wake word in a way `matchWakeWord` does not know.
+    it.each(['Hey oIDE.', 'Hej Åjdi.'])('with another spoken language the request is decoded in it (the wake word reads "%s" there)', async (wakeInSwedish) => {
+      const decodes: Decode[] = [];
+      const swedish = (d: Decode) => (d.language !== 'sv' ? english(d) : d.wake ? wakeInSwedish : d.request ? 'Skapa en design.' : '');
+      const { service, events, send } = setup({ settings: { ...settings, sttLanguage: 'sv' }, transcriber: speaker(swedish, decodes) });
+      const sessionId = await sayHeyOide(service, events);
+      expect(send).not.toHaveBeenCalled();
+      await stream(service, sessionId, request);
+      await vi.waitFor(() => expect(lastState(events)).toBe('spotting'));
+      expect(send.mock.calls).toEqual([['Skapa en design.']]);
+      const ofRequest = decodes.filter((d) => d.request);
+      expect(ofRequest.length).toBeGreaterThan(0);
+      expect(new Set(ofRequest.map((d) => d.language))).toEqual(new Set(['sv']));
     });
   });
 

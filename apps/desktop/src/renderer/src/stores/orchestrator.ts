@@ -48,7 +48,7 @@ interface OrchestratorState {
   panel: OrchestratorPanelMode;
   /** Voice in and out (the voice cards set these): listening while push-to-talk is held, speaking while a reply plays. */
   voice: 'listening' | 'speaking' | null;
-  /** Microphone level 0..1 while listening (the live level ring). */
+  /** Level 0..1 the button's circle grows with: the microphone's while listening, the voice's own while speaking. */
   level: number;
   /** Approval countdowns that run (`confirm` until `confirm-ended`): the amber badge. The pill itself is ApprovalPill's. */
   confirms: string[];
@@ -167,7 +167,7 @@ export const useOrchestrator = create<OrchestratorState>()((set, get) => ({
     set({ panel: pinned ? 'pinned' : 'open' });
     trackOrchestratorPanel(pinned ? 'pin' : 'unpin');
   },
-  setVoice: (voice, level) => set({ voice, level: voice === 'listening' ? Math.max(0, Math.min(1, level ?? 0)) : 0 }),
+  setVoice: (voice, level) => set({ voice, level: voice ? Math.max(0, Math.min(1, level ?? 0)) : 0 }),
   setPushToTalk: (down) => {
     // Voice in (ADR 0060): the button's hold is a hold (no tap); the listening look follows the voice session.
     if (down) trackOrchestratorPanel('push-to-talk');

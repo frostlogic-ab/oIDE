@@ -6,7 +6,7 @@ import { isAbsolute, join } from 'node:path';
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { CallToolRequestSchema, ListResourcesRequestSchema, ListToolsRequestSchema, ReadResourceRequestSchema } from '@modelcontextprotocol/sdk/types.js';
-import { AGENT_START_LIMITS, AgentArtifactFileInput, answeredQuestionInput, ASK_USER_QUESTION_TOOL, cleanAgentTitle, ARTIFACT_FOLDER_LIMITS, ARTIFACT_LIMITS, ArtifactKind, ArtifactPath, boardForAgent, BoardOps, CARD_IMAGE_LIMITS, cardImageMime, cardImageProblem, cardImageRefs, EVIDENCE_LIMITS, isSafeArtifactPath, loopbackPageUrl, publicPageUrl, WEB_CAPTURE_LIMITS, normalizeVerdict, PEER_MESSAGE_LIMITS, PermissionAnswer, PROPOSE_CARD_LIMITS, ProposeCardInput, RESEARCH_HANDOFF_LIMITS, RESEARCH_HANDOFF_TOOL, ResearchDocType, ResearchHandoffTo, REVIEW_LIMITS, ReviewVerdictInput, TRIAGE_CARD_NOTE_MAX, TriageCardInput, OideCommandsInput, OideInvokeInput, ORCHESTRATOR_PROMPT_TOOLS, PROMPT_OUTCOME_LINES, PromptAnswerInput, SET_PRESENTATION_TOOL, SetPresentationInput, UI_OPEN_TARGETS, UI_OPEN_TOOL, UI_SCREENS, UI_SETTINGS_ANCHORS, UI_SETTINGS_SECTIONS, UiAutopilotTab, UiLineEdge, UiOpenInput, LINE_NODES, USAGE_RANGES, VIDEO_EXPORT_FINISH_TOOL, VIDEO_EXPORT_LIMITS, VideoExportFinish, type ArtifactMeta, type ArtifactUse, type CheckResult, type PermissionRequest, type PermissionResolvedReason, PROPOSED_TRIAGE_NO_VERDICT, SAY_MAX, SAY_TOOL, SayInput, OideGuideInput, ProjectStatusInput, PlansListInput, PlanUpdateInput } from '@oide/protocol';
+import { AGENT_START_LIMITS, AgentArtifactFileInput, answeredQuestionInput, ASK_USER_QUESTION_TOOL, cleanAgentTitle, ARTIFACT_FOLDER_LIMITS, ARTIFACT_LIMITS, ArtifactKind, ArtifactPath, boardForAgent, BoardOps, CARD_IMAGE_LIMITS, cardImageMime, cardImageProblem, cardImageRefs, EVIDENCE_LIMITS, isSafeArtifactPath, loopbackPageUrl, publicPageUrl, WEB_CAPTURE_LIMITS, normalizeVerdict, PEER_MESSAGE_LIMITS, PermissionAnswer, PROPOSE_CARD_LIMITS, ProposeCardInput, RESEARCH_HANDOFF_LIMITS, RESEARCH_HANDOFF_TOOL, ResearchDocType, ResearchHandoffTo, REVIEW_LIMITS, ReviewVerdictInput, TRIAGE_CARD_NOTE_MAX, TriageCardInput, OideCommandsInput, OideInvokeInput, ORCHESTRATOR_PROMPT_TOOLS, PROMPT_OUTCOME_LINES, PromptAnswerInput, CARDS_APPROVE_MAX, CARDS_APPROVE_TOOL, CardsApproveInput, SET_PRESENTATION_TOOL, SetPresentationInput, UI_OPEN_TARGETS, UI_OPEN_TOOL, UI_SCREENS, UI_SETTINGS_ANCHORS, UI_SETTINGS_SECTIONS, UiAutopilotTab, UiLineEdge, UiOpenInput, LINE_NODES, USAGE_RANGES, VIDEO_EXPORT_FINISH_TOOL, VIDEO_EXPORT_LIMITS, VideoExportFinish, type ArtifactMeta, type ArtifactUse, type CheckResult, type PermissionRequest, type PermissionResolvedReason, PROPOSED_TRIAGE_NO_VERDICT, SAY_MAX, SAY_TOOL, SayInput, OideGuideInput, ProjectStatusInput, PlansListInput, PlanUpdateInput } from '@oide/protocol';
 import { z } from 'zod';
 import { AGENT_SECRET_ENV, LAUNCHER_FILE, LAUNCHER_SOURCE, expandKnownPlaceholders, expandPlaceholders, placeholders } from './launcher.js';
 import { artifactChangedMessage, ArtifactWriteConflict } from './conflict.js';
@@ -577,6 +577,21 @@ const TOOLS = {
         answers: { type: 'object', additionalProperties: { type: 'string' }, description: 'Questions only: question text → answer.' },
       },
       required: ['requestId', 'decision'],
+    },
+  },
+  cards_approve: {
+    name: CARDS_APPROVE_TOOL,
+    description:
+      "Only for oIDE's orchestrator: approve board cards for work, for the person, when they asked you to (board_update moves a card but approves nothing). Read the cards with board_read first and pass the board version it returned: when a card's title, description, blockers or designs changed since, nothing is approved and readAgain names the cards to read again. A card outside the queue is moved into it; one already there is approved in place; a card in progress, in review or done is not approved. The person sees one countdown naming the cards, which they can cancel, and the call waits for it: say in one sentence what you are approving before you call. (No countdown runs while the person has Bypass all permissions on.) Refused in a turn the person did not start: ask them first. Answers { outcome, cards: [{ cardId, title, result: approved | already-approved | not-approved, reason, blockedBy }], readAgain, autopilot: on | off | paused, say }: tell the person when Autopilot will not start them.",
+    inputSchema: {
+      type: 'object',
+      properties: {
+        boardId: { type: 'string', description: 'The board artifact id.' },
+        cardIds: { type: 'array', items: { type: 'string' }, minItems: 1, maxItems: CARDS_APPROVE_MAX, description: `The cards to approve, 1 to ${CARDS_APPROVE_MAX}.` },
+        version: { type: 'integer', minimum: 1, description: 'The board version board_read returned when you read the cards.' },
+        asIs: { type: 'boolean', description: 'true: also approve a card triage sent back to the person, as it is. Only when the person said so.' },
+      },
+      required: ['boardId', 'cardIds', 'version'],
     },
   },
   say: {
@@ -1201,6 +1216,8 @@ export class OideMcpServer {
             ...(this.isOrchestrator(agent) ? [TOOLS.ui_open, ...(this.opts.orchestrator?.setPresentation ? [TOOLS.set_presentation] : [])] : []),
             // Voice approvals (ADR 0059): the orchestrator answers the other agents' prompts through a countdown.
             ...(this.promptsFor(agent) ? [TOOLS.prompts_list, TOOLS.prompt_answer] : []),
+            // Approving cards for the person (ADR 0037 amendment 2026-12-22): main checks the turn and runs the countdown.
+            ...(this.opts.orchestrator?.approveCards && this.isOrchestrator(agent) ? [TOOLS.cards_approve] : []),
             // Voice out (ADR 0061): the orchestrator speaks a short line mid-turn.
             ...(this.opts.orchestrator?.say && this.isOrchestrator(agent) ? [TOOLS.say] : []),
             // Desktop only (ADR 0041): web mode has no capture backend, so the tool is not offered.
@@ -1290,6 +1307,8 @@ export class OideMcpServer {
           case ORCHESTRATOR_PROMPT_TOOLS.list:
           case ORCHESTRATOR_PROMPT_TOOLS.answer:
             return await this.promptTool(agent, req.params.name, args, signal);
+          case CARDS_APPROVE_TOOL:
+            return await this.cardsApprove(agent, args, signal);
           case 'artifact_agent_start':
           case 'agent_send':
           case 'agent_read':
@@ -1846,6 +1865,15 @@ export class OideMcpServer {
     if (!r.success) return text(`Invalid input: ${r.error.issues.map((i) => `${i.path.join('.') || 'input'}: ${i.message}`).join('; ')}`, true);
     const { outcome } = await o.answerPrompt(this.ctx(agent), r.data, signal);
     return text(JSON.stringify({ outcome, say: PROMPT_OUTCOME_LINES[outcome] }));
+  }
+
+  /** `cards_approve`: orchestrator only; main checks the turn and the cards, runs the countdown and approves. */
+  private async cardsApprove(agent: AgentEntry, args: unknown, signal?: AbortSignal): Promise<ToolResult> {
+    const o = this.opts.orchestrator;
+    if (!o?.approveCards || !this.isOrchestrator(agent)) return text(`${CARDS_APPROVE_TOOL} is only for oIDE's orchestrator. Only a person approves cards: tell the user which ones wait.`, true);
+    const r = CardsApproveInput.safeParse(args);
+    if (!r.success) return text(`Invalid input: ${r.error.issues.map((i) => `${i.path.join('.') || 'input'}: ${i.message}`).join('; ')}`, true);
+    return text(JSON.stringify(await o.approveCards(this.ctx(agent), r.data, signal)));
   }
 
   /** `ui_open` (ADR 0059): checked here (orchestrator only, input parsed), then main checks the ids and the window. */

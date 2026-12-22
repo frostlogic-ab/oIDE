@@ -118,7 +118,10 @@ nothing in the file counts (SEC-26).
   cardId, seen }` (the Approve button; `seen` required) under the board's lock, refused unless the
   card is in the queue, and refused with `conflict` when the card no longer hashes to `seen`.
   `cardContentHash` is a dependency-free SHA-256 (`packages/protocol/src/sha256.ts`) shared by main
-  and the renderer. No MCP tool, extension API, import, raw save, restore or rescan writes one.
+  and the renderer. No extension API, import, raw save, restore or rescan writes one, and no MCP tool but one:
+  the orchestrator's `cards_approve`, for the person, in a turn they started, on cards that still read as it read
+  them, after the countdown, through these same two commands
+  ([Approving cards](orchestrator.md#approving-cards-cards_approve)). `board_update` approves nothing for any agent.
 - **The user's own edit** of an approved card that stays in the queue keeps the approval (the record
   takes the new hash); an agent's or a pull's edit voids it.
 - **Dropped** whenever the card leaves the queue column, whoever moved it (the user, an agent through

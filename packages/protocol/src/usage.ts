@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { AgentProvider, Id, TokenUsage } from './agent.js';
+import { DispatchWaitReason } from './autopilot.js';
 import { GateBatchEnd } from './gate-batch.js';
 import { LocalLandingHold } from './local-landing.js';
 
@@ -41,6 +42,7 @@ export type UsageStatsDay = z.infer<typeof UsageStatsDay>;
  *   it left the Wall that way.
  * - `card_started`: it was linked to a board card; `card_approved`: when a person approved that card
  *   (ADR 0037), recorded at link time with the approval's own time. Both carry the board and card ids.
+ *   When Autopilot started it, `card_approved` also has `dispatch` (`FlowDispatch`): why it waited until then.
  * - `checks_flaky`: a gate's checks run ended with checks that failed, then passed on the rerun;
  *   `value` is how many.
  * - `not_branch`: a round on check failures not caused by the branch: the gate found them failing on
@@ -102,6 +104,13 @@ export type FlowLanding = z.infer<typeof FlowLanding>;
 export function landingTotalMs(l: Pick<FlowLanding, 'ms'>): number {
   return LANDING_STATES.reduce((n, s) => n + (l.ms[s] ?? 0), 0);
 }
+
+/**
+ * Why a card waited from its approval until Autopilot started it, kept on its `card_approved` flow event: milliseconds
+ * per reason; a reason it never waited on is absent. Adds up to approval → start. Local only.
+ */
+export const FlowDispatch = z.object({ ms: z.partialRecord(DispatchWaitReason, Count) });
+export type FlowDispatch = z.infer<typeof FlowDispatch>;
 
 /** One gate batch, kept on its `gate_batch` flow event. Local only. */
 export const FlowGateBatch = z.object({

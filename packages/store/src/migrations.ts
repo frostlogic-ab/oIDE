@@ -512,4 +512,14 @@ CREATE INDEX flow_events_at ON flow_events(at);
 CREATE INDEX flow_events_board ON flow_events(board_id) WHERE board_id IS NOT NULL;
 `,
   },
+  {
+    version: 19,
+    name: 'flow events: why a card waited for dispatch',
+    // A `card_approved` event of a card Autopilot started keeps how long it waited on each reason from approval to
+    // start (`FlowDispatch` as JSON: reasons and milliseconds; no names or paths). NULL for cards started by hand and
+    // for older rows. Local, never sent.
+    up: `
+ALTER TABLE flow_events ADD COLUMN dispatch TEXT;
+`,
+  },
 ];

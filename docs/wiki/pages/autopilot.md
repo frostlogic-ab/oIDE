@@ -58,7 +58,7 @@ verdict from the board's **triage agent** before a builder starts on it. Triage 
 board's Agent panel (the artifact chat), like a [planning agent](kanban-boards.md#plan-with-an-agent): the
 person can watch it, read its reasoning and answer it.
 
-- **Launch** (`ArtifactAgentService.triage({ boardId, cardIds })`, `services/artifact-agent.ts`): the board's
+- **Launch** (`ArtifactAgentService.triage({ boardId, cardIds, accountId? })`, `services/artifact-agent.ts`): the board's
   artifact agent (`workIn: 'artifact-folder'`, `artifactId`, `boardTriage: true`), titled "Triage: <n> approved
   cards" (`boardTriageTitle`), on Claude Code with the project's model strategy and default mode capped at Auto
   (never Bypass). It starts through `AgentsService.spawn(spec, { artifactAgent: true, boardTriage: true })`, the
@@ -142,19 +142,34 @@ starts, as in ADR 0039).
   person's own edit (which keeps the verdict, ADR 0057) sends it to triage again: Autopilot keeps the card's
   content as it was when it first saw that verdict (`sentBack`, in memory) and triages it again once it differs.
 - **Plan limits**: a triage start or round uses the plan, so it keeps Pause, the account lines of
-  `services/governor.ts` for the triage agent's account (the project's default Claude Code account,
-  `deps.triage.account`: rate limit and its 2 minute margin, signed out, usage ceiling) and Autopilot's
-  [pace](#the-pace) on that account; it takes no Max running slot (artifact agents do not: ADR 0017 amendment), so
-  `no_slot` does not hold it. While an account line holds triage, the board's `triaging` hold names that line
-  instead. A new triage conversation counts as a start for the pace (a round to a live one does not), so a
-  builder start and a triage start on one account are paced apart.
+  `services/governor.ts` for the triage agent's account (rate limit and its 2 minute margin, signed out, usage
+  ceiling) and Autopilot's [pace](#the-pace) on that account; it takes no Max running slot (artifact agents do not:
+  ADR 0017 amendment), so `no_slot` does not hold it. A new triage conversation counts as a start for the pace (a
+  round to a live one does not), so a builder start and a triage start on one account are paced apart.
+- **Which account** (ADR 0057 amendment 2026-12-22): a new conversation starts on the account pool's pick, through the
+  same function as a builder's start (`chooseMember(pool, 'triage')`,
+  [Which account a start uses](#which-account-a-start-uses)), among the pool's **Claude Code members only**. With
+  `spawn_default`, no Claude Code member in the pool, or a project whose lead model is `custom:…`, it is the
+  project's default account (`deps.triage.account`). Round robin goes on from `lastPicked`, also when that is a Codex or
+  Antigravity member, and does not move it. **Start triage** on
+  proposed cards always uses the default account.
+- **A live conversation** stays on the account it started on (its spec), so a round checks that account. When an
+  account line holds it, Autopilot starts a new conversation on a member that is free, which is then the board's live
+  one (`busy` at the board's limit of live conversations). So does a conversation that hit the rate limit during its
+  turn, as oIDE never resumes one by itself: the new one gets its cards that still have no verdict, and main empties
+  the old one's round, so it changes nothing if a person resumes it. Autopilot waits instead for the pace (at most a
+  minute) and for a conversation otherwise on a turn.
+- **The hold it names**: the board's `triaging` hold names an account line only when every member triage may use
+  holds, with the pool's one reason and lowest usage (`poolSize` counts those members). When a member is only held by
+  the pace, it names none and tries again when the pace ends.
 - **Restarts**: verdicts live in the approval record, so a card triaged `ready` starts after a restart; the round in
   flight, the problem and the coalescing times are in memory.
 - **The goal**: a card triage edited and marked `ready` starts with its triaged title and body (`goalForCard` with
   `approvedOnly`), spending the approval it kept, with no new approval by the person.
 - **Status** (`AutopilotBoardStatus`): `untriaged`, `needsPerson`, `triageAgentId` (the live triage
   conversation), `triageProblem` and `triageRetryAt`. Telemetry: `autopilot_triage { outcome: started | round |
-  ready | needs_person | failed, cards }` (a count bucket; never card ids, titles or notes).
+  ready | needs_person | failed, cards, pick?, pool? }` (a count bucket; `pick` and `pool` with `started` only, as
+  `autopilot_start` has them; never card ids, titles, notes or which account).
 
 ### Triage of proposed cards
 
@@ -252,7 +267,7 @@ At most one start per evaluation, only when every line holds; otherwise each boa
 | Signed in | `signed_out` | the Claude Code account is not known to be signed out (an agent on it hit an auth error); opening its sign-in terminal clears that (`AccountsService.signInStarted`). Codex: not known to be signed out (`codex login status`, or an agent's auth error) |
 | Trust | `untrusted` | the board's project is open and trusted |
 | Something to start | `nothing_eligible` | an eligible card |
-| Triage | `triaging` | with `agents.autopilot.triage` on, approved cards wait for the board's triage agent's verdict and none is triaged `ready` yet ([How Autopilot drives triage](#how-autopilot-drives-triage)); while an account line holds the triage itself, the board names that line instead |
+| Triage | `triaging` | with `agents.autopilot.triage` on, approved cards wait for the board's triage agent's verdict and none is triaged `ready` yet ([How Autopilot drives triage](#how-autopilot-drives-triage)); while an account line holds every account triage may use, the board names that line instead |
 | Main passes | `main_failing` | the verification gate has not found one of the project's declared checks failing on main ([verification › Not caused by this branch](verification.md#not-caused-by-this-branch-the-base-comparison), `BaseChecksService.mainFailing`); a new agent would start from a broken base. Setting `agents.autopilot.holdWhileMainFails` (Settings › Agents › Autopilot › Hold starts while main fails a check, on by default). The board line says "Holding: main fails Test", the status bar "Autopilot · <project>: main fails Test" (Check main again in its popover), both with **Check main again** ("Checking main…" while it runs): fetch main, run the check on its tip now, end the hold when it passes. It clears once those checks pass on main's tip: a commit in the project folder, a fetch round, or the hold's own fetch of the default branch every 90 seconds (also with the background fetch off), where a fix merged on GitHub counts once `origin/main` has it. When oIDE could not run the check on the same tip twice, the tooltip says so and why (the machine, not the code). When the hold ends Autopilot evaluates at once (`onMainChanged` → `poke`). `main.log` has an info line when a hold starts and when it ends ([verification › What main fails](verification.md#not-caused-by-this-branch-the-base-comparison)). With [Fix main on its own](#fix-main-on-its-own), oIDE's fixer card starts despite this line (the only card that does), and the hold says "· fixing (agent)" |
 | Daily cap | `daily_cap` | fewer than `agents.autopilot.startsPerDay` (20) starts from this board today (local day) |
 | Rate limit | `rate_limited` | no `rateLimitedUntil` ahead for the account, nor less than 2 minutes after it (`AUTOPILOT_RATE_LIMIT_MARGIN_MS`), and no agent on it `rate-limited` |
@@ -280,7 +295,7 @@ Autopilot › Accounts Autopilot uses (one shared picker).
   `agyFound()` and `codexFound()`, which is false while Codex says it is signed out): members whose account was
   removed from `settings.accounts`, or whose CLI was not found, are dropped; with none left (or no pool, or
   `spawn_default`) it is Spawn's default member (`spawnDefaultMember`).
-- **Each evaluation** (`AutopilotService.chooseMember`) runs the governor's lines for every member
+- **Each evaluation** (`AutopilotService.chooseMember(pool, 'builder')`) runs the governor's lines for every member
   (`governor.check(poolMemberAccount(m), m.provider, now)`) plus Autopilot's pace on that member's account
   (`lastStart[account]`), then `chooseAccount` picks among the members that do not hold:
   **round robin** takes the first member after `lastPicked` (pool order, wrapping); **least usage** takes the
@@ -307,6 +322,8 @@ Autopilot › Accounts Autopilot uses (one shared picker).
   "Next: <card> · waiting for a free slot on any account Autopilot may use"; its tooltip adds "None of the 2
   CLIs and accounts Autopilot may use can start now". The first switch-on dialog lists the members and the
   pick when there is more than one.
+- **Triage** picks from the pool's Claude Code members with the same function, does not need a free slot and does not
+  move `lastPicked` ([How Autopilot drives triage](#how-autopilot-drives-triage) › Which account).
 - **Schedules** do not use the pool: each run starts on the CLI and account saved in its spec (Spawn's
   default when the schedule was made, [schedules › The governor](schedules.md#the-governor)). The pool is
   Autopilot's only.
@@ -786,9 +803,9 @@ jobs that produced no result are simply not reported as failures.
 
 ## Telemetry
 
-`autopilot_toggled { enabled }`, `autopilot_start { outcome: started | held, reason?, reordered?, pick?, pool? }` (`pick` and `pool` [1, 2, 3+]: how a start picks its account and from how many, [above](#which-account-a-start-uses), never which; a hold once
+`autopilot_toggled { enabled }`, `autopilot_start { outcome: started | held, reason?, reordered?, pick?, pool?, waited?, waited_most? }` (`waited` and `waited_most` on a start: how long the card waited since its approval, a bucket, and the reason that took the most of it, [below](#why-a-card-waited); `pick` and `pool` [1, 2, 3+]: how a start picks its account and from how many, [above](#which-account-a-start-uses), never which; a hold once
 per change of reason per board; `reordered` on a start: it passed over cards of the same priority that name
-files running work touches, [above](#cards-that-touch-different-files-first); `main_failing` among the reasons), `autopilot_main_hold { kind: started | ended | check_again, outcome? }` (a hold on main starting, ending and why, and each Check main again with its answer), `autopilot_budget_hit { kind: tokens | time }` (once per hit), `autopilot_triage { outcome: started | round | ready | needs_person | failed, cards }` ([How Autopilot drives triage](#how-autopilot-drives-triage); `cards` a count bucket), `main_fix { outcome: started | landed | failed | waiting_person, source: checks | ci | both }` ([Fix main on its own](#fix-main-on-its-own), once per step per fixer; `source`: what was red, a declared check, main's CI or both), `main_ci_watch { outcome: red | green }` (once per change, per
+files running work touches, [above](#cards-that-touch-different-files-first); `main_failing` among the reasons), `autopilot_main_hold { kind: started | ended | check_again, outcome? }` (a hold on main starting, ending and why, and each Check main again with its answer), `autopilot_budget_hit { kind: tokens | time }` (once per hit), `autopilot_triage { outcome: started | round | ready | needs_person | failed, cards, pick?, pool? }` ([How Autopilot drives triage](#how-autopilot-drives-triage); `cards` a count bucket), `main_fix { outcome: started | landed | failed | waiting_person, source: checks | ci | both }` ([Fix main on its own](#fix-main-on-its-own), once per step per fixer; `source`: what was red, a declared check, main's CI or both), `main_ci_watch { outcome: red | green }` (once per change, per
 workflow), setting keys `agents.autopilot.*`; from the renderer
 `autopilot_readiness_opened { from, ready }` and `autopilot_readiness_action { station }` (`accounts` for the
 Accounts station's Choose…); from main `pool_saved { pick, size }` when the account pool or its strategy is
@@ -801,6 +818,33 @@ Each start is reported through the `onStarted` dependency, with the card and the
 approved it (read during the evaluation, before the approval is spent). Core records it as the
 agent's `card_started` and `card_approved` flow events, so the Usage screen's lead time and the
 board header's line run from the approval ([screen-usage](screen-usage.md#flow)). Local only, never sent.
+
+### Why a card waited
+
+The same `card_approved` event says why the card waited until then: `dispatch` (`FlowDispatch`, `{ ms }`), milliseconds
+per `DispatchWaitReason`, which add up to approval → start. The total and every Usage › Flow number are unchanged. A
+card a person started by hand has none, nor has the [fixer of a failing main](#fix-main-on-its-own).
+
+The reasons are the [governor's](#the-governor-hard-rule-6) without `nothing_eligible`, plus `blocked`, `needs_person`,
+`off` and `closed`. One holds at a time, the first that applies (`dispatchWaitReason`):
+
+1. `blocked`: a card in Blocked by is not done, whatever triage says;
+2. `untrusted` or `paused`;
+3. no `ready` verdict yet: `needs_person`, or the account line that holds the triage itself (also while the board names
+   another hold), or `triaging`;
+4. the board's hold; `main_failing` while only main's fixer may start; `no_slot` when nothing holds and another card was
+   started first. An approved card whose own live agent keeps it from starting counts as `no_slot` too.
+
+`off` is Autopilot off for the board, from the switch or, for a card approved before the board was switched on, from
+its approval; it stays `off` while oIDE is closed. On other boards `closed` is the time from the last saved evaluation
+to the first one after a start, and any gap of more than 5 minutes between evaluations (the computer slept).
+
+The ledger is `DispatchWaits` (`services/dispatch-waits.ts`), kept in `ui_state` under `autopilot:waits`: the last
+evaluation's time and, per board and card, the approval's time, the reason now, since when, and the milliseconds before.
+Only dispatching evaluations touch it (a plain status read writes nothing), once each at their end, after triage; the
+switch and a deleted board write it too. A new approval starts a new entry. An entry goes when its card starts, leaves
+the queue or loses its approval, and with its board. A board that could not be read keeps its entries. On the first run
+with the ledger, a card that already waited on a board that was on counts from then: nobody recorded why it had waited.
 
 ## The line, end to end
 
@@ -920,7 +964,10 @@ each loop was taken, and the runs themselves with their steps.
 `apps/desktop/src/main/services/autopilot.test.ts` (fake clock and timers, fakes for the supervisor,
 accounts and store: eligibility, order, every governor line, reasons, the switch, restart, several
 boards taking turns, cards that touch different files first: a `src/y.ts` card before a second `src/x.ts`
-card, a P0 that overlaps before a P1 that does not, a running agent's changed files),
+card, a P0 that overlaps before a P1 that does not, a running agent's changed files; why a card waited: the waits
+handed to `onStarted`, no ledger from a status read, triage held by the usage ceiling),
+`apps/desktop/src/main/services/dispatch-waits.test.ts` (the ledger: times that add up, the order of the reasons, a
+restart, sleep, the board off and on, a new approval, one write per evaluation),
 `apps/desktop/src/main/services/autopilot-runs.test.ts` (past runs: a merge after a checks and a review send-back
 whose stages add up to its lead time, a discard while it needed the person, an open run cut at now, rounds from
 before `sent_back` under `unknown`, retries, starters, the project filter, 200 runs and `more`, an archived agent's

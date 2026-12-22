@@ -195,6 +195,10 @@ describe('the orchestrator’s everyday oIDE tools', () => {
     for (const t of EVERYDAY) expect(ordinary).not.toContain(t);
   });
 
+  it('cards_approve is answered without a prompt, like prompt_answer: oIDE asks the person through its countdown', () => {
+    expect(buildCodexLaunch(orch(), ctx()).codex.autoAllow).toEqual(expect.arrayContaining(['mcp__oide__prompt_answer', 'mcp__oide__cards_approve']));
+  });
+
   it('a deny rule reaches the driver, which checks it first, and an ask rule keeps the tool asking', () => {
     const plan = buildCodexLaunch(orch(), { ...ctx(), projectRules: { allow: [], ask: ['mcp__oide__agent_send'], deny: ['mcp__oide__ui_open'] } });
     expect(plan.codex.denyRules).toContain('mcp__oide__ui_open');

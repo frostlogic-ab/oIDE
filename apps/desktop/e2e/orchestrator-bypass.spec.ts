@@ -102,18 +102,7 @@ test('with the switch on, a settings change goes ahead with no countdown and no 
   await expect(countdown).toBeEnabled();
   await expect(countdown).toHaveValue('9');
   expect((await settings()).orchestrator).toMatchObject({ bypassApprovals: false, confirmSeconds: 9 });
-  // Its CLI starts again for the change; a request sent before it is back can stay held until the next one (a card of its own).
-  const { agentId } = (await invoke('orchestrator.status')) as { agentId: string };
-  await expect
-    .poll(
-      async () => {
-        const events = (await invoke('agents.events', { agentId })) as Array<{ type: string; mode?: string; status?: string }>;
-        const changed = events.findLastIndex((e) => e.type === 'mode-changed');
-        return events[changed]?.mode === 'auto' && events.slice(changed).some((e) => e.type === 'status' && e.status === 'has-question');
-      },
-      { timeout: 30_000 },
-    )
-    .toBe(true);
+  // Asked at once, while its CLI still starts again for the change: the request waits for the new process.
   await ask('#C4A7E7');
   const pill = page.getByRole('group', { name: /^Confirm: / });
   await expect(pill).toBeVisible({ timeout: 60_000 });

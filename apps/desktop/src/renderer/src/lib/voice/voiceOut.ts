@@ -1,11 +1,13 @@
 import { create } from 'zustand';
 import { ESC_TWICE_MS, pcm16ToFloat, type OideBridge, type VoiceOutEvent, type VoiceOutModelStatus } from '@oide/protocol';
+import { SpeechLevelReporter } from './speechLevel';
 
 /**
  * Voice out, the window's side (ADR 0061, wiki voice-out.md). Main synthesizes the orchestrator's lines with Kokoro
  * and sends each sentence's audio here (`voiceOut.event`, to the window the person used last); this plays them in
  * order with Web Audio, and tells main when a line has been heard (`voiceOut.played`).
  *
+ * - `end`: a line failed after its first sentence and gets no more audio; it is reported once what came has played.
  * - `stop` (barge-in, "stop", Esc twice, Stop) silences it at once and drops every queued sentence.
  * - `ack`: a voice request reached the orchestrator; a short two-note earcon says it was heard.
  * - Esc twice within `ESC_TWICE_MS` while the orchestrator works or speaks: silence now, and main interrupts the turn
@@ -98,6 +100,8 @@ export interface VoiceOutDeps {
   busy(): boolean;
   /** The speaking look of the orchestrator button. */
   setSpeaking?(speaking: boolean): void;
+  /** How loud it speaks right now (0..1), about every 50 ms while something plays, and 0 once it ends. */
+  setLevel?(level: number): void;
   now(): number;
 }
 
@@ -114,13 +118,18 @@ export class VoiceOutController {
   /** When the next sentence starts (the context's clock): sentences play back to back. */
   private playhead = 0;
   private lastEsc = 0;
+  private readonly level: SpeechLevelReporter;
 
-  constructor(private readonly d: VoiceOutDeps) {}
+  constructor(private readonly d: VoiceOutDeps) {
+    this.level = new SpeechLevelReporter(() => d.audio.currentTime, d.setLevel?.bind(d));
+  }
 
   handle(e: VoiceOutEvent): void {
     switch (e.kind) {
       case 'audio':
         return this.enqueue(e.id, e.pcm, e.sampleRate, e.last);
+      case 'end':
+        return this.endLine(e.id);
       case 'stop':
         return this.silence();
       case 'ack':
@@ -165,6 +174,7 @@ export class VoiceOutController {
     this.playing = [];
     this.playhead = 0;
     for (const p of was) p.handle.stop();
+    this.level.stop();
     if (was.length) this.setSpeaking(false);
   }
 
@@ -195,6 +205,18 @@ export class VoiceOutController {
     this.playhead = at + started.duration;
     this.playing.push(entry);
     if (this.playing.length === 1) this.setSpeaking(true);
+    this.level.add(samples, sampleRate, at);
+  }
+
+  /** No more audio for this line: its last queued sentence reports it, or this does when none is left. */
+  private endLine(id: string): void {
+    const queued = this.playing.findLast((p) => p.id === id);
+    if (queued) queued.last = true;
+    else this.reportPlayed(id);
+  }
+
+  private reportPlayed(id: string): void {
+    void this.d.bridge.invoke('voiceOut.played', { id }).catch(() => undefined);
   }
 
   private ended(entry: Playing): void {
@@ -202,9 +224,10 @@ export class VoiceOutController {
     // Already silenced: main dropped the line itself.
     if (i < 0) return;
     this.playing.splice(i, 1);
-    if (entry.last) void this.d.bridge.invoke('voiceOut.played', { id: entry.id }).catch(() => undefined);
+    if (entry.last) this.reportPlayed(entry.id);
     if (!this.playing.length) {
       this.playhead = 0;
+      this.level.stop();
       this.setSpeaking(false);
     }
   }

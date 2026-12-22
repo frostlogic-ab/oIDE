@@ -314,6 +314,14 @@ export class OrchestratorService {
   }
 
   /**
+   * True while the running turn was started by the person's words: false in a turn one of oIDE's notices or a
+   * subagent's report woke, and in its hello. `cards_approve` approves only in the person's own turn.
+   */
+  turnFromPerson(): boolean {
+    return this.turn !== undefined;
+  }
+
+  /**
    * One of oIDE's notices (what happened, OrchestratorHeardService): mid-turn while a turn runs, held behind an open
    * prompt until it is answered (`supervisor.sendOrHold`); an idle orchestrator is woken with it as its next turn, so
    * it can tell the person unprompted (it takes no running slot). `off`: it is not running (off, starting, paused,
@@ -326,8 +334,11 @@ export class OrchestratorService {
     // The person's words that waited go first, as their own turn; the notice rides behind them.
     if (this.pending.length) return this.d.supervisor.sendOrHold(a.id, msg);
     const over = this.turnOver;
+    const turn = this.turn;
     // Before the send: the status it publishes on the way must read as a turn under way.
     this.turnOver = false;
+    // This turn is the notice's: a turn of the person's that ended without a result (paused in Focus) is not it.
+    this.turn = undefined;
     try {
       this.d.supervisor.send(a.id, msg);
       this.lastReply = '';
@@ -337,6 +348,7 @@ export class OrchestratorService {
       return 'woke';
     } catch (err) {
       this.turnOver = over;
+      this.turn = turn;
       this.d.log?.('orchestrator notice failed', (err as Error).message);
       return 'off';
     }

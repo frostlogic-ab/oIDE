@@ -1,10 +1,10 @@
 import { z } from 'zod';
 import { AgentProvider } from '../../agent.js';
-import { AUTOPILOT_HOLD_REASONS } from '../../autopilot.js';
+import { AUTOPILOT_HOLD_REASONS, DispatchWaitReason } from '../../autopilot.js';
 import { LINE_NODES, LINE_SETTING_KEYS, LINE_SETTING_PARTS } from '../../autopilot-line.js';
 import { AUTOPILOT_PICKS, AUTOPILOT_POOL_BUCKETS } from '../../autopilot-pool.js';
 import { LINE_RUN_OUTCOMES } from '../../autopilot-runs.js';
-import { CountBucket } from '../buckets.js';
+import { CountBucket, DurationBucket } from '../buckets.js';
 import { AgentMessageRefusal } from '../values.js';
 import { def } from '../define.js';
 
@@ -24,20 +24,28 @@ export const AUTOPILOT_EVENTS = {
   autopilot_start: def({
     from: 'main',
     question:
-      'Does Autopilot (ADR 0039) start agents for approved cards, and when it holds back, which line of the governor holds it (a full slot, a rate limit, the usage ceiling, the daily cap, the review limit, Pause, nothing approved)? A hold is sent once per change of reason per board. How often does a start pass over cards of the same priority that name files running work touches (`reordered`, started only)? Do people let Autopilot pick from a pool of CLIs and accounts (`pick`), how big is it (`pool`: 1, 2, 3+), and how often does the whole pool hold? Never which accounts.',
+      'Does Autopilot (ADR 0039) start agents for approved cards, and when it holds back, which line of the governor holds it (a full slot, a rate limit, the usage ceiling, the daily cap, the review limit, Pause, nothing approved)? A hold is sent once per change of reason per board. How often does a start pass over cards of the same priority that name files running work touches (`reordered`, started only)? Do people let Autopilot pick from a pool of CLIs and accounts (`pick`), how big is it (`pool`: 1, 2, 3+), and how often does the whole pool hold? How long did a started card wait since its approval (`waited`), and on what for most of that time (`waited_most`: a hold, a blocker, triage sending it back, Autopilot off, oIDE closed)? Never which accounts or cards.',
     props: z.object({
       outcome: z.enum(['started', 'held']),
       reason: z.enum(AUTOPILOT_HOLD_REASONS).optional(),
       reordered: z.boolean().optional(),
       pick: z.enum(AUTOPILOT_PICKS).optional(),
       pool: z.enum(AUTOPILOT_POOL_BUCKETS).optional(),
+      /** Started only: approval → start, and the reason that took the most of it (unset for a card that did not wait). */
+      waited: DurationBucket.optional(),
+      waited_most: DispatchWaitReason.optional(),
     }),
   }),
   autopilot_triage: def({
     from: 'main',
     question:
-      'Autopilot triage before dispatch (ADR 0057, autopilot.md › Triage before dispatch): how often does Autopilot start a triage conversation for approved cards or send a live one the next round, how many cards does triage find ready or send back to the person (needs_person), and how often does a triage start or round fail (busy, an error, no verdict) and wait to be tried again? Sent per start, round, round outcome and failure; never card ids, titles or notes.',
-    props: z.object({ outcome: z.enum(['started', 'round', 'ready', 'needs_person', 'failed']), cards: CountBucket }),
+      'Autopilot triage before dispatch (ADR 0057, autopilot.md › Triage before dispatch): how often does Autopilot start a triage conversation for approved cards or send a live one the next round, how many cards does triage find ready or send back to the person (needs_person), and how often does a triage start or round fail (busy, an error, no verdict) and wait to be tried again? Does a triage conversation start with a pool of accounts to pick from (`pick`, `pool`: 1, 2, 3+; started only, as `autopilot_start` has them)? Sent per start, round, round outcome and failure; never card ids, titles, notes or which account.',
+    props: z.object({
+      outcome: z.enum(['started', 'round', 'ready', 'needs_person', 'failed']),
+      cards: CountBucket,
+      pick: z.enum(AUTOPILOT_PICKS).optional(),
+      pool: z.enum(AUTOPILOT_POOL_BUCKETS).optional(),
+    }),
   }),
   autopilot_main_hold: def({
     from: 'main',

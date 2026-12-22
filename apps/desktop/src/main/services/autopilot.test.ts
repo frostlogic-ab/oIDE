@@ -12,10 +12,12 @@ import {
   type AgentSummary,
   type ArtifactMeta,
   type AutopilotStatus,
+  type FlowDispatch,
   type KanbanBoard,
   type PermissionMode,
 } from '@oide/protocol';
 import { AUTOPILOT_KV_KEY, AutopilotService, orderQueue, waitsForPerson, type AutopilotConfirmInfo, type AutopilotDeps, type AutopilotTimers } from './autopilot.js';
+import { DISPATCH_WAITS_KV_KEY } from './dispatch-waits.js';
 import type { GhWorkflowRun, RunJob } from '@oide/git';
 import { BaseChecksService, type BaseChecksGit, type MainFailing } from './base-checks.js';
 import type { MainCiFailure } from './main-ci.js';
@@ -94,6 +96,8 @@ function harness(o: Opts = {}) {
   /** The triage service (ArtifactAgentService): its calls, and what the next start answers. */
   const triage = {
     starts: [] as string[][],
+    /** The account key each start was given, in order. */
+    accounts: [] as string[],
     rounds: [] as Array<{ agentId: string; cardIds: string[] }>,
     /** Conversations on the board's proposed cards (a person's Start triage): main's round record says so. */
     proposed: new Set<string>(),
@@ -108,6 +112,10 @@ function harness(o: Opts = {}) {
   const spawned: AgentSpecInput[] = [];
   const events: Array<{ name: string; props: unknown }> = [];
   const started: Array<{ agentId: string; boardId: string; cardId: string; approvedAt: number | undefined }> = [];
+  /** card id → why it waited, as `onStarted` got it. */
+  const waited = new Map<string, FlowDispatch | undefined>();
+  /** card id → when the person approved it (default 1). */
+  const approvedAt = new Map<string, number>();
   const emitted: AutopilotStatus[] = [];
   const notices: string[] = [];
   const confirms: string[] = [];
@@ -145,7 +153,7 @@ function harness(o: Opts = {}) {
       for (const c of board.cards) {
         const h = approvals.get(c.id);
         const t = triageRecords.get(c.id);
-        if (h && c.column === queue) out[c.id] = { at: 1, state: h === cardContentHash(c) ? 'approved' : 'changed', ...(t ? { triage: { ...t } } : {}) };
+        if (h && c.column === queue) out[c.id] = { at: approvedAt.get(c.id) ?? 1, state: h === cardContentHash(c) ? 'approved' : 'changed', ...(t ? { triage: { ...t } } : {}) };
       }
       return out;
     },
@@ -185,13 +193,16 @@ function harness(o: Opts = {}) {
     },
     triage: {
       account: async () => 'acc-second',
-      start: async (boardId, cardIds) => {
+      start: async (boardId, cardIds, account) => {
         triage.attempts++;
         if (triage.fails) throw new Error('The CLI could not start.');
         if (triage.busy) return { status: 'busy' };
         triage.starts.push([...cardIds]);
+        triage.accounts.push(account);
         const id = `triage-${triage.starts.length}`;
         live.push(summary(id, { status: 'running', title: 'Triage', artifactId: boardId, boardTriage: true, createdAt: clock.now }));
+        // As ArtifactAgentService.triage starts it: the default account is left out of the spec.
+        specs[id] = { workIn: 'artifact-folder', artifactId: boardId, boardTriage: true, ...(account !== 'default' ? { accountId: account } : {}) } as AgentSpec;
         return { status: 'started', agentId: id };
       },
       sendRound: async (agentId, cardIds) => {
@@ -210,7 +221,10 @@ function harness(o: Opts = {}) {
     emit: (s) => void emitted.push(s),
     notify: (_l, m) => void notices.push(m),
     track: (name, props) => void events.push({ name, props }),
-    onStarted: (agentId, boardId, cardId, approvedAt) => void started.push({ agentId, boardId, cardId, approvedAt }),
+    onStarted: (agentId, boardId, cardId, at, waits) => {
+      started.push({ agentId, boardId, cardId, approvedAt: at });
+      waited.set(cardId, waits);
+    },
     now: () => clock.now,
     timers,
   };
@@ -255,6 +269,8 @@ function harness(o: Opts = {}) {
       approvals.set(id, cardContentHash(board.cards.find((c) => c.id === id)!));
     },
     started,
+    waited,
+    approvedAt,
     live,
     specs,
     spawned,
@@ -342,7 +358,7 @@ describe('AutopilotService (ADR 0039)', () => {
     expect(h.board.columns.find((x) => x.id === c.column)!.name).toBe('In progress');
     expect(h.approvals.has(c.id)).toBe(false);
     expect(h.events).toContainEqual({ name: 'autopilot_toggled', props: { enabled: true } });
-    expect(h.events).toContainEqual({ name: 'autopilot_start', props: { outcome: 'started', reordered: false } });
+    expect(h.events).toContainEqual({ name: 'autopilot_start', props: { outcome: 'started', reordered: false, waited: '1h+', waited_most: 'off' } });
     // Flow (Usage › Flow): the card and the time the person approved it, reported once.
     expect(h.started).toEqual([{ agentId: 'agt-1', boardId: 'board-1', cardId: c.id, approvedAt: 1 }]);
   });
@@ -390,7 +406,7 @@ describe('AutopilotService (ADR 0039)', () => {
       expect(h.spawned.map((s) => s.title)).toEqual(['X one']);
       await next(h);
       expect(h.spawned.map((s) => s.title)).toEqual(['X one', 'Y']);
-      expect(h.events).toContainEqual({ name: 'autopilot_start', props: { outcome: 'started', reordered: true } });
+      expect(h.events).toContainEqual({ name: 'autopilot_start', props: { outcome: 'started', reordered: true, waited: '1h+', waited_most: 'off' } });
       // Every card left overlaps: the first in order starts, as before.
       await next(h);
       expect(h.spawned.map((s) => s.title)).toEqual(['X one', 'Y', 'X two']);
@@ -1906,7 +1922,7 @@ describe('AutopilotService: the account pool (autopilot.md › Which account a s
     ]);
     // The default account is named by no accountId, never by `default`.
     expect('accountId' in h.spawned[0]!).toBe(false);
-    expect(h.events).toContainEqual({ name: 'autopilot_start', props: { outcome: 'started', reordered: false, pick: 'round_robin', pool: '2' } });
+    expect(h.events).toContainEqual({ name: 'autopilot_start', props: { outcome: 'started', reordered: false, pick: 'round_robin', pool: '2', waited: '1h+', waited_most: 'off' } });
     // Nothing in telemetry names an account.
     expect(JSON.stringify(h.events)).not.toMatch(/acc-second|Second\b.*label|Default/);
   });
@@ -1996,7 +2012,7 @@ describe('AutopilotService: the account pool (autopilot.md › Which account a s
     g.usage[0]!.windows = [window(0.6)];
     await ready(g, 'First');
     expect(g.spawned.map((s) => s.accountId)).toEqual([undefined]);
-    expect(g.events).toContainEqual({ name: 'autopilot_start', props: { outcome: 'started', reordered: false, pick: 'least_usage', pool: '2' } });
+    expect(g.events).toContainEqual({ name: 'autopilot_start', props: { outcome: 'started', reordered: false, pick: 'least_usage', pool: '2', waited: '1h+', waited_most: 'off' } });
   });
 
   it('a rate-limited member is skipped while another starts', async () => {
@@ -2057,7 +2073,7 @@ describe('AutopilotService: the account pool (autopilot.md › Which account a s
     expect(h.spawned[0]).toMatchObject({ provider: 'codex', mode: 'default', strategy: { kind: 'single', lead: { model: 'gpt-5' } } });
     expect('accountId' in h.spawned[0]!).toBe(false);
     expect(asked.every((p) => p === 'codex')).toBe(true);
-    expect(h.events).toContainEqual({ name: 'autopilot_start', props: { outcome: 'started', reordered: false, pick: 'round_robin', pool: '1' } });
+    expect(h.events).toContainEqual({ name: 'autopilot_start', props: { outcome: 'started', reordered: false, pick: 'round_robin', pool: '1', waited: '1h+', waited_most: 'off' } });
   });
 
   it('names the account the next start would use; Spawn default names none', async () => {
@@ -2346,5 +2362,325 @@ describe('Autopilot triage before dispatch (ADR 0057, autopilot.md › Triage be
     expect(h.triage.rounds).toEqual([{ agentId: 'triage-1', cardIds: [h.cardOf('Second')] }]);
     expect(h.triage.starts).toHaveLength(1);
     svc.dispose();
+  });
+
+  describe('on the account pool (ADR 0057 amendment 2026-12-22)', () => {
+    const A = { provider: 'claude' as const, account: 'default' };
+    const B = { provider: 'claude' as const, account: 'acc-second' };
+    const CODEX = { provider: 'codex' as const };
+    const window = (utilization: number) => ({ window: 'five_hour', status: 'allowed', utilization, resetsAt: T0 + 3_600_000, seenAt: T0 }) as AccountUsage['windows'][number];
+    /** A board with one card, its pool, and each account's usage. The project's default account is acc-second. */
+    const pooled = (o: { pick?: 'round_robin' | 'least_usage' | 'spawn_default'; pool?: Array<typeof A | typeof CODEX>; a?: number; b?: number; opts?: Opts } = {}) => {
+      const h = harness({ triage: true, titles: ['First'], ...o.opts });
+      Object.assign(h.settings.agents.autopilot, { pick: o.pick ?? 'round_robin', pool: o.pool ?? [B, A] });
+      h.deps.codexFound = () => true;
+      h.usage[0]!.windows = o.b === undefined ? [] : [window(o.b)];
+      h.usage.push({ accountId: 'default', label: 'Default', signedIn: 'yes', windows: o.a === undefined ? [] : [window(o.a)], tokensToday: 0 });
+      return h;
+    };
+    const lastPicked = (h: H) => (h.kvStore.get(AUTOPILOT_KV_KEY) as { lastPicked?: string } | undefined)?.lastPicked;
+
+    it('starts on the second account when the default one is at the usage ceiling', async () => {
+      const h = pooled({ b: 0.85, a: 0.1 });
+      await ready(h, 'First');
+      await settle(h);
+      expect(h.triage.accounts).toEqual(['default']);
+      expect((await h.status()).holding).toBe('triaging');
+      // The pick and the pool's size, never which account.
+      expect(h.events).toContainEqual({ name: 'autopilot_triage', props: { outcome: 'started', cards: '1', pick: 'round_robin', pool: '2' } });
+      expect(JSON.stringify(h.events)).not.toMatch(/acc-second|default/);
+    });
+
+    it.each([
+      ['rate-limited', (h: H) => void h.limits.set('acc-second', T0 + 60 * 60_000)],
+      ['signed out', (h: H) => void (h.usage[0]!.signedIn = 'no')],
+    ])('skips an account that is %s', async (_name, hold) => {
+      const h = pooled();
+      hold(h);
+      await ready(h, 'First');
+      await settle(h);
+      expect(h.triage.accounts).toEqual(['default']);
+    });
+
+    it('holds with usage_ceiling and the lower usage when both are at the ceiling', async () => {
+      const h = pooled({ b: 0.95, a: 0.85 });
+      await ready(h, 'First');
+      await settle(h);
+      expect(h.triage.attempts).toBe(0);
+      expect(await h.status()).toMatchObject({ holding: 'usage_ceiling', usage: 0.85, poolSize: 2 });
+    });
+
+    it('least usage picks the least used account', async () => {
+      for (const [a, b, want] of [[0.2, 0.5, 'default'], [0.5, 0.2, 'acc-second']] as const) {
+        const h = pooled({ pick: 'least_usage', a, b });
+        await ready(h, 'First');
+        await settle(h);
+        expect(h.triage.accounts).toEqual([want]);
+      }
+    });
+
+    it('never triages on Codex: a held Claude Code member holds triage, and Codex alone leaves the default account', async () => {
+      const h = pooled({ pool: [CODEX, A], a: 0.9 });
+      await ready(h, 'First');
+      await settle(h);
+      expect(h.triage.attempts).toBe(0);
+      const s = h.emitted.at(-1)!.boards[0]!;
+      expect(s).toMatchObject({ holding: 'usage_ceiling', usage: 0.9 });
+      // Codex is free: the hold is not said of the whole pool.
+      expect(s.poolSize).toBeUndefined();
+      h.usage[1]!.windows = [];
+      await settle(h);
+      expect(h.triage.accounts).toEqual(['default']);
+
+      const only = pooled({ pool: [CODEX] });
+      await ready(only, 'First');
+      await settle(only);
+      expect(only.triage.accounts).toEqual(['acc-second']);
+    });
+
+    it("keeps the default account with spawn_default, and with a custom: lead model", async () => {
+      const h = pooled({ pick: 'spawn_default', pool: [A, B] });
+      await ready(h, 'First');
+      await settle(h);
+      expect(h.triage.accounts).toEqual(['acc-second']);
+
+      const custom = pooled({ pool: [B, A] });
+      custom.deps.defaults = async () => ({ mode: 'acceptEdits', strategy: { kind: 'single', lead: { model: 'custom:local1' } } });
+      custom.deps.triage!.account = async () => 'default';
+      await ready(custom, 'First');
+      await settle(custom);
+      expect(custom.triage.accounts).toEqual(['default']);
+    });
+
+    it('starts with every running slot taken', async () => {
+      const h = pooled({ opts: { maxRunning: 1 } });
+      h.live.push(summary('busy'));
+      await ready(h, 'First');
+      await settle(h);
+      expect(h.triage.accounts).toEqual(['acc-second']);
+    });
+
+    it('with only the pace on every account it names no account line, and starts when the pace ends', async () => {
+      const h = pooled();
+      h.kvStore.set(AUTOPILOT_KV_KEY, { boards: ['board-1'], confirmed: ['board-1'], lastStart: { default: T0 + 20_000, 'acc-second': T0 + 10_000 } });
+      const svc = new AutopilotService(h.deps);
+      h.approve(h.cardOf('First'));
+      await svc.evaluate();
+      h.clock.now += 30_000;
+      await svc.evaluate();
+      expect(h.triage.attempts).toBe(0);
+      expect(h.emitted.at(-1)!.boards[0]!.holding).toBe('triaging');
+      h.clock.now = T0 + 71_000;
+      await svc.evaluate();
+      expect(h.triage.accounts).toEqual(['acc-second']);
+      svc.dispose();
+    });
+
+    it('a live conversation whose account holds leads to a new one on the free account; a free one gets the round', async () => {
+      const h = pooled({ opts: { titles: ['First', 'Second', 'Third'] } });
+      await ready(h, 'First');
+      await settle(h);
+      expect(h.triage.accounts).toEqual(['acc-second']);
+      await turn(h, [['First', 'needs_person']]);
+      h.clock.now += 61_000;
+      h.usage[0]!.windows = [window(0.9)];
+      h.approve(h.cardOf('Second'));
+      await h.svc.evaluate();
+      await settle(h);
+      expect(h.triage.rounds).toEqual([]);
+      expect(h.triage.accounts).toEqual(['acc-second', 'default']);
+      expect((await h.status()).triageAgentId).toBe('triage-2');
+      // The next round goes to the newest conversation, checked on its own account (the project's default still holds).
+      await turn(h, [['Second', 'needs_person']], 'ready-for-review', 'triage-2');
+      h.clock.now += 61_000;
+      h.approve(h.cardOf('Third'));
+      await h.svc.evaluate();
+      await settle(h);
+      expect(h.triage.rounds).toEqual([{ agentId: 'triage-2', cardIds: [h.cardOf('Third')] }]);
+      expect(h.triage.starts).toHaveLength(2);
+    });
+
+    it('a conversation that hits the rate limit mid-turn hands its round to a new one on the free account', async () => {
+      const h = pooled({ opts: { titles: ['First', 'Second', 'Third'] } });
+      await ready(h, 'First', 'Second');
+      await settle(h);
+      expect(h.triage.accounts).toEqual(['acc-second']);
+      await h.svc.evaluate();
+      h.verdict('First', 'needs_person');
+      agent(h).status = 'rate-limited';
+      h.clock.now += 5_000;
+      h.limits.set('acc-second', h.clock.now + 60 * 60_000);
+      h.approve(h.cardOf('Third'));
+      await h.svc.evaluate();
+      // The cards it left without a verdict, and the one approved since.
+      expect(h.triage.accounts).toEqual(['acc-second', 'default']);
+      expect(h.triage.starts.at(-1)).toEqual([h.cardOf('Second'), h.cardOf('Third')]);
+      expect(await h.status()).toMatchObject({ holding: 'triaging', triageAgentId: 'triage-2' });
+      expect(h.events).toContainEqual({ name: 'autopilot_triage', props: { outcome: 'needs_person', cards: '1' } });
+      expect(h.events).not.toContainEqual(expect.objectContaining({ props: expect.objectContaining({ outcome: 'failed' }) }));
+      // Once: the new conversation is on its turn.
+      await settle(h);
+      expect(h.triage.attempts).toBe(2);
+      expect(h.triage.rounds).toEqual([]);
+    });
+
+    it('a rate-limited conversation restored after a restart (no round in memory) also leads to a new one', async () => {
+      const h = pooled();
+      await ready(h, 'First');
+      await settle(h);
+      h.svc.dispose();
+      agent(h).status = 'rate-limited';
+      h.clock.now += 61_000;
+      const svc = new AutopilotService(h.deps);
+      await svc.evaluate();
+      h.clock.now += 30_000;
+      await svc.evaluate();
+      expect(h.triage.accounts).toEqual(['acc-second', 'default']);
+      svc.dispose();
+    });
+
+    it('a rate-limited conversation with no free account waits, and the board names the hold', async () => {
+      const h = pooled({ a: 0.9 });
+      await ready(h, 'First');
+      await settle(h);
+      agent(h).status = 'rate-limited';
+      h.clock.now += 61_000;
+      await h.svc.evaluate();
+      expect(h.triage.attempts).toBe(1);
+      expect(await h.status()).toMatchObject({ holding: 'rate_limited', poolSize: 2 });
+      // The person resumes it: its round goes on, and nothing else starts.
+      agent(h).status = 'running';
+      h.usage[1]!.windows = [];
+      await h.svc.evaluate();
+      expect(h.triage.attempts).toBe(1);
+      expect((await h.status()).holding).toBe('triaging');
+    });
+
+    it('round robin goes on after a Codex member the last builder start went to', async () => {
+      for (const [lastKey, want] of [['codex', 'acc-second'], ['claude:default', 'acc-second'], ['claude:acc-second', 'default']] as const) {
+        const h = pooled({ pool: [A, CODEX, B] });
+        h.kvStore.set(AUTOPILOT_KV_KEY, { boards: ['board-1'], confirmed: ['board-1'], lastPicked: lastKey });
+        const svc = new AutopilotService(h.deps);
+        h.approve(h.cardOf('First'));
+        await svc.evaluate();
+        h.clock.now += 30_000;
+        await svc.evaluate();
+        expect(h.triage.accounts, lastKey).toEqual([want]);
+        expect(lastPicked(h)).toBe(lastKey);
+        svc.dispose();
+      }
+    });
+
+    it('a triage start leaves the round-robin cursor as it was, and counts for the pace of its account', async () => {
+      const h = pooled({ pool: [A, B], opts: { titles: ['First', 'Second'] } });
+      await ready(h, 'First');
+      h.verdict('First', 'ready');
+      await h.svc.evaluate();
+      expect(h.spawned).toHaveLength(1);
+      expect(lastPicked(h)).toBe('claude:default');
+      h.approve(h.cardOf('Second'));
+      await h.svc.evaluate();
+      await settle(h);
+      expect(h.triage.accounts).toEqual(['acc-second']);
+      expect(lastPicked(h)).toBe('claude:default');
+      expect((h.kvStore.get(AUTOPILOT_KV_KEY) as { lastStart: Record<string, number> }).lastStart['acc-second']).toBe(h.clock.now);
+    });
+  });
+});
+
+describe('Why a card waited (autopilot.md › Why a card waited)', () => {
+  type H = ReturnType<typeof harness>;
+  const minutes = async (h: H, n: number) => {
+    for (let i = 0; i < n; i++) {
+      h.clock.now += 60_000;
+      await h.svc.evaluate();
+    }
+  };
+  const ledger = (h: H) => h.kvStore.get(DISPATCH_WAITS_KV_KEY) as { boards: Record<string, { cards: Record<string, { reason: string }> }> } | undefined;
+  const reasonOf = (h: H, title: string) => ledger(h)?.boards['board-1']?.cards[h.cardOf(title)]?.reason;
+
+  it('a started card hands its waits to onStarted, and telemetry gets how long and what took the most', async () => {
+    const h = harness({ titles: ['First'] });
+    h.approvedAt.set(h.cardOf('First'), h.clock.now);
+    h.clock.now += 2 * 60_000;
+    await h.svc.setPaused(true);
+    await ready(h, 'First');
+    expect(reasonOf(h, 'First')).toBe('paused');
+    await minutes(h, 4);
+    h.usage[0]!.signedIn = 'no';
+    await h.svc.setPaused(false);
+    expect(reasonOf(h, 'First')).toBe('signed_out');
+    await minutes(h, 1);
+    h.usage[0]!.signedIn = 'yes';
+    await h.svc.evaluate();
+    expect(h.waited.get(h.cardOf('First'))).toEqual({ ms: { off: 2 * 60_000, paused: 4 * 60_000, signed_out: 60_000 } });
+    expect(h.events).toContainEqual({ name: 'autopilot_start', props: { outcome: 'started', reordered: false, waited: '5-15m', waited_most: 'paused' } });
+    // Started: its entry is gone.
+    expect(ledger(h)!.boards['board-1']!.cards).toEqual({});
+  });
+
+  it('waits on no_slot when another card was started first, on blocked whatever triage says, and on off with the board', async () => {
+    const h = harness({ titles: ['First', 'Second', 'Third'] });
+    h.edit([{ op: 'update_card', cardId: h.cardOf('Third'), blockedBy: [h.cardOf('Second')] }]);
+    await ready(h, 'First', 'Second', 'Third');
+    expect(h.spawned).toHaveLength(1);
+    expect(reasonOf(h, 'First')).toBeUndefined();
+    expect(reasonOf(h, 'Second')).toBe('no_slot');
+    expect(reasonOf(h, 'Third')).toBe('blocked');
+    await h.svc.setEnabled('board-1', false);
+    expect(reasonOf(h, 'Second')).toBe('off');
+    expect(reasonOf(h, 'Third')).toBe('off');
+    h.svc.forget('board-1');
+    expect(ledger(h)!.boards).toEqual({});
+
+    const t = harness({ triage: true, titles: ['First', 'Second'] });
+    t.edit([{ op: 'update_card', cardId: t.cardOf('Second'), blockedBy: [t.cardOf('First')] }]);
+    await ready(t, 'First', 'Second');
+    expect(reasonOf(t, 'First')).toBe('triaging');
+    expect(reasonOf(t, 'Second')).toBe('blocked');
+    t.verdict('First', 'needs_person');
+    await t.svc.evaluate();
+    expect(reasonOf(t, 'First')).toBe('needs_person');
+  });
+
+  it('an entry goes when the card loses its approval, and when its start fails', async () => {
+    const h = harness({ titles: ['First', 'Second'], spawnFails: true });
+    await h.svc.setPaused(true);
+    await ready(h, 'First', 'Second');
+    expect(reasonOf(h, 'Second')).toBe('paused');
+    h.approvals.delete(h.cardOf('Second'));
+    await h.svc.evaluate();
+    expect(reasonOf(h, 'First')).toBe('paused');
+    expect(reasonOf(h, 'Second')).toBeUndefined();
+    await h.svc.setPaused(false);
+    expect(reasonOf(h, 'First')).toBeUndefined();
+    expect(h.waited.size).toBe(0);
+  });
+
+  it('status() before the first evaluation writes no ledger', async () => {
+    const h = harness();
+    h.approve(h.cardOf('First'));
+    h.kvStore.set(AUTOPILOT_KV_KEY, { boards: ['board-1'], confirmed: ['board-1'], paused: true, starts: {}, lastStart: {} });
+    const svc = new AutopilotService(h.deps);
+    await svc.status('board-1');
+    expect(ledger(h)).toBeUndefined();
+    await svc.evaluate();
+    expect(reasonOf(h, 'First')).toBe('paused');
+  });
+
+  it('an untriaged card whose triage is held by the usage ceiling waits on usage_ceiling, also when the board holds on something else', async () => {
+    const h = harness({ triage: true, titles: ['First'] });
+    h.usage[0]!.windows = [{ window: 'five_hour', status: 'allowed_warning', utilization: 0.9, seenAt: T0 }];
+    // The review limit is the board's own hold.
+    h.settings.agents.autopilot.reviewWip = 1;
+    h.live.push(summary('agt-waits', { status: 'has-question' }));
+    h.specs['agt-waits'] = { accountId: 'acc-second', autopilot: { boardId: 'board-1', cardId: 'c_other', cardTitle: 'Other' } } as unknown as AgentSpec;
+    await ready(h, 'First');
+    // New approvals coalesce for 30 s before a round is due.
+    expect(reasonOf(h, 'First')).toBe('triaging');
+    await minutes(h, 1);
+    expect(h.triage.attempts).toBe(0);
+    expect(reasonOf(h, 'First')).toBe('usage_ceiling');
+    expect((await h.status()).holding).toBe('review_wip');
   });
 });

@@ -29,7 +29,8 @@ import type { RealtimeLink } from './realtime/realtime-voice.js';
  * - `push` (the shortcut is held): one utterance until it is let go; pauses inside it do not end it.
  * - `toggle` (tapped): the utterance ends at a pause (or the next tap), then the session closes.
  * - `wake` (wake word on): the microphone stays open; each stretch of speech is checked for "Hey oIDE" and dropped
- *   unless it starts with it. After the wake word it listens until a pause, sends, and goes back to waiting.
+ *   unless it starts with it. After the wake word it listens until a pause, sends, and goes back to waiting. When the
+ *   wake word was all that was said before the pause, it listens up to `WAKE_LISTEN_MS` for the request.
  * - Language: an utterance is decoded in Settings › Orchestrator › Spoken language, one language from start to end; the
  *   wake word is always checked in English.
  * - `startOnPartial`: at the first short quiet, an utterance whose text reads as a complete request is sent at once,
@@ -134,6 +135,8 @@ class Session {
   done = false;
   /** The wake word opened this utterance: its text is stripped from the request. */
   woke = false;
+  /** The wake word was found in this utterance with nothing after it yet: at its pause it may be all that was said. */
+  bareWake = false;
   /** While spotting: a stretch of speech too long to start with the wake word; dropped until a pause. */
   ignore = false;
   /** New samples since the last partial decode. */
@@ -191,14 +194,18 @@ class Session {
     this.samples = n;
   }
 
-  nextUtterance(): void {
+  /** `keepLead`: the audio held now is the quiet just before the new utterance (its pre-roll), not the last one's. */
+  nextUtterance(keepLead = false): void {
     this.utt++;
-    this.chunks = [];
-    this.samples = 0;
+    if (!keepLead) {
+      this.chunks = [];
+      this.samples = 0;
+    }
     this.heard = false;
     this.language = undefined;
     this.done = false;
     this.ignore = false;
+    this.bareWake = false;
     this.sinceDecode = 0;
     this.earlyChecked = false;
   }
@@ -310,8 +317,11 @@ export class VoiceInService {
     if (s.cloud) return this.listenCloud(s, samples, started);
     if (s.done) {
       // The last utterance went out; the next starts with new speech (a held push, a wake session).
-      if (!started) return;
-      s.nextUtterance();
+      if (!started) {
+        s.append(samples);
+        return s.keepLast(ms(PREROLL_MS));
+      }
+      s.nextUtterance(true);
     }
     s.append(samples);
     if (started) {
@@ -379,41 +389,49 @@ export class VoiceInService {
       return this.failed(s, err);
     }
     if (s.closed || s.phase !== 'spotting' || (!ended && s.utt !== utt)) return;
-    const wake = matchWakeWord(text);
+    const wake = matchWakeWord(cleanTranscript(text));
     if (!wake.matched) return;
     this.d.speechStarted?.();
     s.phase = 'listening';
     s.woke = true;
+    if (ended && !wake.rest) return this.awaitRequest(s);
     const cloud = this.d.realtime?.provider();
-    if (cloud && ended && !wake.rest) {
-      // A bare "Hey oIDE": what the person says next streams to the cloud voice (none of the wake word's audio does).
-      s.listenSince = s.clock;
-      this.state(s, 'listening');
-      this.toCloud(s, cloud, []);
-      return;
-    }
     // The request is in this stretch: it is transcribed here, and with a cloud voice only its words after the wake
     // word go to the provider (`finish`).
     s.ask = cloud;
     this.mode(cloud ?? 'local');
     if (ended) {
-      // "Hey oIDE, …" in one breath, then a pause: that is the whole request. A bare "Hey oIDE": listen for it.
-      if (wake.rest) {
-        s.chunks = [audio];
-        s.samples = audio.length;
-        s.heard = true;
-        s.language = language;
-        // The check was in English: its text is the request only when that is what the person speaks.
-        return this.finish(s, false, language === 'en' ? text : undefined);
-      }
-      s.listenSince = s.clock;
-      this.state(s, 'listening');
-      return;
+      // "Hey oIDE, …" in one breath, then a pause: that is the whole request.
+      s.chunks = [audio];
+      s.samples = audio.length;
+      s.heard = true;
+      s.language = language;
+      // The check was in English: its text is the request only when that is what the person speaks.
+      return this.finish(s, false, language === 'en' ? text : undefined);
     }
-    // The wake word was heard while the person is still speaking: this stretch becomes the request.
+    // The wake word was heard before the pause: this stretch becomes the request, unless nothing follows (`finish`).
+    s.bareWake = !wake.rest;
     this.state(s, 'listening');
     // In another language the English text is not what was said: the next partial shows it.
     if (language === 'en') this.d.emit({ kind: 'partial', text: wake.rest });
+  }
+
+  /**
+   * A bare "Hey oIDE" and its pause are over: listen up to `WAKE_LISTEN_MS` for the request. The session is already in
+   * the utterance after the wake word, so what it holds is the request's audio only. With a cloud voice the request
+   * streams to the provider (none of the wake word's audio does).
+   */
+  private awaitRequest(s: Session): void {
+    s.listenSince = s.clock;
+    s.ask = undefined;
+    this.state(s, 'listening');
+    const cloud = this.d.realtime?.provider();
+    if (!cloud) return this.mode('local');
+    // The person may have started while the wake word was being transcribed.
+    const spoken = s.heard ? s.chunks : [];
+    s.chunks = [];
+    s.samples = 0;
+    this.toCloud(s, cloud, spoken);
   }
 
   /** A partial transcript; with `early`, send now when it reads as a complete request. */
@@ -445,6 +463,11 @@ export class VoiceInService {
     s.done = true;
     const audio = s.audio();
     const heard = s.heard;
+    const { utt, bareWake } = s;
+    const language = this.languageOf(s);
+    // From here the session holds only what comes after this utterance.
+    s.chunks = [];
+    s.samples = 0;
     const started = this.d.now?.() ?? Date.now();
     this.state(s, 'transcribing');
     if (s.waitingForModel && heard) {
@@ -455,8 +478,17 @@ export class VoiceInService {
     }
     let outcome: VoiceOutcome = 'empty';
     try {
-      const raw = text ?? (heard ? await this.decode(s, audio, false, this.languageOf(s)) : '');
-      const words = this.strip(s, raw);
+      const raw = text ?? (heard ? await this.decode(s, audio, false, language) : '');
+      let words = this.strip(s, raw);
+      if (s.woke && (await this.onlyWakeWord(s, raw, audio, bareWake && language !== 'en'))) {
+        if (!s.closing && !s.closed) {
+          // Speech that started during the decode is the request already; it may even have ended (its own `finish`).
+          if (s.utt === utt) s.nextUtterance(true);
+          if (!s.done) this.awaitRequest(s);
+          return;
+        }
+        words = '';
+      }
       if (words && s.ask && this.d.realtime) {
         // After the wake word with a cloud voice: the model gets the words, and answers or hands them on.
         const realtime = this.d.realtime;
@@ -477,9 +509,6 @@ export class VoiceInService {
     }
     const latency = latencyBucket((this.d.now?.() ?? Date.now()) - started);
     this.d.track?.({ trigger: s.trigger, outcome, early, latency });
-    // What was heard is gone now: the next utterance starts empty.
-    s.chunks = [];
-    s.samples = 0;
     if (s.closing || s.closed) return;
     if (s.trigger === 'toggle') this.drop(s, 'ended');
     else if (s.trigger === 'wake') this.backToSpotting(s);
@@ -492,6 +521,16 @@ export class VoiceInService {
     s.ask = undefined;
     s.nextUtterance();
     this.state(s, 'spotting');
+  }
+
+  /**
+   * The utterance was the wake word and nothing else. `inEnglish`: when `text` (in another spoken language) has no
+   * recognizable wake word, check the audio in English too, as every wake word check does.
+   */
+  private async onlyWakeWord(s: Session, text: string, audio: Float32Array, inEnglish: boolean): Promise<boolean> {
+    let wake = matchWakeWord(cleanTranscript(text));
+    if (!wake.matched && inEnglish) wake = matchWakeWord(cleanTranscript(await this.decode(s, audio, false, 'en')));
+    return wake.matched && !wake.rest;
   }
 
   /** The request without the wake word (a wake utterance), cleaned of Whisper's noise tags. */

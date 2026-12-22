@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { floatToPcm16, type VoiceOutEvent } from '@oide/protocol';
 import { VoiceOutController, escapeCounts, useVoiceOut, type AudioOut } from './voiceOut';
 
@@ -63,6 +63,27 @@ describe('VoiceOutController (the window plays what main says)', () => {
     t.sounds[2]!.end();
     expect(t.invoke).toHaveBeenCalledWith('voiceOut.played', { id: 's2' });
     expect(t.speaking).toEqual([true, false]);
+  });
+
+  it('a line that ends early (it failed) is reported when its last queued sentence has played', () => {
+    const t = setup();
+    t.c.handle(audioEvent('s1', 500, false));
+    t.c.handle(audioEvent('s1', 500, false));
+    t.c.handle({ kind: 'end', id: 's1' });
+    t.sounds[0]!.end();
+    expect(t.invoke).not.toHaveBeenCalled();
+    t.sounds[1]!.end();
+    expect(t.invoke.mock.calls).toEqual([['voiceOut.played', { id: 's1' }]]);
+    expect(useVoiceOut.getState().speaking).toBe(false);
+  });
+
+  it('a line that ends early after its sentences have played is reported at once', () => {
+    const t = setup();
+    t.c.handle(audioEvent('s1', 500, false));
+    t.sounds[0]!.end();
+    expect(t.invoke).not.toHaveBeenCalled();
+    t.c.handle({ kind: 'end', id: 's1' });
+    expect(t.invoke.mock.calls).toEqual([['voiceOut.played', { id: 's1' }]]);
   });
 
   it('stop (barge-in) silences it at once and drops every queued sentence', () => {
@@ -144,5 +165,64 @@ describe('VoiceOutController (the window plays what main says)', () => {
     t.at(400);
     expect(t.c.onEscape()).toBe('armed');
     expect(t.invoke).not.toHaveBeenCalled();
+  });
+});
+
+describe('VoiceOutController: the level of the voice', () => {
+  beforeEach(() => void vi.useFakeTimers());
+  afterEach(() => void vi.useRealTimers());
+
+  function levels() {
+    const a = fakeAudio();
+    const clock = a.audio as { currentTime: number };
+    const seen: number[] = [];
+    const c = new VoiceOutController({
+      bridge: { invoke: (async () => ({ ok: true })) as never, on: () => () => undefined },
+      audio: a.audio,
+      busy: () => false,
+      setLevel: (l) => seen.push(l),
+      now: () => 0,
+    });
+    /** Let `ms` pass on the timers and on the audio clock; returns the levels reported meanwhile. */
+    const run = (ms: number) => {
+      const from = seen.length;
+      for (let t = 0; t < ms; t += 10) {
+        clock.currentTime += 0.01;
+        vi.advanceTimersByTime(10);
+      }
+      return seen.slice(from);
+    };
+    return { c, sounds: a.sounds, seen, run };
+  }
+
+  it('reports it about every 50 ms while sentences play, then 0, and leaves no timer', () => {
+    const t = levels();
+    expect(vi.getTimerCount()).toBe(0);
+    t.c.handle(audioEvent('s1', 300, false));
+    t.c.handle(audioEvent('s1', 300, true));
+    expect(vi.getTimerCount()).toBe(1);
+    const during = t.run(500);
+    expect(during).toHaveLength(10);
+    expect(during.every((l) => l > 0 && l <= 1)).toBe(true);
+    t.sounds[0]!.end();
+    expect(vi.getTimerCount()).toBe(1);
+    t.sounds[1]!.end();
+    expect(t.seen.at(-1)).toBe(0);
+    expect(vi.getTimerCount()).toBe(0);
+    expect(t.run(200)).toEqual([]);
+  });
+
+  it('is 0 after a stop, with no timer, and starts again with the next line', () => {
+    const t = levels();
+    t.c.handle(audioEvent('s1', 1000, true));
+    expect(t.run(100).at(-1)).toBeGreaterThan(0);
+    t.c.handle({ kind: 'stop', reason: 'barge-in' });
+    expect(t.seen.at(-1)).toBe(0);
+    expect(vi.getTimerCount()).toBe(0);
+    expect(t.run(200)).toEqual([]);
+    t.c.handle(audioEvent('s2', 1000, true));
+    expect(t.run(100).at(-1)).toBeGreaterThan(0);
+    t.c.dispose();
+    expect(vi.getTimerCount()).toBe(0);
   });
 });

@@ -30,6 +30,20 @@ export const AUTOPILOT_HOLD_REASONS = ['no_slot', 'rate_limited', 'usage_ceiling
 export const AutopilotHoldReason = z.enum(AUTOPILOT_HOLD_REASONS);
 export type AutopilotHoldReason = z.infer<typeof AutopilotHoldReason>;
 
+/**
+ * Why one approved card waits for Autopilot to start it (autopilot.md › Why a card waited): a hold reason of its board, or
+ *
+ * - `blocked`: a card in Blocked by is not done;
+ * - `needs_person`: triage sent it back to the person (ADR 0057);
+ * - `off`: Autopilot is off for the board;
+ * - `closed`: oIDE was closed, or the computer asleep.
+ *
+ * `no_slot` is also a card that waits its turn: nothing holds, and another card was started first.
+ */
+export const DISPATCH_WAIT_REASONS = [...AUTOPILOT_HOLD_REASONS.filter((r) => r !== 'nothing_eligible'), 'blocked', 'needs_person', 'off', 'closed'] as const;
+export const DispatchWaitReason = z.enum(DISPATCH_WAIT_REASONS);
+export type DispatchWaitReason = z.infer<typeof DispatchWaitReason>;
+
 /** Margin after an account's rate-limit reset before Autopilot starts on it again (ms). */
 export const AUTOPILOT_RATE_LIMIT_MARGIN_MS = 2 * 60_000;
 /** At most one Autopilot start per account per this many ms (the pace: a start that fails is never retried in a tight loop). */
