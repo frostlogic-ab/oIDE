@@ -141,7 +141,7 @@ describe('cards_approve: approving', () => {
     expect(t.commands).not.toContain('artifacts.boardApply');
   });
 
-  it('several cards run one countdown whose line names them, cut to the pill', async () => {
+  it('several cards run one countdown whose line names them all, long titles cut to fit the pill', async () => {
     const t = await setup();
     const ids = [await t.add('A'), await t.add('B', 'Approved'), await t.add('C')];
     const run = t.svc.approve({ boardId: t.boardId, cardIds: [...ids, ids[0]!], version: t.version() });
@@ -153,8 +153,8 @@ describe('cards_approve: approving', () => {
     const long = [await t.add('x'.repeat(190)), await t.add('y'.repeat(190))];
     const second = t.svc.approve({ boardId: t.boardId, cardIds: long, version: t.version() });
     const { label } = await t.answer('cancel');
-    expect(label).toMatch(/^Approve 2 cards for work: "x+", "y+…$/);
-    expect(label).toHaveLength(CONFIRM_LABEL_MAX);
+    expect(label).toMatch(/^Approve 2 cards for work: "x+…", "y+…"$/);
+    expect(label.length).toBeLessThanOrEqual(CONFIRM_LABEL_MAX);
     await second;
   });
 
@@ -316,6 +316,16 @@ describe('cards_approve: which cards can be approved', () => {
     expect(await t.artifacts.boardTriageOf(t.boardId, cardId)).toBe('needs_person');
     expect(await t.svc.approve({ ...call, asIs: true })).toMatchObject({ outcome: 'approved' });
     expect(await t.artifacts.boardTriageOf(t.boardId, cardId)).toBe('ready');
+    // The pill says when it overrides triage.
+    const asked = await setup();
+    const sentBack = await asked.add('C', 'Approved');
+    const first = asked.svc.approve({ boardId: asked.boardId, cardIds: [sentBack], version: asked.version() });
+    await asked.answer('now');
+    await first;
+    await asked.artifacts.setBoardTriage(asked.boardId, sentBack, 'needs_person');
+    const second = asked.svc.approve({ boardId: asked.boardId, cardIds: [sentBack], version: asked.version(), asIs: true });
+    expect((await asked.answer('now')).label).toBe('Approve "C" for work as it is (triage sent it back)');
+    expect(await second).toMatchObject({ outcome: 'approved' });
     // asIs gives no verdict to a card triage has not looked at.
     const other = await t.add('B');
     await t.svc.approve({ boardId: t.boardId, cardIds: [other], version: t.version(), asIs: true });

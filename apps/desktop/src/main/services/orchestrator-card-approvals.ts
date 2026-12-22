@@ -108,7 +108,8 @@ export class OrchestratorCardApprovals {
     const named = ids.filter((id) => isToApprove(before.standing.get(id)));
     if (!named.length) return this.answer(boardId, before.board, ids, before.standing);
 
-    const result = await this.d.confirm(cardsConfirmLabel(named.map((id) => cardOf(before.board, id)!.title)), signal);
+    const sentBack = named.filter((id) => overrides(before.standing.get(id))).length;
+    const result = await this.d.confirm(cardsConfirmLabel(named.map((id) => cardOf(before.board, id)!.title), sentBack), signal);
     const ended: Exclude<ConfirmResult, 'allowed'> | undefined = result !== 'allowed' ? result : signal?.aborted ? 'aborted' : undefined;
     if (ended) {
       const { reason, say } = COUNTDOWN_LINES[ended];
@@ -122,6 +123,7 @@ export class OrchestratorCardApprovals {
     // The person saw only the cards the pill named: one that became approvable since waits for another call.
     for (const id of ids) {
       if (isToApprove(done.get(id)) && !named.includes(id)) done.set(id, { result: 'not-approved', reason: 'It moved while the countdown ran, so the person did not see it named. Call cards_approve again for it.' });
+      else if (overrides(done.get(id)) && !overrides(before.standing.get(id))) done.set(id, { result: 'not-approved', reason: 'Triage sent it back while the countdown ran. Ask the person, then call cards_approve again for it.' });
     }
     const readAgain = await this.write(boardId, now, seen!, done);
     return this.answer(boardId, (await this.d.readBoard(boardId).catch(() => now)).board, ids, done, readAgain);
@@ -271,6 +273,11 @@ function standingOf(
 
 function isToApprove(s: Standing | undefined): s is Extract<Standing, { approve: string }> {
   return !!s && 'approve' in s;
+}
+
+/** Approving it overrides triage, which sent it back to the person (`asIs`). */
+function overrides(s: Standing | undefined): boolean {
+  return isToApprove(s) && s.ready;
 }
 
 function cardOf(board: KanbanBoard, id: string): BoardCard | undefined {

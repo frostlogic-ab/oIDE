@@ -145,10 +145,21 @@ export const CardsApproveAnswer = z.object({
 });
 export type CardsApproveAnswer = z.infer<typeof CardsApproveAnswer>;
 
-/** The pill's line for `cards_approve`: `Approve "Fix login" for work`, `Approve 2 cards for work: "A", "B"`. */
-export function cardsConfirmLabel(titles: readonly string[]): string {
-  const quoted = titles.map((t) => `"${t.trim().replace(/\s+/g, ' ')}"`);
-  return clip(quoted.length === 1 ? `Approve ${quoted[0]} for work` : `Approve ${quoted.length} cards for work: ${quoted.join(', ')}`, CONFIRM_LABEL_MAX);
+/**
+ * The pill's line for `cards_approve`: `Approve "Fix login" for work`, `Approve 2 cards for work: "A", "B"`. When it is
+ * too long, the long titles are cut, never the list: the person sees every card named. `sentBack`: how many of them
+ * triage sent back to the person and this approves as they are; the line says so.
+ */
+export function cardsConfirmLabel(titles: readonly string[], sentBack = 0): string {
+  const clean = titles.map((t) => t.trim().replace(/\s+/g, ' '));
+  const line = (max: number) => {
+    const quoted = clean.map((t) => `"${clip(t, max)}"`);
+    if (quoted.length === 1) return `Approve ${quoted[0]} for work${sentBack ? ' as it is (triage sent it back)' : ''}`;
+    return `Approve ${quoted.length} cards for work${sentBack ? ` (${sentBack} sent back by triage)` : ''}: ${quoted.join(', ')}`;
+  };
+  let max = CONFIRM_LABEL_MAX;
+  while (max > 1 && line(max).length > CONFIRM_LABEL_MAX) max--;
+  return clip(line(max), CONFIRM_LABEL_MAX);
 }
 
 /** Longest pill line (the `confirm` event's `label`). */

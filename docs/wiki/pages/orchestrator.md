@@ -408,7 +408,7 @@ amendment 2026-12-22). Main's side is `OrchestratorCardApprovals` (`main/service
    and so is one triage sent back (`needs_person`) without `asIs: true`; with it the card gets the verdict `ready`
    ([ADR 0057](../../adr/0057-autopilot-triages-approved-cards-before-dispatch.md)). The others in the call go ahead.
 4. **One countdown** for the call: `Approve "Fix login" for work` or `Approve 3 cards for work: "A", "B", "C"`
-   (`cardsConfirmLabel`). [Bypass all permissions](#bypass-all-permissions) skips it. No countdown when nothing is left to approve.
+   (`cardsConfirmLabel`: long titles are cut so every card is named, and it says when `asIs` overrides triage). [Bypass all permissions](#bypass-all-permissions) skips it. No countdown when nothing is left to approve.
 5. **Then** everything is checked again, and the window's own commands write the approvals: `artifacts.boardApply`
    (`move_card` with `seen`) for cards outside the queue, `artifacts.boardApprove` for those in it. A card that became
    approvable while the countdown ran was not on the pill, so it waits for another call.
