@@ -5,10 +5,12 @@ import {
   waitsAfterAutoBlock,
   type AgentStatus,
   type AgentSummary,
+  type HeardAutopilot,
   type HeardEvent,
   type HeardEventsNotice,
   type UserMessage,
 } from '@oide/protocol';
+import type { AutopilotSwitches } from './autopilot.js';
 
 /**
  * What the orchestrator hears (ADR 0059, wiki orchestrator.md › What the orchestrator hears). The person is not
@@ -22,6 +24,7 @@ import {
  * - Settings › Orchestrator › Tell me when agents finish or need me (`announceEvents`) off: nothing is kept or sent.
  * - An orchestrator that is not running gets nothing sent; only the newest `HEARD_NOTICE_LIMITS.events` events are
  *   kept for it, and they go out once it runs again.
+ * - Each notice carries how Autopilot stands when it is sent, so the orchestrator never fills that in from memory.
  */
 
 /** Events this close together go out as one notice. */
@@ -56,6 +59,8 @@ export interface OrchestratorHeardDeps {
   /** Whether the verification gate holds this agent's "ready for review" back (`VerificationService.holdsReadyNotice`). */
   gateHolds(agentId: string): boolean;
   projectName?(projectId: string): string | undefined;
+  /** `AutopilotService.switches`: read when a notice is sent. */
+  autopilot?(): AutopilotSwitches | undefined;
   track?(props: { events: number; needs_you: boolean; delivery: 'now' | 'held' | 'woke' }): void;
   now?(): number;
 }
@@ -215,13 +220,25 @@ export class OrchestratorHeardService {
       return;
     }
     const events = this.queue.slice(-HEARD_NOTICE_LIMITS.events);
-    const msg: HeardEventsNotice = { kind: 'oide-notice', notice: 'event', events };
+    const msg: HeardEventsNotice = { kind: 'oide-notice', notice: 'event', events, ...this.autopilot() };
     const delivery = this.d.deliver(msg);
     // Not running: kept (the newest only) until it runs again (`orchestratorChanged`).
     if (delivery === 'off') return;
     this.queue = [];
     this.lastSent = this.now();
     this.d.track?.({ events: events.length, needs_you: events.some((e) => HEARD_NEEDS_YOU.has(e.kind)), delivery });
+  }
+
+  /** How Autopilot stands now; left out when it cannot be read (the notice goes out all the same). */
+  private autopilot(): { autopilot?: HeardAutopilot } {
+    try {
+      const s = this.d.autopilot?.();
+      if (!s) return {};
+      const boards = s.boards.slice(0, HEARD_NOTICE_LIMITS.boards).map(({ projectId, ...b }) => ({ ...b, ...this.project(projectId) }));
+      return { autopilot: { at: this.now(), paused: s.paused, boards, more: s.boards.length - boards.length } };
+    } catch {
+      return {};
+    }
   }
 
   private isBusy(): boolean {

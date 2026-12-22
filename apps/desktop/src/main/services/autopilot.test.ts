@@ -412,6 +412,44 @@ describe("The extensions Autopilot's builders may use (agents.autopilot.extensio
   });
 });
 
+describe('AutopilotService.switches', () => {
+  const on = { boardId: 'board-1', title: 'Backlog', projectId: 'p1' };
+
+  it('reports a board as on before the first evaluation, when current() lists none', () => {
+    const h = harness();
+    h.deps.kv.set(AUTOPILOT_KV_KEY, { boards: ['board-1'] });
+    const svc = new AutopilotService(h.deps);
+    expect(svc.current().boards).toEqual([]);
+    expect(svc.switches()).toEqual({ paused: false, boards: [on] });
+  });
+
+  it('reports setEnabled and setPaused at once, and the hold once it is known', async () => {
+    const h = harness();
+    expect(h.svc.switches()).toEqual({ paused: false, boards: [] });
+    await h.svc.setEnabled('board-1', true);
+    expect(h.svc.switches()).toEqual({ paused: false, boards: [{ ...on, hold: { reason: 'nothing_eligible' } }] });
+
+    // Each is read before the evaluation that follows the switch has ended.
+    const pausing = h.svc.setPaused(true);
+    expect(h.svc.switches().paused).toBe(true);
+    await pausing;
+    expect(h.svc.switches()).toEqual({ paused: true, boards: [on] });
+    const resuming = h.svc.setPaused(false);
+    expect(h.svc.switches()).toEqual({ paused: false, boards: [on] });
+    await resuming;
+
+    const off = h.svc.setEnabled('board-1', false);
+    expect(h.svc.switches()).toEqual({ paused: false, boards: [] });
+    await off;
+  });
+
+  it('names the check that fails on main', async () => {
+    const h = harness({ mainFailing: 'Test' });
+    await ready(h, 'First');
+    expect(h.svc.switches().boards[0]!.hold).toEqual({ reason: 'main_failing', mainFailing: 'Test' });
+  });
+});
+
 describe('AutopilotService (ADR 0039)', () => {
   it("gives the agent the card's linked designs as context chips and brief lines (kanban-boards.md › Designs)", async () => {
     const h = harness();

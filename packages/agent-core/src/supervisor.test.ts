@@ -1367,6 +1367,113 @@ describe('Supervisor with fake-claude and the oIDE MCP server', () => {
     }, 30_000);
   });
 
+  describe('a message sent after Stop, while the stopped launch is still unwinding', () => {
+    const words = { kind: 'text', text: 'hello after stop' } as const;
+    const settle = () => new Promise((r) => setTimeout(r, 500));
+
+    /** An agent whose first launch waits in the making of its worktree until `release()`. */
+    const blocked = async (opts: Partial<Parameters<typeof harness>[0]> = {}) => {
+      let release: () => void = () => {};
+      let creating = 0;
+      let starts = 0;
+      const h = await harness({
+        extraFlags: '--fake-scenario basic',
+        beforeCreate: async () => {
+          if (creating++ === 0) await new Promise<void>((r) => (release = r));
+        },
+        onLaunch: () => void starts++,
+        ...opts,
+      });
+      const [a] = await h.sup.spawn(spec());
+      const id = a!.id;
+      await waitFor(() => creating === 1, 5000, 'worktree being made');
+      return {
+        h,
+        id,
+        release: () => release(),
+        starts: () => starts,
+        sent: () => h.events.filter((e) => e.agentId === id && e.type === 'user-text' && e.text === words.text).length,
+      };
+    };
+
+    it('starts the agent again and is delivered, once', async () => {
+      const t = await blocked();
+      await t.h.sup.stop(t.id);
+      t.h.sup.send(t.id, words);
+      expect(t.h.get(t.id).status).toBe('stopped');
+      t.release();
+      await waitFor(() => t.sent() > 0, 10_000, 'the message went out');
+      await waitFor(() => t.h.events.some((e) => e.agentId === t.id && e.type === 'result'), 10_000, 'a turn ended');
+      await settle();
+      expect(t.sent()).toBe(1);
+      expect(t.starts()).toBe(1);
+    }, 30_000);
+
+    it('is delivered once when a restart is waiting too', async () => {
+      const t = await blocked();
+      await t.h.sup.restartWhenIdle(t.id, 'acceptEdits');
+      await t.h.sup.stop(t.id);
+      t.h.sup.send(t.id, words);
+      t.release();
+      await waitFor(() => t.sent() > 0, 10_000, 'the message went out');
+      await waitFor(() => t.h.events.some((e) => e.agentId === t.id && e.type === 'result'), 10_000, 'a turn ended');
+      await settle();
+      expect(t.sent()).toBe(1);
+      expect(t.starts()).toBe(1);
+      expect(t.h.get(t.id).mode).toBe('acceptEdits');
+    }, 30_000);
+
+    it('is dropped by a second Stop: the agent stays stopped', async () => {
+      const t = await blocked();
+      await t.h.sup.stop(t.id);
+      t.h.sup.send(t.id, words);
+      await t.h.sup.stop(t.id);
+      t.release();
+      await settle();
+      expect(t.h.get(t.id).status).toBe('stopped');
+      expect(t.sent()).toBe(0);
+      expect(t.starts()).toBe(0);
+    });
+
+    it.each([
+      ['a launch that was not stopped', false, 1],
+      ['the launch the message started after Stop', true, 2],
+    ])('%s fails: the agent ends in error and is not started again', async (_which, stopFirst, launches) => {
+      let setups = 0;
+      const t = await blocked({
+        runSetup: async () => {
+          setups++;
+          return { ok: false, output: 'pnpm install failed' };
+        },
+      });
+      if (stopFirst) await t.h.sup.stop(t.id);
+      t.h.sup.send(t.id, words);
+      t.release();
+      await status(t.h, t.id, 'error');
+      await settle();
+      expect(t.h.get(t.id).status).toBe('error');
+      expect(setups).toBe(launches);
+      expect(t.sent()).toBe(0);
+      expect(t.starts()).toBe(0);
+    });
+
+    it.each<[string, (h: Harness, id: string) => Promise<unknown>]>([
+      ['archived', (h, id) => h.sup.archive(id, { deleteWorktree: false, reason: 'archived-by-user' })],
+      ['removed', (h, id) => h.sup.remove(id)],
+      ['shut down with the app', (h) => h.sup.shutdown()],
+    ])('starts nothing when the agent is %s meanwhile', async (_how, end) => {
+      const t = await blocked();
+      await t.h.sup.stop(t.id);
+      t.h.sup.send(t.id, words);
+      const ended = end(t.h, t.id);
+      t.release();
+      await ended;
+      await settle();
+      expect(t.starts()).toBe(0);
+      expect(t.sent()).toBe(0);
+    });
+  });
+
   it('attachments: images reach the CLI as image blocks; Spawn files are materialized in the worktree; the stored spec has none', async () => {
     const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==';
     const image = { kind: 'image' as const, mediaType: 'image/png' as const, dataBase64: PNG, name: 'shot.png' };

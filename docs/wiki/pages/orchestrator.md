@@ -167,6 +167,15 @@ The orchestrator itself, reviewers (their verdict is the gate's) and the first s
 agent restored) say nothing. Each event carries the agent's id and title, the project's name and a short detail (the
 permission or question, the error, the gate's reason, the workflow), all quoted as data in the notice's text.
 
+**How Autopilot stands.** Every notice also carries the Autopilot state (`HeardEventsNotice.autopilot`), because a
+notice can wake the orchestrator into a spoken reply with no tool call, and it used to fill "Autopilot is off" in from
+memory. It is read when the notice is sent, not when its events happened, from `AutopilotService.switches()`: the saved
+switches (so a board is on right after oIDE starts, before `current()` lists it), with each board's title, project and
+its last known hold. The text is one line after the events: `Autopilot at 21:40:12 UTC: on for "Backlog" in project
+"shop" (triaging approved cards); off for every other board.`, or paused, or off for every board; at most
+`HEARD_NOTICE_LIMITS.boards` (10) boards are named and the rest counted. When the read fails the notice goes out without
+it, and the line says to call `autopilot.status`.
+
 - **Batching.** Events within `BATCH_MS` (3 s) go out as one notice. While the person is talking (`setTalking`, for
   voice in) or a turn runs or their words wait (`OrchestratorService.busy()`), at most one notice every `BUSY_GAP_MS`
   (20 s). **Needs you goes at once**, with whatever waited.
@@ -180,10 +189,11 @@ permission or question, the error, the gate's reason, the workflow), all quoted 
   with `enabled`). Off: nothing is kept or sent; switched off while events wait, they are dropped.
 - **What it says** (contract, "What oIDE tells you"): decide whether any of it is worth saying aloud; if so, one short
   sentence with the next step ("The landing page design is ready. Want me to open it?"), never acting without asking;
-  if not, reply exactly `NOTHING_TO_SAY` (`ORCHESTRATOR_QUIET_REPLY`), which the service neither shows nor speaks.
+  if not, reply exactly `NOTHING_TO_SAY` (`ORCHESTRATOR_QUIET_REPLY`), which the service neither shows nor speaks. The
+  Autopilot state in a notice replaces anything it remembers about Autopilot.
 
 Tests: `orchestrator-heard.test.ts` (batched; Needs you not delayed; the switch off sends nothing; not running keeps
-the last 20), `orchestrator.test.ts` (`notify` per state, the quiet reply), `messages.test.ts` in agent-core (the
+the last 20; the Autopilot state as it is at the send), `autopilot.test.ts` (`switches`), `orchestrator.test.ts` (`notify` per state, the quiet reply), `messages.test.ts` in agent-core (the
 notice text) and `screens/Settings/OrchestratorSection.test.tsx` (the switch).
 
 ## Showing the person something (`ui_open`)

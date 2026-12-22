@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { AccountId } from './accounts.js';
+import { AutopilotHoldReason } from './autopilot-holds.js';
 import { ACCEPTANCE_CRITERIA_LIMITS } from './board.js';
 import { NeedsPerson } from './human-paths.js';
 import { EVIDENCE_LIMITS, ReviewEvidence } from './evidence.js';
@@ -2021,8 +2022,8 @@ export type HeardEventKind = z.infer<typeof HeardEventKind>;
 /** The Needs you kinds: they go to the orchestrator at once, never batched behind the others. */
 export const HEARD_NEEDS_YOU: ReadonlySet<HeardEventKind> = new Set(['needs-permission', 'question', 'auto-blocked']);
 
-/** Bounds of an event notice: events per notice (the newest are kept), and the length of one event's detail. */
-export const HEARD_NOTICE_LIMITS = { events: 20, detail: 300 } as const;
+/** Bounds of an event notice: events per notice (the newest are kept), the length of one event's detail, and the boards its Autopilot state names. */
+export const HEARD_NOTICE_LIMITS = { events: 20, detail: 300, boards: 10 } as const;
 
 export const HeardEvent = z.object({
   kind: HeardEventKind,
@@ -2039,6 +2040,36 @@ export const HeardEvent = z.object({
 });
 export type HeardEvent = z.infer<typeof HeardEvent>;
 
+/** A board with Autopilot on, as an event notice names it. */
+export const HeardAutopilotBoard = z.object({
+  boardId: z.string().min(1).max(128),
+  title: z.string().min(1).max(200).optional(),
+  /** The project's name. */
+  project: z.string().min(1).max(200).optional(),
+  /** Why nothing starts on it, when known, with what `autopilotHoldText` puts in its words. */
+  hold: z
+    .object({
+      reason: AutopilotHoldReason,
+      mainFailing: z.string().max(100).optional(),
+      usageCeiling: z.number().min(0).max(1).optional(),
+      pool: z.number().int().min(2).max(64).optional(),
+    })
+    .optional(),
+});
+export type HeardAutopilotBoard = z.infer<typeof HeardAutopilotBoard>;
+
+/** How Autopilot stood when an event notice was sent (not when its events happened). */
+export const HeardAutopilot = z.object({
+  /** When it was read (ms since epoch). */
+  at: z.number(),
+  paused: z.boolean(),
+  /** The boards with Autopilot on, also while paused; it is off for every other board. */
+  boards: z.array(HeardAutopilotBoard).max(HEARD_NOTICE_LIMITS.boards),
+  /** How many more boards have it on. */
+  more: z.number().int().nonnegative(),
+});
+export type HeardAutopilot = z.infer<typeof HeardAutopilot>;
+
 /**
  * `event`: what happened in oIDE that the orchestrator may want to tell the person, batched (main's
  * OrchestratorHeardService). Sent to the orchestrator only; it decides whether any of it is worth saying aloud.
@@ -2047,6 +2078,8 @@ export const HeardEventsNotice = z.object({
   kind: z.literal('oide-notice'),
   notice: z.literal('event'),
   events: z.array(HeardEvent).min(1).max(HEARD_NOTICE_LIMITS.events),
+  /** Unset: it could not be read. */
+  autopilot: HeardAutopilot.optional(),
 });
 export type HeardEventsNotice = z.infer<typeof HeardEventsNotice>;
 

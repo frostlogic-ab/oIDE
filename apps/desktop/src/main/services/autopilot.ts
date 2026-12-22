@@ -47,6 +47,7 @@ import {
   type CliInfo,
   type DispatchWaitReason,
   type FlowDispatch,
+  type HeardAutopilotBoard,
   type GovernorHold,
   type KanbanBoard,
   type MainCheckOutcome,
@@ -131,6 +132,13 @@ export const AUTOPILOT_KV_KEY = 'autopilot:state';
 export interface AutopilotKv {
   get<T>(key: string, schema?: z.ZodType<T>): T | undefined;
   set(key: string, value: unknown, now?: number): void;
+}
+
+/** The switches as they are now (`AutopilotService.switches`). */
+export interface AutopilotSwitches {
+  paused: boolean;
+  /** Every board with Autopilot on, also while paused. */
+  boards: Array<Pick<HeardAutopilotBoard, 'boardId' | 'title' | 'hold'> & { projectId?: string }>;
 }
 
 /** What the switch-on dialog shows. */
@@ -532,6 +540,41 @@ export class AutopilotService {
     // The switch and Pause as they are now (an evaluation still in flight may predate them).
     const on = new Set(this.state.boards);
     return { paused: this.state.paused, boards: this.last.boards.filter((b) => on.has(b.boardId)).map((b) => ({ ...b, enabled: true })) };
+  }
+
+  /**
+   * On, off and paused as saved now, without looking at any board: also right before the first evaluation, when
+   * `current()` lists none. A board's hold is the last evaluation's, so it is unset until there was one.
+   */
+  switches(): AutopilotSwitches {
+    const { paused } = this.state;
+    const last = new Map(this.last.boards.map((b) => [b.boardId, b]));
+    return {
+      paused,
+      boards: this.state.boards.map((boardId) => {
+        const meta = this.d.metaOf(boardId);
+        const seen = last.get(boardId);
+        const title = (meta?.title ?? seen?.title)?.trim().slice(0, 200);
+        const projectId = meta?.projectId ?? seen?.projectId;
+        // `paused` is the switch above: an evaluation from before Resume may still say it.
+        const reason = seen?.holding === 'paused' ? undefined : seen?.holding;
+        return {
+          boardId,
+          ...(title ? { title } : {}),
+          ...(projectId ? { projectId } : {}),
+          ...(reason
+            ? {
+                hold: {
+                  reason,
+                  ...(reason === 'main_failing' && seen?.mainFailing ? { mainFailing: seen.mainFailing } : {}),
+                  ...(reason === 'usage_ceiling' ? { usageCeiling: this.d.settings().agents.autopilot.usageCeiling } : {}),
+                  ...(seen?.poolSize ? { pool: seen.poolSize } : {}),
+                },
+              }
+            : {}),
+        };
+      }),
+    };
   }
 
   /**

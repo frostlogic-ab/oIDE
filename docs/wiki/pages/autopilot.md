@@ -9,7 +9,7 @@ Autopilot line sketched in [software-factory-gap](software-factory-gap.md); the 
 How the stations fit together is tested in one run: [The line, end to end](#the-line-end-to-end).
 
 Code: `apps/desktop/src/main/services/autopilot.ts` (`AutopilotService`, created in `services/core.ts`
-next to `AgentStarterService`), `packages/protocol/src/autopilot.ts` (hold reasons, status schema,
+next to `AgentStarterService`), `packages/protocol/src/autopilot.ts` (hold reasons, listed in `autopilot-holds.ts`; status schema,
 constants), IPC handlers `apps/desktop/src/main/handlers/autopilot.ts`, renderer store
 `stores/autopilot.ts`.
 

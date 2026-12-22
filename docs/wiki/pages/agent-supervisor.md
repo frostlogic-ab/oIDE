@@ -137,7 +137,9 @@ Injected interfaces (`ports.ts`):
   the worktree, wait up to 15 s for the launch to unwind first, so a CLI still starting (`driver.start`
   not yet returned) is disposed before its folder goes; nothing launches an agent being removed or
   archived (2026-12-13); a Resume pressed while the cancelled launch still unwinds waits in the queue until it ends
-  (never two launches of one agent), and a worktree made for an agent archived or removed meanwhile
+  (never two launches of one agent); a message sent after that Stop is held and, once the launch has unwound, starts the
+  agent again through the queue (`enqueueResume` at the end of `launch()`, also when a `restartWhenIdle` waits; not for an
+  agent that ended in `error`, was stopped again, archived or removed, nor at quit: 2026-12-22), and a worktree made for an agent archived or removed meanwhile
   is removed again. A cancelled launch never sets the status. `.oide/setup` runs again on the next
   launch until it has succeeded once (a failed or cancelled setup is not skipped by Resume; this
   is kept in memory, so it does not survive an app restart).
