@@ -2,11 +2,11 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { WorktreeManager, removeTree } from '@oide/git';
 import type { AgentPrInfo, AgentSummary, UserMessage } from '@oide/protocol';
 import { CleanupQueue, CleanupScheduler } from '../reliability/cleanup-queue.js';
-import { FOCUS_FETCH_MS, GitService, MAX_AUTO_FIXES, ciNotRunComment, ciOnlyNotRun } from './git.js';
+import { FOCUS_FETCH_MS, GitService, MAX_AUTO_FIXES, WATCH_RETRY_MAX_MS, WATCH_RETRY_MS, WATCH_STABLE_MS, ciNotRunComment, ciOnlyNotRun, type WatchFn } from './git.js';
 
 /**
  * Shutdown must not leave git running against a worktree: on Windows an in-flight `git diff`
@@ -121,6 +121,137 @@ describe('GitService.onCheckoutChange', () => {
     ]);
     await vi.waitFor(() => expect(diffs).toHaveLength(1));
     await vi.waitFor(() => expect(changed.length).toBeGreaterThan(0));
+    await svc.dispose();
+  });
+});
+
+describe('GitService: a running watcher that reports an error', () => {
+  beforeEach(() => void vi.useFakeTimers());
+  afterEach(() => void vi.useRealTimers());
+
+  /** A fake `watch` that records every subscription; `start` can hold or refuse one. */
+  function watched(start: (n: number) => Promise<void> = async () => {}) {
+    const subs: { dir: string; at: number; change: (paths: string[] | null) => void; fail: () => void; open: boolean }[] = [];
+    const watch: WatchFn = async (dir, onChange, onError) => {
+      const sub = { dir, at: Date.now(), change: onChange, fail: () => onError(new Error('Buffer overflow')), open: false };
+      subs.push(sub);
+      await start(subs.length);
+      sub.open = true;
+      return { unsubscribe: async () => void (sub.open = false) };
+    };
+    const s = service({ diffStat: async () => ({ files: 1, additions: 1, deletions: 0 }), watch });
+    const seen: (string[] | null)[] = [];
+    s.svc.onCheckoutChange((_path, _projectId, paths) => void seen.push(paths));
+    s.svc.watch(s.wt, 'p1');
+    return { ...s, subs, seen, open: () => subs.filter((x) => x.open).length };
+  }
+
+  it('closes the dead one, watches the same checkout again, reports one change and hears later ones', async () => {
+    const { svc, wt, subs, seen, changed, open } = watched();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(svc.isWatching(wt)).toBe(true);
+
+    subs[0]!.fail();
+    expect(svc.isWatching(wt)).toBe(false);
+    expect(seen).toEqual([null]); // events were lost
+    await vi.advanceTimersByTimeAsync(WATCH_RETRY_MS - 1);
+    expect(open()).toBe(0);
+    expect(subs).toHaveLength(1);
+    expect(svc.isWatching(wt)).toBe(false);
+
+    await vi.advanceTimersByTimeAsync(1);
+    expect(subs.map((s) => s.dir)).toEqual([wt, wt]);
+    expect(open()).toBe(1);
+    expect(svc.isWatching(wt)).toBe(true);
+    expect(seen).toEqual([null, null]); // what was missed meanwhile
+
+    await vi.advanceTimersByTimeAsync(5000);
+    changed.length = 0;
+    subs[0]!.change([join(wt, 'late.ts')]); // the dead one no longer counts
+    subs[0]!.fail();
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(changed).toEqual([]);
+    expect(subs).toHaveLength(2);
+    subs[1]!.change([join(wt, 'a.ts')]);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(changed).toContain('p1');
+    expect(seen).toEqual([null, null, [join(wt, 'a.ts')]]);
+    await svc.dispose();
+    expect(open()).toBe(0);
+  });
+
+  it('is not watching while the new subscription is still starting, and every diff refresh notifies', async () => {
+    let up = () => {};
+    const { svc, wt, subs, changed } = watched((n) => (n === 2 ? new Promise<void>((r) => (up = r)) : Promise.resolve()));
+    await vi.advanceTimersByTimeAsync(0);
+    subs[0]!.fail();
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(subs).toHaveLength(2);
+    expect(svc.isWatching(wt)).toBe(false);
+    changed.length = 0;
+    await svc.refreshDiff('a1');
+    await svc.refreshDiff('a1');
+    expect(changed).toHaveLength(2);
+    up();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(svc.isWatching(wt)).toBe(true);
+    await svc.dispose();
+  });
+
+  it('waits longer each time errors repeat, up to a limit, and starts over after a stable run', async () => {
+    // Every other new subscription fails to start; the rest start and report an error at once.
+    const { svc, subs, open } = watched(async (n) => {
+      if (n > 1 && n % 2 === 0) throw new Error('ENOSPC');
+    });
+    await vi.advanceTimersByTimeAsync(0);
+    const waits: number[] = [];
+    for (let i = 0; i < 12; i++) {
+      const last = subs.length;
+      const at = Date.now();
+      if (subs[last - 1]!.open) subs[last - 1]!.fail();
+      await vi.advanceTimersToNextTimerAsync();
+      while (subs.length === last) await vi.advanceTimersToNextTimerAsync();
+      waits.push(subs[last]!.at - at);
+    }
+    expect(waits.slice(0, 4)).toEqual([1, 2, 4, 8].map((n) => n * WATCH_RETRY_MS));
+    expect(waits).toEqual([...waits].sort((a, b) => a - b));
+    expect(waits.at(-1)).toBe(WATCH_RETRY_MAX_MS);
+
+    expect(open()).toBe(1);
+    await vi.advanceTimersByTimeAsync(WATCH_STABLE_MS);
+    const n = subs.length;
+    subs[n - 1]!.fail();
+    await vi.advanceTimersByTimeAsync(WATCH_RETRY_MS);
+    expect(subs).toHaveLength(n + 1);
+    await svc.dispose();
+    expect(open()).toBe(0);
+  });
+
+  it.each(['unwatch', 'unwatchProject', 'dispose'] as const)('%s during the wait cancels the retry', async (how) => {
+    const { svc, wt, subs, open } = watched();
+    await vi.advanceTimersByTimeAsync(0);
+    subs[0]!.fail();
+    await (how === 'unwatch' ? svc.unwatch(wt) : how === 'unwatchProject' ? svc.unwatchProject('p1') : svc.dispose());
+    expect(open()).toBe(0);
+    await vi.advanceTimersByTimeAsync(2 * WATCH_RETRY_MAX_MS);
+    expect(subs).toHaveLength(1);
+    expect(svc.isWatching(wt)).toBe(false);
+    await svc.dispose();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('unwatch while the new subscription is starting closes it', async () => {
+    let up = () => {};
+    const { svc, wt, subs, open } = watched((n) => (n === 2 ? new Promise<void>((r) => (up = r)) : Promise.resolve()));
+    await vi.advanceTimersByTimeAsync(0);
+    subs[0]!.fail();
+    await vi.advanceTimersByTimeAsync(WATCH_RETRY_MS);
+    expect(subs).toHaveLength(2);
+    const done = svc.unwatch(wt);
+    up();
+    await done;
+    expect(open()).toBe(0);
+    expect(svc.isWatching(wt)).toBe(false);
     await svc.dispose();
   });
 });

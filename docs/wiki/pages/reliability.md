@@ -195,7 +195,8 @@ shows which one makes a start slow.
 - Unit: `reliability/*.test.ts` (redaction, logger rotation / retention / disk errors / unicode,
   crash summaries stripped and pruned, watchdog reload / crash loop / unresponsive, DB recovery with a
   real damaged file, storage queue, cleanup queue, shutdown ordering and timeouts, diagnostics),
-  `services/git.test.ts` (dispose awaits in-flight diff refreshes and closes watchers),
+  `services/git.test.ts` (dispose awaits in-flight diff refreshes and closes watchers; a watcher that reports
+  an error is started again with growing waits),
   `components/ErrorBoundary.test.tsx`, `stores/reliability.test.ts` (event caps, extension host states).
 - E2E `apps/desktop/e2e/reliability.spec.ts`: an agent waits on a permission prompt, the renderer is
   killed (SIGKILL on its pid from main; not `forcefullyCrashRenderer()`, which on Linux makes the
