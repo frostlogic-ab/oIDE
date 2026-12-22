@@ -91,8 +91,7 @@ export function ProjectStatusIcon({ projectId }: { projectId: string }) {
   const byKey = useExtensionStatuses((s) => s.byKey);
   const installed = useExtensions((s) => s.installed);
   const statuses = useMemo(() => projectStatuses(byKey, projectId), [byKey, projectId]);
-  // `installed` gives the display names, which can load after the statuses.
-  const text = useMemo(() => statuses.map((s) => `${extensionLabel(s.extension)}: ${s.text}`).join('\n'), [statuses, installed]);
+  const text = statuses.map((s) => `${extensionLabel(installed, s.extension)}: ${s.text}`).join('\n');
   const [top] = statuses;
   if (!top) return null;
   return (

@@ -28,7 +28,7 @@ export function ExtensionSettingsSection() {
     <>
       <H1>Extensions</H1>
       <Rd>
-        Settings that installed extensions add. Secret values are stored in your system keychain, scoped to
+        What installed extensions are doing, and the settings they add. Secret values are stored in your system keychain, scoped to
         that extension, and are never shown again. Turn extensions on or off in the{' '}
         <button
           type="button"

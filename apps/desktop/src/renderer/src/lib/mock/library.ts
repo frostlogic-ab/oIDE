@@ -761,7 +761,7 @@ function createHandlers(ctx: LibraryMockContext): ParsedHandlers {
   let uses = [...useSeed];
   let installed = installedSeed();
   // `?extstatus=demo`: extensions at work, one of them failed (Settings › Extensions, the Projects sidebar).
-  const extensionStatuses = typeof location !== 'undefined' && new URLSearchParams(location.search).get('extstatus') === 'demo' ? extensionStatusDemo() : [];
+  let extensionStatuses = typeof location !== 'undefined' && new URLSearchParams(location.search).get('extstatus') === 'demo' ? extensionStatusDemo() : [];
   let custom = customSeed();
   const projectTechniques = new Map<string, Technique[]>([
     ['oide', [Technique.parse({ id: 'oide-changelog', name: 'Update the changelog', description: 'Adds a line to CHANGELOG.md for user-facing changes.', text: 'If your change is user-facing, add one line to CHANGELOG.md under Unreleased.', placement: 'first-message', scope: 'project' })]],
@@ -1792,7 +1792,11 @@ function createHandlers(ctx: LibraryMockContext): ParsedHandlers {
     /* ---- marketplace */
     'extensions.index': () => marketplaceEntries,
     'extensions.installed': () => installed,
-    'extensions.statuses': () => extensionStatuses,
+    'extensions.statuses': () => {
+      const list = extensionStatuses;
+      extensionStatuses = list.map((x) => ({ ...x, unseen: undefined }));
+      return list;
+    },
     'extensions.runStatusAction': () => ({ message: 'Started again' }),
     'extensions.install': ({ name, version: v }) => {
       const entry = marketplaceEntries.find((e) => e.name === name) ?? fail('not_found', `No extension ${name} in the index`);

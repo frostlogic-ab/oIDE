@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import type { ExtensionStatus, ExtensionStatusState } from '@oide/protocol';
+import type { ExtensionStatus, ExtensionStatusState, InstalledExtension } from '@oide/protocol';
 import { invokeOr, ipcErrorMessage, oide } from '../lib/bridge';
 import { toast, useUi } from '../stores/ui';
 import { deployResultText } from './model';
@@ -28,8 +28,8 @@ export function projectStatuses(byKey: Record<string, ExtensionStatus>, projectI
     .sort((a, b) => URGENCY.indexOf(a.state) - URGENCY.indexOf(b.state) || a.extension.localeCompare(b.extension));
 }
 
-export function extensionLabel(name: string): string {
-  return useExtensions.getState().installed.find((e) => e.name === name)?.displayName ?? name;
+export function extensionLabel(installed: readonly InstalledExtension[], name: string): string {
+  return installed.find((e) => e.name === name)?.displayName ?? name;
 }
 
 /** Run one of a status's actions; main checks that the status still offers it. Toasts what the command answered. */
@@ -56,7 +56,7 @@ const toastKey = (key: string) => `extension-status:${key}`;
 
 function toastError(key: string, status: ExtensionStatus): void {
   const [first] = status.actions;
-  toast(`${extensionLabel(status.extension)}: ${status.text}`, 'error', {
+  toast(`${extensionLabel(useExtensions.getState().installed, status.extension)}: ${status.text}`, 'error', {
     key: toastKey(key),
     ...(first ? { action: { label: first.title, run: () => void runStatusAction(status, first) } } : {}),
   });
