@@ -666,7 +666,8 @@ export class VoiceInService {
 
   /**
    * The provider is not available: carry on with local speech-to-text, starting with the audio it never got. A session
-   * that already ended (let go, a pause) is transcribed and sent now.
+   * that already ended (let go, a pause) is transcribed and sent now. `heard` stays as the voice activity detector left
+   * it: the provider gets quiet too, so audio handed back does not mean that the person has spoken.
    */
   private async toLocal(s: Session, buffered: Float32Array[]): Promise<void> {
     if (s.closed || !s.cloud) return;
@@ -683,7 +684,6 @@ export class VoiceInService {
     s.engine ??= this.engine();
     s.chunks = [...buffered];
     s.samples = buffered.reduce((n, c) => n + c.length, 0);
-    s.heard = s.heard || s.samples > 0;
     s.sinceDecode = s.samples;
     if (!ending) return;
     if (s.heard && s.samples) await this.finish(s, false);

@@ -559,6 +559,7 @@ export function createMockBridge(opts: MockBridgeOptions = {}): OideBridge & { e
     'issues.refreshCard': ({ boardId }) => issueStatus(boardId),
     'updates.status': () => ({ state: 'disabled', currentVersion: '0.1.0-mock', channel: settings.updates.channel, disabledReason: 'Updates are off in development builds.', canInstall: false }),
     'extensions.installed': () => [],
+    'extensions.projectStates': () => [],
     'shell.openExternal': ({ url }) => {
       window.open(url, '_blank', 'noopener');
       return { ok: true as const };

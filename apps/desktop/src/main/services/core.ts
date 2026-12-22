@@ -2740,6 +2740,8 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     await lsp.recheck();
     await git.unwatchProject(p.id);
   });
+  // After the agents are gone, so host code that reacts to them cannot leave a state behind.
+  projects.onRemoved((p) => extensions.projectRemoved(p.id));
 
   // ---------------------------------------------------------------- startup
   // Each await here holds up the first window: marked for the `startup phases` log line (reliability.md).

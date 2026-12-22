@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import type { EventPayload, InstalledExtension } from '@oide/protocol';
+import type { EventPayload, ExtensionProjectState, InstalledExtension } from '@oide/protocol';
 import { DEFAULT_ACCENT, setAccent } from '@oide/ui';
 import { invokeOr, oide } from '../lib/bridge';
 import { navigate, useRouter } from '../stores/router';
@@ -23,6 +23,8 @@ interface ExtensionsState {
   /** Host code state per extension name (`reloading` shows on its panels). */
   hostState: Record<string, HostState>;
   panelRequest: PanelRequest | null;
+  /** The state extensions gave each project: project id → extension name → state. */
+  projectStates: Record<string, Record<string, string>>;
   set(list: InstalledExtension[]): void;
   load(): Promise<void>;
 }
@@ -32,6 +34,7 @@ export const useExtensions = create<ExtensionsState>()((set) => ({
   loaded: false,
   hostState: {},
   panelRequest: null,
+  projectStates: {},
   set: (installed) => set({ installed: Array.isArray(installed) ? installed : [], loaded: true }),
   load: async () => {
     const list = await invokeOr('extensions.installed', undefined, [] as InstalledExtension[]).catch(
@@ -75,10 +78,28 @@ export function applyTheme(): void {
   if (theme) for (const [cssVar, value] of Object.entries(theme.vars)) root.style.setProperty(cssVar, value);
 }
 
+function applyProjectState({ extension, projectId, state }: ExtensionProjectState): void {
+  useExtensions.setState((s) => ({
+    projectStates: { ...s.projectStates, [projectId]: { ...s.projectStates[projectId], [extension]: state } },
+  }));
+}
+
+/** The stored states at boot. One that arrived as an event meanwhile is newer and stays. */
+async function loadProjectStates(): Promise<void> {
+  const list = await invokeOr('extensions.projectStates', undefined, [] as ExtensionProjectState[]).catch(
+    () => [] as ExtensionProjectState[],
+  );
+  if (!Array.isArray(list)) return;
+  for (const s of list)
+    if (useExtensions.getState().projectStates[s.projectId]?.[s.extension] === undefined) applyProjectState(s);
+}
+
 /** Subscribe to main's extension events and start the panel bridge. Called once from boot. */
 export function connectExtensions(): () => void {
   void useExtensions.getState().load();
+  void loadProjectStates();
   const offs = [
+    oide.on('extensions.projectStateChanged', applyProjectState),
     oide.on('extensions.changed', (list) => useExtensions.getState().set(list)),
     oide.on('extensions.hostState', (s) =>
       useExtensions.setState((st) => ({ hostState: { ...st.hostState, [s.name]: s } })),
