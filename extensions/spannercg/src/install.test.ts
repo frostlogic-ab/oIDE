@@ -273,7 +273,7 @@ describe.concurrent('spannercg install: a newer pinned version', () => {
 });
 
 describe('spannercg install: rules', () => {
-  test('pins one exact version, and the lockfile has a checksum for every package', ({ s }) => {
+  it('pins one exact version, and the lockfile has a checksum for every package', () => {
     const read = (f: string) => JSON.parse(readFileSync(path.join(CLI_FILES, f), 'utf8'));
     expect(read('package.json').dependencies).toEqual({ '@google-cloud/spannercg': PINNED });
     const packages = Object.entries(read('package-lock.json').packages as Record<string, { version: string; integrity?: string; resolved?: string; engines?: { node: string } }>).filter(([k]) => k);
@@ -284,12 +284,12 @@ describe('spannercg install: rules', () => {
     expect(cli?.engines?.node).toBe('^22.16.0 || >=24.0.0');
   });
 
-  test('knows the supported Node.js versions', ({ s }) => {
+  it('knows the supported Node.js versions', () => {
     expect(['v22.16.0', 'v22.21.1', 'v24.0.0', 'v26.1.0'].filter((v) => !nodeIsSupported(v))).toEqual([]);
     expect(['v18.20.0', 'v22.15.1', 'v23.11.0', '', 'nonsense'].filter(nodeIsSupported)).toEqual([]);
   });
 
-  test('reads the failure from npm or from the system', ({ s }) => {
+  it('reads the failure from npm or from the system', () => {
     expect(installFailure('npm error code EBADENGINE\nnpm error notsup Required: …', undefined)).toMatchObject({ message: 'spannercg needs Node.js 22.16 or later (not 23)', node: true });
     expect(installFailure('npm ERR! code ETIMEDOUT', undefined).message).toMatch(/^No connection/);
     expect(installFailure('npm error code UNABLE_TO_GET_ISSUER_CERT_LOCALLY', undefined).message).toMatch(/^A policy/);
