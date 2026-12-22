@@ -51,6 +51,7 @@ const invoke = vi.fn(async (command: string): Promise<unknown> => {
       return { ...archived, title: 'Usage meters' };
     case 'git.diff':
     case 'extensions.installed':
+    case 'extensions.enabledFor':
     case 'artifacts.list':
       return [];
     case 'artifacts.uses':

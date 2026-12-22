@@ -1,36 +1,14 @@
-import { useCallback, useEffect, useId, useState } from 'react';
+import { useId, useState } from 'react';
 import { autopilotExtensionsFor, type InstalledExtension, type Project, type Settings } from '@oide/protocol';
 import { Checkbox } from '@oide/ui';
-import { invokeOr, ipcErrorMessage, oide } from '../../lib/bridge';
-import { extensionEnabledFor, extensionRisk, extensionTools } from '../Spawn/spawnModel';
+import { useProjectExtensions } from '../../extensions/useProjectExtensions';
+import { extensionRisk, extensionTools } from '../Spawn/spawnModel';
 import { LoadFailed, Rd, Row, outlineBtn, savePatch } from './ui';
 
-/** The installed extensions, kept current. A failed read is an error, never an empty list: that would call every listed one uninstalled. */
-function useInstalled(): { list: InstalledExtension[] | undefined; error: string | undefined; reload: () => void } {
-  const [list, setList] = useState<InstalledExtension[]>();
-  const [error, setError] = useState<string>();
-  const [tick, setTick] = useState(0);
-  useEffect(() => {
-    let live = true;
-    const show = (l: InstalledExtension[] | null) => {
-      if (!live) return;
-      setList(l ?? []);
-      setError(undefined);
-    };
-    void invokeOr('extensions.installed', undefined, [] as InstalledExtension[]).then(show, (err) => live && setError(ipcErrorMessage(err)));
-    const off = oide.on('extensions.changed', show);
-    return () => {
-      live = false;
-      off();
-    };
-  }, [tick]);
-  return { list, error, reload: useCallback(() => setTick((t) => t + 1), []) };
-}
-
 /** Why a listed extension gives Autopilot's agents nothing right now. */
-function unavailable(ext: InstalledExtension | undefined, projectId: string): string {
+function unavailable(ext: InstalledExtension | undefined, on: boolean): string {
   if (!ext) return 'Not installed';
-  return extensionEnabledFor(ext, projectId) ? 'Gives agents no tools' : 'Off for this project';
+  return on ? 'Gives agents no tools' : 'Off for this project';
 }
 
 /**
@@ -40,11 +18,13 @@ function unavailable(ext: InstalledExtension | undefined, projectId: string): st
  */
 export function ProjectAutopilotExtensions({ project, settings, onSaved }: { project: Project; settings: Settings; /** A change was saved (the Autopilot screen counts it). */ onSaved?: () => void }) {
   const saved = autopilotExtensionsFor(settings, project.id);
-  const { list, error, reload } = useInstalled();
+  // A failed read is an error, never an empty list: that would call every listed one uninstalled.
+  const { data, error, reload } = useProjectExtensions(project.id);
+  const list = data?.installed;
   const [busy, setBusy] = useState(false);
   const name = useId();
 
-  const offered = (list ?? []).filter((e) => extensionEnabledFor(e, project.id) && extensionTools(e).length > 0);
+  const offered = (list ?? []).filter((e) => data?.on.has(e.id) && extensionTools(e).length > 0);
   const stale = list && saved ? saved.filter((id) => !offered.some((e) => e.id === id)) : [];
   const none = !!saved && (saved.length === 0 || (!!list && stale.length === saved.length));
 
@@ -61,7 +41,7 @@ export function ProjectAutopilotExtensions({ project, settings, onSaved }: { pro
       setting={`agents.autopilot.extensions.${project.id}`}
       title="Extensions Autopilot’s agents may use"
       desc="For the agents Autopilot starts in this project from now on; running agents keep what they started with. Custom MCP servers are not covered."
-      info="The extensions whose tools Autopilot’s agents get in this project, the one that fixes main included. With Only these, an extension you install or switch on later stays out until you tick it here, and so does one that only the project’s .oide/extensions.json turns on, which this list cannot show. Custom MCP servers are not covered: agents keep the ones set for the project. It applies from the next start; running agents keep what they started with. Spawn keeps its own choice, and triage and the reviewer get no extension tools. On this computer only."
+      info="The extensions whose tools Autopilot’s agents get in this project, the one that fixes main included. With Only these, an extension you install or switch on later stays out until you tick it here. Custom MCP servers are not covered: agents keep the ones set for the project. It applies from the next start; running agents keep what they started with. Spawn keeps its own choice, and triage and the reviewer get no extension tools. On this computer only."
     >
       {({ titleId, descId }) => (
         <div role="radiogroup" aria-labelledby={titleId} aria-describedby={descId} className="flex flex-col gap-2 min-w-0 max-w-full text-[13px]">
@@ -98,7 +78,7 @@ export function ProjectAutopilotExtensions({ project, settings, onSaved }: { pro
                 return (
                   <div key={id} className="flex items-center gap-2 flex-wrap min-w-0">
                     <span className="text-ink-2 break-all">{label}</span>
-                    <span className="text-[11.5px] text-warn">{unavailable(ext, project.id)}</span>
+                    <span className="text-[11.5px] text-warn">{unavailable(ext, !!data?.on.has(id))}</span>
                     <button type="button" className={outlineBtn} disabled={busy} aria-label={`Remove ${label}`} onClick={() => void save(saved.filter((x) => x !== id))}>
                       Remove
                     </button>

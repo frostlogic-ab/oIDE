@@ -628,6 +628,9 @@ const installedSeed = (): InstalledExtension[] => [
   installedFrom('oide-playwright-runner', { versionIndex: 1, enabledProjects: ['oide'] }),
 ];
 
+/** Extensions a project's `.oide/extensions.json` turns on (project id → names); their records say off. */
+const MOCK_TEAM_EXTENSIONS: Record<string, string[]> = { 'docs-site': ['oide-playwright-runner'] };
+
 const extensionStatusDemo = (): ExtensionStatus[] =>
   [
     { extension: 'oide-playwright-runner', state: 'ok', text: 'Browsers are up to date' },
@@ -1792,6 +1795,10 @@ function createHandlers(ctx: LibraryMockContext): ParsedHandlers {
     /* ---- marketplace */
     'extensions.index': () => marketplaceEntries,
     'extensions.installed': () => installed,
+    'extensions.enabledFor': ({ projectId }) =>
+      installed
+        .filter((e) => !e.disabledProjects.includes(projectId) && (e.enabledGlobally || e.enabledProjects.includes(projectId) || !!MOCK_TEAM_EXTENSIONS[projectId]?.includes(e.name)))
+        .map((e) => e.id),
     'extensions.statuses': () => {
       const list = extensionStatuses;
       extensionStatuses = list.map((x) => ({ ...x, unseen: undefined }));
@@ -1819,7 +1826,7 @@ function createHandlers(ctx: LibraryMockContext): ParsedHandlers {
       let next: InstalledExtension;
       if (!projectId) next = { ...rec, enabledGlobally: enabled, disabledProjects: enabled ? rec.disabledProjects : [] };
       else if (enabled) next = { ...rec, enabledProjects: [...new Set([...rec.enabledProjects, projectId])], disabledProjects: rec.disabledProjects.filter((p) => p !== projectId) };
-      else next = { ...rec, enabledProjects: rec.enabledProjects.filter((p) => p !== projectId), disabledProjects: rec.enabledGlobally ? [...new Set([...rec.disabledProjects, projectId])] : rec.disabledProjects };
+      else next = { ...rec, enabledProjects: rec.enabledProjects.filter((p) => p !== projectId), disabledProjects: [...new Set([...rec.disabledProjects, projectId])] };
       installed = installed.map((e) => (e.id === id ? next : e));
       changedExt();
       return next;

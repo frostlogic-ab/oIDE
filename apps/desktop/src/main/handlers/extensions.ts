@@ -15,6 +15,7 @@ export function wasPicked(s: Services, p: string): boolean {
 export function registerExtensionHandlers(router: IpcRouter, s: Services, ctx: MainContext): void {
   const x = s.extensions;
   router.register('extensions.installed', () => x.installed());
+  router.register('extensions.enabledFor', ({ projectId }) => x.enabledFor(projectId));
   router.register('extensions.index', ({ refresh }) => x.index(refresh));
   router.register('extensions.install', ({ name, version }) => x.install(name, version));
   router.register('extensions.uninstall', async ({ id }) => {
