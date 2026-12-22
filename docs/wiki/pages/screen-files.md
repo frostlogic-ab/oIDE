@@ -55,7 +55,7 @@ Code: `apps/desktop/src/renderer/src/screens/Files/`. Shares the git store with
 - Lazy: `files.tree { root, dir }` per folder on expand; root = `project.path` or `WorktreeInfo.path`,
   paths relative with `/`. Single-folder chains are compacted ("main/cli", "docs/rfc").
 - Markers: files in any live worktree's `changedFiles` get a 7px dot per agent (green running,
-  amber waiting on you, blue ready for review) with a tooltip. On first load of a checkout the
+  amber waiting on you, blue ready for review, neutral ink-3 when its turn ended) with a tooltip. On first load of a checkout the
   folders containing those files are expanded.
 - Keyboard: roving tabindex per tree, ↑/↓, Home/End, → expand / first child, ← collapse / parent,
   Enter/Space open or toggle, `*` expands every sibling folder (tree convention), `-` collapses the
@@ -493,9 +493,10 @@ so it never holds the index lock an agent's git needs.
 - `files.editingAgents { path: <absolute path> }` → banner: "<agent> is changing this file in its
   worktree. You're viewing main, so your edits won't clash." with "See agent's version" (switches the
   project's checkout and reopens the file there) and "Open agent" (Focus). Viewing the agent's own
-  worktree gives a different sentence and "See main version". Amber when the agent waits on you.
+  worktree gives a different sentence and "See main version". Amber when the agent waits on you; neutral, "changed this file in its worktree and its turn
+  ended", when it is `turn-ended`.
   Re-queried on `agents.summary`.
-- History: editing agents ("editing now · worktree x"), then `files.history` commits ("You",
+- History: editing agents ("editing now · worktree x"; "waiting on you" or "turn ended" instead when that is its status), then `files.history` commits ("You",
   "<trailer> agent"; the oldest reads "created").
 - Mentioned in: `files.mentionedIn { root, path }` (protocol addition) → artifact links.
 

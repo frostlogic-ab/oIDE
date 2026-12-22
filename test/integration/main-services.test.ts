@@ -171,12 +171,12 @@ describe('main services (plain Node, fake-claude)', { timeout: 60_000 }, () => {
     const project = (await h.call('projects.open', { path: repo }))!;
     expect(project.trusted).toBe(false);
     const [a] = await h.call('agents.spawn', { projectId: project.id, title: 'Untrusted', goal: 'hi', mode: 'acceptEdits', strategy });
-    const done = await status(h, a!.id, 'has-question');
+    const done = await status(h, a!.id, 'turn-ended');
     expect(existsSync(join(done.worktreePath!, 'setup-ran.txt'))).toBe(false);
 
     await h.call('projects.trust', { projectId: project.id, trusted: true });
     const [b] = await h.call('agents.spawn', { projectId: project.id, title: 'Trusted', goal: 'hi', mode: 'acceptEdits', strategy });
-    const done2 = await status(h, b!.id, 'has-question');
+    const done2 = await status(h, b!.id, 'turn-ended');
     expect(existsSync(join(done2.worktreePath!, 'setup-ran.txt'))).toBe(true);
 
     // Bypass: refused while Allow Bypass is off, in a worktree and in the project folder alike.
@@ -202,7 +202,7 @@ describe('main services (plain Node, fake-claude)', { timeout: 60_000 }, () => {
     const first = await status(h, a!.id, 'needs-permission');
     expect((await agent(h, b!.id))?.status).toBe('queued');
     await h.call('agents.answerPermission', { agentId: a!.id, answer: { requestId: first.pendingPermission!.requestId, behavior: 'deny', message: 'no' } });
-    await status(h, a!.id, 'has-question');
+    await status(h, a!.id, 'turn-ended');
     const second = await status(h, b!.id, 'needs-permission');
     expect(second.worktreePath).not.toBe(first.worktreePath);
   });
@@ -242,7 +242,7 @@ describe('main services (plain Node, fake-claude)', { timeout: 60_000 }, () => {
     const h2 = await harness({ userData: h1.userData });
     const restored = await waitFor(async () => {
       const s = await agent(h2, a!.id);
-      return s && s.status === 'has-question' && s;
+      return s && s.status === 'turn-ended' && s;
     }, 'resumed and idle');
     expect(restored.sessionId).toBe(running.sessionId);
     const readLaunches = () =>
@@ -270,7 +270,7 @@ describe('main services (plain Node, fake-claude)', { timeout: 60_000 }, () => {
     const [a] = await h1.call('agents.spawn', { projectId: project.id, title: 'Can we name this', goal: 'Can we name this task please', autoTitle: true, mode: 'acceptEdits', strategy });
     const named = await waitFor(async () => {
       const s = await agent(h1, a!.id);
-      return s?.status === 'has-question' && s;
+      return s?.status === 'turn-ended' && s;
     }, 'named and idle');
     expect(named.title).toBe('Name the task');
     expect(named.lastMessage).toMatch(/^first: ok/);

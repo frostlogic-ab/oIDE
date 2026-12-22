@@ -100,7 +100,7 @@ export function TileBody({ agent }: { agent: AgentSummary }) {
     case 'question':
       return (
         <div className={`${BOX} p-2.5 text-[12px] text-ink-2 leading-normal`}>
-          <p className="m-0 line-clamp-4">{agent.lastMessage ?? 'The agent finished its turn and is waiting for you.'}</p>
+          <p className="m-0 line-clamp-4">{agent.lastMessage ?? (agent.status === 'turn-ended' ? 'The agent ended its turn.' : 'The agent finished its turn and is waiting for you.')}</p>
         </div>
       );
     case 'review': {
@@ -505,7 +505,7 @@ function PermissionActions({ agent, projectName, focused, open }: { agent: Agent
 }
 
 /**
- * The question tile's reply: text plus pasted screenshots, dropped files or Attach file (shown as one compact row).
+ * The question tile's reply (amber only while the agent waits for an answer, not on a turn that just ended): text plus pasted screenshots, dropped files or Attach file (shown as one compact row).
  * A video export session's tile asks for changes to the video, with its Archive and Open after it (`children`).
  */
 function ReplyBox({ agent, children }: { agent: AgentSummary; children?: ReactNode }) {
@@ -514,6 +514,7 @@ function ReplyBox({ agent, children }: { agent: AgentSummary; children?: ReactNo
   const [busy, setBusy] = useState(false);
   const atts = useAttachments();
   const ready = (text.trim() !== '' || atts.items.length > 0) && !atts.busy;
+  const amber = agent.status !== 'turn-ended';
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     if (!ready || busy) return;
@@ -538,11 +539,11 @@ function ReplyBox({ agent, children }: { agent: AgentSummary; children?: ReactNo
         onPaste={atts.onPaste}
         placeholder={atts.dragging ? 'Drop to attach' : isVideoExport(agent) ? VIDEO_REPLY_PLACEHOLDER : 'Reply…'}
         autoComplete="off"
-        className={`flex-1 min-w-0 h-7 px-2.5 rounded-sm border bg-chrome text-ink text-[12px] outline-none focus:border-warn placeholder:text-ink-3 ${atts.dragging ? 'border-warn' : 'border-warn-line'}`}
+        className={`flex-1 min-w-0 h-7 px-2.5 rounded-sm border bg-chrome text-ink text-[12px] outline-none placeholder:text-ink-3 ${amber ? 'focus:border-warn' : 'focus:border-accent'} ${atts.dragging ? (amber ? 'border-warn' : 'border-accent') : amber ? 'border-warn-line' : 'border-line-3'}`}
       />
       <AttachFileButton state={atts} size={28} />
       <SketchButton state={atts} surface="wall" size={28} />
-      <Button type="submit" variant="warn" disabled={busy || !ready}>
+      <Button type="submit" variant={amber ? 'warn' : 'primary'} disabled={busy || !ready}>
         Send
       </Button>
       {children}

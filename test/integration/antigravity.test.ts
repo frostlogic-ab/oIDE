@@ -105,7 +105,7 @@ describe('Antigravity agents (main services, replayed real agy)', () => {
       const s = await agent(h, a!.id);
       return s && s.status !== 'needs-permission' && s.status !== 'running' && s.status !== 'starting' && s;
     }, 'the turn to end');
-    expect(after.status).toBe('has-question');
+    expect(after.status).toBe('turn-ended');
   });
 
   it('refuses the project folder, and Bypass unless Settings › Antigravity allows it', async () => {

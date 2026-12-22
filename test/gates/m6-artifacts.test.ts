@@ -38,7 +38,7 @@ describe('M6 gate: design artifact → agent → doc artifact → user edit', { 
       mode: 'default',
       strategy: single,
     });
-    const { agent, prompts } = await driveTo(h, spawned!.id, 'has-question');
+    const { agent, prompts } = await driveTo(h, spawned!.id, 'turn-ended');
     // artifacts_read is pre-allowed; creating an artifact asks first.
     expect(prompts.map((p) => p.toolName)).toEqual(['mcp__oide__artifacts_create']);
 
@@ -121,7 +121,7 @@ describe('M6 gate: design artifact → agent → doc artifact → user edit', { 
       mode: 'default',
       strategy: single,
     });
-    await driveTo(h, spawned!.id, 'has-question');
+    await driveTo(h, spawned!.id, 'turn-ended');
     await h.call('agents.send', {
       agentId: spawned!.id,
       message: { kind: 'artifact', artifactId: design.id, note: 'Write notes on it.' },
@@ -130,7 +130,7 @@ describe('M6 gate: design artifact → agent → doc artifact → user edit', { 
     const { prompts } = await driveTo(
       h,
       spawned!.id,
-      async (a) => a.status === 'has-question' && (await docsNow()).length > 0,
+      async (a) => a.status === 'turn-ended' && (await docsNow()).length > 0,
     );
     expect(prompts.map((p) => p.toolName)).toEqual(['mcp__oide__artifacts_create']);
     const docs = await docsNow();

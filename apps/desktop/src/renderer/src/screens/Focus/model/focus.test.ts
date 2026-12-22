@@ -79,14 +79,16 @@ describe('agent list', () => {
     const list = sortAgentList([
       agent({ id: 'run' }),
       agent({ id: 'review', status: 'ready-for-review' }),
+      agent({ id: 'ended', status: 'turn-ended' }),
       agent({ id: 'question', status: 'has-question' }),
       agent({ id: 'perm', status: 'needs-permission' }),
       agent({ id: 'stopped', status: 'stopped' }),
     ]);
-    expect(list.map((a) => a.id)).toEqual(['perm', 'question', 'review', 'run', 'stopped']);
+    expect(list.map((a) => a.id)).toEqual(['perm', 'question', 'review', 'ended', 'run', 'stopped']);
   });
   it('describes each agent in one line', () => {
     expect(agentListLine(agent({ id: 'q', status: 'has-question' }))).toMatchObject({ text: 'Has a question', tone: 'warn' });
+    expect(agentListLine(agent({ id: 'e', status: 'turn-ended' }))).toMatchObject({ text: 'Turn ended', tone: 'dim' });
     const running = agent({ id: 'r', activity: ['Bash pnpm build', '⎿ built 48 pages'], subagents: [{ id: 's', agentId: 'r', name: 'x', task: 't', status: 'running' }] });
     expect(agentListLine(running)).toMatchObject({ text: 'Bash pnpm build · 1 sub', mono: true });
   });

@@ -166,7 +166,7 @@ describe('archived agents (main services, fake-claude)', () => {
     const [a] = await h.call('agents.spawn', { projectId: p.id, title: 'Count things', goal: 'Count [fake-scenario:slow]', mode: 'acceptEdits', strategy });
     await status(h, a!.id, 'running');
     expect(await h.fails('agents.archive', { agentId: a!.id })).toBe('conflict');
-    const idle = await status(h, a!.id, 'has-question');
+    const idle = await status(h, a!.id, 'turn-ended');
 
     const arch = await h.call('agents.archive', { agentId: a!.id });
     expect(arch.archived).toMatchObject({ reason: 'archived-by-user', worktreeRemoved: false });
@@ -193,7 +193,7 @@ describe('archived agents (main services, fake-claude)', () => {
     expect(launches.at(-1)!.argv!.join(' ')).toContain(`--resume ${idle.sessionId}`);
 
     // Discard (Source control › Remove worktree) archives with reason "discarded" and deletes the worktree.
-    await status(h, a!.id, 'has-question');
+    await status(h, a!.id, 'turn-ended');
     await h.call('agents.remove', { agentId: a!.id, deleteWorktree: true });
     expect((await h.call('agents.getArchived', { agentId: a!.id })).archived).toMatchObject({ reason: 'discarded', worktreeRemoved: true });
     await deleted(h, idle.worktreePath!);
@@ -209,7 +209,7 @@ describe('archived agents (main services, fake-claude)', () => {
     const h1 = await harness();
     const { project: p } = await project(h1, '--fake-scenario slow');
     const [b] = await h1.call('agents.spawn', { projectId: p.id, title: 'Finished job', goal: 'Say hi [fake-scenario:basic]', mode: 'acceptEdits', strategy });
-    await status(h1, b!.id, 'has-question', 30_000);
+    await status(h1, b!.id, 'turn-ended', 30_000);
     await h1.call('agents.archive', { agentId: b!.id });
     const [a] = await h1.call('agents.spawn', { projectId: p.id, title: 'Long job', goal: 'Count', mode: 'acceptEdits', strategy });
     const running = await status(h1, a!.id, 'running');
@@ -238,7 +238,7 @@ describe('archived agents (main services, fake-claude)', () => {
     // Resumed automatically with --resume; once it runs, it is no longer "Interrupted".
     const resumed = await waitFor(async () => {
       const s = await agent(h3, a!.id);
-      return s && ['running', 'has-question'].includes(s.status) && !s.interrupted && s;
+      return s && ['running', 'turn-ended'].includes(s.status) && !s.interrupted && s;
     }, 'resumed after crash', 30_000);
     expect(resumed.sessionId).toBe(running.sessionId);
   }, 90_000);
@@ -248,8 +248,8 @@ describe('archived agents (main services, fake-claude)', () => {
     const { project: p } = await project(h, '--fake-scenario basic');
     const [a] = await h.call('agents.spawn', { projectId: p.id, title: 'Good', goal: 'hi', mode: 'acceptEdits', strategy });
     const [b] = await h.call('agents.spawn', { projectId: p.id, title: 'Bad', goal: 'hi', mode: 'acceptEdits', strategy });
-    await status(h, a!.id, 'has-question');
-    await status(h, b!.id, 'has-question');
+    await status(h, a!.id, 'turn-ended');
+    await status(h, b!.id, 'turn-ended');
     // A reducer bug: values the contract rejects, in memory only (the database copy is fine).
     const live = h.services.agents.supervisor.get(b!.id)!;
     live.contextWindow = 0;
@@ -282,8 +282,8 @@ describe('archived agents (main services, fake-claude)', () => {
     git(repo, 'remote', 'add', 'origin', 'https://github.com/o/r.git');
     const [a] = await h.call('agents.spawn', { projectId: p.id, title: 'Ship it', goal: 'hi', mode: 'acceptEdits', strategy });
     const [b] = await h.call('agents.spawn', { projectId: p.id, title: 'Abandoned', goal: 'hi', mode: 'acceptEdits', strategy });
-    const idle = await status(h, a!.id, 'has-question');
-    const idleB = await status(h, b!.id, 'has-question');
+    const idle = await status(h, a!.id, 'turn-ended');
+    const idleB = await status(h, b!.id, 'turn-ended');
     // A PR opened outside oIDE is found by the first lookup.
     prs.set(idle.branch!, { state: 'OPEN'.toLowerCase(), number: 7, url: 'https://github.com/o/r/pull/7' });
     // A finished PR found by branch name counts only when it holds the branch (branch names get reused).
@@ -320,8 +320,8 @@ describe('archived agents (main services, fake-claude)', () => {
     git(repo, 'remote', 'add', 'origin', 'https://github.com/o/r.git');
     const [a] = await h.call('agents.spawn', { projectId: p.id, title: 'New work', goal: 'hi', mode: 'acceptEdits', strategy });
     const [b] = await h.call('agents.spawn', { projectId: p.id, title: 'Own PR', goal: 'hi', mode: 'acceptEdits', strategy });
-    const idle = await status(h, a!.id, 'has-question');
-    const idleB = await status(h, b!.id, 'has-question');
+    const idle = await status(h, a!.id, 'turn-ended');
+    const idleB = await status(h, b!.id, 'turn-ended');
     // The older agent's PR head: a commit the new agent's branch is not part of.
     const old = git(repo, 'commit-tree', 'HEAD^{tree}', '-m', 'older agent').trim();
     prs.set(idle.branch!, { state: 'closed', number: 50, url: 'https://github.com/o/r/pull/50', headSha: old });

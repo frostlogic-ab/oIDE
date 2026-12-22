@@ -6,7 +6,7 @@ import { navigate } from './router';
 export type ToastLevel = 'info' | 'success' | 'warning' | 'error';
 
 /** What a toast announces, so it can be retired when that thing is over. */
-export type ToastKind = 'needs-permission' | 'ready-for-review' | 'agent-error' | 'has-question';
+export type ToastKind = 'needs-permission' | 'ready-for-review' | 'agent-error' | 'has-question' | 'turn-ended';
 
 export interface Toast {
   id: number;
@@ -178,8 +178,8 @@ export function promptOnScreen(agentId: string, v: ToastView): boolean {
 
 /**
  * Render main's `notify` events as toasts. One needs-permission toast per agent (a newer prompt
- * replaces it); none while that prompt is already on screen (`onScreen`), and no ready-for-review or
- * question toast while the turn it announces is on screen (`reviewOnScreen`: an artifact agent's own
+ * replaces it); none while that prompt is already on screen (`onScreen`), and no ready-for-review,
+ * question or turn-ended toast while the turn it announces is on screen (`reviewOnScreen`: an artifact agent's own
  * open view, whose Agent panel shows it). `openFor` gives an agent's toasts an Open action: an
  * artifact agent has no tile on the Wall, so Open is the way to its artifact's Agent panel (the
  * orchestrator's to its own panel).
@@ -190,8 +190,8 @@ export function connectNotifications(
   openFor: (agentId: string) => (() => void) | undefined = () => undefined,
 ): () => void {
   return oide.on('notify', ({ level, message, agentId, kind, requestId, url, revert, showChanges, openArtifact }) => {
-    if ((kind === 'needs-permission' || kind === 'has-question') && agentId && onScreen(agentId)) return;
-    if ((kind === 'ready-for-review' || kind === 'has-question') && agentId && reviewOnScreen(agentId)) return;
+    if ((kind === 'needs-permission' || kind === 'has-question' || kind === 'turn-ended') && agentId && onScreen(agentId)) return;
+    if ((kind === 'ready-for-review' || kind === 'has-question' || kind === 'turn-ended') && agentId && reviewOnScreen(agentId)) return;
     const open = kind && agentId ? openFor(agentId) : undefined;
     useUi.getState().pushToast({
       level,
@@ -237,7 +237,7 @@ export interface ToastAgentState {
 
 /**
  * Retire toasts whose subject is over: a needs-permission toast goes when its prompt is answered
- * (or replaced, or the agent is removed); a ready-for-review or has-question toast goes when the agent starts working again.
+ * (or replaced, or the agent is removed); a ready-for-review, has-question or turn-ended toast goes when the agent starts working again.
  * `loaded` is false while the agents list is still loading, so unknown agents are not taken as removed.
  */
 export function retireStaleToasts(byId: Readonly<Record<string, ToastAgentState | undefined>>, loaded = true): void {
@@ -254,7 +254,7 @@ export function retireStaleToasts(byId: Readonly<Record<string, ToastAgentState 
       if (t.requestId ? pending !== t.requestId : a.status !== 'needs-permission') dismissToast(t.id);
     } else if (t.kind === 'ready-for-review' && a.status !== 'ready-for-review') {
       dismissToast(t.id);
-    } else if (t.kind === 'has-question' && a.status !== 'has-question') {
+    } else if ((t.kind === 'has-question' || t.kind === 'turn-ended') && a.status !== t.kind) {
       dismissToast(t.id);
     }
   }
