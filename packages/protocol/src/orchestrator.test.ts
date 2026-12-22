@@ -15,6 +15,7 @@ import {
   OrchestratorSetRealtimeKeyInput,
   OrchestratorSettings,
   REALTIME_SEND_TOOL,
+  STT_LANGUAGES,
   orchestratorContract,
   isOrchestratorQuietReply,
   realtimeVoiceInstructions,
@@ -69,6 +70,22 @@ describe('OrchestratorSettings (ADR 0059)', () => {
     expect(OrchestratorSettings.safeParse({ driveSpeed: 'instant' }).success).toBe(false);
     expect(OrchestratorSettings.safeParse({ sttModel: 'whisper-large' }).success).toBe(false);
     expect(OrchestratorSettings.safeParse({ provider: 'cursor' }).success).toBe(false);
+  });
+
+  it('spoken language: English by default, also for settings saved without it; offered codes only', () => {
+    expect(DEFAULT_ORCHESTRATOR_SETTINGS.sttLanguage).toBe('en');
+    expect(OrchestratorSettings.parse({ enabled: true, sttModel: 'whisper-small', wakeWord: true }).sttLanguage).toBe('en');
+    for (const l of STT_LANGUAGES) expect(OrchestratorSettings.parse({ sttLanguage: l.code }).sttLanguage, l.name).toBe(l.code);
+    for (const code of ['ru', '', 'auto', 'xx', 'jv', 'EN']) expect(OrchestratorSettings.safeParse({ sttLanguage: code }).success, code).toBe(false);
+  });
+
+  it('lists every language of multilingual Whisper but Russian once, English first and the rest by name', () => {
+    expect(STT_LANGUAGES).toHaveLength(98);
+    expect(new Set(STT_LANGUAGES.map((l) => l.code)).size).toBe(98);
+    const [first, ...rest] = STT_LANGUAGES.map((l) => l.name);
+    expect(first).toBe('English');
+    expect(rest).toEqual([...new Set(rest)].sort());
+    expect(rest).not.toContain('Russian');
   });
 
   it('takes provider model and voice names as identifiers only', () => {

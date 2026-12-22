@@ -3,6 +3,7 @@ import { AgentProvider, Effort } from './agent.js';
 import { Id } from './id.js';
 import { ORCHESTRATOR_GUIDE_TOOLS } from './orchestrator-guide.js';
 import { ORCHESTRATOR_PLAN_TOOLS, OrchestratorPlans } from './orchestrator-plans.js';
+import { DEFAULT_STT_LANGUAGE, STT_LANGUAGE_CODES, type SttLanguage } from './stt-languages.js';
 import { DriveHighlight, UI_OPEN_TOOL } from './ui-open.js';
 import { DEFAULT_VIDEO_VOICE, VideoVoiceId, VideoVoiceSpeed } from './video-voices.js';
 import { SAY_TOOL } from './voice-out.js';
@@ -134,6 +135,9 @@ export const ORCHESTRATOR_STT_MODELS = ['whisper-tiny', 'whisper-base', 'whisper
 export const OrchestratorSttModel = z.enum(ORCHESTRATOR_STT_MODELS);
 export type OrchestratorSttModel = z.infer<typeof OrchestratorSttModel>;
 
+/** The language the person speaks (local voice mode): an offered code only, so never Russian, '' or "auto". */
+export const OrchestratorSttLanguage = z.enum(STT_LANGUAGE_CODES as readonly [SttLanguage, ...SttLanguage[]]);
+
 /** A cloud provider's model or voice name: an identifier, never free text. */
 const RealtimeName = z
   .string()
@@ -166,6 +170,8 @@ export const OrchestratorSettings = z
     /** The microphone (a `MediaDeviceInfo.deviceId`); unset = the system default. */
     microphoneId: z.string().min(1).max(512).optional(),
     sttModel: OrchestratorSttModel.default('whisper-base'),
+    /** What the person speaks: utterances are decoded in it. The wake word is always checked in English. */
+    sttLanguage: OrchestratorSttLanguage.default(DEFAULT_STT_LANGUAGE),
     /** The Kokoro voice for spoken replies in local mode; null = none picked yet (replies are shown, not spoken). */
     voice: OrchestratorVoice.nullable().default({ id: DEFAULT_VIDEO_VOICE, speed: 1 }),
     speakReplies: z.boolean().default(true),

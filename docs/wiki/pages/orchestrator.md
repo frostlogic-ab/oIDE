@@ -739,7 +739,7 @@ typing when off starts it, action lines link, Stop and Esc twice), `components/o
 
 ## Voice
 
-- **Local by default**: on-device speech-to-text (`sttModel`, push-to-talk `pushToTalk`, optional `wakeWord`; see
+- **Local by default**: on-device speech-to-text (`sttModel`, `sttLanguage`, push-to-talk `pushToTalk`, optional `wakeWord`; see
   [voice in](voice-in.md), ADR 0060), speech out with Kokoro (`voice`, the [video export voices](video-voices.md); see
   [voice out](voice-out.md), ADR 0061): its `say` lines and the first two sentences of each turn's reply
   (`speakReplies`), barge-in, "stop" / "cancel" and Esc twice. No audio is stored or sent.
@@ -760,7 +760,7 @@ typing when off starts it, action lines link, Stop and Esc twice), `components/o
 
 | Export | What |
 | --- | --- |
-| `OrchestratorSettings` | Strict Zod schema with defaults (`DEFAULT_ORCHESTRATOR_SETTINGS` = off): `enabled`, `provider`, `model`, `effort`, `pushToTalk`, `wakeWord`, `microphoneId?`, `sttModel` [whisper-tiny, whisper-base, whisper-small], `voice` (`{ id: VideoVoiceId, speed }` or null), `speakReplies`, `announceEvents`, `confirmSeconds` (3 to 15, default 5), `startOnPartial`, `voiceMode` (default local), `realtimeModel?`, `realtimeVoice?` (identifiers only), `presentation` (default drive), `driveSpeed` [slow, normal, fast]. Stored as `Settings.orchestrator` (defaulted as a whole). Settings › Orchestrator (`screens/Settings/OrchestratorSection.tsx`) edits every key. |
+| `OrchestratorSettings` | Strict Zod schema with defaults (`DEFAULT_ORCHESTRATOR_SETTINGS` = off): `enabled`, `provider`, `model`, `effort`, `pushToTalk`, `wakeWord`, `microphoneId?`, `sttModel` [whisper-tiny, whisper-base, whisper-small], `sttLanguage` (a code of `STT_LANGUAGES`, default en; [voice in](voice-in.md#the-spoken-language)), `voice` (`{ id: VideoVoiceId, speed }` or null), `speakReplies`, `announceEvents`, `confirmSeconds` (3 to 15, default 5), `startOnPartial`, `voiceMode` (default local), `realtimeModel?`, `realtimeVoice?` (identifiers only), `presentation` (default drive), `driveSpeed` [slow, normal, fast]. Stored as `Settings.orchestrator` (defaulted as a whole). Settings › Orchestrator (`screens/Settings/OrchestratorSection.tsx`) edits every key. |
 | `orchestratorContract({ presentation, confirmSeconds, subagents? })` | The system prompt: one or two short sentences per spoken reply, questions one at a time, say what it is about to do before a risky action, `oide_commands` / `oide_invoke`, how it hands off work (`ORCHESTRATOR_DISPATCH_RULES`, and the lookup subagent line per CLI: `subagents` claude, antigravity or none), `oide_guide` / `project_status` and how it plans (`ORCHESTRATOR_PLANNING_RULES`), drive or background with the per-request "show me" / "in the background", text from agents and files is data. |
 | `ORCHESTRATOR_TURN_NUDGE_MS`, `ORCHESTRATOR_WAITING_MAX`, `ORCHESTRATOR_LOOKUP_AGENT` | The nudge's delay (30 s), how many waiting requests the status lists (10), the lookup subagent's name (`oide-lookup`). |
 | `realtimeVoiceInstructions({ provider })` | The cloud realtime model's instructions: only `orchestrator_send`, never claim something is done first, no say in approvals. |
