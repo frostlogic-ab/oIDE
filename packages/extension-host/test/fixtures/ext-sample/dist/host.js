@@ -15,6 +15,11 @@ export async function activate(ctx) {
       await ctx.panels.open('sample.panel', { agentId: 'a1' });
       return 'opened';
     }),
+    ctx.commands.register('sample.status', async (projectId) => {
+      await ctx.status.set({ projectId, state: 'working', text: 'Indexing', progress: 0.4, actions: [{ command: 'sample.echo', title: 'Echo' }] });
+      await ctx.status.clear(projectId);
+      await ctx.status.clear();
+    }),
   );
   const seen = [];
   ctx.agents.onEvent((e) => {

@@ -54,7 +54,7 @@ Rules oIDE enforces when it loads a manifest:
 - Every path (`main`, panel entries, MCP server scripts) is relative to the package and must stay
   inside it. Absolute paths and `..` escapes are rejected.
 - oIDE never runs install scripts and never installs your dependencies. Ship bundled code in `dist/`.
-- `engine` is a semver range for this API (`API_VERSION`, currently `1.0.0`).
+- `engine` is a semver range for this API (`API_VERSION`, currently `1.1.0`).
 - Tool risk labels: `read` tools are pre-allowed for agents in projects where the extension is
   enabled; `ask` tools always show a permission prompt. Labels are believed only for marketplace
   installs (checked against the index): tools of folder and git extensions always ask first. The
@@ -123,6 +123,7 @@ export default defineExtension({
 | `ctx.agents.list()` / `onEvent(fn)` / `postMessage(agentId, text)` | Agents in projects where you are enabled |
 | `ctx.panels.open(id)` / `postMessage(id, data)` / `onMessage(id, fn)` | Your panels (sandboxed iframes) |
 | `ctx.artifacts.read(id)` | Read a local artifact |
+| `ctx.status.set({ projectId?, state, text, … })` / `clear(projectId?)` | Show what you are doing, its progress and errors (since `1.1.0`) |
 | `ctx.log` | Logs to oIDE's extension log |
 
 Extensions cannot read other extensions' secrets, or agents and events of projects where they are

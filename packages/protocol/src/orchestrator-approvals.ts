@@ -279,6 +279,7 @@ export const CONFIRM_COMMANDS: Readonly<Record<string, ConfirmRule>> = {
   'lsp.install': { label: 'Install a language server' },
   'extensions.runCommand': { label: 'Run an extension command' },
   'extensions.runDeployTarget': { label: "Run an extension's deploy action" },
+  'extensions.runStatusAction': { label: "Run an action of an extension's status" },
   // Projects, accounts, settings, schedules, extensions, updates, terminals.
   'projects.remove': { label: 'Remove a project from oIDE' },
   // Trust turns on the repository's `.oide/setup`, its permission allow rules and its project MCP servers.

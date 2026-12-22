@@ -24,6 +24,7 @@ import {
   CustomModel,
   CustomServer,
   ExtensionManifest,
+  ExtensionStatus,
   FocusPreset,
   InstalledExtension,
   MarketplaceEntry,
@@ -627,6 +628,22 @@ const installedSeed = (): InstalledExtension[] => [
   installedFrom('oide-playwright-runner', { versionIndex: 1, enabledProjects: ['oide'] }),
 ];
 
+const extensionStatusDemo = (): ExtensionStatus[] =>
+  [
+    { extension: 'oide-playwright-runner', state: 'ok', text: 'Browsers are up to date' },
+    { extension: 'oide-playwright-runner', projectId: 'oide', state: 'working', text: 'Downloading Chromium', detail: '69 of 164 MB', progress: 0.42, actions: [{ command: 'mock.cancel', title: 'Cancel' }] },
+    {
+      extension: '@oide/ext-browser-preview',
+      projectId: 'billing-api',
+      state: 'error',
+      text: 'The preview server did not start',
+      detail: 'Port 3000 is in use. Stop the other program, or change the default URL below.',
+      actions: [{ command: 'mock.retry', title: 'Try again' }],
+      unseen: true,
+    },
+    { extension: '@oide/ext-git', projectId: 'docs-site', state: 'attention', text: 'Sign in to GitHub CLI', actions: [{ command: 'mock.signIn', title: 'How to' }] },
+  ].map((s) => ExtensionStatus.parse(s));
+
 const customSeed = (): CustomServer[] =>
   [
     {
@@ -743,6 +760,8 @@ function createHandlers(ctx: LibraryMockContext): ParsedHandlers {
   if (Number.isInteger(plannedParam) && plannedParam > 0) designPlans.set('art-main-v2', { version: plannedParam, boardId: 'art-backlog', at: Date.now() - 3_600_000 });
   let uses = [...useSeed];
   let installed = installedSeed();
+  // `?extstatus=demo`: extensions at work, one of them failed (Settings › Extensions, the Projects sidebar).
+  const extensionStatuses = typeof location !== 'undefined' && new URLSearchParams(location.search).get('extstatus') === 'demo' ? extensionStatusDemo() : [];
   let custom = customSeed();
   const projectTechniques = new Map<string, Technique[]>([
     ['oide', [Technique.parse({ id: 'oide-changelog', name: 'Update the changelog', description: 'Adds a line to CHANGELOG.md for user-facing changes.', text: 'If your change is user-facing, add one line to CHANGELOG.md under Unreleased.', placement: 'first-message', scope: 'project' })]],
@@ -1773,6 +1792,8 @@ function createHandlers(ctx: LibraryMockContext): ParsedHandlers {
     /* ---- marketplace */
     'extensions.index': () => marketplaceEntries,
     'extensions.installed': () => installed,
+    'extensions.statuses': () => extensionStatuses,
+    'extensions.runStatusAction': () => ({ message: 'Started again' }),
     'extensions.install': ({ name, version: v }) => {
       const entry = marketplaceEntries.find((e) => e.name === name) ?? fail('not_found', `No extension ${name} in the index`);
       if (entry.source === 'builtin') fail('invalid_input', 'Built-in extensions ship with oIDE');

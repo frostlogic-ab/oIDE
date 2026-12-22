@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ExtensionManifest, InstalledExtension } from '@oide/protocol';
+import { ExtensionManifest, InstalledExtension, type ExtensionStatus } from '@oide/protocol';
 import { useExtensions } from '../../../extensions/store';
+import { statusKey, useExtensionStatuses } from '../../../extensions/statuses';
 import { useProjects } from '../../../stores/projects';
 import { useUi } from '../../../stores/ui';
 import { useRouter } from '../../../stores/router';
@@ -222,5 +223,48 @@ describe('Projects sidebar right-click menu', () => {
     expect(invoke).toHaveBeenCalledWith('projects.delete', { projectId: 'oide', confirmName: 'oide' });
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     expect(screen.queryByRole('group', { name: 'oide' })).toBeNull();
+  });
+});
+
+describe('Projects sidebar extension status', () => {
+  const show = (...list: Array<Pick<ExtensionStatus, 'state' | 'text'> & { extension?: string }>) =>
+    act(() =>
+      useExtensionStatuses.setState({
+        byKey: Object.fromEntries(list.map((s) => [statusKey(s.extension ?? 'spanner', 'oide'), { extension: 'spanner', projectId: 'oide', actions: [], ...s }])),
+      }),
+    );
+  afterEach(() => useExtensionStatuses.setState({ byKey: {} }));
+
+  it('shows an icon named after the text for error, attention and working, on that project only, and nothing for ok', async () => {
+    await setupMockApp();
+    render(<ProjectSidebar />);
+    const oide = await screen.findByRole('group', { name: 'oide' });
+    const icon = () => within(oide).queryByRole('button', { name: /^spanner: / });
+    expect(icon()).toBeNull();
+
+    show({ state: 'error', text: 'Indexing failed' });
+    expect(icon()?.getAttribute('aria-label')).toBe('spanner: Indexing failed');
+    expect(icon()?.title).toBe('spanner: Indexing failed');
+    expect(icon()?.querySelector('svg')?.getAttribute('class')).toContain('text-bad');
+    expect(within(screen.getByRole('group', { name: 'billing-api' })).queryByRole('button', { name: /^spanner: / })).toBeNull();
+    fireEvent.click(icon()!);
+    expect(useRouter.getState().route).toMatchObject({ screen: 'settings', params: { section: 'ext' } });
+
+    show({ state: 'attention', text: 'Sign in' });
+    expect(icon()?.querySelector('svg')?.getAttribute('class')).toContain('text-warn');
+    show({ state: 'working', text: 'Indexing' });
+    expect(icon()?.title).toBe('spanner: Indexing');
+    show({ state: 'ok', text: 'Indexed' });
+    expect(icon()).toBeNull();
+  });
+
+  it('one icon for several extensions: the look of the most urgent, the text of each', async () => {
+    await setupMockApp();
+    render(<ProjectSidebar />);
+    const oide = await screen.findByRole('group', { name: 'oide' });
+    show({ state: 'working', text: 'Indexing' }, { extension: 'deploys', state: 'error', text: 'Failed' });
+    const icon = within(oide).getByRole('button', { name: /Indexing/ });
+    expect(icon.title).toBe('deploys: Failed\nspanner: Indexing');
+    expect(icon.querySelector('svg')?.getAttribute('class')).toContain('text-bad');
   });
 });

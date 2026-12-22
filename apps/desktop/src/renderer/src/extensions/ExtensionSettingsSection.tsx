@@ -1,5 +1,6 @@
 /**
- * Settings › Extensions: the `contributes.settings` fields of every installed extension. Plain
+ * Settings › Extensions: what each extension reports it is doing (`ctx.status`), and the
+ * `contributes.settings` fields of every installed extension. Plain
  * values save on change (text on blur or Enter); secret ones go to the keychain through main and
  * are never shown again: the field only says whether one is stored, and can replace or clear it.
  */
@@ -12,11 +13,17 @@ import { useSettings } from '../stores/settings';
 import { toast } from '../stores/ui';
 import { H1, Rd, Row, Sec, inp, inpSm, outlineBtn, savePatch } from '../screens/Settings/ui';
 import { isOnSomewhere } from './model';
+import { ExtensionStatusLines } from './ExtensionStatusView';
+import { useExtensionStatuses } from './statuses';
 import { useExtensions } from './store';
 
 export function ExtensionSettingsSection() {
   const installed = useExtensions((s) => s.installed);
-  const withSettings = installed.filter((e) => Object.keys(e.manifest.oide.contributes.settings).length > 0);
+  const statuses = useExtensionStatuses((s) => s.byKey);
+  const reporting = new Set(Object.values(statuses).map((s) => s.extension));
+  const shown = installed.filter(
+    (e) => reporting.has(e.name) || Object.keys(e.manifest.oide.contributes.settings).length > 0,
+  );
   return (
     <>
       <H1>Extensions</H1>
@@ -33,8 +40,8 @@ export function ExtensionSettingsSection() {
         .
       </Rd>
       <MarketplaceIndexRow />
-      {withSettings.length === 0 && <Rd className="mt-4 block">No installed extension has settings.</Rd>}
-      {withSettings.map((e) => (
+      {shown.length === 0 && <Rd className="mt-4 block">No installed extension has settings.</Rd>}
+      {shown.map((e) => (
         <ExtensionFields key={e.id} ext={e} />
       ))}
     </>
@@ -120,6 +127,7 @@ function ExtensionFields({ ext }: { ext: InstalledExtension }) {
         <span>{ext.displayName}</span>
         {!isOnSomewhere(ext) && <Badge>Off</Badge>}
       </Sec>
+      <ExtensionStatusLines extension={ext.name} />
       {fields === null && <Rd className="mt-2 block">Loading…</Rd>}
       {fields?.map((f) => (
         <Row
