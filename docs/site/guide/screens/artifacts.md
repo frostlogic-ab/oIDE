@@ -214,7 +214,10 @@ Claude Code only.
 In **Manual** and **Plan** it asks before every search and every page it opens. It **never runs in
 Bypass**, even with Allow Bypass on: it reads pages from the open web. When something only you can
 answer would change what it researches, it asks a question first; the strip then says "The research agent
-has a question for you", and **Answer** opens the Agent panel on it. The research goes on once you answer.
+has a question for you", and **Answer** takes you to it: the Agent panel shows that conversation at its latest
+message, with the cursor where you answer (the question's options, or the message box when it asked in plain
+text) and an outline around it for a moment. When it waits for a permission instead, the request is
+highlighted and nothing is allowed until you choose. The research goes on once you answer.
 
 **Where the record lives.** A research record is a doc with a **Research** badge, under the **Research**
 tab of the grid (Docs leaves it out). `doc.md` is the report (Question, Summary, Findings, Options,
