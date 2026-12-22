@@ -70,3 +70,24 @@ approval logic above applies: no approval to keep (`BoardApprovals.afterTriage` 
 "Triage: needs you —" with a one-line reason instead. Its rights (`checkProposedTriageOps`) are those of an
 approved round, on round cards still in the plan column: a card the person moved out of it is refused
 (`not_plan`), and any move is refused, above all into the queue. The person still approves by moving cards.
+
+## Amendment (2026-12-22): triage uses the account pool
+
+Triage ran on the project's default Claude Code account only. Once that account was rate-limited, signed out or at
+the usage ceiling, no approved card got a verdict, so builders stopped too while another account in Autopilot's
+pool (ADR 0039 amendment 2026-12-09) was free.
+
+A new triage conversation for approved cards now starts on the member the pool's pick chooses, with the same
+function and account lines as a builder's start. The differences:
+
+- only Claude Code members count. With `spawn_default`, no Claude Code member, or a `custom:` lead model it stays on
+  the project's default account;
+- a full computer does not hold it (an artifact agent takes no running slot, ADR 0017), and it does not move round
+  robin's cursor, so builders keep their turn order. It still counts for the pace of its account.
+
+A live conversation cannot change account. When its account is held and another member is free, Autopilot starts a new
+conversation there; the new one is then the board's live one, and the board's limit of live conversations still
+applies. This includes a conversation that hit the rate limit during its turn: oIDE never resumes one by itself, so
+waiting would stop the board until a person acts. The new conversation takes over the cards without a verdict, and
+main empties the old one's round, so two conversations never write to the same cards. Waiting for the pace does not lead to a new conversation: it ends within a minute. The person's own Start
+triage (the proposed round) stays on the default account.
