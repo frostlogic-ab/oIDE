@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { HeardEventsNotice, type AgentSummary, type UserMessage } from '@oide/protocol';
+import { oideNoticeText } from '@oide/agent-core';
 import type { AutopilotSwitches } from './autopilot.js';
 import { BATCH_MS, BUSY_GAP_MS, OrchestratorHeardService, type OrchestratorHeardDeps } from './orchestrator-heard.js';
 
@@ -57,6 +58,20 @@ describe('OrchestratorHeardService: batching', () => {
     expect(ci).toMatchObject({ project: 'shop', detail: 'workflow CI' });
     expect(ci!.agent).toBeUndefined();
     expect(t.tracked).toEqual([{ events: 3, needs_you: false, delivery: 'woke' }]);
+  });
+
+  it('a turn that asked nothing is told as ended, not as waiting for an answer (ADR 0064)', () => {
+    const t = setup();
+    t.turn('a', { status: 'turn-ended', lastMessage: 'All done.' });
+    t.turn('b', { status: 'has-question', lastMessage: 'Which option?' });
+    vi.advanceTimersByTime(BATCH_MS);
+    const [ended, asked] = t.sent[0]!.events;
+    expect(ended).toMatchObject({ kind: 'finished', ended: 'turn-ended', detail: 'All done.' });
+    expect(asked).toMatchObject({ kind: 'finished', ended: 'has-question' });
+    const text = oideNoticeText({ kind: 'oide-notice', notice: 'event', events: [ended!] });
+    expect(text).toContain('finished its turn without submitting work or asking anything');
+    expect(text).not.toContain('waits for an answer');
+    expect(oideNoticeText({ kind: 'oide-notice', notice: 'event', events: [asked!] })).toContain('waits for an answer in its chat');
   });
 
   it('while a turn runs or the person talks, at most one notice every 20 s', () => {

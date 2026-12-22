@@ -39,7 +39,7 @@ describe.skipIf(process.platform !== 'win32')('deleting a worktree a program hol
     const [a] = await h.call('agents.spawn', { projectId: p.id, title: 'Runs docker', goal: 'hi', mode: 'acceptEdits', strategy });
     const idle = await waitFor(async () => {
       const s = (await h.call('agents.list', undefined)).find((x) => x.id === a!.id);
-      return s?.status === 'has-question' && s;
+      return s?.status === 'turn-ended' && s;
     }, 'agent idle');
     const wt = (idle as AgentSummary).worktreePath!;
 
