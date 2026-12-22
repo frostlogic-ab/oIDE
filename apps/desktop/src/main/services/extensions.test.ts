@@ -432,7 +432,7 @@ describe('agentConfig: the project an agent’s MCP servers serve, with the buil
       store,
       secrets: { get: () => undefined, set: () => undefined, delete: () => undefined } as unknown as SecretStore,
       platform: { builtinExtensionDirs: [resolve(import.meta.dirname, '../../../../../extensions')], openExternal: async () => undefined } as unknown as Platform,
-      projects: { get: (id: string) => projects.get(id), list: () => [...projects.values()] } as unknown as ProjectsService,
+      projects: { get: (id: string) => projects.get(id), list: () => [...projects.values()], onListChanged: () => undefined } as unknown as ProjectsService,
       agents: { list: () => [], send: () => undefined },
       readArtifact: async () => Promise.reject(new Error('not used')),
     });
