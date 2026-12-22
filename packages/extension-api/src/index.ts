@@ -129,6 +129,40 @@ export interface UiApi {
   openExternal(url: string): Promise<void>;
 }
 
+export interface StatusAction {
+  /** One of this extension's own commands. It gets `{ projectId, projectPath, projectName }` for a project's status, no argument otherwise. */
+  command: string;
+  /** The button's text, at most 40 characters. */
+  title: string;
+}
+
+export interface StatusUpdate {
+  /** A project where this extension is on. Without it, this is the extension's overall status. */
+  projectId?: string;
+  /** `working`: busy. `ok`: all good. `attention`: the person has something to do. `error`: it failed. */
+  state: 'working' | 'ok' | 'attention' | 'error';
+  /** What is happening, one line of at most 200 characters. */
+  text: string;
+  /** More about it, such as why it failed and what to do next. At most 2000 characters. */
+  detail?: string;
+  /** 0 to 1, shown as a bar while `working`. oIDE rounds it to whole percents. */
+  progress?: number;
+  /** At most three buttons. */
+  actions?: StatusAction[];
+}
+
+/** Since API 1.1.0. */
+export interface StatusApi {
+  /**
+   * Show what this extension is doing in Settings › Extensions and, for a project, in the Projects sidebar. It
+   * replaces the last status for the same project. Turning to `error` also shows a toast. Rejects when a field is
+   * missing or too long, or when this extension is off for the project.
+   */
+  set(status: StatusUpdate): Promise<void>;
+  /** Remove the status of a project or, without one, the overall status. */
+  clear(projectId?: string): Promise<void>;
+}
+
 export interface Logger {
   debug(...args: unknown[]): void;
   info(...args: unknown[]): void;
@@ -153,6 +187,7 @@ export interface ExtensionContext {
   readonly panels: PanelsApi;
   readonly artifacts: ArtifactsApi;
   readonly ui: UiApi;
+  readonly status: StatusApi;
   readonly log: Logger;
   /** Disposed by oIDE when the extension deactivates. */
   readonly subscriptions: Disposable[];

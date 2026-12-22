@@ -24,7 +24,9 @@ export type HostRequestMethod =
   | 'panels.postMessage'
   | 'artifacts.read'
   | 'ui.confirm'
-  | 'ui.openExternal';
+  | 'ui.openExternal'
+  | 'status.set'
+  | 'status.clear';
 
 export type MainToHost =
   | { t: 'init'; ext: HostInit }

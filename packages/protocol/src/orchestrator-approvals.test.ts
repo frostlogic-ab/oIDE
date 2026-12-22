@@ -92,7 +92,7 @@ describe('CONFIRM_COMMANDS', () => {
   });
 
   it('running code waits: scripts, checks, a language server installer, extension commands; a pull that pushes', () => {
-    for (const c of ['terminal.runScript', 'terminal.write', 'checks.run', 'lsp.install', 'extensions.runCommand', 'extensions.runDeployTarget', 'extensions.runProjectCommand', 'custom.probeCommand']) {
+    for (const c of ['terminal.runScript', 'terminal.write', 'checks.run', 'lsp.install', 'extensions.runCommand', 'extensions.runDeployTarget', 'extensions.runProjectCommand', 'extensions.runStatusAction', 'custom.probeCommand']) {
       expect(confirmationFor(c, {}), c).toBeTruthy();
     }
     expect(confirmationFor('git.pullDiverged', { projectId: 'p', strategy: 'rebase', push: true })).toBe('Pull and push main');

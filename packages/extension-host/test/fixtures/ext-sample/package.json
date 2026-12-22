@@ -13,7 +13,8 @@
         { "id": "sample.crash", "title": "Crash" },
         { "id": "sample.lazy", "title": "Lazy" },
         { "id": "sample.confirm", "title": "Confirm" },
-        { "id": "sample.open", "title": "Open a page" }
+        { "id": "sample.open", "title": "Open a page" },
+        { "id": "sample.status", "title": "Status" }
       ],
       "panels": [{ "id": "sample.panel", "title": "Panel", "entry": "dist/panel.html" }],
       "settings": { "sample.token": { "type": "string", "secret": true } }

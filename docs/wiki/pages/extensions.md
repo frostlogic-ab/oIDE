@@ -128,6 +128,36 @@ timeout does not. Each run of the host code has its own `AbortController`: when 
 never shown and the answer of an open one is dropped (the dialog itself stays until the person closes it).
 `ctx.ui.openExternal` opens https pages in the system browser. Rules: [security](security.md).
 
+## Status (`ctx.status`)
+
+Host code says what it is doing with `ctx.status.set({ projectId?, state, text, detail?, progress?, actions? })`
+and `ctx.status.clear(projectId?)` (API 1.1.0). `state` is `working`, `ok`, `attention` or `error`.
+`ExtensionStatuses` (`apps/desktop/src/main/services/extension-status.ts`) keeps the latest one per extension
+and project, in memory only.
+
+- **Checks** (`ExtensionStatusInput`): text 1 to 200 characters, detail up to 2000, progress 0 to 1 (rounded to
+  whole percents), up to three actions that name the extension's own commands. A project counts only where the
+  extension is on. Anything else rejects; oIDE never shortens the text.
+- **Order.** Every change goes through one queue, so quick `set` calls keep their order and none lands after the
+  extension was turned off. An identical status emits nothing.
+- **Dropped** when the extension is turned off (or off for that project), its process is stopped, or the project
+  is removed. A crash drops `working` ones only. A host that failed for good loses them all and gets one overall
+  error, "Stopped after an error", with **Restart** (`oide.restartHost`, which no extension can offer).
+- **IPC.** `extensions.statuses` (a window reads it when it loads), the event `extensions.statusChanged`, and
+  `extensions.runStatusAction { extension, projectId?, command }`. Main runs a command only if the current status
+  offers it, and passes `{ projectId, projectPath, projectName }` from its own project list. The orchestrator's
+  call waits for the countdown (`CONFIRM_COMMANDS`).
+- **Shown** by `renderer/src/extensions/statuses.ts` and `ExtensionStatusView.tsx`: lines under the extension's
+  name in Settings › Extensions; one icon per project row in the Projects sidebar (the most urgent of `error`,
+  `attention`, `working`; nothing for `ok`; a click opens Settings › Extensions); and one toast when a status
+  turns to `error` or its error text changes, with the first action. The toast goes when the error is over.
+- An error from before any window was open is marked `unseen`, so the first window shows its toast.
+- Telemetry: `builtin_extension_status` ([telemetry](telemetry.md)).
+
+The browser mock shows examples with `?extstatus=demo`.
+
+## Host process limits
+
 The utility process is separation, not a sandbox (SEC-14): host code has full Node (files, network,
 child processes) as the user. Node's permission model would map `fs` and `spawn` to
 `--allow-fs-*` / `--allow-child-process`, but Electron 45's utilityProcess ignores `--permission` in
@@ -181,7 +211,7 @@ re-includes `dist/` and `.gitattributes` pins LF so packed hashes match across O
 ## Gaps
 
 - Declared `capabilities` are shown for consent, not enforced (open question 12, SEC-14): see Host
-  process above. Revisit when Electron's utilityProcess supports Node's permission model.
+  process limits above. Revisit when Electron's utilityProcess supports Node's permission model.
 - Language servers (ADR 0019): no rename, code actions, semantic tokens, inlay hints or workspace
   symbols yet. Typed artifacts cannot be created from the UI yet (ADR 0009).
 - UI loads for extensions that are on globally or in some project; one that only a team file

@@ -181,6 +181,8 @@ describe('createHostServices', () => {
       readArtifact: (id) => ({ id, title: '', kind: 'doc', content: '', ...(id === 'global' ? {} : { projectId: id }) }),
       confirm: () => false,
       openExternal: () => undefined,
+      setStatus: () => undefined,
+      clearStatus: () => undefined,
       log: () => undefined,
     });
     expect((await svc.listAgents('@oide/ext-git', {})).map((a) => a.id)).toEqual(['a1']);

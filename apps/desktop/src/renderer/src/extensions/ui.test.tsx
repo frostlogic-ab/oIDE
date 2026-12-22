@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   AgentSummary,
@@ -7,16 +7,20 @@ import {
   InstalledExtension,
   Settings,
   type ExtensionSettingField,
+  type ExtensionStatus,
   type OideBridge,
 } from '@oide/protocol';
 import { installFallbackBridge } from '../lib/bridge';
 import { useRouter } from '../stores/router';
+import { useProjects } from '../stores/projects';
 import { useSettings } from '../stores/settings';
+import { useUi } from '../stores/ui';
 import { Inspector, type InspectorTab } from '../screens/Focus/components/Inspector';
 import { AppearanceSection } from '../screens/Settings/OtherSections';
 import { DeployActions } from './DeployActions';
 import { ExtensionSettingsSection } from './ExtensionSettingsSection';
-import { applyTheme, openPanel, useExtensions } from './store';
+import { applyTheme, connectExtensions, openPanel, useExtensions } from './store';
+import { useExtensionStatuses } from './statuses';
 import { useState } from 'react';
 
 function ext(name: string, displayName: string, contributes: Record<string, unknown>): InstalledExtension {
@@ -57,6 +61,7 @@ const SAMPLE = ext('@oide-test/ui', 'UI sample', {
 });
 
 let fields: Record<string, ExtensionSettingField[]>;
+let statuses: ExtensionStatus[];
 const listeners = new Map<string, Set<(payload: unknown) => void>>();
 const invoke = vi.fn(async (command: string, input?: unknown): Promise<unknown> => {
   const i = input as Record<string, unknown>;
@@ -76,6 +81,10 @@ const invoke = vi.fn(async (command: string, input?: unknown): Promise<unknown> 
       );
       return { ok: true };
     }
+    case 'extensions.statuses':
+      return statuses;
+    case 'extensions.runStatusAction':
+      return { message: 'Indexing again' };
     case 'extensions.runDeployTarget':
       return { message: 'Preview deployed', url: 'https://preview.example.dev/1' };
     case 'settings.update':
@@ -138,6 +147,9 @@ beforeEach(() => {
   });
   invoke.mockClear();
   listeners.clear();
+  statuses = [];
+  useExtensionStatuses.setState({ byKey: {} });
+  useUi.setState({ toasts: [] });
   fields = {
     '@oide/ext-browser-preview': [
       {
@@ -305,5 +317,98 @@ describe('extension UI', () => {
     applyTheme();
     expect(document.documentElement.style.getPropertyValue('--color-accent')).toBe('#88C0F0');
     expect(document.documentElement.style.getPropertyValue('--color-on-accent')).toBe('');
+  });
+});
+
+describe('extension status', () => {
+  const NAME = '@oide-test/ui';
+  const status = (over: Partial<ExtensionStatus>): ExtensionStatus => ({ extension: NAME, state: 'working', text: 'Indexing', actions: [], ...over });
+  const FAILED = status({ projectId: 'p1', state: 'error', text: 'Indexing failed', detail: 'No disk space left', actions: [{ command: 'uiSample.retry', title: 'Try again' }] });
+  const emitStatus = (s: ExtensionStatus | null, projectId = s?.projectId) =>
+    act(() => {
+      for (const h of listeners.get('extensions.statusChanged') ?? []) h({ extension: NAME, projectId, builtin: false, status: s });
+    });
+  let off: () => void;
+  /** A window that opens now. */
+  const open = async () => {
+    invoke.mockImplementationOnce(async () => [PREVIEW, SAMPLE]); // extensions.installed
+    off = connectExtensions();
+    await act(async () => {});
+  };
+  const errorToasts = () => useUi.getState().toasts.filter((t) => t.level === 'error');
+  beforeEach(() =>
+    useProjects.setState({
+      list: [
+        { id: 'p1', name: 'shop' },
+        { id: 'p2', name: 'billing' },
+      ] as never,
+    }),
+  );
+  afterEach(() => {
+    off();
+    useProjects.setState({ list: [] });
+  });
+
+  it('a window opened later reads the current statuses: progress, the error text and a working action in Settings › Extensions', async () => {
+    statuses = [status({ text: 'Downloading', progress: 0.42 }), FAILED, status({ projectId: 'p2', state: 'ok', text: 'Indexed' })];
+    await open();
+    render(<ExtensionSettingsSection />);
+    const section = screen.getByRole('region', { name: 'UI sample settings' });
+    const lines = within(within(section).getByRole('list', { name: 'Status' })).getAllByRole('listitem');
+    expect(lines).toHaveLength(3);
+    expect(within(lines[0]!).getByRole('progressbar', { name: 'Downloading' }).getAttribute('aria-valuenow')).toBe('42');
+    expect(lines[1]!.textContent).toContain('shop: Indexing failed');
+    expect(lines[1]!.textContent).toContain('No disk space left');
+    expect(within(lines[1]!).getByRole('img', { name: 'Error' })).toBeTruthy();
+    expect(within(lines[2]!).getByRole('img', { name: 'OK' })).toBeTruthy();
+    // It failed before this window opened: no toast here.
+    expect(errorToasts()).toEqual([]);
+
+    fireEvent.click(within(lines[1]!).getByRole('button', { name: 'Try again: shop' }));
+    await waitFor(() => expect(invoke).toHaveBeenCalledWith('extensions.runStatusAction', { extension: NAME, projectId: 'p1', command: 'uiSample.retry' }));
+    await waitFor(() => expect(useUi.getState().toasts.some((t) => t.message === 'Indexing again')).toBe(true));
+    // The line follows the next status, and goes when it is cleared.
+    emitStatus(status({ projectId: 'p1', progress: 0 }));
+    expect(within(section).getByRole('progressbar', { name: 'shop: Indexing' }).getAttribute('aria-valuenow')).toBe('0');
+    emitStatus(null, 'p1');
+    expect(within(section).queryByText('Indexing')).toBeNull();
+  });
+
+  it('the same error twice gives one toast with its first action; the toast goes when the error is over', async () => {
+    await open();
+    emitStatus(FAILED);
+    emitStatus({ ...FAILED });
+    expect(errorToasts()).toHaveLength(1);
+    expect(errorToasts()[0]).toMatchObject({ message: 'UI sample: Indexing failed', count: 1, action: { label: 'Try again' } });
+    // Dismissed, then reported again: still the same error.
+    act(() => useUi.getState().dismissToast(errorToasts()[0]!.id));
+    emitStatus({ ...FAILED, detail: 'Still no disk space' });
+    expect(errorToasts()).toEqual([]);
+
+    emitStatus(status({ projectId: 'p1' }));
+    emitStatus(FAILED);
+    expect(errorToasts()).toHaveLength(1);
+    act(() => errorToasts()[0]!.action!.run());
+    await waitFor(() => expect(invoke).toHaveBeenCalledWith('extensions.runStatusAction', { extension: NAME, projectId: 'p1', command: 'uiSample.retry' }));
+    emitStatus(status({ projectId: 'p1' }));
+    expect(errorToasts()).toEqual([]);
+  });
+
+  it('an error from before the first window shows its toast when that window opens', async () => {
+    statuses = [{ ...FAILED, unseen: true }];
+    await open();
+    expect(errorToasts().map((t) => t.message)).toEqual(['UI sample: Indexing failed']);
+  });
+
+  it('a change that arrives while the list loads wins over the list', async () => {
+    let answer: (list: ExtensionStatus[]) => void = () => {};
+    const real = invoke.getMockImplementation()!;
+    invoke.mockImplementation((command, input) => (command === 'extensions.statuses' ? new Promise((r) => (answer = r)) : real(command, input)));
+    off = connectExtensions();
+    emitStatus(null, 'p1');
+    emitStatus(status({ text: 'Newer' }));
+    await act(async () => answer([FAILED, status({ text: 'Older' }), status({ projectId: 'p2', text: 'Other' })]));
+    invoke.mockImplementation(real);
+    expect(Object.values(useExtensionStatuses.getState().byKey).map((s) => s.text)).toEqual(['Newer', 'Other']);
   });
 });

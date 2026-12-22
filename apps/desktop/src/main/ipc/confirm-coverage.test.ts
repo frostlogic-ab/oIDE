@@ -28,7 +28,7 @@ const SERVICE_CONFIRMS: Record<string, { calls: number; commands: string[]; why:
   },
   'services/extension-dialogs.ts': {
     calls: 1,
-    commands: ['extensions.runCommand', 'extensions.runDeployTarget', 'extensions.runProjectCommand'],
+    commands: ['extensions.runCommand', 'extensions.runDeployTarget', 'extensions.runProjectCommand', 'extensions.runStatusAction'],
     why: "ctx.ui.confirm: an extension's host code asks the person, usually from one of its commands",
   },
   'services/core.ts': {

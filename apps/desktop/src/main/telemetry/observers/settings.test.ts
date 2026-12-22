@@ -39,6 +39,23 @@ describe('settings and extensions', () => {
     ]);
   });
 
+  it('builtin_extension_status: once per change of state, built-ins only, never the text', () => {
+    const { o, events } = make();
+    const changed = (extension: string, state: string | null, projectId?: string, builtin = true) =>
+      o.emitted('extensions.statusChanged', { extension, ...(projectId ? { projectId } : {}), builtin, status: state && { extension, state, text: 'Indexing ACME', actions: [] } });
+    changed('@oide/ext-spannercg', 'working', 'p1');
+    changed('@oide/ext-spannercg', 'working', 'p1');
+    changed('@oide/ext-spannercg', 'error', 'p1');
+    changed('@oide/ext-spannercg', 'error');
+    changed('@oide/ext-spannercg', null, 'p1');
+    changed('@oide/ext-spannercg', 'error', 'p1');
+    changed('acme-private-ext', 'error', undefined, false);
+    // A local extension that takes a built-in's name is still not one.
+    changed('@oide/ext-git', 'error', undefined, false);
+    const props = (state: string, scope: string) => ({ name: 'builtin_extension_status', props: { extension: '@oide/ext-spannercg', state, scope } });
+    expect(events).toEqual([props('working', 'project'), props('error', 'project'), props('error', 'global'), props('error', 'project')]);
+  });
+
   it('setting_changed: allow-listed keys only, never values, rate limited per key', () => {
     const { o, events } = make();
     o.command(

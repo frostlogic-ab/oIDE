@@ -18,6 +18,8 @@ export interface HostServicesDeps {
   readArtifact(id: string): MaybePromise<ArtifactContent & { projectId?: string | undefined }>;
   confirm(ext: string, options: ConfirmOptions, signal: AbortSignal): MaybePromise<boolean>;
   openExternal(url: string): MaybePromise<void>;
+  setStatus(ext: string, status: unknown): MaybePromise<void>;
+  clearStatus(ext: string, projectId?: string): MaybePromise<void>;
   log(ext: string, level: 'debug' | 'info' | 'warn' | 'error', message: string): void;
 }
 
@@ -90,6 +92,8 @@ export function createHostServices(d: HostServicesDeps): HostServices {
       if (projectId && !(await d.isEnabledFor(e, projectId))) throw new Error('artifact not found');
       return content;
     },
+    setStatus: (name, status) => d.setStatus(name, status),
+    clearStatus: (name, projectId) => d.clearStatus(name, projectId),
     canSeeProject: (name, projectId) => d.isEnabledFor(ext(name), projectId),
     confirm: (name, options, signal) => d.confirm(name, options, signal),
     openExternal: (_name, url) => d.openExternal(url),
