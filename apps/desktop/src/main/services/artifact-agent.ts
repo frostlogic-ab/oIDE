@@ -17,6 +17,7 @@ import {
   MAX_LIVE_ARTIFACT_CONVERSATIONS,
   boardPlanColumn,
   countBucket,
+  DEFAULT_ACCOUNT,
   modelFamilyOf,
   type BoardPlanDesignSince,
   type BoardPlanSource,
@@ -156,6 +157,8 @@ export interface StartArtifactAgentInput {
 export interface TriageBoardInput {
   boardId: string;
   cardIds: readonly string[];
+  /** The Claude Code account key to start on (`default` or `acc-…`). Unset: the "Default for new agents" account. */
+  accountId?: string;
 }
 
 /**
@@ -483,7 +486,8 @@ export class ArtifactAgentService {
   /**
    * Autopilot triage (ADR 0057, autopilot.md › Triage before dispatch): start the board's artifact agent in
    * triage mode (`boardTriage`) for the approved cards `cardIds`, with a brief main builds from the board as it
-   * is. Claude Code, the project's model strategy, the project's default mode capped at Auto (never Bypass); it
+   * is. Claude Code on `accountId` (the account Autopilot picked; none for a `custom:` lead), the project's model
+   * strategy, the project's default mode capped at Auto (never Bypass); it
    * reads the project folder and changes nothing there. It is one of the board's live conversations: at
    * `MAX_LIVE_ARTIFACT_CONVERSATIONS` it returns `busy` and starts nothing. Main's Autopilot only: no IPC, MCP
    * or extension path reaches it.
@@ -508,11 +512,13 @@ export class ArtifactAgentService {
     // Never Bypass: its writes are its round's cards and verdicts, which Auto already makes without asking.
     const mode: PermissionMode = defaults.mode === 'bypassPermissions' ? 'auto' : defaults.mode;
     const strategy = defaults.strategy;
+    // `default` names the default account, which a spec leaves out; it is not "unset" (another account may be the default for new agents).
+    const accountId = input.accountId === undefined ? defaults.accountId : input.accountId === DEFAULT_ACCOUNT ? undefined : input.accountId;
     const [agent] = await triage.spawn({
       projectId,
       title: boardTriageTitle(cardIds.length),
       goal: boardTriageBrief({ board, boardId: meta.id, boardTitle: meta.title, cardIds, projectPath }),
-      ...accountOf(defaults.accountId, strategy),
+      ...accountOf(accountId, strategy),
       workIn: 'artifact-folder',
       artifactId: meta.id,
       boardTriage: true,

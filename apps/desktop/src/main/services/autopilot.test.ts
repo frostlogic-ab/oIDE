@@ -94,6 +94,8 @@ function harness(o: Opts = {}) {
   /** The triage service (ArtifactAgentService): its calls, and what the next start answers. */
   const triage = {
     starts: [] as string[][],
+    /** The account key each start was given, in order. */
+    accounts: [] as string[],
     rounds: [] as Array<{ agentId: string; cardIds: string[] }>,
     /** Conversations on the board's proposed cards (a person's Start triage): main's round record says so. */
     proposed: new Set<string>(),
@@ -185,13 +187,16 @@ function harness(o: Opts = {}) {
     },
     triage: {
       account: async () => 'acc-second',
-      start: async (boardId, cardIds) => {
+      start: async (boardId, cardIds, account) => {
         triage.attempts++;
         if (triage.fails) throw new Error('The CLI could not start.');
         if (triage.busy) return { status: 'busy' };
         triage.starts.push([...cardIds]);
+        triage.accounts.push(account);
         const id = `triage-${triage.starts.length}`;
         live.push(summary(id, { status: 'running', title: 'Triage', artifactId: boardId, boardTriage: true, createdAt: clock.now }));
+        // As ArtifactAgentService.triage starts it: the default account is left out of the spec.
+        specs[id] = { workIn: 'artifact-folder', artifactId: boardId, boardTriage: true, ...(account !== 'default' ? { accountId: account } : {}) } as AgentSpec;
         return { status: 'started', agentId: id };
       },
       sendRound: async (agentId, cardIds) => {
@@ -2346,5 +2351,157 @@ describe('Autopilot triage before dispatch (ADR 0057, autopilot.md › Triage be
     expect(h.triage.rounds).toEqual([{ agentId: 'triage-1', cardIds: [h.cardOf('Second')] }]);
     expect(h.triage.starts).toHaveLength(1);
     svc.dispose();
+  });
+
+  describe('on the account pool (ADR 0057 amendment 2026-12-22)', () => {
+    const A = { provider: 'claude' as const, account: 'default' };
+    const B = { provider: 'claude' as const, account: 'acc-second' };
+    const CODEX = { provider: 'codex' as const };
+    const window = (utilization: number) => ({ window: 'five_hour', status: 'allowed', utilization, resetsAt: T0 + 3_600_000, seenAt: T0 }) as AccountUsage['windows'][number];
+    /** A board with one card, its pool, and each account's usage. The project's default account is acc-second. */
+    const pooled = (o: { pick?: 'round_robin' | 'least_usage' | 'spawn_default'; pool?: Array<typeof A | typeof CODEX>; a?: number; b?: number; opts?: Opts } = {}) => {
+      const h = harness({ triage: true, titles: ['First'], ...o.opts });
+      Object.assign(h.settings.agents.autopilot, { pick: o.pick ?? 'round_robin', pool: o.pool ?? [B, A] });
+      h.deps.codexFound = () => true;
+      h.usage[0]!.windows = o.b === undefined ? [] : [window(o.b)];
+      h.usage.push({ accountId: 'default', label: 'Default', signedIn: 'yes', windows: o.a === undefined ? [] : [window(o.a)], tokensToday: 0 });
+      return h;
+    };
+    const lastPicked = (h: H) => (h.kvStore.get(AUTOPILOT_KV_KEY) as { lastPicked?: string } | undefined)?.lastPicked;
+
+    it('starts on the second account when the default one is at the usage ceiling', async () => {
+      const h = pooled({ b: 0.85, a: 0.1 });
+      await ready(h, 'First');
+      await settle(h);
+      expect(h.triage.accounts).toEqual(['default']);
+      expect((await h.status()).holding).toBe('triaging');
+      // The pick and the pool's size, never which account.
+      expect(h.events).toContainEqual({ name: 'autopilot_triage', props: { outcome: 'started', cards: '1', pick: 'round_robin', pool: '2' } });
+      expect(JSON.stringify(h.events)).not.toMatch(/acc-second|default/);
+    });
+
+    it.each([
+      ['rate-limited', (h: H) => void h.limits.set('acc-second', T0 + 60 * 60_000)],
+      ['signed out', (h: H) => void (h.usage[0]!.signedIn = 'no')],
+    ])('skips an account that is %s', async (_name, hold) => {
+      const h = pooled();
+      hold(h);
+      await ready(h, 'First');
+      await settle(h);
+      expect(h.triage.accounts).toEqual(['default']);
+    });
+
+    it('holds with usage_ceiling and the lower usage when both are at the ceiling', async () => {
+      const h = pooled({ b: 0.95, a: 0.85 });
+      await ready(h, 'First');
+      await settle(h);
+      expect(h.triage.attempts).toBe(0);
+      expect(await h.status()).toMatchObject({ holding: 'usage_ceiling', usage: 0.85, poolSize: 2 });
+    });
+
+    it('least usage picks the least used account', async () => {
+      for (const [a, b, want] of [[0.2, 0.5, 'default'], [0.5, 0.2, 'acc-second']] as const) {
+        const h = pooled({ pick: 'least_usage', a, b });
+        await ready(h, 'First');
+        await settle(h);
+        expect(h.triage.accounts).toEqual([want]);
+      }
+    });
+
+    it('never triages on Codex: a held Claude Code member holds triage, and Codex alone leaves the default account', async () => {
+      const h = pooled({ pool: [CODEX, A], a: 0.9 });
+      await ready(h, 'First');
+      await settle(h);
+      expect(h.triage.attempts).toBe(0);
+      const s = h.emitted.at(-1)!.boards[0]!;
+      expect(s).toMatchObject({ holding: 'usage_ceiling', usage: 0.9 });
+      // Codex is free: the hold is not said of the whole pool.
+      expect(s.poolSize).toBeUndefined();
+      h.usage[1]!.windows = [];
+      await settle(h);
+      expect(h.triage.accounts).toEqual(['default']);
+
+      const only = pooled({ pool: [CODEX] });
+      await ready(only, 'First');
+      await settle(only);
+      expect(only.triage.accounts).toEqual(['acc-second']);
+    });
+
+    it("keeps the default account with spawn_default, and with a custom: lead model", async () => {
+      const h = pooled({ pick: 'spawn_default', pool: [A, B] });
+      await ready(h, 'First');
+      await settle(h);
+      expect(h.triage.accounts).toEqual(['acc-second']);
+
+      const custom = pooled({ pool: [B, A] });
+      custom.deps.defaults = async () => ({ mode: 'acceptEdits', strategy: { kind: 'single', lead: { model: 'custom:local1' } } });
+      custom.deps.triage!.account = async () => 'default';
+      await ready(custom, 'First');
+      await settle(custom);
+      expect(custom.triage.accounts).toEqual(['default']);
+    });
+
+    it('starts with every running slot taken', async () => {
+      const h = pooled({ opts: { maxRunning: 1 } });
+      h.live.push(summary('busy'));
+      await ready(h, 'First');
+      await settle(h);
+      expect(h.triage.accounts).toEqual(['acc-second']);
+    });
+
+    it('with only the pace on every account it names no account line, and starts when the pace ends', async () => {
+      const h = pooled();
+      h.kvStore.set(AUTOPILOT_KV_KEY, { boards: ['board-1'], confirmed: ['board-1'], lastStart: { default: T0 + 20_000, 'acc-second': T0 + 10_000 } });
+      const svc = new AutopilotService(h.deps);
+      h.approve(h.cardOf('First'));
+      await svc.evaluate();
+      h.clock.now += 30_000;
+      await svc.evaluate();
+      expect(h.triage.attempts).toBe(0);
+      expect(h.emitted.at(-1)!.boards[0]!.holding).toBe('triaging');
+      h.clock.now = T0 + 71_000;
+      await svc.evaluate();
+      expect(h.triage.accounts).toEqual(['acc-second']);
+      svc.dispose();
+    });
+
+    it('a live conversation whose account holds leads to a new one on the free account; a free one gets the round', async () => {
+      const h = pooled({ opts: { titles: ['First', 'Second', 'Third'] } });
+      await ready(h, 'First');
+      await settle(h);
+      expect(h.triage.accounts).toEqual(['acc-second']);
+      await turn(h, [['First', 'needs_person']]);
+      h.clock.now += 61_000;
+      h.usage[0]!.windows = [window(0.9)];
+      h.approve(h.cardOf('Second'));
+      await h.svc.evaluate();
+      await settle(h);
+      expect(h.triage.rounds).toEqual([]);
+      expect(h.triage.accounts).toEqual(['acc-second', 'default']);
+      expect((await h.status()).triageAgentId).toBe('triage-2');
+      // The next round goes to the newest conversation, checked on its own account (the project's default still holds).
+      await turn(h, [['Second', 'needs_person']], 'ready-for-review', 'triage-2');
+      h.clock.now += 61_000;
+      h.approve(h.cardOf('Third'));
+      await h.svc.evaluate();
+      await settle(h);
+      expect(h.triage.rounds).toEqual([{ agentId: 'triage-2', cardIds: [h.cardOf('Third')] }]);
+      expect(h.triage.starts).toHaveLength(2);
+    });
+
+    it('a triage start leaves the round-robin cursor as it was, and counts for the pace of its account', async () => {
+      const h = pooled({ pool: [A, B], opts: { titles: ['First', 'Second'] } });
+      await ready(h, 'First');
+      h.verdict('First', 'ready');
+      await h.svc.evaluate();
+      expect(h.spawned).toHaveLength(1);
+      expect(lastPicked(h)).toBe('claude:default');
+      h.approve(h.cardOf('Second'));
+      await h.svc.evaluate();
+      await settle(h);
+      expect(h.triage.accounts).toEqual(['acc-second']);
+      expect(lastPicked(h)).toBe('claude:default');
+      expect((h.kvStore.get(AUTOPILOT_KV_KEY) as { lastStart: Record<string, number> }).lastStart['acc-second']).toBe(h.clock.now);
+    });
   });
 });

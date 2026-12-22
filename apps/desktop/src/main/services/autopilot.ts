@@ -51,7 +51,7 @@ import {
   type TelemetryEventProps,
 } from '@oide/protocol';
 import { cardFiles, foldPath, pickLeastOverlapping, type OverlapPick } from './card-files.js';
-import { AccountGovernor, codexUtilization } from './governor.js';
+import { AccountGovernor, accountKeyOf, codexUtilization } from './governor.js';
 import { MAIN_FIX_GOAL } from './main-fix.js';
 
 /**
@@ -89,8 +89,9 @@ import { MAIN_FIX_GOAL } from './main-fix.js';
  * Triage before dispatch (ADR 0057): with `agents.autopilot.triage` on, an approved card also needs the board's triage
  * agent's verdict `ready`. Autopilot starts that triage conversation (`ArtifactAgentService.triage`) for the approved
  * cards without one, or sends a live, idle one the next round, after 30 s of quiet so several approvals make one round.
- * It uses the plan, so it keeps Pause, the account lines and the pace, but takes no running slot (artifact agents do
- * not); a start or round that fails waits 10 minutes per board (`triageProblem`), or for the person's Triage again.
+ * It uses the plan, so it keeps Pause, the account lines and the pace, and starts on the Claude Code member of the
+ * account pool the same pick chooses, but takes no running slot (artifact agents do not). A start or round that fails
+ * waits 10 minutes per board (`triageProblem`), or for the person's Triage again.
  */
 
 /** Per-board state kept in oIDE's own database (ui_state): never in a repository. */
@@ -188,12 +189,12 @@ export interface AutopilotDeps {
   spawn(spec: AgentSpecInput): Promise<AgentSummary[]>;
   /**
    * Autopilot triage (ADR 0057; ArtifactAgentService): start a board's triage conversation for a round of approved
-   * cards (`busy` at the board's live-conversation cap), or send a live one its next round. `account`: the account key
-   * the triage agent runs on (the project's default for Claude Code), for the account lines.
+   * cards on `account` (`busy` at the board's live-conversation cap), or send a live one its next round. `account()`:
+   * the account key triage runs on without a pool to pick from (the project's default for Claude Code).
    */
   triage?: {
     account(projectId: string): Promise<string>;
-    start(boardId: string, cardIds: readonly string[]): Promise<{ status: 'started'; agentId: string } | { status: 'busy' }>;
+    start(boardId: string, cardIds: readonly string[], account: string): Promise<{ status: 'started'; agentId: string } | { status: 'busy' }>;
     sendRound(agentId: string, cardIds: readonly string[]): Promise<void>;
     /** A triage conversation on the board's proposed cards (Start triage): never this board's live triage. */
     proposed?(agentId: string): boolean;
@@ -349,6 +350,11 @@ interface Pool {
   pick: AutopilotPick;
   /** The settings name a pick (an older settings file, or a test's, may not): telemetry sends it only then. */
   configured: boolean;
+}
+
+/** One Claude Code account to check on its own: nothing to pick. */
+function oneAccount(account: string): Pool {
+  return { members: [{ provider: 'claude', account }], pick: 'spawn_default', configured: false };
 }
 
 /** The member the next start would use, or the hold of the whole pool. */
@@ -659,13 +665,29 @@ export class AutopilotService {
   }
 
   /**
+   * The pool a new triage conversation picks from: the pool's Claude Code members (triage runs on Claude Code only).
+   * The project's default account alone with `spawn_default`, no Claude Code member, or a "Your models" lead
+   * (`custom:…`: it has no Claude plan, so no account to pick).
+   */
+  private async triagePool(projectId: string, account: (projectId: string) => Promise<string>): Promise<Pool> {
+    const pool = this.pool();
+    const members = pool.members.filter((m) => m.provider === 'claude');
+    if (pool.pick !== 'spawn_default' && members.length) {
+      const { strategy } = await this.d.defaults(projectId, 'claude');
+      if (!strategy.lead.model.startsWith('custom:')) return { ...pool, members };
+    }
+    return oneAccount(await account(projectId));
+  }
+
+  /**
    * The account lines (the same for every board): for each pool member the governor's lines plus Autopilot's
    * pace, then the pick (`chooseAccount`) among the members that do not hold. The member to start on, or the
-   * one hold of the whole pool when every member holds.
+   * one hold of the whole pool when every member holds. Builders and triage both start through this. A triage
+   * start takes no running slot (ADR 0017), so the governor's `no_slot` does not hold it: for `triage`, a
+   * `no_slot` hold is only ever the pace.
    */
-  private chooseMember(): AccountChoice {
+  private chooseMember(pool: Pool, start: 'builder' | 'triage'): AccountChoice {
     const now = this.now;
-    const pool = this.pool();
     const verdicts: Record<string, PoolVerdict> = {};
     const usage: Record<string, number | undefined> = {};
     const tokensToday: Record<string, number | undefined> = {};
@@ -676,7 +698,8 @@ export class AutopilotService {
       // The shared lines (governor.ts): rate limit, signed out, usage ceiling, a free slot on this computer and nobody queued.
       const v = this.governor.check(account, m.provider, now);
       if (v.retryAt !== undefined) this.wakeAt(v.retryAt);
-      if (v.hold) verdicts[key] = v;
+      // The governor checks the slot last, so its `no_slot` means that no account line holds.
+      if (v.hold && !(start === 'triage' && v.hold === 'no_slot')) verdicts[key] = v;
       else {
         // Autopilot's own: the pace (one start per account per minute, or 10 s after its last agent ran).
         const last = this.state.lastStart[account];
@@ -721,7 +744,7 @@ export class AutopilotService {
     return ranAt === undefined ? full : Math.min(full, ranAt + AUTOPILOT_PACE_RUNNING_MS);
   }
 
-  /** What `autopilot_start` says about the pool: the pick and its size bucket (never which members). */
+  /** What `autopilot_start` and a started `autopilot_triage` say about the pool: the pick and its size bucket (never which members). */
   private poolProps(pool: Pool | undefined): { pick?: AutopilotPick; pool?: ReturnType<typeof poolBucket> } {
     return pool?.configured ? { pick: pool.pick, pool: poolBucket(pool.members.length) } : {};
   }
@@ -921,7 +944,7 @@ export class AutopilotService {
         : undefined;
     // A fixer of a failing main goes past the review limit and the daily cap, never past Pause or the account's lines.
     const fixerFirst = (ev: BoardEval) => !!ev.fixer && ev.eligible[0]?.id === ev.fixer;
-    const choice = this.state.paused || (global && !evals.some(fixerFirst)) ? undefined : this.chooseMember();
+    const choice = this.state.paused || (global && !evals.some(fixerFirst)) ? undefined : this.chooseMember(this.pool(), 'builder');
     const account = choice?.hold;
     // The account the next start would use, named while Autopilot picks from a pool (Spawn's default needs no name).
     const pool = choice?.pool ?? this.pool();
@@ -1002,8 +1025,9 @@ export class AutopilotService {
   /**
    * One board's triage (autopilot.md › Triage before dispatch): end the round in flight once its conversation is off its
    * turn (cards still without a verdict are a `triageProblem`, tried again 10 minutes later); then, after 30 s of quiet,
-   * send the cards that wait for a verdict (at most 20) to the board's idle triage conversation, or start one. Never
-   * while paused, while the account lines hold (rate limit and its margin, signed out, usage ceiling) or within the pace.
+   * send the cards that wait for a verdict (at most 20) to the board's idle triage conversation, or start one on the
+   * account the pick chooses (also when the live one's account holds and another is free). Never while paused, while the
+   * account lines hold (rate limit and its margin, signed out, usage ceiling) or within the pace.
    */
   private async triageBoard(ev: BoardEval): Promise<void> {
     const triage = this.d.triage;
@@ -1050,46 +1074,48 @@ export class AutopilotService {
     const live = this.liveTriage(meta.id);
     if (live && TRIAGE_ON_TURN.has(live.status)) return;
     // The account lines (hard rule 6), but not Max running: an artifact agent takes no running slot (ADR 0017).
-    const account = await triage.account(projectId);
-    const v = this.governor.check(account, 'claude', now);
-    if (v.retryAt !== undefined) this.wakeAt(v.retryAt);
-    if (v.hold && v.hold !== 'no_slot') {
-      if (ev.status.holding === 'triaging') {
-        ev.status.holding = v.hold;
-        if (v.usage !== undefined) ev.status.usage = v.usage;
+    // A live conversation stays on the account it started on: only when an account line holds that one does a new
+    // conversation start on another member. Its pace is at most a minute, so that is waited for.
+    let choice = live ? this.chooseMember(oneAccount(accountKeyOf(this.d.spec(live.id) ?? live)), 'triage') : undefined;
+    const next = choice && (choice.member || choice.hold.reason === 'no_slot') ? live : undefined;
+    if (!next) choice = this.chooseMember(await this.triagePool(projectId, (id) => triage.account(id)), 'triage');
+    if (!choice?.member) {
+      // `no_slot` here is the pace: nothing to name, and `chooseMember` set the wake-up at its end.
+      if (choice && choice.hold.reason !== 'no_slot' && ev.status.holding === 'triaging') {
+        ev.status.holding = choice.hold.reason;
+        if (choice.hold.usage !== undefined) ev.status.usage = choice.hold.usage;
+        // An account hold is said of `poolSize` members: here the ones triage may use, not a Codex member that is free.
+        if (choice.pool.members.length > 1) ev.status.poolSize = choice.pool.members.length;
+        else delete ev.status.poolSize;
       }
       return;
     }
-    const last = this.state.lastStart[account];
-    const end = last === undefined ? undefined : this.paceEnd(account, last);
-    if (last !== undefined && end !== undefined && now < end && now >= last) {
-      this.wakeAt(end);
-      return;
-    }
+    const account = poolMemberAccount(choice.member);
     const cardIds = ev.toTriage.slice(0, AUTOPILOT_TRIAGE_ROUND_MAX).map((c) => c.id);
     // Pause, the switch and trust again after the awaits.
     if (this.disposed || this.state.paused || !this.state.boards.includes(meta.id) || !this.d.project(projectId)?.trusted) return;
     t.problem = undefined;
     t.retryAt = undefined;
-    if (live) {
+    if (next) {
       try {
-        await triage.sendRound(live.id, cardIds);
+        await triage.sendRound(next.id, cardIds);
       } catch (err) {
         this.d.log?.('autopilot: the triage round could not be sent', err);
         this.triageFailed(t, 'error', cardIds.length);
         return;
       }
-      t.round = { agentId: live.id, cardIds, at: now, seenOnTurn: false };
+      t.round = { agentId: next.id, cardIds, at: now, seenOnTurn: false };
       this.d.track?.('autopilot_triage', { outcome: 'round', cards: countBucket(cardIds.length) });
       return;
     }
-    // A new conversation is a CLI start on the account: it keeps the pace, as a builder's start does.
+    // A new conversation is a CLI start on the account: it keeps the pace, as a builder's start does. It does not move
+    // round robin's cursor (`lastPicked`): the builders keep their turn order.
     this.state.lastStart[account] = now;
     this.lastAgent.delete(account);
     this.save();
     let started: Awaited<ReturnType<NonNullable<AutopilotDeps['triage']>['start']>>;
     try {
-      started = await triage.start(meta.id, cardIds);
+      started = await triage.start(meta.id, cardIds, account);
     } catch (err) {
       this.d.log?.('autopilot: the triage agent could not be started', err);
       this.triageFailed(t, 'error', cardIds.length);
@@ -1101,7 +1127,7 @@ export class AutopilotService {
     }
     this.lastAgent.set(account, { id: started.agentId });
     t.round = { agentId: started.agentId, cardIds, at: now, seenOnTurn: false };
-    this.d.track?.('autopilot_triage', { outcome: 'started', cards: countBucket(cardIds.length) });
+    this.d.track?.('autopilot_triage', { outcome: 'started', cards: countBucket(cardIds.length), ...this.poolProps(this.pool()) });
   }
 
   /** A triage start or round that left cards without a verdict: say why, and wait 10 minutes before the next try. */

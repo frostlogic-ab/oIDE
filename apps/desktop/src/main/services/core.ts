@@ -1866,11 +1866,11 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     // Cards that touch different files first (autopilot.md): what a live agent changed in its worktree.
     changedFiles: async (a) => (a.worktreePath && a.baseRef && existsSync(a.worktreePath) ? gitChangedFiles(a.worktreePath, a.baseRef) : []),
     onStarted: (id, boardId, cardId, approvedAt) => agents.noteCardStarted(id, boardId, cardId, approvedAt),
-    // Triage before dispatch (ADR 0057): the board's triage conversation, on the project's default account.
+    // Triage before dispatch (ADR 0057): the board's triage conversation, on the pool member Autopilot picked.
     triage: {
       account: async (projectId) => (await agentDefaults(projectId)).accountId ?? DEFAULT_ACCOUNT,
-      start: async (boardId, cardIds) => {
-        const r = await artifactAgents.triage({ boardId, cardIds });
+      start: async (boardId, cardIds, accountId) => {
+        const r = await artifactAgents.triage({ boardId, cardIds, accountId });
         return r.status === 'started' ? { status: 'started', agentId: r.agent.id } : r;
       },
       sendRound: (agentId, cardIds) => artifactAgents.sendTriageRound(agentId, cardIds),

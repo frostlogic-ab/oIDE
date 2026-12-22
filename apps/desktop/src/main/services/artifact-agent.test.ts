@@ -374,7 +374,7 @@ describe('ArtifactAgentService.plan (Plan with an agent)', () => {
 describe('ArtifactAgentService.triage (Autopilot triage, ADR 0057)', () => {
   const boardMeta = meta({ id: 'board-1', title: 'Backlog', kind: 'board', location: 'app-data', entry: 'board.json' });
 
-  function triager(opts: { agents?: AgentSummary[]; mode?: PermissionMode; board?: KanbanBoard; strategy?: ModelStrategy } = {}) {
+  function triager(opts: { agents?: AgentSummary[]; mode?: PermissionMode; board?: KanbanBoard; strategy?: ModelStrategy; accountId?: string } = {}) {
     const board = opts.board ?? defaultBoard();
     const spawn = vi.fn(async (spec: AgentSpecInput) => [agent({ id: 'triage-1', title: spec.title, artifactId: 'board-1', boardTriage: true })]);
     const send = vi.fn(async (_agentId: string, _text: string) => undefined);
@@ -385,7 +385,7 @@ describe('ArtifactAgentService.triage (Autopilot triage, ADR 0057)', () => {
       agents: () => opts.agents ?? [],
       spawn: plainSpawn,
       hasProject: (id) => id === 'p1',
-      defaults: async () => ({ mode: opts.mode ?? 'acceptEdits', strategy: opts.strategy ?? { kind: 'single', lead: { model: 'sonnet' } } }),
+      defaults: async () => ({ mode: opts.mode ?? 'acceptEdits', strategy: opts.strategy ?? { kind: 'single', lead: { model: 'sonnet' } }, ...(opts.accountId ? { accountId: opts.accountId } : {}) }),
       track,
       plan: { readBoard: async () => ({ board }), projectPath: () => PROJECT },
       triage: { spawn, send },
@@ -411,6 +411,21 @@ describe('ArtifactAgentService.triage (Autopilot triage, ADR 0057)', () => {
     // Main's own record of the round: the board rights and triage_card reach only these cards.
     expect(svc.triageRoundOf('triage-1')).toEqual({ scope: 'approved', cardIds: ['c_a', 'c_b', 'c_c'] });
     expect(svc.triageRoundOf('other')).toBeUndefined();
+  });
+
+  it('starts on the given account, on the default for new agents without one, and on none with a custom: lead', async () => {
+    const accountFor = async (input: { accountId?: string }, opts: Parameters<typeof triager>[0] = {}) => {
+      const { svc, spawn } = triager({ accountId: 'acc-work01', ...opts });
+      await svc.triage({ boardId: 'board-1', cardIds: ['c_a'], ...input });
+      const spec = spawn.mock.calls[0]![0];
+      return 'accountId' in spec ? spec.accountId : 'none';
+    };
+    expect(await accountFor({ accountId: 'acc-other1' })).toBe('acc-other1');
+    expect(await accountFor({})).toBe('acc-work01');
+    // `default` is the default account itself, also when another one is the default for new agents.
+    expect(await accountFor({ accountId: 'default' })).toBe('none');
+    const strategy: ModelStrategy = { kind: 'single', lead: { model: 'custom:local1' } };
+    expect(await accountFor({ accountId: 'acc-other1' }, { strategy })).toBe('none');
   });
 
   it('caps the mode at Auto: never Bypass', async () => {
