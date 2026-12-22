@@ -54,9 +54,23 @@ A map from server name to a stdio server. The name must use only letters, digits
 | Field | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `command` | string | required | `node`, another program on the user's `PATH`, or a path inside the package (`./bin/server`). |
-| `args` | string[] | `[]` | Arguments. Path-like arguments are resolved inside the package; script files (`.js`, `.mjs`, `.cjs`, `.py`, `.sh`) must exist. |
-| `env` | object | `{}` | Extra environment variables (plain values; not for secrets). |
+| `args` | string[] | `[]` | Arguments. Path-like arguments are resolved inside the package; script files (`.js`, `.mjs`, `.cjs`, `.py`, `.sh`) must exist. An argument may be `${project.path}`; see below. |
+| `env` | object | `{}` | Extra environment variables (plain values; not for secrets). A value may be `${project.path}`; see below. |
+| `instructions` | string | | Built-ins only: up to 2000 characters added to the system prompt of every agent that gets the server. For other extensions it is ignored, with a warning in oIDE's log, because this text steers agents. |
 | `tools` | object | `{}` | Map from tool name to `{ "risk": "read" \| "ask", "description"?: string }`. List every tool the server offers. |
+
+The server starts in the agent's working folder, usually its own git worktree. When it needs the project itself, for
+example for one index that all agents share, use the placeholder `${project.path}`: oIDE replaces it with the folder of
+the project's main checkout.
+
+```json
+"args": ["serve", "--root", "${project.path}"],
+"env": { "MY_TOOL_ROOT": "${project.path}" }
+```
+
+It must be the whole argument or the whole value (`--root=${project.path}` is refused), and it does not work in
+`command`. Any other `${project.…}` name is refused. Prefer `env` when your program accepts it: on Windows, the arguments
+of a `.cmd` program pass through `cmd.exe`. The main checkout does not contain the agent's own edits.
 
 See [MCP tools and risk labels](/extensions/tools-and-risk).
 

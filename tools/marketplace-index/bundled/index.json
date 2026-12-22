@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "generatedAt": "2026-12-21T20:59:07.668Z",
+  "generatedAt": "2026-12-22T22:47:07.441Z",
   "extensions": [
     {
       "name": "@oide/ext-browser-preview",
@@ -106,7 +106,7 @@
         {
           "version": "1.0.0",
           "tarball": "oide-builtin:@oide/ext-spannercg@1.0.0",
-          "integrity": "sha512-5wqf5+6j0MSOs2NVop6Aqx0VBgyo3K/vU2GfcFVzjKjzZm6jv/AUPr2BLWiiI4QcUC6ibtajCJPtRR7sRKEWSQ==",
+          "integrity": "sha512-VFb7ZRpcRojGT8BxBJg53RuIdBcWZteKZJ4NqsT1r0lN8Y//FcBhMEIKc4wyfqCqdL7DIyDDNXnrJq1/10uUzw==",
           "engine": "^1.0.0",
           "tools": [
             {

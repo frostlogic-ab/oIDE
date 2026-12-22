@@ -92,7 +92,7 @@ Injected interfaces (`ports.ts`):
 
 - `WorktreeProvider { create({agentId, slug, spec}) → {path, branch?, baseRef?}; runSetup?(…) → {ok, output?}; remove?(…) }` (packages/git). `remove` answers `'recycled'` when the folder stays for another agent: `archive` then clears `worktreePath`.
 - `EventSink { append(event, raw?); appendRaw?(agentId, line); saveSummary?(summary, spec); removeAgent?(id) }` (packages/store).
-- `SettingsProvider { get(); cli(); techniques?(projectId); project?(projectId) → {path, trusted, rules}; extensionTools?(spec); extraMcpServers?(spec); customModel?(id); addAllowRule?(projectId, rule); resolveArtifact? }`.
+- `SettingsProvider { get(); cli(); techniques?(projectId); project?(projectId) → {path, trusted, rules}; extensionTools?(spec); extensionInstructions?(spec) (built-in extensions' system prompt text about their servers); extraMcpServers?(spec); customModel?(id); addAllowRule?(projectId, rule); resolveArtifact? }`.
 - `SecretProvider { customModelKey(id) }` (keychain; never Claude credentials).
 - A launch or resume whose `spec.customModel` no longer resolves through `customModel?(id)` fails with a
   `LaunchError` (agent goes to `error`); it never runs against the Claude plan with the custom model's name.

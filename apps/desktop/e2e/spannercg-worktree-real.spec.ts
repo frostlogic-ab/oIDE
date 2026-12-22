@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
 import { launchApp, type LaunchedApp } from './app';
@@ -63,10 +63,28 @@ const LEDGER = `export class Ledger {
 let ctx: LaunchedApp | undefined;
 const dirs: string[] = [];
 
+/**
+ * Ends spannercg's background process for a project under `root` (only that one), found through the note it leaves in
+ * the home folder. It would stay for five minutes, and hold the index and Playwright's pipes to the app open.
+ */
+function endDaemon(root: string): void {
+  const notes = join(homedir(), '.spannercg', 'daemons');
+  for (const f of existsSync(notes) ? readdirSync(notes) : []) {
+    try {
+      const d = JSON.parse(readFileSync(join(notes, f), 'utf8')) as { root: string; pid: number };
+      if (!d.root.toLowerCase().startsWith(root.toLowerCase())) continue;
+      rmSync(join(notes, f));
+      process.kill(d.pid);
+    } catch {
+      // Gone already, or not a note.
+    }
+  }
+}
+
 test.afterEach(async () => {
+  for (const d of dirs) endDaemon(d);
   await ctx?.close();
   ctx = undefined;
-  // spannercg's background process keeps the index open for up to five minutes: what is left is in the temp folder.
   for (const d of dirs.splice(0)) await rm(d, { recursive: true, force: true, maxRetries: 3, retryDelay: 300 }).catch(() => undefined);
 });
 

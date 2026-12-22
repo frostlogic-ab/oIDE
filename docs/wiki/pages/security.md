@@ -411,6 +411,8 @@ in the app's document and never reach IPC directly.
   setting that names an MCP server's program (`"command": "${setting:<key>}"`) needs a native
   confirmation with the exact value before a changed one is stored, and must be a program name or
   an absolute path (SEC-07).
+- **System prompt text.** An MCP server's `instructions` reach an agent's system prompt only from built-in extensions;
+  those of Marketplace, folder and git extensions are ignored with a warning.
 - **Themes** can set only `--color-accent`, `--color-on-accent`, `--color-link` and
   `--color-link-hover`, and only to `#rrggbb` values.
 
