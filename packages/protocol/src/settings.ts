@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { AgentProvider, Effort, ForgeMergeMethod, Id, ModelStrategy, PermissionMode } from './agent.js';
+import { AgentProvider, Effort, ForgeMergeMethod, Id, ModelSlot, ModelStrategy, PermissionMode } from './agent.js';
 import { HUMAN_PATHS_LIMITS, HumanPathPattern } from './human-paths.js';
 import { UpdateChannel } from './updates.js';
 import { AccountsSettings } from './accounts.js';
@@ -59,6 +59,22 @@ export const FocusPreset = z.object({
   builtIn: z.boolean().default(false),
 });
 export type FocusPreset = z.infer<typeof FocusPreset>;
+
+/** The ids of the presets shipped with oIDE (`BUILTIN_PRESETS` in `@oide/store`). */
+export const BUILTIN_PRESET_IDS = ['cheap', 'balanced', 'quality'] as const;
+
+/**
+ * What Autopilot's builders start with in one project (`agents.autopilot.models`), per agent CLI. Claude Code: a focus
+ * preset (`presetId`), or one model and effort for everything (`model`, which wins when both are set). Antigravity and
+ * Codex: a model slug of that CLI. A CLI with no value starts with the project's default, as Spawn does.
+ */
+export const AutopilotModels = z.object({
+  presetId: Id.optional(),
+  model: ModelSlot.optional(),
+  antigravity: z.string().min(1).max(200).optional(),
+  codex: z.string().min(1).max(200).optional(),
+});
+export type AutopilotModels = z.infer<typeof AutopilotModels>;
 
 export const CustomModel = z.object({
   id: Id,
@@ -542,6 +558,10 @@ export const Settings = z.object({
      * `triage` (ADR 0057, Triage approved cards; on by default): an approved card starts only after the board's
      * triage agent gave it the verdict `ready`, and that agent's edits of the cards of its round keep their
      * approval. Off: Autopilot starts approved cards as written (ADR 0039).
+     *
+     * `models`, per project id (ADR 0039 amendment 2026-12-22): the preset or model Autopilot's builders start with,
+     * the fixer of a failing main included (`autopilotStrategyFor`). A project not listed uses Spawn's defaults. Spawn,
+     * schedules, triage and reviewers never read it. Local settings only.
      */
     autopilot: z
       .object({
@@ -557,8 +577,9 @@ export const Settings = z.object({
         pick: AutopilotPick.default('spawn_default'),
         gateReserve: z.number().int().min(0).max(4).default(1),
         triage: z.boolean().default(true),
+        models: z.record(Id, AutopilotModels).default({}),
       })
-      .default({ usageCeiling: 0.8, startsPerDay: 20, reviewWip: 5, holdWhileMainFails: true, maxTokens: 2_000_000, maxHours: 3, budgetHandStarted: false, fixMain: {}, pick: 'spawn_default', gateReserve: 1, triage: true }),
+      .default({ usageCeiling: 0.8, startsPerDay: 20, reviewWip: 5, holdWhileMainFails: true, maxTokens: 2_000_000, maxHours: 3, budgetHandStarted: false, fixMain: {}, pick: 'spawn_default', gateReserve: 1, triage: true, models: {} }),
   }),
   techniques: z.array(Technique).default([]),
   /** Settings › Claude Code › Accounts: extra Claude Code sign-ins, each its own CLAUDE_CONFIG_DIR (ADR 0021). */
@@ -969,6 +990,13 @@ export function resolveModel(model: string, versions: Record<string, string> = {
   return KNOWN_MODEL_VERSIONS[fam].find((v) => v.version === pinned || v.id === pinned)?.id ?? fam;
 }
 
+/** Every slot of a strategy through `resolveModel`: bare family aliases follow Settings › Models › Model versions. */
+export function resolveStrategy(strategy: ModelStrategy, versions: Record<string, string> = {}): ModelStrategy {
+  return Object.fromEntries(
+    Object.entries(strategy).map(([k, v]) => [k, typeof v === 'object' ? { ...v, model: resolveModel(v.model, versions) } : v]),
+  ) as ModelStrategy;
+}
+
 /**
  * A permission rule oIDE is willing to pass to `--allowedTools` / `--disallowedTools`:
  * a tool name (`Edit`, `mcp__srv__tool`) optionally followed by `(specifier)`. The specifier may not
@@ -1043,6 +1071,40 @@ export function gateBatchCap(v: GateBatch): number {
  */
 export function fixMainOn(s: { agents: { autopilot: { fixMain?: Record<string, boolean> } } }, projectId: string): boolean {
   return s.agents.autopilot.fixMain?.[projectId] !== false;
+}
+
+/* --------------------------------------- the model Autopilot's builders use */
+
+/** What the functions below read of the settings, as loosely as tests and older documents may carry it. */
+type AutopilotModelsSettings = {
+  agents: { autopilot: { models?: Record<string, AutopilotModels> } };
+  models: { presets: readonly FocusPreset[]; custom: readonly CustomModel[]; versions: Record<string, string> };
+};
+
+/**
+ * The strategy a project chose for Autopilot's builders on `provider`, or undefined for the project's default: nothing
+ * chosen for that CLI, or a preset or a "Your models" entry (`custom:<id>`) that was deleted since. Never the store's
+ * `strategyFor`, which answers Balanced for a preset that is gone.
+ */
+export function autopilotStrategyFor(s: AutopilotModelsSettings, projectId: string, provider: AgentProvider): ModelStrategy | undefined {
+  const own = s.agents.autopilot.models?.[projectId];
+  if (!own) return undefined;
+  if (provider !== 'claude') {
+    const slug = own[provider];
+    return slug ? { kind: 'single', lead: { model: slug } } : undefined;
+  }
+  const chosen: ModelStrategy | undefined = own.model ? { kind: 'single', lead: own.model } : s.models.presets.find((p) => p.id === own.presetId)?.strategy;
+  if (!chosen) return undefined;
+  const gone = Object.values(chosen).some((v) => typeof v === 'object' && v.model.startsWith('custom:') && !s.models.custom.some((c) => `custom:${c.id}` === v.model));
+  return gone ? undefined : resolveStrategy(chosen, s.models.versions);
+}
+
+/** The choice as the line's Changes tab records it: an enum value, never a model's or an own preset's name. */
+export function autopilotModelsValue(s: { agents: { autopilot: { models?: Record<string, AutopilotModels> } } }, projectId: string): 'project_default' | 'own' | (typeof BUILTIN_PRESET_IDS)[number] {
+  const own = s.agents.autopilot.models?.[projectId];
+  if (own?.model || own?.antigravity || own?.codex) return 'own';
+  if (!own?.presetId) return 'project_default';
+  return BUILTIN_PRESET_IDS.find((id) => id === own.presetId) ?? 'own';
 }
 
 export function forgeAutoMergeOn(s: LandingSettings, projectId: string): boolean {

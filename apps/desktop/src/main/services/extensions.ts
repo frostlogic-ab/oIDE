@@ -422,7 +422,8 @@ export class ExtensionsService {
   /**
    * Extension and custom MCP servers for one agent: the servers for its mcp.json, the tool refs
    * (risk labels → --allowedTools / --disallowedTools) and the env secrets for `${VAR}` placeholders.
-   * `spec.extensions` narrows to those ids; empty means every extension on for the project.
+   * `spec.extensions` narrows the extensions on for the project to those ids. Empty means all of them, or
+   * none when `spec.extensionsOnly` is set. Custom servers are not extensions: neither field narrows them.
    */
   agentConfig(spec: AgentSpec, agentId: string): Promise<AgentExtensionConfig> {
     const hit = this.memo.get(agentId);
@@ -435,7 +436,7 @@ export class ExtensionsService {
   private async computeConfig(spec: AgentSpec, agentId: string): Promise<AgentExtensionConfig> {
     const project = this.o.projects.get(spec.projectId);
     let enabled = await this.registry.enabledFor(spec.projectId);
-    if (spec.extensions.length) enabled = enabled.filter((e) => spec.extensions.includes(e.id));
+    if (spec.extensionsOnly || spec.extensions.length) enabled = enabled.filter((e) => spec.extensions.includes(e.id));
     const extensions = enabled.flatMap((record) => {
       const loaded = this.registry.resolved(record.id);
       return loaded ? [{ record, loaded }] : [];

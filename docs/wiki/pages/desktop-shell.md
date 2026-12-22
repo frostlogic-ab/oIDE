@@ -156,7 +156,7 @@ extensions, picked, notices, flushNotices(), dispose() }`.
   schedules a diff refresh after tool results, reviews and results.
 - SettingsProvider: global settings, `cli()`, techniques and rules from `SettingsService.forProject`
   with trust, extension tools / extra MCP servers / extra env from `ExtensionsService.agentConfig`
-  (`resolveAgentMcpConfig`; `spec.extensions` narrows, empty = all enabled for the project),
+  (`resolveAgentMcpConfig`; `spec.extensions` narrows, empty = all enabled for the project, or none with `spec.extensionsOnly`),
   `addAllowRule` → `.oide/permissions.json`, a sync `resolveArtifact`.
 - SecretProvider: `model:<id>` from the secret store. Broker: `OideMcpServer` with an adapter from
   `ArtifactStore` to its ctx-based `ArtifactsBackend`.

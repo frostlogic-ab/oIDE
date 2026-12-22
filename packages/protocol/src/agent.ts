@@ -267,8 +267,17 @@ export const AgentSpec = z.object({
   accountId: AccountId.optional(),
   /** Technique ids, applied in Settings order. */
   techniques: z.array(Id).default([]),
-  /** Extension ids whose tools this agent gets. */
+  /**
+   * Extension ids whose tools this agent gets, out of those on for the project. Empty = every extension
+   * on for the project, unless `extensionsOnly` is set.
+   */
   extensions: z.array(Id).default([]),
+  /**
+   * `extensions` is the exact list: an empty one means no extension at all. It still only narrows (an
+   * extension that is off for the project stays off), and custom MCP servers are not extensions. Set by
+   * main only, for an agent Autopilot starts; refused from Spawn, agents and extensions.
+   */
+  extensionsOnly: z.literal(true).optional(),
   attempts: z.number().int().min(1).max(6).default(1),
   /** Shared by parallel attempts. */
   attemptGroup: Id.optional(),
