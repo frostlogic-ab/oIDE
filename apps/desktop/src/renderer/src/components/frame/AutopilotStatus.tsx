@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState, type CSSProperties, type KeyboardEvent, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
-import { autopilotHoldText, mainFixText, type AutopilotBoardStatus, type Project } from '@oide/protocol';
+import { autopilotHoldText, boardLongWaitText, mainFixText, type AutopilotBoardStatus, type Project } from '@oide/protocol';
 import { Icon, Tooltip } from '@oide/ui';
 import { plural } from '../../lib/format';
 import { AUTOPILOT_HOLD_TIPS } from '../../lib/badgeTips';
@@ -62,8 +62,12 @@ function holdText(g: AutopilotProjectGroup, withBoards: boolean): string {
  * The status bar's collapsed line: always says which board or project it is about.
  * "Autopilot · Backlog · 1 running · 3 queued", "Autopilot · 3 boards · …",
  * "Autopilot · oide: main fails Build · fixing", "Autopilot · 2 projects holding · …", "Autopilot paused · 3 boards · 2 running".
+ * Approved cards that have waited too long go before all of these, also while paused: "Autopilot · 6 approved cards on
+ * Backlog have waited more than 4 hours: Autopilot is paused", for the board with the most of them ("· 1 more board").
  */
-export function autopilotStatusText(on: AutopilotBoardStatus[], groups: AutopilotProjectGroup[], paused: boolean): string {
+export function autopilotStatusText(on: AutopilotBoardStatus[], groups: AutopilotProjectGroup[], paused: boolean, usageCeiling?: number): string {
+  const long = on.filter((b) => b.longWait).sort((a, b) => b.longWait!.cards - a.longWait!.cards);
+  if (long[0]) return `Autopilot · ${boardLongWaitText(long[0], usageCeiling)}${long.length > 1 ? ` · ${plural(long.length - 1, 'more board')}` : ''}`;
   const running = on.reduce((n, b) => n + b.running, 0);
   const queued = on.reduce((n, b) => n + b.eligible, 0);
   const scope = on.length === 1 ? (on[0]!.title ?? '1 board') : `${on.length} boards`;
@@ -88,6 +92,7 @@ export function AutopilotStatus() {
   const boards = useAutopilot((s) => s.boards);
   const paused = useAutopilot((s) => s.paused);
   const projects = useProjects((s) => s.list);
+  const usageCeiling = useSettings((s) => s.settings?.agents.autopilot.usageCeiling);
   const pauseRef = useRef<HTMLButtonElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
@@ -103,7 +108,7 @@ export function AutopilotStatus() {
   if (!on.length) return null;
   const groups = autopilotGroups(on, projects, paused);
   const held = groups.filter((g) => g.held.length);
-  const text = autopilotStatusText(on, groups, paused);
+  const text = autopilotStatusText(on, groups, paused, usageCeiling);
   const one = held.length === 1 ? held[0]!.held[0]! : undefined;
   const title = one
     ? `${AUTOPILOT_HOLD_TIPS.main_failing({ ...(one.mainFailing ? { mainFailing: one.mainFailing } : {}), ...(one.mainUnknown ? { mainUnknown: one.mainUnknown } : {}) }).join(' ')} Click for every board.`
@@ -136,10 +141,11 @@ export function AutopilotStatus() {
               setOpen(true);
             }
           }}
-          className={`${BAR_BTN} px-1 flex items-center gap-1 min-w-0 ${paused || held.length ? 'text-warn' : 'text-ink-2 hover:text-ink'}`}
+          className={`${BAR_BTN} px-1 flex items-center gap-1 min-w-0 ${paused || held.length || on.some((b) => b.longWait) ? 'text-warn' : 'text-ink-2 hover:text-ink'}`}
           data-testid="autopilot-status"
         >
-          <span className="truncate max-w-[420px]">{text}</span>
+          {/* A long wait ends with its reason: more room, so that shows too. */}
+          <span className={`truncate ${on.some((b) => b.longWait) ? 'max-w-[680px]' : 'max-w-[420px]'}`}>{text}</span>
           <Icon name="chevron-up" size={12} className="shrink-0 opacity-70" />
         </button>
       </Tooltip>
@@ -283,6 +289,7 @@ function AutopilotPopover({
             <ul className="m-0 p-0 list-none">
               {g.boards.map((b) => {
                 const line = autopilotLineFromStatus(b, { paused, triage, ...(usageCeiling !== undefined ? { usageCeiling } : {}) });
+                const long = boardLongWaitText(b, usageCeiling);
                 const name = b.title ?? 'Untitled board';
                 return (
                   <li key={b.boardId}>
@@ -291,7 +298,7 @@ function AutopilotPopover({
                       data-ap-item
                       onClick={act(() => navigate('artifacts', { artifactId: b.boardId, open: true }))}
                       className="w-full flex flex-col items-start gap-0.5 px-3 py-1.5 border-0 bg-transparent text-left hover:bg-selected focus-visible:bg-selected focus-visible:outline-none"
-                      aria-label={`${name}: ${line}. ${b.running} running, ${b.eligible} queued. Open the board`}
+                      aria-label={`${name}: ${line}. ${long ? `${long}. ` : ''}${b.running} running, ${b.eligible} queued. Open the board`}
                       data-testid="autopilot-board"
                     >
                       <span className="w-full flex items-center gap-2 min-w-0">
@@ -301,6 +308,7 @@ function AutopilotPopover({
                         </span>
                       </span>
                       <span className={`w-full truncate text-[11.5px] ${!paused && holds(b) ? 'text-warn' : 'text-ink-3'}`}>{line}</span>
+                      {long && <span className="w-full text-[11.5px] text-warn whitespace-normal">{long}</span>}
                     </button>
                   </li>
                 );

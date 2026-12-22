@@ -226,3 +226,27 @@ describe('notify after a local merge (local landing, ADR 0038)', () => {
     invoke.mockRestore();
   });
 });
+
+describe('notify about cards that wait too long (autopilot.md)', () => {
+  it('offers Open board, which opens that board; a newer notice of the board replaces it', async () => {
+    const bridge = await import('../lib/bridge');
+    const { useRouter } = await import('./router');
+    let handler: ((p: { level: 'warning'; message: string; openArtifact?: { id: string } }) => void) | undefined;
+    const on = vi.spyOn(bridge.oide, 'on').mockImplementation(((_e: string, fn: typeof handler) => {
+      handler = fn;
+      return () => {};
+    }) as never);
+    const { connectNotifications } = await import('./ui');
+    const off = connectNotifications();
+    handler!({ level: 'warning', message: 'Paused.', openArtifact: { id: 'board-1' } });
+    handler!({ level: 'warning', message: 'Signed out.', openArtifact: { id: 'board-1' } });
+    expect(messages()).toEqual(['Signed out.']);
+    const t = useUi.getState().toasts[0]!;
+    expect(t.level).toBe('warning');
+    expect(t.action?.label).toBe('Open board');
+    act(() => t.action!.run());
+    expect(useRouter.getState().route).toMatchObject({ screen: 'artifacts', params: { artifactId: 'board-1', open: true } });
+    off();
+    on.mockRestore();
+  });
+});

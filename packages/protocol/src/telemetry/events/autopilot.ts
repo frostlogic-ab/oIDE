@@ -36,6 +36,12 @@ export const AUTOPILOT_EVENTS = {
       waited_most: DispatchWaitReason.optional(),
     }),
   }),
+  autopilot_long_wait: def({
+    from: 'main',
+    question:
+      'Do approved cards wait more than 4 hours for Autopilot (autopilot.md › Cards that wait too long), how many, on what do most of them wait (a hold, a blocker nobody works on, triage sending them back, Autopilot off for the board), and is it while oIDE runs or right after a start? Sent with the warning: once per board and reason, again only after the board had no long wait or oIDE restarted. Never a card, its title or the board.',
+    props: z.object({ reason: DispatchWaitReason, cards: CountBucket, when: z.enum(['running', 'start']) }),
+  }),
   autopilot_triage: def({
     from: 'main',
     question:
