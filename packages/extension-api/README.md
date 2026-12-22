@@ -126,6 +126,7 @@ export default defineExtension({
 | `ctx.panels.open(id)` / `postMessage(id, data)` / `onMessage(id, fn)` | Your panels (sandboxed iframes) |
 | `ctx.artifacts.read(id)` | Read a local artifact |
 | `ctx.status.set({ projectId?, state, text, … })` / `clear(projectId?)` | Show what you are doing, its progress and errors (since `1.1.0`) |
+| `ctx.ui.confirm({ title, message, confirmLabel, … })` / `openExternal(url)` | Ask the person in a native dialog, or open an https page in their browser (since `1.1.0`) |
 | `ctx.log` | Logs to oIDE's extension log |
 
 Extensions cannot read other extensions' secrets, or agents and events of projects where they are

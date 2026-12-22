@@ -49,11 +49,11 @@ Both shapes work: named `activate` / `deactivate` exports, or a default export w
 
 | Export | What it is |
 | --- | --- |
-| `API_VERSION` | `'1.1.0'`. Declare a range for it in `oide.engine`: `^1.0.0` still loads, `^1.1.0` when you need `ctx.projects`, `ctx.status` or `storagePath`. |
+| `API_VERSION` | `'1.1.0'`. Declare a range for it in `oide.engine`: `^1.0.0` still loads, `^1.1.0` when you need `ctx.projects`, `ctx.status`, `ctx.ui` or `storagePath`. |
 | `defineExtension(module)` | Identity helper that types your module. |
 | `ExtensionContext`, `ExtensionModule` | The types below. |
-| `CommandsApi`, `SettingsApi`, `AgentsApi`, `ProjectsApi`, `PanelsApi`, `ArtifactsApi`, `StatusApi`, `Logger` | The parts of `ctx`. |
-| `AgentInfo`, `AgentStatus`, `AgentEventInfo`, `ProjectInfo`, `ProjectFilesChange`, `ArtifactContent`, `StatusUpdate`, `StatusAction`, `ExtensionInfo` | Data types. |
+| `CommandsApi`, `SettingsApi`, `AgentsApi`, `ProjectsApi`, `PanelsApi`, `ArtifactsApi`, `StatusApi`, `UiApi`, `Logger` | The parts of `ctx`. |
+| `AgentInfo`, `AgentStatus`, `AgentEventInfo`, `ProjectInfo`, `ProjectFilesChange`, `ArtifactContent`, `StatusUpdate`, `StatusAction`, `ConfirmOptions`, `ExtensionInfo` | Data types. |
 | `Disposable`, `CommandHandler`, `SettingValue`, `ActivationEvent` | Helper types. |
 
 ## `ExtensionContext`
@@ -68,6 +68,7 @@ Both shapes work: named `activate` / `deactivate` exports, or a default export w
 | `projects` | `ProjectsApi` | Projects where you are enabled, and changes to their files (1.1.0). |
 | `panels` | `PanelsApi` | Your panels. |
 | `artifacts` | `ArtifactsApi` | Read local artifacts. |
+| `ui` | `UiApi` | Ask the person, or open a page in their browser (since `1.1.0`). |
 | `status` | `StatusApi` | Show what you are doing, its progress and errors (since `1.1.0`). |
 | `log` | `Logger` | `debug`, `info`, `warn`, `error` into oIDE's log. |
 | `subscriptions` | `Disposable[]` | Push disposables here; oIDE disposes them on deactivate. |
@@ -79,7 +80,8 @@ register(id: string, handler: (...args: unknown[]) => unknown | Promise<unknown>
 ```
 
 The handler's return value goes back to the caller. Commands listed in `contributes.commands` show
-in Ctrl/Cmd+K (run with no arguments). A command call times out after 15 seconds.
+in Ctrl/Cmd+K (run with no arguments). A command call times out after 15 seconds; that
+clock stands still while a [`ctx.ui.confirm`](#ctx-ui) dialog of your extension is open.
 
 ### `ctx.settings`
 
@@ -171,6 +173,50 @@ read(id: string): Promise<{ id, title, kind, content, version? }>
 ```
 
 Artifacts of projects where you are enabled, and personal artifacts that belong to no project.
+
+### `ctx.ui`
+
+Since API `1.1.0`: declare `"engine": "^1.1.0"` when you use it.
+
+```ts
+confirm(options: {
+  title: string;        // at most 80 characters
+  message: string;      // at most 300 characters, one line
+  detail?: string;      // at most 2000 characters and 20 lines
+  confirmLabel: string; // at most 30 characters
+  danger?: boolean;     // a warning icon
+}): Promise<boolean>
+openExternal(url: string): Promise<void>
+```
+
+Ask before you install a program, download something large or delete data:
+
+```js
+ctx.commands.register('spanner.install', async () => {
+  const ok = await ctx.ui.confirm({
+    title: 'Install Spanner tools',
+    message: 'Download and install the Spanner tools (120 MB)?',
+    detail: 'From https://example.dev/spanner\nLicence: Apache-2.0',
+    confirmLabel: 'Install',
+  });
+  if (!ok) return { message: 'Nothing was installed.' };
+  // ...
+});
+```
+
+- oIDE shows the question in a native dialog. Only the person can answer it, not a panel or an agent.
+- The dialog always names your extension and its package. Your text comes after that.
+- `true` means the person pressed `confirmLabel`. Cancel, Escape, or no dialog to show gives `false`.
+- A field that is missing or too long rejects; oIDE never shortens your text. Control characters show as
+  visible escapes such as `\n`. Only `detail` may have line breaks.
+- macOS does not show `title`, so put the whole question in `message`.
+- One dialog per extension is open at a time. A second question waits for the first.
+- When your extension is turned off or its host code stops, the answer is dropped.
+- Ask from a command, not from `activate`: activation must still finish within 15 seconds.
+
+`openExternal` opens an `https:` page in the system browser, for example a licence or a download page. It
+rejects any other scheme and URLs with a user name or password. When oIDE itself runs in a browser, only
+the sites on oIDE's own list open; others reject.
 
 ### `ctx.status`
 

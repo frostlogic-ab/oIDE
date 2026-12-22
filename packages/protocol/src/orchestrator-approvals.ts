@@ -279,6 +279,7 @@ export const CONFIRM_COMMANDS: Readonly<Record<string, ConfirmRule>> = {
   'lsp.install': { label: 'Install a language server' },
   'extensions.runCommand': { label: 'Run an extension command' },
   'extensions.runDeployTarget': { label: "Run an extension's deploy action" },
+  'extensions.runProjectCommand': { label: 'Run an extension command on a project' },
   'extensions.runStatusAction': { label: "Run an action of an extension's status" },
   // Projects, accounts, settings, schedules, extensions, updates, terminals.
   'projects.remove': { label: 'Remove a project from oIDE' },

@@ -48,6 +48,8 @@ function services(over: Partial<HostServices> = {}) {
     setStatus: () => undefined,
     clearStatus: () => undefined,
     canSeeProject: (_e, p) => p === 'p1',
+    confirm: () => false,
+    openExternal: () => undefined,
     log: (_e, level, m) => logs.push(`${level}: ${m}`),
     ...over,
   };
@@ -60,8 +62,8 @@ afterEach(async () => {
   clients = [];
 });
 
-function client(s: HostServices, backoff = { initialMs: 50, maxMs: 200, maxRestarts: 3 }) {
-  const c = new ExtensionHostClient({ fork: nodeFork(), services: s, backoff, timeoutMs: 10_000 });
+function client(s: HostServices, backoff = { initialMs: 50, maxMs: 200, maxRestarts: 3 }, commandTimeoutMs = 10_000) {
+  const c = new ExtensionHostClient({ fork: nodeFork(), services: s, backoff, timeoutMs: 10_000, commandTimeoutMs });
   c.setExtensions([ext]);
   clients.push(c);
   return c;
@@ -157,6 +159,75 @@ describe('ExtensionHostClient (child_process.fork)', () => {
     await expect(waiting).rejects.toThrow(/host stopped/);
   });
 
+  describe('ctx.ui', () => {
+    const question = { title: 'Install', message: 'Install spanner 2.1?', detail: 'From example.dev\n12 MB', confirmLabel: 'Install', danger: true };
+
+    it('confirm sends the question with the asking extension and resolves true on accept, false on cancel', async () => {
+      const asked: unknown[] = [];
+      let answer = true;
+      const { s } = services({ confirm: (e, o) => (asked.push([e, o]), answer) });
+      const c = client(s);
+      expect(await c.runCommand('sample.confirm', [question])).toEqual({ ok: true });
+      answer = false;
+      expect(await c.runCommand('sample.confirm', [question])).toEqual({ ok: false });
+      expect(asked).toEqual([[ext.name, question], [ext.name, question]]);
+      await expect(c.runCommand('sample.confirm', [{ ...question, message: 3 }])).rejects.toThrow(/needs title, message/);
+      await expect(c.runCommand('sample.confirm', [{ ...question, detail: 3 }])).rejects.toThrow(/detail must be a string/);
+      expect(asked).toHaveLength(2);
+    });
+
+    it('a command whose dialog stays open longer than the command timeout still returns; the clock goes on afterwards', async () => {
+      const { s } = services({ confirm: () => new Promise((r) => setTimeout(() => r(true), 2500)) });
+      const c = client(s, undefined, 1000);
+      await c.activate('onStartup');
+      const start = performance.now();
+      expect(await c.runCommand('sample.confirm', [question])).toEqual({ ok: true });
+      expect(performance.now() - start).toBeGreaterThan(2000);
+      await expect(c.runCommand('sample.confirm', [question, 'hang'])).rejects.toThrow(/timed out/);
+      expect(performance.now() - start).toBeGreaterThan(5000);
+    }, 20_000);
+
+    it('turning the extension off while its dialog is open aborts the question and drops the answer', async () => {
+      const open: Array<{ answer: (ok: boolean) => void; signal: AbortSignal }> = [];
+      const { s } = services({ confirm: (_e, _o, signal) => new Promise((answer) => open.push({ answer, signal })) });
+      const c = client(s);
+      const run = c.runCommand('sample.confirm', [question]);
+      // From the dropped answer, or from the process ending, whichever comes first.
+      const failed = expect(run).rejects.toThrow(/host (stopped|exited)/);
+      await waitFor(() => open.length === 1);
+      expect(open[0]!.signal.aborted).toBe(false);
+      c.setExtensions([]);
+      expect(open[0]!.signal.aborted).toBe(true);
+      open[0]!.answer(true);
+      await failed;
+    });
+
+    it('a crash while the dialog is open aborts the question', async () => {
+      const signals: AbortSignal[] = [];
+      const { s } = services({ confirm: (_e, _o, signal) => (signals.push(signal), new Promise<boolean>(() => undefined)) });
+      const c = client(s);
+      const failed = expect(c.runCommand('sample.confirm', [question])).rejects.toThrow(/host exited/);
+      await waitFor(() => signals.length === 1);
+      await c.runCommand('sample.crash');
+      await failed;
+      expect(signals[0]!.aborted).toBe(true);
+    });
+
+    it('openExternal passes the URL on, and a refusal reaches the extension', async () => {
+      const urls: string[] = [];
+      const { s } = services({
+        openExternal: (_e, url) => {
+          if (!url.startsWith('https:')) throw new Error('only https');
+          urls.push(url);
+        },
+      });
+      const c = client(s);
+      expect(await c.runCommand('sample.open', ['https://example.dev/licence'])).toBe('opened');
+      await expect(c.runCommand('sample.open', ['file:///etc/passwd'])).rejects.toThrow(/only https/);
+      expect(urls).toEqual(['https://example.dev/licence']);
+    });
+  });
+
   it('restarts on demand (developer mode)', async () => {
     const { s, logs } = services();
     const c = client(s);
@@ -188,6 +259,8 @@ describe('ctx.projects and storagePath', () => {
       readArtifact: (id) => ({ id, title: '', kind: 'doc', content: '' }),
       setStatus: () => undefined,
       clearStatus: () => undefined,
+      confirm: () => false,
+      openExternal: () => undefined,
       log: () => undefined,
     });
     return { c: client(s), state, seen, of: (kind: string) => seen.filter((x) => x.kind === kind).map((x) => x.value) };

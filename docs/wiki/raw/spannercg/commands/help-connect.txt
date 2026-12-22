@@ -1,0 +1,28 @@
+spannercg: 0.1.19 (npm @google-cloud/spannercg)
+node: v24.11.1
+os: Windows 11 Enterprise 10.0.26300 x64
+date: 2026-12-22
+cwd: <work>\empty
+env set for this run: {}
+stdin: not a terminal
+$ spannercg connect --help
+exit code: 0
+
+--- stdout
+Usage: spannercg connect [options]
+
+Connect this machine to your team’s shared instance (read-only) and wire up your
+agents
+
+Options:
+  --reconfigure         Re-ask for the connection settings even when this
+                        machine is already configured
+  --project <id>        Google Cloud project id
+  --instance <id>       Google Cloud Spanner instance id
+  --registry-db <name>  Catalog database name (default: codegraph-registry)
+  -h, --help            display help for command
+
+--- stderr
+
+--- files written (+ new, ~ changed, - removed)
+(none)

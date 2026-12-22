@@ -30,6 +30,15 @@ export async function activate(ctx) {
       writeFileSync(file, String(text));
       return file;
     }),
+    ctx.commands.register('sample.confirm', async (options, then) => {
+      const ok = await ctx.ui.confirm(options);
+      if (then === 'hang') await new Promise(() => undefined);
+      return { ok };
+    }),
+    ctx.commands.register('sample.open', async (url) => {
+      await ctx.ui.openExternal(url);
+      return 'opened';
+    }),
     ctx.commands.register('sample.status', async (projectId) => {
       await ctx.status.set({ projectId, state: 'working', text: 'Indexing', progress: 0.4, actions: [{ command: 'sample.echo', title: 'Echo' }] });
       await ctx.status.clear(projectId);
