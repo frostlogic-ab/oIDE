@@ -91,6 +91,15 @@ describe('Autopilot screen, before and after a change', () => {
     expect(nodeButton('Checks').getAttribute('data-changed')).toBeNull();
   });
 
+  it("lists a project's builder model on the Build stage, in words", async () => {
+    const invoke = mock(side(7, 40, 7), side(6, 20, 2));
+    const rest = invoke.getMockImplementation()!;
+    invoke.mockImplementation(async (command, input) => (command === 'autopilot.lineChanges' ? [{ at: CHANGE.at, setting: 'builder_models', from: 'project_default', to: 'cheap', projectId: 'p-shop' }] : rest(command, input)));
+    render(<AutopilotScreen />);
+    const changes = within(await screen.findByRole('list', { name: 'Setting changes' }));
+    expect(changes.getByRole('button', { name: /^Builder model Project’s default → Cheap · 4 days ago/ }).textContent).toContain('Build');
+  });
+
   it('says there are too few runs to compare with fewer than 5 on a side', async () => {
     mock(side(3, 40, 2), side(8, 20, 1));
     useRouter.setState({ route: { screen: 'autopilot', params: { tab: 'changes', change: `${CHANGE.at}.max_rounds` } }, back: [], forward: [] });
