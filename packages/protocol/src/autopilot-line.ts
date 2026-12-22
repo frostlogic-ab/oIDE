@@ -45,6 +45,7 @@ export const LINE_SETTING_KEYS = [
   'board_autopilot',
   'ready_worktrees',
   'builder_models',
+  'builder_extensions',
   'checks_accept',
   'gate_batch',
   'human_paths',
@@ -311,6 +312,7 @@ export const LINE_SETTING_DEFS: readonly LineSettingDef[] = [
   // A project's own: with that project in the screen's scope.
   def('agents.worktrees.pool', 'setup', 'ready worktrees', { perProject: true }),
   def('agents.autopilot.models', 'build', 'builder model', { perProject: true }),
+  def('agents.autopilot.extensions', 'build', 'builder extensions', { perProject: true }),
   def('agents.verification.gateBatch', 'checks', 'gate batch', { perProject: true }),
   def('agents.landing.mode', 'landing', 'how work lands', { perProject: true }),
   def('agents.landing.localMerge', 'landing', 'push main', { perProject: true }),

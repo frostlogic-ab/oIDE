@@ -509,6 +509,12 @@ the user's plan without a click, so:
 - **Never Bypass**, always its own worktree; `AgentSpec.autopilot` is set by main only (refused from
   Spawn and from agents). An Autopilot agent cannot start agents, and Autopilot answers no permission
   prompt or question.
+- **Extensions can be limited per project** (`agents.autopilot.extensions`,
+  [the extensions a start may use](autopilot.md#the-extensions-a-start-may-use)): a listed project's builders get only
+  those extensions' tools (`[]`: none), passed as `AgentSpec.extensionsOnly`, which only an Autopilot start may carry.
+  It only narrows, and an extension added later stays out until ticked. Local settings only: `.oide/` and boards
+  cannot set it (`test/security/autopilot.test.ts`). Not covered: custom MCP servers. Without a list, the builders get every
+  extension on for the project.
 - **Triage before dispatch** ([ADR 0057](../../adr/0057-autopilot-triages-approved-cards-before-dispatch.md);
   `agents.autopilot.triage`, on by default, local settings only): an approved card starts only after the
   board's triage agent gave it a verdict (hold reason `triaging`). That agent's edits of the approved cards of

@@ -15,6 +15,7 @@ import { settingsAnchorId, useRouter, type SettingsAnchor } from '../../stores/r
 import { toast } from '../../stores/ui';
 import { useProjectChecks } from '../Review/ProjectChecks';
 import type { LoadError } from './index';
+import { ProjectAutopilotExtensions } from './ProjectAutopilotExtensions';
 import { ProjectAutopilotModels } from './ProjectAutopilotModels';
 import { ProjectChecksEditor } from './ProjectChecksEditor';
 import { ProjectKeepBoth } from './ProjectKeepBoth';
@@ -402,6 +403,7 @@ function ProjectPanel({
               <section aria-labelledby={autopilotId}>
                 <GroupHeading id={autopilotId}>Autopilot</GroupHeading>
                 <ProjectAutopilotModels project={p} settings={settings} />
+                <ProjectAutopilotExtensions project={p} settings={settings} />
               </section>
             )}
             {settings && (
