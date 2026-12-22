@@ -10,6 +10,28 @@ Conventional Commit titles of merged pull requests, in the release pull request 
 `main`. Do not add entries by hand; give your pull request a good title instead. The pipeline is
 described in [docs/wiki/pages/release-pipeline.md](docs/wiki/pages/release-pipeline.md).
 
+## [1.11.0](https://github.com/frostlogic-ab/oIDE/compare/v1.10.0...v1.11.0) (2026-12-22)
+
+
+### Added
+
+* **agents:** say so when a permission prompt expires, and let the CLI wait longer ([da8c51c](https://github.com/frostlogic-ab/oIDE/commit/da8c51c80472f2f95704029383fc1b41a677c4e8))
+* **orchestrator:** add a setting that skips its permission prompts and countdowns ([a790f5b](https://github.com/frostlogic-ab/oIDE/commit/a790f5b5dfdefd26537de2c31370694b87fec10e))
+* **orchestrator:** pre-allow its everyday oIDE tools ([85728ac](https://github.com/frostlogic-ab/oIDE/commit/85728aca07f3de0f6e7eb3ca216ec8ec672ed9ed))
+* **orchestrator:** show its own permission prompts in its panel, with Allow and Deny ([355cf63](https://github.com/frostlogic-ab/oIDE/commit/355cf63bd07d0e6936f09c3d1fed40814151b7d0))
+* **voice:** check spoken languages against real recordings, with an optional token limit per language ([13c1cf3](https://github.com/frostlogic-ab/oIDE/commit/13c1cf35cf46664757fb3c01a8f2c4bb36c7b709))
+* **voice:** choose the spoken language, English by default ([a09e60c](https://github.com/frostlogic-ab/oIDE/commit/a09e60cd3a94d3887919376c2efea37767fd8c19))
+
+
+### Fixed
+
+* **artifacts:** make Answer on a research record go to the question ([f1e6543](https://github.com/frostlogic-ab/oIDE/commit/f1e65432425c55b8722352535536faa668c31906))
+* **orchestrator:** hide the voice setup offer while a prompt waits in the panel ([33ac4c1](https://github.com/frostlogic-ab/oIDE/commit/33ac4c1e4dee8e8047f1df188e6f132f97f02b14))
+* **voice:** ask Kokoro for a copied audio buffer so local speech works in Electron ([621ce68](https://github.com/frostlogic-ab/oIDE/commit/621ce68d4c28db22e8d854e41b72214e508d3c0a))
+* **voice:** decode every utterance in English instead of guessing the language ([9f251de](https://github.com/frostlogic-ab/oIDE/commit/9f251dea5a01632cb247a20621f8f43c823b3aaa))
+* **voice:** make a short piece of audio before voice setup says it is ready ([483b358](https://github.com/frostlogic-ab/oIDE/commit/483b358af71a4fd200553452cbd1bbb987bd7fbb))
+* **voice:** say once, in plain words, that the voice cannot speak ([e767bca](https://github.com/frostlogic-ab/oIDE/commit/e767bca5558de27e63fd8711613eaf64bf57785e))
+
 ## [1.10.0](https://github.com/frostlogic-ab/oIDE/compare/v1.9.0...v1.10.0) (2026-12-21)
 
 
