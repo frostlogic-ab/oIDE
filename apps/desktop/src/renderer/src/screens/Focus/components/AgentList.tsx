@@ -103,7 +103,7 @@ function AgentCard({ agent, current, project, warnAt, dangerAt, onSelect }: { ag
       {current ? (
         <span className="font-mono text-[10.5px] text-ink-3 truncate">{project} · viewing</span>
       ) : (
-        <span className={`truncate ${line.mono ? 'font-mono text-[10.5px]' : 'text-[11px]'} ${line.tone === 'warn' ? 'text-warn' : 'text-ink-3'}`}>{line.text}</span>
+        <span title={line.text} className={`truncate ${line.mono ? 'font-mono text-[10.5px]' : 'text-[11px]'} ${line.tone === 'warn' ? 'text-warn' : 'text-ink-3'}`}>{line.text}</span>
       )}
       <span className="sr-only">, {meta.label}</span>
     </>
