@@ -224,7 +224,50 @@ describe('VoiceOutService', () => {
       await h.service.say('Good. Bad one.');
       await h.service.say('Good. Bad two.');
       await h.settle();
-      expect(h.events.map((e) => e.kind)).toEqual(['audio', 'error', 'audio']);
+      expect(h.events.map((e) => e.kind)).toEqual(['audio', 'error', 'end', 'audio', 'end']);
+    });
+
+    describe('after its first sentence', () => {
+      const failed = async () => {
+        const h = harness({ fails: (text) => text.startsWith('Bad') });
+        await h.service.say('Good. Bad one.');
+        await h.settle();
+        return h;
+      };
+
+      it('ends the line in the window, and is quiet once the window has played what it got', async () => {
+        const h = await failed();
+        expect(h.events.at(-1)).toEqual({ kind: 'end', id: 's1' });
+        // The first sentence still plays.
+        expect(h.service.speaking).toBe(true);
+        h.service.played('s1');
+        expect(h.service.speaking).toBe(false);
+        expect((await h.service.status()).speaking).toBe(false);
+        expect(h.lines.map((l) => l.outcome)).toEqual(['failed']);
+
+        // An announcement (core.ts: only while it is quiet) is spoken again.
+        await h.service.reply('Voice is ready.');
+        await h.settle();
+        expect(h.audio().map((a) => a.id)).toEqual(['s1', 's2']);
+      });
+
+      it('a barge-in while the first sentence plays silences it, and the line is tracked once, as failed', async () => {
+        const h = await failed();
+        expect(h.service.bargeIn()).toBe(true);
+        expect(h.events.at(-1)).toEqual({ kind: 'stop', reason: 'barge-in' });
+        expect(h.service.speaking).toBe(false);
+        expect(h.stops).toEqual(['barge-in']);
+        h.service.played('s1');
+        expect(h.lines.map((l) => l.outcome)).toEqual(['failed']);
+      });
+
+      it('a line that fails on its first sentence sends no end: the window has nothing of it', async () => {
+        const h = harness({ fails: () => true });
+        await h.service.say('Bad one.');
+        await h.settle();
+        expect(h.events.map((e) => e.kind)).toEqual(['error']);
+        expect(h.service.speaking).toBe(false);
+      });
     });
 
     it.each(['barge-in', 'esc'] as const)('emits nothing when it fails after a stop (%s)', async (reason) => {

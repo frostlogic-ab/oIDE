@@ -163,6 +163,11 @@ export const VoiceOutEvent = z.discriminatedUnion('kind', [
    * answers `voiceOut.played { id }` when it has played it).
    */
   z.object({ kind: z.literal('audio'), id: LineId, pcm: z.string().max(VOICE_OUT_AUDIO_MAX), sampleRate: z.number().int().min(8000).max(48_000), last: z.boolean() }),
+  /**
+   * A line ends without more audio: it failed after its first sentence. What was sent still plays; the window answers
+   * `voiceOut.played { id }` once it has, at once when nothing of the line is left.
+   */
+  z.object({ kind: z.literal('end'), id: LineId }),
   /** Stop playing at once and drop every queued sentence. */
   z.object({ kind: z.literal('stop'), reason: VoiceOutStopReason }),
   /** A voice request reached the orchestrator: play the short "heard you" earcon. */
