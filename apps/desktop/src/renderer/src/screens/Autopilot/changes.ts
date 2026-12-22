@@ -41,6 +41,7 @@ export const LINE_CHANGE_LABELS: Record<LineChangeSetting, string> = {
   reviewer_cli: 'Reviewer CLI',
   max_rounds: 'Send back at most',
   keep_current: 'Keep branches current',
+  builder_models: 'Builder model',
   gate_batch: 'Gate batch',
   landing_mode: 'How work lands',
   landing_push: 'Push after merging',
@@ -57,6 +58,11 @@ const ENUM_TEXT: Record<string, string> = {
   other: 'Another CLI',
   same: 'The same CLI',
   auto: 'Auto',
+  project_default: 'Project’s default',
+  cheap: 'Cheap',
+  balanced: 'Balanced',
+  quality: 'Quality',
+  own: 'Own choice',
 };
 
 /** A recorded value as the setting shows it: "80%", "2M", "3 h", "on", "Codex", "Merge into main". */

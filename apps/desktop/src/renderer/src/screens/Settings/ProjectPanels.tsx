@@ -1,7 +1,7 @@
 /**
  * Settings › Projects › Open projects: one bordered, collapsible panel per project, so it is clear where
  * each project's settings start and end. The header (name, path, summary chips, Trusted) always shows;
- * Checks, Landing, Designs and Branches and worktrees sit in the body, collapsed by default. See
+ * Checks, Autopilot, Landing, Designs and Branches and worktrees sit in the body, collapsed by default. See
  * docs/wiki/pages/screen-settings.md.
  */
 import { useCallback, useId, useLayoutEffect, useMemo, useState } from 'react';
@@ -15,6 +15,7 @@ import { settingsAnchorId, useRouter, type SettingsAnchor } from '../../stores/r
 import { toast } from '../../stores/ui';
 import { useProjectChecks } from '../Review/ProjectChecks';
 import type { LoadError } from './index';
+import { ProjectAutopilotModels } from './ProjectAutopilotModels';
 import { ProjectChecksEditor } from './ProjectChecksEditor';
 import { ProjectKeepBoth } from './ProjectKeepBoth';
 import { ProjectLeftovers } from './ProjectLeftovers';
@@ -232,6 +233,7 @@ function ProjectPanel({
   const base = useId();
   const nameId = `${base}-name`;
   const bodyId = `${base}-body`;
+  const autopilotId = `${base}-autopilot`;
   const landingId = `${base}-landing`;
   const branchesId = `${base}-branches`;
   const designId = `${base}-design`;
@@ -396,6 +398,12 @@ function ProjectPanel({
               <ProjectChecksEditor project={p} checks={checks} onDirtyChange={onDirtyChange} />
               {settings && <ProjectGateBatch project={p} settings={settings} />}
             </div>
+            {settings && (
+              <section aria-labelledby={autopilotId}>
+                <GroupHeading id={autopilotId}>Autopilot</GroupHeading>
+                <ProjectAutopilotModels project={p} settings={settings} />
+              </section>
+            )}
             {settings && (
               <section aria-labelledby={landingId}>
                 <GroupHeading id={landingId}>Landing</GroupHeading>
