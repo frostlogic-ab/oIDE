@@ -125,6 +125,7 @@ export default defineExtension({
 | `ctx.extension.storagePath` | A writable folder for your own files (1.1.0) |
 | `ctx.panels.open(id)` / `postMessage(id, data)` / `onMessage(id, fn)` | Your panels (sandboxed iframes) |
 | `ctx.artifacts.read(id)` | Read a local artifact |
+| `ctx.status.set({ projectId?, state, text, … })` / `clear(projectId?)` | Show what you are doing, its progress and errors (since `1.1.0`) |
 | `ctx.log` | Logs to oIDE's extension log |
 
 Extensions cannot read other extensions' secrets, or agents and events of projects where they are

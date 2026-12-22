@@ -45,6 +45,8 @@ function services(over: Partial<HostServices> = {}) {
     },
     postPanelMessage: () => undefined,
     readArtifact: (_e, id) => ({ id, title: 'x', kind: 'doc', content: '' }),
+    setStatus: () => undefined,
+    clearStatus: () => undefined,
     canSeeProject: (_e, p) => p === 'p1',
     log: (_e, level, m) => logs.push(`${level}: ${m}`),
     ...over,
@@ -83,6 +85,18 @@ describe('ExtensionHostClient (child_process.fork)', () => {
     expect(r).toEqual({ args: [1, 'two'], token: 'from-keychain', agents: ['a1'], ext: '@oide-test/sample' });
     expect(calls).toContain('get @oide-test/sample sample.token');
     await waitFor(() => logs.some((l) => l.includes('activated by onStartup')));
+  });
+
+  it('passes ctx.status calls on as they are, for main to check', async () => {
+    const seen: unknown[] = [];
+    const { s } = services({ setStatus: (e, status) => void seen.push([e, status]), clearStatus: (e, projectId) => void seen.push([e, projectId]) });
+    const c = client(s);
+    await c.runCommand('sample.status', ['p1']);
+    expect(seen).toEqual([
+      [ext.name, { projectId: 'p1', state: 'working', text: 'Indexing', progress: 0.4, actions: [{ command: 'sample.echo', title: 'Echo' }] }],
+      [ext.name, 'p1'],
+      [ext.name, undefined],
+    ]);
   });
 
   it('activates lazily on onCommand and checks panel ids', async () => {
@@ -172,6 +186,8 @@ describe('ctx.projects and storagePath', () => {
       openPanel: () => undefined,
       postPanelMessage: (_e, _p, data) => void seen.push(data as { kind: string; value: unknown }),
       readArtifact: (id) => ({ id, title: '', kind: 'doc', content: '' }),
+      setStatus: () => undefined,
+      clearStatus: () => undefined,
       log: () => undefined,
     });
     return { c: client(s), state, seen, of: (kind: string) => seen.filter((x) => x.kind === kind).map((x) => x.value) };

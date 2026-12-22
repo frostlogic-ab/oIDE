@@ -99,7 +99,7 @@ afterEach(() => {
 describe("Autopilot inspector › a project's settings", () => {
   it.each<[LineNode, string[]]>([
     ['setup', ['agents.worktrees.pool.p-shop']],
-    ['build', ['agents.autopilot.models.p-shop']],
+    ['build', ['agents.autopilot.models.p-shop', 'agents.autopilot.extensions.p-shop']],
     ['checks', ['agents.verification.gateBatch.p-shop']],
     ['needs_you', ['permissions.humanPaths']],
     ['landing', ['agents.landing.mode.p-shop', 'agents.landing.localMerge.p-shop', 'agents.landing.batch.p-shop', 'agents.landing.keepBoth.p-shop', 'agents.autopilot.fixMain.p-shop']],
@@ -191,6 +191,19 @@ describe("Autopilot inspector › a project's settings", () => {
     expect(updates()).toEqual([{ agents: { autopilot: { models: { [PROJECT.id]: { presetId: 'cheap' } } } } }]);
     const events = tracked().filter((e) => (e as { name?: string }).name === 'autopilot_line_setting_changed');
     expect(events).toEqual([{ type: 'event', name: 'autopilot_line_setting_changed', props: { node: 'build', setting: 'builder_models' } }]);
+  });
+
+  it('Build: the extensions save for this project, and telemetry gets the stage and the setting, never an id', async () => {
+    current = Settings.parse(merge(current, { agents: { autopilot: { extensions: { [PROJECT.id]: ['secret-ext', 'other-ext'] } } } }));
+    useSettings.setState({ settings: current });
+    show('build');
+    const remove = await within(part()).findByRole('button', { name: 'Remove secret-ext' });
+    await act(async () => {
+      fireEvent.click(remove);
+    });
+    expect(updates()).toEqual([{ agents: { autopilot: { extensions: { [PROJECT.id]: ['other-ext'] } } } }]);
+    const events = tracked().filter((e) => (e as { name?: string }).name === 'autopilot_line_setting_changed');
+    expect(events).toEqual([{ type: 'event', name: 'autopilot_line_setting_changed', props: { node: 'build', setting: 'builder_extensions' } }]);
   });
 
   it('with All projects, Build asks to pick a project', () => {

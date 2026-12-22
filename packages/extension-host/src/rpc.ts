@@ -28,7 +28,9 @@ export type HostRequestMethod =
   | 'projects.subscribeFiles'
   | 'panels.open'
   | 'panels.postMessage'
-  | 'artifacts.read';
+  | 'artifacts.read'
+  | 'status.set'
+  | 'status.clear';
 
 export type MainToHost =
   | { t: 'init'; ext: HostInit }

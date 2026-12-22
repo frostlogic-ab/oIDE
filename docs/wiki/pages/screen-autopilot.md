@@ -124,7 +124,7 @@ setting changes and the inspector's **Changes** tab (`Compare.tsx`, `changes.ts`
   what shapes the line before and after: Max running, Spawn's default CLI, the number of techniques on by default, the
   number of your paths that need a person, Autopilot's limits and budget, the gate (checks, reviewer, reviewer CLI,
   re-runs, send back at most), keep current, and per project the builder model (`builder_models`: `project_default`, a
-  built-in preset's id, or `own` for anything else, so a change from one own model to another is not recorded), the landing mode, push, landing batch, forge auto-merge,
+  built-in preset's id, or `own` for anything else, so a change from one own model to another is not recorded), the builder extensions (`builder_extensions`: `all`, or how many are allowed, never which, so swapping one for another is not recorded), the landing mode, push, landing batch, forge auto-merge,
   keep both, the gate batch and fix main (`LINE_CHANGE_SETTINGS`). Each one that changed is appended as
   `{ at, setting, from, to, projectId? }`: typed values only (numbers, booleans, enum values, counts), never a path, a
   pattern or a technique's name. The newest 200 are kept ([storage](storage.md), `ui_state` key `line-changes`). A save
@@ -202,7 +202,7 @@ to main; the blocks take an optional `onSaved`, only for telemetry.
 | --- | --- |
 | Approved | The project's boards that have a queue column (`artifacts.list`, each read with `artifacts.get`), each with its Autopilot switch (`autopilot.setEnabled`: main's first-time native confirmation as from the board header; when it can't go on, the board header's reason and fix, `autopilotBlocker`) and Open board |
 | Setup | Keep up to N ready worktrees (`ProjectReadyWorktrees`) and the setup line in the readiness panel's words (its Checks station, from `checks.forProject`), once the project declares checks |
-| Build | Model Autopilot's agents start with (`ProjectAutopilotModels`, `agents.autopilot.models`): a preset or one model for Claude Code, a model for Codex and Antigravity ([the model a start uses](autopilot.md#the-model-a-start-uses)) |
+| Build | Model Autopilot's agents start with (`ProjectAutopilotModels`, `agents.autopilot.models`): a preset or one model for Claude Code, a model for Codex and Antigravity ([the model a start uses](autopilot.md#the-model-a-start-uses)); Extensions Autopilot's agents may use (`ProjectAutopilotExtensions`, `agents.autopilot.extensions`): every one on for the project, or only the ticked ones ([the extensions a start may use](autopilot.md#the-extensions-a-start-may-use)) |
 | Checks | The declared checks, names and commands, read only; Accept when they are not accepted on this computer (`checks.accept`, main confirms natively); Edit checks… (Settings › Projects, `checks` anchor); Check submitted work together (`ProjectGateBatch`) |
 | Needs you | Paths that always need a person, with the project's list (`HumanPathsBlock`; a list can only add paths) |
 | Landing | How work lands (`ProjectLanding`, with the forge auto-merge, And push main and the batch; Merge into main disabled without declared checks, with Settings' reason), Resolve conflicts where both sides only added lines (`ProjectKeepBoth`), Fix main on its own for this project (`agents.autopilot.fixMain`) |

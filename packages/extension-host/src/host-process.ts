@@ -180,6 +180,14 @@ function buildContext(ext: HostInit): ExtensionContext {
     artifacts: {
       read: (id) => request('artifacts.read', id) as never,
     },
+    status: {
+      set: async (status) => {
+        await request('status.set', toCloneable(status));
+      },
+      clear: async (projectId) => {
+        await request('status.clear', projectId);
+      },
+    },
   };
 }
 
