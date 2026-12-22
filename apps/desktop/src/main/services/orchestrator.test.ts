@@ -632,6 +632,22 @@ describe("OrchestratorService.notify: oIDE's event notices", () => {
     expect(idle.calls).toEqual([['send', 'o1']]);
   });
 
+  it("turnFromPerson: true only in a turn the person's words started, never in one a notice woke", async () => {
+    const { svc } = fake('has-question');
+    await svc.start();
+    expect(svc.turnFromPerson()).toBe(false);
+    svc.notify(notice);
+    expect(svc.turnFromPerson()).toBe(false);
+    await svc.send('Approve the login card', 'text');
+    expect(svc.turnFromPerson()).toBe(true);
+    // Its turn ended with no result (paused in Focus): the turn a notice wakes next is not the person's.
+    svc.notify(notice);
+    expect(svc.turnFromPerson()).toBe(false);
+    await svc.send('Approve it', 'voice');
+    svc.onEvent({ type: 'result', agentId: 'o1', seq: 1, ts: 1, ok: true } as unknown as AgentEvent);
+    expect(svc.turnFromPerson()).toBe(false);
+  });
+
   it('a reply of only NOTHING_TO_SAY is neither shown nor spoken', async () => {
     const { svc, pushed } = fake('has-question');
     await svc.start();

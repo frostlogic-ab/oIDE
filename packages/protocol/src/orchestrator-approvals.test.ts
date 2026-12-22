@@ -14,8 +14,7 @@ import {
   PromptAnswerInput,
   promptConfirmLabel,
   PROMPT_OUTCOME_LINES,
-  PromptAnswerOutcome,
-} from './orchestrator-approvals.js';
+  PromptAnswerOutcome, cardsConfirmLabel, CONFIRM_LABEL_MAX } from './orchestrator-approvals.js';
 
 describe('cancel words', () => {
   it('match "cancel", "stop", "wait" and "no" as words of their own, in any case and punctuation', () => {
@@ -165,5 +164,21 @@ describe('boardApplyApproval: an orchestrator batch that approves work (ADR 0037
     const b = board();
     delete b.roles!.queue;
     expect(boardApplyApproval(b, { ops: [{ op: 'add_card', title: 'x', column: 'Approved' }] }, none)).toBeUndefined();
+  });
+});
+
+describe('cardsConfirmLabel (cards_approve)', () => {
+  it('names one card, or all of them, and says when triage sent one back', () => {
+    expect(cardsConfirmLabel(['Fix  login\n'])).toBe('Approve "Fix login" for work');
+    expect(cardsConfirmLabel(['A', 'B', 'C'])).toBe('Approve 3 cards for work: "A", "B", "C"');
+    expect(cardsConfirmLabel(['A'], 1)).toBe('Approve "A" for work as it is (triage sent it back)');
+    expect(cardsConfirmLabel(['A', 'B'], 1)).toMatch(/^Approve 2 cards for work \(1 sent back by triage\): "A", "B"$/);
+  });
+
+  it('cuts long titles, never the list: 20 long titles all still show', () => {
+    const titles = Array.from({ length: 20 }, (_, i) => `${String.fromCharCode(97 + i)}${'-'.repeat(199)}`);
+    const label = cardsConfirmLabel(titles, 20);
+    expect(label.length).toBeLessThanOrEqual(CONFIRM_LABEL_MAX);
+    for (const t of titles) expect(label).toContain(`"${t[0]}-`);
   });
 });
