@@ -228,13 +228,21 @@ function gateStates(h: Harness, id: string): string[] {
   return out;
 }
 
+/**
+ * The whole line's limit. It is one long run on purpose (every station, both rounds of fixes), mostly git and
+ * child processes. Measured 2026-12-22 on a 32-CPU Windows computer with other agents working, each run with
+ * its own temp folder: 25 s alone and 27-32 s in `pnpm test:stress --rounds 3 --hog 16`, but 58-95 s alone
+ * (five runs in a row) while file work in %TEMP% was slow; 60 s was too little for a line that did finish.
+ */
+const LINE_BUDGET_MS = 120_000;
+
 const STATIONS = ['approved', 'started', 'checks', 'reviewer', 'published', 'auto-merge', 'shipped', 'flow'] as const;
 
 describe('the Autopilot line, end to end (main services, fake-claude, fake gh)', () => {
   it('an approved card goes to Shipped through every station with no click', async () => {
     const t0 = Date.now();
-    // Two seconds short of the test's 60: a stalled wait throws with its station's name first.
-    deadline = t0 + 58_000;
+    // Two seconds short of the test's limit: a stalled wait throws with its station's name first.
+    deadline = t0 + LINE_BUDGET_MS - 2_000;
     const passed: string[] = [];
     const station = (s: (typeof STATIONS)[number]) => passed.push(s);
     const { h, bare, forge, clock, project, board } = await line({ checks: [FIXED_CHECK], reviewer: true });
@@ -265,7 +273,7 @@ describe('the Autopilot line, end to end (main services, fake-claude, fake gh)',
     station('started');
 
     // 3 + 4 + 5 (gate): runs on its own; nobody answers anything on the way.
-    const done = await until(h, id, (s) => ['verified', 'failed', 'needs-person'].includes(s.verification?.state ?? ''), 'the gate ends', 50_000);
+    const done = await until(h, id, (s) => ['verified', 'failed', 'needs-person'].includes(s.verification?.state ?? ''), 'the gate ends', LINE_BUDGET_MS - 10_000);
     expect(h.eventsOf('agents.summary').filter((s) => s.id === id && s.status === 'needs-permission')).toEqual([]);
     expect(done.mode).toBe('auto');
 
@@ -371,8 +379,8 @@ describe('the Autopilot line, end to end (main services, fake-claude, fake gh)',
 
     expect(passed).toEqual([...STATIONS]);
     expect(h.emitErrors).toEqual([]);
-    expect(Date.now() - t0).toBeLessThan(60_000);
-  }, 60_000);
+    expect(Date.now() - t0).toBeLessThan(LINE_BUDGET_MS);
+  }, LINE_BUDGET_MS);
 
   it('a change to .github/workflows/ ends needs-person: no PR, no push, no auto-merge', async () => {
     const { h, bare, forge, board } = await line({ checks: [PASSING_CHECK] });
