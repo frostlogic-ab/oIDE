@@ -424,7 +424,7 @@ export interface OrchestratorBackend {
   approveCards?(ctx: ArtifactContext, input: CardsApproveInput, signal?: AbortSignal): Promise<CardsApproveAnswer>;
   /**
    * `say` (voice out, ADR 0061): queue a short spoken line behind the ones before it. Answers whether it will be
-   * spoken, and why not (no voice picked, a cloud voice, the voice model not downloaded). Without it `say` is not offered.
+   * spoken, and why not (no voice picked, a cloud voice, the voice model not downloaded, notifications paused). Without it `say` is not offered.
    */
   say?(ctx: ArtifactContext, input: SayInput): Promise<{ spoken: boolean; reason?: string }>;
 }
