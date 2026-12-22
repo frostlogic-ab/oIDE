@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { AgentEvent, AgentSummary, OrchestratorStatus, PermissionRequest } from '@oide/protocol';
+import { Settings, type AgentEvent, type AgentSummary, type OrchestratorStatus, type PermissionRequest } from '@oide/protocol';
 
 const invoke = vi.fn(async (command: string, _input?: unknown): Promise<unknown> => (command === 'agents.events' ? [] : null));
 vi.mock('../../lib/bridge', () => ({
@@ -13,6 +13,8 @@ vi.mock('../../lib/bridge', () => ({
 const { OrchestratorPanel, WAITING_MARK } = await import('./OrchestratorPanel');
 const { useOrchestrator } = await import('../../stores/orchestrator');
 const { useAgents } = await import('../../stores/agents');
+const { useRouter } = await import('../../stores/router');
+const { useSettings } = await import('../../stores/settings');
 const { agents } = await import('../../lib/mock/fixtures');
 const { useKeymapScope } = await import('../../lib/useKeymap');
 const { keymap } = await import('../../lib/keymap');
@@ -129,5 +131,33 @@ describe('OrchestratorPanel: its own permission prompts', () => {
     expect(tile['permission.allow']).toHaveBeenCalledTimes(1);
     expect(tile['permission.deny']).toHaveBeenCalledTimes(1);
     expect(answers()).toEqual([]);
+  });
+});
+
+describe('OrchestratorPanel: Bypass on', () => {
+  const setBypass = (bypassApprovals: boolean) =>
+    useSettings.setState({ settings: Settings.parse({ claude: {}, models: {}, agents: { notifications: {} }, permissions: {}, ui: {}, orchestrator: { bypassApprovals } }) });
+  afterEach(() => useSettings.setState({ settings: null }));
+
+  it.each([
+    ['popover', 'open', 'closed'],
+    ['sidebar', 'pinned', 'pinned'],
+  ] as const)('%s: shows only while Bypass all permissions is on, and opens Settings › Orchestrator', (variant, panel, after) => {
+    setBypass(false);
+    useOrchestrator.setState({ panel });
+    useRouter.setState({ route: { screen: 'wall', params: {} }, back: [], forward: [] });
+    render(<OrchestratorPanel variant={variant} />);
+    expect(screen.queryByText('Bypass on')).toBeNull();
+
+    act(() => setBypass(true));
+    const badge = screen.getByRole('button', { name: /^Bypass on/ });
+    expect(badge.textContent).toBe('Bypass on');
+    fireEvent.click(badge);
+    expect(useRouter.getState().route).toMatchObject({ screen: 'settings', params: { section: 'orchestrator' } });
+    // The popover makes room for the setting; a pinned panel stays.
+    expect(useOrchestrator.getState().panel).toBe(after);
+
+    act(() => setBypass(false));
+    expect(screen.queryByText('Bypass on')).toBeNull();
   });
 });

@@ -30,6 +30,7 @@ import { comboLabel, keymap } from '../../lib/keymap';
 import { useAgy } from '../../stores/agy';
 import { useCodex } from '../../stores/codex';
 import { useOrchestrator } from '../../stores/orchestrator';
+import { settingsAnchorId } from '../../stores/router';
 import { toast } from '../../stores/ui';
 import { useVoiceSetup } from '../../lib/voice/voiceSetup';
 import { VoiceSetupHost } from '../../components/orchestrator/VoiceSetupLine';
@@ -141,7 +142,7 @@ export function OrchestratorSection({ settings }: { settings: Settings }) {
     <>
       <H1>Orchestrator</H1>
       <Rd>
-        The orchestrator is the one agent you talk to, by voice or by typing, to run oIDE for you: it starts agents, opens designs, moves cards and answers for you after a countdown you can cancel.
+        The orchestrator is the one agent you talk to, by voice or by typing, to run oIDE for you: it starts agents, opens designs, moves cards and answers for you{o.bypassApprovals ? ' without asking' : ' after a countdown you can cancel'}.
         It runs on your own agent CLI.
       </Rd>
 
@@ -273,8 +274,9 @@ export function OrchestratorSection({ settings }: { settings: Settings }) {
       )}
       {shownMode === 'local' && <ModelStateRow model="tts" title="Voice model on this computer" />}
 
-      <Sec>Approvals</Sec>
-      <CountdownRow value={o.confirmSeconds} />
+      <Sec id={settingsAnchorId('orchestrator-approvals')}>Approvals</Sec>
+      <BypassRow on={o.bypassApprovals} />
+      <CountdownRow value={o.confirmSeconds} bypassed={o.bypassApprovals} />
 
       <Sec>Events</Sec>
       <OrchestratorAnnounceSwitch settings={settings} />
@@ -591,18 +593,48 @@ export function parseCountdown(text: string): number | null {
   return n >= MIN_S && n <= MAX_S ? n : null;
 }
 
-function CountdownRow({ value }: { value: number }) {
+/**
+ * Bypass all permissions (`bypassApprovals`, ADR 0063): only the person changes it, here. The warning is part of the
+ * description, so a screen reader hears it with the switch.
+ */
+function BypassRow({ on }: { on: boolean }) {
+  return (
+    <Row
+      title="Bypass all permissions"
+      desc={
+        <>
+          When this is on, the orchestrator merges, pushes, deletes, approves cards and answers other agents&rsquo; prompts without asking you or counting down. Agents it starts keep their own permission mode.
+          {on && (
+            <span className="block mt-1 text-warn">
+              Text from agents, cards and files can influence what it does, and you get no chance to cancel a step. These still wait for you: its questions, its own edits to protected files,
+              sign-in and oIDE&rsquo;s confirmation dialogs.
+            </span>
+          )}
+        </>
+      }
+    >
+      {({ titleId, descId }) => <Toggle aria-labelledby={titleId} aria-describedby={descId} checked={on} onChange={(v) => void save({ bypassApprovals: v })} />}
+    </Row>
+  );
+}
+
+/** `bypassed`: Bypass all permissions is on, so no countdown runs; the saved number shows, disabled, and is kept. */
+function CountdownRow({ value, bypassed }: { value: number; bypassed: boolean }) {
   const [draft, setDraft] = useState(String(value));
-  useEffect(() => setDraft(String(value)), [value]);
+  useEffect(() => setDraft(String(value)), [value, bypassed]);
   const parsed = parseCountdown(draft);
-  const bad = parsed === null;
+  const bad = parsed === null && !bypassed;
   const commit = () => {
     if (parsed !== null && parsed !== value) void save({ confirmSeconds: parsed });
   };
   return (
     <Row
       title="Countdown"
-      desc={`Before a risky step (merging, deleting, stopping agents, answering for you) the orchestrator says what it will do and waits this long; say “cancel” or press Cancel to stop it. ${MIN_S} to ${MAX_S} seconds.`}
+      desc={
+        bypassed
+          ? 'Not used while Bypass all permissions is on. Your number is kept for when you turn it off.'
+          : `Before a risky step (merging, deleting, stopping agents, answering for you) the orchestrator says what it will do and waits this long; say “cancel” or press Cancel to stop it. ${MIN_S} to ${MAX_S} seconds.`
+      }
       error={bad ? `Choose ${MIN_S} to ${MAX_S} seconds.` : undefined}
     >
       {({ titleId, descId, errorId }) => (
@@ -616,7 +648,8 @@ function CountdownRow({ value }: { value: number }) {
             aria-describedby={describedBy(descId, errorId)}
             aria-invalid={bad || undefined}
             className={cn(inp, 'w-[72px]', bad && inpInvalid)}
-            value={draft}
+            disabled={bypassed}
+            value={bypassed ? String(value) : draft}
             onChange={(e) => setDraft(e.target.value)}
             onBlur={commit}
             onKeyDown={(e) => {

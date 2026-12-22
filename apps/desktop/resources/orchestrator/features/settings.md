@@ -13,13 +13,13 @@ guide: [screens/settings.md, privacy.md]
 # Settings and app-level controls
 
 ## What it is
-Settings has three groups. **Agent CLIs**: Claude Code (CLI status, accounts, default mode, Allow Bypass, extra flags, and a Models tab with presets, model versions and custom models), Antigravity, Codex. **Work**: Agents (Max running, worktrees, notifications, fetch interval, Verify work before review, Autopilot limits, schedules), Orchestrator, Techniques, Permissions, Projects (trust, checks, How work lands per project), Artifacts. **App**: Extensions, Keyboard shortcuts, Appearance (accent), Editor (auto save), Privacy (opt-in analytics and error reports, local crash reports, npm versions), Updates (channel, check, download, install), Diagnostics (CLI, git, gh, node, keychain, database, MCP port, logs; folders waiting to be removed). Every control saves on change; some settings can be overridden per project in its .oide folder. A banner names any settings file that could not be read.
+Settings has three groups. **Agent CLIs**: Claude Code (CLI status, accounts, default mode, Allow Bypass, extra flags, and a Models tab with presets, model versions and custom models), Antigravity, Codex. **Work**: Agents (Max running, worktrees, notifications, fetch interval, Verify work before review, Autopilot limits, schedules), Orchestrator (its CLI, voice, Bypass all permissions and countdown, events), Techniques, Permissions, Projects (trust, checks, How work lands per project), Artifacts. **App**: Extensions, Keyboard shortcuts, Appearance (accent), Editor (auto save), Privacy (opt-in analytics and error reports, local crash reports, npm versions), Updates (channel, check, download, install), Diagnostics (CLI, git, gh, node, keychain, database, MCP port, logs; folders waiting to be removed). Every control saves on change; some settings can be overridden per project in its .oide folder. A banner names any settings file that could not be read.
 
 ## When not to use it
 - To change one agent's mode or model: change that agent, not the default.
 - For trust, permission rules, human paths, accounts, Autopilot, schedules or extensions, see their own features; they have dedicated commands.
 - Never type an API key, token or password for the person (custom models, extension secrets, a cloud voice key): show them the field with `ui_open`.
-- Telemetry consent and Bypass are the person's choices: change them only on their explicit word.
+- Telemetry consent and Bypass are the person's choices: change them only on their explicit word. The orchestrator's own Bypass all permissions is refused to you even then: open Settings › Orchestrator (`ui_open`, anchor `orchestrator-approvals`) for them to switch it.
 - Native pickers (folder, file, CLI binary) are the person's clicks; the orchestrator cannot open them.
 
 ## Needs and produces

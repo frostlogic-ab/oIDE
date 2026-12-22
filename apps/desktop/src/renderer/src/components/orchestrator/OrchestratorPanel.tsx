@@ -11,6 +11,7 @@
  * - A text box: the first message starts it when it is off (main's `orchestrator.send`).
  * - Stop interrupts the running turn, as does Esc twice.
  * - Show me / In the background: drive or background for the next request only.
+ * - "Bypass on" in the header while Settings › Orchestrator › Bypass all permissions is on (ADR 0063); it opens that setting.
  * - Voice setup: once it is on with local voice and a model missing, the one offer to download both (`VoiceSetupLine`).
  */
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
@@ -19,6 +20,8 @@ import { ESC_TWICE_MS, type OrchestratorPresentation, type OrchestratorState, ty
 import { voiceOut } from '../../lib/voice/voiceOut';
 import { conversationArtifact, useAgentHistory, useAgents } from '../../stores/agents';
 import { orchestratorAgentId, orchestratorBusy, useOrchestrator } from '../../stores/orchestrator';
+import { navigate } from '../../stores/router';
+import { useSettings } from '../../stores/settings';
 import { openUiRequest } from '../../lib/uiOpen';
 import { trackOrchestratorPanel } from '../../lib/telemetry';
 import { transcriptLines, type TranscriptLine } from './transcript';
@@ -64,6 +67,7 @@ export function OrchestratorPanel({ variant }: { variant: 'popover' | 'sidebar' 
   const events = useAgents((s) => (agentId ? (s.events[agentId] ?? EMPTY) : EMPTY));
   const pending = useAgents((s) => (agentId ? s.byId[agentId]?.pendingPermission : undefined));
   const lines = useMemo(() => transcriptLines(events), [events]);
+  const bypass = useSettings((s) => s.settings?.orchestrator.bypassApprovals ?? false);
   const busy = orchestratorBusy(status);
   const waiting = status?.waiting ?? EMPTY;
   const state = status?.state ?? 'off';
@@ -130,10 +134,24 @@ export function OrchestratorPanel({ variant }: { variant: 'popover' | 'sidebar' 
       <header className="h-11 shrink-0 flex items-center gap-2 px-3 border-b border-line">
         <Icon name="orchestrator" className="text-accent" />
         <h2 className="text-[13px] font-semibold">Orchestrator</h2>
-        <span className="text-[12px] text-ink-3 truncate" aria-live="polite">
+        <span className="flex-1 min-w-0 text-[12px] text-ink-3 truncate" title={STATE_LABEL[state]} aria-live="polite">
           {STATE_LABEL[state]}
         </span>
-        <span className="flex-1" />
+        {bypass && (
+          <button
+            type="button"
+            aria-label="Bypass on: open its setting"
+            title="Bypass all permissions is on: it acts without asking. Open the setting."
+            onClick={() => {
+              // The popover would cover the setting it opens; a pinned panel stays.
+              if (variant === 'popover') useOrchestrator.getState().closePanel();
+              navigate('settings', { section: 'orchestrator', anchor: 'orchestrator-approvals' });
+            }}
+            className="shrink-0 h-[22px] px-1.5 rounded-sm border border-warn-line bg-warn-bg text-warn text-[11px] font-medium whitespace-nowrap hover:border-warn"
+          >
+            Bypass on
+          </button>
+        )}
         <IconButton
           icon="pin"
           aria-label={variant === 'sidebar' ? 'Unpin the orchestrator sidebar' : 'Pin as a sidebar'}
