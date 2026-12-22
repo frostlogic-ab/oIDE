@@ -3,7 +3,8 @@
  * seeds its agent with a short transcript in that state (`confirm`: its own permission prompt waits in the panel);
  * without it, it is off with no agent (the first message starts
  * it). `?orchestrator=...&panel=open|pinned` opens its panel. With an orchestrator, two kept plans; the active one
- * ("Todo app") shows as the panel's stepper.
+ * ("Todo app") shows as the panel's stepper. `?orchestrator=idle&voice=listening|speaking&level=0.6` puts the button's
+ * circle in that voice look, `level` (0..1) being the microphone level while listening (main.tsx).
  */
 import type { AgentEvent, AgentSummary, OrchestratorPlans, PermissionRequest, OrchestratorState, OrchestratorStatus } from '@oide/protocol';
 

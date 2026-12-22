@@ -65,6 +65,27 @@ describe('VoiceOutController (the window plays what main says)', () => {
     expect(t.speaking).toEqual([true, false]);
   });
 
+  it('a line that ends early (it failed) is reported when its last queued sentence has played', () => {
+    const t = setup();
+    t.c.handle(audioEvent('s1', 500, false));
+    t.c.handle(audioEvent('s1', 500, false));
+    t.c.handle({ kind: 'end', id: 's1' });
+    t.sounds[0]!.end();
+    expect(t.invoke).not.toHaveBeenCalled();
+    t.sounds[1]!.end();
+    expect(t.invoke.mock.calls).toEqual([['voiceOut.played', { id: 's1' }]]);
+    expect(useVoiceOut.getState().speaking).toBe(false);
+  });
+
+  it('a line that ends early after its sentences have played is reported at once', () => {
+    const t = setup();
+    t.c.handle(audioEvent('s1', 500, false));
+    t.sounds[0]!.end();
+    expect(t.invoke).not.toHaveBeenCalled();
+    t.c.handle({ kind: 'end', id: 's1' });
+    expect(t.invoke.mock.calls).toEqual([['voiceOut.played', { id: 's1' }]]);
+  });
+
   it('stop (barge-in) silences it at once and drops every queued sentence', () => {
     const t = setup();
     t.c.handle(audioEvent('s1', 500, false));
