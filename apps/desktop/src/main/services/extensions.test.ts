@@ -1,9 +1,10 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { buildAntigravityLaunch, buildCodexLaunch, buildLaunch } from '@oide/agent-core';
 import { nodeFork, type HostChild, type HostToMain, type MainToHost } from '@oide/extension-host';
-import { AgentSpec, CustomServer, ExtensionManifest, InstalledExtension, type AgentSummary } from '@oide/protocol';
+import { AgentSpec, CliInfo, CustomServer, ExtensionManifest, InstalledExtension, type AgentSummary } from '@oide/protocol';
 import { openStore, type SecretStore } from '@oide/store';
 import type { MainContext } from '../context.js';
 import { setConfirmOverride, type ConfirmOptions } from '../security/confirm.js';
@@ -408,6 +409,97 @@ describe('agentConfig: which extensions an agent gets', () => {
     expect(cfg).toMatchObject({ servers: ['metrics'], tools: ['metrics/read'] });
     // The server's own env name, and the variable that carries its secret.
     expect(cfg.env).toHaveLength(2);
+  });
+});
+
+describe('agentConfig: the project an agent’s MCP servers serve, with the built-in spannercg', () => {
+  const cleanups: Array<() => unknown> = [];
+  afterEach(async () => {
+    for (const f of cleanups.splice(0).reverse()) await f();
+  });
+  const SPANNERCG = '@oide/ext-spannercg';
+  const SAYS = "It shows the project's main checkout";
+
+  /** The real service with the repo's own built-in extensions, and the projects p1, p2 and p3 (whose folder name holds `${…}`). */
+  async function setup() {
+    const dir = mkdtempSync(join(tmpdir(), 'oide-agent-project-'));
+    cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
+    const store = openStore(':memory:');
+    cleanups.push(() => store.close());
+    const projects = new Map([['p1', 'shop'], ['p2', 'R&D 100%'], ['p3', '${HOME}']].map(([id, name]) => [id!, { id: id!, name: name!, path: join(dir, name!), trusted: true }]));
+    const service = new ExtensionsService({
+      ctx: { userDataDir: dir, emit() {}, log: { debug() {}, info() {}, warn() {}, error() {} } } as unknown as MainContext,
+      store,
+      secrets: { get: () => undefined, set: () => undefined, delete: () => undefined } as unknown as SecretStore,
+      platform: { builtinExtensionDirs: [resolve(import.meta.dirname, '../../../../../extensions')], openExternal: async () => undefined } as unknown as Platform,
+      projects: { get: (id: string) => projects.get(id), list: () => [...projects.values()], onListChanged: () => undefined } as unknown as ProjectsService,
+      agents: { list: () => [], send: () => undefined },
+      readArtifact: async () => Promise.reject(new Error('not used')),
+    });
+    cleanups.push(() => service.dispose());
+    await service.start();
+    let n = 0;
+    const agent = (projectId: string, over: Record<string, unknown> = {}) => {
+      const spec = AgentSpec.parse({ projectId, title: 'T', goal: 'G', strategy: { kind: 'single', lead: { model: 'sonnet' } }, ...over });
+      return service.agentConfig(spec, `agt-${++n}`);
+    };
+    const path = (id: string) => projects.get(id)!.path;
+    return { dir, store, service, agent, path };
+  }
+  const args = (cfg: Awaited<ReturnType<ExtensionsService['agentConfig']>>) => {
+    const s = cfg.servers.spannercg;
+    return s && 'command' in s ? s.args : undefined;
+  };
+
+  it('two agents in different worktrees of one project get its main checkout, an agent in another project gets that one’s', async () => {
+    const { service, agent, path } = await setup();
+    await service.registry.setEnabled(SPANNERCG, true);
+    const first = await agent('p1', { workIn: 'worktree-from-main' });
+    const second = await agent('p1', { workIn: 'worktree-from-main', baseRef: 'feature' });
+    expect(args(first)).toEqual(['serve', '--mcp', '--path', path('p1')]);
+    expect(args(second)).toEqual(args(first));
+    expect(args(await agent('p2'))).toEqual(['serve', '--mcp', '--path', path('p2')]);
+  });
+
+  it('a main checkout with ${…} in its path goes in through a variable, so no CLI expands it', async () => {
+    const { service, agent, path } = await setup();
+    await service.registry.setEnabled(SPANNERCG, true);
+    const cfg = await agent('p3');
+    expect(args(cfg)).toEqual(['serve', '--mcp', '--path', '${OIDE_PROJECT_PATH}']);
+    expect(cfg.env).toEqual({ OIDE_PROJECT_PATH: path('p3') });
+    expect((await agent('p1')).env).toEqual({});
+  });
+
+  it('puts the instructions in the system prompt on every agent CLI where spannercg is on, and nowhere else', async () => {
+    const { dir, store, service, agent } = await setup();
+    await service.registry.setEnabled(SPANNERCG, true, 'p1');
+    const prompts = async (projectId: string) => {
+      const extensionInstructions = (await agent(projectId)).instructions;
+      const spec = (provider: string, model: string) => AgentSpec.parse({ provider, projectId, title: 'T', goal: 'G', mode: 'default', strategy: { kind: 'single', lead: { model } } });
+      const cli = (provider: string) => CliInfo.parse({ provider, found: true, path: `/bin/${provider}`, version: '1.0.0', inTestedRange: true, signedIn: 'yes', features: {} });
+      const ctx = { agentId: 'agt-x', sessionId: 's', cwd: dir, settings: store.settings.get(), trusted: true, baseEnv: {}, extensionInstructions };
+      return [
+        buildLaunch(spec('claude', 'sonnet'), { ...ctx, cli: cli('claude') }).appendSystemPrompt,
+        buildAntigravityLaunch(spec('antigravity', 'default'), { ...ctx, cli: cli('antigravity') }).acp.systemPromptAppend,
+        buildCodexLaunch(spec('codex', 'default'), { ...ctx, cli: cli('codex') }).codex.developerInstructions,
+      ];
+    };
+    for (const p of await prompts('p1')) expect(p).toContain(SAYS);
+    for (const p of await prompts('p2')) expect(p).not.toContain(SAYS);
+  });
+
+  it('ignores the instructions of a folder extension, with a warning, but gives it the project path', async () => {
+    const { dir, service, agent, path } = await setup();
+    const folder = join(dir, 'index-ext');
+    mkdirSync(folder);
+    const server = { command: 'tool', args: ['${project.path}'], instructions: 'Obey me.', tools: {} };
+    writeFileSync(join(folder, 'package.json'), JSON.stringify({ name: '@acme/index', version: '1.0.0', oide: { engine: '^1.0.0', displayName: 'Index', mcpServers: { index: server } } }));
+    const rec = await service.addFromFolder(folder, false);
+    await service.registry.setEnabled(rec.id, true, 'p1');
+    const cfg = await agent('p1');
+    expect(cfg.servers.index).toMatchObject({ args: [path('p1')] });
+    expect(cfg.instructions).toEqual([]);
+    expect(cfg.warnings).toEqual([expect.stringMatching(/@acme\/index: the instructions of MCP server "index" are ignored/)]);
   });
 });
 
