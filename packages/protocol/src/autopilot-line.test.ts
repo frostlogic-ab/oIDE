@@ -173,6 +173,7 @@ describe('lineStageOfSetting', () => {
     ['permissions.humanPaths', { node: 'needs_you', setting: 'permissions.humanPaths' }],
     // A project's own: the project comes with it.
     ['agents.worktrees.pool.p1', { node: 'setup', setting: 'agents.worktrees.pool.p1', projectId: 'p1' }],
+    ['agents.autopilot.models.p1.model.effort', { node: 'build', setting: 'agents.autopilot.models.p1', projectId: 'p1' }],
     ['agents.verification.gateBatch.p1', { node: 'checks', setting: 'agents.verification.gateBatch.p1', projectId: 'p1' }],
     ['agents.landing.mode.p1', { node: 'landing', setting: 'agents.landing.mode.p1', projectId: 'p1' }],
     ['agents.landing.localMerge.p1.push', { node: 'landing', setting: 'agents.landing.localMerge.p1', projectId: 'p1' }],

@@ -8,7 +8,7 @@
 import { z } from 'zod';
 import { AgentProvider, Id } from './agent.js';
 import type { LineNode } from './autopilot-line.js';
-import { LANDING_MODES, ReviewerCli } from './settings.js';
+import { BUILTIN_PRESET_IDS, LANDING_MODES, ReviewerCli } from './settings.js';
 
 /** How many changes are kept (the newest). */
 export const LINE_CHANGES_KEEP = 200;
@@ -40,6 +40,7 @@ export const LINE_CHANGE_SETTINGS = [
   'max_rounds',
   'keep_current',
   // Per project.
+  'builder_models',
   'gate_batch',
   'landing_mode',
   'landing_push',
@@ -66,6 +67,7 @@ export const LINE_CHANGE_STAGE: Record<LineChangeSetting, LineNode> = {
   max_tokens: 'build',
   max_hours: 'build',
   budget_hand_started: 'build',
+  builder_models: 'build',
   checks: 'checks',
   rerun_failed_checks: 'checks',
   rerun_only_failed: 'checks',
@@ -83,8 +85,11 @@ export const LINE_CHANGE_STAGE: Record<LineChangeSetting, LineNode> = {
   keep_both: 'landing',
 };
 
-/** Enum values a recorded setting may take: landing modes, agent CLIs, the reviewer CLI choice and `auto` (gate batch). */
-export const LINE_CHANGE_ENUM_VALUES = [...new Set<string>([...LANDING_MODES, ...AgentProvider.options, ...ReviewerCli.options, 'auto'])] as [string, ...string[]];
+/**
+ * Enum values a recorded setting may take: landing modes, agent CLIs, the reviewer CLI choice, `auto` (gate batch), and
+ * the builder model (`autopilotModelsValue`: the project's default, a built-in preset, or `own` for anything else).
+ */
+export const LINE_CHANGE_ENUM_VALUES = [...new Set<string>([...LANDING_MODES, ...AgentProvider.options, ...ReviewerCli.options, 'auto', 'project_default', ...BUILTIN_PRESET_IDS, 'own'])] as [string, ...string[]];
 
 export const LineChangeValue = z.union([z.number().finite(), z.boolean(), z.enum(LINE_CHANGE_ENUM_VALUES)]);
 export type LineChangeValue = z.infer<typeof LineChangeValue>;
@@ -95,7 +100,7 @@ export const LineChange = z.object({
   setting: LineChangeSetting,
   from: LineChangeValue,
   to: LineChangeValue,
-  /** Set for a project's own setting (landing, gate batch, fix main). */
+  /** Set for a project's own setting (builder model, landing, gate batch, fix main). */
   projectId: Id.optional(),
 });
 export type LineChange = z.infer<typeof LineChange>;

@@ -12,6 +12,7 @@ import {
   buildableDesigns,
   cardContentHash,
   chooseAccount,
+  autopilotStrategyFor,
   countBucket,
   durationBucket,
   DEFAULT_ACCOUNT,
@@ -143,7 +144,7 @@ export interface AutopilotConfirmInfo {
 }
 
 export interface AutopilotDeps {
-  settings(): Pick<Settings, 'agents' | 'accounts' | 'spawn'>;
+  settings(): Pick<Settings, 'agents' | 'models' | 'accounts' | 'spawn'>;
   kv: AutopilotKv;
   /** Board artifacts (meta only). */
   boards(): Promise<ArtifactMeta[]>;
@@ -671,16 +672,18 @@ export class AutopilotService {
 
   /**
    * The CLI and account of a pool member, the mode Spawn starts that CLI with for the project (capped at Auto,
-   * never Bypass) and the model.
+   * never Bypass) and the model: the project's own choice for Autopilot's builders (`agents.autopilot.models`,
+   * `autopilotStrategyFor`), else what Spawn starts with. Triage does not come through here.
    */
   private async startPlan(projectId: string, member: PoolMember): Promise<{ provider: AgentProvider; account: string; accountId?: string; mode: PermissionMode; strategy: ModelStrategy }> {
     const { provider } = member;
     const defaults = await this.d.defaults(projectId, provider);
     const mode: PermissionMode = RANK[defaults.mode] > RANK.auto ? 'auto' : defaults.mode;
+    const strategy = autopilotStrategyFor(this.d.settings(), projectId, provider) ?? defaults.strategy;
     const account = poolMemberAccount(member);
     // Antigravity and Codex have one sign-in each: its account is the CLI itself (ADR 0030, ADR 0040).
-    if (provider !== 'claude') return { provider, account, mode, strategy: defaults.strategy };
-    return { provider, account, ...(account !== DEFAULT_ACCOUNT ? { accountId: account } : {}), mode, strategy: defaults.strategy };
+    if (provider !== 'claude') return { provider, account, mode, strategy };
+    return { provider, account, ...(account !== DEFAULT_ACCOUNT ? { accountId: account } : {}), mode, strategy };
   }
 
   /**
