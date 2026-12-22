@@ -62,6 +62,9 @@ const invoke = vi.fn(async (command: string, input: unknown): Promise<unknown> =
       return checks;
     case 'settings.humanPaths':
       return { builtIn: ['.github/workflows/**'], global: [], project: [], projectTrusted: true };
+    case 'extensions.installed':
+    case 'extensions.enabledFor':
+      return [];
     case 'git.prAvailable':
       return { available: true };
     default:
