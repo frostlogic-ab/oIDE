@@ -231,6 +231,19 @@ describe('OrchestratorService with fake-claude (ADR 0059)', { timeout: 20_000 },
     expect(v.of('ack')).toHaveLength(1);
   });
 
+  it('a reply while notifications are paused still reaches the panel, with speak: false', async () => {
+    const h = await harness();
+    const replies = () => h.pushed.filter((e): e is Extract<OrchestratorEvent, { kind: 'reply' }> => e.kind === 'reply');
+    const answer = (words: string) => waitFor(() => replies().find((r) => r.text.includes(`You said: ${words}`)), `the reply to ${words}`);
+    h.settings.agents.notifications.snoozedUntil = Date.now() + 3_600_000;
+    await h.svc.send('Hello.', 'text');
+    expect(await answer('Hello.')).toMatchObject({ speak: false });
+    await h.idle();
+    h.settings.agents.notifications.snoozedUntil = 0;
+    await h.svc.send('Open the board.', 'text');
+    expect(await answer('Open the board.')).toMatchObject({ speak: true });
+  });
+
   it('"stop" stops the speech as well as the running turn', async () => {
     const v = recordVoice();
     const h = await harness({ voice: v.voice });

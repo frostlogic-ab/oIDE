@@ -42,7 +42,7 @@ const quiet = (ms = 100) => new Float32Array((VOICE_SAMPLE_RATE * ms) / 1000);
 const pcm = (a: Float32Array) => Buffer.from(floatToPcm16(a)).toString('base64');
 const tick = () => new Promise((r) => setTimeout(r, 15));
 
-function setup(o: { provider?: OrchestratorRealtimeProvider; key?: string | null; settings?: Partial<OrchestratorSettings>; endpoint?: { ws: string; http: string } } = {}) {
+function setup(o: { provider?: OrchestratorRealtimeProvider; key?: string | null; settings?: Partial<OrchestratorSettings>; endpoint?: { ws: string; http: string }; paused?: () => boolean } = {}) {
   const provider = o.provider ?? 'openai-realtime';
   const secrets = new MemorySecretStore();
   const key = o.key === undefined ? (provider === 'openai-realtime' ? KEY : GEMINI_KEY) : o.key;
@@ -63,6 +63,7 @@ function setup(o: { provider?: OrchestratorRealtimeProvider; key?: string | null
     secrets,
     send,
     orchestratorBusy: () => false,
+    ...(o.paused ? { paused: o.paused } : {}),
     emit: (e) => {
       emitted.push(e);
       if (e.kind === 'speak-locally') spoken.push(e.text);
@@ -184,6 +185,59 @@ describe('RealtimeVoiceService: OpenAI Realtime', () => {
     const conn = await connected(t);
     conn.send({ type: 'input_audio_buffer.speech_started' });
     await server.waitFor(() => t.emitted.some((e) => e.kind === 'audio-stop'));
+  });
+
+  describe('while notifications are paused (Do not disturb)', () => {
+    it('plays nothing and hands the model no reply, and a request from the person still reaches the orchestrator', async () => {
+      let paused = true;
+      const t = setup({ paused: () => paused });
+      const conn = await connected(t);
+      expect(t.service.relay('The login design is ready.')).toBe(false);
+      conn.send({ type: 'response.created' });
+      conn.send({ type: 'response.output_audio.delta', delta: pcm(loud()) });
+      conn.send({ type: 'response.function_call_arguments.done', call_id: 'call_1', name: REALTIME_SEND_TOOL, arguments: JSON.stringify({ text: 'Open the board.' }) });
+      conn.send({ type: 'response.done' });
+      await server.waitFor(() => t.send.mock.calls.length > 0);
+      expect(t.send).toHaveBeenCalledWith('Open the board.');
+      // The call is still answered, so the model is ready for the person's next words.
+      await server.waitFor(() => conn.received.some((m) => m.type === 'response.create'));
+      expect(t.emitted.some((e) => e.kind === 'audio' || e.kind === 'speak-locally')).toBe(false);
+      expect(JSON.stringify(conn.received)).not.toContain('The login design is ready.');
+
+      // The pause ran out: replies are said again.
+      paused = false;
+      expect(t.service.relay('The board is open.')).toBe(true);
+      conn.send({ type: 'response.output_audio.delta', delta: pcm(loud()) });
+      await server.waitFor(() => t.emitted.some((e) => e.kind === 'audio'));
+    });
+
+    it('starting one sends audio-stop and drops the replies that wait; the connection stays open', async () => {
+      let paused = false;
+      const t = setup({ paused: () => paused });
+      const conn = await connected(t);
+      conn.send({ type: 'response.created' });
+      await tick();
+      expect(t.service.relay('A long answer.')).toBe(true);
+      t.service.ask('Open the board.', () => undefined);
+      paused = true;
+      t.service.pause();
+      expect(t.emitted.at(-1)).toEqual({ kind: 'audio-stop' });
+      expect(t.service.active).toBe(true);
+      conn.send({ type: 'response.done' });
+      // The person's own words still go to the model; the reply does not, also not with local voice later.
+      await server.waitFor(() => JSON.stringify(conn.received).includes('Open the board.'));
+      expect(JSON.stringify(conn.received)).not.toContain('A long answer.');
+      conn.close(1011, 'server error');
+      await server.waitFor(() => !t.service.active);
+      expect(t.spoken).toEqual([]);
+    });
+
+    it('a fallback still shows its toast and hands the audio back, with no spoken line', async () => {
+      const t = setup({ key: null, paused: () => true });
+      t.service.open('v1', t.link, [loud()]);
+      expect(t.link.fallback).toHaveBeenCalledWith([expect.any(Float32Array)], 'missing-key');
+      expect(t.emitted).toEqual([{ kind: 'fallback', provider: 'openai-realtime', reason: 'missing-key' }]);
+    });
   });
 
   it('streams audio once ready (16 kHz in, 24 kHz to OpenAI) and closes the turn when the person stops', async () => {

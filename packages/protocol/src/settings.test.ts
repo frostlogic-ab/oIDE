@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { type AutopilotModels, GATE_BATCH_AUTO_CAP, LANDING_BATCH_DEFAULT, LANDING_MODES, Settings, autopilotExtensionsFor, autopilotExtensionsValue, autopilotModelsValue, forgeAutoMergeOn, gateBatchCap, gateBatchOf, landingBatchOf, landingModeOf, migrateLandingModes } from './settings.js';
+import { type AutopilotModels, GATE_BATCH_AUTO_CAP, LANDING_BATCH_DEFAULT, LANDING_MODES, Settings, autopilotExtensionsFor, autopilotExtensionsValue, autopilotModelsValue, forgeAutoMergeOn, gateBatchCap, gateBatchOf, landingBatchOf, landingModeOf, migrateLandingModes, notificationsPausedUntil } from './settings.js';
 
 const base = { claude: {}, models: {}, agents: { notifications: {} }, permissions: {}, ui: {} };
 
@@ -17,6 +17,17 @@ describe('Settings › agents.notifications', () => {
   it('a stored hasQuestion wins over that migration', () => {
     const saved = { ...base, agents: { notifications: { needsPermission: false, hasQuestion: true } } };
     expect(Settings.parse(saved).agents.notifications.hasQuestion).toBe(true);
+  });
+});
+
+describe('notificationsPausedUntil (Do not disturb)', () => {
+  it('is the end of the pause while it is in the future, else undefined', () => {
+    expect(notificationsPausedUntil({ snoozedUntil: 2000 }, 1000)).toBe(2000);
+    expect(notificationsPausedUntil({ snoozedUntil: 1000 }, 1000)).toBeUndefined();
+    expect(notificationsPausedUntil({ snoozedUntil: 0 }, 1000)).toBeUndefined();
+    expect(notificationsPausedUntil({}, 1000)).toBeUndefined();
+    expect(notificationsPausedUntil(undefined)).toBeUndefined();
+    expect(notificationsPausedUntil(Settings.parse(base).agents.notifications)).toBeUndefined();
   });
 });
 

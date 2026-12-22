@@ -6,7 +6,7 @@ import { AGY_DEFAULT_MODEL, CODEX_DEFAULT_MODEL, ToolUseOrigins, type AgentDrive
 import { Git, WorktreeManager, baseMergedInFiles, changedFiles as gitChangedFiles, commit as gitCommit, diffSince as gitDiffSince, isInside, mergedInOnly, onlyBaseMergedIn, resolvedBaseMerge, resolveTool, samePath, setRepoTrustResolver, status as gitStatus, worktreeFingerprint, type GhCli } from '@oide/git';
 import { ArtifactWriteConflict, OideMcpServer, type ArtifactsBackend as McpArtifactsBackend } from '@oide/mcp-server';
 import { z } from 'zod';
-import { forgeAutoMergeOn, landingModeOf, migrateLandingModes, appVersionValue, FLOW_CHECKS_HASH_LENGTH, shortCliVersion, BOARD_OIDE_AUTHOR, BOARD_OIDE_AUTHOR_NAME, BoardPlanError, BoardTriageError, boardDesignLinkActions, boardOpsArea, checkPlanningOps, checkTriageOps, resolveRoles, triageNeedsPersonComment, planProposal, type ProposalPlan, type ProposedBy, type BoardPlanRefusal, type BoardTriageRefusal, countBucket, durationBucket, landingTotalMs, DEFAULT_ACCOUNT, newAgentAccountId, reachCommands, parseBoard, PERMISSION_MODE_LABELS, autopilotAccountText, providerOf, resolveModel, resolveStrategy, serializeBoard, takesRunningSlot, isArtifactConversation, type UiOpenRequest, type AgentArtifactFileInput, type ArtifactMeta, type BoardOp, type AgentProvider, type ModelStrategy, type PermissionMode, checkProposedTriageOps, type BoardTriageScope, PROPOSED_TRIAGE_NO_VERDICT } from '@oide/protocol';
+import { forgeAutoMergeOn, landingModeOf, notificationsPausedUntil, migrateLandingModes, appVersionValue, FLOW_CHECKS_HASH_LENGTH, shortCliVersion, BOARD_OIDE_AUTHOR, BOARD_OIDE_AUTHOR_NAME, BoardPlanError, BoardTriageError, boardDesignLinkActions, boardOpsArea, checkPlanningOps, checkTriageOps, resolveRoles, triageNeedsPersonComment, planProposal, type ProposalPlan, type ProposedBy, type BoardPlanRefusal, type BoardTriageRefusal, countBucket, durationBucket, landingTotalMs, DEFAULT_ACCOUNT, newAgentAccountId, reachCommands, parseBoard, PERMISSION_MODE_LABELS, autopilotAccountText, providerOf, resolveModel, resolveStrategy, serializeBoard, takesRunningSlot, isArtifactConversation, type UiOpenRequest, type AgentArtifactFileInput, type ArtifactMeta, type BoardOp, type AgentProvider, type ModelStrategy, type PermissionMode, checkProposedTriageOps, type BoardTriageScope, PROPOSED_TRIAGE_NO_VERDICT } from '@oide/protocol';
 import { ArtifactError, ArtifactFolderError, ArtifactStore, SqliteSecretStore, secretKeys, type ArtifactFoldersRepo, openStore, readOideFile, type Store } from '@oide/store';
 import type { MainContext } from '../context.js';
 import { CleanupQueue, CleanupScheduler, isLockedFileError, isRetryableDeleteError } from '../reliability/cleanup-queue.js';
@@ -648,6 +648,8 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     notices.push({ level: 'warning', message: 'Secure storage (the OS keychain) is not available, so oIDE will not save API keys or tokens. Custom model keys and MCP secrets cannot be stored until it is.' });
   }
   settings.onChange((s) => ctx.emit('settings.changed', s));
+  // Do not disturb: while notifications are paused the orchestrator says nothing aloud (read at each line).
+  const paused = () => notificationsPausedUntil(settings.get().agents.notifications) !== undefined;
 
   // Set below: the artifact store and the MCP server are created before the services they call into.
   const late: { localLanding?: LocalLandingService; agents?: AgentsService; retrieval?: ArtifactRetrievalService; videoExport?: ArtifactVideoExportService; starter?: AgentStarterService; reviewer?: ReviewerService; boardFollow?: BoardFollowService; cardChanges?: CardChangeService; verification?: VerificationService; autopilot?: AutopilotService; mainFix?: MainFixService; schedules?: ScheduleService; issueSync?: IssueSyncService; landedNotices?: LandedNoticeService; prewarmer?: WorktreePrewarmer; artifactAgents?: ArtifactAgentService; research?: ResearchService } = {};
@@ -814,6 +816,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     },
     seconds: () => settings.get().orchestrator.confirmSeconds,
     bypass: () => settings.get().orchestrator.bypassApprovals,
+    paused,
     hasWindow: () => {
       const w = ctx.getWindow();
       return !!w && !w.isDestroyed();
@@ -1654,6 +1657,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     settings: () => settings.get().orchestrator,
     ...(platform.forkTts ? { forkTts: platform.forkTts } : {}),
     available: !platform.web,
+    paused,
     ...(platform.fetch ? { fetch: platform.fetch } : {}),
     emit: (e) => {
       (ctx.emitActive ?? ctx.emit)('voiceOut.event', e);
@@ -1711,11 +1715,23 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     // The cloud realtime voice (ADR 0059 Decision 10): its key is read from the secrets store by it alone.
     secrets,
     orchestratorBusy: () => orchestrator.busy(),
+    paused,
     emitRealtime: (e) => ctx.emit('realtime.event', e),
     trackMode: (mode) => void ctx.telemetry?.service.track('orchestrator_voice_mode', { mode }),
     trackFallback: (props) => void ctx.telemetry?.service.track('orchestrator_realtime_fallback', props),
   });
   realtimeVoice.current = voice.realtime;
+  // A pause of notifications starts (or gets a new end): what is being said stops at once; the running turn goes on.
+  // Compared by its end time: a pause that ran out changes no setting, so "was paused" would go stale.
+  let pausedUntil = notificationsPausedUntil(settings.get().agents.notifications);
+  settings.onChange((s) => {
+    const until = notificationsPausedUntil(s.agents.notifications);
+    if (until === pausedUntil) return;
+    pausedUntil = until;
+    if (until === undefined) return;
+    voiceOut.service.stop('paused');
+    voice.realtime.pause();
+  });
   // Voice setup: turning the orchestrator on offers both models at once; Set up downloads them one after the other.
   const voiceSetup = new VoiceSetupService({
     settings: () => settings.get().orchestrator,
