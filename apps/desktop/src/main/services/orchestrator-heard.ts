@@ -11,6 +11,7 @@ import {
   type UserMessage,
 } from '@oide/protocol';
 import type { AutopilotSwitches } from './autopilot.js';
+import { JobEndHold } from './job-end-hold.js';
 
 /**
  * What the orchestrator hears (ADR 0059, wiki orchestrator.md › What the orchestrator hears). The person is not
@@ -26,6 +27,8 @@ import type { AutopilotSwitches } from './autopilot.js';
  *   kept for it, and they go out once it runs again.
  * - While notifications are paused (Do not disturb) nothing is sent, Needs you included: what happened is held and goes
  *   out as one notice when the pause ends, without the prompts answered meanwhile. In memory only.
+ * - An agent `waiting-on-job` is still busy: nothing is said. When its command ends, the finished turn is told only if
+ *   the CLI does not wake it within `JOB_END_HOLD_MS`.
  * - Each notice carries how Autopilot stands when it is sent, so the orchestrator never fills that in from memory.
  */
 
@@ -91,6 +94,7 @@ export class OrchestratorHeardService {
   private readonly seen = new Map<string, Seen>();
   /** Agents whose finished turn the gate held back: told when the gate steps aside (`skipped`). */
   private readonly heldByGate = new Set<string>();
+  private readonly jobEnds = new JobEndHold();
   private closed = false;
 
   constructor(private readonly d: OrchestratorHeardDeps) {}
@@ -112,8 +116,13 @@ export class OrchestratorHeardService {
     if (autoBlocked) this.push({ kind: 'auto-blocked', ...base, detail: s.autoBlocked!.last.summary || s.autoBlocked!.last.tool });
     if (now.fixing && !prev.fixing) this.push({ kind: 'sent-back', ...base, ...(s.verification?.fixing ? { detail: `to fix: ${s.verification.fixing}` } : {}) });
     if (s.status === prev.status) return;
+    this.jobEnds.cancel(s.id);
     if (s.status === 'error') {
       this.push({ kind: 'failed', ...base, ...(s.error ? { detail: s.error } : {}) });
+      return;
+    }
+    if (prev.status === 'waiting-on-job' && s.status === 'turn-ended') {
+      this.jobEnds.hold(s.id, () => this.push({ kind: 'finished', ...base, ended: 'turn-ended', ...(s.lastMessage?.trim() ? { detail: s.lastMessage } : {}) }));
       return;
     }
     if (!IN_TURN.has(prev.status) || !TURN_ENDS.has(s.status) || autoBlocked) return;
@@ -187,11 +196,13 @@ export class OrchestratorHeardService {
   forget(agentId: string): void {
     this.seen.delete(agentId);
     this.heldByGate.delete(agentId);
+    this.jobEnds.cancel(agentId);
   }
 
   dispose(): void {
     this.closed = true;
     this.clearTimer();
+    this.jobEnds.dispose();
     this.queue = [];
   }
 

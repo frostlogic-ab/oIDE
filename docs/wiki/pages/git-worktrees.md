@@ -344,7 +344,12 @@ the background too (`ReviewerService.recover`). Tests: `startup-cleanup.test.ts`
   - A diff refresh in main (`GitService.refreshDiff`) sends `git.changed` only when the counts or the
     branch's git state moved (one `git for-each-ref`: branch tip, upstream and ahead/behind, the branch
     on origin). Only for a checkout a live watcher covers; any other (untrusted project, or a watcher
-    that failed to start) notifies on every refresh without reading the state.
+    that failed to start or waits to restart) notifies on every refresh without reading the state.
+  - A running watcher that reports an error (events lost; `@parcel/watcher` then drops its callbacks) is
+    closed and started again for the same checkout (`GitService.watchLost`): after 1 s, doubling while
+    errors repeat up to 5 min (`WATCH_RETRY_MS`, `WATCH_RETRY_MAX_MS`), from 1 s again once one ran for a
+    minute. Until it is back `isWatching` is false, so quick open refreshes its index by age. The error and the restart
+    each report one change with unknown paths (`null`). `unwatch`, `unwatchProject` and `dispose` cancel the retry.
   - Diff flags override user config: `--no-ext-diff --no-textconv --no-color --src-prefix=a/ --dst-prefix=b/ -M`.
 - `parseUnifiedDiff(text)` is a tolerant parser (renames, copies, new/deleted, mode-only, both binary
   forms, quoted/octal-escaped paths, CRLF, `\ No newline`); hunk bodies are consumed by their line

@@ -100,7 +100,7 @@ export function TileBody({ agent }: { agent: AgentSummary }) {
     case 'question':
       return (
         <div className={`${BOX} p-2.5 text-[12px] text-ink-2 leading-normal`}>
-          <p className="m-0 line-clamp-4">{agent.lastMessage ?? (agent.status === 'turn-ended' ? 'The agent ended its turn.' : 'The agent finished its turn and is waiting for you.')}</p>
+          <p className="m-0 line-clamp-4">{agent.lastMessage ?? (agent.status === 'turn-ended' ? 'The agent ended its turn.' : agent.status === 'waiting-on-job' ? 'The agent ended its turn. A command it started is still running.' : 'The agent finished its turn and is waiting for you.')}</p>
         </div>
       );
     case 'review': {
@@ -514,7 +514,7 @@ function ReplyBox({ agent, children }: { agent: AgentSummary; children?: ReactNo
   const [busy, setBusy] = useState(false);
   const atts = useAttachments();
   const ready = (text.trim() !== '' || atts.items.length > 0) && !atts.busy;
-  const amber = agent.status !== 'turn-ended';
+  const amber = agent.status !== 'turn-ended' && agent.status !== 'waiting-on-job';
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     if (!ready || busy) return;

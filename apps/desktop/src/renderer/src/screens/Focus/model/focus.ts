@@ -12,7 +12,7 @@ import { SKIPPED_QUESTIONS } from './questions';
 
 // ---------- agent list ----------
 
-/** Needs permission first, then the other needs-you states, finished turns (review, turn ended), running, the rest. */
+/** Needs permission first, then the other needs-you states, finished turns (review, turn ended), running (or waiting on its own job), the rest. */
 export function agentRank(a: AgentSummary): number {
   switch (a.status) {
     case 'needs-permission':
@@ -26,6 +26,7 @@ export function agentRank(a: AgentSummary): number {
       return 2;
     case 'running':
     case 'starting':
+    case 'waiting-on-job':
       return 3;
     default:
       return 4;
@@ -51,6 +52,8 @@ export function agentListLine(a: AgentSummary): { text: string; tone: 'warn' | '
       return { text: 'Has a question', tone: 'warn', mono: false };
     case 'turn-ended':
       return { text: 'Turn ended', tone: 'dim', mono: false };
+    case 'waiting-on-job':
+      return { text: 'Waiting on a job', tone: 'dim', mono: false };
     case 'rate-limited':
       return { text: 'Paused by plan limit', tone: 'warn', mono: false };
     case 'error':
@@ -399,5 +402,6 @@ export function timeline(agentStart: number, subs: readonly SubagentInfo[], now 
 export function runningText(a: AgentSummary, now = Date.now()): string {
   const d = formatDuration(now - a.createdAt);
   if (a.status === 'running' || a.status === 'starting' || a.status === 'needs-permission') return `running ${d}`;
+  if (a.status === 'waiting-on-job') return `waiting on a job · ${d}`;
   return `${a.status.replace(/-/g, ' ')} · ${d}`;
 }

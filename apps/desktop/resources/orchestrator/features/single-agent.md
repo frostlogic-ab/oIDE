@@ -32,10 +32,10 @@ Its permission mode sets how often it asks:
 Needs an open project and an installed, signed-in CLI. Produces a branch `oide/<slug>` in its own worktree, a diff, a transcript and, on submit, a review summary.
 
 ## Feeds and is fed by
-Fed by Spawn, a board card, Autopilot, a schedule, or `agents_start`. Its submit feeds the verification gate, then Review and landing. Its permission prompts and questions show on the Wall as Needs you. A turn that ends without a submit or a question shows as Turn ended: nothing waits on the person, so read its last message before you say anything.
+Fed by Spawn, a board card, Autopilot, a schedule, or `agents_start`. Its submit feeds the verification gate, then Review and landing. Its permission prompts and questions show on the Wall as Needs you. A turn that ends without a submit or a question shows as Turn ended: nothing waits on the person, so read its last message before you say anything. When a command it started (a publish, a build, a dev server) still runs in the background, it shows as Waiting on a job instead: still busy, asks nothing. Its CLI wakes it when the command ends; you are told only if it does not.
 
 ## Cost
-Each running agent takes one slot of Settings › Agents › Max running (default 3, one limit for the whole computer across every account and CLI); beyond that it waits as Queued. An idle agent (has a question, turn ended, ready for review) holds no slot. It spends the person's plan quota; when the plan limit hits, it shows the reset time and oIDE never retries on its own.
+Each running agent takes one slot of Settings › Agents › Max running (default 3, one limit for the whole computer across every account and CLI); beyond that it waits as Queued. An idle agent (has a question, turn ended, waiting on a job, ready for review) holds no slot. It spends the person's plan quota; when the plan limit hits, it shows the reset time and oIDE never retries on its own.
 
 ## How to drive it
 - `agents_start`: start one ordinary agent in a new worktree; oIDE asks the person first; mode at most Auto.

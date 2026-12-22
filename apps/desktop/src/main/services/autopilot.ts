@@ -272,7 +272,7 @@ const WORKING = new Set(['queued', 'starting', 'running']);
  * States an agent reaches only after it ran: its worktree, setup and CLI were up, so the start worked (the pace may
  * end early). `stopped` is not one (a person may stop it during setup); `error` keeps the full minute.
  */
-const RAN = new Set(['running', 'needs-permission', 'has-question', 'turn-ended', 'ready-for-review', 'paused', 'rate-limited', 'done']);
+const RAN = new Set(['running', 'needs-permission', 'has-question', 'turn-ended', 'waiting-on-job', 'ready-for-review', 'paused', 'rate-limited', 'done']);
 /** Agents whose work no longer competes for files (merged, or stopped for good). */
 const ENDED = new Set(['done', 'stopped']);
 /** Statuses that hold or wait for a running slot: a builder in one of them is not idle. */
@@ -284,6 +284,8 @@ const IN_TURN = new Set(['queued', 'starting', 'running', 'needs-permission']);
 const TRIAGE_ON_TURN = new Set(['queued', 'starting', 'running', 'needs-permission', 'has-question', 'rate-limited', 'paused']);
 /** A round sent to a conversation that never went on a turn within this long counts as ended (no verdict). */
 export const TRIAGE_ROUND_STALL_MS = 2 * 60_000;
+/** A builder that waits longer than this on a command it left running counts as waiting for the person. */
+export const JOB_WAIT_MAX_MS = 60 * 60_000;
 /** Below this Max running, the gate reserve keeps nothing free (one builder fewer would be too many). */
 export const GATE_RESERVE_MIN_RUNNING = 3;
 
@@ -324,13 +326,15 @@ export function reviewedBuilders(agents: readonly AgentSummary[]): Set<string> {
  * question, a permission, or an error (as the Wall's "Needs you" counts it), or a turn that ended without a
  * submit or a question (not in Needs you, but someone has to look at it). An error counts so that a
  * broken setup (an expired sign-in) cannot use up the queue one start a minute. Work whose checks fail on
- * main too (`base-failing`) waits for main, not for a person (main failing holds starts on its own).
+ * main too (`base-failing`) waits for main, not for a person (main failing holds starts on its own). One that waits on a
+ * command it left running does so only after `JOB_WAIT_MAX_MS`: a dev server never ends, and nobody else would notice.
  */
-export function waitsForPerson(a: AgentSummary): boolean {
+export function waitsForPerson(a: AgentSummary, now = Date.now()): boolean {
   const v = a.verification?.state;
   // Over its budget per card: paused after its turn, waiting for the person's Continue.
   if (isOverBudget(a)) return true;
   if (a.status === 'needs-permission' || a.status === 'has-question' || a.status === 'turn-ended' || a.status === 'error') return true;
+  if (a.status === 'waiting-on-job' && a.jobWaitSince !== undefined && now - a.jobWaitSince > JOB_WAIT_MAX_MS) return true;
   if (v === 'failed' || v === 'needs-person' || v === 'checks-missing') return true;
   if (v === 'base-failing') return false;
   // Its check run waits until a person accepts the project's changed list (verification.md › A changed list).
@@ -1051,7 +1055,7 @@ export class AutopilotService {
     const autopilotAgents = this.d.agents().filter((a) => this.d.spec(a.id)?.autopilot);
     const global: AutopilotHoldReason | undefined = this.state.paused
       ? 'paused'
-      : autopilotAgents.filter(waitsForPerson).length >= s.agents.autopilot.reviewWip
+      : autopilotAgents.filter((a) => waitsForPerson(a, this.now)).length >= s.agents.autopilot.reviewWip
         ? 'review_wip'
         : undefined;
     // A fixer of a failing main goes past the review limit and the daily cap, never past Pause or the account's lines.

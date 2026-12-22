@@ -284,7 +284,7 @@ function replacedMergeLines(card: BoardCard): string[] {
 }
 
 /** Statuses that mean the agent has started working. */
-const STARTED: ReadonlySet<AgentSummary['status']> = new Set(['running', 'needs-permission', 'has-question', 'turn-ended', 'ready-for-review', 'done']);
+const STARTED: ReadonlySet<AgentSummary['status']> = new Set(['running', 'needs-permission', 'has-question', 'turn-ended', 'waiting-on-job', 'ready-for-review', 'done']);
 
 
 /** What main already did for an agent (kept in `ui_state`, so a restart repeats nothing). */

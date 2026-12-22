@@ -28,7 +28,8 @@ import { SubagentTracker } from './subagents.js';
  * Events → AgentSummary (the Wall tile). Status table from the build brief:
  * Queued (supervisor), Running (a message was sent, no result yet), Needs permission (pending MCP prompt),
  * Has a question (result without submit_for_review whose last message asks the user something), Turn ended
- * (such a result that asks nothing, or a turn that failed; ADR 0064), Ready for review (submit_for_review called),
+ * (such a result that asks nothing, or a turn that failed; ADR 0064), Waiting on a job (such a turn end while a
+ * command the agent started still runs in the background; ADR 0064), Ready for review (submit_for_review called),
  * Error (non-zero exit, auth error), Paused by plan limit (rate-limit event; no auto retry).
  * One refinement (ADR 0016): a follow-up turn on an agent that already submitted for review goes back
  * to Ready for review when its last message asks the user nothing (a status report, "CI is green").
@@ -45,9 +46,9 @@ export interface ReducerOptions {
 
 const EPHEMERAL = new Set(['Thinking…', 'Writing…']);
 /** Idle statuses a turn the CLI starts on its own (no message from the user) turns back into running. */
-const WOKEN: ReadonlySet<AgentStatus> = new Set(['has-question', 'turn-ended', 'ready-for-review']);
+const WOKEN: ReadonlySet<AgentStatus> = new Set(['has-question', 'turn-ended', 'waiting-on-job', 'ready-for-review']);
 /** A turn ended and settled: the process exiting afterwards is not a crash of that work. */
-const SETTLED: ReadonlySet<AgentStatus> = new Set(['has-question', 'turn-ended', 'ready-for-review', 'done']);
+const SETTLED: ReadonlySet<AgentStatus> = new Set(['has-question', 'turn-ended', 'waiting-on-job', 'ready-for-review', 'done']);
 const MAX_LINE = 90;
 /** The window assumed when a request outgrows the table's guess (the largest window the CLI reports today). */
 const LARGE_WINDOW = 1_000_000;
@@ -561,6 +562,7 @@ export class AgentReducer {
         } else if (SETTLED.has(s.status)) {
           // Its turn had ended: a process that goes away between turns (oIDE or the OS ended it, a
           // Windows console close is 0xC000013A) leaves the work as it was. The next message resumes it.
+          // Its background commands ended with it, so `waiting-on-job` becomes `turn-ended` below.
         } else if (e.code !== 0 && s.status !== 'rate-limited') {
           s.status = 'error';
           s.error ??= `${AGENT_PROVIDER_LABELS[providerOf(s)]} CLI exited with ${e.code === null ? `signal ${e.signal ?? 'unknown'}` : `code ${e.code}`}${this.lastStderr ? `: ${clip(this.lastStderr, 200)}` : ''}`;
@@ -604,12 +606,25 @@ export class AgentReducer {
         break;
     }
 
+    // The last command it waited on ended (or its process did): the CLI wakes the agent next, or nothing does.
+    if (s.status === 'waiting-on-job' && !this.jobLive(s)) s.status = 'turn-ended';
+    if (s.status !== 'waiting-on-job') delete s.jobWaitSince;
+    else if (before.status !== 'waiting-on-job') s.jobWaitSince = e.ts;
+
     if (subChanges.length) s.subagents = this.tracker.list();
     if (commandChanges.length) s.backgroundCommands = this.background.list();
     const changed = summaryChanged(before, s);
     if (changed) s.updatedAt = e.ts;
     this.summary = s;
     return { summary: s, changed, subagents: dedupeById(subChanges) };
+  }
+
+  /**
+   * Whether a command the agent started still runs in the background. The CLI's own list knows every command of
+   * Claude Code's; Codex and Antigravity send none, so there the tracker counts the calls their turn left open.
+   */
+  private jobLive(s: AgentSummary): boolean {
+    return (s.backgroundTasks ?? 0) > 0 || this.background.running() > 0;
   }
 
   private statusAfterResult(s: AgentSummary, e: Extract<AgentEvent, { type: 'result' }>): AgentStatus {
@@ -627,7 +642,8 @@ export class AgentReducer {
     // are already versions of the artifact, so a turn that asks nothing leaves them ready for review.
     if (s.artifactId && !e.isError && !asksUser(e.text ?? s.lastMessage)) return 'ready-for-review';
     // Nothing submitted: it waits on the person only when it asked something (a turn cut short or failed did not).
-    return !e.isError && asksUser(e.text ?? s.lastMessage) ? 'has-question' : 'turn-ended';
+    if (!e.isError && asksUser(e.text ?? s.lastMessage)) return 'has-question';
+    return this.jobLive(s) ? 'waiting-on-job' : 'turn-ended';
   }
 }
 

@@ -254,6 +254,7 @@ export function liveStatus(a: AgentSummary): { status: string; color: string } {
   if (isNeedsYou(a)) return { status: NEEDS_YOU.has(a.status) ? agentStatusMeta(a.status).label : 'Needs you', color: statusColors.warn };
   if (isReview(a)) return { status: 'Ready for review', color: statusColors.review };
   if (isRunning(a)) return { status: a.verification?.state === 'checking' ? 'Checking' : a.verification?.state === 'reviewing' ? 'Being reviewed' : 'Running', color: statusColors.ok };
+  if (a.status === 'waiting-on-job') return { status: agentStatusMeta(a.status).label, color: statusColors.ok };
   return { status: agentStatusMeta(a.status).label, color: statusColors.dim };
 }
 
