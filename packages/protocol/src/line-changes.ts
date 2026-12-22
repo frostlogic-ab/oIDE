@@ -41,6 +41,7 @@ export const LINE_CHANGE_SETTINGS = [
   'keep_current',
   // Per project.
   'builder_models',
+  'builder_extensions',
   'gate_batch',
   'landing_mode',
   'landing_push',
@@ -68,6 +69,7 @@ export const LINE_CHANGE_STAGE: Record<LineChangeSetting, LineNode> = {
   max_hours: 'build',
   budget_hand_started: 'build',
   builder_models: 'build',
+  builder_extensions: 'build',
   checks: 'checks',
   rerun_failed_checks: 'checks',
   rerun_only_failed: 'checks',
@@ -86,10 +88,11 @@ export const LINE_CHANGE_STAGE: Record<LineChangeSetting, LineNode> = {
 };
 
 /**
- * Enum values a recorded setting may take: landing modes, agent CLIs, the reviewer CLI choice, `auto` (gate batch), and
- * the builder model (`autopilotModelsValue`: the project's default, a built-in preset, or `own` for anything else).
+ * Enum values a recorded setting may take: landing modes, agent CLIs, the reviewer CLI choice, `auto` (gate batch), the
+ * builder model (`autopilotModelsValue`: the project's default, a built-in preset, or `own` for anything else), and
+ * `all` (builder extensions, `autopilotExtensionsValue`: every one on for the project; a list is its length).
  */
-export const LINE_CHANGE_ENUM_VALUES = [...new Set<string>([...LANDING_MODES, ...AgentProvider.options, ...ReviewerCli.options, 'auto', 'project_default', ...BUILTIN_PRESET_IDS, 'own'])] as [string, ...string[]];
+export const LINE_CHANGE_ENUM_VALUES = [...new Set<string>([...LANDING_MODES, ...AgentProvider.options, ...ReviewerCli.options, 'auto', 'project_default', ...BUILTIN_PRESET_IDS, 'own', 'all'])] as [string, ...string[]];
 
 export const LineChangeValue = z.union([z.number().finite(), z.boolean(), z.enum(LINE_CHANGE_ENUM_VALUES)]);
 export type LineChangeValue = z.infer<typeof LineChangeValue>;
@@ -100,7 +103,7 @@ export const LineChange = z.object({
   setting: LineChangeSetting,
   from: LineChangeValue,
   to: LineChangeValue,
-  /** Set for a project's own setting (builder model, landing, gate batch, fix main). */
+  /** Set for a project's own setting (builder model and extensions, landing, gate batch, fix main). */
   projectId: Id.optional(),
 });
 export type LineChange = z.infer<typeof LineChange>;
