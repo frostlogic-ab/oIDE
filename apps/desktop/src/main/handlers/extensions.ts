@@ -54,6 +54,7 @@ export function registerExtensionHandlers(router: IpcRouter, s: Services, ctx: M
   router.register('extensions.runProjectCommand', ({ commandId, projectId }) =>
     x.runProjectCommand(commandId, projectId, (r) => void ctx.telemetry?.service.track('extension_project_command_run', r)),
   );
+  router.register('extensions.projectStates', () => x.projectStates());
 
   const c = x.custom;
   router.register('custom.list', () => c.list());

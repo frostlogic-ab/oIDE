@@ -89,6 +89,8 @@ export interface HostServices {
   postMessage(ext: string, agentId: string, text: string): MaybePromise<void>;
   openPanel(ext: string, panelId: string, opts: { agentId?: string; projectId?: string }): MaybePromise<void>;
   postPanelMessage(ext: string, panelId: string, data: unknown): MaybePromise<void>;
+  /** Refused when `ext` is off for the project or `state` is not a state name. */
+  setProjectState(ext: string, projectId: string, state: string): MaybePromise<void>;
   readArtifact(ext: string, id: string): MaybePromise<ArtifactContent>;
   /** Whether `ext` may see events of agents in `projectId`. */
   canSeeProject(ext: string, projectId: string): MaybePromise<boolean>;
@@ -526,6 +528,8 @@ export class ExtensionHostClient {
                 if (!r.ext.panelIds.includes(id)) throw new Error(`unknown panel ${id}`);
                 return s.postPanelMessage(name, id, p[1]);
               }
+              case 'menus.setProjectState':
+                return s.setProjectState(name, str(0), str(1));
               case 'artifacts.read':
                 return s.readArtifact(name, str(0));
               default:

@@ -26,7 +26,8 @@ import {
   type ProjectRef,
   type SecretStore as HostSecretStore,
 } from '@oide/extension-host';
-import type { AgentSpec, AgentSummary, ExtensionSettingField, ExtensionSettingValue, ExtensionUpdate, InstalledExtension, MarketplaceEntry, Technique } from '@oide/protocol';
+import { z } from 'zod';
+import { NO_PROJECT_STATE, ProjectStateName, type AgentSpec, type AgentSummary, type ExtensionProjectState, type ExtensionSettingField, type ExtensionSettingValue, type ExtensionUpdate, type InstalledExtension, type MarketplaceEntry, type Technique } from '@oide/protocol';
 import { readOideFile, type SecretStore, type Store } from '@oide/store';
 import type { MainContext } from '../context.js';
 import { IpcError } from '../ipc/router.js';
@@ -150,6 +151,7 @@ export class ExtensionsService {
       postMessage: (agentId, text) => o.agents.send(agentId, text),
       openPanel: (ext, panelId, opts) => this.openPanel(ext, panelId, opts),
       postPanelMessage: (ext, panelId, data) => this.postPanelMessage(ext, panelId, data),
+      setProjectState: (ext, projectId, state) => this.setProjectState(ext, projectId, state),
       readArtifact: (id) => o.readArtifact(id),
       log: (ext, level, message) => (level === 'error' ? ctx.log.error : level === 'warn' ? ctx.log.warn : ctx.log.debug)(`[ext ${ext}]`, message),
     });
@@ -261,6 +263,7 @@ export class ExtensionsService {
     // `ext:<name>/` with the slash: removing `foo` must not delete `foo-bar`'s secrets.
     for (const k of this.o.secrets.keys(`ext:${prev.name}/`)) this.o.secrets.delete(k);
     this.o.store.ui.kv.delete(runConfirmedKey(id));
+    this.o.store.ui.kv.delete(projectStatesKey(prev.name));
   }
 
   async setEnabled(id: string, enabled: boolean, projectId?: string): Promise<InstalledExtension> {
@@ -664,6 +667,34 @@ export class ExtensionsService {
     );
   }
 
+  /** The state extensions gave projects (`contributes.menus[].when`), stored so the menu is right before host code starts. */
+  projectStates(): ExtensionProjectState[] {
+    return this.registry.list().flatMap((e) => Object.entries(this.statesOf(e.name)).map(([projectId, state]) => ({ extension: e.name, projectId, state })));
+  }
+
+  private statesOf(extension: string): Record<string, string> {
+    return this.o.store.ui.kv.get(projectStatesKey(extension), ProjectStates) ?? {};
+  }
+
+  /** `ctx.menus.setProjectState`, after the host services checked the name and that the extension is on. `none` is stored as no state. */
+  private setProjectState(extension: string, projectId: string, state: string): void {
+    if (!this.o.projects.get(projectId)) throw new Error(`${extension} is not on for this project`);
+    const { [projectId]: prev = NO_PROJECT_STATE, ...rest } = this.statesOf(extension);
+    if (prev === state) return;
+    this.o.store.ui.kv.set(projectStatesKey(extension), state === NO_PROJECT_STATE ? rest : { ...rest, [projectId]: state });
+    this.o.ctx.emit('extensions.projectStateChanged', { extension, projectId, state });
+  }
+
+  /** The project is being removed from oIDE: its states go with it. */
+  projectRemoved(projectId: string): void {
+    for (const s of this.projectStates()) {
+      if (s.projectId !== projectId) continue;
+      const { [projectId]: _gone, ...rest } = this.statesOf(s.extension);
+      this.o.store.ui.kv.set(projectStatesKey(s.extension), rest);
+      this.o.ctx.emit('extensions.projectStateChanged', { ...s, state: NO_PROJECT_STATE });
+    }
+  }
+
   revokeAgent(agentId: string): void {
     this.agentSecrets.delete(agentId);
     this.memo.delete(agentId);
@@ -718,6 +749,14 @@ export async function runProjectMenuCommand(d: ProjectMenuCommandDeps, commandId
 /** Technique id of an extension's `contributes.techniques` entry. Package names cannot contain `:`. */
 export function extensionTechniqueId(ext: string, id: string): string {
   return `ext:${ext}:${id}`.slice(0, 128);
+}
+
+/** ui kv value under `projectStatesKey`: the state per project id. */
+const ProjectStates = z.record(z.string(), ProjectStateName);
+
+/** ui kv key: the states an extension gave projects. */
+function projectStatesKey(name: string): string {
+  return `ext-project-states:${name}`;
 }
 
 /** ui kv key: the folder the user confirmed running this unreviewed extension from. */

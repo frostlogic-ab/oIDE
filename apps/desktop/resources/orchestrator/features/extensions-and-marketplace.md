@@ -4,7 +4,7 @@ title: Extensions, the marketplace, panels and deploy targets
 summary: Extensions give agents new tools and add commands, panels, settings, themes, languages and deploy targets; the Marketplace installs, updates and turns them on per project.
 areas: [extensions]
 screens: [marketplace, extension, settings, review]
-commands: [extensions.installed, extensions.index, extensions.install, extensions.uninstall, extensions.setEnabled, extensions.setToolEnabled, extensions.addFromFolder, extensions.addFromGit, extensions.runCommand, extensions.uiUrl, extensions.panelMessage, extensions.settings, extensions.setSetting, extensions.runDeployTarget, extensions.updates, extensions.update]
+commands: [extensions.installed, extensions.index, extensions.install, extensions.uninstall, extensions.setEnabled, extensions.setToolEnabled, extensions.addFromFolder, extensions.addFromGit, extensions.runCommand, extensions.uiUrl, extensions.panelMessage, extensions.settings, extensions.setSetting, extensions.runDeployTarget, extensions.projectStates, extensions.updates, extensions.update]
 tools: [oide_invoke, oide_commands, ui_open]
 stations: []
 guide: [screens/marketplace.md]

@@ -29,6 +29,7 @@ function services() {
     postMessage: () => undefined,
     openPanel: (_e, id, o) => void opened.push(`${id} ${o.agentId ?? ''}`.trim()),
     postPanelMessage: (_e, panelId, data) => void panelOut.push({ panelId, data }),
+    setProjectState: () => undefined,
     readArtifact: (_e, id) => ({ id, title: 'x', kind: 'doc', content: '' }),
     canSeeProject: () => true,
     log: () => undefined,

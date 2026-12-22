@@ -114,6 +114,7 @@ export function projectMenuItems(
           ...extensionCommands.map((c) => ({
             id: `ext:${c.extension}:${c.commandId}`,
             label: c.title,
+            danger: c.danger,
             onSelect: () => void runProjectCommand(project, c),
           })),
         ]

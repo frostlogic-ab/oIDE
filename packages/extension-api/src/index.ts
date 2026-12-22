@@ -10,7 +10,7 @@
  */
 
 /** Version of this API. Manifests declare a range for it in `oide.engine` (for example `^1.0.0`). */
-export const API_VERSION = '1.0.0';
+export const API_VERSION = '1.1.0';
 
 /** Something that can be cleaned up. Push these onto `ctx.subscriptions` to have oIDE dispose them on deactivate. */
 export interface Disposable {
@@ -92,6 +92,19 @@ export interface PanelsApi {
   onMessage(panelId: string, listener: (data: unknown) => void): Disposable;
 }
 
+/** Since API 1.1.0. */
+export interface MenusApi {
+  /**
+   * Say what state a project is in, so `oide.contributes.menus` entries with `when` show the right items. You name the
+   * states: lower-case letters, digits and single dashes, at most 40 characters. `none` is a project with no state yet;
+   * setting it clears the state. oIDE keeps the last state across restarts. Rejects when the extension is off for the project.
+   *
+   * It only decides what the menu shows. The state can change between opening the menu and clicking, so a command
+   * handler still checks for itself.
+   */
+  setProjectState(projectId: string, state: string): Promise<void>;
+}
+
 export interface ArtifactContent {
   id: string;
   title: string;
@@ -126,6 +139,7 @@ export interface ExtensionContext {
   readonly settings: SettingsApi;
   readonly agents: AgentsApi;
   readonly panels: PanelsApi;
+  readonly menus: MenusApi;
   readonly artifacts: ArtifactsApi;
   readonly log: Logger;
   /** Disposed by oIDE when the extension deactivates. */

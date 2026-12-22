@@ -22,6 +22,7 @@ export type HostRequestMethod =
   | 'agents.subscribe'
   | 'panels.open'
   | 'panels.postMessage'
+  | 'menus.setProjectState'
   | 'artifacts.read';
 
 export type MainToHost =

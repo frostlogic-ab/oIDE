@@ -23,7 +23,7 @@ import { ScheduleSaveInput, ScheduleView } from './schedules.js';
 import { IssueSyncStatus } from './issue-sync.js';
 import { MainCiStatus } from './main-ci.js';
 import { AgentEvent } from './events.js';
-import { CustomServer, ExtensionSettingField, ExtensionSettingValue, ExtensionUpdate, InstalledExtension, MarketplaceEntry } from './extensions.js';
+import { CustomServer, ExtensionProjectState, ExtensionSettingField, ExtensionSettingValue, ExtensionUpdate, InstalledExtension, MarketplaceEntry } from './extensions.js';
 import { CloneProgress, CloneUrl, FolderName, GithubRepo } from './newProject.js';
 import { AgentLeftovers, BranchList, BranchSource, CommitInfo, FileChanges, FileDiff, FileNode, MergePrediction, OpenFileRequest, OverlapWarning, Project, ReviewComment, SyncState, WorktreeInfo } from './project.js';
 import { CliInfo, CustomModel, FocusPreset, ProjectCheck, ProjectSetupInfo, Settings, SetupTypical, Technique } from './settings.js';
@@ -936,6 +936,8 @@ export const Commands = {
    * Main checks the extension is on for the project and passes `{ projectId, projectPath, projectName }`; never a renderer path.
    */
   'extensions.runProjectCommand': cmd(z.object({ commandId: z.string().min(1).max(200), projectId: Id }), z.unknown()),
+  /** The state each extension gave each project, for `contributes.menus[].when`. For display only: a command checks for itself. */
+  'extensions.projectStates': cmd(Void, z.array(ExtensionProjectState)),
   /** Custom MCP servers the user added. */
   'custom.list': cmd(Void, z.array(CustomServer)),
   /** Installed extensions with a newer version in the marketplace. */
@@ -1814,6 +1816,8 @@ export const Events = {
   'extensions.changed': z.array(InstalledExtension),
   /** The extension host crashed (panels show "reloading") or came back. */
   'extensions.hostState': z.object({ name: z.string(), state: z.enum(['starting', 'running', 'reloading', 'failed', 'stopped']), panelIds: z.array(z.string()).default([]), error: z.string().optional() }),
+  /** An extension set a project's state (`ctx.menus.setProjectState`), or it was dropped (`none`). */
+  'extensions.projectStateChanged': ExtensionProjectState,
   /** Host code asked to open one of its panels (`ctx.panels.open`). */
   'extensions.panelOpen': z.object({ extension: z.string(), panelId: z.string(), agentId: Id.optional(), projectId: Id.optional() }),
   /** Host code sent data to a panel (`ctx.panels.postMessage`); the renderer posts it into that panel's iframes. */
