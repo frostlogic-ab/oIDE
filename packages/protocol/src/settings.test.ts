@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { type AutopilotModels, GATE_BATCH_AUTO_CAP, LANDING_BATCH_DEFAULT, LANDING_MODES, Settings, autopilotModelsValue, forgeAutoMergeOn, gateBatchCap, gateBatchOf, landingBatchOf, landingModeOf, migrateLandingModes } from './settings.js';
+import { type AutopilotModels, GATE_BATCH_AUTO_CAP, LANDING_BATCH_DEFAULT, LANDING_MODES, Settings, autopilotExtensionsFor, autopilotExtensionsValue, autopilotModelsValue, forgeAutoMergeOn, gateBatchCap, gateBatchOf, landingBatchOf, landingModeOf, migrateLandingModes } from './settings.js';
 
 const base = { claude: {}, models: {}, agents: { notifications: {} }, permissions: {}, ui: {} };
 
@@ -203,5 +203,24 @@ describe("Settings › agents.autopilot.models (the model Autopilot's builders s
     const value = (own: AutopilotModels) => autopilotModelsValue(Settings.parse(withModels({ p1: own })), 'p1');
     expect([value({}), value({ presetId: 'quality' }), value({ presetId: 'mine' }), value({ presetId: 'cheap', model: { model: 'opus' } }), value({ codex: 'gpt-5.5' })]).toEqual(['project_default', 'quality', 'own', 'own', 'own']);
     expect(autopilotModelsValue(Settings.parse(base), 'p1')).toBe('project_default');
+  });
+});
+
+describe("Settings › agents.autopilot.extensions (the extensions Autopilot's builders may use)", () => {
+  const withExtensions = (extensions: unknown) => ({ ...base, agents: { notifications: {}, autopilot: { extensions } } });
+
+  it('is empty by default, also for settings saved before it existed: every extension on for the project', () => {
+    expect(Settings.parse(base).agents.autopilot.extensions).toEqual({});
+    const old = Settings.parse({ ...base, agents: { notifications: {}, autopilot: { triage: false } } });
+    expect(old.agents.autopilot).toMatchObject({ triage: false, extensions: {} });
+    expect(autopilotExtensionsFor(old, 'p1')).toBeUndefined();
+    expect(autopilotExtensionsValue(old, 'p1')).toBe('all');
+  });
+
+  it('keeps an empty list apart from no list, and refuses anything but ids', () => {
+    const s = Settings.parse(withExtensions({ p1: [], p2: ['a', 'b'] }));
+    expect([autopilotExtensionsFor(s, 'p1'), autopilotExtensionsFor(s, 'p2'), autopilotExtensionsFor(s, 'p3')]).toEqual([[], ['a', 'b'], undefined]);
+    expect([autopilotExtensionsValue(s, 'p1'), autopilotExtensionsValue(s, 'p2')]).toEqual([0, 2]);
+    for (const bad of [null, 'a', [''], [1]]) expect(Settings.safeParse(withExtensions({ p1: bad })).success).toBe(false);
   });
 });

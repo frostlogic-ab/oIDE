@@ -80,7 +80,12 @@ setting looks like it belongs to the neighbouring project.
   with**, `agents.autopilot.models[projectId]`, `ProjectAutopilotModels.tsx`, also on the Autopilot screen's Build stage. Claude
   Code: Project's default with the preset's name, each preset, or One model with model and effort; Codex and Antigravity: From
   Settings or a listed model, shown when the CLI is found or a model is saved. A deleted preset or model, or one the CLI no
-  longer lists, stays visible and says so; [the model a start uses](autopilot.md#the-model-a-start-uses)), **Landing** (How work lands, with forge auto-merge or And
+  longer lists, stays visible and says so; [the model a start uses](autopilot.md#the-model-a-start-uses). **Extensions Autopilot's agents may use**,
+  `agents.autopilot.extensions[projectId]`, `ProjectAutopilotExtensions.tsx`, on the Build stage too: Every extension on for this
+  project, or Only these, with a checkbox and risk label per extension that is on for the project and gives agents tools;
+  it starts with all of them ticked. A listed one that is off, not installed or without tools stays with its reason and
+  Remove; with none left the row says the agents get no extension tools;
+  [the extensions a start may use](autopilot.md#the-extensions-a-start-may-use)), **Landing** (How work lands, with forge auto-merge or And
   push main under the option they belong to; Resolve conflicts where both sides only added lines: `agents.landing.keepBoth[projectId]`,
   on by default, [git-worktrees](git-worktrees.md)) and **Branches and worktrees** (**Keep up to N ready worktrees**:
   `agents.worktrees.pool[projectId]`, 0 to 8, 2 by default, trusted projects only, `ProjectReadyWorktrees.tsx`, with a

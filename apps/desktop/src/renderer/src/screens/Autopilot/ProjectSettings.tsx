@@ -21,6 +21,7 @@ import { autopilotBlocker } from '../Artifacts/Board/AutopilotBar';
 import { readinessStations, type ChecksInfo } from '../Artifacts/Board/readiness';
 import { useProjectChecks } from '../Review/ProjectChecks';
 import { HumanPathsBlock } from '../Settings/HumanPathsBlock';
+import { ProjectAutopilotExtensions } from '../Settings/ProjectAutopilotExtensions';
 import { ProjectAutopilotModels } from '../Settings/ProjectAutopilotModels';
 import { ProjectGateBatch } from '../Settings/ProjectGateBatch';
 import { ProjectKeepBoth } from '../Settings/ProjectKeepBoth';
@@ -57,7 +58,10 @@ export function ProjectSettings({ part, projectId }: { part: ProjectPart; projec
       ) : part === 'setup' ? (
         <SetupPart {...p} />
       ) : part === 'build' ? (
-        <ProjectAutopilotModels project={project} settings={settings} onSaved={on('builder_models')} />
+        <>
+          <ProjectAutopilotModels project={project} settings={settings} onSaved={on('builder_models')} />
+          <ProjectAutopilotExtensions project={project} settings={settings} onSaved={on('builder_extensions')} />
+        </>
       ) : part === 'checks' ? (
         <ChecksPart {...p} />
       ) : part === 'needs_you' ? (

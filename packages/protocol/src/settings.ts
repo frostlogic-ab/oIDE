@@ -562,6 +562,11 @@ export const Settings = z.object({
      * `models`, per project id (ADR 0039 amendment 2026-12-22): the preset or model Autopilot's builders start with,
      * the fixer of a failing main included (`autopilotStrategyFor`). A project not listed uses Spawn's defaults. Spawn,
      * schedules, triage and reviewers never read it. Local settings only.
+     *
+     * `extensions`, per project id (ADR 0039 amendment 2026-12-22): the ids of the extensions whose tools Autopilot's
+     * builders may use, the fixer of a failing main included (`autopilotExtensionsFor`). A project not listed: every
+     * extension on for the project. Listed: only those, `[]` for none; one installed or switched on later stays out
+     * until the person ticks it. It only narrows, and custom MCP servers are not extensions. Local settings only.
      */
     autopilot: z
       .object({
@@ -578,8 +583,9 @@ export const Settings = z.object({
         gateReserve: z.number().int().min(0).max(4).default(1),
         triage: z.boolean().default(true),
         models: z.record(Id, AutopilotModels).default({}),
+        extensions: z.record(Id, z.array(Id)).default({}),
       })
-      .default({ usageCeiling: 0.8, startsPerDay: 20, reviewWip: 5, holdWhileMainFails: true, maxTokens: 2_000_000, maxHours: 3, budgetHandStarted: false, fixMain: {}, pick: 'spawn_default', gateReserve: 1, triage: true, models: {} }),
+      .default({ usageCeiling: 0.8, startsPerDay: 20, reviewWip: 5, holdWhileMainFails: true, maxTokens: 2_000_000, maxHours: 3, budgetHandStarted: false, fixMain: {}, pick: 'spawn_default', gateReserve: 1, triage: true, models: {}, extensions: {} }),
   }),
   techniques: z.array(Technique).default([]),
   /** Settings › Claude Code › Accounts: extra Claude Code sign-ins, each its own CLAUDE_CONFIG_DIR (ADR 0021). */
@@ -1105,6 +1111,20 @@ export function autopilotModelsValue(s: { agents: { autopilot: { models?: Record
   if (own?.model || own?.antigravity || own?.codex) return 'own';
   if (!own?.presetId) return 'project_default';
   return BUILTIN_PRESET_IDS.find((id) => id === own.presetId) ?? 'own';
+}
+
+/* ---------------------------------- the extensions Autopilot's builders use */
+
+type AutopilotExtensionsSettings = { agents: { autopilot: { extensions?: Record<string, string[]> } } };
+
+/** The exact list of extensions a project allows Autopilot's builders (`[]`: none), or undefined for every one that is on. */
+export function autopilotExtensionsFor(s: AutopilotExtensionsSettings, projectId: string): string[] | undefined {
+  return s.agents.autopilot.extensions?.[projectId];
+}
+
+/** The choice as the line's Changes tab records it: `all`, or how many are allowed; never an extension's id. */
+export function autopilotExtensionsValue(s: AutopilotExtensionsSettings, projectId: string): 'all' | number {
+  return autopilotExtensionsFor(s, projectId)?.length ?? 'all';
 }
 
 export function forgeAutoMergeOn(s: LandingSettings, projectId: string): boolean {

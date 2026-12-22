@@ -12,6 +12,7 @@ import {
   buildableDesigns,
   cardContentHash,
   chooseAccount,
+  autopilotExtensionsFor,
   autopilotStrategyFor,
   countBucket,
   durationBucket,
@@ -1413,6 +1414,8 @@ export class AutopilotService {
       this.state.starts[meta.id] = [...(this.state.starts[meta.id] ?? []).filter((t) => t >= from), now].slice(-500);
     }
     this.save();
+    // The project's own list is exact (`[]`: none) and fixed with this start; without one, every extension that is on.
+    const allowed = autopilotExtensionsFor(this.d.settings(), projectId);
     let agent: AgentSummary | undefined;
     try {
       [agent] = await this.d.spawn({
@@ -1427,7 +1430,8 @@ export class AutopilotService {
         // The board by id: its title is not part of what the person approved (ADR 0039).
         context: [{ kind: 'artifact', id: meta.id, title: 'The kanban board of this card' }, ...designs.map((d) => ({ kind: 'artifact' as const, id: d.id, title: 'A design linked to this card' }))],
         techniques,
-        extensions: [],
+        extensions: allowed ? [...allowed] : [],
+        ...(allowed ? { extensionsOnly: true as const } : {}),
         autopilot: { boardId: meta.id, cardId: card.id, cardTitle: card.title.slice(0, 500), ...(isFix ? { mainFix: true as const } : {}) },
       });
     } catch (err) {
