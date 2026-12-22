@@ -367,7 +367,8 @@ the card matches every spec.
   "Research record · v2", and the grid's Research tab lists it with its badge; both boards of the project keep their
   version and cards (`artifacts.get`), also after a follow-up that adds a line under Next steps (v3); Plan cards… has the
   record as its context chip and the research goal, and Start planning opens the board on the planning conversation.
-  With `research-question`: the strip's "has a question", Answer opens the hidden panel, the answer lets the turn go on.
+  With `research-question`: the strip's "has a question", Answer focuses the question form with the panel open (nothing
+  picked) and opens a hidden panel on it, the answer lets the turn go on.
 - `autopilot-triage.spec.ts` (ADR 0057, [autopilot](autopilot.md) › Triage before dispatch): with Autopilot on and
   `agents.autopilot.triage` on, the person moves two cards from Proposed into Approved (Alt+→). The board line says
   "Triaging 2 approved cards…" and both tiles say Triaging; after the 30 s coalescing one triage agent

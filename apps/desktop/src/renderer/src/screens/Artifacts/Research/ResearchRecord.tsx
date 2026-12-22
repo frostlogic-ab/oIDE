@@ -8,6 +8,7 @@
  *   artifact the research was started on still exists, "Started from <title>" as a link that opens it.
  * - `ResearchStrip`: the open view's strip under the header, from the record's live conversations: "Researching…"
  *   while one is on a turn, "The research agent has a question for you" with Answer while one waits; nothing else.
+ *   Answer goes to the question (`goToQuestion`): the Agent panel shows that conversation, focus where the answer goes.
  *   It sits under the header's first row, so it never changes that row's height.
  */
 import { Badge, Button } from '@oide/ui';
@@ -60,11 +61,7 @@ export function ResearchStrip({ artifactId }: { artifactId: string }) {
       </ArtifactHeaderStrip>
     );
   }
-  const answer = () => {
-    const ui = useArtifactFeedback.getState();
-    ui.selectConversation(artifactId, s.agent.id);
-    ui.setPanelOpen(true);
-  };
+  const answer = () => useArtifactFeedback.getState().goToQuestion(artifactId, s.agent.id);
   return (
     <ArtifactHeaderStrip label="Research">
       <span role="status" className="flex-1 min-w-0 truncate text-warn">

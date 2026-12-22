@@ -1060,7 +1060,7 @@ describe('Research records (screen-artifacts.md › Research records, ADR 0056)'
     expect(within(details).queryByText(/Started from/)).toBeNull();
   });
 
-  it("the open view: Research record · v3, and the strip follows the research agent; Answer shows the Agent panel on it", async () => {
+  it("the open view: Research record · v3, and the strip follows the research agent; Answer goes to its question in the Agent panel", async () => {
     list.push(record());
     onTestFinished(() => void list.pop());
     useArtifactFeedback.getState().setPanelOpen(false);
@@ -1086,7 +1086,15 @@ describe('Research records (screen-artifacts.md › Research records, ADR 0056)'
     fireEvent.click(within(strip()!).getByRole('button', { name: 'Answer' }));
     expect(useArtifactFeedback.getState().panelOpen).toBe(true);
     expect(useArtifactFeedback.getState().conversation['a-research']).toBe('ag-res');
-    expect(await screen.findByRole('complementary', { name: 'Agent' })).toBeTruthy();
+    const panel = await screen.findByRole('complementary', { name: 'Agent' });
+    const composer = within(panel).getByLabelText('Message this agent');
+    expect(document.activeElement).toBe(composer);
+
+    // The panel already open on that conversation: Answer still goes there.
+    act(() => composer.blur());
+    expect(document.activeElement).not.toBe(composer);
+    fireEvent.click(within(strip()!).getByRole('button', { name: 'Answer' }));
+    expect(document.activeElement).toBe(composer);
 
     // Idle, or none: no strip.
     setConv('ready-for-review');

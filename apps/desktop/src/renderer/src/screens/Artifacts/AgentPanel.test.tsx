@@ -752,6 +752,171 @@ describe('With an agent', () => {
   });
 });
 
+describe("Answer on a research record's strip goes to the question", () => {
+  const ASKING = 'Research: Should we add SSO?';
+  const OTHER = 'Also compare SCIM';
+  const conv = (extra: Partial<AgentSummary> = {}) =>
+    agentSummary({ id: 'asking', title: ASKING, artifactId: 'a-research', purpose: 'research', status: 'has-question', createdAt: now - 2000, ...extra });
+  const other = (extra: Partial<AgentSummary> = {}) => conv({ id: 'other', title: OTHER, status: 'done', createdAt: now - 1000, ...extra });
+  const pending = (toolName: string, input: Record<string, unknown>) => ({
+    status: 'needs-permission' as const,
+    pendingPermission: { requestId: 'r1', agentId: 'asking', toolName, toolUseId: 't1', input, summary: toolName, createdAt: now },
+  });
+  const question = pending('AskUserQuestion', {
+    questions: [{ question: 'Which part should it cover?', header: 'Scope', multiSelect: false, options: [{ label: 'The desktop app', description: '' }, { label: 'The website', description: '' }] }],
+  });
+  const setAgents = (...list: AgentSummary[]) => useAgents.setState({ byId: Object.fromEntries(list.map((a) => [a.id, a])), order: list.map((a) => a.id) });
+  const answer = () => fireEvent.click(screen.getByRole('button', { name: 'Answer' }));
+  const composer = () => within(panel()).getByLabelText('Message this agent') as HTMLTextAreaElement;
+  const form = () => within(panel()).getByRole('form', { name: 'Question from the agent' });
+  const selectedTab = () => within(within(panel()).getByRole('tablist', { name: 'Conversations' })).getByRole('tab', { selected: true }).textContent;
+  const openRecord = async () => {
+    const viewer = await open(/Research: Should we add SSO/);
+    await within(viewer).findByRole('button', { name: 'Answer' });
+    return viewer;
+  };
+  const expectComposerFocused = () => {
+    expect(selectedTab()).toContain(ASKING);
+    expect(document.activeElement).toBe(composer());
+    expect(useArtifactFeedback.getState().question).toBeNull();
+  };
+  beforeEach(() => {
+    arts['a-research'] = { meta: meta('a-research', ASKING, 'doc', { research: { question: 'Should we add SSO?' } }), content: '# Research' };
+    onTestFinished(() => void delete arts['a-research']);
+  });
+
+  it('the panel already open, the question in plain text: focuses the composer, keeps its draft and marks it a moment', async () => {
+    setAgents(conv());
+    await openRecord();
+    fireEvent.change(composer(), { target: { value: 'Only the desk' } });
+    expect(document.activeElement).not.toBe(composer());
+    vi.useFakeTimers();
+    onTestFinished(() => void vi.useRealTimers());
+    answer();
+    expectComposerFocused();
+    expect(composer().value).toBe('Only the desk');
+    expect(composer().closest('[data-marked]')?.className).toContain('outline-accent');
+    act(() => void vi.advanceTimersByTime(2100));
+    expect(composer().closest('[data-marked]')).toBeNull();
+    expect(document.activeElement).toBe(composer());
+    expect(calls('agents.send')).toEqual([]);
+  });
+
+  it("the panel already open, a question form: focuses its first control and picks nothing", async () => {
+    setAgents(conv(question));
+    await openRecord();
+    answer();
+    const radios = within(form()).getAllByRole('radio') as HTMLInputElement[];
+    expect(document.activeElement).toBe(radios[0]);
+    expect(radios.map((r) => r.checked)).toEqual([false, false]);
+    expect(form().closest('[data-marked]')).toBeTruthy();
+    expect(calls('agents.answerPermission')).toEqual([]);
+  });
+
+  it.each([
+    ['a tool permission', pending('Bash', { command: 'ls' }), 'Permission request'],
+    ['a plan', pending('ExitPlanMode', { plan: '# Plan\n\n- [ ] One' }), 'Plan approval'],
+  ])('%s: focuses the prompt itself, not a button, and answers nothing', async (_what, extra, name) => {
+    setAgents(conv(extra));
+    await openRecord();
+    answer();
+    const prompt = within(panel()).getByRole('group', { name });
+    expect(document.activeElement).toBe(prompt);
+    fireEvent.keyDown(prompt, { key: 'Enter' });
+    expect(calls('agents.answerPermission')).toEqual([]);
+  });
+
+  it('the panel hidden: opens it on the question', async () => {
+    setAgents(conv());
+    await openRecord();
+    fireEvent.click(within(panel()).getByRole('button', { name: 'Hide the agent panel' }));
+    expect(screen.queryByRole('complementary', { name: 'Agent' })).toBeNull();
+    answer();
+    expectComposerFocused();
+  });
+
+  it('another conversation selected: selects the asking one', async () => {
+    setAgents(conv(question), other());
+    await openRecord();
+    expect(selectedTab()).toContain(OTHER);
+    answer();
+    expect(selectedTab()).toContain(ASKING);
+    expect(document.activeElement).toBe(within(form()).getAllByRole('radio')[0]);
+  });
+
+  it('a new conversation being written: leaves it for the asking one', async () => {
+    setAgents(conv());
+    await openRecord();
+    fireEvent.click(within(panel()).getByRole('button', { name: 'New conversation' }));
+    expect(selectedTab()).toBe('New conversation');
+    answer();
+    expectComposerFocused();
+  });
+
+  it('a past conversation shown: leaves it for the asking one', async () => {
+    archivedList = [other({ id: 'old', title: 'An older look', archived: { at: now, reason: 'completed', worktreeRemoved: false } })];
+    setAgents(conv());
+    await openRecord();
+    fireEvent.click(within(panel()).getByRole('button', { name: 'Conversation history' }));
+    fireEvent.click(await within(panel()).findByRole('button', { name: /An older look.*started/ }));
+    expect(await within(panel()).findByText('An earlier conversation, read-only.')).toBeTruthy();
+    answer();
+    expect(within(panel()).queryByText('An earlier conversation, read-only.')).toBeNull();
+    expectComposerFocused();
+  });
+
+  it('History open: closes it', async () => {
+    setAgents(conv());
+    await openRecord();
+    fireEvent.click(within(panel()).getByRole('button', { name: 'Conversation history' }));
+    expect(await within(panel()).findByRole('region', { name: 'Conversation history' })).toBeTruthy();
+    answer();
+    expect(within(panel()).queryByRole('region', { name: 'Conversation history' })).toBeNull();
+    expectComposerFocused();
+  });
+
+  it('a second click goes there again', async () => {
+    setAgents(conv());
+    await openRecord();
+    answer();
+    const elsewhere = within(panel()).getByRole('button', { name: 'Conversation history' });
+    act(() => elsewhere.focus());
+    expect(document.activeElement).toBe(elsewhere);
+    answer();
+    expectComposerFocused();
+  });
+
+  it('a handled ask does not take the focus again when the panel is hidden and shown, or the record reopened', async () => {
+    setAgents(conv());
+    const viewer = await openRecord();
+    answer();
+    expectComposerFocused();
+    fireEvent.click(within(panel()).getByRole('button', { name: 'Hide the agent panel' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Show the agent panel' }));
+    expect(document.activeElement).not.toBe(composer());
+    fireEvent.click(within(viewer).getByRole('button', { name: 'Artifacts' }));
+    await waitFor(() => expect(screen.queryByRole('region', { name: /\(open\)/ })).toBeNull());
+    fireEvent.doubleClick(await within(screen.getByRole('tabpanel', { name: 'Artifacts' })).findByRole('button', { name: /Research: Should we add SSO/ }));
+    await screen.findByRole('region', { name: /\(open\)/ });
+    expect(selectedTab()).toContain(ASKING);
+    expect(document.activeElement).not.toBe(composer());
+  });
+
+  it('scrolls the transcript back to its latest message', async () => {
+    setAgents(conv());
+    await openRecord();
+    const log = within(panel()).getByRole('region', { name: 'Agent transcript' });
+    Object.defineProperty(log, 'scrollHeight', { configurable: true, value: 2000 });
+    Object.defineProperty(log, 'clientHeight', { configurable: true, value: 400 });
+    log.scrollTop = 100;
+    fireEvent.scroll(log);
+    expect(within(panel()).getByRole('button', { name: 'Jump to latest' })).toBeTruthy();
+    answer();
+    expect(log.scrollTop).toBe(2000);
+    expect(within(panel()).queryByRole('button', { name: 'Jump to latest' })).toBeNull();
+  });
+});
+
 describe('Several conversations at once (the switcher)', () => {
   const two = () => {
     const chat = agentSummary({

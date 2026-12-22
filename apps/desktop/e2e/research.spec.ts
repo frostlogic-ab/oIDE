@@ -16,7 +16,7 @@ import { FAKE_CLAUDE, launchApp, type LaunchedApp } from './app';
  * grid's Research tab lists it with its badge. Every board keeps its version and its cards. A follow-up message adds
  * a line under Next steps (v3). Plan cards… opens the plan dialog with the record as context and the research goal;
  * Start planning opens the board on a planning conversation. With `research-question` the header strip says the agent
- * has a question, Answer opens the panel, and answering lets the turn go on.
+ * has a question, Answer goes to it with the panel open or hidden, and answering lets the turn go on.
  *
  * `window.oide.invoke` is used only for the setup (project, boards) and to read state to wait on or compare.
  */
@@ -206,7 +206,7 @@ test('research a question: the record, not a card; a follow-up; Plan cards… ha
   expect(planners).toHaveLength(1);
 });
 
-test('research-question: the strip says it has a question, Answer opens the panel, answering lets the turn go on', async () => {
+test('research-question: the strip says it has a question, Answer goes to it, answering lets the turn go on', async () => {
   test.setTimeout(120_000);
   const { page } = ctx;
   const invoke = invoker(page);
@@ -217,12 +217,21 @@ test('research-question: the strip says it has a question, Answer opens the pane
   const strip = view.getByRole('group', { name: 'Research' }).getByRole('status').filter({ hasText: 'The research agent has a question for you' });
   await expect(strip).toBeVisible({ timeout: 20_000 });
 
+  // The panel already open on the conversation, Answer puts the focus in the question form and picks nothing.
+  const form = view.getByRole('form', { name: 'Question from the agent' });
+  await expect(form).toBeVisible();
+  const first = form.getByRole('radio').first();
+  await expect(first).not.toBeFocused();
+  await view.getByRole('button', { name: 'Answer', exact: true }).click();
+  await expect(first).toBeFocused();
+  await expect(form.getByRole('radio', { checked: true })).toHaveCount(0);
+
   // The panel hidden, Answer opens it on the question.
   await view.getByRole('button', { name: 'Hide the agent panel' }).click();
   await expect(view.getByRole('complementary', { name: 'Agent' })).toBeHidden();
   await view.getByRole('button', { name: 'Answer', exact: true }).click();
-  const form = view.getByRole('form', { name: 'Question from the agent' });
   await expect(form).toBeVisible();
+  await expect(first).toBeFocused();
   await expect(form).toContainText(ASKED);
   await form.getByRole('radio', { name: /^The desktop app/ }).check();
   await form.getByRole('button', { name: 'Send answer' }).click();
