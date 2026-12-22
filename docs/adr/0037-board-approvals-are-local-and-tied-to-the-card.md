@@ -123,5 +123,10 @@ approval by accident.
 
 **Consequences.** What the orchestrator read is not proof of what the person saw: the person trusts it to tell them
 what a card says, and the pill shows titles only. With Bypass on, a card is approved with no countdown when the
-person's turn asks for it. The rule about the person's turn covers this tool only: `oide_invoke` with
-`artifacts.boardApply` can still add a new card into the queue in any turn, behind its countdown (none with Bypass on).
+person's turn asks for it.
+
+**The same rule for `oide_invoke`** (added later on 2026-12-22). The rule about the person's turn first covered
+`cards_approve` only, so in a turn a notice woke the orchestrator could still approve work with the person's own
+commands. Now `oide_invoke` refuses, in such a turn, `artifacts.boardApprove` and every `artifacts.boardApply` batch
+that would approve a card or change an approved one in the queue (`boardApplyApproval`): before any countdown, with
+Bypass on or off. A batch that approves nothing still runs, and so does every other command, under its own countdown.

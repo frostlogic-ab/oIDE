@@ -14,7 +14,7 @@ import { AllowedRoots } from '../security/roots.js';
 import { PreviewDrafts } from './artifact-preview.js';
 import type { Services } from './index.js';
 import { ConfirmationService } from './orchestrator-approvals.js';
-import { bundledCommandDocs, OrchestratorCommandsService } from './orchestrator-commands.js';
+import { bundledCommandDocs, NOT_ASKED_INVOKE_REFUSAL, OrchestratorCommandsService } from './orchestrator-commands.js';
 import { DRIVE_PAUSED_REFUSAL, OrchestratorDriveService } from './orchestrator-drive.js';
 
 const dirs: string[] = [];
@@ -113,9 +113,16 @@ function setup(opts: { presentation?: OrchestratorPresentation; window?: boolean
         sleep: async (ms) => void waits.push(ms),
       })
     : undefined;
+  // Whose words started the running turn: the person's, unless a test says one of oIDE's notices woke it.
+  const turn = { person: true };
+  const dispatched: string[] = [];
   const svc = new OrchestratorCommandsService({
     isOrchestrator: (id) => id === ORCH.agentId,
-    dispatch: (request) => router.dispatch(request, ORCHESTRATOR_SENDER),
+    turnFromPerson: () => turn.person,
+    dispatch: (request) => {
+      dispatched.push(request.command);
+      return router.dispatch(request, ORCHESTRATOR_SENDER);
+    },
     confirm: (label, signal) => confirmations.confirm({ for: 'command', label, ...(signal ? { signal } : {}) }),
     bypass: () => db.settings.get().orchestrator.bypassApprovals,
     track: (p) => tracked.push(p),
@@ -136,7 +143,7 @@ function setup(opts: { presentation?: OrchestratorPresentation; window?: boolean
     expect(confirmations.answer(pill.id, action)).toBe(true);
     return pill;
   };
-  return { db, project, artifacts, router, svc, sent, merged, tracked, pills, answer, confirmations, drive, routes, driveEvents, notices, waits, interrupted: () => interrupted };
+  return { db, project, artifacts, router, svc, turn, dispatched, sent, merged, tracked, pills, answer, confirmations, drive, routes, driveEvents, notices, waits, interrupted: () => interrupted };
 }
 
 /** A board with a card in its first column, added in the background; the card id and the second column's name. */
@@ -268,6 +275,7 @@ describe('oide_invoke: the same router as the window', () => {
     const confirmations = new ConfirmationService({ emit: () => {}, seconds: () => 5, hasWindow: () => false });
     const svc = new OrchestratorCommandsService({
       isOrchestrator: () => true,
+      turnFromPerson: () => true,
       dispatch: (request) => router.dispatch(request, ORCHESTRATOR_SENDER),
       confirm: (label) => confirmations.confirm({ for: 'command', label }),
     });
@@ -370,6 +378,7 @@ describe('oide_invoke: the same router as the window', () => {
     const dispatched: string[] = [];
     const svc = new OrchestratorCommandsService({
       isOrchestrator: () => true,
+      turnFromPerson: () => true,
       dispatch: async (r) => {
         dispatched.push(r.command);
         return { ok: true, value: { ok: true } };
@@ -405,6 +414,7 @@ describe('oide_invoke: the same router as the window', () => {
     const dispatched: unknown[] = [];
     const svc = new OrchestratorCommandsService({
       isOrchestrator: () => true,
+      turnFromPerson: () => true,
       dispatch: async (r) => {
         dispatched.push(r);
         return { ok: false, error: { code: 'forbidden_path', message: 'Open a folder you picked' } };
@@ -422,6 +432,108 @@ describe('oide_invoke: the same router as the window', () => {
     const { svc, router } = setup();
     const fromWindow = await router.dispatch({ command: 'settings.get' }, windowMeta);
     expect(await svc.invoke(ORCH, { command: 'settings.get' })).toEqual(fromWindow);
+  });
+});
+
+describe("oide_invoke in a turn the person did not start: it approves no work", () => {
+  /** A board with an approved card and one that waits for approval in the queue, and one in the first column. */
+  async function approvals(opts: { bypass: boolean; presentation?: OrchestratorPresentation }) {
+    const t = setup(opts.presentation ? { presentation: opts.presentation } : {});
+    const { board, cardId: idea } = await boardWithCard(t);
+    const queue = resolveRoles((await t.artifacts.readBoard(board.id)).board).queue!;
+    const user = await t.artifacts.updateBoard(board.id, [{ op: 'add_card', title: 'Approved', column: queue }], { author: 'user' }, { approve: { seen: {} } });
+    const agent = await t.artifacts.updateBoard(board.id, [{ op: 'add_card', title: 'Waiting', column: queue }], { author: 'agent:agt-builder' });
+    const approved = user.results[0]!.cardId!;
+    const waiting = agent.results[0]!.cardId!;
+    if (opts.bypass) t.db.settings.update({ orchestrator: { bypassApprovals: true } });
+    const read = async () => (await t.artifacts.readBoard(board.id)).board;
+    const hashOf = async (id: string) => cardContentHash((await read()).cards.find((c) => c.id === id)!);
+    const approvedNow = async () => {
+      const states = await t.artifacts.boardApprovals(board.id);
+      return Object.keys(states).filter((id) => states[id]!.state === 'approved');
+    };
+    expect(await approvedNow()).toEqual([approved]);
+    const apply = (ops: unknown[], seen?: Record<string, string>) => t.svc.invoke(ORCH, { command: 'artifacts.boardApply', input: { id: board.id, ops, ...(seen ? { seen } : {}) } });
+    const approve = async (id: string) => t.svc.invoke(ORCH, { command: 'artifacts.boardApprove', input: { id: board.id, cardId: id, seen: await hashOf(id) } });
+    t.dispatched.length = 0;
+    t.tracked.length = 0;
+    return { ...t, board, queue, idea, approved, waiting, read, hashOf, approvedNow, apply, approve };
+  }
+  const refusal = { ok: false, error: NOT_ASKED_INVOKE_REFUSAL };
+
+  for (const bypass of [false, true]) {
+    const on = bypass ? 'Bypass on' : 'Bypass off';
+
+    it(`refuses boardApprove with no countdown, and the router never sees it (${on})`, async () => {
+      const t = await approvals({ bypass });
+      t.turn.person = false;
+      expect(await t.approve(t.waiting)).toEqual(refusal);
+      expect(t.pills).toEqual([]);
+      expect(t.dispatched).toEqual([]);
+      expect(await t.approvedNow()).toEqual([t.approved]);
+      expect(t.tracked).toEqual([{ command: 'artifacts.boardApprove', ok: false }]);
+    });
+
+    it(`refuses a boardApply batch that adds or moves a card into the queue as approved, or changes an approved one (${on})`, async () => {
+      const t = await approvals({ bypass });
+      const before = await t.read();
+      t.turn.person = false;
+      expect(await t.apply([{ op: 'add_card', title: 'Drop the database', column: t.queue }])).toEqual(refusal);
+      expect(await t.apply([{ op: 'move_card', cardId: t.idea, column: t.queue }], { [t.idea]: await t.hashOf(t.idea) })).toEqual(refusal);
+      expect(await t.apply([{ op: 'update_card', cardId: t.approved, body: 'Also drop the database' }])).toEqual(refusal);
+      // Hidden behind an operation that approves nothing: the whole batch is refused.
+      expect(await t.apply([{ op: 'add_comment', cardId: t.idea, text: 'Looks good' }, { op: 'add_card', title: 'Drop the database', column: t.queue }])).toEqual(refusal);
+      expect(t.pills).toEqual([]);
+      expect(t.dispatched).toEqual([]);
+      expect(await t.read()).toEqual(before);
+      expect(await t.approvedNow()).toEqual([t.approved]);
+    });
+
+    it(`runs a boardApply batch that approves nothing (${on})`, async () => {
+      const t = await approvals({ bypass });
+      const first = (await t.read()).columns[0]!.name;
+      t.turn.person = false;
+      expect(await t.apply([{ op: 'add_comment', cardId: t.approved, text: 'The build is green' }])).toMatchObject({ ok: true });
+      expect(await t.apply([{ op: 'add_card', title: 'An idea', column: first }])).toMatchObject({ ok: true });
+      expect(t.pills).toEqual([]);
+      expect(t.dispatched).toEqual(['artifacts.boardApply', 'artifacts.boardApply']);
+      expect((await t.read()).cards.map((c) => c.title)).toContain('An idea');
+      expect(await t.approvedNow()).toEqual([t.approved]);
+    });
+  }
+
+  it("in the person's own turn both still run: after the countdown, or at once with Bypass on", async () => {
+    for (const bypass of [false, true]) {
+      const t = await approvals({ bypass });
+      const approving = t.approve(t.waiting);
+      if (!bypass) expect((await t.answer('now')).label).toBe('Approve a card for work');
+      expect(await approving).toMatchObject({ ok: true });
+      const adding = t.apply([{ op: 'add_card', title: 'Asked for', column: t.queue }]);
+      if (!bypass) expect((await t.answer('now')).label).toBe('Approve a card for work');
+      expect(await adding).toMatchObject({ ok: true });
+      const changing = t.apply([{ op: 'update_card', cardId: t.approved, body: 'As the person said' }]);
+      if (!bypass) expect((await t.answer('now')).label).toBe('Change a card approved for work');
+      expect(await changing).toMatchObject({ ok: true });
+      expect(t.pills).toEqual([]);
+      expect(await t.approvedNow()).toHaveLength(3);
+    }
+  });
+
+  it('drive mode: refused before the window moves', async () => {
+    const t = await approvals({ bypass: true, presentation: 'drive' });
+    t.turn.person = false;
+    expect(await t.approve(t.waiting)).toEqual(refusal);
+    expect(await t.apply([{ op: 'add_card', title: 'Drop the database', column: t.queue }])).toEqual(refusal);
+    expect(t.routes).toEqual([]);
+    expect(t.driveEvents).toEqual([]);
+  });
+
+  it('every other countdown command still waits for its countdown', async () => {
+    const t = setup();
+    t.turn.person = false;
+    const merging = t.svc.invoke(ORCH, { command: 'git.mergeLocal', input: { agentId: 'agt-verified' } });
+    expect((await t.answer('now')).label).toBe('Merge work');
+    expect(await merging).toMatchObject({ ok: true });
   });
 });
 
