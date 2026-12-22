@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "generatedAt": "2026-12-22T22:47:07.441Z",
+  "generatedAt": "2026-12-22T23:11:54.453Z",
   "extensions": [
     {
       "name": "@oide/ext-browser-preview",
@@ -95,7 +95,7 @@
       "name": "@oide/ext-spannercg",
       "displayName": "spannercg",
       "publisher": "oide",
-      "description": "Gives agents SpannerCG: a shared code graph served from Google Cloud Spanner (or local Spanner Omni) that answers how code works with verbatim source, call paths and blast radius. Uses the spannercg CLI you have installed and connected.",
+      "description": "Gives agents SpannerCG: a shared code graph served from Google Cloud Spanner (or local Spanner Omni) that answers how code works with verbatim source, call paths and blast radius. Uses your spannercg CLI, or installs one for oIDE after asking.",
       "categories": [
         "agent-tools"
       ],
@@ -106,7 +106,7 @@
         {
           "version": "1.0.0",
           "tarball": "oide-builtin:@oide/ext-spannercg@1.0.0",
-          "integrity": "sha512-VFb7ZRpcRojGT8BxBJg53RuIdBcWZteKZJ4NqsT1r0lN8Y//FcBhMEIKc4wyfqCqdL7DIyDDNXnrJq1/10uUzw==",
+          "integrity": "sha512-cHkECKoWlVVZvLUGsxs5fjSqPCQ3eqlIhhj/6wAt0/y2viFCrkHPXeUtKfxjx/WJGNK3X/aaNJP+sWSrUQa26w==",
           "engine": "^1.0.0",
           "tools": [
             {

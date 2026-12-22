@@ -5,8 +5,8 @@ graph, served from Google Cloud Spanner (or a local Spanner Omni container), tha
 X work" with the verbatim source, the call paths and the blast radius in one tool call, for repos
 you cloned and repos you never did.
 
-The extension does not bundle or install spannercg: it starts the `spannercg` program you
-installed, as an MCP server, for every agent in a project where the extension is on, and adds
+The extension does not bundle spannercg. It uses the `spannercg` program you installed or, when there is
+none, asks once and installs a private copy (below). It starts that program as an MCP server for every agent in a project where the extension is on, and adds
 **Set up spannercg** to that project's right-click menu (below). It ships turned off
 (`oide.defaultEnabled: false`); turn it on in Marketplace, globally or for one project.
 
@@ -24,15 +24,30 @@ from the upstream repository at the same version (read on 2026-12-21); where the
 
 ## Install
 
-spannercg needs Node.js 22.16 or later (`^22.16.0 || >=24.0.0`). With an older one npm only warns, and every
-spannercg command then exits 1.
+Turn the extension on; no terminal is needed. It looks for a CLI that answers `--version`, in this order: the
+`spannercg.path` setting, `spannercg` on PATH, oIDE's own copy. **A CLI you installed is used as it is**, never updated or
+changed, and a path you set is never overwritten, also when it does not start (the status then says so).
 
-```bash
-npm i -g @google-cloud/spannercg
-spannercg --version
-```
+If there is none, oIDE asks once, naming the version, the source, the folder and the size (about 230 MB). Nothing is
+downloaded or started for the install before you accept. Then (`dist/install.js`, ADR 0065):
 
-`npm uninstall -g @google-cloud/spannercg` removes it.
+1. It checks that `node` is `^22.16.0 || >=24.0.0` and that `npm` is there. oIDE does not install Node.js.
+2. Your npm runs `npm ci --ignore-scripts --engine-strict` on the pinned `dist/cli/package.json` and
+   `package-lock.json`, so npm checks the checksum of every package and no install script runs.
+3. The install happens in a temporary folder, is started once with `--version`, and is then renamed to
+   `cli/<version>` in the extension's own data folder. An interrupted install leaves nothing that looks usable.
+4. `spannercg.path` is set to that copy's launcher, `bin/spannercg` (`.cmd` on Windows), so new agents start it. The
+   launcher runs `node` on the CLI's own entry file and turns off its update check.
+
+The status in Settings › Extensions shows progress and the result. After **Cancel** it shows "spannercg is not installed"
+with **Install**, and oIDE does not ask again by itself. A failure says what is wrong in one line (no Node.js or npm,
+Node.js too old, no connection, disk full, blocked by a policy) with **Retry**, which does not ask again for a version you
+accepted. When a newer oIDE pins a newer version, it asks once to update its own copy; until then agents keep the old one.
+
+To use your own instead, `npm i -g @google-cloud/spannercg` and empty `spannercg.path`, or set that to your program.
+
+**New pinned version:** change it in `dist/cli/package.json`, run
+`npm install --package-lock-only --ignore-scripts` in that folder, and make new recordings (ADR 0065).
 
 ## Connect this machine (once, optional)
 
@@ -97,10 +112,10 @@ Projects sidebar › **Set up spannercg** to prepare it without a terminal. The 
 (`spannercg.setupProject`, host code in `dist/host.js` and `dist/spannercg.js`) runs
 `spannercg index` in the project's main checkout:
 
-- It uses the program in `spannercg.path` (default `spannercg` from PATH) with the fixed argument
+- It uses the program in `spannercg.path` (default `spannercg` from PATH; oIDE's own copy after an install) with the fixed argument
   `index`, through `execFile`: no shell, and nothing from the project in the arguments. On Windows an
   npm `spannercg.cmd` shim runs through `cmd.exe /d /s /c` with only its quoted path and `index`.
-- spannercg not installed: it says so and gives `npm i -g @google-cloud/spannercg`.
+- spannercg not installed: it says so and points to **Install** in Settings › Extensions.
 - Already set up (a `.spannercg/` folder, or a committed `spannercg.json` with a `repoId`): it says
   so and changes nothing. `spannercg.json` holding only `census` exclude patterns does not count.
 - Done: it names what was written (`.spannercg/`, and `spannercg.json` if spannercg changed it),
@@ -165,11 +180,11 @@ question>"`, `spannercg query <name>`, `spannercg node`, `spannercg callers`, `s
 
 ## Settings and capabilities
 
-- `spannercg.path` (default `spannercg`, found on PATH): path to the spannercg program. oIDE
+- `spannercg.path` (default `spannercg`, found on PATH; the install sets it to oIDE's own copy): path to the spannercg program. oIDE
   commands that run the CLI (Set up spannercg) use it, and agents start the MCP server with it (the
   manifest's `"command": "${setting:spannercg.path}"`), so set it in Settings › Extensions when the
   CLI is not on PATH (a program name or an absolute path; oIDE asks you to confirm a new program);
   new agents pick up the change.
-- Capabilities: `spawn` (the `spannercg` program), network `spanner.googleapis.com` and
+- Capabilities: `spawn` (the `spannercg` program, and `node` and `npm` for the install), network `spanner.googleapis.com` and
   `oauth2.googleapis.com` (Cloud Spanner and Google sign-in tokens), and `localhost` (Spanner Omni,
   default `localhost:15000`).

@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import type { CommandHandler, ExtensionContext } from '@oide/extension-api';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { activate, SETTING_UP, setupProjectHandler } from '../dist/host.js';
+import { activate, notInstalledMessage, SETTING_UP, setupProjectHandler } from '../dist/host.js';
 import { existingSetup, resolveBinary, SETUP_ARGS, setupCommand } from '../dist/spannercg.js';
 
 const WIN = process.platform === 'win32';
@@ -48,6 +48,7 @@ function fakeCtx(spannercgPath: string) {
     subscriptions: [],
     commands: { register: (id: string, fn: CommandHandler) => (commands.set(id, fn), { dispose() {} }) },
     settings: { get: async (key: string) => (key === 'spannercg.path' ? spannercgPath : undefined) },
+    extension: { storagePath: tmp('storage') },
     log,
   } as unknown as ExtensionContext;
   return { ctx, commands, log };
@@ -56,11 +57,12 @@ function fakeCtx(spannercgPath: string) {
 const missing = () => path.join(os.tmpdir(), 'no-such-spannercg-binary-oide', WIN ? 'spannercg.cmd' : 'spannercg');
 
 describe('spannercg host: Set up spannercg', () => {
-  it('registers the project-menu command', () => {
-    const { ctx, commands } = fakeCtx('spannercg');
+  it('registers the project-menu command and the install buttons', () => {
+    // A path to nothing: activation then starts no process and asks nothing.
+    const { ctx, commands } = fakeCtx(missing());
     activate(ctx);
-    expect([...commands.keys()]).toEqual(['spannercg.setupProject']);
-    expect(ctx.subscriptions).toHaveLength(1);
+    expect([...commands.keys()]).toEqual(['spannercg.setupProject', 'spannercg.install', 'spannercg.openNodejs']);
+    for (const d of ctx.subscriptions) d.dispose();
   });
 
   it('refuses a relative or missing project folder', async () => {
@@ -70,11 +72,11 @@ describe('spannercg host: Set up spannercg', () => {
     await expect(run({ projectId: 'p', projectPath: path.join(os.tmpdir(), 'does-not-exist-oide-spannercg') })).rejects.toThrow(/Not a folder/);
   });
 
-  it('says spannercg is not installed, with the install command', async () => {
+  it('says spannercg is missing, and where to correct or install it', async () => {
     const project = tmp('project');
     const result = (await setupProjectHandler(fakeCtx(missing()).ctx)({ projectId: 'p', projectPath: project })) as { message: string };
-    expect(result.message).toMatch(/not installed/);
-    expect(result.message).toContain('npm i -g @google-cloud/spannercg');
+    expect(result.message).toContain(`spannercg is not at ${missing()}`);
+    expect(notInstalledMessage('spannercg')).toMatch(/^spannercg is not installed\. Choose Install in Settings/);
     expect(existsSync(path.join(project, '.spannercg'))).toBe(false);
   });
 

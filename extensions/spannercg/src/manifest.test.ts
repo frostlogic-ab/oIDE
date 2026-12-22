@@ -2,6 +2,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { type BuildMcpConfigInput, buildMcpConfig, loadManifest, requireBundled } from '@oide/extension-host';
 import { describe, expect, it } from 'vitest';
+import { createInstaller } from '../dist/install.js';
+import { PINNED, StandIn, standInContext } from './stand-in.test.helper.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -36,7 +38,7 @@ describe('spannercg extension', () => {
     const l = loadManifest(root);
     expect(l.manifest.oide.contributes.commands).toEqual([{ id: 'spannercg.setupProject', title: 'Set up spannercg' }]);
     expect(l.manifest.oide.contributes.menus).toEqual([{ command: 'spannercg.setupProject', context: 'project' }]);
-    expect(l.activation).toEqual(['onCommand:spannercg.setupProject']);
+    expect(l.activation).toEqual(['onStartup', 'onCommand:spannercg.setupProject']);
   });
 
   it('starts the spannercg MCP server with the spannercg.path setting, for the main checkout of the agent\'s project', () => {
@@ -80,5 +82,22 @@ describe('spannercg extension', () => {
     // spannercg.path unset: `spannercg` from PATH; set: that program.
     const custom = buildMcpConfig({ projectId: 'p', projectPath: '/repos/shop', extensions: [{ record, loaded }], customServers: [], extensionSettings: { [loaded.manifest.name]: { 'spannercg.path': '/opt/spannercg/bin/spannercg' } } });
     expect(custom.mcpServers.spannercg).toMatchObject({ command: '/opt/spannercg/bin/spannercg', args: ['serve', '--mcp', '--path', '/repos/shop'] });
+  });
+
+  it('starts the installed program for a new agent after an install', async () => {
+    const s = new StandIn();
+    try {
+      const c = standInContext(s.storagePath);
+      await createInstaller(c.ctx, { env: s.env }).start();
+      const loaded = loadManifest(root);
+      const record = { name: loaded.manifest.name, manifest: loaded.manifest, source: 'builtin', disabledTools: [] } as unknown as BuildMcpConfigInput['extensions'][number]['record'];
+      const cfg = buildMcpConfig({ projectId: 'p', projectPath: '/repos/shop', extensions: [{ record, loaded }], customServers: [], extensionSettings: { [loaded.manifest.name]: Object.fromEntries(c.settings) } });
+      const server = cfg.mcpServers.spannercg;
+      if (server?.type !== 'stdio') throw new Error('no stdio server');
+      expect(server.command).toBe(s.own());
+      expect(s.output(server.command, ['--version'])).toBe(PINNED);
+    } finally {
+      s.dispose();
+    }
   });
 });
