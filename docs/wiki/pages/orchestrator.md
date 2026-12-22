@@ -391,6 +391,9 @@ Freefall pattern; ADR 0059 decision 8). Contract: `packages/protocol/src/orchest
   cancel word ("cancel", "stop", "wait", "no", `hasCancelWord`) heard on the transcript, ends it `cancelled`; Now
   (`action: 'now'`) ends it `allowed` at once. `confirm-ended { id, outcome }` follows every end. With no window
   (`ctx.getWindow()`) and no voice session (`setVoiceSession`, set by the voice cards) it ends `denied-no-ui` at once.
+  While notifications are paused ([Do not disturb](desktop-shell.md)) the line is not spoken; the pill shows and a spoken
+  "cancel" works as always, but a voice session alone no longer counts: with no window it ends `denied-no-ui`, also when
+  the pause started during the countdown (checked again when it runs out).
   `orchestrator.stop` and quit cancel every countdown. Telemetry: `orchestrator_confirmation` (outcome and what for).
 - **Cancel words with no model turn**: `OrchestratorService.send` hands the person's words to `hear` first. Words
   that only cancel ("No.", "wait, wait") stop there (a bare "stop" must not end the turn that waits for the outcome);
@@ -907,7 +910,8 @@ typing when off starts it, action lines link, Stop and Esc twice), `components/o
 - **Approvals** (Freefall pattern): a countdown pill with Cancel and Now for permission Allows and for commands in
   `CONFIRM_COMMANDS` ([Voice approvals](#voice-approvals-mainservicesorchestrator-approvalsts)). It goes ahead when the countdown (`confirmSeconds`, 3 to 15, default 5) ends unless the person
   cancels; the cancel words `ORCHESTRATOR_CANCEL_WORDS` ("cancel", "stop", "wait", "no") are matched in oIDE. With no
-  window and no voice session, every confirmation is denied (`denied-no-ui`).
+  window and no voice session, every confirmation is denied (`denied-no-ui`); while notifications are paused, with no
+  window alone.
 - **Cloud realtime voice (opt-in exception)**: `voiceMode: 'openai-realtime' | 'gemini-live'` puts a cloud realtime
   model on the person's own API key in front of the orchestrator. Its only tool is `orchestrator_send`
   (`REALTIME_SEND_TOOL`); every action still runs through the CLI and approvals stay in oIDE. The key is stored with
