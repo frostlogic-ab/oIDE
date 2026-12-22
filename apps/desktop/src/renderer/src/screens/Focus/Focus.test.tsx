@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { AgentSummary, KEEP_PLANNING_MESSAGE, TIP_IDS, type AgentVerification, type OideBridge } from '@oide/protocol';
+import { AgentSummary, InstalledExtension, KEEP_PLANNING_MESSAGE, TIP_IDS, type AgentVerification, type OideBridge } from '@oide/protocol';
 import { installFallbackBridge } from '../../lib/bridge';
 import { keymap } from '../../lib/keymap';
 import { artifacts, projects, settings } from '../../lib/mock/fixtures';
@@ -20,6 +20,9 @@ import { useUi } from '../../stores/ui';
 import { useRenameRequest } from './actions';
 import FocusScreen from './index';
 
+/** The installed extensions, and the ids main answers as on per project. */
+let installed: InstalledExtension[] = [];
+let enabledFor: Record<string, string[]> = {};
 const invoke = vi.fn(async (command: string, input?: unknown): Promise<unknown> => {
   switch (command) {
     case 'agents.events': {
@@ -34,6 +37,9 @@ const invoke = vi.fn(async (command: string, input?: unknown): Promise<unknown> 
     case 'artifacts.uses':
       return {};
     case 'extensions.installed':
+      return installed;
+    case 'extensions.enabledFor':
+      return enabledFor[(input as { projectId: string }).projectId] ?? [];
     case 'git.diff':
       return [];
     case 'git.prAvailable':
@@ -92,6 +98,8 @@ beforeEach(() => {
   resetDrafts();
   resetGoalDrafts();
   invoke.mockClear();
+  installed = [];
+  enabledFor = {};
   useAgents.setState({ byId: { [bridge.id]: bridge }, order: [bridge.id], events: {}, loaded: true });
   useProjects.setState({ list: projects, loaded: true });
   useSettings.setState({ settings: { ...settings, claude: { ...settings.claude, allowBypass: false } } });
@@ -437,6 +445,18 @@ describe('Composer', () => {
 });
 
 describe('FocusScreen', () => {
+  it('Agent tools lists the extensions main says are on for the project, one only .oide/extensions.json turns on included', async () => {
+    const ext = (id: string, displayName: string) =>
+      InstalledExtension.parse({ id, name: id, version: '1.0.0', displayName, source: 'marketplace', path: `/ext/${id}`, manifest: { name: id, version: '1.0.0', oide: { engine: '^1.0.0', displayName } } });
+    // Neither record says it is on; main's answer for this project does for one.
+    installed = [ext('team', 'Team tools'), ext('off', 'Off here')];
+    enabledFor = { oide: ['team'], 'billing-api': ['off'] };
+    render(<FocusScreen />);
+    const tools = (await screen.findByText('Agent tools')).parentElement!;
+    expect(await within(tools).findByText('Team tools')).toBeTruthy();
+    expect(within(tools).queryByText('Off here')).toBeNull();
+  });
+
   it('renders the lead transcript from agents.events, with subagent cards and the pinned prompt', async () => {
     render(<FocusScreen />);
     expect(screen.getByRole('heading', { level: 1, name: 'Wire the Claude Code CLI bridge' })).toBeTruthy();

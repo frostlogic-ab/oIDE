@@ -342,13 +342,33 @@ describe('agentConfig: which extensions an agent gets', () => {
       const serverEnv = Object.values(cfg.servers).flatMap((s) => (s.type === 'stdio' ? Object.keys(s.env ?? {}) : []));
       return { servers: Object.keys(cfg.servers).sort(), tools: cfg.tools.map((t) => `${t.server}/${t.tool}`).sort(), env: [...serverEnv, ...Object.keys(cfg.env)].sort() };
     };
-    return { store, secrets, ids, config };
+    return { store, secrets, ids, config, service, project, dir };
   }
   const NONE = { servers: [], tools: [], env: [] };
 
   it('without extensionsOnly an empty list is every extension on for the project', async () => {
     const { config } = await setup();
     expect(await config({ extensions: [] })).toEqual({ servers: ['one', 'two'], tools: ['one/query', 'two/query'], env: ['ONE_KEY', 'TWO_KEY'] });
+  });
+
+  it('enabledFor names the extensions on for the project, one that only its trusted .oide/extensions.json turns on included', async () => {
+    const { ids, service, project, dir } = await setup();
+    const on = async () => (await service.enabledFor(project.id)).sort();
+    const own = [ids.one, ids.two].sort();
+    await service.registry.add(ext('@acme/team', { source: 'marketplace' }));
+    expect(await on()).toEqual(own);
+    mkdirSync(join(dir, '.oide'));
+    // The file never turns on a folder extension (SEC-13), so `off` stays off.
+    writeFileSync(join(dir, '.oide', 'extensions.json'), JSON.stringify({ version: 1, enabled: { '@acme/team': '^1.0.0', '@acme/off': '*' } }));
+    expect(await on()).toEqual(['@acme/team', ...own].sort());
+    // The installed record alone does not say so.
+    expect(service.installed().find((e) => e.id === '@acme/team')).toMatchObject({ enabledGlobally: false, enabledProjects: [] });
+
+    project.trusted = false;
+    expect(await on()).toEqual(own);
+    project.trusted = true;
+    await service.registry.setEnabled('@acme/team', false, project.id);
+    expect(await on()).toEqual(own);
   });
 
   it('with extensionsOnly an empty list is no extension: no servers, tools or env', async () => {

@@ -384,8 +384,9 @@ installed or switched on later stays out until it is ticked. The list only narro
 off), and custom MCP servers are not covered. Triage agents and reviewers get no extension tools either way. Local
 settings only.
 
-Limit: the renderer does not know which extensions only the project's `.oide/extensions.json` turns on
-([extensions](extensions.md)), so the block does not offer them, and Only these leaves them out.
+The block offers the extensions main says are on for the project (`extensions.enabledFor`,
+[extensions](extensions.md)), those only its `.oide/extensions.json` turns on included. A failed read shows the load error
+with Try again, never an empty list.
 
 ### The pace
 
