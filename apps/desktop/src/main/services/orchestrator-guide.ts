@@ -236,7 +236,7 @@ export class OrchestratorGuideService implements OrchestratorGuideBackend {
         title: meta.title,
         cards,
         plannedFrom: planned.filter(({ p }) => p?.boardId === meta.id).map(({ d, p }) => ({ designId: d.id, title: d.title, version: p!.version })),
-        autopilot: { on: ap?.enabled === true, ...(ap?.enabled && ap.holding ? { blocked: ap.holding } : {}) },
+        autopilot: { on: autopilot ? ap?.enabled === true : null, ...(ap?.enabled && ap.holding ? { blocked: ap.holding } : {}) },
         readiness: { ...readyCount(stations), stations: stations.map((s) => ({ id: s.id, name: s.name, state: s.state, text: s.text, ...(s.detail ? { detail: s.detail } : {}) })) },
       });
     }
@@ -268,7 +268,8 @@ export class OrchestratorGuideService implements OrchestratorGuideBackend {
         ...(sorted.length > items.length ? { more: sorted.length - items.length } : {}),
       },
       boards,
-      autopilot: { paused: autopilot?.paused === true, boardsOn: boards.filter((b) => b.autopilot.on).length },
+      // Not read is unknown, never "off": the orchestrator says what this shows.
+      autopilot: autopilot ? { paused: autopilot.paused, boardsOn: boards.filter((b) => b.autopilot.on).length } : { paused: null, boardsOn: null },
       ...(line ? { line } : {}),
       agents: { live: live.slice(0, PROJECT_STATUS_LIMITS.agents).map(view), needsYou: needsYou.map(view) },
     };
