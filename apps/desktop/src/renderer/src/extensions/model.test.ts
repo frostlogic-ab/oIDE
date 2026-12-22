@@ -122,6 +122,32 @@ describe('extension UI model', () => {
     expect(projectMenuCommandsFor([preview, sample], 'p1')).toEqual([]);
   });
 
+  it('project menu items with `when` show only in those states (none without one); without `when` always', () => {
+    const spanner = ext('@oide-test/spanner', {
+      commands: [
+        { id: 'spanner.setup', title: 'Set up spanner' },
+        { id: 'spanner.docs', title: 'Open docs' },
+        { id: 'spanner.remove', title: 'Remove spanner' },
+      ],
+      menus: [
+        { command: 'spanner.setup', context: 'project', when: ['none'] },
+        { command: 'spanner.docs', context: 'project' },
+        { command: 'spanner.remove', context: 'project', when: ['ready', 'failed'], danger: true },
+      ],
+    });
+    const ids = (states?: Record<string, string>) => projectMenuCommandsFor([spanner], 'p1', states).map((c) => c.commandId);
+    expect(ids()).toEqual(['spanner.setup', 'spanner.docs']);
+    expect(ids({ '@oide-test/spanner': 'none' })).toEqual(['spanner.setup', 'spanner.docs']);
+    expect(ids({ '@oide-test/spanner': 'ready' })).toEqual(['spanner.docs', 'spanner.remove']);
+    expect(ids({ '@oide-test/spanner': 'busy' })).toEqual(['spanner.docs']);
+    // Another extension's state says nothing about this one.
+    expect(ids({ '@oide-test/other': 'ready' })).toEqual(['spanner.setup', 'spanner.docs']);
+    expect(projectMenuCommandsFor([spanner], 'p1', { '@oide-test/spanner': 'ready' })).toEqual([
+      { extension: '@oide-test/spanner', commandId: 'spanner.docs', title: 'Open docs' },
+      { extension: '@oide-test/spanner', commandId: 'spanner.remove', title: 'Remove spanner', danger: true },
+    ]);
+  });
+
   it('deploy targets per project, and their result text', () => {
     expect(deployTargetsFor([sample, preview], 'p1').map((d) => d.title)).toEqual(['Create preview deploy']);
     expect(deployTargetsFor([sample], 'p2')).toEqual([]);

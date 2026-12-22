@@ -3,7 +3,7 @@
  * Panels, themes, artifact types and deploy targets; see docs/wiki/pages/extensions.md, "UI
  * contributions".
  */
-import type { InstalledExtension } from '@oide/protocol';
+import { NO_PROJECT_STATE, type InstalledExtension } from '@oide/protocol';
 
 /** Same rule as main for one project: off in the project wins, then on in the project or globally. */
 export function isOnFor(ext: InstalledExtension, projectId: string): boolean {
@@ -202,23 +202,29 @@ export interface ProjectMenuCommandRef {
   extension: string;
   commandId: string;
   title: string;
+  /** `contributes.menus[].danger`: shown in the menu's danger style. */
+  danger?: true;
 }
 
 /**
  * Commands extensions put on a project's right-click menu (`contributes.menus`, `context: 'project'`):
- * only extensions on for that project, each joined with its `contributes.commands` title.
+ * only extensions on for that project, each joined with its `contributes.commands` title. An entry with `when` shows only
+ * in those states; `states` is the project's state per extension name (none yet: `none`).
  */
 export function projectMenuCommandsFor(
   installed: readonly InstalledExtension[],
   projectId: string,
+  states: Readonly<Record<string, string>> = {},
 ): ProjectMenuCommandRef[] {
   return installed
     .filter((e) => isOnFor(e, projectId))
     .flatMap((e) => {
       const { commands, menus = [] } = e.manifest.oide.contributes;
+      const state = states[e.name] ?? NO_PROJECT_STATE;
       return menus.flatMap((m) => {
+        if (m.when && !m.when.includes(state)) return [];
         const c = m.context === 'project' ? commands.find((x) => x.id === m.command) : undefined;
-        return c ? [{ extension: e.name, commandId: c.id, title: c.title }] : [];
+        return c ? [{ extension: e.name, commandId: c.id, title: c.title, ...(m.danger ? { danger: true as const } : {}) }] : [];
       });
     });
 }

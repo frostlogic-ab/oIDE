@@ -36,6 +36,7 @@ function services(over: Partial<HostServices> = {}) {
       calls.push(`panel ${e} ${id} ${o.agentId ?? ''}`);
     },
     postPanelMessage: () => undefined,
+    setProjectState: (e, projectId, state) => void calls.push(`state ${e} ${projectId} ${state}`),
     readArtifact: (_e, id) => ({ id, title: 'x', kind: 'doc', content: '' }),
     setStatus: () => undefined,
     clearStatus: () => undefined,
@@ -100,6 +101,18 @@ describe('ExtensionHostClient (child_process.fork)', () => {
     expect(await c.runCommand('sample.lazy')).toBe('opened');
     expect(calls).toContain('panel @oide-test/sample sample.panel a1');
     await expect(c.runCommand('nobody.has.this')).rejects.toThrow(/No extension/);
+  });
+
+  it('passes a project state to main as this extension, and a refusal back to the host code', async () => {
+    const { s, calls } = services();
+    const c = client(s);
+    // Registered at runtime, so the host must be up before the command is known.
+    await c.activate('onStartup');
+    expect(await c.runCommand('sample.state', ['ready'])).toBe('set');
+    expect(calls).toContain('state @oide-test/sample p1 ready');
+    s.setProjectState = () => Promise.reject(new Error('not on for this project'));
+    await expect(c.runCommand('sample.state', ['ready'])).rejects.toThrow('not on for this project');
+    await expect(c.runCommand('sample.state', [7])).rejects.toThrow('bad argument');
   });
 
   it('forwards agent events only for projects the extension can see', async () => {
