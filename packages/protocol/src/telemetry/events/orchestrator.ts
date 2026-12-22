@@ -57,7 +57,7 @@ export const ORCHESTRATOR_EVENTS = {
   orchestrator_cards_approve: def({
     from: 'main',
     question:
-      'Do people approve board cards by asking the orchestrator, how many at once, and what stops it: a card that changed since it was read, a cancelled or unseen countdown, a card that cannot be approved, or a turn the person did not start? One per cards_approve call that reaches main. Never an id or a title.',
+      'Do people approve board cards by asking the orchestrator, how many at once, and what stops it: a card that changed since it was read, a cancelled or unseen countdown, a card that cannot be approved, a turn the person did not start, or the person taking over the window in drive mode? One per cards_approve call that reaches main. Never an id or a title.',
     props: z.object({ outcome: CardsApproveTracked, cards: CountBucket }),
   }),
   orchestrator_ui_open: def({

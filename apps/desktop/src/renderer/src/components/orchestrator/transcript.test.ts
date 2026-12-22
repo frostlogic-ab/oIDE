@@ -125,4 +125,27 @@ describe('orchestrator transcript', () => {
     ]);
     expect(lines[0]).not.toHaveProperty('open');
   });
+
+  describe('cards_approve', () => {
+    const cards = (...of: Array<[string, string, 'approved' | 'already-approved' | 'not-approved']>) => of.map(([cardId, title, result]) => ({ cardId, title, result }));
+    const line = (cardIds: string[], result: unknown, isError = false) =>
+      transcriptLines(call('c', 'mcp__oide__cards_approve', { boardId: 'b1', cardIds, version: 3 }, result, isError)).map((l) => l.kind === 'action' && [l.verb, l.name, l.open, l.state]);
+    const board = { to: 'artifact', artifactId: 'b1' };
+
+    it('one card links to it, several to the board, and only the approved ones count', () => {
+      expect(line(['c_1'], { outcome: 'approved', cards: cards(['c_1', 'Fix login', 'approved']), say: '' })).toEqual([['Approved', 'Fix login', { ...board, cardId: 'c_1' }, 'done']]);
+      const three = cards(['c_1', 'A', 'approved'], ['c_2', 'B', 'approved'], ['c_3', 'C', 'approved'], ['c_4', 'D', 'not-approved']);
+      expect(line(['c_1', 'c_2', 'c_3', 'c_4'], { outcome: 'approved', cards: three, say: '' })).toEqual([['Approved', '3 cards', board, 'done']]);
+      expect(line(['c_1', 'c_4'], { outcome: 'approved', cards: cards(['c_1', 'A', 'approved'], ['c_4', 'D', 'not-approved']), say: '' })).toEqual([['Approved', 'A', { ...board, cardId: 'c_1' }, 'done']]);
+      expect(line(['c_1'], { outcome: 'already-approved', cards: cards(['c_1', 'Fix login', 'already-approved']), say: '' })).toEqual([['Already approved', 'Fix login', { ...board, cardId: 'c_1' }, 'done']]);
+    });
+
+    it('a cancelled or refused call shows as failed, with no link; one still counting down is pending', () => {
+      expect(line(['c_1'], { outcome: 'cancelled', cards: cards(['c_1', 'Fix login', 'not-approved']), say: '' })).toEqual([['Approved', 'Fix login', undefined, 'failed']]);
+      expect(line(['c_1', 'c_2'], { outcome: 'cancelled', cards: cards(['c_1', 'A', 'not-approved'], ['c_2', 'B', 'not-approved']), say: '' })).toEqual([['Approved', '2 cards', undefined, 'failed']]);
+      expect(line(['c_1'], 'Paused: the person took over the window, so it did not run.', true)).toEqual([['Approved', 'a card', undefined, 'failed']]);
+      const pending = transcriptLines([ev('tool-use', { toolUseId: 'c', name: 'mcp__oide__cards_approve', input: { boardId: 'b1', cardIds: ['c_1', 'c_2'], version: 3 } })]);
+      expect(pending).toMatchObject([{ verb: 'Approved', name: '2 cards', state: 'pending' }]);
+    });
+  });
 });

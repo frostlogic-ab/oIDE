@@ -49,13 +49,14 @@ export function seedOrchestrator(base: AgentSummary, state: OrchestratorState | 
     e({ type: 'tool-result', toolUseId: id, isError: false, content: JSON.stringify(result) }),
   ];
   const events: AgentEvent[] = [
-    e({ type: 'user-text', text: 'Create a design for the landing page brief, and move Fix header to Approved.' }),
+    e({ type: 'user-text', text: 'Create a design for the landing page brief, move Fix header to Approved and approve it.' }),
     ...tool('t1', 'oide_commands', { filter: 'artifacts' }, []),
     ...tool('t2', 'artifacts_create', { kind: 'design', title: 'Landing page' }, { ok: true, id: 'art-landing', version: 1 }),
     ...tool('t3', 'board_read', { id: 'art-backlog' }, { board: { id: 'art-backlog', title: 'Backlog' }, cards: [{ id: 'c1', title: 'Fix header' }] }),
     ...tool('t4', 'board_update', { id: 'art-backlog', ops: [{ op: 'move_card', cardId: 'c1', column: 'Approved' }] }, { ok: true, id: 'art-backlog', results: [{}] }),
+    ...tool('t7', 'cards_approve', { boardId: 'art-backlog', cardIds: ['c1'], version: 3 }, { outcome: 'approved', cards: [{ cardId: 'c1', title: 'Fix header', result: 'approved' }], autopilot: 'on', say: 'Approved "Fix header".' }),
     ...tool('t5', 'ui_open', { target: 'artifact', id: 'art-landing' }, { ok: true }),
-    e({ type: 'assistant-text', text: 'I created the Landing page design and opened it, and moved Fix header to Approved.' }),
+    e({ type: 'assistant-text', text: 'I created the Landing page design and opened it, moved Fix header to Approved and approved it.' }),
     e({ type: 'user-text', text: 'Now start an agent to build it.' }),
     ...(pendingPermission ? [e({ type: 'permission-request', request: pendingPermission })] : []),
     ...(state === 'working' ? [e({ type: 'tool-use', toolUseId: 't6', name: 'mcp__oide__oide_invoke', input: { command: 'agents.spawn', input: { title: 'Build the landing page' } } })] : []),

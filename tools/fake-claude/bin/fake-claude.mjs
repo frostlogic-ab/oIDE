@@ -9,7 +9,8 @@
 //   mcp-permission-call (asks the prompt tool for the exact tool and input of the real CLI's recorded call in
 //   fixtures/real-mcp-permission-calls.jsonl: Bash `mkdir deny-me-dir`; reports what it was told)
 //   oide-invoke (the orchestrator: each `fake-invoke: {json}` line of the message is one mcp__oide__oide_invoke call,
-//   each `fake-ui-open: {json}` line one mcp__oide__ui_open call, in the message's order)
+//   each `fake-ui-open: {json}` line one mcp__oide__ui_open call, each `fake-cards-approve: {json}` line one
+//   mcp__oide__cards_approve call, in the message's order)
 //   design-brief (the orchestrator, picked when the person's message starts "Create a design for" and kept for the
 //   session: asks one question; on the answer artifacts_create, artifact_agent_start with the brief and ui_open; on a
 //   notice that its design agent waits for a permission, prompts_list and "Shall I allow it?"; on yes, prompt_answer
@@ -926,20 +927,24 @@ const SCENARIOS = {
   /**
    * The orchestrator runs oIDE commands (ADR 0059): each line `fake-invoke: {"command": …, "input": …, "mode"?: …}` of
    * the message becomes one `mcp__oide__oide_invoke` call, and each `fake-ui-open: {"target": …}` one `mcp__oide__ui_open`
+   * call, and each `fake-cards-approve: {"boardId": …, "cardIds": […], "version": …}` one `mcp__oide__cards_approve`
    * call, in order; the reply lists each outcome.
    */
   async 'oide-invoke'(userText) {
+    const TOOLS = { invoke: 'mcp__oide__oide_invoke', 'ui-open': 'mcp__oide__ui_open', 'cards-approve': 'mcp__oide__cards_approve' };
     const calls = String(userText ?? '')
       .split(/\r?\n/)
-      .map((l) => /^fake-(invoke|ui-open):\s*(\{.*\})\s*$/.exec(l.trim()))
+      .map((l) => /^fake-(invoke|ui-open|cards-approve):\s*(\{.*\})\s*$/.exec(l.trim()))
       .filter(Boolean)
-      .map((m) => ({ tool: m[1] === 'invoke' ? 'mcp__oide__oide_invoke' : 'mcp__oide__ui_open', args: safeJson(m[2]) }))
+      .map((m) => ({ kind: m[1], tool: TOOLS[m[1]], args: safeJson(m[2]) }))
       .filter((c) => c.args);
     const outcomes = [];
-    for (const { tool, args } of calls) {
+    for (const { kind, tool, args } of calls) {
       const r = await useTool(tool, args);
-      const name = tool === 'mcp__oide__ui_open' ? `ui_open ${args.target}` : args.command;
-      outcomes.push(`${name}: ${r.ok ? 'ok' : `refused (${r.text.replace(/\s+/g, ' ').slice(0, 200)})`}`);
+      const name = kind === 'ui-open' ? `ui_open ${args.target}` : kind === 'cards-approve' ? 'cards_approve' : args.command;
+      // cards_approve answers a cancelled countdown without an error: its outcome says so.
+      const ok = (kind === 'cards-approve' && safeJson(r.text)?.outcome) || 'ok';
+      outcomes.push(`${name}: ${r.ok ? ok : `refused (${r.text.replace(/\s+/g, ' ').slice(0, 200)})`}`);
     }
     const text = outcomes.length ? `Done. ${outcomes.join(' | ')}` : 'Nothing to run.';
     await assistant([{ type: 'text', text }]);

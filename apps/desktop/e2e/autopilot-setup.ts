@@ -101,24 +101,26 @@ export async function openBoard(page: Page) {
 /** A board column's card list ("In progress cards"). */
 export const column = (page: Page, name: string) => page.getByRole('list', { name: `${name} cards` });
 
-/**
- * The project (its checks accepted on this machine, one agent at a time, no triage), a default board (Approved is its queue)
- * and a card the person added straight into Approved, whose fake agent fails the check once and then fixes it.
- */
-export async function setupLine(invoke: Invoke, repo: string): Promise<{ project: { id: string; name: string; trusted: boolean }; boardId: string; cardId: string }> {
+/** The project (its checks accepted on this machine, one agent at a time, no triage) and an empty default board (Approved is its queue). */
+export async function setupLineBoard(invoke: Invoke, repo: string): Promise<{ project: { id: string; name: string; trusted: boolean }; boardId: string }> {
   const project = (await invoke('projects.open', { path: repo })) as { id: string; name: string; trusted: boolean };
   expect(project.trusted).toBe(true);
   const info = (await invoke('checks.forProject', { projectId: project.id })) as { hash: string };
   await invoke('checks.accept', { projectId: project.id, hash: info.hash });
   // Triage before dispatch (ADR 0057, on by default) is off: the approved card starts without a triage agent's verdict.
   await invoke('settings.update', { patch: { agents: { maxRunning: 1, autopilot: { triage: false } } } });
-
   const board = (await invoke('artifacts.create', { title: BOARD, kind: 'board', projectId: project.id, location: 'app-data' })) as { id: string };
+  return { project, boardId: board.id };
+}
+
+/** `setupLineBoard`, and a card the person added straight into Approved, whose fake agent fails the check once and then fixes it. */
+export async function setupLine(invoke: Invoke, repo: string): Promise<{ project: { id: string; name: string; trusted: boolean }; boardId: string; cardId: string }> {
+  const { project, boardId } = await setupLineBoard(invoke, repo);
   const added = (await invoke('artifacts.boardApply', {
-    id: board.id,
+    id: boardId,
     ops: [{ op: 'add_card', title: CARD, column: 'Approved', body: 'Add feature.txt. [fake-scenario:review]' }],
   })) as { approved: string[]; results: Array<{ cardId?: string }> };
   const cardId = added.results[0]!.cardId!;
   expect(added.approved).toEqual([cardId]);
-  return { project, boardId: board.id, cardId };
+  return { project, boardId, cardId };
 }

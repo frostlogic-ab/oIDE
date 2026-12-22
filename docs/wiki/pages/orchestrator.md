@@ -258,6 +258,10 @@ results arrive as transcript lines and spoken one-liners.
   `highlight { highlight, ms }` (`DriveHighlight`: a card, a pin, a Settings section or block, or an Autopilot
   inspector row by its `data-setting`) and waits `highlight`
   ms (1800 / 1100 / 500). `driveHighlightAfter` names a card only the output knows (`add_card`).
+- **`cards_approve`** ([Approving cards](#approving-cards-cards_approve)) drives the same way with its own `mode`: before
+  the countdown the board opens on the card, or on the first of several to approve; once approved, that card pulses.
+  While the person has the window it is refused with the same message and approves nothing. With nothing to approve the
+  window stays, and background mode never moves it.
 - **The window** (`lib/drive.ts`): `pulseHighlight` finds `[data-card-id]`, `[data-pin-id]`, a Settings block id,
   `[data-settings-section]` or `[data-setting]` and gives it `data-drive-pulse` (an accent ring, pulsing only with motion allowed;
   `styles/app.css`), following the element if the screen draws it again (a moved card in its new column).
@@ -359,7 +363,7 @@ Freefall pattern; ADR 0059 decision 8). Contract: `packages/protocol/src/orchest
     allowed, always, denied, cancelled, denied-no-ui, gone; `say` from `PROMPT_OUTCOME_LINES`), so it can say "Done" or
     "Cancelled". A cancelled or unseen countdown denies the prompt (`CANCELLED_APPROVAL_MESSAGE`,
     `NO_UI_APPROVAL_MESSAGE`); a prompt answered elsewhere, or a tool call the CLI cancelled, ends it `gone`.
-  - `cards_approve { boardId, cardIds, version, asIs? }`: approve 1 to 20 board cards for the person; see
+  - `cards_approve { boardId, cardIds, version, asIs?, mode? }`: approve 1 to 20 board cards for the person; see
     [Approving cards](#approving-cards-cards_approve).
 - **`ConfirmationService`** runs each countdown: it pushes `orchestrator.event` `confirm { id, for, label, seconds }`
   (`label` like "Allow Run npm test for Fix the login"; [voice out](voice-out.md) speaks the same line) and goes ahead when
@@ -422,6 +426,10 @@ amendment 2026-12-22). Main's side is `OrchestratorCardApprovals` (`main/service
    `reason`) and `blockedBy` (titles of open blockers), `autopilot` (`on`, `off` for this board, `paused`, `unknown`, from
    `autopilot.status`) and a line to `say`.
 
+In drive mode the window shows it ([Drive or background](#drive-or-background)). The panel's line reads "Approved *Fix
+login*" (opens the card) or "Approved *3 cards*" (opens the board), counting only the cards the answer says were approved;
+a call that approved nothing shows as failed, and one whose cards all were approved before reads "Already approved".
+
 Pre-allowed in every CLI like `prompt_answer`. Telemetry: `orchestrator_cards_approve`.
 
 **How it comes to choose the tool.** The contract's `approving` rule ([A dispatcher, not a worker](#a-dispatcher-not-a-worker));
@@ -431,7 +439,10 @@ there: not approved, call `cards_approve` if the person asked ([mcp-server](mcp-
 `board`, `autopilot` and `orchestrator` name the tool, never `artifacts.boardApprove`, whose hash it cannot get.
 
 Tests: `orchestrator-card-approvals.test.ts` (the real store and router), `packages/mcp-server/src/cards-approve.test.ts`,
-`turnFromPerson` in `orchestrator.test.ts`, and `test/security/autopilot.test.ts` (its `board_update` approves nothing).
+`turnFromPerson` in `orchestrator.test.ts`, `test/security/autopilot.test.ts` (its `board_update` approves nothing),
+`components/orchestrator/transcript.test.ts` (the line), and `apps/desktop/e2e/orchestrator-approve.spec.ts`: with the
+fake CLI's `oide-invoke` scenario (`fake-cards-approve:` lines are `cards_approve` calls) and Autopilot on, Cancel leaves
+a card in Proposed with no agent; a countdown that runs out approves the other, which pulses, and Autopilot starts its agent.
 
 ## Bypass all permissions
 

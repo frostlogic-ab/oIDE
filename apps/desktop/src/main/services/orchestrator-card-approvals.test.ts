@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
-import { cardContentHash, CONFIRM_LABEL_MAX, resolveRoles, type AutopilotStatus, type BoardOp, type OrchestratorEvent } from '@oide/protocol';
+import { cardContentHash, CONFIRM_LABEL_MAX, resolveRoles, type AutopilotStatus, type BoardOp, type OrchestratorEvent, type OrchestratorPresentation, type UiOpenRequest } from '@oide/protocol';
 import { ArtifactStore, openStore } from '@oide/store';
 import type { MainContext } from '../context.js';
 import { registerArtifactHandlers } from '../handlers/artifacts.js';
@@ -13,6 +13,7 @@ import { PreviewDrafts } from './artifact-preview.js';
 import type { Services } from './index.js';
 import { ConfirmationService } from './orchestrator-approvals.js';
 import { CardsApproveRefused, OrchestratorCardApprovals } from './orchestrator-card-approvals.js';
+import { DRIVE_PAUSED_REFUSAL, OrchestratorDriveService } from './orchestrator-drive.js';
 
 const dirs: string[] = [];
 afterAll(() => {
@@ -26,7 +27,7 @@ const AGENT = { author: 'agent:agt-builder' };
  * `cards_approve` with the real store, the window's real router and artifact handlers, and the real countdown, which
  * the test answers as the person would. Only Autopilot's state is a stand-in.
  */
-async function setup(opts: { window?: boolean; bypass?: boolean } = {}) {
+async function setup(opts: { window?: boolean; bypass?: boolean; presentation?: OrchestratorPresentation } = {}) {
   const db = openStore(':memory:');
   const dir = mkdtempSync(join(tmpdir(), 'oide-orch-cards-'));
   dirs.push(dir);
@@ -65,6 +66,21 @@ async function setup(opts: { window?: boolean; bypass?: boolean } = {}) {
     hasWindow: () => opts.window ?? true,
     bypass: () => opts.bypass ?? false,
   });
+  /** What the person sees, in order: where the window went, the pill, what pulsed. */
+  const seen: Array<UiOpenRequest | string> = [];
+  let resting: (() => void) | undefined;
+  const drive = new OrchestratorDriveService({
+    settings: () => ({ presentation: opts.presentation ?? 'background', driveSpeed: 'fast' }),
+    show: (request) => {
+      seen.push(request);
+      return true;
+    },
+    focus: () => void seen.push('focus'),
+    emit: (e) => void (e.kind === 'highlight' && e.highlight.kind === 'card' && seen.push(`pulse ${e.highlight.cardId}`)),
+    notify: () => {},
+    interrupt: async () => {},
+    sleep: async () => resting?.(),
+  });
   const turn = { person: true };
   const commands: string[] = [];
   const tracked: unknown[] = [];
@@ -76,7 +92,11 @@ async function setup(opts: { window?: boolean; bypass?: boolean } = {}) {
       commands.push(request.command);
       return router.dispatch(request, ORCHESTRATOR_SENDER);
     },
-    confirm: (label, signal) => confirmations.confirm({ for: 'command', label, ...(signal ? { signal } : {}) }),
+    confirm: (label, signal) => {
+      seen.push('countdown');
+      return confirmations.confirm({ for: 'command', label, ...(signal ? { signal } : {}) });
+    },
+    drive,
     track: (p) => tracked.push(p),
   });
 
@@ -104,7 +124,9 @@ async function setup(opts: { window?: boolean; bypass?: boolean } = {}) {
     return p;
   };
   const finish = (id: string) => void expect(confirmations.answer(id, 'now')).toBe(true);
-  return { finish, artifacts, svc, boardId, edit, add, version, approvals, columnOf, pill, answer, turn, autopilot, commands, tracked, shown: () => shown };
+  /** Runs while the window rests on the board, before the countdown. */
+  const whileResting = (fn: () => void) => void (resting = fn);
+  return { drive, seen, whileResting, finish, artifacts, svc, boardId, edit, add, version, approvals, columnOf, pill, answer, turn, autopilot, commands, tracked, shown: () => shown };
 }
 
 describe('cards_approve: approving', () => {
@@ -353,5 +375,67 @@ describe('cards_approve: whether Autopilot starts them', () => {
     const answer = await t.svc.approve({ boardId: t.boardId, cardIds: [card], version: t.version() });
     expect(answer).toMatchObject({ outcome: 'approved', cards: [{ result: 'approved', blockedBy: ['Open one'] }] });
     expect(answer.say).toMatch(/"Waits" waits for "Open one"/);
+  });
+});
+
+describe('cards_approve: drive or background', () => {
+  it('drive mode opens the board on the first card to approve, then counts down, then pulses that card', async () => {
+    const t = await setup({ presentation: 'drive' });
+    const [busy, a, b] = [await t.add('Busy', 'In progress'), await t.add('A'), await t.add('B')];
+    const run = t.svc.approve({ boardId: t.boardId, cardIds: [busy, a, b], version: t.version() });
+    const p = await t.pill();
+    expect(t.seen).toEqual([{ to: 'artifact', artifactId: t.boardId, cardId: a }, 'countdown']);
+    t.finish(p.id);
+    expect(await run).toMatchObject({ outcome: 'approved' });
+    expect(t.seen.slice(2)).toEqual([`pulse ${a}`]);
+  });
+
+  it('a cancelled countdown pulses nothing, and nothing to approve moves nothing', async () => {
+    const t = await setup({ presentation: 'drive' });
+    const [a, busy] = [await t.add('A'), await t.add('Busy', 'In progress')];
+    const run = t.svc.approve({ boardId: t.boardId, cardIds: [a], version: t.version() });
+    await t.answer('cancel');
+    expect(await run).toMatchObject({ outcome: 'cancelled' });
+    expect(t.seen).toEqual([{ to: 'artifact', artifactId: t.boardId, cardId: a }, 'countdown']);
+    t.seen.length = 0;
+    expect(await t.svc.approve({ boardId: t.boardId, cardIds: [busy], version: t.version() })).toMatchObject({ outcome: 'not-approved' });
+    expect(t.seen).toEqual([]);
+  });
+
+  it('background mode never moves the window, as the default or as the mode of the call', async () => {
+    for (const [presentation, mode] of [['background', undefined], ['drive', 'background']] as const) {
+      const t = await setup({ presentation });
+      const cardId = await t.add('A');
+      const run = t.svc.approve({ boardId: t.boardId, cardIds: [cardId], version: t.version(), ...(mode ? { mode } : {}) });
+      await t.answer('now');
+      expect(await run).toMatchObject({ outcome: 'approved' });
+      expect(t.seen).toEqual(['countdown']);
+      expect(t.drive.state).toBe('off');
+    }
+    // "Show me": the call's own mode wins over a background default.
+    const shown = await setup({ presentation: 'background', bypass: true });
+    const cardId = await shown.add('A');
+    await shown.svc.approve({ boardId: shown.boardId, cardIds: [cardId], version: shown.version(), mode: 'drive' });
+    expect(shown.seen).toEqual([{ to: 'artifact', artifactId: shown.boardId, cardId }, 'countdown', `pulse ${cardId}`]);
+  });
+
+  it('is refused with nothing approved while the person has taken over, before the call or while the window rests', async () => {
+    for (const when of ['before', 'resting'] as const) {
+      const t = await setup({ presentation: 'drive', bypass: true });
+      const cardId = await t.add('A');
+      const version = t.version();
+      if (when === 'before') {
+        await t.drive.before('drive', { to: 'screen', screen: 'wall' });
+        expect(t.drive.pause()).toBe(true);
+        t.seen.length = 0;
+      } else t.whileResting(() => void t.drive.pause());
+      await expect(t.svc.approve({ boardId: t.boardId, cardIds: [cardId], version })).rejects.toThrow(DRIVE_PAUSED_REFUSAL.message);
+      expect(t.seen).toEqual(when === 'before' ? [] : [{ to: 'artifact', artifactId: t.boardId, cardId }]);
+      expect(t.version()).toBe(version);
+      expect(await t.columnOf(cardId)).toBe('Proposed');
+      expect(await t.approvals()).toEqual({});
+      expect(t.commands).not.toContain('artifacts.boardApply');
+      expect(t.tracked).toEqual([{ outcome: 'paused', cards: '1' }]);
+    }
   });
 });
