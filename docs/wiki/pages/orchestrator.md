@@ -610,6 +610,15 @@ command without one).
   an approved one are refused `{ code: 'not-asked' }` (`NOT_ASKED_INVOKE_REFUSAL`: ask the person first), before the window
   moves or a countdown shows, [Bypass](#bypass-all-permissions) or not. A batch that approves nothing (a comment, a card in
   the first column) and every other command run as in any turn.
+- **Pausing notifications** (`notifications.pause { minutes }`, 5 to 1440, or `{ until: 'tomorrow' }`, and
+  `notifications.resume`; handlers in `main/handlers/settings.ts`): the same pause as the status bar bell
+  ([Do not disturb](desktop-shell.md)), saved as `agents.notifications.snoozedUntil`, so either one can end it. Both
+  answer `{ paused: true, until, untilText }` or `{ paused: false }`. No countdown: a pause is harmless and undone with
+  one click (`settings.update` keeps its own). Only in a turn the person's words started, Bypass or not: otherwise
+  `{ code: 'not-asked' }` with its own message (`NOT_ASKED_PAUSE_REFUSAL`), so text from an agent or a card cannot hide
+  prompts that wait. The contract has one rule for them (60 minutes when the person gives no length; after `say`
+  answers `paused`, go on in text). The reply to a pause is only shown, as the pause has begun; the reply to a resume is
+  spoken. No event of their own: `orchestrator_invoke` already records the command name and whether it worked.
 - **Left out** (`ORCHESTRATOR_LEFT_OUT`, each refused `forbidden` with what to do instead): the native pickers that
   exist only for a click (`dialog.*`, `files.openDialog`), the window reporting itself (`telemetry.track`,
   `app.reportError`), every sign-in (`cli.openSignIn`, `accounts.openSignIn`, `providers.openSignIn`: hard rule 2,
@@ -632,7 +641,7 @@ Tests: `packages/protocol/src/orchestrator-commands.test.ts` (every command has 
 left-out), `apps/desktop/src/main/services/orchestrator-commands.test.ts` (through the real router and handlers: bad
 input gives the window's message, a setting, a design comment, a card added and moved with the window's event, a card
 approved and a verified branch merged on a fake git after the countdown, a cancel runs nothing, no window runs nothing,
-no approval in a turn the person did not start, Bypass on or off,
+no approval and no pause of notifications in a turn the person did not start, Bypass on or off,
 left-out and non-orchestrator refusals), `apps/desktop/src/main/ipc/confirm-coverage.test.ts` (confirmation coverage),
 `packages/mcp-server/src/orchestrator-commands.test.ts` and `transcript.test.ts`.
 
