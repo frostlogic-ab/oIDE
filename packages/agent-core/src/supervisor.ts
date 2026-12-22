@@ -27,6 +27,7 @@ import {
   type PermissionAnswer,
   type PermissionMode,
   type PermissionRequest,
+  type PermissionResolvedReason,
   type PlanImplementMode,
   type UserMessage,
   type VideoExportState,
@@ -1025,11 +1026,24 @@ export class Supervisor {
     if (first) this.emitDraft(rec, { type: 'permission-request', request });
   }
 
-  private onPermissionResolved(rec: AgentRecord, requestId: string, behavior: 'allow' | 'deny', reason?: 'quit'): void {
+  private onPermissionResolved(rec: AgentRecord, requestId: string, behavior: 'allow' | 'deny', brokerReason?: PermissionResolvedReason): void {
+    const subagentId = rec.pendingPermissions.get(requestId)?.subagentId;
     if (!rec.pendingPermissions.delete(requestId)) return;
+    const reason = brokerReason === 'expired' ? this.droppedReason(rec, subagentId) : brokerReason;
     this.emitDraft(rec, { type: 'permission-resolved', requestId, behavior, ...(reason ? { reason } : {}) });
     const next = rec.pendingPermissions.values().next();
     if (!next.done) this.emitDraft(rec, { type: 'permission-request', request: next.value });
+  }
+
+  /**
+   * The CLI dropped a prompt's call. It gave up waiting (`expired`), unless oIDE made it drop the call: quitting,
+   * or the person paused, stopped, archived or removed the agent, or stopped the subagent that asked.
+   */
+  private droppedReason(rec: AgentRecord, subagentId?: string): PermissionResolvedReason | undefined {
+    if (this.closed) return 'quit';
+    const { status } = rec.reducer.summary;
+    if (status === 'paused' || status === 'stopped' || rec.leaving || (subagentId && rec.reducer.tracker.isStopRequested(subagentId))) return undefined;
+    return 'expired';
   }
 
   /** Answer a pending prompt. Only the exact pending request id of this agent is accepted. */

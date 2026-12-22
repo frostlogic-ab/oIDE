@@ -1,3 +1,16 @@
+/** One offered language. */
+export interface SttLanguageInfo {
+  /** Whisper's own code. */
+  readonly code: string;
+  readonly name: string;
+  /**
+   * How much text the engine may write per second of audio in this language, when its default (6 tokens) cuts real
+   * speech short. Set it only for a language whose recordings were cut short by the check in
+   * `apps/desktop/src/main/voice/languages.eval.test.ts`, with a row in the table of wiki voice-in.md that shows it.
+   */
+  readonly maxTokensPerSecond?: number;
+}
+
 /**
  * The languages a person can speak to the orchestrator in (Settings › Orchestrator › Spoken language, wiki
  * voice-in.md): every language of multilingual Whisper tiny, base and small except Russian (decided 2026-12-22).
@@ -104,13 +117,18 @@ export const STT_LANGUAGES = [
   { code: 'cy', name: 'Welsh' },
   { code: 'yi', name: 'Yiddish' },
   { code: 'yo', name: 'Yoruba' },
-] as const;
+] as const satisfies readonly SttLanguageInfo[];
 export type SttLanguage = (typeof STT_LANGUAGES)[number]['code'];
 
 export const DEFAULT_STT_LANGUAGE: SttLanguage = 'en';
 
 /** The offered codes, in the list's order. */
 export const STT_LANGUAGE_CODES: readonly SttLanguage[] = STT_LANGUAGES.map((l) => l.code);
+
+/** The token limit this language is decoded with; undefined for the engine's own default. */
+export function sttMaxTokensPerSecond(code: SttLanguage, languages: readonly SttLanguageInfo[] = STT_LANGUAGES): number | undefined {
+  return languages.find((l) => l.code === code)?.maxTokensPerSecond;
+}
 
 /**
  * The language to decode in for a value from another process: an offered code, else English. The engine must never see

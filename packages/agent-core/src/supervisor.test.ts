@@ -105,6 +105,36 @@ describe('Supervisor with fake-claude and the oIDE MCP server', () => {
     expect(await h.sup.answerPermission(a!.id, { requestId, behavior: 'allow', always: false })).toBe(false);
   });
 
+  it('a prompt the CLI gave up on ends as expired, and the agent carries on', async () => {
+    const h = await harness({ extraFlags: '--fake-scenario permission --fake-mcp-timeout 700' });
+    const [a] = await h.sup.spawn(spec());
+    const requestId = (await status(h, a!.id, 'needs-permission')).pendingPermission!.requestId;
+    const done = await status(h, a!.id, 'has-question');
+    expect(done.pendingPermission).toBeUndefined();
+    expect(done.interruptedPermission).toBeUndefined();
+    expect(done.lastMessage).toContain('The operation timed out.');
+    expect(h.events.filter((e) => e.type === 'permission-resolved')).toMatchObject([{ requestId, behavior: 'deny', reason: 'expired' }]);
+    expect(await h.sup.answerPermission(a!.id, { requestId, behavior: 'allow', always: false })).toBe(false);
+  });
+
+  it.each<[string, (h: Harness, id: string, requestId: string) => Promise<unknown>, string | undefined]>([
+    ['answered', (h, id, requestId) => h.sup.answerPermission(id, { requestId, behavior: 'deny', message: 'no' }), undefined],
+    ['stopped', (h, id) => h.sup.stop(id), undefined],
+    ['paused', (h, id) => h.sup.pause(id), undefined],
+    ['archived', (h, id) => h.sup.archive(id, { deleteWorktree: false, reason: 'archived-by-user' }), undefined],
+    ['removed', (h, id) => h.sup.remove(id), undefined],
+    ['quit, MCP server first', (h) => h.mcp.close(), 'quit'],
+    ['quit, agents first', (h) => h.sup.shutdown(), 'quit'],
+  ])('a prompt that is %s never reads as expired', async (_how, end, reason) => {
+    const h = await harness({ extraFlags: '--fake-scenario permission --fake-interrupt-drops' });
+    const [a] = await h.sup.spawn(spec());
+    const { requestId } = (await status(h, a!.id, 'needs-permission')).pendingPermission!;
+    await end(h, a!.id, requestId);
+    const ended = await waitFor(() => h.events.find((e) => e.type === 'permission-resolved'), 5000, 'the prompt ended');
+    expect(ended).toMatchObject({ requestId, behavior: 'deny' });
+    expect((ended as { reason?: string }).reason).toBe(reason);
+  });
+
   it('a reviewer never waits for a person: its permission requests are denied at once (ADR 0034)', async () => {
     const h = await harness({ extraFlags: '--fake-scenario reviewer-fail' });
     const [r] = await h.sup.spawn(spec({ reviewOf: 'agt-builder', title: 'Review: Fix tests' }));

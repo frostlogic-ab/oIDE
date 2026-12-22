@@ -9,6 +9,7 @@ import type {
   MessageAttachment,
   PermissionAnswer,
   PermissionRequest,
+  PermissionResolvedReason,
   ReviewEvidence,
   Settings,
   Technique,
@@ -158,8 +159,8 @@ export type TitleResult = { ok: true; title: string } | { ok: false; message: st
 
 export interface AgentToolHandlers {
   onPermissionRequest(request: PermissionRequest): void;
-  /** `reason: 'quit'` when oIDE denied the prompt because it was closing. */
-  onPermissionResolved(requestId: string, behavior: 'allow' | 'deny', reason?: 'quit'): void;
+  /** `reason`: `quit` when oIDE denied the prompt because it was closing, `expired` when the CLI dropped the call that asked. */
+  onPermissionResolved(requestId: string, behavior: 'allow' | 'deny', reason?: PermissionResolvedReason): void;
   onReview(review: { summary: string; checks: CheckResult[]; pr?: { title: string; body: string }; evidence?: ReviewEvidence[] }): void;
   /**
    * `set_title`: the agent names its task. Returns the title oIDE kept, or why it was refused (the

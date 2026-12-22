@@ -717,7 +717,9 @@ Running counts (`onWall` in `stores/agents.ts`). It is reached only here and in 
   Approved", "Opened *the Wall*", "Started agent *Fix it*", "Wrote to *Design chat*"). Reads (`board_read`,
   `oide_commands`, `artifacts.list`, `agent_read`, …) and the CLI's own tools make no line. Names come from ids and
   titles seen earlier in the same transcript. A line links to what it touched and routes as `ui_open` does
-  (`openUiRequest`); a refused or failed call says "Could not:" and has no link. With no agent yet (off), the
+  (`openUiRequest`); a refused or failed call says "Could not:" and has no link. A call whose permission prompt expired
+  unanswered shows "The permission request expired before it was answered: Open Landing page" in place of its line, so it
+  does not also read as a failure. With no agent yet (off), the
   transcript is that of the newest orchestrator agent, if any.
 - **Its own permission prompt** or question, while one waits, sits between the transcript and the text box: Focus's
   `PermissionPrompt` with `shortcuts={false}` (beside the Wall, the Allow and Deny keys answer the focused tile) and

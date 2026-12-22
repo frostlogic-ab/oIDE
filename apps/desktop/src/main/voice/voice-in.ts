@@ -3,6 +3,7 @@ import {
   isClearlyComplete,
   matchWakeWord,
   pcm16ToFloat,
+  sttMaxTokensPerSecond,
   VOICE_SAMPLE_RATE,
   VOICE_UTTERANCE_MAX_MS,
   type OrchestratorRealtimeProvider,
@@ -510,8 +511,8 @@ export class VoiceInService {
   }
 
   /**
-   * Decode in order, always in a stated language: a guessed one turns noisy English into another. `optional` decodes
-   * (partials, wake checks) are skipped when one is already running.
+   * Decode in order, always in a stated language (a guessed one turns noisy English into another) and with that
+   * language's token limit, if it has one. `optional` decodes (partials, wake checks) are skipped when one is already running.
    */
   private decode(s: Session, audio: Float32Array, optional: boolean, language: SttLanguage): Promise<string> {
     if (optional && (this.busy || s.waitingForModel)) return Promise.resolve('');
@@ -519,7 +520,7 @@ export class VoiceInService {
       this.busy = true;
       try {
         if (!s.engine) throw new Error('No speech engine for this session.');
-        return await (await s.engine).transcribe(audio, language);
+        return await (await s.engine).transcribe(audio, language, sttMaxTokensPerSecond(language));
       } finally {
         this.busy = false;
       }
