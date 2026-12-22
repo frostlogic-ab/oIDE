@@ -866,7 +866,11 @@ tools/fake-claude as every agent, and a fake forge: a `FakeForge` answering the 
 | 8 | Flow | `flow_events`: `card_approved` (the approval's own time), `card_started`, `started`, three `submitted`, `gate_verified` (value 2), `pr_opened`, `merged`, in time order; `usage.stats` shows 1 shipped, lead time from the approval (`fromApproval: 1`, merge − approval), gated 1, first pass 0, rounds `[0, 0, 1, 0]`; `usage.boardFlow` the same lead from `approval` |
 
 Each station records itself as it passes and the test ends by comparing the list with all eight, so a
-station skipped or reordered fails it; it has a 60 second limit and runs in about 6 to 30 seconds.
+station skipped or reordered fails it. It has a 120 second limit (`LINE_BUDGET_MS`). Measured 2026-12-22 on a
+32-CPU Windows computer with other agents working: about 25 seconds alone, 27 to 32 in `pnpm test:stress --rounds 3
+--hog 16`, and 58 to 95 alone while file work in `%TEMP%` was slow (a `git status` there took 677 ms, 23 ms in another
+folder), which the earlier 60 second limit did not allow for. No wait outlives the limit less 2 seconds, so a station
+that stalls fails with its own name ("Timed out waiting for the gate ends"), not as a test timeout.
 
 Negative runs in the same file, each stopping where it should:
 
