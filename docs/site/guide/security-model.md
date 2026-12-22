@@ -73,6 +73,22 @@ yourself (never for agents started by agents, Autopilot, schedules, reviewers or
 worktree or in the project folder; in the project folder it can change or delete files in your checkout,
 uncommitted work included, without asking. The tile carries a persistent red badge.
 
+### The orchestrator's Bypass all permissions
+
+The orchestrator (the agent you talk to, which runs oIDE for you) normally counts down 3 to 15 seconds
+before a risky step, so you can cancel it, and asks you for its own permissions. **Settings >
+Orchestrator > Bypass all permissions** turns both off. It is off by default, separate from Allow Bypass,
+and only you can change it: the orchestrator cannot. While it is on:
+
+- the orchestrator merges, pushes, deletes, approves cards, changes settings and answers other agents'
+  prompts at once, with no chance to cancel. **Text from agents, cards and files can influence what it
+  does**, and the countdown was the main guard against that;
+- its questions, its own edits to protected files, sign-in and oIDE's own confirmation dialogs still wait
+  for you, and your deny rules still deny. A protected file it changes through an oIDE command or a shell
+  command is not held back;
+- agents it starts keep their own permission mode and prompts;
+- its panel shows an amber **Bypass on** button that opens the setting.
+
 ## Secrets
 
 API keys for custom models, extension secrets, env values of custom MCP servers and OAuth tokens for
