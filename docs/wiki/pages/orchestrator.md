@@ -176,6 +176,12 @@ permission or question, the error, the gate's reason, the workflow), all quoted 
   next message. Off, starting, paused, restarting or ended: `off`, nothing is sent.
 - **Not running:** the service keeps only the newest `HEARD_NOTICE_LIMITS.events` (20) and sends them when the
   orchestrator's next summary shows it can take them. Nothing piles up.
+- **Notifications paused** (Do not disturb, `agents.notifications.snoozedUntil`): nothing is sent, Needs you included, so
+  no turn is spent on words nobody hears. The newest 20 events are held and go out as **one** notice when the pause
+  ends: on Resume (`settingsChanged`) or, by a timer, when its time passes; another end time moves the timer. A
+  permission prompt or question answered meanwhile is dropped first (its request id no longer waits). Held events live
+  in memory only: a restart of oIDE during a pause drops them. Toasts and the app icon badge still show who waits, and
+  drive mode's own notices are not held.
 - **The switch:** Settings › Orchestrator › **Tell me when agents finish or need me** (`announceEvents`, on by default;
   with `enabled`). Off: nothing is kept or sent; switched off while events wait, they are dropped.
 - **What it says** (contract, "What oIDE tells you"): decide whether any of it is worth saying aloud; if so, one short
@@ -183,7 +189,7 @@ permission or question, the error, the gate's reason, the workflow), all quoted 
   if not, reply exactly `NOTHING_TO_SAY` (`ORCHESTRATOR_QUIET_REPLY`), which the service neither shows nor speaks.
 
 Tests: `orchestrator-heard.test.ts` (batched; Needs you not delayed; the switch off sends nothing; not running keeps
-the last 20), `orchestrator.test.ts` (`notify` per state, the quiet reply), `messages.test.ts` in agent-core (the
+the last 20; a pause holds, one notice at its end), `orchestrator.test.ts` (`notify` per state, the quiet reply), `messages.test.ts` in agent-core (the
 notice text) and `screens/Settings/OrchestratorSection.test.tsx` (the switch).
 
 ## Showing the person something (`ui_open`)

@@ -22,12 +22,16 @@ import {
  * - Settings › Orchestrator › Tell me when agents finish or need me (`announceEvents`) off: nothing is kept or sent.
  * - An orchestrator that is not running gets nothing sent; only the newest `HEARD_NOTICE_LIMITS.events` events are
  *   kept for it, and they go out once it runs again.
+ * - While notifications are paused (Do not disturb) nothing is sent, Needs you included: what happened is held and goes
+ *   out as one notice when the pause ends, without the prompts answered meanwhile. In memory only.
  */
 
 /** Events this close together go out as one notice. */
 export const BATCH_MS = 3_000;
 /** While the person is talking or a turn runs: at most one notice this often (Needs you excepted). */
 export const BUSY_GAP_MS = 20_000;
+/** setTimeout stores its delay in 32 bits: longer waits fire at once. */
+const MAX_TIMER = 2 ** 31 - 1;
 
 /** Statuses a turn runs in: a change from one of these to an idle status is a finished turn. */
 const IN_TURN: ReadonlySet<AgentStatus> = new Set(['starting', 'running', 'needs-permission']);
@@ -51,6 +55,8 @@ export interface OrchestratorHeardDeps {
   deliver(msg: UserMessage): 'now' | 'held' | 'woke' | 'off';
   /** `OrchestratorService.busy`: a turn runs or the person's words wait for one. */
   busy(): boolean;
+  /** When the pause of notifications ends (`agents.notifications.snoozedUntil`); 0 or past: not paused. */
+  pausedUntil(): number;
   /** Not told about: the orchestrator itself and reviewers (their verdict comes as the gate's). */
   ignored(agentId: string): boolean;
   /** Whether the verification gate holds this agent's "ready for review" back (`VerificationService.holdsReadyNotice`). */
@@ -69,7 +75,11 @@ interface Seen {
 
 export class OrchestratorHeardService {
   private queue: HeardEvent[] = [];
+  /** The permission request a queued event is about: once answered, the event is dropped. Never in the notice. */
+  private readonly requestIds = new WeakMap<HeardEvent, string>();
   private timer: ReturnType<typeof setTimeout> | undefined;
+  /** `timer` waits for the end of a pause, not for the next batch. */
+  private holding = false;
   private lastSent: number | undefined;
   /** The person holds push-to-talk or is mid-sentence (voice in). */
   private talking = false;
@@ -91,7 +101,7 @@ export class OrchestratorHeardService {
     const base = { agent, ...this.project(s.projectId) };
     if (s.status === 'needs-permission' && s.pendingPermission && now.requestId !== prev.requestId) {
       const question = askedQuestions(s.pendingPermission)?.[0]?.question;
-      this.push(question !== undefined ? { kind: 'question', ...base, detail: question } : { kind: 'needs-permission', ...base, detail: s.pendingPermission.summary });
+      this.push(question !== undefined ? { kind: 'question', ...base, detail: question } : { kind: 'needs-permission', ...base, detail: s.pendingPermission.summary }, now.requestId);
     }
     const autoBlocked = now.autoBlock !== undefined && now.autoBlock !== prev.autoBlock && waitsAfterAutoBlock(s);
     if (autoBlocked) this.push({ kind: 'auto-blocked', ...base, detail: s.autoBlocked!.last.summary || s.autoBlocked!.last.tool });
@@ -158,6 +168,17 @@ export class OrchestratorHeardService {
     if (this.queue.length && !this.timer) this.schedule();
   }
 
+  /** Any setting changed: the pause may have ended or moved, or the switch gone off. */
+  settingsChanged(): void {
+    if (!this.d.enabled()) {
+      this.clearTimer();
+      this.queue = [];
+    } else if (this.holding) {
+      this.clearTimer();
+      this.flush(true);
+    }
+  }
+
   forget(agentId: string): void {
     this.seen.delete(agentId);
     this.heldByGate.delete(agentId);
@@ -176,11 +197,13 @@ export class OrchestratorHeardService {
 
   // ------------------------------------------------------------------ internals
 
-  private push(e: Omit<HeardEvent, 'at'>): void {
+  private push(e: Omit<HeardEvent, 'at'>, requestId?: string): void {
     if (this.closed || !this.d.enabled()) return;
     const detail = e.detail?.replace(/\s+/g, ' ').trim().slice(0, HEARD_NOTICE_LIMITS.detail);
     const { detail: _, ...rest } = e;
-    this.queue.push({ ...rest, ...(detail ? { detail } : {}), at: this.now() });
+    const event: HeardEvent = { ...rest, ...(detail ? { detail } : {}), at: this.now() };
+    if (requestId !== undefined) this.requestIds.set(event, requestId);
+    this.queue.push(event);
     // Only the newest are kept: an orchestrator that is not running never piles up a backlog.
     if (this.queue.length > HEARD_NOTICE_LIMITS.events) this.queue.splice(0, this.queue.length - HEARD_NOTICE_LIMITS.events);
     if (HEARD_NEEDS_YOU.has(e.kind)) {
@@ -204,16 +227,42 @@ export class OrchestratorHeardService {
     this.timer.unref?.();
   }
 
+  /** Paused: look again when the pause ends (a pause past `MAX_TIMER` takes more than one wait). */
+  private hold(until: number): void {
+    this.clearTimer();
+    this.holding = true;
+    this.timer = setTimeout(() => {
+      this.clearTimer();
+      this.flush(true);
+    }, Math.min(until - this.now(), MAX_TIMER));
+    this.timer.unref?.();
+  }
+
+  /** False for a permission prompt or question that was answered since, or whose agent is gone. */
+  private stillWaits(e: HeardEvent): boolean {
+    const requestId = this.requestIds.get(e);
+    if (requestId === undefined) return true;
+    const seen = e.agent && this.seen.get(e.agent.agentId);
+    return seen?.status === 'needs-permission' && seen.requestId === requestId;
+  }
+
   private flush(urgent: boolean): void {
     if (!this.queue.length || this.closed) return;
     if (!this.d.enabled()) {
       this.queue = [];
       return;
     }
+    const until = this.d.pausedUntil();
+    if (until > this.now()) {
+      this.hold(until);
+      return;
+    }
     if (!urgent && this.lastSent !== undefined && this.isBusy() && this.now() - this.lastSent < BUSY_GAP_MS) {
       this.schedule();
       return;
     }
+    this.queue = this.queue.filter((e) => this.stillWaits(e));
+    if (!this.queue.length) return;
     const events = this.queue.slice(-HEARD_NOTICE_LIMITS.events);
     const msg: HeardEventsNotice = { kind: 'oide-notice', notice: 'event', events };
     const delivery = this.d.deliver(msg);
@@ -236,6 +285,7 @@ export class OrchestratorHeardService {
   private clearTimer(): void {
     if (this.timer) clearTimeout(this.timer);
     this.timer = undefined;
+    this.holding = false;
   }
 
   private now(): number {
