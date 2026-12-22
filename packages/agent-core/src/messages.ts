@@ -270,6 +270,7 @@ const HEARD_WHAT: Record<HeardEvent['kind'], string> = {
 const HEARD_ENDED: Record<NonNullable<HeardEvent['ended']>, string> = {
   'ready-for-review': ' and submitted its work for review',
   'has-question': ' and waits for an answer in its chat',
+  'turn-ended': ' without submitting work or asking anything',
   done: ' and is done',
 };
 

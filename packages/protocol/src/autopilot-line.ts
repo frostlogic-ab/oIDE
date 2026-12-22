@@ -212,7 +212,7 @@ const BUILDING: ReadonlySet<AgentSummary['status']> = new Set(['running', 'needs
 /**
  * The stage a live branch agent is in now: queued for a slot → dispatch; starting or in setup → setup; running,
  * asking or fixing a send-back → build; the gate checking → checks; reviewing → review; the gate failed, paths that
- * need a person, checks that did not run, an error or over budget → needs_you; Verified, waiting to land or in the
+ * need a person, checks that did not run, an error, a turn that ended without a submit or a question, or over budget → needs_you; Verified, waiting to land or in the
  * landing queue → landing. A gate held because main fails the same checks waits at checks (it runs again when main
  * is merged in). Undefined for reviewers, artifact agents, agents in the project folder and archived ones.
  */
@@ -243,7 +243,7 @@ export function lineNodeOf(summary: AgentSummary): LineNode | undefined {
     case undefined:
       break;
   }
-  if (a.status === 'error' || a.status === 'ready-for-review') return 'needs_you';
+  if (a.status === 'error' || a.status === 'ready-for-review' || a.status === 'turn-ended') return 'needs_you';
   return undefined;
 }
 

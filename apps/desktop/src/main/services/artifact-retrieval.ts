@@ -67,7 +67,7 @@ export interface RetrievalOptions {
 }
 
 /** Statuses after which the agent will not hand anything over without the user. */
-const ENDED: ReadonlySet<AgentStatus> = new Set(['done', 'stopped', 'error', 'ready-for-review']);
+const ENDED: ReadonlySet<AgentStatus> = new Set(['done', 'stopped', 'error', 'turn-ended', 'ready-for-review']);
 /** Statuses in which an agent is still working on its turn. */
 const WORKING: ReadonlySet<AgentStatus> = new Set(['queued', 'starting', 'running', 'needs-permission']);
 

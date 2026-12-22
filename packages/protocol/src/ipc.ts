@@ -1830,7 +1830,7 @@ export const Events = {
     message: z.string(),
     agentId: Id.optional(),
     /** What the notice is about, so the renderer can retire it (a needs-permission toast goes when its prompt resolves). */
-    kind: z.enum(['needs-permission', 'ready-for-review', 'agent-error', 'has-question']).optional(),
+    kind: z.enum(['needs-permission', 'ready-for-review', 'agent-error', 'has-question', 'turn-ended']).optional(),
     /** The permission request a `needs-permission` notice is for. */
     requestId: z.string().optional(),
     /** A pull request page the notice is about: the toast offers View (opened in the system browser). */
