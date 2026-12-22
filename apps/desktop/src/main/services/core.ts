@@ -65,6 +65,7 @@ import { AgentMessageService } from './agent-message.js';
 import { uiOpen } from './ui-open.js';
 import { autopilotRuns } from './autopilot-runs.js';
 import { ConfirmationService, PromptApprovals } from './orchestrator-approvals.js';
+import { OrchestratorCardApprovals } from './orchestrator-card-approvals.js';
 import { LandedNoticeService } from './landed-notice.js';
 import { DesignCompareService } from './design-compare.js';
 import { NpmRegistryService } from './npm-registry.js';
@@ -862,6 +863,16 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     },
     confirmations,
   });
+  // `cards_approve` (ADR 0037 amendment 2026-12-22): cards approved for the person, through the window's own router.
+  const cardApprovals = new OrchestratorCardApprovals({
+    turnFromPerson: () => orchestratorLate.current?.turnFromPerson() === true,
+    readBoard: (id) => artifacts.readBoard(id),
+    readVersion: (id, version) => artifacts.readVersion(id, version),
+    dispatch: (request) => (ctx.invoke ? ctx.invoke(request) : Promise.resolve({ ok: false as const, error: { code: 'unavailable', message: 'oIDE is still starting. Try again in a moment.' } })),
+    confirm: (label, signal) => confirmations.confirm({ for: 'command', label, ...(signal ? { signal } : {}) }),
+    // The outcome and how many cards only: never an id or a title.
+    track: (props) => void ctx.telemetry?.service.track('orchestrator_cards_approve', props),
+  });
   // The orchestrator's knowledge (ADR 0059): the bundled feature map and user guide, and a project's live state read
   // through the window's own commands (the readiness panel's, and its readinessStations).
   const isLiveOrchestrator = (agentId: string) => {
@@ -995,6 +1006,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
       // Voice approvals: the other agents' pending prompts, and answers to them through the countdown.
       listPrompts: () => promptApprovals.list(),
       answerPrompt: (_c, input, signal) => promptApprovals.answer(input, signal),
+      approveCards: (_c, input, signal) => cardApprovals.approve(input, signal),
       // Voice out (ADR 0061): `say` queues a short spoken line behind the ones before it.
       say: (_c, input) => voiceOut.service.say(input.text),
     },

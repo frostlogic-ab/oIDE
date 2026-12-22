@@ -88,6 +88,69 @@ export function promptConfirmLabel(decision: Exclude<PromptDecision, 'deny'>, su
   return clip(`${decision === 'always' ? 'Always allow' : 'Allow'} ${what} for ${agent.trim() || 'an agent'}`, CONFIRM_LABEL_MAX);
 }
 
+/** The orchestrator's MCP tool that approves board cards for the person (ADR 0037 amendment 2026-12-22). */
+export const CARDS_APPROVE_TOOL = 'cards_approve';
+/** Most cards one `cards_approve` call takes: one countdown names them all. */
+export const CARDS_APPROVE_MAX = 20;
+
+/**
+ * `cards_approve`: the cards the person asked to approve, and the board `version` `board_read` returned when the
+ * orchestrator read them. oIDE approves only what still reads as it did then. `asIs`: also approve a card triage sent
+ * back to the person (`needs_person`), as it is (ADR 0057).
+ */
+export const CardsApproveInput = z
+  .object({
+    boardId: Id,
+    cardIds: z.array(z.string().min(1).max(64)).min(1).max(CARDS_APPROVE_MAX),
+    version: z.number().int().positive(),
+    asIs: z.boolean().optional(),
+  })
+  .strict();
+export type CardsApproveInput = z.infer<typeof CardsApproveInput>;
+
+/**
+ * How a `cards_approve` call ended. `approved`: at least one card was approved. `already-approved`: every card that
+ * could be approved already was. `not-approved`: no card could be (its column, or triage sent it back). `changed`: a
+ * card no longer reads as it did at `version`, so nothing was approved. `cancelled`, `denied-no-ui` and `aborted`: how
+ * the countdown ended; nothing was approved.
+ */
+export const CardsApproveOutcome = z.enum(['approved', 'already-approved', 'not-approved', 'changed', 'cancelled', 'denied-no-ui', 'aborted']);
+export type CardsApproveOutcome = z.infer<typeof CardsApproveOutcome>;
+
+/** What telemetry counts: the outcome, or a call refused outright (`not-asked`: a turn the person did not start). */
+export const CardsApproveTracked = z.enum([...CardsApproveOutcome.options, 'not-asked', 'refused']);
+export type CardsApproveTracked = z.infer<typeof CardsApproveTracked>;
+
+/** One card of the answer. */
+export const CardApproval = z.object({
+  cardId: z.string(),
+  title: z.string().optional(),
+  result: z.enum(['approved', 'already-approved', 'not-approved']),
+  /** Why it was not approved. */
+  reason: z.string().optional(),
+  /** Approved, but it waits for these cards (their titles) before Autopilot may start it. */
+  blockedBy: z.array(z.string()).optional(),
+});
+export type CardApproval = z.infer<typeof CardApproval>;
+
+/** What `cards_approve` answers: each card, whether Autopilot starts them, and a line the orchestrator can say. */
+export const CardsApproveAnswer = z.object({
+  outcome: CardsApproveOutcome,
+  cards: z.array(CardApproval),
+  /** The cards to read again with `board_read` before another try. */
+  readAgain: z.array(z.string()).optional(),
+  /** Autopilot on this board, when a card holds an approval. `unknown`: its state could not be read. */
+  autopilot: z.enum(['on', 'off', 'paused', 'unknown']).optional(),
+  say: z.string(),
+});
+export type CardsApproveAnswer = z.infer<typeof CardsApproveAnswer>;
+
+/** The pill's line for `cards_approve`: `Approve "Fix login" for work`, `Approve 2 cards for work: "A", "B"`. */
+export function cardsConfirmLabel(titles: readonly string[]): string {
+  const quoted = titles.map((t) => `"${t.trim().replace(/\s+/g, ' ')}"`);
+  return clip(quoted.length === 1 ? `Approve ${quoted[0]} for work` : `Approve ${quoted.length} cards for work: ${quoted.join(', ')}`, CONFIRM_LABEL_MAX);
+}
+
 /** Longest pill line (the `confirm` event's `label`). */
 export const CONFIRM_LABEL_MAX = 300;
 

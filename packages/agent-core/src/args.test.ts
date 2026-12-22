@@ -1379,6 +1379,10 @@ describe('orchestrator launch: its everyday oIDE tools are pre-allowed (wiki orc
     expect(allowed).not.toContain('mcp__oide__artifacts_write');
   });
 
+  it('pre-allows cards_approve like prompt_answer: oIDE asks the person itself, through its countdown', () => {
+    expect(rules(orch(), '--allowedTools')).toEqual(expect.arrayContaining(['mcp__oide__prompt_answer', 'mcp__oide__cards_approve']));
+  });
+
   it("the person's deny rule (Settings › Permissions) still blocks one, and an ask rule keeps it asking", () => {
     const base = testSettings();
     const denied = orch({ settings: { ...base, permissions: { ...base.permissions, alwaysDenied: ['mcp__oide__ui_open'] } } });
