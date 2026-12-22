@@ -180,7 +180,9 @@ describe('archived agents (main services, fake-claude)', () => {
     expect((await h.call('agents.listArchived', { query: 'nothing like it' })).total).toBe(0);
 
     // Flow (Usage › Flow): archived by hand is closed; back on the Wall it is open again.
-    const flowKinds = () => h.services.store.flow.forAgent(a!.id).map((e) => e.kind);
+    // Waits timed in memory are written only from one second up, so whether they are there depends on the machine.
+    const timed = new Set(['slot_wait', 'review_done', 'asked']);
+    const flowKinds = () => h.services.store.flow.forAgent(a!.id).map((e) => e.kind).filter((k) => !timed.has(k));
     expect(flowKinds()).toEqual(['started', 'archived']);
     const back = await h.call('agents.unarchive', { agentId: a!.id });
     expect(back.resumeBlocked).toBeUndefined();
