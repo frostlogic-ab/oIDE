@@ -31,7 +31,21 @@ describe('OrchestratorOrb', () => {
     expect(ORB_MAX_SCALE).toBe(1.25);
   });
 
-  it.each(LOOKS.filter((l) => l !== 'listening'))('ignores the level when %s', (look) => {
+  it('grows with its own voice while speaking, up to 1.25x, and settles in a pause', () => {
+    const scales = [0, 0.3, 0.6, 1].map((level) => draw('speaking', level).scale);
+    expect(scales[0]).toBe(1);
+    for (let i = 1; i < scales.length; i++) expect(scales[i]).toBeGreaterThan(scales[i - 1]!);
+    expect(scales.at(-1)).toBe(ORB_MAX_SCALE);
+    expect(draw('speaking', 7).scale).toBe(ORB_MAX_SCALE);
+    // Dimmer in a pause, only with motion allowed.
+    const { orb } = draw('speaking', 0);
+    expect(Number(orb.style.getPropertyValue('--orb-glow'))).toBeLessThan(Number(draw('speaking', 1).orb.style.getPropertyValue('--orb-glow')));
+    expect([...orb.classList].filter((c) => c.includes('opacity-'))).toEqual(['motion-safe:opacity-[var(--orb-glow)]']);
+    // Still not the listening circle at the same level.
+    expect(draw('speaking', 1).orb.dataset.shape).not.toBe(draw('listening', 1).orb.dataset.shape);
+  });
+
+  it.each(LOOKS.filter((l) => l !== 'listening' && l !== 'speaking'))('ignores the level when %s', (look) => {
     expect(draw(look, 1).scale).toBe(1);
   });
 

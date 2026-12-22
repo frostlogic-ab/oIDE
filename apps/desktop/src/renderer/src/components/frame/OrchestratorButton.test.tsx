@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { AgentEvent, OideBridge, OrchestratorStatus } from '@oide/protocol';
+import { floatToPcm16, type AgentEvent, type OideBridge, type OrchestratorStatus } from '@oide/protocol';
 import { installFallbackBridge } from '../../lib/bridge';
 import { agents } from '../../lib/mock/fixtures';
 import { SCREENS } from '../../screens/registry';
@@ -9,6 +9,8 @@ import { useAgents } from '../../stores/agents';
 import { useOrchestrator, type OrchestratorLook } from '../../stores/orchestrator';
 import { useRouter, type ScreenId } from '../../stores/router';
 import { OrchestratorPanel } from '../orchestrator/OrchestratorPanel';
+import { VoiceOutHost } from '../orchestrator/VoiceOutPill';
+import { VoicePillHost } from '../orchestrator/VoicePill';
 import { connectVoiceOut, type AudioOut } from '../../lib/voice/voiceOut';
 import { Header } from './Header';
 import { OrchestratorButton, PUSH_TO_TALK_HOLD_MS } from './OrchestratorButton';
@@ -21,7 +23,13 @@ const invoke = vi.fn(async (command: string, _input?: unknown): Promise<unknown>
   if (command === 'agents.events') return [];
   throw new Error(`[not_implemented] ${command}`);
 });
-installFallbackBridge({ invoke: invoke as unknown as OideBridge['invoke'], on: () => () => {}, platform: 'win32' });
+/** What main pushes, by event name (the voice hosts listen). */
+const listeners = new Map<string, (e: unknown) => void>();
+const on = (name: string, cb: (e: unknown) => void) => {
+  listeners.set(name, cb);
+  return () => void listeners.delete(name);
+};
+installFallbackBridge({ invoke: invoke as unknown as OideBridge['invoke'], on: on as unknown as OideBridge['on'], platform: 'win32' });
 
 function status(state: OrchestratorStatus['state'], agentId?: string): OrchestratorStatus {
   return {
@@ -57,6 +65,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.useRealTimers();
+  vi.unstubAllGlobals();
 });
 
 describe('Orchestrator top bar button', () => {
@@ -101,6 +110,51 @@ describe('Orchestrator top bar button', () => {
     expect(screen.getByTestId('orchestrator-orb').style.getPropertyValue('--orb-scale')).toBe('1.25');
     expect(button().className).toContain('size-[30px]');
     expect(button().getAttribute('style')).toBeNull();
+  });
+
+  const pcm = btoa(String.fromCharCode(...floatToPcm16(new Float32Array(24_000).fill(0.1))));
+  it.each([
+    ['this computer', VoiceOutHost, 'voiceOut.event', { kind: 'audio', id: 's1', pcm, sampleRate: 24_000, last: true }],
+    ['the cloud', VoicePillHost, 'realtime.event', { kind: 'audio', pcm, rate: 24_000 }],
+  ])('follows the voice of %s while it speaks, but never over the listening look', (_from, Host, event, audio) => {
+    vi.useFakeTimers();
+    const clock = { now: 0 };
+    vi.stubGlobal(
+      'AudioContext',
+      class {
+        state = 'running';
+        destination = {};
+        get currentTime() {
+          return clock.now;
+        }
+        resume = async () => undefined;
+        createBuffer = (_channels: number, length: number, rate: number) => ({ duration: length / rate, copyToChannel: () => undefined, getChannelData: () => new Float32Array(length) });
+        createBufferSource = () => ({ connect: () => undefined, start: () => undefined, stop: () => undefined });
+      },
+    );
+    const run = () =>
+      act(() => {
+        clock.now += 0.2;
+        vi.advanceTimersByTime(200);
+      });
+    useOrchestrator.setState({ status: status('idle') });
+    render(
+      <>
+        <OrchestratorButton />
+        <Host />
+      </>,
+    );
+    const scale = () => Number(screen.getByTestId('orchestrator-orb').style.getPropertyValue('--orb-scale'));
+    act(() => listeners.get(event)!(audio));
+    expect(button().dataset.look).toBe('speaking');
+    expect(scale()).toBe(1);
+    run();
+    expect(scale()).toBeGreaterThan(1.1);
+    // The person talks while it still plays: levels keep coming, and change nothing.
+    act(() => useOrchestrator.getState().setVoice('listening', 0.2));
+    run();
+    expect(useOrchestrator.getState()).toMatchObject({ voice: 'listening', level: 0.2 });
+    expect(button().dataset.look).toBe('listening');
   });
 
   it('shows a permission prompt as waiting for confirmation, and a ui.open during a turn as driving', () => {
