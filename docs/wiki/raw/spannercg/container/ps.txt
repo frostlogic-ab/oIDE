@@ -1,0 +1,12 @@
+spannercg: 0.1.19 (npm @google-cloud/spannercg)
+node: v24.11.1
+os: Windows 11 Enterprise 10.0.26300 x64
+date: 2026-12-22
+note: the image has no health check, so docker ps shows no (healthy)
+$ docker ps --filter name=oide-rec-k --format {{.Names}} {{.Status}} {{.Ports}}
+exit code: 0
+
+--- stdout
+oide-rec-k Up <time> 127.0.0.1:15906->15000/tcp
+
+--- stderr

@@ -1,0 +1,36 @@
+spannercg: 0.1.19 (npm @google-cloud/spannercg)
+node: v24.11.1
+os: Windows 11 Enterprise 10.0.26300 x64
+date: 2026-12-22
+note: the container logs "Spanner is ready", but its port is published with plain -p
+cwd: <work>\empty
+env set for this run: {}
+stdin: not a terminal
+$ spannercg setup --backend omni --endpoint localhost:15906
+exit code: 1
+
+--- stdout
+T  Configure local Spanner Omni (Docker on this machine)
+|
+•  Checking local Spanner Omni at localhost:15906…o
+|
+x  Could not connect to local Spanner Omni (omni @ localhost:15906) (ECONNREFUSED). Make sure the local Spanner Omni Docker container is running (`docker ps`), or if you just started the container (`docker run -d ...`), wait a few seconds for port 15906 to open and retry.
+|
+|  Start local Spanner Omni with Docker (minimum 4 vCPUs and a named volume for persistence), then re-run `spannercg setup`:
+|    docker run -d --name spannercg-omni --network host --cpus=4 -v spannercg-omni:/spanner \
+|      us-docker.pkg.dev/spanner-omni/images/spanner-omni:2026.r4-lts.1 start-single-server
+|  Note: Spanner Omni single-server with --network host listens on localhost:15000 (not port 15906).
+|
+o  Start Spanner Omni locally ------------------------------------------+
+|                                                                       |
+|  docker run -d --name spannercg-omni --network host --cpus=4 -v       |
+|  spannercg-omni:/spanner \                                            |
+|    us-docker.pkg.dev/spanner-omni/images/spanner-omni:2026.r4-lts.1   |
+|  start-single-server                                                  |
+|                                                                       |
++-----------------------------------------------------------------------+
+
+--- stderr
+
+--- files written (+ new, ~ changed, - removed)
+(none)

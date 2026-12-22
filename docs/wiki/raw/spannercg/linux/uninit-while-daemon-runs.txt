@@ -1,0 +1,19 @@
+spannercg: 0.1.19 (npm @google-cloud/spannercg)
+node: v24.22.3
+os: Debian 12 container (node:24-bookworm, linux/amd64) on Docker Desktop for Windows
+date: 2026-12-22
+note: the background daemon of the earlier serve run is still up
+cwd: <work>/repos/lx-remote
+env set for this run: {}
+stdin: not a terminal
+$ spannercg uninit --force
+exit code: 0
+
+--- stdout
+✓ Removed SpannerCG from <work>/repos/lx-remote
+
+--- stderr
+
+--- files written (+ new, ~ changed, - removed)
+- <work>/repos/lx-remote/.spannercg/.gitignore
+- <work>/repos/lx-remote/.spannercg/spannercg.db

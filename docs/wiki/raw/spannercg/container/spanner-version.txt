@@ -1,0 +1,11 @@
+spannercg: 0.1.19 (npm @google-cloud/spannercg)
+node: v24.11.1
+os: Windows 11 Enterprise 10.0.26300 x64
+date: 2026-12-22
+$ docker run --rm us-docker.pkg.dev/spanner-omni/images/spanner-omni:2026.r4-lts.1 --version
+exit code: 0
+
+--- stdout
+spanner version 2026.r4-lts.1
+
+--- stderr

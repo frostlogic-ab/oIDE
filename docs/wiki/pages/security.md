@@ -473,7 +473,8 @@ everything in `board.json` is untrusted text).
   [orchestrator](orchestrator.md#approving-cards-cards_approve)), for the orchestrator only and checked again on the call.
   Main refuses it in a turn the person's words did not start, so an agent's notice cannot steer it into approving, also
   with Bypass all permissions on; it approves only cards that hash as they did at the version the orchestrator read,
-  before and after a countdown that names them.
+  before and after a countdown that names them. `oide_invoke` refuses both commands in such a turn too, when they would
+  approve a card or change an approved one ([orchestrator](orchestrator.md#every-command-oide_commands-and-oide_invoke)).
   Risk accepted: the pill shows titles, not descriptions, and in the person's own turn Bypass skips the countdown.
 - Accepted risk (ADR 0037): roles are in the file, so an agent can move the queue through git; no
   approval survives that, and a new one still needs the user.

@@ -1,0 +1,46 @@
+spannercg: 0.1.19 (npm @google-cloud/spannercg)
+node: v24.11.1
+os: Windows 11 Enterprise 10.0.26300 x64
+date: 2026-12-22
+cwd: <work>\empty
+env set for this run: {}
+stdin: not a terminal
+$ spannercg drop-repo sync-lab --yes
+exit code: 0
+
+--- stdout
+T  Deleting the remote codebase knowledge for "sync-lab"
+|
+•  Backend: omni @ localhost:15902
+|
+o  Plan ready
+|
+o  This deletes ------------------------------------------------------------+
+|                                                                           |
+|  graph database   cg-sync-lab                                             |
+|  registry rows    4 files · 0 defs · 0 refs · 2 jobs of history           |
+|  last indexed     e66d61765caa                                            |
+|  local spannercg.json keeps its repoId and excludes — a re-index reuses   |
+|  them                                                                     |
+|                                                                           |
+|  Attached readers lose access until the repo is re-indexed.               |
+|                                                                           |
++---------------------------------------------------------------------------+
+|
+•  registry: registry_files: 4 rows deleted
+|
+•  registry: index_jobs: 2 rows deleted
+|
+•  registry: repo record removed
+|
+•  graph: database cg-sync-lab dropped
+|
+•  graph: verified clean (cg-sync-lab — empty database shell kept for re-index on Omni)
+|
+—  Re-index anytime:  spannercg index
+
+
+--- stderr
+
+--- files written (+ new, ~ changed, - removed)
+(none)

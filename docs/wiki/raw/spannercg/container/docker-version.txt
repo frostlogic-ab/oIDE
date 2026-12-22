@@ -1,0 +1,11 @@
+spannercg: 0.1.19 (npm @google-cloud/spannercg)
+node: v24.11.1
+os: Windows 11 Enterprise 10.0.26300 x64
+date: 2026-12-22
+$ docker version --format client {{.Client.Version}}, server {{.Server.Version}} {{.Server.Os}}/{{.Server.Arch}}, {{.Server.Platform.Name}}
+exit code: 0
+
+--- stdout
+client 29.2.1, server 29.2.1 linux/amd64, Docker Desktop 4.64.0 (221278)
+
+--- stderr

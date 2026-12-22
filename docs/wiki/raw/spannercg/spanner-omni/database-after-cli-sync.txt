@@ -1,0 +1,52 @@
+spannercg: 0.1.19 (npm @google-cloud/spannercg)
+node: v24.11.1
+os: Windows 11 Enterprise 10.0.26300 x64
+date: 2026-12-22
+note: asks the database (repo), after spannercg sync
+cwd: <work>\empty
+env set for this run: {}
+client sends rootUri: no
+client offers roots: no
+$ spannercg serve --mcp
+exit code after the client closed stdin: 0
+
+--- messages
+client -> {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"recorder","version":"1"}}}
+server -> {"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2024-11-05","capabilities":{"tools":{}},"serverInfo":{"name":"spannercg","version":"0.1.19"},"instructions":"# SpannerCG — available (per-project and cross-repo)\n\nSpannerCG serves a pre-computed code graph: one `spannercg_explore` call returns verbatim, line-numbered source PLUS call paths and blast-radius dependents — replacing a grep + Read loop in one round-trip.\n\nThis server started outside an indexed root (no `spannercg.json` or `.spannercg/` here), so there is no default local project — but tools work per project and across your shared instance:\n\n- **Another local project or monorepo package** with `spannercg.json` or `.spannercg/`: pass its path as `projectPath` to `spannercg_explore`.\n- **Repositories served on your shared instance**: call `spannercg_list_repos`, or pass `repo` to `spannerc … [recorder: cut, 847 characters]"}}
+client -> {"jsonrpc":"2.0","method":"notifications/initialized"}
+client -> {"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}
+server -> {"id":2,"result":{"tools":[{"name":"spannercg_explore","inputSchema":{"properties":["query","maxFiles","projectPath","repo"],"required":["query"]}},{"name":"spannercg_list_repos","inputSchema":{"properties":[]}}]}} [recorder: descriptions left out]
+client -> {"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"spannercg_explore","arguments":{"query":"daemonSaw","repo":"sync-lab"}}}
+server -> {"id":3,"result":{"isError":absent,"content":[text below]}}
+<<<
+**Exploration: daemonSaw**
+
+Found 1 symbol across 1 file.
+
+**Symbols & Signatures**
+
+> Source code is not stored in Spanner for this repository (and no local checkout was found). Showing indexed symbol signatures, line ranges, and relationships below.
+
+**`src/validate.ts`** — daemonSaw(function)
+
+- **daemonSaw** (function:5-7) — `(): number`
+
+>>>
+
+--- stderr
+
+--- files written (+ new, ~ changed, - removed)
+(none)
+--- <home>\.spannercg\run\3c795141bc758da9\daemon.log (after the client left)
+[<time>] [SpannerCG daemon] Listening on \\.\pipe\spannercg-3c795141bc758da9 (pid 46004, v0.1.19). Idle timeout 300000ms.
+[<time>] [SpannerCG MCP] File watcher active — graph will auto-sync on changes
+[<time>] [SpannerCG MCP] Query pool: up to 16 worker thread(s) for concurrent reads.
+[<time>] [SpannerCG MCP] Auto-synced 1 file(s) in <time>
+
+--- <home>\.spannercg\run\3c795141bc758da9\daemon.pid (after the client left)
+{
+  "pid": 46004,
+  "version": "0.1.19",
+  "socketPath": "\\\\.\\pipe\\spannercg-3c795141bc758da9",
+  "startedAt": <time>
+}

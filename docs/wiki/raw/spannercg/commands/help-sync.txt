@@ -1,0 +1,41 @@
+spannercg: 0.1.19 (npm @google-cloud/spannercg)
+node: v24.11.1
+os: Windows 11 Enterprise 10.0.26300 x64
+date: 2026-12-22
+cwd: <work>\empty
+env set for this run: {}
+stdin: not a terminal
+$ spannercg sync --help
+exit code: 0
+
+--- stdout
+Usage: spannercg sync [options] [path]
+
+Sync changes since last index
+
+Options:
+  -q, --quiet        Suppress output (for git hooks)
+  --scip <paths...>  Re-apply user-supplied SCIP index(es) for the synced files
+                     (file or targetroot dir, repeatable)
+  --no-local-state   Sync without a local .spannercg/ directory: hydrate a
+                     disposable scratch workspace in $TMPDIR (os.tmpdir()) from
+                     the remote codebase knowledge (scoped batched reads), sync
+                     only what changed on disk, push the delta, and delete the
+                     scratch workspace. Requires a Spanner backend (machine
+                     config from `spannercg setup` + committed repoId, or
+                     SPANNERCG_SPANNER_* env); automatically enabled for
+                     env-pinned CI writers with no local .spannercg/.
+  --no-scip-guard    Acknowledge publishing WITHOUT a SCIP artifact over remote
+                     codebase knowledge that has compiler-verified coverage
+                     (downgrades verified results to best-effort matching)
+  --store-source     Store verbatim source code in Spanner to enable remote repo
+                     context for agents
+  --no-store-source  Do not store verbatim source code in Spanner (symbol-only
+                     remote mode)
+  -v, --verbose      Show per-stage engineering timings ([push-timing] lines)
+  -h, --help         display help for command
+
+--- stderr
+
+--- files written (+ new, ~ changed, - removed)
+(none)
