@@ -8,7 +8,7 @@ import { ProjectCard } from './ProjectCard';
 import { SyncState } from '@oide/protocol';
 import { DivergedDialog, openDiverged } from './DivergedDialog';
 import { useGit } from './gitStore';
-import { baseLabel, commitAuthor, divergedCopy, isDiverged, isDivergedPullError, isPushRejectedError, prView, syncView } from './model';
+import { baseLabel, commitAuthor, divergedCopy, isDiverged, isDivergedPullError, isPushRejectedError, prView, statusView, syncView } from './model';
 import { setupMockApp } from './testing';
 
 afterEach(cleanup);
@@ -253,6 +253,17 @@ describe('Source control labels', () => {
     expect(divergedCopy('merge', false)).toEqual({ action: 'Merge', busy: 'Merging…' });
     expect(syncView({ branch: 'main', upstream: 'origin/main', ahead: 1, behind: 0, dirtyFiles: [] })).toMatchObject({ label: '1 to push', action: 'Push' });
     expect(syncView({ branch: 'main', upstream: 'origin/main', ahead: 0, behind: 0, dirtyFiles: [] })).toMatchObject({ label: 'Up to date', action: 'Fetch' });
+  });
+
+  it('labels the status of a worktree: a turn that asked nothing is neutral, not "Needs you" or "Stopped"', () => {
+    const neutral = statusView('paused').color;
+    expect(statusView('turn-ended')).toEqual({ label: 'Turn ended', color: neutral });
+    expect(statusView('has-question').label).toBe('Needs you');
+    expect(statusView('has-question').color).not.toBe(neutral);
+    expect(statusView('ready-for-review').label).toBe('Ready for review');
+    expect(statusView('stopped').label).toBe('Stopped');
+    expect(statusView('turn-ended', true).label).toBe('Folder missing');
+    expect(statusView(undefined).label).toBe('No agent');
   });
 
   it('labels bases, PRs and commit authors', () => {
