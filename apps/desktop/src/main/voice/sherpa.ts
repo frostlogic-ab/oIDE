@@ -14,14 +14,18 @@ export interface SttModelPaths {
   tokens: string;
 }
 
-/** What the engine does for the voice service: turn 16 kHz mono samples, spoken in `language`, into text. */
+/**
+ * What the engine does for the voice service: turn 16 kHz mono samples, spoken in `language`, into text.
+ * `maxTokensPerSecond` raises how much text it may write per second of audio; without it the engine stops at its own
+ * default (6), wherever the text is by then.
+ */
 export interface Transcriber {
-  transcribe(samples: Float32Array, language: SttLanguage): Promise<string>;
+  transcribe(samples: Float32Array, language: SttLanguage, maxTokensPerSecond?: number): Promise<string>;
 }
 
 /** The loaded Whisper model. `decode` also says which language the engine used ('' when it refused the code). */
 export interface WhisperTranscriber extends Transcriber {
-  decode(samples: Float32Array, language: SttLanguage): Promise<{ text: string; language: string }>;
+  decode(samples: Float32Array, language: SttLanguage, maxTokensPerSecond?: number): Promise<{ text: string; language: string }>;
 }
 
 interface OfflineStream {
@@ -51,15 +55,17 @@ export async function loadWhisper(paths: SttModelPaths, threads = 2): Promise<Wh
       debug: 0,
     },
   });
-  const decode: WhisperTranscriber['decode'] = async (samples, language) => {
+  const decode: WhisperTranscriber['decode'] = async (samples, language, maxTokensPerSecond) => {
     const stream = recognizer.createStream();
     stream.setOption('language', language);
+    if (maxTokensPerSecond !== undefined) stream.setOption('max_tokens_per_second', String(maxTokensPerSecond));
     stream.acceptWaveform({ sampleRate: VOICE_SAMPLE_RATE, samples });
     const result = await recognizer.decodeAsync(stream);
     return { text: typeof result.text === 'string' ? result.text.trim() : '', language: result.lang ?? '' };
   };
   return {
     decode,
-    transcribe: async (samples, language) => (samples.length === 0 ? '' : (await decode(samples, language)).text),
+    transcribe: async (samples, language, maxTokensPerSecond) =>
+      samples.length === 0 ? '' : (await decode(samples, language, maxTokensPerSecond)).text,
   };
 }

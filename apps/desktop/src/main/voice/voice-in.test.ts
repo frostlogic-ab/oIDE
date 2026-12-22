@@ -7,6 +7,12 @@ import { TOGGLE_LISTEN_MS, VoiceInService, type VoiceInDeps } from './voice-in.j
 import { readWav } from './wav.js';
 import { VoiceOutService } from './voice-out.js';
 
+/** No offered language has a token limit yet; here Welsh has one, to show that `VoiceInService` passes it on. */
+vi.mock('@oide/protocol', async (original) => ({
+  ...(await original<typeof import('@oide/protocol')>()),
+  sttMaxTokensPerSecond: (code: string) => (code === 'cy' ? 20 : undefined),
+}));
+
 /**
  * Voice in (ADR 0060): recorded WAV fixtures replayed through main's voice service, 100 ms at a time as the
  * microphone module sends them. The fixtures are speech made with the Windows speech synthesizer, padded with
@@ -275,6 +281,22 @@ describe('VoiceInService', () => {
       await b.service.close(w.sessionId);
       expect(new Set(wake)).toEqual(new Set(['en']));
       expect(b.send).not.toHaveBeenCalled();
+    });
+
+    it('each decode carries the limit of the language it asks for: none for the English wake word check', async () => {
+      const decodes: string[] = [];
+      const transcriber: Transcriber = {
+        async transcribe(samples, language, maxTokensPerSecond) {
+          decodes.push(`${language} ${maxTokensPerSecond ?? 'default'}`);
+          return hasSpeech(samples) ? 'Hey oIDE, agor y bwrdd.' : '';
+        },
+      };
+      const { service, send } = setup({ settings: { sttLanguage: 'cy', wakeWord: true }, transcriber });
+      const { sessionId } = await service.open('wake');
+      await stream(service, sessionId, wav('hey-oide-open-the-board.wav'));
+      await vi.waitFor(() => expect(send).toHaveBeenCalledWith('agor y bwrdd.'));
+      await service.close(sessionId);
+      expect(new Set(decodes)).toEqual(new Set(['en default', 'cy 20']));
     });
 
     it('a change applies to the next utterance, never inside one', async () => {
