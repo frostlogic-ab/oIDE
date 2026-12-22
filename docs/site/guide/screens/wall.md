@@ -6,7 +6,8 @@ The main screen: one tile per agent across every open project.
 
 - **Projects sidebar.** "All projects" and each open project with its agent count, then one row per
   agent with a status dot (click to select its tile). The + opens the **New project** dialog (open a folder, clone a repository, or create a new one). Clicking a project sets
-  the shared scope.
+  the shared scope. An icon on a project's row means an extension is working on it (spinner), needs you
+  (amber) or failed (red). Hover it to read why; click it to open **Settings › Extensions**.
 - **Header row.** Filter chips **All / Needs you / Running / Review** with counts, **Next that needs
   you**, and **Spawn agent**.
 - **Tiles.** A responsive grid of agent tiles.

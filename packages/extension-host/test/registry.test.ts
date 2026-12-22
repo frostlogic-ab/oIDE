@@ -179,6 +179,8 @@ describe('createHostServices', () => {
       openPanel: () => undefined,
       postPanelMessage: () => undefined,
       readArtifact: (id) => ({ id, title: '', kind: 'doc', content: '', ...(id === 'global' ? {} : { projectId: id }) }),
+      setStatus: () => undefined,
+      clearStatus: () => undefined,
       log: () => undefined,
     });
     expect((await svc.listAgents('@oide/ext-git', {})).map((a) => a.id)).toEqual(['a1']);

@@ -1,4 +1,4 @@
-import { countBucket, MarketplaceExtensionId, settingKeysOf, type InstalledExtension } from '@oide/protocol';
+import { BuiltinExtensionId, countBucket, MarketplaceExtensionId, settingKeysOf, type EventPayload, type InstalledExtension } from '@oide/protocol';
 import type { ObserverSection } from './state.js';
 
 /** Settings and extensions: allow-listed setting keys, the account pool, official extension ids. Never values. */
@@ -49,6 +49,18 @@ export const settings: ObserverSection = {
           { name: 'ExtensionHostFailed', message: 'extension host failed', stack: '' },
           { source: 'extension-host', process: 'extension-host', handled: true },
         );
+    },
+    'extensions.statusChanged': (ctx, payload) => {
+      const { extension, projectId, builtin, status } = payload as EventPayload<'extensions.statusChanged'>;
+      const id = BuiltinExtensionId.safeParse(extension);
+      if (!builtin || !id.success) return;
+      const key = `${id.data} ${projectId ?? ''}`;
+      const last = ctx.state.extensionStatus.get(key);
+      if (!status) ctx.state.extensionStatus.delete(key);
+      else if (status.state !== last) {
+        ctx.state.extensionStatus.set(key, status.state);
+        ctx.emit('builtin_extension_status', { extension: id.data, state: status.state, scope: projectId ? 'project' : 'global' });
+      }
     },
   },
 };

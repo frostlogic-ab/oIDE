@@ -49,11 +49,11 @@ Both shapes work: named `activate` / `deactivate` exports, or a default export w
 
 | Export | What it is |
 | --- | --- |
-| `API_VERSION` | `'1.0.0'`. Declare a range for it in `oide.engine`. |
+| `API_VERSION` | `'1.1.0'`. Declare a range for it in `oide.engine`. |
 | `defineExtension(module)` | Identity helper that types your module. |
 | `ExtensionContext`, `ExtensionModule` | The types below. |
-| `CommandsApi`, `SettingsApi`, `AgentsApi`, `PanelsApi`, `ArtifactsApi`, `Logger` | The parts of `ctx`. |
-| `AgentInfo`, `AgentStatus`, `AgentEventInfo`, `ArtifactContent`, `ExtensionInfo` | Data types. |
+| `CommandsApi`, `SettingsApi`, `AgentsApi`, `PanelsApi`, `ArtifactsApi`, `StatusApi`, `Logger` | The parts of `ctx`. |
+| `AgentInfo`, `AgentStatus`, `AgentEventInfo`, `ArtifactContent`, `StatusUpdate`, `StatusAction`, `ExtensionInfo` | Data types. |
 | `Disposable`, `CommandHandler`, `SettingValue`, `ActivationEvent` | Helper types. |
 
 ## `ExtensionContext`
@@ -67,6 +67,7 @@ Both shapes work: named `activate` / `deactivate` exports, or a default export w
 | `agents` | `AgentsApi` | Agents in projects where you are enabled. |
 | `panels` | `PanelsApi` | Your panels. |
 | `artifacts` | `ArtifactsApi` | Read local artifacts. |
+| `status` | `StatusApi` | Show what you are doing, its progress and errors (since `1.1.0`). |
 | `log` | `Logger` | `debug`, `info`, `warn`, `error` into oIDE's log. |
 | `subscriptions` | `Disposable[]` | Push disposables here; oIDE disposes them on deactivate. |
 
@@ -131,11 +132,57 @@ read(id: string): Promise<{ id, title, kind, content, version? }>
 
 Artifacts of projects where you are enabled, and personal artifacts that belong to no project.
 
+### `ctx.status`
+
+Since API `1.1.0`: declare `"engine": "^1.1.0"` when you use it.
+
+```ts
+set(status: {
+  projectId?: string;   // without it: your overall status
+  state: 'working' | 'ok' | 'attention' | 'error';
+  text: string;         // at most 200 characters
+  detail?: string;      // at most 2000 characters
+  progress?: number;    // 0 to 1
+  actions?: { command: string; title: string }[]; // at most 3; title at most 40 characters
+}): Promise<void>
+clear(projectId?: string): Promise<void>
+```
+
+Use it for work that outlasts a command's 15 seconds, such as a download or indexing:
+
+```js
+await ctx.status.set({ projectId, state: 'working', text: 'Indexing', progress: 0.4 });
+// ...
+await ctx.status.set({
+  projectId,
+  state: 'error',
+  text: 'Indexing failed',
+  detail: 'The disk is full. Free some space, then try again.',
+  actions: [{ command: 'spanner.index', title: 'Try again' }],
+});
+```
+
+- **Where it shows.** All of it is in **Settings › Extensions**, under your extension's name. A project's
+  status also puts an icon on its row in the Projects sidebar, except for `ok`.
+- **Errors.** When a status turns to `error`, or its error text changes, the person gets one toast with your
+  first action. Setting the same error again shows nothing new.
+- **One status per project.** `set` replaces the last one for that project, or the overall one.
+- **Progress** shows as a bar while the state is `working`. oIDE rounds it to whole percents.
+- **Actions** are your own commands. For a project's status the command gets
+  `{ projectId, projectPath, projectName }`; otherwise it gets no argument. It can return `{ message, url }`
+  for a toast, or nothing when it sets a new status.
+- `set` rejects when a field is missing or too long, when a command is not yours, and for a project where
+  your extension is off.
+- **Statuses are not saved.** They go when your extension is turned off, its host code stops or the project is
+  removed. After a crash `working` ones go. Set them again in `activate`.
+- When your host code keeps crashing or cannot start, oIDE replaces them with an error and a **Restart** button.
+
 ## Lifecycle
 
 - The host process starts on the first matching activation event and stays up while oIDE runs.
 - If it crashes, oIDE restarts it with exponential backoff (500 ms up to 30 s) and gives up after 5
-  crashes in 2 minutes; the extension then shows as failed.
+  crashes in 2 minutes; the extension then shows as failed, with a **Restart** button, in
+  **Settings › Extensions**.
 - On uninstall, disable or quit, oIDE calls `deactivate()` and disposes `ctx.subscriptions`.
 - The process gets an allow-listed environment, not oIDE's full environment, and never Claude
   credentials.

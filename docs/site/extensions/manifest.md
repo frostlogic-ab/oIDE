@@ -24,7 +24,7 @@ scripts and never installs dependencies. Bundle what you need into `dist/`.
 
 | Field | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `engine` | string | required | Semver range of the extension API you support, e.g. `^1.0.0`. Checked against oIDE's `API_VERSION` (`1.0.0`); a mismatch refuses the install. |
+| `engine` | string | required | Semver range of the extension API you support, e.g. `^1.0.0`. Checked against oIDE's `API_VERSION` (`1.1.0`); a mismatch refuses the install. |
 | `displayName` | string | required | Name shown in oIDE. |
 | `publisher` | string | | Shown next to the name. |
 | `categories` | string[] | `[]` | Any of `agent-tools`, `review-testing`, `deploy-targets`, `artifact-types`, `views-panels`, `themes`, `languages`. |
