@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { nextMorning, snoozeEnd, snoozedUntilOf } from './snooze';
+import { nextMorning, snoozeEnd } from '@oide/protocol';
+import { snoozedUntilOf } from './snooze';
 
 const at = (h: number, m = 0, day = 15) => new Date(2026, 10, day, h, m, 0, 0).getTime();
 
@@ -7,6 +8,11 @@ describe('Do not disturb times', () => {
   it('1 and 4 hours from now', () => {
     expect(snoozeEnd('1h', at(10))).toBe(at(11));
     expect(snoozeEnd('4h', at(10, 30))).toBe(at(14, 30));
+  });
+
+  it('a length in minutes, as the orchestrator gives it', () => {
+    expect(snoozeEnd({ minutes: 45 }, at(10))).toBe(at(10, 45));
+    expect(snoozeEnd({ minutes: 60 }, at(10))).toBe(snoozeEnd('1h', at(10)));
   });
 
   it('"until tomorrow" is 08:00 local time on the next calendar day', () => {

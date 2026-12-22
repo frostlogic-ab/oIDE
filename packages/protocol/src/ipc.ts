@@ -26,7 +26,7 @@ import { AgentEvent } from './events.js';
 import { CustomServer, ExtensionProjectState, ExtensionSettingField, ExtensionSettingValue, ExtensionStatus, ExtensionUpdate, InstalledExtension, MarketplaceEntry } from './extensions.js';
 import { CloneProgress, CloneUrl, FolderName, GithubRepo } from './newProject.js';
 import { AgentLeftovers, BranchList, BranchSource, CommitInfo, FileChanges, FileDiff, FileNode, MergePrediction, OpenFileRequest, OverlapWarning, Project, ReviewComment, SyncState, WorktreeInfo } from './project.js';
-import { CliInfo, CustomModel, FocusPreset, ProjectCheck, ProjectSetupInfo, Settings, SetupTypical, Technique } from './settings.js';
+import { CliInfo, CustomModel, FocusPreset, NotificationsPauseInput, NotificationsPauseState, ProjectCheck, ProjectSetupInfo, Settings, SetupTypical, Technique } from './settings.js';
 import { HUMAN_PATHS_LIMITS, HumanPathPattern } from './human-paths.js';
 import { AccountId, AccountKey, AccountLabel, AccountUsage, ClaudeAccount } from './accounts.js';
 import { UpdateInstallTrigger, UpdateStatus, WhatsNew, WhatsNewClose } from './updates.js';
@@ -878,6 +878,16 @@ export const Commands = {
   'settings.builtIns': cmd(Void, z.object({ presets: z.array(FocusPreset), techniques: z.array(Technique) })),
   /** Problems found while loading settings and `.oide/*.json` (bad JSON, schema errors); shown at the top of Settings. */
   'settings.loadErrors': cmd(z.object({ projectId: Id.optional() }), z.array(z.object({ projectId: Id.optional(), file: z.string(), message: z.string() }))),
+
+  // Notifications (Do not disturb)
+  /**
+   * Pauses notifications (Do not disturb, the status bar bell) for `minutes` (a whole number, 5 to 1440) or `until: 'tomorrow'`
+   * (the next day, 08:00 local time): no desktop notifications, no taskbar flash and nothing said aloud by the orchestrator;
+   * its replies still show in the panel. Replaces a pause that is already on. Answers when it ends (`until` in ms, `untilText` in local time).
+   */
+  'notifications.pause': cmd(NotificationsPauseInput, NotificationsPauseState),
+  /** Ends the pause of notifications (Do not disturb) now: desktop notifications and the orchestrator's voice are on again. */
+  'notifications.resume': cmd(Void, NotificationsPauseState),
 
   // Usage
   /** Usage now: sessions, worktrees, active subagents, open projects, tokens today and the rate-limit reset. */
