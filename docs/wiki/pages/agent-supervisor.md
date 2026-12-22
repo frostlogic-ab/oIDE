@@ -76,6 +76,7 @@ await sup.spawn(spec)            // N attempts (spec.attempts) sharing attemptGr
 sup.send(agentId, userMessage)   // held while paused/queued; an idle live process waits for a free slot (an artifact agent never waits); respawns a dead process with --resume
 await sup.answerPermission(agentId, answer)  // exact pending id only; "Always" → settings.addAllowRule + session rule
 await sup.setMode(agentId, mode) // control request, fallback interrupt + --resume; calls run in order per agent; the spec follows the CLI's own mode changes
+await sup.restartWhenIdle(agentId, mode) // start it again on its session, idle now or when its turn ends (the orchestrator's Bypass all permissions)
 await sup.setModel(agentId, model, effort?) // spec + `model-changed` event at once; an idle process ends now, a working one after its turn (`relaunch`), and the next message resumes with the new --model / --effort; refused for a custom model
 await sup.stop / pause / resume(agentId); sup.compact(agentId); await sup.remove(agentId, { deleteWorktree })
 sup.stopSubagent(agentId, subagentId)

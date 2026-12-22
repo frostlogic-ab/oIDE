@@ -48,6 +48,8 @@ import { heardWhileCounting, type ConfirmationService } from './orchestrator-app
  * - Voice out (ADR 0061): the final reply of a turn the person asked for is spoken (its first sentences, when speak
  *   replies is on), a voice request plays the "heard you" earcon, and "stop" / "cancel" or `interrupt` (Esc twice)
  *   stop the speech as well as the turn.
+ * - Bypass all permissions (`bypassApprovals`): the supervisor allows its own prompts and the countdowns are skipped, both
+ *   read live. A change (`settingsChanged`) also restarts its CLI on its session once idle, for its mode and contract.
  */
 
 /** Restarts after the CLI exited on its own, within `RESTART_WINDOW_MS`, before it stays in `error`. */
@@ -74,6 +76,12 @@ export interface OrchestratorSupervisor {
   stop(agentId: string): Promise<void>;
   pause(agentId: string): Promise<void>;
   resume(agentId: string): Promise<void>;
+  /** Bypass all permissions was turned on: allow its own prompts that already wait. */
+  allowOrchestratorWaiting?(): void;
+  /** Start its CLI again on its session in `mode`: now when idle, else when its turn ends. */
+  restartWhenIdle?(agentId: string, mode: PermissionMode): Promise<void>;
+  /** Its CLI is ended only to be started again (`restartWhenIdle`): that exit is no crash. */
+  isRestarting?(agentId: string): boolean;
 }
 
 export interface OrchestratorDeps {
@@ -147,7 +155,12 @@ export class OrchestratorService {
   /** An interrupt under way (`interruptTurn`): a second one waits for it instead of pausing again. */
   private interrupting: Promise<void> | undefined;
 
-  constructor(private readonly d: OrchestratorDeps) {}
+  /** Bypass all permissions as last seen (`settingsChanged` compares). */
+  private bypass: boolean;
+
+  constructor(private readonly d: OrchestratorDeps) {
+    this.bypass = d.settings().orchestrator.bypassApprovals;
+  }
 
   /** Its agent, if it has one (its transcript). */
   get id(): string | undefined {
@@ -329,6 +342,21 @@ export class OrchestratorService {
     }
   }
 
+  /**
+   * Settings were saved. Bypass all permissions turned on or off: the next prompt and countdown read it by themselves; on,
+   * its prompts that already wait are allowed too. Its mode and contract are read at launch, so its CLI starts again on
+   * its session, now when idle, else when its turn ends.
+   */
+  settingsChanged(): void {
+    const settings = this.d.settings();
+    const bypass = settings.orchestrator.bypassApprovals;
+    if (this.closed || bypass === this.bypass) return;
+    this.bypass = bypass;
+    if (bypass) this.d.supervisor.allowOrchestratorWaiting?.();
+    const a = this.current();
+    if (a) void this.d.supervisor.restartWhenIdle?.(a.id, modeFor(settings)).catch((err: unknown) => this.d.log?.('orchestrator restart failed', (err as Error).message));
+  }
+
   /** Its agent was removed or archived: the next start starts another. */
   forget(agentId: string): void {
     if (agentId !== this.agentId) return;
@@ -426,7 +454,7 @@ export class OrchestratorService {
     this.turn = first.length ? { source: first[first.length - 1]!.source, tools: 0 } : undefined;
     this.lastReply = '';
     this.speakTurn = first.length > 0;
-    this.d.track?.('orchestrator_started', { provider, voice_mode: o.voiceMode, presentation: o.presentation });
+    this.d.track?.('orchestrator_started', { provider, voice_mode: o.voiceMode, presentation: o.presentation, bypass_approvals: o.bypassApprovals });
     this.publish();
   }
 
@@ -538,6 +566,8 @@ export class OrchestratorService {
     const a = this.current();
     // Stopped or paused on purpose (here, or the person in Focus), or off: it stays down.
     if (this.closed || !this.on || !a || before === 'stopped' || before === 'paused') return;
+    // Ended to start again with other settings: the supervisor brings it back.
+    if (this.d.supervisor.isRestarting?.(a.id)) return;
     // A rate limit is not retried (hard rule 6): the person's next request tries again.
     if (a.status === 'rate-limited') return;
     const now = this.d.now?.() ?? Date.now();
@@ -608,8 +638,12 @@ export class OrchestratorService {
   }
 }
 
-/** Its permission mode: the CLI's default in Settings, never Bypass (the person approves its actions). */
+/**
+ * Its permission mode: the CLI's default in Settings, never Bypass (the person approves its actions). With Bypass all
+ * permissions on, `default`: every ask then reaches oIDE, which allows it, and Auto mode cannot block a call before that.
+ */
 function modeFor(settings: Settings): PermissionMode {
+  if (settings.orchestrator.bypassApprovals) return 'default';
   const p = settings.orchestrator.provider;
   const mode = p === 'codex' ? settings.codex.defaultMode : p === 'antigravity' ? settings.antigravity.defaultMode : settings.claude.defaultMode;
   return mode === 'bypassPermissions' ? 'default' : mode;

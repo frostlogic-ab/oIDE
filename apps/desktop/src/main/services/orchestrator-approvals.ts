@@ -13,6 +13,7 @@ import {
   type AgentSummary,
   type ListedPrompt,
   type OrchestratorConfirmAction,
+  type OrchestratorConfirmationResult,
   type OrchestratorConfirmFor,
   type OrchestratorConfirmOutcome,
   type OrchestratorEvent,
@@ -30,7 +31,8 @@ import {
  * A countdown (`ConfirmationService.confirm`) pushes `orchestrator.event` `confirm` (the window shows the pill and the
  * voice says the same line) and goes ahead when `confirmSeconds` run out. The pill's Cancel or Esc, or a cancel word
  * heard on the transcript (`hear`, matched here without a model turn), ends it `cancelled`; Now ends it `allowed` at
- * once. With no window and no voice session to show it, it ends `denied-no-ui` without waiting.
+ * once. With no window and no voice session to show it, it ends `denied-no-ui` without waiting. While the person has
+ * Bypass all permissions on (`bypassApprovals`), none runs: it is `allowed` at once, with no pill, line or window.
  */
 
 /** A countdown ended without an answer from the person: what it was for went away (an aborted call, a prompt answered elsewhere). */
@@ -42,7 +44,9 @@ export interface ConfirmationDeps {
   seconds(): number;
   /** True while an oIDE window is open. */
   hasWindow(): boolean;
-  track?(props: { outcome: OrchestratorConfirmOutcome; for: OrchestratorConfirmFor }): void;
+  /** Settings › Orchestrator `bypassApprovals`, read at every step: true skips the countdown. Unset: off. */
+  bypass?(): boolean;
+  track?(props: { outcome: OrchestratorConfirmationResult; for: OrchestratorConfirmFor }): void;
 }
 
 interface OpenCountdown {
@@ -74,6 +78,10 @@ export class ConfirmationService {
    */
   confirm(req: { for: OrchestratorConfirmFor; label: string; signal?: AbortSignal }): Promise<ConfirmResult> {
     if (req.signal?.aborted) return Promise.resolve('aborted');
+    if (this.d.bypass?.() === true) {
+      this.d.track?.({ outcome: 'skipped', for: req.for });
+      return Promise.resolve('allowed');
+    }
     if (!this.d.hasWindow() && !this.voice) {
       this.d.track?.({ outcome: 'denied-no-ui', for: req.for });
       return Promise.resolve('denied-no-ui');

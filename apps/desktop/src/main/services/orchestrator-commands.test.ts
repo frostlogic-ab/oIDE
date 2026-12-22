@@ -36,7 +36,7 @@ const windowMeta = { senderId: 1, frameUrl: 'file:///app/index.html' };
  * window's own), with the real store and artifact store; git is a stand-in that records merges. The countdown is the
  * real ConfirmationService: tests answer its pill (Cancel / Now) the way the person would.
  */
-function setup(opts: { presentation?: OrchestratorPresentation } = {}) {
+function setup(opts: { presentation?: OrchestratorPresentation; window?: boolean } = {}) {
   const db = openStore(':memory:');
   const project = db.projects.open(tempDir('oide-orch-repo-'), { name: 'oide' });
   const sent: Array<{ event: string; payload: unknown }> = [];
@@ -87,7 +87,8 @@ function setup(opts: { presentation?: OrchestratorPresentation } = {}) {
       if (e.kind === 'confirm') pills.push(e);
     },
     seconds: () => 15,
-    hasWindow: () => true,
+    hasWindow: () => opts.window ?? true,
+    bypass: () => db.settings.get().orchestrator.bypassApprovals,
   });
   const tracked: Array<{ command: CommandName; ok: boolean; mode?: OrchestratorPresentation }> = [];
   // Drive or background (with `presentation`): the window's routes, highlights and the orchestrator's notices recorded.
@@ -116,6 +117,7 @@ function setup(opts: { presentation?: OrchestratorPresentation } = {}) {
     isOrchestrator: (id) => id === ORCH.agentId,
     dispatch: (request) => router.dispatch(request, ORCHESTRATOR_SENDER),
     confirm: (label, signal) => confirmations.confirm({ for: 'command', label, ...(signal ? { signal } : {}) }),
+    bypass: () => db.settings.get().orchestrator.bypassApprovals,
     track: (p) => tracked.push(p),
     ...(drive ? { drive } : {}),
     // As in core: the board as it is, and the cards a person approved.
@@ -156,6 +158,47 @@ describe('oide_commands (main)', () => {
   it('refuses any agent but the orchestrator', () => {
     const { svc } = setup();
     expect(() => svc.list(OTHER, {})).toThrow(/only for oIDE's orchestrator/);
+  });
+});
+
+describe('oide_invoke with Bypass all permissions on', () => {
+  it('runs a command in CONFIRM_COMMANDS at once, with no confirm event, also with no window open', async () => {
+    for (const window of [true, false]) {
+      const t = setup({ window });
+      t.db.settings.update({ orchestrator: { bypassApprovals: true } });
+      const art = await t.artifacts.create({ title: 'Old draft', kind: 'doc', content: '# Draft' });
+      expect(await t.svc.invoke(ORCH, { command: 'artifacts.delete', input: { id: art.id } })).toEqual({ ok: true, value: { ok: true } });
+      expect(() => t.artifacts.metaOf(art.id)).toThrow();
+      expect((await t.svc.invoke(ORCH, { command: 'git.mergeLocal', input: { agentId: 'agt-builder' } })).ok).toBe(true);
+      expect(t.merged).toEqual(['agt-builder']);
+      expect(t.pills).toEqual([]);
+    }
+  });
+
+  it('oide_commands marks no command with a countdown while it is on', () => {
+    const { svc, db } = setup();
+    const marked = () => {
+      const r = svc.list(ORCH, { search: 'artifacts.delete' });
+      return 'commands' in r && r.commands.some((c) => c.countdown);
+    };
+    expect(marked()).toBe(true);
+    db.settings.update({ orchestrator: { bypassApprovals: true } });
+    expect(marked()).toBe(false);
+  });
+
+  it('the orchestrator can never change it, alone or among other keys, on or off; the window can', async () => {
+    const { svc, db, router, pills } = setup();
+    for (const on of [false, true]) {
+      const saved = await router.dispatch({ command: 'settings.update', input: { patch: { orchestrator: { bypassApprovals: on } } } }, windowMeta);
+      expect(saved.ok).toBe(true);
+      expect(db.settings.get().orchestrator.bypassApprovals).toBe(on);
+      for (const patch of [{ orchestrator: { bypassApprovals: !on } }, { ui: { accent: '#7FC8A9' }, orchestrator: { confirmSeconds: 9, bypassApprovals: !on } }]) {
+        expect(await svc.invoke(ORCH, { command: 'settings.update', input: { patch } })).toEqual({ ok: false, error: { code: 'forbidden', message: expect.stringMatching(/Only the person can change .*Settings › Orchestrator/) } });
+      }
+      // Nothing of the refused patch was saved, and no countdown was shown for it.
+      expect(db.settings.get().orchestrator).toMatchObject({ bypassApprovals: on, confirmSeconds: 5 });
+    }
+    expect(pills).toEqual([]);
   });
 });
 

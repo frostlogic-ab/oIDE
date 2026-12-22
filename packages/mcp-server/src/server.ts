@@ -568,7 +568,7 @@ const TOOLS = {
   prompt_answer: {
     name: ORCHESTRATOR_PROMPT_TOOLS.answer,
     description:
-      "Only for oIDE's orchestrator: answer one pending prompt from prompts_list for the person. decision: deny (at once), allow, or always (allow and save its suggestedRule for the project; only when prompts_list shows one). allow and always first show the person a countdown they can cancel, and the call waits for it: say in one sentence what you are allowing before you call. For a question, pass answers keyed by the exact question text (the chosen option label, several joined with \", \", or the person's own words); deny skips the questions. Answers { outcome, say }: allowed, always, denied, cancelled (the person stopped it; the prompt was denied: do not try again), denied-no-ui (nobody could see the countdown) or gone (answered elsewhere).",
+      "Only for oIDE's orchestrator: answer one pending prompt from prompts_list for the person. decision: deny (at once), allow, or always (allow and save its suggestedRule for the project; only when prompts_list shows one). allow and always first show the person a countdown they can cancel, and the call waits for it: say in one sentence what you are allowing before you call. (No countdown runs while the person has Bypass all permissions on.) For a question, pass answers keyed by the exact question text (the chosen option label, several joined with \", \", or the person's own words); deny skips the questions. Answers { outcome, say }: allowed, always, denied, cancelled (the person stopped it; the prompt was denied: do not try again), denied-no-ui (nobody could see the countdown) or gone (answered elsewhere).",
     inputSchema: {
       type: 'object',
       properties: {
