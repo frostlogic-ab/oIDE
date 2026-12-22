@@ -31,7 +31,7 @@ Planning (a planning agent, issue sync, the person) feeds the board; the person'
 Each card is a full agent run: setup, build, checks, maybe a reviewer and fix rounds, on the person's plan. Builders take Max running slots (Settings › Agents › Max running, default 3, one limit across the computer). The governor holds starts for: Pause, no free slot, a rate limit (plus 2 minutes), plan usage above the ceiling (80%), the daily cap (20 per board), 5 agents waiting for review, a failing main; at most one start per account per minute.
 
 ## How to drive it
-- `autopilot.status`: what starts next and why it holds, per board.
+- `autopilot.status`: whether a board is on, what starts next and why it holds. Pass the `boardId`: without one it lists only the boards that have Autopilot on. Read it in the same turn before every claim about Autopilot (on, off, paused, what holds it): the person can switch it in the window without you hearing of it. If the read fails, say it could not be checked.
 - `autopilot.setEnabled`: switch a board on or off; goes through the countdown, and the first time per board the person answers a native dialog.
 - `autopilot.pause`: pause or resume every board at once.
 - `autopilot.checkMain`: re-run the failing check on main's tip to end a "main fails" hold.
