@@ -1,0 +1,17 @@
+spannercg: 0.1.19 (npm @google-cloud/spannercg)
+node: v22.15.1
+os: Windows 11 Enterprise 10.0.26300 x64
+date: 2026-12-22
+note: npm run by Node.js v22.15.1
+$ node.exe <node>\node_modules\npm\bin\npm-cli.js ci --ignore-scripts --engine-strict --no-audit --no-fund --loglevel=warn
+exit code: 1
+
+--- stdout
+
+--- stderr
+npm error code EBADENGINE
+npm error engine Unsupported engine
+npm error engine Not compatible with your version of node/npm: @google-cloud/spannercg@0.1.19
+npm error notsup Not compatible with your version of node/npm: @google-cloud/spannercg@0.1.19
+npm error notsup Required: {"node":"^22.16.0 || >=24.0.0"}
+npm error notsup Actual:   {"npm":"11.6.2","node":"v22.15.1"}

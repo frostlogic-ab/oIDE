@@ -1,0 +1,78 @@
+spannercg: 0.1.19 (npm @google-cloud/spannercg)
+node: v24.11.1
+os: Windows 11 Enterprise 10.0.26300 x64
+date: 2026-12-22
+note: the repo has a git origin github.com/acme/payments, indexed as acme/payments; the worktree has neither .spannercg/ nor spannercg.json
+cwd: <work>\worktrees\with-remote-feature
+env set for this run: {}
+client sends rootUri: no
+client offers roots: no
+$ spannercg serve --mcp
+exit code after the client closed stdin: 0
+
+--- messages
+client -> {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"recorder","version":"1"}}}
+server -> {"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2024-11-05","capabilities":{"tools":{}},"serverInfo":{"name":"spannercg","version":"0.1.19"},"instructions":"# SpannerCG — available (per-project and cross-repo)\n\nSpannerCG serves a pre-computed code graph: one `spannercg_explore` call returns verbatim, line-numbered source PLUS call paths and blast-radius dependents — replacing a grep + Read loop in one round-trip.\n\nThis server started outside an indexed root (no `spannercg.json` or `.spannercg/` here), so there is no default local project — but tools work per project and across your shared instance:\n\n- **Another local project or monorepo package** with `spannercg.json` or `.spannercg/`: pass its path as `projectPath` to `spannercg_explore`.\n- **Repositories served on your shared instance**: call `spannercg_list_repos`, or pass `repo` to `spannerc … [recorder: cut, 847 characters]"}}
+client -> {"jsonrpc":"2.0","method":"notifications/initialized"}
+client -> {"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}
+server -> {"id":2,"result":{"tools":[{"name":"spannercg_explore","inputSchema":{"properties":["query","maxFiles","projectPath","repo"],"required":["query"]}},{"name":"spannercg_list_repos","inputSchema":{"properties":[]}}]}} [recorder: descriptions left out]
+client -> {"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"spannercg_explore","arguments":{"query":"chargeCard refundCard"}}}
+server -> {"id":3,"result":{"isError":absent,"content":[text below]}}
+<<<
+No SpannerCG project is loaded for this session.
+Searched for a .spannercg/ directory starting from: <work>\worktrees\with-remote-feature
+Either the server root has no index of its own (e.g. a monorepo where only sub-projects are indexed), or the MCP client launched the server outside your project without reporting the workspace root. Either way, target the project explicitly:
+  • Pass projectPath to the tool call, e.g. projectPath: "/absolute/path/to/your/project" (any project that has a .spannercg/ — including a sub-project of a monorepo)
+  • Or add --path to the server's MCP config args: ["serve", "--mcp", "--path", "/absolute/path/to/your/project"]
+If a project simply has no index, use your built-in tools (Read/Grep/Glob) for THAT project (the user can run 'spannercg index' there to enable it) — you can still query other indexed projects by projectPath in the same session.
+>>>
+client -> {"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"spannercg_list_repos","arguments":{}}}
+server -> {"id":4,"result":{"isError":absent,"content":[text below]}}
+<<<
+Repos on instance omni @ localhost:15902 (pass a name as `repo` to any tool):
+- no-remote (built just now · 07696f1d)
+- acme/payments (built just now · 07696f1d)
+>>>
+client -> {"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"spannercg_explore","arguments":{"query":"chargeCard","repo":"acme/payments"}}}
+server -> {"id":5,"result":{"isError":absent,"content":[text below]}}
+<<<
+**Exploration: chargeCard**
+
+Found 8 symbols across 4 files.
+
+**Blast radius — what depends on these (update/verify before editing)**
+
+- `chargeCard` (src/charge.ts:4) — 2 callers in `src/api.ts`; no tests found within 3 caller hops
+
+**Symbols & Signatures**
+
+> Source code is not stored in Spanner for this repository (and no local checkout was found). Showing indexed symbol signatures, line ranges, and relationships below.
+
+**`src/charge.ts`** — chargeCard(function)
+
+- **chargeCard** (function:4-8) — `(ledger: Ledger, id: string, amount: number): number`
+  → validateAmount, record, total, Ledger (references)
+
+**`src/ledger.ts`** — Entry(interface), Ledger(class), record(method), total(method)
+
+- **Entry** (interface:1)
+- **Ledger** (class:3-13)
+- **record** (method:6-8) — `(entry: Entry): void`
+  → Entry (references)
+- **total** (method:10-12) — `(): number`
+
+**`src/api.ts`** — handleCharge(function)
+
+- **handleCharge** (function:6-8) — `(body: { id: string; amount: number }): { total: number }`
+  → chargeCard
+
+**`src/validate.ts`** — validateAmount(function)
+
+- **validateAmount** (function:1-3) — `(amount: number): void`
+
+>>>
+
+--- stderr
+
+--- files written (+ new, ~ changed, - removed)
++ <home>\.spannercg\update-check.json (31 bytes c12fd5d3)

@@ -1,0 +1,18 @@
+spannercg: 0.1.19 (npm @google-cloud/spannercg)
+node: v24.11.1
+os: Windows 11 Enterprise 10.0.26300 x64
+date: 2026-12-22
+cwd: <work>\repos\gate
+env set for this run: {}
+stdin: not a terminal
+$ spannercg uninit --force
+exit code: 0
+
+--- stdout
+[OK] Removed SpannerCG from <work>\repos\gate
+
+--- stderr
+
+--- files written (+ new, ~ changed, - removed)
+- <work>\repos\gate\.spannercg\.gitignore
+- <work>\repos\gate\.spannercg\spannercg.db

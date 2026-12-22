@@ -1,0 +1,35 @@
+spannercg: 0.1.19 (npm @google-cloud/spannercg)
+node: v24.11.1
+os: Windows 11 Enterprise 10.0.26300 x64
+date: 2026-12-22
+cwd: <work>\empty
+env set for this run: {}
+stdin: not a terminal
+$ spannercg setup --backend omni --endpoint localhost:15902
+exit code: 0
+
+--- stdout
+T  Configure local Spanner Omni (Docker on this machine)
+|
+•  Checking local Spanner Omni at localhost:15902…o
+|
+•  Bootstrapping catalog database "codegraph-registry"…o
+|
+•  Connected to local Spanner Omni (omni @ localhost:15902) — catalog "codegraph-registry" is ready (0 repositories).
+|
+•  Saved to <home>\AppData\Roaming\spannercg\config.json.
+|
+o  Persistence reminder -------------------------------------------------------+
+|                                                                              |
+|  Ensure your Spanner Omni container was started with a persistent volume     |
+|  (-v spannercg-omni:/spanner) so indexed graphs survive container restarts.  |
+|                                                                              |
++------------------------------------------------------------------------------+
+|
+—  Ready. Index a repo locally:  cd <repo> && spannercg index
+
+
+--- stderr
+
+--- files written (+ new, ~ changed, - removed)
+(none)

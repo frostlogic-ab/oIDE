@@ -10,7 +10,11 @@ installed, as an MCP server, for every agent in a project where the extension is
 **Set up spannercg** to that project's right-click menu (below). It ships turned off
 (`oide.defaultEnabled: false`); turn it on in Marketplace, globally or for one project.
 
-Everything below comes from the upstream repository (version **0.1.19**, read on 2026-12-21):
+What oIDE decided about installing and running it, and why, is in
+[ADR 0065](../../docs/adr/0065-oide-sets-up-and-runs-spannercg.md).
+
+Everything below comes from [recordings](../../docs/wiki/raw/spannercg/README.md) of version **0.1.19** (2026-12-22) and
+from the upstream repository at the same version (read on 2026-12-21); where they differ, the recordings win:
 [README.md](https://github.com/cloudspannerecosystem/spannercg/blob/main/README.md),
 [using-spannercg.md](https://github.com/cloudspannerecosystem/spannercg/blob/main/using-spannercg.md),
 [src/bin/codegraph.ts](https://github.com/cloudspannerecosystem/spannercg/blob/main/src/bin/codegraph.ts) (the CLI),
@@ -20,7 +24,8 @@ Everything below comes from the upstream repository (version **0.1.19**, read on
 
 ## Install
 
-spannercg needs Node.js 22.16 or later (`^22.16.0 || >=24.0.0`).
+spannercg needs Node.js 22.16 or later (`^22.16.0 || >=24.0.0`). With an older one npm only warns, and every
+spannercg command then exits 1.
 
 ```bash
 npm i -g @google-cloud/spannercg
@@ -29,12 +34,15 @@ spannercg --version
 
 `npm uninstall -g @google-cloud/spannercg` removes it.
 
-## Connect this machine (once)
+## Connect this machine (once, optional)
+
+A project with a local index (`spannercg index`) works without any connection. Connecting adds questions about other
+repos and a graph shared with a team.
 
 Two roles use spannercg. An **engineer** reads a graph the platform team published; a **platform
 team** publishes graphs. Both connect the machine first; the result is saved to
-`~/.config/spannercg/config.json` (cloud coordinates only, never credentials), which the MCP server
-reloads on its next tool call.
+`~/.config/spannercg/config.json`, on Windows `%APPDATA%\spannercg\config.json` (cloud coordinates only, never
+credentials), which the MCP server reloads on its next tool call.
 
 - Engineer, shared Cloud Spanner instance (needs `roles/spanner.databaseReader` on the instance):
 
@@ -47,7 +55,12 @@ reloads on its next tool call.
 - Platform team, provisioning the shared instance: `gcloud auth application-default login`, then
   `spannercg setup` (`--provision` creates or verifies a Spanner Enterprise instance).
 - Local Spanner Omni, no Google Cloud project: start the container from the upstream README, then
-  `spannercg setup --backend omni` (`--endpoint localhost:15001` for another port).
+  `spannercg setup --backend omni` (`--endpoint localhost:15001` for another port). Spanner Omni has its own licence,
+  for non-production and non-commercial use: read the
+  [Spanner Omni License Terms](https://cloud.google.com/terms/spanner-omni-license-terms) and the
+  [editions overview](https://docs.cloud.google.com/spanner-omni/editions-overview) first.
+
+Without a terminal, `spannercg connect` with no arguments does nothing and still exits 0.
 
 `spannercg connect` and `spannercg setup` end by offering to add the server to your coding agents
 (`spannercg install`). You do not need that for oIDE agents: this extension adds the server to them.
@@ -55,20 +68,27 @@ reloads on its next tool call.
 ## Per-project setup
 
 - **Engineer:** nothing. A repo the platform team onboarded carries a committed `spannercg.json`
-  with its `repoId`; the server attaches to it automatically (or matches the git origin to an
-  indexed repo name).
+  with its `repoId`; the server attaches to it automatically. The git origin alone is not enough: a clone
+  without `spannercg.json` or `.spannercg/` gets "No SpannerCG project is loaded".
 - **Platform team, per repo** (run in the repo):
 
   | Command | What it does | Files it writes |
   | --- | --- | --- |
   | `spannercg census` (`--yes` in CI) | Classifies the repo's files and recommends exclude patterns (test fixtures, generated code). | `spannercg.json` (exclude patterns) |
-  | `spannercg index [--scip <file>...]` | Builds the graph and publishes it to the instance. `--scip` takes SCIP artifacts from your CI build for compiler-exact references. `--store-source` stores verbatim source so agents can read repos they have not cloned. | `spannercg.json` (`repoId` added: commit it), and a local `.spannercg/` index folder unless `--no-local-state` |
-  | `spannercg sync` | After changes merge, sends only the changed files. | `.spannercg/` |
-  | `spannercg uninit` | Removes spannercg from the project. | deletes `.spannercg/` |
+  | `spannercg index [--scip <file>...]` | Builds the graph and publishes it to the instance. `--scip` takes SCIP artifacts from your CI build for compiler-exact references. `--store-source` stores verbatim source so agents can read repos they have not cloned. | A local `.spannercg/` index folder unless `--no-local-state`. `spannercg.json` (`repoId` and `storeSource`: commit it) only in a terminal, after you answer its questions |
+  | `spannercg sync` | Sends only the changed files, uncommitted changes included. | `.spannercg/` |
+  | `spannercg uninit` | Removes spannercg from the project (`--force` without a terminal). | deletes `.spannercg/` |
 
   `spannercg.json` holds only the repo id and corpus settings, never a project, instance or database
   name. `spannercg repos` lists what the instance serves; `spannercg drop-repo <repoId>` deletes a
   repo's graph.
+
+  - **No `repoId`** (no `spannercg.json`, and `SPANNERCG_REGISTRY_REPO_ID` not set): `index` and `sync` work on the local
+    index only and exit 0, also on a connected machine.
+  - **Rebuild:** `spannercg index` rebuilds a local index, but refuses a published one: `spannercg drop-repo <repoId>`
+    first.
+  - **Windows:** `index` and `uninit` fail while an agent's server is open, and for up to five minutes after, because a
+    background process keeps the index open.
 
 ## Set up spannercg (project right-click menu)
 
@@ -99,8 +119,15 @@ The MCP server the upstream installer configures for Claude Code, which this ext
 ```
 
 `spannercg serve` without `--mcp` prints the same config. The server runs in
-the agent's working folder (its worktree) and uses the nearest `.spannercg/` or `spannercg.json`.
-It needs a connected machine (above); Google credentials come from Application Default Credentials
+the agent's working folder (its worktree) and uses the nearest `.spannercg/` or `spannercg.json` there or in a folder
+above it. **A worktree has no `.spannercg/`, so agents in worktrees get "No SpannerCG project is loaded"** unless the repo
+commits a `spannercg.json` with a `repoId` and the machine is connected. `serve --mcp --path <main checkout>` solves that
+(ADR 0065); this extension does not pass it yet.
+
+The first server of a project starts a background process that watches the project and keeps its local index up to
+date. It never publishes to the shared instance; `spannercg sync` does.
+
+For a shared Cloud Spanner instance, Google credentials come from Application Default Credentials
 in your home folder (`gcloud auth application-default login`). oIDE builds each agent's environment
 from an allow-list, so `GOOGLE_APPLICATION_CREDENTIALS` is not passed to the server.
 
