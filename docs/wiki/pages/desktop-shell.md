@@ -367,7 +367,7 @@ reset time and countdown. Before main has a window it falls back to a single met
 reset time, never a guessed percentage ("Context ring and plan usage" in the
 [build brief](../raw/build-brief.md); [ADR 0007](../../adr/0007-plan-usage-meters-from-rate-limit-events.md)).
 **Do not disturb** (`components/frame/NotificationsMenu.tsx`, the status bar bell): Pause notifications for 1 hour,
-4 hours or until tomorrow (next 08:00 local) sets `agents.notifications.snoozedUntil` (`lib/snooze.ts`); while it is
+4 hours or until tomorrow (next 08:00 local; `snoozeEnd` in `packages/protocol/src/settings.ts`) sets `agents.notifications.snoozedUntil` (`lib/snooze.ts`; the orchestrator sets the same pause with [`notifications.pause`](orchestrator.md#every-command-oide_commands-and-oide_invoke)); while it is
 in the future the bell is amber `bell-off` ("Notifications paused until 14:30"), the menu offers Resume
 notifications, and main sends no desktop notification and no taskbar flash (toasts still show). The orchestrator says
 nothing aloud either: what it is saying stops at once ([voice out](voice-out.md#what-is-spoken), the

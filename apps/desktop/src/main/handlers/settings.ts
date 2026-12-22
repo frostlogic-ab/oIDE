@@ -1,7 +1,7 @@
 import { resolve } from 'node:path';
 import { isAllowedModelEnvKey, isAllowedModelEnvEntry, MODEL_ENV_ALLOW_LIST } from '@oide/agent-core';
 import { pathKey, samePath } from '@oide/git';
-import { BUILTIN_HUMAN_PATHS, CustomModel, humanPathPatternProblem, LandingMode, landingModeOf, marketplaceIndexUrlProblem, providerOf, type Settings, type Technique } from '@oide/protocol';
+import { BUILTIN_HUMAN_PATHS, CustomModel, humanPathPatternProblem, LandingMode, landingModeOf, marketplaceIndexUrlProblem, notificationsPausedUntil, type NotificationsPauseState, providerOf, snoozeEnd, type Settings, type Technique } from '@oide/protocol';
 import { BUILTIN_PRESETS, BUILTIN_TECHNIQUES, readOideFile } from '@oide/store';
 import { ZodError } from 'zod';
 import type { MainContext } from '../context.js';
@@ -61,7 +61,15 @@ export async function testCustomModel(model: CustomModel, key: string | undefine
   }
 }
 
-/** settings.* and usage.summary */
+/** A time as the person reads it: "2:30 PM", with the day when it is not today ("Thu 24 Dec, 8:00 AM"). */
+function localTimeText(ts: number, now: number): string {
+  const d = new Date(ts);
+  const time = d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+  const today = d.toDateString() === new Date(now).toDateString();
+  return today ? time : `${d.toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' })}, ${time}`;
+}
+
+/** settings.*, notifications.* and usage.summary */
 export function registerSettingsHandlers(router: IpcRouter, s: Services, ctx: MainContext): void {
   const svc = s.store.settings;
   const withKeys = (st: Settings): Settings => ({ ...st, models: { ...st.models, custom: st.models.custom.map((m) => ({ ...m, hasKey: hasBoundKey(s.secrets, m) })) } });
@@ -213,6 +221,17 @@ export function registerSettingsHandlers(router: IpcRouter, s: Services, ctx: Ma
     }
     return out;
   });
+
+  // Do not disturb, as the status bar bell sets it: every window hears `settings.changed`, so each bell follows.
+  const setPause = (snoozedUntil: number, now: number): NotificationsPauseState => {
+    const until = notificationsPausedUntil(svc.update({ agents: { notifications: { snoozedUntil } } }).agents.notifications, now);
+    return until === undefined ? { paused: false } : { paused: true, until, untilText: localTimeText(until, now) };
+  };
+  router.register('notifications.pause', (input) => {
+    const now = Date.now();
+    return setPause(snoozeEnd('minutes' in input ? input : input.until, now), now);
+  });
+  router.register('notifications.resume', () => setPause(0, Date.now()));
 
   router.register('usage.summary', () => {
     const agents = s.agents.list();

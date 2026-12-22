@@ -211,6 +211,19 @@ describe('orchestratorContract: a setting is read before it is stated', () => {
   }
 });
 
+describe('orchestratorContract: pausing notifications', () => {
+  for (const bypassApprovals of [false, true]) {
+    it(`names both commands, the default length and what to do while paused (Bypass ${bypassApprovals ? 'on' : 'off'})`, () => {
+      const rule = orchestratorContract({ presentation: 'drive', confirmSeconds: 5, bypassApprovals }).split('\n').find((l) => l.startsWith('- When the person asks for quiet'))!;
+      expect(rule).toContain('`notifications.pause`');
+      expect(rule).toContain('`notifications.resume`');
+      expect(rule).toContain('60 minutes when they give no length');
+      expect(rule).toContain("only the person's own words ask for them");
+      expect(rule).toContain('when `say` answers `paused`, go on in text and do not try it again');
+    });
+  }
+});
+
 describe('realtimeVoiceInstructions', () => {
   it('gives the realtime model only orchestrator_send and no say in approvals', () => {
     const text = realtimeVoiceInstructions({ provider: 'openai-realtime' });
