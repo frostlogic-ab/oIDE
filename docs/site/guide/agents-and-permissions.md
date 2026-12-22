@@ -111,6 +111,11 @@ further click.
 
 - Only cards **you** approved start, and only while they read as you approved them. A card an agent
   moved into the queue, or whose text an agent changed, never starts until you approve it again.
+- You can also ask the orchestrator (the agent you talk to, which runs oIDE for you) to approve cards:
+  "approve the login card". It approves only the cards you ask for. A countdown names them first, and you
+  can cancel it before anything is approved. With
+  [Bypass all permissions](/guide/security-model#the-orchestrator-s-bypass-all-permissions) on, there is
+  no countdown.
 - Blocked cards wait for their blockers to reach a done column. Cards with a higher Priority go first.
 - Each agent starts in its own worktree, in the project's default mode but never looser than Auto and
   never in Bypass. It still asks you for permissions and questions; it cannot start agents itself.

@@ -1673,7 +1673,7 @@ export class ArtifactStore {
      * approved cards of `cardIds` it edits keep their approval (`BoardApprovals.afterTriage`).
      */
     opts: { triage?: { cardIds: readonly string[] } } = {},
-  ): Promise<{ meta: ArtifactMeta; board: KanbanBoard; results: BoardOpResult[] } | null> {
+  ): Promise<{ meta: ArtifactMeta; board: KanbanBoard; results: BoardOpResult[]; moves: BoardCardMove[] } | null> {
     return this.withLock(id, () => this.applyBoardLocked(id, make, ctx, { skipEmpty: true, ...(opts.triage ? { triage: opts.triage } : {}) }));
   }
 
