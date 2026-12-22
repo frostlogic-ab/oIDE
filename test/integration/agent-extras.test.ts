@@ -27,13 +27,16 @@ async function agent(h: Harness, id: string): Promise<AgentSummary | undefined> 
   return (await h.call('agents.list', undefined)).find((a) => a.id === id);
 }
 
+/** fake-claude answers with the goal it was given: a goal with a question mark ends its turn as a question. */
+const ASKS = 'Say hello. Which file should you start with?';
+
 async function spawnIdle(h: Harness, goal = 'Say hello and ask me something') {
   const repo = makeRepo();
   dirs.push(repo);
   h.allowOpen(repo);
   const project = (await h.call('projects.open', { path: repo }))!;
   const [a] = await h.call('agents.spawn', { projectId: project.id, title: 'Say hello', goal, autoTitle: true, mode: 'acceptEdits', strategy });
-  await waitFor(async () => (await agent(h, a!.id))?.status === 'has-question', 'idle with a question');
+  await waitFor(async () => (await agent(h, a!.id))?.status === (goal === ASKS ? 'has-question' : 'turn-ended'), 'its turn ended');
   return { project, agent: a! };
 }
 
@@ -100,7 +103,7 @@ describe('agent extras (rename, goal, notifications, badge)', () => {
 
   it('badges agents restored waiting on you right after a restart', async () => {
     const h1 = await harness();
-    await spawnIdle(h1);
+    await spawnIdle(h1, ASKS);
     open.splice(open.indexOf(h1), 1);
     await h1.close();
     const badges: number[] = [];
@@ -111,7 +114,7 @@ describe('agent extras (rename, goal, notifications, badge)', () => {
   it('notifies when an agent has a question, not while Do not disturb is on, and badges the agents that need you', async () => {
     const badges: Array<{ count: number; flash: boolean }> = [];
     const h = await harness({ platform: { setAttention: (count, flash) => void badges.push({ count, flash }) } });
-    const { agent: a } = await spawnIdle(h);
+    const { agent: a } = await spawnIdle(h, ASKS);
     await waitFor(() => h.notifications.some((n) => n.endsWith('has a question')), 'question notification');
     expect(h.eventsOf('notify').some((n) => n.kind === 'has-question' && n.agentId === a.id)).toBe(true);
     expect(badges.at(-1)).toEqual({ count: 1, flash: true });
@@ -123,7 +126,7 @@ describe('agent extras (rename, goal, notifications, badge)', () => {
 
     const before = h.notifications.length;
     const toastsBefore = h.eventsOf('notify').filter((n) => n.kind === 'has-question').length;
-    await h.call('agents.send', { agentId: a.id, message: { kind: 'text', text: 'again please' } });
+    await h.call('agents.send', { agentId: a.id, message: { kind: 'text', text: 'again please?' } });
     // The fake answers fast: wait for the second question's toast rather than for "running".
     await waitFor(() => h.eventsOf('notify').filter((n) => n.kind === 'has-question').length > toastsBefore, 'in-app toast still sent');
     expect(h.notifications.length).toBe(before);
@@ -132,5 +135,24 @@ describe('agent extras (rename, goal, notifications, badge)', () => {
     // Archiving the agent takes it off the badge.
     await h.call('agents.archive', { agentId: a.id });
     await waitFor(() => badges.at(-1)?.count === 0, 'badge cleared after archive');
+  });
+
+  it('a turn that asked nothing: "ended its turn" under the ready-for-review switch, never a question, no badge and no flash (ADR 0064)', async () => {
+    const badges: Array<{ count: number; flash: boolean }> = [];
+    const desktop: Array<[string, string]> = [];
+    const h = await harness({ platform: { setAttention: (count, flash) => void badges.push({ count, flash }), notify: (title, body) => void desktop.push([title, body]) } });
+    const { agent: a } = await spawnIdle(h);
+    const told = () => h.eventsOf('notify').filter((n) => n.agentId === a.id);
+    await waitFor(() => told().length > 0, 'the notice');
+    expect(told()).toEqual([expect.objectContaining({ level: 'info', kind: 'turn-ended', message: 'Say hello ended its turn' })]);
+    expect(desktop).toEqual([['Say hello ended its turn', 'Hello from fake-claude. You said: Say hello and ask me something']]);
+    expect(badges.some((b) => b.count > 0 || b.flash)).toBe(false);
+
+    // The ready-for-review switch turns it off; the question switch has no say.
+    await h.call('settings.update', { patch: { agents: { notifications: { readyForReview: false } } } });
+    await h.call('agents.send', { agentId: a.id, message: { kind: 'text', text: 'again please' } });
+    await waitFor(async () => { const s = await agent(h, a.id); return s?.status === 'turn-ended' && s.lastMessage?.includes('again please'); }, 'the second turn');
+    expect(told()).toHaveLength(1);
+    expect(desktop).toHaveLength(1);
   });
 });

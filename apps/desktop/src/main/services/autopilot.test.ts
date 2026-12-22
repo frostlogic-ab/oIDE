@@ -802,6 +802,8 @@ describe('AutopilotService (ADR 0039)', () => {
     expect(waitsForPerson(summary('a', { status: 'stopped', verification: { state: 'failed' } as never }))).toBe(true);
     expect(waitsForPerson(summary('a', { status: 'ready-for-review', verification: { state: 'checks-missing' } as never }))).toBe(true);
     expect(waitsForPerson(summary('a', { status: 'has-question' }))).toBe(true);
+    // Ended without submitting or asking: someone has to look at it.
+    expect(waitsForPerson(summary('a', { status: 'turn-ended' }))).toBe(true);
     expect(waitsForPerson(summary('a', { status: 'needs-permission' }))).toBe(true);
     expect(waitsForPerson(summary('a', { status: 'running' }))).toBe(false);
     // Checks that fail on main too: it waits for main, not for the person.

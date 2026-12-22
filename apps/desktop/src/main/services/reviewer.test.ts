@@ -665,15 +665,15 @@ describe('ReviewerService (ADR 0034)', () => {
     expect((await h.svc.submitVerdict(r.id, { verdict: 'pass', summary: 'Good.', findings: [{ path: 'src/login.ts', severity: 'minor', body: 'Nit.' }] })).result).toBe('pass');
   });
 
-  it('nudges a reviewer once when it ends without a verdict, then ends the review as no verdict', async () => {
+  it.each(['has-question', 'turn-ended'] as const)('nudges a reviewer once when it ends without a verdict (%s), then ends the review as no verdict', async (ended) => {
     const h = harness();
     await h.svc.recover();
     const r = await h.svc.start('agt-b', 'manual');
     h.setStatus(r.id, 'running');
-    h.setStatus(r.id, 'has-question');
+    h.setStatus(r.id, ended);
     expect(h.sent).toEqual([[r.id, NUDGE]]);
     h.setStatus(r.id, 'running');
-    h.setStatus(r.id, 'has-question');
+    h.setStatus(r.id, ended);
     await tick();
     expect(h.sent).toHaveLength(1);
     expect(h.cleaned).toEqual([r.id]);

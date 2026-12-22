@@ -147,7 +147,7 @@ test('M6: a doc artifact written by an agent appears in Artifacts with "Agents u
   const prompt = tile.getByRole('group', { name: /^Permission:/ });
   await expect(prompt).toBeVisible({ timeout: 30_000 });
   await prompt.getByRole('button', { name: /Allow once/ }).click();
-  await settle(page, agent!.id, 'has-question');
+  await settle(page, agent!.id, 'turn-ended');
 
   await rail(page).getByRole('button', { name: 'Artifacts' }).click();
   const grid = page.getByRole('tabpanel', { name: 'Artifacts' });

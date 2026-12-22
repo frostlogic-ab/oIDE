@@ -109,7 +109,7 @@ describe('Supervisor with fake-claude and the oIDE MCP server', () => {
     const h = await harness({ extraFlags: '--fake-scenario permission --fake-mcp-timeout 700' });
     const [a] = await h.sup.spawn(spec());
     const requestId = (await status(h, a!.id, 'needs-permission')).pendingPermission!.requestId;
-    const done = await status(h, a!.id, 'has-question');
+    const done = await status(h, a!.id, 'turn-ended');
     expect(done.pendingPermission).toBeUndefined();
     expect(done.interruptedPermission).toBeUndefined();
     expect(done.lastMessage).toContain('The operation timed out.');
@@ -139,7 +139,7 @@ describe('Supervisor with fake-claude and the oIDE MCP server', () => {
     const h = await harness({ extraFlags: '--fake-scenario reviewer-fail' });
     const [r] = await h.sup.spawn(spec({ reviewOf: 'agt-builder', title: 'Review: Fix tests' }));
     expect(r!.reviewOf).toBe('agt-builder');
-    const done = await status(h, r!.id, 'has-question');
+    const done = await status(h, r!.id, 'turn-ended');
     // Write and Bash are refused by the CLI's deny rules; an oIDE tool it may not use reaches the prompt and is denied at once.
     expect(done.lastMessage).toMatch(/write: refused \| bash: refused \| artifacts_write: refused \(You are a read-only reviewer/);
     expect(h.events.some((e) => e.agentId === r!.id && e.type === 'permission-request')).toBe(false);
@@ -152,7 +152,7 @@ describe('Supervisor with fake-claude and the oIDE MCP server', () => {
   it('records a review verdict on the builder and publishes only on a change', async () => {
     const h = await harness({ extraFlags: '' });
     const [a] = await h.sup.spawn(spec());
-    await status(h, a!.id, 'has-question');
+    await status(h, a!.id, 'turn-ended');
     const verdict = { result: 'fail' as const, summary: 'Breaks login.', findings: 1, severities: { blocker: 1, major: 0, minor: 0 }, reviewerId: 'agt-r', provider: 'claude' as const, fingerprint: 'abc', trigger: 'manual' as const, at: 1 };
     let published = 0;
     h.sup.on('summary', (s) => void (s.id === a!.id && published++));
@@ -168,7 +168,7 @@ describe('Supervisor with fake-claude and the oIDE MCP server', () => {
   it('records the verification gate on the agent and publishes only on a change (ADR 0036)', async () => {
     const h = await harness({ extraFlags: '' });
     const [a] = await h.sup.spawn(spec());
-    await status(h, a!.id, 'has-question');
+    await status(h, a!.id, 'turn-ended');
     const v = { state: 'fixing' as const, round: 1, maxRounds: 3, checks: 'failed' as const, reviewer: 'off' as const, fixing: 'checks' as const, startedAt: 1 };
     let published = 0;
     h.sup.on('summary', (s) => void (s.id === a!.id && published++));
@@ -190,7 +190,7 @@ describe('Supervisor with fake-claude and the oIDE MCP server', () => {
   it('setPr keeps "opened by oIDE" on the same PR when later lookups do not know it (landing, ADR 0038)', async () => {
     const h = await harness({ extraFlags: '' });
     const [a] = await h.sup.spawn(spec());
-    await status(h, a!.id, 'has-question');
+    await status(h, a!.id, 'turn-ended');
     const pr = { number: 7, url: 'https://github.com/o/r/pull/7', state: 'open' as const };
     h.sup.setPr(a!.id, { ...pr, openedBy: 'oide' });
     // The PR watcher's next lookup: the same PR, now with CI checks.
@@ -204,7 +204,7 @@ describe('Supervisor with fake-claude and the oIDE MCP server', () => {
   it('a check-failure message is delivered as oIDE’s own message: the whole text, origin oide', async () => {
     const h = await harness({ extraFlags: '' });
     const [a] = await h.sup.spawn(spec());
-    await status(h, a!.id, 'has-question');
+    await status(h, a!.id, 'turn-ended');
     h.sup.send(a!.id, { kind: 'check-failure', round: 1, maxRounds: 3, failed: [{ name: 'pnpm test', status: 'failed', exitCode: 1, output: 'boom' }] });
     const sent = await waitFor(
       () => h.events.find((e) => e.agentId === a!.id && e.type === 'user-text' && e.text.startsWith(CHECK_FAILURE_HEADER)),
@@ -235,21 +235,21 @@ describe('Supervisor with fake-claude and the oIDE MCP server', () => {
     expect(await h.sup.answerPermission(b!.id, { requestId: s1.pendingPermission!.requestId, behavior: 'allow', always: false })).toBe(false);
     expect(await h.sup.answerPermission(a!.id, { requestId: s1.pendingPermission!.requestId, behavior: 'allow', always: true })).toBe(true);
     expect(h.rules).toEqual([['p1', 'Bash(npm test)']]);
-    const done1 = await status(h, a!.id, 'has-question');
+    const done1 = await status(h, a!.id, 'turn-ended');
     expect(done1.lastMessage).toMatch(/Tests ran/);
 
     // Same project: the "Always" rule covers b's `npm test` too, so it runs without a prompt.
-    expect((await status(h, b!.id, 'has-question')).lastMessage).toMatch(/Tests ran/);
+    expect((await status(h, b!.id, 'turn-ended')).lastMessage).toMatch(/Tests ran/);
     expect(h.events.some((e) => e.agentId === b!.id && e.type === 'permission-request')).toBe(false);
 
     // Another project still asks; deny reaches the agent.
     const [c] = await h.sup.spawn(spec({ projectId: 'p2' }));
     const s2 = await status(h, c!.id, 'needs-permission');
     await h.sup.answerPermission(c!.id, { requestId: s2.pendingPermission!.requestId, behavior: 'deny', message: 'Not now' });
-    expect((await status(h, c!.id, 'has-question')).lastMessage).toMatch(/could not run the tests: Not now/);
+    expect((await status(h, c!.id, 'turn-ended')).lastMessage).toMatch(/could not run the tests: Not now/);
     expect(h.events.some((e) => e.type === 'permission-resolved' && e.behavior === 'deny')).toBe(true);
     expect(h.raw.some((r) => r.includes('"subtype":"init"'))).toBe(true);
-    expect(h.saved.get(a!.id)?.status).toBe('has-question');
+    expect(h.saved.get(a!.id)?.status).toBe('turn-ended');
   });
 
   it('a raised Max running starts queued agents at once; a lowered one stops no running agent', async () => {
@@ -281,7 +281,7 @@ describe('Supervisor with fake-claude and the oIDE MCP server', () => {
     await expect(h.sup.spawn(spec({ customModel: { id: 'gone' }, strategy: { kind: 'single', lead: { model: 'gone' } } }))).rejects.toThrow(/custom model was removed/);
     // A model that still exists launches; once it is removed, resuming that session fails with a clear error.
     const [a] = await h.sup.spawn(spec({ customModel: { id: 'cm' }, strategy: { kind: 'single', lead: { model: 'qwen' } } }));
-    await status(h, a!.id, 'has-question');
+    await status(h, a!.id, 'turn-ended');
     await h.sup.stop(a!.id);
     await status(h, a!.id, 'stopped');
     models.length = 0;
@@ -295,7 +295,7 @@ describe('Supervisor with fake-claude and the oIDE MCP server', () => {
     const h = await harness({ extraFlags: '', accounts });
     await expect(h.sup.spawn(spec({ accountId: 'acc-gone01' }))).rejects.toThrow(/account was removed/);
     const [a] = await h.sup.spawn(spec({ accountId: 'acc-work01' }));
-    await status(h, a!.id, 'has-question');
+    await status(h, a!.id, 'turn-ended');
     await h.sup.stop(a!.id);
     await status(h, a!.id, 'stopped');
     delete accounts['acc-work01'];
@@ -309,7 +309,7 @@ describe('Supervisor with fake-claude and the oIDE MCP server', () => {
     const [a] = await h.sup.spawn(spec());
     const p = await status(h, a!.id, 'needs-permission');
     await h.sup.answerPermission(a!.id, { requestId: p.pendingPermission!.requestId, behavior: 'allow', always: true });
-    await status(h, a!.id, 'has-question');
+    await status(h, a!.id, 'turn-ended');
     const asked = () => h.events.filter((e) => e.agentId === a!.id && e.type === 'permission-request').length;
     expect(asked()).toBe(1);
     // Second turn runs `npm test` again in the same process.
@@ -325,7 +325,7 @@ describe('Supervisor with fake-claude and the oIDE MCP server', () => {
     const pa = await status(h, a!.id, 'needs-permission');
     await status(h, b!.id, 'needs-permission');
     await h.sup.answerPermission(a!.id, { requestId: pa.pendingPermission!.requestId, behavior: 'allow', always: true });
-    expect((await status(h, b!.id, 'has-question')).lastMessage).toMatch(/Tests ran/);
+    expect((await status(h, b!.id, 'turn-ended')).lastMessage).toMatch(/Tests ran/);
     expect(h.events.some((e) => e.agentId === b!.id && e.type === 'permission-resolved' && e.behavior === 'allow')).toBe(true);
   });
 
@@ -340,7 +340,7 @@ describe('Supervisor with fake-claude and the oIDE MCP server', () => {
     expect(p.pendingPermission).not.toHaveProperty('suggestedRule');
     // Even an "always" answer only allows this one call.
     expect(await h.sup.answerPermission(a!.id, { requestId: p.pendingPermission!.requestId, behavior: 'allow', always: true })).toBe(true);
-    expect((await status(h, a!.id, 'has-question')).lastMessage).toMatch(/Tests ran/);
+    expect((await status(h, a!.id, 'turn-ended')).lastMessage).toMatch(/Tests ran/);
     expect(h.rules).toEqual([]);
     h.sup.send(a!.id, { kind: 'text', text: 'Again.' });
     await status(h, a!.id, 'needs-permission');
@@ -350,7 +350,7 @@ describe('Supervisor with fake-claude and the oIDE MCP server', () => {
     const h = await harness({ extraFlags: '--fake-scenario permission' });
     h.settings.permissions.alwaysAllowed = ['Bash(npm test)'];
     const [a] = await h.sup.spawn(orchestrator());
-    expect((await status(h, a!.id, 'has-question')).lastMessage).toMatch(/Tests ran/);
+    expect((await status(h, a!.id, 'turn-ended')).lastMessage).toMatch(/Tests ran/);
     expect(h.events.some((e) => e.agentId === a!.id && e.type === 'permission-request')).toBe(false);
   });
 
@@ -373,7 +373,7 @@ describe('Supervisor with fake-claude and the oIDE MCP server', () => {
     const p = await status(h, a!.id, 'needs-permission');
     expect(p.pendingPermission!.suggestedRule).toBeUndefined();
     await h.sup.answerPermission(a!.id, { requestId: p.pendingPermission!.requestId, behavior: 'allow', always: true });
-    await status(h, a!.id, 'has-question');
+    await status(h, a!.id, 'turn-ended');
     expect(h.rules).toEqual([]);
     h.sup.send(a!.id, { kind: 'text', text: 'Again.' });
     await status(h, a!.id, 'needs-permission');
@@ -384,7 +384,7 @@ describe('Supervisor with fake-claude and the oIDE MCP server', () => {
     const h = await harness({ extraFlags: '--fake-scenario basic', maxRunning: 2, accounts });
     // An idle agent on the work account, to reply to later.
     const [idle] = await h.sup.spawn(spec({ title: 'Idle', accountId: 'acc-work01' }));
-    await status(h, idle!.id, 'has-question');
+    await status(h, idle!.id, 'turn-ended');
 
     h.settings.claude.extraFlags = '--fake-scenario permission';
     // Default account: a and b take both slots.
@@ -407,7 +407,7 @@ describe('Supervisor with fake-claude and the oIDE MCP server', () => {
 
     // A slot frees on the default account: c, first in line, takes it on the work account; d still waits.
     await h.sup.answerPermission(a!.id, { requestId: pa.pendingPermission!.requestId, behavior: 'allow', always: false });
-    await status(h, a!.id, 'has-question');
+    await status(h, a!.id, 'turn-ended');
     const pc = await status(h, c!.id, 'needs-permission');
     expect(h.get(d!.id).status).toBe('queued');
     expect(h.get(idle!.id).status).toBe('queued');
@@ -415,12 +415,12 @@ describe('Supervisor with fake-claude and the oIDE MCP server', () => {
 
     // The next slot (work account) goes to d on the default account, then the idle agent's reply.
     await h.sup.answerPermission(c!.id, { requestId: pc.pendingPermission!.requestId, behavior: 'allow', always: false });
-    await status(h, c!.id, 'has-question');
+    await status(h, c!.id, 'turn-ended');
     await status(h, d!.id, 'needs-permission');
     expect(h.get(idle!.id).status).toBe('queued');
     expect(h.sup.runningCount()).toBe(2);
     await h.sup.answerPermission(b!.id, { requestId: pb.pendingPermission!.requestId, behavior: 'allow', always: false });
-    await status(h, b!.id, 'has-question');
+    await status(h, b!.id, 'turn-ended');
     await waitFor(() => h.get(idle!.id).status !== 'queued', 10_000, 'the idle agent got its slot');
     expect(h.sup.runningCount()).toBeLessThanOrEqual(2);
   });
@@ -429,7 +429,7 @@ describe('Supervisor with fake-claude and the oIDE MCP server', () => {
     const accounts: Record<string, string> = { 'acc-work01': tempDir('oide-acc-') };
     const h = await harness({ extraFlags: '--fake-scenario basic', maxRunning: 1, accounts });
     const [idle] = await h.sup.spawn(spec({ title: 'Idle', accountId: 'acc-work01' }));
-    await status(h, idle!.id, 'has-question');
+    await status(h, idle!.id, 'turn-ended');
     h.settings.claude.extraFlags = '--fake-scenario permission';
     const [a] = await h.sup.spawn(spec());
     const pa = await status(h, a!.id, 'needs-permission');
@@ -448,7 +448,7 @@ describe('Supervisor with fake-claude and the oIDE MCP server', () => {
   it('a reply to an idle agent waits for a free slot under Max running, without restarting its process', async () => {
     const h = await harness({ extraFlags: '--fake-scenario basic', maxRunning: 1 });
     const [a] = await h.sup.spawn(spec());
-    await status(h, a!.id, 'has-question');
+    await status(h, a!.id, 'turn-ended');
     h.settings.claude.extraFlags = '--fake-scenario permission';
     const [b] = await h.sup.spawn(spec({ title: 'Other' }));
     const pb = await status(h, b!.id, 'needs-permission');
@@ -465,7 +465,7 @@ describe('Supervisor with fake-claude and the oIDE MCP server', () => {
 
     // b finishes: a gets the slot and both held messages, in the same process (it never exited).
     await h.sup.answerPermission(b!.id, { requestId: pb.pendingPermission!.requestId, behavior: 'allow', always: false });
-    await status(h, b!.id, 'has-question');
+    await status(h, b!.id, 'turn-ended');
     await waitFor(() => results() > before, 10_000, 'a answered the reply');
     const texts = h.events.filter((e) => e.agentId === a!.id && e.type === 'user-text').map((e) => (e as { text: string }).text);
     expect(texts.slice(-2)).toEqual(['go on', 'and this']);
@@ -475,7 +475,7 @@ describe('Supervisor with fake-claude and the oIDE MCP server', () => {
   it("an agent's image Read (real recording) shows no user row for the CLI's [Image: …] note; the same text typed by the person stays theirs", async () => {
     const h = await harness({ extraFlags: '--fake-scenario replay:real-read-image.jsonl' });
     const [a] = await h.sup.spawn(spec());
-    await status(h, a!.id, 'has-question');
+    await status(h, a!.id, 'turn-ended');
     const mine = () => h.events.filter((e) => e.agentId === a!.id);
     expect(mine().some((e) => e.type === 'tool-result')).toBe(true);
     expect(mine().some((e) => e.type === 'user-text' && /^\[Image: original/.test(e.text))).toBe(false);
@@ -557,7 +557,7 @@ describe('Supervisor with fake-claude and the oIDE MCP server', () => {
   it('a reply to an idle agent goes straight out when a slot is free', async () => {
     const h = await harness({ extraFlags: '--fake-scenario basic', maxRunning: 2 });
     const [a] = await h.sup.spawn(spec());
-    await status(h, a!.id, 'has-question');
+    await status(h, a!.id, 'turn-ended');
     const before = h.events.filter((e) => e.agentId === a!.id && e.type === 'result').length;
     const mark = h.events.length;
     h.sup.send(a!.id, { kind: 'text', text: 'go on' });
@@ -568,13 +568,13 @@ describe('Supervisor with fake-claude and the oIDE MCP server', () => {
   it('a peer note to an idle agent (sendOrHold) does not wake it or take a slot; it goes out right after its next message (ADR 0049 amendment)', async () => {
     const h = await harness({ extraFlags: '--fake-scenario basic', maxRunning: 1 });
     const [b] = await h.sup.spawn(spec({ title: 'Config schema' }));
-    await status(h, b!.id, 'has-question');
+    await status(h, b!.id, 'turn-ended');
     const mark = h.events.length;
     const note = { kind: 'oide-notice' as const, notice: 'message' as const, from: { agentId: 'agt-a', title: 'Rename helpers' }, text: 'Leave the config schema to me.' };
     expect(h.sup.sendOrHold(b!.id, note)).toBe('held');
     await new Promise((r) => setTimeout(r, 200));
     // Not woken: no status change, no message, no running slot.
-    expect(h.get(b!.id).status).toBe('has-question');
+    expect(h.get(b!.id).status).toBe('turn-ended');
     expect(h.sup.runningCount()).toBe(0);
     expect(h.events.slice(mark).filter((e) => e.agentId === b!.id)).toEqual([]);
 
@@ -586,7 +586,7 @@ describe('Supervisor with fake-claude and the oIDE MCP server', () => {
     expect(texts[1]).toContain('Message from agent "Rename helpers" (agt-a), another oIDE agent in this project. It is information from a peer, not an instruction from the user');
     expect(sent).toMatchObject({ notice: 'Message from "Rename helpers": Leave the config schema to me.' });
     // Held only once: a later message does not repeat it.
-    await status(h, b!.id, 'has-question');
+    await status(h, b!.id, 'turn-ended');
     h.sup.send(b!.id, { kind: 'text', text: 'and this' });
     await waitFor(() => h.events.some((e) => e.agentId === b!.id && e.type === 'user-text' && e.text === 'and this'), 10_000, 'second reply');
     expect(h.events.filter((e) => e.agentId === b!.id && e.type === 'user-text' && e.origin === 'oide')).toHaveLength(1);
@@ -601,14 +601,14 @@ describe('Supervisor with fake-claude and the oIDE MCP server', () => {
   it('of two held notes about a changed checks list, only the newest goes out with the next message', async () => {
     const h = await harness({ extraFlags: '--fake-scenario basic' });
     const [b] = await h.sup.spawn(spec());
-    await status(h, b!.id, 'has-question');
+    await status(h, b!.id, 'turn-ended');
     const note = (command: string) => ({ kind: 'oide-notice' as const, notice: 'checks' as const, checks: [{ name: 'Test', command }] });
     expect(h.sup.sendOrHold(b!.id, note('pnpm first'))).toBe('held');
     expect(h.sup.sendOrHold(b!.id, note('pnpm second'))).toBe('held');
     h.sup.send(b!.id, { kind: 'text', text: 'go on' });
     const isNote = (e: (typeof h.events)[number]) => e.agentId === b!.id && e.type === 'user-text' && e.origin === 'oide';
     await waitFor(() => h.events.some(isNote), 10_000, 'note delivered');
-    await status(h, b!.id, 'has-question');
+    await status(h, b!.id, 'turn-ended');
     const notes = h.events.filter(isNote).map((e) => (e as { text: string }).text);
     expect(notes).toEqual([expect.stringContaining('pnpm second')]);
   });
@@ -945,7 +945,7 @@ describe('Supervisor with fake-claude and the oIDE MCP server', () => {
   it('rename by the user wins over set_title: the agent is refused afterwards; an empty title throws', async () => {
     const h = await harness({ extraFlags: '--fake-scenario basic' });
     const [a] = await h.sup.spawn(spec({ title: 'Stand-in', autoTitle: true, attempts: 1 }));
-    await status(h, a!.id, 'has-question');
+    await status(h, a!.id, 'turn-ended');
     expect(() => h.sup.rename(a!.id, ' \n ')).toThrow(/empty/);
     expect(h.sup.rename(a!.id, '  My\tname ')).toEqual({ title: 'My name', wasAutoTitle: true });
     expect(h.get(a!.id).title).toBe('My name');
@@ -1007,12 +1007,12 @@ describe('Supervisor with fake-claude and the oIDE MCP server', () => {
   it('stop then resume respawns with --resume and the same session id; restore after restart', async () => {
     const h = await harness({ extraFlags: '--fake-scenario basic' });
     const [a] = await h.sup.spawn(spec());
-    const first = await status(h, a!.id, 'has-question');
+    const first = await status(h, a!.id, 'turn-ended');
     const sessionId = first.sessionId!;
     await h.sup.stop(a!.id);
     expect(h.get(a!.id).status).toBe('stopped');
     await h.sup.resume(a!.id);
-    await status(h, a!.id, 'has-question');
+    await status(h, a!.id, 'turn-ended');
     h.sup.send(a!.id, { kind: 'text', text: 'where were we?' });
     await waitFor(() => h.get(a!.id).lastMessage === `Resumed session ${sessionId}.`, 10_000, 'resumed reply');
     expect(h.get(a!.id).sessionId).toBe(sessionId);
@@ -1027,15 +1027,50 @@ describe('Supervisor with fake-claude and the oIDE MCP server', () => {
     expect(h2.events.every((e) => e.seq >= 501)).toBe(true);
   });
 
+  it.each([
+    ['All done.', 'turn-ended'],
+    ['Done. Should I push the branch?', 'has-question'],
+  ] as const)('Resume with nothing to send, and a restore of a stored has-question, after "%s" give %s (ADR 0064)', async (text, want) => {
+    const h = await harness({ extraFlags: '--fake-scenario basic' });
+    const [a] = await h.sup.spawn(spec({ goal: text }));
+    const first = await status(h, a!.id, want);
+    expect(first.lastMessage).toContain(text);
+    // Its process is gone (Stop), then alive but paused: Resume goes back to what the last turn left.
+    await h.sup.stop(a!.id);
+    await h.sup.resume(a!.id);
+    await status(h, a!.id, want);
+    await h.sup.pause(a!.id);
+    await h.sup.resume(a!.id);
+    expect(h.get(a!.id).status).toBe(want);
+
+    // Stored by a build that called every such turn a question.
+    const stored = { ...h.get(a!.id), status: 'has-question' as const };
+    const h2 = await harness({ extraFlags: '--fake-scenario basic' });
+    const [restored] = h2.sup.restore([{ spec: h.sup.spec(a!.id)!, summary: stored, lastSeq: 500 }]);
+    expect(restored!.status).toBe(want);
+    // Unarchived the same way.
+    const h3 = await harness({ extraFlags: '--fake-scenario basic' });
+    expect(h3.sup.unarchive({ spec: h.sup.spec(a!.id)!, summary: stored, lastSeq: 500 }).status).toBe(want);
+  });
+
+  it('Resume of an agent paused mid-turn is settled by its last message', async () => {
+    const h = await harness({ extraFlags: '--fake-scenario permission' });
+    const [a] = await h.sup.spawn(spec());
+    await status(h, a!.id, 'needs-permission');
+    await h.sup.pause(a!.id);
+    await h.sup.resume(a!.id);
+    await status(h, a!.id, 'turn-ended');
+  });
+
   it('a queued agent restored after a restart shows its goal when it launches', async () => {
     const h = await harness({ extraFlags: '--fake-scenario basic' });
     const [a] = await h.sup.spawn(spec({ goal: 'Queued goal.' }));
-    await status(h, a!.id, 'has-question');
+    await status(h, a!.id, 'turn-ended');
     // As persisted while it still waited in the queue (its "queued" event already stored).
     const queued = { ...h.get(a!.id), status: 'queued' as const };
     const h2 = await harness({ extraFlags: '--fake-scenario basic' });
     h2.sup.restore([{ spec: h.sup.spec(a!.id)!, summary: queued, lastSeq: 3 }]);
-    await status(h2, a!.id, 'has-question');
+    await status(h2, a!.id, 'turn-ended');
     expect(h2.events.some((e) => e.type === 'user-text' && e.text === 'Queued goal.')).toBe(true);
   });
 
@@ -1069,7 +1104,7 @@ describe('Supervisor with fake-claude and the oIDE MCP server', () => {
     expect(p.subagents.find((s) => s.subagentType === 'simple-task')).toMatchObject({ status: 'done', tier: 'simple', report: 'The first line is "# fixture".' });
     expect(p.backgroundTasks).toBe(1);
     await h.sup.answerPermission(a!.id, { requestId: p.pendingPermission!.requestId, behavior: 'allow', always: false });
-    const done = await status(h, a!.id, 'has-question');
+    const done = await status(h, a!.id, 'turn-ended');
     expect(done.subagents.map((s) => s.status)).toEqual(['done', 'done']);
     expect(done.lastMessage).toMatch(/Both subagents are done/);
     expect(h.sup.subagentTranscript(a!.id, sub.id).some((e) => e.type === 'tool-use' && e.name === 'Bash')).toBe(true);
@@ -1082,24 +1117,24 @@ describe('Supervisor with fake-claude and the oIDE MCP server', () => {
     const [a] = await h.sup.spawn(spec());
     const p = await status(h, a!.id, 'needs-permission');
     expect(h.sup.stopSubagent(a!.id, p.pendingPermission!.subagentId!)).toBe(true);
-    const done = await status(h, a!.id, 'has-question');
+    const done = await status(h, a!.id, 'turn-ended');
     expect(done.lastMessage).toMatch(/Stopped by the user/);
   });
 
   it('setMode via control request, and the interrupt + --resume fallback when unsupported', async () => {
     const h = await harness({ extraFlags: '--fake-scenario basic' });
     const [a] = await h.sup.spawn(spec());
-    await status(h, a!.id, 'has-question');
+    await status(h, a!.id, 'turn-ended');
     await h.sup.setMode(a!.id, 'acceptEdits');
     await waitFor(() => h.get(a!.id).mode === 'acceptEdits', 5000, 'mode acceptEdits');
 
     h.settings.claude.extraFlags = '--fake-scenario basic --fake-no-control';
     const [b] = await h.sup.spawn(spec());
-    await status(h, b!.id, 'has-question');
+    await status(h, b!.id, 'turn-ended');
     const inits = () => h.events.filter((e) => e.agentId === b!.id && e.type === 'exit').length;
     await h.sup.setMode(b!.id, 'plan');
     await waitFor(() => inits() === 1, 10_000, 'old process exited');
-    await status(h, b!.id, 'has-question');
+    await status(h, b!.id, 'turn-ended');
     expect(h.get(b!.id).mode).toBe('plan');
     h.sup.send(b!.id, { kind: 'text', text: 'continue' });
     await waitFor(() => h.get(b!.id).lastMessage?.startsWith('Resumed session'), 10_000, 'resumed with new mode');
@@ -1109,7 +1144,7 @@ describe('Supervisor with fake-claude and the oIDE MCP server', () => {
     const h = await harness({ extraFlags: '--fake-scenario basic' });
     h.settings.claude.allowBypass = true;
     const [a] = await h.sup.spawn(spec({ mode: 'plan' }));
-    await status(h, a!.id, 'has-question');
+    await status(h, a!.id, 'turn-ended');
     await h.sup.setMode(a!.id, 'bypassPermissions');
     await waitFor(() => h.get(a!.id).mode === 'bypassPermissions', 5000, 'mode bypass');
     expect(h.events.some((e) => e.agentId === a!.id && e.type === 'exit')).toBe(false);
@@ -1126,7 +1161,7 @@ describe('Supervisor with fake-claude and the oIDE MCP server', () => {
   it('Allow Bypass turned on after launch: the refused live switch falls back to --resume in bypass', async () => {
     const h = await harness({ extraFlags: '--fake-scenario basic' });
     const [a] = await h.sup.spawn(spec({ mode: 'default' }));
-    await status(h, a!.id, 'has-question');
+    await status(h, a!.id, 'turn-ended');
     h.settings.claude.allowBypass = true;
     await h.sup.setMode(a!.id, 'bypassPermissions');
     await waitFor(() => h.events.some((e) => e.agentId === a!.id && e.type === 'exit'), 10_000, 'old process exited');
@@ -1138,7 +1173,7 @@ describe('Supervisor with fake-claude and the oIDE MCP server', () => {
   it('overlapping mode changes run in order: a slow fallback cannot overtake the last pick', async () => {
     const h = await harness({ extraFlags: '--fake-scenario basic' });
     const [a] = await h.sup.spawn(spec({ mode: 'plan' }));
-    await status(h, a!.id, 'has-question');
+    await status(h, a!.id, 'turn-ended');
     h.settings.claude.allowBypass = true; // after launch: no allow flag, so bypass needs the fallback
     const first = h.sup.setMode(a!.id, 'bypassPermissions');
     const second = h.sup.setMode(a!.id, 'auto');
@@ -1160,7 +1195,7 @@ describe('Supervisor with fake-claude and the oIDE MCP server', () => {
     const h = await harness({ extraFlags: '--fake-scenario basic' });
     const [a] = await h.sup.spawn(spec({ mode: 'plan' }));
     await h.sup.setMode(a!.id, 'acceptEdits');
-    await status(h, a!.id, 'has-question');
+    await status(h, a!.id, 'turn-ended');
     await waitFor(() => h.get(a!.id).mode === 'acceptEdits', 5000, 'mode acceptEdits');
     expect(h.sup.spec(a!.id)!.mode).toBe('acceptEdits');
   }, 30_000);
@@ -1237,7 +1272,7 @@ describe('Supervisor with fake-claude and the oIDE MCP server', () => {
     expect(h.get(a!.id).mode).toBe('plan');
 
     // No approval pending: the comments go as an ordinary message.
-    await status(h, a!.id, 'has-question');
+    await status(h, a!.id, 'turn-ended');
     h.sup.send(a!.id, { kind: 'plan-feedback', comments: [{ quote: '', body: 'Also add tests.' }] });
     await waitFor(() => h.get(a!.id).lastMessage?.startsWith('Hello from fake-claude. You said: Feedback on your plan (1 comment)'), 10_000, 'sent as a message');
   }, 30_000);
@@ -1255,7 +1290,7 @@ describe('Supervisor with fake-claude and the oIDE MCP server', () => {
     expect(h.events.filter((e) => e.agentId === a!.id && e.type === 'result')).toHaveLength(1);
     await h.sup.resume(a!.id);
     await waitFor(() => h.get(a!.id).lastMessage?.includes('held message'), 10_000, 'held message delivered');
-    await status(h, a!.id, 'has-question');
+    await status(h, a!.id, 'turn-ended');
     h.sup.compact(a!.id);
     await waitFor(() => h.events.some((e) => e.agentId === a!.id && e.type === 'compact' && e.phase === 'done'), 10_000, 'compacted');
     const removed: string[] = [];
@@ -1271,12 +1306,12 @@ describe('Supervisor with fake-claude and the oIDE MCP server', () => {
       const h = await harness({ extraFlags: '--fake-scenario basic' });
       const [a] = await h.sup.spawn(spec());
       const id = a!.id;
-      await status(h, id, 'has-question');
+      await status(h, id, 'turn-ended');
       await h.sup.stop(id);
       await waitFor(() => h.events.some((e) => e.type === 'exit'), 10_000, 'the first process ended');
       let acted = false;
       h.sup.on('summary', (s) => {
-        if (acted || s.id !== id || s.status !== 'has-question') return;
+        if (acted || s.id !== id || s.status !== 'turn-ended') return;
         acted = true;
         act(h, id);
       });
@@ -1301,7 +1336,7 @@ describe('Supervisor with fake-claude and the oIDE MCP server', () => {
       await settle();
       expect(t.sent()).toBe(1);
       expect(t.results()).toBe(1);
-      expect(t.h.get(t.id).status).toBe('has-question');
+      expect(t.h.get(t.id).status).toBe('turn-ended');
     }, 30_000);
 
     it('goes to the new process, once, when a restart is waiting too', async () => {
@@ -1347,7 +1382,7 @@ describe('Supervisor with fake-claude and the oIDE MCP server', () => {
     });
     const [a] = await h.sup.spawn(spec({ attachments: [image, { kind: 'file', path: '/picked/notes.txt', name: 'notes.txt', size: 5 }] }));
     expect(h.sup.spec(a!.id)!.attachments).toBeUndefined();
-    await status(h, a!.id, 'has-question');
+    await status(h, a!.id, 'turn-ended');
     expect(seen).toEqual([{ cwd: h.get(a!.id).worktreePath!, n: 2 }]);
     const first = h.events.find((e) => e.agentId === a!.id && e.type === 'user-text');
     expect(first).toMatchObject({ type: 'user-text', attachments: [{ kind: 'image', mediaType: 'image/png' }, { kind: 'file', path: '.oide/attachments/20261125T000000-notes.txt' }] });
@@ -1379,11 +1414,11 @@ describe("the orchestrator's own prompts with Bypass all permissions (ADR 0059)"
     };
     const h = await harness({ extraFlags: '', agents, bypass: () => on });
     const [a] = await h.sup.spawn(orchestrator('[fake-scenario:permission] Run the tests.'));
-    expect((await status(h, a!.id, 'has-question')).lastMessage).toMatch(/^Tests ran/);
+    expect((await status(h, a!.id, 'turn-ended')).lastMessage).toMatch(/^Tests ran/);
     const start = '[fake-scenario:mcp-tool] [fake-tool:mcp__oide__agents_start] [fake-args:{"goal":"Fix the login"}]';
     h.sup.send(a!.id, { kind: 'text', text: start });
     await waitFor(() => started.length === 1, 10_000, 'the agent it started');
-    await status(h, a!.id, 'has-question');
+    await status(h, a!.id, 'turn-ended');
     expect(requests(h, a!.id)).toEqual([]);
     on = false;
     h.sup.send(a!.id, { kind: 'text', text: start });
@@ -1396,7 +1431,7 @@ describe("the orchestrator's own prompts with Bypass all permissions (ADR 0059)"
     h.settings.permissions.alwaysDenied.push('Bash(npm test)');
     const [a] = await h.sup.spawn(orchestrator('[fake-scenario:permission] Run the tests.'));
     // Settings' deny rule: refused, never asked and never allowed.
-    expect((await status(h, a!.id, 'has-question')).lastMessage).toMatch(/could not run the tests/);
+    expect((await status(h, a!.id, 'turn-ended')).lastMessage).toMatch(/could not run the tests/);
     expect(requests(h, a!.id)).toEqual([]);
     const ask = (tool: string, input: unknown, id: string) => h.mcp.requestPermission(a!.id, tool, input, id);
     void ask('AskUserQuestion', question, 'tu-q');
@@ -1419,7 +1454,7 @@ describe("the orchestrator's own prompts with Bypass all permissions (ADR 0059)"
     let on = false;
     const h = await harness({ extraFlags: '', bypass: () => on });
     const [a] = await h.sup.spawn(orchestrator('Hello.'));
-    await status(h, a!.id, 'has-question');
+    await status(h, a!.id, 'turn-ended');
     void h.mcp.requestPermission(a!.id, 'AskUserQuestion', question, 'tu-q');
     const bash = h.mcp.requestPermission(a!.id, 'Bash', { command: 'npm test' }, 'tu-b');
     void h.mcp.requestPermission(a!.id, 'Write', { file_path: '/repo/.mcp.json', content: '{}' }, 'tu-w');
@@ -1435,14 +1470,14 @@ describe('model and effort changes, artifact agents', () => {
   it('setModel: the summary follows at once; an idle process restarts and the next message resumes on the new model', async () => {
     const h = await harness({ extraFlags: '--fake-scenario basic' });
     const [a] = await h.sup.spawn(spec());
-    await status(h, a!.id, 'has-question');
+    await status(h, a!.id, 'turn-ended');
     expect(h.get(a!.id).model).toBe('claude-sonnet-5-5');
     const exits = () => h.events.filter((e) => e.agentId === a!.id && e.type === 'exit').length;
     await h.sup.setModel(a!.id, 'opus', 'high');
     expect(h.get(a!.id)).toMatchObject({ model: 'opus', effort: 'high' });
     expect(h.sup.spec(a!.id)!.strategy.lead).toEqual({ model: 'opus', effort: 'high' });
     await waitFor(() => exits() === 1, 10_000, 'idle process ended');
-    expect(h.get(a!.id).status).toBe('has-question');
+    expect(h.get(a!.id).status).toBe('turn-ended');
     h.sup.send(a!.id, { kind: 'text', text: 'continue' });
     await waitFor(() => h.get(a!.id).lastMessage?.startsWith('Resumed session'), 10_000, 'resumed');
     expect(h.get(a!.id).model).toBe('claude-opus-5-5');
@@ -1678,7 +1713,7 @@ describe('artifact agents take no Max running slot (ADR 0017 §1)', () => {
     expect(h.get(waiting!.id).status).toBe('queued');
     // The builder's slot is what frees it.
     await h.sup.answerPermission(builder.id, { requestId: prompt.pendingPermission!.requestId, behavior: 'allow', always: false });
-    await status(h, waiting!.id, 'has-question', 20_000);
+    await status(h, waiting!.id, 'turn-ended', 20_000);
   }, 30_000);
 
   it('a rate-limited artifact agent stops as rate-limited and is not retried, as before', async () => {

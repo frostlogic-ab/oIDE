@@ -54,7 +54,7 @@ describe('artifact retrieval (main services, fake-claude)', () => {
     // The fake ends its turn without finishing: an idle agent keeps the retrieval running.
     const idle = await waitFor(async () => {
       const s = await agentOf(h, agentId);
-      return s && s.status === 'has-question' && s;
+      return s && s.status === 'turn-ended' && s;
     }, 'agent idle');
     expect((await h.call('artifacts.get', { id: art.id })).meta.retrieval?.status).toBe('retrieving');
     // Its preview is a 404 until files arrive.
