@@ -144,7 +144,7 @@ client sends an extension its list only when it differs from the one it was last
 a project where it is off is silent. Lists are read and sent in order per process.
 
 `onFilesChanged`: `GitService.onCheckoutChange` passes the absolute paths `@parcel/watcher` reported (null
-when it lost events), and `ExtensionsService.checkoutChanged` keeps only the main checkout of a trusted
+when it lost events, and again once [it watches again](git-worktrees.md)), and `ExtensionsService.checkoutChanged` keeps only the main checkout of a trusted
 project (SEC-03, checked again when the batch goes out), makes them relative with `/`, drops paths of
 other projects, agents' worktrees or oIDE's user data nested in that folder, and sends one batch per 500 ms
 (`FILES_BATCH_MS`), `paths: null` over 1,000 (`MAX_CHANGED_PATHS`). `canSeeProject` decides per extension.
