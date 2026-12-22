@@ -110,7 +110,7 @@ export default defineExtension({
 
 | Event | When |
 | --- | --- |
-| `onStartup` | When oIDE starts |
+| `onStartup` | When oIDE starts, and when the extension is turned on while it runs |
 | `onAgentSpawn` | Before the first agent starts in a project where the extension is enabled |
 | `onCommand:<id>` | The first time the command runs (implied for every contributed command) |
 
@@ -121,6 +121,8 @@ export default defineExtension({
 | `ctx.commands.register(id, fn)` | Handle a command; the return value goes back to the caller |
 | `ctx.settings.get(key)` / `set(key, value)` | Your own settings; `secret` ones live in the OS keychain |
 | `ctx.agents.list()` / `onEvent(fn)` / `postMessage(agentId, text)` | Agents in projects where you are enabled |
+| `ctx.projects.list()` / `onChange(fn)` / `onFilesChanged(fn)` | Projects where you are enabled, and changed files of the trusted ones (1.1.0) |
+| `ctx.extension.storagePath` | A writable folder for your own files (1.1.0) |
 | `ctx.panels.open(id)` / `postMessage(id, data)` / `onMessage(id, fn)` | Your panels (sandboxed iframes) |
 | `ctx.menus.setProjectState(projectId, state)` | Which of your project menu items show (`menus[].when`, since `1.1.0`) |
 | `ctx.artifacts.read(id)` | Read a local artifact |
