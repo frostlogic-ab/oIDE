@@ -2,7 +2,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ExtensionManifest, InstalledExtension, type ExtensionStatus } from '@oide/protocol';
-import { useExtensions } from '../../../extensions/store';
+import { connectExtensions, useExtensions } from '../../../extensions/store';
 import { statusKey, useExtensionStatuses } from '../../../extensions/statuses';
 import { useProjects } from '../../../stores/projects';
 import { useUi } from '../../../stores/ui';
@@ -171,6 +171,60 @@ describe('Projects sidebar right-click menu', () => {
     expect(invoke).toHaveBeenCalledWith('extensions.runProjectCommand', { commandId: 'spanner.setup', projectId: 'oide' });
     await waitFor(() => expect(useUi.getState().toasts.some((t) => t.message === 'Spanner is set up' && t.action?.label === 'Open')).toBe(true));
     useExtensions.setState({ installed: [] });
+  });
+
+  it('shows the extension items for the project\'s state, and changes with a state event without a reload', async () => {
+    const { bridge, real } = await setupMockApp();
+    const manifest = ExtensionManifest.parse({
+      name: '@acme/spanner',
+      version: '1.0.0',
+      oide: {
+        engine: '^1.1.0',
+        displayName: 'Spanner',
+        contributes: {
+          commands: [
+            { id: 'spanner.setup', title: 'Set up spanner' },
+            { id: 'spanner.sync', title: 'Sync spanner' },
+            { id: 'spanner.remove', title: 'Remove spanner' },
+          ],
+          menus: [
+            { command: 'spanner.setup', context: 'project', when: ['none'] },
+            { command: 'spanner.sync', context: 'project', when: ['ready'] },
+            { command: 'spanner.remove', context: 'project', when: ['ready'], danger: true },
+          ],
+        },
+      },
+    });
+    const spanner = InstalledExtension.parse({ id: 'spanner', name: '@acme/spanner', version: '1.0.0', displayName: 'Spanner', source: 'folder', path: '/x', enabledGlobally: true, manifest });
+    // billing-api was set up in an earlier run: main has its state before any host code starts.
+    vi.mocked(bridge.invoke).mockImplementation(((cmd: string, input: unknown) =>
+      cmd === 'extensions.installed'
+        ? Promise.resolve([spanner])
+        : cmd === 'extensions.projectStates'
+          ? Promise.resolve([{ extension: '@acme/spanner', projectId: 'billing-api', state: 'ready' }])
+          : real(cmd as never, input as never)) as never);
+    const disconnect = connectExtensions();
+    try {
+      render(<ProjectSidebar />);
+      await waitFor(() => expect(useExtensions.getState().projectStates['billing-api']).toEqual({ '@acme/spanner': 'ready' }));
+      const items = async (project: string) => {
+        const labels = within(await openMenu(project)).getAllByRole('menuitem').map((b) => b.textContent ?? '');
+        fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' });
+        return labels.filter((l) => l.includes('spanner'));
+      };
+      expect(await items('oide')).toEqual(['Set up spanner']);
+      expect(await items('billing-api')).toEqual(['Sync spanner', 'Remove spanner']);
+
+      act(() => bridge.emit('extensions.projectStateChanged', { extension: '@acme/spanner', projectId: 'oide', state: 'ready' }));
+      expect(await items('oide')).toEqual(['Sync spanner', 'Remove spanner']);
+      const menu = await openMenu('oide');
+      const look = (name: string) => item(menu, name).className;
+      expect(look('Remove spanner')).toBe(look('Remove & delete folder…'));
+      expect(look('Sync spanner')).toBe(look('Copy path'));
+    } finally {
+      disconnect();
+      useExtensions.setState({ installed: [], projectStates: {} });
+    }
   });
 
   it('New agent opens Spawn on the project', async () => {

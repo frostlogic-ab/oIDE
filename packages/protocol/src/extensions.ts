@@ -14,6 +14,19 @@ export const ManifestMcpServer = z.object({
   tools: z.record(z.string(), z.object({ risk: ToolRisk, description: z.string().optional() })).default({}),
 });
 
+/**
+ * What a project is to an extension ("ready", "index-failed"), named by the extension itself. Its project menu items
+ * can depend on it (`contributes.menus[].when`); its host code sets it (`ctx.menus.setProjectState`).
+ */
+export const ProjectStateName = z
+  .string()
+  .max(40, 'a state name has at most 40 characters')
+  .regex(/^[a-z][a-z0-9]*(-[a-z0-9]+)*$/, 'a state name is lower-case letters, digits and single dashes, and starts with a letter (for example "ready")');
+export type ProjectStateName = z.infer<typeof ProjectStateName>;
+
+/** The state of a project its extension has not set one for. */
+export const NO_PROJECT_STATE = 'none';
+
 export const ExtensionManifest = z.object({
   name: z.string().regex(/^(@[a-z0-9-~][a-z0-9-._~]*\/)?[a-z0-9-~][a-z0-9-._~]*$/),
   version: z.string(),
@@ -55,7 +68,18 @@ export const ExtensionManifest = z.object({
           .default([]),
         deployTargets: z.array(z.object({ id: z.string(), title: z.string() })).default([]),
         /** Commands (ids from `commands`) shown in a context menu; `project`: the Projects sidebar's right-click menu. */
-        menus: z.array(z.object({ command: z.string(), context: z.enum(['project']) })).default([]),
+        menus: z
+          .array(
+            z.object({
+              command: z.string(),
+              context: z.enum(['project']),
+              /** Show the item only for projects in one of these states; without it, always. A project with no state yet is `none`. */
+              when: z.array(ProjectStateName).min(1, 'name at least one state, or leave "when" out to always show the item').optional(),
+              /** Shown in the menu's danger style: the command removes or deletes something. */
+              danger: z.boolean().optional(),
+            }),
+          )
+          .default([]),
       })
       .default({ panels: [], commands: [], settings: {}, themes: [], techniques: [], artifactTypes: [], languages: [], deployTargets: [], menus: [] }),
     capabilities: z
@@ -142,6 +166,15 @@ export const InstalledExtension = z.object({
   manifest: ExtensionManifest,
 });
 export type InstalledExtension = z.infer<typeof InstalledExtension>;
+
+/** The state an extension gave a project (`ctx.menus.setProjectState`); `none` is the same as no state. */
+export const ExtensionProjectState = z.object({
+  /** The extension's name. */
+  extension: z.string(),
+  projectId: Id,
+  state: ProjectStateName,
+});
+export type ExtensionProjectState = z.infer<typeof ExtensionProjectState>;
 
 /** A value of an extension setting (`contributes.settings`). */
 export const ExtensionSettingValue = z.union([z.string(), z.number(), z.boolean(), z.null()]);

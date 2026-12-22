@@ -11,8 +11,21 @@ export async function activate(ctx) {
       setTimeout(() => process.exit(7), 10);
       return 'bye';
     }),
+    ctx.commands.register('sample.state', async (state) => {
+      await ctx.menus.setProjectState('p1', state);
+      return 'set';
+    }),
     ctx.commands.register('sample.lazy', async () => {
       await ctx.panels.open('sample.panel', { agentId: 'a1' });
+      return 'opened';
+    }),
+    ctx.commands.register('sample.confirm', async (options, then) => {
+      const ok = await ctx.ui.confirm(options);
+      if (then === 'hang') await new Promise(() => undefined);
+      return { ok };
+    }),
+    ctx.commands.register('sample.open', async (url) => {
+      await ctx.ui.openExternal(url);
       return 'opened';
     }),
     ctx.commands.register('sample.status', async (projectId) => {

@@ -167,6 +167,7 @@ describe('createHostServices', () => {
     const secrets = memorySecrets();
     const plain = new Map<string, unknown>();
     const svc = createHostServices({
+      setProjectState: () => undefined,
       extension: (n) => reg.getByName(n),
       isEnabledFor: (e, p) => reg.isEnabledFor(e, p),
       settings: { get: (k) => plain.get(k), set: (k, v) => void plain.set(k, v) },
@@ -179,6 +180,8 @@ describe('createHostServices', () => {
       openPanel: () => undefined,
       postPanelMessage: () => undefined,
       readArtifact: (id) => ({ id, title: '', kind: 'doc', content: '', ...(id === 'global' ? {} : { projectId: id }) }),
+      confirm: () => false,
+      openExternal: () => undefined,
       setStatus: () => undefined,
       clearStatus: () => undefined,
       log: () => undefined,

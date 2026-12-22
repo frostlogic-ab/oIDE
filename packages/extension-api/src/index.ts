@@ -92,6 +92,19 @@ export interface PanelsApi {
   onMessage(panelId: string, listener: (data: unknown) => void): Disposable;
 }
 
+/** Since API 1.1.0. */
+export interface MenusApi {
+  /**
+   * Say what state a project is in, so `oide.contributes.menus` entries with `when` show the right items. You name the
+   * states: lower-case letters, digits and single dashes, at most 40 characters. `none` is a project with no state yet;
+   * setting it clears the state. oIDE keeps the last state across restarts. Rejects when the extension is off for the project.
+   *
+   * It only decides what the menu shows. The state can change between opening the menu and clicking, so a command
+   * handler still checks for itself.
+   */
+  setProjectState(projectId: string, state: string): Promise<void>;
+}
+
 export interface ArtifactContent {
   id: string;
   title: string;
@@ -102,6 +115,31 @@ export interface ArtifactContent {
 
 export interface ArtifactsApi {
   read(id: string): Promise<ArtifactContent>;
+}
+
+export interface ConfirmOptions {
+  /** Window title, at most 80 characters. macOS does not show it, so put the whole question in `message`. */
+  title: string;
+  /** The question, one line of at most 300 characters. oIDE puts the extension's name before it. */
+  message: string;
+  /** More text under the question, at most 2000 characters and 20 lines. */
+  detail?: string;
+  /** The button that says yes, at most 30 characters (for example `Install`). The other button is always Cancel. */
+  confirmLabel: string;
+  /** Show a warning icon instead of a question mark. */
+  danger?: boolean;
+}
+
+/** Since API 1.1.0. */
+export interface UiApi {
+  /**
+   * Ask the person a yes or no question in a native dialog. True only when they pressed `confirmLabel`;
+   * false when they cancelled or no dialog can be shown. One dialog per extension is open at a time: the next
+   * question waits. A command's 15 s timeout pauses meanwhile. Rejects when a field is missing or too long.
+   */
+  confirm(options: ConfirmOptions): Promise<boolean>;
+  /** Open an `https:` page in the system browser, for example a licence or a download page. Rejects any other URL. */
+  openExternal(url: string): Promise<void>;
 }
 
 export interface StatusAction {
@@ -160,7 +198,9 @@ export interface ExtensionContext {
   readonly settings: SettingsApi;
   readonly agents: AgentsApi;
   readonly panels: PanelsApi;
+  readonly menus: MenusApi;
   readonly artifacts: ArtifactsApi;
+  readonly ui: UiApi;
   readonly status: StatusApi;
   readonly log: Logger;
   /** Disposed by oIDE when the extension deactivates. */

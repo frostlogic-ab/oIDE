@@ -22,7 +22,10 @@ export type HostRequestMethod =
   | 'agents.subscribe'
   | 'panels.open'
   | 'panels.postMessage'
+  | 'menus.setProjectState'
   | 'artifacts.read'
+  | 'ui.confirm'
+  | 'ui.openExternal'
   | 'status.set'
   | 'status.clear';
 

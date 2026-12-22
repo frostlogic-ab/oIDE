@@ -1748,6 +1748,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     },
     gateHolds: (id) => agents.verification?.holdsReadyNotice(id) ?? false,
     projectName: (id) => store.projects.get(id)?.name,
+    autopilot: () => late.autopilot?.switches(),
     track: (props) => void ctx.telemetry?.service.track('orchestrator_notice', { events: countBucket(props.events), needs_you: props.needs_you, delivery: props.delivery }),
   });
   agents.supervisor.on('summary', (s) => (s.kind === 'orchestrator' ? orchestratorHeard.orchestratorChanged() : orchestratorHeard.observe(s)));
@@ -2740,6 +2741,8 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     await lsp.recheck();
     await git.unwatchProject(p.id);
   });
+  // After the agents are gone, so host code that reacts to them cannot leave a state behind.
+  projects.onRemoved((p) => extensions.projectRemoved(p.id));
 
   // ---------------------------------------------------------------- startup
   // Each await here holds up the first window: marked for the `startup phases` log line (reliability.md).
