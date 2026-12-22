@@ -1,0 +1,19 @@
+spannercg: 0.1.19 (npm @google-cloud/spannercg)
+node: v24.11.1
+os: Windows 11 Enterprise 10.0.26300 x64
+date: 2026-12-22
+cwd: <work>\repos\sync-lab
+env set for this run: {"SPANNERCG_REGISTRY_REPO_ID":"sync-lab"}
+stdin: not a terminal
+$ spannercg index
+exit code: 1
+
+--- stdout
+[i] Backend: omni @ localhost:15902 · repo "sync-lab"   (machine config from setup)
+[i] Corpus: no excludes configured
+
+--- stderr
+[ERR] Failed to index: Could not rebuild the index — the database file is in use (EPERM, Permission denied: \\?\<work>\repos\sync-lab\.spannercg\spannercg.db '\\?\<work>\repos\sync-lab\.spannercg\spannercg.db'). Stop any running SpannerCG MCP server/daemon for this project and retry, or remove the <work>\repos\sync-lab\.spannercg directory and run "spannercg index".
+
+--- files written (+ new, ~ changed, - removed)
+(none)

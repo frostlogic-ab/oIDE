@@ -1,0 +1,11 @@
+spannercg: 0.1.19 (npm @google-cloud/spannercg)
+node: v24.11.1
+os: Windows 11 Enterprise 10.0.26300 x64
+date: 2026-12-22
+$ docker image inspect us-docker.pkg.dev/spanner-omni/images/spanner-omni:2026.r4-lts.1 --format digest={{index .RepoDigests 0}} arch={{.Architecture}} size-on-disk={{.Size}} entrypoint={{json .Config.Entrypoint}} volumes={{json .Config.Volumes}} healthcheck={{json .Config.Healthcheck}}
+exit code: 0
+
+--- stdout
+digest=us-docker.pkg.dev/spanner-omni/images/spanner-omni@sha256:22ece4b77a8de04b47d9506b9c09e675d909a184e1cf98a20cc41bf2259aef48 arch=amd64 size-on-disk=1164251284 entrypoint=["/bin/tini","--","/google/spanner/bin/spanner"] volumes={"/spanner":{}} healthcheck=null
+
+--- stderr

@@ -1,0 +1,38 @@
+spannercg: 0.1.19 (npm @google-cloud/spannercg)
+node: v24.11.1
+os: Windows 11 Enterprise 10.0.26300 x64
+date: 2026-12-22
+note: no config.json on this machine and setup never ran; the connection comes from the environment only
+cwd: <work>\repos\envonly
+env set for this run: {"SPANNERCG_SPANNER_BACKEND":"omni","SPANNERCG_SPANNER_ENDPOINT":"localhost:15907","SPANNERCG_NO_UPDATE_CHECK":"1","SPANNERCG_REGISTRY_REPO_ID":"envonly"}
+stdin: not a terminal
+$ spannercg index
+exit code: 0
+
+--- stdout
+[i] Backend: omni @ localhost:15907 · repo "envonly"   (machine config from setup)
+[i] Corpus: no excludes configured
+[i] Initialized .spannercg/ in <work>\repos\envonly
+T  Building codebase knowledge
+|
+Scanning files...
+Parsing code... 4/4
+Connecting symbol references... 19/19
+Linking indirect calls... 40/40
+|
+*  Indexed 4 files
+|
+•  17 symbols, 29 relationships in <time>
+|
+*  Remote codebase knowledge: updated 4 files (0 unchanged) in <time>
+|
+*  Symbol catalog: recorded 4 files (0 unchanged) in <time>
+|
+—  Done
+
+
+--- stderr
+
+--- files written (+ new, ~ changed, - removed)
++ <work>\repos\envonly\.spannercg\.gitignore (229 bytes 3b53f6ca)
++ <work>\repos\envonly\.spannercg\spannercg.db (180224 bytes 259ceefb)

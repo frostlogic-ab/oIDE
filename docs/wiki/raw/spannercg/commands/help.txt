@@ -1,0 +1,100 @@
+spannercg: 0.1.19 (npm @google-cloud/spannercg)
+node: v24.11.1
+os: Windows 11 Enterprise 10.0.26300 x64
+date: 2026-12-22
+cwd: <work>\empty
+env set for this run: {}
+stdin: not a terminal
+$ spannercg --help
+exit code: 0
+
+--- stdout
+Usage: spannercg [options] [command]
+
+Code intelligence and knowledge graph for any codebase, served from Google Cloud
+Spanner
+
+Options:
+  -V, --version                        output the version number
+  --color                              force ANSI colors even when stdout is not
+                                       a TTY
+  --no-color                           disable ANSI colors (NO_COLOR env is also
+                                       honored)
+  -h, --help                           display help for command
+
+Setup & installation:
+  connect [options]                    Connect this machine to your team’s
+                                       shared instance (read-only) and wire up
+                                       your agents
+  setup [options]                      Guided setup of the codebase-knowledge
+                                       backend (Google Cloud Spanner or local
+                                       Spanner Omni)
+  install [options]                    Install spannercg MCP server into one or
+                                       more agents (Claude Code, Cursor, Codex
+                                       CLI, opencode, Hermes Agent)
+  uninstall [options]                  Remove spannercg from your agents (Claude
+                                       Code, Cursor, Codex CLI, opencode, Hermes
+                                       Agent)
+  upgrade [options] [version]          Update SpannerCG to the latest release
+                                       (or a specific version)
+  version                              Print the installed SpannerCG version
+                                       (also: -v, --version)
+
+Index & manage repos:
+  uninit [options] [path]              Remove SpannerCG from a project (deletes
+                                       .spannercg/ directory)
+  census [options] [path]              Analyze a repo before indexing:
+                                       languages, test fixtures to exclude, SCIP
+                                       advice
+  drop-repo [options] <repoId> [path]  Delete a repo's remote codebase
+                                       knowledge: its registry records and its
+                                       graph database (the local repoId and
+                                       corpus settings are kept)
+  index [options] [path]               Build a repo's codebase knowledge and
+                                       publish it — first-time onboarding and
+                                       rebuilds (bootstraps and binds
+                                       automatically; use `sync` for updates)
+  sync [options] [path]                Sync changes since last index
+  status [options] [path]              Show the shared instance: every indexed
+                                       repo and its stats
+  repos [options]                      List the repos indexed on the shared
+                                       instance, with how recently each was
+                                       built
+  unlock [path]                        Remove a stale lock file that is blocking
+                                       indexing
+
+Explore code knowledge:
+  query [options] <search>             Search for symbols in the codebase
+  explore [options] <query...>         Explore an area: relevant symbols' source
+                                       + call paths in one shot (same output as
+                                       the spannercg_explore MCP tool)
+  node [options] [name]                One symbol's source + caller/callee
+                                       trail, or read a file with line numbers +
+                                       dependents (same output as the
+                                       spannercg_node MCP tool)
+  files [options]                      Show project file structure from the
+                                       index
+  callers [options] <symbol>           Find all functions/methods that call a
+                                       specific symbol
+  callees [options] <symbol>           Find all functions/methods that a
+                                       specific symbol calls
+  impact [options] <symbol>            What breaks if you change <symbol>: walks
+                                       INBOUND dependencies (callers,
+                                       references, implementers) outward from
+                                       it. Bounded, not the full transitive
+                                       closure — see --depth.
+  affected [options] [files...]        Find test files affected by changed
+                                       source files
+
+Commands:
+  help [command]                       display help for command
+
+Utilities:
+  daemon|daemons                       Manage running SpannerCG background
+                                       daemons — pick one and press enter to
+                                       stop it
+
+--- stderr
+
+--- files written (+ new, ~ changed, - removed)
+(none)

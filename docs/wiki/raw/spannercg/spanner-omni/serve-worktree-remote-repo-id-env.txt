@@ -1,0 +1,44 @@
+spannercg: 0.1.19 (npm @google-cloud/spannercg)
+node: v24.11.1
+os: Windows 11 Enterprise 10.0.26300 x64
+date: 2026-12-22
+cwd: <work>\worktrees\with-remote-feature
+env set for this run: {"SPANNERCG_REGISTRY_REPO_ID":"acme/payments"}
+client sends rootUri: no
+client offers roots: no
+$ spannercg serve --mcp
+exit code after the client closed stdin: 0
+
+--- messages
+client -> {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"recorder","version":"1"}}}
+server -> {"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2024-11-05","capabilities":{"tools":{}},"serverInfo":{"name":"spannercg","version":"0.1.19"},"instructions":"# SpannerCG — available (per-project and cross-repo)\n\nSpannerCG serves a pre-computed code graph: one `spannercg_explore` call returns verbatim, line-numbered source PLUS call paths and blast-radius dependents — replacing a grep + Read loop in one round-trip.\n\nThis server started outside an indexed root (no `spannercg.json` or `.spannercg/` here), so there is no default local project — but tools work per project and across your shared instance:\n\n- **Another local project or monorepo package** with `spannercg.json` or `.spannercg/`: pass its path as `projectPath` to `spannercg_explore`.\n- **Repositories served on your shared instance**: call `spannercg_list_repos`, or pass `repo` to `spannerc … [recorder: cut, 847 characters]"}}
+client -> {"jsonrpc":"2.0","method":"notifications/initialized"}
+client -> {"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}
+server -> {"id":2,"result":{"tools":[{"name":"spannercg_explore","inputSchema":{"properties":["query","maxFiles","projectPath","repo"],"required":["query"]}},{"name":"spannercg_list_repos","inputSchema":{"properties":[]}}]}} [recorder: descriptions left out]
+client -> {"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"spannercg_explore","arguments":{"query":"chargeCard refundCard"}}}
+server -> {"id":3,"result":{"isError":absent,"content":[text below]}}
+<<<
+No SpannerCG project is loaded for this session.
+Searched for a .spannercg/ directory starting from: <work>\worktrees\with-remote-feature
+Either the server root has no index of its own (e.g. a monorepo where only sub-projects are indexed), or the MCP client launched the server outside your project without reporting the workspace root. Either way, target the project explicitly:
+  • Pass projectPath to the tool call, e.g. projectPath: "/absolute/path/to/your/project" (any project that has a .spannercg/ — including a sub-project of a monorepo)
+  • Or add --path to the server's MCP config args: ["serve", "--mcp", "--path", "/absolute/path/to/your/project"]
+If a project simply has no index, use your built-in tools (Read/Grep/Glob) for THAT project (the user can run 'spannercg index' there to enable it) — you can still query other indexed projects by projectPath in the same session.
+>>>
+
+--- stderr
+
+--- files written (+ new, ~ changed, - removed)
+(none)
+--- <home>\.spannercg\run\161a0408612e859e\daemon.log (after the client left)
+[<time>] [SpannerCG daemon] Listening on \\.\pipe\spannercg-161a0408612e859e (pid 27700, v0.1.19). Idle timeout 300000ms.
+[<time>] [SpannerCG MCP] File watcher active — graph will auto-sync on changes
+[<time>] [SpannerCG MCP] Query pool: up to 16 worker thread(s) for concurrent reads.
+
+--- <home>\.spannercg\run\161a0408612e859e\daemon.pid (after the client left)
+{
+  "pid": 27700,
+  "version": "0.1.19",
+  "socketPath": "\\\\.\\pipe\\spannercg-161a0408612e859e",
+  "startedAt": <time>
+}
