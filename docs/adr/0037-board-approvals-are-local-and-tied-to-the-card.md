@@ -99,3 +99,29 @@ board's triage agent (started by main only, `AgentSpec.boardTriage`) may edit th
 properties of the approved cards in its round without voiding their approval: main runs its batches through
 `BoardApprovals.afterTriage` with the round's card ids, and the record takes the new hash. Every other agent's or
 pull's edit still voids it. The record gains `triage { at, verdict?, note?, approvedVersion }`, written by main only.
+
+## Amendment (2026-12-22): the orchestrator approves cards for the person
+
+**Context.** The decision above says no MCP tool writes an approval. The orchestrator
+([ADR 0059](0059-an-orchestrator-agent-the-person-talks-to.md)) acts for the person, yet it could not approve a card
+when asked: `board_update` approves nothing, and the person's own commands need `seen`, a hash `board_read` never
+gives it. A person who said "approve the login card" got a card in the queue that Autopilot never starts.
+
+**Decision.** One MCP tool may lead to an approval: `cards_approve`, offered to and accepted from the orchestrator
+only. `board_update` still approves nothing for any agent, the orchestrator included, so a move never becomes an
+approval by accident.
+
+- **For the person**: refused in a turn the person's words did not start (a turn woken by one of oIDE's notices or a
+  subagent's report), also with Bypass all permissions on ([ADR 0063](0063-the-orchestrator-can-skip-its-approvals-when-the.md)).
+- **On content it read**: it names the board `version` it read. Main compares each card's `cardContentHash` at that
+  version with the card now, before the countdown and again after it. One card that changed, was deleted or is unknown,
+  or a version no longer kept, and nothing is approved.
+- **After the countdown**: one countdown per call names the cards; the person can cancel it. Bypass all permissions
+  skips it, as for every other countdown.
+- **No second writer**: main sends `artifacts.boardApply` (`move_card` with `seen`) and `artifacts.boardApprove` through
+  the window's router, so the checks under the board's lock are the ones above.
+
+**Consequences.** What the orchestrator read is not proof of what the person saw: the person trusts it to tell them
+what a card says, and the pill shows titles only. With Bypass on, a card is approved with no countdown when the
+person's turn asks for it. The rule about the person's turn covers this tool only: `oide_invoke` with
+`artifacts.boardApply` can still add a new card into the queue in any turn, behind its countdown (none with Bypass on).

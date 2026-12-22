@@ -469,6 +469,12 @@ everything in `board.json` is untrusted text).
   hash the screen sent) and `artifacts.boardApprove` (under the board's lock, in the queue only,
   `seen` required, `conflict` when the card differs). `board_update` never approves. Spending one
   checks it is still valid under the lock.
+- One MCP tool reaches those two commands: `cards_approve` (ADR 0037 amendment 2026-12-22,
+  [orchestrator](orchestrator.md#approving-cards-cards_approve)), for the orchestrator only and checked again on the call.
+  Main refuses it in a turn the person's words did not start, so an agent's notice cannot steer it into approving, also
+  with Bypass all permissions on; it approves only cards that hash as they did at the version the orchestrator read,
+  before and after a countdown that names them.
+  Risk accepted: the pill shows titles, not descriptions, and in the person's own turn Bypass skips the countdown.
 - Accepted risk (ADR 0037): roles are in the file, so an agent can move the queue through git; no
   approval survives that, and a new one still needs the user.
 - An approval ends when the card leaves the queue column, whoever moved it, even within one batch;
@@ -478,7 +484,8 @@ everything in `board.json` is untrusted text).
   `applyBoardOps` for any author but `user`, by main's `mcpArtifacts.updateBoard` and by the MCP
   server; a board an agent creates gets no roles.
 - Tests: `test/security/board-approval.test.ts` (every forgery path),
-  `packages/store/test/board-approvals.test.ts`.
+  `packages/store/test/board-approvals.test.ts`, `orchestrator-card-approvals.test.ts` (`cards_approve`),
+  `test/security/autopilot.test.ts` (the orchestrator's `board_update` approves nothing).
 
 ## Autopilot
 

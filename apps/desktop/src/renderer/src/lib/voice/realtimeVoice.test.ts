@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { floatToPcm16, type RealtimeVoiceEvent } from '@oide/protocol';
 import { pcmToSamples, RealtimeVoicePlayer, type PlayerAudio } from './realtimeVoice';
 
@@ -43,17 +43,21 @@ function setup() {
   let listener: ((e: RealtimeVoiceEvent) => void) | undefined;
   const toast = vi.fn();
   const speaking = vi.fn();
+  const level = vi.fn<(level: number) => void>();
   const player = new RealtimeVoicePlayer({
     bridge: { on: ((event: string, cb: (e: RealtimeVoiceEvent) => void) => ((listener = event === 'realtime.event' ? cb : listener), () => (listener = undefined))) as never },
     audio: () => audio,
     toast,
     speaking,
+    level,
   });
   const off = player.connect();
-  return { emit: (e: RealtimeVoiceEvent) => listener!(e), sources, toast, speaking, off };
+  return { emit: (e: RealtimeVoiceEvent) => listener!(e), audio: audio as { currentTime: number }, sources, toast, speaking, level, off };
 }
 
 describe('RealtimeVoicePlayer', () => {
+  afterEach(() => void vi.useRealTimers());
+
   it('decodes 16-bit PCM', () => {
     expect(Array.from(pcmToSamples(b64(3)))).toEqual([0.25, 0.25, 0.25].map((x) => Math.round(x * 0x7fff) / 0x8000));
   });
@@ -74,5 +78,37 @@ describe('RealtimeVoicePlayer', () => {
     const h = setup();
     h.emit({ kind: 'fallback', provider: 'gemini-live', reason: 'refused' });
     expect(h.toast).toHaveBeenCalledWith('Using local voice: Gemini Live refused your API key.');
+  });
+
+  it('reports how loud the voice is while it plays, then 0 with no timer left, at the end and on a stop', () => {
+    vi.useFakeTimers();
+    const h = setup();
+    const run = (ms: number) => {
+      h.level.mockClear();
+      for (let t = 0; t < ms; t += 10) {
+        h.audio.currentTime += 0.01;
+        vi.advanceTimersByTime(10);
+      }
+      return h.level.mock.calls.map(([l]) => l);
+    };
+    const chunk = () => h.emit({ kind: 'audio', pcm: b64(4800), rate: 24_000 });
+
+    chunk();
+    chunk();
+    const during = run(400);
+    expect(during).toHaveLength(8);
+    expect(during.every((l) => l > 0 && l <= 1)).toBe(true);
+    h.sources[0]!.onended!();
+    expect(vi.getTimerCount()).toBe(1);
+    h.sources[1]!.onended!();
+    expect(h.level).toHaveBeenLastCalledWith(0);
+    expect(vi.getTimerCount()).toBe(0);
+
+    chunk();
+    expect(run(100).at(-1)).toBeGreaterThan(0);
+    h.emit({ kind: 'audio-stop' });
+    expect(h.level).toHaveBeenLastCalledWith(0);
+    expect(vi.getTimerCount()).toBe(0);
+    expect(run(200)).toEqual([]);
   });
 });

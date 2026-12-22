@@ -2,7 +2,7 @@ import type { CSSProperties } from 'react';
 import { cn } from '@oide/ui';
 import type { OrchestratorLook } from '../../stores/orchestrator';
 
-/** The circle's size at full microphone level, times its size in silence. */
+/** The circle's size at full level (the microphone's or its own voice's), times its size in silence. */
 export const ORB_MAX_SCALE = 1.25;
 
 /** How the rings lie: turning loops, the same twisted tighter, one open circle, or circles inside each other. */
@@ -37,10 +37,19 @@ const RINGS = [
 const FAST = 5;
 const RIPPLE_SECONDS = 1.8;
 
-/** The microphone level (0..1) as the circle's scale, with the gain of the voice pill's meter (VoicePill.tsx). */
+/**
+ * The level (0..1) as the circle's scale: the microphone's with the gain of the voice pill's meter (VoicePill.tsx), its
+ * own voice's as it is (speechLevel.ts already scales it).
+ */
 export function orbScale(look: OrchestratorLook, level: number): number {
-  if (look !== 'listening') return 1;
-  return 1 + (ORB_MAX_SCALE - 1) * Math.min(1, Math.max(0, level * 2.5));
+  if (look !== 'listening' && look !== 'speaking') return 1;
+  const gain = look === 'listening' ? 2.5 : 1;
+  return 1 + (ORB_MAX_SCALE - 1) * Math.min(1, Math.max(0, level * gain));
+}
+
+/** How bright the ripple is while speaking: dim in a pause, full on a loud syllable (its rings never stop, so size alone hides a pause). */
+export function orbGlow(level: number): number {
+  return 0.5 + 0.5 * Math.min(1, Math.max(0, level));
 }
 
 function stillTransform(shape: Shape, still: number): string {
@@ -64,11 +73,12 @@ export function OrchestratorOrb({ look, level = 0, size = 24 }: { look: Orchestr
       aria-hidden="true"
       data-testid="orchestrator-orb"
       data-shape={shape}
-      style={{ width: size, height: size, '--orb-scale': orbScale(look, level) } as CSSProperties}
+      style={{ width: size, height: size, '--orb-scale': orbScale(look, level), '--orb-glow': orbGlow(level) } as CSSProperties}
       className={cn(
         'relative block shrink-0 pointer-events-none',
-        // The level arrives every 100 ms: the transition fills the gap.
-        'motion-safe:scale-[var(--orb-scale)] motion-safe:transition-[scale] motion-safe:duration-150 motion-safe:ease-out',
+        // The level arrives every 100 ms while listening, every 50 ms while speaking: the transition fills the gap.
+        'motion-safe:scale-[var(--orb-scale)] motion-safe:transition-[scale,opacity] motion-safe:ease-out',
+        look === 'speaking' ? 'motion-safe:opacity-[var(--orb-glow)] motion-safe:duration-100' : 'motion-safe:duration-150',
         look === 'off' && 'opacity-45',
       )}
     >

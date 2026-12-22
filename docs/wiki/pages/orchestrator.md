@@ -353,6 +353,8 @@ Freefall pattern; ADR 0059 decision 8). Contract: `packages/protocol/src/orchest
     allowed, always, denied, cancelled, denied-no-ui, gone; `say` from `PROMPT_OUTCOME_LINES`), so it can say "Done" or
     "Cancelled". A cancelled or unseen countdown denies the prompt (`CANCELLED_APPROVAL_MESSAGE`,
     `NO_UI_APPROVAL_MESSAGE`); a prompt answered elsewhere, or a tool call the CLI cancelled, ends it `gone`.
+  - `cards_approve { boardId, cardIds, version, asIs? }`: approve 1 to 20 board cards for the person; see
+    [Approving cards](#approving-cards-cards_approve).
 - **`ConfirmationService`** runs each countdown: it pushes `orchestrator.event` `confirm { id, for, label, seconds }`
   (`label` like "Allow Run npm test for Fix the login"; [voice out](voice-out.md) speaks the same line) and goes ahead when
   `confirmSeconds` run out. The pill's Cancel or Esc (`orchestrator.confirmAnswer { id, action: 'cancel' }`), or a
@@ -390,6 +392,34 @@ Tests: `apps/desktop/src/main/services/orchestrator-approvals.test.ts` (an allow
 Cancel or a spoken "stop" denies; Now at once; no window denies; deny goes straight through; gone; questions),
 `packages/mcp-server/src/prompt-tools.test.ts`, `packages/protocol/src/orchestrator-approvals.test.ts` and
 `ApprovalPill.test.tsx` (ring, Cancel, Now, Esc, the host).
+
+### Approving cards (`cards_approve`)
+
+`board_update` moves a card and approves nothing, and `artifacts.boardApprove` needs a hash `board_read` does not give.
+So "approve the login card" has its own tool ([ADR 0037](../../adr/0037-board-approvals-are-local-and-tied-to-the-card.md)
+amendment 2026-12-22). Main's side is `OrchestratorCardApprovals` (`main/services/orchestrator-card-approvals.ts`):
+
+1. **The person's turn only** (`OrchestratorService.turnFromPerson`): refused in a turn a notice or a subagent's report
+   woke, Bypass or not. The refusal says to ask the person first.
+2. **Only what it read**: `version` is the board version `board_read` returned. Each card's `cardContentHash` at that
+   version (`ArtifactStore.readVersion`) must match the card now. One that changed, was deleted or is unknown, or a
+   version no longer kept, stops the whole call; `readAgain` names the cards. Other cards, comments and properties do not count.
+3. **Which cards**: a board with no queue column is refused. A card in progress, in review or done is `not-approved`,
+   and so is one triage sent back (`needs_person`) without `asIs: true`; with it the card gets the verdict `ready`
+   ([ADR 0057](../../adr/0057-autopilot-triages-approved-cards-before-dispatch.md)). The others in the call go ahead.
+4. **One countdown** for the call: `Approve "Fix login" for work` or `Approve 3 cards for work: "A", "B", "C"`
+   (`cardsConfirmLabel`: long titles are cut so every card is named, and it says when `asIs` overrides triage). [Bypass all permissions](#bypass-all-permissions) skips it. No countdown when nothing is left to approve.
+5. **Then** everything is checked again, and the window's own commands write the approvals: `artifacts.boardApply`
+   (`move_card` with `seen`) for cards outside the queue, `artifacts.boardApprove` for those in it. A card that became
+   approvable while the countdown ran was not on the pill, so it waits for another call.
+6. **Answer** (`CardsApproveAnswer`): `outcome`, each card's `result` (`approved`, `already-approved`, `not-approved` with a
+   `reason`) and `blockedBy` (titles of open blockers), `autopilot` (`on`, `off` for this board, `paused`, `unknown`, from
+   `autopilot.status`) and a line to `say`.
+
+Pre-allowed in every CLI like `prompt_answer`. Telemetry: `orchestrator_cards_approve`.
+
+Tests: `orchestrator-card-approvals.test.ts` (the real store and router), `packages/mcp-server/src/cards-approve.test.ts`,
+`turnFromPerson` in `orchestrator.test.ts`, and `test/security/autopilot.test.ts` (its `board_update` approves nothing).
 
 ## Bypass all permissions
 
@@ -723,7 +753,7 @@ Running counts (`onWall` in `stores/agents.ts`). It is reached only here and in 
   button with no visible text: it holds an animated circle, and its `aria-label` ("Orchestrator, ready") and tooltip name
   the state. Its look (`orchestratorLook`, `stores/orchestrator.ts`), most urgent first: **waiting for confirmation**
   (an amber badge: a `confirm` countdown runs, or its own permission prompt waits), **listening** (the rings open into
-  one circle that grows with the microphone level) and **speaking** (the rings ripple outward) from the voice cards
+  one circle that grows with the microphone level) and **speaking** (the rings ripple outward and follow its voice) from the voice cards
   (`setVoice`), then the turn: **thinking** (the rings twist faster while starting or working), **driving** (a green ring
   around the circle once a `ui.open` arrived during the turn), **paused** (a dashed ring, the circle still: drive mode,
   the person took the window), **idle** (the rings turn slowly, with a gentle breath), **off** (dim and still) and
@@ -732,7 +762,11 @@ Running counts (`onWall` in `stores/agents.ts`). It is reached only here and in 
   `var(--color-accent)`, each turning in 3D at its own speed. It is on every screen all day, so it moves only by CSS
   keyframes on `transform` and `opacity` (`--animate-orch-*` in `packages/ui/src/tokens.css`): no frame loop, no canvas.
   Listening scales the drawing, never the button, by the level with the voice pill's gain (`level * 2.5`, at most
-  1.25x). Everything that moves is `motion-safe`; with reduced motion listening (one circle), thinking (narrow loops) and
+  1.25x). Speaking scales it the same way by the loudness of its own voice (0..1, `lib/voice/speechLevel.ts`, reported
+  about every 50 ms by the [local](voice-out.md) or [cloud](realtime-voice.md) player) and dims it in pauses
+  (`orbGlow`), because the ripple itself never stops. The voice hosts pass that level on only while the look is already
+  speaking, so it never replaces listening. The level stays in the window: no IPC, nothing stored, no telemetry.
+  Everything that moves is `motion-safe`; with reduced motion listening (one circle), thinking (narrow loops) and
   speaking (circles inside each other) keep different still shapes.
 - **The tooltip** names the active plan and step ([Plans](#plans)) and the push-to-talk shortcut (Settings `orchestrator.pushToTalk`).
 - **Hold** it (300 ms, `PUSH_TO_TALK_HOLD_MS`) for push-to-talk: `setPushToTalk(down)` calls [voice in](voice-in.md)'s
@@ -762,9 +796,9 @@ Running counts (`onWall` in `stores/agents.ts`). It is reached only here and in 
 - **The countdown pill** is the voice approvals card's `ApprovalPill`: under the button on the right, over the current
   screen, and left of the panel while that is open or pinned (`PILL_RIGHT`).
 
-Tests: `components/frame/OrchestratorButton.test.tsx` (in the header on every screen, each look, click and hold, pin,
+Tests: `components/frame/OrchestratorButton.test.tsx` (in the header on every screen, each look, the voice's level never over listening, click and hold, pin,
 typing when off starts it, action lines link, Stop and Esc twice), `components/orchestrator/OrchestratorOrb.test.tsx`
-(scale by level, what moves in each look, still shapes), `test/orchestrator-keyframes.test.ts`, `components/orchestrator/OrchestratorPanel.test.tsx`
+(scale by level while listening and speaking, what moves in each look, still shapes), `test/orchestrator-keyframes.test.ts`, `components/orchestrator/OrchestratorPanel.test.tsx`
 (waiting words, its own prompts, Bypass on), `lib/boot.test.ts` (the prompt's toast and Open),
 `components/orchestrator/transcript.test.ts`, and
 `screens/Wall/Wall.test.tsx` (the orchestrator is not listed nor counted under Running). Telemetry:

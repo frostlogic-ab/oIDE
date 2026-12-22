@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { AgentProvider } from '../../agent.js';
 import { OrchestratorAgentTool, OrchestratorConfirmationResult, OrchestratorConfirmFor, OrchestratorPresentation, OrchestratorRealtimeProvider, OrchestratorSource, OrchestratorVoiceMode } from '../../orchestrator.js';
+import { CardsApproveTracked } from '../../orchestrator-approvals.js';
 import { CountBucket } from '../buckets.js';
 import { def } from '../define.js';
 import { UiOpenOutcome, UiOpenTargetValue } from '../../ui-open.js';
@@ -52,6 +53,12 @@ export const ORCHESTRATOR_EVENTS = {
     question:
       "How do the orchestrator's approval countdowns end: allowed (the countdown ran out or Now), cancelled by the person, denied because no window or voice session could show them, or skipped because the person turned on Bypass all permissions (never counted as allowed)? For permission prompts or risky commands. Never the prompt, the command or its input.",
     props: z.object({ outcome: OrchestratorConfirmationResult, for: OrchestratorConfirmFor }),
+  }),
+  orchestrator_cards_approve: def({
+    from: 'main',
+    question:
+      'Do people approve board cards by asking the orchestrator, how many at once, and what stops it: a card that changed since it was read, a cancelled or unseen countdown, a card that cannot be approved, or a turn the person did not start? One per cards_approve call that reaches main. Never an id or a title.',
+    props: z.object({ outcome: CardsApproveTracked, cards: CountBucket }),
   }),
   orchestrator_ui_open: def({
     from: 'main',

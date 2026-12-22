@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import { ESC_TWICE_MS, pcm16ToFloat, type OideBridge, type VoiceOutEvent, type VoiceOutModelStatus } from '@oide/protocol';
+import { SpeechLevelReporter } from './speechLevel';
 
 /**
  * Voice out, the window's side (ADR 0061, wiki voice-out.md). Main synthesizes the orchestrator's lines with Kokoro
@@ -99,6 +100,8 @@ export interface VoiceOutDeps {
   busy(): boolean;
   /** The speaking look of the orchestrator button. */
   setSpeaking?(speaking: boolean): void;
+  /** How loud it speaks right now (0..1), about every 50 ms while something plays, and 0 once it ends. */
+  setLevel?(level: number): void;
   now(): number;
 }
 
@@ -115,8 +118,11 @@ export class VoiceOutController {
   /** When the next sentence starts (the context's clock): sentences play back to back. */
   private playhead = 0;
   private lastEsc = 0;
+  private readonly level: SpeechLevelReporter;
 
-  constructor(private readonly d: VoiceOutDeps) {}
+  constructor(private readonly d: VoiceOutDeps) {
+    this.level = new SpeechLevelReporter(() => d.audio.currentTime, d.setLevel?.bind(d));
+  }
 
   handle(e: VoiceOutEvent): void {
     switch (e.kind) {
@@ -168,6 +174,7 @@ export class VoiceOutController {
     this.playing = [];
     this.playhead = 0;
     for (const p of was) p.handle.stop();
+    this.level.stop();
     if (was.length) this.setSpeaking(false);
   }
 
@@ -198,6 +205,7 @@ export class VoiceOutController {
     this.playhead = at + started.duration;
     this.playing.push(entry);
     if (this.playing.length === 1) this.setSpeaking(true);
+    this.level.add(samples, sampleRate, at);
   }
 
   /** No more audio for this line: its last queued sentence reports it, or this does when none is left. */
@@ -219,6 +227,7 @@ export class VoiceOutController {
     if (entry.last) this.reportPlayed(entry.id);
     if (!this.playing.length) {
       this.playhead = 0;
+      this.level.stop();
       this.setSpeaking(false);
     }
   }
