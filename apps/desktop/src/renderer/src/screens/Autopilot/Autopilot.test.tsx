@@ -169,6 +169,9 @@ describe('Autopilot screen, past runs and live agents', () => {
     render(<AutopilotScreen />);
     await waitFor(() => expect(nodeButton('Build').textContent).toContain('3 runs · median 40m'));
     expect(invoke).toHaveBeenCalledWith('autopilot.runs', { range: '7d', startedBy: 'autopilot' });
+    // Dispatch adds the 90th percentile; the other stages do not.
+    expect(nodeButton('Dispatch').querySelector('[data-stat]')?.textContent).toBe('3 runs · median 5m · 90th 9m');
+    expect(nodeButton('Build').querySelector('[data-stat]')?.textContent).toBe('3 runs · median 40m');
     // Milestones show only their count.
     expect(nodeButton('Shipped').textContent).toContain('2 runs');
     expect(nodeButton('Shipped').textContent).not.toContain('median');
