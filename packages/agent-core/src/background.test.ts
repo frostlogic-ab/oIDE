@@ -206,6 +206,20 @@ describe('BackgroundCommandTracker: agy 1.5.30 (real recordings)', () => {
 });
 
 describe('background commands in the summary', () => {
+  it.each([
+    ['codex', codexEvents('background')],
+    ['antigravity', agyEvents('background')],
+  ] as const)('%s: a turn that ends without a question while its command runs is waiting-on-job (ADR 0064)', (provider, events) => {
+    const reducer = new AgentReducer(createSummary({ id: 'agent-1', projectId: 'p1', title: 'T', mode: 'default', model: 'default', provider, status: 'running', now: 1 }));
+    const atResult: Array<[number, string]> = [];
+    for (const e of events) {
+      reducer.apply(e);
+      if (e.type === 'result') atResult.push([reducer.background.running(), reducer.summary.status]);
+    }
+    expect(atResult.filter(([running]) => running > 0).length).toBeGreaterThan(0);
+    for (const [running, status] of atResult) expect(status).toBe(running > 0 ? 'waiting-on-job' : 'turn-ended');
+  });
+
   it('the reducer keeps them in AgentSummary.backgroundCommands', () => {
     const reducer = new AgentReducer(createSummary({ id: 'agent-1', projectId: 'p1', title: 'T', mode: 'default', model: 'sonnet', now: 1 }));
     expect(reducer.summary.backgroundCommands).toEqual([]);

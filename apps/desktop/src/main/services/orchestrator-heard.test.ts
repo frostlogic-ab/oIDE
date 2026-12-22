@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { HeardEventsNotice, type AgentSummary, type UserMessage } from '@oide/protocol';
 import { oideNoticeText } from '@oide/agent-core';
 import type { AutopilotSwitches } from './autopilot.js';
+import { JOB_END_HOLD_MS } from './job-end-hold.js';
 import { BATCH_MS, BUSY_GAP_MS, OrchestratorHeardService, type OrchestratorHeardDeps } from './orchestrator-heard.js';
 
 const agent = (id: string, patch: Partial<AgentSummary> = {}): AgentSummary => ({ id, title: `Agent ${id}`, projectId: 'p1', status: 'running', createdAt: 0, ...patch }) as AgentSummary;
@@ -106,6 +107,41 @@ describe('OrchestratorHeardService: batching', () => {
     t.turn('b', { status: 'done' });
     vi.advanceTimersByTime(BATCH_MS);
     expect(t.sent).toHaveLength(2);
+  });
+});
+
+describe('OrchestratorHeardService: waiting on a job (ADR 0064)', () => {
+  const LONG = JOB_END_HOLD_MS + BUSY_GAP_MS;
+
+  it('a turn that leaves a command running says nothing', () => {
+    const t = setup();
+    t.turn('a', { status: 'waiting-on-job' });
+    vi.advanceTimersByTime(LONG);
+    expect(t.sent).toEqual([]);
+  });
+
+  it('the command ends and the CLI wakes the agent within 5 s: nothing', () => {
+    const t = setup();
+    t.turn('a', { status: 'waiting-on-job' });
+    t.svc.observe(agent('a', { status: 'turn-ended' }));
+    vi.advanceTimersByTime(JOB_END_HOLD_MS - 1);
+    t.svc.observe(agent('a'));
+    vi.advanceTimersByTime(LONG);
+    expect(t.sent).toEqual([]);
+  });
+
+  it('the command ends and nothing wakes the agent: one finished; none for an agent that left the Wall', () => {
+    const t = setup();
+    for (const id of ['a', 'gone']) {
+      t.turn(id, { status: 'waiting-on-job' });
+      t.svc.observe(agent(id, { status: 'turn-ended', lastMessage: 'Publishing.' }));
+    }
+    t.svc.forget('gone');
+    // Another summary with the same status changes nothing.
+    t.svc.observe(agent('a', { status: 'turn-ended', lastMessage: 'Publishing.' }));
+    vi.advanceTimersByTime(LONG);
+    expect(t.kinds()).toEqual([['finished']]);
+    expect(t.sent[0]!.events[0]).toMatchObject({ agent: { agentId: 'a' }, ended: 'turn-ended', detail: 'Publishing.' });
   });
 });
 

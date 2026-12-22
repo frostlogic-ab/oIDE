@@ -653,7 +653,7 @@ export default function FilesScreen() {
                     {a.title}
                   </a>
                   <span className="text-[11.5px] text-ink-3">
-                    {NEEDS_YOU.has(a.status) ? 'waiting on you' : a.status === 'turn-ended' ? 'turn ended' : 'editing now'}
+                    {NEEDS_YOU.has(a.status) ? 'waiting on you' : a.status === 'turn-ended' ? 'turn ended' : a.status === 'waiting-on-job' ? 'waiting on a job' : 'editing now'}
                     {w ? ` · worktree ${shortBranch(w.branch)}` : ''}
                   </span>
                 </li>
@@ -720,7 +720,7 @@ function Banner({
   canSwitch: boolean;
 }) {
   const waiting = NEEDS_YOU.has(agent.status);
-  const ended = agent.status === 'turn-ended';
+  const ended = agent.status === 'turn-ended' || agent.status === 'waiting-on-job';
   const tone = waiting
     ? { bg: 'bg-warn-bg', border: 'border-warn-line', text: 'text-[#EBDDBF]', link: 'text-warn', dot: C.warn }
     : ended
@@ -834,6 +834,7 @@ function markerFor(a: AgentSummary): Marker {
   if (NEEDS_YOU.has(a.status)) return { agentId: a.id, color: C.warn, title: `Being edited by ${a.title} (waiting on you)` };
   if (a.status === 'ready-for-review') return { agentId: a.id, color: C.review, title: `Ready for review: ${a.title}` };
   if (a.status === 'turn-ended') return { agentId: a.id, color: C.ink3, title: `Changed by ${a.title} (turn ended)` };
+  if (a.status === 'waiting-on-job') return { agentId: a.id, color: C.ink3, title: `Changed by ${a.title} (waiting on a job)` };
   return { agentId: a.id, color: C.ok, title: `Being edited by ${a.title}` };
 }
 

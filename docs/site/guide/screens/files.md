@@ -6,7 +6,7 @@ Browse and edit files in main or in any agent's worktree.
 
 One tree per project in scope. Each project header has a checkout picker: **main** or any agent
 worktree. Files an agent is changing carry a coloured dot per agent (green running, amber waiting
-on you, blue ready for review, grey turn ended), and their folders open on first load. Full keyboard
+on you, blue ready for review, grey turn ended or waiting on a job), and their folders open on first load. Full keyboard
 navigation (arrows, Home/End, Enter).
 
 ## Editor

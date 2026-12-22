@@ -494,9 +494,9 @@ so it never holds the index lock an agent's git needs.
   worktree. You're viewing main, so your edits won't clash." with "See agent's version" (switches the
   project's checkout and reopens the file there) and "Open agent" (Focus). Viewing the agent's own
   worktree gives a different sentence and "See main version". Amber when the agent waits on you; neutral, "changed this file in its worktree and its turn
-  ended", when it is `turn-ended`.
+  ended", when it is `turn-ended` or `waiting-on-job`.
   Re-queried on `agents.summary`.
-- History: editing agents ("editing now · worktree x"; "waiting on you" or "turn ended" instead when that is its status), then `files.history` commits ("You",
+- History: editing agents ("editing now · worktree x"; "waiting on you", "turn ended" or "waiting on a job" instead when that is its status), then `files.history` commits ("You",
   "<trailer> agent"; the oldest reads "created").
 - Mentioned in: `files.mentionedIn { root, path }` (protocol addition) → artifact links.
 

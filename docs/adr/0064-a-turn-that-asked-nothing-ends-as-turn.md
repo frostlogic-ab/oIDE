@@ -35,3 +35,19 @@ rule applies, the reducer gives `has-question` only when the turn did not fail a
   the notification and the tile show the last message, so it is not lost.
 - Extensions see one more `AgentStatus` value; the public type already allows unknown ones.
 - No telemetry change: no event carries this status (`agent_finished` never had `has-question` either).
+
+## Amendment (2026-12-23): Waiting on a job
+An agent that ends its turn while a publish, a build or a test run it started goes on in the background is not done: its
+CLI wakes it when the command ends. As `turn-ended` it was told as finished. Keeping it `running` (the rule until
+2026-12-14) let a dev server hold a Max running slot for ever. So there is one more status, `waiting-on-job` ("Waiting on
+a job", the running green): a turn end that would be `turn-ended`, while a command of the agent's still runs.
+
+- A question, a submit and an artifact agent's report still win. It holds no slot and counts as `turn-ended` wherever
+  that means "idle, the turn is over"; it is never in Needs you.
+- It becomes `turn-ended` when the last command ends or the process exits, and after a restart.
+- It notifies nobody. The CLI takes the command off its list just before it wakes the agent, so the `turn-ended` that
+  follows is told, to the person and to the orchestrator, only when it lasts 5 seconds.
+- An action Auto mode blocked in that turn still needs the person at once (`waitsAfterAutoBlock`): the running command
+  does not do what was blocked, and a dev server would hide it for ever.
+- Autopilot counts it as building. After 60 minutes (`jobWaitSince`) it counts as waiting for a person, so a builder that
+  left a dev server running and never submitted is noticed.

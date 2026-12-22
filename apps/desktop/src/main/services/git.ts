@@ -272,13 +272,13 @@ const AUTOFIX_FROM: ReadonlySet<AgentStatus> = new Set(['ready-for-review', 'don
 /** The agent is (about to be) working on the fix. */
 const WORKING: ReadonlySet<AgentStatus> = new Set(['queued', 'starting', 'running', 'needs-permission']);
 /** The agent's turn ended: push a submitted fix, or drop one it did not submit. */
-const FIX_OVER: ReadonlySet<AgentStatus> = new Set(['ready-for-review', 'done', 'stopped', 'error', 'has-question', 'turn-ended']);
+const FIX_OVER: ReadonlySet<AgentStatus> = new Set(['ready-for-review', 'done', 'stopped', 'error', 'has-question', 'turn-ended', 'waiting-on-job']);
 /**
  * Merge conflicts oIDE sent: the turn that had them ended without a submit. A question keeps them (the
  * person's answer continues the same resolution), and so does a person's Stop (they took over: nothing of
  * oIDE's resumes the agent for them).
  */
-const CONFLICT_OVER: ReadonlySet<AgentStatus> = new Set(['turn-ended', 'ready-for-review', 'done', 'error']);
+const CONFLICT_OVER: ReadonlySet<AgentStatus> = new Set(['turn-ended', 'waiting-on-job', 'ready-for-review', 'done', 'error']);
 /** Merge conflicts oIDE sent are still on their way to the agent, or it works on them: never dropped. */
 const CONFLICT_PENDING: ReadonlySet<AgentStatus> = new Set([...WORKING, 'paused', 'rate-limited']);
 /** Merge conflicts sent this recently are never dropped because the PR merges cleanly (the agent may not have started). */

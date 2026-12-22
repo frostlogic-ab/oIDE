@@ -42,7 +42,7 @@ const USER_KEY = (boardId: string) => `carduser:${boardId}`;
 /** The longest change message main sends (the full new description is cut beyond it). */
 export const CARD_CHANGE_MESSAGE_MAX = 40_000;
 /** Statuses of an agent that is working or will work again on its own: a closed card offers to stop it. */
-const WORKING: ReadonlySet<AgentSummary['status']> = new Set(['queued', 'starting', 'running', 'needs-permission', 'has-question', 'turn-ended', 'paused', 'rate-limited']);
+const WORKING: ReadonlySet<AgentSummary['status']> = new Set(['queued', 'starting', 'running', 'needs-permission', 'has-question', 'turn-ended', 'waiting-on-job', 'paused', 'rate-limited']);
 
 /** An agent still working on its card: working, or ready for review while the gate may send it back. */
 export function liveOnCard(s: AgentSummary | undefined): s is AgentSummary {

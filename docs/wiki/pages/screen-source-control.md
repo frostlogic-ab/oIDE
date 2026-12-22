@@ -27,7 +27,7 @@ Data meaning: [git-worktrees](git-worktrees.md). Frame and stores: [desktop-shel
 | Recent commits on main (collapsed by default) | `git.log { ref: 'HEAD', limit: 20 }`; who = `commitAuthor()`: `Oide-Agent` trailer → "<name> agent", a `Merge a/b` subject → "You, from an agent", else "You" |
 
 Status column collapses needs-permission / has-question / error / rate-limited into "Needs you"
-(as drawn); `turn-ended` reads "Turn ended" in the neutral ink-3, because it waits for nothing. PR column: `prView()` ("No PR", "Ready to open" when ready-for-review, "Draft PR #18",
+(as drawn); `turn-ended` reads "Turn ended" in the neutral ink-3, because it waits for nothing; `waiting-on-job` reads "Waiting on a job" in the running green. PR column: `prView()` ("No PR", "Ready to open" when ready-for-review, "Draft PR #18",
 "PR #n open", "Merged #n"); the column is hidden when `git.prAvailable` says gh is unavailable.
 
 ## Right column

@@ -169,6 +169,7 @@ describe('tile helpers', () => {
     expect(tileBodyKind({ ...base, status: 'has-question', artifactId: 'art-1' })).toBe('question');
     // A turn that asked nothing: the same last message and reply box.
     expect(tileBodyKind({ ...base, status: 'turn-ended' })).toBe('question');
+    expect(tileBodyKind({ ...base, status: 'waiting-on-job' })).toBe('question');
     expect(tileBodyKind({ ...base, status: 'needs-permission' })).toBe('activity'); // no request yet
     // A prompt cut off by quitting oIDE shows its note while the agent waits for the user.
     const cut = { ...base, interruptedPermission: { toolName: 'Bash', summary: 'Run npm i', at: 1 } };
