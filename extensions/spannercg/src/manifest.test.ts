@@ -91,7 +91,7 @@ describe('spannercg extension', () => {
       await createInstaller(c.ctx, { env: s.env }).start();
       const loaded = loadManifest(root);
       const record = { name: loaded.manifest.name, manifest: loaded.manifest, source: 'builtin', disabledTools: [] } as unknown as BuildMcpConfigInput['extensions'][number]['record'];
-      const cfg = buildMcpConfig({ projectId: 'p', extensions: [{ record, loaded }], customServers: [], extensionSettings: { [loaded.manifest.name]: Object.fromEntries(c.settings) } });
+      const cfg = buildMcpConfig({ projectId: 'p', projectPath: '/repos/shop', extensions: [{ record, loaded }], customServers: [], extensionSettings: { [loaded.manifest.name]: Object.fromEntries(c.settings) } });
       const server = cfg.mcpServers.spannercg;
       if (server?.type !== 'stdio') throw new Error('no stdio server');
       expect(server.command).toBe(s.own());

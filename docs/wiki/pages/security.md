@@ -410,7 +410,8 @@ in the app's document and never reach IPC directly.
   declared type. Settings › Extensions uses password fields and never shows a stored value. A
   setting that names an MCP server's program (`"command": "${setting:<key>}"`) needs a native
   confirmation with the exact value before a changed one is stored, and must be a program name or
-  an absolute path (SEC-07).
+  an absolute path (SEC-07). Host code that writes such a setting itself is not asked about it: spannercg does so after
+  its install, whose question says that agents will start the program.
 - **System prompt text.** An MCP server's `instructions` reach an agent's system prompt only from built-in extensions;
   those of Marketplace, folder and git extensions are ignored with a warning.
 - **Themes** can set only `--color-accent`, `--color-on-accent`, `--color-link` and
