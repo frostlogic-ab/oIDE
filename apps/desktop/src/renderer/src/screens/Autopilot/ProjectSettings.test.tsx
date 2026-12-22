@@ -99,6 +99,7 @@ afterEach(() => {
 describe("Autopilot inspector › a project's settings", () => {
   it.each<[LineNode, string[]]>([
     ['setup', ['agents.worktrees.pool.p-shop']],
+    ['build', ['agents.autopilot.models.p-shop']],
     ['checks', ['agents.verification.gateBatch.p-shop']],
     ['needs_you', ['permissions.humanPaths']],
     ['landing', ['agents.landing.mode.p-shop', 'agents.landing.localMerge.p-shop', 'agents.landing.batch.p-shop', 'agents.landing.keepBoth.p-shop', 'agents.autopilot.fixMain.p-shop']],
@@ -182,6 +183,22 @@ describe("Autopilot inspector › a project's settings", () => {
     expect(within(part()).getByRole('combobox', { name: 'Keep up to N ready worktrees' })).toBeTruthy();
   });
 
+  it('Build: a preset saves for this project, and telemetry gets the stage and the setting only', async () => {
+    show('build');
+    await act(async () => {
+      fireEvent.change(within(part()).getByRole('combobox', { name: 'Claude Code: preset or model' }), { target: { value: 'preset:cheap' } });
+    });
+    expect(updates()).toEqual([{ agents: { autopilot: { models: { [PROJECT.id]: { presetId: 'cheap' } } } } }]);
+    const events = tracked().filter((e) => (e as { name?: string }).name === 'autopilot_line_setting_changed');
+    expect(events).toEqual([{ type: 'event', name: 'autopilot_line_setting_changed', props: { node: 'build', setting: 'builder_models' } }]);
+  });
+
+  it('with All projects, Build asks to pick a project', () => {
+    show('build', 'all');
+    expect(within(part()).getByText('Pick a project to change this')).toBeTruthy();
+    expect(part().querySelector('[data-setting]')).toBeNull();
+  });
+
   it('with All projects, Landing asks to pick a project', () => {
     show('landing', 'all');
     expect(within(part()).getByText('Pick a project to change this')).toBeTruthy();
@@ -190,7 +207,7 @@ describe("Autopilot inspector › a project's settings", () => {
     expect(useScope.getState().scope).toBe(PROJECT.id);
   });
 
-  it.each<LineNode>(['approved', 'checks', 'landing'])('an untrusted project: %s shows Trust this project… and nothing to switch on', (node) => {
+  it.each<LineNode>(['approved', 'build', 'checks', 'landing'])('an untrusted project: %s shows Trust this project… and nothing to switch on', (node) => {
     useProjects.setState({ list: [{ ...PROJECT, trusted: false }], loaded: true });
     show(node);
     expect(within(part()).getByRole('button', { name: 'Trust this project…' })).toBeTruthy();

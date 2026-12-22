@@ -21,6 +21,7 @@ import { autopilotBlocker } from '../Artifacts/Board/AutopilotBar';
 import { readinessStations, type ChecksInfo } from '../Artifacts/Board/readiness';
 import { useProjectChecks } from '../Review/ProjectChecks';
 import { HumanPathsBlock } from '../Settings/HumanPathsBlock';
+import { ProjectAutopilotModels } from '../Settings/ProjectAutopilotModels';
 import { ProjectGateBatch } from '../Settings/ProjectGateBatch';
 import { ProjectKeepBoth } from '../Settings/ProjectKeepBoth';
 import { ProjectLanding } from '../Settings/ProjectLanding';
@@ -28,11 +29,11 @@ import { ProjectReadyWorktrees } from '../Settings/ProjectReadyWorktrees';
 import { CompactRows, Row, savePatch } from '../Settings/ui';
 
 /** The stages with a project part. */
-export type ProjectPart = Extract<LineNode, 'approved' | 'setup' | 'checks' | 'needs_you' | 'landing'>;
-export const PROJECT_SETTING_NODES: ReadonlySet<LineNode> = new Set<LineNode>(['approved', 'setup', 'checks', 'needs_you', 'landing']);
+export type ProjectPart = Extract<LineNode, 'approved' | 'setup' | 'build' | 'checks' | 'needs_you' | 'landing'>;
+export const PROJECT_SETTING_NODES: ReadonlySet<LineNode> = new Set<LineNode>(['approved', 'setup', 'build', 'checks', 'needs_you', 'landing']);
 
 /** The parts that need a trusted project; Needs you shows the project's list either way (read-only untrusted). */
-const NEEDS_TRUST: ReadonlySet<ProjectPart> = new Set<ProjectPart>(['approved', 'setup', 'checks', 'landing']);
+const NEEDS_TRUST: ReadonlySet<ProjectPart> = new Set<ProjectPart>(['approved', 'setup', 'build', 'checks', 'landing']);
 
 const NOTE = 'm-0 text-[12.5px] text-ink-3 leading-normal';
 const LINK = 'p-0 bg-transparent border-0 font-[inherit] text-[12.5px] text-link hover:text-link-hover hover:underline cursor-pointer';
@@ -55,6 +56,8 @@ export function ProjectSettings({ part, projectId }: { part: ProjectPart; projec
         <ApprovedPart {...p} />
       ) : part === 'setup' ? (
         <SetupPart {...p} />
+      ) : part === 'build' ? (
+        <ProjectAutopilotModels project={project} settings={settings} onSaved={on('builder_models')} />
       ) : part === 'checks' ? (
         <ChecksPart {...p} />
       ) : part === 'needs_you' ? (

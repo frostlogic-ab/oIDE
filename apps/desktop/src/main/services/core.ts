@@ -6,7 +6,7 @@ import { AGY_DEFAULT_MODEL, CODEX_DEFAULT_MODEL, ToolUseOrigins, type AgentDrive
 import { Git, WorktreeManager, baseMergedInFiles, changedFiles as gitChangedFiles, commit as gitCommit, diffSince as gitDiffSince, isInside, mergedInOnly, onlyBaseMergedIn, resolvedBaseMerge, resolveTool, samePath, setRepoTrustResolver, status as gitStatus, worktreeFingerprint, type GhCli } from '@oide/git';
 import { ArtifactWriteConflict, OideMcpServer, type ArtifactsBackend as McpArtifactsBackend } from '@oide/mcp-server';
 import { z } from 'zod';
-import { forgeAutoMergeOn, landingModeOf, migrateLandingModes, appVersionValue, FLOW_CHECKS_HASH_LENGTH, shortCliVersion, BOARD_OIDE_AUTHOR, BOARD_OIDE_AUTHOR_NAME, BoardPlanError, BoardTriageError, boardDesignLinkActions, boardOpsArea, checkPlanningOps, checkTriageOps, resolveRoles, triageNeedsPersonComment, planProposal, type ProposalPlan, type ProposedBy, type BoardPlanRefusal, type BoardTriageRefusal, countBucket, durationBucket, landingTotalMs, DEFAULT_ACCOUNT, newAgentAccountId, reachCommands, parseBoard, PERMISSION_MODE_LABELS, autopilotAccountText, providerOf, resolveModel, serializeBoard, takesRunningSlot, isArtifactConversation, type UiOpenRequest, type AgentArtifactFileInput, type ArtifactMeta, type BoardOp, type AgentProvider, type ModelStrategy, type PermissionMode, checkProposedTriageOps, type BoardTriageScope, PROPOSED_TRIAGE_NO_VERDICT } from '@oide/protocol';
+import { forgeAutoMergeOn, landingModeOf, migrateLandingModes, appVersionValue, FLOW_CHECKS_HASH_LENGTH, shortCliVersion, BOARD_OIDE_AUTHOR, BOARD_OIDE_AUTHOR_NAME, BoardPlanError, BoardTriageError, boardDesignLinkActions, boardOpsArea, checkPlanningOps, checkTriageOps, resolveRoles, triageNeedsPersonComment, planProposal, type ProposalPlan, type ProposedBy, type BoardPlanRefusal, type BoardTriageRefusal, countBucket, durationBucket, landingTotalMs, DEFAULT_ACCOUNT, newAgentAccountId, reachCommands, parseBoard, PERMISSION_MODE_LABELS, autopilotAccountText, providerOf, resolveModel, resolveStrategy, serializeBoard, takesRunningSlot, isArtifactConversation, type UiOpenRequest, type AgentArtifactFileInput, type ArtifactMeta, type BoardOp, type AgentProvider, type ModelStrategy, type PermissionMode, checkProposedTriageOps, type BoardTriageScope, PROPOSED_TRIAGE_NO_VERDICT } from '@oide/protocol';
 import { ArtifactError, ArtifactFolderError, ArtifactStore, SqliteSecretStore, secretKeys, type ArtifactFoldersRepo, openStore, readOideFile, type Store } from '@oide/store';
 import type { MainContext } from '../context.js';
 import { CleanupQueue, CleanupScheduler, isLockedFileError, isRetryableDeleteError } from '../reliability/cleanup-queue.js';
@@ -1477,11 +1477,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     }
     const mode = eff.settings.claude.defaultMode === 'bypassPermissions' && !eff.settings.claude.allowBypass ? 'auto' : eff.settings.claude.defaultMode;
     // Bare family aliases follow Settings › Models › Model versions, as Spawn's applyVersions does.
-    const versions = eff.settings.models.versions;
-    const strategy = settings.strategyFor(eff.settings.models.defaultPresetId);
-    const pinned = Object.fromEntries(
-      Object.entries(strategy).map(([k, v]) => [k, typeof v === 'object' && v && 'model' in v ? { ...v, model: resolveModel(v.model, versions) } : v]),
-    ) as ModelStrategy;
+    const pinned = resolveStrategy(settings.strategyFor(eff.settings.models.defaultPresetId), eff.settings.models.versions);
     const accountId = newAgentAccountId(settings.get().accounts, provider, pinned.lead.model);
     return { mode, strategy: pinned, ...(accountId ? { accountId } : {}) };
   };
