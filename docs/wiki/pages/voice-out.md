@@ -13,7 +13,7 @@ Related: [orchestrator](orchestrator.md), [voice-in](voice-in.md), [video-voices
 - **`say { text }`**: the orchestrator's MCP tool (orchestrator only, pre-allowed: it only speaks) for a short progress
   line mid-turn, at most 300 characters (`SAY_MAX`). Lines are spoken in the order they came, after any still being
   spoken; the call returns at once with `{ spoken: true }`, or `{ spoken: false, reason }` (`no-voice`, `cloud-voice`,
-  `needs-model`, `unavailable`). Its contract tells it to use `say` for one line before a long step, never to repeat
+  `needs-model`, `unavailable`, `paused`). Its contract tells it to use `say` for one line before a long step, never to repeat
   its reply.
 - **The final reply of each turn**, cut to its first two sentences (`REPLY_SENTENCES`, `firstSentences`), when
   Settings › Orchestrator › `speakReplies` is on and a `voice` is picked. The whole text stays in the panel. A turn
@@ -23,6 +23,12 @@ Related: [orchestrator](orchestrator.md), [voice-in](voice-in.md), [video-voices
   two-note earcon (Web Audio, about 0.2 s), before the model answers.
 - In a cloud voice mode the realtime model speaks instead: nothing is spoken here (`cloud-voice`); a `say` line goes to
   the cloud voice while it is connected (`relay`, [realtime voice](realtime-voice.md)).
+- **While notifications are paused** ([Do not disturb](desktop-shell.md), the status bar bell) nothing is said aloud:
+  `say` answers `paused`, and a reply, the earcon and a reply held for the model download do nothing (none is said
+  later), with no download offer. The `paused` dependency (`notificationsPausedUntil` in
+  `packages/protocol/src/settings.ts`, the check desktop notifications use) is read at each line, so speech comes back
+  by itself when the time is up. Replies stay in the panel, sent with `speak: false`. The check is not in `notSpoken()`:
+  `prewarm()` and `check()` still run, so voice setup never says "Voice is ready" without testing the voice.
 
 ## How it fits together
 
@@ -70,6 +76,7 @@ Measured 2026-12-21 on a laptop CPU (2 threads): "On it." in 0.8 s; a two-senten
 | A spoken **"stop"** or **"cancel"** (`isOrchestratorInterrupt`) | Speech, and the running turn (as before). Said while nothing runs, it only silences. |
 | **Esc twice** within a second (`ESC_TWICE_MS`), in the window while it works or speaks | Speech at once in the window, then `orchestrator.interrupt { by: 'esc' }`: main stops speech, drops its queued lines and, while a turn runs, interrupts it (idle, it only stops speaking). The first Esc still does its usual job. An Esc something already handled (`defaultPrevented`), or pressed in an editor, a terminal, a dialog or a menu (`escapeCounts`), does not count and starts the pair over, so closing a menu then a dialog never interrupts the turn. The orchestrator panel counts its own presses. |
 | **Stop** (the panel's, or the speaking pill's) | The panel's: speech and the turn (`orchestrator.interrupt { by: 'button' }`). The pill's: speech only (`voiceOut.stop`). |
+| **Pausing notifications** (the bell; `services/core.ts` on a settings change with a new end time) | Speech, at once (`stop { reason: 'paused' }`), and the [cloud voice](realtime-voice.md) (`pause()`). The running turn goes on. |
 
 A stop drops every waiting line and the one being made; audio made after the stop is never sent.
 
@@ -110,6 +117,8 @@ Web mode: `voiceOut.status` says `available: false`; every other `voiceOut.*` an
   (again only after a line that was spoken), each logged with the engine's reason and tracked; nothing after a stop; a line that
   fails after its first sentence ends in the window, stays stoppable while that plays, and is tracked once;
   `check` rejects when synthesis throws or gives no samples, and never sends an event or tracks a line.
+  **While notifications are paused** nothing is sent, the next line is spoken once the end time passes, a reply held for
+  the download is dropped, and `check` still makes audio.
 - `main/voice/voice-in.test.ts`: barge-in end to end: a recorded WAV streamed while it speaks stops its voice, and the
   utterance is still sent.
 - `main/services/orchestrator.test.ts` (fake CLI): the final reply of a person's turn is spoken (never the hello) and a
@@ -132,6 +141,9 @@ Web mode: `voiceOut.status` says `available: false`; every other `voiceOut.*` an
   it, and fails when it was skipped; every release does this on Windows, macOS and Linux before packaging
   ([release-pipeline](release-pipeline.md#the-voice-check)). `tools/voice-check/test/run.test.ts` covers its skip and
   checksum rules.
+- `apps/desktop/e2e/voice-pause.spec.ts`: in the app, with the real model and the fake CLI (muted): a pause from the bell
+  while it speaks stops it at once, the reply stays in the panel, a reply during the pause makes no audio, and after
+  Resume the next one is spoken. Also skipped without `OIDE_TTS_MODEL_DIR`.
 - `test/video-voices.test.ts` still fails if any source imports kokoro-js, transformers.js or ONNX Runtime.
 
 ## Manual checks

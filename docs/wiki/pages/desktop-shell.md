@@ -369,7 +369,10 @@ reset time, never a guessed percentage ("Context ring and plan usage" in the
 **Do not disturb** (`components/frame/NotificationsMenu.tsx`, the status bar bell): Pause notifications for 1 hour,
 4 hours or until tomorrow (next 08:00 local) sets `agents.notifications.snoozedUntil` (`lib/snooze.ts`); while it is
 in the future the bell is amber `bell-off` ("Notifications paused until 14:30"), the menu offers Resume
-notifications, and main sends no desktop notification and no taskbar flash (toasts still show). The menu opens
+notifications, and main sends no desktop notification and no taskbar flash (toasts still show). The orchestrator says
+nothing aloud either: what it is saying stops at once ([voice out](voice-out.md#what-is-spoken), the
+[cloud voice](realtime-voice.md#what-it-may-do), the line of an approval countdown); it still listens, and its replies
+show in the panel. One check for all of it: `notificationsPausedUntil` (`packages/protocol/src/settings.ts`). The menu opens
 upward (`Menu side="top"`). Command bar: "Pause notifications for 1 hour" / "Resume notifications".
 
 **Keyboard shortcuts overlay** (`components/ShortcutsOverlay.tsx`, `lib/shortcuts.ts`): `?` (`shortcuts.show`,

@@ -24,7 +24,8 @@ import { latencyBucket, type LatencyBucket } from './voice-in.js';
  *
  * `stop(reason)` drops every waiting line and the one being made, and tells the window to stop playing at once: when
  * the person speaks over it (`bargeIn`, voice activity in a voice session), says "stop" or "cancel", presses Esc twice
- * or Stop. Nothing is stored: audio lives in memory until the window has it.
+ * or Stop, or pauses notifications. While they are paused (`paused`, read at each line) nothing is said, no earcon
+ * plays and no model download is offered. Nothing is stored: audio lives in memory until the window has it.
  */
 
 export type VoiceOutSource = 'say' | 'reply';
@@ -37,7 +38,7 @@ export const VOICE_FAILED_MESSAGE = "The voice could not speak. Replies are stil
 const CHECK_TEXT = 'Ready.';
 
 /** Why a line is not spoken (the `say` tool tells the orchestrator). */
-export type NotSpoken = 'no-voice' | 'cloud-voice' | 'unavailable' | 'needs-model';
+export type NotSpoken = 'paused' | 'no-voice' | 'cloud-voice' | 'unavailable' | 'needs-model';
 
 export interface VoiceOutDeps {
   settings(): OrchestratorSettings;
@@ -54,6 +55,8 @@ export interface VoiceOutDeps {
   emit(e: VoiceOutEvent): void;
   /** False in web mode. */
   available?(): boolean;
+  /** Notifications are paused (Do not disturb): nothing is said aloud. Read at each line, so it ends by itself. */
+  paused?(): boolean;
   trackLine?(props: { source: VoiceOutSource; outcome: VoiceOutLineOutcome; latency: LatencyBucket }): void;
   trackStop?(props: { by: VoiceOutStopReason }): void;
   log?(message: string, detail?: unknown): void;
@@ -107,11 +110,15 @@ export class VoiceOutService {
    * spoken, and why not when it will not.
    */
   async say(text: string): Promise<{ spoken: boolean; reason?: NotSpoken }> {
+    if (this.paused()) return { spoken: false, reason: 'paused' };
     const why = this.notSpoken();
     // A cloud realtime voice says it in its own words while it is connected (wiki realtime-voice.md).
     if (why === 'cloud-voice' && this.d.relay?.(text)) return { spoken: true };
     if (why) return { spoken: false, reason: why };
-    if (!(await this.d.model.isInstalled())) {
+    const installed = await this.d.model.isInstalled();
+    // A pause may have started meanwhile: its stop did not see this line yet.
+    if (this.paused()) return { spoken: false, reason: 'paused' };
+    if (!installed) {
       // While it downloads (voice setup) the progress line is already showing: no second offer.
       if (!this.d.model.downloading?.()) await this.offerModel('say');
       return { spoken: false, reason: 'needs-model' };
@@ -122,10 +129,12 @@ export class VoiceOutService {
 
   /** The final reply of a turn: its first sentences are spoken when Settings › Orchestrator › Speak replies is on. */
   async reply(text: string): Promise<void> {
-    if (!this.d.settings().speakReplies || this.notSpoken()) return;
+    if (!this.d.settings().speakReplies || this.paused() || this.notSpoken()) return;
     const words = firstSentences(text, REPLY_SENTENCES);
     if (!words) return;
-    if (!(await this.d.model.isInstalled())) {
+    const installed = await this.d.model.isInstalled();
+    if (this.paused()) return;
+    if (!installed) {
       const download = this.d.model.downloading?.();
       if (!download) return void (await this.offerModel('reply'));
       // The model is downloading (voice setup): this reply is spoken once it is ready, if no newer turn started.
@@ -148,7 +157,7 @@ export class VoiceOutService {
 
   /** A voice request reached the orchestrator: the window plays its short "heard you" earcon. */
   ack(): void {
-    if (this.d.available?.() === false) return;
+    if (this.d.available?.() === false || this.paused()) return;
     this.d.emit({ kind: 'ack' });
   }
 
@@ -213,6 +222,11 @@ export class VoiceOutService {
 
   // ------------------------------------------------------------------ internals
 
+  /** Not part of `notSpoken()`: `prewarm` and `check` still load and test the voice during a pause. */
+  private paused(): boolean {
+    return this.d.paused?.() === true;
+  }
+
   private notSpoken(): NotSpoken | undefined {
     if (this.disposed || this.d.available?.() === false) return 'unavailable';
     const o = this.d.settings();
@@ -225,7 +239,7 @@ export class VoiceOutService {
   private speakHeld(held: { words: string; turn: number }): void {
     if (this.held !== held) return;
     this.held = undefined;
-    if (held.turn !== this.turn || this.notSpoken() || !this.d.settings().speakReplies) return;
+    if (held.turn !== this.turn || this.paused() || this.notSpoken() || !this.d.settings().speakReplies) return;
     this.enqueue(held.words, 'reply');
   }
 

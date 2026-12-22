@@ -34,7 +34,7 @@ oIDE is in preview and the extension API is at version `1.1.0`. Honest status:
 | MCP servers and tools with risk labels, per-project and per-tool enablement | Built |
 | Host code (`activate` / `deactivate`), separate process per extension, crash restarts | Built |
 | Commands in Ctrl/Cmd+K, run in host code | Built |
-| `ctx.settings` (plain and secret), `ctx.agents`, `ctx.artifacts.read`, `ctx.log` | Built |
+| `ctx.settings` (plain and secret), `ctx.agents`, `ctx.projects`, `ctx.artifacts.read`, `ctx.log` | Built |
 | `ctx.ui.confirm` (a native question to the person), `ctx.ui.openExternal` | Built |
 | `ctx.status` (status, progress and errors in Settings › Extensions, the Projects sidebar and a toast) | Built |
 | Marketplace index, integrity-checked install, update consent | Built |

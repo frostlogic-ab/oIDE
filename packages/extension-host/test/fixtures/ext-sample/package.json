@@ -12,6 +12,9 @@
         { "id": "sample.echo", "title": "Echo" },
         { "id": "sample.crash", "title": "Crash" },
         { "id": "sample.lazy", "title": "Lazy" },
+        { "id": "sample.projects", "title": "Projects" },
+        { "id": "sample.watch", "title": "Watch" },
+        { "id": "sample.store", "title": "Store" },
         { "id": "sample.confirm", "title": "Confirm" },
         { "id": "sample.open", "title": "Open a page" },
         { "id": "sample.status", "title": "Status" }
