@@ -277,5 +277,5 @@ Run before a release that touches voice, on Windows and on macOS, from a package
 11. With another app focused, press Ctrl+Space (a tap) and speak: it sends; oIDE's window does not need focus.
 12. Wake word on: "Hey oIDE, open the board" sends "open the board"; ordinary talk without it sends nothing and shows
     nothing. Note the CPU use while people talk nearby.
-13. Hold the orchestrator button in the top bar: same as holding the shortcut; its ring follows the level.
+13. Hold the orchestrator button in the top bar: same as holding the shortcut; its circle grows with the level.
 14. Pick another microphone (`microphoneId`) and unplug it: the pill says no microphone was found.
