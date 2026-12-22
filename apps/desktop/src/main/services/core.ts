@@ -1743,6 +1743,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     },
     deliver: (msg) => orchestrator.notify(msg),
     busy: () => orchestrator.busy(),
+    pausedUntil: () => settings.get().agents.notifications.snoozedUntil,
     ignored: (id) => {
       const spec = agents.supervisor.spec(id);
       return spec?.kind === 'orchestrator' || spec?.reviewOf !== undefined;
@@ -1755,6 +1756,8 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
   agents.supervisor.on('summary', (s) => (s.kind === 'orchestrator' ? orchestratorHeard.orchestratorChanged() : orchestratorHeard.observe(s)));
   agents.supervisor.on('archived', (s) => orchestratorHeard.archived(s));
   agents.supervisor.on('removed', (id) => orchestratorHeard.forget(id));
+  // Resume, or another end of the pause: what it held goes out now, or waits for the new end.
+  settings.onChange(() => orchestratorHeard.settingsChanged());
   overlapNotices.start();
   // Landed work reaches working agents: when the branch they land on moves (a local merge, or a fetch that finds
   // origin/<base> moved), the running agents whose files it touches are told to merge it in now (same setting).

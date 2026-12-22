@@ -185,6 +185,12 @@ it, and the line says to call `autopilot.status`.
   next message. Off, starting, paused, restarting or ended: `off`, nothing is sent.
 - **Not running:** the service keeps only the newest `HEARD_NOTICE_LIMITS.events` (20) and sends them when the
   orchestrator's next summary shows it can take them. Nothing piles up.
+- **Notifications paused** (Do not disturb, `agents.notifications.snoozedUntil`): nothing is sent, Needs you included, so
+  no turn is spent on words nobody hears. The newest 20 events are held and go out as **one** notice when the pause
+  ends: on Resume (`settingsChanged`) or, by a timer, when its time passes; another end time moves the timer. A
+  permission prompt or question answered meanwhile is dropped first (its request id no longer waits). Held events live
+  in memory only: a restart of oIDE during a pause drops them. Toasts and the app icon badge still show who waits, and
+  drive mode's own notices are not held.
 - **The switch:** Settings › Orchestrator › **Tell me when agents finish or need me** (`announceEvents`, on by default;
   with `enabled`). Off: nothing is kept or sent; switched off while events wait, they are dropped.
 - **What it says** (contract, "What oIDE tells you"): decide whether any of it is worth saying aloud; if so, one short
@@ -193,7 +199,7 @@ it, and the line says to call `autopilot.status`.
   Autopilot state in a notice replaces anything it remembers about Autopilot.
 
 Tests: `orchestrator-heard.test.ts` (batched; Needs you not delayed; the switch off sends nothing; not running keeps
-the last 20; the Autopilot state as it is at the send), `autopilot.test.ts` (`switches`), `orchestrator.test.ts` (`notify` per state, the quiet reply), `messages.test.ts` in agent-core (the
+the last 20; a pause holds, one notice at its end; the Autopilot state as it is at the send), `autopilot.test.ts` (`switches`), `orchestrator.test.ts` (`notify` per state, the quiet reply), `messages.test.ts` in agent-core (the
 notice text) and `screens/Settings/OrchestratorSection.test.tsx` (the switch).
 
 **A reply to a notice reads settings first.** The rule to read a setting before stating it
