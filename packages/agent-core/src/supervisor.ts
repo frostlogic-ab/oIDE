@@ -822,7 +822,10 @@ export class Supervisor {
       if (rec.launchRun === run) delete rec.launchRun;
       settle();
       rec.launching = false;
+      // A waiting restart goes first: its launch delivers what is held.
       if (rec.restartMode !== undefined) void this.relaunchIfIdle(rec);
+      // Sent by a summary listener on the launch's last status, while `launching` still held it.
+      else if (rec.handle?.alive && rec.held.length) void this.wake(rec);
       void this.pump();
     }
   }

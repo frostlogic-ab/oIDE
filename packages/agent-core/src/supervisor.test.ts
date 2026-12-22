@@ -1265,6 +1265,73 @@ describe('Supervisor with fake-claude and the oIDE MCP server', () => {
     expect(h.sup.get(a!.id)).toBeUndefined();
   }, 30_000);
 
+  describe('a message sent from a summary listener while a resume launch is ending (the orchestrator service sends its waiting words then)', () => {
+    /** A stopped agent resumes; `act` runs once, on the idle summary that launch() gives out while it is still launching. */
+    const resumeAnd = async (act: (h: Harness, id: string) => void) => {
+      const h = await harness({ extraFlags: '--fake-scenario basic' });
+      const [a] = await h.sup.spawn(spec());
+      const id = a!.id;
+      await status(h, id, 'has-question');
+      await h.sup.stop(id);
+      await waitFor(() => h.events.some((e) => e.type === 'exit'), 10_000, 'the first process ended');
+      let acted = false;
+      h.sup.on('summary', (s) => {
+        if (acted || s.id !== id || s.status !== 'has-question') return;
+        acted = true;
+        act(h, id);
+      });
+      const before = h.events.length;
+      await h.sup.resume(id);
+      await waitFor(() => acted, 10_000, 'the resume launch reported idle');
+      const since = () => h.events.slice(before);
+      return {
+        h,
+        id,
+        since,
+        sent: () => since().filter((e) => e.type === 'user-text' && e.text === 'while launching').length,
+        results: () => since().filter((e) => e.type === 'result').length,
+      };
+    };
+    const words = { kind: 'text', text: 'while launching' } as const;
+    const settle = () => new Promise((r) => setTimeout(r, 300));
+
+    it('is delivered, once', async () => {
+      const t = await resumeAnd((h, id) => h.sup.send(id, words));
+      await waitFor(() => t.results() === 1, 10_000, 'the message was answered');
+      await settle();
+      expect(t.sent()).toBe(1);
+      expect(t.results()).toBe(1);
+      expect(t.h.get(t.id).status).toBe('has-question');
+    }, 30_000);
+
+    it('goes to the new process, once, when a restart is waiting too', async () => {
+      const t = await resumeAnd((h, id) => {
+        void h.sup.restartWhenIdle(id, 'acceptEdits');
+        h.sup.send(id, words);
+      });
+      await waitFor(() => t.results() === 1, 10_000, 'the message was answered');
+      await settle();
+      expect(t.sent()).toBe(1);
+      expect(t.results()).toBe(1);
+      const types = t.since().map((e) => (e.type === 'user-text' && e.text === words.text ? 'sent' : e.type));
+      expect(types.filter((x) => x === 'exit' || x === 'mode-changed' || x === 'sent')).toEqual(['exit', 'mode-changed', 'sent']);
+      expect(t.h.get(t.id).mode).toBe('acceptEdits');
+    }, 30_000);
+
+    it('waits for resume when the agent was paused', async () => {
+      const t = await resumeAnd((h, id) => {
+        void h.sup.pause(id);
+        h.sup.send(id, words);
+      });
+      await settle();
+      expect(t.h.get(t.id).status).toBe('paused');
+      expect(t.sent()).toBe(0);
+      await t.h.sup.resume(t.id);
+      await waitFor(() => t.results() === 1, 10_000, 'the message was answered');
+      expect(t.sent()).toBe(1);
+    }, 30_000);
+  });
+
   it('attachments: images reach the CLI as image blocks; Spawn files are materialized in the worktree; the stored spec has none', async () => {
     const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==';
     const image = { kind: 'image' as const, mediaType: 'image/png' as const, dataBase64: PNG, name: 'shot.png' };
