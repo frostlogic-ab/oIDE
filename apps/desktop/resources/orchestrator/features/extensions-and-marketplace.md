@@ -4,7 +4,7 @@ title: Extensions, the marketplace, panels and deploy targets
 summary: Extensions give agents new tools and add commands, panels, settings, themes, languages and deploy targets; the Marketplace installs, updates and turns them on per project.
 areas: [extensions]
 screens: [marketplace, extension, settings, review]
-commands: [extensions.installed, extensions.index, extensions.install, extensions.uninstall, extensions.setEnabled, extensions.setToolEnabled, extensions.addFromFolder, extensions.addFromGit, extensions.runCommand, extensions.uiUrl, extensions.panelMessage, extensions.settings, extensions.setSetting, extensions.runDeployTarget, extensions.updates, extensions.update]
+commands: [extensions.installed, extensions.index, extensions.install, extensions.uninstall, extensions.setEnabled, extensions.setToolEnabled, extensions.addFromFolder, extensions.addFromGit, extensions.runCommand, extensions.uiUrl, extensions.panelMessage, extensions.settings, extensions.setSetting, extensions.runDeployTarget, extensions.runProjectCommand, extensions.updates, extensions.update]
 tools: [oide_invoke, oide_commands, ui_open]
 stations: []
 guide: [screens/marketplace.md]
@@ -35,7 +35,7 @@ No plan quota by itself; tools an agent calls spend that agent's turn. No Max ru
 - `extensions.install`, `extensions.update`, `extensions.uninstall`: countdown, then the person's native consent.
 - `extensions.setEnabled`: on or off, for all projects or one; `extensions.setToolEnabled`: one tool.
 - `extensions.addFromFolder`: only with a folder the person picked or one already open; otherwise ask them to add it in the window. `extensions.addFromGit`: countdown, then a native confirmation.
-- `extensions.runCommand`, `extensions.runDeployTarget`: run code; countdown, and only when the person asked.
+- `extensions.runCommand`, `extensions.runDeployTarget`, `extensions.runProjectCommand`: run code; countdown, and only when the person asked.
 - `extensions.settings` / `extensions.setSetting`: read and change settings (never secrets for the person).
 - `extensions.uiUrl` and `extensions.panelMessage` serve panels for the window.
 - `ui_open` on the marketplace screen shows the list.

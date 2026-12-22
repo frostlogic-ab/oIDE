@@ -153,6 +153,12 @@ function buildContext(ext: HostInit): ExtensionContext {
     artifacts: {
       read: (id) => request('artifacts.read', id) as never,
     },
+    ui: {
+      confirm: (options) => request('ui.confirm', toCloneable(options)) as never,
+      openExternal: async (url) => {
+        await request('ui.openExternal', url);
+      },
+    },
   };
 }
 

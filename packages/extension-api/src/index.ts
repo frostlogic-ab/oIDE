@@ -10,7 +10,7 @@
  */
 
 /** Version of this API. Manifests declare a range for it in `oide.engine` (for example `^1.0.0`). */
-export const API_VERSION = '1.0.0';
+export const API_VERSION = '1.1.0';
 
 /** Something that can be cleaned up. Push these onto `ctx.subscriptions` to have oIDE dispose them on deactivate. */
 export interface Disposable {
@@ -104,6 +104,31 @@ export interface ArtifactsApi {
   read(id: string): Promise<ArtifactContent>;
 }
 
+export interface ConfirmOptions {
+  /** Window title, at most 80 characters. macOS does not show it, so put the whole question in `message`. */
+  title: string;
+  /** The question, one line of at most 300 characters. oIDE puts the extension's name before it. */
+  message: string;
+  /** More text under the question, at most 2000 characters and 20 lines. */
+  detail?: string;
+  /** The button that says yes, at most 30 characters (for example `Install`). The other button is always Cancel. */
+  confirmLabel: string;
+  /** Show a warning icon instead of a question mark. */
+  danger?: boolean;
+}
+
+/** Since API 1.1.0. */
+export interface UiApi {
+  /**
+   * Ask the person a yes or no question in a native dialog. True only when they pressed `confirmLabel`;
+   * false when they cancelled or no dialog can be shown. One dialog per extension is open at a time: the next
+   * question waits. A command's 15 s timeout pauses meanwhile. Rejects when a field is missing or too long.
+   */
+  confirm(options: ConfirmOptions): Promise<boolean>;
+  /** Open an `https:` page in the system browser, for example a licence or a download page. Rejects any other URL. */
+  openExternal(url: string): Promise<void>;
+}
+
 export interface Logger {
   debug(...args: unknown[]): void;
   info(...args: unknown[]): void;
@@ -127,6 +152,7 @@ export interface ExtensionContext {
   readonly agents: AgentsApi;
   readonly panels: PanelsApi;
   readonly artifacts: ArtifactsApi;
+  readonly ui: UiApi;
   readonly log: Logger;
   /** Disposed by oIDE when the extension deactivates. */
   readonly subscriptions: Disposable[];

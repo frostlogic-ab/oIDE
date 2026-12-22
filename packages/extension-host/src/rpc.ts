@@ -22,7 +22,9 @@ export type HostRequestMethod =
   | 'agents.subscribe'
   | 'panels.open'
   | 'panels.postMessage'
-  | 'artifacts.read';
+  | 'artifacts.read'
+  | 'ui.confirm'
+  | 'ui.openExternal';
 
 export type MainToHost =
   | { t: 'init'; ext: HostInit }

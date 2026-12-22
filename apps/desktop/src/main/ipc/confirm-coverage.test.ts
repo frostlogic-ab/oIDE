@@ -26,6 +26,11 @@ const SERVICE_CONFIRMS: Record<string, { calls: number; commands: string[]; why:
     commands: ['extensions.setEnabled', 'custom.probeCommand', 'custom.save', 'custom.importSelected', 'extensions.addFromGit', 'extensions.setSetting'],
     why: 'confirmFirstRun (turning an extension on), confirmCustom (CustomTools: probe, save, import), addFromGit and confirmCommandSetting (a setting that names an MCP server program)',
   },
+  'services/extension-dialogs.ts': {
+    calls: 1,
+    commands: ['extensions.runCommand', 'extensions.runDeployTarget', 'extensions.runProjectCommand'],
+    why: "ctx.ui.confirm: an extension's host code asks the person, usually from one of its commands",
+  },
   'services/core.ts': {
     calls: 2,
     commands: ['autopilot.setEnabled', 'schedules.save', 'schedules.setEnabled'],

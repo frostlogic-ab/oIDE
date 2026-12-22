@@ -31,6 +31,7 @@ import { readOideFile, type SecretStore, type Store } from '@oide/store';
 import type { MainContext } from '../context.js';
 import { IpcError } from '../ipc/router.js';
 import { confirmNative, safeDialogText as q } from '../security/confirm.js';
+import { ExtensionDialogs } from './extension-dialogs.js';
 import { clonePanelMessage, extensionOrigin, extensionUrl, panelFrameSrc, type ExtensionUiSite } from './extension-ui.js';
 import type { Platform } from './platform.js';
 import type { ProjectsService } from './projects.js';
@@ -132,6 +133,7 @@ export class ExtensionsService {
       ...(platform.fetch ? { fetch: platform.fetch } : {}),
     });
     const settingsKv = store.ui.kv;
+    const dialogs = new ExtensionDialogs({ ctx, extension: (name) => this.registry.getByName(name), openExternal: (url) => platform.openExternal(url), web: platform.web === true });
     const base = createHostServices({
       extension: (name) => this.registry.getByName(name),
       isEnabledFor: (ext, projectId) => this.registry.isEnabledFor(ext, projectId),
@@ -151,6 +153,8 @@ export class ExtensionsService {
       openPanel: (ext, panelId, opts) => this.openPanel(ext, panelId, opts),
       postPanelMessage: (ext, panelId, data) => this.postPanelMessage(ext, panelId, data),
       readArtifact: (id) => o.readArtifact(id),
+      confirm: (ext, options, signal) => dialogs.confirm(ext, options, signal),
+      openExternal: (url) => dialogs.openExternal(url),
       log: (ext, level, message) => (level === 'error' ? ctx.log.error : level === 'warn' ? ctx.log.warn : ctx.log.debug)(`[ext ${ext}]`, message),
     });
     this.hostServices = {

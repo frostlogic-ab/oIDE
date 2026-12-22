@@ -11,7 +11,9 @@
       "commands": [
         { "id": "sample.echo", "title": "Echo" },
         { "id": "sample.crash", "title": "Crash" },
-        { "id": "sample.lazy", "title": "Lazy" }
+        { "id": "sample.lazy", "title": "Lazy" },
+        { "id": "sample.confirm", "title": "Confirm" },
+        { "id": "sample.open", "title": "Open a page" }
       ],
       "panels": [{ "id": "sample.panel", "title": "Panel", "entry": "dist/panel.html" }],
       "settings": { "sample.token": { "type": "string", "secret": true } }

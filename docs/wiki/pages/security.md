@@ -838,6 +838,14 @@ on, text from agents, cards and files that steers the orchestrator meets no coun
   visible escapes, so a value cannot add, hide or reorder text; only display names are shortened
   (from the middle). The custom model confirmation shows the endpoint origin in full on its own
   line (SEC-31). The trust dialog escapes the folder name and path the same way (SEC-38).
+- An extension's own question (`ctx.ui.confirm`, `services/extension-dialogs.ts`) is such a native confirmation, so
+  neither the window nor an agent can answer it. The extension writes the text, so the title and message start with its
+  display name, and the first line of the detail gives its package name ("Asked by the extension …, not by oIDE."),
+  which no other installed extension can have. Fields over their limit are refused, not cut, as is a yes button
+  labelled "Cancel". One dialog per extension at a time; no dialog, or host code that stopped, means no.
+  The question protects the person from surprises, not from a hostile extension, which has full Node anyway (SEC-14).
+- `ctx.ui.openExternal` opens any `https:` URL without credentials, with no "Open link?" question: host code could start
+  a browser itself. In web mode only allow-listed sites open.
 
 ## Custom model test ("Test connection")
 

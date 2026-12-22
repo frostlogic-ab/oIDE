@@ -15,6 +15,15 @@ export async function activate(ctx) {
       await ctx.panels.open('sample.panel', { agentId: 'a1' });
       return 'opened';
     }),
+    ctx.commands.register('sample.confirm', async (options, then) => {
+      const ok = await ctx.ui.confirm(options);
+      if (then === 'hang') await new Promise(() => undefined);
+      return { ok };
+    }),
+    ctx.commands.register('sample.open', async (url) => {
+      await ctx.ui.openExternal(url);
+      return 'opened';
+    }),
   );
   const seen = [];
   ctx.agents.onEvent((e) => {

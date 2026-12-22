@@ -31,6 +31,8 @@ function services() {
     postPanelMessage: (_e, panelId, data) => void panelOut.push({ panelId, data }),
     readArtifact: (_e, id) => ({ id, title: 'x', kind: 'doc', content: '' }),
     canSeeProject: () => true,
+    confirm: () => false,
+    openExternal: () => undefined,
     log: () => undefined,
   };
   return { s, panelOut, opened };

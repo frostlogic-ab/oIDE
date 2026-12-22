@@ -11,7 +11,7 @@ are on [marketplace.md](marketplace.md).
 
 | Package | What it holds |
 | --- | --- |
-| `packages/extension-api` (`@oide/extension-api`, published to npm) | Types for authors: `activate(ctx)` / `deactivate()`, `ExtensionContext`, `defineExtension`, `API_VERSION` (1.0.0). No runtime dependencies. `tsc -p tsconfig.build.json` builds `dist/`; `publishConfig.exports` points npm at `dist/` while the repo uses `src/` (ADR 0002). |
+| `packages/extension-api` (`@oide/extension-api`, published to npm) | Types for authors: `activate(ctx)` / `deactivate()`, `ExtensionContext`, `defineExtension`, `API_VERSION` (1.1.0). No runtime dependencies. `tsc -p tsconfig.build.json` builds `dist/`; `publishConfig.exports` points npm at `dist/` while the repo uses `src/` (ADR 0002). |
 | `packages/extension-host` (`@oide/extension-host`) | Manifest loader, registry, installer, MCP config, host process and client, custom tools, OAuth, loopback proxy, developer mode. |
 | `extensions/*` | Built-ins: `@oide/ext-git`, `@oide/ext-browser-preview`, `@oide/ext-languages`, `@oide/ext-themes`, `@oide/ext-spannercg` (off by default). |
 | `tools/marketplace-index` | Index validation and the bundled offline index. |
@@ -119,6 +119,14 @@ exponential backoff (500 ms → 30 s) and gives up as `failed` after 5 crashes i
 or panel message that waits for that restart gets its outcome, and fails ("host stopped") when the
 extension is disabled, restarted or disposed during the backoff instead of hanging (2026-11-29).
 `host-process.ts` only has `node:` and type-only imports so Node can run it directly.
+
+**Asking the person** (`ctx.ui`, API 1.1.0, 2026-12-22). `ctx.ui.confirm` goes over the channel as `ui.confirm` to
+`ExtensionDialogs` (`main/services/extension-dialogs.ts`), which checks the field limits, adds the extension's name and
+calls `confirmNative`. One dialog per extension: the next question waits for the last. While any is open or waiting, the
+clocks of that extension's commands (`CallClock`, 15 s) stand still, also for a command started meanwhile; the activation
+timeout does not. Each run of the host code has its own `AbortController`: when it stops or crashes, waiting questions are
+never shown and the answer of an open one is dropped (the dialog itself stays until the person closes it).
+`ctx.ui.openExternal` opens https pages in the system browser. Rules: [security](security.md).
 
 The utility process is separation, not a sandbox (SEC-14): host code has full Node (files, network,
 child processes) as the user. Node's permission model would map `fs` and `spawn` to
