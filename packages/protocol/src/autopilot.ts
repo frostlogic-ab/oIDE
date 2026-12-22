@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { AGENT_PROVIDER_LABELS, AgentProvider } from './agent.js';
+import { AUTOPILOT_HOLD_REASONS, AutopilotHoldReason } from './autopilot-holds.js';
 
 /**
  * Autopilot dispatch (ADR 0039): with Autopilot on for a board (on this machine only), oIDE starts an
@@ -26,9 +27,7 @@ import { AGENT_PROVIDER_LABELS, AgentProvider } from './agent.js';
  * - `triaging` (ADR 0057): with Settings › Agents › Autopilot › Triage approved cards on, approved cards wait for the
  *   board's triage agent's verdict and none is triaged `ready` yet.
  */
-export const AUTOPILOT_HOLD_REASONS = ['no_slot', 'rate_limited', 'usage_ceiling', 'daily_cap', 'review_wip', 'paused', 'nothing_eligible', 'untrusted', 'signed_out', 'main_failing', 'gate_reserve', 'triaging'] as const;
-export const AutopilotHoldReason = z.enum(AUTOPILOT_HOLD_REASONS);
-export type AutopilotHoldReason = z.infer<typeof AutopilotHoldReason>;
+export { AUTOPILOT_HOLD_REASONS, AutopilotHoldReason };
 
 /**
  * Why one approved card waits for Autopilot to start it (autopilot.md › Why a card waited): a hold reason of its board, or

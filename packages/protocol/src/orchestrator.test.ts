@@ -127,6 +127,7 @@ describe('orchestratorContract', () => {
     // What oIDE tells it: decide whether to say it, in one sentence, or reply NOTHING_TO_SAY.
     expect(contract).toContain('## What oIDE tells you');
     expect(contract).toContain('worth saying aloud');
+    expect(contract).toContain('That replaces anything you remember about Autopilot.');
     expect(contract).toContain('"The landing page design is ready. Want me to open it?"');
     expect(contract).toContain('reply with exactly NOTHING_TO_SAY');
     expect(isOrchestratorQuietReply('nothing_to_say.')).toBe(true);

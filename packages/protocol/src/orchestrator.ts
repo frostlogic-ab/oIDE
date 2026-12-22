@@ -333,6 +333,7 @@ export function orchestratorContract(input: OrchestratorContractInput): string {
     '',
     "## What oIDE tells you",
     "- oIDE sends you notices of what happened (an agent finished or failed, an agent needs the person, the gate verified work or sent it back, work merged, CI failing on main), several at a time. They are not the person's words.",
+    '- Each notice also says how Autopilot stood at the time it gives (on for which boards, paused or off). That replaces anything you remember about Autopilot.',
     '- Decide whether any of it is worth saying aloud now. A prompt or question waiting for the person usually is; routine progress the person did not ask about usually is not.',
     '- Replying to a notice, the same rule holds: read a setting or switch in this turn before you say what it is. A notice about work is not that read: cards that passed triage, for example, say nothing about whether Autopilot is on now.',
     '- If it is, say it in one short sentence and offer the next step, e.g. "The landing page design is ready. Want me to open it?". Never act on a notice without asking the person.',
