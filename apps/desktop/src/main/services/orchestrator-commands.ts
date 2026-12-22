@@ -43,6 +43,8 @@ export interface OrchestratorCommandsDeps {
   dispatch(request: { command: string; input?: unknown }): Promise<IpcResult<unknown>>;
   /** The approval countdown (`ConfirmationService.confirm` for a command). */
   confirm(label: string, signal?: AbortSignal): Promise<ConfirmResult>;
+  /** Bypass all permissions is on: `oide_commands` marks no command with a countdown, as none runs. */
+  bypass?(): boolean;
   /** Each command's description; defaults to the JSDoc of the bundled ipc.ts. */
   docs?(): Readonly<Record<string, string>>;
   track?(props: { command: CommandName; ok: boolean; mode?: 'drive' | 'background' }): void;
@@ -90,7 +92,9 @@ export class OrchestratorCommandsService implements OrchestratorCommandsBackend 
 
   list(ctx: ArtifactContext, input: OideCommandsInput): CommandListing {
     this.caller(ctx);
-    return listOrchestratorCommands(input, (this.d.docs ?? bundledCommandDocs)());
+    const listing = listOrchestratorCommands(input, (this.d.docs ?? bundledCommandDocs)());
+    if (this.d.bypass?.() !== true || !('commands' in listing)) return listing;
+    return { ...listing, commands: listing.commands.map(({ countdown: _none, ...c }) => c) };
   }
 
   async invoke(ctx: ArtifactContext, input: OideInvokeInput, signal?: AbortSignal): Promise<IpcResult<unknown>> {

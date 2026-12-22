@@ -89,6 +89,37 @@ stops offering it. English works best; quality differs between languages.
   always work. `isClearlyComplete` (`startOnPartial`) also knows only English open endings and `.`, `?`, `!`.
 - The helper decodes a request with no offered code in English (`sttLanguageOrEnglish`), because the engine answers an
   unknown code with empty text and no error.
+- **How much text**: the engine writes at most 6 tokens per second of audio and stops there, wherever the text is.
+  A language can have a higher limit, `maxTokensPerSecond` in `STT_LANGUAGES`, sent with each `transcribe` request and
+  set on that utterance's stream. No language has one today.
+
+### Checking a language
+
+`apps/desktop/src/main/voice/languages.eval.test.ts` shows, from recordings of people, whether the default limit cuts
+a language's transcripts short. It never downloads anything, and **recordings are never committed**: keep them in a
+folder outside the repository.
+
+1. In that folder, make one folder per language, named with its code in `STT_LANGUAGES`. Put in `<name>.wav` (16-bit PCM,
+   16 kHz, mono) and, beside it, `<name>.txt` with the spoken words. Say requests as you would to the orchestrator, at
+   a normal and at a fast pace. Leave under half a second of quiet at each end: the limit counts every second of audio,
+   so a long quiet hides a cut.
+2. Point `OIDE_STT_MODEL_DIR` at a downloaded model (`<userData>/voice/stt/whisper-base`) and `OIDE_STT_RECORDINGS_DIR`
+   at the folder, then run
+   `pnpm vitest run apps/desktop/src/main/voice/languages.eval.test.ts --reporter=default` (the reporter Vitest picks
+   when an agent runs it hides the printout). Without both variables only its unit tests run.
+3. Each recording is decoded at the default limit and at 20, and gets one line with the expected text, both results and
+   whether the default was cut short (the second text goes on exactly where the first stops). One line per language
+   counts them.
+4. Add a row below. Set `maxTokensPerSecond` only for a language whose recordings were cut short, and only when the
+   longer text is what was said: a transcript that repeats itself also gets longer. The
+   engine prints a warning when it stops at a limit, also at 20.
+
+**Tested so far: only English was tried**, with oIDE's two fixtures (synthetic speech). No recordings of people were
+supplied yet, so no other language is judged and no limit is set.
+
+| Language | Date | Model | Recordings | Result | Limit |
+| --- | --- | --- | --- | --- | --- |
+| English (`en`) | 2026-12-22 | `whisper-small` | 2, synthetic (the test fixtures) | 0 cut short, 0 different text | none (default) |
 
 ## Setting up voice
 
@@ -177,7 +208,9 @@ Event `voice.event`: `state` (idle, spotting, listening, transcribing), `partial
   word off never opening the microphone between pushes (on: one stream for both). `voiceIn.keyboard.test.ts` (jsdom)
   drives the same keys with real `KeyboardEvent`s: their key and modifier fields are prototype getters, so the
   controller copies them one by one; spreading the event drops them (the shortcut threw on every key).
-- `stt-engine.test.ts`: the language goes with each request and another one does not load the model again; a helper crash fails what was pending and the next request starts a new helper and reloads
+- `languages.eval.test.ts`: what counts as cut short (always run), and the check of real recordings
+  ([Checking a language](#checking-a-language); skipped without its two variables).
+- `stt-engine.test.ts`: the language goes with each request and another one does not load the model again; a language's token limit goes with it, and none is sent for a language without one; a helper crash fails what was pending and the next request starts a new helper and reloads
   the model; the idle stop; nothing after dispose.
 - The always-run fixture test checks the engine gets the fixture's speech sample for sample (the transcriber is
   scripted there); the real Whisper run on the fixture needs `OIDE_STT_MODEL_DIR`, since tests never download a model.

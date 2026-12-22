@@ -22,6 +22,25 @@ describe('orchestrator transcript', () => {
     expect(lines.map((l) => (l.kind === 'action' ? l.verb : `${l.kind}:${l.text}`))).toEqual(['person:Open the Wall', 'reply:Ready.']);
   });
 
+  it('a prompt of its own that expired is one line in place of the call, which does not also read as failed', () => {
+    const ask = (requestId: string, toolUseId: string | undefined, summary: string) => ev('permission-request', { request: { requestId, agentId: 'o', ...(toolUseId ? { toolUseId } : {}), toolName: 'x', input: {}, summary, createdAt: 0 } });
+    const expired = (requestId: string) => ev('permission-resolved', { requestId, behavior: 'deny', reason: 'expired' });
+    const [open, timedOut] = call('d', 'mcp__oide__ui_open', { target: 'artifact', id: 'art1' }, '<tool_use_error>Error calling tool: The operation timed out.</tool_use_error>', true);
+    const [bash, bashTimedOut] = call('b', 'Bash', { command: 'ls' }, 'The operation timed out.', true);
+    const [denied, deniedResult] = call('n', 'mcp__oide__ui_open', { target: 'screen', id: 'wall' }, 'Denied by user', true);
+    const lines = transcriptLines([
+      ...call('l', 'mcp__oide__artifacts_list', {}, [{ id: 'art1', title: 'Landing page' }]),
+      ...[open!, ask('p1', 'd', 'Use ui_open (oide)'), expired('p1'), timedOut!],
+      ...[bash!, ask('p2', 'b', 'Run ls'), expired('p2'), bashTimedOut!],
+      ...[denied!, ask('p3', 'n', 'Use ui_open (oide)'), ev('permission-resolved', { requestId: 'p3', behavior: 'deny' }), deniedResult!],
+    ]);
+    expect(lines.map((l) => (l.kind === 'action' ? [l.verb, l.state] : [l.kind, l.text]))).toEqual([
+      ['expired', 'The permission request expired before it was answered: Open Landing page'],
+      ['expired', 'The permission request expired before it was answered: Run ls'],
+      ['Opened', 'failed'],
+    ]);
+  });
+
   it('names a moved card from an earlier board_read and links to it on its board', () => {
     const lines = transcriptLines([
       ...call('r', 'mcp__oide__board_read', { id: 'b1' }, { board: { id: 'b1', title: 'Backlog' }, cards: [{ id: 'c_1', title: 'Fix header' }] }),

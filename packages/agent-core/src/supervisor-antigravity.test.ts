@@ -21,7 +21,7 @@ afterEach(async () => {
   while (cleanups.length) await cleanups.pop()!();
 });
 
-async function harness(opts: { fixture: string; rules?: { allow: string[]; deny: string[] }; trusted?: boolean; agy?: CliInfo; reviewer?: boolean }) {
+async function harness(opts: { fixture: string; rules?: { allow: string[]; deny: string[] }; trusted?: boolean; agy?: CliInfo; reviewer?: boolean; bypass?: boolean }) {
   const log = join(tempDir('agy-sup-log-'), 'replay.log');
   const settings = testSettings();
   settings.antigravity.extraFlags = `--replay-fixture=${opts.fixture} --replay-log=${JSON.stringify(log)}`;
@@ -53,6 +53,7 @@ async function harness(opts: { fixture: string; rules?: { allow: string[]; deny:
     cli: () => fakeCli,
     providerCli: () => opts.agy ?? agyCli,
     project: () => ({ path: '/repo', trusted: opts.trusted ?? true, rules: opts.rules ?? { allow: [], deny: [] } }),
+    ...(opts.bypass ? { orchestratorBypass: () => true } : {}),
   };
   const sup = new Supervisor({ worktrees, sink, settings: provider, broker: mcp });
   ref.sup = sup;
@@ -323,4 +324,18 @@ describe('Antigravity subagents and quota (real-wake.jsonl: an oIDE agent’s li
     expect(after.filter((e) => e.type === 'result')).toEqual([expect.objectContaining({ subtype: 'success', isError: false })]);
     expect(settledAgain.status).toBe('has-question');
   }, 30_000);
+});
+
+describe('the orchestrator on Antigravity with Bypass all permissions (ADR 0063)', () => {
+  it('has its prompts allowed by oIDE, never one a deny rule names nor a protected-path edit', async () => {
+    const h = await harness({ fixture: 'basic', bypass: true });
+    h.settings.permissions.alwaysDenied.push('run_command(rm:*)');
+    const [a] = await h.sup.spawn(spec({ kind: 'orchestrator', title: 'Orchestrator', workIn: 'artifact-folder' }));
+    await settled(h, a!.id);
+    const ask = (tool: string, input: unknown) => h.mcp.requestPermission(a!.id, tool, input);
+    expect(await ask('run_command', { CommandLine: 'node --version' })).toEqual({ behavior: 'allow' });
+    expect(await ask('run_command', { CommandLine: 'rm -rf drafts' })).toMatchObject({ behavior: 'deny', message: expect.stringContaining('deny rule') });
+    void ask('write_file', { Path: 'C:/repo/.agents/hooks.json' });
+    expect(h.sup.pendingPermissions(a!.id).map((r) => r.toolName)).toEqual(['write_file']);
+  });
 });

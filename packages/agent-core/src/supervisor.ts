@@ -4,6 +4,7 @@ import {
   AgentSpec,
   cleanAgentTitle,
   AGY_DEFAULT_MODEL,
+  ASK_USER_QUESTION_TOOL,
   AGENT_PROVIDER_LABELS,
   CODEX_DEFAULT_MODEL,
   DEFAULT_ACCOUNT,
@@ -26,6 +27,7 @@ import {
   type PermissionAnswer,
   type PermissionMode,
   type PermissionRequest,
+  type PermissionResolvedReason,
   type PlanImplementMode,
   type UserMessage,
   type VideoExportState,
@@ -188,6 +190,12 @@ interface AgentRecord {
   planApproval?: { toolUseId?: string; mode: PlanImplementMode };
   /** A model or effort was picked while the process ran: restart it with `--resume` once it is idle. */
   relaunch?: boolean;
+  /** The mode that restart runs in (`restartWhenIdle`): it is started again at once, not with its next message. */
+  restartMode?: PermissionMode;
+  /** Its process is being ended to start it again on its session (`restartProcess`): messages wait for the new one. */
+  restarting?: boolean;
+  /** The loop reading the live process's events: ends once its exit was taken in. */
+  consuming?: Promise<void>;
   /** An idle live process got a message and is checking for a free running slot (see wake()). */
   waking?: boolean;
   /** Background commands a Stop waits on (ADR 0054): resolved once the command is no longer running. */
@@ -584,6 +592,12 @@ export class Supervisor {
     try {
       // Removed or archived while it waited for this turn: nothing starts.
       if (rec.leaving) return;
+      // A restart that waited (`restartWhenIdle`) is this launch: it reads Settings now.
+      if (rec.restartMode !== undefined) {
+        this.takeMode(rec, rec.restartMode);
+        rec.restartMode = undefined;
+        rec.relaunch = false;
+      }
       // A process that is no longer alive but still exiting (an ACP session that could not start): let its
       // exit land first, so it cannot overwrite this launch's status or deny this launch's prompts.
       const old = rec.handle;
@@ -786,7 +800,7 @@ export class Supervisor {
       const wasStarted = rec.started;
       // Antigravity and Codex agents count as started once their CLI reported the session (init, in ingest).
       if (!rpc) rec.started = true;
-      void this.consume(rec, handle);
+      rec.consuming = this.consume(rec, handle);
       if (plan.firstMessage) {
         // Such an agent keeps them until its CLI reports the session (init), for a relaunch that sends the goal again.
         if (!rpc) delete rec.firstAttachments;
@@ -808,6 +822,7 @@ export class Supervisor {
       if (rec.launchRun === run) delete rec.launchRun;
       settle();
       rec.launching = false;
+      if (rec.restartMode !== undefined) void this.relaunchIfIdle(rec);
       void this.pump();
     }
   }
@@ -999,7 +1014,7 @@ export class Supervisor {
       this.deps.broker.answer(req.requestId, { requestId: req.requestId, behavior: 'deny', message: 'A deny rule of this project or of Settings › Permissions blocks this tool call.' });
       return;
     }
-    if (this.alwaysAllows(rec, request) || ownArtifactWrite(rec, request) || researchWebRead(rec, request)) {
+    if (this.alwaysAllows(rec, request) || ownArtifactWrite(rec, request) || researchWebRead(rec, request) || this.orchestratorBypasses(rec, request)) {
       this.deps.broker.answer(req.requestId, { requestId: req.requestId, behavior: 'allow', always: false });
       return;
     }
@@ -1011,11 +1026,24 @@ export class Supervisor {
     if (first) this.emitDraft(rec, { type: 'permission-request', request });
   }
 
-  private onPermissionResolved(rec: AgentRecord, requestId: string, behavior: 'allow' | 'deny', reason?: 'quit'): void {
+  private onPermissionResolved(rec: AgentRecord, requestId: string, behavior: 'allow' | 'deny', brokerReason?: PermissionResolvedReason): void {
+    const subagentId = rec.pendingPermissions.get(requestId)?.subagentId;
     if (!rec.pendingPermissions.delete(requestId)) return;
+    const reason = brokerReason === 'expired' ? this.droppedReason(rec, subagentId) : brokerReason;
     this.emitDraft(rec, { type: 'permission-resolved', requestId, behavior, ...(reason ? { reason } : {}) });
     const next = rec.pendingPermissions.values().next();
     if (!next.done) this.emitDraft(rec, { type: 'permission-request', request: next.value });
+  }
+
+  /**
+   * The CLI dropped a prompt's call. It gave up waiting (`expired`), unless oIDE made it drop the call: quitting,
+   * or the person paused, stopped, archived or removed the agent, or stopped the subagent that asked.
+   */
+  private droppedReason(rec: AgentRecord, subagentId?: string): PermissionResolvedReason | undefined {
+    if (this.closed) return 'quit';
+    const { status } = rec.reducer.summary;
+    if (status === 'paused' || status === 'stopped' || rec.leaving || (subagentId && rec.reducer.tracker.isStopRequested(subagentId))) return undefined;
+    return 'expired';
   }
 
   /** Answer a pending prompt. Only the exact pending request id of this agent is accepted. */
@@ -1060,6 +1088,24 @@ export class Supervisor {
     return editStaysInside(req.toolName, req.input, rec.worktree?.path);
   }
 
+  /**
+   * The orchestrator's own prompt while Bypass all permissions is on (ADR 0059, decision 8 as amended): oIDE allows it.
+   * Its questions and edits of protected paths still reach the person; deny rules were applied before this.
+   */
+  private orchestratorBypasses(rec: AgentRecord, req: PermissionRequest): boolean {
+    if (rec.spec.kind !== 'orchestrator' || this.deps.settings.orchestratorBypass?.() !== true) return false;
+    return req.toolName !== ASK_USER_QUESTION_TOOL && !requestTargetsProtectedPath(req.toolName, req.input);
+  }
+
+  /** Bypass all permissions was turned on: allow the orchestrator's prompts that already wait, as new ones are. */
+  allowOrchestratorWaiting(): void {
+    for (const rec of this.agents.values()) {
+      for (const req of [...rec.pendingPermissions.values()]) {
+        if (this.orchestratorBypasses(rec, req)) this.deps.broker.answer(req.requestId, { requestId: req.requestId, behavior: 'allow', always: false });
+      }
+    }
+  }
+
   /** After a new "Always" rule: allow every waiting prompt in the project it covers. */
   private allowWaiting(projectId: string): void {
     for (const rec of this.agents.values()) {
@@ -1084,7 +1130,7 @@ export class Supervisor {
     if (msg.kind === 'plan-feedback' && this.answerPlanApproval(rec, msg)) return;
     const status = rec.reducer.summary.status;
     if (rec.reducer.summary.resumeBlocked && !rec.handle?.alive) throw new LaunchError(rec.reducer.summary.resumeBlocked);
-    if (status === 'paused' || status === 'queued' || rec.launching || rec.waking) {
+    if (status === 'paused' || status === 'queued' || rec.launching || rec.waking || rec.restarting) {
       rec.held.push(msg);
       return;
     }
@@ -1092,7 +1138,7 @@ export class Supervisor {
       // A model or effort change is waiting for this idle process: restart it, then deliver.
       rec.held.push(msg);
       rec.relaunch = false;
-      void this.killProcess(rec).then(() => this.enqueueResume(rec));
+      void this.restartProcess(rec);
       return;
     }
     if (rec.handle?.alive && ACTIVE.has(status)) {
@@ -1315,6 +1361,7 @@ export class Supervisor {
     // An Antigravity or Codex reviewer runs in Plan (agy refuses edits itself; Codex gets its read-only sandbox and oIDE
     // declines its file changes): Manual would let it write.
     if (rec.spec.reviewOf !== undefined && providerOf(rec.spec) !== 'claude') throw new LaunchError(`This ${AGENT_PROVIDER_LABELS[providerOf(rec.spec)]} reviewer stays in Plan mode.`);
+    if (rec.spec.kind === 'orchestrator' && mode === 'bypassPermissions') throw new LaunchError('The orchestrator never runs in Bypass.');
     if (rec.spec.boardPlan && mode === 'bypassPermissions') throw new LaunchError('A planning agent never runs in Bypass.');
     if (rec.spec.boardTriage && mode === 'bypassPermissions') throw new LaunchError('A triage agent never runs in Bypass.');
     if (rec.spec.purpose === 'research' && mode === 'bypassPermissions') throw new LaunchError('A research agent never runs in Bypass.');
@@ -1381,9 +1428,56 @@ export class Supervisor {
   }
 
   private async relaunchIfIdle(rec: AgentRecord): Promise<void> {
-    if (!rec.relaunch || rec.launching || !rec.handle?.alive || ACTIVE.has(rec.reducer.summary.status)) return;
+    if (!rec.relaunch || rec.launching || rec.restarting || !rec.handle?.alive || ACTIVE.has(rec.reducer.summary.status)) return;
+    // Paused by the person: its next message (or launch) restarts it, never a pause.
+    if (rec.restartMode !== undefined && rec.reducer.summary.status === 'paused') return;
     rec.relaunch = false;
-    await this.killProcess(rec);
+    if (rec.restartMode !== undefined) await this.restartProcess(rec);
+    else await this.killProcess(rec);
+  }
+
+  /**
+   * Start an agent again on its session so that it reads Settings anew (its system prompt), in `mode`: at once when it
+   * is idle, when its turn ends otherwise (a working turn is never cut short). With no process, its next launch does.
+   */
+  async restartWhenIdle(agentId: string, mode: PermissionMode): Promise<void> {
+    const rec = this.require(agentId);
+    if (!rec.handle?.alive && !rec.launching && !rec.restarting) {
+      this.takeMode(rec, mode);
+      return;
+    }
+    rec.restartMode = mode;
+    rec.relaunch = true;
+    await this.relaunchIfIdle(rec);
+  }
+
+  /** True while its process is ended only to be started again: that exit is no crash. */
+  isRestarting(agentId: string): boolean {
+    return this.agents.get(agentId)?.restarting === true;
+  }
+
+  private takeMode(rec: AgentRecord, mode: PermissionMode): void {
+    rec.spec = { ...rec.spec, mode };
+    if (rec.reducer.summary.mode !== mode) this.emitDraft(rec, { type: 'mode-changed', mode });
+  }
+
+  /** End an idle process and resume its session in a new one; messages sent meanwhile go to the new one. */
+  private async restartProcess(rec: AgentRecord): Promise<void> {
+    rec.idleStatus = rec.reducer.summary.status;
+    rec.restarting = true;
+    try {
+      const drained = rec.consuming;
+      await this.killProcess(rec);
+      // Its exit is taken in before the new process starts (bounded: a process that will not end must not hold it).
+      await Promise.race([drained, new Promise((r) => setTimeout(r, 5000).unref())]);
+    } catch (err) {
+      this.deps.log?.('ending the process for a restart failed', (err as Error).message);
+    } finally {
+      rec.restarting = false;
+    }
+    // Stopped, archived, removed or quit meanwhile: it stays down.
+    if (this.closed || rec.leaving || this.agents.get(rec.id) !== rec || rec.reducer.summary.status === 'stopped') return;
+    this.enqueueResume(rec);
   }
 
   private async killProcess(rec: AgentRecord): Promise<void> {

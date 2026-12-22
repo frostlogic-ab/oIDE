@@ -1,7 +1,7 @@
 import { existsSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { OideMcpServer } from '@oide/mcp-server';
+import { OideMcpServer, type AgentsBackend } from '@oide/mcp-server';
 import type { AgentEvent, AgentSpecInput, AgentSummary, CustomModel, Settings } from '@oide/protocol';
 import { KEEP_PLANNING_MESSAGE } from '@oide/protocol';
 import { fakeCli, tempDir, testSettings, waitFor } from '../test/helpers.js';
@@ -26,9 +26,9 @@ afterEach(async () => {
   while (cleanups.length) await cleanups.pop()!();
 });
 
-async function harness(opts: { extraFlags: string; maxRunning?: number; beforeCreate?: () => Promise<void>; runSetup?: WorktreeProvider['runSetup']; removeWorktree?: WorktreeProvider['remove']; attachments?: AttachmentProvider; ask?: string[]; customModels?: CustomModel[]; accounts?: Record<string, string>; onLaunch?: (launch: DriverStartOptions['launch']) => void; afterStart?: (handle: AgentHandle) => Promise<void> }): Promise<Harness> {
+async function harness(opts: { extraFlags: string; maxRunning?: number; beforeCreate?: () => Promise<void>; runSetup?: WorktreeProvider['runSetup']; removeWorktree?: WorktreeProvider['remove']; attachments?: AttachmentProvider; ask?: string[]; customModels?: CustomModel[]; accounts?: Record<string, string>; agents?: AgentsBackend; bypass?: () => boolean; onLaunch?: (launch: DriverStartOptions['launch']) => void; afterStart?: (handle: AgentHandle) => Promise<void> }): Promise<Harness> {
   const settings = testSettings({ extraFlags: opts.extraFlags, maxRunning: opts.maxRunning ?? 3 });
-  const mcp = new OideMcpServer({ appDataDir: tempDir('oide-app-') });
+  const mcp = new OideMcpServer({ appDataDir: tempDir('oide-app-'), ...(opts.agents ? { agents: opts.agents } : {}) });
   await mcp.start();
   const events: AgentEvent[] = [];
   const raw: string[] = [];
@@ -57,6 +57,7 @@ async function harness(opts: { extraFlags: string; maxRunning?: number; beforeCr
     project: () => ({ path: '/repo', name: 'repo', trusted: true, rules: { allow: [], deny: [], ...(opts.ask ? { ask: opts.ask } : {}) } }),
     addAllowRule: (p, r) => void rules.push([p, r]),
     ...(opts.customModels ? { customModel: (id: string) => opts.customModels!.find((m) => m.id === id) } : {}),
+    ...(opts.bypass ? { orchestratorBypass: opts.bypass } : {}),
     ...(opts.accounts ? { accountConfigDir: (id: string) => opts.accounts![id] } : {}),
   };
   // The real Claude Code driver (on fake-claude), seen by the test: the exact launch plan of each start.
@@ -102,6 +103,36 @@ describe('Supervisor with fake-claude and the oIDE MCP server', () => {
     expect(h.mcp.pendingRequests(a!.id)).toEqual([]);
     expect(h.events.some((e) => e.agentId === a!.id && e.type === 'permission-resolved' && e.requestId === requestId && e.behavior === 'deny')).toBe(true);
     expect(await h.sup.answerPermission(a!.id, { requestId, behavior: 'allow', always: false })).toBe(false);
+  });
+
+  it('a prompt the CLI gave up on ends as expired, and the agent carries on', async () => {
+    const h = await harness({ extraFlags: '--fake-scenario permission --fake-mcp-timeout 700' });
+    const [a] = await h.sup.spawn(spec());
+    const requestId = (await status(h, a!.id, 'needs-permission')).pendingPermission!.requestId;
+    const done = await status(h, a!.id, 'has-question');
+    expect(done.pendingPermission).toBeUndefined();
+    expect(done.interruptedPermission).toBeUndefined();
+    expect(done.lastMessage).toContain('The operation timed out.');
+    expect(h.events.filter((e) => e.type === 'permission-resolved')).toMatchObject([{ requestId, behavior: 'deny', reason: 'expired' }]);
+    expect(await h.sup.answerPermission(a!.id, { requestId, behavior: 'allow', always: false })).toBe(false);
+  });
+
+  it.each<[string, (h: Harness, id: string, requestId: string) => Promise<unknown>, string | undefined]>([
+    ['answered', (h, id, requestId) => h.sup.answerPermission(id, { requestId, behavior: 'deny', message: 'no' }), undefined],
+    ['stopped', (h, id) => h.sup.stop(id), undefined],
+    ['paused', (h, id) => h.sup.pause(id), undefined],
+    ['archived', (h, id) => h.sup.archive(id, { deleteWorktree: false, reason: 'archived-by-user' }), undefined],
+    ['removed', (h, id) => h.sup.remove(id), undefined],
+    ['quit, MCP server first', (h) => h.mcp.close(), 'quit'],
+    ['quit, agents first', (h) => h.sup.shutdown(), 'quit'],
+  ])('a prompt that is %s never reads as expired', async (_how, end, reason) => {
+    const h = await harness({ extraFlags: '--fake-scenario permission --fake-interrupt-drops' });
+    const [a] = await h.sup.spawn(spec());
+    const { requestId } = (await status(h, a!.id, 'needs-permission')).pendingPermission!;
+    await end(h, a!.id, requestId);
+    const ended = await waitFor(() => h.events.find((e) => e.type === 'permission-resolved'), 5000, 'the prompt ended');
+    expect(ended).toMatchObject({ requestId, behavior: 'deny' });
+    expect((ended as { reason?: string }).reason).toBe(reason);
   });
 
   it('a reviewer never waits for a person: its permission requests are denied at once (ADR 0034)', async () => {
@@ -1262,6 +1293,75 @@ describe('Supervisor with fake-claude and the oIDE MCP server', () => {
     expect(last).toMatchObject({ text: 'and this one', attachments: [{ kind: 'image' }, { kind: 'image' }] });
     expect(h.raw.some((l) => l.includes('"type":"image"'))).toBe(false); // stdout never echoes the image back
   }, 30_000);
+});
+
+describe("the orchestrator's own prompts with Bypass all permissions (ADR 0059)", () => {
+  const orchestrator = (goal: string) => spec({ kind: 'orchestrator', title: 'Orchestrator', workIn: 'artifact-folder', goal });
+  const requests = (h: Harness, id: string) => h.events.filter((e) => e.agentId === id && e.type === 'permission-request');
+  const question = { questions: [{ question: 'Which database?', options: [{ label: 'Postgres' }, { label: 'SQLite' }] }] };
+
+  it('allows its tool prompt and its agents_start prompt without the person; off, both wait', async () => {
+    const started: string[] = [];
+    let on = true;
+    const agents: AgentsBackend = {
+      canStart: () => true,
+      check: async (_ctx, r) => ({ title: r.title ?? 'New agent', mode: 'default' }),
+      release: () => undefined,
+      start: async (_ctx, r) => (started.push(r.goal), { id: 'agt-new', title: 'New agent', status: 'queued', mode: 'default' }),
+      list: () => [],
+    };
+    const h = await harness({ extraFlags: '', agents, bypass: () => on });
+    const [a] = await h.sup.spawn(orchestrator('[fake-scenario:permission] Run the tests.'));
+    expect((await status(h, a!.id, 'has-question')).lastMessage).toMatch(/^Tests ran/);
+    const start = '[fake-scenario:mcp-tool] [fake-tool:mcp__oide__agents_start] [fake-args:{"goal":"Fix the login"}]';
+    h.sup.send(a!.id, { kind: 'text', text: start });
+    await waitFor(() => started.length === 1, 10_000, 'the agent it started');
+    await status(h, a!.id, 'has-question');
+    expect(requests(h, a!.id)).toEqual([]);
+    on = false;
+    h.sup.send(a!.id, { kind: 'text', text: start });
+    await status(h, a!.id, 'needs-permission');
+    expect(started).toHaveLength(1);
+  });
+
+  it('a question, a protected-path edit and a denied tool are not allowed for it', async () => {
+    const h = await harness({ extraFlags: '', bypass: () => true });
+    h.settings.permissions.alwaysDenied.push('Bash(npm test)');
+    const [a] = await h.sup.spawn(orchestrator('[fake-scenario:permission] Run the tests.'));
+    // Settings' deny rule: refused, never asked and never allowed.
+    expect((await status(h, a!.id, 'has-question')).lastMessage).toMatch(/could not run the tests/);
+    expect(requests(h, a!.id)).toEqual([]);
+    const ask = (tool: string, input: unknown, id: string) => h.mcp.requestPermission(a!.id, tool, input, id);
+    void ask('AskUserQuestion', question, 'tu-q');
+    void ask('Edit', { file_path: '/repo/.oide/permissions.json', old_string: 'a', new_string: 'b' }, 'tu-e');
+    void ask('Write', { file_path: '/repo/.claude/settings.json', content: '{}' }, 'tu-w');
+    expect(await ask('Edit', { file_path: '/scratch/notes.md', old_string: 'a', new_string: 'b' }, 'tu-ok')).toEqual({ behavior: 'allow' });
+    expect(h.sup.pendingPermissions(a!.id).map((r) => r.toolName)).toEqual(['AskUserQuestion', 'Edit', 'Write']);
+  });
+
+  it("another agent's prompts are untouched", async () => {
+    const h = await harness({ extraFlags: '--fake-scenario permission', bypass: () => true });
+    const [b] = await h.sup.spawn(spec());
+    await status(h, b!.id, 'needs-permission');
+    h.sup.allowOrchestratorWaiting();
+    await new Promise((r) => setTimeout(r, 100));
+    expect(h.get(b!.id).status).toBe('needs-permission');
+  });
+
+  it('turned on, what already waits is allowed, except its questions and protected-path edits', async () => {
+    let on = false;
+    const h = await harness({ extraFlags: '', bypass: () => on });
+    const [a] = await h.sup.spawn(orchestrator('Hello.'));
+    await status(h, a!.id, 'has-question');
+    void h.mcp.requestPermission(a!.id, 'AskUserQuestion', question, 'tu-q');
+    const bash = h.mcp.requestPermission(a!.id, 'Bash', { command: 'npm test' }, 'tu-b');
+    void h.mcp.requestPermission(a!.id, 'Write', { file_path: '/repo/.mcp.json', content: '{}' }, 'tu-w');
+    expect(h.sup.pendingPermissions(a!.id)).toHaveLength(3);
+    on = true;
+    h.sup.allowOrchestratorWaiting();
+    expect(await bash).toEqual({ behavior: 'allow' });
+    expect(h.sup.pendingPermissions(a!.id).map((r) => r.toolName)).toEqual(['AskUserQuestion', 'Write']);
+  });
 });
 
 describe('model and effort changes, artifact agents', () => {

@@ -81,9 +81,16 @@ export function driveDialogLabel(command: string): string | undefined {
   return Object.hasOwn(DRIVE_DIALOG_COMMANDS, command) ? DRIVE_DIALOG_COMMANDS[command] : undefined;
 }
 
+/** True for a `settings.update` patch that names `orchestrator.bypassApprovals`, whatever its value and whatever else it changes. */
+function patchesBypassApprovals(i: Record<string, unknown>): boolean {
+  const orchestrator = i.patch && typeof i.patch === 'object' ? (i.patch as Record<string, unknown>).orchestrator : undefined;
+  return !!orchestrator && typeof orchestrator === 'object' && Object.hasOwn(orchestrator, 'bypassApprovals');
+}
+
 /**
- * Commands left out only for some input: the call that just opens a native picker (no path given). With a path they
- * run, under the command's own rules (a folder the person picked this session or one already open in oIDE).
+ * Commands left out only for some input: the call that just opens a native picker (no path given; with a path they
+ * run, under the command's own rules: a folder the person picked this session or one already open in oIDE), and the
+ * settings change that would switch the orchestrator's own approvals off (or on again): the person's alone.
  */
 export const ORCHESTRATOR_LEFT_OUT_WHEN: Readonly<Record<string, { when: (input: Record<string, unknown>) => boolean; reason: string }>> = {
   'projects.open': {
@@ -93,6 +100,10 @@ export const ORCHESTRATOR_LEFT_OUT_WHEN: Readonly<Record<string, { when: (input:
   'extensions.addFromFolder': {
     when: (i) => typeof i.path !== 'string' || !i.path.trim(),
     reason: 'Without a path it only opens a folder picker for the person to click. Ask them to add the extension in Settings › Extensions.',
+  },
+  'settings.update': {
+    when: patchesBypassApprovals,
+    reason: 'Only the person can change orchestrator.bypassApprovals (Bypass all permissions). Ask them to do it in Settings › Orchestrator, and send any other setting without it.',
   },
 };
 

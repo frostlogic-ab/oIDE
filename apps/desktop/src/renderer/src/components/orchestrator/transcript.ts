@@ -7,11 +7,13 @@
  * `oide_commands` or `artifacts.list` are left out). Lines oIDE wrote itself (its hello, the restart note, notices)
  * are not the person's and are left out too.
  */
-import { autopilotRequestOf, LINE_NODE_TITLES, lineSettingsChangeText, ORCHESTRATOR_HELLO, ORCHESTRATOR_RESTART_NOTE, UiOpenInput, type AgentEvent, type UiOpenRequest } from '@oide/protocol';
+import { autopilotRequestOf, LINE_NODE_TITLES, lineSettingsChangeText, ORCHESTRATOR_HELLO, ORCHESTRATOR_RESTART_NOTE, permissionExpiredText, UiOpenInput, type AgentEvent, type UiOpenRequest } from '@oide/protocol';
 
 export type TranscriptLine =
   | { key: string; kind: 'person'; text: string }
   | { key: string; kind: 'reply'; text: string }
+  /** A permission prompt of its own that expired unanswered; it stands in for the line of the call that asked. */
+  | { key: string; kind: 'expired'; text: string }
   | {
       key: string;
       kind: 'action';
@@ -238,11 +240,21 @@ export function describeAction(tool: string, input: unknown, result: unknown, ti
   }
 }
 
+const ASKED_VERBS: Record<string, string> = { Made: 'Make', Ran: 'Run', Wrote: 'Write', Moved: 'Move', Merged: 'Merge', Used: 'Use', Changed: 'Change', Created: 'Create', Approved: 'Approve', Deleted: 'Delete' };
+
+/** An action line's verb for a step that was asked but not done: "Opened" → "Open", "Created design" → "Create design". */
+function askedVerb(verb: string): string {
+  const [first = '', ...rest] = verb.split(' ');
+  return [ASKED_VERBS[first] ?? first.replace(/ed$/, ''), ...rest].join(' ');
+}
+
 /** Its agent's events (oldest first) as the panel's lines. Subagent events are left out. */
 export function transcriptLines(events: readonly AgentEvent[]): TranscriptLine[] {
   const out: TranscriptLine[] = [];
   const titles = new Map<string, string>();
   const calls = new Map<string, { tool: string; input: unknown; at: number }>();
+  /** Its permission prompts by request id: what each asked and for which call. */
+  const asked = new Map<string, { summary: string; toolUseId?: string }>();
   for (const e of events) {
     if (e.parentToolUseId) continue;
     switch (e.type) {
@@ -283,6 +295,24 @@ export function transcriptLines(events: readonly AgentEvent[]): TranscriptLine[]
         }
         const { open, ...rest } = line;
         out.splice(call.at, 1, { ...rest, ...(open && !failed ? { open } : {}), key: `t${e.toolUseId}`, state: failed ? 'failed' : 'done' });
+        break;
+      }
+      case 'permission-request':
+        asked.set(e.request.requestId, e.request);
+        break;
+      case 'permission-resolved': {
+        if (e.reason !== 'expired') break;
+        const req = asked.get(e.requestId);
+        const call = req?.toolUseId ? calls.get(req.toolUseId) : undefined;
+        const line = call && call.at >= 0 ? out[call.at] : undefined;
+        // The call's own line names it better than the prompt does ("Open Landing page", not "Use ui_open (oide)").
+        const what = line?.kind === 'action' && line.name ? [askedVerb(line.verb), line.name, line.rest].filter(Boolean).join(' ') : req?.summary;
+        const expired: TranscriptLine = { key: `x${e.seq}`, kind: 'expired', text: permissionExpiredText(what) };
+        if (call && line) {
+          out.splice(call.at, 1, expired);
+          // Its error result says the same thing again.
+          call.at = -1;
+        } else out.push(expired);
         break;
       }
       default:

@@ -759,6 +759,12 @@ Claude Code's Allow Bypass is on by default and Antigravity's is off ([ADR 0031]
 mode stays Auto, so Bypass is only ever picked on purpose.
 Only one agent at a time may hold the project folder (`conflict`).
 
+**The orchestrator's Bypass all permissions** (`orchestrator.bypassApprovals`, [ADR 0063](../../adr/0063-the-orchestrator-can-skip-its-approvals-when-the.md),
+[orchestrator](orchestrator.md#bypass-all-permissions)) is not this mode: its CLI never runs in Bypass. oIDE skips its approval
+countdowns and allows its own prompts, except AskUserQuestion and protected-path edits; deny rules, sign-in, native pickers and
+main's native confirmations hold. Off by default; a `settings.update` from the orchestrator that names the key is refused. With it
+on, text from agents, cards and files that steers the orchestrator meets no countdown (ADR 0059 decision 6): the person accepts that.
+
 ## Secrets and MCP
 
 - `SqliteSecretStore` over Electron `safeStorage`; when encryption is unavailable, writes are refused

@@ -90,6 +90,11 @@ export const AGENT_EVENTS = {
       implement_in: z.enum(['acceptEdits', 'default']).optional(),
     }),
   }),
+  permission_expired: def({
+    from: 'main',
+    question: 'How often does the CLI give up on a permission prompt before anyone answers it, for which kind of tool, and after how long? Never the tool’s input or the summary.',
+    props: z.object({ tool: ToolCategory, wait: DurationBucket }),
+  }),
   agent_auto_blocked: def({
     from: 'main',
     question:

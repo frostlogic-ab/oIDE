@@ -9,6 +9,7 @@ import type {
   MessageAttachment,
   PermissionAnswer,
   PermissionRequest,
+  PermissionResolvedReason,
   ReviewEvidence,
   Settings,
   Technique,
@@ -108,6 +109,11 @@ export interface SettingsProvider {
    * default, with a project file resolved and checked to sit inside the project. Asked at every launch.
    */
   designRules?(artifactId: string): DesignRulesRef | undefined | Promise<DesignRulesRef | undefined>;
+  /**
+   * Settings › Orchestrator › Bypass all permissions, read at every prompt of the orchestrator's own: oIDE then allows it
+   * instead of asking the person. Unset: off.
+   */
+  orchestratorBypass?(): boolean;
   /** Main's check that this agent may start agents (ADR 0027); tells buildLaunch whether to describe the tools. */
   startAgents?(spec: AgentSpec, agentId: string): boolean;
   /** `mcp__oide__capture_page` is offered (desktop only, ADR 0041): the contract then asks for screenshots as evidence. */
@@ -153,8 +159,8 @@ export type TitleResult = { ok: true; title: string } | { ok: false; message: st
 
 export interface AgentToolHandlers {
   onPermissionRequest(request: PermissionRequest): void;
-  /** `reason: 'quit'` when oIDE denied the prompt because it was closing. */
-  onPermissionResolved(requestId: string, behavior: 'allow' | 'deny', reason?: 'quit'): void;
+  /** `reason`: `quit` when oIDE denied the prompt because it was closing, `expired` when the CLI dropped the call that asked. */
+  onPermissionResolved(requestId: string, behavior: 'allow' | 'deny', reason?: PermissionResolvedReason): void;
   onReview(review: { summary: string; checks: CheckResult[]; pr?: { title: string; body: string }; evidence?: ReviewEvidence[] }): void;
   /**
    * `set_title`: the agent names its task. Returns the title oIDE kept, or why it was refused (the
