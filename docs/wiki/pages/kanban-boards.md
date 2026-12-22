@@ -121,7 +121,8 @@ nothing in the file counts (SEC-26).
   and the renderer. No extension API, import, raw save, restore or rescan writes one, and no MCP tool but one:
   the orchestrator's `cards_approve`, for the person, in a turn they started, on cards that still read as it read
   them, after the countdown, through these same two commands
-  ([Approving cards](orchestrator.md#approving-cards-cards_approve)). `board_update` approves nothing for any agent.
+  ([Approving cards](orchestrator.md#approving-cards-cards_approve)). `board_update` approves nothing for any agent, and its
+  answer says so (`note`) when a card it put into the queue stays there.
 - **The user's own edit** of an approved card that stays in the queue keeps the approval (the record
   takes the new hash); an agent's or a pull's edit voids it.
 - **Dropped** whenever the card leaves the queue column, whoever moved it (the user, an agent through

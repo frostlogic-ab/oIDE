@@ -1,4 +1,4 @@
-import type { AgentArtifactFileInput, ArtifactFile, ArtifactFileContent, ArtifactKind, ArtifactMeta, ArtifactUse, BoardOp, BoardOpResult, CheckResult, FileDiff, KanbanBoard, PermissionRequest, PermissionResolvedReason, ProposeCardInput, ProposedBy, ReviewEvidence, ReviewVerdictInput, TriageCardInput, UiOpenInput, UiOpenResult, VideoExportFinish, ListedPrompt, ResearchDocType, ResearchHandoffTo, PromptAnswerInput, PromptAnswerOutcome, CardsApproveAnswer, CardsApproveInput, CommandListing, IpcResult, OideCommandsInput, OideInvokeInput, OrchestratorPresentation, SayInput, BoardTriageScope, OideGuideInput, ProjectStatusAnswer, ProjectStatusInput, PlanUpdateInput } from '@oide/protocol';
+import type { AgentArtifactFileInput, ArtifactFile, ArtifactFileContent, ArtifactKind, ArtifactMeta, ArtifactUse, BoardCardMove, BoardOp, BoardOpResult, CheckResult, FileDiff, KanbanBoard, PermissionRequest, PermissionResolvedReason, ProposeCardInput, ProposedBy, ReviewEvidence, ReviewVerdictInput, TriageCardInput, UiOpenInput, UiOpenResult, VideoExportFinish, ListedPrompt, ResearchDocType, ResearchHandoffTo, PromptAnswerInput, PromptAnswerOutcome, CardsApproveAnswer, CardsApproveInput, CommandListing, IpcResult, OideCommandsInput, OideInvokeInput, OrchestratorPresentation, SayInput, BoardTriageScope, OideGuideInput, ProjectStatusAnswer, ProjectStatusInput, PlanUpdateInput } from '@oide/protocol';
 
 /**
  * Types shared with @oide/agent-core. They are declared here structurally (no dependency on
@@ -98,8 +98,9 @@ export interface ArtifactsBackend {
    * Apply board operations as one new version (all or nothing). Refused when the agent may not write it.
    * `call.toolUseId`: the tool_use id the CLI sent with the call (`_meta["claudecode/toolUseId"]`), so main
    * can tell a subagent's call from its lead's (a planner's subagents may not change the board).
+   * `board` (after the batch) and `moves` tell the server which cards entered the queue; agents never see them.
    */
-  updateBoard?(ctx: ArtifactContext, id: string, ops: BoardOp[], call?: { toolUseId?: string }): Promise<{ meta: ArtifactMeta; results: BoardOpResult[] }>;
+  updateBoard?(ctx: ArtifactContext, id: string, ops: BoardOp[], call?: { toolUseId?: string }): Promise<{ meta: ArtifactMeta; board: KanbanBoard; results: BoardOpResult[]; moves: BoardCardMove[] }>;
   /**
    * The board card a `propose_card` from this agent hangs off (kanban-boards.md › Found on the way): the
    * card the agent was started for (`builder`), or for a reviewer the card of the builder it reviews
