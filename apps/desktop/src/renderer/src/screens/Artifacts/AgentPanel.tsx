@@ -23,6 +23,9 @@
  * - Feedback: the preview comments (point and comment), sent to the selected conversation with
  *   "Send N to agent". Sent ones stay (Sent · v5) until that agent's next version asks Addressed in v6?
  *   (Resolve, or Reopen to send again); resolved ones hide behind Show N resolved.
+ * - Go to the question (feedbackStore `question`, a research record's Answer): the panel leaves a past
+ *   conversation and History, shows the asking conversation at its latest message, and puts the focus where
+ *   the answer goes (the question form, the permission prompt itself, or the composer), marked a moment.
  */
 import {
   createContext,
@@ -40,6 +43,7 @@ import {
   AGENT_PROVIDER_LABELS,
   AGY_DEFAULT_MODEL as AGY_DEFAULT,
   artifactConversationCapMessage,
+  askedQuestions,
   boardPlanColumn,
   ARTIFACT_PIN_LIMITS,
   MAX_LIVE_ARTIFACT_CONVERSATIONS,
@@ -108,7 +112,7 @@ import { isImeComposing } from '../../lib/ime';
 import { loadOlder, useFocusHistory, useTranscriptHistory } from '../Focus/model/history';
 import { buildRows, eventsFor, groupByParent, reportedSlashCommands } from '../Focus/model/transcript';
 import { FALLBACK_PRESETS, applyVersions, availableEfforts, availableStrategies, defaultModelFor, familyOf, presetsOf, slotsFromStrategy, strategySummary, toStrategy } from '../Spawn/spawnModel';
-import { useArtifactFeedback, useLostPins, usePins } from './feedbackStore';
+import { useArtifactFeedback, useLostPins, usePins, type QuestionRequest } from './feedbackStore';
 import { DesignRulesBar } from './DesignRules';
 import { HistoryButton, HistoryList, StopFirstDialog, useNow, type HistoryControl } from './AgentHistory';
 import {
@@ -281,7 +285,7 @@ function PinSummary({ pin, muted, children, onShow, lost }: { pin: FeedbackPin; 
   );
 }
 
-/** How long a row opened from its marker stays marked. */
+/** How long a row opened from its marker (or the place Answer went to) stays marked. */
 const PIN_FLASH_MS = 2000;
 
 const TRAY_LINK = 'h-6 px-1.5 rounded-sm border-0 bg-transparent text-link text-[11.5px] hover:bg-raised';
@@ -638,6 +642,15 @@ export function AgentPanel({
   useEffect(() => {
     if (viewing && !past) setViewing(null);
   }, [viewing, past]);
+  // Go to the question (Answer): the asking conversation is selected already (feedbackStore `goToQuestion`);
+  // leave what covers it. AgentSession handles the ask once it is on screen; one that ended meanwhile drops it.
+  const question = useArtifactFeedback((s) => (s.question?.artifactId === meta.id ? s.question : null));
+  useEffect(() => {
+    if (!question) return;
+    setViewing(null);
+    setHistoryOpen(false);
+    if (!live.some((a) => a.id === question.agentId)) useArtifactFeedback.getState().clearQuestion(question.seq);
+  }, [question, live]);
   const closeHistory = useCallback(() => {
     setHistoryOpen(false);
     requestAnimationFrame(() => buttonRef.current?.focus());
@@ -709,6 +722,7 @@ export function AgentPanel({
           onCollapse={onCollapse}
           history={history}
           switcher={switcher}
+          question={question?.agentId === agent.id && !historyOpen ? question : null}
           {...(onCompare ? { onCompare } : {})}
         />
       ) : (
@@ -1028,6 +1042,44 @@ function useFeedbackSend(meta: ArtifactMeta, version: number) {
   return { pins, message };
 }
 
+/** The accent outline round the place Answer went to, for a moment (the composer shows no focus of its own). */
+const ANSWER_MARK = 'outline-2 outline-solid outline-accent';
+
+/**
+ * Handle a "go to the question" ask once this conversation is on screen: jump the transcript to its latest
+ * message (`jump`, part of the Transcript's `resetKey`) and focus where the answer goes, marked for a moment.
+ * - A question form: its first control (focusing a radio does not pick it).
+ * - Any other permission or a plan: the prompt itself, never one of its buttons, so a stray Enter approves nothing.
+ * - Nothing pending (the turn ended with a question in plain text): the composer, its draft kept.
+ */
+function useGoToQuestion(question: QuestionRequest | null, pending: AgentSummary['pendingPermission']) {
+  const promptBox = useRef<HTMLDivElement>(null);
+  const composerBox = useRef<HTMLDivElement>(null);
+  const [jump, setJump] = useState(0);
+  const [mark, setMark] = useState<{ seq: number; at: 'prompt' | 'composer' } | null>(null);
+  useEffect(() => {
+    if (!question) return;
+    useArtifactFeedback.getState().clearQuestion(question.seq);
+    let target: HTMLElement | null | undefined;
+    if (!pending) target = composerBox.current?.querySelector('textarea');
+    else if (askedQuestions(pending)) target = promptBox.current?.querySelector<HTMLElement>('fieldset input');
+    else {
+      target = promptBox.current?.querySelector<HTMLElement>('[role="group"]');
+      // Focusable from here only: in Focus the prompt stays as it is.
+      if (target) target.tabIndex = -1;
+    }
+    target?.focus();
+    setJump(question.seq);
+    setMark({ seq: question.seq, at: pending ? 'prompt' : 'composer' });
+  }, [question, pending]);
+  useEffect(() => {
+    if (!mark) return;
+    const timer = setTimeout(() => setMark(null), PIN_FLASH_MS);
+    return () => clearTimeout(timer);
+  }, [mark]);
+  return { promptBox, composerBox, jump, marked: mark?.at };
+}
+
 function AgentSession({
   agent,
   meta,
@@ -1036,6 +1088,7 @@ function AgentSession({
   onCollapse,
   history,
   switcher,
+  question,
   onCompare,
 }: {
   agent: AgentSummary;
@@ -1045,6 +1098,8 @@ function AgentSession({
   onCollapse: () => void;
   history: HistoryControl;
   switcher: ReactNode;
+  /** Go to this conversation's question (Answer), once. */
+  question: QuestionRequest | null;
   onCompare?: (from: number, to: number) => void;
 }) {
   const { rows, ctx, hasMore, loading, leadEvents } = useConversationRows(agent);
@@ -1061,6 +1116,7 @@ function AgentSession({
 
   const commands = useMemo(() => reportedSlashCommands(leadEvents) ?? [...DEFAULT_SLASH_COMMANDS], [leadEvents]);
   const pending = agent.pendingPermission;
+  const { promptBox, composerBox, jump, marked } = useGoToQuestion(question, pending);
 
   const setMode = useCallback((mode: PermissionMode) => void oide.invoke('agents.setMode', { agentId: agent.id, mode }).catch(fail), [agent.id]);
   const setModel = (slot: ModelSlot) =>
@@ -1093,7 +1149,6 @@ function AgentSession({
       setSending(false);
     }
   };
-  const composerBox = useRef<HTMLDivElement>(null);
   const exploreVariations = () => {
     const { text, select } = variationsPrompt(meta.entry, getDraft(agent.id));
     setDraft(agent.id, text, true);
@@ -1139,7 +1194,7 @@ function AgentSession({
       <Transcript
         rows={rows}
         ctx={ctx}
-        resetKey={agent.id}
+        resetKey={`${agent.id}:${jump}`}
         hasMore={hasMore}
         loading={loading}
         onLoadOlder={() => void loadOlder()}
@@ -1147,11 +1202,15 @@ function AgentSession({
         label="Agent transcript"
       />
       <div className="flex flex-col gap-2 px-3 pb-3 pt-1 shrink-0">
-        {pending && <PermissionPrompt agentId={agent.id} request={pending} projectName={projectName} />}
+        {pending && (
+          <div ref={promptBox} data-marked={marked === 'prompt' || undefined} className={cn('rounded-xl', marked === 'prompt' && ANSWER_MARK)}>
+            <PermissionPrompt agentId={agent.id} request={pending} projectName={projectName} />
+          </div>
+        )}
         {!pending && <AutoBlockedBanner agent={agent} surface="artifact_panel" />}
         <FeedbackTray artifactId={meta.id} kind={meta.kind} pins={pins} versions={versions} onSend={() => void sendFeedback()} sending={sending} {...(onCompare ? { onCompare } : {})} />
         {meta.kind === 'design' && <ExploreVariationsButton onClick={exploreVariations} />}
-        <div ref={composerBox} className="contents">
+        <div ref={composerBox} data-marked={marked === 'composer' || undefined} className={cn('rounded-xl', marked === 'composer' && ANSWER_MARK)}>
         <Composer
           compact
           agentId={agent.id}

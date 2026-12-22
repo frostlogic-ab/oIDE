@@ -20,6 +20,8 @@ import { nextPinNumber, type FeedbackPin } from './model';
  *   opens and highlights its row); `lost` is, per artifact, the pins the preview could not place on
  *   the page it shows (their element is gone from this version); `repin` is the pin the next Comment
  *   pick moves to another element (Re-pin).
+ * - `question` (not kept): the last "go to the question" ask (a research record's Answer): the Agent panel
+ *   shows that conversation, puts the focus where the answer goes and clears it.
  * The design Preview's Size is kept across restarts in `previewSizeStore.ts`.
  */
 export type ContentView = 'preview' | 'canvas' | 'code';
@@ -35,6 +37,13 @@ export interface PinFocus {
   artifactId: string;
   id: string;
   from: 'tray' | 'marker';
+  seq: number;
+}
+
+/** A conversation's question asked to be shown (Answer on a research record's strip). `seq` tells two asks apart. */
+export interface QuestionRequest {
+  artifactId: string;
+  agentId: string;
   seq: number;
 }
 
@@ -70,6 +79,11 @@ interface FeedbackState {
   focusPin: (artifactId: string, id: string, from: PinFocus['from']) => void;
   /** The ask was answered (the element outlined, the row opened): it does not come back on the next open. */
   clearFocus: (seq: number) => void;
+  question: QuestionRequest | null;
+  /** Go to a conversation's question: select it, open the Agent panel, and ask the panel to put the focus where the answer goes. */
+  goToQuestion: (artifactId: string, agentId: string) => void;
+  /** The ask was handled: hiding and showing the panel, or reopening the artifact, does not repeat it. */
+  clearQuestion: (seq: number) => void;
   /** Per artifact: the page the preview shows and the ids of its pins whose element it could not find there. */
   lost: Record<string, { page: string; ids: readonly string[] }>;
   setLost: (artifactId: string, page: string, ids: readonly string[]) => void;
@@ -90,6 +104,7 @@ interface FeedbackState {
 const NONE: FeedbackPin[] = [];
 let seq = 0;
 let focusSeq = 0;
+let questionSeq = 0;
 
 /** A pin id unique across restarts (stored pins keep theirs). */
 const newPinId = () => `pin-${Date.now().toString(36)}-${(++seq).toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
@@ -241,6 +256,14 @@ export const useArtifactFeedback = create<FeedbackState>((set, get) => {
     focus: null,
     focusPin: (artifactId, id, from) => set({ focus: { artifactId, id, from, seq: ++focusSeq } }),
     clearFocus: (n) => set((s) => (s.focus?.seq === n ? { focus: null } : s)),
+    question: null,
+    goToQuestion: (artifactId, agentId) =>
+      set((s) => ({
+        conversation: { ...s.conversation, [artifactId]: agentId },
+        panelOpen: true,
+        question: { artifactId, agentId, seq: ++questionSeq },
+      })),
+    clearQuestion: (n) => set((s) => (s.question?.seq === n ? { question: null } : s)),
     lost: {},
     setLost: (artifactId, page, ids) =>
       set((s) => {
@@ -292,7 +315,7 @@ export const useArtifactFeedback = create<FeedbackState>((set, get) => {
     reset: () => {
       reading.clear();
       writing.clear();
-      set({ pins: {}, panelOpen: true, view: 'preview', conversation: {}, layersOpen: false, focus: null, lost: {}, repin: null });
+      set({ pins: {}, panelOpen: true, view: 'preview', conversation: {}, layersOpen: false, focus: null, question: null, lost: {}, repin: null });
     },
   };
 });
