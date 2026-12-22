@@ -1,17 +1,13 @@
 /**
- * Background commands in Focus (ADR 0054): the sidebar rows, the command view and the Inspector's
- * "Background commands" section all read `AgentSummary.backgroundCommands` through these helpers.
+ * Background commands (ADR 0054): Focus's sidebar rows, command view and Inspector section, and the Wall tile of an
+ * agent that waits on a job, all read `AgentSummary.backgroundCommands` through these helpers.
  */
 import type { BackgroundCommandInfo, BackgroundCommandStatus } from '@oide/protocol';
-import { clockText } from './transcript';
+import { clockText } from './format';
+
+export { commandLabel } from '@oide/protocol';
 
 export const isCommandRunning = (c: Pick<BackgroundCommandInfo, 'status'>): boolean => c.status === 'running';
-
-/** The row's name: the agent's description of it, else the start of its first command line. */
-export function commandLabel(c: Pick<BackgroundCommandInfo, 'command' | 'description'>, max = 48): string {
-  const text = c.description?.trim() || c.command.split('\n').find((l) => l.trim())?.trim() || c.command.trim() || 'Background command';
-  return text.length > max ? `${text.slice(0, max - 1)}…` : text;
-}
 
 const STATUS: Record<BackgroundCommandStatus, { color: string; label: string }> = {
   running: { color: 'var(--color-ok)', label: 'running' },

@@ -31,7 +31,7 @@ import { CompactDialog } from './components/CompactDialog';
 import { Composer } from './components/Composer';
 import { Inspector, type InspectorTab } from './components/Inspector';
 import { BackgroundCommandView, StopCommandDialog, type CommandStopState } from './components/BackgroundCommand';
-import { commandLabel, commandsByToolUse } from './model/background';
+import { commandLabel, commandsByToolUse } from '../../lib/background';
 import { PermissionPrompt } from './components/PermissionPrompt';
 import { QueuedGoal } from './components/QueuedGoal';
 import type { RowContext, ViewRow } from './components/rows';

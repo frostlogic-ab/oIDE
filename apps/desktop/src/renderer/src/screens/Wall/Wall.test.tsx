@@ -419,6 +419,44 @@ describe('permission answers', () => {
     expect(invoke).toHaveBeenCalledWith('agents.archive', { agentId: 'a-invoice' });
   });
 
+  describe('an agent that waits on a job', () => {
+    const command = (id: string, over: Partial<AgentSummary['backgroundCommands'][number]> = {}) => ({ id, agentId: 'a-invoice', toolUseId: `tu-${id}`, command: 'docker buildx build --push', status: 'running' as const, startedAt: Date.now() - 250_000, ...over });
+    const waiting = (backgroundCommands: AgentSummary['backgroundCommands']) => {
+      const base = useAgents.getState().byId['a-invoice']!;
+      const a: AgentSummary = { ...base, status: 'waiting-on-job', lastMessage: 'I started the publish.', jobWaitSince: Date.now() - 65_000, backgroundCommands };
+      useAgents.setState((s) => ({ byId: { ...s.byId, 'a-invoice': a } }));
+      render(<WallScreen />);
+      return tile('a-invoice');
+    };
+
+    it('names the running command and how long it has run, after its last message, with the reply box and Open', () => {
+      const t = waiting([command('old', { description: 'Lint', status: 'done', startedAt: Date.now() - 900_000, endedAt: Date.now() - 800_000 }), command('pub', { description: 'Publish the emulator image' })]);
+      expect(within(t).getByText('I started the publish.')).toBeTruthy();
+      expect(within(t).getByRole('button', { name: /^Publish the emulator image · running 4m \d+s$/ })).toBeTruthy();
+      expect(t.textContent).not.toMatch(/question/i);
+      expect(t.textContent).not.toMatch(/more/);
+      expect(within(t).getByLabelText(/Reply to/)).toBeTruthy();
+      expect(within(t).getByRole('link', { name: /^Open / })).toBeTruthy();
+    });
+
+    it('with two running it names the first and says "and 1 more"', () => {
+      const t = waiting([command('pub', { description: 'Publish the emulator image' }), command('dev', { description: 'Start the dev server' })]);
+      expect(within(t).getByRole('button', { name: /^Publish the emulator image · running 4m \d+s · and 1 more$/ })).toBeTruthy();
+      expect(t.textContent).not.toContain('Start the dev server');
+    });
+
+    it('with none listed it says "Waiting on a background job" and for how long', () => {
+      const t = waiting([]);
+      expect(within(t).getByText(/^Waiting on a background job · 1m \ds$/)).toBeTruthy();
+    });
+
+    it('a click on the job line opens that command in Focus', () => {
+      const t = waiting([command('pub', { description: 'Publish the emulator image' })]);
+      fireEvent.click(within(t).getByRole('button', { name: /Publish the emulator image/ }));
+      expect(useRouter.getState().route).toEqual({ screen: 'focus', params: { agentId: 'a-invoice', commandId: 'pub' } });
+    });
+  });
+
   it('sends the inline reply', async () => {
     render(<WallScreen />);
     const input = within(tile('a-invoice')).getByLabelText(/Reply to/);

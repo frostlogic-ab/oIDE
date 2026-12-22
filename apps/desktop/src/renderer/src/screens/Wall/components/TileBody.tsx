@@ -1,8 +1,10 @@
 import { useId, useRef, useState, type FormEvent, type MouseEvent, type ReactNode } from 'react';
 import { ASK_USER_QUESTION_TOOL, budgetLimitText, overBudgetText, screenshotsLabel, type AgentSummary, type AgentVerification, type ChecksRun } from '@oide/protocol';
-import { Button, DiffStat, IconButton, LinkButton, Tooltip } from '@oide/ui';
-import { formatResetTime } from '../../../lib/format';
+import { Button, DiffStat, Icon, IconButton, LinkButton, Tooltip } from '@oide/ui';
+import { commandLabel, commandStatusText, splitCommands } from '../../../lib/background';
+import { clockText, formatResetTime } from '../../../lib/format';
 import { useShortcutLabel } from '../../../lib/useKeymap';
+import { useSecondClock } from '../../../lib/useSecondClock';
 import { INTERRUPTED_PERMISSION_NOTE, isVerifying } from '../../../stores/agents';
 import { navigate } from '../../../stores/router';
 import { useLandingBatchLine } from '../../../stores/landing';
@@ -100,7 +102,14 @@ export function TileBody({ agent }: { agent: AgentSummary }) {
     case 'question':
       return (
         <div className={`${BOX} p-2.5 text-[12px] text-ink-2 leading-normal`}>
-          <p className="m-0 line-clamp-4">{agent.lastMessage ?? (agent.status === 'turn-ended' ? 'The agent ended its turn.' : agent.status === 'waiting-on-job' ? 'The agent ended its turn. A command it started is still running.' : 'The agent finished its turn and is waiting for you.')}</p>
+          <p className="m-0 line-clamp-4">{agent.lastMessage ?? (agent.status === 'turn-ended' ? 'The agent ended its turn.' : 'The agent finished its turn and is waiting for you.')}</p>
+        </div>
+      );
+    case 'job':
+      return (
+        <div className={`${BOX} p-2.5 flex flex-col gap-1.5 text-[12px] text-ink-2 leading-normal`}>
+          <p className="m-0 line-clamp-2">{agent.lastMessage ?? 'The agent ended its turn.'}</p>
+          <JobLine agent={agent} />
         </div>
       );
     case 'review': {
@@ -218,6 +227,37 @@ function MergeFreshness({ agent }: { agent: AgentSummary }) {
   );
 }
 
+/**
+ * What a `waiting-on-job` agent waits on: "Publish the emulator image · running 4m 10s · and 1 more" (its oldest
+ * running command; opens it in Focus). A job the tracker did not see start has no name, only the time waited.
+ */
+function JobLine({ agent }: { agent: AgentSummary }) {
+  const now = useSecondClock(true);
+  const { running } = splitCommands(agent.backgroundCommands);
+  const job = running[0];
+  if (!job)
+    return (
+      <span className="truncate text-ink-3">
+        Waiting on a background job{agent.jobWaitSince !== undefined && ` · ${clockText(now - agent.jobWaitSince)}`}
+      </span>
+    );
+  return (
+    <button
+      type="button"
+      title={job.command}
+      onClick={() => navigate('focus', { agentId: agent.id, commandId: job.id })}
+      className="group flex items-center gap-1.5 min-w-0 p-0 border-0 bg-transparent text-left text-ink-3 hover:text-ink-2"
+    >
+      <Icon name="terminal" size={12} className="shrink-0" />
+      <span className="truncate text-ink-2 group-hover:underline">{commandLabel(job)}</span>{' '}
+      <span className="shrink-0 whitespace-nowrap">
+        · {commandStatusText(job, now)}
+        {running.length > 1 && ` · and ${running.length - 1} more`}
+      </span>
+    </button>
+  );
+}
+
 function QueuedBody() {
   const max = useSetting((s) => s.agents.maxRunning, 3);
   const manyAccounts = useSetting((s) => s.accounts.list.length > 0, false);
@@ -316,6 +356,8 @@ export function TileFooter({ agent, projectName, focused }: { agent: AgentSummar
       return <PermissionActions agent={agent} projectName={projectName} focused={focused} open={open('warn')} />;
     case 'question':
       return <ReplyBox agent={agent} />;
+    case 'job':
+      return <ReplyBox agent={agent}>{open()}</ReplyBox>;
     // A video export session: the reply asks for the next take; Archive is the only way it closes.
     case 'video':
       return (

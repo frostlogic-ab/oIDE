@@ -7,6 +7,15 @@ export function formatDuration(ms: number): string {
   return `${Math.floor(h / 24)}d`;
 }
 
+/** "12s", "1m 12s", "1h 05m": a running command's elapsed or remaining time. */
+export function clockText(ms: number): string {
+  const s = Math.max(0, Math.floor(ms / 1000));
+  if (s < 60) return `${s}s`;
+  const m = Math.floor(s / 60);
+  if (m < 60) return `${m}m ${s % 60}s`;
+  return `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, '0')}m`;
+}
+
 /** "980", "18k", "1.3M", "19B". */
 export function formatTokens(n: number): string {
   if (n < 1000) return String(n);

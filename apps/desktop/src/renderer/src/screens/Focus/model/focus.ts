@@ -6,7 +6,8 @@ import { ASK_USER_QUESTION_TOOL, EXIT_PLAN_TOOL, KEEP_PLANNING_MESSAGE } from '@
 import type { AgentSummary, MessageAttachment, PermissionAnswer, PermissionMode, PermissionRequest, SubagentInfo, TokenUsage, UserMessage } from '@oide/protocol';
 import { modelFamily } from '@oide/ui';
 import { attachmentOnlyText } from '../../../lib/attachments';
-import { formatDuration } from '../../../lib/format';
+import { commandLabel, splitCommands } from '../../../lib/background';
+import { clockText, formatDuration } from '../../../lib/format';
 import { clip, toolPath } from './transcript';
 import { SKIPPED_QUESTIONS } from './questions';
 
@@ -43,8 +44,8 @@ export function sortAgentList(agents: readonly AgentSummary[]): AgentSummary[] {
 
 const activeSub = (s: SubagentInfo) => s.status === 'running' || s.status === 'needs-permission' || s.status === 'queued';
 
-/** Second line of an agent card in the list. */
-export function agentListLine(a: AgentSummary): { text: string; tone: 'warn' | 'dim'; mono: boolean } {
+/** Second line of an agent card in the list. `now`: for the time waited on a job oIDE cannot name. */
+export function agentListLine(a: AgentSummary, now = Date.now()): { text: string; tone: 'warn' | 'dim'; mono: boolean } {
   switch (a.status) {
     case 'needs-permission':
       return { text: 'Needs permission', tone: 'warn', mono: false };
@@ -52,8 +53,11 @@ export function agentListLine(a: AgentSummary): { text: string; tone: 'warn' | '
       return { text: 'Has a question', tone: 'warn', mono: false };
     case 'turn-ended':
       return { text: 'Turn ended', tone: 'dim', mono: false };
-    case 'waiting-on-job':
-      return { text: 'Waiting on a job', tone: 'dim', mono: false };
+    case 'waiting-on-job': {
+      const job = splitCommands(a.backgroundCommands).running[0];
+      const waited = a.jobWaitSince === undefined ? '' : ` · ${clockText(now - a.jobWaitSince)}`;
+      return { text: job ? `Waiting on ${commandLabel(job)}` : `Waiting on a background job${waited}`, tone: 'dim', mono: false };
+    }
     case 'rate-limited':
       return { text: 'Paused by plan limit', tone: 'warn', mono: false };
     case 'error':
