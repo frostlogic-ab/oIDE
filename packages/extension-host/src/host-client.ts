@@ -575,68 +575,70 @@ export class ExtensionHostClient {
         };
         const obj = (i: number) => (p[i] && typeof p[i] === 'object' ? (p[i] as Record<string, unknown>) : {});
         const optStr = (o: Record<string, unknown>, k: string) => (typeof o[k] === 'string' ? (o[k] as string) : undefined);
-        const handle = async () => {
-          switch (msg.method) {
-            case 'settings.get':
-              return s.settingsGet(name, str(0));
-            case 'settings.set': {
-              const v = p[1];
-              if (!(v === null || ['string', 'number', 'boolean'].includes(typeof v))) throw new Error('settings values must be string, number, boolean or null');
-              return s.settingsSet(name, str(0), v as SettingValue);
-            }
-            case 'agents.list': {
-              const f = obj(0);
-              const projectId = optStr(f, 'projectId');
-              return s.listAgents(name, projectId ? { projectId } : {});
-            }
-            case 'agents.postMessage':
-              return s.postMessage(name, str(0), str(1));
-            case 'agents.subscribe':
-              r.subscribed = true;
-              return true;
-            case 'projects.list': {
-              const projects = await s.listProjects(name);
-              if (r.child === child) r.toldProjects = JSON.stringify(projects);
-              return projects;
-            }
-            case 'projects.subscribe':
-              r.projectsSubscribed = true;
-              // A change between its `list()` and this subscription still reaches it.
-              if (r.toldProjects !== undefined) await this.sendProjects(r);
-              else {
-                const told = JSON.stringify(await s.listProjects(name));
-                if (r.child === child) r.toldProjects = told;
-              }
-              return true;
-            case 'projects.subscribeFiles':
-              r.filesSubscribed = true;
-              return true;
-            case 'panels.open': {
-              const id = str(0);
-              if (!r.ext.panelIds.includes(id)) throw new Error(`unknown panel ${id}`);
-              const o = obj(1);
-              const opts: { agentId?: string; projectId?: string } = {};
-              const a = optStr(o, 'agentId');
-              const pr = optStr(o, 'projectId');
-              if (a) opts.agentId = a;
-              if (pr) opts.projectId = pr;
-              return s.openPanel(name, id, opts);
-            }
-            case 'panels.postMessage': {
-              const id = str(0);
-              if (!r.ext.panelIds.includes(id)) throw new Error(`unknown panel ${id}`);
-              return s.postPanelMessage(name, id, p[1]);
-            }
-            case 'artifacts.read':
-              return s.readArtifact(name, str(0));
-            default:
-              throw new Error('unknown method');
-          }
-        };
-        const run = () => reply(handle());
         // Answered in order with the project changes sent to this process, so the last list it gets is the newest.
-        if (msg.method === 'projects.list' || msg.method === 'projects.subscribe') void this.inOrder(r, run);
-        else void run();
+        const turn = msg.method === 'projects.list' || msg.method === 'projects.subscribe' ? r.projectsQueue : undefined;
+        const answered = reply(
+          (async () => {
+            if (turn) await turn;
+            switch (msg.method) {
+              case 'settings.get':
+                return s.settingsGet(name, str(0));
+              case 'settings.set': {
+                const v = p[1];
+                if (!(v === null || ['string', 'number', 'boolean'].includes(typeof v))) throw new Error('settings values must be string, number, boolean or null');
+                return s.settingsSet(name, str(0), v as SettingValue);
+              }
+              case 'agents.list': {
+                const f = obj(0);
+                const projectId = optStr(f, 'projectId');
+                return s.listAgents(name, projectId ? { projectId } : {});
+              }
+              case 'agents.postMessage':
+                return s.postMessage(name, str(0), str(1));
+              case 'agents.subscribe':
+                r.subscribed = true;
+                return true;
+              case 'projects.list': {
+                const projects = await s.listProjects(name);
+                if (r.child === child) r.toldProjects = JSON.stringify(projects);
+                return projects;
+              }
+              case 'projects.subscribe':
+                r.projectsSubscribed = true;
+                // A change between its `list()` and this subscription still reaches it.
+                if (r.toldProjects !== undefined) await this.sendProjects(r);
+                else {
+                  const told = JSON.stringify(await s.listProjects(name));
+                  if (r.child === child) r.toldProjects = told;
+                }
+                return true;
+              case 'projects.subscribeFiles':
+                r.filesSubscribed = true;
+                return true;
+              case 'panels.open': {
+                const id = str(0);
+                if (!r.ext.panelIds.includes(id)) throw new Error(`unknown panel ${id}`);
+                const o = obj(1);
+                const opts: { agentId?: string; projectId?: string } = {};
+                const a = optStr(o, 'agentId');
+                const pr = optStr(o, 'projectId');
+                if (a) opts.agentId = a;
+                if (pr) opts.projectId = pr;
+                return s.openPanel(name, id, opts);
+              }
+              case 'panels.postMessage': {
+                const id = str(0);
+                if (!r.ext.panelIds.includes(id)) throw new Error(`unknown panel ${id}`);
+                return s.postPanelMessage(name, id, p[1]);
+              }
+              case 'artifacts.read':
+                return s.readArtifact(name, str(0));
+              default:
+                throw new Error('unknown method');
+            }
+          })(),
+        );
+        if (turn) r.projectsQueue = answered.catch(() => undefined);
         break;
       }
       default:
