@@ -1,12 +1,12 @@
 import { describe, expect, it, vi } from 'vitest';
-import { DEFAULT_ORCHESTRATOR_SETTINGS, pcm16ToFloat, type OrchestratorSettings, type VoiceOutEvent } from '@oide/protocol';
+import { DEFAULT_ORCHESTRATOR_SETTINGS, notificationsPausedUntil, pcm16ToFloat, Settings, type OrchestratorSettings, type VoiceOutEvent } from '@oide/protocol';
 import type { KokoroPaths, Synthesizer } from './kokoro.js';
 import { VOICE_FAILED_MESSAGE, VoiceOutService, type VoiceOutDeps } from './voice-out.js';
 
 const PATHS: KokoroPaths = { model: 'm', voices: 'v', tokens: 't', lexicons: { us: 'us', gb: 'gb' }, dir: 'd' };
 
 /** A scripted Kokoro: each sentence becomes one sample per character (its text is kept to check the order). */
-function harness(opts: { settings?: Partial<OrchestratorSettings>; installed?: boolean; delays?: Record<string, number>; relay?: (text: string) => boolean; downloading?: () => Promise<void> | undefined; isInstalled?: () => boolean; fails?: (text: string) => boolean; silent?: boolean } = {}) {
+function harness(opts: { settings?: Partial<OrchestratorSettings>; installed?: boolean; delays?: Record<string, number>; relay?: (text: string) => boolean; downloading?: () => Promise<void> | undefined; isInstalled?: () => boolean; fails?: (text: string) => boolean; silent?: boolean; paused?: () => boolean } = {}) {
   let settings: OrchestratorSettings = { ...DEFAULT_ORCHESTRATOR_SETTINGS, enabled: true, ...opts.settings };
   const events: VoiceOutEvent[] = [];
   const spoken: Array<{ text: string; speaker: number; speed: number }> = [];
@@ -39,6 +39,7 @@ function harness(opts: { settings?: Partial<OrchestratorSettings>; installed?: b
     },
     emit: (e) => events.push(e),
     ...(opts.relay ? { relay: opts.relay } : {}),
+    ...(opts.paused ? { paused: opts.paused } : {}),
     trackLine: (p) => lines.push(p),
     trackStop: (p) => stops.push(p.by),
     log: (message, detail) => logs.push([message, detail]),
@@ -283,6 +284,71 @@ describe('VoiceOutService', () => {
     });
   });
 
+  describe('while notifications are paused (Do not disturb)', () => {
+    it('says nothing, plays no earcon and sends no event; once the end time passes the next line is spoken', async () => {
+      const settings = Settings.parse({ claude: {}, models: {}, agents: { notifications: { snoozedUntil: 5_000 } }, permissions: {}, ui: {} });
+      let now = 1_000;
+      const h = harness({ paused: () => notificationsPausedUntil(settings.agents.notifications, now) !== undefined });
+      expect(await h.service.say('Creating the design.')).toEqual({ spoken: false, reason: 'paused' });
+      await h.service.reply('The design is ready.');
+      h.service.ack();
+      await h.settle();
+      expect(h.events).toEqual([]);
+      expect(h.spoken).toEqual([]);
+      expect(h.lines).toEqual([]);
+
+      now = 5_000;
+      expect(await h.service.say('The checks passed.')).toEqual({ spoken: true });
+      await h.settle();
+      expect(h.audio().map((a) => a.last)).toEqual([true]);
+      expect(h.spoken.map((s) => s.text)).toEqual(['The checks passed.']);
+    });
+
+    it('offers no model download, and hands the cloud voice no line', async () => {
+      const missing = harness({ installed: false, paused: () => true });
+      expect(await missing.service.say('Hi.')).toEqual({ spoken: false, reason: 'paused' });
+      await missing.service.reply('Hi.');
+      expect(missing.events).toEqual([]);
+      const relay = vi.fn(() => true);
+      const cloud = harness({ settings: { voiceMode: 'openai-realtime' }, relay, paused: () => true });
+      expect(await cloud.service.say('Hi.')).toEqual({ spoken: false, reason: 'paused' });
+      expect(relay).not.toHaveBeenCalled();
+    });
+
+    it('a pause that starts while a line is on its way in still silences it', async () => {
+      let paused = false;
+      const h = harness({ paused: () => paused });
+      const said = h.service.say('Creating the design.');
+      const replied = h.service.reply('The design is ready.');
+      paused = true;
+      h.service.stop('paused');
+      expect(await said).toEqual({ spoken: false, reason: 'paused' });
+      await replied;
+      await h.settle();
+      expect(h.events).toEqual([]);
+    });
+
+    it('starting one stops what is being said at once', async () => {
+      const h = harness();
+      await h.service.say('A long answer.');
+      await h.settle();
+      expect(h.service.stop('paused')).toBe(true);
+      expect(h.events.at(-1)).toEqual({ kind: 'stop', reason: 'paused' });
+      expect(h.stops).toEqual(['paused']);
+      expect(h.service.speaking).toBe(false);
+    });
+
+    it('check still makes audio and prewarm still loads the voice', async () => {
+      const h = harness({ paused: () => true });
+      await h.service.check();
+      expect(h.spoken).toHaveLength(1);
+      await h.service.prewarm();
+      expect(h.loads).toHaveLength(2);
+      const silent = harness({ silent: true, paused: () => true });
+      await expect(silent.service.check()).rejects.toThrow('no audio');
+    });
+  });
+
   describe('check (voice setup, before "Voice is ready")', () => {
     /** Nothing reached the window, nothing was tracked, nothing plays. */
     const quiet = (h: ReturnType<typeof harness>) => {
@@ -321,11 +387,11 @@ describe('VoiceOutService', () => {
   });
 
   describe('a reply while the Kokoro model downloads (voice setup)', () => {
-    function downloading() {
+    function downloading(paused?: () => boolean) {
       let installed = false;
       let finish!: () => void;
       const download = new Promise<void>((r) => (finish = r));
-      const h = harness({ isInstalled: () => installed, downloading: () => (installed ? undefined : download) });
+      const h = harness({ isInstalled: () => installed, downloading: () => (installed ? undefined : download), ...(paused ? { paused } : {}) });
       return {
         ...h,
         done: async () => {
@@ -357,6 +423,22 @@ describe('VoiceOutService', () => {
       await h.done();
       await h.settle();
       expect(h.spoken).toEqual([]);
+    });
+
+    it('is not spoken when the download ends while notifications are paused', async () => {
+      let paused = false;
+      const h = downloading(() => paused);
+      await h.service.reply('The design is ready.');
+      paused = true;
+      await h.done();
+      await h.settle();
+      expect(h.spoken).toEqual([]);
+      expect(h.events).toEqual([]);
+      // It is dropped, not said later.
+      paused = false;
+      await h.service.say('Next.');
+      await h.settle();
+      expect(h.spoken.map((s) => s.text)).toEqual(['Next.']);
     });
 
     it('is not spoken after a stop (barge-in, Esc twice) either', async () => {

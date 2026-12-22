@@ -281,9 +281,9 @@ describe('M2 gate: six agents, three projects, a compressed working day', () => 
       >;
       const deadline = Date.now() + SOAK_MS;
       const resultsOf = (id: string) => results.get(id) ?? 0;
-      // A turn that ends without submit_for_review is has-question, or ready-for-review again once the
+      // A turn that ends without submit_for_review (fake-claude asks nothing) is turn-ended, or ready-for-review again once the
       // agent has submitted before and its reply asks nothing (ADR 0016).
-      const TURN_END: ReadonlySet<AgentStatus> = new Set(['has-question', 'ready-for-review']);
+      const TURN_END: ReadonlySet<AgentStatus> = new Set(['turn-ended', 'ready-for-review']);
       const idleAfter = (id: string, n: number, status?: AgentStatus | 'turn-end') => (a: AgentSummary) =>
         resultsOf(id) >= n &&
         !ACTIVE.has(a.status) &&

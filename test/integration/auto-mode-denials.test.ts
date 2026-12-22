@@ -39,7 +39,7 @@ const AUTO_TEXT = 'Permission for this action was denied by the Claude Code auto
 const toolResults = (events: AgentEvent[]) => events.filter((e): e is Extract<AgentEvent, { type: 'tool-result' }> => e.type === 'tool-result');
 
 async function blockedThenAsked(h: Harness, id: string) {
-  const asking = await until(h, id, (a) => a.status === 'needs-permission' || ['has-question', 'ready-for-review', 'error'].includes(a.status), 'the prompt');
+  const asking = await until(h, id, (a) => a.status === 'needs-permission' || ['has-question', 'turn-ended', 'ready-for-review', 'error'].includes(a.status), 'the prompt');
   expect(asking.status).toBe('needs-permission');
   expect(asking.mode).toBe('auto');
   expect(asking.pendingPermission).toMatchObject({ toolName: 'Bash' });
@@ -63,8 +63,8 @@ describe('Auto mode: a blocked action past the limit reaches the person (fake-cl
     expect(h.notifications.some((n) => /needs permission/.test(n))).toBe(true);
 
     await h.call('agents.answerPermission', { agentId: a!.id, answer: { requestId: asking.pendingPermission!.requestId, behavior: 'deny', message: 'Not this one' } });
-    const done = await until(h, a!.id, (s) => ['has-question', 'ready-for-review', 'error'].includes(s.status), 'turn end');
-    expect(done.status).not.toBe('error');
+    const done = await until(h, a!.id, (s) => ['has-question', 'turn-ended', 'ready-for-review', 'error'].includes(s.status), 'turn end');
+    expect(done.status).toBe('turn-ended');
     const results = toolResults(await h.call('agents.events', { agentId: a!.id, limit: 500 }));
     expect(results.at(-1)).toMatchObject({ isError: true, content: 'Not this one' });
     const texts = (await h.call('agents.events', { agentId: a!.id, limit: 500 })).filter((e) => e.type === 'assistant-text').map((e) => (e as { text: string }).text);
@@ -79,7 +79,7 @@ describe('Auto mode: a blocked action past the limit reaches the person (fake-cl
     const asking = await blockedThenAsked(h, a.id);
 
     await h.call('agents.answerPermission', { agentId: a.id, answer: { requestId: asking.pendingPermission!.requestId, behavior: 'allow' } });
-    await until(h, a.id, (s) => ['has-question', 'ready-for-review', 'error'].includes(s.status), 'turn end');
+    await until(h, a.id, (s) => s.status === 'ready-for-review', 'turn end');
     const texts = (await h.call('agents.events', { agentId: a.id, limit: 500 })).filter((e) => e.type === 'assistant-text').map((e) => (e as { text: string }).text);
     expect(texts.join('\n')).toContain('Step 4: ran');
     expect(texts.join('\n')).toContain('Step 1: blocked by the auto mode classifier');

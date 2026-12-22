@@ -213,10 +213,11 @@ every Settings > Agents > fetch interval, and on window focus when the last roun
 commit/pull/push/merge/PR), `settings.changed`, `cli.changed`, `extensions.changed`,
 `extensions.hostState`, `artifacts.changed { id? }` (store changes and MCP artifact use), `notify`
 (plus a native `Notification` per Settings > Agents > Notifications for needs-permission,
-has-question, ready-for-review and error; clicking it focuses the window; none while Do not disturb is on,
+has-question, ready-for-review and error, and for turn-ended ("<title> ended its turn", with its last message) under the
+ready-for-review switch; clicking it focuses the window; none while Do not disturb is on,
 `agents.notifications.snoozedUntil` in the future, set from the status bar bell; in-app toasts still show).
 A turn that ends on an action Auto mode blocked (`AgentSummary.autoBlocked`, `waitsAfterAutoBlock` in `@oide/protocol`)
-is told like a permission prompt, in place of "ready for review" or "has a question": a warning toast "<title> stopped:
+is told like a permission prompt, in place of "ready for review", "has a question" or "ended its turn": a warning toast "<title> stopped:
 Auto mode blocked <what>" (`autoBlockedText`; "(and N more)" past one) with `kind: 'needs-permission'`, so its Open (and
 the desktop notification "<title> stopped") goes through `showAgentFromNotification` and an artifact agent opens in its
 Agent panel. Same Needs permission setting and Do not disturb rules. Told once per block (`autoBlockTold`, by the last
@@ -329,9 +330,9 @@ status bar, so they never cover a screen's action column. Info and success leave
 10 s, errors stay until dismissed (`TOAST_DURATION`); hover or focus holds one. A repeat of the same toast
 (same `key`, or level + agent + message) refreshes it and shows ×N. At most 3 (`MAX_TOASTS`); the oldest
 non-error goes first. `notify` carries an optional `kind` (`needs-permission`, `ready-for-review`,
-`agent-error`, `has-question`) and `requestId`: one toast per agent and kind, and `retireStaleToasts` (subscribed to the
-agents store) removes a needs-permission toast as soon as that prompt resolves, and a ready-for-review or
-has-question toast when the agent works again. Needs-permission and has-question toasts are not shown for the
+`agent-error`, `has-question`, `turn-ended`) and `requestId`: one toast per agent and kind, and `retireStaleToasts` (subscribed to the
+agents store) removes a needs-permission toast as soon as that prompt resolves, and a ready-for-review,
+has-question or turn-ended toast when the agent works again. Needs-permission, has-question and turn-ended toasts are not shown for the
 agent already on screen (Focus). The region is `aria-live="polite"`; errors are `role="alert"`.
 
 ### Screens and the frame
@@ -368,7 +369,10 @@ reset time, never a guessed percentage ("Context ring and plan usage" in the
 **Do not disturb** (`components/frame/NotificationsMenu.tsx`, the status bar bell): Pause notifications for 1 hour,
 4 hours or until tomorrow (next 08:00 local) sets `agents.notifications.snoozedUntil` (`lib/snooze.ts`); while it is
 in the future the bell is amber `bell-off` ("Notifications paused until 14:30"), the menu offers Resume
-notifications, and main sends no desktop notification and no taskbar flash (toasts still show). The menu opens
+notifications, and main sends no desktop notification and no taskbar flash (toasts still show). The orchestrator says
+nothing aloud either: what it is saying stops at once ([voice out](voice-out.md#what-is-spoken), the
+[cloud voice](realtime-voice.md#what-it-may-do), the line of an approval countdown); it still listens, and its replies
+show in the panel. One check for all of it: `notificationsPausedUntil` (`packages/protocol/src/settings.ts`). The menu opens
 upward (`Menu side="top"`). Command bar: "Pause notifications for 1 hour" / "Resume notifications".
 
 **Keyboard shortcuts overlay** (`components/ShortcutsOverlay.tsx`, `lib/shortcuts.ts`): `?` (`shortcuts.show`,

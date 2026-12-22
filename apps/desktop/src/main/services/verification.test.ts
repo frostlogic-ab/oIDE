@@ -1107,7 +1107,7 @@ describe('VerificationService: the fix turn', () => {
     expect(h.track).toHaveBeenCalledWith({ outcome: 'failed', rounds: '1', checks: 'failed', reviewer: 'off', trigger: 'submit', review_kept: false, base_failing: false, merge_only: false });
   });
 
-  it.each(['has-question', 'stopped', 'error'] as const)('ends with %s: the gate clears (the user is asked or took over)', async (status) => {
+  it.each(['has-question', 'turn-ended', 'stopped', 'error'] as const)('ends with %s: the gate clears (the user is asked or took over)', async (status) => {
     const h = harness({ checks: FAILED });
     await h.submit();
     h.work();
@@ -1140,11 +1140,11 @@ describe('VerificationService: the fix turn', () => {
     expect(h.checks.planned).not.toHaveBeenCalled();
   });
 
-  it('a question at the end of the submitting turn: dropped', async () => {
+  it.each(['has-question', 'turn-ended'] as const)('%s at the end of the submitting turn: dropped', async (status) => {
     const h = harness();
     h.svc.noteSubmitted('a1');
     h.svc.noteTurnEnded('a1');
-    h.setStatus('has-question');
+    h.setStatus(status);
     await flush();
     expect(h.svc.active('a1')).toBe(false);
     expect(h.checks.planned).not.toHaveBeenCalled();

@@ -15,7 +15,7 @@ const request = (requestId: string, agentId: string, over: Partial<PermissionReq
   ...over,
 });
 
-function setup(opts: { window?: boolean; seconds?: number; bypass?: boolean } = {}) {
+function setup(opts: { window?: boolean; seconds?: number; bypass?: boolean; paused?: boolean } = {}) {
   const events: OrchestratorEvent[] = [];
   const tracked: unknown[] = [];
   const answers: Array<[string, PermissionAnswer]> = [];
@@ -27,11 +27,13 @@ function setup(opts: { window?: boolean; seconds?: number; bypass?: boolean } = 
   ]);
   let window = opts.window ?? true;
   let bypass = opts.bypass ?? false;
+  let paused = opts.paused ?? false;
   const confirmations = new ConfirmationService({
     emit: (e) => events.push(e),
     seconds: () => opts.seconds ?? 5,
     hasWindow: () => window,
     bypass: () => bypass,
+    paused: () => paused,
     track: (p) => tracked.push(p),
   });
   const approvals = new PromptApprovals({
@@ -51,7 +53,7 @@ function setup(opts: { window?: boolean; seconds?: number; bypass?: boolean } = 
     now: () => 3_000,
   });
   const lastConfirm = () => events.filter((e): e is Extract<OrchestratorEvent, { kind: 'confirm' }> => e.kind === 'confirm').at(-1)!;
-  return { events, tracked, answers, pending, confirmations, approvals, lastConfirm, setWindow: (w: boolean) => (window = w), setBypass: (b: boolean) => (bypass = b) };
+  return { events, tracked, answers, pending, confirmations, approvals, lastConfirm, setWindow: (w: boolean) => (window = w), setBypass: (b: boolean) => (bypass = b), setPaused: (p: boolean) => (paused = p) };
 }
 
 beforeEach(() => vi.useFakeTimers());
@@ -150,6 +152,42 @@ describe('voice approvals: prompt_answer', () => {
     const out = t.approvals.answer({ requestId: 'perm-1', decision: 'allow' });
     await vi.advanceTimersByTimeAsync(5_000);
     expect(await out).toEqual({ outcome: 'allowed' });
+  });
+
+  describe('while notifications are paused (Do not disturb): the line is not spoken', () => {
+    it('with no window, an open voice session does not show it: denied-no-ui at once', async () => {
+      const t = setup({ window: false, paused: true });
+      t.confirmations.setVoiceSession(true);
+      expect(await t.approvals.answer({ requestId: 'perm-1', decision: 'allow' })).toEqual({ outcome: 'denied-no-ui' });
+      expect(t.events).toEqual([]);
+      expect(t.answers).toEqual([['agt-1', { requestId: 'perm-1', behavior: 'deny', message: NO_UI_APPROVAL_MESSAGE }]]);
+    });
+
+    it('with a window the pill shows, runs out, and can be cancelled by a click or a spoken "cancel"', async () => {
+      const t = setup({ paused: true });
+      const ran = t.confirmations.confirm({ for: 'command', label: 'Merge work' });
+      expect(t.lastConfirm()).toMatchObject({ label: 'Merge work', seconds: 5 });
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(await ran).toBe('allowed');
+      const clicked = t.confirmations.confirm({ for: 'command', label: 'Merge work' });
+      t.confirmations.answer(t.lastConfirm().id, 'cancel');
+      expect(await clicked).toBe('cancelled');
+      const spoken = t.confirmations.confirm({ for: 'command', label: 'Merge work' });
+      expect(t.confirmations.hear('Cancel.')).toBe(true);
+      expect(await spoken).toBe('cancelled');
+    });
+
+    it('a pause that starts during a countdown with no window ends it denied-no-ui when it runs out', async () => {
+      const t = setup({ window: false });
+      t.confirmations.setVoiceSession(true);
+      const out = t.confirmations.confirm({ for: 'command', label: 'Merge work' });
+      await vi.advanceTimersByTimeAsync(1_000);
+      t.setPaused(true);
+      await vi.advanceTimersByTimeAsync(4_000);
+      expect(await out).toBe('denied-no-ui');
+      expect(t.events.at(-1)).toMatchObject({ kind: 'confirm-ended', outcome: 'denied-no-ui' });
+      expect(t.tracked).toEqual([{ outcome: 'denied-no-ui', for: 'command' }]);
+    });
   });
 
   it('deny goes straight through, with no countdown', async () => {

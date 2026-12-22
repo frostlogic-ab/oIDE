@@ -4,6 +4,7 @@ import {
   countBucket,
   isOrchestratorInterrupt,
   isOrchestratorQuietReply,
+  notificationsPausedUntil,
   ORCHESTRATOR_ACTIVITY_MAX,
   ORCHESTRATOR_HELLO,
   ORCHESTRATOR_RESTART_NOTE,
@@ -654,9 +655,13 @@ export class OrchestratorService {
     this.d.emit({ kind: 'status', status });
   }
 
-  /** Replies are spoken with a cloud voice, or with Kokoro when speak replies is on and a voice is picked. */
+  /**
+   * Replies are spoken with a cloud voice, or with Kokoro when speak replies is on and a voice is picked; never while
+   * notifications are paused (Do not disturb).
+   */
   private speaks(): boolean {
-    const o = this.d.settings().orchestrator;
+    const { orchestrator: o, agents } = this.d.settings();
+    if (notificationsPausedUntil(agents.notifications, this.d.now?.()) !== undefined) return false;
     return o.voiceMode !== 'local' || (o.speakReplies && o.voice !== null);
   }
 }

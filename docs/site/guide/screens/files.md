@@ -6,8 +6,8 @@ Browse and edit files in main or in any agent's worktree.
 
 One tree per project in scope. Each project header has a checkout picker: **main** or any agent
 worktree. Files an agent is changing carry a coloured dot per agent (green running, amber waiting
-on you, blue ready for review), and their folders open on first load. Full keyboard navigation
-(arrows, Home/End, Enter).
+on you, blue ready for review, grey turn ended), and their folders open on first load. Full keyboard
+navigation (arrows, Home/End, Enter).
 
 ## Editor
 
@@ -78,8 +78,8 @@ HTML, CSS and Markdown files. It never takes a file type over without you choosi
 ## When an agent is changing the file
 
 A banner says so: "&lt;agent&gt; is changing this file in its worktree. You're viewing main, so your
-edits won't clash." **See agent's version** switches to the agent's checkout; **Open agent** opens it
-in Focus.
+edits won't clash." When the agent's turn has ended, it says the agent changed the file instead.
+**See agent's version** switches to the agent's checkout; **Open agent** opens it in Focus.
 
 ## File activity
 

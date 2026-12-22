@@ -35,7 +35,7 @@ async function idleAgent(cleanupSetting: 'right-away' | 'after-7-days' | 'never'
   const [a] = await h.call('agents.spawn', { projectId: p.id, title: 'Reviewer-like', goal: 'hi', mode: 'acceptEdits', strategy });
   const idle = (await waitFor(async () => {
     const s = (await h.call('agents.list', undefined)).find((x) => x.id === a!.id);
-    return s?.status === 'has-question' && s;
+    return s?.status === 'turn-ended' && s;
   }, 'agent idle')) as AgentSummary;
   return { h, repo, id: a!.id, wt: idle.worktreePath! };
 }

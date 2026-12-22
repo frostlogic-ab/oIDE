@@ -424,7 +424,7 @@ export interface OrchestratorBackend {
   approveCards?(ctx: ArtifactContext, input: CardsApproveInput, signal?: AbortSignal): Promise<CardsApproveAnswer>;
   /**
    * `say` (voice out, ADR 0061): queue a short spoken line behind the ones before it. Answers whether it will be
-   * spoken, and why not (no voice picked, a cloud voice, the voice model not downloaded). Without it `say` is not offered.
+   * spoken, and why not (no voice picked, a cloud voice, the voice model not downloaded, notifications paused). Without it `say` is not offered.
    */
   say?(ctx: ArtifactContext, input: SayInput): Promise<{ spoken: boolean; reason?: string }>;
 }
@@ -494,7 +494,7 @@ export interface OrchestratorReadMessage {
 export interface OrchestratorAgentView {
   agentId: string;
   title: string;
-  /** Its status on the Wall (running, has-question, needs-permission, ready-for-review, …). */
+  /** Its status on the Wall (running, has-question, turn-ended, needs-permission, ready-for-review, …). */
   status: string;
   /** What it is: the agent of an artifact (its id), a branch agent, or something else oIDE runs. */
   kind: 'artifact' | 'branch' | 'other';

@@ -602,7 +602,7 @@ const TOOLS = {
   },
   say: {
     name: SAY_TOOL,
-    description: `Only for oIDE's orchestrator: speak one short progress line to the person while you work ("Creating the design now."), at most ${SAY_MAX} characters, one sentence, no ids, paths or code. Lines are spoken in order, after any still being spoken; the call returns at once. Your final reply's first sentences are spoken too, so do not repeat it here. Answers { spoken: true }, or { spoken: false, reason } when nothing is spoken (no voice picked, a cloud voice, or the voice model is not downloaded yet): carry on, the person reads your reply.`,
+    description: `Only for oIDE's orchestrator: speak one short progress line to the person while you work ("Creating the design now."), at most ${SAY_MAX} characters, one sentence, no ids, paths or code. Lines are spoken in order, after any still being spoken; the call returns at once. Your final reply's first sentences are spoken too, so do not repeat it here. Answers { spoken: true }, or { spoken: false, reason } when nothing is spoken (no voice picked, a cloud voice, the voice model is not downloaded yet, or notifications are paused): carry on, the person reads your reply.`,
     inputSchema: {
       type: 'object',
       properties: { text: { type: 'string', description: 'The line to speak.' } },
@@ -641,7 +641,7 @@ const TOOLS = {
   agents_list: {
     name: 'agents_list',
     description:
-      'List the oIDE agents you started with agents_start that are still on the Wall (for the oIDE orchestrator: every live agent): id, title, status (queued, running, needs-permission, has-question, ready-for-review, error, done, ...), branch, the last thing each said, and its review summary once it submitted. The user answers their questions and permissions; you cannot.',
+      'List the oIDE agents you started with agents_start that are still on the Wall (for the oIDE orchestrator: every live agent): id, title, status (queued, running, needs-permission, has-question, turn-ended (it submitted nothing and asked nothing), ready-for-review, error, done, ...), branch, the last thing each said, and its review summary once it submitted. The user answers their questions and permissions; you cannot.',
     inputSchema: { type: 'object', properties: {} },
     annotations: { readOnlyHint: true },
   },

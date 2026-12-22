@@ -1,4 +1,7 @@
-import { join, relative } from 'node:path';
+import { createHash } from 'node:crypto';
+import { realpathSync } from 'node:fs';
+import { rm } from 'node:fs/promises';
+import { isAbsolute, join, relative, sep } from 'node:path';
 import type { ExtensionToolRef, McpServerEntry } from '@oide/agent-core';
 import {
   CustomTools,
@@ -26,6 +29,7 @@ import {
   type ProjectRef,
   type SecretStore as HostSecretStore,
 } from '@oide/extension-host';
+import { isInside, samePath } from '@oide/git';
 import { z } from 'zod';
 import { NO_PROJECT_STATE, ProjectStateName, type AgentSpec, type AgentSummary, type ExtensionProjectState, type ExtensionSettingField, type ExtensionSettingValue, type ExtensionUpdate, type InstalledExtension, type MarketplaceEntry, type Technique } from '@oide/protocol';
 import { readOideFile, type SecretStore, type Store } from '@oide/store';
@@ -60,6 +64,13 @@ export interface AgentExtensionConfig {
   warnings: string[];
 }
 
+/** How long changed paths are collected before host code gets them (`ctx.projects.onFilesChanged`). */
+export const FILES_BATCH_MS = 500;
+/** More changed paths than this in one batch are sent as `paths: null`. */
+export const MAX_CHANGED_PATHS = 1000;
+/** Turns extensions on for a trusted project (team file). */
+const TEAM_FILE = '.oide/extensions.json';
+
 /**
  * Extension registry + marketplace installer + Add custom + loopback MCP proxy + host processes,
  * and the per-agent MCP configuration (`agentConfig`) the supervisor's SettingsProvider uses.
@@ -77,6 +88,8 @@ export class ExtensionsService {
   readonly statuses: ExtensionStatuses;
   private readonly dev: DevModeWatcher;
   private readonly agentSecrets = new Map<string, string>();
+  /** Paths changed per project since its last batch; null = too many. */
+  private readonly changedFiles = new Map<string, { paths: Set<string> | null; timer: NodeJS.Timeout }>();
   private readonly memo = new Map<string, { at: number; p: Promise<AgentExtensionConfig> }>();
 
   constructor(
@@ -160,6 +173,7 @@ export class ExtensionsService {
           ...(a.branch ? { branch: a.branch } : {}),
           ...(a.worktreePath ? { worktreePath: a.worktreePath } : {}),
         })),
+      listProjects: () => o.projects.list().map((p) => ({ id: p.id, name: p.name, path: p.path, trusted: p.trusted })),
       postMessage: (agentId, text) => o.agents.send(agentId, text),
       openPanel: (ext, panelId, opts) => this.openPanel(ext, panelId, opts),
       postPanelMessage: (ext, panelId, data) => this.postPanelMessage(ext, panelId, data),
@@ -201,13 +215,14 @@ export class ExtensionsService {
       this.memo.clear();
       this.o.ctx.emit('extensions.changed', list);
       this.syncHost();
+      this.projectsChanged();
       void this.statuses.extensionsChanged();
     });
+    this.o.projects.onListChanged(() => this.projectsChanged());
     this.host?.onState((s) => void this.statuses.hostState(s));
     this.host?.onState((s) => this.o.ctx.emit('extensions.hostState', { name: s.name, state: s.state, panelIds: s.panelIds, ...(s.error ? { error: s.error } : {}) }));
     this.syncHost();
     for (const e of this.registry.list()) if (e.source === 'folder' && e.devMode) this.tryWatch(e);
-    void this.host?.activate('onStartup');
   }
 
   private tryWatch(e: InstalledExtension): void {
@@ -225,12 +240,71 @@ export class ExtensionsService {
       name: e.name,
       version: e.version,
       dir: l.dir,
+      storagePath: this.storagePath(e.name),
       main: l.main,
       activation: l.activation,
       panelIds: l.panels.map((p) => p.id),
       commandIds: l.manifest.oide.contributes.commands.map((c) => c.id),
       deployTargetIds: l.manifest.oide.contributes.deployTargets.map((d) => d.id),
     };
+  }
+
+  /** `ctx.extension.storagePath`: one folder per extension name (hashed, so no two names share one on any file system). */
+  private storagePath(name: string): string {
+    const label = name.replace(/^@/, '').replace(/[^a-z0-9._-]+/gi, '_').slice(0, 60);
+    return join(this.o.ctx.userDataDir, 'extension-data', `${label}-${createHash('sha256').update(name).digest('hex').slice(0, 12)}`);
+  }
+
+  private projectsChanged(): void {
+    void this.host?.dispatchProjectsChanged();
+  }
+
+  /**
+   * The checkout watcher saw a change (`GitService.onCheckoutChange`). Only the main checkout of a trusted
+   * project counts (SEC-03); paths go to host code in batches, relative to the project folder.
+   */
+  checkoutChanged(path: string, projectId: string, paths: string[] | null): void {
+    if (!this.host) return;
+    const project = this.o.projects.get(projectId);
+    if (!project?.trusted || !samePath(project.path, path)) return;
+    let batch = this.changedFiles.get(projectId);
+    if (batch?.paths === null) return;
+    const changed = paths && this.relativePaths(project.path, projectId, paths);
+    if (changed?.length === 0) return;
+    if (!batch) {
+      batch = { paths: new Set(), timer: setTimeout(() => this.flushFiles(projectId), FILES_BATCH_MS) };
+      this.changedFiles.set(projectId, batch);
+    }
+    for (const p of changed ?? []) batch.paths?.add(p);
+    if (!changed || (batch.paths?.size ?? 0) > MAX_CHANGED_PATHS) batch.paths = null;
+  }
+
+  private flushFiles(projectId: string): void {
+    const batch = this.changedFiles.get(projectId);
+    this.changedFiles.delete(projectId);
+    // Trust may have been taken back, or the project removed, since the change.
+    if (!batch || !this.o.projects.get(projectId)?.trusted) return;
+    // The team file turns extensions on and off for the project.
+    if (!batch.paths || batch.paths.has(TEAM_FILE)) this.projectsChanged();
+    void this.host?.dispatchFilesChanged({ projectId, paths: batch.paths && [...batch.paths] }).catch((err: unknown) => this.o.ctx.log.warn('file changes did not reach extensions', err));
+  }
+
+  /**
+   * `paths` relative to the project folder with `/`; null when one cannot be placed in it. Paths of another
+   * project, an agent's worktree or oIDE's own data that sit inside this folder are not this project's files.
+   */
+  private relativePaths(root: string, projectId: string, paths: string[]): string[] | null {
+    const foreign = [this.o.ctx.userDataDir, ...this.o.projects.list().flatMap((p) => (p.id === projectId ? [] : [p.path])), ...this.o.agents.list().flatMap((a) => (a.worktreePath ? [a.worktreePath] : []))].filter((dir) => isInside(root, dir) && !samePath(root, dir));
+    let real: string | undefined;
+    const out: string[] = [];
+    for (const p of paths) {
+      let rel = within(root, p);
+      // macOS reports the real path of a project opened through a link.
+      if (rel === null) rel = within((real ??= realPath(root)), p);
+      if (rel === null) return null;
+      if (rel && !foreign.some((dir) => isInside(dir, join(root, rel)))) out.push(rel);
+    }
+    return out;
   }
 
   /** Host code runs only for extensions that are on somewhere (globally or in a project). */
@@ -242,6 +316,8 @@ export class ExtensionsService {
       .map((e) => this.hostExtension(e))
       .filter((x): x is HostExtension => !!x);
     this.host.setExtensions(list);
+    // One turned on just now does not wait for the next start of oIDE.
+    void this.host.activateStopped('onStartup');
   }
 
   installed(): InstalledExtension[] {
@@ -278,6 +354,8 @@ export class ExtensionsService {
     await this.host?.stop(prev.name);
     await this.registry.remove(id);
     await this.installer.removeFiles(prev);
+    // Its own files go too: another extension of this name must not inherit them (SEC-13).
+    await rm(this.storagePath(prev.name), { recursive: true, force: true, maxRetries: 3 }).catch((err: unknown) => this.o.ctx.log.warn("could not delete an extension's data folder", err));
     // `ext:<name>/` with the slash: removing `foo` must not delete `foo-bar`'s secrets.
     for (const k of this.o.secrets.keys(`ext:${prev.name}/`)) this.o.secrets.delete(k);
     this.o.store.ui.kv.delete(runConfirmedKey(id));
@@ -721,6 +799,8 @@ export class ExtensionsService {
 
   async dispose(): Promise<void> {
     this.dev.dispose();
+    for (const b of this.changedFiles.values()) clearTimeout(b.timer);
+    this.changedFiles.clear();
     await this.host?.dispose().catch(() => undefined);
     await this.proxy.stop().catch(() => undefined);
   }
@@ -767,6 +847,21 @@ export async function runProjectMenuCommand(d: ProjectMenuCommandDeps, commandId
 /** Technique id of an extension's `contributes.techniques` entry. Package names cannot contain `:`. */
 export function extensionTechniqueId(ext: string, id: string): string {
   return `ext:${ext}:${id}`.slice(0, 128);
+}
+
+/** `path` relative to `root` with `/` separators ('' for `root` itself), or null when it is not inside. */
+function within(root: string, path: string): string | null {
+  const rel = relative(root, path);
+  if (rel === '..' || rel.startsWith(`..${sep}`) || isAbsolute(rel)) return null;
+  return rel.split(sep).join('/');
+}
+
+function realPath(dir: string): string {
+  try {
+    return realpathSync.native(dir);
+  } catch {
+    return dir;
+  }
 }
 
 /** ui kv value under `projectStatesKey`: the state per project id. */

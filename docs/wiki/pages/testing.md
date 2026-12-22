@@ -379,6 +379,8 @@ the card matches every spec.
   model in an Electron `utilityProcess`. Skipped, before the app starts, unless `OIDE_TTS_MODEL_DIR` holds every file of
   `KOKORO_MODEL`, so ordinary runs download nothing. The release workflow runs it on all three OSes through
   `node tools/voice-check/run.mjs`, where a skip is a failure ([release-pipeline](release-pipeline.md#the-voice-check)).
+- `voice-pause.spec.ts` ([voice-out](voice-out.md#tests)): pausing notifications from the bell stops the orchestrator's
+  voice at once and Resume brings it back, with the real Kokoro model. Skipped without `OIDE_TTS_MODEL_DIR` too.
 - `research.spec.ts` (ADR 0056, [research](research.md) › Tests): Artifacts › Research… with fake-claude's `research`
   scenario: the record opens on its research conversation, then shows its Summary, `sources.md` in Files and
   "Research record · v2", and the grid's Research tab lists it with its badge; both boards of the project keep their

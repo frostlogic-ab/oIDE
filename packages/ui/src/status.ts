@@ -27,6 +27,7 @@ export const AGENT_STATUS_META: Record<AgentStatus, StatusMeta> = {
   running: { label: 'Running', color: C.ok, tone: 'default' },
   'needs-permission': { label: 'Needs permission', color: C.warn, tone: 'needs' },
   'has-question': { label: 'Has a question', color: C.warn, tone: 'needs' },
+  'turn-ended': { label: 'Turn ended', color: C.dim, tone: 'default' },
   'ready-for-review': { label: 'Ready for review', color: C.review, tone: 'review' },
   paused: { label: 'Paused', color: C.dim, tone: 'default' },
   stopped: { label: 'Stopped', color: C.dim, tone: 'muted' },

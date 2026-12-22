@@ -49,7 +49,7 @@ test('reloading the window rehydrates every tile, including a live working agent
   const [working] = (await invoke('agents.spawn', { projectId: project.id, title: 'Live worker', goal: 'Run the tests [fake-scenario:permission]', mode: 'acceptEdits', strategy: { kind: 'single', lead: { model: 'sonnet' } } })) as Array<{ id: string }>;
   const [idle] = (await invoke('agents.spawn', { projectId: project.id, title: 'Idle helper', goal: 'Say hi', mode: 'acceptEdits', strategy: { kind: 'single', lead: { model: 'sonnet' } } })) as Array<{ id: string }>;
   await expect(page.getByRole('group', { name: 'Permission: Run npm test' })).toBeVisible({ timeout: 30_000 });
-  await expect(page.locator(`article[data-agent-id="${idle!.id}"][data-status="has-question"]`)).toBeVisible({ timeout: 30_000 });
+  await expect(page.locator(`article[data-agent-id="${idle!.id}"][data-status="turn-ended"]`)).toBeVisible({ timeout: 30_000 });
 
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.webContents.reload());
   await page.waitForLoadState('domcontentloaded');

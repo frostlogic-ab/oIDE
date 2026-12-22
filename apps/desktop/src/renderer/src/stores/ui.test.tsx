@@ -62,6 +62,14 @@ describe('toasts', () => {
     expect(messages()).toEqual([]);
   });
 
+  it('retires an "ended its turn" toast when the agent works again', () => {
+    useUi.getState().pushToast({ level: 'info', message: 'Fix ended its turn', agentId: 'a1', kind: 'turn-ended' });
+    retireStaleToasts({ a1: { status: 'turn-ended' } });
+    expect(messages()).toEqual(['Fix ended its turn']);
+    retireStaleToasts({ a1: { status: 'running' } });
+    expect(messages()).toEqual([]);
+  });
+
   it('renders in a polite live region at the bottom left; errors are alerts; hover holds the timer', () => {
     toast('Merged', 'info');
     toast('Push failed', 'error');

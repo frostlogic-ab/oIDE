@@ -403,6 +403,7 @@ export const Settings = z.object({
       (v) => (v && typeof v === 'object' && !Array.isArray(v) && !('hasQuestion' in v) && (v as { needsPermission?: unknown }).needsPermission === false ? { ...v, hasQuestion: false } : v),
       z.object({
       needsPermission: z.boolean().default(true),
+      /** An agent is ready for review, or ended its turn without submitting or asking anything (`turn-ended`). */
       readyForReview: z.boolean().default(true),
       error: z.boolean().default(true),
       /** An agent finished its turn with a question for you (`has-question`). */
@@ -410,8 +411,9 @@ export const Settings = z.object({
       /** Count agents that need you on the dock / taskbar icon, and flash the taskbar on Windows. */
       badge: z.boolean().default(true),
       /**
-       * Do not disturb: no desktop notifications and no taskbar flash until this time (ms since the
-       * epoch); 0 = off. In-app toasts still show. Set from the status bar bell or the command bar.
+       * Do not disturb: no desktop notifications, no taskbar flash and nothing said aloud by the orchestrator
+       * until this time (ms since the epoch); 0 = off. In-app toasts still show. Set from the status bar bell or
+       * the command bar; read it with `notificationsPausedUntil`.
        */
       snoozedUntil: z.number().int().min(0).default(0),
     }),
@@ -1158,4 +1160,13 @@ export function migrateLandingModes(s: LandingSettings, projectIds: readonly str
       },
     },
   };
+}
+
+/**
+ * Do not disturb (`agents.notifications.snoozedUntil`): when the pause ends, or undefined when notifications are on.
+ * The one check behind desktop notifications, the taskbar flash, the orchestrator's voice and the status bar bell.
+ */
+export function notificationsPausedUntil(n: { snoozedUntil?: number | undefined } | null | undefined, now = Date.now()): number | undefined {
+  const until = n?.snoozedUntil ?? 0;
+  return until > now ? until : undefined;
 }

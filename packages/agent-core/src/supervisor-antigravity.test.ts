@@ -82,7 +82,7 @@ const spec = (patch: Partial<AgentSpecInput> = {}): AgentSpecInput => ({
 });
 
 const settled = (h: { get: (id: string) => AgentSummary }, id: string) =>
-  waitFor(() => ['has-question', 'ready-for-review', 'error'].includes(h.get(id).status) && h.get(id), 15_000, `${id} settled (now ${h.get(id).status})`);
+  waitFor(() => ['turn-ended', 'ready-for-review', 'error'].includes(h.get(id).status) && h.get(id), 15_000, `${id} settled (now ${h.get(id).status})`);
 
 describe('Supervisor with an Antigravity reviewer (replayed real agy 1.5.21 reviewer session)', () => {
   it('runs it in Plan, allows its reviewer tools, denies agy shell without a prompt, and the verdict reaches oIDE', async () => {
@@ -91,10 +91,10 @@ describe('Supervisor with an Antigravity reviewer (replayed real agy 1.5.21 revi
     const asked: unknown[] = [];
     h.sup.on('event', (e) => void (e.type === 'permission-request' && asked.push(e)));
     // agy wrote no verdict in its first turn (Plan refused write_file and ended it): oIDE's one nudge, as ReviewerService sends it.
-    await waitFor(() => h.get(r!.id).status === 'has-question' && h.get(r!.id), 15_000, 'the first turn');
+    await waitFor(() => h.get(r!.id).status === 'turn-ended' && h.get(r!.id), 15_000, 'the first turn');
     expect(h.verdicts).toEqual([]);
     await h.sup.send(r!.id, { kind: 'text', text: 'You ended your turn without a verdict. Call mcp_oide_submit_verdict exactly once now.' });
-    await waitFor(() => h.verdicts.length === 1 && ['has-question', 'ready-for-review'].includes(h.get(r!.id).status), 15_000, 'the verdict');
+    await waitFor(() => h.verdicts.length === 1 && ['turn-ended', 'ready-for-review'].includes(h.get(r!.id).status), 15_000, 'the verdict');
     // The verdict agy gave, as oIDE's MCP server received it.
     expect(h.verdicts[0]).toMatchObject({ verdict: 'fail', criteria: [{ index: 1, met: false }, { index: 2, met: true }] });
     expect(h.verdicts[0]!.findings).toEqual(expect.arrayContaining([expect.objectContaining({ path: 'src/sum.js', line: 2, severity: 'blocker' })]));
@@ -121,7 +121,7 @@ describe('Supervisor with an Antigravity reviewer (replayed real agy 1.5.21 revi
     const h = await harness({ fixture: 'review', reviewer: true });
     h.settings.agents.maxRunning = 1;
     const [r] = await h.sup.spawn(spec({ title: 'Review: Add a sum helper', reviewOf: 'agt-builder', goal: 'Review the change.' }));
-    await waitFor(() => h.get(r!.id).status === 'running' || h.get(r!.id).status === 'has-question', 15_000, 'the reviewer started');
+    await waitFor(() => h.get(r!.id).status === 'running' || h.get(r!.id).status === 'turn-ended', 15_000, 'the reviewer started');
     // A Claude Code agent is not queued behind it: Max running is per CLI sign-in (ADR 0024).
     const [c] = await h.sup.spawn({ ...spec({ title: 'Claude builder' }), provider: 'claude', goal: 'Hello [fake-scenario:basic]', strategy: { kind: 'single', lead: { model: 'sonnet' } } });
     await waitFor(() => h.get(c!.id).status !== 'queued' && h.get(c!.id), 15_000, 'the Claude Code agent left the queue');
@@ -322,7 +322,7 @@ describe('Antigravity subagents and quota (real-wake.jsonl: an oIDE agent’s li
     const after = h.events.slice(from);
     // Only the reply's own result after the reply: the woken turn ended without one.
     expect(after.filter((e) => e.type === 'result')).toEqual([expect.objectContaining({ subtype: 'success', isError: false })]);
-    expect(settledAgain.status).toBe('has-question');
+    expect(settledAgain.status).toBe('turn-ended');
   }, 30_000);
 });
 

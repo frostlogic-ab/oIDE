@@ -233,6 +233,19 @@ describe('OrchestratorService with fake-claude (ADR 0059)', { timeout: 20_000 },
     expect(v.of('ack')).toHaveLength(1);
   });
 
+  it('a reply while notifications are paused still reaches the panel, with speak: false', async () => {
+    const h = await harness();
+    const replies = () => h.pushed.filter((e): e is Extract<OrchestratorEvent, { kind: 'reply' }> => e.kind === 'reply');
+    const answer = (words: string) => waitFor(() => replies().find((r) => r.text.includes(`You said: ${words}`)), `the reply to ${words}`);
+    h.settings.agents.notifications.snoozedUntil = Date.now() + 3_600_000;
+    await h.svc.send('Hello.', 'text');
+    expect(await answer('Hello.')).toMatchObject({ speak: false });
+    await h.idle();
+    h.settings.agents.notifications.snoozedUntil = 0;
+    await h.svc.send('Open the board.', 'text');
+    expect(await answer('Open the board.')).toMatchObject({ speak: true });
+  });
+
   it('"stop" stops the speech as well as the running turn', async () => {
     const v = recordVoice();
     const h = await harness({ voice: v.voice });
@@ -380,7 +393,7 @@ describe('OrchestratorService: Bypass all permissions', { timeout: 30_000 }, () 
     await h.statusOf(id, 'running');
     await h.svc.send('stop', 'text');
     await h.idle();
-    expect(h.sup.get(id)!.status).toBe('has-question');
+    expect(h.sup.get(id)!.status).toBe('turn-ended');
   });
 
   it('its CLI is never launched in bypassPermissions, whatever the settings', async () => {
@@ -550,7 +563,7 @@ describe('OrchestratorService on the recorded background subagent run', () => {
     for (const e of events.slice(results[1]! + 1, init + 1)) r.feed(e);
     expect(r.svc.status().state).toBe('working');
     for (const e of events.slice(init + 1)) r.feed(e);
-    expect(r.reducer.summary.status).toBe('has-question');
+    expect(r.reducer.summary.status).toBe('turn-ended');
     expect(r.svc.status().state).toBe('idle');
     const replies = r.pushed.filter((e): e is Extract<OrchestratorEvent, { kind: 'reply' }> => e.kind === 'reply').map((e) => e.text);
     expect(replies[0]).toMatch(/oide-lookup agent has the work/);
