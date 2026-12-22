@@ -102,8 +102,9 @@ postMessage(agentId: string, text: string): Promise<void>
 
 Only agents in projects where your extension is enabled are visible. `AgentInfo` is
 `{ id, projectId, title, status, model, branch?, worktreePath? }`; `status` is one of `queued`,
-`starting`, `running`, `needs-permission`, `has-question`, `ready-for-review`, `paused`, `stopped`,
-`rate-limited`, `error`, `done`. Events are oIDE's normalized agent events
+`starting`, `running`, `needs-permission`, `has-question`, `turn-ended` (its turn ended without
+submitting work or asking anything), `ready-for-review`, `paused`, `stopped`, `rate-limited`, `error`,
+`done`. Events are oIDE's normalized agent events
 (`{ agentId, type, seq, ts, ... }` with types such as `init`, `assistant-text`, `tool-use`,
 `tool-result`, `status`). `postMessage` sends a user message to the agent, as if typed in its tile;
 use it sparingly and only in response to the user.

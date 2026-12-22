@@ -105,7 +105,7 @@ Injected interfaces (`ports.ts`):
   `pump()` walks the queue in order and starts agents while `runningCount()` (every Claude Code account, Codex
   and Antigravity together) is under `settings.agents.maxRunning`, first come, first served whatever their
   account. `runningCount(account)` still counts one account (`spec.accountId`, unset = `default`). A slot is held by an agent that is launching or whose live process is `starting`, `running` or
-  `needs-permission`. Idle agents (`has-question`, `ready-for-review`) do not hold a slot, but a
+  `needs-permission`. Idle agents (`has-question`, `turn-ended`, `ready-for-review`) do not hold a slot, but a
   reply to one (or held messages flushed on Resume) would start it working again, so it goes through
   `wake()`: delivered at once only if the computer has a free slot and nobody is queued ahead (on any account); otherwise the agent
   turns `queued` (detail `resume`) with its process still alive and its messages held, and `pump()`
@@ -224,16 +224,19 @@ Injected interfaces (`ports.ts`):
 | Status | Rule |
 | --- | --- |
 | queued / starting / paused / stopped | Set by the supervisor (`status` events). |
-| running | A user message was sent (`status running`), or `init` while starting; still `running` after a `result` when `workingBackgroundTasks > 0` (live background tasks other than shell commands: async subagents, `local_agent`; a dev server or watcher left running, `local_bash`, does not count, so the turn still ends as has-question / ready-for-review; every task counts when the CLI's list could not be read, and a summary stored before falls back to `backgroundTasks`); back to `running` from has-question / ready-for-review when the lead thinks, writes or calls a tool in a turn the CLI started on its own (a subagent report woke it; no user message). The next `result` settles it again. |
+| running | A user message was sent (`status running`), or `init` while starting; still `running` after a `result` when `workingBackgroundTasks > 0` (live background tasks other than shell commands: async subagents, `local_agent`; a dev server or watcher left running, `local_bash`, does not count, so the turn still ends as has-question / turn-ended / ready-for-review; every task counts when the CLI's list could not be read, and a summary stored before falls back to `backgroundTasks`); back to `running` from has-question / turn-ended / ready-for-review when the lead thinks, writes or calls a tool in a turn the CLI started on its own (a subagent report woke it; no user message). The next `result` settles it again. |
 | needs-permission | A `permission-request` is pending; back to running on `permission-resolved` for that id. |
-| has-question | `result` and no `submit_for_review` since the last user message, unless the next row applies. |
+| has-question | `result` and no `submit_for_review` since the last user message, and the final message asks the user something (`asksUser`). It waits for the person: Needs you, the app icon badge, a "has a question" notification. |
+| turn-ended | Such a `result` whose final message asks nothing ("All done."), or a turn that failed or was cut short without becoming error or rate-limited, [ADR 0064](../../adr/0064-a-turn-that-asked-nothing-ends-as-turn.md). Idle like has-question (archivable, a message wakes it), but not in Needs you. The ready-for-review row comes first. |
 | ready-for-review | `review-submitted` since the last user message (kept through `/compact`); or a `result` after a review from an earlier turn whose final message asks nothing (`asksUser`: no `?` outside code and links, no "let me know"), [ADR 0016](../../adr/0016-follow-up-turns-return-to-ready-for-review.md). |
 | rate-limited | `rate-limit` event (rejected `rate_limit_event`, assistant `error:"rate_limit"`, or `api_error_status` 429). |
-| error | Non-zero exit during a turn, auth error (`error` code `auth`, API 401), `model_not_found`, or a launch failure. An exit after the turn settled (has-question, ready-for-review, done) keeps that status: the process went away between turns (on Windows an idle CLI ended by a console close exits `0xC000013A`), the work did not fail. |
+| error | Non-zero exit during a turn, auth error (`error` code `auth`, API 401), `model_not_found`, or a launch failure. An exit after the turn settled (has-question, turn-ended, ready-for-review, done) keeps that status: the process went away between turns (on Windows an idle CLI ended by a console close exits `0xC000013A`), the work did not fail. |
 
 Resume with nothing to send (Resume on a stopped, paused or errored tile) relaunches with `--resume` and goes
 back to what the last turn left: `ready-for-review` when it submitted for review and no message was sent
-since (`AgentReducer.reviewStands`), otherwise `has-question`. Bug fixed 2026-11-29: a finished agent whose
+since (`AgentReducer.reviewStands`), otherwise `has-question` when its last message asks something, else `turn-ended`
+(`AgentReducer.settledStatus`, worked out when it is needed). `restore()` and `unarchive()` turn a stored `has-question`
+whose last message asks nothing into `turn-ended` (saved before that status existed). Bug fixed 2026-11-29: a finished agent whose
 idle CLI Windows ended overnight came back as Error with Resume, and Resume then showed "Has a question".
 
 Activity lines (last 6): "Read src/x.ts", "Edit …", "Write …", "Run npm test", "Search …", "Delegate: …",
@@ -276,7 +279,7 @@ Ready for review). Recorded shape: [cli-integration › Auto mode denials](cli-i
   message (a lead `user-text` that is not an oIDE notice) or a `mode-changed` (`agents.setMode`: the CLI echoes it as
   `status.permissionMode`, or the supervisor emits it when the process is down or relaunched) clears it. It does not
   change the status; showing it is the Agent panel / Focus and notification cards' job.
-- Main (`AgentsService`): the turn end it leaves (`waitsAfterAutoBlock`: ready for review or has a question with
+- Main (`AgentsService`): the turn end it leaves (`waitsAfterAutoBlock`: ready for review, has a question or turn ended with
   `autoBlocked` set) is told once per block as a warning toast and desktop notification in place of the usual notice,
   counts on the app icon badge, and is Needs you on the Wall and on the Artifacts rail ([desktop-shell](desktop-shell.md)).
 - Claude Code only: the Codex and Antigravity translators never emit `auto-denied` (neither has an Auto mode
@@ -409,7 +412,7 @@ real overlap. `OverlapNoticeService` (`apps/desktop/src/main/services/overlap-no
 - **To whom**: `supervisor.send` with a `UserMessage` of kind `oide-notice` (`OverlapNoticeMessage`, one branch of `OideNoticeMessage`: `peer`
   {title, cardTitle?}, at most 10 `files`, `total`, `base`), only when the agent's status is `running` right
   before the send, so it is delivered mid-turn: no wake-up, no Max running slot. An idle agent (ready for
-  review, has a question) is not told and nothing is remembered for it; keep-current covers it. At most 3
+  review, has a question, turn ended) is not told and nothing is remembered for it; keep-current covers it. At most 3
   notices per agent (`OVERLAP_NOTICE_MAX`) while oIDE runs. Never to reviewers, board planners or artifact
   agents (not branch agents), nor in untrusted projects. Off with Settings › Agents › Tell agents when they
   change the same files (`agents.collaboration.overlapNotices`, on by default).

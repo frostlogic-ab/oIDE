@@ -17,13 +17,14 @@ after Stop, after a crash, after restarting oIDE) uses `--resume`, so the conver
 | Queued | Waiting for a free slot (Settings > Agents > Max running, default 3, one limit for the whole computer across every account) |
 | Starting / Running | Working |
 | Needs permission | Waiting for you to answer a permission prompt |
-| Has a question | The turn ended without submitting for review: it is waiting for your reply |
+| Has a question | The turn ended with a question for you: it is waiting for your reply |
+| Turn ended | The turn ended without submitting for review and without asking anything, or was cut short. Read its last message, then reply or archive it |
 | Ready for review | The agent called `submit_for_review` with a summary and the checks it ran. A later reply that only reports status (no question) keeps it here. An artifact agent gets here when its turn ends with a report of what it changed instead of a question |
 | Paused / Stopped | You paused or stopped it; Resume continues the session |
 | Paused by plan limit | The CLI reported a rate limit; oIDE shows the reset time and does not retry |
 | Error | The process exited with an error; Resume restarts it with `--resume` |
 
-Idle agents (has a question, ready for review) do not hold a running slot, so replying to them
+Idle agents (has a question, turn ended, ready for review) do not hold a running slot, so replying to them
 works even when the cap is reached.
 
 ## Permission modes
