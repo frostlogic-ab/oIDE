@@ -537,12 +537,12 @@ describe('VoiceInService', () => {
       }
 
       /** A session that streams to the provider, with nothing said to it yet; `decoded` is the audio transcribed since. */
-      async function start(trigger: 'wake' | 'toggle') {
+      async function start(trigger: 'wake' | 'toggle' | 'push') {
         const decoded: Float32Array[] = [];
         const engine = speaker(english);
         const r = setup({ settings, transcriber: { transcribe: (audio, ...rest) => (decoded.push(audio), engine.transcribe(audio, ...rest)) } });
         const c = connecting(r.deps);
-        const sessionId = trigger === 'wake' ? await sayHeyOide(r.service, r.events) : (await r.service.open('toggle')).sessionId;
+        const sessionId = trigger === 'wake' ? await sayHeyOide(r.service, r.events) : (await r.service.open(trigger)).sessionId;
         expect(c.realtime.open).toHaveBeenCalledTimes(1);
         decoded.length = 0;
         /** The wake session waits for the wake word again; the tapped one closed. */
@@ -604,6 +604,99 @@ describe('VoiceInService', () => {
           await vi.waitFor(() => expect(over()).toBe(true));
           expect(send.mock.calls).toEqual([['Create a design for this brief.']]);
           expect(decoded).toHaveLength(1);
+        });
+      });
+
+      describe('while the speech model is checked', () => {
+        const text = 'Create a design for this brief.';
+        const half = VOICE_SAMPLE_RATE;
+        const errors = (events: VoiceEvent[]) => events.filter((e) => e.kind === 'error');
+
+        /** The first half of the request went to the provider, which fell back; the check waits for `answer`. */
+        async function checking(trigger: 'wake' | 'toggle' | 'push') {
+          const r = await start(trigger);
+          await stream(r.service, r.sessionId, request.subarray(0, half));
+          let answer!: (installed: boolean) => void;
+          const isInstalled = vi.fn(() => new Promise<boolean>((resolve) => (answer = resolve)));
+          r.deps.model.isInstalled = isInstalled;
+          const handed = await r.fail();
+          expect(handed.some(hasSpeech)).toBe(true);
+          expect(isInstalled).toHaveBeenCalledTimes(1);
+          return { ...r, handed, answer: (installed: boolean) => answer(installed) };
+        }
+
+        /** `audio` holds `parts` one after the other, sample for sample (within the 16-bit round trip), and starts with them. */
+        const startsWith = (audio: Float32Array, parts: Float32Array[]) => {
+          const all = Float32Array.from(parts.flatMap((a) => [...a]));
+          return audio.length >= all.length && all.every((x, i) => Math.abs(audio[i]! - x) < 1 / 16_000);
+        };
+
+        it.each(['wake', 'toggle'] as const)('%s session: speech that arrives then follows the audio handed back, sent once', async (trigger) => {
+          const { service, events, send, decoded, sessionId, over, handed, answer } = await checking(trigger);
+          const during = request.subarray(half, half + VOICE_SAMPLE_RATE * 0.3);
+          expect(hasSpeech(during)).toBe(true);
+          await stream(service, sessionId, during);
+          answer(true);
+          await settle();
+          expect(send).not.toHaveBeenCalled();
+          await stream(service, sessionId, request.subarray(half + during.length));
+          await vi.waitFor(() => expect(over()).toBe(true));
+          expect(send.mock.calls).toEqual([[text]]);
+          expect(startsWith(decoded.at(-1)!, [...handed, during])).toBe(true);
+          expect(errors(events)).toEqual([]);
+        });
+
+        it.each(['wake', 'toggle'] as const)('%s session: a pause that completes then ends the whole request, sent once', async (trigger) => {
+          const { service, events, send, decoded, sessionId, over, handed, answer } = await checking(trigger);
+          // The rest of the request and the quiet after it: longer than the pause that ends it.
+          await stream(service, sessionId, request.subarray(half));
+          await settle();
+          expect(send).not.toHaveBeenCalled();
+          expect(over()).toBe(false);
+          answer(true);
+          await vi.waitFor(() => expect(over()).toBe(true));
+          await settle();
+          expect(send.mock.calls).toEqual([[text]]);
+          expect(startsWith(decoded.at(-1)!, handed)).toBe(true);
+          expect(holds(decoded.at(-1)!, request.subarray(half))).toBe(true);
+          expect(errors(events)).toEqual([]);
+        });
+
+        it('a push let go then: the whole request is sent once', async () => {
+          const { service, events, send, decoded, sessionId, over, handed, answer } = await checking('push');
+          const during = request.subarray(half);
+          await stream(service, sessionId, during);
+          await service.close(sessionId);
+          expect(send).not.toHaveBeenCalled();
+          answer(true);
+          await vi.waitFor(() => expect(over()).toBe(true));
+          expect(send.mock.calls).toEqual([[text]]);
+          expect(startsWith(decoded.at(-1)!, [...handed, during])).toBe(true);
+          expect(errors(events)).toEqual([]);
+        });
+
+        it.each([true, false])('a push cancelled then sends nothing (model installed: %s)', async (installed) => {
+          const { service, events, send, decoded, sessionId, over, answer } = await checking('push');
+          await stream(service, sessionId, request.subarray(half));
+          await service.close(sessionId, true);
+          expect(over()).toBe(true);
+          answer(installed);
+          await settle();
+          expect(send).not.toHaveBeenCalled();
+          expect(decoded).toEqual([]);
+          expect(errors(events)).toEqual([]);
+        });
+
+        it.each(['wake', 'toggle', 'push'] as const)('%s session, model not installed: it ends with the message that says so, and nothing is sent', async (trigger) => {
+          const { service, events, send, decoded, sessionId, answer } = await checking(trigger);
+          await stream(service, sessionId, request.subarray(half));
+          if (trigger === 'push') await service.close(sessionId);
+          answer(false);
+          await settle();
+          expect(errors(events)).toEqual([{ kind: 'error', message: expect.stringContaining('local voice needs the speech model') }]);
+          expect(events.filter((e) => e.kind === 'closed')).toEqual([{ kind: 'closed', sessionId, reason: 'ended' }]);
+          expect(send).not.toHaveBeenCalled();
+          expect(decoded).toEqual([]);
         });
       });
     });
