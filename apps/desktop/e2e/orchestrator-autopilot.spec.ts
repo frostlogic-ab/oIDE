@@ -45,12 +45,11 @@ test('the orchestrator opens Review on the Autopilot line, then sets send back a
   const { page } = ctx;
   const invoke = invoker(page);
   await invoke('projects.open', { path: repo });
-  // Settings › Orchestrator: on, drive by default, slow enough to watch; the reviewer on, so Review is a live stage; and
-  // the person's own Always allow for ui_open, which the orchestrator's CLI would otherwise ask them about.
+  // Settings › Orchestrator: on, drive by default, slow enough to watch; the reviewer on, so Review is a live stage.
+  // No Always allow: ui_open is pre-allowed for the orchestrator, so a prompt here would fail the test.
   await invoke('settings.update', {
     patch: {
       orchestrator: { enabled: true, presentation: 'drive', driveSpeed: 'slow', confirmSeconds: 15 },
-      permissions: { alwaysAllowed: ['mcp__oide__ui_open'] },
       agents: { verification: { reviewer: true, maxRounds: 3 } },
     },
   });

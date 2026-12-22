@@ -211,6 +211,21 @@ Tests: `packages/mcp-server/src/ui-open.test.ts` (listed and accepted for the or
 `apps/desktop/src/main/services/ui-open.test.ts` (each target, unknown ids, no window),
 `apps/desktop/src/renderer/src/lib/uiOpen.test.ts` (each request routes).
 
+## Tools that do not ask
+
+"Show me where the research agent is working" just moves the window. The orchestrator's launch pre-allows its everyday
+oIDE tools: `ui_open`, `set_presentation`, `agent_read`, `agent_send`, `artifact_agent_start` and `artifacts_create`.
+They do nothing it cannot already do through `oide_invoke` without a countdown, so a prompt would add no protection.
+
+- One list, `ORCHESTRATOR_EVERYDAY_TOOLS` (`packages/agent-core/src/args.ts`), for `kind: 'orchestrator'` only: in
+  `--allowedTools` on Claude Code, in `autoAllow` on Antigravity and Codex. An ordinary agent's launch gains none.
+- **Still ask:** `board_update` and `artifacts_write`, which can delete content with no countdown.
+- The person's own rules win: a deny rule for `mcp__oide__ui_open` in Settings › Permissions blocks it, and an ask rule
+  takes a tool off the list.
+
+Tests: `packages/agent-core/src/args.test.ts`, `acp/launch.test.ts` and `codex/launch.test.ts`; both orchestrator e2e
+specs run without an Always allow.
+
 ## Drive or background
 
 Two ways to watch it work. **Drive** (the default, Settings › Orchestrator › `presentation`) takes over the window as
@@ -316,7 +331,7 @@ project or run), `packages/mcp-server/src/ui-open.test.ts` (a non-orchestrator a
 row; `ui.accent` still Settings; background never routes), `renderer/src/lib/uiOpen.test.ts`,
 `components/orchestrator/transcript.test.ts`, `screens/Autopilot/Inspector.test.tsx` and `ProjectSettings.test.tsx`
 (every row's `data-setting`), and `apps/desktop/e2e/orchestrator-autopilot.spec.ts`: with the fake CLI's `oide-invoke`
-scenario (`fake-ui-open:` lines are `ui_open` calls) and the person's Always allow for `ui_open`, one request opens
+scenario (`fake-ui-open:` lines are `ui_open` calls) and no Always allow (`ui_open` is pre-allowed), one request opens
 Review over 30 days, the next sets send back at most to 2 in drive mode: the window shows the edge, the row pulses,
 and `settings.get` returns `maxRounds: 2`.
 
@@ -438,9 +453,9 @@ The flow that motivates the orchestrator, tested in the built app on the fake CL
 `design-brief` scenario (picked when the person's message starts "Create a design for", then kept for its session)
 and the design agent it starts runs `design-two-prompts` (named by a `[fake-scenario:…]` tag at the end of the brief
 the fake orchestrator writes; a real agent ignores it). The person's Settings for the run: the orchestrator on, drive
-mode, a 3-second countdown, Claude Code agents in Edit automatically (so a shell command asks; in Auto the fake lets
-it through), and Always allow for `artifacts_create`, `artifact_agent_start` and `ui_open` (the fake CLI asks for any
-MCP tool that is not pre-allowed; a real CLI in Auto usually does not).
+mode, a 3-second countdown, and Claude Code agents in Edit automatically (so a shell command asks; in Auto the fake
+lets it through). No Always allow: `artifacts_create`, `artifact_agent_start` and `ui_open` are
+[pre-allowed](#tools-that-do-not-ask), and the fake CLI asks for any MCP tool that is not.
 
 - **Text**: "Create a design for a landing page for a bike shop" typed in the panel; it asks one question ("How should
   it feel, and what should a visitor do first?") and the test answers. It calls `artifacts_create` (a design),

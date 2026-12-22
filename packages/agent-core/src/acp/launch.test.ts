@@ -183,6 +183,27 @@ describe('buildAntigravityLaunch for a reviewer (cross-vendor review, ADR 0034)'
   });
 });
 
+describe('the orchestrator’s everyday oIDE tools', () => {
+  const EVERYDAY = ['ui_open', 'set_presentation', 'agent_read', 'agent_send', 'artifact_agent_start', 'artifacts_create'].map((t) => `mcp_oide_${t}`);
+  const orch = () => spec({ kind: 'orchestrator', workIn: 'artifact-folder' });
+
+  it('are answered without a prompt for the orchestrator only; board_update and artifacts_write still ask', () => {
+    const { autoAllow } = buildAntigravityLaunch(orch(), base()).acp;
+    expect(autoAllow).toEqual(expect.arrayContaining(EVERYDAY));
+    expect(autoAllow).not.toContain('mcp_oide_board_update');
+    expect(autoAllow).not.toContain('mcp_oide_artifacts_write');
+    const ordinary = buildAntigravityLaunch(spec(), base()).acp.autoAllow;
+    for (const t of EVERYDAY) expect(ordinary).not.toContain(t);
+  });
+
+  it('a deny rule reaches the driver, which checks it first, and an ask rule keeps the tool asking', () => {
+    const plan = buildAntigravityLaunch(orch(), { ...base(), projectRules: { allow: [], ask: ['mcp__oide__agent_send'], deny: ['mcp__oide__ui_open'] } });
+    expect(plan.acp.denyRules).toContain('mcp__oide__ui_open');
+    expect(plan.acp.autoAllow).not.toContain('mcp_oide_agent_send');
+    expect(plan.acp.autoAllow).toContain('mcp_oide_agent_read');
+  });
+});
+
 describe('filterAgyFlags', () => {
   it('drops oIDE’s own flags (any spelling) and bare words, keeps the rest', () => {
     const w: string[] = [];

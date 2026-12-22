@@ -1359,3 +1359,33 @@ describe('orchestrator launch: its lookup subagent (wiki orchestrator.md › A d
     expect(prompt).toContain('You have no subagents');
   });
 });
+
+describe('orchestrator launch: its everyday oIDE tools are pre-allowed (wiki orchestrator.md › Tools that do not ask)', () => {
+  const EVERYDAY = ['ui_open', 'set_presentation', 'agent_read', 'agent_send', 'artifact_agent_start', 'artifacts_create'].map((t) => `mcp__oide__${t}`);
+  const orch = (patch: Partial<LaunchContext> = {}) =>
+    buildLaunch(spec({ kind: 'orchestrator', title: 'Orchestrator', workIn: 'artifact-folder' }), ctx({ cwd: '/app/orchestrator/agt-1', branch: undefined, baseRef: undefined, ...patch }));
+  const rules = (p: ReturnType<typeof buildLaunch>, flag: string) => (flagValue(p.args, flag) ?? '').split(',');
+
+  it('pre-allows the six for the orchestrator, and none of them for an ordinary agent', () => {
+    expect(rules(orch(), '--allowedTools')).toEqual(expect.arrayContaining(EVERYDAY));
+    const ordinary = rules(buildLaunch(spec(), ctx()), '--allowedTools');
+    expect(ordinary).toContain('mcp__oide__submit_for_review');
+    for (const t of EVERYDAY) expect(ordinary).not.toContain(t);
+  });
+
+  it('still asks for board_update and artifacts_write, which can delete content', () => {
+    const allowed = rules(orch(), '--allowedTools');
+    expect(allowed).not.toContain('mcp__oide__board_update');
+    expect(allowed).not.toContain('mcp__oide__artifacts_write');
+  });
+
+  it("the person's deny rule (Settings › Permissions) still blocks one, and an ask rule keeps it asking", () => {
+    const base = testSettings();
+    const denied = orch({ settings: { ...base, permissions: { ...base.permissions, alwaysDenied: ['mcp__oide__ui_open'] } } });
+    // The CLI's deny rules beat its allow rules.
+    expect(rules(denied, '--disallowedTools')).toContain('mcp__oide__ui_open');
+    const asked = rules(orch({ projectRules: { allow: [], ask: ['mcp__oide__ui_open'], deny: [] } }), '--allowedTools');
+    expect(asked).not.toContain('mcp__oide__ui_open');
+    expect(asked).toContain('mcp__oide__agent_read');
+  });
+});

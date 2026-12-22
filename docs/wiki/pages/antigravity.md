@@ -76,7 +76,7 @@ In an untrusted project it also refuses a worktree with `.agents/hooks.json`, `.
 - `modelId`, which is left out for `default`, meaning agy picks.
 - `modeId`.
 - `systemPromptAppend`: the oIDE contract with agy's tool names (`mcp_oide_submit_for_review`), plus the system-prompt techniques.
-- `autoAllow`: oIDE's read-only tools and extension tools marked read-only, minus anything an ask rule names.
+- `autoAllow`: oIDE's read-only tools, the orchestrator's everyday tools (for it only, [orchestrator](orchestrator.md#tools-that-do-not-ask)) and extension tools marked read-only, minus anything an ask rule names.
 - `autoDeny`: extension tools that are off.
 - `denyRules`: the project's and Settings' deny rules, checked before `autoAllow` (`agyRuleMatches`: a tool name, an exact rule, or `run_command(prefix:*)`).
 - A warning when deny rules or switched-off tools exist and the mode is Auto or Bypass (see Permissions).
