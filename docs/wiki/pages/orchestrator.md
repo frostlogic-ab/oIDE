@@ -181,12 +181,14 @@ permission or question, the error, the gate's reason, the workflow), all quoted 
 - **What it says** (contract, "What oIDE tells you"): decide whether any of it is worth saying aloud; if so, one short
   sentence with the next step ("The landing page design is ready. Want me to open it?"), never acting without asking;
   if not, reply exactly `NOTHING_TO_SAY` (`ORCHESTRATOR_QUIET_REPLY`), which the service neither shows nor speaks.
-  The rule to read a setting before stating it ([The contract](#the-contract-packagesprotocolsrcorchestratorts)) holds
-  for these replies too: that 20 cards passed triage says nothing about whether Autopilot is on now.
 
 Tests: `orchestrator-heard.test.ts` (batched; Needs you not delayed; the switch off sends nothing; not running keeps
 the last 20), `orchestrator.test.ts` (`notify` per state, the quiet reply), `messages.test.ts` in agent-core (the
 notice text) and `screens/Settings/OrchestratorSection.test.tsx` (the switch).
+
+**A reply to a notice reads settings first.** The rule to read a setting before stating it
+([The contract](#the-contract-packagesprotocolsrcorchestratorts)) holds here too: that 20 cards passed triage, for
+example, says nothing about whether Autopilot is on now.
 
 ## Showing the person something (`ui_open`)
 
