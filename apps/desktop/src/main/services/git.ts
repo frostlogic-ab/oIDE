@@ -146,18 +146,44 @@ const WORKTREE_DELETED = "Its worktree was deleted, so the agent can't resolve c
 interface Subscription {
   unsubscribe(): Promise<void>;
 }
-/** `paths`: the absolute paths that changed; null when the watcher could not say which (it dropped events). */
-export type WatchFn = (dir: string, onChange: (paths: string[] | null) => void) => Promise<Subscription>;
+/**
+ * `paths`: the absolute paths that changed; null when the watcher could not say which.
+ * `onError`: a running watcher lost events and may never call again; the caller unsubscribes it and starts a new one.
+ */
+export type WatchFn = (dir: string, onChange: (paths: string[] | null) => void, onError: (err: unknown) => void) => Promise<Subscription>;
 export type CheckoutChangeFn = (path: string, projectId: string, paths: string[] | null) => void;
 
+/** Wait before watching a checkout again after its watcher reported an error; doubles while errors repeat, up to the max. */
+export const WATCH_RETRY_MS = 1000;
+export const WATCH_RETRY_MAX_MS = 5 * 60_000;
+/** A watcher that ran this long before its error starts again from the first wait. */
+export const WATCH_STABLE_MS = 60_000;
+
+/** One watched checkout (`GitService.watch`), kept while its watcher is replaced after an error. */
+interface CheckoutWatch {
+  projectId: string;
+  /** The running or starting subscription; after an error, the closing of the dead one (resolves to undefined). */
+  sub: Promise<Subscription | undefined>;
+  /** False from an error until the next subscription is up. */
+  live: boolean;
+  /** When the current subscription started. */
+  since: number;
+  /** Counts subscriptions and errors, so late callbacks of a replaced watcher are ignored. */
+  run: number;
+  /** Errors in a row; 0 until the first one. */
+  errors: number;
+  retry?: ReturnType<typeof setTimeout> | undefined;
+}
+
 /** `@parcel/watcher`, ignoring `.git` and `node_modules`. Loaded lazily (native module). */
-export const parcelWatch: WatchFn = async (dir, onChange) => {
+export const parcelWatch: WatchFn = async (dir, onChange, onError) => {
   const watcher = await import('@parcel/watcher');
   return watcher.subscribe(
     dir,
     (err, events) => {
-      // An error means events were lost: something changed, but not known what.
-      onChange(err ? null : events.map((e) => e.path));
+      // An error means events were lost, and the native watcher drops its callbacks after most of them.
+      if (err) onError(err);
+      else onChange(events.map((e) => e.path));
     },
     // On Windows pick the native backend: the default probes watchman through cmd, which prints
     // "'watchman' is not recognized" on every start (m4).
@@ -400,7 +426,7 @@ export class GitService {
   private readonly prHeld = new Map<string, { at: number; holds: boolean }>();
   /** Whether each project has a git remote (`git remote`), refreshed on fetch or after REMOTE_TTL_MS. */
   private readonly remotes = new Map<string, { at: number; has: boolean }>();
-  private readonly watchers = new Map<string, { projectId: string; sub: Promise<Subscription | undefined> }>();
+  private readonly watchers = new Map<string, CheckoutWatch>();
   private readonly timers = new Map<string, ReturnType<typeof setTimeout>>();
   private fetchTimer: ReturnType<typeof setInterval> | undefined;
   private startupFetchTimer: ReturnType<typeof setTimeout> | undefined;
@@ -3695,42 +3721,95 @@ export class GitService {
     return () => this.checkoutListeners.delete(fn);
   }
 
-  /** True when a watcher covers `path` (a watched checkout or a folder inside one). */
+  /** True when a watcher covers `path` (a watched checkout or a folder inside one); false while one waits to restart after an error. */
   isWatching(path: string): boolean {
-    for (const p of this.watchers.keys()) if (samePath(p, path) || isInside(p, path)) return true;
+    for (const [p, w] of this.watchers) if (w.live && (samePath(p, path) || isInside(p, path))) return true;
     return false;
   }
 
   /** Watch a checkout; changes refresh the diff of the agents working there and emit `git.changed`. */
   watch(path: string, projectId: string): void {
     if (!this.o.watch || this.closed || this.watchers.has(path) || !existsSync(path)) return;
-    const onChange = (paths: string[] | null) => {
-      for (const fn of this.checkoutListeners) fn(path, projectId, paths);
-      for (const a of this.o.agents.list()) if (a.worktreePath && samePath(a.worktreePath, path)) this.scheduleDiff(a.id);
-      const key = `project:${projectId}`;
-      if (this.timers.has(key)) return;
-      this.timers.set(
-        key,
-        setTimeout(() => {
-          this.timers.delete(key);
-          this.changed(projectId);
-        }, 1000),
-      );
-    };
-    const sub = this.o.watch(path, onChange).catch((err: unknown) => {
-      this.o.ctx.log.warn('file watcher failed', path, err);
-      // A watcher that never fires must not count as one (isWatching): drop it, unless replaced since.
-      if (this.watchers.get(path) === entry) this.watchers.delete(path);
-      return undefined;
-    });
-    const entry = { projectId, sub };
+    const entry: CheckoutWatch = { projectId, sub: Promise.resolve(undefined), live: true, since: this.nowMs(), run: 0, errors: 0 };
     this.watchers.set(path, entry);
+    entry.sub = this.startWatch(path, entry);
+  }
+
+  private checkoutChanged(path: string, projectId: string, paths: string[] | null): void {
+    for (const fn of this.checkoutListeners) fn(path, projectId, paths);
+    for (const a of this.o.agents.list()) if (a.worktreePath && samePath(a.worktreePath, path)) this.scheduleDiff(a.id);
+    const key = `project:${projectId}`;
+    if (this.timers.has(key)) return;
+    this.timers.set(
+      key,
+      setTimeout(() => {
+        this.timers.delete(key);
+        this.changed(projectId);
+      }, 1000),
+    );
+  }
+
+  /** Subscribe for `entry`. After an error (`watchLost`) it also reports one change, for what was missed meanwhile. */
+  private startWatch(path: string, entry: CheckoutWatch): Promise<Subscription | undefined> {
+    const run = ++entry.run;
+    const current = () => this.watchers.get(path) === entry && entry.run === run;
+    return this.o.watch!(
+      path,
+      (paths) => {
+        if (current()) this.checkoutChanged(path, entry.projectId, paths);
+      },
+      (err) => {
+        if (current()) this.watchLost(path, entry, err);
+      },
+    ).then(
+      (sub) => {
+        if (current() && !entry.live) {
+          entry.live = true;
+          entry.since = this.nowMs();
+          this.checkoutChanged(path, entry.projectId, null);
+        }
+        return sub;
+      },
+      (err: unknown) => {
+        if (!current()) return undefined;
+        if (entry.errors) this.watchLost(path, entry, err);
+        else {
+          this.o.ctx.log.warn('file watcher failed', path, err);
+          // A watcher that never fires must not count as one (isWatching): drop it.
+          this.watchers.delete(path);
+        }
+        return undefined;
+      },
+    );
+  }
+
+  /** The watcher of a checkout reported an error (or did not come back after one): close it and watch again after a wait. */
+  private watchLost(path: string, entry: CheckoutWatch, err: unknown): void {
+    const wasLive = entry.live;
+    if (wasLive && this.nowMs() - entry.since >= WATCH_STABLE_MS) entry.errors = 0;
+    const waitMs = Math.min(WATCH_RETRY_MS * 2 ** entry.errors, WATCH_RETRY_MAX_MS);
+    entry.errors++;
+    entry.run++;
+    entry.live = false;
+    this.o.ctx.log.warn('file watcher stopped, watching again after a wait', path, { waitMs }, err);
+    const closed = entry.sub.then((s) => s?.unsubscribe()).then(
+      () => undefined,
+      () => undefined,
+    );
+    entry.sub = closed;
+    entry.retry = setTimeout(() => {
+      entry.retry = undefined;
+      entry.sub = closed.then(() => (this.watchers.get(path) === entry ? this.startWatch(path, entry) : undefined));
+    }, waitMs);
+    // Events were lost: something changed, but not known what.
+    if (wasLive) this.checkoutChanged(path, entry.projectId, null);
   }
 
   async unwatch(path: string): Promise<void> {
     const w = this.watchers.get(path);
     if (!w) return;
     this.watchers.delete(path);
+    if (w.retry) clearTimeout(w.retry);
     await (await w.sub)?.unsubscribe().catch(() => undefined);
   }
 
