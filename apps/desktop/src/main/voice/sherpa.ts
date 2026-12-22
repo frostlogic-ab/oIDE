@@ -1,5 +1,5 @@
 import { createRequire } from 'node:module';
-import { VOICE_SAMPLE_RATE } from '@oide/protocol';
+import { VOICE_SAMPLE_RATE, type SttLanguage } from '@oide/protocol';
 
 /**
  * The on-device speech engine (ADR 0060): Whisper through sherpa-onnx (`sherpa-onnx-node`, Apache-2.0, with ONNX
@@ -14,43 +14,52 @@ export interface SttModelPaths {
   tokens: string;
 }
 
-/** What the engine does for the voice service: turn 16 kHz mono samples into text. */
+/** What the engine does for the voice service: turn 16 kHz mono samples, spoken in `language`, into text. */
 export interface Transcriber {
-  transcribe(samples: Float32Array): Promise<string>;
+  transcribe(samples: Float32Array, language: SttLanguage): Promise<string>;
+}
+
+/** The loaded Whisper model. `decode` also says which language the engine used ('' when it refused the code). */
+export interface WhisperTranscriber extends Transcriber {
+  decode(samples: Float32Array, language: SttLanguage): Promise<{ text: string; language: string }>;
 }
 
 interface OfflineStream {
+  setOption(key: string, value: string): void;
   acceptWaveform(w: { sampleRate: number; samples: Float32Array }): void;
 }
 interface OfflineRecognizer {
   createStream(): OfflineStream;
-  decodeAsync(s: OfflineStream): Promise<{ text?: string }>;
+  decodeAsync(s: OfflineStream): Promise<{ text?: string; lang?: string }>;
 }
 interface SherpaModule {
   OfflineRecognizer: { createAsync(config: unknown): Promise<OfflineRecognizer> };
 }
 
 /** Load a Whisper model; `threads` CPU threads per decode (2 keeps the rest of the computer responsive). */
-export async function loadWhisper(paths: SttModelPaths, threads = 2): Promise<Transcriber> {
+export async function loadWhisper(paths: SttModelPaths, threads = 2): Promise<WhisperTranscriber> {
   const sherpa = createRequire(import.meta.url)('sherpa-onnx-node') as SherpaModule;
   const recognizer = await sherpa.OfflineRecognizer.createAsync({
     featConfig: { sampleRate: VOICE_SAMPLE_RATE, featureDim: 80 },
     modelConfig: {
-      // language '' : Whisper detects it. tailPaddings -1: sherpa's default padding.
-      whisper: { encoder: paths.encoder, decoder: paths.decoder, language: '', task: 'transcribe', tailPaddings: -1 },
+      // The language is set on each stream below; this is only the default. Never '': Whisper would then guess the
+      // language again on every decode. tailPaddings -1: sherpa's default padding.
+      whisper: { encoder: paths.encoder, decoder: paths.decoder, language: 'en', task: 'transcribe', tailPaddings: -1 },
       tokens: paths.tokens,
       numThreads: threads,
       provider: 'cpu',
       debug: 0,
     },
   });
+  const decode: WhisperTranscriber['decode'] = async (samples, language) => {
+    const stream = recognizer.createStream();
+    stream.setOption('language', language);
+    stream.acceptWaveform({ sampleRate: VOICE_SAMPLE_RATE, samples });
+    const result = await recognizer.decodeAsync(stream);
+    return { text: typeof result.text === 'string' ? result.text.trim() : '', language: result.lang ?? '' };
+  };
   return {
-    async transcribe(samples) {
-      if (samples.length === 0) return '';
-      const stream = recognizer.createStream();
-      stream.acceptWaveform({ sampleRate: VOICE_SAMPLE_RATE, samples });
-      const result = await recognizer.decodeAsync(stream);
-      return typeof result.text === 'string' ? result.text.trim() : '';
-    },
+    decode,
+    transcribe: async (samples, language) => (samples.length === 0 ? '' : (await decode(samples, language)).text),
   };
 }

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
-import { act, cleanup, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { AgentEvent, OrchestratorStatus } from '@oide/protocol';
+import type { AgentEvent, AgentSummary, OrchestratorStatus, PermissionRequest } from '@oide/protocol';
 
 const invoke = vi.fn(async (command: string, _input?: unknown): Promise<unknown> => (command === 'agents.events' ? [] : null));
 vi.mock('../../lib/bridge', () => ({
@@ -13,6 +13,9 @@ vi.mock('../../lib/bridge', () => ({
 const { OrchestratorPanel, WAITING_MARK } = await import('./OrchestratorPanel');
 const { useOrchestrator } = await import('../../stores/orchestrator');
 const { useAgents } = await import('../../stores/agents');
+const { agents } = await import('../../lib/mock/fixtures');
+const { useKeymapScope } = await import('../../lib/useKeymap');
+const { keymap } = await import('../../lib/keymap');
 
 const status = (patch: Partial<OrchestratorStatus> = {}): OrchestratorStatus => ({
   state: 'working',
@@ -27,7 +30,7 @@ const said = (seq: number, text: string): AgentEvent => ({ type: 'user-text', te
 
 beforeEach(() => {
   invoke.mockClear();
-  useAgents.setState({ events: { o1: [said(1, 'Write a feature card for offline sync.')] } });
+  useAgents.setState({ byId: {}, order: [], events: { o1: [said(1, 'Write a feature card for offline sync.')] } });
   useOrchestrator.setState({ status: status(), plans: null });
 });
 afterEach(() => cleanup());
@@ -54,5 +57,77 @@ describe('OrchestratorPanel: words that wait for the running turn', () => {
     });
     expect(transcript().queryByText(WAITING_MARK)).toBeNull();
     expect(transcript().getAllByText('Also research how other editors sync.')).toHaveLength(1);
+  });
+});
+
+describe('OrchestratorPanel: its own permission prompts', () => {
+  const request = (requestId: string, patch: Partial<PermissionRequest> = {}): PermissionRequest => ({
+    requestId,
+    agentId: 'o1',
+    toolName: 'Bash',
+    input: { command: `echo ${requestId}` },
+    summary: `Run echo ${requestId}`,
+    createdAt: 0,
+    ...patch,
+  });
+  const pend = (pendingPermission?: PermissionRequest) => {
+    const o1: AgentSummary = { ...structuredClone(agents[0]!), id: 'o1', title: 'Orchestrator', kind: 'orchestrator', status: pendingPermission ? 'needs-permission' : 'running', pendingPermission };
+    useAgents.setState({ byId: { o1 }, order: ['o1'] });
+    useOrchestrator.setState({ status: status({ state: pendingPermission ? 'needs-you' : 'working' }) });
+  };
+  const answers = () => invoke.mock.calls.filter(([c]) => c === 'agents.answerPermission').map(([, input]) => input);
+
+  it.each(['popover', 'sidebar'] as const)('%s: shows what is asked, and Allow once and Deny quote the exact request id; no Always', (variant) => {
+    pend(request('r1'));
+    render(<OrchestratorPanel variant={variant} />);
+    const prompt = within(screen.getByRole('group', { name: 'Permission request' }));
+    expect(prompt.getByText('echo r1')).toBeTruthy();
+    expect(prompt.getAllByRole('button').map((b) => b.textContent)).toEqual(['Allow once', 'Deny']);
+    fireEvent.click(prompt.getByRole('button', { name: 'Allow once' }));
+    expect(answers()).toEqual([{ agentId: 'o1', answer: { requestId: 'r1', behavior: 'allow', always: false } }]);
+
+    // A second prompt waited behind the first: it takes its place, and is answered on its own id.
+    act(() => pend(request('r2')));
+    expect(screen.queryByText('echo r1')).toBeNull();
+    expect(screen.getByText('echo r2')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Deny' }));
+    expect(answers()).toHaveLength(2);
+    expect(answers()[1]).toMatchObject({ agentId: 'o1', answer: { requestId: 'r2', behavior: 'deny' } });
+
+    // Resolved: the prompt goes away.
+    act(() => pend());
+    expect(screen.queryByRole('group', { name: 'Permission request' })).toBeNull();
+  });
+
+  it('shows the questions of an AskUserQuestion and sends the chosen answers', () => {
+    pend(request('q1', { toolName: 'AskUserQuestion', summary: 'Asks: Which board?', input: { questions: [{ question: 'Which board?', header: 'Board', multiSelect: false, options: [{ label: 'Backlog' }, { label: 'Bugs' }] }] } }));
+    render(<OrchestratorPanel variant="popover" />);
+    const form = within(screen.getByRole('form', { name: 'Question from the agent' }));
+    expect(form.getByText('Which board?')).toBeTruthy();
+    fireEvent.click(form.getByRole('radio', { name: 'Bugs' }));
+    fireEvent.click(form.getByRole('button', { name: 'Send answer' }));
+    expect(answers()).toEqual([{ agentId: 'o1', answer: { requestId: 'q1', behavior: 'allow', always: false, updatedInput: { answers: { 'Which board?': 'Bugs' } } } }]);
+  });
+
+  it('pinned beside the Wall: the Allow and Deny keys answer only the focused tile', () => {
+    const tile = { 'permission.allow': vi.fn(), 'permission.deny': vi.fn() };
+    function Wall() {
+      useKeymapScope('wall', tile);
+      return null;
+    }
+    pend(request('r1'));
+    render(
+      <>
+        <Wall />
+        <OrchestratorPanel variant="sidebar" />
+      </>,
+    );
+    act(() => {
+      keymap.trigger('permission.allow');
+      keymap.trigger('permission.deny');
+    });
+    expect(tile['permission.allow']).toHaveBeenCalledTimes(1);
+    expect(tile['permission.deny']).toHaveBeenCalledTimes(1);
+    expect(answers()).toEqual([]);
   });
 });

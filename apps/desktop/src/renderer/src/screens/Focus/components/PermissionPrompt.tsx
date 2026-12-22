@@ -24,6 +24,10 @@ export interface PermissionPromptProps {
   onViewSubagent?: () => void;
   /** Plan approval (ExitPlanMode): open the Plan tab to comment on the plan instead of allowing it. */
   onCommentPlan?: () => void;
+  /** False: no Allow / Deny keys (nor their hints). The orchestrator's panel sits beside the Wall, whose focused tile they answer. */
+  shortcuts?: boolean;
+  /** False: no "Always in <project>" (the orchestrator belongs to no project). */
+  always?: boolean;
 }
 
 /**
@@ -41,15 +45,17 @@ export function PermissionPrompt(props: PermissionPromptProps) {
  * offers to start implementing (editing automatically or asking first) or to keep planning, and
  * Comment on plan (opens the Plan tab, where comments on the plan are written and sent together).
  */
-function ToolPermissionPrompt({ agentId, request, projectName, subagentName, onViewSubagent, onCommentPlan }: PermissionPromptProps) {
+function ToolPermissionPrompt({ agentId, request, projectName, subagentName, onViewSubagent, onCommentPlan, shortcuts = true, always = true }: PermissionPromptProps) {
   const [busy, setBusy] = useState(false);
   const answered = useRef<string | null>(null);
   const { verb, detail, fields, body } = permissionCopy(request);
   const plan = isPlanApproval(request);
   const planText = plan ? planOf(request) : undefined;
   // Show the real binding (rebindable in Settings > Keys); no hint when the action is unbound.
-  const allowKey = useShortcutLabel('permission.allow');
-  const denyKey = useShortcutLabel('permission.deny');
+  const allowLabel = useShortcutLabel('permission.allow');
+  const denyLabel = useShortcutLabel('permission.deny');
+  const allowKey = shortcuts ? allowLabel : '';
+  const denyKey = shortcuts ? denyLabel : '';
 
   useEffect(() => {
     answered.current = null;
@@ -68,10 +74,14 @@ function ToolPermissionPrompt({ agentId, request, projectName, subagentName, onV
     });
   };
 
-  useKeymapScope('focus-permission', {
-    'permission.allow': () => answer(plan ? 'implement-auto' : 'allow'),
-    'permission.deny': () => answer('deny'),
-  });
+  useKeymapScope(
+    'focus-permission',
+    {
+      'permission.allow': () => answer(plan ? 'implement-auto' : 'allow'),
+      'permission.deny': () => answer('deny'),
+    },
+    { enabled: shortcuts },
+  );
 
   return (
     // Text left, buttons right; when the session is narrower than 700px (the 1100px window) the
@@ -158,19 +168,21 @@ function ToolPermissionPrompt({ agentId, request, projectName, subagentName, onV
       <Button variant="warn" size={32} kbd={allowKey || undefined} disabled={busy} onClick={() => answer('allow')}>
         Allow once
       </Button>
-      <Button
-        variant="warn-outline"
-        size={32}
-        disabled={busy || !request.suggestedRule}
-        onClick={() => answer('always')}
-        title={
-          request.suggestedRule
-            ? `Allows it now and from now on: saves the rule ${request.suggestedRule} to .oide/permissions.json`
-            : 'No rule can be saved for this request: allow it once or deny it'
-        }
-      >
-        Always in {projectName}
-      </Button>
+      {always && (
+        <Button
+          variant="warn-outline"
+          size={32}
+          disabled={busy || !request.suggestedRule}
+          onClick={() => answer('always')}
+          title={
+            request.suggestedRule
+              ? `Allows it now and from now on: saves the rule ${request.suggestedRule} to .oide/permissions.json`
+              : 'No rule can be saved for this request: allow it once or deny it'
+          }
+        >
+          Always in {projectName}
+        </Button>
+      )}
       <Button variant="warn-outline" size={32} kbd={denyKey || undefined} disabled={busy} onClick={() => answer('deny')}>
         Deny
       </Button>

@@ -1,8 +1,8 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { describe, expect, it, vi } from 'vitest';
-import { DEFAULT_ORCHESTRATOR_SETTINGS, floatToPcm16, VOICE_SAMPLE_RATE, type OrchestratorSettings, type VoiceEvent, type VoiceOutEvent } from '@oide/protocol';
-import { loadWhisper, type Transcriber } from './sherpa.js';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
+import { DEFAULT_ORCHESTRATOR_SETTINGS, floatToPcm16, STT_LANGUAGES, VOICE_SAMPLE_RATE, type OrchestratorSettings, type SttLanguage, type VoiceEvent, type VoiceOutEvent } from '@oide/protocol';
+import { loadWhisper, type Transcriber, type WhisperTranscriber } from './sherpa.js';
 import { TOGGLE_LISTEN_MS, VoiceInService, type VoiceInDeps } from './voice-in.js';
 import { readWav } from './wav.js';
 import { VoiceOutService } from './voice-out.js';
@@ -24,10 +24,11 @@ const wav = (name: string) => {
 const hasSpeech = (a: Float32Array) => a.some((x) => Math.abs(x) > 0.05);
 
 /** A transcriber that knows what the fixture says: the text for audio with speech in it, '' for quiet. */
-function scripted(text: string, seen: Float32Array[] = []): Transcriber {
+function scripted(text: string, seen: Float32Array[] = [], languages: string[] = []): Transcriber {
   return {
-    async transcribe(samples) {
+    async transcribe(samples, language) {
       seen.push(samples);
+      languages.push(language);
       return hasSpeech(samples) ? text : '';
     },
   };
@@ -219,6 +220,142 @@ describe('VoiceInService', () => {
     expect(events.some((e) => e.kind === 'partial' || e.kind === 'final')).toBe(false);
   });
 
+  it('asks for English in every decode: partial, final and wake word check', async () => {
+    const audio = wav('create-a-design.wav');
+    const push: string[] = [];
+    const a = setup({ transcriber: scripted('Create a design for this brief.', [], push) });
+    const { sessionId } = await a.service.open('push');
+    await stream(a.service, sessionId, audio);
+    expect(a.events.some((e) => e.kind === 'partial')).toBe(true);
+    const partials = push.length;
+    expect(partials).toBeGreaterThan(0);
+    await a.service.close(sessionId);
+    expect(finals(a.events)).toHaveLength(1);
+    // One more decode for the final text.
+    expect(push).toEqual(Array(partials + 1).fill('en'));
+
+    // Speech without the wake word: every decode here is a wake word check.
+    const wake: string[] = [];
+    const b = setup({ settings: { wakeWord: true }, transcriber: scripted('Create a design for this brief.', [], wake) });
+    const w = await b.service.open('wake');
+    await stream(b.service, w.sessionId, audio);
+    await vi.waitFor(() => expect(wake.length).toBeGreaterThan(0));
+    await b.service.close(w.sessionId);
+    expect(b.send).not.toHaveBeenCalled();
+    expect(new Set(wake)).toEqual(new Set(['en']));
+  });
+
+  describe('with another spoken language', () => {
+    const settings = { sttLanguage: 'sv', wakeWord: true } as const;
+    /** A person speaking Swedish: decoded as English it is `en`, in Swedish `sv`. */
+    const swedish = (en: string, sv: string, languages: string[]): Transcriber => ({
+      async transcribe(samples, language) {
+        languages.push(language);
+        return !hasSpeech(samples) ? '' : language === 'sv' ? sv : en;
+      },
+    });
+
+    it('partial and final decodes ask for it, wake word checks ask for English', async () => {
+      const push: string[] = [];
+      const a = setup({ settings, transcriber: swedish('Up now to have line.', 'Öppna tavlan.', push) });
+      const { sessionId } = await a.service.open('push');
+      await stream(a.service, sessionId, wav('create-a-design.wav'));
+      const partials = push.length;
+      expect(partials).toBeGreaterThan(0);
+      await a.service.close(sessionId);
+      expect(push).toEqual(Array(partials + 1).fill('sv'));
+      expect(a.events).toContainEqual({ kind: 'partial', text: 'Öppna tavlan.' });
+      expect(a.send).toHaveBeenCalledWith('Öppna tavlan.');
+
+      const wake: string[] = [];
+      const b = setup({ settings, transcriber: swedish('Up now to have line.', 'Öppna tavlan.', wake) });
+      const w = await b.service.open('wake');
+      await stream(b.service, w.sessionId, wav('create-a-design.wav'));
+      await vi.waitFor(() => expect(wake.length).toBeGreaterThan(0));
+      await b.service.close(w.sessionId);
+      expect(new Set(wake)).toEqual(new Set(['en']));
+      expect(b.send).not.toHaveBeenCalled();
+    });
+
+    it('a change applies to the next utterance, never inside one', async () => {
+      const current: Partial<OrchestratorSettings> = { sttLanguage: 'sv' };
+      const languages: string[] = [];
+      const { service, send } = setup({ settings: current, transcriber: scripted('Create a design for this brief.', [], languages) });
+      const audio = wav('create-a-design.wav');
+      const first = await service.open('push');
+      await stream(service, first.sessionId, audio);
+      expect(languages.length).toBeGreaterThan(0);
+      current.sttLanguage = 'de';
+      await service.close(first.sessionId);
+      expect(new Set(languages)).toEqual(new Set(['sv']));
+
+      languages.length = 0;
+      const second = await service.open('push');
+      await stream(service, second.sessionId, audio);
+      await service.close(second.sessionId);
+      expect(new Set(languages)).toEqual(new Set(['de']));
+      expect(send).toHaveBeenCalledTimes(2);
+    });
+
+    it('"Hey oIDE, …" in one breath: what is sent is decoded again in it, and the English text is never shown', async () => {
+      const languages: string[] = [];
+      const { service, events, send } = setup({ settings, transcriber: swedish('Hey oIDE, up now to have line.', 'Hey oIDE, öppna tavlan.', languages) });
+      const { sessionId } = await service.open('wake');
+      await stream(service, sessionId, wav('hey-oide-open-the-board.wav'));
+      await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(1));
+      expect(send).toHaveBeenCalledWith('öppna tavlan.');
+      expect(languages[0]).toBe('en');
+      expect(languages.at(-1)).toBe('sv');
+      expect(events.filter((e) => e.kind === 'partial' && /up now/.test(e.text))).toEqual([]);
+    });
+
+    /**
+     * One short stretch of speech whose first check (at 800 ms) hears only "Hey": the wake word is found at the pause,
+     * with the whole request in it.
+     */
+    async function heardAtThePause(o: Partial<OrchestratorSettings>, text: (language: string) => string) {
+      const decodes: { language: string; samples: Float32Array }[] = [];
+      const transcriber: Transcriber = {
+        async transcribe(samples, language) {
+          decodes.push({ language, samples });
+          return decodes.length === 1 ? 'Hey' : text(language);
+        },
+      };
+      const r = setup({ settings: { wakeWord: true, ...o }, transcriber });
+      const { sessionId } = await r.service.open('wake');
+      await stream(r.service, sessionId, quiet(500));
+      await stream(r.service, sessionId, wav('hey-oide-open-the-board.wav').subarray(VOICE_SAMPLE_RATE * 0.5, VOICE_SAMPLE_RATE));
+      await stream(r.service, sessionId, quiet(1100));
+      await vi.waitFor(() => expect(r.send).toHaveBeenCalledTimes(1));
+      return { ...r, decodes, languages: decodes.map((d) => d.language) };
+    }
+
+    it('"Hey oIDE, …" found at its pause: the same audio is decoded again in it, and sent as heard without a wake word', async () => {
+      const { events, send, decodes, languages } = await heardAtThePause({ sttLanguage: 'sv' }, (l) => (l === 'sv' ? 'Hej Åjdi, öppna tavlan.' : 'Hey oIDE, up now.'));
+      expect(send).toHaveBeenCalledWith('Hej Åjdi, öppna tavlan.');
+      expect(languages).toEqual(['en', 'en', 'sv']);
+      expect(decodes[2]!.samples).toEqual(decodes[1]!.samples);
+      expect(events.some((e) => e.kind === 'partial')).toBe(false);
+    });
+
+    it('in English the text of that check is sent, with no second decode', async () => {
+      const { send, languages } = await heardAtThePause({}, () => 'Hey oIDE, open the board.');
+      expect(send).toHaveBeenCalledWith('open the board.');
+      expect(languages).toEqual(['en', 'en']);
+    });
+
+    it('"Hey oIDE, …" with a cloud voice: the words it gets are decoded in it too', async () => {
+      const { service, send, deps } = setup({ settings, transcriber: swedish('Hey oIDE, up now to have line.', 'Hey oIDE, öppna tavlan.', []) });
+      const ask = vi.fn();
+      deps.realtime = { provider: () => 'openai-realtime', open: vi.fn(), ask, audio: vi.fn(), close: vi.fn() };
+      const { sessionId } = await service.open('wake');
+      await stream(service, sessionId, wav('hey-oide-open-the-board.wav'));
+      await vi.waitFor(() => expect(ask).toHaveBeenCalledTimes(1));
+      expect(ask.mock.calls[0]![0]).toBe('öppna tavlan.');
+      expect(send).not.toHaveBeenCalled();
+    });
+  });
+
   it('a new session ends the one before it without sending, and tells its window to close the microphone', async () => {
     const { service, events, send } = setup();
     const a = await service.open('push');
@@ -336,12 +473,19 @@ describe('VoiceInService', () => {
 const modelDir = process.env.OIDE_STT_MODEL_DIR;
 const size = ['tiny', 'base', 'small'].find((s) => modelDir && existsSync(join(modelDir, `${s}-encoder.int8.onnx`)));
 describe.skipIf(!size)('VoiceInService with the on-device Whisper model', () => {
+  let t: WhisperTranscriber;
+  beforeAll(async () => {
+    t = await loadWhisper(
+      {
+        encoder: join(modelDir!, `${size}-encoder.int8.onnx`),
+        decoder: join(modelDir!, `${size}-decoder.int8.onnx`),
+        tokens: join(modelDir!, `${size}-tokens.txt`),
+      },
+      4,
+    );
+  }, 60_000);
+
   it('transcribes the recorded fixture and sends it once', async () => {
-    const t = await loadWhisper({
-      encoder: join(modelDir!, `${size}-encoder.int8.onnx`),
-      decoder: join(modelDir!, `${size}-decoder.int8.onnx`),
-      tokens: join(modelDir!, `${size}-tokens.txt`),
-    });
     const { service, send } = setup({ transcriber: t });
     const { sessionId } = await service.open('push');
     await stream(service, sessionId, wav('create-a-design.wav'));
@@ -349,4 +493,15 @@ describe.skipIf(!size)('VoiceInService with the on-device Whisper model', () => 
     expect(send).toHaveBeenCalledTimes(1);
     expect(send.mock.calls[0]![0]).toMatch(/create a design for this brief/i);
   }, 60_000);
+
+  // An unsupported code gives empty text and no error, so only the language the engine reports shows it was taken.
+  it('decodes in every offered language: the engine reports the code it was asked for', async () => {
+    // Short quiet: what is said does not matter, and each decode stays quick.
+    const audio = quiet(200);
+    const reported: Record<string, string> = {};
+    for (const { code } of STT_LANGUAGES) reported[code] = (await t.decode(audio, code)).language;
+    expect(reported).toEqual(Object.fromEntries(STT_LANGUAGES.map(({ code }) => [code, code])));
+    // The check can fail: a code Whisper does not know is reported as none.
+    expect((await t.decode(audio, 'xx' as SttLanguage)).language).toBe('');
+  }, 300_000);
 });

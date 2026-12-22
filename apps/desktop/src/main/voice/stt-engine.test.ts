@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { sttLanguageOrEnglish } from '@oide/protocol';
 import { SttEngine, type SttHelper, type SttReply, type SttRequest } from './stt-engine.js';
 
 /**
@@ -46,17 +47,34 @@ const OTHER = { encoder: 'e2.onnx', decoder: 'd2.onnx', tokens: 't2.txt' };
 
 afterEach(() => vi.useRealTimers());
 
+describe('sttLanguageOrEnglish (what stt-worker.ts decodes in)', () => {
+  it('keeps an offered code and turns anything else into English, Russian included', () => {
+    expect(['en', 'sv', 'jw'].map(sttLanguageOrEnglish)).toEqual(['en', 'sv', 'jw']);
+    expect([undefined, null, '', 'auto', 'EN', 'xx', 'ru', 7, {}].map(sttLanguageOrEnglish)).toEqual(Array(9).fill('en'));
+  });
+});
+
 describe('SttEngine', () => {
   it('starts one helper on first use, loads the model once and transcribes', async () => {
     const { fork, helpers } = fakeFork();
     const engine = new SttEngine({ fork });
     const t = await engine.transcriber(PATHS);
-    expect(await t.transcribe(new Float32Array(16))).toBe('heard 16');
-    expect(await t.transcribe(new Float32Array(8))).toBe('heard 8');
+    expect(await t.transcribe(new Float32Array(16), 'en')).toBe('heard 16');
+    expect(await t.transcribe(new Float32Array(8), 'en')).toBe('heard 8');
     await engine.transcriber(PATHS);
     expect(fork).toHaveBeenCalledTimes(1);
     expect(helpers[0]!.requests.map((r) => r.type)).toEqual(['load', 'transcribe', 'transcribe']);
     expect(helpers[0]!.requests[0]).toMatchObject({ type: 'load', paths: PATHS, threads: 2 });
+    engine.dispose();
+  });
+
+  it('sends the language with each transcribe request; another language does not load the model again', async () => {
+    const { fork, helpers } = fakeFork();
+    const engine = new SttEngine({ fork });
+    const t = await engine.transcriber(PATHS);
+    await t.transcribe(new Float32Array(16), 'en');
+    await t.transcribe(new Float32Array(8), 'sv');
+    expect(helpers[0]!.requests.map((r) => (r.type === 'transcribe' ? `transcribe ${r.language}` : r.type))).toEqual(['load', 'transcribe en', 'transcribe sv']);
     engine.dispose();
   });
 
@@ -66,13 +84,13 @@ describe('SttEngine', () => {
     const loading = engine.transcriber(PATHS);
     helpers[0]!.reply({ id: (helpers[0]!.requests[0] as { id: number }).id, ok: true, text: '' });
     const t = await loading;
-    const pending = t.transcribe(new Float32Array(4));
+    const pending = t.transcribe(new Float32Array(4), 'en');
     await Promise.resolve();
     helpers[0]!.exit(3221225477);
     await expect(pending).rejects.toThrow(/speech helper exited/);
 
     // The next utterance: a new helper, and the model is loaded into it before it decodes.
-    const next = t.transcribe(new Float32Array(4));
+    const next = t.transcribe(new Float32Array(4), 'en');
     await Promise.resolve();
     expect(fork).toHaveBeenCalledTimes(2);
     const h2 = helpers[1]!;
@@ -99,7 +117,7 @@ describe('SttEngine', () => {
     const engine = new SttEngine({ fork });
     const a = await engine.transcriber(PATHS);
     await engine.transcriber(OTHER);
-    await a.transcribe(new Float32Array(2));
+    await a.transcribe(new Float32Array(2), 'en');
     expect(helpers[0]!.requests.map((r) => (r.type === 'load' ? `load ${r.paths.encoder}` : r.type))).toEqual(['load e.onnx', 'load e2.onnx', 'load e.onnx', 'transcribe']);
     engine.dispose();
   });
@@ -109,12 +127,12 @@ describe('SttEngine', () => {
     const { fork, helpers } = fakeFork();
     const engine = new SttEngine({ fork, idleMs: 1000 });
     const t = await engine.transcriber(PATHS);
-    await t.transcribe(new Float32Array(1));
+    await t.transcribe(new Float32Array(1), 'en');
     vi.advanceTimersByTime(999);
     expect(helpers[0]!.killed).toBe(false);
     vi.advanceTimersByTime(1);
     expect(helpers[0]!.killed).toBe(true);
-    expect(await t.transcribe(new Float32Array(1))).toBe('heard 1');
+    expect(await t.transcribe(new Float32Array(1), 'en')).toBe('heard 1');
     expect(fork).toHaveBeenCalledTimes(2);
     expect(helpers[1]!.requests.map((r) => r.type)).toEqual(['load', 'transcribe']);
     engine.dispose();

@@ -8,6 +8,7 @@ import {
   type OrchestratorRealtimeProvider,
   type OrchestratorSettings,
   type OrchestratorVoiceMode,
+  type SttLanguage,
   type VoiceEvent,
   type VoiceState,
   type VoiceTrigger,
@@ -28,6 +29,8 @@ import type { RealtimeLink } from './realtime/realtime-voice.js';
  * - `toggle` (tapped): the utterance ends at a pause (or the next tap), then the session closes.
  * - `wake` (wake word on): the microphone stays open; each stretch of speech is checked for "Hey oIDE" and dropped
  *   unless it starts with it. After the wake word it listens until a pause, sends, and goes back to waiting.
+ * - Language: an utterance is decoded in Settings › Orchestrator › Spoken language, one language from start to end; the
+ *   wake word is always checked in English.
  * - `startOnPartial`: at the first short quiet, an utterance whose text reads as a complete request is sent at once,
  *   before the pause that would end it.
  *
@@ -124,6 +127,8 @@ class Session {
   /** Bumped at each new utterance: a decode that returns late for an older one is ignored. */
   utt = 0;
   heard = false;
+  /** The language of the current utterance, fixed when its speech starts (`languageOf`). */
+  language: SttLanguage | undefined;
   /** The current utterance was finished (sent or being sent); new speech starts the next one. */
   done = false;
   /** The wake word opened this utterance: its text is stripped from the request. */
@@ -190,6 +195,7 @@ class Session {
     this.chunks = [];
     this.samples = 0;
     this.heard = false;
+    this.language = undefined;
     this.done = false;
     this.ignore = false;
     this.sinceDecode = 0;
@@ -309,6 +315,7 @@ export class VoiceInService {
     s.append(samples);
     if (started) {
       s.heard = true;
+      this.languageOf(s);
       this.d.speechStarted?.();
     }
     if (!s.heard) {
@@ -336,6 +343,7 @@ export class VoiceInService {
       s.append(samples);
       if (!started) return s.keepLast(ms(PREROLL_MS));
       s.heard = true;
+      this.languageOf(s);
       s.sinceDecode = 0;
       return;
     }
@@ -360,11 +368,12 @@ export class VoiceInService {
     if (!ended && this.busy) return;
     const utt = s.utt;
     const audio = s.audio();
+    const language = this.languageOf(s);
     s.sinceDecode = 0;
     if (ended) s.nextUtterance();
     let text: string;
     try {
-      text = await this.decode(s, audio, !ended);
+      text = await this.decode(s, audio, !ended, 'en');
     } catch (err) {
       return this.failed(s, err);
     }
@@ -392,7 +401,9 @@ export class VoiceInService {
         s.chunks = [audio];
         s.samples = audio.length;
         s.heard = true;
-        return this.finish(s, false, text);
+        s.language = language;
+        // The check was in English: its text is the request only when that is what the person speaks.
+        return this.finish(s, false, language === 'en' ? text : undefined);
       }
       s.listenSince = s.clock;
       this.state(s, 'listening');
@@ -400,7 +411,8 @@ export class VoiceInService {
     }
     // The wake word was heard while the person is still speaking: this stretch becomes the request.
     this.state(s, 'listening');
-    this.d.emit({ kind: 'partial', text: wake.rest });
+    // In another language the English text is not what was said: the next partial shows it.
+    if (language === 'en') this.d.emit({ kind: 'partial', text: wake.rest });
   }
 
   /** A partial transcript; with `early`, send now when it reads as a complete request. */
@@ -413,7 +425,7 @@ export class VoiceInService {
     s.sinceDecode = 0;
     let text: string;
     try {
-      text = await this.decode(s, s.audio(), true);
+      text = await this.decode(s, s.audio(), true, this.languageOf(s));
     } catch (err) {
       return this.failed(s, err);
     }
@@ -442,7 +454,7 @@ export class VoiceInService {
     }
     let outcome: VoiceOutcome = 'empty';
     try {
-      const raw = text ?? (heard ? await this.decode(s, audio, false) : '');
+      const raw = text ?? (heard ? await this.decode(s, audio, false, this.languageOf(s)) : '');
       const words = this.strip(s, raw);
       if (words && s.ask && this.d.realtime) {
         // After the wake word with a cloud voice: the model gets the words, and answers or hands them on.
@@ -489,14 +501,25 @@ export class VoiceInService {
     return wake.matched ? wake.rest : clean;
   }
 
-  /** Decode in order; `optional` decodes (partials, wake checks) are skipped when one is already running. */
-  private decode(s: Session, audio: Float32Array, optional: boolean): Promise<string> {
+  /**
+   * The language of the current utterance: Settings › Orchestrator › Spoken language as it was when its speech started,
+   * so a change applies to the next one.
+   */
+  private languageOf(s: Session): SttLanguage {
+    return (s.language ??= this.d.settings().sttLanguage);
+  }
+
+  /**
+   * Decode in order, always in a stated language: a guessed one turns noisy English into another. `optional` decodes
+   * (partials, wake checks) are skipped when one is already running.
+   */
+  private decode(s: Session, audio: Float32Array, optional: boolean, language: SttLanguage): Promise<string> {
     if (optional && (this.busy || s.waitingForModel)) return Promise.resolve('');
     const run = async () => {
       this.busy = true;
       try {
         if (!s.engine) throw new Error('No speech engine for this session.');
-        return await (await s.engine).transcribe(audio);
+        return await (await s.engine).transcribe(audio, language);
       } finally {
         this.busy = false;
       }
@@ -572,7 +595,10 @@ export class VoiceInService {
   private listenCloud(s: Session, samples: Float32Array, started: boolean): void {
     if (s.cloudEnding) return;
     this.d.realtime!.audio(s.id, samples);
-    if (started) s.heard = true;
+    if (started) {
+      s.heard = true;
+      this.languageOf(s);
+    }
     if (s.trigger === 'push') return;
     if (!s.heard) {
       // Tapped (or woken) and nothing said in time: nothing goes to the provider, the connection closes.
