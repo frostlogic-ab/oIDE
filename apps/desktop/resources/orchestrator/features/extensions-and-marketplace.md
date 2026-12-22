@@ -37,6 +37,7 @@ No plan quota by itself; tools an agent calls spend that agent's turn. No Max ru
 - `extensions.addFromFolder`: only with a folder the person picked or one already open; otherwise ask them to add it in the window. `extensions.addFromGit`: countdown, then a native confirmation.
 - `extensions.runCommand`, `extensions.runDeployTarget`: run code; countdown, and only when the person asked.
 - `extensions.statuses`: what extensions are doing now, their progress and errors, overall and per project. `extensions.runStatusAction`: an action such a status offers; countdown.
+- `extensions.projectStates`: the state extensions gave each project; it only decides which of their items a project's right-click menu shows.
 - `extensions.settings` / `extensions.setSetting`: read and change settings (never secrets for the person).
 - `extensions.uiUrl` and `extensions.panelMessage` serve panels for the window.
 - `ui_open` on the marketplace screen shows the list.
