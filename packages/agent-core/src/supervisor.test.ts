@@ -125,7 +125,7 @@ describe('Supervisor with fake-claude and the oIDE MCP server', () => {
     ['quit, MCP server first', (h) => h.mcp.close(), 'quit'],
     ['quit, agents first', (h) => h.sup.shutdown(), 'quit'],
   ])('a prompt that is %s never reads as expired', async (_how, end, reason) => {
-    const h = await harness({ extraFlags: '--fake-scenario permission' });
+    const h = await harness({ extraFlags: '--fake-scenario permission --fake-interrupt-drops' });
     const [a] = await h.sup.spawn(spec());
     const { requestId } = (await status(h, a!.id, 'needs-permission')).pendingPermission!;
     await end(h, a!.id, requestId);

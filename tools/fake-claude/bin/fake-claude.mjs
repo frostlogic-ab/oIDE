@@ -66,6 +66,7 @@
 // MCP servers from --mcp-config are reached over HTTP (`url`) or started over stdio (`command`).
 // --fake-mcp-timeout <ms>: give up on an HTTP MCP call after that long, as the real CLI does after its request limit
 // (recorded with record.mjs --unanswered: the connection closes, the tool_result says "The operation timed out.").
+// --fake-interrupt-drops: an interrupt closes the connections of the HTTP MCP calls still open, before it is answered.
 // Flags --fake-record <file>, --fake-exit-code <n>, --fake-no-control mirror the env vars below.
 // Env: FAKE_CLAUDE_RECORD=<file> (append argv, env KEY NAMES and stdin lines), FAKE_CLAUDE_DELAY_MS,
 //      FAKE_CLAUDE_EXIT_CODE (crash), FAKE_CLAUDE_NO_CONTROL=1 (ignore control requests),
@@ -86,7 +87,7 @@ const MODEL_ALIASES = { haiku: 'claude-haiku-5-5', sonnet: 'claude-sonnet-5-5', 
 
 // ------------------------------------------------------------------ argv
 
-const BOOL = new Set(['--fake-no-control', '-p', '--print', '--verbose', '--include-partial-messages', '--forward-subagent-text', '--replay-user-messages', '--dangerously-skip-permissions', '--allow-dangerously-skip-permissions', '-h', '--help', '-v', '--version', '--fork-session', '--strict-mcp-config', '--bare', '--include-hook-events', '-c', '--continue']);
+const BOOL = new Set(['--fake-no-control', '--fake-interrupt-drops', '-p', '--print', '--verbose', '--include-partial-messages', '--forward-subagent-text', '--replay-user-messages', '--dangerously-skip-permissions', '--allow-dangerously-skip-permissions', '-h', '--help', '-v', '--version', '--fork-session', '--strict-mcp-config', '--bare', '--include-hook-events', '-c', '--continue']);
 const VARIADIC = new Set(['--allowedTools', '--allowed-tools', '--disallowedTools', '--disallowed-tools', '--mcp-config', '--add-dir', '--tools', '--betas']);
 
 function parseArgv(argv) {
@@ -372,7 +373,7 @@ process.on('exit', () => {
   for (const c of stdioClients.values()) c.child.kill();
 });
 
-/** HTTP tool calls still open: an interrupt drops them, as the real CLI does. */
+/** HTTP tool calls still open: an interrupt drops them with --fake-interrupt-drops. */
 const openCalls = new Set();
 
 async function mcpCall(serverName, tool, args, toolUseId) {
@@ -1729,7 +1730,7 @@ function handleControl(msg) {
   const fail = (error) => out({ type: 'control_response', response: { subtype: 'error', request_id: msg.request_id, error } });
   if (sub === 'interrupt') {
     if (current) current.aborted = true;
-    for (const c of openCalls) c.abort(ABORT);
+    if (flags['--fake-interrupt-drops']) for (const c of openCalls) c.abort(ABORT);
     reply({ still_queued: [] });
   } else if (sub === 'set_permission_mode') {
     if (!MODES.includes(msg.request.mode)) return fail(`Invalid permission mode: ${msg.request.mode}`);

@@ -478,7 +478,7 @@ A user message containing `[fake-scenario:<name>]` runs that scenario for its tu
 Options (flag or env): `--fake-record <file>` / `FAKE_CLAUDE_RECORD` appends argv, env **key names** (never
 values) and stdin lines; `--fake-no-control` / `FAKE_CLAUDE_NO_CONTROL=1` ignores control requests (tests the
 fallbacks); `FAKE_CLAUDE_DELAY_MS`, `FAKE_CLAUDE_VERSION`, `FAKE_CLAUDE_HELP`, `FAKE_CLAUDE_WRITE_FILES=0`. `--fake-mcp-timeout <ms>`
-drops an HTTP MCP call after that long, as the real CLI does ([cli-integration](cli-integration.md#permission-prompt-tool-contract)).
+drops an HTTP MCP call after that long (`--fake-interrupt-drops`: on an interrupt), as the real CLI does ([cli-integration](cli-integration.md#permission-prompt-tool-contract)).
 
 ### Fixtures
 
