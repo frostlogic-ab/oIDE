@@ -145,6 +145,18 @@ describe('Supervisor with Antigravity agents (replayed real agy)', () => {
     expect(h.get(a!.id)).toMatchObject({ provider: 'antigravity', todos: expect.arrayContaining([expect.objectContaining({ status: 'completed' })]) });
   });
 
+  it("Settings › Permissions' allow rule answers the orchestrator's matching request, though its prompts offer no rule", async () => {
+    const h = await harness({ fixture: 'tools' });
+    h.settings.permissions.alwaysAllowed = ['run_command(git status)'];
+    const [a] = await h.sup.spawn(spec({ kind: 'orchestrator', title: 'Orchestrator', workIn: 'artifact-folder' }));
+    const asked = await waitFor(() => h.sup.pendingPermissions(a!.id)[0], 10_000, 'a prompt');
+    expect(asked).toMatchObject({ toolName: 'run_command', summary: 'Run Get-ChildItem -Force' });
+    expect(asked).not.toHaveProperty('suggestedRule');
+    await h.sup.answerPermission(a!.id, { requestId: asked.requestId, behavior: 'allow', always: false });
+    await settled(h, a!.id);
+    expect(h.events.filter((e) => e.type === 'permission-request')).toHaveLength(1);
+  });
+
   it('ignores an untrusted project’s allow rules, and a deny rule answers without a prompt', async () => {
     const h = await harness({ fixture: 'deny', trusted: false, rules: { allow: ['run_command(git log --oneline -1)'], deny: ['run_command'] } });
     const [a] = await h.sup.spawn(spec());

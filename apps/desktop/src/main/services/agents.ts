@@ -154,13 +154,18 @@ export interface AgentsServiceOptions {
 /**
  * A desktop notification about agent `s` was clicked: bring the window forward. An artifact agent
  * lives in its artifact's Agent panel, not on the Wall (ADR 0017, amendment 2026-12-07): that window
- * opens the artifact (`artifacts.openRequested`) with the prompt or the turn in its panel.
+ * opens the artifact (`artifacts.openRequested`) with the prompt or the turn in its panel. The orchestrator
+ * (ADR 0059) has no tile either: that window opens its panel, where its permission prompt is answered.
  */
-export function showAgentFromNotification(ctx: Pick<MainContext, 'getWindow' | 'emit' | 'emitActive'>, s: Pick<AgentSummary, 'id' | 'artifactId' | 'purpose'>): void {
+export function showAgentFromNotification(ctx: Pick<MainContext, 'getWindow' | 'emit' | 'emitActive'>, s: Pick<AgentSummary, 'id' | 'artifactId' | 'purpose' | 'kind'>): void {
   const w = ctx.getWindow();
   if (!w || w.isDestroyed()) return;
   if (w.isMinimized()) w.restore();
   w.focus();
+  if (s.kind === 'orchestrator') {
+    (ctx.emitActive ?? ctx.emit)('orchestrator.event', { kind: 'open-panel' });
+    return;
+  }
   // A video export session (ADR 0052) is a Wall session: the window comes forward, nothing opens its design.
   if (s.artifactId && isArtifactConversation(s)) (ctx.emitActive ?? ctx.emit)('artifacts.openRequested', { id: s.artifactId, agentId: s.id });
 }

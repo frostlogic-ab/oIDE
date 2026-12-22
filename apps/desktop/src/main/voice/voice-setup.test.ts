@@ -14,7 +14,7 @@ import {
 } from '@oide/protocol';
 import { SttModelStore } from './stt-models.js';
 import { TtsModelStore } from './tts-model.js';
-import { VoiceSetupService } from './voice-setup.js';
+import { VOICE_CHECK_FAILED_MESSAGE, VoiceSetupService } from './voice-setup.js';
 
 /**
  * Voice setup (wiki voice-in.md › Setting up voice) on the real model stores: small stand-in files with known
@@ -106,7 +106,9 @@ function setup(o: { settings?: Partial<OrchestratorSettings>; fetch: typeof fetc
     progressMs: 0,
   });
   const prewarm = vi.fn(async () => {});
+  const check = vi.fn(async () => {});
   const announce = vi.fn();
+  const log = vi.fn();
   const service = new VoiceSetupService({
     settings: () => settings,
     available: o.available ?? true,
@@ -114,11 +116,13 @@ function setup(o: { settings?: Partial<OrchestratorSettings>; fetch: typeof fetc
     tts,
     emit: (e) => events.push(e),
     prewarm,
+    check,
     announce,
+    log,
   });
   late.setup = service;
   const statuses = () => events.map((e) => e.status);
-  return { service, dir, stt, tts, events, statuses, tracked, prewarm, announce };
+  return { service, dir, stt, tts, events, statuses, tracked, prewarm, check, announce, log };
 }
 
 const last = (s: VoiceSetupStatus[]) => s[s.length - 1]!;
@@ -140,7 +144,7 @@ describe('VoiceSetupService', () => {
   it('Set up downloads speech-to-text then the voice, with one combined progress, then prewarms and says voice is ready', async () => {
     const contents = smallModels();
     const h = hub(contents);
-    const { service, statuses, tracked, prewarm, announce, stt, tts } = setup({ fetch: h.fetch });
+    const { service, statuses, tracked, prewarm, check, announce, stt, tts } = setup({ fetch: h.fetch });
     await service.start();
     // In order: every speech-to-text file before any Kokoro file.
     const sttNames = STT_MODELS['whisper-base'].files.map((f) => f.name);
@@ -161,8 +165,11 @@ describe('VoiceSetupService', () => {
         (s) => s.download!.part === 'tts' && s.download!.received >= STT_MODELS['whisper-base'].bytes,
       ),
     ).toBe(true);
-    // Done: both engines load, "Voice is ready", no offer any more.
+    // Done: both engines load, the voice makes a piece of audio, then "Voice is ready", no offer any more.
     expect(prewarm).toHaveBeenCalledTimes(1);
+    expect(check).toHaveBeenCalledTimes(1);
+    expect(prewarm.mock.invocationCallOrder[0]!).toBeLessThan(check.mock.invocationCallOrder[0]!);
+    expect(check.mock.invocationCallOrder[0]!).toBeLessThan(announce.mock.invocationCallOrder[0]!);
     expect(announce).toHaveBeenCalledWith(VOICE_READY_LINE);
     expect(last(statuses())).toMatchObject({ ready: true, offer: false, bytes: 0 });
     expect(last(statuses()).download).toBeUndefined();
@@ -234,6 +241,36 @@ describe('VoiceSetupService', () => {
     const s = await service.status();
     expect(s.error).toBeUndefined();
     expect(s.ready).toBe(true);
+  });
+
+  it('a voice that loads but cannot speak: its own error, never "Voice is ready"; the engine text is only logged', async () => {
+    const { service, statuses, check, announce, log } = setup({ fetch: hub(smallModels()).fetch });
+    check.mockRejectedValue(new Error('TTS settlement failed'));
+    await service.start();
+    const s = await service.status();
+    expect(s).toMatchObject({ ready: false, offer: false, error: VOICE_CHECK_FAILED_MESSAGE });
+    expect(last(statuses())).toMatchObject({ ready: false, error: VOICE_CHECK_FAILED_MESSAGE });
+    expect(statuses().some((x) => x.ready)).toBe(false);
+    expect(announce).not.toHaveBeenCalled();
+    expect(JSON.stringify(statuses())).not.toContain('TTS settlement failed');
+    expect(s.error).not.toMatch(/did not download/);
+    expect(log).toHaveBeenCalledWith('voice check failed', 'TTS settlement failed');
+  });
+
+  it('Retry after the voice could not speak downloads nothing, clears the error and ends ready once it can', async () => {
+    const h = hub(smallModels());
+    const { service, check, announce } = setup({ fetch: h.fetch });
+    check.mockRejectedValueOnce(new Error('TTS settlement failed'));
+    await service.start();
+    expect((await service.status()).error).toBe(VOICE_CHECK_FAILED_MESSAGE);
+    const asked = h.asked.length;
+    await service.start();
+    expect(h.asked).toHaveLength(asked);
+    expect(check).toHaveBeenCalledTimes(2);
+    const s = await service.status();
+    expect(s.error).toBeUndefined();
+    expect(s.ready).toBe(true);
+    expect(announce).toHaveBeenCalledTimes(1);
   });
 
   it('Not now: no offer again this session', async () => {

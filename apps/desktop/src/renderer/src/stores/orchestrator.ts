@@ -133,6 +133,9 @@ export const useOrchestrator = create<OrchestratorState>()((set, get) => ({
       case 'drive':
         set({ drive: e.state, ...(e.state === 'driving' ? { drove: true } : {}) });
         return;
+      case 'open-panel':
+        get().openPanel();
+        return;
       case 'highlight':
         void pulseHighlight(e.highlight, e.ms);
         return;

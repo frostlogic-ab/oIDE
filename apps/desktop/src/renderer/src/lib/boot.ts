@@ -11,7 +11,7 @@ import { connectExtensionHosts } from '../stores/extensionHosts';
 import { connectProjects, useProjects } from '../stores/projects';
 import { connectScope, useScope } from '../stores/scope';
 import { connectSettings, useSettings } from '../stores/settings';
-import { artifactReportOnScreen, connectNotifications, promptOnScreen, retireStaleToasts, type ToastView } from '../stores/ui';
+import { artifactReportOnScreen, connectNotifications, dismissPromptToasts, promptOnScreen, retireStaleToasts, type ToastView } from '../stores/ui';
 import { useRouter } from '../stores/router';
 import { isNotImplemented, oide } from './bridge';
 import { connectAppMenu } from './appMenu';
@@ -23,7 +23,8 @@ import { connectOpenFiles } from '../screens/Files/filesStore';
 import { connectArtifactOpenRequests, openArtifactAgent } from '../screens/Artifacts/openArtifactAgent';
 import { connectVideoTakeToasts } from '../screens/Artifacts/exportDesign';
 import { connectUiOpenRequests } from './uiOpen';
-import { connectOrchestrator } from '../stores/orchestrator';
+import { connectOrchestrator, useOrchestrator } from '../stores/orchestrator';
+import { isWebMode } from './web/bridge';
 import { connectVoiceSetup } from './voice/voiceSetup';
 
 /**
@@ -74,6 +75,40 @@ export function connectUsage(refresh: () => Promise<unknown>, debounceMs = USAGE
   };
 }
 
+/** Whether the window already shows this agent's permission prompt, so its toast would only repeat it. */
+export function agentPromptOnScreen(agentId: string): boolean {
+  const a = useAgents.getState().byId[agentId];
+  const artifactId = conversationArtifact(a);
+  return promptOnScreen(agentId, {
+    route: useRouter.getState().route as ToastView['route'],
+    scope: useScope.getState().scope,
+    projectId: a?.projectId,
+    ...(artifactId ? { artifactId } : {}),
+    // Its panel is desktop only: web mode never shows it, even with a pin kept in storage.
+    ...(a?.kind === 'orchestrator' ? { orchestratorPanel: !isWebMode() && useOrchestrator.getState().panel !== 'closed' } : {}),
+  });
+}
+
+/**
+ * What Open on an agent's toast does, for agents with no tile on the Wall: an artifact agent's opens its artifact's
+ * Agent panel, the orchestrator's its own panel. A video export session (ADR 0052) is on the Wall: its toasts open
+ * Focus like any agent's.
+ */
+export function toastOpenFor(agentId: string): (() => void) | undefined {
+  const a = useAgents.getState().byId[agentId];
+  if (a?.kind === 'orchestrator') return isWebMode() ? undefined : () => useOrchestrator.getState().openPanel();
+  const artifactId = conversationArtifact(a);
+  return artifactId ? () => openArtifactAgent(artifactId, agentId) : undefined;
+}
+
+/** The orchestrator's panel opened (its button, a notification): it shows the prompt, so the prompt's toast goes. */
+export function connectOrchestratorToasts(): () => void {
+  return useOrchestrator.subscribe((s, prev) => {
+    if (prev.panel !== 'closed' || s.panel === 'closed') return;
+    for (const a of Object.values(useAgents.getState().byId)) if (a?.kind === 'orchestrator') dismissPromptToasts(a.id);
+  });
+}
+
 /**
  * Subscribes every store to main's events, then loads initial state. Called once from App, and
  * again after a reload (also the automatic one after a renderer crash): main keeps every agent
@@ -101,24 +136,11 @@ export function startStores(): () => void {
     connectSchedules(),
     connectExtensionHosts(),
     connectNotifications(
-      (agentId) => {
-        const a = useAgents.getState().byId[agentId];
-        const artifactId = conversationArtifact(a);
-        return promptOnScreen(agentId, {
-          route: useRouter.getState().route as ToastView['route'],
-          scope: useScope.getState().scope,
-          projectId: a?.projectId,
-          ...(artifactId ? { artifactId } : {}),
-        });
-      },
+      agentPromptOnScreen,
       (agentId) => artifactReportOnScreen(conversationArtifact(useAgents.getState().byId[agentId]), { route: useRouter.getState().route as ToastView['route'] }),
-      // An artifact agent is not on the Wall: its toasts open its artifact's Agent panel. A video export
-      // session (ADR 0052) is on the Wall: its toasts open Focus like any agent's.
-      (agentId) => {
-        const artifactId = conversationArtifact(useAgents.getState().byId[agentId]);
-        return artifactId ? () => openArtifactAgent(artifactId, agentId) : undefined;
-      },
+      toastOpenFor,
     ),
+    connectOrchestratorToasts(),
     connectArtifactOpenRequests(),
     // The orchestrator's ui_open (ADR 0059): main checked the ids; the window routes there.
     connectUiOpenRequests(),

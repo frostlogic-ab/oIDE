@@ -407,22 +407,6 @@ export function useAgentCounts(scope: Scope = 'all'): AgentCounts {
   return useMemo(() => countAgents(agents), [agents]);
 }
 
-export function useNeedsYou(scope: Scope = 'all'): AgentSummary[] {
-  const agents = useAgentsInScope(scope);
-  const byId = useAgents((s) => s.byId);
-  const order = useAgents((s) => s.order);
-  // The orchestrator's own permission prompts (ADR 0059) use the normal prompt UI until its voice approvals exist.
-  return useMemo(() => [...agents.filter(isNeedsYou), ...orchestratorPrompts(byId, order)], [agents, byId, order]);
-}
-
-/** The orchestrator, while it waits on a permission prompt (it is not on the Wall, see `onWall`). */
-export function orchestratorPrompts(byId: Record<string, AgentSummary>, order: string[]): AgentSummary[] {
-  return order.flatMap((id) => {
-    const a = byId[id];
-    return a && a.kind === 'orchestrator' && !a.archived && a.status === 'needs-permission' ? [a] : [];
-  });
-}
-
 /**
  * Load the persisted event log (`agents.events`, newest `limit`) for an agent once, merging it
  * under the live tail. Focus calls this; for older pages call `loadOlderEvents(agentId)`.

@@ -63,15 +63,32 @@ ends ([orchestrator](orchestrator.md#voice-approvals-mainservicesorchestrator-ap
 | `whisper-small` | 375 MB | Most accurate; slower on older CPUs. |
 
 Multilingual Whisper (OpenAI, MIT weights), int8 ONNX exports by the sherpa-onnx project
-(`csukuangfj/sherpa-onnx-whisper-<size>` on Hugging Face). Every decode (partials, the
-final text, wake word checks) is in English: the language goes with each `transcribe` request and is set on that
-utterance's stream, so another language needs no second load. It is never left for Whisper to guess: it guessed again
-on each decode, and noisy English came out as fluent text in another language. The helper decodes a request with no
-valid code (`WHISPER_LANGUAGES`, `main/voice/sherpa.ts`) in English, because the engine answers an unknown code with
-empty text and no error. Voice setup (below) offers it
+(`csukuangfj/sherpa-onnx-whisper-<size>` on Hugging Face). Voice setup (below) offers it
 with the Kokoro voice when the orchestrator is turned on; the first press with no model offers it on its own (the pill
 states the size). `voice.downloadModel` / `voice.cancelDownload` / `voice.removeModel`, progress on
 `voice.event { model }`. Downloads only: nothing is uploaded.
+
+## The spoken language
+
+Settings › Orchestrator › Spoken language (`sttLanguage`, default `en`; local voice only). The offered languages are
+one list, `STT_LANGUAGES` in `packages/protocol/src/stt-languages.ts`: every language of multilingual Whisper tiny,
+base and small except Russian (decided 2026-12-22), with Whisper's own codes (Javanese is `jw`). Removing a line there
+stops offering it. English works best; quality differs between languages.
+
+- **Never guessed**: there is no automatic choice. Whisper guessed again on each decode, and noisy English came out as
+  fluent text in another language. The language goes with each `transcribe` request and is set on that utterance's
+  stream, so another language needs no second model load.
+- **One utterance, one language**: it is read when the utterance's speech starts and used for its partials and its
+  final text; a change applies to the next utterance.
+- **The wake word is always checked in English.** For "Hey oIDE, …" in one breath with another language, that audio is
+  decoded again in the spoken language, and those words are sent (also to a cloud voice, `realtime.ask`); the English
+  text is never shown or sent. When the second text has no recognizable wake word it is sent as heard. In English the
+  check's own text is used, with no second decode.
+- **Still English**: spoken replies ([voice out](voice-out.md)), "Hey oIDE" and the cancel words. Those are matched on
+  the transcript, so a language written in another script may not show a spoken "cancel" as that word; Cancel and Esc
+  always work. `isClearlyComplete` (`startOnPartial`) also knows only English open endings and `.`, `?`, `!`.
+- The helper decodes a request with no offered code in English (`sttLanguageOrEnglish`), because the engine answers an
+  unknown code with empty text and no error.
 
 ## Setting up voice
 
@@ -88,9 +105,13 @@ Turning the orchestrator on is the only setup step (`main/voice/voice-setup.ts`,
   checks; a model already there is skipped). One progress line with the combined bytes and Cancel; the bottom pills do
   not repeat it. Cancel stops the download under way and its `.part` files are removed; the offer comes back. The
   stores do not resume a `.part` file: a download that stopped starts that file again (files already done are kept).
-- **When it ends**, both engines load (`VoiceInService.prewarm`, `VoiceOutService.prewarm`), the line says "Voice is
-  ready. Hold Ctrl Space to talk." and, when Speak replies is on, it is said aloud (`VOICE_READY_LINE`, unless a held
-  reply is already being spoken).
+- **When it ends**, both engines load (`VoiceInService.prewarm`, `VoiceOutService.prewarm`) and the voice makes
+  a very short piece of audio that is not played (`VoiceOutService.check`, the picked voice and speed; skipped with no
+  voice picked): loading can succeed on a computer where making audio fails. Then the line says "Voice is ready. Hold
+  Ctrl Space to talk." and, when Speak replies is on, it is said aloud (`VOICE_READY_LINE`, unless a held reply is
+  already being spoken). When the check fails, the line says "Voice is downloaded, but it could not speak on this
+  computer. Typing to the orchestrator still works." (`VOICE_CHECK_FAILED_MESSAGE`; the engine's reason goes to the log
+  only) with Retry, which downloads nothing and loads and checks again.
 - **Not now**: no offer again this session (main remembers it until quit). The first-use offers stay as the fallback
   and ask once more: the push-to-talk pill (the speech model) and the voice pill (a reply that could not be spoken).
   Not now on those too, and nothing asks again this session: a later press says "Voice is not set up. Set it up in
@@ -147,9 +168,11 @@ Event `voice.event`: `state` (idle, spotting, listening, transcribing), `partial
 
 - `main/voice/voice-in.test.ts` replays WAV fixtures (`main/voice/fixtures/`, speech made with the Windows speech
   synthesizer, padded with 0.5 s of quiet before and 1.5 s after) 100 ms at a time: transcribed and sent once (push),
-  toggle ends at the pause, cancel, `startOnPartial` early and not, the wake word with and without it, English asked for in every decode, refusals.
+  toggle ends at the pause, cancel, `startOnPartial` early and not, the wake word with and without it, the language each decode asks for (English, another one, a change between two
+  utterances, "Hey oIDE, …" in one breath), refusals.
   With `OIDE_STT_MODEL_DIR` pointing at a folder with `<size>-encoder.int8.onnx`, `<size>-decoder.int8.onnx` and
-  `<size>-tokens.txt`, it also runs the real engine on the fixture (skipped otherwise: tests never download).
+  `<size>-tokens.txt`, it also runs the real engine on the fixture and checks that it
+  reports each offered language's code back (skipped otherwise: tests never download).
 - `renderer/src/lib/voice/voiceIn.test.ts`: push-to-talk start and stop, tap, Esc, the global toggle, and the wake
   word off never opening the microphone between pushes (on: one stream for both). `voiceIn.keyboard.test.ts` (jsdom)
   drives the same keys with real `KeyboardEvent`s: their key and modifier fields are prototype getters, so the
@@ -164,8 +187,8 @@ Event `voice.event`: `state` (idle, spotting, listening, transcribing), `partial
   counts as installed (`SttModelStore` `assumeInstalled`); `scripted-stt.test.ts` covers both
   ([orchestrator](orchestrator.md#end-to-end-create-a-design-for-this-brief)).
 - `voice-setup.test.ts` (the real stores, a fake Hugging Face): no download before Set up; both in order with combined
-  progress, then prewarm and "Voice is ready"; one model already there downloads only the other; Cancel removes the
-  partial files; offline gives one line and Retry works; Not now; cloud modes and web mode never offer.
+  progress, then prewarm, the check and "Voice is ready"; a failed check gives its own error and
+  Retry downloads nothing; one model already there downloads only the other; Cancel removes the partial files; offline gives one line and Retry works; Not now; cloud modes and web mode never offer.
   `voice-in.test.ts`: a push during the download is sent once the model is ready with no second press; a tap during it
   ends at the pause, and a failed download sends nothing. `VoiceSetupLine.test.tsx` (the panel) and
   `OrchestratorSection.test.tsx` (Settings): the offer and its sizes, Not now, progress and Cancel, Retry, ready, the

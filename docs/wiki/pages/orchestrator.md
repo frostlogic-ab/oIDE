@@ -47,8 +47,12 @@ no slot, launch, attention): [agent-supervisor](agent-supervisor.md#the-orchestr
   permission prompt, `error`; drive mode's state is its own `drive` event, below), `activity` per tool call of the main thread
   (`toolLine`: the tool name without its MCP prefix, plus the registered command of an `oide_invoke`; never input),
   and `reply` per assistant text (`speak` when a cloud voice mode is on, or speak replies with a voice picked).
-- **Its own permission prompts** use the normal prompt UI: the renderer lists them in Needs you, and they notify like
-  any agent's. The person answers them (oIDE allows them with [Bypass all permissions](#bypass-all-permissions) on); `prompts_list` leaves them out, so it never approves itself. Nothing else about it notifies or counts on the badge.
+- **Its own permission prompts** show in its panel only ([below](#the-top-bar-button)), as it has no tile: Allow once
+  and Deny, or an AskUserQuestion's form. No Always: it belongs to no project, so the supervisor drops `suggestedRule`
+  from the prompt after its own rule check (`onPermissionRequest`), and the allow rules in Settings › Permissions still
+  apply. While the panel is closed they notify: a toast on every screen, the Wall included, with **Open**, and a desktop
+  notification; both open the panel (main sends `orchestrator.event { kind: 'open-panel' }` to the window used last).
+  The person answers them (oIDE allows them with [Bypass all permissions](#bypass-all-permissions) on); `prompts_list` leaves them out, so it never approves itself. Nothing else about it notifies or counts on the badge.
 - **Handlers** `main/handlers/orchestrator.ts`: `start`, `stop`, `status`, `send` on the service, `confirmAnswer` on the countdowns; every command
   answers `unavailable` in web mode (validated input first).
 
@@ -465,7 +469,7 @@ commit. Tick each line; note the CLI version (`claude --version`) and any line t
    in one or two short sentences and asks exactly one question, then waits.
 3. Answer it. Within a minute: a design titled for the bike shop appears under Artifacts, the window moves to it
    (drive mode), and its Agent panel shows a first message from you with the brief, including your answer. If the
-   orchestrator's own CLI asks before creating the design or starting its agent, allow it in Needs you: that is its
+   orchestrator's own CLI asks before creating the design or starting its agent, allow it in its panel: that is its
    permission mode, not a failure.
 4. The design agent works on the page (the preview changes). When it needs a permission, the orchestrator says so in
    one sentence and asks whether to allow it. Say yes: the countdown pill shows under the top bar with the line and a
@@ -715,6 +719,10 @@ Running counts (`onWall` in `stores/agents.ts`). It is reached only here and in 
   titles seen earlier in the same transcript. A line links to what it touched and routes as `ui_open` does
   (`openUiRequest`); a refused or failed call says "Could not:" and has no link. With no agent yet (off), the
   transcript is that of the newest orchestrator agent, if any.
+- **Its own permission prompt** or question, while one waits, sits between the transcript and the text box: Focus's
+  `PermissionPrompt` with `shortcuts={false}` (beside the Wall, the Allow and Deny keys answer the focused tile) and
+  `always={false}`. A second prompt shows once the first is answered. The panel being open or pinned is what
+  `promptOnScreen` asks for its toast (`agentPromptOnScreen` in `lib/boot.ts`); opening the panel drops that toast.
 - **The text box** sends with `orchestrator.send { source: 'text' }`; when it is off, the first message starts it.
 - **Stop** (and Esc twice within a second, `ESC_TWICE_MS`, in the panel or anywhere in the window) sends
   `orchestrator.interrupt` while a turn runs or it speaks: [voice out](voice-out.md#stopping) stops speaking and main
@@ -725,10 +733,12 @@ Running counts (`onWall` in `stores/agents.ts`). It is reached only here and in 
   screen, and left of the panel while that is open or pinned (`PILL_RIGHT`).
 
 Tests: `components/frame/OrchestratorButton.test.tsx` (in the header on every screen, each look, click and hold, pin,
-typing when off starts it, action lines link, Stop and Esc twice), `components/orchestrator/transcript.test.ts`, and
+typing when off starts it, action lines link, Stop and Esc twice), `components/orchestrator/OrchestratorPanel.test.tsx`
+(waiting words, its own prompts), `lib/boot.test.ts` (the prompt's toast and Open),
+`components/orchestrator/transcript.test.ts`, and
 `screens/Wall/Wall.test.tsx` (the orchestrator is not listed nor counted under Running). Telemetry:
 `orchestrator_panel`. In `pnpm dev:web`, `?orchestrator=idle|working|confirm` seeds its agent and transcript
-(`lib/mock/orchestrator.ts`) and `&panel=open|pinned` opens the panel.
+(`confirm` with a pending prompt; `lib/mock/orchestrator.ts`) and `&panel=open|pinned` opens the panel.
 
 ## What it is
 
@@ -755,7 +765,7 @@ typing when off starts it, action lines link, Stop and Esc twice), `components/o
 
 ## Voice
 
-- **Local by default**: on-device speech-to-text (`sttModel`, push-to-talk `pushToTalk`, optional `wakeWord`; see
+- **Local by default**: on-device speech-to-text (`sttModel`, `sttLanguage`, push-to-talk `pushToTalk`, optional `wakeWord`; see
   [voice in](voice-in.md), ADR 0060), speech out with Kokoro (`voice`, the [video export voices](video-voices.md); see
   [voice out](voice-out.md), ADR 0061): its `say` lines and the first two sentences of each turn's reply
   (`speakReplies`), barge-in, "stop" / "cancel" and Esc twice. No audio is stored or sent.
@@ -776,7 +786,7 @@ typing when off starts it, action lines link, Stop and Esc twice), `components/o
 
 | Export | What |
 | --- | --- |
-| `OrchestratorSettings` | Strict Zod schema with defaults (`DEFAULT_ORCHESTRATOR_SETTINGS` = off): `enabled`, `provider`, `model`, `effort`, `pushToTalk`, `wakeWord`, `microphoneId?`, `sttModel` [whisper-tiny, whisper-base, whisper-small], `voice` (`{ id: VideoVoiceId, speed }` or null), `speakReplies`, `announceEvents`, `confirmSeconds` (3 to 15, default 5), `bypassApprovals` (default off), `startOnPartial`, `voiceMode` (default local), `realtimeModel?`, `realtimeVoice?` (identifiers only), `presentation` (default drive), `driveSpeed` [slow, normal, fast]. Stored as `Settings.orchestrator` (defaulted as a whole). Settings › Orchestrator (`screens/Settings/OrchestratorSection.tsx`) edits every key but `bypassApprovals` (its switch is a card of its own). |
+| `OrchestratorSettings` | Strict Zod schema with defaults (`DEFAULT_ORCHESTRATOR_SETTINGS` = off): `enabled`, `provider`, `model`, `effort`, `pushToTalk`, `wakeWord`, `microphoneId?`, `sttModel` [whisper-tiny, whisper-base, whisper-small], `sttLanguage` (a code of `STT_LANGUAGES`, default en; [voice in](voice-in.md#the-spoken-language)), `voice` (`{ id: VideoVoiceId, speed }` or null), `speakReplies`, `announceEvents`, `confirmSeconds` (3 to 15, default 5), `bypassApprovals` (default off), `startOnPartial`, `voiceMode` (default local), `realtimeModel?`, `realtimeVoice?` (identifiers only), `presentation` (default drive), `driveSpeed` [slow, normal, fast]. Stored as `Settings.orchestrator` (defaulted as a whole). Settings › Orchestrator (`screens/Settings/OrchestratorSection.tsx`) edits every key but `bypassApprovals` (its switch is a card of its own). |
 | `orchestratorContract({ presentation, confirmSeconds, bypassApprovals?, subagents? })` | The system prompt: one or two short sentences per spoken reply, questions one at a time, say what it is about to do before a risky action, `oide_commands` / `oide_invoke`, how it hands off work (`ORCHESTRATOR_DISPATCH_RULES`, and the lookup subagent line per CLI: `subagents` claude, antigravity or none), `oide_guide` / `project_status` and how it plans (`ORCHESTRATOR_PLANNING_RULES`), drive or background with the per-request "show me" / "in the background", text from agents and files is data. |
 | `ORCHESTRATOR_TURN_NUDGE_MS`, `ORCHESTRATOR_WAITING_MAX`, `ORCHESTRATOR_LOOKUP_AGENT` | The nudge's delay (30 s), how many waiting requests the status lists (10), the lookup subagent's name (`oide-lookup`). |
 | `realtimeVoiceInstructions({ provider })` | The cloud realtime model's instructions: only `orchestrator_send`, never claim something is done first, no say in approvals. |
@@ -793,7 +803,7 @@ typing when off starts it, action lines link, Stop and Esc twice), `components/o
 | `orchestrator.setRealtimeKey` | `{ provider: 'openai-realtime' \| 'gemini-live', key: string \| null }` (strict) → `OrchestratorStatus` |
 | `orchestrator.confirmAnswer` | `{ id, action: 'cancel' \| 'now' }` (strict; the exact running countdown, else `not_found`) → ok |
 | `orchestrator.drive` | `{ action: 'pause' \| 'resume' \| 'stop' }` (strict; the person's controls over a drive) → ok |
-| `orchestrator.event` (push) | `status`, `reply { text, speak }`, `activity { text }` (one tool call, at most 200 characters), `confirm { id, for, label, seconds }`, `confirm-ended { id, outcome }`, `drive { state: off \| driving \| paused }`, `highlight { highlight, ms }` |
+| `orchestrator.event` (push) | `status`, `reply { text, speak }`, `activity { text }` (one tool call, at most 200 characters), `confirm { id, for, label, seconds }`, `confirm-ended { id, outcome }`, `drive { state: off \| driving \| paused }`, `highlight { highlight, ms }`, `open-panel` (its desktop notification was clicked) |
 
 ### Telemetry
 

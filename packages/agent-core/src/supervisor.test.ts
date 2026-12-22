@@ -299,6 +299,44 @@ describe('Supervisor with fake-claude and the oIDE MCP server', () => {
     expect(h.events.some((e) => e.agentId === b!.id && e.type === 'permission-resolved' && e.behavior === 'allow')).toBe(true);
   });
 
+  // The orchestrator (ADR 0059) belongs to no project: its home project's rules never hold for it nor take one from it.
+  const orchestrator = () => spec({ kind: 'orchestrator', title: 'Orchestrator', workIn: 'artifact-folder' });
+
+  it("the orchestrator's prompt offers no rule, and answering it never writes one", async () => {
+    const h = await harness({ extraFlags: '--fake-scenario permission' });
+    const [a] = await h.sup.spawn(orchestrator());
+    const p = await status(h, a!.id, 'needs-permission');
+    expect(p.pendingPermission).toMatchObject({ toolName: 'Bash', summary: 'Run npm test' });
+    expect(p.pendingPermission).not.toHaveProperty('suggestedRule');
+    // Even an "always" answer only allows this one call.
+    expect(await h.sup.answerPermission(a!.id, { requestId: p.pendingPermission!.requestId, behavior: 'allow', always: true })).toBe(true);
+    expect((await status(h, a!.id, 'has-question')).lastMessage).toMatch(/Tests ran/);
+    expect(h.rules).toEqual([]);
+    h.sup.send(a!.id, { kind: 'text', text: 'Again.' });
+    await status(h, a!.id, 'needs-permission');
+  });
+
+  it("the person's allow rule in Settings › Permissions still allows the orchestrator's matching call without a prompt", async () => {
+    const h = await harness({ extraFlags: '--fake-scenario permission' });
+    h.settings.permissions.alwaysAllowed = ['Bash(npm test)'];
+    const [a] = await h.sup.spawn(orchestrator());
+    expect((await status(h, a!.id, 'has-question')).lastMessage).toMatch(/Tests ran/);
+    expect(h.events.some((e) => e.agentId === a!.id && e.type === 'permission-request')).toBe(false);
+  });
+
+  it('a second prompt of the orchestrator waits behind the first and shows once that is answered', async () => {
+    const h = await harness({ extraFlags: '--fake-scenario permission' });
+    const [a] = await h.sup.spawn(orchestrator());
+    const first = (await status(h, a!.id, 'needs-permission')).pendingPermission!;
+    const second = h.mcp.requestPermission(a!.id, 'Bash', { command: 'git status' });
+    expect(h.get(a!.id).pendingPermission!.requestId).toBe(first.requestId);
+    await h.sup.answerPermission(a!.id, { requestId: first.requestId, behavior: 'allow', always: false });
+    const next = await waitFor(() => h.get(a!.id).pendingPermission?.summary === 'Run git status' && h.get(a!.id).pendingPermission!, 10_000, 'the second prompt');
+    expect(next).not.toHaveProperty('suggestedRule');
+    await h.sup.answerPermission(a!.id, { requestId: next.requestId, behavior: 'deny', message: 'No' });
+    expect(await second).toEqual({ behavior: 'deny', message: 'No' });
+  });
+
   it('a project ask rule wins over "Always": no rule is offered and every call still asks', async () => {
     const h = await harness({ extraFlags: '--fake-scenario permission', ask: ['Bash(npm:*)'] });
     const [a] = await h.sup.spawn(spec());

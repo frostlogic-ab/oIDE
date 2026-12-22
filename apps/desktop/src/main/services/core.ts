@@ -1712,6 +1712,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     tts: voiceOut.models,
     emit: (e) => ctx.emit('voiceSetup.event', e),
     prewarm: async () => void (await Promise.all([voice.service.prewarm(), voiceOut.service.prewarm()])),
+    check: () => voiceOut.service.check(),
     // "Voice is ready" aloud when replies are spoken, unless a reply held for the voice is already being said.
     announce: (text) => void (voiceOut.service.speaking ? undefined : voiceOut.service.reply(text).catch(() => undefined)),
     log: (m, d) => ctx.log.warn('[voice-setup]', m, d ?? ''),

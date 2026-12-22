@@ -1,10 +1,11 @@
 /**
  * dev:web: the orchestrator (ADR 0059) for the top bar button and its panel. `?orchestrator=idle|working|confirm`
- * seeds its agent with a short transcript in that state; without it, it is off with no agent (the first message starts
+ * seeds its agent with a short transcript in that state (`confirm`: its own permission prompt waits in the panel);
+ * without it, it is off with no agent (the first message starts
  * it). `?orchestrator=...&panel=open|pinned` opens its panel. With an orchestrator, two kept plans; the active one
  * ("Todo app") shows as the panel's stepper.
  */
-import type { AgentEvent, AgentSummary, OrchestratorPlans, OrchestratorState, OrchestratorStatus } from '@oide/protocol';
+import type { AgentEvent, AgentSummary, OrchestratorPlans, PermissionRequest, OrchestratorState, OrchestratorStatus } from '@oide/protocol';
 
 export const MOCK_ORCHESTRATOR_ID = 'a-orchestrator';
 
@@ -28,7 +29,17 @@ export function orchestratorMockStatus(state: OrchestratorState | null): Orchest
 /** Its agent (cloned from a fixture agent so every field is filled), and its transcript. */
 export function seedOrchestrator(base: AgentSummary, state: OrchestratorState | null): { agent: AgentSummary; events: AgentEvent[] } | null {
   if (!state) return null;
-  const agent: AgentSummary = { ...structuredClone(base), id: MOCK_ORCHESTRATOR_ID, title: 'Orchestrator', kind: 'orchestrator', status: state === 'working' ? 'running' : 'done' };
+  const command = 'gh pr list --state open';
+  const pendingPermission: PermissionRequest | undefined =
+    state === 'needs-you' ? { requestId: 'perm-orchestrator', agentId: MOCK_ORCHESTRATOR_ID, toolName: 'Bash', input: { command }, summary: `Run ${command}`, createdAt: Date.now() - 20_000 } : undefined;
+  const agent: AgentSummary = {
+    ...structuredClone(base),
+    id: MOCK_ORCHESTRATOR_ID,
+    title: 'Orchestrator',
+    kind: 'orchestrator',
+    status: state === 'working' ? 'running' : pendingPermission ? 'needs-permission' : 'done',
+    pendingPermission,
+  };
   let seq = 0;
   const t0 = Date.now() - 4 * 60_000;
   const e = (fields: Record<string, unknown>): AgentEvent => ({ agentId: MOCK_ORCHESTRATOR_ID, seq: seq++, ts: t0 + seq * 4000, ...fields }) as unknown as AgentEvent;
@@ -45,6 +56,7 @@ export function seedOrchestrator(base: AgentSummary, state: OrchestratorState | 
     ...tool('t5', 'ui_open', { target: 'artifact', id: 'art-landing' }, { ok: true }),
     e({ type: 'assistant-text', text: 'I created the Landing page design and opened it, and moved Fix header to Approved.' }),
     e({ type: 'user-text', text: 'Now start an agent to build it.' }),
+    ...(pendingPermission ? [e({ type: 'permission-request', request: pendingPermission })] : []),
     ...(state === 'working' ? [e({ type: 'tool-use', toolUseId: 't6', name: 'mcp__oide__oide_invoke', input: { command: 'agents.spawn', input: { title: 'Build the landing page' } } })] : []),
   ];
   return { agent, events };
