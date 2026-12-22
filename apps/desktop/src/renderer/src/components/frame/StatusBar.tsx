@@ -151,7 +151,8 @@ export function StatusBar() {
         Click Tokens today for charts of tokens and sessions per day, by project and model. All measured on this computer.
       </OnceTip>
       <OnceTip id="status.notifications" anchorRef={bellRef} when={sessions > 0} placement="top" title="Pause notifications">
-        oIDE notifies you when an agent needs you or finishes. Use the bell to pause desktop notifications for a while.
+        oIDE notifies you when an agent needs you or finishes. Use the bell to pause desktop notifications
+        and the orchestrator's voice for a while.
       </OnceTip>
     </footer>
   );
