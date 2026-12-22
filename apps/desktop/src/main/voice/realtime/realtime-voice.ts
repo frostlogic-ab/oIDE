@@ -29,6 +29,8 @@ import { adapterFor, REALTIME_DEFAULT_MODELS, REALTIME_ENDPOINTS, type ProviderE
  * - A missing or refused key, or a provider it cannot reach, falls back to local voice (`fallback`): a toast, a
  *   spoken line (`speak-locally`), telemetry with the reason, and the session's audio so far is handed back to local
  *   speech-to-text. A reply it took but could not say before the connection closed is said with local voice too.
+ * - While notifications are paused (`paused`, Do not disturb) the person can still talk to it, but nothing is said: the
+ *   window gets no `audio` and no `speak-locally`, and the model gets no replies to say. `pause()` when one starts.
  *
  * The key is read here and nowhere else (`secrets.get`), sent only to its provider, and never logged: every text
  * that could hold it (a URL, a provider error) goes through `scrub` first.
@@ -69,6 +71,8 @@ export interface RealtimeVoiceDeps {
   secrets: Pick<SecretStore, 'get' | 'has'>;
   /** `orchestrator.send(text, 'voice')`. */
   send(text: string): Promise<void>;
+  /** Notifications are paused (Do not disturb): nothing is said aloud. */
+  paused?(): boolean;
   /** True while the orchestrator works on a turn (the connection stays open to say its answer). */
   orchestratorBusy(): boolean;
   /** `realtime.event` to the window. */
@@ -214,7 +218,8 @@ export class RealtimeVoiceService {
   relay(text: string): boolean {
     const c = this.conn;
     const t = text.trim();
-    if (!c || c.state !== 'ready' || !t) return false;
+    // Paused: not said at all (local voice stays quiet too).
+    if (!c || c.state !== 'ready' || !t || this.d.paused?.()) return false;
     c.lastActivity = this.now();
     c.pending.push({ text: t.slice(0, 4000), from: 'orchestrator' });
     this.flushPending(c);
@@ -224,6 +229,15 @@ export class RealtimeVoiceService {
   /** True while a connection is open (or opening). */
   get active(): boolean {
     return !!this.conn && this.conn.state !== 'closed';
+  }
+
+  /**
+   * Notifications were paused: stop the voice at once and drop the replies that wait. The connection and the person's
+   * own words stay: they can still talk to it.
+   */
+  pause(): void {
+    if (this.conn) this.conn.pending = this.conn.pending.filter((p) => p.from === 'person');
+    this.d.emit({ kind: 'audio-stop' });
   }
 
   /** Esc twice, the orchestrator stopped: close the connection now and stop the voice. */
@@ -247,6 +261,11 @@ export class RealtimeVoiceService {
   }
 
   // ------------------------------------------------------------------ internals
+
+  /** Something the window says aloud: dropped while notifications are paused. */
+  private aloud(e: Extract<RealtimeVoiceEvent, { kind: 'audio' | 'speak-locally' }>): void {
+    if (!this.d.paused?.()) this.d.emit(e);
+  }
 
   /** The connection for the chosen provider: the open one, or a new one; a fallback reason when there can be none. */
   private acquire(): Connection | RealtimeFallbackReason {
@@ -353,7 +372,7 @@ export class RealtimeVoiceService {
       }
       case 'audio':
         c.lastActivity = this.now();
-        for (const pcm of splitBase64(e.pcm, REALTIME_AUDIO_CHUNK_MAX)) this.d.emit({ kind: 'audio', pcm, rate: e.rate });
+        for (const pcm of splitBase64(e.pcm, REALTIME_AUDIO_CHUNK_MAX)) this.aloud({ kind: 'audio', pcm, rate: e.rate });
         return;
       case 'interrupted':
         // Barge-in: the provider heard the person over its voice and stopped; the window stops playing.
@@ -405,7 +424,7 @@ export class RealtimeVoiceService {
       void this.d.send(text.slice(0, 20_000)).catch((err: unknown) => {
         this.d.log?.('realtime voice: orchestrator_send failed', (err as Error)?.message);
         const line = `The orchestrator could not take that request: ${String((err as Error)?.message ?? err).slice(0, 300)}`;
-        if (!this.relay(line)) this.d.emit({ kind: 'speak-locally', text: line });
+        if (!this.relay(line)) this.aloud({ kind: 'speak-locally', text: line });
       });
       output = JSON.stringify({ ok: true, note: 'The orchestrator has the request. Its reply will come as a message. Do not say it is done before then.' });
     }
@@ -510,7 +529,7 @@ export class RealtimeVoiceService {
     this.d.emit({ kind: 'fallback', provider, reason });
     this.d.track?.({ provider, reason });
     this.d.log?.('realtime voice: falling back to local voice', reason);
-    if (speak) this.d.emit({ kind: 'speak-locally', text: realtimeFallbackMessage(provider, reason).spoken });
+    if (speak) this.aloud({ kind: 'speak-locally', text: realtimeFallbackMessage(provider, reason).spoken });
   }
 
   private closeConnection(c: Connection, stopVoice: boolean): void {
@@ -522,7 +541,7 @@ export class RealtimeVoiceService {
     // After Esc (stopVoice) the person asked for quiet: replies are not said, only shown in the panel.
     for (const p of c.pending.splice(0)) {
       if (p.from === 'person') p.fallback?.();
-      else if (!stopVoice) this.d.emit({ kind: 'speak-locally', text: p.text });
+      else if (!stopVoice) this.aloud({ kind: 'speak-locally', text: p.text });
     }
     try {
       c.ws.close(1000, 'done');

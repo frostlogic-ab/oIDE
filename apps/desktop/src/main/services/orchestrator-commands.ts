@@ -72,7 +72,7 @@ const NOT_ORCHESTRATOR = "These tools are only for oIDE's orchestrator.";
 /** What the orchestrator is told when the countdown did not let the command go ahead. */
 export const COUNTDOWN_REFUSALS = {
   cancelled: { code: 'cancelled', message: 'The person cancelled it, so it did not run. Do not try again; ask them what they want.' },
-  'denied-no-ui': { code: 'denied-no-ui', message: 'It did not run: no oIDE window or voice session was open to show the countdown. Say so.' },
+  'denied-no-ui': { code: 'denied-no-ui', message: 'It did not run: no oIDE window was open to show the countdown, and no voice session could say it. Say so.' },
   aborted: { code: 'aborted', message: 'The call was cancelled before it ran.' },
 } as const;
 

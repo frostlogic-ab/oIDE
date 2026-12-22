@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import type { AgentEvent, AgentSummary, ArtifactMeta, ArtifactUse, BackgroundCommandInfo, FileDiff, InstalledExtension } from '@oide/protocol';
+import type { AgentEvent, AgentSummary, ArtifactMeta, ArtifactUse, BackgroundCommandInfo, FileDiff } from '@oide/protocol';
 import { Button, ContextMeter, EmptyState, Icon, Spinner, Tabs, contextFraction, modelFamily, subagentStatusMeta, tabPanelProps } from '@oide/ui';
 import { invokeOr, ipcErrorMessage, oide } from '../../../lib/bridge';
 import { formatDuration, formatTokens } from '../../../lib/format';
@@ -9,6 +9,7 @@ import { clockText, subagentFiles } from '../model/transcript';
 import { commandElapsed, commandLabel, commandStatusMeta, commandStatusText, isCommandRunning, splitCommands } from '../model/background';
 import { useSecondClock, type CommandStopState } from './BackgroundCommand';
 import { InspectorPanelFrames, useInspectorPanels } from '../../../extensions/InspectorPanels';
+import { useProjectExtensions } from '../../../extensions/useProjectExtensions';
 import { PlanWithComments } from './PlanComments';
 import { ResizableAside } from '../../../components/ResizableAside';
 import { PANELS } from '../../../lib/panels';
@@ -525,26 +526,9 @@ function ArtifactThumb({ kind }: { kind: ArtifactMeta['kind'] }) {
 
 // ---------- Agent tools ----------
 
-function enabledFor(ext: InstalledExtension, projectId: string): boolean {
-  if (ext.disabledProjects.includes(projectId)) return false;
-  return ext.enabledGlobally || ext.enabledProjects.includes(projectId);
-}
-
 function AgentTools({ projectId }: { projectId: string }) {
-  const [exts, setExts] = useState<InstalledExtension[]>([]);
-  useEffect(() => {
-    let cancelled = false;
-    invokeOr('extensions.installed', undefined, [] as InstalledExtension[]).then(
-      (l) => !cancelled && setExts(Array.isArray(l) ? l : []),
-      () => {},
-    );
-    const off = oide.on('extensions.changed', (l) => setExts(l));
-    return () => {
-      cancelled = true;
-      off();
-    };
-  }, []);
-  const enabled = exts.filter((e) => enabledFor(e, projectId));
+  const { data } = useProjectExtensions(projectId);
+  const enabled = data ? data.installed.filter((e) => data.on.has(e.id)) : [];
   return (
     <div className="px-4 py-3 border-t border-line flex flex-col gap-2">
       <span className="text-[11px] font-semibold tracking-[0.08em] uppercase text-ink-3">Agent tools</span>

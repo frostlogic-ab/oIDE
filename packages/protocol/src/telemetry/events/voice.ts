@@ -42,7 +42,7 @@ export const VOICE_EVENTS = {
   }),
   voice_out_stopped: def({
     from: 'main',
-    question: 'How do people stop the orchestrator speaking: by talking over it (barge-in), saying stop or cancel, Esc twice, or the Stop button? One per stop of speech under way.',
+    question: 'How do people stop the orchestrator speaking: by talking over it (barge-in), saying stop or cancel, Esc twice, the Stop button, or pausing notifications (paused)? One per stop of speech under way.',
     props: z.object({ by: VoiceOutStopReason }),
   }),
   voice_out_model_download: def({

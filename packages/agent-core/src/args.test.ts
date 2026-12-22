@@ -267,6 +267,15 @@ describe('buildLaunch', () => {
     expect(flagValue(untrusted.args, '--disallowedTools')).toMatch(/WebFetch/);
   });
 
+  it('adds what built-in extensions say about their servers after the contract, never for a reviewer', () => {
+    const extensionInstructions = [{ server: 'index', text: 'THE INDEX SHOWS THE MAIN CHECKOUT' }];
+    const plain = flagValue(buildLaunch(spec(), ctx()).args, '--append-system-prompt')!;
+    expect(flagValue(buildLaunch(spec(), ctx({ extensionInstructions })).args, '--append-system-prompt')).toBe(`${plain}\n\nTHE INDEX SHOWS THE MAIN CHECKOUT`);
+    const features = { ...cli.features, tools: true, 'setting-sources': true, 'strict-mcp-config': true };
+    const review = buildLaunch(spec({ reviewOf: 'agt-b', mode: 'default' }), ctx({ cli: CliInfo.parse({ ...cli, features }), extensionInstructions }));
+    expect(review.appendSystemPrompt).not.toContain('THE INDEX');
+  });
+
   it('extra CLI flags are shell-split safely and cannot override protocol flags', () => {
     const settings = testSettings({ extraFlags: `--fallback-model 'sonnet' --name "My Docs" --output-format text --dangerously-skip-permissions --model=opus $HOME` });
     const p = buildLaunch(spec(), ctx({ settings }));

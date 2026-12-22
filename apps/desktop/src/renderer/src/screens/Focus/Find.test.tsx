@@ -40,6 +40,7 @@ const invoke = vi.fn(async (command: string, input?: unknown): Promise<unknown> 
     }
     case 'artifacts.list':
     case 'extensions.installed':
+    case 'extensions.enabledFor':
     case 'git.diff':
       return [];
     case 'artifacts.uses':

@@ -71,6 +71,8 @@ export interface VoiceInSetupDeps {
   secrets: Pick<SecretStore, 'get' | 'has'>;
   /** The orchestrator is working on a turn: the cloud connection stays open to say its answer. */
   orchestratorBusy(): boolean;
+  /** Notifications are paused (Do not disturb): the cloud voice says nothing aloud. */
+  paused?(): boolean;
   emitRealtime(e: RealtimeVoiceEvent): void;
   trackMode?(mode: OrchestratorVoiceMode): void;
   trackFallback?(props: { provider: OrchestratorRealtimeProvider; reason: RealtimeFallbackReason }): void;
@@ -99,6 +101,7 @@ export function createVoiceIn(d: VoiceInSetupDeps): VoiceInSetup {
     secrets: d.secrets,
     send: d.send,
     orchestratorBusy: d.orchestratorBusy,
+    ...(d.paused ? { paused: d.paused } : {}),
     emit: d.emitRealtime,
     voiceEvent: d.emit,
     heard: (text) => d.heard?.(text),
@@ -159,6 +162,8 @@ export interface VoiceOutSetupDeps {
   /** Starts the voice helper (`utilityProcess`); none: Kokoro loads in this process (plain Node). */
   forkTts?: ForkTtsHelper;
   available: boolean;
+  /** Notifications are paused (Do not disturb): nothing is said aloud. */
+  paused?(): boolean;
   fetch?: typeof fetch;
   emit(e: VoiceOutEvent): void;
   trackLine?(props: { source: VoiceOutSource; outcome: VoiceOutLineOutcome; latency: LatencyBucket }): void;
@@ -190,6 +195,7 @@ export function createVoiceOut(d: VoiceOutSetupDeps): VoiceOutSetup {
     synthesizer,
     emit: d.emit,
     available: () => d.available,
+    ...(d.paused ? { paused: d.paused } : {}),
     ...(d.trackLine ? { trackLine: d.trackLine } : {}),
     ...(d.trackStop ? { trackStop: d.trackStop } : {}),
     ...(d.log ? { log: d.log } : {}),

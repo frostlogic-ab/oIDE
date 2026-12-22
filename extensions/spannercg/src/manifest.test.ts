@@ -41,9 +41,17 @@ describe('spannercg extension', () => {
     expect(l.activation).toEqual(['onStartup', 'onCommand:spannercg.setupProject']);
   });
 
-  it('starts the spannercg MCP server with the spannercg.path setting, as upstream configures it', () => {
+  it('starts the spannercg MCP server with the spannercg.path setting, for the main checkout of the agent\'s project', () => {
     const s = loadManifest(root).mcpServers.spannercg;
-    expect(s).toMatchObject({ command: 'spannercg', commandSetting: 'spannercg.path', args: ['serve', '--mcp'], env: {} });
+    expect(s).toMatchObject({ command: 'spannercg', commandSetting: 'spannercg.path', args: ['serve', '--mcp', '--path', '${project.path}'], env: {} });
+  });
+
+  it('tells agents that the index shows the main checkout, not their edits', () => {
+    const text = loadManifest(root).mcpServers.spannercg?.instructions ?? '';
+    expect(text).toMatch(/shows the project's main checkout/);
+    expect(text).toMatch(/neither your edits/);
+    expect(text).toMatch(/paths it returns are relative/);
+    expect(text).toMatch(/Read a file in your own folder before you edit it/);
   });
 
   it('declares every upstream tool, each read-only', () => {
@@ -65,14 +73,15 @@ describe('spannercg extension', () => {
   it('gives an agent mcp__spannercg__* tools only where it is on', () => {
     const loaded = loadManifest(root);
     const record = { name: loaded.manifest.name, manifest: loaded.manifest, source: 'builtin', disabledTools: [] } as unknown as BuildMcpConfigInput['extensions'][number]['record'];
-    const on = buildMcpConfig({ projectId: 'p', extensions: [{ record, loaded }], customServers: [] });
-    expect(on.mcpServers.spannercg).toMatchObject({ type: 'stdio', command: 'spannercg', args: ['serve', '--mcp'] });
+    const on = buildMcpConfig({ projectId: 'p', projectPath: '/repos/shop', extensions: [{ record, loaded }], customServers: [] });
+    expect(on.mcpServers.spannercg).toMatchObject({ type: 'stdio', command: 'spannercg', args: ['serve', '--mcp', '--path', '/repos/shop'] });
+    expect(on.instructions.map((i) => i.server)).toEqual(['spannercg']);
     expect(on.allowedTools).toEqual(TOOLS.map((t) => `mcp__spannercg__${t}`).sort());
     const off = buildMcpConfig({ projectId: 'p', extensions: [], customServers: [] });
     expect(off.mcpServers.spannercg).toBeUndefined();
     // spannercg.path unset: `spannercg` from PATH; set: that program.
-    const custom = buildMcpConfig({ projectId: 'p', extensions: [{ record, loaded }], customServers: [], extensionSettings: { [loaded.manifest.name]: { 'spannercg.path': '/opt/spannercg/bin/spannercg' } } });
-    expect(custom.mcpServers.spannercg).toMatchObject({ command: '/opt/spannercg/bin/spannercg', args: ['serve', '--mcp'] });
+    const custom = buildMcpConfig({ projectId: 'p', projectPath: '/repos/shop', extensions: [{ record, loaded }], customServers: [], extensionSettings: { [loaded.manifest.name]: { 'spannercg.path': '/opt/spannercg/bin/spannercg' } } });
+    expect(custom.mcpServers.spannercg).toMatchObject({ command: '/opt/spannercg/bin/spannercg', args: ['serve', '--mcp', '--path', '/repos/shop'] });
   });
 
   it('starts the installed program for a new agent after an install', async () => {

@@ -35,8 +35,12 @@ otherwise the manifest is refused (`invalid`). The setting's default is checked 
 (a path is made absolute inside the package; `..` and absolute paths are refused) and becomes the
 loaded server's `command`, `''` without a default; the key is `commandSetting`. `effectiveMcpCommand`
 gives the program that runs: the stored value (`commandSettingValue`: a program name or an absolute
-path, never a relative one, which would resolve in the agent's worktree), else that default. Args
-and env stay fixed.
+path, never a relative one, which would resolve in the agent's worktree), else that default.
+
+Args and env values are fixed, except one placeholder: `${project.path}` (`PROJECT_PATH_PLACEHOLDER`), the main checkout
+of the agent's project, for a server that serves a project rather than the agent's worktree. It must be the whole
+argument or value; `parseManifest` refuses it inside a longer one or in `command`, and refuses any other `${project.…}`
+name. A server may also have `instructions` (at most 2000 characters): text for the system prompt of the agents that get it.
 
 Setting such a value from Settings › Extensions (`ExtensionsService.setSetting`) asks natively
 with the exact program first, like the CLI path (SEC-07); the first-run dialog for an unreviewed
@@ -58,6 +62,11 @@ project's `.oide/extensions.json` (name → version range; read through an injec
 `ProjectExtensionsReader`, ignored for untrusted projects, and never applied to folder or git
 extensions) → global. `missingForProject` lists team-requested extensions that are not installed.
 `onChange` feeds the `extensions.changed` event.
+
+The installed records do not show what a team file turns on, so a window asks main: `extensions.enabledFor`
+(`{ projectId }` → ids, from `registry.enabledFor`). `useProjectExtensions` (`renderer/src/extensions/`) reads it with the
+records, again on `extensions.changed` and when the project or its trust changes; Spawn's preselection, Focus's Agent tools
+and [Autopilot's allow list](autopilot.md#the-extensions-a-start-may-use) use it.
 
 `add` refuses (`ExtensionConflictError`, IPC `conflict`) a record whose name is already installed
 from another source, or from another folder or git URL (SEC-13): a folder extension named like a
@@ -91,6 +100,14 @@ the URL, before it clones.
   lists and env, and are skipped entirely in untrusted projects.
 - Remote servers with OAuth or header tokens point at the loopback proxy with the agent's secret
   header ([marketplace.md](marketplace.md#loopback-proxy)).
+- `${project.path}` becomes `projectPath`, which `ExtensionsService.computeConfig` takes from oIDE's own project list, so
+  every agent of a project gets the same one, in a worktree or not. It is replaced once and nothing else in the path is
+  read. The CLIs (and `acpServers`) expand `${VAR}` in their MCP config, so a checkout whose own path contains `${` goes in as
+  `${OIDE_PROJECT_PATH}`, with the path in the env. Without a known project the server is left out with a warning.
+- `instructions` of a server in the config come back as `{ server, text }` and go after the contract and techniques in the
+  system prompt: Claude Code (`args.ts`), Antigravity (`acp/launch.ts`) and Codex (`codex/launch.ts`), through
+  `SettingsProvider.extensionInstructions`. Built-ins only: for any other source they are ignored with a warning, because
+  the text steers agents. Reviewers, planners, triage agents and the orchestrator get no extension server and no text.
 - A `${setting:<key>}` command runs `effectiveMcpCommand`: the stored value, else the resolved
   default; with neither, or with a stored relative path, the server is left out with a warning.
   `resolveAgentMcpConfig` reads only stored values through `settingsGet` (`ExtensionsService.agentConfig`
@@ -242,7 +259,7 @@ host code (`client.restart(name)`) and tells the supervisor the extension's MCP 
 | `@oide/ext-git` (Git) | Commands `git.openPullRequest` (`gh pr create --web --fill`) and `git.viewPullRequest` (`gh pr view --json …`, or `--web`) for an agent's worktree; no deploy targets, no agent tools. Capabilities: spawn, network github.com. |
 | `@oide/ext-browser-preview` (Browser preview) | Dependency-free stdio MCP server with one read-only tool `preview_url` (status, content type, redirect and `<title>` of a localhost URL; other hosts refused); inspector panel `browserPreview.panel` that iframes a localhost URL (posts `ready`, host answers `init` with the `browserPreview.defaultUrl` setting; no `<form>`, since the sandbox has no `allow-forms`); command `browserPreview.open` (opens the panel for the agent in Focus and navigates it). |
 | `@oide/ext-languages` (Languages) | Manifest only: language servers by command name, found on PATH (then the checkout's `node_modules/.bin`), else, for TypeScript/JavaScript, CSS, HTML, JSON and YAML, the copy that ships with oIDE run with the user's Node.js ([ADR 0020](../../adr/0020-bundle-common-language-servers.md)): `typescript-language-server --stdio` (.ts/.tsx/.js/.jsx/.mjs/.cjs/.mts/.cts), `pyright-langserver --stdio` (.py/.pyi), `rust-analyzer`, `gopls`, `clangd` (C/C++), `vscode-css-language-server` / `vscode-html-language-server` / `vscode-json-language-server --stdio` (from `vscode-langservers-extracted`, with `provideFormatter`), `yaml-language-server --stdio`, `bash-language-server start`. Each has an `install` command; when the server is missing the Files editor offers to run it in a terminal. Capabilities: spawn. |
-| `@oide/ext-spannercg` (spannercg) | Off by default (`oide.defaultEnabled: false`). Project right-click menu **Set up spannercg** (`spannercg.setupProject`, `contributes.menus` `context: project`; host code `dist/host.js` + `dist/spannercg.js`): runs `spannercg index` in the project's main checkout via `execFile` with fixed arguments (an npm `.cmd` shim through `cmd.exe /d /s /c` on Windows), says "not installed" with the npm command, refuses to redo a project that has `.spannercg/` or a `spannercg.json` with a `repoId`, and answers "Setting up spannercg…" after 10 s, logging the outcome, when indexing outlasts the 15 s command timeout. MCP server `spannercg` started as `<spannercg.path> serve --mcp` (`"command": "${setting:spannercg.path}"`; default `spannercg` from PATH) (the user's own [SpannerCG](https://github.com/cloudspannerecosystem/spannercg) CLI, `npm i -g @google-cloud/spannercg`, connected once with `spannercg connect` or `spannercg setup`). Declares all nine upstream tools, every one `read` because upstream marks them read-only (`spannercg_explore`, `spannercg_list_repos`, `spannercg_search`, `spannercg_callers`, `spannercg_callees`, `spannercg_impact`, `spannercg_node`, `spannercg_status`, `spannercg_files`); the server itself lists only explore (and list_repos on a shared instance) unless `SPANNERCG_MCP_TOOLS` names more. Setting `spannercg.path`. Capabilities: spawn, network spanner.googleapis.com, oauth2.googleapis.com, localhost (Spanner Omni). In a worktree the server finds no project unless the repo commits a `spannercg.json` with a `repoId`; the decided fix is `serve --mcp --path <main checkout>`, not built yet. Install, Spanner Omni, sync and lifetime are decided in [ADR 0065](../../adr/0065-oide-sets-up-and-runs-spannercg.md), from [recordings](../raw/spannercg/README.md). Install, per-project setup and tools: `extensions/spannercg/README.md`. |
+| `@oide/ext-spannercg` (spannercg) | Off by default (`oide.defaultEnabled: false`). Project right-click menu **Set up spannercg** (`spannercg.setupProject`, `contributes.menus` `context: project`; host code `dist/host.js` + `dist/spannercg.js`): runs `spannercg index` in the project's main checkout via `execFile` with fixed arguments (an npm `.cmd` shim through `cmd.exe /d /s /c` on Windows), says "not installed" with the npm command, refuses to redo a project that has `.spannercg/` or a `spannercg.json` with a `repoId`, and answers "Setting up spannercg…" after 10 s, logging the outcome, when indexing outlasts the 15 s command timeout. MCP server `spannercg` started as `<spannercg.path> serve --mcp --path <main checkout>` (`${project.path}`; `"command": "${setting:spannercg.path}"`; default `spannercg` from PATH) (the user's own [SpannerCG](https://github.com/cloudspannerecosystem/spannercg) CLI, `npm i -g @google-cloud/spannercg`, connected once with `spannercg connect` or `spannercg setup`). Declares all nine upstream tools, every one `read` because upstream marks them read-only (`spannercg_explore`, `spannercg_list_repos`, `spannercg_search`, `spannercg_callers`, `spannercg_callees`, `spannercg_impact`, `spannercg_node`, `spannercg_status`, `spannercg_files`); the server itself lists only explore (and list_repos on a shared instance) unless `SPANNERCG_MCP_TOOLS` names more. Setting `spannercg.path`. Capabilities: spawn, network spanner.googleapis.com, oauth2.googleapis.com, localhost (Spanner Omni). All agents of a project share the index of its main checkout; its `instructions` tell them that it has neither their edits nor their branch's commits, and to read a file in their own folder before they edit it. The tools return paths relative to the project, so they fit a worktree. Upstream takes the project only as an argument, no environment variable; checked by hand with a folder with a space, `&` and `%` through the npm `.cmd` shim (`e2e/spannercg-worktree-real.spec.ts`, on the person's own CLIs: `OIDE_E2E_REAL_CLAUDE`, `OIDE_E2E_REAL_SPANNERCG`). Install, Spanner Omni, sync and lifetime are decided in [ADR 0065](../../adr/0065-oide-sets-up-and-runs-spannercg.md), from [recordings](../raw/spannercg/README.md). Install, per-project setup and tools: `extensions/spannercg/README.md`. |
 | `@oide/ext-themes` (Accent themes) | Manifest only: themes Blue `#7AA2F7`, Green `#7FC8A9`, Violet `#C4A7E7`, Amber `#F2C078` (tokens `accent`, `accent-contrast`). Its old `themes.nextAccent` host command changed a setting nothing read; the renderer's "Next accent colour" replaces it. |
 
 Their bundled code lives in `dist/` (plain ESM, checked with `checkJs`); `extensions/.gitignore`
@@ -250,6 +267,8 @@ re-includes `dist/` and `.gitattributes` pins LF so packed hashes match across O
 
 ## Gaps
 
+- spannercg's answers call themselves identical to a Read and say not to read a shown file again, also in a worktree where the
+  file differs. oIDE can only contradict that in the server's `instructions`; upstream has no option for it (0.1.19).
 - Declared `capabilities` are shown for consent, not enforced (open question 12, SEC-14): see Host
   process limits above. Revisit when Electron's utilityProcess supports Node's permission model.
 - Language servers (ADR 0019): no rename, code actions, semantic tokens, inlay hints or workspace
