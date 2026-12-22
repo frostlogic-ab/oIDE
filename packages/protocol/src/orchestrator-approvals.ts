@@ -3,7 +3,7 @@ import { QUESTION_LIMITS } from './agent.js';
 import { applyBoardOps, cardContentHash, resolveRoles, type BoardOp, type KanbanBoard } from './board.js';
 import { BUILTIN_HUMAN_PATHS, isPackageJson, matchHumanPath, type HumanPathRule } from './human-paths.js';
 import { Id } from './id.js';
-import { ORCHESTRATOR_CANCEL_WORDS } from './orchestrator.js';
+import { ORCHESTRATOR_CANCEL_WORDS, OrchestratorPresentation } from './orchestrator.js';
 
 /**
  * Voice approvals (ADR 0059 decision 8, wiki orchestrator.md › Voice approvals): the orchestrator answers the
@@ -96,7 +96,8 @@ export const CARDS_APPROVE_MAX = 20;
 /**
  * `cards_approve`: the cards the person asked to approve, and the board `version` `board_read` returned when the
  * orchestrator read them. oIDE approves only what still reads as it did then. `asIs`: also approve a card triage sent
- * back to the person (`needs_person`), as it is (ADR 0057).
+ * back to the person (`needs_person`), as it is (ADR 0057). `mode`: drive or background for this call, as on
+ * `oide_invoke`.
  */
 export const CardsApproveInput = z
   .object({
@@ -104,6 +105,7 @@ export const CardsApproveInput = z
     cardIds: z.array(z.string().min(1).max(64)).min(1).max(CARDS_APPROVE_MAX),
     version: z.number().int().positive(),
     asIs: z.boolean().optional(),
+    mode: OrchestratorPresentation.optional(),
   })
   .strict();
 export type CardsApproveInput = z.infer<typeof CardsApproveInput>;
@@ -117,8 +119,8 @@ export type CardsApproveInput = z.infer<typeof CardsApproveInput>;
 export const CardsApproveOutcome = z.enum(['approved', 'already-approved', 'not-approved', 'changed', 'cancelled', 'denied-no-ui', 'aborted']);
 export type CardsApproveOutcome = z.infer<typeof CardsApproveOutcome>;
 
-/** What telemetry counts: the outcome, or a call refused outright (`not-asked`: a turn the person did not start). */
-export const CardsApproveTracked = z.enum([...CardsApproveOutcome.options, 'not-asked', 'refused']);
+/** What telemetry counts: the outcome, or a call refused outright (`not-asked`: a turn the person did not start; `paused`: they took over the window in drive mode). */
+export const CardsApproveTracked = z.enum([...CardsApproveOutcome.options, 'not-asked', 'paused', 'refused']);
 export type CardsApproveTracked = z.infer<typeof CardsApproveTracked>;
 
 /** One card of the answer. */

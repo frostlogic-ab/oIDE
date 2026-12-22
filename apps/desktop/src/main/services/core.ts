@@ -870,6 +870,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     readVersion: (id, version) => artifacts.readVersion(id, version),
     dispatch: (request) => (ctx.invoke ? ctx.invoke(request) : Promise.resolve({ ok: false as const, error: { code: 'unavailable', message: 'oIDE is still starting. Try again in a moment.' } })),
     confirm: (label, signal) => confirmations.confirm({ for: 'command', label, ...(signal ? { signal } : {}) }),
+    drive,
     // The outcome and how many cards only: never an id or a title.
     track: (props) => void ctx.telemetry?.service.track('orchestrator_cards_approve', props),
   });

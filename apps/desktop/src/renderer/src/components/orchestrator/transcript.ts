@@ -7,7 +7,7 @@
  * `oide_commands` or `artifacts.list` are left out). Lines oIDE wrote itself (its hello, the restart note, notices)
  * are not the person's and are left out too.
  */
-import { autopilotRequestOf, LINE_NODE_TITLES, lineSettingsChangeText, ORCHESTRATOR_HELLO, ORCHESTRATOR_RESTART_NOTE, permissionExpiredText, UiOpenInput, type AgentEvent, type UiOpenRequest } from '@oide/protocol';
+import { autopilotRequestOf, CARDS_APPROVE_TOOL, CardsApproveAnswer, LINE_NODE_TITLES, lineSettingsChangeText, ORCHESTRATOR_HELLO, ORCHESTRATOR_RESTART_NOTE, permissionExpiredText, UiOpenInput, type AgentEvent, type UiOpenRequest } from '@oide/protocol';
 
 export type TranscriptLine =
   | { key: string; kind: 'person'; text: string }
@@ -204,6 +204,34 @@ function invokeLine(input: unknown, result: unknown, titles: Map<string, string>
   return { kind: 'action', verb: 'Ran', name: command };
 }
 
+/**
+ * `cards_approve`: "Approved *Fix login*" (opens the card) or "Approved *3 cards*" (opens the board), counting the cards
+ * the answer says were approved. Before the answer, or when nothing was approved, it names the cards asked for.
+ */
+function cardsApproveLine(input: unknown, result: unknown, titles: Map<string, string>): Described {
+  const i = obj(input);
+  const boardId = str(i?.boardId);
+  const answer = CardsApproveAnswer.safeParse(result);
+  const already = answer.success && answer.data.outcome === 'already-approved';
+  const approved = answer.success ? answer.data.cards.filter((c) => c.result === (already ? 'already-approved' : 'approved')).map((c) => c.cardId) : [];
+  const asked = [...new Set((Array.isArray(i?.cardIds) ? i.cardIds : []).map(str).filter((id) => id !== undefined))];
+  const ids = approved.length ? approved : asked;
+  const only = ids.length === 1 ? ids[0] : undefined;
+  return {
+    kind: 'action',
+    verb: already ? 'Already approved' : 'Approved',
+    name: only ? (titles.get(only) ?? 'a card') : `${ids.length} cards`,
+    ...(boardId ? { open: { to: 'artifact', artifactId: boardId, ...(only ? { cardId: only } : {}) } } : {}),
+  };
+}
+
+/** A `cards_approve` that ended with nothing approved (cancelled, changed, not approvable) answers without an error. */
+function approvedNothing(tool: string, result: unknown): boolean {
+  if (tool !== CARDS_APPROVE_TOOL) return false;
+  const answer = CardsApproveAnswer.safeParse(result);
+  return !answer.success || (answer.data.outcome !== 'approved' && answer.data.outcome !== 'already-approved');
+}
+
 /** One oIDE tool call as a line, or null for a read. `result` is the parsed tool result (when there is one). */
 export function describeAction(tool: string, input: unknown, result: unknown, titles: Map<string, string>): Described {
   if (READ_TOOLS.has(tool)) return null;
@@ -223,6 +251,8 @@ export function describeAction(tool: string, input: unknown, result: unknown, ti
     }
     case 'board_update':
       return boardLine(input, result, titles);
+    case CARDS_APPROVE_TOOL:
+      return cardsApproveLine(input, result, titles);
     case 'artifact_agent_start': {
       const artifactId = str(i?.artifactId);
       const agentId = str(obj(result)?.agentId);
@@ -287,7 +317,7 @@ export function transcriptLines(events: readonly AgentEvent[]): TranscriptLine[]
           if (call.tool === 'artifacts_create' && made && named) titles.set(made, named);
         }
         if (call.at < 0) break;
-        const failed = e.isError || obj(result)?.ok === false;
+        const failed = e.isError || obj(result)?.ok === false || approvedNothing(call.tool, result);
         const line = describeAction(call.tool, call.input, result, titles);
         if (!line) {
           out.splice(call.at, 1, { ...(out[call.at] as ActionLine), state: failed ? 'failed' : 'done' });

@@ -590,6 +590,7 @@ const TOOLS = {
         cardIds: { type: 'array', items: { type: 'string' }, minItems: 1, maxItems: CARDS_APPROVE_MAX, description: `The cards to approve, 1 to ${CARDS_APPROVE_MAX}.` },
         version: { type: 'integer', minimum: 1, description: 'The board version board_read returned when you read the cards.' },
         asIs: { type: 'boolean', description: 'true: also approve a card triage sent back to the person, as it is. Only when the person said so.' },
+        mode: { type: 'string', enum: ['drive', 'background'], description: 'drive when the person asked to see it ("show me"), background when they asked for it in the background; leave it out to follow the request’s mode.' },
       },
       required: ['boardId', 'cardIds', 'version'],
     },

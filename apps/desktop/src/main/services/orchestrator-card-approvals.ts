@@ -20,6 +20,7 @@ import {
   type KanbanBoard,
 } from '@oide/protocol';
 import type { ConfirmResult } from './orchestrator-approvals.js';
+import { DRIVE_PAUSED_REFUSAL, type OrchestratorDriveService } from './orchestrator-drive.js';
 
 /**
  * `cards_approve` (ADR 0037 amendment 2026-12-22, wiki orchestrator.md › Voice approvals): the orchestrator approves
@@ -29,6 +30,8 @@ import type { ConfirmResult } from './orchestrator-approvals.js';
  * - Only what the orchestrator read: each card must still hash (`cardContentHash`) as it did at the board `version` it
  *   names, before the countdown and again after it. One card that changed stops the whole call.
  * - One countdown for the call (`ConfirmationService`), with the titles on the pill.
+ * - In drive mode the window opens the board on the first card to approve before the countdown, and that card pulses
+ *   once approved; while the person has the window the call is refused. Background mode never moves the window.
  * - The approvals are written by the window's own commands (`artifacts.boardApply`, `artifacts.boardApprove`), which
  *   check the same hash under the board's lock. Nothing here writes one.
  */
@@ -42,6 +45,8 @@ export interface OrchestratorCardApprovalsDeps {
   dispatch(request: { command: string; input?: unknown }): Promise<IpcResult<unknown>>;
   /** The approval countdown (`ConfirmationService.confirm` for a command). */
   confirm(label: string, signal?: AbortSignal): Promise<ConfirmResult>;
+  /** Drive or background, as `oide_invoke` (wiki orchestrator.md › Drive or background). Unset: always background. */
+  drive?: Pick<OrchestratorDriveService, 'modeFor' | 'before' | 'after'>;
   track?(props: { outcome: CardsApproveTracked; cards: CountBucket }): void;
 }
 
@@ -49,7 +54,7 @@ export interface OrchestratorCardApprovalsDeps {
 export class CardsApproveRefused extends Error {
   constructor(
     message: string,
-    readonly outcome: 'not-asked' | 'refused' = 'refused',
+    readonly outcome: 'not-asked' | 'paused' | 'refused' = 'refused',
   ) {
     super(message);
   }
@@ -108,6 +113,11 @@ export class OrchestratorCardApprovals {
     const named = ids.filter((id) => isToApprove(before.standing.get(id)));
     if (!named.length) return this.answer(boardId, before.board, ids, before.standing);
 
+    // Drive mode: the board opens on the card before the countdown names it. The person has the window: refused.
+    const mode = this.d.drive?.modeFor(input.mode) ?? 'background';
+    const paused = await this.d.drive?.before(mode, { to: 'artifact', artifactId: boardId, cardId: named[0]! });
+    if (paused) throw new CardsApproveRefused(DRIVE_PAUSED_REFUSAL.message, 'paused');
+
     const sentBack = named.filter((id) => overrides(before.standing.get(id))).length;
     const result = await this.d.confirm(cardsConfirmLabel(named.map((id) => cardOf(before.board, id)!.title), sentBack), signal);
     const ended: Exclude<ConfirmResult, 'allowed'> | undefined = result !== 'allowed' ? result : signal?.aborted ? 'aborted' : undefined;
@@ -126,6 +136,9 @@ export class OrchestratorCardApprovals {
       else if (overrides(done.get(id)) && !overrides(before.standing.get(id))) done.set(id, { result: 'not-approved', reason: 'Triage sent it back while the countdown ran. Ask the person, then call cards_approve again for it.' });
     }
     const readAgain = await this.write(boardId, now, seen!, done);
+    // The card the board opened on, unless only a later one was approved.
+    const shown = named.find((id) => isToApprove(done.get(id)));
+    if (shown) await this.d.drive?.after(mode, { kind: 'card', cardId: shown });
     return this.answer(boardId, (await this.d.readBoard(boardId).catch(() => now)).board, ids, done, readAgain);
   }
 
