@@ -1,13 +1,15 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { AgentSpec, CustomServer, ExtensionManifest, InstalledExtension } from '@oide/protocol';
-import type { HostChild, HostToMain, MainToHost } from '@oide/extension-host';
+import { nodeFork, type HostChild, type HostToMain, type MainToHost } from '@oide/extension-host';
+import { AgentSpec, CustomServer, ExtensionManifest, InstalledExtension, type AgentSummary } from '@oide/protocol';
 import { openStore, type SecretStore } from '@oide/store';
 import type { MainContext } from '../context.js';
 import { setConfirmOverride, type ConfirmOptions } from '../security/confirm.js';
-import { ExtensionsService, runProjectMenuCommand, type ProjectMenuCommandDeps } from './extensions.js';
+import { AllowedRoots } from '../security/roots.js';
+import { ExtensionsService, MAX_CHANGED_PATHS, runProjectMenuCommand, type ProjectMenuCommandDeps } from './extensions.js';
+import { GitService } from './git.js';
 import { RESTART_HOST } from './extension-status.js';
 import type { Platform } from './platform.js';
 import { ProjectsService } from './projects.js';
@@ -190,7 +192,7 @@ describe('ctx.ui: an extension asks the person, or opens a page', () => {
       store,
       secrets: {} as SecretStore,
       platform: { builtinExtensionDirs: [], openExternal: async (url: string) => void opened.push(url), ...platform } as unknown as Platform,
-      projects: { get: () => undefined, list: () => [] } as unknown as ProjectsService,
+      projects: { get: () => undefined, list: () => [], onListChanged: () => undefined } as unknown as ProjectsService,
       agents: { list: () => [], send: () => undefined },
       readArtifact: async () => Promise.reject(new Error('not used')),
     });
@@ -313,7 +315,7 @@ describe('agentConfig: which extensions an agent gets', () => {
       store,
       secrets: { get: (k: string) => secrets.get(k), set: (k: string, v: string) => void secrets.set(k, v), delete: (k: string) => secrets.delete(k) } as unknown as SecretStore,
       platform: { builtinExtensionDirs: [], openExternal: async () => undefined } as unknown as Platform,
-      projects: { get: (id: string) => (id === project.id ? project : undefined), list: () => [project] } as unknown as ProjectsService,
+      projects: { get: (id: string) => (id === project.id ? project : undefined), list: () => [project], onListChanged: () => undefined } as unknown as ProjectsService,
       agents: { list: () => [], send: () => undefined },
       readArtifact: async () => Promise.reject(new Error('not used')),
     });
@@ -342,13 +344,33 @@ describe('agentConfig: which extensions an agent gets', () => {
       const serverEnv = Object.values(cfg.servers).flatMap((s) => (s.type === 'stdio' ? Object.keys(s.env ?? {}) : []));
       return { servers: Object.keys(cfg.servers).sort(), tools: cfg.tools.map((t) => `${t.server}/${t.tool}`).sort(), env: [...serverEnv, ...Object.keys(cfg.env)].sort() };
     };
-    return { store, secrets, ids, config };
+    return { store, secrets, ids, config, service, project, dir };
   }
   const NONE = { servers: [], tools: [], env: [] };
 
   it('without extensionsOnly an empty list is every extension on for the project', async () => {
     const { config } = await setup();
     expect(await config({ extensions: [] })).toEqual({ servers: ['one', 'two'], tools: ['one/query', 'two/query'], env: ['ONE_KEY', 'TWO_KEY'] });
+  });
+
+  it('enabledFor names the extensions on for the project, one that only its trusted .oide/extensions.json turns on included', async () => {
+    const { ids, service, project, dir } = await setup();
+    const on = async () => (await service.enabledFor(project.id)).sort();
+    const own = [ids.one, ids.two].sort();
+    await service.registry.add(ext('@acme/team', { source: 'marketplace' }));
+    expect(await on()).toEqual(own);
+    mkdirSync(join(dir, '.oide'));
+    // The file never turns on a folder extension (SEC-13), so `off` stays off.
+    writeFileSync(join(dir, '.oide', 'extensions.json'), JSON.stringify({ version: 1, enabled: { '@acme/team': '^1.0.0', '@acme/off': '*' } }));
+    expect(await on()).toEqual(['@acme/team', ...own].sort());
+    // The installed record alone does not say so.
+    expect(service.installed().find((e) => e.id === '@acme/team')).toMatchObject({ enabledGlobally: false, enabledProjects: [] });
+
+    project.trusted = false;
+    expect(await on()).toEqual(own);
+    project.trusted = true;
+    await service.registry.setEnabled('@acme/team', false, project.id);
+    expect(await on()).toEqual(own);
   });
 
   it('with extensionsOnly an empty list is no extension: no servers, tools or env', async () => {
@@ -386,6 +408,155 @@ describe('agentConfig: which extensions an agent gets', () => {
     expect(cfg).toMatchObject({ servers: ['metrics'], tools: ['metrics/read'] });
     // The server's own env name, and the variable that carries its secret.
     expect(cfg.env).toHaveLength(2);
+  });
+});
+
+/** Host code that logs, as JSON, how it started and everything `ctx.projects` tells it. */
+const HOST_JS = `
+import { writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+export async function activate(ctx) {
+  const say = (kind, value) => ctx.log.info(JSON.stringify({ kind, value }));
+  ctx.projects.onChange((v) => say('projects', v));
+  ctx.projects.onFilesChanged((v) => say('files', v));
+  writeFileSync(join(ctx.extension.storagePath, 'own.txt'), ctx.extension.name);
+  await ctx.projects.list();
+  say('activated', { event: ctx.activationEvent, storagePath: ctx.extension.storagePath });
+}
+`;
+
+describe('ExtensionsService: host code follows projects', () => {
+  const closers: Array<() => unknown> = [];
+  afterEach(async () => {
+    for (const c of closers.splice(0).reverse()) await c();
+  });
+
+  /** Real services with built-ins `@t/<name>` that start off, host code in forked processes and a watcher the test fires. */
+  async function setup(names: string[]) {
+    const root = mkdtempSync(join(tmpdir(), 'oide-ext-svc-'));
+    closers.push(() => rmSync(root, { recursive: true, force: true, maxRetries: 5 }));
+    for (const n of names) {
+      mkdirSync(join(root, 'builtins', n), { recursive: true });
+      writeFileSync(join(root, 'builtins', n, 'host.js'), HOST_JS);
+      writeFileSync(join(root, 'builtins', n, 'package.json'), JSON.stringify({ name: `@t/${n}`, version: '1.0.0', type: 'module', oide: { engine: '^1.0.0', displayName: n, defaultEnabled: false, activation: ['onStartup'], main: 'host.js' } }));
+    }
+    const store = openStore(':memory:');
+    closers.push(() => store.close());
+    const said: Array<{ ext: string; kind: string; value: unknown }> = [];
+    const log = (...a: unknown[]) => {
+      const m = /^\[ext (.+)\]$/.exec(String(a[0]));
+      if (m) said.push({ ext: m[1]!, ...(JSON.parse(String(a[1])) as { kind: string; value: unknown }) });
+    };
+    const ctx = { roots: new AllowedRoots(), userDataDir: join(root, 'user-data'), emit: vi.fn(), log: { debug: log, info: log, warn: log, error: log } } as unknown as MainContext;
+    const platform = { builtinExtensionDirs: [join(root, 'builtins')], forkHost: nodeFork() } as unknown as Platform;
+    const projects = new ProjectsService({ ctx, store, platform });
+    const agents: AgentSummary[] = [];
+    const svc = new ExtensionsService({ ctx, store, secrets: { keys: () => [] } as never, platform, projects, agents: { list: () => agents, send: () => undefined }, readArtifact: async () => { throw new Error('none'); } });
+    closers.push(() => svc.dispose());
+
+    const watchers = new Map<string, (paths: string[] | null) => void>();
+    const git = new GitService({
+      ctx,
+      store,
+      settings: {} as never,
+      worktrees: {} as never,
+      projects,
+      agents: { list: () => [], get: () => undefined, setDiff: () => undefined },
+      archiveMerged: async () => {},
+      removeWorktreeOf: async () => false,
+      watch: async (dir: string, onChange: (paths: string[] | null) => void) => {
+        watchers.set(dir, onChange);
+        return { unsubscribe: async () => {} };
+      },
+    } as never);
+    closers.push(() => git.dispose());
+    git.onCheckoutChange((...a) => svc.checkoutChanged(...a)); // as in core.ts
+
+    const project = (name: string, trusted = true) => {
+      const path = join(root, name);
+      mkdirSync(path, { recursive: true });
+      const p = store.projects.open(path, { name, trusted });
+      projects.emitChanged();
+      git.watch(p.path, p.id);
+      return p;
+    };
+    const of = (kind: string, e = '@t/one') => said.filter((x) => x.ext === e && x.kind === kind).map((x) => x.value);
+    await svc.start();
+    return { root, svc, projects, agents, git, project, of, change: (dir: string, paths: string[] | null) => watchers.get(dir)!(paths) };
+  }
+  const until = (fn: () => void) => vi.waitFor(fn, { timeout: 10_000, interval: 20 });
+
+  it('turning an extension on starts its onStartup host code without a restart of oIDE, once', async () => {
+    const { svc, projects, project, of } = await setup(['one']);
+    const a = project('a');
+    const b = project('b', false);
+    expect(svc.host?.state('@t/one')).toBe('stopped');
+    await svc.setEnabled('@t/one', true, a.id);
+    await until(() => expect(of('activated')).toEqual([expect.objectContaining({ event: 'onStartup' })]));
+    await until(() => expect(svc.host?.state('@t/one')).toBe('running'));
+
+    // A second project does not restart it; it hears of it instead.
+    await svc.setEnabled('@t/one', true, b.id);
+    await until(() => expect(of('projects').at(-1)).toHaveLength(2));
+    expect(of('projects').at(-1)).toEqual(projects.list().map((p) => ({ id: p.id, name: p.name, path: p.path, trusted: p.id === a.id })));
+    expect(of('activated')).toHaveLength(1);
+  });
+
+  it('tells it when a project is trusted and removed', async () => {
+    const { svc, projects, project, of } = await setup(['one']);
+    const a = project('a', false);
+    await svc.setEnabled('@t/one', true);
+    await until(() => expect(svc.host?.state('@t/one')).toBe('running'));
+    await projects.trust(a.id, true);
+    await until(() => expect(of('projects').at(-1)).toEqual([expect.objectContaining({ id: a.id, trusted: true })]));
+    await projects.remove(a.id);
+    await until(() => expect(of('projects').at(-1)).toEqual([]));
+  });
+
+  it('a file change arrives with its relative path; untrusted projects, worktrees and projects where it is off send none', async () => {
+    const { root, svc, agents, git, project, of, change } = await setup(['one']);
+    const on = project('on');
+    const untrusted = project('untrusted', false);
+    const off = project('off');
+    const nested = project(join('on', 'nested'));
+    const worktree = join(root, 'user-data', 'worktrees', 'w1');
+    const inside = join(on.path, 'wt');
+    mkdirSync(worktree, { recursive: true });
+    git.watch(worktree, on.id);
+    agents.push({ id: 'a1', projectId: on.id, worktreePath: worktree } as AgentSummary, { id: 'a2', projectId: on.id, worktreePath: inside } as AgentSummary);
+    await svc.setEnabled('@t/one', true, on.id);
+    await svc.setEnabled('@t/one', true, untrusted.id);
+    await until(() => expect(svc.host?.state('@t/one')).toBe('running'));
+
+    change(untrusted.path, [join(untrusted.path, 'u.ts')]);
+    change(off.path, [join(off.path, 'o.ts')]);
+    change(worktree, [join(worktree, 'w.ts')]);
+    change(on.path, [join(inside, 'w.ts'), join(nested.path, 'n.ts')]);
+    change(on.path, [join(on.path, 'src', 'a.ts')]);
+    change(on.path, [join(on.path, 'src', 'a.ts'), join(on.path, 'b.ts')]);
+    await until(() => expect(of('files')).toHaveLength(1));
+    // A second batch: anything the others had sent would be here before it.
+    change(on.path, Array.from({ length: MAX_CHANGED_PATHS + 1 }, (_, i) => join(on.path, `f${i}`)));
+    await until(() => expect(of('files')).toHaveLength(2));
+    expect(of('files')).toEqual([
+      { projectId: on.id, paths: ['src/a.ts', 'b.ts'] },
+      { projectId: on.id, paths: null },
+    ]);
+  });
+
+  it('gives each extension its own storage folder', async () => {
+    const { root, svc, of } = await setup(['one', 'two']);
+    await svc.setEnabled('@t/one', true);
+    await svc.setEnabled('@t/two', true);
+    await until(() => expect([...of('activated'), ...of('activated', '@t/two')]).toHaveLength(2));
+    const [one] = of('activated') as Array<{ storagePath: string }>;
+    const [two] = of('activated', '@t/two') as Array<{ storagePath: string }>;
+    expect(one!.storagePath).not.toBe(two!.storagePath);
+    for (const [dir, name] of [[one!.storagePath, '@t/one'], [two!.storagePath, '@t/two']] as const) {
+      expect(dir.startsWith(join(root, 'user-data', 'extension-data'))).toBe(true);
+      expect(existsSync(dir)).toBe(true);
+      expect(readFileSync(join(dir, 'own.txt'), 'utf8')).toBe(name); // written by its host code
+    }
   });
 });
 
@@ -435,7 +606,7 @@ describe('extension status (ctx.status)', () => {
       store,
       secrets: { get: () => undefined, set: () => undefined, delete: () => undefined } as unknown as SecretStore,
       platform: { builtinExtensionDirs: [], openExternal: async () => undefined, forkHost } as unknown as Platform,
-      projects: { get: (id: string) => projects.get(id), list: () => [...projects.values()] } as unknown as ProjectsService,
+      projects: { get: (id: string) => projects.get(id), list: () => [...projects.values()], onListChanged: () => undefined } as unknown as ProjectsService,
       agents: { list: () => [], send: () => undefined },
       readArtifact: async () => Promise.reject(new Error('not used')),
     });

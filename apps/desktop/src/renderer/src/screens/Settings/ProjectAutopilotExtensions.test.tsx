@@ -13,6 +13,9 @@ let project: Project;
 let bridge: Awaited<ReturnType<typeof setupMockApp>>['bridge'];
 let invoke: Awaited<ReturnType<typeof setupMockApp>>['invoke'];
 let installed: InstalledExtension[] | Error;
+/** Ids only the project's `.oide/extensions.json` turns on: main counts them, the installed record does not. */
+let team: string[];
+let enabledError: Error | undefined;
 const onSaved = vi.fn();
 
 type Risk = 'read' | 'ask';
@@ -67,7 +70,15 @@ beforeEach(async () => {
     ext('theme', 'A theme', null),
     ext('off', 'Off here', 'read', { disabledProjects: [project.id] }),
   ];
+  team = [];
+  enabledError = undefined;
   invoke.mockImplementation((async (command: never, input: never) => {
+    if (command === 'extensions.enabledFor') {
+      if (enabledError) throw enabledError;
+      if (installed instanceof Error) throw installed;
+      const { projectId } = input as { projectId: string };
+      return installed.filter((e) => !e.disabledProjects.includes(projectId) && (e.enabledGlobally || e.enabledProjects.includes(projectId) || team.includes(e.id))).map((e) => e.id);
+    }
     if (command !== 'extensions.installed') return app.real(command, input);
     if (installed instanceof Error) throw installed;
     return installed;
@@ -110,13 +121,25 @@ describe("Settings › Projects › Autopilot › Extensions Autopilot's agents 
     expect(onSaved).toHaveBeenCalledTimes(5);
   });
 
+  it('offers an extension that only the project’s .oide/extensions.json turns on, and Only these saves it with the others', async () => {
+    installed = [...(installed as InstalledExtension[]), ext('team', 'Team tools', 'read', { enabledGlobally: false })];
+    team = ['team'];
+    render(<Block />);
+    await waitFor(() => expect(only().disabled).toBe(false));
+    await click(only());
+    expect(patches()).toEqual([['docs', 'deploy', 'team']]);
+    expect(boxes()).toContainEqual(['Team toolsread only', true]);
+  });
+
   it('an extension switched on later shows unticked', async () => {
     const on = vi.spyOn(bridge, 'on');
     seed(['docs', 'deploy']);
     render(<Block />);
     await waitFor(() => expect(boxes()).toHaveLength(2));
     const changed = on.mock.calls.find((c) => c[0] === 'extensions.changed')![1] as (l: InstalledExtension[]) => void;
-    act(() => changed([...(installed as InstalledExtension[]), ext('new', 'New one', 'read')]));
+    installed = [...(installed as InstalledExtension[]), ext('new', 'New one', 'read')];
+    act(() => changed(installed as InstalledExtension[]));
+    await waitFor(() => expect(boxes()).toHaveLength(3));
     expect(boxes()).toEqual([
       ['Docs searchread only', true],
       ['Deployasks first', true],
@@ -151,6 +174,18 @@ describe("Settings › Projects › Autopilot › Extensions Autopilot's agents 
     installed = list;
     await click(screen.getByRole('button', { name: 'Try again' }));
     expect(screen.queryByRole('alert')).toBeNull();
+    expect(boxes()[0]).toEqual(['Docs searchread only', true]);
+  });
+
+  it('a failed read of which ones are on is the same error, never "Off for this project"', async () => {
+    seed(['docs']);
+    enabledError = new Error('Could not read the project');
+    render(<Block />);
+    expect((await screen.findByRole('alert')).textContent).toContain('Could not read the project');
+    expect(screen.queryByText('Off for this project')).toBeNull();
+    expect(screen.queryByText('No extension that is on for this project gives agents tools.')).toBeNull();
+    enabledError = undefined;
+    await click(screen.getByRole('button', { name: 'Try again' }));
     expect(boxes()[0]).toEqual(['Docs searchread only', true]);
   });
 

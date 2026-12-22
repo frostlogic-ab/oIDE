@@ -164,22 +164,21 @@ describe('defaultExtensions', () => {
   const ext = (id: string, o: Partial<InstalledExtension> = {}) =>
     ({
       id,
-      enabledGlobally: true,
-      enabledProjects: [],
-      disabledProjects: [],
       disabledTools: [],
       manifest: { oide: { mcpServers: { s: { tools: { t: { risk: 'read' } } } } } },
       ...o,
     }) as unknown as InstalledExtension;
-  const list = [ext('a'), ext('b', { enabledGlobally: false }), ext('none', { manifest: { oide: { mcpServers: {} } } } as Partial<InstalledExtension>)];
+  const list = [ext('a'), ext('b'), ext('none', { manifest: { oide: { mcpServers: {} } } } as Partial<InstalledExtension>)];
 
-  it('offers extensions with tools, on when enabled for the project', () => {
-    expect(defaultExtensions(list, 'p1')).toEqual({ a: true, b: false });
+  const on = new Set(['a', 'none']);
+
+  it('offers extensions with tools, on when main says they are on for the project', () => {
+    expect(defaultExtensions(list, on)).toEqual({ a: true, b: false });
   });
 
   it('starts from the last selection, falling back to the project default for new ones', () => {
-    expect(defaultExtensions(list, 'p1', { a: false, b: true, gone: true })).toEqual({ a: false, b: true });
-    expect(defaultExtensions(list, 'p1', { b: true })).toEqual({ a: true, b: true });
+    expect(defaultExtensions(list, on, { a: false, b: true, gone: true })).toEqual({ a: false, b: true });
+    expect(defaultExtensions(list, on, { b: true })).toEqual({ a: true, b: true });
   });
 });
 

@@ -79,7 +79,7 @@ const NOTHING_ELSE = 'Another card changed since you read it, so nothing was app
 
 const COUNTDOWN_LINES: Record<Exclude<ConfirmResult, 'allowed'>, { reason: string; say: string }> = {
   cancelled: { reason: 'The person cancelled it.', say: 'Cancelled: the person stopped it, and nothing was approved. Do not try again; ask what they want.' },
-  'denied-no-ui': { reason: 'Nobody could see the countdown.', say: 'Nothing was approved: no oIDE window or voice session was open to show the countdown. Say so.' },
+  'denied-no-ui': { reason: 'Nobody could see the countdown.', say: 'Nothing was approved: no oIDE window was open to show the countdown, and no voice session could say it. Say so.' },
   aborted: { reason: 'The call was cancelled.', say: 'Nothing was approved: the call was cancelled before it ran.' },
 };
 

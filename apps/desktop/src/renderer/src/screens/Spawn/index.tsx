@@ -10,7 +10,7 @@
  * survives until the tab restores it (or opening Spawn again does).
  */
 import { useEffect, useId, useRef, useState, type ReactNode, type Ref } from 'react';
-import { AGENT_PROVIDER_LABELS, AGY_DEFAULT_MODEL as AGY_DEFAULT, CODEX_DEFAULT_MODEL, MODEL_FAMILIES, KNOWN_MODEL_VERSIONS, type AgentProvider, type InstalledExtension, type ModelFamily, type PermissionMode, type ScheduleSpecInput, type Technique } from '@oide/protocol';
+import { AGENT_PROVIDER_LABELS, AGY_DEFAULT_MODEL as AGY_DEFAULT, CODEX_DEFAULT_MODEL, MODEL_FAMILIES, KNOWN_MODEL_VERSIONS, type AgentProvider, type ModelFamily, type PermissionMode, type ScheduleSpecInput, type Technique } from '@oide/protocol';
 import { Badge, Button, Checkbox, Dialog, Icon, IconButton, Kbd, SegmentedControl, Select, TextArea, cn } from '@oide/ui';
 import { invokeOr, ipcErrorMessage, isMac, oide } from '../../lib/bridge';
 import { useKeymapScope } from '../../lib/useKeymap';
@@ -27,6 +27,7 @@ import { useScope } from '../../stores/scope';
 import { useSettings } from '../../stores/settings';
 import { toast } from '../../stores/ui';
 import { trackSpawnDock } from '../../lib/telemetry';
+import { useProjectExtensions } from '../../extensions/useProjectExtensions';
 import { highlightTiles } from '../Wall/wallState';
 import { CardRadioGroup } from './components/CardRadioGroup';
 import { useAttachments } from '../../components/Attachments';
@@ -138,7 +139,6 @@ export default function SpawnScreen() {
   const [advOpen, setAdvOpen] = useState(false);
   const [techOpen, setTechOpen] = useState(false);
   const [techniques, setTechniques] = useState<Technique[]>(settings?.techniques ?? []);
-  const [extensions, setExtensions] = useState<InstalledExtension[]>([]);
   const goalRef = useRef<HTMLTextAreaElement>(null);
   /** A close / navigation waiting on "Discard this agent?" (set when the form holds work the user did). */
   const [pendingLeave, setPendingLeave] = useState<{ run: () => void } | null>(null);
@@ -243,28 +243,21 @@ export default function SpawnScreen() {
     };
   }, [form.projectId, settings]);
 
-  // Extension tools offered to this agent, defaulting to the ones enabled for the project.
-  useEffect(() => {
-    let cancelled = false;
-    void invokeOr('extensions.installed', undefined, []).then(
-      (list) => {
-        if (!cancelled) setExtensions(list);
-      },
-      () => {},
-    );
-    return () => {
-      cancelled = true;
-    };
-  }, []);
+  // Extension tools offered to this agent, defaulting to the ones on for the project. None until they are known (or
+  // when they can't be read): the agent then gets every extension on for the project.
+  const { data: projectExtensions } = useProjectExtensions(form.projectId);
   // Starts from the last selection (settings.spawn.lastExtensions); choices made in this dialog stay.
   const lastExtensions = settings?.spawn?.lastExtensions;
   const extTouched = useRef(false);
   useEffect(() => {
     setForm((f) => {
-      const next = defaultExtensions(extensions, f.projectId, lastExtensions);
+      if (projectExtensions && projectExtensions.projectId !== f.projectId) return f;
+      // Choices made in this dialog outlive the read for another project.
+      if (!projectExtensions && extTouched.current) return f;
+      const next = projectExtensions ? defaultExtensions(projectExtensions.installed, projectExtensions.on, lastExtensions) : {};
       return { ...f, extensions: extTouched.current ? { ...next, ...pick(f.extensions, Object.keys(next)) } : next };
     });
-  }, [extensions, form.projectId, lastExtensions]);
+  }, [projectExtensions, form.projectId, lastExtensions]);
 
   const update = (patch: Partial<SpawnForm>) => {
     touched.current = true;
@@ -311,7 +304,7 @@ export default function SpawnScreen() {
     });
     modeTouched.current = picked;
   };
-  const offeredExtensions = extensions.filter((e) => e.id in form.extensions);
+  const offeredExtensions = (projectExtensions?.installed ?? []).filter((e) => e.id in form.extensions);
 
   // Work the user put in: a goal they typed, context they added, attachments. A goal or context the
   // route pre-filled (Spawn from an artifact or a retry) is still on its source, so it is not lost.

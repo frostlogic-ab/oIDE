@@ -5,7 +5,7 @@ import { LaunchError, Supervisor, WORKTREE_GONE, type AgentDriver, type DesignRu
 import { BranchGoneError, Git, WorktreePathTakenError, isInside, pathKey, samePath, type CreatedWorktree, type CreateWorktreeOptions, type WorktreeManager } from '@oide/git';
 import type { OideMcpServer } from '@oide/mcp-server';
 import { ENTRY_FILES, entryFileOf, readOideFile, type PlanUsageRepo, type SecretStore, type SettingsService, type Store } from '@oide/store';
-import { askedQuestions, budgetHeld, landingModeOf, cleanAgentTitle, DEFAULT_ACCOUNT, isArtifactConversation, isEmptyOideBoard, isOverBudget, overBudgetText, providerOf, waitsAfterAutoBlock, isImportStubContent, modelFamilyOf, needsPerson, isSafeArtifactPath, LEGACY_IMPORT_STUB_MAX_BYTES, repairAgentSummary, type AgentEvent, type AgentSpec, type AgentSpecInput, type AgentStatus, type AgentSummary, type ArchiveReason, type ArtifactKind, type AutoBlocked, type Effort, type FlowDispatch, type FlowEventKind, type FlowGateBatch, type PermissionAnswer, type PermissionMode, type Project, type Settings, type UserMessage } from '@oide/protocol';
+import { askedQuestions, budgetHeld, landingModeOf, notificationsPausedUntil, cleanAgentTitle, DEFAULT_ACCOUNT, isArtifactConversation, isEmptyOideBoard, isOverBudget, overBudgetText, providerOf, waitsAfterAutoBlock, isImportStubContent, modelFamilyOf, needsPerson, isSafeArtifactPath, LEGACY_IMPORT_STUB_MAX_BYTES, repairAgentSummary, type AgentEvent, type AgentSpec, type AgentSpecInput, type AgentStatus, type AgentSummary, type ArchiveReason, type ArtifactKind, type AutoBlocked, type Effort, type FlowDispatch, type FlowEventKind, type FlowGateBatch, type PermissionAnswer, type PermissionMode, type Project, type Settings, type UserMessage } from '@oide/protocol';
 import type { MainContext } from '../context.js';
 import { IpcError } from '../ipc/router.js';
 import { boundModelKey } from '../security/model-keys.js';
@@ -206,7 +206,7 @@ export function autoBlockedText(b: AutoBlocked): string {
 
 /** Do not disturb is on (Settings › agents.notifications.snoozedUntil is in the future). */
 export function notificationsSnoozed(n: { snoozedUntil?: number }, now = Date.now()): boolean {
-  return (n.snoozedUntil ?? 0) > now;
+  return notificationsPausedUntil(n, now) !== undefined;
 }
 
 /**

@@ -70,7 +70,7 @@ export type PromptAnswerOutcome = z.infer<typeof PromptAnswerOutcome>;
 /** The message the agent gets when the person cancelled the orchestrator's Allow. */
 export const CANCELLED_APPROVAL_MESSAGE = 'The person cancelled this approval. Do not retry this tool call; wait for their instructions.';
 /** The message the agent gets when no window or voice session could show the countdown. */
-export const NO_UI_APPROVAL_MESSAGE = 'No one could confirm this approval (no oIDE window or voice session was open), so oIDE denied it.';
+export const NO_UI_APPROVAL_MESSAGE = 'No one could confirm this approval (no oIDE window was open, and no voice session could say it), so oIDE denied it.';
 
 /** What the orchestrator should say about each outcome, in one short sentence. */
 export const PROMPT_OUTCOME_LINES: Record<PromptAnswerOutcome, string> = {
@@ -78,7 +78,7 @@ export const PROMPT_OUTCOME_LINES: Record<PromptAnswerOutcome, string> = {
   always: 'Done: allowed, and the rule is saved for the project.',
   denied: 'Done: denied.',
   cancelled: 'Cancelled: the person stopped it, and the prompt was denied. Do not try again; ask what they want.',
-  'denied-no-ui': 'Denied: no oIDE window or voice session was open to show the countdown. Say so.',
+  'denied-no-ui': 'Denied: no oIDE window was open to show the countdown, and no voice session could say it. Say so.',
   gone: 'Nothing to do: the prompt was already answered or its agent stopped.',
 };
 

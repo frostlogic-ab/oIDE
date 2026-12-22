@@ -1,8 +1,9 @@
 /**
  * Do not disturb: `settings.agents.notifications.snoozedUntil` (ms since the epoch, 0 = off). Main
- * suppresses desktop notifications and the taskbar flash while it is in the future; in-app toasts
- * still show. The status bar bell and the "Pause notifications" command both go through here.
+ * suppresses desktop notifications, the taskbar flash and the orchestrator's voice while it is in the
+ * future; in-app toasts still show. The status bar bell and the "Pause notifications" command both go through here.
  */
+import { notificationsPausedUntil } from '@oide/protocol';
 import { useSettings } from '../stores/settings';
 import { toast } from '../stores/ui';
 import { ipcErrorMessage } from './bridge';
@@ -26,8 +27,7 @@ export function snoozeEnd(choice: SnoozeChoice, now: number): number {
 
 /** When the pause ends, or undefined when notifications are on. */
 export function snoozedUntilOf(settings: { agents: { notifications: { snoozedUntil?: number } } } | null | undefined, now = Date.now()): number | undefined {
-  const until = settings?.agents.notifications.snoozedUntil ?? 0;
-  return until > now ? until : undefined;
+  return notificationsPausedUntil(settings?.agents.notifications, now);
 }
 
 async function save(snoozedUntil: number): Promise<boolean> {

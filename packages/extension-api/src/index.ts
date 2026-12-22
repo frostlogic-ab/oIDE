@@ -85,6 +85,42 @@ export interface AgentsApi {
   postMessage(agentId: string, text: string): Promise<void>;
 }
 
+/** A project this extension is on for. */
+export interface ProjectInfo {
+  id: string;
+  name: string;
+  /** Absolute path of the project's main checkout. */
+  path: string;
+  /** False until the user trusts the project. Do not run anything from an untrusted project's files. */
+  trusted: boolean;
+}
+
+/** Files that changed in a project's main checkout. */
+export interface ProjectFilesChange {
+  projectId: string;
+  /**
+   * Changed, added and deleted paths, relative to the project's folder, with `/` separators on every
+   * OS. `null`: too many to list, so look at the whole project again.
+   */
+  paths: string[] | null;
+}
+
+/** Since API 1.1.0. */
+export interface ProjectsApi {
+  /** Projects where this extension is on. Untrusted ones are listed with `trusted: false`. */
+  list(): Promise<ProjectInfo[]>;
+  /**
+   * A project was added, removed or trusted, or this extension was turned on or off for one. The
+   * listener gets the new list, the same as `list()` returns.
+   */
+  onChange(listener: (projects: ProjectInfo[]) => void): Disposable;
+  /**
+   * Files changed in the main checkout of a trusted project where this extension is on, in batches.
+   * Changes in agents' worktrees, `.git` and `node_modules` are not reported.
+   */
+  onFilesChanged(listener: (change: ProjectFilesChange) => void): Disposable;
+}
+
 export interface PanelsApi {
   /** Open one of this extension's panels (`oide.contributes.panels[].id`). */
   open(panelId: string, options?: { agentId?: string; projectId?: string }): Promise<void>;
@@ -190,6 +226,11 @@ export interface ExtensionInfo {
   version: string;
   /** Absolute path of the extension's package folder. */
   path: string;
+  /**
+   * Absolute path of a writable folder for this extension's own files, in oIDE's user data. It exists
+   * when `activate` runs, survives updates and is deleted when the extension is uninstalled. Since API 1.1.0.
+   */
+  storagePath: string;
 }
 
 export interface ExtensionContext {
@@ -199,6 +240,7 @@ export interface ExtensionContext {
   readonly commands: CommandsApi;
   readonly settings: SettingsApi;
   readonly agents: AgentsApi;
+  readonly projects: ProjectsApi;
   readonly panels: PanelsApi;
   readonly menus: MenusApi;
   readonly artifacts: ArtifactsApi;
