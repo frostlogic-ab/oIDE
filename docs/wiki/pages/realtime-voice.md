@@ -33,7 +33,7 @@ Related: [orchestrator](orchestrator.md), [voice in](voice-in.md), [Settings ›
 | Wire formats | `main/voice/realtime/providers.ts` | One adapter per provider: URL, auth, setup message (instructions, the one tool, voice, input transcription, server voice detection), audio in (OpenAI 24 kHz, resampled from 16 kHz; Gemini 16 kHz), end of input, tool output, text to say, and the provider's messages read as `ready`, `audio`, `input-transcript`, `interrupted`, `tool-call`, `response-started/done`, `refused`, `error`. |
 | Service | `main/voice/realtime/realtime-voice.ts` | `RealtimeVoiceService`: one connection at a time; `open` / `audio` / `close` for a voice session, `ask(text)` for the person's words after the wake word, `relay(text)` for the orchestrator's replies and `say` lines (true only when a ready connection took them, so local voice stays quiet), `closeAll()` (Esc twice, Stop, "stop"), `keyChanged(provider)`. The only reader of the key. |
 | Voice in | `main/voice/voice-in.ts` | A push or a tap with a cloud voice streams to the provider; pauses and the no-speech timeouts are still found here (`EnergyVad`). The wake word is spotted on the device in every mode (below). On a fallback the session carries on with local speech-to-text, starting with the audio the provider never got. |
-| Window | `renderer/src/lib/voice/realtimeVoice.ts` | `RealtimeVoicePlayer`: plays `audio` chunks back to back (Web Audio), stops all of them on `audio-stop`, shows the fallback toast, says `speak-locally` lines with an on-device system voice (`speechSynthesis`, `localService` voices only; none: nothing is said), keeps `useRealtimeVoice.active` (connected or playing) and gives the orchestrator button its speaking look. Mounted by `VoicePillHost`. |
+| Window | `renderer/src/lib/voice/realtimeVoice.ts` | `RealtimeVoicePlayer`: plays `audio` chunks back to back (Web Audio), stops all of them on `audio-stop`, shows the fallback toast, says `speak-locally` lines with an on-device system voice (`speechSynthesis`, `localService` voices only; none: nothing is said), keeps `useRealtimeVoice.active` (connected or playing) and gives the orchestrator button its speaking look and the level its circle moves with (`speechLevel.ts`, shared with [voice out](voice-out.md); a `speak-locally` line gives no samples, so no level). Mounted by `VoicePillHost`. |
 | Wiring | `main/services/core.ts`, `main/voice/index.ts`, `main/handlers/orchestrator.ts` | The orchestrator's `reply` events go to `relay` first (sent on with `speak: false` when the cloud voice took them); voice out's `say` goes to `relay` in a cloud mode; `orchestrator.interrupt` (Esc twice, Stop) and a "stop" through `orchestrator.send` call `closeAll`; `orchestrator.setRealtimeKey` calls `keyChanged`. |
 
 ## Connection lifetime
@@ -90,8 +90,8 @@ session ends with an error that says to download it.
 (OpenAI) and "No, wait" (Gemini) in the input transcript cancel a running countdown; relayed replies and played audio;
 barge-in; a refused key (handshake 401 + probe, and Gemini's 1008 close), a missing key and an unreachable provider fall
 back, and through `VoiceInService` the audio is transcribed locally and sent; the key never appears in logs, events,
-telemetry or an allow-listed agent env. `renderer/src/lib/voice/realtimeVoice.test.ts` covers playback order, barge-in
-and the toast.
+telemetry or an allow-listed agent env. `renderer/src/lib/voice/realtimeVoice.test.ts` covers playback order, barge-in,
+the level while it plays and the toast.
 
 ## Manual checklist (a real session with each provider)
 

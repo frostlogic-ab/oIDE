@@ -34,7 +34,8 @@ Related: [orchestrator](orchestrator.md), [voice-in](voice-in.md), [video-voices
 | Engine | `main/voice/kokoro.ts`, `tts-worker.ts`, `tts-engine.ts` | Kokoro through `sherpa-onnx-node`'s `OfflineTts` in its own long-lived utility process (`out/main/tts-worker.js`): loaded once per accent, stopped after 10 idle minutes; a crash fails the line and the next line starts a new helper. Every `generateAsync` call passes `enableExternalBuffer: false`, so the engine copies its samples into a normal buffer. It must stay: Electron's V8 memory cage forbids the external buffer the engine returns by default, and without the option every line fails with only "TTS settlement failed" (plain Node does not show it). |
 | Model | `main/voice/tts-model.ts` | `TtsModelStore`: downloads `KOKORO_MODEL` into `<userData>/voice/tts/kokoro-v1/`, each file checked by SHA-256 and size (`fetchPinnedFile`, shared with voice in's models). |
 | Player | `renderer/src/lib/voice/voiceOut.ts` | `VoiceOutController`: plays each sentence back to back (Web Audio), `stop` silences at once, Esc twice, the earcon, `voiceOut.played` per line. |
-| Pill | `renderer/src/components/orchestrator/VoiceOutPill.tsx` | `VoiceOutHost` (mounted once in `App.tsx`, desktop only): "Speaking · Esc twice stops · Stop", the model download offer and progress, a voice error. It also sets the top bar button's speaking look. |
+| Level | `renderer/src/lib/voice/speechLevel.ts` | `SpeechLevel`: the loudness (RMS, 0..1) of each 50 ms slice of the scheduled audio, by the audio clock; played slices are dropped. `SpeechLevelReporter`: its timer, shared with the [cloud voice](realtime-voice.md)'s player: the level about every 50 ms while something plays, then 0. Level 1 is an RMS of 0.125, because Kokoro's loud syllables measure 0.09 to 0.12. |
+| Pill | `renderer/src/components/orchestrator/VoiceOutPill.tsx` | `VoiceOutHost` (mounted once in `App.tsx`, desktop only): "Speaking · Esc twice stops · Stop", the model download offer and progress, a voice error. It also sets the top bar button's speaking look and the level [its circle](orchestrator.md#the-top-bar-button) moves with. |
 
 Main sends `voiceOut.event` to the window the person used last (`emitActive`), so one window plays.
 
@@ -116,7 +117,8 @@ Web mode: `voiceOut.status` says `available: false`; every other `voiceOut.*` an
 - `renderer/src/lib/voice/voiceOut.test.ts`: sentences back to back and `voiceOut.played`, also for a line that ends early (`end`);
   stop silences at once;
   Esc twice within a second interrupts (once, not on a slow pair, a repeat or while idle); Escs that belong to an
-  editor, terminal, dialog or menu do not count and break a pair; the earcon.
+  editor, terminal, dialog or menu do not count and break a pair; the earcon; the level while it plays, and 0 with no timer left after the
+  end or a stop. `speechLevel.test.ts`: loud and quiet slices, gaps, back to back, `clear`, played slices dropped.
 - `components/frame/OrchestratorButton.test.tsx`: the panel's Stop and Esc twice send `orchestrator.interrupt`, also
   when the orchestrator is idle and only speaking (the window is silenced first, main still drops its lines).
 - `packages/mcp-server/src/say.test.ts`: `say` is listed for the orchestrator only, passes lines in order, refuses
