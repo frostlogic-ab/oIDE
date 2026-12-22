@@ -32,6 +32,7 @@ Settings feed every agent launch (defaults, techniques, models, permissions), Au
 No plan quota. Max running (Settings › Agents › Max running, default 3, one limit across the computer) is itself a setting: raising it runs more agents at once and burns the plan faster. Installing an update restarts oIDE: running agents stop and resume afterwards.
 
 ## How to drive it
+- `settings.get`: every setting as it is now. Read it in the same turn before you say what a setting is (Max running, the gate, landing, any other): the person can change it in the window without you hearing of it. If the read fails, say it could not be checked.
 - `settings.get` then `settings.update` with a deep partial patch (countdown; null resets a key).
 - `settings.loadErrors`: broken settings or .oide files.
 - `settings.techniques`, `settings.saveTechnique`, `settings.deleteTechnique`, `settings.builtIns`, `settings.forProject`: techniques and a project's effective defaults.

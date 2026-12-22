@@ -245,7 +245,8 @@ export interface StatusBoard {
   cards: { queue: number; inProgress: number; inReview: number; done: number; other: number; total: number };
   /** The designs this board was planned from (Plan the build), with the design version planned. */
   plannedFrom: Array<{ designId: string; title: string; version: number }>;
-  autopilot: { on: boolean; blocked?: string };
+  /** `on` is null when `autopilot.status` could not be read: unknown, not off. */
+  autopilot: { on: boolean | null; blocked?: string };
   /** The readiness panel's stations for this board, in order, and how many are ready (off counts). */
   readiness: { ready: number; total: number; stations: StatusStation[] };
 }
@@ -275,7 +276,8 @@ export interface ProjectStatusReport {
     more?: number;
   };
   boards: StatusBoard[];
-  autopilot: { paused: boolean; boardsOn: number };
+  /** Both null when `autopilot.status` could not be read. */
+  autopilot: { paused: boolean | null; boardsOn: number | null };
   /** The Autopilot line over the last 7 days (`lineSummary` of `autopilot.runs`); absent with no Autopilot run in them. */
   line?: StatusLine;
   agents: { live: StatusAgent[]; needsYou: StatusAgent[] };
