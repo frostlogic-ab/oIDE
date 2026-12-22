@@ -111,18 +111,22 @@ Projects sidebar › **Set up spannercg** to prepare it without a terminal. The 
 
 ## What agents get
 
-The MCP server the upstream installer configures for Claude Code, which this extension declares as
+The MCP server the upstream installer configures for Claude Code plus the project, which this extension declares as
 `oide.mcpServers.spannercg` (with the command taken from the `spannercg.path` setting, below):
 
 ```json
-{ "command": "spannercg", "args": ["serve", "--mcp"] }
+{ "command": "spannercg", "args": ["serve", "--mcp", "--path", "<the project's main checkout>"] }
 ```
 
-`spannercg serve` without `--mcp` prints the same config. The server runs in
-the agent's working folder (its worktree) and uses the nearest `.spannercg/` or `spannercg.json` there or in a folder
-above it. **A worktree has no `.spannercg/`, so agents in worktrees get "No SpannerCG project is loaded"** unless the repo
-commits a `spannercg.json` with a `repoId` and the machine is connected. `serve --mcp --path <main checkout>` solves that
-(ADR 0065); this extension does not pass it yet.
+Upstream's own config has no `--path`: the server then uses the nearest `.spannercg/` or `spannercg.json` in its working
+folder or above it, and an agent's worktree has no `.spannercg/`. So this extension passes the project's main checkout
+(`${project.path}` in the manifest, ADR 0065). `--path` is the only way upstream takes it; there is no environment
+variable for it. **All agents of a project share its one index**, with or without a git remote. A project with neither
+`.spannercg/` nor a `spannercg.json` with a `repoId` in its main checkout answers "No SpannerCG project is loaded".
+
+The index shows the main checkout, never an agent's own edits or its branch's commits. The extension says so in each
+agent's system prompt (the manifest's `instructions`): use spannercg to find your way around, and read a file in your own
+folder before you edit it. The tools return paths relative to the project, so they fit the agent's worktree.
 
 The first server of a project starts a background process that watches the project and keeps its local index up to
 date. It never publishes to the shared instance; `spannercg sync` does.

@@ -14,7 +14,7 @@ import type {
   Settings,
   Technique,
 } from '@oide/protocol';
-import type { ExtensionToolRef, GateCheck } from './args.js';
+import type { ExtensionInstructions, ExtensionToolRef, GateCheck } from './args.js';
 import type { ArtifactResolver, DesignRulesRef } from './messages.js';
 
 /**
@@ -88,6 +88,8 @@ export interface SettingsProvider {
   project?(projectId: string): ProjectInfo | undefined | Promise<ProjectInfo | undefined>;
   /** Extension and custom-server tools for this agent, with risk labels. */
   extensionTools?(spec: AgentSpec, agentId: string): ExtensionToolRef[] | Promise<ExtensionToolRef[]>;
+  /** What built-in extensions say about their servers in `extraMcpServers`, for the system prompt. */
+  extensionInstructions?(spec: AgentSpec, agentId: string): readonly ExtensionInstructions[] | Promise<readonly ExtensionInstructions[]>;
   /** Extension / custom MCP servers to merge into the agent's mcp.json (never named `oide`). */
   extraMcpServers?(spec: AgentSpec, agentId: string): Record<string, McpServerEntry> | Promise<Record<string, McpServerEntry>>;
   /**

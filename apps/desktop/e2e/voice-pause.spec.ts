@@ -11,6 +11,7 @@ import { FAKE_CLAUDE, launchApp } from './app';
 /**
  * Pausing notifications from the status bar bell silences the orchestrator (wiki voice-out.md › Stopping), with the
  * real Kokoro voice: speech stops at once, the reply is in the panel, and after Resume the next reply is spoken.
+ * Then the same pause by asking the orchestrator (`notifications.pause` and `notifications.resume`): the bell follows.
  * Skipped unless `OIDE_TTS_MODEL_DIR` holds every file of `KOKORO_MODEL` (as voice-engine.spec.ts). The app is muted.
  */
 const DIR = process.env.OIDE_TTS_MODEL_DIR;
@@ -90,6 +91,29 @@ test('a pause from the bell stops the voice at once, and Resume brings it back',
     await page.getByRole('menuitem', { name: 'Resume notifications' }).click();
     await ask('And now');
     await expect.poll(() => count('audio'), { timeout: 60_000 }).toBeGreaterThan(before);
+    await expect(speaking).toBeHidden({ timeout: 60_000 });
+
+    // Asked in words: the bell shows the pause and its end, and the reply to it is only shown.
+    const run = async (words: string, command: string, input?: unknown) => {
+      const text = `${words} [fake-scenario:oide-invoke]\nfake-invoke: ${JSON.stringify({ command, input })}`;
+      await invoke('orchestrator.send', { text, source: 'text' });
+      await expect(replies.filter({ hasText: `Done. ${command}: ok` })).toBeVisible({ timeout: 60_000 });
+    };
+    const spoken = await count('audio');
+    const asked = Date.now();
+    await run('Pause notifications for an hour.', 'notifications.pause', { minutes: 60 });
+    const bell = page.getByRole('button', { name: /^Notifications paused until/ });
+    await expect(bell).toBeVisible();
+    const { agents } = (await invoke('settings.get', undefined)) as { agents: { notifications: { snoozedUntil: number } } };
+    expect(Math.abs(agents.notifications.snoozedUntil - (asked + 3_600_000))).toBeLessThan(60_000);
+    await page.waitForTimeout(5_000);
+    expect(await count('audio')).toBe(spoken);
+    await shot('voice-asked-pause');
+
+    await run('Resume notifications.', 'notifications.resume');
+    await expect(page.getByRole('button', { name: 'Notifications', exact: true })).toBeVisible();
+    await expect.poll(() => count('audio'), { timeout: 60_000 }).toBeGreaterThan(spoken);
+    await shot('voice-asked-resume');
   } finally {
     await close();
     await rm(repo, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 });

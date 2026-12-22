@@ -20,11 +20,14 @@ import {
   type EventName,
   type EventPayload,
   nextRunAfter,
+  type NotificationsPauseState,
   type OideBridge,
   ScheduleRule,
   ScheduleView,
   type Scope,
+  snoozeEnd,
 } from '@oide/protocol';
+import { formatResetTime } from '../format';
 import { mockAutopilotRuns, mockLineChanges } from './autopilotRuns';
 import { checksHandlers } from './checks';
 import { applyGateBatchDemo } from './gateBatch';
@@ -226,6 +229,12 @@ export function createMockBridge(opts: MockBridgeOptions = {}): OideBridge & { e
   // Schedules (ADR 0039, Schedules): saved and listed only; the mock never starts agents on its own.
   let schedules: ScheduleView[] = [];
   const emitSchedules = () => emit('schedules.changed', schedules);
+  // Do not disturb, as main's `notifications.pause` and `notifications.resume` save it.
+  const setPause = (until: number): NotificationsPauseState => {
+    settings = { ...settings, agents: { ...settings.agents, notifications: { ...settings.agents.notifications, snoozedUntil: until } } };
+    emit('settings.changed', settings);
+    return until ? { paused: true, until, untilText: formatResetTime(until) } : { paused: false };
+  };
   const saveAccounts = (accounts: typeof settings.accounts) => {
     settings = { ...settings, accounts };
     emit('settings.changed', settings);
@@ -449,6 +458,8 @@ export function createMockBridge(opts: MockBridgeOptions = {}): OideBridge & { e
       if (landingPatch?.localMerge || landingPatch?.mode) emit('landing.changed', landingStatus());
       return settings;
     },
+    'notifications.pause': (input) => setPause(snoozeEnd('minutes' in input ? input : input.until, Date.now())),
+    'notifications.resume': () => setPause(0),
     'usage.summary': () => fx.usage,
     'accounts.usage': () => accountUsage(),
     // Autopilot (ADR 0039): the switch and Pause only; the mock never starts agents on its own.

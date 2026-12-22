@@ -50,6 +50,10 @@ The full list is in **Settings > Keyboard shortcuts**.
 oIDE shows a desktop notification when an agent needs permission, has a question, is ready for review
 or ends its turn, or hits an error (each can be turned off in **Settings > Agents**). Clicking it brings the window forward.
 
+For some quiet, click the bell in the status bar and pause notifications for 1 hour, 4 hours or until tomorrow,
+or ask the orchestrator: "pause notifications for an hour", then "resume notifications" to hear it again. During a
+pause nothing pops up and the orchestrator says nothing aloud; its replies still show in its panel.
+
 ## Schedules
 
 Some work comes back on its own: bump the dependencies every Monday, run a lint every night. In

@@ -1,6 +1,6 @@
 import type { CustomServer, InstalledExtension } from '@oide/protocol';
 import type { SecretStore } from './interfaces.js';
-import { effectiveMcpCommand, type LoadedExtension, type ResolvedMcpServer } from './manifest.js';
+import { effectiveMcpCommand, PROJECT_PATH_PLACEHOLDER, type LoadedExtension, type ResolvedMcpServer } from './manifest.js';
 
 /**
  * Builds the MCP part of an agent's launch: `mcpServers` for `--mcp-config`, plus the
@@ -20,6 +20,8 @@ export interface AgentMcpConfig {
   disallowedTools: string[];
   /** Secret values for `${VAR}` placeholders; add to the agent's env at spawn, never write to disk. */
   env: Record<string, string>;
+  /** Text for the agent's system prompt about servers in `mcpServers` (manifest `instructions`, built-ins only). */
+  instructions: Array<{ server: string; text: string }>;
   warnings: string[];
 }
 
@@ -33,6 +35,8 @@ export interface ProxyRoute {
 
 export interface BuildMcpConfigInput {
   projectId: string;
+  /** The project's main checkout, for `${project.path}`. Without it a server that needs it is left out. */
+  projectPath?: string;
   /** Extensions already filtered to the ones enabled for this project. */
   extensions: Array<{ record: InstalledExtension; loaded: LoadedExtension }>;
   /** All custom servers; filtered here by project. */
@@ -100,7 +104,7 @@ function settingCommand(record: Pick<InstalledExtension, 'manifest'>, server: Re
 }
 
 export function buildMcpConfig(input: BuildMcpConfigInput): AgentMcpConfig {
-  const out: AgentMcpConfig = { mcpServers: {}, allowedTools: [], disallowedTools: [], env: {}, warnings: [] };
+  const out: AgentMcpConfig = { mcpServers: {}, allowedTools: [], disallowedTools: [], env: {}, instructions: [], warnings: [] };
   const taken = new Set<string>();
   const claim = (name: string, owner: string): boolean => {
     if (RESERVED.has(name)) {
@@ -131,11 +135,21 @@ export function buildMcpConfig(input: BuildMcpConfigInput): AgentMcpConfig {
         }
         fixed = cmd;
       }
+      const { projectPath } = input;
+      if (projectPath === undefined && [...s.args, ...Object.values(s.env)].includes(PROJECT_PATH_PLACEHOLDER)) {
+        out.warnings.push(`${record.name}: MCP server "${name}" needs the project's folder, which is not known; skipped`);
+        continue;
+      }
       if (!claim(name, record.name)) continue;
+      // The whole value, once: a path that itself holds `${…}` or other special characters stays as it is.
+      const fill = (v: string): string => (v === PROJECT_PATH_PLACEHOLDER && projectPath !== undefined ? projectPath : v);
       const command = fixed === 'node' && input.nodeCommand ? input.nodeCommand : fixed;
-      const json: McpServerJson = { type: 'stdio', command, args: s.args, cwd: s.cwd };
-      if (Object.keys(s.env).length) json.env = { ...s.env };
+      const json: McpServerJson = { type: 'stdio', command, args: s.args.map(fill), cwd: s.cwd };
+      if (Object.keys(s.env).length) json.env = Object.fromEntries(Object.entries(s.env).map(([k, v]) => [k, fill(v)]));
       out.mcpServers[name] = json;
+      // This text steers agents, so only extensions that ship with oIDE may add it.
+      if (s.instructions && record.source === 'builtin') out.instructions.push({ server: name, text: s.instructions });
+      else if (s.instructions) out.warnings.push(`${record.name}: the instructions of MCP server "${name}" are ignored: only built-in extensions can add to an agent's system prompt`);
       for (const [tool, t] of Object.entries(s.tools)) {
         const full = mcpToolName(name, tool);
         if (off.has(full)) deny.add(full);

@@ -2,9 +2,9 @@
 id: settings
 title: Settings and app-level controls
 summary: The Settings screen and its sections, plus app-wide things - updates, telemetry consent, diagnostics, What's new, opening links and files, and the native pickers that stay the person's.
-areas: [settings, app, updates, telemetry, shell, dialog, web]
+areas: [settings, notifications, app, updates, telemetry, shell, dialog, web]
 screens: [settings]
-commands: [settings.get, settings.update, settings.loadErrors, settings.techniques, settings.saveTechnique, settings.deleteTechnique, settings.builtIns, settings.forProject, settings.saveCustomModel, settings.testCustomModel, settings.deleteCustomModel, settings.projectDesignRules, settings.saveProjectDesignRules, app.info, app.diagnostics, app.openLogsFolder, app.pendingCleanups, app.retryCleanup, app.whatsNew, updates.status, updates.check, updates.download, updates.install, telemetry.status, shell.openExternal, shell.openLink, shell.revealPath, web.browse]
+commands: [settings.get, settings.update, settings.loadErrors, settings.techniques, settings.saveTechnique, settings.deleteTechnique, settings.builtIns, settings.forProject, settings.saveCustomModel, settings.testCustomModel, settings.deleteCustomModel, settings.projectDesignRules, settings.saveProjectDesignRules, notifications.pause, notifications.resume, app.info, app.diagnostics, app.openLogsFolder, app.pendingCleanups, app.retryCleanup, app.whatsNew, updates.status, updates.check, updates.download, updates.install, telemetry.status, shell.openExternal, shell.openLink, shell.revealPath, web.browse]
 tools: [oide_invoke, oide_commands, ui_open]
 stations: [gate, landing, merge, limits]
 guide: [screens/settings.md, privacy.md]
@@ -34,6 +34,7 @@ No plan quota. Max running (Settings › Agents › Max running, default 3, one 
 ## How to drive it
 - `settings.get`: every setting as it is now. Read it in the same turn before you say what a setting is (Max running, the gate, landing, any other): the person can change it in the window without you hearing of it. If the read fails, say it could not be checked.
 - `settings.get` then `settings.update` with a deep partial patch (countdown; null resets a key).
+- `notifications.pause` { minutes } (5 to 1440) or { until: 'tomorrow' } (08:00), and `notifications.resume`: the same pause as the status bar bell, at once (no countdown), only when the person asks. A pause stops desktop pop-ups and your own voice; your replies stay in the panel. A second pause replaces the first. Never set it through `settings.update`.
 - `settings.loadErrors`: broken settings or .oide files.
 - `settings.techniques`, `settings.saveTechnique`, `settings.deleteTechnique`, `settings.builtIns`, `settings.forProject`: techniques and a project's effective defaults.
 - `settings.saveCustomModel`, `settings.testCustomModel`, `settings.deleteCustomModel`: custom models; the key is the person's to type.

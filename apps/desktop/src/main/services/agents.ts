@@ -853,6 +853,7 @@ export class AgentsService {
         return { path: p.path, name: p.name, trusted: p.trusted, rules: { allow: eff.permissions.allow, ask: eff.permissions.ask, deny: eff.permissions.deny } };
       },
       extensionTools: async (spec, agentId) => (this.extensions ? (await this.extensions.agentConfig(spec, agentId)).tools : []),
+      extensionInstructions: async (spec, agentId) => (this.extensions ? (await this.extensions.agentConfig(spec, agentId)).instructions : []),
       extraMcpServers: async (spec, agentId) => (this.extensions ? (await this.extensions.agentConfig(spec, agentId)).servers : {}),
       extraEnv: async (spec, agentId) => (this.extensions ? (await this.extensions.agentConfig(spec, agentId)).env : {}),
       customModel: (id) => o.settings.get().models.custom.find((m) => m.id === id),
