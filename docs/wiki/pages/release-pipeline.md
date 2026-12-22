@@ -19,7 +19,8 @@ auto-update: [packaging](packaging.md).
  main ──► release-please.yml ──► DRAFT GitHub Release vX.Y.Z + tag vX.Y.Z
                               └─► calls release.yml with tag vX.Y.Z
                                    verify    tag == app version; typecheck, lint, test, licences
-                                   build     Windows, macOS, Linux in parallel; electron-builder
+                                   build     Windows, macOS, Linux in parallel; the built app
+                                             speaks a line (voice check); electron-builder
                                              uploads installers + latest*.yml to the draft
                                    finalize  SHA256SUMS (+ GPG .asc), check the update feed,
                                              then publish the release
@@ -41,7 +42,8 @@ auto-update: [packaging](packaging.md).
    the tag to find the previous release). In the same run the `release` job calls `release.yml`:
    - **verify** checks out the tag, fails unless the tag is `v` + `apps/desktop/package.json`
      version, and runs typecheck, lint, test and the licence check.
-   - **build** runs on `ubuntu-latest`, `windows-latest` and `macos-latest`. electron-builder
+   - **build** runs on `ubuntu-latest`, `windows-latest` and `macos-latest`. Right after the app is built, the
+     voice check (below) must pass on each of them. electron-builder
      (`--publish always`, `releaseType=draft`) finds the draft release by its tag and uploads the
      installers (Windows NSIS + zip, macOS dmg + zip, Linux AppImage + deb + rpm, x64 and arm64) and
      the update files. Signing per platform only when its secrets exist ([packaging](packaging.md)).
@@ -67,6 +69,20 @@ v0.2.0 was the first case: its macOS build failed `pnpm licenses:check` because 
 `fsevents` (macOS only) made `THIRD_PARTY_NOTICES.md` differ on macOS, so finalize never ran and the
 release stayed a draft without macOS files. `tools/licenses/notices.mjs` now lists platform-only
 optional dependencies by name from `pnpm-lock.yaml`, the same on every OS ([packaging](packaging.md), Licences).
+
+### The voice check
+
+Release 1.10.0 shipped a Kokoro voice that failed every line: the only test with the real engine was skipped, and it
+ran in plain Node, where the bug does not appear. So before packaging, each build job runs
+`node tools/voice-check/run.mjs` (under `xvfb-run -a` on Linux). It downloads the Kokoro files (155 MB) with the app's
+own `TtsModelStore`, checks each against the size and SHA-256 in `KOKORO_MODEL` (`packages/protocol/src/voice-out.ts`,
+the only list; the workflow holds no copy), and runs `apps/desktop/e2e/voice-engine.spec.ts` against the built app
+([voice-out](voice-out.md#tests)). The step fails, and nothing is packaged for that OS, when a file does not match, when
+the spec fails (no retries), and when the spec was skipped or ran no test (read from Playwright's JSON report, since
+Playwright itself exits 0 on a skip).
+
+The download needs Hugging Face: if it is down, use **Re-run failed jobs** later. Locally, after
+`pnpm --filter @oide/desktop build`, run the same command; `--dir <folder>` keeps the model for the next run.
 
 ### Checking a release's update feed by hand
 

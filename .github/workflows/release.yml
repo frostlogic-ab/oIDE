@@ -8,7 +8,8 @@ name: Release
 #      calls this workflow with `tag: vX.Y.Z`.
 #   2. verify: the tag must equal apps/desktop/package.json "version" (with a leading v); then
 #      typecheck, lint, test and licences.
-#   3. build: one job per OS; electron-builder uploads the installers and the update feed
+#   3. build: one job per OS; the built app must speak a line with the real Kokoro voice
+#      (tools/voice-check), then electron-builder uploads the installers and the update feed
 #      (latest*.yml; its GitHub publisher writes no beta*.yml) to the draft release of that tag.
 #   4. finalize: SHA256SUMS (and GPG signatures when the key exists), then tools/release-feed/verify-feed.mjs
 #      checks that every platform's latest*.yml is there and names only attached files, then the
@@ -194,6 +195,17 @@ jobs:
         # OIDE_PUBLISH_OWNER / OIDE_PUBLISH_REPO (from "Release feed") are compiled into main
         # (electron.vite.config.ts), so the installed app checks this repository's releases.
         run: pnpm --filter @oide/desktop build
+
+      # Speaks a line with the real Kokoro voice in Electron, on every OS. The script downloads the model through the
+      # app's own downloader (URLs, sizes and SHA-256 from packages/protocol/src/voice-out.ts) and fails on a wrong
+      # checksum, a failed spec and a skipped spec.
+      - name: The voice speaks in Electron (Linux under xvfb)
+        if: runner.os == 'Linux'
+        run: xvfb-run -a node tools/voice-check/run.mjs
+
+      - name: The voice speaks in Electron
+        if: runner.os != 'Linux'
+        run: node tools/voice-check/run.mjs
 
       - name: Stage the bundled language servers
         # Copied from the installed node_modules into apps/desktop/release/language-servers
