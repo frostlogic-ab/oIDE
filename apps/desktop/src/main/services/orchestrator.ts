@@ -26,6 +26,7 @@ import {
 import { IpcError } from '../ipc/router.js';
 import type { VoiceOutService } from '../voice/voice-out.js';
 import { heardWhileCounting, type ConfirmationService } from './orchestrator-approvals.js';
+import type { OrchestratorLiveState } from './orchestrator-live-state.js';
 
 /**
  * The orchestrator service (ADR 0059, wiki orchestrator.md): main owns one long-lived orchestrator conversation that
@@ -104,6 +105,8 @@ export interface OrchestratorDeps {
   confirmations?: Pick<ConfirmationService, 'hear' | 'cancelAll'>;
   /** Drive or background: each request from the person starts in the default mode; a turn's end ends the drive. */
   drive?: { newRequest(): void; turnEnded(): void };
+  /** What it was last told of Autopilot and the line's settings: what changed since goes before the person's next words. */
+  liveState?: Pick<OrchestratorLiveState, 'started' | 'changes'>;
   /** Voice out: speaks turn replies, the earcon for a voice request, and stops speaking on "stop" or Esc twice. */
   voice?: Pick<VoiceOutService, 'reply' | 'ack' | 'stop' | 'prewarm'> & Partial<Pick<VoiceOutService, 'turnStarted'>>;
   /** Wait before starting an exited CLI again (default 2 s; tests pass 0). */
@@ -442,6 +445,8 @@ export class OrchestratorService {
     const first = this.pending.splice(0);
     const goal = first.length ? first.map((p) => p.text).join('\n\n') : ORCHESTRATOR_HELLO;
     const provider = o.provider;
+    // A new conversation starts from the state now: only later changes are told.
+    const told = this.d.liveState?.started();
     const a = await this.d
       .spawn({
         kind: 'orchestrator',
@@ -461,6 +466,7 @@ export class OrchestratorService {
         this.on = false;
         throw err;
       });
+    told?.(a.id);
     this.agentId = a.id;
     this.lastStatus = a.status;
     this.turn = first.length ? { source: first[first.length - 1]!.source, tools: 0 } : undefined;
@@ -535,7 +541,10 @@ export class OrchestratorService {
     const batch = this.pending.splice(0);
     // The words go out now: a nudge still held behind a prompt (the turn ended without it) no longer applies.
     this.dropNudge(a.id);
-    const text = [...(this.restartNote ? [ORCHESTRATOR_RESTART_NOTE] : []), ...batch.map((p) => p.text)].join('\n\n');
+    const words = batch.map((p) => p.text).join('\n\n').slice(0, ORCHESTRATOR_SEND_MAX);
+    const changes = this.d.liveState?.changes(a.id);
+    // oIDE's own lines first; they never cut the person's words short.
+    const text = [...(this.restartNote ? [ORCHESTRATOR_RESTART_NOTE] : []), ...(changes?.block ? [changes.block] : []), words].join('\n\n');
     this.restartNote = false;
     this.turn = { source: batch[batch.length - 1]!.source, tools: 0 };
     this.lastReply = '';
@@ -548,7 +557,9 @@ export class OrchestratorService {
     try {
       // An idle orchestrator wakes at once (it takes no running slot); one with no process resumes its session. One
       // whose turn ended with background subagents still running reads them at once as its next turn.
-      this.d.supervisor.send(a.id, { kind: 'text', text: text.slice(0, ORCHESTRATOR_SEND_MAX) });
+      this.d.supervisor.send(a.id, { kind: 'text', text });
+      // Told only now: after a failed send the changes come again.
+      changes?.sent();
       this.observe();
     } catch (err) {
       this.turnOver = over;

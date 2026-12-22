@@ -6,7 +6,9 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { AgentReducer, ClaudeCliDriver, createSummary, oideNoticeSummary, parseTranscript, Supervisor, type DriverStartOptions, type EventSink, type SettingsProvider, type WorktreeProvider } from '@oide/agent-core';
 import { OideMcpServer } from '@oide/mcp-server';
 import { CliInfo, Settings, type AgentEvent, type UserMessage, type AgentSpecInput, type AgentSummary, type OrchestratorEvent } from '@oide/protocol';
-import { ORCHESTRATOR_HELLO, OrchestratorService, toolLine, type OrchestratorDeps } from './orchestrator.js';
+import { openStore } from '@oide/store';
+import { ORCHESTRATOR_HELLO, ORCHESTRATOR_RESTART_NOTE, OrchestratorService, toolLine, type OrchestratorDeps } from './orchestrator.js';
+import { OrchestratorLiveState } from './orchestrator-live-state.js';
 
 const FAKE_CLAUDE = fileURLToPath(new URL('../../../../../tools/fake-claude/bin/fake-claude.mjs', import.meta.url));
 const fakeCli = CliInfo.parse({ found: true, path: FAKE_CLAUDE, version: '2.1.325', inTestedRange: true, features: {} });
@@ -656,5 +658,99 @@ describe("OrchestratorService.notify: oIDE's event notices", () => {
     svc.onEvent(ev(' nothing_to_say. '));
     svc.onEvent(ev('The landing page design is ready. Want me to open it?'));
     expect(pushed.filter((e) => e.kind === 'reply').map((e) => (e as { text: string }).text)).toEqual(['The landing page design is ready. Want me to open it?']);
+  });
+});
+
+describe('OrchestratorService: what changed since its last message', () => {
+  /** An idle orchestrator (or none yet) that reads its live state from a real store. */
+  function setup(o: { existing?: boolean } = {}) {
+    const store = openStore(':memory:');
+    const sent: string[] = [];
+    let failing = false;
+    let orch = o.existing === false ? undefined : ({ id: 'o1', kind: 'orchestrator', status: 'has-question', createdAt: 1, title: 'Orchestrator' } as AgentSummary);
+    const liveState = new OrchestratorLiveState({ kv: store.ui.kv, settings: () => store.settings.get(), autopilot: () => ({ paused: false, boards: [] }), board: () => undefined, projectName: () => undefined });
+    if (orch) liveState.started()('o1');
+    const svc = new OrchestratorService({
+      supervisor: {
+        list: () => (orch ? [orch] : []),
+        get: (id) => (id === orch?.id ? orch : undefined),
+        send: (_id, msg) => {
+          if (failing) throw new Error('spawn ENOENT');
+          sent.push(msg.kind === 'text' ? msg.text : msg.kind);
+        },
+        sendOrHold: (_id, msg) => (sent.push(msg.kind), 'held'),
+        stop: async () => undefined,
+        pause: async () => undefined,
+        resume: async () => undefined,
+      },
+      spawn: async (spec) => {
+        sent.push(spec.goal);
+        return (orch = { id: 'o2', kind: 'orchestrator', status: 'has-question', createdAt: 2, title: 'Orchestrator' } as AgentSummary);
+      },
+      settings: () => store.settings.get(),
+      homeProject: () => 'p1',
+      emit: () => undefined,
+      liveState,
+      restartDelayMs: 60_000,
+    });
+    cleanups.push(async () => svc.dispose());
+    const maxRunning = (n: number) => {
+      store.settings.update({ agents: { maxRunning: n } });
+      svc.settingsChanged();
+    };
+    return { svc, sent, maxRunning, fail: (on: boolean) => void (failing = on) };
+  }
+  const BLOCK = "[Sent by oIDE] Changed since your last message: Max running is now 5 (was 3).\n[End of oIDE's note]";
+
+  it("goes before the person's words in the same message, once", async () => {
+    const t = setup();
+    await t.svc.start();
+    t.maxRunning(5);
+    await t.svc.send('Start the next card.', 'text');
+    await t.svc.send('And the one after.', 'text');
+    expect(t.sent).toEqual([`${BLOCK}\n\nStart the next card.`, 'And the one after.']);
+  });
+
+  it('a change alone sends nothing to an idle orchestrator', async () => {
+    const t = setup();
+    await t.svc.start();
+    t.maxRunning(5);
+    await new Promise((r) => setTimeout(r, 20));
+    expect(t.sent).toEqual([]);
+    expect(t.svc.busy()).toBe(false);
+  });
+
+  it('a send that failed reports the change again with the next message', async () => {
+    const t = setup();
+    await t.svc.start();
+    t.maxRunning(5);
+    t.fail(true);
+    await t.svc.send('Start the next card.', 'text');
+    expect(t.sent).toEqual([]);
+    t.fail(false);
+    await t.svc.send('Are you there?', 'text');
+    expect(t.sent).toEqual([`${BLOCK}\n\nStart the next card.\n\nAre you there?`]);
+  });
+
+  it('comes after the restart note, and never cuts the longest request short', async () => {
+    const t = setup();
+    await t.svc.start();
+    t.maxRunning(5);
+    // Its CLI exits on its own: the next message starts with the restart note.
+    t.svc.onEvent({ type: 'exit', agentId: 'o1', seq: 1, ts: 1, code: 1 } as unknown as AgentEvent);
+    const words = 'x'.repeat(20_000);
+    await t.svc.send(words, 'text');
+    expect(t.sent).toEqual([`${ORCHESTRATOR_RESTART_NOTE}\n\n${BLOCK}\n\n${words}`]);
+  });
+
+  it('a new conversation starts from the state now, with no block', async () => {
+    const t = setup({ existing: false });
+    t.maxRunning(5);
+    await t.svc.send('Hello.', 'text');
+    await t.svc.send('Start the next card.', 'text');
+    expect(t.sent).toEqual(['Hello.', 'Start the next card.']);
+    t.maxRunning(4);
+    await t.svc.send('And one more.', 'text');
+    expect(t.sent[2]).toContain('Max running is now 4 (was 5).');
   });
 });

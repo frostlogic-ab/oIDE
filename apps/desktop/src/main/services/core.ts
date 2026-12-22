@@ -23,6 +23,7 @@ import { OrchestratorDriveService } from './orchestrator-drive.js';
 import { OrchestratorGuideService } from './orchestrator-guide.js';
 import { OrchestratorPlansService } from './orchestrator-plans.js';
 import { OrchestratorHeardService } from './orchestrator-heard.js';
+import { OrchestratorLiveState } from './orchestrator-live-state.js';
 import { designRulesRef } from './design-rules.js';
 import { runAgentSetup } from './agent-setup.js';
 import { AgentStarterService } from './agent-starter.js';
@@ -1675,6 +1676,15 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     track: (name, props) => void ctx.telemetry?.service.track(name, props as never),
     log: (m, d) => ctx.log.warn('[orchestrator]', m, d ?? ''),
     confirmations,
+    // What changed since its last message (Autopilot, the line's settings) goes before the person's next words.
+    liveState: new OrchestratorLiveState({
+      kv: store.ui.kv,
+      settings: () => settings.get(),
+      autopilot: () => late.autopilot?.switches(),
+      board: (id) => artifacts.metaOf(id),
+      projectName: (id) => store.projects.get(id)?.name,
+      log: (m, d) => ctx.log.warn('[orchestrator]', m, d ?? ''),
+    }),
     // Whether a cloud realtime voice key is stored (Settings › Orchestrator); never the key.
     realtimeKeys: () => ({ 'openai-realtime': secrets.has(secretKeys.realtimeVoice('openai-realtime')), 'gemini-live': secrets.has(secretKeys.realtimeVoice('gemini-live')) }),
     drive,

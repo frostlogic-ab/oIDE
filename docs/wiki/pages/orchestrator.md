@@ -41,7 +41,7 @@ no slot, launch, attention): [agent-supervisor](agent-supervisor.md#the-orchestr
   idle, and a turn that runs long while words wait gets one nudge: [A dispatcher, not a worker](#a-dispatcher-not-a-worker).
 - **`stop()`** ends its CLI; the session stays resumable and the next `start()` resumes it.
 - **When its CLI exits** on its own (not stopped or paused, not a rate limit: hard rule 6), it is resumed after 2 s,
-  and its next message starts with `ORCHESTRATOR_RESTART_NOTE`. At most `RESTART_LIMIT` (3) times in 10 minutes; then
+  and its next message starts with `ORCHESTRATOR_RESTART_NOTE` (then [what changed](#what-changed-since-its-last-message-mainservicesorchestrator-live-statets)). At most `RESTART_LIMIT` (3) times in 10 minutes; then
   the state is `error` until the person starts it again. At quit (`dispose`) exits are not restarted.
 - **`orchestrator.event`**: `status` when it changes (`off`, `starting`, `idle`, `working`, `needs-you` for a
   permission prompt, `error`; drive mode's state is its own `drive` event, below), `activity` per tool call of the main thread
@@ -199,6 +199,45 @@ notice text) and `screens/Settings/OrchestratorSection.test.tsx` (the switch).
 **A reply to a notice reads settings first.** The rule to read a setting before stating it
 ([The contract](#the-contract-packagesprotocolsrcorchestratorts)) holds here too: that 20 cards passed triage, for
 example, says nothing about whether Autopilot is on now.
+
+## What changed since its last message (`main/services/orchestrator-live-state.ts`)
+
+The person switches Autopilot, pauses it or changes a limit in the window, and the orchestrator's conversation is
+resumed for days, so an old "Autopilot is off" could stay in it. `OrchestratorLiveState` (wired in `services/core.ts`)
+keeps what it was last told and compares it with the state now. When they differ, `OrchestratorService.flush` puts one
+block before the person's next words, in the same message:
+
+```
+[Sent by oIDE] Changed since your last message: Autopilot is now on for "Backlog" in project "shop"; Max running is now 5 (was 3).
+[End of oIDE's note]
+```
+
+- **What is compared:** Autopilot paused and the boards it is on for (`AutopilotService.switches()`), and the settings the
+  Autopilot line reads ([Before and after](screen-autopilot.md#before-and-after)): `lineValuesOf(settings)` gives their
+  typed values and `lineChangesOf` compares two sets, the same code that records a change there. Setting names and value
+  text are `LINE_CHANGE_LABELS` and `changeValueText` in `packages/protocol/src/line-changes.ts`; board and project
+  names are quoted as data. A setting of a project oIDE no longer has is left out.
+- **Values, not clicks:** off and on again says nothing. At most `TOLD_CHANGES_MAX` (10) changes are named, Autopilot
+  first; the rest are counted, with `settings.get` to read them. A change it made itself, or one an event notice already
+  told, may be said again.
+- **It never starts a turn.** A change alone sends nothing; event notices carry no block. It does not depend on Tell me
+  when agents finish or need me, and nothing is announced to the person.
+- **Kept** in `ui_state` (`orchestrator-told`): its agent's id, paused, the board ids and the typed values, never the
+  settings themselves, a title or a name. So a change made while it was off or before a restart counts. It is saved
+  once the message was handed to the supervisor; after a send that failed, the block comes again.
+- **A new conversation** starts from the state now, with no block. A resumed one with nothing kept (from before this
+  existed) gets how Autopilot stands once, in an event notice's words (`heardAutopilotLine`).
+- **When it cannot be read**, the person's words go out without the block and what was told stays as it was.
+- **Its panel hides the block** (`withoutOrchestratorChanges`), also behind the restart note, which comes first. The
+  text is one line and the end stands on its own line, so a board's name cannot end the block early.
+- The contract's rule still holds: it reads a setting in the same turn before stating it. The block keeps its plans and
+  suggestions from resting on an old value.
+- **No telemetry was added:** the block changes what the CLI reads, not something the person does, and
+  `orchestrator_turn` already counts the turns.
+
+Tests: `orchestrator-live-state.test.ts` (each change, off and on again, the cut, a restart, nothing kept),
+`orchestrator.test.ts` (before the person's words, once; nothing sent for a change alone; a failed send),
+`components/orchestrator/transcript.test.ts` (hidden in the panel).
 
 ## Showing the person something (`ui_open`)
 
