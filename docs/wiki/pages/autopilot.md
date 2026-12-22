@@ -263,7 +263,7 @@ At most one start per evaluation, only when every line holds; otherwise each boa
 | Line | Holds with | Rule |
 | --- | --- | --- |
 | Pause | `paused` | the status bar's Pause (global, local state) |
-| Back pressure | `review_wip` | fewer than `agents.autopilot.reviewWip` (5) Autopilot agents wait for the person: ready for review and not Verified (and not in the gate), gate failed or needs a person, has a question, needs permission, or an error (as "Needs you" counts it, so a broken setup cannot use up the queue), or its turn ended without a submit or a question (`turn-ended`: not in Needs you, but someone has to look) (`waitsForPerson`). Work whose checks fail on main too (`base-failing`) waits for main, not the person, and does not count |
+| Back pressure | `review_wip` | fewer than `agents.autopilot.reviewWip` (5) Autopilot agents wait for the person: ready for review and not Verified (and not in the gate), gate failed or needs a person, has a question, needs permission, or an error (as "Needs you" counts it, so a broken setup cannot use up the queue), or its turn ended without a submit or a question (`turn-ended`: not in Needs you, but someone has to look), or it has waited more than an hour on a command it left running (`waiting-on-job`, `jobWaitSince`, `JOB_WAIT_MAX_MS`; before that it is busy and counts as building) (`waitsForPerson`). Work whose checks fail on main too (`base-failing`) waits for main, not the person, and does not count |
 | Signed in | `signed_out` | the Claude Code account is not known to be signed out (an agent on it hit an auth error); opening its sign-in terminal clears that (`AccountsService.signInStarted`). Codex: not known to be signed out (`codex login status`, or an agent's auth error) |
 | Trust | `untrusted` | the board's project is open and trusted |
 | Something to start | `nothing_eligible` | an eligible card |
@@ -393,7 +393,7 @@ with Try again, never an empty list.
 One start per account per minute (`AUTOPILOT_PACE_MS`), so a start that fails is never retried in a tight loop
 (hard rule 6). The minute ends early once the start is known to have worked: `AutopilotService` remembers, in
 memory, the agent of the last start per account (`lastAgent`), and each evaluation notes the first time it sees
-that agent `running` or past it (`needs-permission`, `has-question`, `turn-ended`, `ready-for-review`, `paused`, `rate-limited`,
+that agent `running` or past it (`needs-permission`, `has-question`, `turn-ended`, `waiting-on-job`, `ready-for-review`, `paused`, `rate-limited`,
 `done`; an agent's status change evaluates within 250 ms). The next start on that account may go at the earlier
 of the last start plus a minute and 10 s after that (`AUTOPILOT_PACE_RUNNING_MS`); the wake-up is set for it. So
 three free slots fill in about the time two setups take, not two minutes.

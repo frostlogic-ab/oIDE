@@ -164,7 +164,9 @@ happened. `OrchestratorHeardService` (wired in `services/core.ts`) builds `Heard
 | `main-ci-failing` | `MainCiWatcher`'s `turnedRed(projectId, workflow)` when a workflow on main turns red |
 
 The orchestrator itself, reviewers (their verdict is the gate's) and the first summary of an agent (oIDE started, an
-agent restored) say nothing. Each event carries the agent's id and title, the project's name and a short detail (the
+agent restored) say nothing. Nor does an agent that is `waiting-on-job` ("Waiting on a job": its turn ended while a
+command it started runs on): it is still busy and asks nothing. When its command ends it is `turn-ended`, and that is told
+as `finished` only if the CLI does not wake it within 5 seconds (`JobEndHold`). Each event carries the agent's id and title, the project's name and a short detail (the
 permission or question, the error, the gate's reason, the workflow), all quoted as data in the notice's text.
 
 **How Autopilot stands.** Every notice also carries the Autopilot state (`HeardEventsNotice.autopilot`), because a

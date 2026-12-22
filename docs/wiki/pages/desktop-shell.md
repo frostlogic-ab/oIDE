@@ -214,7 +214,8 @@ commit/pull/push/merge/PR), `settings.changed`, `cli.changed`, `extensions.chang
 `extensions.hostState`, `artifacts.changed { id? }` (store changes and MCP artifact use), `notify`
 (plus a native `Notification` per Settings > Agents > Notifications for needs-permission,
 has-question, ready-for-review and error, and for turn-ended ("<title> ended its turn", with its last message) under the
-ready-for-review switch; clicking it focuses the window; none while Do not disturb is on,
+ready-for-review switch; `waiting-on-job` notifies nothing, and the `turn-ended` after it only when the agent is not
+woken within 5 seconds; clicking it focuses the window; none while Do not disturb is on,
 `agents.notifications.snoozedUntil` in the future, set from the status bar bell; in-app toasts still show).
 A turn that ends on an action Auto mode blocked (`AgentSummary.autoBlocked`, `waitsAfterAutoBlock` in `@oide/protocol`)
 is told like a permission prompt, in place of "ready for review", "has a question" or "ended its turn": a warning toast "<title> stopped:

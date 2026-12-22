@@ -17,7 +17,7 @@ The main screen: one tile per agent across every open project.
 ## A tile
 
 The header shows `project · branch`, the status (for example "Running · 14m", "Needs permission",
-"Has a question", "Turn ended", "Ready for review", "Paused by plan limit", "Queued", "Error") and the **context
+"Has a question", "Turn ended", "Waiting on a job", "Ready for review", "Paused by plan limit", "Queued", "Error") and the **context
 ring**. The title carries a mode badge when the agent's mode differs from your default mode; Bypass
 always shows as a red warning badge.
 
@@ -29,6 +29,7 @@ The body depends on the state:
 | Needs permission | Who asks (the lead or a named subagent) and exactly what: the command, path or URL | **Allow once**, **Always in &lt;project&gt;**, **Deny**, Open |
 | Has a question | The agent's last message | Inline reply box |
 | Turn ended | The agent's last message; it asked nothing, so it is not under Needs you | Inline reply box |
+| Waiting on a job | The agent's last message; a command it started still runs in the background | Inline reply box |
 | Ready for review | The agent's summary and diff stat | **Review diff**, **Open PR** (when `gh` is set up) |
 | Ready for review (artifact agent) | What it changed and, for an artifact stored in the repository, how many files are uncommitted | **Open artifact**, **Commit** (only the artifact's folder), Archive |
 | Queued | "Waiting for a free slot" | Open |
