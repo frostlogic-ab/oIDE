@@ -221,6 +221,42 @@ describe('Settings › Orchestrator', () => {
     }
   });
 
+  it('Bypass all permissions: off by default, saves only its key, warns while on and keeps the countdown', async () => {
+    seed({ confirmSeconds: 9 });
+    await open();
+    const toggle = screen.getByRole('switch', { name: 'Bypass all permissions' });
+    const about = (el: HTMLElement) => (el.getAttribute('aria-describedby') ?? '').split(' ').map((id) => document.getElementById(id)?.textContent ?? '').join(' ');
+    const countdown = screen.getByRole('spinbutton', { name: 'Countdown' }) as HTMLInputElement;
+    expect(Settings.parse({ claude: {}, models: {}, agents: { notifications: {} }, permissions: {}, ui: {} }).orchestrator.bypassApprovals).toBe(false);
+    expect(toggle.getAttribute('aria-checked')).toBe('false');
+    expect(about(toggle)).toMatch(/merges, pushes, deletes, approves cards and answers other agents’ prompts without asking you or counting down\. Agents it starts keep their own permission mode\./);
+    expect(screen.queryByText(/Text from agents, cards and files can influence/)).toBeNull();
+    expect(countdown.disabled).toBe(false);
+
+    // A real button in the tab order: Enter and Space click it.
+    expect(toggle.tagName).toBe('BUTTON');
+    expect(toggle.tabIndex).toBe(0);
+
+    // An unfinished number does not show as an error, or come back, once the countdown is off.
+    fireEvent.change(countdown, { target: { value: '99' } });
+    fireEvent.click(toggle);
+    await waitFor(() => expect(calls('settings.update')).toEqual([{ patch: { orchestrator: { bypassApprovals: true } } }]));
+    await waitFor(() => expect(toggle.getAttribute('aria-checked')).toBe('true'));
+    expect(screen.getByText(/Text from agents, cards and files can influence/).className).toContain('text-warn');
+    expect(about(toggle)).toMatch(/These still wait for you: its questions, its own edits to protected files, sign-in and oIDE’s confirmation dialogs\./);
+    expect(countdown.disabled).toBe(true);
+    expect(countdown.value).toBe('9');
+    expect(about(countdown)).toContain('Not used while Bypass all permissions is on.');
+    expect(screen.queryByRole('alert')).toBeNull();
+
+    fireEvent.click(toggle);
+    await waitFor(() => expect(calls('settings.update').at(-1)).toEqual({ patch: { orchestrator: { bypassApprovals: false } } }));
+    await waitFor(() => expect(countdown.disabled).toBe(false));
+    expect(countdown.value).toBe('9');
+    expect(current.orchestrator.confirmSeconds).toBe(9);
+    expect(screen.queryByText(/Text from agents, cards and files can influence/)).toBeNull();
+  });
+
   it('refuses an out-of-range countdown', async () => {
     await open();
     const countdown = screen.getByRole('spinbutton', { name: 'Countdown' });

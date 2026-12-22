@@ -85,6 +85,8 @@ export function createMockBridge(opts: MockBridgeOptions = {}): OideBridge & { e
   // A browser preview shows the teaching tips (the shared fixture marks them seen for unit tests).
   let settings = seedLibrarySettings({ ...structuredClone(fx.settings), ui: { ...fx.settings.ui, tipsSeen: [] } });
   // `?voice=…` shows voice setup with the orchestrator switched on (Settings › Orchestrator).
+  // `?bypass=on`: Settings › Orchestrator › Bypass all permissions on.
+  if (typeof location !== 'undefined' && new URLSearchParams(location.search).get('bypass') === 'on') settings = { ...settings, orchestrator: { ...settings.orchestrator, bypassApprovals: true } };
   if (voiceDemo) settings = { ...settings, orchestrator: { ...settings.orchestrator, enabled: true } };
   const latency = opts.latency ?? 40;
 

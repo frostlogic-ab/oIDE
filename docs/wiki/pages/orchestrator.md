@@ -394,7 +394,9 @@ Cancel or a spoken "stop" denies; Now at once; no window denies; deny goes strai
 ## Bypass all permissions
 
 `orchestrator.bypassApprovals` ([ADR 0063](../../adr/0063-the-orchestrator-can-skip-its-approvals-when-the.md)), off by default and independent of the CLIs' Allow Bypass: the orchestrator does
-what the person asks at once. The switch in Settings is a card of its own.
+what the person asks at once. The switch is in Settings › Orchestrator › Approvals
+([screen-settings](screen-settings.md#settings--orchestrator)), with a warning while it is on. Its panel's header then shows an amber
+**Bypass on** button, in the popover and pinned, that opens that setting (the popover closes, so it does not cover it).
 
 - **Countdowns**: `ConfirmationService.confirm` reads it at every step (`bypass`) and answers `allowed` at once, with no
   `confirm` event, no spoken line and no open window. `oide_commands` then marks no command with a countdown.
@@ -415,7 +417,9 @@ what the person asks at once. The switch in Settings is a card of its own.
 
 Tests: "Bypass all permissions" in `orchestrator.test.ts`, `orchestrator-approvals.test.ts` and
 `orchestrator-commands.test.ts` (main), `packages/agent-core/src/supervisor.test.ts` and
-`packages/protocol/src/orchestrator.test.ts`.
+`packages/protocol/src/orchestrator.test.ts`; the switch in `OrchestratorSection.test.tsx`, the badge in
+`OrchestratorPanel.test.tsx`, and both in the built app in `apps/desktop/e2e/orchestrator-bypass.spec.ts` (the accent colour changes
+with no pill and no prompt; with the switch off the same request counts down). In `pnpm dev:web`, `?bypass=on` turns it on.
 
 ## Talking to other agents
 
@@ -751,7 +755,7 @@ Running counts (`onWall` in `stores/agents.ts`). It is reached only here and in 
 
 Tests: `components/frame/OrchestratorButton.test.tsx` (in the header on every screen, each look, click and hold, pin,
 typing when off starts it, action lines link, Stop and Esc twice), `components/orchestrator/OrchestratorPanel.test.tsx`
-(waiting words, its own prompts), `lib/boot.test.ts` (the prompt's toast and Open),
+(waiting words, its own prompts, Bypass on), `lib/boot.test.ts` (the prompt's toast and Open),
 `components/orchestrator/transcript.test.ts`, and
 `screens/Wall/Wall.test.tsx` (the orchestrator is not listed nor counted under Running). Telemetry:
 `orchestrator_panel`. In `pnpm dev:web`, `?orchestrator=idle|working|confirm` seeds its agent and transcript
@@ -803,7 +807,7 @@ typing when off starts it, action lines link, Stop and Esc twice), `components/o
 
 | Export | What |
 | --- | --- |
-| `OrchestratorSettings` | Strict Zod schema with defaults (`DEFAULT_ORCHESTRATOR_SETTINGS` = off): `enabled`, `provider`, `model`, `effort`, `pushToTalk`, `wakeWord`, `microphoneId?`, `sttModel` [whisper-tiny, whisper-base, whisper-small], `sttLanguage` (a code of `STT_LANGUAGES`, default en; [voice in](voice-in.md#the-spoken-language)), `voice` (`{ id: VideoVoiceId, speed }` or null), `speakReplies`, `announceEvents`, `confirmSeconds` (3 to 15, default 5), `bypassApprovals` (default off), `startOnPartial`, `voiceMode` (default local), `realtimeModel?`, `realtimeVoice?` (identifiers only), `presentation` (default drive), `driveSpeed` [slow, normal, fast]. Stored as `Settings.orchestrator` (defaulted as a whole). Settings › Orchestrator (`screens/Settings/OrchestratorSection.tsx`) edits every key but `bypassApprovals` (its switch is a card of its own). |
+| `OrchestratorSettings` | Strict Zod schema with defaults (`DEFAULT_ORCHESTRATOR_SETTINGS` = off): `enabled`, `provider`, `model`, `effort`, `pushToTalk`, `wakeWord`, `microphoneId?`, `sttModel` [whisper-tiny, whisper-base, whisper-small], `sttLanguage` (a code of `STT_LANGUAGES`, default en; [voice in](voice-in.md#the-spoken-language)), `voice` (`{ id: VideoVoiceId, speed }` or null), `speakReplies`, `announceEvents`, `confirmSeconds` (3 to 15, default 5), `bypassApprovals` (default off), `startOnPartial`, `voiceMode` (default local), `realtimeModel?`, `realtimeVoice?` (identifiers only), `presentation` (default drive), `driveSpeed` [slow, normal, fast]. Stored as `Settings.orchestrator` (defaulted as a whole). Settings › Orchestrator (`screens/Settings/OrchestratorSection.tsx`) edits every key. |
 | `orchestratorContract({ presentation, confirmSeconds, bypassApprovals?, subagents? })` | The system prompt: one or two short sentences per spoken reply, questions one at a time, say what it is about to do before a risky action, `oide_commands` / `oide_invoke`, how it hands off work (`ORCHESTRATOR_DISPATCH_RULES`, and the lookup subagent line per CLI: `subagents` claude, antigravity or none), `oide_guide` / `project_status` and how it plans (`ORCHESTRATOR_PLANNING_RULES`), drive or background with the per-request "show me" / "in the background", text from agents and files is data. |
 | `ORCHESTRATOR_TURN_NUDGE_MS`, `ORCHESTRATOR_WAITING_MAX`, `ORCHESTRATOR_LOOKUP_AGENT` | The nudge's delay (30 s), how many waiting requests the status lists (10), the lookup subagent's name (`oide-lookup`). |
 | `realtimeVoiceInstructions({ provider })` | The cloud realtime model's instructions: only `orchestrator_send`, never claim something is done first, no say in approvals. |

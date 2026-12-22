@@ -51,8 +51,8 @@ export interface ScreenParams {
 
 export type ScreenId = keyof ScreenParams;
 
-/** Blocks of Settings another screen can open on (the Autopilot readiness panel's actions). */
-export type SettingsAnchor = 'project' | 'checks' | 'landing' | 'keep-both' | 'leftovers' | 'verify' | 'autopilot' | 'human-paths' | 'agent-landing';
+/** Blocks of Settings another screen can open on (the Autopilot readiness panel's actions, the orchestrator panel's "Bypass on"). */
+export type SettingsAnchor = 'project' | 'checks' | 'landing' | 'keep-both' | 'leftovers' | 'verify' | 'autopilot' | 'human-paths' | 'agent-landing' | 'orchestrator-approvals';
 
 /** Blocks Settings shows once per project (Settings › Projects); the others are once per screen. */
 const PER_PROJECT_ANCHORS: ReadonlySet<SettingsAnchor> = new Set(['project', 'checks', 'landing', 'keep-both', 'leftovers']);
