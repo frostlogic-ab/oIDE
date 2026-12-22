@@ -120,6 +120,14 @@ or panel message that waits for that restart gets its outcome, and fails ("host 
 extension is disabled, restarted or disposed during the backoff instead of hanging (2026-11-29).
 `host-process.ts` only has `node:` and type-only imports so Node can run it directly.
 
+**Asking the person** (`ctx.ui`, API 1.1.0, 2026-12-22). `ctx.ui.confirm` goes over the channel as `ui.confirm` to
+`ExtensionDialogs` (`main/services/extension-dialogs.ts`), which checks the field limits, adds the extension's name and
+calls `confirmNative`. One dialog per extension: the next question waits for the last. While any is open or waiting, the
+clocks of that extension's commands (`CallClock`, 15 s) stand still, also for a command started meanwhile; the activation
+timeout does not. Each run of the host code has its own `AbortController`: when it stops or crashes, waiting questions are
+never shown and the answer of an open one is dropped (the dialog itself stays until the person closes it).
+`ctx.ui.openExternal` opens https pages in the system browser. Rules: [security](security.md).
+
 ## Status (`ctx.status`)
 
 Host code says what it is doing with `ctx.status.set({ projectId?, state, text, detail?, progress?, actions? })`

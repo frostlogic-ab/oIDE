@@ -179,6 +179,8 @@ describe('createHostServices', () => {
       openPanel: () => undefined,
       postPanelMessage: () => undefined,
       readArtifact: (id) => ({ id, title: '', kind: 'doc', content: '', ...(id === 'global' ? {} : { projectId: id }) }),
+      confirm: () => false,
+      openExternal: () => undefined,
       setStatus: () => undefined,
       clearStatus: () => undefined,
       log: () => undefined,
