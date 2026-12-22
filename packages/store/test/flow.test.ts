@@ -21,7 +21,7 @@ describe('migration 6: flow_events', () => {
     const d = openDatabase(file);
     expect(d.version).toBeGreaterThanOrEqual(6);
     const cols = (d.db.prepare('PRAGMA table_info(flow_events)').all() as Array<{ name: string }>).map((c) => c.name);
-    expect(cols).toEqual(['id', 'agent_id', 'project_id', 'kind', 'at', 'value', 'board_id', 'card_id', 'oide_version', 'checks_list', 'landing', 'gate_batch']);
+    expect(cols).toEqual(['id', 'agent_id', 'project_id', 'kind', 'at', 'value', 'board_id', 'card_id', 'oide_version', 'checks_list', 'landing', 'gate_batch', 'dispatch']);
     const fk = d.db.prepare('PRAGMA foreign_key_list(flow_events)').all() as Array<{ table: string; on_delete: string }>;
     expect(fk).toEqual([expect.objectContaining({ table: 'agents', on_delete: 'CASCADE' })]);
     expect((d.db.prepare('SELECT COUNT(*) AS n FROM flow_events').get() as { n: number }).n).toBe(0);
@@ -42,7 +42,8 @@ describe('migration 6: flow_events', () => {
     // Migration 10: the oIDE version and the short checks-list hash of a gate end (versions and hashes only).
     // Migration 12: `landing`, JSON of known states and hold reasons with milliseconds (`FlowLanding`).
     // Migration 14: `gate_batch`, JSON of a gate batch's size, check runs and outcome (`FlowGateBatch`).
-    expect(cols).toEqual(['id:INTEGER', 'agent_id:TEXT', 'project_id:TEXT', 'kind:TEXT', 'at:INTEGER', 'value:INTEGER', 'board_id:TEXT', 'card_id:TEXT', 'oide_version:TEXT', 'checks_list:TEXT', 'landing:TEXT', 'gate_batch:TEXT']);
+    // Migration 19: `dispatch`, JSON of known wait reasons with milliseconds (`FlowDispatch`).
+    expect(cols).toEqual(['id:INTEGER', 'agent_id:TEXT', 'project_id:TEXT', 'kind:TEXT', 'at:INTEGER', 'value:INTEGER', 'board_id:TEXT', 'card_id:TEXT', 'oide_version:TEXT', 'checks_list:TEXT', 'landing:TEXT', 'gate_batch:TEXT', 'dispatch:TEXT']);
   });
 });
 
@@ -83,7 +84,7 @@ describe('migration 16: slot_wait, review_done and asked', () => {
     old.close();
     const d = openDatabase(file);
     expect(d.version).toBeGreaterThanOrEqual(16);
-    expect(d.db.prepare('SELECT * FROM flow_events ORDER BY id').all()).toEqual(before);
+    expect(d.db.prepare('SELECT * FROM flow_events ORDER BY id').all()).toEqual(before.map((r) => ({ ...r, dispatch: null })));
     for (const kind of ['slot_wait', 'review_done', 'asked']) d.db.prepare("INSERT INTO flow_events (agent_id, project_id, kind, at, value) VALUES ('a1', 'p1', ?, 7, 90000)").run(kind);
     expect(() => d.db.prepare("INSERT INTO flow_events (agent_id, project_id, kind, at) VALUES ('a1', 'p1', 'title', 8)").run()).toThrow(/CHECK/);
     const idx = (d.db.prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'flow_events' ORDER BY name").all() as Array<{ name: string }>).map((r) => r.name);
@@ -125,7 +126,7 @@ describe('migration 18: sent_back', () => {
     try {
       const d = s.database.db;
       expect(s.database.version).toBeGreaterThanOrEqual(18);
-      expect(d.prepare('SELECT * FROM flow_events ORDER BY id').all()).toEqual(before);
+      expect(d.prepare('SELECT * FROM flow_events ORDER BY id').all()).toEqual(before.map((r) => ({ ...r, dispatch: null })));
       expect(s.flow.add({ agentId: 'a1', projectId: 'p1', kind: 'sent_back', at: 8, value: 1 })).toBe(true);
       expect(s.flow.forAgent('a1').map((e) => [e.kind, e.value ?? null])).toEqual([
         ['card_started', null],
@@ -140,6 +141,35 @@ describe('migration 18: sent_back', () => {
       expect(idx).toEqual(['flow_events_agent', 'flow_events_at', 'flow_events_board']);
       const fk = d.prepare('PRAGMA foreign_key_list(flow_events)').all() as Array<{ table: string; on_delete: string }>;
       expect(fk).toEqual([expect.objectContaining({ table: 'agents', on_delete: 'CASCADE' })]);
+    } finally {
+      s.close();
+    }
+  });
+});
+
+describe('migration 19: flow_events.dispatch', () => {
+  it('adds the column to a database at version 18, keeping its rows, ids and indexes; a new approval keeps its waits', () => {
+    const file = join(tempDir(), 'oide.db');
+    const old = openDatabase(file, { migrations: MIGRATIONS.filter((m) => m.version <= 18) });
+    old.db.prepare("INSERT INTO projects (id, path, path_key, name, created_at, last_opened_at) VALUES ('p1', '/code/x', '/code/x', 'x', 1, 1)").run();
+    old.db.prepare("INSERT INTO agents (id, project_id, title, spec, status, created_at, updated_at) VALUES ('a1', 'p1', 't', '{}', 'running', 1, 1)").run();
+    const insert = old.db.prepare('INSERT INTO flow_events (id, agent_id, project_id, kind, at, value, board_id, card_id, landing) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)');
+    insert.run(3, 'a1', 'p1', 'card_approved', 1, null, 'b1', 'c1', null);
+    insert.run(4, 'a1', 'p1', 'started', 2, null, null, null, null);
+    insert.run(9, 'a1', 'p1', 'merged', 4, 900, null, null, '{"ms":{},"holds":{},"checkRuns":0}');
+    const before = old.db.prepare('SELECT * FROM flow_events ORDER BY id').all();
+    old.close();
+    const s = openStore(file);
+    try {
+      const d = s.database.db;
+      expect(s.database.version).toBeGreaterThanOrEqual(19);
+      expect(d.prepare('SELECT * FROM flow_events ORDER BY id').all()).toEqual(before.map((r) => ({ ...r, dispatch: null })));
+      expect(s.flow.forAgent('a1')[0]).toEqual({ agentId: 'a1', projectId: 'p1', kind: 'card_approved', at: 1, boardId: 'b1', cardId: 'c1' });
+      const dispatch = { ms: { blocked: 60_000, closed: 5000 } };
+      expect(s.flow.add({ agentId: 'a1', projectId: 'p1', kind: 'card_approved', at: 10, boardId: 'b1', cardId: 'c2', dispatch }, { once: true })).toBe(true);
+      expect(s.flow.forAgent('a1').at(-1)).toMatchObject({ kind: 'card_approved', cardId: 'c2', dispatch });
+      const idx = (d.prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'flow_events' ORDER BY name").all() as Array<{ name: string }>).map((r) => r.name);
+      expect(idx).toEqual(['flow_events_agent', 'flow_events_at', 'flow_events_board']);
     } finally {
       s.close();
     }
@@ -206,6 +236,17 @@ describe('FlowRepo', () => {
       s.database.db.prepare('UPDATE flow_events SET landing = ?').run(bad);
       expect(s.flow.forAgent('a1')).toEqual([{ agentId: 'a1', projectId: p.id, kind: 'merged', at: 40 }]);
     }
+  });
+
+  it('waits this build cannot read are left out; the approval still counts', () => {
+    const { s, p } = setup();
+    s.flow.add({ agentId: 'a1', projectId: p.id, kind: 'card_approved', at: 40, boardId: 'b1', cardId: 'c1' });
+    for (const bad of ['{"ms":{"teleporting":5}}', '{"ms":{"paused":-1}}', 'not json']) {
+      s.database.db.prepare('UPDATE flow_events SET dispatch = ?').run(bad);
+      expect(s.flow.forAgent('a1')).toEqual([{ agentId: 'a1', projectId: p.id, kind: 'card_approved', at: 40, boardId: 'b1', cardId: 'c1' }]);
+    }
+    // Known reasons only: never a name or a path.
+    expect(() => s.flow.add({ agentId: 'a1', projectId: p.id, kind: 'card_approved', at: 41, dispatch: { ms: { '/repo': 1 } } as never })).toThrow();
   });
 
   it('rejects values that are not small whole numbers', () => {
