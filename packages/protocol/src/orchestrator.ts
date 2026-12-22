@@ -408,6 +408,10 @@ export const ORCHESTRATOR_AGENT_LIMITS = {
   message: 2_000,
   /** `agent_read`: characters of all messages together. */
   total: 12_000,
+  /** `agent_read` and `agents_list`: how many running commands of a `waiting-on-job` agent, at most. */
+  commands: 5,
+  /** Characters of one such command's label (an agent wrote it). */
+  commandLabel: 120,
 } as const;
 
 /** The permission modes the orchestrator may start an artifact agent in: never Bypass (an agent started by an agent). */

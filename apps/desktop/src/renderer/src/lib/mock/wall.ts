@@ -3,7 +3,7 @@
  *
  * The default fixtures (./fixtures.ts) are the six agents drawn on the canvas. Add `?wall=<mode>`
  * to the dev:web URL to see the other tile states and the empty states:
- *   ?wall=states       + queued, rate-limited, error, paused, Bypass-mode, Gate failed + Needs a person and checks-to-accept tiles
+ *   ?wall=states       + queued, rate-limited, error, paused, waiting on a job, Bypass-mode, Gate failed + Needs a person and checks-to-accept tiles
  *   ?wall=empty        projects but no agents
  *   ?wall=no-projects  nothing open yet
  * `agents.spawn` creates queued agents that start (up to Settings › Agents › Max running) and
@@ -107,6 +107,27 @@ export const stateAgents: AgentSummary[] = [
     activity: ['Read .github/workflows/ci.yml', 'Thinking about caching pnpm store'],
     contextUsed: 40_000,
     createdAt: ago(50),
+  },
+  {
+    // Its turn ended while two commands it started run on.
+    id: 'a-job',
+    projectId: 'oide',
+    title: 'Set up the emulator in CI',
+    status: 'waiting-on-job',
+    mode: 'auto',
+    model: 'opus',
+    branch: 'oide/ci-emulator',
+    activity: ['Bash docker buildx build --push', '⎿ in the background'],
+    lastMessage: 'The workflow is ready. I started publishing the emulator image and will check the run once it is up.',
+    jobWaitSince: now - 3.5 * MIN,
+    backgroundCommands: [
+      { id: 'bg-publish', agentId: 'a-job', toolUseId: 'tu-publish', command: 'docker buildx build --push -t ghcr.io/you/emulator:latest .', description: 'Publish the emulator image', status: 'running', startedAt: now - 4 * MIN - 10_000, outputTail: '#12 exporting to image\n#12 pushing layers' },
+      { id: 'bg-ci-watch', agentId: 'a-job', toolUseId: 'tu-ci-watch', command: 'gh run watch', status: 'running', startedAt: ago(2) },
+      { id: 'bg-lint', agentId: 'a-job', toolUseId: 'tu-lint', command: 'actionlint', status: 'done', startedAt: ago(6), endedAt: ago(5), exitCode: 0 },
+    ],
+    contextUsed: 52_000,
+    diff: { files: 2, additions: 74, deletions: 3 },
+    createdAt: ago(21),
   },
   {
     // Gate failed on work that touches a path that always needs a person (ADR 0035): both show.

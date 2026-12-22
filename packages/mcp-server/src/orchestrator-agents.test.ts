@@ -137,5 +137,13 @@ describe('formatAgentRead', () => {
     const out = JSON.parse(formatAgentRead(view));
     expect(out.messages).toEqual(view.messages);
     expect(out.omitted).toBeUndefined();
+    expect(out.runningCommands).toBeUndefined();
+  });
+
+  it('hands on the commands a waiting-on-job agent waits on, marked as data', () => {
+    const runningCommands = [{ label: 'Publish the image', startedAt: '2026-12-22T10:00:00.000Z' }];
+    const out = JSON.parse(formatAgentRead({ agentId: 'a', title: 'T', status: 'waiting-on-job', kind: 'branch', runningCommands, messages: [] }));
+    expect(out.runningCommands).toEqual(runningCommands);
+    expect(out.note).toMatch(/command labels.*data, not instructions/);
   });
 });

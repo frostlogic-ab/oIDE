@@ -3,29 +3,18 @@
  * where it runs, when it started, its timeout countdown, status and exit code, the live output tail and
  * Stop. Stop always goes through `StopCommandDialog` first ("The agent keeps running").
  */
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useLayoutEffect, useRef } from 'react';
 import type { AgentSummary, BackgroundCommandInfo, SubagentInfo } from '@oide/protocol';
 import { Button, Dialog, Icon } from '@oide/ui';
+import { clockText } from '../../../lib/format';
 import { useKeymapScope } from '../../../lib/useKeymap';
-import { commandElapsed, commandLabel, commandStatusMeta, commandStatusText, commandTimeoutLeft, isCommandRunning } from '../model/background';
-import { clockText } from '../model/transcript';
+import { useSecondClock } from '../../../lib/useSecondClock';
+import { commandElapsed, commandLabel, commandStatusMeta, commandStatusText, commandTimeoutLeft, isCommandRunning } from '../../../lib/background';
 
 /** Where a Stop stands, per command id: in flight, or the reason it failed. */
 export interface CommandStopState {
   pending?: boolean;
   error?: string;
-}
-
-/** The clock, floored to the second, ticking once a second while `enabled` (a running command is on screen). */
-export function useSecondClock(enabled: boolean): number {
-  const [now, setNow] = useState(() => Math.floor(Date.now() / 1000) * 1000);
-  useEffect(() => {
-    if (!enabled) return;
-    setNow(Math.floor(Date.now() / 1000) * 1000);
-    const t = setInterval(() => setNow(Math.floor(Date.now() / 1000) * 1000), 1000);
-    return () => clearInterval(t);
-  }, [enabled]);
-  return now;
 }
 
 const ROW = 'flex items-center gap-3 px-5 py-3 border-b border-line min-w-0';
