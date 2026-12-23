@@ -37,4 +37,4 @@ Each run is a full agent run on the person's plan and takes a Max running slot (
 - `schedules.setEnabled`: switch one on (next time counts from now) or off; countdown.
 - `schedules.runNow`: start its agent now, through the same checks; the next time does not move.
 - `schedules.delete`: remove one; countdown.
-- `ui_open` on Settings › Agents shows the person their schedules; `agents_list` finds a run's agent.
+- `ui_open` on Settings › Agents shows the person their schedules; `agents_list` (with `all: true`) finds a run's agent.
