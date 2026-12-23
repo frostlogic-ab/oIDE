@@ -20,7 +20,7 @@ const ORCH = 'orch-1';
 const invoke = vi.fn(async (command: string, _input?: unknown): Promise<unknown> => {
   if (command === 'orchestrator.send' || command === 'orchestrator.interrupt' || command === 'voiceOut.played') return { ok: true };
   if (command === 'orchestrator.status') return status('starting');
-  if (command === 'agents.events') return [];
+  if (command === 'orchestrator.thread') return { events: [] };
   throw new Error(`[not_implemented] ${command}`);
 });
 /** What main pushes, by event name (the voice hosts listen). */
