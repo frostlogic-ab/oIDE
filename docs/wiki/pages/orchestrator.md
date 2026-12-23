@@ -331,7 +331,8 @@ node tools/orchestrator-context/report.mjs --db "<userData>/oide.db" [--agent <i
 - **Who started a turn:** the messages no call had read yet. Any words from the person make it theirs, else a notice makes
   it a notice turn; `other` is oIDE's hello or the CLI's own turn (a background task's report).
 - **A full cache rewrite** is a call that read less than half of the context before it from the cache and wrote more than
-  half of its own: the cache had gone cold. The first call and the one after a compaction do not count.
+  half of its own: the cache had gone cold. The first call and the one after a compaction or a renewal do not count.
+- **Sessions renewed** counts the times oIDE gave it [a new session](#renewing-the-session-mainservicesorchestrator-contextts).
 - Of the orchestrator's events older than 30 days only the bookkeeping is removed, `usage` among it
   ([storage](storage.md)). So the start is then not the first call, and messages and turns go back further than calls
   and tokens; the script says so.
@@ -430,6 +431,48 @@ again.
 
 Tests: `context-report.test.ts` in agent-core, `tools/orchestrator-context/test/report.test.ts` (none of the text in the
 output, on a database the test makes).
+
+## Before and after: two days in one thread
+
+What the parts do together: fewer notices ([what it hears](#what-the-orchestrator-hears-mainservicesorchestrator-heardts)), short and cut answers, topics and a
+renewed session. The numbers are the script's above. **No real session with all the parts exists yet** (2026-12-23): the only one on the
+measured computer began before them, was never renewed, and stood at 304,082 tokens later the same day (real). When one of
+at least a day exists, run the script on it and add its column.
+
+| Measure | Baseline: **real** session, before | Without the parts: **replayed** | With the parts: **replayed** |
+| --- | --- | --- | --- |
+| Context at its peak | 284,624 | 256,717 | 100,210 |
+| Context at the start | 42,345 | 30,701 | 30,701 |
+| Tokens read from the cache | 76,148,530 | 64,686,881 | 16,871,269 |
+| Tokens written to the cache | 594,293 | 256,717 | 319,531 |
+| Model calls | 446 | 430 | 274 |
+| Requests from the person | 79 | 80 | 80 |
+| Turns started by notices | 258 | 240 | 36 |
+| Tokens of notices (estimate) | 98,697 | 93,684 | 13,691 |
+| Sessions renewed | 0 | 0 | 3 |
+| Full cache rewrites | 3 (310,207 tokens) | not replayed | not replayed |
+
+- **The replay** is `main/services/orchestrator-long-thread.test.ts`: the real services on the fake CLI and a fake clock, with
+  the baseline's shape. 80 requests on 6 subjects and 240 events, spread over the hours as measured, with one night of 9 hours;
+  13 events that need a person and 23 about work it handed off (31 of 330 measured); each tool's answers as long as the
+  measured ones. A token of growth is 2.06 characters, as measured on that session.
+- **Without the parts** is the same input with `announceScope: 'all'`, commands answered with `full: true`, no limit on an
+  answer (`orchestratorResultMax`), no topics and no renewal (`OrchestratorDeps.renewal`). Both replays start at today's
+  size, so the smaller [start](#what-it-starts-with) is not part of the difference.
+- **What a replay cannot say:** whether the model does well with the note, how much it looks up again, and what a cold cache
+  costs (the fake CLI's never goes cold).
+- **The thresholds stay as they are.** With the parts, `largeTokens` at 60,000 / 80,000 / 100,000 / 130,000 / 150,000 gave 6 / 4 /
+  3 / 2 / 1 renewals, a peak of 63,271 / 80,988 / 100,210 / 131,855 / 149,103 and 12.0 / 13.9 / 16.9 / 18.8 / 21.9 million
+  tokens read (all replayed). Lower reads less, but every renewal drops details, which the replay does not measure; 100,000 is far
+  below the 160,000 the test allows. With no renewal at all, the other parts alone peak at 221,728.
+- **What is large now:** `topic_set` (55,434 tokens, 48 calls), as each return to a topic answers its last lines. The replay
+  changes the subject in 48 of 80 requests, which is a lot.
+
+To make the table again: `OIDE_LONG_THREAD_DIR=<folder> pnpm vitest run
+apps/desktop/src/main/services/orchestrator-long-thread.test.ts` keeps both databases there, each with its report as `.md`.
+The test also checks that each message of the person arrives once and in order, that "Yes, do that." after the night comes with the
+question it answers, that all 13 important events are told, and that the thread has no gap. In the built app:
+`apps/desktop/e2e/orchestrator-long-thread.spec.ts` (two subjects with renewals between them, scrolled back to the first message).
 
 ## What it starts with
 
@@ -859,6 +902,11 @@ commit. Tick each line; note the CLI version (`claude --version`) and any line t
    With "Speak replies" on and a voice picked, it speaks each reply; talking over it stops it.
 8. Nothing in the orchestrator's transcript, the design agent's chat or the logs shows a credential, a token or a
    path outside the project and oIDE's own folders.
+9. A long thread: keep one orchestrator for at least a day of ordinary work, on several subjects, with a night in between.
+   It stays one thread: nothing about a new session, no greeting in the middle, and scrolling up reaches the first message. In
+   the morning, answer its last question with only "Yes, do that": it does what it had asked. Ask what you decided the day
+   before: it finds it. Then run `tools/orchestrator-context/report.mjs` and add the numbers to
+   [Before and after](#before-and-after-two-days-in-one-thread), marked real.
 
 ## Every command (`oide_commands` and `oide_invoke`)
 
@@ -1303,7 +1351,9 @@ timer stands still while the computer sleeps).
 - **Telemetry**: `orchestrator_session_renewed` (why, how full it was as a bucket, whether it worked).
 
 Tests: `orchestrator-context.test.ts` (the policy as a table, with a fake clock), "a session renewed by itself" in
-`orchestrator.test.ts` (fake CLI), `orchestrator-handover.test.ts` (due until sent), `transcript.test.ts` (one thread).
+`orchestrator.test.ts` (fake CLI), `orchestrator-handover.test.ts` (due until sent), `transcript.test.ts` (one thread), and
+[two days of it](#before-and-after-two-days-in-one-thread). Other limits can be given (`OrchestratorDeps.renewal`); in an
+unpackaged build `OIDE_E2E_RENEW_AT=<tokens>` renews after every turn above that size.
 
 ## The top bar button
 

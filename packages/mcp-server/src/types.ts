@@ -680,6 +680,8 @@ export interface OideMcpServerOptions {
   orchestratorTopics?: OrchestratorTopicsBackend;
   /** The orchestrator (ADR 0059): `ui_open`, offered only to the orchestrator agent. */
   orchestrator?: OrchestratorBackend;
+  /** Longest tool answer to the orchestrator, in characters (tests: `Infinity` cuts nothing). Default `ORCHESTRATOR_RESULT_MAX`. */
+  orchestratorResultMax?: number;
   onArtifactUse?: (use: ArtifactUse) => void;
   /** Optional: deny a prompt nobody answered after this long. Default: wait for the user. */
   permissionTimeoutMs?: number;

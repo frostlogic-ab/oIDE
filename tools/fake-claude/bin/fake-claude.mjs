@@ -59,6 +59,10 @@
 //   'Shorter intro'; ADR 0052)
 //   video-export-fail (the same agent with no network: video_export_finish { ok: false, reason }; picked by
 //   `[fake-scenario:video-export-fail]` in its brief, then kept for the session)
+//   script (what --fake-script <file> says, a JSON { turns: [{ ends | has, calls?: [{ tool, input?, answer? }], say? }], otherwise? }:
+//   the first turn whose `ends` the message ends with, or whose `has` is in it, makes its calls, then replies `say`; `answer`: the CLI answers that call
+//   itself with this many characters. Any other message gets `otherwise`, else "Done."; apps/desktop's
+//   orchestrator-long-thread.test.ts)
 // A user message containing `[fake-scenario:<name>]` runs that scenario for its turn (overrides the list).
 // Image content blocks (`{type:'image',source:{type:'base64',media_type,data}}`) are accepted as the real CLI
 // does (2.1.325); `basic` names them in its reply ("[1 image: image/png, 178 bytes]"). A malformed image
@@ -68,6 +72,10 @@
 // --fake-mcp-timeout <ms>: give up on an HTTP MCP call after that long, as the real CLI does after its request limit
 // (recorded with record.mjs --unanswered: the connection closes, the tool_result says "The operation timed out.").
 // --fake-interrupt-drops: an interrupt closes the connections of the HTTP MCP calls still open, before it is answered.
+// --fake-context <tokens>[:<characters per token>] (or FAKE_CLAUDE_CONTEXT): report a context that starts at <tokens> and
+// grows with everything the lead thread took in since this process started (messages, tool inputs and answers, its own
+// replies; 4 characters per token by default), all but the growth read from the cache. /compact starts it over. Without
+// it every turn reports the same fixed numbers. A resumed session starts at <tokens> again: nothing is kept on disk.
 // Flags --fake-record <file>, --fake-exit-code <n>, --fake-no-control mirror the env vars below.
 // Env: FAKE_CLAUDE_RECORD=<file> (append argv, env KEY NAMES and stdin lines), FAKE_CLAUDE_DELAY_MS,
 //      FAKE_CLAUDE_EXIT_CODE (crash), FAKE_CLAUDE_NO_CONTROL=1 (ignore control requests),
@@ -216,6 +224,24 @@ let msgNo = 0;
 let current = null;
 let totalCost = 0;
 
+/** --fake-context: the tokens it starts with and the characters per token; `chars` came in since, `read` is what the last call read. */
+const growing = (() => {
+  const [start, perToken = 4] = String(flags['--fake-context'] ?? process.env.FAKE_CLAUDE_CONTEXT ?? '').split(':').map(Number);
+  return start > 0 && perToken > 0 ? { start, perToken, chars: 0, read: 0, last: undefined } : undefined;
+})();
+/** Ids are unique over an agent's sessions, as the real CLI's are; plain counters unless a growing context is asked for. */
+const idPart = growing ? `${randomUUID().slice(0, 8)}_` : '';
+const tookIn = (text) => {
+  if (growing) growing.chars += String(text ?? '').length;
+};
+/** One call of the lead thread: it reads everything that came in before it. */
+function growingUsage() {
+  const context = growing.start + Math.round(growing.chars / growing.perToken);
+  growing.last = { input_tokens: 0, cache_creation_input_tokens: context - growing.read, cache_read_input_tokens: growing.read, output_tokens: 20, service_tier: 'standard' };
+  growing.read = context;
+  return growing.last;
+}
+
 function usage(i = 0) {
   return { input_tokens: 3, cache_creation_input_tokens: 400 + 100 * i, cache_read_input_tokens: 12_000 + 1000 * turnNo, output_tokens: 20 + i, service_tier: 'standard' };
 }
@@ -250,16 +276,18 @@ function initEvent() {
 }
 
 function messageId() {
-  return `msg_fake_${String(++msgNo).padStart(4, '0')}`;
+  return `msg_fake_${idPart}${String(++msgNo).padStart(4, '0')}`;
 }
 
 async function assistant(content, { ptu = null, usageIdx = 0, id = messageId(), streamText } = {}) {
+  const used = growing && !ptu ? growingUsage() : usage(usageIdx);
+  if (!ptu) for (const c of content) tookIn(c.type === 'tool_use' ? JSON.stringify(c.input) : c.text);
   if (partials && streamText) {
     for (const chunk of streamText.match(/.{1,12}/gs) ?? []) {
       await emit({ type: 'stream_event', event: { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: chunk } }, session_id: sessionId, parent_tool_use_id: ptu, uuid: uuid(), api_message_id: id });
     }
   }
-  await emit({ type: 'assistant', message: { model, id, type: 'message', role: 'assistant', content, stop_reason: null, usage: usage(usageIdx) }, parent_tool_use_id: ptu, session_id: sessionId, uuid: uuid() });
+  await emit({ type: 'assistant', message: { model, id, type: 'message', role: 'assistant', content, stop_reason: null, usage: used }, parent_tool_use_id: ptu, session_id: sessionId, uuid: uuid() });
   return id;
 }
 
@@ -269,6 +297,7 @@ async function thinking(ptu = null) {
 }
 
 async function toolResult(toolUseId, content, { ptu = null, isError = false, decision = 'accept', meta } = {}) {
+  if (!ptu) tookIn(typeof content === 'string' ? content : JSON.stringify(content));
   await emit({
     type: 'user',
     message: { role: 'user', content: [{ tool_use_id: toolUseId, type: 'tool_result', content, ...(isError ? { is_error: true } : {}) }] },
@@ -282,7 +311,7 @@ async function toolResult(toolUseId, content, { ptu = null, isError = false, dec
 
 async function result(text, { isError = false, subtype = 'success', apiErrorStatus = null, extra = {} } = {}) {
   totalCost += 0.001;
-  const u = usage();
+  const u = growing?.last ?? usage();
   await emit(
     {
       type: 'result',
@@ -486,7 +515,7 @@ async function askPromptTool(toolName, input, toolUseId, denyMeta) {
 }
 
 let toolNo = 0;
-const toolId = () => `toolu_fake_${String(++toolNo).padStart(4, '0')}`;
+const toolId = () => `toolu_fake_${idPart}${String(++toolNo).padStart(4, '0')}`;
 
 /** Emit a tool_use, ask for permission, emulate the tool, emit the tool_result. Returns {ok, text}. */
 async function useTool(name, input, { ptu = null, run } = {}) {
@@ -914,6 +943,16 @@ const SCENARIOS = {
     const text = 'I looked at the change.';
     await assistant([{ type: 'text', text }]);
     await result(text);
+  },
+
+  /** What --fake-script says for this message (see the top of this file). */
+  async script(userText) {
+    const { turns = [], otherwise = 'Done.' } = safeJson(readFileSync(String(flags['--fake-script']), 'utf8')) ?? {};
+    const turn = turns.find((t) => (t.ends !== undefined ? userText.endsWith(t.ends) : userText.includes(t.has)));
+    for (const c of turn?.calls ?? []) await useTool(c.tool, c.input ?? {}, c.answer === undefined ? {} : { run: () => 'answer '.repeat(Math.ceil(c.answer / 7)).slice(0, c.answer) });
+    const say = turn ? (turn.say ?? 'Done.') : otherwise;
+    await assistant([{ type: 'text', text: say }]);
+    await result(say);
   },
 
   async basic(userText) {
@@ -1616,6 +1655,7 @@ function replayStop(taskId) {
 async function slashCommand(cmd) {
   const name = cmd.slice(1).split(/\s+/)[0];
   if (name === 'compact') {
+    if (growing) Object.assign(growing, { chars: 0, read: 0 });
     await emit({ type: 'system', subtype: 'status', status: 'compacting', session_id: sessionId, uuid: uuid() });
     await emit({ type: 'system', subtype: 'status', status: null, compact_result: 'success', session_id: sessionId, uuid: uuid() });
     await emit({ type: 'system', subtype: 'compact_boundary', session_id: sessionId, uuid: uuid(), compact_metadata: { trigger: 'manual', pre_tokens: 58_310, post_tokens: 21_864 } });
@@ -1670,6 +1710,7 @@ async function runTurn(msg) {
   }
   current = { aborted: false, denials: [], text };
   turnNo++;
+  if (!text.trim().startsWith('/')) tookIn(text);
   try {
     await emit(initEvent());
     if (text.trim().startsWith('/')) await slashCommand(text.trim());

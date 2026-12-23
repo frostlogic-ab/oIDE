@@ -64,6 +64,35 @@ describe('fake-claude', () => {
     expect(results[1]).toMatchObject({ is_error: true, api_error_status: 400 });
   });
 
+  describe('a growing context (--fake-context)', () => {
+    type Usage = Record<'input_tokens' | 'cache_creation_input_tokens' | 'cache_read_input_tokens', number>;
+    const calls = (lines: Array<Record<string, unknown>>) => lines.filter((l) => l.type === 'assistant').map((l) => (l.message as { usage: Usage }).usage);
+    const context = (u: Usage) => u.input_tokens + u.cache_creation_input_tokens + u.cache_read_input_tokens;
+
+    it('grows with the messages, tool inputs, answers and replies of the session, and starts over after /compact', async () => {
+      const script = join(mkdtempSync(join(tmpdir(), 'fake-')), 'script.json');
+      writeFileSync(script, JSON.stringify({ turns: [{ ends: 'Read it.', calls: [{ tool: 'Read', input: { file_path: 'a' }, answer: 4_000 }], say: 'y'.repeat(400) }] }));
+      const args = [...BASE, '--fake-scenario', 'script', '--fake-script', script, '--permission-mode', 'bypassPermissions', '--fake-context', '30000'];
+      const first = `${'x'.repeat(792)}Read it.`;
+      const { lines } = await run(args, [user(first), user('x'.repeat(40)), user('/compact'), user('x'.repeat(80))]);
+      const used = calls(lines);
+      // Four characters are one token: the message; its input {"file_path":"a"} (17) and the answer; the reply and the next message; then only the last one.
+      expect(used.map(context)).toEqual([30_200, 31_204, 31_314, 30_020]);
+      // Only what is new is written to the cache.
+      expect(used.map((u) => u.cache_read_input_tokens)).toEqual([0, 30_200, 31_204, 0]);
+      expect(lines.filter((l) => l.type === 'result').map((l) => l.result)).toEqual(['y'.repeat(400), 'Done.', '', 'Done.']);
+      // Another process is another session; and characters per token can be given.
+      const again = await run([...args.slice(0, -1), '30000:2'], [user('x'.repeat(40))]);
+      expect(calls(again.lines).map(context)).toEqual([30_020]);
+    });
+
+    it('is off unless asked for: the same fixed numbers whatever came in', async () => {
+      const numbers = async (text: string) => calls((await run([...BASE, '--fake-scenario', 'basic'], [user(text), user(text)])).lines).map(context);
+      expect(await numbers('x'.repeat(40_000))).toEqual(await numbers('hi'));
+      expect(await numbers('hi')).toEqual([13_403, 13_403, 14_403, 14_403]);
+    });
+  });
+
   it('a [fake-scenario:<name>] marker in the message picks that turn’s scenario', async () => {
     const { lines } = await run([...BASE, '--fake-scenario', 'basic'], [user('[fake-scenario:rate-limit] go'), user('plain')]);
     const results = lines.filter((l) => l.type === 'result');

@@ -305,6 +305,10 @@ export function electronPlatform(ctx: MainContext, terminals: TerminalService): 
     forkStt: utilityProcessSttHelper(utilityProcess, join(import.meta.dirname, 'stt-worker.js')),
     // E2E only (unpackaged builds): a scripted transcript stands in for the speech model (voice/index.ts).
     ...(!app.isPackaged && process.env.OIDE_E2E_STT ? { scriptedStt: process.env.OIDE_E2E_STT } : {}),
+    // E2E only (unpackaged builds): the orchestrator's session is renewed after every turn above this many tokens.
+    ...(!app.isPackaged && Number(process.env.OIDE_E2E_RENEW_AT) > 0
+      ? { orchestratorRenewal: { largeTokens: Number(process.env.OIDE_E2E_RENEW_AT), hugeTokens: Number(process.env.OIDE_E2E_RENEW_AT), grownTokens: 1 } }
+      : {}),
     // Voice out: Kokoro speaks in its own long-lived utility process (voice/tts-engine.ts, ADR 0061).
     forkTts: utilityProcessTtsHelper(utilityProcess, join(import.meta.dirname, 'tts-worker.js')),
     builtinExtensionDirs: app.isPackaged ? [join(process.resourcesPath, 'extensions')] : [join(repoRoot, 'extensions')],

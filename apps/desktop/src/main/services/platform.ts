@@ -7,6 +7,7 @@ import type { SnapshotPage } from './artifact-thumbnails.js';
 import type { CapturePageFn } from './page-capture.js';
 import type { ExportRenderFn } from './artifact-export.js';
 import type { TerminalService } from './terminals.js';
+import type { RenewalLimits } from './orchestrator-context.js';
 
 /**
  * Everything the services layer needs from Electron, injected so the whole layer runs in plain
@@ -72,6 +73,11 @@ export interface Platform {
    * (e2e/orchestrator-design.spec.ts) on a machine that never downloads a model.
    */
   scriptedStt?: string;
+  /**
+   * E2E only (unpackaged builds, `OIDE_E2E_RENEW_AT`): when the orchestrator's session is renewed, so a short run gets
+   * one (e2e/orchestrator-long-thread.spec.ts). None = `RENEWAL` (orchestrator-context.ts).
+   */
+  orchestratorRenewal?: Partial<RenewalLimits>;
   /**
    * Starts the voice helper (a `utilityProcess` running `out/main/tts-worker.js`, ADR 0061): Kokoro loads once there
    * and speaks the orchestrator's lines, never in main. None = it loads in this process (plain-Node tests).

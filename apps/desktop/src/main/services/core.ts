@@ -1776,6 +1776,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     // Its session is renewed when its context is large or cold: the note goes first, and held notices go out after it.
     handover: orchestratorHandover,
     ready: () => heardLate.current?.orchestratorChanged(),
+    ...(platform.orchestratorRenewal ? { renewal: platform.orchestratorRenewal } : {}),
     // Whether a cloud realtime voice key is stored (Settings › Orchestrator); never the key.
     realtimeKeys: () => ({ 'openai-realtime': secrets.has(secretKeys.realtimeVoice('openai-realtime')), 'gemini-live': secrets.has(secretKeys.realtimeVoice('gemini-live')) }),
     drive,

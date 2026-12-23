@@ -2377,7 +2377,7 @@ export class OideMcpServer {
       if (req.params.name === 'permission_prompt' || req.params.name === RESULT_TOOL_DEF.name || !this.limitsResults(agent)) return out;
       // A call its CLI dropped (it was stopped) reaches nobody: nothing of it is kept.
       const dropped = () => this.closing || gone?.aborted === true || extra.signal.aborted;
-      return limitResult(out, (full) => (dropped() ? undefined : this.results.keep(agent.agentId, full)), { wanted: idsIn(req.params.arguments) });
+      return limitResult(out, (full) => (dropped() ? undefined : this.results.keep(agent.agentId, full)), { wanted: idsIn(req.params.arguments), ...(this.opts.orchestratorResultMax === undefined ? {} : { max: this.opts.orchestratorResultMax }) });
     };
   }
 

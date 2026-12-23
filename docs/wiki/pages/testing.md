@@ -312,6 +312,7 @@ Vitest's name filter is a substring of the path, with the same trap. The launch 
 (answers the first-open trust dialog; honoured only by unpackaged builds). `OIDE_E2E_STT=<text>` (unpackaged builds
 only) makes every utterance with speech transcribe to that text with no speech model, for a voice e2e that plays a
 WAV fixture through the microphone path ([orchestrator](orchestrator.md#end-to-end-create-a-design-for-this-brief)).
+`OIDE_E2E_RENEW_AT=<tokens>` (unpackaged builds only) renews the orchestrator's session after every turn above that size.
 `launchApp` also sets `OIDE_E2E_TIPS=off` (unpackaged builds only): main marks every one-time teaching
 tip seen before the window opens, so a tip never covers what a test looks for (a tip is a non-modal
 `role="dialog"` and would match a bare `getByRole('dialog')`). `tips.spec.ts` opts back in with
@@ -454,11 +455,15 @@ exercised end to end.
 - Choosing behaviour: `--fake-scenario a,b,c` (or `FAKE_CLAUDE_SCENARIO`), one scenario per user turn,
   the last repeats. In supervisor tests it is passed through Settings › Extra CLI flags, because the agent
   env is allow-listed.
+- **A growing context:** `--fake-context <tokens>[:<characters per token>]` (or `FAKE_CLAUDE_CONTEXT`) makes the reported
+  context start there and grow with everything the lead thread took in since the process started; `/compact` starts it over.
+  Off by default: every turn then reports the same fixed numbers.
 
 | Scenario | What it emits |
 | --- | --- |
 | `basic` | thinking, streamed text "Hello from fake-claude. You said: …", `rate_limit_event` (allowed), result. With `--resume <id>` the first reply is "Resumed session <id>." |
 | `tools` | TodoWrite, Read, Write + Edit of `fake-output.txt` in cwd (real file changes for diffs), Bash `npm test` (prompted) |
+| `script` | What `--fake-script <file>` says for the message: `{ turns: [{ ends or has, calls?: [{ tool, input?, answer? }], say? }], otherwise? }` ([two days in one thread](orchestrator.md#before-and-after-two-days-in-one-thread)) |
 | `permission` | Bash `npm test` through the prompt tool; reply depends on allow / deny |
 | `mcp-permission-call` | The tool and input of the real CLI's recorded prompt-tool call (`fixtures/real-mcp-permission-calls.jsonl`: Bash `mkdir deny-me-dir`) through the prompt tool; "Ran mkdir deny-me-dir: done" on allow |
 | `review` | Write `feature.txt`, Bash `npm test`, `mcp__oide__submit_for_review` over MCP |

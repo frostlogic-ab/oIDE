@@ -67,7 +67,7 @@ Artifacts storage: [artifacts](artifacts.md).
 ### Large answers to the orchestrator
 
 A tool answer stays in the orchestrator's conversation for good, so every answer **to the orchestrator** is at most
-`ORCHESTRATOR_RESULT_MAX` (12 000 characters, note included; `src/result-limit.ts`). `OideMcpServer.limited` wraps the
+`ORCHESTRATOR_RESULT_MAX` (12 000 characters, note included; `src/result-limit.ts`; the option `orchestratorResultMax` sets another limit, for tests). `OideMcpServer.limited` wraps the
 `CallToolRequestSchema` handler, so it holds for every oIDE tool, `oide_invoke` too. Every other agent gets its answers whole.
 Two answers are never cut: `permission_prompt` (the CLI runs the input it holds) and `result_read` (already within the limit).
 
