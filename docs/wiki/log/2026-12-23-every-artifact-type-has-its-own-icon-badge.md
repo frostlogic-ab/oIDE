@@ -8,6 +8,7 @@ now draws all five with the kit's `Badge`, keyed by `kindTabOf`: Design (`frame`
 No type uses a status colour, since the same card can show "Unsaved" in amber or a live agent in green. Pink and brown
 were board-only hues; they are now tokens (`pink`, `pink-line`, `brown`, `brown-line`) and `Badge` tones. Orange stays
 board-only. The type tabs, the details pane, the open view and the Wall's Artifacts panel keep their text. No telemetry
-change: nothing new to do or measure.
+change: nothing new to do or measure. The contrast test reads `tokens.css` itself (`?raw`, let through in `vitest.config.ts`).
 
-Pages: [design-system](../pages/design-system.md), [screen-artifacts](../pages/screen-artifacts.md).
+Pages: [design-system](../pages/design-system.md), [screen-artifacts](../pages/screen-artifacts.md),
+[testing](../pages/testing.md).

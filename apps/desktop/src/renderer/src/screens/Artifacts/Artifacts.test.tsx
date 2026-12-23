@@ -1,9 +1,8 @@
 // @vitest-environment jsdom
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react';
 import { AgentSummary, ArtifactMeta, ArtifactUse, Project, applyBoardOps, defaultBoard, serializeBoard, type ArtifactVersion, type DesignCardLink, type DesignPlanned, type OideBridge } from '@oide/protocol';
+import tokensCss from '@oide/ui/tokens.css?raw';
 import { ACCENT_OPTIONS, Icon, type IconName } from '@oide/ui';
 import { installFallbackBridge } from '../../lib/bridge';
 import { useAgents } from '../../stores/agents';
@@ -34,8 +33,6 @@ vi.mock('./WhiteboardEditor', () => ({
 }));
 const whiteboardPng = vi.hoisted(() => vi.fn(async (_json: string) => ({ kind: 'image' as const, mediaType: 'image/png' as const, dataBase64: 'iVBORw0KGgo=', name: 'whiteboard.png' })));
 vi.mock('./whiteboardPng', () => ({ whiteboardPng }));
-
-const tokensCss = readFileSync(join(__dirname, '../../../../../../../packages/ui/src/tokens.css'), 'utf8');
 
 const now = Date.now();
 const meta = (id: string, title: string, kind: ArtifactMeta['kind'], projectId: string | undefined, extra: Partial<ArtifactMeta> = {}) =>
