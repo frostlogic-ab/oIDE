@@ -41,7 +41,8 @@ anonymous usage analytics and crash reports, but only if you agree: the first la
 until you say yes, and Settings › Privacy turns them off again at any time. They never contain your
 code, prompts, file names or paths, project or branch names, or anything about your Claude account. See
 [Privacy and telemetry](guide/privacy.md). Local crash reports (also opt-in) stay on your computer. Extensions you install and MCP servers you add can reach the network: check their
-declared capabilities.
+declared capabilities. The built-in [SpannerCG](/guide/spannercg) extension uploads an index of a project's code only when you choose to publish
+that project to your team's Google Cloud.
 
 ## Why does each agent get its own worktree?
 
@@ -96,6 +97,7 @@ through your package manager.
 | Agent worktrees | `<app-data>/worktrees/` by default |
 | Team settings | Each project's `.oide/` folder |
 | Secrets for third-party services | Your OS keychain |
+| What extensions keep, such as the program that [SpannerCG](/guide/spannercg) installs | `<app-data>/extension-data/` |
 
 Events older than 30 days are compacted to summaries.
 

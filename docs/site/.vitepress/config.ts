@@ -80,6 +80,7 @@ export default defineConfig({
           items: [
             { text: 'Agents and permissions', link: '/guide/agents-and-permissions' },
             { text: 'Worktrees and review', link: '/guide/worktrees-and-review' },
+            { text: 'SpannerCG', link: '/guide/spannercg' },
             { text: 'Security model', link: '/guide/security-model' },
             { text: 'Privacy and telemetry', link: '/guide/privacy' },
           ],

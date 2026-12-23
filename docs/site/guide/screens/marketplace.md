@@ -24,6 +24,15 @@ some), and **Declared capabilities**.
 | read only | Pre-allowed for agents in projects where the extension is on |
 | asks first | Always shows a permission prompt on the agent's tile |
 
+## SpannerCG
+
+**spannercg**, built in and turned off, gives agents an index of your project's code. Tick a project under **Enabled for**: oIDE
+asks before it installs the program (about 230 MB), then indexes the project and keeps the index up to date, all in its own window.
+An optional database, Google's Spanner Omni in your Docker, is for **non-production and non-commercial use only**
+([licence](https://cloud.google.com/terms/spanner-omni-license-terms)).
+
+What it installs and where, local or Cloud, and how to remove it: [SpannerCG](/guide/spannercg).
+
 ## Install and update
 
 Installing shows a consent dialog with every tool, its risk label and the declared capabilities.
