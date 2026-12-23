@@ -1,7 +1,8 @@
 # Privacy and telemetry
 
 Your code, prompts, agent output and file paths stay on your computer. oIDE can send **anonymous
-usage analytics** and **crash and error reports**, and only if you agree.
+usage analytics** and **crash and error reports**, and only if you agree. If you turn on SpannerCG, you can also choose to
+[publish a project's code index](#spannercg) to your team's Google Cloud.
 
 ## Your choice
 
@@ -44,6 +45,28 @@ city. Nothing is saved on your computer to send later.
 
 Building oIDE yourself? `OIDE_UMAMI_HOST` and `OIDE_UMAMI_WEBSITE_ID` point it at your own Umami;
 an empty value builds it without telemetry.
+
+## SpannerCG
+
+The [SpannerCG](/guide/spannercg) extension is off until you turn it on. Then:
+
+| When | What leaves your computer |
+| --- | --- |
+| You accept the install | Your npm downloads the program from the npm registry (registry.npmjs.org, or the one your npm is set to). Nothing about your code is sent. |
+| Your project is indexed | Nothing. The index is a folder in your project. |
+| You accept Spanner Omni | Your Docker downloads it from Google (`us-docker.pkg.dev`). It runs on this computer, other computers cannot reach it, and your index stays in it. |
+| You connect to Cloud Spanner | A sign-in to Google through your own `gcloud`, and requests to your team's instance. Nothing about your code: connecting only reads. |
+| You choose **Publish to Cloud Spanner** for a project, and say yes | That project's code graph goes to your team's instance, where everyone who can read the instance sees it: file paths, sizes and checksums, the names and signatures of functions, classes and variables, doc comments, what calls or uses what with line numbers, and the id of the last commit. Changes you have not committed are included. The text of your files is not uploaded. Later changes follow by themselves until you choose **Remove spannercg index…**, or turn off the extension or `spannercg.autoSync`. |
+
+As with any download, the registry and Google see your IP address. oIDE never publishes a project by itself to a database outside this
+computer, and never reads your Google sign-in. If your own `spannercg` is connected to a database on `localhost`, oIDE takes it for one on this
+computer, also when that is a tunnel to another one.
+
+An agent that asks the index gets source code in the answer, and sends it to its model like any file it reads. If you use a
+`spannercg` that you installed yourself, it may look for a newer version on GitHub when an agent starts it; oIDE's own copy does not.
+
+oIDE's analytics, if you agreed to them, say only that a built-in extension was turned on or off, that an extension's item on a
+project's menu was used, and how such work ended: no names of projects, databases or files.
 
 ## The getoide.com website
 
