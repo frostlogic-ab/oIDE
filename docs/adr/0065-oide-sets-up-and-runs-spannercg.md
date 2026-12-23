@@ -188,3 +188,16 @@ overwrite the person's one machine-wide connection.
 - A new spannercg version means new recordings, because oIDE reads output that upstream does not promise to keep.
 - **Still unverified:** macOS, Podman, Linux outside a container, Cloud Spanner (`connect` past its credentials check),
   a computer without npm, large repos, and the two licence questions in 2.
+
+## Amendment (2026-12-23): `setup` for oIDE's own database, only where there is no connection
+Section 2 said that oIDE passes the connection by environment and never runs `setup`, because `setup` overwrites the
+person's one machine-wide connection. The card that built it asks for `setup`, and agents need it: their MCP server
+gets its environment from the manifest, which cannot hold a port that is chosen on each computer.
+
+- oIDE runs `spannercg setup --backend omni --endpoint localhost:<port>` only when the CLI has no connection, or when the
+  one it has is oIDE's own. It looks again right before `setup`. Any other connection stays as it is, also a broken one.
+- The port is 15010 when it is free, else any free port; still never 15000.
+- oIDE uses `docker create` and `docker start` with the arguments above, so that a first start and a later one are the same step.
+  The memory limit is 8 GB, as recorded.
+- "A project needs it" is read as: the extension is on somewhere. oIDE refuses a Docker that is set to another computer.
+- Removing it also deletes `config.json` while that still holds oIDE's connection.

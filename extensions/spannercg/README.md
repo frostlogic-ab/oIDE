@@ -69,9 +69,9 @@ credentials), which the MCP server reloads on its next tool call.
 
 - Platform team, provisioning the shared instance: `gcloud auth application-default login`, then
   `spannercg setup` (`--provision` creates or verifies a Spanner Enterprise instance).
-- Local Spanner Omni, no Google Cloud project: start the container from the upstream README, then
-  `spannercg setup --backend omni` (`--endpoint localhost:15001` for another port). Spanner Omni has its own licence,
-  for non-production and non-commercial use: read the
+- Local Spanner Omni, no Google Cloud project: **Use local Spanner Omni** in Settings › Extensions (below), or your own
+  container from the upstream README and then `spannercg setup --backend omni` (`--endpoint localhost:15001` for another
+  port). Spanner Omni has its own licence, for non-production and non-commercial use: read the
   [Spanner Omni License Terms](https://cloud.google.com/terms/spanner-omni-license-terms) and the
   [editions overview](https://docs.cloud.google.com/spanner-omni/editions-overview) first.
 
@@ -79,6 +79,38 @@ Without a terminal, `spannercg connect` with no arguments does nothing and still
 
 `spannercg connect` and `spannercg setup` end by offering to add the server to your coding agents
 (`spannercg install`). You do not need that for oIDE agents: this extension adds the server to them.
+
+## Local Spanner Omni (optional)
+
+When the CLI is there and this computer has no connection, the status in Settings › Extensions offers **Use local Spanner
+Omni**. It needs [Docker](https://docs.docker.com/get-started/get-docker/), which oIDE does not install. **A connection you
+made yourself is used as it is**; oIDE then starts no Docker and changes nothing, also when the database cannot be reached.
+
+oIDE first asks. The question names the licence and its address, says that Spanner Omni may not be used in production or
+for commercial purposes, and gives the download (about 463 MB), disk (about 1.2 GB plus indexes) and memory (up to 8 GB).
+Nothing is downloaded before you accept. oIDE keeps which licence version and image you accepted, and when, in `omni.json`
+in the extension's own data folder, and asks again when either changes. **Read the licence** opens it. Then (`dist/omni.js`):
+
+1. It downloads the image, pinned by digest, unless it is already there.
+2. It makes a network, a volume and a container, all named `oide-spanner-omni` and labelled `dev.oide.app=spanner-omni`. The
+   port is published on `127.0.0.1` only: 15010, or a free one when that is taken.
+3. It waits for `Spanner is ready` in the container's log, at most five minutes.
+4. It runs `spannercg setup --backend omni --endpoint localhost:<port>`, so your agents and your terminal use it too.
+
+From then on the container starts with oIDE, as long as the extension is on, and stops when oIDE closes or the extension is
+turned off everywhere. oIDE gives it two minutes to stop and does not wait for that. Only containers, volumes and networks
+with oIDE's label are ever started, stopped or removed; something else with that name is reported and left alone.
+
+When something is wrong the status says so in one line, with a button: Docker missing (**Get Docker**), not running, set to
+another computer or to Windows containers; the download failed; not ready in time; stopped by something else. A container
+that crashes is started again three times, after 5, 20 and 60 seconds, and then stays stopped until you choose **Start again**.
+
+**Remove local Spanner Omni** asks first, because every index stored in it is lost. It deletes the container, volume and
+network, the image if oIDE downloaded it, and spannercg's connection if it is still the one oIDE made. The `.spannercg/`
+folders in your projects stay.
+
+**New image or licence version:** change `IMAGE` or `LICENCE` in `dist/omni.js`; everyone is asked again. By hand, with your
+own Docker: `e2e/spannercg-omni-real.spec.ts`.
 
 ## Per-project setup
 
@@ -185,6 +217,6 @@ question>"`, `spannercg query <name>`, `spannercg node`, `spannercg callers`, `s
   manifest's `"command": "${setting:spannercg.path}"`), so set it in Settings › Extensions when the
   CLI is not on PATH (a program name or an absolute path; oIDE asks you to confirm a new program);
   new agents pick up the change.
-- Capabilities: `spawn` (the `spannercg` program, and `node` and `npm` for the install), network `spanner.googleapis.com` and
-  `oauth2.googleapis.com` (Cloud Spanner and Google sign-in tokens), and `localhost` (Spanner Omni,
-  default `localhost:15000`).
+- Capabilities: `spawn` (the `spannercg` program, `node` and `npm` for the install, and `docker` for Spanner Omni), network
+  `spanner.googleapis.com` and `oauth2.googleapis.com` (Cloud Spanner and Google sign-in tokens), `us-docker.pkg.dev` (the
+  Spanner Omni image, which Docker downloads) and `localhost` (Spanner Omni: 15010 for oIDE's, 15000 by default for your own).

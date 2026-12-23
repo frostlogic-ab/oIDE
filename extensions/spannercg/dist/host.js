@@ -1,9 +1,10 @@
-// Host code for the spannercg extension: installs the CLI after asking (install.js), and "Set up spannercg" on a
-// project's right-click menu.
+// Host code for the spannercg extension: installs the CLI after asking (install.js), runs a local Spanner Omni for the
+// person who wants one (omni.js), and "Set up spannercg" on a project's right-click menu.
 import { statSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { startInstaller } from './install.js';
+import { startOmni } from './omni.js';
 import { checkProjectPath, existingSetup, NotInstalledError, runSetup } from './spannercg.js';
 
 /** Command handlers time out after 15 s; answer before that and let a longer setup finish in the background. */
@@ -96,7 +97,9 @@ export function setupProjectHandler(ctx, opts = {}) {
 /** @param {import('@oide/extension-api').ExtensionContext} ctx */
 export function activate(ctx) {
   ctx.subscriptions.push(ctx.commands.register('spannercg.setupProject', setupProjectHandler(ctx)));
-  startInstaller(ctx);
+  // The database waits for the CLI: it is connected with it.
+  const omni = startOmni(ctx);
+  startInstaller(ctx, omni.cliReady);
 }
 
 export function deactivate() {}

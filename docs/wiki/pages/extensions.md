@@ -281,6 +281,29 @@ host code (`client.restart(name)`) and tells the supervisor the extension's MCP 
 - **Stops** npm when the extension is turned off or oIDE quits (`taskkill /t` on Windows, where npm is a grandchild).
 - No new telemetry: `builtin_extension_status` already counts how it ends.
 
+### The local Spanner Omni
+
+`dist/omni.js`, started when the install reports a CLI that works (`onReady`), so never before it. [ADR 0065](../../adr/0065-oide-sets-up-and-runs-spannercg.md), sections 2 and 3.
+
+- **Whose connection:** it reads the CLI's `config.json` and asks `spannercg repos --json`. Any connection but its own (the
+  endpoints it gave to `setup`, in `omni.json`) is left as it is, working or not, and no Docker command runs.
+- **Consent** before any download; `omni.json` in `storagePath` keeps the licence version, the image and the time. Another
+  `IMAGE` or `LICENCE` in the code asks again, and until the answer the container stays stopped.
+- **Container** `oide-spanner-omni` (volume and network of that name too, label `dev.oide.app=spanner-omni`), on
+  `127.0.0.1:15010` or a free port. `find` refuses anything with the name but not the label; start, stop and remove take the
+  id it returned. The port belongs to the container, so a port taken at a restart means a new container on the same volume.
+- **Only a Docker on this computer:** a `tcp:` or `ssh:` endpoint is refused, because `127.0.0.1` would be another computer's.
+- **Lifetime:** `docker wait` notices the exit. `Start to shutdown due to signal` in this start's log, or exit code 0, is someone's stop
+  and stays stopped; the code alone does not tell, because Docker's default stop ends in 137. Anything else is a crash, with at most three new starts (5, 20, 60 s) until the person clicks or oIDE starts again. On quit a detached `docker stop -t 120`
+  outlives oIDE; a start that finds the container on its way down waits and starts it again.
+- **One status, two authors:** the extension has one overall status, so this part shows its own line and adds the install's text and
+  buttons under it. A failed update of the CLI stays the headline until the person uses a Spanner Omni button.
+- **Images:** `omni.json` lists the images oIDE downloaded until Docker has deleted them, so an older version's does not stay behind.
+- **Environment:** host processes also get `DOCKER_HOST`, `DOCKER_CONTEXT` and `DOCKER_CONFIG` (`BASE_ENV_KEYS`), or `docker` would
+  talk to another Docker than the person's.
+- Tests use a stand-in `docker` and `spannercg` (`src/omni-stand-in.test.helper.ts`); `e2e/spannercg-omni-real.spec.ts` does it with
+  the person's own Docker, only with `OIDE_E2E_REAL_OMNI=accept`. No new telemetry: `builtin_extension_status` counts how it ends.
+
 The built-ins' bundled code lives in `dist/` (plain ESM, checked with `checkJs`); `extensions/.gitignore`
 re-includes `dist/` and `.gitattributes` pins LF so packed hashes match across OSes.
 

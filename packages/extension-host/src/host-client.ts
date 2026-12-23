@@ -216,7 +216,13 @@ interface Runner {
 }
 
 /** Env a host process inherits (an allow-list; never the whole environment). */
-const BASE_ENV_KEYS = ['PATH', 'Path', 'PATHEXT', 'SystemRoot', 'TEMP', 'TMP', 'HOME', 'USERPROFILE', 'APPDATA', 'LOCALAPPDATA', 'XDG_CONFIG_HOME', 'LANG'];
+const BASE_ENV_KEYS = [
+  'PATH', 'Path', 'PATHEXT', 'SystemRoot', 'TEMP', 'TMP', 'HOME', 'USERPROFILE', 'APPDATA', 'LOCALAPPDATA', 'XDG_CONFIG_HOME', 'LANG',
+  // For the `docker` CLI (spannercg's local Spanner Omni). None is a secret; without them it would talk to another Docker than the person's.
+  'DOCKER_HOST', // The address of the Docker to use, such as a rootless or Colima socket.
+  'DOCKER_CONTEXT', // The name of a saved address to use instead of the current one.
+  'DOCKER_CONFIG', // The folder that holds those saved addresses, when it is not ~/.docker.
+];
 
 /** Event names that activate an extension for `event`. */
 export function matchesActivation(activation: string[], event: string): boolean {
