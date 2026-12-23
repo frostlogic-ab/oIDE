@@ -1,5 +1,16 @@
 import { create } from 'zustand';
-import { floatToPcm16, type OideBridge, type OrchestratorSettings, type VoiceEvent, type VoiceModelStatus, type VoiceState, type VoiceTrigger } from '@oide/protocol';
+import {
+  floatToPcm16,
+  VOICE_PRESS_LINES,
+  type OideBridge,
+  type OrchestratorSettings,
+  type VoiceEvent,
+  type VoiceModelStatus,
+  type VoicePressedInput,
+  type VoicePressSource,
+  type VoiceState,
+  type VoiceTrigger,
+} from '@oide/protocol';
 import { normalizeCombo, comboFromEvent, type KeyEventLike } from '../keymap';
 import { openMicrophone, type MicrophoneStream } from './microphone';
 
@@ -15,6 +26,9 @@ import { openMicrophone, type MicrophoneStream } from './microphone';
  *   the microphone opens on a press and closes when the session ends.
  * - **The microphone fails.** One that does not open within `MIC_OPEN_MS` is given up on (its stream is closed if it
  *   still comes); one that goes away ends the session. Both say so, and the next press asks for a new stream.
+ * - **Every press says what came of it**: the pill shows "Opening the microphone…" until it listens, or one line that
+ *   says why it does not, and main hears the outcome once (`voice.pressed`: a log line, and a desktop notification for
+ *   a press in another app).
  * - The microphone is one stream (`openMicrophone`); here it goes to main (`voice.audio`) and nowhere else. With a
  *   cloud realtime voice, main forwards it to the provider (wiki realtime-voice.md).
  */
@@ -31,12 +45,14 @@ export const MIC_OPEN_MS = 8000;
 /** With the wake word on, a lost microphone is reopened on its own at most once in this time (never in a loop). */
 export const MIC_REOPEN_MS = 60_000;
 
-export const MIC_NOT_OPENED = 'The microphone did not open. Check that it is connected, or pick another in Settings › Orchestrator.';
-export const MIC_STILL_OPENING = 'The microphone was still opening. Hold the key until you see Listening.';
+export const MIC_NOT_OPENED = VOICE_PRESS_LINES['mic-not-opened'];
+export const MIC_STILL_OPENING = VOICE_PRESS_LINES['released-early'];
 export const MIC_DISCONNECTED = 'The microphone was disconnected.';
 
 export interface VoiceInView {
   state: VoiceState;
+  /** A press waits for the microphone and main's session: it does not listen yet. */
+  opening: boolean;
   /** What was heard so far of the utterance. */
   partial: string;
   /** The last utterance's text, and whether it went to the orchestrator. */
@@ -58,6 +74,7 @@ export interface VoiceInView {
 
 export const useVoiceIn = create<VoiceInView>()(() => ({
   state: 'idle',
+  opening: false,
   partial: '',
   last: null,
   level: 0,
@@ -69,7 +86,7 @@ export const useVoiceIn = create<VoiceInView>()(() => ({
 }));
 
 /** A press after the person said Not now to both offers: no third offer, only where to set voice up. */
-export const VOICE_NOT_SET_UP = 'Voice is not set up. Set it up in Settings › Orchestrator; typing works now.';
+export const VOICE_NOT_SET_UP = VOICE_PRESS_LINES['not-set-up'];
 
 type Bridge = Pick<OideBridge, 'invoke' | 'on'>;
 
@@ -85,6 +102,8 @@ export interface VoiceInDeps {
 interface Session {
   id: string | undefined;
   trigger: VoiceTrigger;
+  /** The press that started it, until its outcome is reported (none: the wake word). */
+  press: VoicePressSource | undefined;
   /** Chunks captured before main gave the session id. */
   queued: string[];
   ended: boolean;
@@ -102,6 +121,10 @@ export class VoiceInController {
   /** When a lost microphone was last reopened for the wake word. */
   private reopenedAt = -Infinity;
   private session: Session | undefined;
+  /** The ids of this window's sessions: what main says about one can come after it was let go (another window's is not shown). */
+  private readonly own = new Set<string>();
+  /** The session whose utterance main keeps for the speech model. */
+  private keptId: string | undefined;
   /** When the push-to-talk key went down (a hold or a tap is decided when it goes up). */
   private pressedAt: number | undefined;
   /** The press that is down started a session (not the one that stopped a toggled session). */
@@ -124,18 +147,18 @@ export class VoiceInController {
   }
 
   /** The push-to-talk key (or the orchestrator button) went down (`true`) or up (`false`). */
-  push(down: boolean): void {
+  push(down: boolean, source: VoicePressSource = 'key'): void {
     if (down) {
       if (this.pressedAt !== undefined) return;
       this.pressedAt = this.d.now();
       if (this.listening()) {
         // A toggled session is listening: this press ends it.
         this.pressStarted = false;
-        void this.stop(false);
+        this.endByPress(source);
         return;
       }
       this.pressStarted = true;
-      void this.start('push');
+      void this.start('push', { press: source });
       return;
     }
     if (this.pressedAt === undefined) return;
@@ -150,22 +173,23 @@ export class VoiceInController {
       if (s.id) void this.d.bridge.invoke('voice.tap', { sessionId: s.id }).catch(() => undefined);
       return;
     }
-    const opening = !this.mic;
+    const opening = !s.id;
+    this.settle(s, 'released-early');
     void this.stop(false);
     if (opening) useVoiceIn.setState({ error: MIC_STILL_OPENING });
   }
 
   /** The orchestrator button is held (`true`) or let go: always a hold, never a tap (the button tells them apart). */
   hold(down: boolean): void {
-    if (down) return this.push(true);
+    if (down) return this.push(true, 'button');
     this.pressedAt = this.pressedAt === undefined ? undefined : this.pressedAt - TAP_MS;
     this.push(false);
   }
 
   /** A tap from main's global shortcut (no oIDE window had focus). */
   toggle(): void {
-    if (this.listening()) void this.stop(false);
-    else void this.start('toggle');
+    if (this.listening()) this.endByPress('global');
+    else void this.start('toggle', { press: 'global' });
   }
 
   /** Esc: drop what was heard; nothing is sent. */
@@ -218,6 +242,7 @@ export class VoiceInController {
   /** Open or close the wake word's always-open session to match settings (on settings change). */
   async syncWake(): Promise<void> {
     const o = this.d.settings();
+    if (o?.enabled && useVoiceIn.getState().error === VOICE_PRESS_LINES.off) useVoiceIn.setState({ error: null });
     // The wake word is spotted on the device in every voice mode (with a cloud voice, only what follows it is sent).
     const want = !!o && o.enabled && o.wakeWord && useVoiceIn.getState().model?.installed === true;
     this.wakeWanted = want;
@@ -231,8 +256,12 @@ export class VoiceInController {
     this.offEvents = undefined;
     const s = this.session;
     if (s?.id) void this.d.bridge.invoke('voice.close', { sessionId: s.id, cancel: true }).catch(() => undefined);
-    if (s) s.ended = s.cancelled = true;
+    if (s) {
+      s.ended = s.cancelled = true;
+      this.settle(s, 'cancelled');
+    }
     this.session = undefined;
+    useVoiceIn.setState({ opening: false });
     this.closeMic();
   }
 
@@ -244,28 +273,53 @@ export class VoiceInController {
     return !!s && s.trigger !== 'wake' && !s.ended && !s.transcribing;
   }
 
+  /** Report what came of a press to main. */
+  private report(source: VoicePressSource, outcome: VoicePressedInput['outcome']): void {
+    void this.d.bridge.invoke('voice.pressed', { source, outcome }).catch(() => undefined);
+  }
+
+  /** The outcome of the press that started this session, once: only the first one counts. */
+  private settle(s: Session, outcome: VoicePressedInput['outcome']): void {
+    if (!s.press) return;
+    this.report(s.press, outcome);
+    s.press = undefined;
+  }
+
+  /** This press ends the tapped session (a tap that did not listen yet is given up on: nothing was heard). */
+  private endByPress(source: VoicePressSource): void {
+    if (this.session) this.settle(this.session, 'cancelled');
+    this.report(source, 'ended');
+    void this.stop(false);
+  }
+
   /** `keepError`: the wake word's session comes back on its own, so what the last session reported stays on screen. */
-  private async start(trigger: VoiceTrigger, keepError = false): Promise<void> {
+  private async start(trigger: VoiceTrigger, { press, keepError = false }: { press?: VoicePressSource; keepError?: boolean } = {}): Promise<void> {
     const o = this.d.settings();
-    if (!o?.enabled) return;
+    if (!o?.enabled) {
+      if (!press) return;
+      const why = o ? 'off' : 'failed';
+      useVoiceIn.setState({ needsModel: false, error: VOICE_PRESS_LINES[why] });
+      return this.report(press, why);
+    }
     const model = useVoiceIn.getState().model;
     // A push or a tap with a cloud voice needs no local model (main falls back to it, and says so, if it must). While
     // the model downloads (voice setup), a push or a tap is kept by main and sent once it is ready.
     if (model && !model.installed && (trigger === 'wake' || o.voiceMode === 'local') && !(trigger !== 'wake' && model.download)) {
-      if (trigger !== 'wake') this.offerModel();
+      if (press) this.report(press, this.offerModel());
       return;
     }
     // One session at a time: a push takes over from the wake word's session (same microphone).
     const before = this.session;
     if (before) {
       before.ended = before.cancelled = true;
+      this.settle(before, 'cancelled');
       // A request being transcribed is still sent: it is closed, not cancelled.
       const cancel = before.trigger === 'wake' || !before.transcribing;
       if (before.id) void this.d.bridge.invoke('voice.close', { sessionId: before.id, cancel }).catch(() => undefined);
     }
-    const s: Session = { id: undefined, trigger, queued: [], ended: false, transcribing: false, cancelled: false };
+    const s: Session = { id: undefined, trigger, press, queued: [], ended: false, transcribing: false, cancelled: false };
     this.session = s;
-    useVoiceIn.setState({ partial: '', needsModel: false, ...(keepError ? {} : { error: null }) });
+    useVoiceIn.setState({ opening: !!press, partial: '', needsModel: false, ...(keepError ? {} : { error: null }) });
     try {
       await this.ensureMic(o.microphoneId);
       // Ended while the microphone was opening: `openMic` kept the stream only if another session uses it.
@@ -276,8 +330,10 @@ export class VoiceInController {
         return;
       }
       s.id = sessionId;
+      this.own.add(sessionId);
+      this.settle(s, 'listening');
       // Main's `state` for it came before this answer, when its id was not known yet (`onEvent` ignores those).
-      useVoiceIn.setState({ state: trigger === 'wake' ? 'spotting' : 'listening' });
+      useVoiceIn.setState({ state: trigger === 'wake' ? 'spotting' : 'listening', opening: false });
       // A tap that came before main answered.
       if (s.trigger === 'toggle' && trigger === 'push') void this.d.bridge.invoke('voice.tap', { sessionId }).catch(() => undefined);
       for (const pcm of s.queued.splice(0)) this.sendAudio(sessionId, pcm);
@@ -285,21 +341,32 @@ export class VoiceInController {
       if (this.session === s) {
         this.session = undefined;
         // The earlier session's `idle` was not this one's to show.
-        useVoiceIn.setState({ state: 'idle' });
+        useVoiceIn.setState({ state: 'idle', opening: false });
       }
       // Dropped by the person, or another session took over (it waits for the same microphone and reports for itself).
       if (s.cancelled || this.session) return;
-      const message = String((err as Error)?.message ?? err);
-      if (message.startsWith('[needs_model]')) this.offerModel();
-      else useVoiceIn.setState({ error: micError(message) });
+      let outcome: VoicePressedInput['outcome'];
+      if (String((err as Error)?.message ?? err).startsWith('[needs_model]')) outcome = this.offerModel();
+      else {
+        const why = startError(err);
+        outcome = why.outcome;
+        useVoiceIn.setState({ error: why.line });
+      }
+      this.settle(s, outcome);
       this.closeMic();
     }
   }
 
   /** The first-use offer of the speech model, once a session: after Not now, only where to set voice up. */
-  private offerModel(): void {
-    if (useVoiceIn.getState().declined) useVoiceIn.setState({ error: VOICE_NOT_SET_UP });
-    else useVoiceIn.setState({ needsModel: true });
+  private offerModel(): 'needs-model' | 'not-set-up' {
+    const { declined, model } = useVoiceIn.getState();
+    if (declined) {
+      useVoiceIn.setState({ error: VOICE_NOT_SET_UP });
+      return 'not-set-up';
+    }
+    // The offer states the model and its size: before the status is known, only the line can show.
+    useVoiceIn.setState(model ? { needsModel: true, error: null } : { error: VOICE_PRESS_LINES['needs-model'] });
+    return 'needs-model';
   }
 
   /** End the session (sending what was heard unless `cancel`); with the wake word on, go back to its session. */
@@ -310,14 +377,16 @@ export class VoiceInController {
     s.cancelled = cancel;
     this.session = undefined;
     // Main may never hear of it (the microphone was still opening), so no `idle` comes for it.
-    if (!s.id) useVoiceIn.setState({ state: 'idle' });
+    if (!s.id) useVoiceIn.setState({ state: 'idle', opening: false });
+    this.settle(s, 'cancelled');
+    if (s.id && cancel) this.own.delete(s.id);
     if (s.id) await this.d.bridge.invoke('voice.close', { sessionId: s.id, cancel }).catch(() => undefined);
     await this.afterSession(s);
   }
 
   private async afterSession(s: Session): Promise<void> {
     if (this.session) return;
-    if (this.wakeWanted && s.trigger !== 'wake') return this.start('wake', true);
+    if (this.wakeWanted && s.trigger !== 'wake') return this.start('wake', { keepError: true });
     this.closeMic();
   }
 
@@ -376,11 +445,12 @@ export class VoiceInController {
     s.ended = s.cancelled = true;
     this.session = undefined;
     if (s.id) void this.d.bridge.invoke('voice.close', { sessionId: s.id, cancel: true }).catch(() => undefined);
-    useVoiceIn.setState({ error: MIC_DISCONNECTED });
+    this.settle(s, 'failed');
+    useVoiceIn.setState({ error: MIC_DISCONNECTED, opening: false });
     const now = this.d.now();
     if (!this.wakeWanted || now - this.reopenedAt < MIC_REOPEN_MS) return;
     this.reopenedAt = now;
-    void this.start('wake', true);
+    void this.start('wake', { keepError: true });
   }
 
   private closeMic(): void {
@@ -425,16 +495,19 @@ export class VoiceInController {
         if (s) useVoiceIn.setState({ partial: e.text });
         return;
       case 'final': {
-        // It has no session id. With local voice a session's own comes while it is transcribed, so any other one is an
-        // earlier session's: it may show as sent, and what was heard so far of the new request stays.
-        const earlier = !!s && !s.transcribing && this.d.settings()?.voiceMode === 'local';
-        if ((s && !earlier) || e.sent) useVoiceIn.setState({ last: { text: e.text, sent: e.sent }, ...(earlier ? {} : { partial: '' }) });
-        useVoiceIn.setState({ waiting: false });
+        // An earlier session's: it may show as sent, and what was heard so far of the new request stays. A cloud voice's
+        // turn has no session id. An empty one says that nothing was heard, also after the key was let go.
+        const earlier = !!s && !!e.sessionId && e.sessionId !== s.id;
+        const ours = e.sessionId ? this.own.has(e.sessionId) : !!s;
+        if ((ours && !earlier) || e.sent) useVoiceIn.setState({ last: { text: e.text, sent: e.sent }, ...(earlier ? {} : { partial: '' }) });
+        if (!e.sessionId || e.sessionId === this.keptId) useVoiceIn.setState({ waiting: false });
         return;
       }
       case 'waiting':
         // Kept for the speech model: the pill says it goes out once the model is ready (no second press).
-        if (s?.id === e.sessionId || !s) useVoiceIn.setState({ waiting: true, partial: '' });
+        if (!this.own.has(e.sessionId)) return;
+        this.keptId = e.sessionId;
+        useVoiceIn.setState({ waiting: true, partial: '' });
         return;
       case 'model':
         useVoiceIn.setState({ model: e.status, ...(e.status.error ? { error: e.status.error } : {}) });
@@ -455,7 +528,8 @@ export class VoiceInController {
         this.toggle();
         return;
       case 'error':
-        if (s || useVoiceIn.getState().waiting) useVoiceIn.setState({ error: e.message, waiting: false });
+        // Also after the key was let go: what was said is lost, so the person must hear of it.
+        if (this.own.has(e.sessionId)) useVoiceIn.setState({ error: e.message, ...(e.sessionId === this.keptId ? { waiting: false } : {}) });
         return;
       case 'speech':
         return;
@@ -479,11 +553,23 @@ function keyCombo(e: VoiceKeyEvent): string {
   });
 }
 
-/** A readable line for a microphone that would not open. */
-function micError(message: string): string {
-  if (/NotAllowed|Permission|denied/i.test(message)) return 'oIDE may not use the microphone. Allow it in your system settings, then try again.';
-  if (/NotFound|Requested device not found|Overconstrained/i.test(message)) return 'No microphone was found. Pick one in Settings › Orchestrator.';
-  return message.replace(/^\[[a-z_]+\]\s*/, '').slice(0, 300);
+/** Why a press could not start: the microphone would not open, or main refused the session (`[code] message`). */
+function startError(err: unknown): { outcome: 'mic-blocked' | 'no-mic' | 'mic-not-opened' | 'failed'; line: string } {
+  const message = String((err as Error)?.message ?? err);
+  if (message === MIC_NOT_OPENED) return { outcome: 'mic-not-opened', line: message };
+  const refused = /^\[[a-z_]+\]\s*/;
+  // The browser may leave the message empty (OverconstrainedError): the name still says what it was.
+  const text = refused.test(message) ? '' : `${(err as Error)?.name ?? ''} ${message}`;
+  const outcome = /NotAllowed|Permission|denied/i.test(text)
+    ? 'mic-blocked'
+    : /NotFound|Requested device not found|Overconstrained/i.test(text)
+      ? 'no-mic'
+      : // Another program holds it, or the device failed.
+        /NotReadable|Could not start|AbortError/i.test(text)
+        ? 'mic-not-opened'
+        : 'failed';
+  if (outcome !== 'failed') return { outcome, line: VOICE_PRESS_LINES[outcome] };
+  return { outcome, line: message.replace(refused, '').trim().slice(0, 300) || VOICE_PRESS_LINES.failed };
 }
 
 function toBase64(bytes: Uint8Array): string {

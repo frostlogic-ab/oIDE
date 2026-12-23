@@ -496,7 +496,10 @@ async function start(): Promise<void> {
     unregister: (acc) => globalShortcut.unregister(acc),
     anyFocused: () => BrowserWindow.getFocusedWindow() !== null,
     settings: () => services.store.settings.get().orchestrator,
-    toggle: () => emitActive('voice.event', { kind: 'toggle' }),
+    toggle: () => {
+      // The window reports what came of it (`voice.pressed`); with none open there is only main to say so.
+      if (!emitActive('voice.event', { kind: 'toggle' })) services.voicePresses.noWindow();
+    },
     log: (m, d) => log.warn('[voice]', m, d ?? ''),
   });
   // Focus moves between windows in two steps (blur, then focus): look once both have happened.

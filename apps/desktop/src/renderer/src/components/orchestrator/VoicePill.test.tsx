@@ -1,0 +1,111 @@
+// @vitest-environment jsdom
+import { act, cleanup, render, screen } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { DEFAULT_ORCHESTRATOR_SETTINGS, VOICE_PRESS_LINES, type OrchestratorSettings, type VoiceEvent, type VoiceModelStatus, type VoicePressFailure } from '@oide/protocol';
+import { installFallbackBridge } from '../../lib/bridge';
+import { useVoiceIn, VoiceInController, type VoiceInView } from '../../lib/voice/voiceIn';
+import type { MicrophoneStream } from '../../lib/voice/microphone';
+import { useSettings } from '../../stores/settings';
+import { VoicePill, VoicePillHost } from './VoicePill';
+
+/** The pill (wiki voice-in.md › What came of a press): from the press until it listens, or the line that says why not. */
+
+const MODEL: VoiceModelStatus = { model: 'whisper-base', label: 'Whisper base', bytes: 160_609_290, installed: true };
+const DOWNLOADING: VoiceModelStatus = { ...MODEL, installed: false, download: { received: 50, total: 100 } };
+const IDLE: VoiceInView = { state: 'idle', opening: false, partial: '', last: null, level: 0, model: MODEL, needsModel: false, declined: false, waiting: false, error: null };
+const nothing = () => undefined;
+
+function Pill() {
+  const view = useVoiceIn();
+  return <VoicePill view={view} shortcut="Ctrl Space" onDownload={nothing} onCancelDownload={nothing} onDismiss={nothing} onDismissError={nothing} />;
+}
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  useVoiceIn.setState(IDLE);
+});
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+});
+
+describe('VoicePill', () => {
+  function controller(openMicrophone: () => Promise<MicrophoneStream>) {
+    let listener: ((e: VoiceEvent) => void) | undefined;
+    const c = new VoiceInController({
+      bridge: {
+        invoke: (async (command: string) => (command === 'voice.status' ? { available: true, model: MODEL } : command === 'voice.open' ? { sessionId: 'v1' } : { ok: true })) as never,
+        on: ((_event: string, cb: (e: VoiceEvent) => void) => {
+          listener = cb;
+          return nothing;
+        }) as never,
+      },
+      settings: () => ({ ...DEFAULT_ORCHESTRATOR_SETTINGS, enabled: true }),
+      openMicrophone,
+      isMac: false,
+      now: () => performance.now(),
+    });
+    c.connect();
+    return { c, emit: (e: VoiceEvent) => listener!(e) };
+  }
+  const mic = { onAudio: () => nothing, onEnded: () => nothing, level: 0, close: nothing } as unknown as MicrophoneStream;
+
+  it('a microphone that takes two seconds: "Opening the microphone…", then Listening', async () => {
+    const { c } = controller(() => new Promise((resolve) => setTimeout(() => resolve(mic), 2000)));
+    render(<Pill />);
+    act(() => c.push(true));
+    expect(screen.getByRole('status').textContent).toContain('Opening the microphone…');
+    await act(() => vi.advanceTimersByTimeAsync(1999));
+    expect(screen.getByRole('status').textContent).toContain('Opening the microphone…');
+    await act(() => vi.advanceTimersByTimeAsync(1));
+    expect(screen.getByRole('status').textContent).toContain('Listening…');
+    act(() => c.dispose());
+  });
+
+  it.each((Object.keys(VOICE_PRESS_LINES) as VoicePressFailure[]).filter((r) => r !== 'no-window'))('%s has its line, also while a model downloads', (reason) => {
+    for (const model of [MODEL, DOWNLOADING, null]) {
+      useVoiceIn.setState({ ...IDLE, model, error: VOICE_PRESS_LINES[reason] });
+      render(<Pill />);
+      expect(screen.getByRole('alert').textContent).toContain(VOICE_PRESS_LINES[reason]);
+      cleanup();
+    }
+  });
+
+  it('a press shows over a download and a kept request, which come back after it', () => {
+    useVoiceIn.setState({ ...IDLE, model: DOWNLOADING });
+    render(<Pill />);
+    expect(screen.getByRole('status').textContent).toContain('Downloading the speech model');
+    act(() => useVoiceIn.setState({ opening: true }));
+    expect(screen.getByRole('status').textContent).toContain('Opening the microphone…');
+    act(() => useVoiceIn.setState({ opening: false, state: 'listening' }));
+    expect(screen.getByRole('status').textContent).toContain('Listening…');
+    act(() => useVoiceIn.setState({ state: 'idle', waiting: true }));
+    expect(screen.getByRole('status').textContent).toContain('Heard you.');
+  });
+});
+
+describe('VoicePillHost', () => {
+  /** The pill as App mounts it, on a bridge that answers what `voice.*` needs. */
+  async function host(orchestrator: Partial<OrchestratorSettings>) {
+    installFallbackBridge();
+    useSettings.setState({ settings: { orchestrator: { ...DEFAULT_ORCHESTRATOR_SETTINGS, ...orchestrator } } as never });
+    render(<VoicePillHost />);
+    await act(() => vi.advanceTimersByTimeAsync(0));
+  }
+
+  it('says "Nothing was heard." for a while, also while a model downloads', async () => {
+    await host({ enabled: true });
+    act(() => useVoiceIn.setState({ model: DOWNLOADING, last: { text: '', sent: false } }));
+    expect(screen.getByRole('status').textContent).toBe('Nothing was heard.');
+    await act(() => vi.advanceTimersByTimeAsync(2500));
+    expect(screen.getByRole('status').textContent).toContain('Downloading');
+  });
+
+  it('with the orchestrator off, shows only that it is off', async () => {
+    await host({ enabled: false });
+    act(() => useVoiceIn.setState({ error: 'The download failed.' }));
+    expect(screen.queryByRole('alert')).toBeNull();
+    act(() => useVoiceIn.setState({ error: VOICE_PRESS_LINES.off }));
+    expect(screen.getByRole('alert').textContent).toContain(VOICE_PRESS_LINES.off);
+  });
+});
