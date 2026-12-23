@@ -5,7 +5,7 @@
  * updates (re-consent when tools or capabilities grow), and Add custom. See screen-marketplace.md.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { MARKETPLACE_CATEGORIES, type CustomServer, type ExtensionUpdate, type InstalledExtension, type MarketplaceEntry } from '@oide/protocol';
+import { MARKETPLACE_CATEGORIES, type CustomServer, type ExtensionUpdate, type InstalledExtension, type MarketplaceEntry, type Project } from '@oide/protocol';
 import { Badge, Button, Dialog, EmptyState, Icon, Spinner, cn } from '@oide/ui';
 import { invokeOr, ipcErrorMessage, oide } from '../../lib/bridge';
 import { useProjects } from '../../stores/projects';
@@ -13,7 +13,8 @@ import { useRouter } from '../../stores/router';
 import { toast } from '../../stores/ui';
 import { AddCustomDialog, Capabilities, type AddCustomTab } from './AddCustomDialog';
 import { CheckButton, Monogram, RiskPill } from './parts';
-import { RISK_COLOR, RISK_LABEL, YOURS, buildItems, categoryLabel, customSource, enabledIn, filterItems, inCategory, matchesElsewhere, isCustomLike, type CategoryId, type ListItem, type SortId } from './model';
+import { RISK_COLOR, RISK_LABEL, YOURS, buildItems, categoryLabel, customSource, filterItems, inCategory, matchesElsewhere, isCustomLike, type CategoryId, type ListItem, type SortId } from './model';
+import { LoadFailed } from '../Settings/ui';
 import { ResizableAside } from '../../components/ResizableAside';
 import { PANELS } from '../../lib/panels';
 import { OnceTip } from '../../components/OnceTip';
@@ -53,6 +54,39 @@ function useMarketplaceData() {
   return { data, setData, reload };
 }
 
+/** What main last answered for one project: `on` are the ids on there, out of the `known` ones installed at that read. */
+type ProjectAnswer = { on: ReadonlySet<string>; known: ReadonlySet<string> } | { error: string };
+
+/**
+ * Where the installed extensions are on, per open project, as main answers it (`extensions.enabledFor`): a trusted
+ * `.oide/extensions.json` included, which the installed records do not show. Read again when `installed` is replaced (a
+ * box was changed, `extensions.changed`) and when the projects or their trust change; the newest read wins.
+ */
+function useEnabledPerProject(installed: InstalledExtension[], projects: Project[]) {
+  const [answers, setAnswers] = useState<Record<string, ProjectAnswer>>({});
+  const [tick, setTick] = useState(0);
+  // The list is replaced on every change of any project; only which ones are open and trusted matters here.
+  const key = JSON.stringify(projects.map((p) => [p.id, p.trusted]));
+  useEffect(() => {
+    if (!installed.length) return;
+    let current = true;
+    const known = new Set(installed.map((e) => e.id));
+    for (const [projectId] of JSON.parse(key) as Array<[string, boolean]>) {
+      const answer = (a: ProjectAnswer) => {
+        if (current) setAnswers((all) => ({ ...all, [projectId]: a }));
+      };
+      oide.invoke('extensions.enabledFor', { projectId }).then(
+        (ids) => answer({ on: new Set(ids), known }),
+        (err) => answer({ error: ipcErrorMessage(err) }),
+      );
+    }
+    return () => {
+      current = false;
+    };
+  }, [installed, key, tick]);
+  return { answers, retry: useCallback(() => setTick((t) => t + 1), []) };
+}
+
 const STATE_TEXT: Record<ListItem['state'], { label: string; cls: string }> = {
   install: { label: 'Install', cls: 'text-link' },
   installed: { label: 'Installed', cls: 'text-ok' },
@@ -67,6 +101,7 @@ type Consent =
 export default function MarketplaceScreen() {
   const { data, setData, reload } = useMarketplaceData();
   const projects = useProjects((s) => s.list);
+  const enabledPerProject = useEnabledPerProject(data.installed, projects);
   const routeExt = useRouter((s) => (s.route.screen === 'marketplace' ? s.route.params.extension : undefined));
   const replace = useRouter((s) => s.replace);
 
@@ -288,6 +323,8 @@ export default function MarketplaceScreen() {
             item={selected}
             busy={busy}
             projects={projects}
+            answers={enabledPerProject.answers}
+            onRetryAnswers={enabledPerProject.retry}
             onInstall={() => setConsent({ kind: 'install', item: selected })}
             onUpdate={() => startUpdate(selected)}
             onRemove={() => setConfirmRemove(selected)}
@@ -364,6 +401,9 @@ interface DetailProps {
   item: ListItem;
   busy: boolean;
   projects: Array<{ id: string; name: string }>;
+  /** Per project id, where installed extensions are on; none yet for a project that has not answered. */
+  answers: Record<string, ProjectAnswer>;
+  onRetryAnswers(): void;
   onInstall(): void;
   onUpdate(): void;
   onRemove(): void;
@@ -373,9 +413,18 @@ interface DetailProps {
   onSetToolEnabled(ext: InstalledExtension, tool: { name: string; server?: string }, enabled: boolean): void;
 }
 
-function Detail({ item, busy, projects, onInstall, onUpdate, onRemove, onEdit, onSaveCustom, onSetEnabled, onSetToolEnabled }: DetailProps) {
+function Detail({ item, busy, projects, answers, onRetryAnswers, onInstall, onUpdate, onRemove, onEdit, onSaveCustom, onSetEnabled, onSetToolEnabled }: DetailProps) {
   const custom = item.custom;
   const ext = item.installed;
+  /** Whether the extension is on for the project; undefined while main has not said (or could not). */
+  const extOn = (id: string, projectId: string): boolean | undefined => {
+    const a = answers[projectId];
+    return a && 'on' in a && a.known.has(id) ? a.on.has(id) : undefined;
+  };
+  const failed = projects.flatMap((p) => {
+    const a = ext && answers[p.id];
+    return a && 'error' in a ? [{ name: p.name, error: a.error }] : [];
+  });
   const authorLine = custom
     ? 'Added by you · custom'
     : item.state === 'builtin'
@@ -463,13 +512,18 @@ function Detail({ item, busy, projects, onInstall, onUpdate, onRemove, onEdit, o
             </label>
           ) : null}
           {projects.map((p) => {
-            const on = ext ? enabledIn(ext, p.id) : custom ? custom.allProjects || custom.projects.includes(p.id) : false;
+            const on = ext ? extOn(ext.id, p.id) : custom ? custom.allProjects || custom.projects.includes(p.id) : false;
             return (
-              <label key={p.id} className="flex items-center gap-2 cursor-pointer">
+              <label key={p.id} className={cn('flex items-center gap-2', on === undefined ? 'text-ink-3' : 'cursor-pointer')}>
                 <input
                   type="checkbox"
                   className="accent-accent"
-                  checked={on}
+                  checked={on ?? false}
+                  disabled={on === undefined}
+                  // Not known is a dash, never an unticked box: that would say it is off.
+                  ref={(el) => {
+                    if (el) el.indeterminate = on === undefined;
+                  }}
                   onChange={(e) => {
                     if (ext) onSetEnabled(ext, p.id, e.target.checked);
                     else if (custom) {
@@ -483,6 +537,7 @@ function Detail({ item, busy, projects, onInstall, onUpdate, onRemove, onEdit, o
               </label>
             );
           })}
+          {failed.length > 0 && <LoadFailed what={`whether it is on for ${failed.map((f) => f.name).join(', ')}`} error={failed[0]!.error} onRetry={onRetryAnswers} />}
         </fieldset>
       )}
 
