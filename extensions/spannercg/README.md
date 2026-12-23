@@ -54,6 +54,9 @@ To use your own instead, `npm i -g @google-cloud/spannercg` and empty `spannercg
 A project with a local index (`spannercg index`) works without any connection. Connecting adds questions about other
 repos and a graph shared with a team.
 
+From oIDE, without a terminal: **Connect to Cloud Spanner** or **Use local Spanner Omni** in the status in Settings › Extensions
+(both below). By hand:
+
 Two roles use spannercg. An **engineer** reads a graph the platform team published; a **platform
 team** publishes graphs. Both connect the machine first; the result is saved to
 `~/.config/spannercg/config.json`, on Windows `%APPDATA%\spannercg\config.json` (cloud coordinates only, never
@@ -80,11 +83,63 @@ Without a terminal, `spannercg connect` with no arguments does nothing and still
 `spannercg connect` and `spannercg setup` end by offering to add the server to your coding agents
 (`spannercg install`). You do not need that for oIDE agents: this extension adds the server to them.
 
+## Cloud Spanner (optional)
+
+A team's graph on Google Cloud (`dist/cloud.js`). oIDE does not create the instance, because it costs money: the platform team does that
+with upstream's guide, [Onboard repos as the platform team](https://github.com/cloudspannerecosystem/spannercg#onboard-repos-as-the-platform-team).
+
+1. Fill in `spannercg.cloudProject` and `spannercg.cloudInstance` in Settings › Extensions, and `spannercg.registryDatabase` only when your
+   team does not use `codegraph-registry`. oIDE checks their format before any program starts; a value with a space, a quote or
+   another character that a shell reads is refused.
+2. Choose **Connect to Cloud Spanner** in the status. With empty settings it opens them and says which ones to fill in. It needs the
+   [Google Cloud CLI](https://cloud.google.com/sdk/docs/install) (`gcloud`), which oIDE does not install.
+3. oIDE runs `spannercg connect --project … --instance … --registry-db …`. When the Google sign-in is missing or has expired, it asks, and
+   then starts `gcloud auth application-default login`, which signs you in through your browser. **Cancel** ends that.
+
+**Connecting publishes nothing.** oIDE never reads, stores or logs Google credentials: `gcloud` keeps them and spannercg uses them. Tokens and
+account names are taken out of every error text before it is shown or logged (`redact` in `dist/spannercg.js`).
+
+Each project is then in one of two uses:
+
+- **Read:** the project is published already. Its `spannercg.json` names a `repoId` that the instance has, or `spannercg repos` has the
+  repo under the name that its git remote `origin` gives (`owner/repo`, or oIDE's own name for it, below). Its state is `shared`: agents can
+  use it at once, and oIDE never indexes or syncs it. Without a `spannercg.json` agents have to pass the name as `repo`; they find
+  it with `spannercg_list_repos`. A project whose `spannercg.json` has a `repoId` is always the team's: oIDE does not publish it.
+- **Publish from this computer:** **Publish to Cloud Spanner** in the status of a project that is not there yet. It asks for that project,
+  and names the instance and what is uploaded: file paths, names, signatures, doc comments and calls, for uncommitted changes too, but
+  not the text of the files (`SPANNERCG_STORE_SOURCE=0`, which wins over a `storeSource` in the repo). After a yes oIDE indexes and syncs the
+  project there as it does with a local database. The yes is for this project and this instance; it is kept in
+  `published.json` in the extension's data folder. **Remove spannercg index…** and cancelling the first publish end it.
+
+The name is `<repo>-<10 characters>`, made from the git remote, so a teammate's oIDE recognises it and only reads. When a publish
+fails or is cancelled and a teammate publishes the project first, it is theirs: the yes ends, and this computer reads it too. A repo
+without a remote gets a name of its own on each computer. oIDE deletes nothing in Cloud Spanner; use `spannercg drop-repo`.
+
+**Changing between local and Cloud** asks first, and says what is used now and then. The old database is kept; oIDE stops its own
+Spanner Omni container while it is not used. The status lists the projects that are not in the connected database. Indexes in
+`.spannercg/` stay usable and are still synced. When you had a Spanner Omni of your own, **Use local Spanner Omni** goes back to that one if
+it runs. The connection is one per computer, so your terminal uses it too.
+
+| The status says | What to do |
+| --- | --- |
+| Sign in to Google Cloud: … missing or has expired | **Sign in to Google Cloud** |
+| … needs the Google Cloud CLI (gcloud) | **Get the Google Cloud CLI**, then Try again |
+| Your Google account has no permission to read | Ask for `roles/spanner.databaseReader` on the instance |
+| … no permission to publish | Ask for `roles/spanner.databaseUser`; a project's first publish makes a database, which needs `roles/spanner.databaseAdmin` |
+| There is no Cloud Spanner instance … | Correct the two settings and choose **Connect to another instance** (**Try again** after a failed Connect), or **How to set up an instance** |
+| spannercg is not set up on Cloud Spanner instance … | The instance has no registry database: the platform team runs `spannercg setup` |
+| Google Cloud cannot be reached | Check the connection, VPN or proxy |
+
+**Windows, and an application-default sign-in alone:** `spannercg connect` 0.1.19 first asks `gcloud auth list` for an account. On
+Windows it cannot start `gcloud` at all, because that is a `.cmd` there, and says "No active Google Cloud credentials" to everyone. When
+`spannercg repos` can read the instance all the same, oIDE saves the connection itself, in the same file and form as `connect`
+([recordings](../../docs/wiki/raw/spannercg/cloud/)).
+
 ## Local Spanner Omni (optional)
 
-When the CLI is there and this computer has no connection, the status in Settings › Extensions offers **Use local Spanner
-Omni**. It needs [Docker](https://docs.docker.com/get-started/get-docker/), which oIDE does not install. **A connection you
-made yourself is used as it is**; oIDE then starts no Docker and does not change the connection, also when the database cannot be reached.
+When the CLI is there and this computer has no connection, or one to Cloud Spanner, the status in Settings › Extensions offers **Use
+local Spanner Omni**. It needs [Docker](https://docs.docker.com/get-started/get-docker/), which oIDE does not install. **A connection you
+made yourself is used as it is**; oIDE then starts no Docker, and changes the connection only after a question, also when the database cannot be reached.
 
 oIDE first asks. The question names the licence and its address, says that Spanner Omni may not be used in production or
 for commercial purposes, and gives the download (about 463 MB), disk (about 1.2 GB plus indexes) and memory (up to 8 GB).
@@ -147,7 +202,8 @@ later. Host code: `dist/projects.js`. It runs in the project's main checkout, ne
 | --- | --- |
 | None | `spannercg index`: a local index in `.spannercg/`. Nothing leaves the project. |
 | Spanner Omni on this computer, oIDE's or your own (`localhost`) | The same, and it publishes the project there as `<name>-<10 characters>`, through `SPANNERCG_REGISTRY_REPO_ID`. An index that oIDE made before there was a database is published too, with `index --no-local-state`. |
-| Cloud Spanner, or Spanner Omni on another computer | Nothing. The project's status offers **Index on this computer**, which publishes nothing. |
+| Cloud Spanner | Nothing, until you choose **Publish to Cloud Spanner** for that project (above). **Index on this computer** publishes nothing. |
+| Another shared database | Nothing. The project's status offers **Index on this computer**, which publishes nothing. |
 
 - **An index that is already there is not made again:** a `.spannercg/` folder, or a `spannercg.json` with a `repoId`. If the connected
   database does not have the `repoId`, the status says so and offers **Index again**. For a `.spannercg/` that oIDE did not make
@@ -180,8 +236,8 @@ oIDE runs `spannercg sync` in the main checkout of every trusted project that ha
 - **When:** once the project's files have been quiet for 30 seconds, but at most 5 minutes after the first change. A pull or a landed
   branch changes files too. Changes during a sync lead to one more. It also syncs once after oIDE starts, for what changed meanwhile.
 - **Not** for work in an agent's worktree until that lands, and not for changes to `.spannercg/` or `spannercg.json` alone.
-- **Where to:** the local index, and a database on this computer that has the project already. Nothing goes to Cloud Spanner: there you
-  run `spannercg sync` yourself. A project without `.spannercg/`, which only reads a shared graph, is never synced.
+- **Where to:** the local index, and a database on this computer that has the project already. To Cloud Spanner only a project that you
+  published from this computer. A project without `.spannercg/`, which only reads a shared graph, is never synced.
 - **Uncommitted changes** are in the index too.
 - **Status:** "Syncing…", then "Up to date, last sync" with the time. No message pops up for it.
 - **Sync spannercg now** on the project's menu does not wait, also with automatic sync off or after an error. A sync that you cancel, or a
@@ -205,7 +261,7 @@ state comes from `menuState` in `dist/projects.js`):
 | A job waits or runs, a sync too (`busy`) | Cancel spannercg job, spannercg status |
 | Has an index, also one you made yourself (`ready`) | Sync spannercg now, Rebuild spannercg index…, spannercg status, Remove spannercg index… |
 | The setup never finished, or was cancelled (`failed`) | Set up spannercg, spannercg status |
-| No index, but the connected database has the graph that `spannercg.json` names (`shared`) | spannercg status |
+| No index, but the connected database has the project's graph: the one `spannercg.json` names, or one a teammate published (`shared`) | spannercg status |
 
 A sync or rebuild that failed leaves the project `ready`. Each item looks at the project again before it does anything.
 
@@ -299,6 +355,9 @@ question>"`, `spannercg query <name>`, `spannercg node`, `spannercg callers`, `s
   new agents pick up the change.
 - `spannercg.autoSync` (on by default): keep the indexes up to date (above). oIDE reads it before each sync; turned on again, the next
   change in a project brings in everything that was missed.
-- Capabilities: `spawn` (the `spannercg` program, `node` and `npm` for the install, and `docker` for Spanner Omni), network
+- `spannercg.cloudProject`, `spannercg.cloudInstance` and `spannercg.registryDatabase` (all empty by default): the Cloud Spanner that
+  **Connect to Cloud Spanner** uses. Changing them changes nothing until you choose that button.
+- Capabilities: `spawn` (the `spannercg` program, `node` and `npm` for the install, `docker` for Spanner Omni, `gcloud` for the Google
+  sign-in, and `git`), network
   `spanner.googleapis.com` and `oauth2.googleapis.com` (Cloud Spanner and Google sign-in tokens), `us-docker.pkg.dev` (the
   Spanner Omni image, which Docker downloads) and `localhost` (Spanner Omni: 15010 for oIDE's, 15000 by default for your own).

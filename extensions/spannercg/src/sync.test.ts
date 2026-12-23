@@ -55,6 +55,8 @@ const change = (o: Started, p: ProjectInfo, paths: string[] | null = ['code.ts']
 async function synced(o: Started, n: number): Promise<void> {
   await until(() => expect(syncs()).toHaveLength(n));
   await until(() => expect([...o.projectStatus.values()].map((s) => s.text)).not.toContain('Syncing…'));
+  // A retry after a failure does not say "Syncing…"; the menu's state tells that it runs.
+  await until(() => expect([...o.projectState.values()]).not.toContain('busy'));
   await settled(o, n);
 }
 /** Still only `n` syncs, once anything that was due has had the time to start. */

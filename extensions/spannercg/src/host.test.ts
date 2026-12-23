@@ -52,7 +52,7 @@ describe('spannercg host: Set up spannercg', () => {
   it('registers the project-menu command and every button', () => {
     const { commands } = start({ cli: false, answer: () => false });
     expect([...commands.keys()].sort()).toEqual(
-      ['spannercg.setupProject', 'spannercg.indexProject', 'spannercg.cancelIndex', 'spannercg.syncProject', 'spannercg.rebuildProject', 'spannercg.removeProject', 'spannercg.projectStatus', 'spannercg.omniUse', 'spannercg.omniCheck', 'spannercg.omniRemove', 'spannercg.omniLicence', 'spannercg.omniGetDocker', 'spannercg.install', 'spannercg.openNodejs'].sort(),
+      ['spannercg.setupProject', 'spannercg.indexProject', 'spannercg.cancelIndex', 'spannercg.syncProject', 'spannercg.rebuildProject', 'spannercg.removeProject', 'spannercg.projectStatus', 'spannercg.omniUse', 'spannercg.omniCheck', 'spannercg.omniRemove', 'spannercg.omniLicence', 'spannercg.omniGetDocker', 'spannercg.cloudConnect', 'spannercg.cloudSignIn', 'spannercg.cloudCancelSignIn', 'spannercg.cloudGetGcloud', 'spannercg.cloudGuide', 'spannercg.publishProject', 'spannercg.install', 'spannercg.openNodejs'].sort(),
     );
   });
 

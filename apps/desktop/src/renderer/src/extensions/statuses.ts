@@ -2,7 +2,8 @@ import { create } from 'zustand';
 import type { ExtensionStatus, ExtensionStatusState, InstalledExtension } from '@oide/protocol';
 import { invokeOr, ipcErrorMessage, oide } from '../lib/bridge';
 import { toast, useUi } from '../stores/ui';
-import { deployResultText } from './model';
+import { navigate } from '../stores/router';
+import { deployResultText, opensSettings } from './model';
 import { useExtensions } from './store';
 
 /**
@@ -42,6 +43,13 @@ export async function runStatusAction(status: ExtensionStatus, action: Extension
     });
     // An action that answers nothing shows its outcome as a new status.
     if (result === undefined || result === null) return;
+    // It needs a setting: go there, and say which one.
+    if (opensSettings(result)) {
+      navigate('settings', { section: 'ext', extension: status.extension });
+      const { message } = result as { message?: unknown };
+      if (typeof message === 'string' && message.trim()) toast(message.trim().slice(0, 300), 'info');
+      return;
+    }
     const { text, url } = deployResultText(action.title, result);
     const open = () => {
       if (url) void oide.invoke('shell.openExternal', { url }).catch((err: unknown) => toast(`Could not open ${url}: ${ipcErrorMessage(err)}`, 'error'));
