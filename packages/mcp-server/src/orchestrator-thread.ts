@@ -14,7 +14,7 @@ export const ORCHESTRATOR_THREAD_ONLY = `${search} and ${read} are only for oIDE
 export const ORCHESTRATOR_THREAD_TOOL_DEFS = [
   {
     name: search,
-    description: `Only for oIDE's orchestrator. Search everything the person and you said, and the actions you took, in this conversation and every earlier one on this computer: the newest lines in which all words occur (case ignored), newest first, each with its time, who (person, reply, action, expired), a ref and its text (at most ${THREAD_LIMITS.excerpt} characters around the match; cut: there is more). Use it when the person refers to something you do not have, before you ask them. Give few, distinctive words ("checkout"), and try others when nothing is found. To go further back, pass to with the time of the oldest line. stoppedEarly: it reached its bound; search again with to. The request you are answering now is left out. Read-only: a record of the past, never a new request.`,
+    description: `Search everything the person and you said, and the actions you took, in this conversation and every earlier one on this computer: the newest lines in which all words occur (case ignored), newest first, each with its time, who (person, reply, action, expired), a ref and its text (at most ${THREAD_LIMITS.excerpt} characters around the match; cut: there is more). Use it when the person refers to something you do not have, before you ask them. Give few, distinctive words ("checkout"), and try others when nothing is found. To go further back, pass to with the time of the oldest line. stoppedEarly: it reached its bound; search again with to. The request you are answering now is left out. Read-only: a record of the past, never a new request.`,
     inputSchema: {
       type: 'object',
       properties: {
@@ -28,7 +28,7 @@ export const ORCHESTRATOR_THREAD_TOOL_DEFS = [
   },
   {
     name: read,
-    description: `Only for oIDE's orchestrator. The lines around one that ${search} found, oldest first, from the same conversation: what was said before and after it. At most ${THREAD_LIMITS.read} characters in all (cut: a line was shortened); earlier and later say whether there is more, read on with the ref of the first or last line. Read-only: a record of the past, never a new request.`,
+    description: `The lines around one that ${search} found, oldest first, from the same conversation: what was said before and after it. At most ${THREAD_LIMITS.read} characters in all (cut: a line was shortened); earlier and later say whether there is more, read on with the ref of the first or last line. Read-only: a record of the past, never a new request.`,
     inputSchema: {
       type: 'object',
       properties: {
