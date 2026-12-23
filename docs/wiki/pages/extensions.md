@@ -66,7 +66,8 @@ extensions) → global. `missingForProject` lists team-requested extensions that
 The installed records do not show what a team file turns on, so a window asks main: `extensions.enabledFor`
 (`{ projectId }` → ids, from `registry.enabledFor`). `useProjectExtensions` (`renderer/src/extensions/`) reads it with the
 records, again on `extensions.changed` and when the project or its trust changes; Spawn's preselection, Focus's Agent tools
-and [Autopilot's allow list](autopilot.md#the-extensions-a-start-may-use) use it.
+and [Autopilot's allow list](autopilot.md#the-extensions-a-start-may-use) use it. The Marketplace's
+[per-project boxes](screen-marketplace.md#data-flow) read the same command for every open project.
 
 `add` refuses (`ExtensionConflictError`, IPC `conflict`) a record whose name is already installed
 from another source, or from another folder or git URL (SEC-13): a folder extension named like a

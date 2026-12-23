@@ -232,12 +232,6 @@ export function matchesElsewhere(items: ListItem[], cat: CategoryId, query: stri
   return filterItems(items, 'all', query, sort).filter((i) => !inCategory(i, cat));
 }
 
-/** Effective per-project state of an installed extension. */
-export function enabledIn(ext: InstalledExtension, projectId: string): boolean {
-  if (ext.disabledProjects.includes(projectId)) return false;
-  return ext.enabledProjects.includes(projectId) || ext.enabledGlobally;
-}
-
 /** Quote-aware command-line splitter: `npx -y "@a/b c" --root .` → ["npx", "-y", "@a/b c", "--root", "."]. */
 export function splitCommandLine(line: string): string[] {
   const out: string[] = [];
