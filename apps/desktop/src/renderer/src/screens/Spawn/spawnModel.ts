@@ -514,6 +514,9 @@ export function buildSpec(form: SpawnForm, ctx: BuildContext): BuildResult {
   const extensions = Object.entries(form.extensions)
     .filter(([, on]) => on)
     .map(([id]) => id);
+  // An empty list alone means every extension on for the project, so "all unticked" is said explicitly. With nothing
+  // offered (none has tools, or the list is not known) there was no choice to pass on.
+  const noExtensions = Object.keys(form.extensions).length > 0 && extensions.length === 0;
   const attempts = Math.min(MAX_ATTEMPTS, Math.max(1, Math.round(form.attempts)));
 
   const parsed = AgentSpec.safeParse({
@@ -539,6 +542,7 @@ export function buildSpec(form: SpawnForm, ctx: BuildContext): BuildResult {
     ...(account ? { accountId: account } : {}),
     techniques,
     extensions,
+    ...(noExtensions ? { extensionsOnly: true } : {}),
     attempts,
     ...(attempts > 1 ? { attemptGroup: (ctx.newId ?? randomId)() } : {}),
   });

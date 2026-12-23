@@ -1255,8 +1255,11 @@ export class AgentsService {
     // from Spawn, an agent or an extension. Such an agent works in its own worktree of a trusted
     // project, never in Bypass, and is not anything else oIDE starts.
     if (input.autopilot !== undefined && !opts.autopilot) throw new IpcError('Only Autopilot marks an agent as started by Autopilot.', 'forbidden');
-    // `extensionsOnly` (the exact extension list) is main's own limit on an agent Autopilot starts.
-    if (input.extensionsOnly !== undefined && !opts.autopilot) throw new IpcError('Only Autopilot starts an agent with an exact list of extensions.', 'forbidden');
+    // `extensionsOnly` (the exact extension list) is the person's choice in Spawn (no `opts`), saved with a schedule
+    // too, or their limit on Autopilot's agents. Every other path sets its own extensions, so it is refused there.
+    if (input.extensionsOnly !== undefined && !opts.autopilot && !opts.schedule && Object.values(opts).some(Boolean)) {
+      throw new IpcError('Only Spawn, a schedule or Autopilot starts an agent with an exact list of extensions.', 'forbidden');
+    }
     if (
       opts.autopilot &&
       (input.autopilot === undefined ||
