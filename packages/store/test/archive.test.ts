@@ -2,7 +2,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { z } from 'zod';
 import type { AgentSummary } from '@oide/protocol';
-import { MIGRATIONS, openDatabase, openStore } from '../src/index.js';
+import { MIGRATIONS, openDatabase, openStore, TRIMMED_TOOL_OUTPUT } from '../src/index.js';
 import { cleanup, spec, tempDir } from './helpers.js';
 
 const DAY = 86_400_000;
@@ -215,5 +215,58 @@ describe('event retention for archived agents', () => {
     // Idempotent.
     expect(s.events.compactOlderThan(30, now)).toEqual({ agents: 0, removed: 0, trimmed: 0 });
     expect(s.events.list('arch')).toHaveLength(4);
+  });
+
+  it("keeps an orchestrator's transcript though it is not archived; other agents on the Wall lose theirs", () => {
+    const { s, p } = setup();
+    s.agents.insert({ id: 'orch', projectId: p.id, spec: { ...spec(p.id), kind: 'orchestrator' }, status: 'done' });
+    s.agents.insert({ id: 'live', projectId: p.id, spec: spec(p.id), status: 'done' });
+    const now = 100 * DAY;
+    const old = now - 40 * DAY;
+    for (const id of ['orch', 'live']) {
+      s.events.appendDraft(id, { type: 'user-text', text: 'Start the build' }, { raw: 'user' }, old);
+      s.events.appendDraft(id, { type: 'usage', usage: { input: 10, output: 5, cacheRead: 0, cacheCreation: 0 } }, { raw: 'usage' }, old + 1);
+      s.events.appendDraft(id, { type: 'tool-use', toolUseId: 'u1', name: 'Bash', input: { command: 'ls' } }, { raw: 'tool' }, old + 2);
+      s.events.appendDraft(id, { type: 'tool-result', toolUseId: 'u1', isError: false, content: 'x'.repeat(10_000) }, { raw: 'result' }, old + 3);
+      s.events.appendDraft(id, { type: 'stderr', text: 'warning' }, undefined, old + 4);
+      s.events.appendDraft(id, { type: 'assistant-text', text: 'It runs' }, { raw: 'asst' }, old + 5);
+      s.events.appendDraft(id, { type: 'usage', usage: { input: 1, output: 1, cacheRead: 0, cacheCreation: 0 } }, { raw: 'new' }, now - DAY);
+    }
+    expect(s.events.compactOlderThan(30, now)).toEqual({ agents: 2, removed: 2 + 6, trimmed: 4 });
+
+    const kept = s.events.list('orch');
+    expect(kept.map((e) => [e.seq, e.type])).toEqual([[0, 'user-text'], [2, 'tool-use'], [3, 'tool-result'], [5, 'assistant-text'], [6, 'usage']]);
+    expect(kept[0]).toMatchObject({ text: 'Start the build' });
+    expect(kept[1]).toMatchObject({ name: 'Bash', input: { command: 'ls' } });
+    expect(kept[2]).toMatchObject({ content: `${'x'.repeat(TRIMMED_TOOL_OUTPUT)}\n… (trimmed after 30 days)` });
+    expect(kept[3]).toMatchObject({ text: 'It runs' });
+    for (const seq of [0, 2, 3, 5]) expect(s.events.raw('orch', seq)).toBeUndefined();
+    // Newer than the retention period: untouched.
+    expect(s.events.raw('orch', 6)).toEqual({ raw: 'new' });
+    const summaries = s.events.summaries('orch');
+    expect(summaries).toEqual([expect.objectContaining({ count: 2, byType: { usage: 1, stderr: 1 }, usage: expect.objectContaining({ input: 10 }) })]);
+
+    expect(s.events.list('live').map((e) => e.seq)).toEqual([6]);
+    expect(s.events.summaries('live')).toEqual([expect.objectContaining({ count: 6, fromSeq: 0, toSeq: 5, lastAssistantText: 'It runs' })]);
+
+    // Idempotent.
+    expect(s.events.compactOlderThan(30, now)).toEqual({ agents: 0, removed: 0, trimmed: 0 });
+    expect(s.events.list('orch')).toEqual(kept);
+    expect(s.events.summaries('orch')).toEqual(summaries);
+  });
+
+  it('a row whose spec is not JSON does not stop the clean-up', () => {
+    const { s, p } = setup();
+    const now = 100 * DAY;
+    for (const id of ['broken', 'orch']) {
+      s.agents.insert({ id, projectId: p.id, spec: { ...spec(p.id), kind: 'orchestrator' }, status: 'done' });
+      s.events.appendDraft(id, { type: 'user-text', text: 'Hello' }, undefined, now - 40 * DAY);
+      s.events.appendDraft(id, { type: 'stderr', text: 'warning' }, undefined, now - 40 * DAY);
+    }
+    s.database.db.prepare("UPDATE agents SET spec = '{not json' WHERE id = 'broken'").run();
+    // Its kind is unknown, so it is handled as any agent on the Wall.
+    expect(s.events.compactOlderThan(30, now)).toEqual({ agents: 2, removed: 2 + 1, trimmed: 0 });
+    expect(s.events.list('broken')).toEqual([]);
+    expect(s.events.list('orch').map((e) => e.type)).toEqual(['user-text']);
   });
 });
