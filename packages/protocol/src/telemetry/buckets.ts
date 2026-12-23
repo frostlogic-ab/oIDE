@@ -41,6 +41,18 @@ export function tokenBucket(n: number): TokenBucket {
   return '10M+';
 }
 
+/** How full one conversation's context is: finer than `tokenBucket`, which puts 100k and 900k together. */
+export const CONTEXT_BUCKETS = ['<50k', '50k-100k', '100k-150k', '150k-250k', '250k+'] as const;
+export const ContextBucket = z.enum(CONTEXT_BUCKETS);
+export type ContextBucket = z.infer<typeof ContextBucket>;
+export function contextBucket(tokens: number): ContextBucket {
+  if (!Number.isFinite(tokens) || tokens < 50_000) return '<50k';
+  if (tokens < 100_000) return '50k-100k';
+  if (tokens < 150_000) return '100k-150k';
+  if (tokens < 250_000) return '150k-250k';
+  return '250k+';
+}
+
 export const MEMORY_BUCKETS = ['<256MB', '256-512MB', '512MB-1GB', '1-2GB', '2GB+'] as const;
 export const MemoryBucket = z.enum(MEMORY_BUCKETS);
 export type MemoryBucket = z.infer<typeof MemoryBucket>;

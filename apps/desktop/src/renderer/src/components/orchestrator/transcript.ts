@@ -5,8 +5,8 @@
  *
  * Only oIDE's MCP tools make action lines, and only those that change or show something (reads such as `board_read`,
  * `oide_commands` or `artifacts.list` are left out). Lines oIDE wrote itself (its hello, the restart note, what changed
- * since its last message, notices) are not the person's and are left out too, and so is a reply that is only the quiet
- * reply (`ORCHESTRATOR_QUIET_REPLY`). The events can be those of several orchestrator agents, one after the other.
+ * since its last message, the routine events kept for it, notices) are not the person's and are left out too, and so is
+ * a reply that is only the quiet reply (`ORCHESTRATOR_QUIET_REPLY`). The events can be those of several orchestrator agents, one after the other.
  */
 import { autopilotRequestOf, CARDS_APPROVE_TOOL, CardsApproveAnswer, isOrchestratorQuietReply, LINE_NODE_TITLES, lineSettingsChangeText, ORCHESTRATOR_HELLO, ORCHESTRATOR_RESTART_NOTE, permissionExpiredText, UiOpenInput, withoutOrchestratorChanges, type AgentEvent, type UiOpenRequest } from '@oide/protocol';
 
@@ -107,7 +107,7 @@ function personText(e: Extract<AgentEvent, { type: 'user-text' }>): string | und
   if (e.origin === 'oide' || e.notice) return undefined;
   let text = e.text;
   if (text.startsWith(ORCHESTRATOR_RESTART_NOTE)) text = text.slice(ORCHESTRATOR_RESTART_NOTE.length);
-  // The restart note comes first, then what changed.
+  // The restart note comes first, then what changed and the routine events kept for this message.
   text = withoutOrchestratorChanges(text.trimStart()).trim();
   return text && text !== ORCHESTRATOR_HELLO ? text : undefined;
 }

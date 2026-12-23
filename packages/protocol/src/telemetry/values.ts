@@ -218,6 +218,7 @@ export const TELEMETRY_SETTING_KEYS = [
   'orchestrator.confirmSeconds',
   'orchestrator.bypassApprovals',
   'orchestrator.announceEvents',
+  'orchestrator.announceScope',
 ] as const;
 export type TelemetrySettingKey = (typeof TELEMETRY_SETTING_KEYS)[number];
 

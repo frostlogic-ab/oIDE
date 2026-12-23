@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
-import { cardContentHash, Commands, resolveRoles, type CommandName, type DriveNotice, type OrchestratorEvent, type OrchestratorPresentation, type UiOpenRequest } from '@oide/protocol';
+import { cardContentHash, Commands, resolveRoles, type CommandName, type IpcResult, type DriveNotice, type OrchestratorEvent, type OrchestratorPresentation, type UiOpenRequest } from '@oide/protocol';
 import { ArtifactStore, openStore } from '@oide/store';
 import type { MainContext } from '../context.js';
 import { registerArtifactHandlers } from '../handlers/artifacts.js';
@@ -167,6 +167,37 @@ describe('oide_commands (main)', () => {
   it('refuses any agent but the orchestrator', () => {
     const { svc } = setup();
     expect(() => svc.list(OTHER, {})).toThrow(/only for oIDE's orchestrator/);
+  });
+});
+
+describe('oide_invoke: work handed off', () => {
+  const model = { model: 'sonnet' };
+  const run = async (command: CommandName, input: unknown, result: IpcResult<unknown>) => {
+    const handedOff: string[] = [];
+    const svc = new OrchestratorCommandsService({
+      isOrchestrator: () => true,
+      turnFromPerson: () => true,
+      dispatch: async () => result,
+      confirm: async () => 'allowed',
+      handedOff: (id) => void handedOff.push(id),
+    });
+    expect(await svc.invoke(ORCH, { command, input })).toEqual(result);
+    return handedOff;
+  };
+  const spawn = { projectId: 'p1', title: 'Fix it', goal: 'Fix it', strategy: { kind: 'single', lead: model } };
+  const research = { projectId: 'p1', question: 'Which database?', source: Commands['artifacts.startResearch'].input.shape.source.options[0] };
+
+  it.each<[CommandName, unknown, unknown, string[]]>([
+    ['agents.spawn', spawn, [{ id: 'a' }, { id: 'b' }], ['a', 'b']],
+    ['artifacts.planBoard', { id: 'board1', goal: 'Plan it' }, { id: 'planner' }, ['planner']],
+    ['artifacts.startAgent', { id: 'art1', text: 'Build it' }, { id: 'designer' }, ['designer']],
+    ['artifacts.startResearch', research, { meta: { id: 'art1' }, agent: { id: 'researcher' } }, ['researcher']],
+    ['agents.send', { agentId: 'builder', message: { kind: 'text', text: 'Also log it.' } }, { ok: true }, ['builder']],
+    ['agents.list', undefined, [{ id: 'a' }], []],
+  ])('%s records its agents once it succeeded', async (command, input, value, ids) => {
+    expect(Commands[command].input.safeParse(input).success).toBe(true);
+    expect(await run(command, input, { ok: true, value })).toEqual(ids);
+    expect(await run(command, input, { ok: false, error: { code: 'busy', message: 'Busy.' } })).toEqual([]);
   });
 });
 
