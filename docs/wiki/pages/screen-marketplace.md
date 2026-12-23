@@ -12,8 +12,8 @@ flow, Add custom services, loopback proxy) are on [marketplace.md](marketplace.m
 | `index.tsx` | Screen: categories aside, list, detail aside, consent dialog (install / update), remove confirm |
 | `AddCustomDialog.tsx` | The Add custom dialog (four routes plus an Edit mode for an existing custom server); `Capabilities` block |
 | `parts.tsx` | `CheckButton` (the design's 18px checkbox), `RiskPill`, `ToolRows` (editable tool list), `Monogram`, `SaveFields` (Name / Save it in / Turn on for), `ModalShell` (accessible 720px dialog) |
-| `model.ts` | Pure helpers: `buildItems` (index + installed + custom → one `ListItem`), `filterItems` (category or `'all'`, search, sort), `matchesQuery`, `matchesElsewhere` (matches a category-scoped search hides), `riskFromHints`, `monogram`/`tintFor`, `qualifiedToolName`, `splitCommandLine`, `parsePastedJson`, `enabledIn` |
-| `*.test.ts(x)` | `model.test.ts` (pure helpers), `AddCustomDialog.test.tsx` (URL probe flow, risk label editing, header token never rendered, scrim press closes only a pristine form and never one that started inside the dialog, env row removal, the drop box opens nothing and says so), `Marketplace.test.tsx` (search matches words in any order and falls back to matches in other categories) |
+| `model.ts` | Pure helpers: `buildItems` (index + installed + custom → one `ListItem`), `filterItems` (category or `'all'`, search, sort), `matchesQuery`, `matchesElsewhere` (matches a category-scoped search hides), `riskFromHints`, `monogram`/`tintFor`, `qualifiedToolName`, `splitCommandLine`, `parsePastedJson` |
+| `*.test.ts(x)` | `model.test.ts` (pure helpers), `AddCustomDialog.test.tsx` (URL probe flow, risk label editing, header token never rendered, scrim press closes only a pristine form and never one that started inside the dialog, env row removal, the drop box opens nothing and says so), `Marketplace.test.tsx` (per-tool on/off, the per-project boxes, search matches words in any order and falls back to matches in other categories) |
 
 ## Layout (as designed)
 
@@ -46,7 +46,7 @@ flow, Add custom services, loopback proxy) are on [marketplace.md](marketplace.m
 | Install | consent dialog (every tool with its risk, capabilities, "not verified" warning) → `extensions.install({ name })` |
 | Update | `needsConsent` → consent dialog listing `addedTools` / `addedCapabilities` → `extensions.update({ id, consent: true })`; otherwise update directly |
 | Uninstall / Remove | confirm → `extensions.uninstall({ id })` / `custom.remove({ id })` |
-| Enable per project | `extensions.setEnabled({ id, projectId?, enabled })` (no `projectId` = All projects); custom servers: `custom.save` with `projects` / `allProjects` |
+| Enable per project | `extensions.setEnabled({ id, projectId?, enabled })` (no `projectId` = All projects); custom servers: `custom.save` with `projects` / `allProjects`. An installed extension's box for a project shows what `extensions.enabledFor({ projectId })` answers, so one that only the project's trusted `.oide/extensions.json` turns on is ticked; All projects shows the record's `enabledGlobally`. `useEnabledPerProject` (`index.tsx`) reads it for every open project, again after a box is changed, on `extensions.changed` and when the projects or their trust change; the newest read wins. Until a project has answered its box is disabled with a dash; a failed read keeps the dash and is said under the boxes with Try again |
 | Per-tool on/off, risk (custom) | `custom.save` with edited `tools` (detail checkboxes, or Edit) |
 | Publish to marketplace | `shell.openExternal('https://github.com/oide-dev/oide-marketplace')` |
 
