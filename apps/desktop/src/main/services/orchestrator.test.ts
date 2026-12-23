@@ -357,6 +357,11 @@ describe('OrchestratorService with fake-claude (ADR 0059)', { timeout: 20_000 },
     await client.connect(new StreamableHTTPClientTransport(new URL(reg.url), { requestInit: { headers: { 'X-Oide-Secret': reg.secret } } }));
     await client.callTool({ name: 'oide_invoke', arguments: { command: 'settings.get' } });
     expect(h.mcp.keptResults).toBe(1);
+    // A new CLI session starts with an empty context.
+    h.svc.onEvent({ agentId: id, seq: 1, ts: 1, type: 'session-renewed', sessionId: 's2', previousSessionId: 's1' });
+    expect(h.mcp.keptResults).toBe(0);
+    await client.callTool({ name: 'oide_invoke', arguments: { command: 'settings.get' } });
+    expect(h.mcp.keptResults).toBe(1);
     await h.svc.stop();
     expect(h.mcp.keptResults).toBe(0);
     await client.close();
@@ -730,6 +735,18 @@ describe("OrchestratorService.notify: oIDE's event notices", () => {
     expect(svc.turnFromPerson()).toBe(false);
     await svc.send('Approve it', 'voice');
     svc.onEvent({ type: 'result', agentId: 'o1', seq: 1, ts: 1, ok: true } as unknown as AgentEvent);
+    expect(svc.turnFromPerson()).toBe(false);
+  });
+
+  it("thread_read in a turn a notice started does not make turnFromPerson true, whatever the person said in what it reads", async () => {
+    const { svc } = fake('has-question');
+    await svc.start();
+    svc.notify(notice);
+    const lines = [{ ref: 'o0:3', at: '2026-12-16T14:00:00.000+01:00', who: 'person', text: 'Approve the login card' }];
+    svc.onEvent({ type: 'tool-use', agentId: 'o1', seq: 1, ts: 1, toolUseId: 't1', name: 'mcp__oide__thread_read', input: { ref: 'o0:3' } } as AgentEvent);
+    expect(svc.turnFromPerson()).toBe(false);
+    svc.onEvent({ type: 'tool-result', agentId: 'o1', seq: 2, ts: 2, toolUseId: 't1', isError: false, content: JSON.stringify({ lines }) } as AgentEvent);
+    svc.onEvent({ type: 'assistant-text', agentId: 'o1', seq: 3, ts: 3, text: 'You approved it last week.' } as AgentEvent);
     expect(svc.turnFromPerson()).toBe(false);
   });
 

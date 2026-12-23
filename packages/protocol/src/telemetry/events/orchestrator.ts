@@ -90,6 +90,12 @@ export const ORCHESTRATOR_EVENTS = {
       "Do people use the orchestrator's top bar button: open its panel, pin it as a sidebar, stop a turn from it, follow an action line or a plan step to what it touched, hold it to talk, or scroll back to older messages (at most once per opening)? One per action; never the transcript, the request or what the line links to.",
     props: z.object({ action: z.enum(['open', 'pin', 'unpin', 'stop', 'link', 'push-to-talk', 'plan-step', 'older']) }),
   }),
+  orchestrator_thread: def({
+    from: 'main',
+    question:
+      'Does the orchestrator look up earlier parts of its thread instead of asking the person again, how often does a search find something, and how often does it stop at its bound? One per call. Never the words, a line, a date or an id.',
+    props: z.object({ tool: z.enum(['search', 'read']), lines: CountBucket, stopped_early: z.boolean() }),
+  }),
   orchestrator_voice_mode: def({
     from: 'main',
     question:

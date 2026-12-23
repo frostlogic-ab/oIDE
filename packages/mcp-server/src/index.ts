@@ -8,4 +8,5 @@ export * from './orchestrator-agents.js';
 export * from './orchestrator-commands.js';
 export * from './orchestrator-guide.js';
 export * from './orchestrator-plans.js';
+export * from './orchestrator-thread.js';
 export * from './result-limit.js';

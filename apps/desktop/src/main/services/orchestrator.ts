@@ -292,6 +292,8 @@ export class OrchestratorService {
   onEvent(e: AgentEvent): void {
     if (e.agentId !== this.agentId) return;
     if (e.type === 'exit') return this.onExit();
+    // Its context starts empty: the answers it could still read a part of are no longer in it.
+    if (e.type === 'session-renewed') return this.d.clearResults?.();
     if (e.parentToolUseId) return;
     // The CLI started a turn of its own (a background subagent's report woke it): under way again.
     if (this.turnOver && (e.type === 'init' || e.type === 'assistant-text' || e.type === 'tool-use')) {

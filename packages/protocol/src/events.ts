@@ -192,6 +192,12 @@ export const AgentEvent = z.discriminatedUnion('type', [
     resetsAt: z.number().optional(),
   }),
   z.object({ ...base, type: z.literal('status'), status: AgentStatus, detail: z.string().optional() }),
+  /**
+   * The agent went on in a new CLI session (`Supervisor.renewSession`, the orchestrator only): its context starts empty
+   * from here, while the agent, its events and its totals stay. `previousSessionId`: the session it left, whose
+   * transcript the CLI keeps. For the context report and debugging; Focus and the panel show nothing for it.
+   */
+  z.object({ ...base, type: z.literal('session-renewed'), sessionId: z.string().min(1), previousSessionId: z.string().min(1) }),
   z.object({ ...base, type: z.literal('permission-request'), request: PermissionRequest }),
   z.object({
     ...base,

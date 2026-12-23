@@ -1,6 +1,6 @@
 import { existsSync, lstatSync, realpathSync, statSync } from 'node:fs';
 import { delimiter, isAbsolute, posix, relative, resolve, win32 } from 'node:path';
-import { DEFAULT_ORCHESTRATOR_SETTINGS, ORCHESTRATOR_AGENT_TOOLS, ORCHESTRATOR_LOOKUP_AGENT, ORCHESTRATOR_RESULT_TOOL, SET_PRESENTATION_TOOL, UI_OPEN_TOOL, type OrchestratorSubagents, GATES_TECHNIQUE_ID, GATES_TECHNIQUE_TEXT, isValidPermissionRule, orchestratorContract, RESEARCH_HANDOFF_TOOL, VIDEO_EXPORT_FINISH_TOOL, VIDEO_EXPORT_PATHS } from '@oide/protocol';
+import { DEFAULT_ORCHESTRATOR_SETTINGS, ORCHESTRATOR_AGENT_TOOLS, ORCHESTRATOR_LOOKUP_AGENT, ORCHESTRATOR_RESULT_TOOL, ORCHESTRATOR_THREAD_TOOLS, SET_PRESENTATION_TOOL, UI_OPEN_TOOL, type OrchestratorSubagents, GATES_TECHNIQUE_ID, GATES_TECHNIQUE_TEXT, isValidPermissionRule, orchestratorContract, RESEARCH_HANDOFF_TOOL, VIDEO_EXPORT_FINISH_TOOL, VIDEO_EXPORT_PATHS } from '@oide/protocol';
 import type { AgentProvider, AgentSpec, CliInfo, CustomModel, Effort, MessageAttachment, ModelSlot, ModelStrategy, PermissionMode, Settings, SubagentTier, Technique } from '@oide/protocol';
 import { describeContext, textMessage, type ArtifactResolver, type DesignRulesRef, type StreamJsonUserMessage } from './messages.js';
 
@@ -28,6 +28,11 @@ export interface LaunchContext {
   /** New agents: passed as `--session-id`. With `resume: true`, passed as `--resume`. */
   sessionId: string;
   resume?: boolean;
+  /**
+   * A new session of an agent that worked before (`Supervisor.renewSession`): nothing is sent first. The next message
+   * opens it, never the agent's goal, which it had long ago.
+   */
+  renewed?: boolean;
   /** The agent's worktree (or project folder). */
   cwd: string;
   branch?: string;
@@ -127,7 +132,7 @@ export interface LaunchPlan {
   command: string;
   args: string[];
   env: Record<string, string>;
-  /** First stream-json user message; null on resume. */
+  /** First stream-json user message; null on resume and in a renewed session. */
   firstMessage: StreamJsonUserMessage | null;
   /** The `--mcp-config` path, when one was passed. */
   mcpConfig?: string;
@@ -1232,9 +1237,10 @@ const OIDE_SELF_ASKING_TOOLS = ['mcp__oide__agents_start', 'mcp__oide__prompts_l
  * The orchestrator's everyday oIDE tools (bare names, shared by the three CLIs' launches), pre-allowed for
  * `kind: 'orchestrator'` only: each does nothing its pre-allowed `oide_invoke` cannot do without a countdown, so a
  * prompt would add no protection. `board_update` and `artifacts_write` are left out on purpose: they can delete
- * content with no countdown, so they still ask. `result_read` only reads back a part of an answer it already got.
+ * content with no countdown, so they still ask. `thread_search` and `thread_read` only read its own thread, and
+ * `result_read` a part of an answer it already got.
  */
-export const ORCHESTRATOR_EVERYDAY_TOOLS: readonly string[] = [UI_OPEN_TOOL, SET_PRESENTATION_TOOL, ORCHESTRATOR_AGENT_TOOLS.read, ORCHESTRATOR_AGENT_TOOLS.send, ORCHESTRATOR_AGENT_TOOLS.start, 'artifacts_create', ORCHESTRATOR_RESULT_TOOL];
+export const ORCHESTRATOR_EVERYDAY_TOOLS: readonly string[] = [UI_OPEN_TOOL, SET_PRESENTATION_TOOL, ORCHESTRATOR_AGENT_TOOLS.read, ORCHESTRATOR_AGENT_TOOLS.send, ORCHESTRATOR_AGENT_TOOLS.start, 'artifacts_create', ORCHESTRATOR_THREAD_TOOLS.search, ORCHESTRATOR_THREAD_TOOLS.read, ORCHESTRATOR_RESULT_TOOL];
 
 /**
  * Files that configure the agent itself (SEC-12): oIDE's `.oide/` (permissions, setup, extensions),
@@ -1556,7 +1562,7 @@ export function buildLaunch(spec: AgentSpec, ctx: LaunchContext): LaunchPlan {
 
   // First message: goal, then first-message techniques in Settings order, then context chips
   let firstMessage: StreamJsonUserMessage | null = null;
-  if (!ctx.resume) {
+  if (!ctx.resume && !ctx.renewed) {
     const parts = [spec.goal.trim(), ...picked.filter((t) => t.placement === 'first-message').map((t) => t.text.trim())];
     const context = describeContext(spec.context, ctx.resolveArtifact);
     if (context) parts.push(context);

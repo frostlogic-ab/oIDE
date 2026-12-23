@@ -35,12 +35,12 @@ interface Started {
 
 async function start(
   fixture: string,
-  opts: { spec?: AgentSpec; resume?: string; answer?: (tool: string) => 'allow' | 'deny' | 'hold'; deny?: string[]; noGoal?: boolean } = {},
+  opts: { spec?: AgentSpec; resume?: string; answer?: (tool: string) => 'allow' | 'deny' | 'hold'; deny?: string[]; noGoal?: boolean; renewed?: boolean } = {},
 ): Promise<Started> {
   const cwd = mkdtempSync(join(tmpdir(), 'codex-drv-'));
   const log = join(cwd, '..', `${cwd.split(/[\\/]/).pop()}-replay.log`);
   const s = opts.spec ?? spec();
-  const plan = buildCodexLaunch(s, { agentId: 'agt-1', sessionId: opts.resume ?? 'new', ...(opts.resume ? { resume: true } : {}), cwd, cli, settings, trusted: true, baseEnv: process.env });
+  const plan = buildCodexLaunch(s, { agentId: 'agt-1', sessionId: opts.resume ?? 'new', ...(opts.resume ? { resume: true } : {}), ...(opts.renewed ? { renewed: true } : {}), cwd, cli, settings, trusted: true, baseEnv: process.env });
   // The replayer's own env names are not on the allow-list: tests set them on the plan.
   plan.env.CODEX_REPLAY_FIXTURE = fixture;
   plan.env.CODEX_REPLAY_LOG = log;
@@ -191,6 +191,17 @@ describe('CodexDriver (replayed real Codex sessions)', () => {
     const resume = sent(r.log).find((m) => m.method === 'thread/resume')!;
     expect(resume.params).toMatchObject({ threadId: '01a233e2-5680-7ed3-a230-148764dc2740', excludeTurns: true });
     expect(sent(r.log).some((m) => m.method === 'thread/start')).toBe(false);
+  });
+
+  it('a renewed session starts a new thread and waits: the next message is its first turn, never the old goal', async () => {
+    const r = await start('basic', { renewed: true });
+    await r.ready();
+    await new Promise((res) => setTimeout(res, 200));
+    expect(sent(r.log).map((m) => m.method)).toEqual(['initialize', 'initialized', 'thread/start']);
+    r.handle.send({ kind: 'text', text: 'What is next?' });
+    expect(await r.turn()).toMatchObject({ subtype: 'success', isError: false });
+    const turns = sent(r.log).filter((m) => m.method === 'turn/start');
+    expect(turns.map((m) => (m.params!.input as { text: string }[])[0]!.text)).toEqual(['What is next?']);
   });
 
   it('/compact compacts the thread (thread/compact/start), which Codex runs as a turn', async () => {
