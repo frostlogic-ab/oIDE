@@ -96,8 +96,8 @@ function launcher(platform) {
 
 /**
  * @param {ExtensionContext} ctx
- * @param {{ onReady?: (cli: ReadyCli) => void, env?: Record<string, string | undefined>, cliFiles?: string }} [opts] `onReady`: a look or an
- *   install ended with a CLI that agents can start. The others are for tests.
+ * @param {{ onReady?: (cli: ReadyCli) => void, onNone?: () => void, env?: Record<string, string | undefined>, cliFiles?: string }} [opts] `onReady`: a look or an
+ *   install ended with a CLI that agents can start. `onNone`: without one. The others are for tests.
  */
 export function createInstaller(ctx, opts = {}) {
   const env = opts.env ?? process.env;
@@ -390,7 +390,9 @@ export function createInstaller(ctx, opts = {}) {
       })
       .finally(() => {
         busy = undefined;
-        if (usable && shown && !disposed) opts.onReady?.({ program: usable, status: shown });
+        if (disposed) return;
+        if (usable && shown) opts.onReady?.({ program: usable, status: shown });
+        else opts.onNone?.();
       });
     return busy;
   }
@@ -412,9 +414,9 @@ export function createInstaller(ctx, opts = {}) {
   };
 }
 
-/** Register the buttons and look for the CLI, without making the activation wait for an answer. @param {ExtensionContext} ctx @param {(cli: ReadyCli) => void} [onReady] */
-export function startInstaller(ctx, onReady) {
-  const installer = createInstaller(ctx, onReady ? { onReady } : {});
+/** Register the buttons and look for the CLI, without making the activation wait for an answer. @param {ExtensionContext} ctx @param {Pick<NonNullable<Parameters<typeof createInstaller>[1]>, 'onReady' | 'onNone'>} [opts] */
+export function startInstaller(ctx, opts) {
+  const installer = createInstaller(ctx, opts);
   ctx.subscriptions.push(
     installer,
     // A button answers at once; what happens next shows as the status.

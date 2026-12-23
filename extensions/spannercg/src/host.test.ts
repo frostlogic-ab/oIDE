@@ -26,13 +26,14 @@ afterEach(() => {
 const soon = { timeout: 30_000, interval: 50 };
 
 /** The extension as oIDE starts it, on a computer with Docker and, unless `cli` is false, spannercg on PATH. */
-function start(opts: { cli?: boolean; trusted?: boolean; answer?: (q: ConfirmOptions) => boolean } = {}) {
+function start(opts: { cli?: boolean; trusted?: boolean; answer?: (q: ConfirmOptions) => boolean; before?: (dir: string) => void } = {}) {
   const pc = new Computer();
   if (opts.cli === false) pc.s.remove('spannercg');
   for (const key of Object.keys(process.env)) if (/^path$/i.test(key) && key !== 'PATH') vi.stubEnv(key, undefined);
   for (const [key, value] of Object.entries(pc.s.env)) vi.stubEnv(key, value);
   const project = { id: 'p1', name: 'billing', path: path.join(pc.s.dir, 'billing'), trusted: opts.trusted ?? true };
   mkdirSync(project.path);
+  opts.before?.(project.path);
   const c = standInContext(pc.s.storagePath, opts.answer);
   c.projects.push(project);
   activate(c.ctx);
@@ -56,7 +57,22 @@ describe('spannercg host: Set up spannercg', () => {
     const c = start();
     await vi.waitFor(() => expect(c.projectState()?.text).toMatch(/^Indexed/), soon);
     expect(c.questions).toEqual([]);
+    // The index is there and the database is not: that is what is missing.
+    expect(await c.setUp()).toMatch(/^billing is already indexed\. Setting up what else spannercg needs/);
+    await vi.waitFor(() => expect(c.status()?.text).toBe('Local Spanner Omni is running'), soon);
+    await vi.waitFor(() => expect(c.projectState()?.detail).toMatch(/^In the database as/), soon);
     expect(await c.setUp()).toMatch(/^billing is already indexed; nothing was changed/);
+    expect(c.questions).toHaveLength(1);
+  });
+
+  it('installs a missing CLI also when the project has a repoId or an index already, and does not promise agents the tools', { timeout: 60_000 }, async () => {
+    const c = start({ cli: false, answer: () => false, before: (dir) => writeFileSync(path.join(dir, 'spannercg.json'), '{"repoId":"acme/billing"}') });
+    await vi.waitFor(() => expect(c.projectState()).toMatchObject({ state: 'attention', text: 'Indexed, but there is no spannercg that starts', actions: [{ command: 'spannercg.setupProject' }] }), soon);
+    expect(c.questions).toHaveLength(1);
+    const message = await c.setUp();
+    expect(message).toMatch(/^billing is already indexed\. Setting up what else spannercg needs/);
+    expect(message).not.toContain('get spannercg');
+    await vi.waitFor(() => expect(c.questions.map((q) => q.title)).toEqual(['Install spannercg', 'Install spannercg']), soon);
   });
 
   it('starts whatever is missing: the CLI, the database, then the index, and answers at once', { timeout: 60_000 }, async () => {

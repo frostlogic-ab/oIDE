@@ -3,7 +3,7 @@
 // menu, which starts whichever of these is missing.
 import { startInstaller } from './install.js';
 import { startOmni } from './omni.js';
-import { startProjects } from './projects.js';
+import { SET_UP, startProjects } from './projects.js';
 
 const WHERE = 'Its status is in Settings › Extensions › spannercg and beside the project in the Projects sidebar.';
 
@@ -11,7 +11,7 @@ const WHERE = 'Its status is in Settings › Extensions › spannercg and beside
  * The `spannercg.setupProject` handler. Takes `{ projectId }` from the project menu and answers at once; what happens
  * next shows as the project's status. The folder comes from oIDE's project list, so it is always the main checkout.
  * @param {Pick<ReturnType<typeof startProjects>, 'state' | 'request'>} projects
- * @param {() => void} startMissing starts the install of the CLI, or the database
+ * @param {() => boolean} startMissing starts the install of the CLI, or the database; false: both are there
  * @returns {import('@oide/extension-api').CommandHandler}
  */
 export function setupProjectHandler(projects, startMissing) {
@@ -21,7 +21,12 @@ export function setupProjectHandler(projects, startMissing) {
     const { project, look } = await projects.state(projectId);
     if (look === 'untrusted') return { message: `Trust ${project.name} to index it. Nothing was started.` };
     if (look === 'queued') return { message: `${project.name} is already being indexed. ${WHERE}` };
-    if (look === 'indexed') return { message: `${project.name} is already indexed; nothing was changed. New agents in this project get spannercg's tools.` };
+    if (look === 'indexed') {
+      // The index alone is not enough: without the CLI agents cannot use it.
+      return startMissing()
+        ? { message: `${project.name} is already indexed. Setting up what else spannercg needs. ${WHERE}` }
+        : { message: `${project.name} is already indexed; nothing was changed. New agents in this project get spannercg's tools.` };
+    }
     void projects.request(projectId);
     startMissing();
     return { message: `Setting up spannercg in ${project.name}. ${WHERE}` };
@@ -30,7 +35,7 @@ export function setupProjectHandler(projects, startMissing) {
 
 /** @param {import('@oide/extension-api').ExtensionContext} ctx */
 export function activate(ctx) {
-  const projects = startProjects(ctx);
+  const projects = startProjects(ctx, (db) => omni.isConnected(db));
   /** @type {import('./install.js').ReadyCli | undefined} */
   let cli;
   /** @type {import('./omni.js').Database | undefined} */
@@ -44,23 +49,35 @@ export function activate(ctx) {
   });
   const startDatabase = () => {
     // It asks about the licence first; after a no, projects still get an index of their own.
-    if (!database || database === 'none') void omni.use();
+    if (database && database.kind !== 'none') return false;
+    void omni.use();
+    return true;
   };
-  const installer = startInstaller(ctx, (ready) => {
-    cli = ready;
-    // The database waits for the CLI: it is connected with it.
-    void omni.cliReady(ready).then(() => {
-      if (databaseNext) startDatabase();
+  const installer = startInstaller(ctx, {
+    onReady: (ready) => {
+      cli = ready;
+      void projects.cli(true);
+      // The database waits for the CLI: it is connected with it.
+      void omni.cliReady(ready).then(() => {
+        if (databaseNext) startDatabase();
+        databaseNext = false;
+      });
+    },
+    onNone: () => {
+      cli = undefined;
       databaseNext = false;
-    });
+      void projects.cli(false);
+      void projects.ready(undefined);
+    },
   });
 
   const startMissing = () => {
     if (cli) return startDatabase();
     databaseNext = true;
     void installer.install();
+    return true;
   };
-  ctx.subscriptions.push(ctx.commands.register('spannercg.setupProject', setupProjectHandler(projects, startMissing)));
+  ctx.subscriptions.push(ctx.commands.register(SET_UP, setupProjectHandler(projects, startMissing)));
 }
 
 export function deactivate() {}

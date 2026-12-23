@@ -10,6 +10,8 @@ import { committedRepoId, errorText, existingSetup, findOnPath, hasLocalIndex } 
 /** Retry, Index now and Index again buttons all run this. */
 export const INDEX = 'spannercg.indexProject';
 export const CANCEL = 'spannercg.cancelIndex';
+/** On the project's right-click menu (host.js). */
+export const SET_UP = 'spannercg.setupProject';
 
 export const INDEX_ARGS = Object.freeze(['index']);
 /** Publishes without touching `.spannercg/`, which agents may have open (Windows then refuses a rebuild). */
@@ -26,9 +28,10 @@ const LAST_RUN_WAIT_MS = 30_000;
  * @typedef {import('@oide/extension-api').ProjectInfo} ProjectInfo
  * @typedef {import('@oide/extension-api').StatusUpdate} StatusUpdate
  * @typedef {import('./omni.js').Database} Database
+ * @typedef {import('./omni.js').LocalDatabase} LocalDatabase
  * @typedef {{ program: string, database: Database }} Setup The CLI that works, and what there is to index into.
  * @typedef {{ at?: string, repoId?: string, cancelled?: boolean, wroteJson?: boolean }} Entry What oIDE did in a project. Without
- *   `at` its index was started and never finished. `repoId`: what it was published as. `cancelled`: not again by itself.
+ *   `at` its index was started and never finished. `repoId`: what it was published as, once that is confirmed. `cancelled`: not again by itself.
  * @typedef {{ kind: 'untrusted' } | { kind: 'cancelled' } | { kind: 'missing' } | { kind: 'unpublished' } | { kind: 'elsewhere', repoId: string }
  *   | { kind: 'indexed', byUs: boolean }} Look `missing`: no index, or one that was cut short. `unpublished`: oIDE made it before
  *   there was a database. `elsewhere`: it belongs to a database that is not the connected one.
@@ -86,7 +89,23 @@ export function repoIdFor(project) {
 /** @param {string} iso */
 const when = (iso) => new Date(iso).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 
-/** @param {ExtensionContext} ctx @param {{ env?: Record<string, string | undefined>, lastRunWaitMs?: number }} [opts] for tests */
+/**
+ * The environment that ties a run to this database (ADR 0065, section 2). Without it spannercg uses whatever this computer is
+ * connected to at that moment, which the person may just have changed to Cloud Spanner.
+ * @param {Database} db
+ * @returns {Record<string, string>}
+ */
+export function targetEnv(db) {
+  if (db.kind !== 'local') return {};
+  return { SPANNERCG_SPANNER_BACKEND: 'omni', SPANNERCG_SPANNER_ENDPOINT: db.endpoint, ...(db.registryDatabase ? { SPANNERCG_REGISTRY_DATABASE: db.registryDatabase } : {}) };
+}
+
+/**
+ * @param {ExtensionContext} ctx
+ * @param {{ isConnected?: (db: LocalDatabase) => Promise<boolean>, env?: Record<string, string | undefined>, lastRunWaitMs?: number }} [opts]
+ *   `isConnected`: asked right before a project is published. After a no, `ready` is called with what there is now. The
+ *   others are for tests.
+ */
 export function createProjects(ctx, opts = {}) {
   const env = opts.env ?? process.env;
   const file = path.join(ctx.extension.storagePath, 'projects.json');
@@ -95,6 +114,8 @@ export function createProjects(ctx, opts = {}) {
   let disposed = false;
   /** Undefined while the CLI or the database is not ready: nothing new starts then. @type {Setup | undefined} */
   let setup;
+  /** No CLI that starts, as far as is known. */
+  let noCli = false;
   /** The ids that the connected database has; undefined: not known. @type {Set<string> | undefined} */
   let published;
   /** @type {ProjectInfo[] | undefined} */
@@ -154,7 +175,7 @@ export function createProjects(ctx, opts = {}) {
 
   /** @param {ProjectInfo} project @param {Look} look @returns {Promise<Omit<StatusUpdate, 'projectId'> | undefined>} */
   async function statusOf(project, look) {
-    const shared = setup?.database === 'shared';
+    const shared = setup?.database.kind === 'shared';
     switch (look.kind) {
       case 'untrusted':
         return { state: 'attention', text: 'Trust this project to index it', detail: 'oIDE runs nothing in a project you do not trust.' };
@@ -176,13 +197,25 @@ export function createProjects(ctx, opts = {}) {
         return {
           state: 'attention',
           text: 'The index belongs to a database that is not connected',
-          detail: `${setup?.database === 'none' ? `No database is connected, and the index is in one as "${look.repoId}".` : `The connected database has no "${look.repoId}".`} ${setup?.database === 'local' ? 'Index again puts this project in it.' : 'Index again makes an index on this computer only; nothing is published.'}`,
+          detail: `${setup?.database.kind === 'none' ? `No database is connected, and the index is in one as "${look.repoId}".` : `The connected database has no "${look.repoId}".`} ${setup?.database.kind === 'local' ? 'Index again puts this project in it.' : 'Index again makes an index on this computer only; nothing is published.'}`,
           actions: [index('Index again')],
         };
       case 'unpublished':
       case 'indexed': {
         const entry = (await remembered())[project.path];
-        const json = entry?.wroteJson && (await readJson(project.path)) !== undefined;
+        const json = entry?.wroteJson === true && (await isUntracked(project.path, 'spannercg.json'));
+        if (entry?.wroteJson && !json) {
+          const { wroteJson: _, ...rest } = entry;
+          await remember(project, rest);
+        }
+        if (noCli) {
+          return {
+            state: 'attention',
+            text: 'Indexed, but there is no spannercg that starts',
+            detail: 'Agents need it to use the index. Set up spannercg installs it after asking.',
+            actions: [{ command: SET_UP, title: 'Set up spannercg' }],
+          };
+        }
         const lines = [
           entry?.at ? '' : 'oIDE did not make this index and leaves it as it is.',
           look.kind === 'unpublished' ? 'It is not in the database: publishing it was cancelled.' : entry?.repoId && published?.has(entry.repoId) ? `In the database as "${entry.repoId}".` : '',
@@ -197,6 +230,13 @@ export function createProjects(ctx, opts = {}) {
         };
       }
     }
+  }
+
+  /** Whether git shows a file as new. Not without git, where there is nothing to commit. @param {string} dir @param {string} name */
+  async function isUntracked(dir, name) {
+    const git = findOnPath('git', env);
+    const r = git ? await runner.run(git, ['ls-files', '--others', '--exclude-standard', '--', name], { cwd: dir }) : undefined;
+    return r?.ok === true && r.stdout.trim() !== '';
   }
 
   /** @param {string} dir */
@@ -214,16 +254,16 @@ export function createProjects(ctx, opts = {}) {
     if (!local && !bound) return { kind: 'missing' };
     const byUs = entry !== undefined;
     // Made for this computer only, which is all there is to have without a database of its own.
-    if (byUs && local && setup?.database !== 'local') return { kind: 'indexed', byUs };
+    if (byUs && local && setup?.database.kind !== 'local') return { kind: 'indexed', byUs };
     const repoId = bound ?? entry?.repoId;
-    if (repoId && (published ? !published.has(repoId) : !local && setup?.database === 'none')) return { kind: 'elsewhere', repoId };
-    return byUs && !entry.repoId && setup?.database === 'local' ? { kind: 'unpublished' } : { kind: 'indexed', byUs };
+    if (repoId && (published ? !published.has(repoId) : !local && setup?.database.kind === 'none')) return { kind: 'elsewhere', repoId };
+    return byUs && !entry.repoId && !bound && setup?.database.kind === 'local' ? { kind: 'unpublished' } : { kind: 'indexed', byUs };
   }
 
-  /** The ids in the connected database. @returns {Promise<Set<string> | undefined>} */
-  async function readPublished() {
-    if (!setup || setup.database === 'none') return undefined;
-    const r = await runner.run(setup.program, ['repos', '--json']);
+  /** The ids in a database; undefined: they could not be read. @param {Setup} from @returns {Promise<Set<string> | undefined>} */
+  async function readPublished(from) {
+    if (from.database.kind === 'none') return undefined;
+    const r = await runner.run(from.program, ['repos', '--json'], { env: targetEnv(from.database) });
     try {
       return r.ok ? new Set(JSON.parse(r.stdout).map((/** @type {{ repoId: string }} */ x) => x.repoId)) : undefined;
     } catch {
@@ -249,7 +289,7 @@ export function createProjects(ctx, opts = {}) {
       if (!projects?.includes(project) || queue.has(project.id)) continue;
       const asked = wanted.has(project.id);
       const entry = (await remembered())[project.path];
-      const byItself = setup && setup.database !== 'shared' && (found.kind === 'missing' || (found.kind === 'unpublished' && !entry?.cancelled));
+      const byItself = setup && setup.database.kind !== 'shared' && (found.kind === 'missing' || (found.kind === 'unpublished' && !entry?.cancelled));
       if (setup && found.kind !== 'untrusted' && (byItself || (asked && found.kind !== 'indexed'))) {
         // Shown before it is queued, so that it does not come after what the job shows.
         await show(project, { state: 'working', text: 'Waiting to be indexed', detail: 'oIDE indexes one project at a time.', actions: [CANCEL_ACTION] });
@@ -314,7 +354,7 @@ export function createProjects(ctx, opts = {}) {
    */
   async function runIndex(project, use, { args, repoId, own }, signal) {
     // An empty id keeps it on this computer, also with a repoId in spannercg.json: nothing is published by accident.
-    const more = { SPANNERCG_REGISTRY_REPO_ID: repoId ?? '' };
+    const more = { ...(repoId ? targetEnv(use.database) : {}), SPANNERCG_REGISTRY_REPO_ID: repoId ?? '' };
     let waits = LAST_RUN_WAITS;
     for (let dropped = false; ; ) {
       const r = await runner.run(use.program, args, { cwd: project.path, timeout: INDEX_TIMEOUT_MS, signal, env: more });
@@ -327,7 +367,7 @@ export function createProjects(ctx, opts = {}) {
       } else if (repoId && own && !dropped && /already has remote codebase knowledge/i.test(said)) {
         // Published, but oIDE did not see it end. spannercg rebuilds only after this.
         dropped = true;
-        const d = await runner.run(use.program, ['drop-repo', repoId, '--yes'], { cwd: project.path, timeout: 10 * 60_000, signal });
+        const d = await runner.run(use.program, ['drop-repo', repoId, '--yes'], { cwd: project.path, timeout: 10 * 60_000, signal, env: targetEnv(use.database) });
         if (signal.aborted) return;
         if (!d.ok) throw new Error(errorText(d.stderr, d.stdout, d.message));
       } else throw new Error(errorText(r.stderr, r.stdout, r.message));
@@ -342,10 +382,17 @@ export function createProjects(ctx, opts = {}) {
     const hadLocal = hasLocalIndex(project.path);
     const jsonBefore = await readJson(project.path);
     const bound = await committedRepoId(project.path);
-    const repoId = use.database === 'local' ? (bound ?? repoIdFor(project)) : undefined;
+    const repoId = use.database.kind === 'local' ? (bound ?? repoIdFor(project)) : undefined;
     // A finished local index is good in any database, so only the publishing is left.
     const publishOnly = repoId !== undefined && hadLocal && (!before || before.at !== undefined);
+    /** The local index is whole; what can still go wrong is the publishing. */
+    let finished = false;
     try {
+      if (use.database.kind === 'local' && opts.isConnected && !(await opts.isConnected(use.database))) {
+        // Not again with what is no longer true: `ready` tells what is.
+        if (setup === use) setup = undefined;
+        return;
+      }
       if (!statSync(project.path, { throwIfNoEntry: false })?.isDirectory()) throw new Error(`The project's folder is not there: ${project.path}`);
       await show(project, { state: 'working', text: 'Indexing…', detail: 'This can take a few minutes for a large project. Agents can work meanwhile.', actions: [CANCEL_ACTION] });
       // First, so that an index cut short by the end of oIDE is not taken for a finished one.
@@ -353,23 +400,30 @@ export function createProjects(ctx, opts = {}) {
       if (!publishOnly) await remember(project, {});
       await hideFromGit(project.path).catch((err) => ctx.log.debug('.spannercg/ is not in .git/info/exclude:', err));
       await runIndex(project, use, { args: publishOnly ? PUBLISH_ARGS : INDEX_ARGS, repoId, own: !bound }, signal);
-      if (!signal.aborted && repoId) {
-        // Exit code 0 does not mean published (ADR 0065, section 5).
-        published = await readPublished();
-        if (published && !published.has(repoId)) throw new Error('spannercg finished, but the project is not in the database.');
+      // Exit code 0 means little (ADR 0065, section 5).
+      if (!signal.aborted) {
+        if (!hasLocalIndex(project.path)) throw new Error('spannercg finished, but left no index in the project.');
+        const json = await readJson(project.path);
+        const wroteJson = (jsonBefore === undefined && json !== undefined) || before?.wroteJson;
+        /** @type {Entry} */
+        const entry = { at: publishOnly && before?.at ? before.at : new Date().toISOString(), ...(wroteJson ? { wroteJson } : {}) };
+        finished = true;
+        // Without the id until it is confirmed. An index that oIDE did not make becomes its own only then.
+        if (!publishOnly || before) await remember(project, entry);
+        if (repoId) {
+          const now = await readPublished(use);
+          if (!now) throw new Error('spannercg finished, but whether the project is in the database could not be confirmed.');
+          if (setup === use) published = now;
+          if (!now.has(repoId)) throw new Error('spannercg finished, but the project is not in the database.');
+          if (!signal.aborted) await remember(project, { ...entry, repoId });
+        }
       }
       if (signal.aborted) {
         if (disposed) return;
         // Not left for agents to read; one that was there before is spannercg's to repair.
-        if (!hadLocal) await rm(path.join(project.path, '.spannercg'), { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+        if (!hadLocal && !finished) await rm(path.join(project.path, '.spannercg'), { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
         return;
       }
-      const json = await readJson(project.path);
-      await remember(project, {
-        at: publishOnly && before?.at ? before.at : new Date().toISOString(),
-        ...(repoId ? { repoId } : {}),
-        ...((json !== undefined && json !== jsonBefore) || before?.wroteJson ? { wroteJson: true } : {}),
-      });
       wanted.delete(project.id);
     } catch (err) {
       if (disposed || signal.aborted) return;
@@ -403,6 +457,11 @@ export function createProjects(ctx, opts = {}) {
   return {
     changed,
     refresh,
+    /** Whether there is a CLI that starts. @param {boolean} yes */
+    cli(yes) {
+      noCli = !yes;
+      return refresh();
+    },
     /** The CLI and the database are ready, or (undefined) not any more. The running job goes on. @param {Setup | undefined} next */
     async ready(next) {
       setup = next;
@@ -411,7 +470,7 @@ export function createProjects(ctx, opts = {}) {
         return refresh();
       }
       failed.clear();
-      const now = await readPublished();
+      const now = await readPublished(next);
       if (setup !== next) return;
       published = now;
       return refresh();
@@ -457,9 +516,9 @@ export function createProjects(ctx, opts = {}) {
   };
 }
 
-/** Register the buttons and follow the projects. Nothing is indexed until the setup is `ready`. @param {ExtensionContext} ctx */
-export function startProjects(ctx) {
-  const projects = createProjects(ctx);
+/** Register the buttons and follow the projects. Nothing is indexed until the setup is `ready`. @param {ExtensionContext} ctx @param {(db: LocalDatabase) => Promise<boolean>} isConnected */
+export function startProjects(ctx, isConnected) {
+  const projects = createProjects(ctx, { isConnected });
   /** @param {(projectId: string) => Promise<void>} fn @returns {import('@oide/extension-api').CommandHandler} */
   const onProject = (fn) => (arg) => {
     const { projectId } = /** @type {{ projectId?: unknown }} */ (arg ?? {});

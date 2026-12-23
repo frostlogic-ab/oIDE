@@ -152,6 +152,8 @@ later. Host code: `dist/projects.js`. It runs in the project's main checkout, ne
 - **An index that is already there is left alone:** a `.spannercg/` folder, or a `spannercg.json` with a `repoId`. If the connected
   database does not have the `repoId`, the status says so and offers **Index again**. For a `.spannercg/` that oIDE did not make
   there is no way to tell which database it was published to, so oIDE says only that it did not make it.
+- **You connect spannercg to something else while oIDE runs** (`spannercg connect`): oIDE looks at the connection again before
+  each project it publishes, and ties the run itself to the address of the local database. So nothing goes to Cloud Spanner by accident.
 - **Untrusted project:** "Trust this project to index it". Nothing runs in it.
 - **Status** of each project, in Settings › Extensions and as an icon in the Projects sidebar: waiting, indexing (**Cancel**),
   indexed with the time, or failed with spannercg's own words (**Retry**). oIDE does not retry by itself, except when the setup
@@ -163,7 +165,9 @@ later. Host code: `dist/projects.js`. It runs in the project's main checkout, ne
 - **After a publish that was cut short** spannercg refuses for up to 90 seconds; oIDE waits. If the project had arrived in the
   database after all, oIDE first drops that entry, only under an id it chose itself, never one from `spannercg.json`.
 - **Files:** `.spannercg/` is added to `.git/info/exclude`, so git does not show it. If spannercg leaves a new
-  `spannercg.json`, the status says so; oIDE never commits it.
+  `spannercg.json`, the status says so until the file is in git; oIDE never commits it.
+- **Done means checked:** the local index has to be there, and a published project has to be in `spannercg repos`. If that list cannot
+  be read, the status says that publishing could not be confirmed.
 - **Windows:** `index` cannot rebuild `.spannercg/` while an agent's server has it open. The status then shows that error; end
   the agents of the project, wait five minutes, and choose Retry.
 
@@ -177,7 +181,8 @@ Where the extension is on, right-click a project in the Projects sidebar › **S
    gets its local index.
 3. No index: the project joins the queue above.
 
-An indexed project is left as it is, and in an untrusted one nothing starts.
+An index that is there is left as it is, but a missing CLI or database is still started. In an untrusted project nothing starts.
+Without a CLI that starts, an indexed project says so, because agents cannot use the index.
 
 ## What agents get
 

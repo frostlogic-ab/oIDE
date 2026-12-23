@@ -52,10 +52,11 @@ const PORT_TAKEN = /port is already allocated|address already in use|ports are n
  * @typedef {{ accepted?: Accepted, setUp?: boolean, endpoints?: string[], pulled?: string[] }} State
  *   `endpoints`: the addresses oIDE gave to `spannercg setup`, so it knows its own connection again. `pulled`: the images
  *   oIDE downloaded and has not deleted yet, the only ones it deletes.
- * @typedef {{ kind: 'none' } | { kind: 'ours', endpoint: string } | { kind: 'other', where: string, local: boolean, problem?: string }} Connection
+ * @typedef {{ kind: 'none' } | { kind: 'ours', endpoint: string } | { kind: 'other', where: string, local?: LocalDatabase, problem?: string }} Connection
  *   `local`: a Spanner Omni on this computer that the person runs.
- * @typedef {'none' | 'local' | 'shared'} Database What index jobs may use: no database, one on this computer, or one that
- *   others may read, such as Cloud Spanner.
+ * @typedef {{ kind: 'local', endpoint: string, registryDatabase?: string }} LocalDatabase
+ * @typedef {{ kind: 'none' } | LocalDatabase | { kind: 'shared' }} Database What index jobs may use: no database, one on this
+ *   computer, or one that others may read, such as Cloud Spanner.
  * @typedef {{ id: string, running: boolean, exitCode: number, startedAt: string, port: number | undefined, fits: boolean, wasRunning?: boolean }} Container
  */
 
@@ -96,6 +97,12 @@ export function createArgs(port) {
 export function configFile(env) {
   if (process.platform === 'win32') return path.join(env['APPDATA'] || path.join(env['USERPROFILE'] || os.homedir(), 'AppData', 'Roaming'), 'spannercg', 'config.json');
   return path.join(env['XDG_CONFIG_HOME'] || path.join(env['HOME'] || os.homedir(), '.config'), 'spannercg', 'config.json');
+}
+
+/** The database on this computer that spannercg's config names, if it names one. @param {Record<string, unknown> | undefined} c @returns {LocalDatabase | undefined} */
+function localDatabase(c) {
+  if (c?.['backend'] !== 'omni' || typeof c['endpoint'] !== 'string' || !/^(localhost|127(\.\d{1,3}){3}|\[::1\]):\d+$/i.test(c['endpoint'])) return undefined;
+  return { kind: 'local', endpoint: c['endpoint'], ...(typeof c['registryDatabase'] === 'string' ? { registryDatabase: c['registryDatabase'] } : {}) };
 }
 
 /** How much of a `docker pull` is done, 0 to 1, from the lines it prints without a terminal. @param {string} output */
@@ -422,21 +429,22 @@ export function createOmni(ctx, opts = {}) {
   async function connection() {
     const { endpoints = [] } = await readState();
     let where = 'the connection that is set on this computer';
-    let local = false;
+    /** @type {LocalDatabase | undefined} */
+    let local;
     try {
       const c = await readConfig();
       if (c?.backend === 'omni' && typeof c.endpoint === 'string') {
         if (endpoints.includes(c.endpoint)) return { kind: 'ours', endpoint: c.endpoint };
         where = `Spanner Omni at ${c.endpoint}`;
-        local = /^(localhost|127(\.\d{1,3}){3}|\[::1\]):\d+$/i.test(c.endpoint);
+        local = localDatabase(c);
       } else if (typeof c?.instance === 'string') where = `Google Cloud Spanner, instance ${c.instance}`;
     } catch (err) {
-      return { kind: 'other', where: configFile(env), local, problem: `The file could not be read: ${/** @type {Error} */ (err).message}` };
+      return { kind: 'other', where: configFile(env), problem: `The file could not be read: ${/** @type {Error} */ (err).message}` };
     }
     const r = await spannercg(['repos', '--json']);
-    if (r.ok) return { kind: 'other', where, local };
+    if (r.ok) return { kind: 'other', where, ...(local ? { local } : {}) };
     if (/No shared instance is configured/i.test(r.stderr + r.stdout)) return { kind: 'none' };
-    return { kind: 'other', where, local, problem: reason(r) };
+    return { kind: 'other', where, ...(local ? { local } : {}), problem: reason(r) };
   }
 
   /** Point the CLI at the container, unless it is already. Its config is written only when it had none, or oIDE's own. @param {number} port */
@@ -463,13 +471,13 @@ export function createOmni(ctx, opts = {}) {
   /** A connection oIDE did not make: use it as it is. @param {Extract<Connection, { kind: 'other' }>} c @param {State} state */
   function leaveAlone(c, state) {
     const actions = state.accepted ? [REMOVE_ACTION] : [];
-    database = !c.local ? 'shared' : c.problem ? undefined : 'local';
+    database = !c.local ? { kind: 'shared' } : c.problem ? undefined : c.local;
     if (c.problem) return show({ state: 'attention', text: "spannercg's database cannot be reached", detail: `${c.where}\n${c.problem}\noIDE did not make this connection and does not change it.`, actions: [{ command: CHECK, title: 'Check again' }, ...actions] });
     return show({ state: 'ok', text: 'spannercg is connected to a database', detail: `${c.where}\noIDE did not make this connection and does not change it.`, actions });
   }
 
   function offer() {
-    database = 'none';
+    database = { kind: 'none' };
     return show({
       state: 'ok',
       text: 'spannercg is ready; no database is connected',
@@ -526,7 +534,7 @@ export function createOmni(ctx, opts = {}) {
           actions: [REMOVE_ACTION, LICENCE_ACTION],
         });
         watch(c.id);
-        database = 'local';
+        database = localDatabase(await readConfig());
         return;
       }
       if (how === 'exited') await beforeRestart();
@@ -591,7 +599,7 @@ export function createOmni(ctx, opts = {}) {
       return show({ state: 'attention', text: 'Spanner Omni has a new version or licence', detail: 'Local Spanner Omni stays stopped until you accept it. Your indexes are kept.', actions: [{ command: USE, title: 'Continue' }, LICENCE_ACTION, REMOVE_ACTION] });
     }
     if (!state.setUp) {
-      if (conn.kind === 'none') database = 'none';
+      if (conn.kind === 'none') database = { kind: 'none' };
       return show({ state: 'attention', text: 'Local Spanner Omni is not set up yet', detail: 'The last setup did not finish.', actions: [{ command: USE, title: 'Continue' }, LICENCE_ACTION, REMOVE_ACTION] });
     }
     await bringUp();
@@ -650,7 +658,7 @@ export function createOmni(ctx, opts = {}) {
     ctx.log.warn(`local Spanner Omni: ${p.message}. ${p.detail}`);
     const { accepted, setUp } = await readState();
     // Without one that ever worked, nothing waits for it: projects get an index of their own.
-    database = !setUp && (await connection()).kind === 'none' ? 'none' : undefined;
+    database = !setUp && (await connection()).kind === 'none' ? { kind: 'none' } : undefined;
     const more = [...(p.action.command === GET_DOCKER ? [RETRY] : []), ...(accepted && p.action !== REMOVE_ACTION ? [REMOVE_ACTION] : []), LICENCE_ACTION];
     await show({ state: p.state, text: p.message, detail: p.detail, actions: [p.action, ...more] });
   }
@@ -688,6 +696,17 @@ export function createOmni(ctx, opts = {}) {
       cli = ready;
       installFailed = ready.status.state === 'error';
       return exclusivelyAfresh(check);
+    },
+    /**
+     * Whether spannercg is still connected to this database. The person can connect it to another one in a terminal at any
+     * time; then this looks at the connection anew, and `onDatabase` tells.
+     * @param {LocalDatabase} db
+     */
+    async isConnected(db) {
+      const now = localDatabase(await readConfig().catch(() => undefined));
+      if (now?.endpoint === db.endpoint && now.registryDatabase === db.registryDatabase) return true;
+      void exclusivelyAfresh(check);
+      return false;
     },
     use: () => click(use),
     check: () => click(check),

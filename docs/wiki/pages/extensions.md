@@ -315,10 +315,15 @@ database is down. [ADR 0065](../../adr/0065-oide-sets-up-and-runs-spannercg.md),
 - **By itself** only with `none` or `local`, for trusted projects from `ctx.projects` (so always the main checkout). With
   `shared` it runs only when the person asks, with an **empty** `SPANNERCG_REGISTRY_REPO_ID`: spannercg then keeps the index local even
   when `spannercg.json` names a repo (tried with 0.1.19).
+- **Never the wrong database:** the person can run `spannercg connect` at any time. Before a job that publishes, `omni.isConnected`
+  compares `config.json` with the database the job was meant for; when it differs the job ends and the connection is looked at anew.
+  `index`, `drop-repo` and `repos` also get `SPANNERCG_SPANNER_BACKEND` and `SPANNERCG_SPANNER_ENDPOINT` (`targetEnv`), which win over
+  `config.json` (tried with 0.1.19), so a change during the job does not matter either.
 - **Repo id** `<name, 16 characters>-<10 hex digits of the project id's hash>`. spannercg names the database after the first 27
   characters, so a longer id could share one with another project.
 - **Finished or not:** `projects.json` in `storagePath` gets an entry by folder before `index` starts and its time after it ends, so an
-  index that was cut short is done again. Exit code 0 is not enough: the id has to be in `repos --json`.
+  index that was cut short is done again. Exit code 0 is not enough: `.spannercg/` has to be there and the id in `repos --json`. The
+  id is remembered only then; a list that cannot be read is a failure with Retry.
 - **`index --no-local-state`** when the local index is finished and only the publishing is left. It does not touch
   `.spannercg/`, which Windows would refuse while an agent's server is open.
 - **Ending a job** ends the whole tree: `taskkill /t` on Windows, a process group elsewhere (`run.js`, for every program the
