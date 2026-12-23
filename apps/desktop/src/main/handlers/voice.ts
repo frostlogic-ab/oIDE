@@ -3,7 +3,7 @@ import { IpcError, type IpcRouter } from '../ipc/router.js';
 import type { Services } from '../services/index.js';
 
 /** The `voice.*` commands (ADR 0060, wiki voice-in.md), in registry order. */
-export const VOICE_COMMANDS = ['voice.status', 'voice.downloadModel', 'voice.cancelDownload', 'voice.removeModel', 'voice.open', 'voice.audio', 'voice.tap', 'voice.close'] as const;
+export const VOICE_COMMANDS = ['voice.status', 'voice.downloadModel', 'voice.cancelDownload', 'voice.removeModel', 'voice.open', 'voice.audio', 'voice.tap', 'voice.close', 'voice.pressed'] as const;
 /** The `voiceOut.*` commands (ADR 0061, wiki voice-out.md), in registry order. */
 export const VOICE_OUT_COMMANDS = ['voiceOut.status', 'voiceOut.downloadModel', 'voiceOut.cancelDownload', 'voiceOut.removeModel', 'voiceOut.played', 'voiceOut.stop'] as const;
 /** The `voiceSetup.*` commands (wiki voice-in.md › Setting up voice), in registry order. */
@@ -55,6 +55,11 @@ export function registerVoiceHandlers(router: IpcRouter, s: Services, _ctx: Main
   });
   router.register('voice.close', async ({ sessionId, cancel }) => {
     await desktop().service.close(sessionId, cancel);
+    return { ok: true as const };
+  });
+  router.register('voice.pressed', (press) => {
+    desktop();
+    s.voicePresses.pressed(press);
     return { ok: true as const };
   });
 

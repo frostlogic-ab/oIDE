@@ -149,6 +149,8 @@ class Session {
   listenSince = 0;
   closing = false;
   closed = false;
+  /** The person dropped it (Esc): nothing more is said about it. */
+  cancelled = false;
   /** The local speech engine; none while a cloud session has not fallen back. */
   engine: Promise<Transcriber> | undefined;
   /** The provider this utterance streams to (cloud realtime voice), if any. */
@@ -279,6 +281,7 @@ export class VoiceInService {
     const s = this.sessions.get(sessionId);
     if (!s || s.closed) return;
     s.closing = true;
+    s.cancelled = cancel;
     if (s.cloud) {
       // The provider takes what was said (`ended`) or hands it back to local voice (`fallback`): the session ends then.
       if (!s.cloudEnding) this.endCloud(s, cancel);
@@ -292,6 +295,7 @@ export class VoiceInService {
       if (!s.waitingForModel) await sent;
       else void sent;
     } else if (cancel && s.phase === 'listening' && s.heard && !s.done) this.d.track?.({ trigger: s.trigger, outcome: 'cancelled', early: false, latency: '<300ms' });
+    else if (!cancel) this.nothingHeard(s);
     this.drop(s, 'ended');
   }
 
@@ -311,6 +315,11 @@ export class VoiceInService {
   }
 
   // ------------------------------------------------------------------ internals
+
+  /** A push or a tap is over and no speech was found in it: the window says so (an empty `final`). */
+  private nothingHeard(s: Session): void {
+    if (s.trigger !== 'wake' && !s.heard && !s.done) this.d.emit({ kind: 'final', sessionId: s.id, text: '', sent: false });
+  }
 
   /** Feed samples to a session (exported for tests through `audio`). */
   private feed(s: Session, samples: Float32Array): void {
@@ -345,6 +354,7 @@ export class VoiceInService {
       else if (s.trigger === 'toggle' && s.clock - s.listenSince > ms(TOGGLE_LISTEN_MS)) {
         // Tapped and nothing said: end it, so the microphone does not stay open.
         this.d.track?.({ trigger: s.trigger, outcome: 'empty', early: false, latency: '<300ms' });
+        this.nothingHeard(s);
         this.drop(s, 'ended');
       } else s.keepLast(ms(PREROLL_MS));
       return;
@@ -514,11 +524,11 @@ export class VoiceInService {
         await this.d.send(words);
         outcome = 'sent';
       }
-      this.d.emit({ kind: 'final', text: words.slice(0, 2000), sent: outcome === 'sent' });
+      this.d.emit({ kind: 'final', sessionId: s.id, text: words.slice(0, 2000), sent: outcome === 'sent' });
     } catch (err) {
       outcome = 'failed';
       this.d.log?.('voice utterance failed', (err as Error).message);
-      this.d.emit({ kind: 'error', message: String((err as Error).message ?? err).slice(0, 500) });
+      this.d.emit({ kind: 'error', sessionId: s.id, message: String((err as Error).message ?? err).slice(0, 500) });
     }
     const latency = latencyBucket((this.d.now?.() ?? Date.now()) - started);
     this.d.track?.({ trigger: s.trigger, outcome, early, latency });
@@ -585,7 +595,7 @@ export class VoiceInService {
   private failed(s: Session, err: unknown): void {
     if (s.closed) return;
     this.d.log?.('speech engine failed', (err as Error)?.message);
-    this.d.emit({ kind: 'error', message: `Voice stopped: ${String((err as Error)?.message ?? err).slice(0, 400)}` });
+    this.d.emit({ kind: 'error', sessionId: s.id, message: `Voice stopped: ${String((err as Error)?.message ?? err).slice(0, 400)}` });
     this.drop(s, 'ended');
   }
 
@@ -657,7 +667,10 @@ export class VoiceInService {
     if (!s.heard) {
       // Tapped (or woken) and nothing said in time: nothing goes to the provider, the connection closes.
       const limit = s.woke ? WAKE_LISTEN_MS : TOGGLE_LISTEN_MS;
-      if (s.clock - s.listenSince > ms(limit)) this.endCloud(s, true);
+      if (s.clock - s.listenSince > ms(limit)) {
+        this.nothingHeard(s);
+        this.endCloud(s, true);
+      }
       return;
     }
     if (s.vad.silenceMs >= PAUSE_MS) this.endCloud(s, false);
@@ -674,6 +687,8 @@ export class VoiceInService {
     if (s.closed || !s.cloud) return;
     s.cloud = undefined;
     s.cloudEnding = false;
+    // Let go (not a closed connection, which also ends it here).
+    if (s.closing && !s.cancelled) this.nothingHeard(s);
     if (s.trigger === 'wake' && !s.closing) this.backToSpotting(s);
     else this.drop(s, 'ended');
   }
@@ -696,7 +711,7 @@ export class VoiceInService {
     // Cancelled, replaced or quit during the check.
     if (s.closed) return;
     if (!installed) {
-      this.d.emit({ kind: 'error', message: 'Cloud voice is not available, and local voice needs the speech model: download it in Settings › Orchestrator.' });
+      this.d.emit({ kind: 'error', sessionId: s.id, message: 'Cloud voice is not available, and local voice needs the speech model: download it in Settings › Orchestrator.' });
       return this.drop(s, 'ended');
     }
     const held = s.held;

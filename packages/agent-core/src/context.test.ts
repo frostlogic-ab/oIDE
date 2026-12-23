@@ -78,8 +78,8 @@ describe('context ring vs the CLI /context (real fixtures)', () => {
 });
 
 describe('context window selection', () => {
-  it('the table knows the 5.5 models and Fable 5.2 are 1M (what the CLI reports) and keeps 200k for unverified ones', () => {
-    for (const m of ['claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5', 'claude-fable-5-2', 'opus', 'sonnet', 'haiku', 'fable', 'claude-opus-4-8[1m]']) expect(contextWindowFor(m)).toBe(1_000_000);
+  it('the table knows the 5.6 and 5.5 models and Fable 5.2 are 1M (what the CLI reports) and keeps 200k for unverified ones', () => {
+    for (const m of ['claude-opus-5-6', 'claude-sonnet-5-6', 'claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5', 'claude-fable-5-2', 'opus', 'sonnet', 'haiku', 'fable', 'claude-opus-4-8[1m]']) expect(contextWindowFor(m)).toBe(1_000_000);
     for (const m of ['claude-opus-4-8', 'claude-fable-5-1', 'something-else']) expect(contextWindowFor(m)).toBe(200_000);
   });
 

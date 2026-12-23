@@ -150,8 +150,11 @@ export const VoiceEvent = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('state'), sessionId: SessionId.optional(), state: VoiceState }),
   /** What was heard so far of the utterance (it changes as the person speaks). */
   z.object({ kind: z.literal('partial'), text: z.string().max(2000) }),
-  /** The utterance's final text; `sent` when it went to the orchestrator (not when it was empty or cancelled). */
-  z.object({ kind: z.literal('final'), text: z.string().max(2000), sent: z.boolean() }),
+  /**
+   * The utterance's final text; `sent` when it went to the orchestrator. Empty and not sent: the person pressed and
+   * nothing was heard. It can come after the window let go of the session, so it names it (a cloud voice's turn does not).
+   */
+  z.object({ kind: z.literal('final'), sessionId: SessionId.optional(), text: z.string().max(2000), sent: z.boolean() }),
   /** Voice activity: the person started or stopped speaking (barge-in for spoken replies). */
   z.object({ kind: z.literal('speech'), speaking: z.boolean() }),
   z.object({ kind: z.literal('model'), status: VoiceModelStatus }),
@@ -175,9 +178,59 @@ export const VoiceEvent = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('press') }),
   z.object({ kind: z.literal('release') }),
   z.object({ kind: z.literal('cancel') }),
-  z.object({ kind: z.literal('error'), message: z.string().max(500) }),
+  /** The session, or its utterance, failed; it can come after the key was let go. Only the session's window shows it. */
+  z.object({ kind: z.literal('error'), sessionId: SessionId, message: z.string().max(500) }),
 ]);
 export type VoiceEvent = z.infer<typeof VoiceEvent>;
+
+// ------------------------------------------------------------------ what came of a press of push-to-talk
+
+/** How push-to-talk was pressed: the shortcut in an oIDE window, the orchestrator button, or the shortcut in another app. */
+export const VoicePressSource = z.enum(['key', 'button', 'global']);
+export type VoicePressSource = z.infer<typeof VoicePressSource>;
+
+/**
+ * What came of one press. `listening`: it listens. `ended`: it ended the tapped session that was listening.
+ * `cancelled`: Esc or a second tap before it listened. Every other one is a reason it does not listen
+ * (`VOICE_PRESS_LINES`).
+ */
+export const VoicePressOutcome = z.enum([
+  'listening',
+  'ended',
+  'cancelled',
+  'off',
+  'needs-model',
+  'not-set-up',
+  'mic-blocked',
+  'no-mic',
+  'mic-not-opened',
+  'released-early',
+  'no-window',
+  'failed',
+]);
+export type VoicePressOutcome = z.infer<typeof VoicePressOutcome>;
+export type VoicePressFailure = Exclude<VoicePressOutcome, 'listening' | 'ended' | 'cancelled'>;
+
+/**
+ * Why a press does not listen, as the person reads it: in the window's pill, and in the desktop notification for a
+ * press in another app. The pill has more to say for two of them: the download offer (`needs-model`) and the error
+ * itself (`failed`), which never leaves the window.
+ */
+export const VOICE_PRESS_LINES: Readonly<Record<VoicePressFailure, string>> = {
+  off: 'The orchestrator is off. Turn it on in Settings › Orchestrator.',
+  'needs-model': 'Voice needs the speech model. Download it in Settings › Orchestrator.',
+  'not-set-up': 'Voice is not set up. Set it up in Settings › Orchestrator; typing works now.',
+  'mic-blocked': 'oIDE may not use the microphone. Allow it in your system settings, then try again.',
+  'no-mic': 'No microphone was found.',
+  'mic-not-opened': 'The microphone did not open. Check that it is connected, or pick another in Settings › Orchestrator.',
+  'released-early': 'The microphone was still opening. Hold the key until you see Listening.',
+  'no-window': 'No oIDE window is open. Open oIDE, then press again.',
+  failed: 'Voice could not start. Try again.',
+};
+
+/** `voice.pressed`: enums only, never what was said, an error's text or the microphone's name. Main finds `no-window` itself. */
+export const VoicePressedInput = z.object({ source: VoicePressSource, outcome: VoicePressOutcome.exclude(['no-window']) }).strict();
+export type VoicePressedInput = z.infer<typeof VoicePressedInput>;
 
 // ------------------------------------------------------------------ transcript helpers (pure, shared)
 

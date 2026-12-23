@@ -24,6 +24,7 @@ import { VoiceInService, type LatencyBucket, type VoiceOutcome } from './voice-i
 import { RealtimeVoiceService } from './realtime/realtime-voice.js';
 
 export { VoiceInService } from './voice-in.js';
+export { PushToTalkOutcomes } from './push-to-talk-outcome.js';
 export { SttModelStore } from './stt-models.js';
 export { RealtimeVoiceService } from './realtime/realtime-voice.js';
 export { utilityProcessSttHelper, type ForkSttHelper } from './stt-engine.js';

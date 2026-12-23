@@ -52,6 +52,7 @@ export const ORCHESTRATOR_LEFT_OUT: Readonly<Record<string, string>> = {
   'files.openDialog': 'It only opens a file picker for the person to click. Show the file with ui_open, or read it with files.read.',
   'web.dialogAnswer': "oIDE's own dialogs are the person's to answer.",
   'telemetry.track': 'The window reports its own screen views; there is nothing for you to report.',
+  'voice.pressed': "The window reports what came of the person's own press of push-to-talk; there is nothing for you to report.",
   'app.reportError': "The window reports its own screens' errors; there is nothing for you to report.",
   'cli.openSignIn': "Sign-in is the person's own, in the CLI's login flow. Show them Settings › Accounts with ui_open and ask them to sign in.",
   'accounts.openSignIn': "Sign-in is the person's own, in the CLI's login flow. Show them Settings › Accounts with ui_open and ask them to sign in.",
