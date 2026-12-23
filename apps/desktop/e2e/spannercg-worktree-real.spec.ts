@@ -224,6 +224,7 @@ test('a function renamed in the main checkout is found by a new agent, without a
   const { page, invoke, project } = await openIndexed(root, repo, bin);
   writeFileSync(join(repo, 'src', 'charge.ts'), CHARGE.replace('chargeCard', 'settleCard'));
   await expect(page.getByText(/^(.*: )?Up to date, last sync .*\d/)).toBeVisible({ timeout: 90_000 });
+  await page.getByText('spannercg.autoSync', { exact: true }).scrollIntoViewIfNeeded();
   if (SHOTS) await page.screenshot({ path: join(SHOTS, 'synced.png') });
 
   const [agent] = (await invoke('agents.spawn', {
