@@ -79,8 +79,8 @@
 .nav-gh .ic{width:17px;height:17px}
 .nav .btn{height:36px;font-size:13.5px;padding:0 14px}
 .nav .dl-caret{padding:0 9px}
-@media (max-width:1000px){.nav-links{display:none}}
-@media (max-width:480px){.nav-gh span{display:none}.site a.brand{margin-right:0}}
+@media (max-width:960px){.nav-links{display:none}}
+@media (max-width:480px){.nav .dl-main span{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}.nav-gh span{display:none}.site a.brand{margin-right:0}}
 
 /* Hero */
 .hero{position:relative;padding-block:clamp(48px,6.5vw,92px) 0;overflow:hidden}
@@ -358,8 +358,9 @@
 .site .faq-more{margin-top:18px;font-size:14.5px;color:var(--fg-2)}
 .site .faq-more a{color:var(--accent)}
 .sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
-/* Seven links plus GitHub, Discord, the theme toggle and Download: keep each link on one line, and
-   drop the GitHub and Discord labels and the system name below 1180px so the header never overflows */
+/* Five links plus GitHub, Discord, the theme toggle and Download: keep each link on one line, and
+   drop the GitHub and Discord labels and the system name at 1080px so the header never overflows
+   (with every label it needs about 1025px) */
 .site .nav-links a{padding-inline:9px;white-space:nowrap}
-@media (max-width:1180px){.nav-gh span,.nav .os-name{display:none}}
+@media (max-width:1080px){.nav-gh span,.nav .os-name{display:none}}
 @media (max-width:420px){.site .theme-toggle{display:none}}
