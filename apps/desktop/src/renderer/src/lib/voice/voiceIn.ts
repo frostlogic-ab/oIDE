@@ -12,7 +12,8 @@ import {
   type VoiceTrigger,
 } from '@oide/protocol';
 import { normalizeCombo, comboFromEvent, type KeyEventLike } from '../keymap';
-import { openMicrophone, type MicrophoneStream } from './microphone';
+import { chooseMicrophone, fallbackNotice, isMissingMicrophone, openChosenMicrophone, type ListedMicrophone, type MicrophoneChoice, type OpenedMicrophone } from './chooseMicrophone';
+import { listMicrophones, openMicrophone, type MicrophoneStream } from './microphone';
 
 /**
  * Voice in, the window's side (ADR 0060, wiki voice-in.md).
@@ -31,6 +32,7 @@ import { openMicrophone, type MicrophoneStream } from './microphone';
  *   a press in another app).
  * - The microphone is one stream (`openMicrophone`); here it goes to main (`voice.audio`) and nowhere else. With a
  *   cloud realtime voice, main forwards it to the provider (wiki realtime-voice.md).
+ * - Which microphone: the one chosen in Settings, or a connected one while it is missing (`chooseMicrophone.ts`).
  */
 
 /** What `onKey` reads of a keyboard event. */
@@ -70,6 +72,8 @@ export interface VoiceInView {
   /** What was said is kept while the speech model downloads (voice setup); it is sent once the model is ready. */
   waiting: boolean;
   error: string | null;
+  /** Another microphone listens because the chosen one is not connected; said once per disappearance. */
+  micNotice: string | null;
 }
 
 export const useVoiceIn = create<VoiceInView>()(() => ({
@@ -83,6 +87,7 @@ export const useVoiceIn = create<VoiceInView>()(() => ({
   declined: false,
   waiting: false,
   error: null,
+  micNotice: null,
 }));
 
 /** A press after the person said Not now to both offers: no third offer, only where to set voice up. */
@@ -95,6 +100,7 @@ export interface VoiceInDeps {
   /** Settings › Orchestrator, or null before settings load. */
   settings(): OrchestratorSettings | null;
   openMicrophone(o: { deviceId?: string }): Promise<MicrophoneStream>;
+  listMicrophones(): Promise<readonly ListedMicrophone[]>;
   isMac: boolean;
   now(): number;
 }
@@ -113,9 +119,17 @@ interface Session {
   cancelled: boolean;
 }
 
+type ChoiceOpened = OpenedMicrophone<MicrophoneStream> & { choice: MicrophoneChoice };
+
 export class VoiceInController {
   private mic: MicrophoneStream | undefined;
   private micOpening: Promise<void> | undefined;
+  /** The chosen ids the open microphone answers to (two when its id changed and the new one is being saved). */
+  private micFor: Array<string | undefined> = [];
+  /** The open microphone stands in for the chosen one. */
+  private micIsFallback = false;
+  /** The chosen microphone whose absence was already said. */
+  private noticedFor: string | undefined;
   private offAudio: (() => void) | undefined;
   private offEnded: (() => void) | undefined;
   /** When a lost microphone was last reopened for the wake word. */
@@ -251,6 +265,17 @@ export class VoiceInController {
     else if (!want && s?.trigger === 'wake') await this.stop(true);
   }
 
+  /** The choice changed in Settings: an open microphone (the wake word keeps it open) switches to it. */
+  async syncMicrophone(): Promise<void> {
+    await this.micOpening?.catch(() => undefined);
+    if (!this.mic || this.micFor.includes(this.choice().id)) return;
+    try {
+      await this.ensureMic();
+    } catch (err) {
+      useVoiceIn.setState({ error: startError(err).line });
+    }
+  }
+
   dispose(): void {
     this.offEvents?.();
     this.offEvents = undefined;
@@ -321,7 +346,7 @@ export class VoiceInController {
     this.session = s;
     useVoiceIn.setState({ opening: !!press, partial: '', needsModel: false, ...(keepError ? {} : { error: null }) });
     try {
-      await this.ensureMic(o.microphoneId);
+      await this.ensureMic();
       // Ended while the microphone was opening: `openMic` kept the stream only if another session uses it.
       if (s.ended) return;
       const { sessionId } = await this.d.bridge.invoke('voice.open', { trigger });
@@ -391,14 +416,16 @@ export class VoiceInController {
   }
 
   /** The microphone is open when this resolves (unless every session that waited for it has ended). */
-  private async ensureMic(deviceId: string | undefined): Promise<void> {
-    if (this.mic) return;
-    this.micOpening ??= this.openMic(deviceId);
+  private async ensureMic(): Promise<void> {
+    if (this.mic && !this.micIsFallback && this.micFor.includes(this.choice().id)) return;
+    this.micOpening ??= this.openMic();
     await this.micOpening;
+    // The stand-in it meant to keep was closed meanwhile (let go, then pressed again at once).
+    if (!this.mic && this.session) await this.ensureMic();
   }
 
   /** Ask for the microphone once, for at most `MIC_OPEN_MS`: `getUserMedia` may never answer. */
-  private openMic(deviceId: string | undefined): Promise<void> {
+  private openMic(): Promise<void> {
     return new Promise((resolve, reject) => {
       let gaveUp = false;
       const timer = setTimeout(() => {
@@ -406,14 +433,14 @@ export class VoiceInController {
         this.micOpening = undefined;
         reject(new Error(MIC_NOT_OPENED));
       }, MIC_OPEN_MS);
-      this.d.openMicrophone(deviceId ? { deviceId } : {}).then(
-        (mic) => {
+      this.openChoice().then(
+        (opened) => {
           // Too late: the next press may already have asked for another stream.
-          if (gaveUp) return mic.close();
+          if (gaveUp) return opened?.mic.close();
           clearTimeout(timer);
           this.micOpening = undefined;
-          if (this.session) this.useMic(mic);
-          else mic.close();
+          if (opened && this.session) this.useMic(opened);
+          else opened?.mic.close();
           resolve();
         },
         (err: unknown) => {
@@ -426,7 +453,33 @@ export class VoiceInController {
     });
   }
 
-  private useMic(mic: MicrophoneStream): void {
+  private choice(): MicrophoneChoice {
+    const o = this.d.settings();
+    return { id: o?.microphoneId, label: o?.microphoneLabel };
+  }
+
+  /** The chosen microphone, or a connected one while it is missing; null: keep the stand-in that is open. */
+  private async openChoice(): Promise<ChoiceOpened | null> {
+    const choice = this.choice();
+    if (this.mic && this.micIsFallback && this.micFor.includes(choice.id) && chooseMicrophone(choice, await this.d.listMicrophones()).kind !== 'chosen') return null;
+    return { choice, ...(await openChosenMicrophone(choice, { open: (o) => this.d.openMicrophone(o), list: () => this.d.listMicrophones() })) };
+  }
+
+  private useMic({ mic, choice, fallback, save }: ChoiceOpened): void {
+    // It replaces the one that was open (another choice, or the chosen one is back).
+    if (this.mic) this.closeMic();
+    this.micFor = save ? [choice.id, save.id] : [choice.id];
+    this.micIsFallback = !!fallback;
+    if (!fallback) {
+      this.noticedFor = undefined;
+      useVoiceIn.setState({ micNotice: null });
+    } else if (this.noticedFor !== choice.id) {
+      this.noticedFor = choice.id;
+      useVoiceIn.setState({ micNotice: fallbackNotice(choice, fallback) });
+    }
+    // Not when the person picked another one meanwhile.
+    if (save && this.choice().id === choice.id)
+      void this.d.bridge.invoke('settings.update', { patch: { orchestrator: { microphoneId: save.id, microphoneLabel: save.label } } }).catch(() => undefined);
     this.mic = mic;
     this.offAudio = mic.onAudio((samples) => this.onAudio(samples));
     this.levelTimer = setInterval(() => useVoiceIn.setState({ level: this.mic?.level ?? 0 }), 100);
@@ -570,7 +623,7 @@ function startError(err: unknown): { outcome: 'mic-blocked' | 'no-mic' | 'mic-no
   const text = refused.test(message) ? '' : `${(err as Error)?.name ?? ''} ${message}`;
   const outcome = /NotAllowed|Permission|denied/i.test(text)
     ? 'mic-blocked'
-    : /NotFound|Requested device not found|Overconstrained/i.test(text)
+    : text && isMissingMicrophone(err)
       ? 'no-mic'
       : // Another program holds it, or the device failed.
         /NotReadable|Could not start|AbortError/i.test(text)
@@ -589,8 +642,8 @@ function toBase64(bytes: Uint8Array): string {
 /** The window's controller (App mounts it with `connectVoiceIn`). */
 export let voiceIn: VoiceInController | undefined;
 
-export function connectVoiceIn(d: Omit<VoiceInDeps, 'openMicrophone'> & Partial<Pick<VoiceInDeps, 'openMicrophone'>>): () => void {
-  const c = new VoiceInController({ openMicrophone: (o) => openMicrophone(o), ...d });
+export function connectVoiceIn(d: Omit<VoiceInDeps, 'openMicrophone' | 'listMicrophones'> & Partial<Pick<VoiceInDeps, 'openMicrophone' | 'listMicrophones'>>): () => void {
+  const c = new VoiceInController({ openMicrophone: (o) => openMicrophone(o), listMicrophones, ...d });
   voiceIn = c;
   const off = c.connect();
   return () => {

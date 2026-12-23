@@ -221,7 +221,7 @@ export const VOICE_PRESS_LINES: Readonly<Record<VoicePressFailure, string>> = {
   'needs-model': 'Voice needs the speech model. Download it in Settings › Orchestrator.',
   'not-set-up': 'Voice is not set up. Set it up in Settings › Orchestrator; typing works now.',
   'mic-blocked': 'oIDE may not use the microphone. Allow it in your system settings, then try again.',
-  'no-mic': 'No microphone was found. Pick one in Settings › Orchestrator.',
+  'no-mic': 'No microphone was found.',
   'mic-not-opened': 'The microphone did not open. Check that it is connected, or pick another in Settings › Orchestrator.',
   'released-early': 'The microphone was still opening. Hold the key until you see Listening.',
   'no-window': 'No oIDE window is open. Open oIDE, then press again.',

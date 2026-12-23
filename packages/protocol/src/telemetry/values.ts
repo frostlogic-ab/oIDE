@@ -207,6 +207,7 @@ export const TELEMETRY_SETTING_KEYS = [
   'orchestrator.pushToTalk',
   'orchestrator.wakeWord',
   'orchestrator.microphoneId',
+  'orchestrator.microphoneLabel',
   'orchestrator.sttModel',
   'orchestrator.sttLanguage',
   'orchestrator.startOnPartial',

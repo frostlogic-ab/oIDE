@@ -189,6 +189,8 @@ export const OrchestratorSettings = z
     wakeWord: z.boolean().default(false),
     /** The microphone (a `MediaDeviceInfo.deviceId`); unset = the system default. */
     microphoneId: z.string().min(1).max(512).optional(),
+    /** Its name when it was picked, set and cleared with `microphoneId`: finds it again under a new id. Stays on this computer. */
+    microphoneLabel: z.string().min(1).max(512).optional(),
     sttModel: OrchestratorSttModel.default('whisper-base'),
     /** What the person speaks: utterances are decoded in it. The wake word is always checked in English. */
     sttLanguage: OrchestratorSttLanguage.default(DEFAULT_STT_LANGUAGE),

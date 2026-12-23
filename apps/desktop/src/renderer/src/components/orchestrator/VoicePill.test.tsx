@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { DEFAULT_ORCHESTRATOR_SETTINGS, VOICE_PRESS_LINES, type OrchestratorSettings, type VoiceEvent, type VoiceModelStatus, type VoicePressFailure } from '@oide/protocol';
+import { DEFAULT_ORCHESTRATOR_SETTINGS, VOICE_PRESS_LINES, type OideBridge, type OrchestratorSettings, type VoiceEvent, type VoiceModelStatus, type VoicePressFailure } from '@oide/protocol';
 import { installFallbackBridge } from '../../lib/bridge';
 import { useVoiceIn, VoiceInController, type VoiceInView } from '../../lib/voice/voiceIn';
 import type { MicrophoneStream } from '../../lib/voice/microphone';
@@ -12,7 +12,7 @@ import { VoicePill, VoicePillHost } from './VoicePill';
 
 const MODEL: VoiceModelStatus = { model: 'whisper-base', label: 'Whisper base', bytes: 160_609_290, installed: true };
 const DOWNLOADING: VoiceModelStatus = { ...MODEL, installed: false, download: { received: 50, total: 100 } };
-const IDLE: VoiceInView = { state: 'idle', opening: false, partial: '', last: null, level: 0, model: MODEL, needsModel: false, declined: false, waiting: false, error: null };
+const IDLE: VoiceInView = { state: 'idle', opening: false, partial: '', last: null, level: 0, model: MODEL, needsModel: false, declined: false, waiting: false, error: null, micNotice: null };
 const nothing = () => undefined;
 
 function Pill() {
@@ -42,6 +42,7 @@ describe('VoicePill', () => {
       },
       settings: () => ({ ...DEFAULT_ORCHESTRATOR_SETTINGS, enabled: true }),
       openMicrophone,
+      listMicrophones: async () => [],
       isMac: false,
       now: () => performance.now(),
     });
@@ -84,10 +85,32 @@ describe('VoicePill', () => {
   });
 });
 
+const NOTICE = "USB microphone isn't connected. Listening with Headset instead.";
+const show = (view: Partial<VoiceInView>) => {
+  render(<VoicePill view={{ ...useVoiceIn.getState(), micNotice: NOTICE, ...view }} shortcut="Ctrl Space" onDownload={nothing} onCancelDownload={nothing} onDismiss={nothing} onDismissError={nothing} />);
+};
+
+describe('VoicePill: another microphone listens', () => {
+  it('says so without hiding Listening…', () => {
+    show({ state: 'listening' });
+    expect(screen.getByText(NOTICE)).toBeTruthy();
+    expect(screen.getByText('Listening…')).toBeTruthy();
+  });
+
+  it('with the wake word, and after a short press', () => {
+    show({ state: 'spotting' });
+    expect(screen.getByText('Listening for “Hey oIDE”')).toBeTruthy();
+    expect(screen.getByText(NOTICE)).toBeTruthy();
+    cleanup();
+    show({ state: 'idle' });
+    expect(screen.getByRole('status', { name: 'Voice' }).textContent).toBe(NOTICE);
+  });
+});
+
 describe('VoicePillHost', () => {
   /** The pill as App mounts it, on a bridge that answers what `voice.*` needs. */
   async function host(orchestrator: Partial<OrchestratorSettings>) {
-    installFallbackBridge({ oide: undefined });
+    installFallbackBridge({ invoke: async () => Promise.reject(new Error('[unavailable]')), on: () => nothing } as unknown as OideBridge);
     useSettings.setState({ settings: { orchestrator: { ...DEFAULT_ORCHESTRATOR_SETTINGS, ...orchestrator } } as never });
     render(<VoicePillHost />);
     await act(() => vi.advanceTimersByTimeAsync(0));
