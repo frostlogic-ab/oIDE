@@ -48,7 +48,7 @@ describe('agents start agents (main services, fake-claude)', () => {
     expect(h.services.agents.supervisor.spec(child.id)).toMatchObject({ startedBy: boardAgent.id, autoTitle: true, goal: 'Fix the login test in src/login.test.ts.' });
     const { board: after } = await h.services.artifacts.readBoard(board.id);
     expect(after.cards.find((c) => c.id === cardId)!.agents).toEqual([child.id]);
-    expect(starter.list(ctx).map((a) => a.id)).toEqual([child.id]);
+    expect(starter.list(ctx).agents.map((a) => a.id)).toEqual([child.id]);
 
     // The new agent works in its own git worktree, and cannot start agents itself.
     await waitFor(async () => (await h.call('agents.list', undefined)).find((a) => a.id === child.id)?.branch, 'child worktree');
