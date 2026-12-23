@@ -942,12 +942,15 @@ export const TESTED_CODEX_RANGE = { min: '0.172.0', max: '0.999.999' } as const;
  * Context windows by model, used for the context ring until the CLI reports the real one
  * (`result.modelUsage[model].contextWindow` or `/context`), which always wins.
  * 1,000,000 is what CLI 2.1.325 reports for claude-opus-5-5, claude-sonnet-5-5 and claude-haiku-5-5
- * (fixtures tools/fake-claude/fixtures/real-context-*.jsonl); the bare family aliases resolve to those.
+ * (fixtures tools/fake-claude/fixtures/real-context-*.jsonl), and what CLI 2.1.354 reports for
+ * claude-opus-5-6 and claude-sonnet-5-6, which its `opus` and `sonnet` aliases resolve to
+ * (docs/wiki/pages/cli-integration.md, "Model aliases and windows").
  * claude-fable-5-2 is 1,000,000 too: a real Fable session reached 224k tokens on its first turn, past
  * the old 200k fallback. Models not verified fall back to 200,000.
  */
 export const CONTEXT_WINDOWS: Array<{ match: RegExp; tokens: number }> = [
   { match: /\[1m\]/i, tokens: 1_000_000 },
+  { match: /^claude-(opus|sonnet)-5-6\b/i, tokens: 1_000_000 },
   { match: /^claude-(opus|sonnet|haiku)-5-5\b/i, tokens: 1_000_000 },
   { match: /^claude-fable-5-2\b/i, tokens: 1_000_000 },
   { match: /^(opus|sonnet|haiku|fable)$/i, tokens: 1_000_000 },
@@ -970,14 +973,18 @@ export function baseModelId(model: string): string {
 /**
  * Model families Presets and Spawn refer to, and the versions oIDE knows for each (newest first).
  * Settings > Models > Model versions pins a family to one of these; "latest" passes the family alias
- * to the CLI so it follows new releases. Used when the CLI cannot list models itself.
+ * to the CLI so it follows new releases, even ones missing here.
  */
 export const MODEL_FAMILIES = ['haiku', 'sonnet', 'opus', 'fable'] as const;
 export type ModelFamily = (typeof MODEL_FAMILIES)[number];
 export const KNOWN_MODEL_VERSIONS: Record<ModelFamily, Array<{ version: string; id: string }>> = {
   haiku: [{ version: '5.5', id: 'claude-haiku-5-5' }],
-  sonnet: [{ version: '5.5', id: 'claude-sonnet-5-5' }],
+  sonnet: [
+    { version: '5.6', id: 'claude-sonnet-5-6' },
+    { version: '5.5', id: 'claude-sonnet-5-5' },
+  ],
   opus: [
+    { version: '5.6', id: 'claude-opus-5-6' },
     { version: '5.5', id: 'claude-opus-5-5' },
     { version: '5', id: 'claude-opus-5' },
     { version: '4.8', id: 'claude-opus-4-8' },
