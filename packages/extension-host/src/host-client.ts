@@ -222,6 +222,8 @@ const BASE_ENV_KEYS = [
   'DOCKER_HOST', // The address of the Docker to use, such as a rootless or Colima socket.
   'DOCKER_CONTEXT', // The name of a saved address to use instead of the current one.
   'DOCKER_CONFIG', // The folder that holds those saved addresses, when it is not ~/.docker.
+  // For `gcloud auth application-default login` (spannercg's sign-in to Cloud Spanner) on Linux: where to open the browser. None is a secret.
+  'DISPLAY', 'WAYLAND_DISPLAY', 'XAUTHORITY', 'XDG_RUNTIME_DIR', 'DBUS_SESSION_BUS_ADDRESS',
 ];
 
 /** Event names that activate an extension for `event`. */

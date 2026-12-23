@@ -1,6 +1,7 @@
 // Host code for the spannercg extension: installs the CLI after asking (install.js), runs a local Spanner Omni for the
-// person who wants one (omni.js), indexes the projects and keeps the indexes up to date (projects.js, sync.js), and a project's
+// person who wants one (omni.js) or connects to the team's Cloud Spanner (cloud.js), indexes the projects and keeps the indexes up to date (projects.js, sync.js), and a project's
 // right-click menu: "Set up spannercg", which starts whichever of these is missing, and what menu.js offers after that.
+import { startPublish } from './cloud.js';
 import { startInstaller } from './install.js';
 import { startMenu, WHERE } from './menu.js';
 import { startOmni } from './omni.js';
@@ -38,7 +39,7 @@ export function setupProjectHandler(projects, startMissing) {
 
 /** @param {import('@oide/extension-api').ExtensionContext} ctx */
 export function activate(ctx) {
-  const projects = startProjects(ctx, (db) => omni.isConnected(db));
+  const projects = startProjects(ctx, (db) => omni.isConnected(db), (names) => omni.setMissing(names));
   /** @type {import('./install.js').ReadyCli | undefined} */
   let cli;
   /** @type {import('./omni.js').Database | undefined} */
@@ -82,6 +83,7 @@ export function activate(ctx) {
   };
   ctx.subscriptions.push(ctx.commands.register(SET_UP, setupProjectHandler(projects, startMissing)));
   startMenu(ctx, projects);
+  startPublish(ctx, projects);
 }
 
 export function deactivate() {}

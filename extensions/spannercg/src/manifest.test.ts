@@ -2,6 +2,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { type BuildMcpConfigInput, buildMcpConfig, loadManifest, requireBundled } from '@oide/extension-host';
 import { describe, expect, it } from 'vitest';
+import { SETTINGS } from '../dist/cloud.js';
 import { createInstaller } from '../dist/install.js';
 import { PINNED, StandIn, standInContext } from './stand-in.test.helper.js';
 
@@ -74,10 +75,12 @@ describe('spannercg extension', () => {
     }
   });
 
-  it('has a path setting, automatic sync that is on, and nothing secret', () => {
+  it('has a path setting, automatic sync that is on, a Cloud Spanner to fill in, and nothing secret', () => {
     const settings = loadManifest(root).manifest.oide.contributes.settings;
     expect(settings['spannercg.path']).toMatchObject({ type: 'string', default: 'spannercg', secret: false });
     expect(settings['spannercg.autoSync']).toMatchObject({ type: 'boolean', default: true, secret: false });
+    // Names of a Google Cloud project, instance and database; a sign-in is never a setting.
+    for (const key of Object.values(SETTINGS)) expect(settings[key]).toMatchObject({ type: 'string', default: '', secret: false });
     expect(Object.values(settings).some((s) => s.secret)).toBe(false);
   });
 

@@ -122,7 +122,7 @@ export function standInContext(storagePath: string, answer: (q: ConfirmOptions) 
     subscriptions: [],
     commands: { register: (id: string, fn: CommandHandler) => (commands.set(id, fn), { dispose: nothing }) },
     // Like oIDE: the declared default while nothing is stored, and null once it was cleared.
-    settings: { get: async (key: string) => (settings.has(key) ? settings.get(key) : 'spannercg'), set: async (key: string, value: SettingValue) => void settings.set(key, value) },
+    settings: { get: async (key: string) => (settings.has(key) ? settings.get(key) : key === 'spannercg.path' ? 'spannercg' : undefined), set: async (key: string, value: SettingValue) => void settings.set(key, value) },
     ui: { confirm: async (q: ConfirmOptions) => (questions.push(q), answer(q)), openExternal: async (url: string) => void opened.push(url) },
     projects: { list: async () => [...projects], onChange: () => ({ dispose: nothing }), onFilesChanged: (fn: (change: ProjectFilesChange) => void) => (fileListeners.add(fn), { dispose: () => void fileListeners.delete(fn) }) },
     menus: {
