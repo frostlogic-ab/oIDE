@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { AgentSpec, AgentStatus, AgentSummary, ArchiveReason, Id, SubagentInfo, repairAgentSummary, type AgentSpecInput } from '@oide/protocol';
+import { AgentSpec, AgentStatus, AgentSummary, ArchiveReason, Id, SubagentInfo, repairAgentSummary, type AgentKind, type AgentSpecInput } from '@oide/protocol';
 import { cachedStatement, fromJson, toJson, type Database } from '../db.js';
 import { num, opt, type Row } from '../util.js';
 
@@ -184,6 +184,12 @@ export class AgentsRepo {
     }
     const sql = `SELECT * FROM agents ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY created_at ASC`;
     return this.readRows(this.d.db.prepare(sql).all(...args) as Row[]);
+  }
+
+  /** The ids of every agent of a kind, archived ones included, oldest first (`orchestrator.thread`). */
+  idsOfKind(kind: AgentKind): string[] {
+    const rows = this.d.db.prepare("SELECT id FROM agents WHERE (CASE WHEN json_valid(spec) THEN json_extract(spec, '$.kind') END) = ? ORDER BY created_at ASC").all(kind) as Row[];
+    return rows.map((r) => String(r.id));
   }
 
   /**

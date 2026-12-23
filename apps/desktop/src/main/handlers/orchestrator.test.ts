@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { Commands, type OrchestratorStatus } from '@oide/protocol';
-import { MemorySecretStore } from '@oide/store';
+import { Commands, type OrchestratorStatus, type OrchestratorThreadPage } from '@oide/protocol';
+import { MemorySecretStore, openStore } from '@oide/store';
 import type { MainContext } from '../context.js';
 import { IpcRouter } from '../ipc/router.js';
 import type { Services } from '../services/index.js';
@@ -81,6 +81,73 @@ describe('orchestrator handlers', () => {
     expect(await call('orchestrator.confirmAnswer', { id: 'confirm-1', action: 'allow' })).toMatchObject({ ok: false, error: { code: 'invalid_input' } });
     expect(answered).toEqual([['confirm-1', 'now']]);
     expect(await setup(true).call('orchestrator.confirmAnswer', { id: 'confirm-1', action: 'now' })).toMatchObject({ ok: false, error: { code: 'unavailable' } });
+  });
+
+  describe('orchestrator.thread', () => {
+    /** Two orchestrator agents (the first archived) and an ordinary one between them. */
+    function threads() {
+      const store = openStore(':memory:');
+      const projectId = store.projects.open('/code/oide').id;
+      const add = (id: string, kind?: 'orchestrator') =>
+        store.agents.insert({ id, projectId, spec: { projectId, title: id, goal: 'x', strategy: { kind: 'single', lead: { model: 'opus' } }, ...(kind ? { kind } : {}) }, status: 'done' });
+      add('o1', 'orchestrator');
+      add('o2', 'orchestrator');
+      add('other');
+      const say = (agentId: string, ts: number) => store.events.appendDraft(agentId, { type: 'assistant-text', text: `${agentId}@${ts}` }, undefined, ts);
+      // o1's last events come after o2's first ones, two at the same time; its clock went back once (its seq order stays).
+      for (const ts of [10, 20, 30, 28, 40, 60]) say('o1', ts);
+      for (const ts of [50, 60, 70, 80]) say('o2', ts);
+      for (const ts of [15, 55, 90]) say('other', ts);
+      store.database.db.prepare('UPDATE agents SET archived_at = 65 WHERE id = ?').run('o1');
+      const router = new IpcRouter();
+      const services = (web: boolean) => ({ platform: { web }, orchestrator: {}, store }) as unknown as Services;
+      registerOrchestratorHandlers(router, services(false), {} as MainContext);
+      const web = new IpcRouter();
+      registerOrchestratorHandlers(web, services(true), {} as MainContext);
+      const page = async (limit: number, before?: string): Promise<OrchestratorThreadPage> => {
+        const r = await router.dispatch({ command: 'orchestrator.thread', input: { limit, ...(before === undefined ? {} : { before }) } }, meta);
+        if (!r.ok) throw new Error(r.error.code);
+        return r.value as OrchestratorThreadPage;
+      };
+      return { say, page, web };
+    }
+    const texts = (p: OrchestratorThreadPage) => p.events.map((e) => (e.type === 'assistant-text' ? e.text : e.type));
+    const NEWEST_FIRST = ['o2@80', 'o2@70', 'o2@60', 'o1@60', 'o2@50', 'o1@40', 'o1@28', 'o1@30', 'o1@20', 'o1@10'];
+
+    it.each([1, 2, 3, 4, 7, 10, 100])('pages of %i run across both agents in time order, none missing or repeated', async (limit) => {
+      const { page } = threads();
+      const seen: string[] = [];
+      let before: string | undefined;
+      let pages = 0;
+      do {
+        const p = await page(limit, before);
+        expect(p.events.length).toBeLessThanOrEqual(limit);
+        seen.push(...texts(p));
+        before = p.next;
+        pages++;
+      } while (before !== undefined);
+      expect(seen).toEqual(NEWEST_FIRST);
+      expect(pages).toBe(Math.ceil(NEWEST_FIRST.length / limit));
+    });
+
+    it('events that arrive between two pages do not move the older page', async () => {
+      const { page, say } = threads();
+      const first = await page(2);
+      say('o2', 100);
+      say('o1', 101);
+      expect(texts(await page(100, first.next))).toEqual(NEWEST_FIRST.slice(2));
+    });
+
+    it('reads orchestrator agents only, whatever the cursor names, and refuses one that is not a cursor', async () => {
+      const { page } = threads();
+      const forged = Buffer.from(JSON.stringify([['other', 99]])).toString('base64url');
+      expect(await page(100, forged)).toEqual({ events: [] });
+      await expect(page(100, 'nonsense')).rejects.toThrow('invalid_input');
+    });
+
+    it('answers unavailable in web mode', async () => {
+      expect(await threads().web.dispatch({ command: 'orchestrator.thread', input: { limit: 10 } }, meta)).toMatchObject({ ok: false, error: { code: 'unavailable' } });
+    });
   });
 
   it('answer unavailable in web mode, after validating the input', async () => {

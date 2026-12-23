@@ -26,6 +26,19 @@ export interface EventPage {
   hasMore: boolean;
 }
 
+/** One agent's place in a thread: its events with a lower seq come next (unset: from its newest). */
+export interface ThreadPosition {
+  agentId: string;
+  beforeSeq?: number;
+}
+
+export interface ThreadPage {
+  /** Newest first across the agents. */
+  events: AgentEvent[];
+  /** Where the next (older) page goes on, only the agents with events left; empty at the start of the thread. */
+  next: Array<Required<ThreadPosition>>;
+}
+
 /** Events never persisted (streaming deltas). */
 const TRANSIENT = new Set(['partial']);
 const DAY = 24 * 60 * 60 * 1000;
@@ -117,6 +130,48 @@ export class EventsRepo {
   /** Convenience for the `agents.events` IPC command. */
   list(agentId: string, opts: { beforeSeq?: number; afterSeq?: number; limit?: number } = {}): AgentEvent[] {
     return this.page(agentId, opts).events;
+  }
+
+  /**
+   * The events of several agents as one thread, newest first by time (`orchestrator.thread`). Each agent's own events
+   * stay in seq order even when the clock went back, so pages neither miss nor repeat one. Reads through the primary
+   * key, and the event bodies only of the page itself, so a page costs the same however long the thread is.
+   */
+  thread(from: readonly ThreadPosition[], limit: number): ThreadPage {
+    const heads = from
+      .map(({ agentId, beforeSeq = Number.MAX_SAFE_INTEGER }) => ({
+        agentId,
+        beforeSeq,
+        taken: 0,
+        keys: (cachedStatement(this.d.db, 'SELECT seq, ts FROM events WHERE agent_id = ? AND seq < ? ORDER BY seq DESC LIMIT ?').all(agentId, beforeSeq, limit + 1) as Row[]).map((r) => ({ seq: num(r.seq)!, ts: num(r.ts)! })),
+      }))
+      .filter((h) => h.keys.length > 0);
+    const order: Array<(typeof heads)[number]> = [];
+    while (order.length < limit) {
+      let newest: (typeof heads)[number] | undefined;
+      for (const h of heads) {
+        const key = h.keys[h.taken];
+        if (!key) continue;
+        const best = newest?.keys[newest.taken];
+        if (!newest || !best || key.ts > best.ts || (key.ts === best.ts && h.agentId > newest.agentId)) newest = h;
+      }
+      if (!newest) break;
+      newest.taken++;
+      order.push(newest);
+    }
+    const bodies = new Map(
+      heads
+        .filter((h) => h.taken > 0)
+        .map((h) => [
+          h.agentId,
+          (cachedStatement(this.d.db, `SELECT ${EVENT_COLS} FROM events WHERE agent_id = ? AND seq >= ? AND seq < ? ORDER BY seq DESC`).all(h.agentId, h.keys[h.taken - 1]!.seq, h.beforeSeq) as Row[]).map(parseEvent)[Symbol.iterator](),
+        ]),
+    );
+    return {
+      events: order.map((h) => bodies.get(h.agentId)!.next().value as AgentEvent),
+      // An agent this page did not reach goes on from the newest event it had now: later ones arrive live.
+      next: heads.filter((h) => h.taken < h.keys.length).map((h) => ({ agentId: h.agentId, beforeSeq: h.taken ? h.keys[h.taken - 1]!.seq : h.keys[0]!.seq + 1 })),
+    };
   }
 
   private hasBefore(agentId: string, seq: number): boolean {

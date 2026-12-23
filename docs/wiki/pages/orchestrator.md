@@ -1088,16 +1088,15 @@ Running counts (`onWall` in `stores/agents.ts`). It is reached only here and in 
   `voiceIn.hold(down)` (always a hold, never a tap); a hold never opens the panel.
 - **Click** opens its panel (`components/orchestrator/OrchestratorPanel.tsx`) under the button; a click outside or Esc
   closes it. Its pin makes it a right sidebar beside every screen (`AppFrame`, kept in `localStorage`).
-- **The transcript** is its agent's own event log (`agents.events` plus the live tail; `transcriptLines` in
-  `components/orchestrator/transcript.ts`): the person's lines (voice or typed; oIDE's hello and restart note are left
-  out), its replies, and each oIDE action as a short line ("Created design *Landing page*", "Moved *Fix header* to
+- **The transcript** is one continuous thread over every orchestrator agent this computer has had ([below](#one-continuous-thread);
+  lines by `components/orchestrator/transcript.ts`): the person's lines (voice or typed; oIDE's hello and restart note are left
+  out), its replies (not the quiet reply `NOTHING_TO_SAY`), and each oIDE action as a short line ("Created design *Landing page*", "Moved *Fix header* to
   Approved", "Opened *the Wall*", "Started agent *Fix it*", "Wrote to *Design chat*"). Reads (`board_read`,
   `oide_commands`, `artifacts.list`, `agent_read`, `result_read`, …) and the CLI's own tools make no line. Names come from ids and
   titles seen earlier in the same transcript. A line links to what it touched and routes as `ui_open` does
   (`openUiRequest`); a refused or failed call says "Could not:" and has no link. A call whose permission prompt expired
   unanswered shows "The permission request expired before it was answered: Open Landing page" in place of its line, so it
-  does not also read as a failure. With no agent yet (off), the
-  transcript is that of the newest orchestrator agent, if any.
+  does not also read as a failure.
 - **Its own permission prompt** or question, while one waits, sits between the transcript and the text box: Focus's
   `PermissionPrompt` with `shortcuts={false}` (beside the Wall, the Allow and Deny keys answer the focused tile) and
   `always={false}`. A second prompt shows once the first is answered. The panel being open or pinned is what
@@ -1114,13 +1113,34 @@ Running counts (`onWall` in `stores/agents.ts`). It is reached only here and in 
 - **The countdown pill** is the voice approvals card's `ApprovalPill`: under the button on the right, over the current
   screen, and left of the panel while that is open or pinned (`PILL_RIGHT`).
 
+#### One continuous thread
+
+The person never starts a new chat, so the panel shows one thread whatever happens to the CLI session behind it: when a
+session cannot be resumed and a new agent takes over, the earlier lines stay and nothing marks the change.
+
+- **History** comes from `orchestrator.thread { before?, limit }` (`main/handlers/orchestrator.ts`, `EventsRepo.thread`):
+  the events of every `kind: 'orchestrator'` agent, archived ones included, newest first by time. Its cursor holds, per
+  agent with events left, the `seq` they come before, so events that arrive between two pages move nothing. An agent's
+  own events keep their `seq` order even when the clock went back.
+- **The window's side** is `components/orchestrator/thread.ts`: it keeps the loaded pages itself, joined with the live
+  events of the agents store by agent and `seq`, none twice. It does not page with `loadOlderEvents` (one agent, at most
+  `MAX_RETAINED_EVENTS`). An older page is read again in order with the rest, so a title in it also names later lines;
+  live events are read on from the end. Closing the panel lets it go.
+- **Loading**: opening loads until 30 lines show (`OPENING_LINES`) or nothing is left. Scrolling near the top loads until
+  there is at least one more line, so a stretch of hidden notices never looks like the start. A page that cannot be read
+  says so with Try again.
+- **The place**: the panel follows new lines while the person is at the end, and goes there when they say something.
+  Someone reading further up keeps their place, both when older lines land above and when new ones arrive below.
+- **Days**: a small separator ("Yesterday", "Monday, 21 December", "Today") where a day begins; a thread of today alone has none.
+- The orchestrator itself is refused `orchestrator.thread` (`ORCHESTRATOR_LEFT_OUT`): it would fill its context.
+
 Tests: `components/frame/OrchestratorButton.test.tsx` (in the header on every screen, each look, the voice's level never over listening, click and hold, pin,
 typing when off starts it, action lines link, Stop and Esc twice), `components/orchestrator/OrchestratorOrb.test.tsx`
 (scale by level while listening and speaking, what moves in each look, still shapes), `test/orchestrator-keyframes.test.ts`, `components/orchestrator/OrchestratorPanel.test.tsx`
-(waiting words, its own prompts, Bypass on, voice paused), `lib/boot.test.ts` (the prompt's toast and Open),
+(waiting words, its own prompts, Bypass on, voice paused, the thread: opening past hidden events, scrolling up, days, a new agent), `lib/boot.test.ts` (the prompt's toast and Open),
 `components/orchestrator/transcript.test.ts`, and
 `screens/Wall/Wall.test.tsx` (the orchestrator is not listed nor counted under Running). Telemetry:
-`orchestrator_panel`. In `pnpm dev:web`, `?orchestrator=idle|working|confirm` seeds its agent and transcript
+`orchestrator_panel`. In `pnpm dev:web`, `?orchestrator=idle|working|confirm` seeds its agent and a thread over several days and two agents
 (`confirm` with a pending prompt; `lib/mock/orchestrator.ts`), `&panel=open|pinned` opens the panel and
 `&voice=listening|speaking&level=0.6` shows the circle in that voice look.
 
@@ -1184,6 +1204,7 @@ typing when off starts it, action lines link, Stop and Esc twice), `components/o
 | Command / event | Input → output |
 | --- | --- |
 | `orchestrator.start` / `orchestrator.stop` / `orchestrator.status` | none → `OrchestratorStatus` (`state` off, starting, idle, working, paused, needs-you, error; `agentId`; `voiceMode`; `presentation`; `realtimeKeys` per provider as booleans, never the key; `waiting?`: the person's requests held for the running turn) |
+| `orchestrator.thread` | `{ before?, limit }` (strict, 1 to 1,000 events) → `{ events, next? }`: every orchestrator agent's events, newest first; `next` is the opaque cursor of the older page, absent at the start ([one continuous thread](#one-continuous-thread)) |
 | `orchestrator.send` | `{ text, source: 'voice' \| 'text' }` (strict, 1 to 20,000 characters: `ORCHESTRATOR_SEND_MAX`) → ok. A dictation comes from main's voice service and can be longer; it is never cut ([above](#the-service-appsdesktopsrcmainservicesorchestratorts)) |
 | `orchestrator.interrupt` | `{ by: 'esc' \| 'button' }` (strict) → ok: stop speaking and end the running turn ([voice out](voice-out.md)); never starts it |
 | `orchestrator.setRealtimeKey` | `{ provider: 'openai-realtime' \| 'gemini-live', key: string \| null }` (strict) → `OrchestratorStatus` |
