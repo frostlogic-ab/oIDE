@@ -1,11 +1,12 @@
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
 import type { ConfirmOptions } from '@oide/extension-api';
 import { describe, expect, it, vi } from 'vitest';
-import { CHECK, createArgs, GET_DOCKER, IMAGE, LICENCE, NAME, pullProgress, READ_LICENCE, REMOVE, startOmni, USE } from '../dist/omni.js';
+import { CLI_FILES, createInstaller, INSTALL } from '../dist/install.js';
+import { CHECK, createArgs, createOmni, GET_DOCKER, IMAGE, LICENCE, NAME, pullProgress, READ_LICENCE, REMOVE, startOmni, USE } from '../dist/omni.js';
 import { Computer, container, OURS, type World } from './omni-stand-in.test.helper.js';
-import { standInContext } from './stand-in.test.helper.js';
+import { PINNED, standInContext } from './stand-in.test.helper.js';
 
 const TIMEOUT = 60_000;
 
@@ -316,11 +317,67 @@ describe.concurrent('local Spanner Omni: failures', () => {
 
   it('says that something else stopped it, and leaves it stopped', { timeout: TIMEOUT }, on({}, async (pc) => {
     const c = await running(pc);
-    pc.change((w) => Object.assign(w.container!, { running: false, exit: 0 }));
-    await vi.waitFor(() => expect(c.status()).toMatchObject({ state: 'attention', text: 'Local Spanner Omni was stopped' }), { timeout: 20_000 });
-    expect(titles(c)?.[0]).toBe('Start again');
+    // Docker's default stop is too short for it and ends in 137, like a crash; a longer one ends in 0.
+    for (const [args, exit] of [[[], 137], [['-t', '120'], 0]] as const) {
+      const shown = c.statuses.length;
+      pc.docker('stop', ...args, NAME);
+      await vi.waitFor(() => expect(c.status()).toMatchObject({ state: 'attention', text: 'Local Spanner Omni was stopped' }), { timeout: 20_000 });
+      expect(c.statuses.slice(shown).some((s) => s.text.includes('by itself'))).toBe(false);
+      expect(pc.world().container).toMatchObject({ running: false, exit });
+      expect(titles(c)?.[0]).toBe('Start again');
+      await c.omni.use();
+      expect(c.status()?.text).toBe('Local Spanner Omni is running');
+    }
+  }));
+
+  it('goes on by itself after a stop of the last oIDE that is still under way', { timeout: TIMEOUT }, on({}, async (pc) => {
+    const first = await running(pc);
+    first.omni.dispose();
+    await vi.waitFor(() => expect(pc.world().container?.running).toBe(false), { timeout: 10_000 });
+    pc.change((w) => (w.container!.running = true));
+    const start = pc.start();
+    await vi.waitFor(() => expect(pc.runs('docker').filter((r) => r.startsWith('logs')).length).toBeGreaterThan(2), { timeout: 20_000 });
+    pc.change((w) => (w.container!.running = false));
+    const next = await start;
+    expect(next.status()?.text).toBe('Local Spanner Omni is running');
+    expect(next.statuses.some((s) => s.state !== 'working' && s.state !== 'ok')).toBe(false);
+  }));
+
+  it('keeps a failed update of the CLI as the headline', { timeout: TIMEOUT }, on({}, async (pc) => {
+    pc.s.remove('spannercg');
+    const { ctx, status, statuses } = standInContext(pc.s.storagePath);
+    const older = path.join(pc.s.dir, 'older');
+    mkdirSync(older);
+    for (const f of ['package.json', 'package-lock.json']) writeFileSync(path.join(older, f), readFileSync(path.join(CLI_FILES, f), 'utf8').replaceAll(`"${PINNED}"`, '"0.1.18"'));
+    await createInstaller(ctx, { env: pc.s.env, cliFiles: older }).start();
+    expect(status()?.text).toContain('0.1.18 is installed');
+
+    pc.s.npm('ENOTFOUND');
+    const omni = createOmni(ctx, { env: pc.s.env });
+    let checked: Promise<void> | undefined;
+    const installer = createInstaller(ctx, { env: pc.s.env, onReady: (cli) => (checked = omni.cliReady(cli)) });
+    await installer.install();
+    await checked;
+    expect(status()).toMatchObject({ state: 'error', text: 'No connection to the npm registry', actions: [{ command: INSTALL, title: 'Retry the install' }] });
+    expect(status()?.detail).toContain('spannercg is connected to a database');
+    pc.s.npm('ok');
+    const seen = statuses.length;
+    await installer.install();
+    await checked;
+    expect(statuses.length).toBeGreaterThan(seen);
+    expect(status()).toMatchObject({ state: 'ok', text: 'spannercg is connected to a database' });
+  }));
+
+  it('keeps it also while Spanner Omni runs, until the person turns to that', { timeout: TIMEOUT }, on({}, async (pc) => {
+    const c = await running(pc);
+    const shown = c.statuses.length;
+    await c.omni.cliReady({ program: pc.spannercg, status: { state: 'error', text: 'No connection to the npm registry', actions: [{ command: INSTALL, title: 'Retry' }] } });
+    // One error, so one toast.
+    expect(new Set(c.statuses.slice(shown).map((s) => `${s.state} ${s.text}`))).toEqual(new Set(['error No connection to the npm registry']));
+    expect(c.status()?.detail).toContain('Local Spanner Omni is running');
+    expect(titles(c)).toEqual(['Retry the install', 'Remove local Spanner Omni', 'Read the licence']);
     await c.omni.use();
-    expect(c.status()?.text).toBe('Local Spanner Omni is running');
+    expect(c.status()).toMatchObject({ state: 'ok', text: 'Local Spanner Omni is running' });
   }));
 
   it('reads how much of a download is done', () => {
@@ -351,6 +408,31 @@ describe.concurrent('local Spanner Omni: remove', () => {
     // From nothing again, so it asks again.
     await c.omni.use();
     expect(c.questions).toHaveLength(4);
+  }));
+
+  it('deletes the image of an older version in the end, also when the download of the new one failed first', { timeout: TIMEOUT }, on({}, async (pc) => {
+    const old = 'us-docker.pkg.dev/spanner-omni/images/spanner-omni@sha256:0123';
+    const first = await running(pc);
+    first.omni.dispose();
+    await vi.waitFor(() => expect(pc.world().container?.running).toBe(false), { timeout: 10_000 });
+    // As an oIDE with the older version left it.
+    const file = path.join(pc.s.storagePath, 'omni.json');
+    const state = accepted(pc);
+    writeFileSync(file, JSON.stringify({ ...state, accepted: { ...state.accepted, image: old }, pulled: [old] }));
+    pc.change((w) => ((w.images = [old]), (w.container!.image = old), (w.pull = 'fail')));
+
+    const c = await pc.start();
+    await c.omni.use();
+    expect(c.status()?.text).toBe('The download of Spanner Omni failed');
+    expect(pc.world().images).toEqual([old]);
+    pc.change((w) => ((w.pull = 'ok'), (w.inUse = [old])));
+    await c.omni.use();
+    expect(c.status()?.text).toBe('Local Spanner Omni is running');
+    expect(pc.world().images).toEqual([old, IMAGE]);
+    // Docker did not let it go; Remove tries again.
+    pc.change((w) => (w.inUse = []));
+    await c.omni.remove();
+    expect(pc.world().images).toEqual([]);
   }));
 
   it('keeps an image that was there before, and a connection the person made since', { timeout: TIMEOUT }, on({ images: [IMAGE], reachable: ['team'] }, async (pc) => {

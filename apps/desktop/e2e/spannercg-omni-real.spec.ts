@@ -64,7 +64,10 @@ test('from off to a running local Spanner Omni, only with oIDE\'s window', async
     // Marketplace: turn the extension on for the project, as a person does.
     await l.page.getByRole('navigation', { name: 'Primary' }).getByRole('button', { name: 'Marketplace' }).click();
     await l.page.getByRole('button', { name: /spannercg/i }).first().click();
-    await l.page.getByRole('checkbox', { name: 'payments' }).check();
+    const on = l.page.getByRole('checkbox', { name: 'payments' });
+    // Ticked only once main has turned it on, which check() does not wait for.
+    await on.click();
+    await expect(on).toBeChecked();
     await openSettings(l.page);
     await expect(l.page.getByText('spannercg is ready; no database is connected')).toBeVisible({ timeout: 60_000 });
     await shot(l.page, 'omni-1-offer');
@@ -90,6 +93,14 @@ test('from off to a running local Spanner Omni, only with oIDE\'s window', async
     docker('kill', NAME);
     await expect(l.page.getByText(/stopped by itself; starting it again \(1 of 3\)/)).toBeVisible({ timeout: 30_000 });
     await shot(l.page, 'omni-4-crashed');
+    await expect(l.page.getByText('Local Spanner Omni is running')).toBeVisible({ timeout: 5 * 60_000 });
+
+    // The person stops it, with Docker's default 10 seconds: it stays stopped until they start it again.
+    docker('stop', NAME);
+    await expect(l.page.getByText('Local Spanner Omni was stopped')).toBeVisible({ timeout: 30_000 });
+    console.log(`after docker stop: ${state()}`);
+    await shot(l.page, 'omni-5-stopped');
+    await l.page.getByRole('button', { name: 'Start again' }).click();
     await expect(l.page.getByText('Local Spanner Omni is running')).toBeVisible({ timeout: 5 * 60_000 });
 
     await l.page.getByRole('button', { name: 'Remove local Spanner Omni' }).click();

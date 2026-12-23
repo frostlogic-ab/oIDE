@@ -36,6 +36,8 @@ const STOP_TIMEOUT_MS = 150_000;
 /** Waits before each new start of a container that crashed; after the last one it stays stopped. */
 export const RESTART_WAITS_MS = Object.freeze([5_000, 20_000, 60_000]);
 
+/** What Spanner Omni logs when something stops it. Its exit code does not tell: Docker's default stop ends in 137, like a crash. */
+const TOLD_TO_STOP = 'Start to shutdown due to signal';
 const NOT_RUNNING = /failed to connect to the docker API|cannot connect to the docker daemon|error during connect|docker daemon is not running|docker desktop is (?:not running|unable to start|manually paused)/i;
 /** `docker network prune` also takes the network of a stopped container. */
 const NETWORK_GONE = /network \S+ not found/i;
@@ -47,11 +49,11 @@ const PORT_TAKEN = /port is already allocated|address already in use|ports are n
  * @typedef {import('@oide/extension-api').StatusAction} StatusAction
  * @typedef {import('./install.js').ReadyCli} ReadyCli
  * @typedef {{ licence: string, version: string, image: string, at: string }} Accepted
- * @typedef {{ accepted?: Accepted, setUp?: boolean, endpoints?: string[], pulled?: string }} State
- *   `endpoints`: the addresses oIDE gave to `spannercg setup`, so it knows its own connection again. `pulled`: the image
- *   oIDE downloaded, the only one it deletes.
+ * @typedef {{ accepted?: Accepted, setUp?: boolean, endpoints?: string[], pulled?: string[] }} State
+ *   `endpoints`: the addresses oIDE gave to `spannercg setup`, so it knows its own connection again. `pulled`: the images
+ *   oIDE downloaded and has not deleted yet, the only ones it deletes.
  * @typedef {{ kind: 'none' } | { kind: 'ours', endpoint: string } | { kind: 'other', where: string, problem?: string }} Connection
- * @typedef {{ id: string, running: boolean, exitCode: number, startedAt: string, port: number | undefined, fits: boolean }} Container
+ * @typedef {{ id: string, running: boolean, exitCode: number, startedAt: string, port: number | undefined, fits: boolean, wasRunning?: boolean }} Container
  */
 
 /** Something the person has to know: a status with a readable line, and what they can do. */
@@ -130,6 +132,8 @@ export function createOmni(ctx, opts = {}) {
   const stopping = new AbortController();
   /** @type {ReadyCli | undefined} */
   let cli;
+  /** An install or update of the CLI failed, and the person has not turned to Spanner Omni since: that stays the headline. */
+  let installFailed = false;
   /** @type {Promise<void> | undefined} */
   let busy;
   /** oIDE's container while it may be running: what is stopped when the extension stops. @type {string | undefined} */
@@ -163,13 +167,18 @@ export function createOmni(ctx, opts = {}) {
 
   // ---- what is shown
 
-  /** The one status of the extension: this module's part first, then what the install said. @param {StatusUpdate} status */
+  /** The one status of the extension: this module's part first, then what the install said; a failed install goes first. @param {StatusUpdate} status */
   async function show(status) {
     if (stopping.signal.aborted) return;
-    const own = cli?.status;
-    const detail = [status.detail, own && [own.text, own.detail].filter(Boolean).join('\n')].filter(Boolean).join('\n\n');
-    const actions = [...(status.actions ?? []), ...(status.state === 'working' ? [] : (own?.actions ?? []))].slice(0, 3);
-    await ctx.status.set({ ...status, text: status.text.slice(0, 200), detail: detail.slice(0, 2000), ...(actions.length ? { actions } : {}) });
+    const install = cli?.status;
+    // "Retry" alone would not say what it retries.
+    const installActions = (install?.actions ?? []).map((a) => (a.title === 'Retry' ? { ...a, title: 'Retry the install' } : a));
+    const both = (/** @type {StatusUpdate} */ first, /** @type {StatusUpdate | undefined} */ then) => [first.detail, then && [then.text, then.detail].filter(Boolean).join('\n')].filter(Boolean).join('\n\n').slice(0, 2000);
+    if (install && installFailed && status.state !== 'error') {
+      return ctx.status.set({ state: install.state, text: install.text, detail: both(install, status), actions: [...installActions, ...(status.actions ?? [])].slice(0, 3) });
+    }
+    const actions = [...(status.actions ?? []), ...(status.state === 'working' ? [] : installActions)].slice(0, 3);
+    await ctx.status.set({ ...status, text: status.text.slice(0, 200), detail: both(status, install), ...(actions.length ? { actions } : {}) });
   }
 
   /** @param {string} text @param {string} detail @param {number} [progress] */
@@ -256,13 +265,13 @@ export function createOmni(ctx, opts = {}) {
   }
 
   async function download() {
-    if ((await docker(['image', 'inspect', '--format', '{{.Id}}', IMAGE])).ok) return;
-    const { pulled: before } = await readState();
+    if ((await docker(['image', 'inspect', '--format', '{{.Id}}', IMAGE])).ok) return removeImages(IMAGE);
+    const before = ((await readState()).pulled ?? []).filter((i) => i !== IMAGE);
     const text = 'Downloading Spanner Omni…';
     const detail = 'About 463 MB. This can take a few minutes.';
     await working(text, detail, 0);
     // Before the download, so that one that oIDE's end interrupts is still known as oIDE's.
-    await remember({ pulled: IMAGE });
+    await remember({ pulled: [...before, IMAGE] });
     let output = '';
     let shown = 0;
     const r = await docker(['pull', IMAGE], {
@@ -276,12 +285,28 @@ export function createOmni(ctx, opts = {}) {
       },
     });
     if (!r.ok) {
+      // Nothing of oIDE's came; an image the person gets later is theirs.
+      await remember({ pulled: before });
       const why = reason(r);
       if (/no space left/i.test(why)) throw new Problem('error', 'The disk is full: Spanner Omni needs about 1.2 GB', `Free some space, then choose Retry.\n${why}`, RETRY);
       const offline = /no such host|timeout|timed out|unreachable|connection refused|lookup /i.test(why);
       throw new Problem('error', 'The download of Spanner Omni failed', `${offline ? "Check the internet connection and Docker's proxy settings, then choose Retry.\n" : ''}${why}`, RETRY);
     }
-    if (before && before !== IMAGE) await docker(['image', 'rm', before]);
+    await removeImages(IMAGE);
+  }
+
+  /** Delete the images that oIDE downloaded, and remember those that Docker does not let go yet. @param {string} [except] */
+  async function removeImages(except) {
+    const kept = [];
+    for (const image of (await readState()).pulled ?? []) {
+      const r = image === except ? undefined : await docker(['image', 'rm', image]);
+      if (r?.ok || (r && /no such image/i.test(r.stderr))) continue;
+      kept.push(image);
+      // Another container of the person may use the same image.
+      if (r) ctx.log.warn('a Spanner Omni image was kept:', reason(r));
+    }
+    await remember({ pulled: kept });
+    return undefined;
   }
 
   /** @param {number} port */
@@ -297,7 +322,7 @@ export function createOmni(ctx, opts = {}) {
     let c = await findContainer();
     if (c?.running && c.fits) {
       started = c.id;
-      return c;
+      return { ...c, wasRunning: true };
     }
     if (c && !c.fits) {
       await removeContainer(c.id);
@@ -341,20 +366,25 @@ export function createOmni(ctx, opts = {}) {
       if (stopping.signal.aborted) done();
     });
 
+  /** What the container logged since its last start. @param {Container} c */
+  async function logOf(c) {
+    const r = await docker(['logs', '--since', c.startedAt, c.id]);
+    return `${r.stdout}\n${r.stderr}`;
+  }
+
   /**
    * Wait for this start's "Spanner is ready"; the image has no health check.
    * @param {Container} c
-   * @returns {Promise<'ready' | 'exited' | 'stopped'>} `stopped`: it was still on its way down from an earlier stop.
+   * @returns {Promise<'ready' | 'exited' | 'stopped'>} `stopped`: something told it to stop; `exited`: it crashed.
    */
   async function untilReady(c) {
     const end = Date.now() + readyTimeoutMs;
     for (;;) {
-      const r = await docker(['logs', '--since', c.startedAt, c.id]);
-      const log = `${r.stdout}\n${r.stderr}`;
-      const down = log.includes('Start to shutdown');
+      const log = await logOf(c);
+      const down = log.includes(TOLD_TO_STOP);
       const now = await findContainer();
       if (!now?.running || now.id !== c.id) return down ? 'stopped' : 'exited';
-      if (r.ok && !down && log.includes('Spanner is ready')) return 'ready';
+      if (!down && log.includes('Spanner is ready')) return 'ready';
       if (stopping.signal.aborted) throw new Error('stopped');
       if (Date.now() > end) {
         throw new Problem('error', 'Local Spanner Omni was not ready in time', `It may still be starting; Retry waits for it again. Its last lines:\n${log.trim().split('\n').slice(-5).join('\n').slice(-800)}`, RETRY);
@@ -466,7 +496,6 @@ export function createOmni(ctx, opts = {}) {
     unwatch();
     await working('Starting local Spanner Omni…', 'Checking Docker.');
     await checkDocker();
-    let stoppedBefore = false;
     for (;;) {
       const c = await startContainer();
       await working('Starting local Spanner Omni…', 'Waiting until it is ready.');
@@ -488,10 +517,15 @@ export function createOmni(ctx, opts = {}) {
         watch(c.id);
         return;
       }
-      // Once it may be the stop of the last oIDE, which does not wait for it: just start it again.
-      if (how === 'exited' || stoppedBefore) await beforeRestart();
-      else stoppedBefore = true;
+      if (how === 'exited') await beforeRestart();
+      // Found running but on its way down: the stop of the last oIDE, which does not wait for it. Just start it again.
+      else if (!c.wasRunning) throw stopped();
     }
+  }
+
+  function stopped() {
+    started = undefined;
+    return new Problem('attention', 'Local Spanner Omni was stopped', 'Something other than oIDE stopped it. Your indexes are kept.', { command: USE, title: 'Start again' });
   }
 
   /** Wait before a crashed container starts again; throws when it crashed too often. */
@@ -527,10 +561,7 @@ export function createOmni(ctx, opts = {}) {
         const c = await findContainer();
         // Started again by someone else; or Docker cannot wait for it, and asking on and on would not end.
         if (c?.running) return waited && waited.ok ? bringUp() : ctx.log.warn('oIDE will not notice when local Spanner Omni stops:', waited ? reason(waited) : 'no docker');
-        if (!c || c.exitCode === 0) {
-          started = undefined;
-          throw new Problem('attention', 'Local Spanner Omni was stopped', 'Something other than oIDE stopped it. Your indexes are kept.', { command: USE, title: 'Start again' });
-        }
+        if (!c || c.exitCode === 0 || (await logOf(c)).includes(TOLD_TO_STOP)) throw stopped();
         await beforeRestart();
         await bringUp();
       });
@@ -583,14 +614,11 @@ export function createOmni(ctx, opts = {}) {
       for (const kind of /** @type {const} */ (['volume', 'network'])) {
         if (await find(kind)) await must(`oIDE's ${kind} could not be removed`, [kind, 'rm', NAME]);
       }
-      const { pulled } = await readState();
-      if (pulled) {
-        const r = await docker(['image', 'rm', pulled]);
-        // Another container of the person may use the same image.
-        if (!r.ok && !/no such image/i.test(r.stderr)) ctx.log.warn('the Spanner Omni image was kept:', reason(r));
-      }
+      await removeImages();
       if ((await connection()).kind === 'ours') await rm(configFile(env), { force: true });
+      const { pulled } = await readState();
       await rm(stateFile, { force: true });
+      if (pulled?.length) await remember({ pulled });
     } catch (err) {
       if (!(err instanceof Problem)) throw err;
       // Retry would set it up again.
@@ -621,17 +649,24 @@ export function createOmni(ctx, opts = {}) {
   }
 
   /** A person's click, or a new start of the extension, starts counting crashes again. @param {() => Promise<void>} job */
-  function click(job) {
+  function exclusivelyAfresh(job) {
     if (!cli || busy) return busy ?? Promise.resolve();
     restarts = 0;
     return exclusively(job);
+  }
+
+  /** @param {() => Promise<void>} job */
+  function click(job) {
+    if (!busy) installFailed = false;
+    return exclusivelyAfresh(job);
   }
 
   return {
     /** The CLI is there, or was installed or checked again. @param {ReadyCli} ready */
     cliReady(ready) {
       cli = ready;
-      return click(check);
+      installFailed = ready.status.state === 'error';
+      return exclusivelyAfresh(check);
     },
     use: () => click(use),
     check: () => click(check),

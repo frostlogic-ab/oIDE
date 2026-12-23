@@ -6,7 +6,7 @@ import { configFile, createOmni, IMAGE, LABEL_KEY, LABEL_VALUE, NAME } from '../
 import { StandIn, standInContext, WIN } from './stand-in.test.helper.js';
 
 type Labelled = { labels: Record<string, string> };
-export type Container = Labelled & { id: string; image: string; hostIp: string; port: number; running: boolean; exit: number; starts: number };
+export type Container = Labelled & { id: string; image: string; hostIp: string; port: number; running: boolean; exit: number; starts: number; toldToStop?: boolean };
 export interface World {
   /** Docker's daemon answers. */
   up: boolean;
@@ -15,6 +15,8 @@ export interface World {
   container?: Container;
   volume?: Labelled;
   network?: Labelled;
+  /** Images that a container of the person uses. */
+  inUse: string[];
   pull: 'ok' | 'fail';
   ready: boolean;
   /** How many of the next starts end in a crash. */
@@ -50,7 +52,7 @@ if (!w.up) fail('failed to connect to the docker API at npipe:////./pipe/dockerD
 const labels = () => { const l = {}; args.forEach((x, i) => { if (x === '--label') { const [k, v] = args[i + 1].split('='); l[k] = v; } }); return l; };
 if (a === 'version') console.log('linux');
 else if (a === 'image' && b === 'inspect') w.images.includes(last) ? console.log('sha256:1') : fail('Error: No such image: ' + last);
-else if (a === 'image' && b === 'rm') { w.images = w.images.filter((i) => i !== last); write(w); }
+else if (a === 'image' && b === 'rm') { if (!w.images.includes(last)) fail('Error response from daemon: No such image: ' + last); if (w.inUse.includes(last)) fail('Error response from daemon: conflict: unable to delete, image is being used by running container'); w.images = w.images.filter((i) => i !== last); write(w); }
 else if (a === 'pull') {
   console.log('sha256:22ec: Pulling from spanner-omni/images/spanner-omni\\nae14a072e71d: Pulling fs layer\\ne16a2b501265: Pulling fs layer\\nae14a072e71d: Pull complete');
   if (w.pull === 'fail') fail('Error response from daemon: Get "https://us-docker.pkg.dev/v2/": dial tcp: lookup us-docker.pkg.dev: no such host');
@@ -73,13 +75,14 @@ else if (a === 'pull') {
   const x = mine();
   if (w.taken.includes(x.port)) fail('Error response from daemon: driver failed programming external connectivity: Bind for 127.0.0.1:' + x.port + ' failed: port is already allocated');
   x.starts++;
+  x.toldToStop = false;
   x.running = w.crashes < 1;
   x.exit = x.running ? 0 : 139;
   if (w.crashes) w.crashes--;
   write(w);
-} else if (a === 'logs') { mine(); console.log('Starting server' + (w.ready ? '\\nSpanner is ready' : '')); }
+} else if (a === 'logs') { const x = mine(); console.log('Starting server' + (w.ready ? '\\nSpanner is ready' : '') + (x.toldToStop ? '\\nStart to shutdown due to signal: terminated' : '')); }
 else if (a === 'wait') { for (;;) { const now = existsSync(file) ? read().container : undefined; if (!now?.running) { console.log(now?.exit ?? 0); break; } pause(30); } }
-else if (a === 'stop') { mine().running = false; c.exit = 0; write(w); }
+else if (a === 'stop') { Object.assign(mine(), { running: false, toldToStop: true, exit: args.includes('120') ? 0 : 137 }); write(w); } // As recorded: the default 10 seconds are too short.
 else if (a === 'rm') { if (mine().running && b !== '-f') fail('container is running'); delete w.container; write(w); }
 else fail('unknown command ' + args.join(' '));
 `;
@@ -108,7 +111,7 @@ export class Computer {
   readonly s = new StandIn();
   readonly config: string;
   private readonly file = path.join(this.s.dir, 'docker.json');
-  private readonly spannercg: string;
+  readonly spannercg: string;
   private readonly running: Omni[] = [];
 
   constructor(world: Partial<World> = {}) {
@@ -116,7 +119,7 @@ export class Computer {
     Object.assign(this.s.env, { APPDATA: home, XDG_CONFIG_HOME: home, HOME: home, USERPROFILE: home });
     this.config = configFile(this.s.env);
     this.s.env['STAND_IN_CONFIG'] = this.config;
-    this.save({ up: true, host: WIN ? 'npipe:////./pipe/docker_engine' : 'unix:///var/run/docker.sock', images: [], pull: 'ok', ready: true, crashes: 0, taken: [], reachable: [], ...world });
+    this.save({ up: true, host: WIN ? 'npipe:////./pipe/docker_engine' : 'unix:///var/run/docker.sock', images: [], inUse: [], pull: 'ok', ready: true, crashes: 0, taken: [], reachable: [], ...world });
     this.program('docker', DOCKER);
     this.spannercg = this.program('spannercg', SPANNERCG);
   }
@@ -160,6 +163,11 @@ export class Computer {
     return this.runs('docker')
       .filter((r) => !/^(context|version|logs|wait|(container|image|volume|network) inspect)/.test(r))
       .map((r) => /^(?:(?:image|volume|network) )?\S+/.exec(r)![0]);
+  }
+
+  /** A Docker command of the person, in a terminal. */
+  docker(...args: string[]): string {
+    return this.s.output(path.join(this.s.bin, WIN ? 'docker.cmd' : 'docker'), args);
   }
 
   /** A connection the person made. */
