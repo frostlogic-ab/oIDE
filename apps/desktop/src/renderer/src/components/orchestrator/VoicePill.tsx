@@ -98,10 +98,8 @@ export function VoicePill({ view, shortcut, onDownload, onCancelDownload, onDism
   if (view.error) {
     return (
       <div role="alert" className={`${SHELL} border-bad-line`}>
-        <MicIcon className="text-bad" />
-        <span className="min-w-0 truncate" title={view.error}>
-          {view.error}
-        </span>
+        <MicIcon className="shrink-0 text-bad" />
+        <span className="min-w-0">{view.error}</span>
         <Button variant="secondary" onClick={onDismissError}>
           Dismiss
         </Button>
@@ -222,10 +220,11 @@ export function VoicePillHost() {
   }, [orchestrator?.microphoneId]);
 
   useEffect(() => {
-    if (!view.micNotice) return;
+    // An error covers the line: its time starts once it shows.
+    if (!view.micNotice || view.error) return;
     const t = setTimeout(() => useVoiceIn.setState({ micNotice: null }), MIC_NOTICE_MS);
     return () => clearTimeout(t);
-  }, [view.micNotice]);
+  }, [view.micNotice, view.error]);
 
   // The last sent request shows briefly, then the pill goes away.
   const [, setTick] = useState(0);

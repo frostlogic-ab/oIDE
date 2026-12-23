@@ -20,7 +20,7 @@ function setup() {
     return { ok: true };
   });
   const openMicrophone = vi.fn(
-    async (): Promise<MicrophoneStream> => ({ onAudio: () => () => undefined, level: 0, close: () => undefined }) as unknown as MicrophoneStream,
+    async (): Promise<MicrophoneStream> => ({ onAudio: () => () => undefined, onEnded: () => () => undefined, level: 0, close: () => undefined }) as unknown as MicrophoneStream,
   );
   let t = 0;
   const c = new VoiceInController({

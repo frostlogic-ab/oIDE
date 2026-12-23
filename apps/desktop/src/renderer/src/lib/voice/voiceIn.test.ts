@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DEFAULT_ORCHESTRATOR_SETTINGS, type OrchestratorSettings, type VoiceEvent, type VoiceModelStatus } from '@oide/protocol';
+import type { ListedMicrophone } from './chooseMicrophone';
 import type { MicrophoneStream } from './microphone';
-import { TAP_MS, useVoiceIn, VOICE_NOT_SET_UP, VoiceInController } from './voiceIn';
+import { MIC_DISCONNECTED, MIC_NOT_OPENED, MIC_OPEN_MS, MIC_REOPEN_MS, MIC_STILL_OPENING, TAP_MS, useVoiceIn, VOICE_NOT_SET_UP, VoiceInController } from './voiceIn';
 
 /**
  * Voice in, the window's side (ADR 0060): push-to-talk start and stop, a tap that toggles, Esc, and the wake word:
@@ -10,7 +11,7 @@ import { TAP_MS, useVoiceIn, VOICE_NOT_SET_UP, VoiceInController } from './voice
 
 const MODEL: VoiceModelStatus = { model: 'whisper-base', label: 'Whisper base', bytes: 160_609_290, installed: true };
 
-function setup(o: { settings?: Partial<OrchestratorSettings>; installed?: boolean } = {}) {
+function setup(o: { settings?: Partial<OrchestratorSettings>; installed?: boolean; devices?: ListedMicrophone[] } = {}) {
   let t = 0;
   let settings: OrchestratorSettings = { ...DEFAULT_ORCHESTRATOR_SETTINGS, enabled: true, ...o.settings };
   const calls: Array<{ command: string; input: unknown }> = [];
@@ -28,21 +29,37 @@ function setup(o: { settings?: Partial<OrchestratorSettings>; installed?: boolea
     }
   });
   /** Microphones opened and not closed yet. */
-  const open = new Set<{ emit(s: Float32Array): void }>();
+  const open = new Set<{ emit(s: Float32Array): void; end(): void }>();
+  /** While set, `openMicrophone` waits: each entry lets one call answer. */
+  let held: Array<() => void> | undefined;
   const opened = vi.fn();
-  const openMicrophone = vi.fn(async (): Promise<MicrophoneStream> => {
+  let closed = 0;
+  /** The connected microphones (unset: they cannot be listed, and any id opens). */
+  let devices = o.devices;
+  const openMicrophone = vi.fn(async ({ deviceId }: { deviceId?: string } = {}): Promise<MicrophoneStream> => {
     opened();
+    if (devices && !devices.length) throw Object.assign(new Error('Requested device not found'), { name: 'NotFoundError' });
+    // As Chromium: no message.
+    if (devices && deviceId && !devices.some((d) => d.deviceId === deviceId)) throw Object.assign(new Error(''), { name: 'OverconstrainedError' });
+    if (held) await new Promise<void>((resolve) => held!.push(resolve));
     const subs = new Set<(s: Float32Array) => void>();
+    const ends = new Set<() => void>();
     const mic = {
       emit: (s: Float32Array) => subs.forEach((cb) => cb(s)),
       onAudio: (cb: (s: Float32Array) => void) => {
         subs.add(cb);
         return () => subs.delete(cb);
       },
+      onEnded: (cb: () => void) => {
+        ends.add(cb);
+        return () => ends.delete(cb);
+      },
+      end: () => [...ends].forEach((cb) => cb()),
       level: 0,
       close: () => {
-        open.delete(mic);
+        if (open.delete(mic)) closed++;
         subs.clear();
+        ends.clear();
       },
     };
     open.add(mic);
@@ -58,6 +75,7 @@ function setup(o: { settings?: Partial<OrchestratorSettings>; installed?: boolea
     },
     settings: () => settings,
     openMicrophone,
+    listMicrophones: async () => devices ?? [],
     isMac: false,
     now: () => t,
   });
@@ -75,11 +93,34 @@ function setup(o: { settings?: Partial<OrchestratorSettings>; installed?: boolea
     emit: (e: VoiceEvent) => listener?.(e),
     sent: (command: string) => calls.filter((x) => x.command === command),
     setSettings: (p: Partial<OrchestratorSettings>) => (settings = { ...settings, ...p }),
+    /** From now on the microphone does not open until `answer()`. */
+    hang: () => (held = []),
+    /** Every call that waits gets its stream; later calls answer at once. */
+    answer: async () => {
+      const waiting = held ?? [];
+      held = undefined;
+      waiting.forEach((resolve) => resolve());
+      await flush();
+    },
+    /** Only the first call that waits gets its stream. */
+    answerFirst: async () => {
+      held?.shift()?.();
+      await flush();
+    },
+    /** How many streams were closed. */
+    closed: () => closed,
+    unplug: async () => {
+      [...open].forEach((m) => m.end());
+      await flush();
+    },
+    connected: (d: ListedMicrophone[]) => (devices = d),
+    /** The device each call asked for; '' = the system default. */
+    asked: () => openMicrophone.mock.calls.map(([x]) => x?.deviceId ?? ''),
     speak: () => [...open].forEach((m) => m.emit(new Float32Array(2048).fill(0.2))),
   };
 }
 
-beforeEach(() => useVoiceIn.setState({ state: 'idle', partial: '', last: null, level: 0, model: null, needsModel: false, declined: false, waiting: false, error: null }));
+beforeEach(() => useVoiceIn.setState({ state: 'idle', partial: '', last: null, level: 0, model: null, needsModel: false, declined: false, waiting: false, error: null, micNotice: null }));
 afterEach(() => vi.useRealTimers());
 
 describe('VoiceInController: push-to-talk', () => {
@@ -253,6 +294,202 @@ describe('VoiceInController: push-to-talk', () => {
   });
 });
 
+describe('VoiceInController: a microphone that is slow, hangs or goes away', () => {
+  const ESC = { type: 'keydown', key: 'Escape', ctrlKey: false, altKey: false, shiftKey: false, metaKey: false };
+  const error = () => useVoiceIn.getState().error;
+  async function connected(o: Parameters<typeof setup>[0] = {}) {
+    const h = setup(o);
+    h.c.connect();
+    await h.flush();
+    return h;
+  }
+
+  it('never opens: says so after the time limit, and the next press asks again', async () => {
+    vi.useFakeTimers();
+    const h = await connected();
+    h.hang();
+    h.c.push(true);
+    await vi.advanceTimersByTimeAsync(MIC_OPEN_MS - 1);
+    expect(error()).toBeNull();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(error()).toBe(MIC_NOT_OPENED);
+    h.advance(MIC_OPEN_MS);
+    h.c.push(false);
+    expect(error()).toBe(MIC_NOT_OPENED);
+    expect(h.sent('voice.open')).toHaveLength(0);
+
+    h.c.push(true);
+    await h.flush();
+    expect(h.openMicrophone).toHaveBeenCalledTimes(2);
+    expect(error()).toBeNull();
+  });
+
+  it('a stream that arrives after the time limit is closed and never used, also while a new press waits', async () => {
+    vi.useFakeTimers();
+    const h = await connected();
+    h.hang();
+    h.c.push(true);
+    await vi.advanceTimersByTimeAsync(MIC_OPEN_MS);
+    h.c.push(false);
+    // The second press waits for its own stream when the first one comes in.
+    h.c.push(true);
+    await h.flush();
+    expect(h.openMicrophone).toHaveBeenCalledTimes(2);
+    await h.answerFirst();
+    expect(h.opened).toHaveBeenCalledTimes(2);
+    expect(h.closed()).toBe(1);
+    expect(h.open.size).toBe(0);
+    expect(h.sent('voice.open')).toHaveLength(0);
+    await h.answer();
+    expect(h.open.size).toBe(1);
+    expect(h.sent('voice.open')).toHaveLength(1);
+    h.speak();
+    expect(h.sent('voice.audio')).toHaveLength(1);
+  });
+
+  it('a held key let go before it opened: says so, and no microphone or session is left once it does', async () => {
+    const h = await connected();
+    h.hang();
+    h.c.push(true);
+    h.advance(TAP_MS + 200);
+    h.c.push(false);
+    await h.flush();
+    expect(error()).toBe(MIC_STILL_OPENING);
+    await h.answer();
+    expect(h.opened).toHaveBeenCalledTimes(1);
+    expect(h.open.size).toBe(0);
+    expect(h.sent('voice.open')).toHaveLength(0);
+  });
+
+  it('Esc before it opened: no message, and no microphone or session is left once it does', async () => {
+    vi.useFakeTimers();
+    const h = await connected();
+    h.hang();
+    h.c.push(true);
+    h.advance(TAP_MS + 200);
+    expect(h.c.onKey(ESC)).toBe(true);
+    h.c.push(false);
+    await h.answer();
+    expect(h.opened).toHaveBeenCalledTimes(1);
+    expect(h.open.size).toBe(0);
+    expect(h.sent('voice.open')).toHaveLength(0);
+    expect(error()).toBeNull();
+
+    // Also when it never opens.
+    h.hang();
+    h.c.push(true);
+    h.c.onKey(ESC);
+    await vi.advanceTimersByTimeAsync(MIC_OPEN_MS);
+    expect(error()).toBeNull();
+  });
+
+  it('let go while main opens the session: the microphone closes and the late session is dropped', async () => {
+    const h = await connected();
+    h.hang();
+    h.c.push(true);
+    h.advance(TAP_MS + 200);
+    // The microphone answers; the key goes up before main's answer does.
+    const answered = h.answer();
+    while (!h.sent('voice.open').length) await Promise.resolve();
+    h.c.push(false);
+    await answered;
+    await h.flush();
+    expect(h.open.size).toBe(0);
+    expect(h.sent('voice.close')).toEqual([{ command: 'voice.close', input: { sessionId: 'v1', cancel: true } }]);
+    expect(error()).toBeNull();
+  });
+
+  it('a quick tap before it opened still starts listening', async () => {
+    const h = await connected();
+    h.hang();
+    h.c.push(true);
+    h.advance(100);
+    h.c.push(false);
+    await h.flush();
+    expect(error()).toBeNull();
+    await h.answer();
+    expect(h.open.size).toBe(1);
+    expect(h.sent('voice.tap')).toEqual([{ command: 'voice.tap', input: { sessionId: 'v1' } }]);
+    h.speak();
+    expect(h.sent('voice.audio')).toHaveLength(1);
+  });
+
+  it('unplugged: the session ends with a message and the next press opens a new stream', async () => {
+    const h = await connected();
+    h.c.push(true);
+    await h.flush();
+    await h.unplug();
+    expect(error()).toBe(MIC_DISCONNECTED);
+    expect(h.open.size).toBe(0);
+    expect(h.sent('voice.close')).toEqual([{ command: 'voice.close', input: { sessionId: 'v1', cancel: true } }]);
+    expect(h.openMicrophone).toHaveBeenCalledTimes(1);
+    h.advance(1000);
+    h.c.push(false);
+    await h.flush();
+    expect(error()).toBe(MIC_DISCONNECTED);
+
+    h.c.push(true);
+    await h.flush();
+    expect(h.openMicrophone).toHaveBeenCalledTimes(2);
+    expect(error()).toBeNull();
+    h.speak();
+    expect(h.sent('voice.audio').at(-1)!.input).toMatchObject({ sessionId: 'v2' });
+  });
+
+  it('wake word on: a held key let go early leaves the one stream to the wake word, and the message stays', async () => {
+    const h = await connected();
+    h.setSettings({ wakeWord: true });
+    h.hang();
+    void h.c.syncWake();
+    h.c.push(true);
+    h.advance(TAP_MS + 200);
+    h.c.push(false);
+    await h.answer();
+    expect(h.openMicrophone).toHaveBeenCalledTimes(1);
+    expect(h.open.size).toBe(1);
+    expect(h.sent('voice.open')).toEqual([{ command: 'voice.open', input: { trigger: 'wake' } }]);
+    expect(error()).toBe(MIC_STILL_OPENING);
+  });
+
+  it('wake word on: a disconnect reopens once, not in a loop', async () => {
+    const h = await connected({ settings: { wakeWord: true } });
+    await h.c.syncWake();
+    expect(h.openMicrophone).toHaveBeenCalledTimes(1);
+    h.advance(5000);
+    await h.unplug();
+    expect(h.openMicrophone).toHaveBeenCalledTimes(2);
+    expect(h.sent('voice.open').at(-1)!.input).toEqual({ trigger: 'wake' });
+    expect(error()).toBe(MIC_DISCONNECTED);
+    // The new stream ends too, soon after: no second try.
+    h.advance(MIC_REOPEN_MS - 1);
+    await h.unplug();
+    expect(h.openMicrophone).toHaveBeenCalledTimes(2);
+    expect(h.open.size).toBe(0);
+    // A press still works, and gives the stream back to the wake word.
+    h.c.push(true);
+    await h.flush();
+    h.advance(1000);
+    h.c.push(false);
+    await h.flush();
+    expect(h.openMicrophone).toHaveBeenCalledTimes(3);
+    expect(h.sent('voice.open').at(-1)!.input).toEqual({ trigger: 'wake' });
+    // Another disconnect, much later, is a new one.
+    h.advance(MIC_REOPEN_MS);
+    await h.unplug();
+    expect(h.openMicrophone).toHaveBeenCalledTimes(4);
+  });
+
+  it('wake word on: a reopen that fails is not tried again', async () => {
+    const h = await connected({ settings: { wakeWord: true } });
+    await h.c.syncWake();
+    h.openMicrophone.mockRejectedValueOnce(new Error('Requested device not found'));
+    await h.unplug();
+    expect(h.openMicrophone).toHaveBeenCalledTimes(2);
+    expect(error()).toMatch(/^No microphone was found/);
+    expect(h.open.size).toBe(0);
+  });
+});
+
 describe('VoiceInController: main ends the session', () => {
   it('a timed-out tap closes the microphone', async () => {
     const h = setup();
@@ -336,5 +573,160 @@ describe('VoiceInController: wake word', () => {
     await h.c.syncWake();
     await h.flush();
     expect(h.open.size).toBe(0);
+  });
+});
+
+describe('VoiceInController: which microphone', () => {
+  const HEADSET = { deviceId: 'h1', label: 'Headset' };
+  const USB = { deviceId: 'u1', label: 'USB microphone' };
+  const DEFAULT = { deviceId: 'default', label: 'Default - Headset' };
+  const CHOSEN = { microphoneId: 'u1', microphoneLabel: 'USB microphone' };
+  const NOTICE = "USB microphone isn't connected. Listening with Headset instead.";
+  type H = ReturnType<typeof setup>;
+  const flush = async (h: H) => {
+    for (let i = 0; i < 4; i++) await h.flush();
+  };
+  const down = async (h: H) => {
+    h.c.push(true);
+    await flush(h);
+  };
+  const up = async (h: H) => {
+    h.advance(1000);
+    h.c.push(false);
+    await flush(h);
+  };
+  const start = async (o: Parameters<typeof setup>[0]) => {
+    const h = setup(o);
+    h.c.connect();
+    await flush(h);
+    await h.c.syncWake();
+    await flush(h);
+    return h;
+  };
+  const view = () => useVoiceIn.getState();
+
+  it('connected: opens the chosen one, says nothing and saves nothing', async () => {
+    const h = await start({ settings: CHOSEN, devices: [DEFAULT, HEADSET, USB] });
+    await down(h);
+    expect(h.asked()).toEqual(['u1']);
+    expect(view()).toMatchObject({ micNotice: null, error: null });
+    expect(h.sent('settings.update')).toEqual([]);
+  });
+
+  it('settings of 1.11.0 (an id, no name): opens it and saves its name', async () => {
+    const h = await start({ settings: { microphoneId: 'u1' }, devices: [DEFAULT, HEADSET, USB] });
+    await down(h);
+    expect(h.asked()).toEqual(['u1']);
+    expect(h.sent('settings.update').map((x) => x.input)).toEqual([{ patch: { orchestrator: CHOSEN } }]);
+  });
+
+  it('a new id under the same name: that device is used with no message, and its id is saved', async () => {
+    const h = await start({ settings: { ...CHOSEN, wakeWord: true }, devices: [DEFAULT, HEADSET, { ...USB, deviceId: 'u2' }] });
+    expect(h.asked()).toEqual(['u2']);
+    expect(view()).toMatchObject({ micNotice: null, error: null });
+    expect(h.sent('settings.update').map((x) => x.input)).toEqual([{ patch: { orchestrator: { microphoneId: 'u2', microphoneLabel: 'USB microphone' } } }]);
+    // The saved id coming back from settings does not open it again.
+    h.setSettings({ microphoneId: 'u2' });
+    await h.c.syncMicrophone();
+    expect(h.asked()).toEqual(['u2']);
+  });
+
+  it('two connected ones share the name: it does not guess, falls back and says so', async () => {
+    const h = await start({ settings: CHOSEN, devices: [DEFAULT, HEADSET, { ...USB, deviceId: 'u2' }, { ...USB, deviceId: 'u3' }] });
+    await down(h);
+    expect(h.asked()).toEqual(['']);
+    expect(view().micNotice).toBe('More than one connected microphone is called USB microphone. Listening with Headset; pick yours in Settings › Orchestrator.');
+    expect(h.sent('settings.update')).toEqual([]);
+  });
+
+  it('missing: a press listens with a connected one, says so once per disappearance, and the choice stays', async () => {
+    const h = await start({ settings: CHOSEN, devices: [DEFAULT, HEADSET] });
+    await down(h);
+    h.speak();
+    expect(h.sent('voice.audio')).toHaveLength(1);
+    expect(h.asked()).toEqual(['']);
+    expect(view()).toMatchObject({ micNotice: NOTICE, error: null });
+    await up(h);
+    useVoiceIn.setState({ micNotice: null });
+    await down(h);
+    expect(h.asked()).toEqual(['', '']);
+    expect(view().micNotice).toBeNull();
+    await up(h);
+    // Back: the next press uses it. Gone again: said again.
+    h.connected([DEFAULT, HEADSET, USB]);
+    await down(h);
+    expect(h.asked().at(-1)).toBe('u1');
+    await up(h);
+    h.connected([DEFAULT, HEADSET]);
+    await down(h);
+    expect(view().micNotice).toBe(NOTICE);
+    expect(h.sent('settings.update')).toEqual([]);
+  });
+
+  it('missing with no name saved', async () => {
+    const h = await start({ settings: { microphoneId: 'gone' }, devices: [DEFAULT, HEADSET] });
+    await down(h);
+    expect(view().micNotice).toBe("Your chosen microphone isn't connected. Listening with Headset instead.");
+  });
+
+  it('wake word on a stand-in: a press keeps its stream while the chosen one is away, and switches once it is back', async () => {
+    const h = await start({ settings: { ...CHOSEN, wakeWord: true }, devices: [DEFAULT, HEADSET] });
+    expect(h.asked()).toEqual(['']);
+    await down(h);
+    await up(h);
+    expect(h.asked()).toEqual(['']);
+    expect(h.open.size).toBe(1);
+    h.connected([DEFAULT, HEADSET, USB]);
+    await down(h);
+    expect(h.asked()).toEqual(['', 'u1']);
+    expect(h.open.size).toBe(1);
+    expect(view().micNotice).toBeNull();
+    h.speak();
+    expect(h.sent('voice.audio')).toHaveLength(1);
+  });
+
+  it('wake word on: another microphone picked in Settings replaces the open stream, in the same session', async () => {
+    const h = await start({ settings: { ...CHOSEN, wakeWord: true }, devices: [DEFAULT, HEADSET, USB] });
+    h.setSettings({ microphoneId: 'h1', microphoneLabel: 'Headset' });
+    await h.c.syncMicrophone();
+    expect(h.asked()).toEqual(['u1', 'h1']);
+    expect(h.open.size).toBe(1);
+    expect(h.closed()).toBe(1);
+    expect(h.sent('voice.open')).toHaveLength(1);
+    h.speak();
+    expect(h.sent('voice.audio')).toHaveLength(1);
+    // System default.
+    h.setSettings({ microphoneId: undefined, microphoneLabel: undefined });
+    await h.c.syncMicrophone();
+    expect(h.asked()).toEqual(['u1', 'h1', '']);
+    expect(h.open.size).toBe(1);
+  });
+
+  it('a change in Settings opens nothing while no microphone is open', async () => {
+    const h = await start({ settings: CHOSEN, devices: [DEFAULT, HEADSET, USB] });
+    h.setSettings({ microphoneId: 'h1' });
+    await h.c.syncMicrophone();
+    expect(h.openMicrophone).not.toHaveBeenCalled();
+  });
+
+  it('no microphone at all: says so', async () => {
+    const h = await start({ settings: CHOSEN, devices: [] });
+    await down(h);
+    expect(view()).toMatchObject({ error: 'No microphone was found.', micNotice: null });
+    expect(h.sent('voice.open')).toEqual([]);
+  });
+
+  it('an error with an empty message still shows a line', async () => {
+    const h = await start({});
+    for (const [name, line] of [
+      ['OverconstrainedError', 'No microphone was found.'],
+      ['NotAllowedError', 'oIDE may not use the microphone. Allow it in your system settings, then try again.'],
+      ['AbortError', 'The microphone did not open (AbortError). Try again.'],
+    ] as const) {
+      h.openMicrophone.mockRejectedValueOnce(Object.assign(new Error(''), { name }));
+      await down(h);
+      expect(view().error).toBe(line);
+      await up(h);
+    }
   });
 });

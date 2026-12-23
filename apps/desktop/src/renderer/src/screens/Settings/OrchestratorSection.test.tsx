@@ -212,13 +212,70 @@ describe('Settings › Orchestrator', () => {
       const mic = screen.getByRole('combobox', { name: 'Microphone' });
       await waitFor(() => expect([...(mic as HTMLSelectElement).options].map((o) => o.textContent)).toEqual(['System default', 'USB microphone']));
       fireEvent.change(mic, { target: { value: 'mic-usb' } });
-      await waitFor(() => expect(patches().at(-1)).toEqual({ microphoneId: 'mic-usb' }));
+      await waitFor(() => expect(patches().at(-1)).toEqual({ microphoneId: 'mic-usb', microphoneLabel: 'USB microphone' }));
       fireEvent.change(mic, { target: { value: '' } });
-      await waitFor(() => expect(patches().at(-1)).toEqual({ microphoneId: null }));
+      await waitFor(() => expect(patches().at(-1)).toEqual({ microphoneId: null, microphoneLabel: null }));
       expect(current.orchestrator.microphoneId).toBeUndefined();
+      expect(current.orchestrator.microphoneLabel).toBeUndefined();
     } finally {
       Reflect.deleteProperty(navigator, 'mediaDevices');
     }
+  });
+
+  describe('the chosen microphone', () => {
+    const DEFAULT = { kind: 'audioinput', deviceId: 'default', label: 'Default - Headset' };
+    const HEADSET = { kind: 'audioinput', deviceId: 'h1', label: 'Headset' };
+    const usb = (deviceId: string) => ({ kind: 'audioinput', deviceId, label: 'USB microphone' });
+    const list = (enumerateDevices: () => Promise<unknown>) =>
+      Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: { enumerateDevices, addEventListener: () => {}, removeEventListener: () => {} } });
+    const select = () => screen.getByRole('combobox', { name: 'Microphone' }) as HTMLSelectElement;
+    const shown = () => select().selectedOptions[0]?.textContent;
+    const about = () => (select().getAttribute('aria-describedby') ?? '').split(' ').map((id) => document.getElementById(id)?.textContent ?? '').join(' ');
+    afterEach(() => Reflect.deleteProperty(navigator, 'mediaDevices'));
+
+    it('connected, or under a new id: shown by name', async () => {
+      list(async () => [DEFAULT, HEADSET, usb('u2')]);
+      seed({ microphoneId: 'u1', microphoneLabel: 'USB microphone' });
+      await open();
+      await waitFor(() => expect(select().value).toBe('u2'));
+      expect([...select().options].map((o) => o.textContent)).toEqual(['System default', 'Headset', 'USB microphone']);
+      expect(about()).toBe('The microphone it listens with.');
+      expect(patches()).toEqual([]);
+    });
+
+    it('missing: its name with (not connected), and the one used meanwhile', async () => {
+      list(async () => [DEFAULT, HEADSET]);
+      seed({ microphoneId: 'u1', microphoneLabel: 'USB microphone' });
+      await open();
+      await waitFor(() => expect(shown()).toBe('USB microphone (not connected)'));
+      expect(about()).toContain('USB microphone isn’t connected. Until then it listens with Headset.');
+    });
+
+    it('settings of 1.11.0 (no name) and a missing microphone', async () => {
+      list(async () => [DEFAULT, HEADSET]);
+      seed({ microphoneId: 'u1' });
+      await open();
+      await waitFor(() => expect(shown()).toBe('Your chosen microphone (not connected)'));
+    });
+
+    it('two with its name: asks to pick', async () => {
+      list(async () => [DEFAULT, HEADSET, usb('u2'), usb('u3')]);
+      seed({ microphoneId: 'u1', microphoneLabel: 'USB microphone' });
+      await open();
+      await waitFor(() => expect(about()).toContain('More than one connected microphone is called USB microphone, so pick yours. Until then it listens with Headset.'));
+      expect(shown()).toBe('USB microphone');
+    });
+
+    it('not called disconnected while the list loads or the ids are hidden', async () => {
+      let answer: (d: unknown) => void = () => undefined;
+      list(() => new Promise((resolve) => (answer = resolve)));
+      seed({ microphoneId: 'u1', microphoneLabel: 'USB microphone' });
+      await open();
+      expect(shown()).toBe('USB microphone');
+      await act(async () => answer([{ kind: 'audioinput', deviceId: '', label: '' }]));
+      expect(shown()).toBe('USB microphone');
+      expect(about()).toBe('The microphone it listens with.');
+    });
   });
 
   it('Bypass all permissions: off by default, saves only its key, warns while on and keeps the countdown', async () => {

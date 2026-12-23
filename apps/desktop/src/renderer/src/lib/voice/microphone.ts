@@ -14,6 +14,11 @@ import type { ListedMicrophone } from './chooseMicrophone';
 export interface MicrophoneStream {
   /** Every chunk of samples (16 kHz mono). Returns an unsubscribe. */
   onAudio(cb: (samples: Float32Array) => void): () => void;
+  /**
+   * The stream ended on its own: the device was unplugged or the system took it away (never after `close()`). Called at
+   * once when it has already ended. Returns an unsubscribe.
+   */
+  onEnded(cb: () => void): () => void;
   /** Input level of the last chunk, 0..1 (for a meter). */
   readonly level: number;
   close(): void;
@@ -67,6 +72,20 @@ export async function openMicrophone(o: { deviceId?: string } = {}, deps: Microp
   const listeners = new Set<(s: Float32Array) => void>();
   let level = 0;
   let closed = false;
+  const endedListeners = new Set<() => void>();
+  const tracks = stream.getTracks();
+  let ended = tracks.some((t) => t.readyState === 'ended');
+  const onTrackEnded = () => {
+    if (closed || ended) return;
+    ended = true;
+    for (const cb of [...endedListeners]) cb();
+  };
+  for (const t of tracks) t.addEventListener('ended', onTrackEnded);
+  // A suspended context delivers no audio: it can start that way, or be suspended while the microphone stays open.
+  const keepRunning = () => {
+    if (!closed && ctx.state === 'suspended') void ctx.resume().catch(() => undefined);
+  };
+  ctx.addEventListener('statechange', keepRunning);
   proc.onaudioprocess = (e) => {
     if (closed) return;
     const raw = e.inputBuffer.getChannelData(0);
@@ -79,10 +98,16 @@ export async function openMicrophone(o: { deviceId?: string } = {}, deps: Microp
   source.connect(proc);
   // The processor runs only when connected to the output; it writes nothing, so nothing is heard.
   proc.connect(ctx.destination);
+  keepRunning();
   return {
     onAudio(cb) {
       listeners.add(cb);
       return () => listeners.delete(cb);
+    },
+    onEnded(cb) {
+      if (ended && !closed) cb();
+      else endedListeners.add(cb);
+      return () => endedListeners.delete(cb);
     },
     get level() {
       return level;
@@ -91,6 +116,9 @@ export async function openMicrophone(o: { deviceId?: string } = {}, deps: Microp
       if (closed) return;
       closed = true;
       listeners.clear();
+      endedListeners.clear();
+      for (const t of tracks) t.removeEventListener('ended', onTrackEnded);
+      ctx.removeEventListener('statechange', keepRunning);
       proc.onaudioprocess = null;
       try {
         source.disconnect();
@@ -99,7 +127,7 @@ export async function openMicrophone(o: { deviceId?: string } = {}, deps: Microp
         /* already disconnected */
       }
       void ctx.close().catch(() => undefined);
-      for (const t of stream.getTracks()) t.stop();
+      for (const t of tracks) t.stop();
     },
   };
 }

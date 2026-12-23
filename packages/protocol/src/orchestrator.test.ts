@@ -48,6 +48,11 @@ describe('OrchestratorSettings (ADR 0059)', () => {
     expect(OrchestratorSettings.safeParse({ bypassApprovals: 'yes' }).success).toBe(false);
   });
 
+  it('a microphone saved by 1.11.0 (an id and no name) loads; the name is optional', () => {
+    expect(OrchestratorSettings.parse({ microphoneId: 'abc' })).toMatchObject({ microphoneId: 'abc' });
+    expect(OrchestratorSettings.parse({ microphoneId: 'abc', microphoneLabel: 'USB microphone' }).microphoneLabel).toBe('USB microphone');
+  });
+
   it('refuses extra keys, an API key included', () => {
     expect(OrchestratorSettings.safeParse({ apiKey: 'sk-abc123456789' }).success).toBe(false);
     expect(OrchestratorSettings.safeParse({ realtimeKey: 'sk-abc123456789' }).success).toBe(false);
