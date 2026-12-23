@@ -5,7 +5,7 @@
  *
  * Only oIDE's MCP tools make action lines, and only those that change or show something (reads such as `board_read`,
  * `oide_commands` or `artifacts.list` are left out). Lines oIDE wrote itself (its hello, the restart note, what changed
- * since its last message, the routine events kept for it, notices) are not the person's and are left out too, and so is
+ * since its last message, the routine events kept for it, the handover note, notices) are not the person's and are left out too, and so is
  * a reply that is only the quiet reply (`ORCHESTRATOR_QUIET_REPLY`).
  * The events can be those of several orchestrator agents, one after the other.
  *
@@ -16,6 +16,7 @@ import { lineSettingsChangeText, LINE_NODE_TITLES } from './autopilot-line.js';
 import { permissionExpiredText, type AgentEvent } from './events.js';
 import { CARDS_APPROVE_TOOL, CardsApproveAnswer } from './orchestrator-approvals.js';
 import { ORCHESTRATOR_THREAD_TOOLS } from './orchestrator-thread.js';
+import { WISH_KEEP_TOOL } from './orchestrator-wishes.js';
 import { isOrchestratorQuietReply, ORCHESTRATOR_HELLO, ORCHESTRATOR_RESTART_NOTE, withoutOrchestratorChanges } from './orchestrator.js';
 import { autopilotRequestOf, UiOpenInput, type UiOpenRequest } from './ui-open.js';
 
@@ -119,7 +120,7 @@ function personText(e: Extract<AgentEvent, { type: 'user-text' }>): string | und
   if (e.origin === 'oide' || e.notice) return undefined;
   let text = e.text;
   if (text.startsWith(ORCHESTRATOR_RESTART_NOTE)) text = text.slice(ORCHESTRATOR_RESTART_NOTE.length);
-  // The restart note comes first, then what changed and the routine events kept for this message.
+  // The restart note comes first, then the handover note, what changed and the routine events kept for this message.
   text = withoutOrchestratorChanges(text.trimStart()).trim();
   return text && text !== ORCHESTRATOR_HELLO ? text : undefined;
 }
@@ -274,6 +275,11 @@ function describeAction(tool: string, input: unknown, result: unknown, titles: M
     }
     case 'board_update':
       return boardLine(input, result, titles);
+    case WISH_KEEP_TOOL: {
+      const kept = str(i?.text);
+      // `remove` is mostly an id; the answer has the wish's text.
+      return kept ? { kind: 'action', verb: 'Noted', name: kept } : { kind: 'action', verb: 'Forgot', name: str(obj(obj(result)?.removed)?.text) ?? 'a wish' };
+    }
     case CARDS_APPROVE_TOOL:
       return cardsApproveLine(input, result, titles);
     case 'artifact_agent_start': {
@@ -293,7 +299,7 @@ function describeAction(tool: string, input: unknown, result: unknown, titles: M
   }
 }
 
-const ASKED_VERBS: Record<string, string> = { Made: 'Make', Ran: 'Run', Wrote: 'Write', Moved: 'Move', Merged: 'Merge', Used: 'Use', Changed: 'Change', Created: 'Create', Approved: 'Approve', Deleted: 'Delete' };
+const ASKED_VERBS: Record<string, string> = { Made: 'Make', Ran: 'Run', Wrote: 'Write', Moved: 'Move', Merged: 'Merge', Used: 'Use', Changed: 'Change', Created: 'Create', Approved: 'Approve', Deleted: 'Delete', Noted: 'Note', Forgot: 'Forget' };
 
 /** An action line's verb for a step that was asked but not done: "Opened" → "Open", "Created design" → "Create design". */
 function askedVerb(verb: string): string {

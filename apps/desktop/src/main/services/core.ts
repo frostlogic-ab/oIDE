@@ -24,6 +24,8 @@ import { OrchestratorGuideService } from './orchestrator-guide.js';
 import { OrchestratorPlansService } from './orchestrator-plans.js';
 import { OrchestratorHandedOff } from './orchestrator-handed-off.js';
 import { OrchestratorThreadService } from './orchestrator-thread.js';
+import { OrchestratorWishesService } from './orchestrator-wishes.js';
+import { OrchestratorHandoverService } from './orchestrator-handover.js';
 import { OrchestratorHeardService } from './orchestrator-heard.js';
 import { OrchestratorLiveState } from './orchestrator-live-state.js';
 import { designRulesRef } from './design-rules.js';
@@ -180,6 +182,8 @@ export interface Services {
   /** The orchestrator (ADR 0059): one long-lived agent the person talks to; no Max running slot. */
   orchestrator: OrchestratorService;
   orchestratorPlans: OrchestratorPlansService;
+  /** Writes the note a fresh orchestrator session starts from; nothing sends it yet. */
+  orchestratorHandover: OrchestratorHandoverService;
   /** Voice approvals: the countdowns in front of the orchestrator's risky steps (the pill's Cancel and Now). */
   confirmations: ConfirmationService;
   /** Drive or background: the orchestrator's drive and the person's Pause, Go on and Stop. */
@@ -904,6 +908,24 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     track: (props) => void ctx.telemetry?.service.track('orchestrator_plan', props),
     log: (m, d) => ctx.log.warn('[orchestrator-plans]', m, d ?? ''),
   });
+  // What the person asked the orchestrator to hold from now on (`wish_keep`), kept only in a turn their words started.
+  const orchestratorWishes = new OrchestratorWishesService({
+    file: join(ctx.userDataDir, 'orchestrator', 'wishes.json'),
+    isOrchestrator: isLiveOrchestrator,
+    turnFromPerson: () => orchestratorLate.current?.turnFromPerson() === true,
+    // The outcome and how many there are only: never a wish.
+    track: (props) => void ctx.telemetry?.service.track('orchestrator_wish', props),
+    log: (m, d) => ctx.log.warn('[orchestrator-wishes]', m, d ?? ''),
+  });
+  // The note a fresh orchestrator session starts from (wiki orchestrator.md › The handover note).
+  const orchestratorHandover = new OrchestratorHandoverService({
+    agents: () => store.agents.idsOfKind('orchestrator'),
+    events: (agentId, opts) => store.events.list(agentId, opts),
+    plans: () => orchestratorPlans.list(),
+    handedOff: orchestratorHandedOff,
+    summaries: () => late.agents?.supervisor.list() ?? [],
+    wishes: () => orchestratorWishes.list(),
+  });
   const mcp = new OideMcpServer({
     appDataDir: ctx.userDataDir,
     artifacts: agentArtifacts,
@@ -1072,6 +1094,8 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
       // Which tool, how many lines and whether it stopped early only: never the words, a line or an id.
       track: (props) => void ctx.telemetry?.service.track('orchestrator_thread', props),
     }),
+    // What the person asked to hold from now on, kept in <userData>/orchestrator/wishes.json.
+    orchestratorWishes,
     onArtifactUse: (u) => ctx.emit('artifacts.changed', u.artifactId && u.artifactId !== '*' ? { id: u.artifactId, change: 'used' } : {}),
     log: (m, d) => ctx.log.debug('[mcp]', m, d ?? ''),
     // SEC-11: secret-bearing custom stdio servers start through the launcher (needs an absolute node).
@@ -2955,6 +2979,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     humanPaths,
     orchestrator,
     orchestratorPlans,
+    orchestratorHandover,
     confirmations,
     drive,
     voice,

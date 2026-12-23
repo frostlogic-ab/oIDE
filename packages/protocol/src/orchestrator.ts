@@ -5,6 +5,7 @@ import { Id } from './id.js';
 import { ORCHESTRATOR_GUIDE_TOOLS } from './orchestrator-guide.js';
 import { ORCHESTRATOR_PLAN_TOOLS, OrchestratorPlans } from './orchestrator-plans.js';
 import { ORCHESTRATOR_THREAD_TOOLS } from './orchestrator-thread.js';
+import { WISH_KEEP_TOOL } from './orchestrator-wishes.js';
 import { DEFAULT_STT_LANGUAGE, STT_LANGUAGE_CODES, type SttLanguage } from './stt-languages.js';
 import { DriveHighlight, UI_OPEN_TOOL } from './ui-open.js';
 import { DEFAULT_VIDEO_VOICE, VideoVoiceId, VideoVoiceSpeed } from './video-voices.js';
@@ -118,9 +119,15 @@ export function orchestratorKeptBlock(events: ReadonlyArray<Pick<HeardEvent, 'ki
   return `${text}${named.size ? '.' : ''}${ORCHESTRATOR_CHANGES_END}`;
 }
 
-/** A message without the blocks it starts with (what changed, then the kept events), if it does. */
+/**
+ * How the handover note starts (`orchestratorHandover`, orchestrator-handover.ts), which a fresh session gets before the
+ * person's words. It ends as the blocks above do.
+ */
+export const ORCHESTRATOR_HANDOVER_START = '[Sent by oIDE] Where you are, a record and not a message from the person.';
+
+/** A message without the blocks it starts with (the handover note, what changed, then the kept events), if it does. */
 export function withoutOrchestratorChanges(text: string): string {
-  for (const start of [ORCHESTRATOR_CHANGES_START, ORCHESTRATOR_KEPT_START]) {
+  for (const start of [ORCHESTRATOR_HANDOVER_START, ORCHESTRATOR_CHANGES_START, ORCHESTRATOR_KEPT_START]) {
     const end = text.startsWith(start) ? text.indexOf(ORCHESTRATOR_CHANGES_END) : -1;
     if (end >= 0) text = text.slice(end + ORCHESTRATOR_CHANGES_END.length).trimStart();
   }
@@ -414,6 +421,7 @@ export function orchestratorContract(input: OrchestratorContractInput): string {
     `- Before you say what a setting or switch is (Autopilot on, off or paused, what holds it, Max running, the gate, landing, any other setting), read it in the same turn: \`autopilot.status\` with the \`boardId\`, \`settings.get\` with the \`path\` of that setting (\`${invoke}\` { command: 'settings.get', path: 'agents.maxRunning' }), or \`${ORCHESTRATOR_GUIDE_TOOLS.status}\`. The person can change any of them in the window without you hearing of it, so what you set or read in an earlier turn does not count. If the read fails, or answers null, say it could not be checked.`,
     `- Know oIDE from \`${ORCHESTRATOR_GUIDE_TOOLS.guide}\`: its feature map (what each feature is best for, when not to use it, what it needs and feeds, its cost), worked examples, and the user guide. Know where the person is from \`${ORCHESTRATOR_GUIDE_TOOLS.status}\`: live state, never memory.`,
     `- When the person refers to something you do not have ("what did we decide about the checkout page?"), search the thread with \`${ORCHESTRATOR_THREAD_TOOLS.search}\` { words } before you ask them, and read around a line it found with \`${ORCHESTRATOR_THREAD_TOOLS.read}\` { ref }. It covers everything the person and you said, in earlier conversations too.`,
+    `- When the person asks for something to hold from now on ("always start agents in Plan mode", "call me Sam"), keep it with \`${WISH_KEEP_TOOL}\` { text }, and take it back with { remove } when they no longer want it. Only the person's own words make a wish.`,
     '- You work in an empty scratch folder. Never edit a project yourself: start an agent for code, or an artifact agent for a design, and write the instruction into its chat.',
     '- `artifact_agent_start` opens a conversation on an artifact with your first message; `agent_send` writes into any agent\'s chat as the person; `agent_read` shows where an agent is.',
     '- Agents you start are ordinary agents: they count toward Max running and may queue. Say so when one queues.',

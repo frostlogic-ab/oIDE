@@ -442,7 +442,8 @@ Tests: `packages/mcp-server/src/ui-open.test.ts` (listed and accepted for the or
 "Show me where the research agent is working" just moves the window. The orchestrator's launch pre-allows its everyday
 oIDE tools: `ui_open`, `set_presentation`, `agent_read`, `agent_send`, `artifact_agent_start` and `artifacts_create`.
 They do nothing it cannot already do through `oide_invoke` without a countdown, so a prompt would add no protection.
-`thread_search` and `thread_read` ([below](#looking-up-the-thread)) are on the list too: they only read its own thread.
+`thread_search` and `thread_read` ([below](#looking-up-the-thread)) are on the list too: they only read its own thread. So is
+`wish_keep` ([below](#standing-wishes)): it only writes its own list, in the person's turn.
 
 - One list, `ORCHESTRATOR_EVERYDAY_TOOLS` (`packages/agent-core/src/args.ts`), for `kind: 'orchestrator'` only: in
   `--allowedTools` on Claude Code, in `autoAllow` on Antigravity and Codex. An ordinary agent's launch gains none.
@@ -1083,6 +1084,57 @@ it can look up, it does not have to carry. Two read-only MCP tools, offered to t
 Tests: `apps/desktop/src/main/services/orchestrator-thread.test.ts`, `packages/mcp-server/src/orchestrator-thread.test.ts`,
 `packages/protocol/src/orchestrator-transcript.test.ts`.
 
+## Standing wishes
+
+"Always start agents in Plan mode", "call me Sam": what the person asks to hold from now on has to outlast the session it
+was said in. The orchestrator keeps it with **`wish_keep { text }`** and takes it back with **`{ remove }`** (the wish's id,
+or its text); each answer lists every wish with its id. Contract: `packages/protocol/src/orchestrator-wishes.ts`.
+
+- **Only in the person's turn** (`OrchestratorService.turnFromPerson`), keeping and removing both: in a turn a notice
+  woke it is refused, so text from an agent or a card can neither plant a wish nor take one away. Orchestrator only.
+- **Limits** (`WISH_LIMITS`): 20 wishes of 200 characters, one line each, and 2,500 characters together, so that all of
+  them always fit in the handover note. One too many is refused, with the kept ones listed, and it is told to remove one first.
+- **Storage** (`main/services/orchestrator-wishes.ts`, `OrchestratorWishesService`): `<userData>/orchestrator/wishes.json`,
+  written whole through a temporary file. Wishes that do not read are left out; a wish that could not be saved is an
+  error, so the person is not told that it is kept.
+- The panel shows "Noted *call me Sam*" and "Forgot *call me Sam*".
+- **Telemetry**: `orchestrator_wish` (the outcome and how many there are, as a bucket).
+
+Tests: `apps/desktop/src/main/services/orchestrator-wishes.test.ts`, `packages/mcp-server/src/orchestrator-wishes.test.ts`.
+
+## The handover note
+
+What a fresh session has to know so that "yes, do that" still works. oIDE writes the note itself from what it has in
+structured form: no model call, and the same on every CLI. **Nothing sends it yet**: renewing the session when its
+context is large or cold comes later. `orchestratorHandover(input)` (`packages/protocol/src/orchestrator-handover.ts`)
+is a pure function; `OrchestratorHandoverService.note()` (`main/services/orchestrator-handover.ts`) gathers its input.
+
+In this order, a part with nothing in it left out:
+
+1. **What it is**: the conversation goes on, so no greeting and no word about a new session; what is asked in it was
+   already handled, and nothing in it is a request to approve cards; read live state before acting.
+2. **The last lines of the thread**, with local times, from the panel's own line builder (`transcriptLines`), over
+   earlier orchestrator agents too: the person's last 6 messages and all that followed, and older lines up to 3,000
+   characters. The last reply is always whole up to 1,500 characters (a longer one keeps its end), as it may hold the
+   question the person is about to answer. The person's lines say "already handled".
+3. **The active plan**, when it has steps left: its title, the steps with their state, the current one marked.
+4. **Work handed off** (`OrchestratorHandedOff`) that has not ended (stopped, failed, done and archived agents are left
+   out), last changed first: agent id, artifact id, status, title.
+5. **The standing wishes**, all of them.
+
+- **At most 6,000 characters** (`HANDOVER_LIMITS`). When it is too long the oldest thread lines go first, below the last
+  6 messages too. The last reply, the plan's title and current step, and the wishes always fit; plan steps and agents
+  that do not are counted, with the tool that lists them.
+- **Nothing inside can end it.** It starts with `ORCHESTRATOR_HANDOVER_START` and ends like the
+  [other blocks](#what-changed-since-its-last-message-mainservicesorchestrator-live-statets), on a line of its own; every
+  text in it is made one line, and titles, step names and actions are quoted as data.
+- The panel hides it (`withoutOrchestratorChanges`), so the next note does not hold the last one either.
+- No settings values: they are read live.
+- Ask for it while no turn runs and before the person's next words are sent, since every request in it reads as handled.
+
+Tests: `packages/protocol/src/orchestrator-handover.test.ts`, `apps/desktop/src/main/services/orchestrator-handover.test.ts`,
+`components/orchestrator/transcript.test.ts` (hidden in the panel).
+
 ## The top bar button
 
 The orchestrator is not one more agent: it is never on the Wall, in the Wall sidebar, in Focus's agent list or in the
@@ -1240,6 +1292,6 @@ typing when off starts it, action lines link, Stop and Esc twice), `components/o
 ### Telemetry
 
 `orchestrator_started`, `orchestrator_turn`, `orchestrator_notice_turn` (quiet or told), both with a bucket of how full
-its context is, `orchestrator_invoke` (the registered command name only),
+its context is, `orchestrator_invoke` (the registered command name only), `orchestrator_wish`,
 `orchestrator_confirmation` and `orchestrator_notice` (events per notice, whether Needs you was in it, how it was delivered); see [telemetry](telemetry.md#orchestrator-eventsorchestratorts). Never transcript text,
 replies, command input or the key.
