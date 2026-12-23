@@ -10,6 +10,33 @@ Conventional Commit titles of merged pull requests, in the release pull request 
 `main`. Do not add entries by hand; give your pull request a good title instead. The pipeline is
 described in [docs/wiki/pages/release-pipeline.md](docs/wiki/pages/release-pipeline.md).
 
+## [1.12.0](https://github.com/frostlogic-ab/oIDE/compare/v1.11.0...v1.12.0) (2026-12-23)
+
+
+### Added
+
+* **artifacts:** give every artifact type its own icon badge in the grid ([c57cb3b](https://github.com/frostlogic-ab/oIDE/commit/c57cb3b6a6a609c50c88c866249f1688f0f9edd5))
+* **autopilot:** record why each approved card waits before dispatch ([063368e](https://github.com/frostlogic-ab/oIDE/commit/063368e2455e73e52b7aa8d71e2870c2900d0835))
+* **autopilot:** triage starts on the account pool's pick ([498e328](https://github.com/frostlogic-ab/oIDE/commit/498e3282995e9e1a4b25efc1d9f137e3ecf9a28f))
+* **extensions:** let host code ask the person in a native dialog ([2485844](https://github.com/frostlogic-ab/oIDE/commit/248584441031d6900018d0cd64f9269a1f75ab8f))
+* **orchestrator:** keep days of conversation in one thread with a small context ([d21c835](https://github.com/frostlogic-ab/oIDE/commit/d21c835fc627bc4e9bb2a8839fd946c0f7bf2e2c))
+* **orchestrator:** the circle moves with its voice while it speaks ([1a6d6f7](https://github.com/frostlogic-ab/oIDE/commit/1a6d6f734dce04e1bfa4aeb331ae26f12a5f6c9a))
+* **orchestrator:** the top bar button is an animated circle ([e700c2d](https://github.com/frostlogic-ab/oIDE/commit/e700c2d3970fab5d94237ec0535b4132ebcc22f9))
+* **spannercg:** give agents a code index of a project, set up, kept current and removed from oIDE's window ([4c355fb](https://github.com/frostlogic-ab/oIDE/commit/4c355fb3c57111e718014cc715e79865ce59c659))
+* **voice:** choose how long a pause may last before a tapped request is sent ([0faa36b](https://github.com/frostlogic-ab/oIDE/commit/0faa36b6b5a2929d607919d146beff03f3cbfaaf))
+
+
+### Fixed
+
+* **agents:** deliver a message sent while an agent's launch is ending ([542db85](https://github.com/frostlogic-ab/oIDE/commit/542db85568450211f11cd8d27312dcff0dffc16e))
+* **agents:** start an agent again for a message sent after Stop, during its launch ([9dfe200](https://github.com/frostlogic-ab/oIDE/commit/9dfe20040fd97e319c0026af74901df0495350d6))
+* **autopilot:** move a rate-limited triage round to a free account ([f6f1f20](https://github.com/frostlogic-ab/oIDE/commit/f6f1f2000015c5df13d2b9717f8b4447813e0b03))
+* **extensions:** keep a status's text readable beside its buttons ([fab3f44](https://github.com/frostlogic-ab/oIDE/commit/fab3f444ad542cda9708f983c534c0301e39e677))
+* **voice:** end a spoken line in the window when it fails past its first sentence ([8899cd0](https://github.com/frostlogic-ab/oIDE/commit/8899cd0d28d2711fd602ad8a4fd7421a823ed7e9))
+* **voice:** keep the microphone icon at full size in the speech model offer ([e61d385](https://github.com/frostlogic-ab/oIDE/commit/e61d385921d77d052ae86f34e48732c267218d02))
+* **voice:** listen for the request after a bare "Hey oIDE" and a pause ([da99f02](https://github.com/frostlogic-ab/oIDE/commit/da99f026adef3fd2790a42fa72e380fe03c90cd4))
+* **voice:** start the wake word at launch when settings load before the model status ([f943163](https://github.com/frostlogic-ab/oIDE/commit/f9431631acffe2a8aad742b6b11c2ecf50f6f32d))
+
 ## [1.11.0](https://github.com/frostlogic-ab/oIDE/compare/v1.10.0...v1.11.0) (2026-12-22)
 
 
