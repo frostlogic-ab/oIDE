@@ -37,7 +37,7 @@ import { libraryHandlers, mockTriage, seedLibrarySettings } from './library';
 import { createScmHandlers } from './scm';
 import { mockSubscriptionUsage, mockUsageStats } from './usage';
 import { seedAgents, seedArchived, seedArtifactConversations, seedLiveArtifactConversations, seedProjects, seedVideoEvents, seedVideoSessions, wallHandlers, wallMockMode } from './wall';
-import { MOCK_ORCHESTRATOR_ID, orchestratorMockPlans, orchestratorMockState, orchestratorMockStatus, seedOrchestrator, shortcutMockStatus } from './orchestrator';
+import { MOCK_EARLIER_ORCHESTRATOR_ID, MOCK_ORCHESTRATOR_ID, orchestratorMockPlans, orchestratorMockState, orchestratorMockStatus, orchestratorMockThread, seedEarlierOrchestrator, seedOrchestrator, shortcutMockStatus } from './orchestrator';
 import { voiceSetupMock } from './voiceSetup';
 
 type Listener = (payload: unknown) => void;
@@ -81,6 +81,7 @@ export function createMockBridge(opts: MockBridgeOptions = {}): OideBridge & { e
   if (orchestrator) {
     agents.set(orchestrator.agent.id, orchestrator.agent);
     events.set(orchestrator.agent.id, orchestrator.events);
+    events.set(MOCK_EARLIER_ORCHESTRATOR_ID, seedEarlierOrchestrator());
   }
   // Wall › Archived: a few finished agents (dev:web), newest first.
   const archived = new Map<string, AgentSummary>([...seedArchived(fx.agents), ...seedArtifactConversations()].map((a) => [a.id, a]));
@@ -310,6 +311,7 @@ export function createMockBridge(opts: MockBridgeOptions = {}): OideBridge & { e
     },
     'agents.list': () => [...agents.values()],
     'orchestrator.status': () => ({ ...orchestratorMockStatus(orchestratorState), realtimeKeys: { ...realtimeKeys } }),
+    'orchestrator.thread': (input) => orchestratorMockThread(events, input),
     // Settings › Orchestrator: on/off and the cloud voice keys (only whether one is stored, never the key).
     'orchestrator.start': () => ({ ...orchestratorMockStatus(orchestratorState ?? 'idle'), realtimeKeys: { ...realtimeKeys } }),
     'orchestrator.stop': () => ({ ...orchestratorMockStatus(null), realtimeKeys: { ...realtimeKeys } }),

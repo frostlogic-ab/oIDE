@@ -5,17 +5,20 @@
  *
  * Only oIDE's MCP tools make action lines, and only those that change or show something (reads such as `board_read`,
  * `oide_commands` or `artifacts.list` are left out). Lines oIDE wrote itself (its hello, the restart note, what changed
- * since its last message, the routine events kept for it, notices) are not the person's and are left out too.
+ * since its last message, the routine events kept for it, notices) are not the person's and are left out too, and so is
+ * a reply that is only the quiet reply (`ORCHESTRATOR_QUIET_REPLY`). The events can be those of several orchestrator agents, one after the other.
  */
-import { autopilotRequestOf, CARDS_APPROVE_TOOL, CardsApproveAnswer, LINE_NODE_TITLES, lineSettingsChangeText, ORCHESTRATOR_HELLO, ORCHESTRATOR_RESTART_NOTE, permissionExpiredText, UiOpenInput, withoutOrchestratorChanges, type AgentEvent, type UiOpenRequest } from '@oide/protocol';
+import { autopilotRequestOf, CARDS_APPROVE_TOOL, CardsApproveAnswer, isOrchestratorQuietReply, LINE_NODE_TITLES, lineSettingsChangeText, ORCHESTRATOR_HELLO, ORCHESTRATOR_RESTART_NOTE, permissionExpiredText, UiOpenInput, withoutOrchestratorChanges, type AgentEvent, type UiOpenRequest } from '@oide/protocol';
 
+/** `key` is unique across agents; `at` is when (the line's first event), for the day separators. */
 export type TranscriptLine =
-  | { key: string; kind: 'person'; text: string }
-  | { key: string; kind: 'reply'; text: string }
+  | { key: string; at: number; kind: 'person'; text: string }
+  | { key: string; at: number; kind: 'reply'; text: string }
   /** A permission prompt of its own that expired unanswered; it stands in for the line of the call that asked. */
-  | { key: string; kind: 'expired'; text: string }
+  | { key: string; at: number; kind: 'expired'; text: string }
   | {
       key: string;
+      at: number;
       kind: 'action';
       /** "Created design", "Moved", "Opened". */
       verb: string;
@@ -29,7 +32,7 @@ export type TranscriptLine =
     };
 
 type ActionLine = Extract<TranscriptLine, { kind: 'action' }>;
-type Described = Omit<ActionLine, 'key' | 'state'> | null;
+type Described = Omit<ActionLine, 'key' | 'at' | 'state'> | null;
 
 /** oIDE's MCP tools that only read: no line. */
 const READ_TOOLS: ReadonlySet<string> = new Set([
@@ -293,35 +296,53 @@ function askedVerb(verb: string): string {
   return [ASKED_VERBS[first] ?? first.replace(/ed$/, ''), ...rest].join(' ');
 }
 
-/** Its agent's events (oldest first) as the panel's lines. Subagent events are left out. */
-export function transcriptLines(events: readonly AgentEvent[]): TranscriptLine[] {
-  const out: TranscriptLine[] = [];
-  const titles = new Map<string, string>();
-  const calls = new Map<string, { tool: string; input: unknown; at: number }>();
+/** A transcript read so far: `readInto` goes on where it stopped, so new events cost only themselves. */
+export interface Transcript {
+  lines: TranscriptLine[];
+  titles: Map<string, string>;
+  calls: Map<string, { tool: string; input: unknown; at: number }>;
   /** Its permission prompts by request id: what each asked and for which call. */
-  const asked = new Map<string, { summary: string; toolUseId?: string }>();
+  asked: Map<string, { summary: string; toolUseId?: string }>;
+}
+
+export function newTranscript(): Transcript {
+  return { lines: [], titles: new Map(), calls: new Map(), asked: new Map() };
+}
+
+/** Orchestrator agents' events (oldest first) as the panel's lines. */
+export function transcriptLines(events: readonly AgentEvent[]): TranscriptLine[] {
+  const t = newTranscript();
+  readInto(t, events);
+  return t.lines;
+}
+
+/** Read the events that follow (oldest first) into the transcript's lines. Subagent events are left out. */
+export function readInto(t: Transcript, events: readonly AgentEvent[]): void {
+  const { lines: out, titles, calls, asked } = t;
   for (const e of events) {
     if (e.parentToolUseId) continue;
+    /** A key of this agent's own: seqs and ids repeat across agents. */
+    const own = (id: string) => `${e.agentId}:${id}`;
     switch (e.type) {
       case 'user-text': {
         const text = personText(e);
-        if (text) out.push({ key: `u${e.seq}`, kind: 'person', text });
+        if (text) out.push({ key: own(`u${e.seq}`), at: e.ts, kind: 'person', text });
         break;
       }
       case 'assistant-text':
-        if (e.text.trim()) out.push({ key: `a${e.seq}`, kind: 'reply', text: e.text.trim() });
+        if (e.text.trim() && !isOrchestratorQuietReply(e.text)) out.push({ key: own(`a${e.seq}`), at: e.ts, kind: 'reply', text: e.text.trim() });
         break;
       case 'tool-use': {
         const tool = oideToolName(e.name);
         if (!tool) break;
         collectTitles(e.input, titles);
         const line = describeAction(tool, e.input, undefined, titles);
-        calls.set(e.toolUseId, { tool, input: e.input, at: line ? out.length : -1 });
-        if (line) out.push({ ...line, key: `t${e.toolUseId}`, state: 'pending' });
+        calls.set(own(e.toolUseId), { tool, input: e.input, at: line ? out.length : -1 });
+        if (line) out.push({ ...line, key: own(`t${e.toolUseId}`), at: e.ts, state: 'pending' });
         break;
       }
       case 'tool-result': {
-        const call = calls.get(e.toolUseId);
+        const call = calls.get(own(e.toolUseId));
         if (!call) break;
         const result = parseJson(e.content);
         if (!e.isError) {
@@ -339,20 +360,20 @@ export function transcriptLines(events: readonly AgentEvent[]): TranscriptLine[]
           break;
         }
         const { open, ...rest } = line;
-        out.splice(call.at, 1, { ...rest, ...(open && !failed ? { open } : {}), key: `t${e.toolUseId}`, state: failed ? 'failed' : 'done' });
+        out.splice(call.at, 1, { ...rest, ...(open && !failed ? { open } : {}), key: own(`t${e.toolUseId}`), at: out[call.at]!.at, state: failed ? 'failed' : 'done' });
         break;
       }
       case 'permission-request':
-        asked.set(e.request.requestId, e.request);
+        asked.set(own(e.request.requestId), e.request);
         break;
       case 'permission-resolved': {
         if (e.reason !== 'expired') break;
-        const req = asked.get(e.requestId);
-        const call = req?.toolUseId ? calls.get(req.toolUseId) : undefined;
+        const req = asked.get(own(e.requestId));
+        const call = req?.toolUseId ? calls.get(own(req.toolUseId)) : undefined;
         const line = call && call.at >= 0 ? out[call.at] : undefined;
         // The call's own line names it better than the prompt does ("Open Landing page", not "Use ui_open (oide)").
         const what = line?.kind === 'action' && line.name ? [askedVerb(line.verb), line.name, line.rest].filter(Boolean).join(' ') : req?.summary;
-        const expired: TranscriptLine = { key: `x${e.seq}`, kind: 'expired', text: permissionExpiredText(what) };
+        const expired: TranscriptLine = { key: own(`x${e.seq}`), at: line?.at ?? e.ts, kind: 'expired', text: permissionExpiredText(what) };
         if (call && line) {
           out.splice(call.at, 1, expired);
           // Its error result says the same thing again.
@@ -364,5 +385,4 @@ export function transcriptLines(events: readonly AgentEvent[]): TranscriptLine[]
         break;
     }
   }
-  return out;
 }

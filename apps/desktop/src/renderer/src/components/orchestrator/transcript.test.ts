@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { ORCHESTRATOR_HELLO, ORCHESTRATOR_RESTART_NOTE, orchestratorChangesBlock, orchestratorKeptBlock, type AgentEvent } from '@oide/protocol';
-import { transcriptLines } from './transcript';
+import { newTranscript, readInto, transcriptLines } from './transcript';
 
 let seq = 0;
 function ev<T extends AgentEvent['type']>(type: T, fields: Omit<Extract<AgentEvent, { type: T }>, 'agentId' | 'seq' | 'ts' | 'type'>): AgentEvent {
@@ -30,6 +30,41 @@ describe('orchestrator transcript', () => {
       ev('user-text', { text: `${ORCHESTRATOR_RESTART_NOTE}\n\n${block}\n\nOpen the Wall` }),
     ]);
     expect(lines.map((l) => (l.kind === 'person' ? l.text : l.kind))).toEqual(['Open the Wall\n\nThen the board', 'Open the Wall']);
+  });
+
+  it('hides a reply that is only the quiet reply, and keeps one that just contains the words', () => {
+    const lines = transcriptLines([
+      ev('assistant-text', { text: 'NOTHING_TO_SAY' }),
+      ev('assistant-text', { text: ' nothing_to_say. ' }),
+      ev('assistant-text', { text: 'I answer NOTHING_TO_SAY when nothing is worth saying.' }),
+    ]);
+    expect(lines).toMatchObject([{ kind: 'reply', text: 'I answer NOTHING_TO_SAY when nothing is worth saying.' }]);
+  });
+
+  it("gives two agents' events with the same seq and call id their own keys, and names a line from the other agent's titles", () => {
+    const of = (agentId: string): AgentEvent[] =>
+      [
+        { type: 'user-text', text: `Hello ${agentId}`, seq: 1 },
+        { type: 'assistant-text', text: 'Hi.', seq: 2 },
+        { type: 'tool-use', toolUseId: 't1', name: 'mcp__oide__ui_open', input: { target: 'artifact', id: 'art1' }, seq: 3 },
+        { type: 'tool-result', toolUseId: 't1', isError: false, content: JSON.stringify({ ok: true, id: 'art1', title: 'Landing page' }), seq: 4 },
+      ].map((e) => ({ ...e, agentId, ts: 5 }) as unknown as AgentEvent);
+    const lines = transcriptLines([...of('o1'), ...of('o2').slice(0, 3)]);
+    expect(lines).toHaveLength(6);
+    expect(new Set(lines.map((l) => l.key)).size).toBe(6);
+    // The second agent's call has no result yet: the first agent's result does not end it.
+    expect(lines.slice(2).filter((l) => l.kind === 'action')).toMatchObject([{ state: 'done' }, { state: 'pending', name: 'Landing page' }]);
+  });
+
+  it('read in parts, the lines are the same as read at once', () => {
+    const events = [
+      ...call('l', 'mcp__oide__artifacts_list', {}, [{ id: 'art1', title: 'Landing page' }]),
+      ...call('o', 'mcp__oide__ui_open', { target: 'artifact', id: 'art1' }, { ok: true }),
+      ev('assistant-text', { text: 'Opened it.' }),
+    ];
+    const t = newTranscript();
+    for (const e of events) readInto(t, [e]);
+    expect(t.lines).toEqual(transcriptLines(events));
   });
 
   it("shows no part of the kept events before the person's words, alone or behind the restart note and what changed", () => {
@@ -67,7 +102,7 @@ describe('orchestrator transcript', () => {
       ...call('m', 'mcp__oide__board_update', { id: 'b1', ops: [{ op: 'move_card', cardId: 'c_1', column: 'Approved' }] }, { ok: true, id: 'b1', results: [{}] }),
     ]);
     expect(lines).toEqual([
-      { key: 'tm', kind: 'action', verb: 'Moved', name: 'Fix header', rest: 'to Approved', open: { to: 'artifact', artifactId: 'b1', cardId: 'c_1' }, state: 'done' },
+      { key: 'o:tm', at: 0, kind: 'action', verb: 'Moved', name: 'Fix header', rest: 'to Approved', open: { to: 'artifact', artifactId: 'b1', cardId: 'c_1' }, state: 'done' },
     ]);
   });
 

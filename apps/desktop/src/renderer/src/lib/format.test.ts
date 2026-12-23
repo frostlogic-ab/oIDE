@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { formatResetIn, formatResetTime, formatResetWhen } from './format';
+import { formatDay, formatResetIn, formatResetTime, formatResetWhen } from './format';
 
 describe('formatResetTime', () => {
   const now = new Date(2026, 10, 24, 23, 30).getTime();
@@ -13,6 +13,16 @@ describe('formatResetTime', () => {
     const later = new Date(2026, 10, 27, 9, 0).getTime();
     expect(formatResetTime(later, now)).toContain(',');
     expect(formatResetTime(later, now).length).toBeGreaterThan(formatResetTime(later - 3 * 86_400_000 + 3_600_000, now).length);
+  });
+});
+
+describe('formatDay', () => {
+  it('names today and yesterday (across a month), else the date, with the year when it is another', () => {
+    const now = new Date(2026, 11, 1, 0, 5).getTime();
+    expect(formatDay(new Date(2026, 11, 1, 23, 59).getTime(), now)).toBe('Today');
+    expect(formatDay(new Date(2026, 10, 30, 0, 0).getTime(), now)).toBe('Yesterday');
+    expect(formatDay(new Date(2026, 10, 29, 23, 59).getTime(), now)).not.toMatch(/Yesterday|2026/);
+    expect(formatDay(new Date(2025, 11, 1).getTime(), now)).toContain('2025');
   });
 });
 
