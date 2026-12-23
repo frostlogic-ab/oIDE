@@ -94,7 +94,7 @@ type GhPage = 'repo' | 'releases' | 'issues' | 'discussions' | 'security' | 'wik
 const github = (place: Place, page: GhPage) => track('github', { place, page });
 type DocPage = 'getting-started' | 'keyboard' | 'extensions' | 'contributing' | 'faq' | 'run-on-a-server';
 const docs = (place: Place, page: DocPage) => track('docs', { place, page });
-type Section = 'plan' | 'direct' | 'autopilot' | 'extend' | 'team' | 'how' | 'compare' | 'download';
+type Section = 'tour' | 'voice' | 'plan' | 'direct' | 'autopilot' | 'extend' | 'compare' | 'team' | 'download';
 const section = (place: Place, id: Section) => track('section', { place, section: id });
 function toggleTheme() {
   isDark.value = !isDark.value;
@@ -373,15 +373,13 @@ const img = (name: string) => withBase(`/shots/${name}`);
       <div class="wrap">
         <a class="brand" :href="withBase('/')"><img class="on-dark" :src="withBase('/logo-mark.svg')" width="28" height="28" alt="" /><img class="on-light" :src="withBase('/logo-mark-light.svg')" width="28" height="28" alt="" />oIDE</a>
         <nav class="nav-links" aria-label="Main">
-          <a href="#plan" @click="section('nav', 'plan')">Features</a>
+          <a href="#tour" @click="section('nav', 'tour')">How it works</a>
+          <a href="#voice" @click="section('nav', 'voice')">Voice</a>
           <a href="#autopilot" @click="section('nav', 'autopilot')">Autopilot</a>
-          <a href="#extend" @click="section('nav', 'extend')">Extensions</a>
           <a href="#team" @click="section('nav', 'team')">Teams</a>
-          <a href="#how" @click="section('nav', 'how')">How it works</a>
-          <a href="#compare" @click="section('nav', 'compare')">Compare</a>
           <a :href="withBase('/guide/getting-started')" @click="docs('nav', 'getting-started')">Docs</a>
         </nav>
-        <a class="nav-gh" :href="repo" aria-label="GitHub" @click="github('nav', 'repo')">
+        <a class="nav-gh" :href="repo" target="_blank" rel="noopener noreferrer" aria-label="GitHub" @click="github('nav', 'repo')">
           <svg class="ic solid" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8z" /></svg>
           <span>GitHub</span>
         </a>
@@ -403,7 +401,7 @@ const img = (name: string) => withBase(`/shots/${name}`);
           <div v-if="menu === 'nav'" class="dl-menu">
             <a v-for="p in platforms" :key="p.os" :href="`#dl-${p.os}`" @click="pick('nav', p.os)">{{ p.label }} <small>{{ p.note }}</small></a>
             <a href="#dl-docker" @click="pick('nav', 'docker')">Docker <small>Self-host for a team</small></a>
-            <a class="all" :href="releases" @click="pick('nav', 'releases')">All downloads on GitHub Releases</a>
+            <a class="all" :href="releases" target="_blank" rel="noopener noreferrer" @click="pick('nav', 'releases')">All downloads on GitHub Releases</a>
           </div>
         </div>
       </div>
@@ -429,10 +427,10 @@ const img = (name: string) => withBase(`/shots/${name}`);
                   <div v-if="menu === 'hero'" class="dl-menu">
                     <a v-for="p in platforms" :key="p.os" :href="`#dl-${p.os}`" @click="pick('hero', p.os)">{{ p.label }} <small>{{ p.note }}</small></a>
                     <a href="#dl-docker" @click="pick('hero', 'docker')">Docker <small>Self-host for a team</small></a>
-                    <a class="all" :href="releases" @click="pick('hero', 'releases')">All downloads on GitHub Releases</a>
+                    <a class="all" :href="releases" target="_blank" rel="noopener noreferrer" @click="pick('hero', 'releases')">All downloads on GitHub Releases</a>
                   </div>
                 </div>
-                <a class="btn btn-ghost btn-lg" :href="repo" @click="github('hero', 'repo')">Star on GitHub</a>
+                <a class="btn btn-ghost btn-lg" :href="repo" target="_blank" rel="noopener noreferrer" @click="github('hero', 'repo')">Star on GitHub</a>
               </div>
               <small>Free, MIT licensed. {{ alsoFor }} <a href="#dl-docker" @click="pick('hero', 'docker')">Self-host with Docker</a>.</small>
               <div class="ph-badge">
@@ -850,7 +848,7 @@ const img = (name: string) => withBase(`/shots/${name}`);
               </tbody>
             </table>
           </div>
-          <p class="fine">These are categories, not specific products. Last checked December 2026. <a :href="`${repo}/issues`" @click="github('compare', 'issues')">Open an issue</a> if a row is out of date.</p>
+          <p class="fine">These are categories, not specific products. Last checked December 2026. <a :href="`${repo}/issues`" target="_blank" rel="noopener noreferrer" @click="github('compare', 'issues')">Open an issue</a> if a row is out of date.</p>
         </div>
       </section>
 
@@ -954,13 +952,15 @@ const img = (name: string) => withBase(`/shots/${name}`);
           <div>
             <h4>Product</h4>
             <ul>
-              <li><a href="#plan" @click="section('footer', 'plan')">Features</a></li>
+              <li><a href="#voice" @click="section('footer', 'voice')">Voice</a></li>
+              <li><a href="#plan" @click="section('footer', 'plan')">Artifacts</a></li>
               <li><a href="#direct" @click="section('footer', 'direct')">The agent wall</a></li>
               <li><a href="#autopilot" @click="section('footer', 'autopilot')">Autopilot</a></li>
               <li><a href="#extend" @click="section('footer', 'extend')">Extensions</a></li>
+              <li><a href="#compare" @click="section('footer', 'compare')">Compare</a></li>
               <li><a href="#team" @click="section('footer', 'team')">Teams</a></li>
               <li><a href="#download" @click="section('footer', 'download')">Download</a></li>
-              <li><a :href="`${repo}/releases`" @click="github('footer', 'releases')">Release notes</a></li>
+              <li><a :href="`${repo}/releases`" target="_blank" rel="noopener noreferrer" @click="github('footer', 'releases')">Release notes</a></li>
             </ul>
           </div>
           <div>
@@ -970,17 +970,17 @@ const img = (name: string) => withBase(`/shots/${name}`);
               <li><a :href="withBase('/guide/using-oide#keyboard')" @click="docs('footer', 'keyboard')">Keyboard shortcuts</a></li>
               <li><a :href="withBase('/extensions/')" @click="docs('footer', 'extensions')">Writing extensions</a></li>
               <li><a :href="withBase('/guide/run-on-a-server')" @click="docs('footer', 'run-on-a-server')">Run on a server</a></li>
-              <li><a :href="`${repo}/blob/main/docs/wiki/index.md`" @click="github('footer', 'wiki')">Architecture wiki</a></li>
+              <li><a :href="`${repo}/blob/main/docs/wiki/index.md`" target="_blank" rel="noopener noreferrer" @click="github('footer', 'wiki')">Architecture wiki</a></li>
             </ul>
           </div>
           <div>
             <h4>Community</h4>
             <ul>
               <li><a :href="discord" target="_blank" rel="noopener noreferrer" @click="track('discord', { place: 'footer' })">Discord</a></li>
-              <li><a :href="repo" @click="github('footer', 'repo')">GitHub</a></li>
-              <li><a :href="`${repo}/discussions`" @click="github('footer', 'discussions')">Discussions</a></li>
-              <li><a :href="`${repo}/issues`" @click="github('footer', 'issues')">Issues</a></li>
-              <li><a :href="`${repo}/blob/main/SECURITY.md`" @click="github('footer', 'security')">Security policy</a></li>
+              <li><a :href="repo" target="_blank" rel="noopener noreferrer" @click="github('footer', 'repo')">GitHub</a></li>
+              <li><a :href="`${repo}/discussions`" target="_blank" rel="noopener noreferrer" @click="github('footer', 'discussions')">Discussions</a></li>
+              <li><a :href="`${repo}/issues`" target="_blank" rel="noopener noreferrer" @click="github('footer', 'issues')">Issues</a></li>
+              <li><a :href="`${repo}/security/policy`" target="_blank" rel="noopener noreferrer" @click="github('footer', 'security')">Security policy</a></li>
             </ul>
           </div>
         </div>

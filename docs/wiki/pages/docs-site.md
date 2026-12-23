@@ -6,7 +6,7 @@ deployed by `.github/workflows/docs.yml` ([packaging](packaging.md)). Commands: 
 `pnpm docs:build`, `pnpm docs:preview`.
 Source design: the "oIDE Website" artifact (`.oide/artifacts/oide-website/`), since version 27 a
 single page, `Full.dc.html` (since version 33 with a second stylesheet, `hero.css`, for the film; since version 42 with a third,
-`voice.css`, for the voice hero). The page follows version 42, except the header and footer links, which are still from version 36.
+`voice.css`, for the voice hero). The page follows version 42.
 Version 42 is copied to [raw/design/website-2026-12-23/](../raw/design/website-2026-12-23/), version 36 to
 [raw/design/website-2026-12-08/](../raw/design/website-2026-12-08/), version 29 to
 [raw/design/website-2026-12-02/](../raw/design/website-2026-12-02/), version 28 to
@@ -119,10 +119,14 @@ carry the name. Keep new copy in that frame.
   The site's own `.cmd-label` rule differs from the design's and was left as it is.
 - **Discord.** The community invite (`discord` in `Landing.vue`) is in the nav, a fourth Open
   source door (`.doors.four`) and the footer.
-- **Header fit.** The nav holds seven links plus GitHub, Discord, the theme toggle and Download,
-  more than the design's header (which has no theme toggle and a plain "Download"). Links never wrap
-  (9px side padding); under 1180px GitHub and Discord show as icons, named by `aria-label`, and
-  Download drops the system name; under 1000px the links hide.
+- **Header fit** (artifact versions 40 and 41). The nav holds five links (How it works `#tour`, Voice,
+  Autopilot, Teams, Docs) plus GitHub, Discord, the theme toggle and Download; the design has no
+  theme toggle. Links never wrap (9px side padding). At 1080px and below GitHub and Discord show as
+  icons, named by `aria-label`, and Download drops the system name; at 960px the links hide; at 480px
+  Download shows only its icon, with its text hidden visually so its accessible name stays "Download".
+  With every label the header needs about 1025px on Windows, the longest system name: measure again
+  before adding a link. Compare, Extensions and Artifacts (`#plan`) are in the footer's Product column,
+  which also keeps Teams (not in the design). The How it works section (`#how`) has no link of its own.
 - **Product Hunt badge is self-hosted** (`public/product-hunt-dark.svg`, `product-hunt-light.svg`).
   The design embeds Product Hunt's live badge image from `api.producthunt.com`, which would leak
   each visitor's IP to Product Hunt. The local copies are
@@ -163,7 +167,7 @@ carry the name. Keep new copy in that frame.
   | `discord` | `place` (nav, community, footer) | every Discord link |
   | `github` | `place`, `page` (repo, releases, issues, discussions, security, wiki) | every GitHub link |
   | `docs` | `place`, `page` (getting-started, keyboard, extensions, contributing, faq, run-on-a-server) | links into the docs |
-  | `section` | `place` (nav, footer), `section` (plan, direct, autopilot, extend, team, how, compare, download) | in-page anchors |
+  | `section` | `place` (nav, footer), `section` (tour, voice, plan, direct, autopilot, extend, compare, team, download; the nav sends tour, voice, autopilot and team) | in-page anchors |
   | `copy-command` | `place` (team, card, download), `command` (docker, checksum), `os` | Copy buttons |
   | `theme-toggle` | `to` (dark, light) | the theme switch |
   | `hero-film` | `action` (pause, play) | the tour film's Pause/Play button (not hover, scrolling or a hidden tab); the name is from when the film was the hero |
@@ -174,6 +178,10 @@ carry the name. Keep new copy in that frame.
   layout) send page views only.
 - **Links**: `repo` in `Landing.vue` and `.vitepress/config.ts` is `https://github.com/frostlogic-ab/oIDE`;
   every repository, issue, discussion and download link is built from it. Base path `/`.
+  On the home page, links to GitHub pages open in a new tab (`target="_blank" rel="noopener noreferrer"`),
+  "All downloads on GitHub Releases" included; direct installer links do not. The footer's Security
+  policy goes to `${repo}/security/policy`. Docs links are `withBase(...)` links in the same tab, where
+  the design has absolute `https://getoide.com/...` addresses.
   Releases there are published by the [release pipeline](release-pipeline.md).
 - **Downloads** link straight to the newest installer file:
   `releases/latest/download/oIDE-<os>-<x64|arm64>.<ext>`. Release file names carry the version, so
@@ -192,7 +200,7 @@ carry the name. Keep new copy in that frame.
 - **Additions to the design:** skip link, theme toggle (hidden under 420 px), Escape and
   outside-click close the download menus, "More in the full FAQ" link, the FAQ answer on running
   many agents names Settings › Agents › Max running. The nav download label drops "for <OS>"
-  under 600 px so the bar fits a 360 px phone.
+  at 1080 px (see Header fit).
 
 ## Changing it
 
