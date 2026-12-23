@@ -48,6 +48,12 @@ describe('OrchestratorSettings (ADR 0059)', () => {
     expect(OrchestratorSettings.safeParse({ bypassApprovals: 'yes' }).success).toBe(false);
   });
 
+  it('a tapped request is sent at a pause unless the person chose the next press', () => {
+    expect(DEFAULT_ORCHESTRATOR_SETTINGS.tapSend).toBe('pause');
+    expect(OrchestratorSettings.parse({ tapSend: 'press' }).tapSend).toBe('press');
+    expect(OrchestratorSettings.safeParse({ tapSend: 'never' }).success).toBe(false);
+  });
+
   it('a microphone saved by 1.11.0 (an id and no name) loads; the name is optional', () => {
     expect(OrchestratorSettings.parse({ microphoneId: 'abc' })).toMatchObject({ microphoneId: 'abc' });
     expect(OrchestratorSettings.parse({ microphoneId: 'abc', microphoneLabel: 'USB microphone' }).microphoneLabel).toBe('USB microphone');

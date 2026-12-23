@@ -1004,9 +1004,11 @@ describe('VoiceInService', () => {
       const transcriber: Transcriber = {
         async transcribe(samples) {
           const { words, at } = hear(samples);
+          audio.push(new WeakRef(samples));
+          // A short partial between two words: there is no telling where it sits. Every piece holds words.
+          if (!words.length) return '';
           const from = words[0]! * RATE + RATE / 2 - at;
           decodes.push({ from, to: from + samples.length });
-          audio.push(new WeakRef(samples));
           for (let i = 0; i < samples.length; i++) if (Math.abs(samples[i]! - (source[from + i] ?? 0)) > 1 / 16_000) wrong++;
           return say(words);
         },
@@ -1343,6 +1345,22 @@ describe.skipIf(!size)('VoiceInService with the on-device Whisper model', () => 
     expect(send).toHaveBeenCalledTimes(1);
     expect(send.mock.calls[0]![0]).toMatch(/create a design for this brief/i);
   }, 60_000);
+
+  it('a message longer than one piece: every sentence of it is in the one message', async () => {
+    const { service, events, send } = setup({ transcriber: t });
+    const { sessionId } = await service.open('push');
+    // Two sentences in turn, each with 2 s of quiet, for more than a minute: at least two cuts. (Whisper writes the very
+    // same sentence, said over and over, only once.)
+    const both = [wav('create-a-design.wav'), wav('hey-oide-open-the-board.wav')];
+    const times = 9;
+    for (let i = 0; i < times; i++) for (const audio of both) await stream(service, sessionId, audio, 500);
+    await service.close(sessionId);
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(events.some((e) => e.kind === 'notice')).toBe(false);
+    const text = send.mock.calls[0]![0];
+    expect(text.match(/create a design for this brief/gi), text).toHaveLength(times);
+    expect(text.match(/open the board/gi), text).toHaveLength(times);
+  }, 120_000);
 
   // An unsupported code gives empty text and no error, so only the language the engine reports shows it was taken.
   it('decodes in every offered language: the engine reports the code it was asked for', async () => {

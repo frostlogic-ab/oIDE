@@ -1204,3 +1204,143 @@ describe('VoiceInController: which microphone', () => {
     }
   });
 });
+
+describe('VoiceInController: "When I tap to talk, send" › "When I press again"', () => {
+  const press = { tapSend: 'press' } as const;
+  const view = () => useVoiceIn.getState();
+  async function connected(o: Parameters<typeof setup>[0] = {}) {
+    const h = setup({ ...o, settings: { ...press, ...o.settings } });
+    h.c.connect();
+    await h.flush();
+    return h;
+  }
+
+  it('a tap says that the next press sends, the next press ends it; a hold and "When I pause" do not say so', async () => {
+    const h = await connected();
+    h.c.push(true);
+    await h.flush();
+    expect(view().pressSends).toBe(false);
+    h.c.push(false);
+    await h.flush();
+    expect(view().pressSends).toBe(true);
+    expect(h.sent('voice.tap')).toHaveLength(1);
+    h.c.push(true);
+    h.c.push(false);
+    await h.flush();
+    expect(h.sent('voice.close')).toEqual([{ command: 'voice.close', input: { sessionId: 'v1', cancel: false } }]);
+    // The global shortcut opens a toggle at once.
+    h.c.toggle();
+    await h.flush();
+    expect(h.sent('voice.open').at(-1)!.input).toEqual({ trigger: 'toggle' });
+    expect(view().pressSends).toBe(true);
+    h.c.toggle();
+    await h.flush();
+    expect(h.sent('voice.close')).toHaveLength(2);
+    h.setSettings({ tapSend: 'pause' });
+    h.c.toggle();
+    await h.flush();
+    expect(view().pressSends).toBe(false);
+  });
+
+  it('shows the time spoken and what went wrong with this message, until the next press', async () => {
+    const h = await connected();
+    h.c.toggle();
+    await h.flush();
+    h.emit({ kind: 'spoken', sessionId: 'v1', seconds: 31 });
+    h.emit({ kind: 'spoken', sessionId: 'v9', seconds: 99 });
+    h.emit({ kind: 'notice', sessionId: 'v1', notice: 'gap' });
+    h.emit({ kind: 'notice', sessionId: 'v1', notice: 'gap' });
+    h.emit({ kind: 'notice', sessionId: 'v9', notice: 'length' });
+    expect(view()).toMatchObject({ spoken: 31, notices: ['gap'] });
+    h.emit({ kind: 'notice', sessionId: 'v1', notice: 'quiet' });
+    h.emit({ kind: 'state', sessionId: 'v1', state: 'idle' });
+    h.emit({ kind: 'closed', sessionId: 'v1', reason: 'ended' });
+    await h.flush();
+    expect(view()).toMatchObject({ spoken: 0, notices: ['gap', 'quiet'] });
+    expect(h.open.size).toBe(0);
+    h.c.toggle();
+    await h.flush();
+    expect(view().notices).toEqual([]);
+    // Nothing was sent: there is no message with a mark in it.
+    h.emit({ kind: 'notice', sessionId: 'v2', notice: 'gap' });
+    h.emit({ kind: 'error', sessionId: 'v2', message: 'The speech helper exited.' });
+    expect(view()).toMatchObject({ notices: [], error: 'The speech helper exited.' });
+  });
+
+  it('Esc still drops the message while it is transcribed after the key was let go', async () => {
+    const h = await connected();
+    h.c.push(true);
+    await h.flush();
+    h.advance(TAP_MS + 5000);
+    let done!: () => void;
+    h.invoke.mockImplementationOnce(async (command: string, input: unknown) => {
+      h.calls.push({ command, input });
+      await new Promise<void>((r) => (done = r));
+      return { ok: true };
+    });
+    h.c.push(false);
+    h.emit({ kind: 'state', sessionId: 'v1', state: 'transcribing' });
+    expect(view().state).toBe('transcribing');
+    expect(h.c.cancel()).toBe(true);
+    expect(h.sent('voice.close').map((x) => x.input)).toEqual([
+      { sessionId: 'v1', cancel: false },
+      { sessionId: 'v1', cancel: true },
+    ]);
+    done();
+    await h.flush();
+    expect(h.c.cancel()).toBe(false);
+    expect(h.open.size).toBe(0);
+  });
+
+  describe('with a cloud voice', () => {
+    const settings = { voiceMode: 'openai-realtime' } as const;
+
+    it('main hears that a press is a hold once it is longer than a tap, and never for a tap', async () => {
+      vi.useFakeTimers();
+      const h = await connected({ settings });
+      h.c.push(true);
+      await h.flush();
+      vi.advanceTimersByTime(TAP_MS - 1);
+      expect(h.sent('voice.hold')).toEqual([]);
+      vi.advanceTimersByTime(1);
+      expect(h.sent('voice.hold')).toEqual([{ command: 'voice.hold', input: { sessionId: 'v1' } }]);
+      h.advance(TAP_MS + 500);
+      h.c.push(false);
+      await h.flush();
+      h.c.push(true);
+      await h.flush();
+      h.c.push(false);
+      vi.advanceTimersByTime(TAP_MS * 2);
+      await h.flush();
+      expect(h.sent('voice.tap')).toHaveLength(1);
+      expect(h.sent('voice.hold')).toHaveLength(1);
+      h.c.dispose();
+    });
+
+    it('a hold that is known before main answered reaches it after that', async () => {
+      vi.useFakeTimers();
+      const h = await connected({ settings });
+      h.hang();
+      h.c.push(true);
+      await h.flush();
+      vi.advanceTimersByTime(TAP_MS);
+      expect(h.sent('voice.hold')).toEqual([]);
+      await h.answer();
+      expect(h.sent('voice.hold')).toEqual([{ command: 'voice.hold', input: { sessionId: 'v1' } }]);
+      h.c.dispose();
+    });
+
+    it('without the speech model a tap offers its download', async () => {
+      const h = await connected({ settings, installed: false });
+      h.c.push(true);
+      await h.flush();
+      h.invoke.mockRejectedValueOnce(new Error('[needs_model] Download the speech model first.'));
+      h.c.push(false);
+      await h.flush();
+      h.emit({ kind: 'closed', sessionId: 'v1', reason: 'ended' });
+      await h.flush();
+      expect(view().needsModel).toBe(true);
+      expect(h.open.size).toBe(0);
+    });
+  });
+});
