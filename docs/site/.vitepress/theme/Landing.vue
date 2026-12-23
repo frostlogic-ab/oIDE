@@ -1,6 +1,6 @@
 <script setup lang="ts">
-// The oIDE home page, built from the "oIDE Website" design artifact (Full.dc.html). The hero (./voice.css) and
-// the tour film (./hero.css) are from version 42, the sections below them from version 36.
+// The oIDE home page, built from the "oIDE Website" design artifact (Full.dc.html, version 42; the
+// header and footer links are still from version 36). The hero is in ./voice.css, the tour film in ./hero.css.
 // Used by index.md through `layout: landing` (see ./index.ts). Every other page keeps the default VitePress
 // theme, restyled in ./custom.css.
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
@@ -65,7 +65,7 @@ type SiteEvent =
   | 'download' | 'download-menu' | 'download-platform' | 'product-hunt' | 'discord' | 'github'
   | 'docs' | 'section' | 'copy-command' | 'theme-toggle' | 'hero-film' | 'hero-voice';
 type Place =
-  | 'nav' | 'hero' | 'close' | 'card' | 'card-alt' | 'cowork' | 'plan' | 'team' | 'download' | 'community'
+  | 'nav' | 'hero' | 'close' | 'card' | 'card-alt' | 'team' | 'download' | 'community'
   | 'compare' | 'faq' | 'footer';
 type Umami = { track: (event: string, data?: Record<string, string>) => unknown };
 function track(event: SiteEvent, data: Record<string, string> = {}) {
@@ -94,7 +94,7 @@ type GhPage = 'repo' | 'releases' | 'issues' | 'discussions' | 'security' | 'wik
 const github = (place: Place, page: GhPage) => track('github', { place, page });
 type DocPage = 'getting-started' | 'keyboard' | 'extensions' | 'contributing' | 'faq' | 'run-on-a-server';
 const docs = (place: Place, page: DocPage) => track('docs', { place, page });
-type Section = 'plan' | 'direct' | 'review' | 'autopilot' | 'extend' | 'team' | 'how' | 'compare' | 'download';
+type Section = 'plan' | 'direct' | 'autopilot' | 'extend' | 'team' | 'how' | 'compare' | 'download';
 const section = (place: Place, id: Section) => track('section', { place, section: id });
 function toggleTheme() {
   isDark.value = !isDark.value;
@@ -294,15 +294,6 @@ const faq = [
   },
 ];
 
-// The board drawing in Plan (drawn in CSS, not a screenshot).
-const board = [
-  { id: 142, title: 'Add proration to plan changes', from: 'Doc: Proration rules · added by you', st: 'go', status: 'Ready', act: 'Start agent', next: true },
-  { id: 147, title: 'Export invoices as CSV', from: 'Design: Invoice page · written up by an agent', st: 'go', status: 'Ready', act: 'Start agent' },
-  { id: 143, title: 'Fix the flaky invoice test', from: 'Agent working · asked a question 2 min ago', st: 'hold', status: 'Has a question', act: 'Answer' },
-  { id: 139, title: 'Retry failed Stripe webhooks', from: 'Agent finished · 8 files changed', st: 'review', status: 'Ready for review', act: 'Review diff' },
-  { id: 150, title: 'Refunds fail for zero-amount invoices', from: 'From issue #212 · an agent is writing it up', st: '', status: 'Needs a spec' },
-];
-
 // The Autopilot line: six stations on one rail. 04, 05 and 06 are off by default (a dashed rail).
 const line = [
   { by: '01 · You', you: true, name: 'Approve', text: "Move a card into the queue. Only a person on this computer can, and an agent's edit to the card afterwards takes the approval back." },
@@ -363,33 +354,12 @@ const gate = [
   { id: 'PR', name: 'Verified', note: "oIDE opened pull request #318 with the gate's result", st: 'review', status: 'PR open', act: 'Open PR', next: true },
 ];
 
-// The readiness drawing in Autopilot (drawn in CSS, not a screenshot).
-const readiness = [
-  { id: '01', name: 'Project', note: 'Open and trusted', st: 'go', status: 'Ready' },
-  { id: '02', name: 'Board', note: 'Queue, In progress, In review and Shipped columns', st: 'go', status: 'Ready' },
-  { id: '03', name: 'Cards', note: '1 queued card has no acceptance criteria', st: 'hold', status: 'Missing', act: 'Open it', next: true },
-  { id: '04', name: 'Checks', note: '4 checks, accepted on this computer', st: 'go', status: 'Ready' },
-  { id: '05', name: 'Gate', note: 'Checks, then a reviewer agent', st: 'go', status: 'Ready' },
-  { id: '06', name: 'Human paths', note: '.github/workflows, .oide and 2 of yours', st: 'go', status: 'Ready' },
-  { id: '07', name: 'Landing', note: 'Open the pull request once Verified', st: 'go', status: 'Ready' },
-  { id: '08', name: 'Merge', note: 'Off: you merge by hand', st: '', status: 'Off' },
-  { id: '09', name: 'Limits', note: 'Ceiling 80% · 20 starts a day · review limit 5', st: 'go', status: 'Ready' },
-];
-
 // The accounts drawing in Teams (drawn in CSS, not a screenshot).
 const accounts = [
   { id: 'AK', name: "Ana's Max plan", from: 'billing-api, web-app · added by Ana', st: 'go', status: '4 agents', use: '38% used' },
   { id: 'BO', name: "Ben's Max plan", from: 'web-app · added by Ben', st: 'go', status: '3 agents', use: '61% used' },
   { id: 'CL', name: "Chen's Pro plan", from: 'docs-site · added by Chen', st: 'hold', status: 'Near limit', use: '92% used' },
   { id: 'DR', name: "Dana's Max plan", from: 'billing-api · added by Dana', st: 'review', status: '2 agents', use: '14% used', next: true },
-];
-
-// The image tools drawing in Files (drawn in CSS, not a screenshot).
-const imageTools = [
-  { id: '01', name: 'Crop', note: 'Drag on the image · Free, 1:1, 4:3, 3:2, 16:9, 9:16', st: '', value: '16:9' },
-  { id: '02', name: 'Resize', note: 'Width and height, keep the aspect ratio', st: '', value: '50%' },
-  { id: '03', name: 'Format', note: 'PNG, JPEG, WebP or ICO', st: '', value: 'WebP · 80%' },
-  { id: '04', name: 'Optimize for web', note: 'WebP at 80%, at most 1920 px on the long side', st: 'go', value: '1.8 MB → 212 KB', act: 'Apply', next: true },
 ];
 
 const img = (name: string) => withBase(`/shots/${name}`);
@@ -568,23 +538,6 @@ const img = (name: string) => withBase(`/shots/${name}`);
         </div>
       </section>
 
-      <!-- THE LOOP: what "Developer Cowork" means -->
-      <section class="sec alt" id="cowork">
-        <div class="wrap">
-          <div class="sec-head">
-            <span class="label go"><i></i>Developer Cowork</span>
-            <h2><span class="s">One workspace for the plan,</span> <span class="s">the agents and the review.</span></h2>
-            <p>Writing the code is one part of shipping it. Someone has to decide what gets built, and someone has to check the result. oIDE keeps all three in one window, and your agents take part in each. Once you trust the line, a board can run all three on its own.</p>
-          </div>
-          <div class="doors four">
-            <a href="#plan" @click="section('cowork', 'plan')"><em class="step">01 · Plan</em><b>Decide what gets built</b><span>Keep the work on a board and write the spec as a design, a doc or a whiteboard. Your agents read and write all of them.</span><code>Plan in oIDE →</code></a>
-            <a href="#direct" @click="section('cowork', 'direct')"><em class="step">02 · Direct</em><b>Hand it to an agent</b><span>Start a session for each task, across all your repos. The wall shows who is working and who needs you.</span><code>The agent wall →</code></a>
-            <a href="#review" @click="section('cowork', 'review')"><em class="step">03 · Review</em><b>Check it, then merge</b><span>Each agent works in its own worktree. Comment on the diff, the agent fixes it, and nothing reaches main until you say so.</span><code>Review and merge →</code></a>
-            <a href="#autopilot" @click="section('cowork', 'autopilot')"><em class="step">04 · Autopilot</em><b>Let the board run it</b><span>Approve cards into the queue. Autopilot starts the agents, the gate verifies their work, and verified work opens its own pull request.</span><code>The Autopilot line →</code></a>
-          </div>
-        </div>
-      </section>
-
       <!-- PLAN -->
       <section class="sec" id="plan">
         <div class="wrap">
@@ -609,33 +562,6 @@ const img = (name: string) => withBase(`/shots/${name}`);
             <figure class="fig">
               <div class="shot"><img :src="img('artifacts.jpg')" width="2766" height="972" loading="lazy" alt="Artifacts library with design, doc and whiteboard cards from three projects. The selected design, Main window v2, is synced from claude.ai and read by two agents, with buttons Open, Give to an agent and Open in claude.ai." /></div>
               <figcaption><b>Artifacts.</b> "Give to an agent" starts a new agent with the artifact attached.</figcaption>
-            </figure>
-          </article>
-
-          <article class="feat split">
-            <div class="feat-copy">
-              <span class="label go"><i></i>Boards</span>
-              <h3><span class="s">One board,</span> <span class="s">kept by you and your agents</span></h3>
-              <p>The project backlog lives in oIDE now, as a board. You and your agents both add items and keep them in order, and agents do the upkeep. When an item is ready, start an agent on it from the board, or move it into the queue and let <a href="#autopilot" @click="section('plan', 'autopilot')">Autopilot</a> start it.</p>
-              <ul class="ticks">
-                <li>Agents write up new items and link the design or doc that describes them.</li>
-                <li>GitHub issues with a label arrive as cards, read through your own <span class="mono">gh</span>.</li>
-                <li>You decide what goes in and what comes first. Cards can wait for others with Blocked by.</li>
-                <li>Start an agent session from any item, with the item and its spec as the goal.</li>
-              </ul>
-            </div>
-            <figure class="fig">
-              <div class="shot mock" role="img" aria-label="Drawing of an oIDE board for the project billing-api. Five items, each with a number, a title, where it came from and a status. Two are ready and have a Start agent button. One has an agent working on it that asked a question, one is ready for review, and one is being written up by an agent.">
-                <div class="mock-bar"><b>Board</b><span class="proj">billing-api</span><span class="mock-pm"><i></i>An agent sorted 3 items · 12 min ago</span></div>
-                <ul class="mock-rows">
-                  <li v-for="b in board" :key="b.id" :class="{ next: b.next }">
-                    <span class="id">#{{ b.id }}</span>
-                    <div class="what"><b>{{ b.title }}</b><small>{{ b.from }}</small></div>
-                    <div class="do"><span class="st" :class="b.st"><i></i>{{ b.status }}</span><span v-if="b.act" class="act" :class="{ primary: b.next }">{{ b.act }}</span></div>
-                  </li>
-                </ul>
-              </div>
-              <figcaption><b>Boards.</b> Start an agent from any ready item, and its status follows the agent.</figcaption>
             </figure>
           </article>
         </div>
@@ -677,25 +603,6 @@ const img = (name: string) => withBase(`/shots/${name}`);
             </div>
           </article>
 
-          <article class="feat split">
-            <div class="feat-copy">
-              <span class="label"><i></i>Spawn</span>
-              <h3>Start an agent with a goal, a mode and a budget</h3>
-              <p>Describe the outcome and attach what the agent should read. Then choose Claude Code, Codex or Antigravity, how much freedom it gets and how much of your plan it may spend.</p>
-              <ul class="ticks">
-                <li>Attach a design, a doc, a file or a URL as context.</li>
-                <li>Every Claude Code permission mode, from Manual to Bypass, with Auto as the default. Codex agents get Codex's own approval policy and sandbox.</li>
-                <li>Cheap, Balanced or Quality decides which model leads and which ones do the subagent work.</li>
-                <li>Run the same goal as several parallel attempts and keep the best one.</li>
-                <li>Save the goal as a schedule: every weekday at 07:00, or every six hours. Each run is a normal agent in its own worktree.</li>
-                <li>Signed in to more than one Claude subscription? Choose which one this agent runs on, and its usage counts against that plan.</li>
-              </ul>
-            </div>
-            <figure class="fig">
-              <div class="shot fade"><img :src="img('spawn.jpg')" width="1440" height="1160" loading="lazy" alt="Spawn an agent dialog: a goal, context chips, project and worktree pickers, five permission modes with Auto selected, and model presets Cheap, Balanced, Quality and Custom." /></div>
-            </figure>
-          </article>
-
           <article class="feat">
             <div class="feat-head">
               <span class="label"><i></i>Focus view</span>
@@ -713,44 +620,12 @@ const img = (name: string) => withBase(`/shots/${name}`);
               <figcaption><b>Focus view.</b> The lead agent's transcript on the left, its three subagents on the right.</figcaption>
             </figure>
           </article>
-
-          <article class="feat split rev">
-            <div class="feat-copy">
-              <span class="label go"><i></i>Files · new</span>
-              <h3><span class="s">Open any file.</span> <span class="s">Fix an image on the spot.</span></h3>
-              <p>Images and SVGs open as a preview, with tools to crop, resize, convert and optimize them before an agent ships them. Files from outside your projects open too, straight from your file manager.</p>
-              <ul class="ticks">
-                <li>Crop to a ratio, resize, convert to PNG, JPEG, WebP or ICO, or optimize for the web. Save a copy or replace the original.</li>
-                <li>An SVG shows its source beside the live image as you edit it.</li>
-                <li>On Windows the installer can make oIDE the default editor for .js, .ts, .html, .css and .md files. It is off unless you tick it.</li>
-              </ul>
-            </div>
-            <figure class="fig">
-              <div class="shot mock" role="img" aria-label="Drawing of the Edit image panel in oIDE's Files view for hero.png in web-app, 2400 by 1600 pixels and 1.8 MB. Four tools are listed: Crop set to 16:9, Resize set to 50 percent, Format set to WebP at 80 percent, and Optimize for web, which makes the file 212 KB, with an Apply button.">
-                <div class="mock-bar"><b>Edit image</b><span class="proj">web-app/public/hero.png</span><span class="mock-pm"><i></i>2400 × 1600 · 1.8 MB</span></div>
-                <ul class="mock-rows">
-                  <li v-for="t in imageTools" :key="t.id" :class="{ next: t.next }">
-                    <span class="id">{{ t.id }}</span>
-                    <div class="what"><b>{{ t.name }}</b><small>{{ t.note }}</small></div>
-                    <div class="do"><span class="st" :class="t.st"><i></i>{{ t.value }}</span><span v-if="t.act" class="act primary">{{ t.act }}</span></div>
-                  </li>
-                </ul>
-              </div>
-              <figcaption><b>Image tools.</b> The result line shows the new size and weight before you save.</figcaption>
-            </figure>
-          </article>
         </div>
       </section>
 
       <!-- REVIEW -->
       <section class="sec" id="review">
         <div class="wrap">
-          <div class="sec-head">
-            <span class="label review"><i></i>Review</span>
-            <h2>Nothing reaches main until you say so.</h2>
-            <p>Every agent works on its own branch in its own git worktree. You review the result the way you would review a teammate's pull request.</p>
-          </div>
-
           <article class="feat">
             <div class="feat-head">
               <span class="label review"><i></i>Source control</span>
@@ -765,21 +640,6 @@ const img = (name: string) => withBase(`/shots/${name}`);
             <figure class="fig">
               <div class="shot"><img :src="img('source-control.jpg')" width="2766" height="992" loading="lazy" alt="Source control screen: the oide project with its main branch state and three agent worktrees with status and diff stats, a review queue, and a heads-up that two worktrees change the same file." /></div>
               <figcaption><b>Source control.</b> One card per repository. The heads-up on the right appeared because two agents both edited <span class="mono">package.json</span>.</figcaption>
-            </figure>
-          </article>
-
-          <article class="feat split rev">
-            <div class="feat-copy">
-              <span class="label review"><i></i>Review</span>
-              <h3><span class="s">Comment on the diff.</span> <span class="s">The agent fixes it.</span></h3>
-              <p>Leave comments on lines and send them back as one round of feedback. The agent revises in the same worktree. When you are happy, open a pull request or merge locally.</p>
-              <ul class="ticks">
-                <li>The agent's summary, the checks oIDE ran and screenshots of the running app sit next to the diff.</li>
-                <li>Unified or split view, with a Viewed mark per file.</li>
-              </ul>
-            </div>
-            <figure class="fig">
-              <div class="shot"><img :src="img('review.jpg')" width="1646" height="1172" loading="lazy" alt="A diff of retry.ts with added lines in green, and an inline comment box on line 12 saying: Add jitter so retries from many events don't line up. Button: Add to feedback." /></div>
             </figure>
           </article>
         </div>
@@ -843,32 +703,6 @@ const img = (name: string) => withBase(`/shots/${name}`);
             </figure>
           </article>
 
-          <article class="feat split rev">
-            <div class="feat-copy">
-              <span class="label hold"><i></i>Governor</span>
-              <h3><span class="s">It spends your plan</span> <span class="s">the way you would</span></h3>
-              <p>Autopilot starts one agent at a time and holds whenever a limit says so. The board says what it is waiting for, and Pause in the status bar holds every board at once.</p>
-              <ul class="ticks">
-                <li>Holds at 80% of your Claude plan's usage window, after 20 starts per board a day, and when 5 of its agents wait for you. All three are settings.</li>
-                <li>Waits out rate limits, respects Max running, and starts at most one agent a minute per account.</li>
-                <li>The readiness panel lists the nine switches the line needs, each with the button that sets it.</li>
-              </ul>
-            </div>
-            <figure class="fig">
-              <div class="shot mock" role="img" aria-label="Drawing of the Autopilot readiness panel for the billing-api board, reading Ready 8 of 9. Project, Board, Checks, Gate, Human paths, Landing and Limits are ready. Cards is missing, because one queued card has no acceptance criteria, with an Open it button. Merge is off, so you merge by hand.">
-                <div class="mock-bar"><b>Autopilot readiness</b><span class="proj">billing-api</span><span class="mock-pm"><i></i>Ready: 8 of 9</span></div>
-                <ul class="mock-rows">
-                  <li v-for="r in readiness" :key="r.id" :class="{ next: r.next }">
-                    <span class="id">{{ r.id }}</span>
-                    <div class="what"><b>{{ r.name }}</b><small>{{ r.note }}</small></div>
-                    <div class="do"><span class="st" :class="r.st"><i></i>{{ r.status }}</span><span v-if="r.act" class="act primary">{{ r.act }}</span></div>
-                  </li>
-                </ul>
-              </div>
-              <figcaption><b>Readiness.</b> Each line opens the setting that fixes it.</figcaption>
-            </figure>
-          </article>
-
           <ul class="facts">
             <li><b>Only cards you approved</b><span>Agents can write up cards, but only a person on this computer can approve one into the queue. If an agent or a pull changes a card, its approval no longer holds.</span></li>
             <li><b>Never Bypass, no answers on your behalf</b><span>Autopilot agents start in Auto at most, ask you for permissions and questions like any agent, and can't start agents of their own.</span></li>
@@ -913,21 +747,6 @@ const img = (name: string) => withBase(`/shots/${name}`);
             </div>
             <figure class="fig">
               <div class="shot fade"><img :src="img('add-custom.jpg')" width="1440" height="1280" loading="lazy" alt="Add a custom tool dialog. After pasting an MCP server URL, oIDE reports the server it reached, that it uses OAuth sign-in, and six tools found, each labelled read only or asks first." /></div>
-            </figure>
-          </article>
-
-          <article class="feat split rev">
-            <div class="feat-copy">
-              <span class="label hold"><i></i>Models</span>
-              <h3>Decide where your usage goes</h3>
-              <p>A preset sets which model leads and which models take the simple, standard and complex subagent tasks, each with its own effort level. Add a local or self-hosted model and it shows up in every picker. Presets are for Claude Code. Codex and Antigravity agents run one model each, picked in Spawn.</p>
-              <div class="usage">
-                <div class="shot"><img :src="img('statusbar.jpg')" width="1008" height="52" loading="lazy" alt="Status bar reading: Max plan, Session 62 percent, Week 38 percent, 3 projects open." /></div>
-                <span>Claude Code's session and weekly usage, and Codex's plan usage, stay in the status bar, so you see what a wall of agents costs you.</span>
-              </div>
-            </div>
-            <figure class="fig">
-              <div class="shot"><img :src="img('models.jpg')" width="1584" height="1000" loading="lazy" alt="Models settings. The Balanced preset uses Opus as orchestrator and routes simple subagent tasks to Haiku, standard tasks to Sonnet and complex tasks to Opus, each with an effort level." /></div>
             </figure>
           </article>
         </div>

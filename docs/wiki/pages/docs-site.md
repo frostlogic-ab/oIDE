@@ -6,7 +6,7 @@ deployed by `.github/workflows/docs.yml` ([packaging](packaging.md)). Commands: 
 `pnpm docs:build`, `pnpm docs:preview`.
 Source design: the "oIDE Website" artifact (`.oide/artifacts/oide-website/`), since version 27 a
 single page, `Full.dc.html` (since version 33 with a second stylesheet, `hero.css`, for the film; since version 42 with a third,
-`voice.css`, for the voice hero). The hero and the tour follow version 42, the sections below them version 36.
+`voice.css`, for the voice hero). The page follows version 42, except the header and footer links, which are still from version 36.
 Version 42 is copied to [raw/design/website-2026-12-23/](../raw/design/website-2026-12-23/), version 36 to
 [raw/design/website-2026-12-08/](../raw/design/website-2026-12-08/), version 29 to
 [raw/design/website-2026-12-02/](../raw/design/website-2026-12-02/), version 28 to
@@ -14,9 +14,10 @@ Version 42 is copied to [raw/design/website-2026-12-23/](../raw/design/website-2
 390 px), is in [raw/design/website-2026-11-27/](../raw/design/website-2026-11-27/). The first version
 of the design, before the "Developer Cowork" copy, is in [raw/design/website/](../raw/design/website/).
 
-The page is positioned as a **Developer Cowork**: one workspace for you and your coding agents,
-told as the loop Plan, Direct, Review, with Autopilot as the fourth step (the board runs the loop
-itself). Keep new copy in that frame.
+The page is positioned as a **Developer Cowork**: one workspace for you and your coding agents. The
+sections follow the loop Plan, Direct, Review, then Autopilot (the board runs the loop itself). Since
+artifact version 37 no section of its own explains the loop: the hero label, the FAQ and the footer
+carry the name. Keep new copy in that frame.
 
 ## How it is put together
 
@@ -25,7 +26,7 @@ itself). Keep new copy in that frame.
 | `docs/site/index.md` | Only frontmatter: `layout: landing`, title and description. The copy lives in `Landing.vue`. |
 | `.vitepress/theme/index.ts` | Extends the default theme, swaps in `Layout.vue`, imports the self-hosted fonts and `custom.css`. |
 | `.vitepress/theme/Layout.vue` | `layout: landing` gets `Landing.vue`; every other page gets `DefaultTheme.Layout`, with the brand lockup in its `nav-bar-title-after` slot (`siteTitle: false` in `config.ts`). |
-| `.vitepress/theme/Landing.vue` | The home page from the design: nav, hero (`#voice`: the label, headline, lede, download split button and Product Hunt badge beside the voice circle and its captions, then three facts), tour (`#tour`: the 10-second film stage with its four chapters and clock), the Developer Cowork loop (Plan, Direct, Review and Autopilot doors), Plan (artifacts and the board), Direct (with Files), Review, Autopilot (the line, the board on Autopilot, the gate, the Governor), Extend, Teams, How it works, Compare, Download (with the Docker card), Open source, FAQ, close, footer. |
+| `.vitepress/theme/Landing.vue` | The home page from the design: nav, hero (`#voice`: the label, headline, lede, download split button and Product Hunt badge beside the voice circle and its captions, then three facts), tour (`#tour`: the 10-second film stage with its four chapters and clock), Plan (artifacts), Direct (the wall, focus view), Review (source control, with no intro of its own), Autopilot (the line, the board on Autopilot, the gate, three facts), Extend (marketplace, custom tools), Teams, How it works, Compare, Download (with the Docker card), Open source, FAQ, close, footer. |
 | `.vitepress/theme/site.css` | The design's `site.css`, loaded as `<style scoped>` by `Landing.vue` so its generic class names (`.link`, `.btn`, `.wrap`) cannot reach VitePress's own components. |
 | `.vitepress/theme/hero.css` | The design's `hero.css`: the tour film (stage, scenes, keyframes `k1`…) and its chapters. Every selector is prefixed with `.hx` and the file is loaded as a second `<style scoped>`, so its generic names (`.spin`, `.st`, `.cp`, `.msg`, `.toast`) reach neither the rest of the home page (`.mock-rows .st`) nor the docs. |
 | `.vitepress/theme/voice.css` | The design's `voice.css`: the voice hero (dark tokens, grid, circle, captions, keyframes), plus the site's Pause button. Loaded as a third `<style scoped>`. |
@@ -34,11 +35,17 @@ itself). Keep new copy in that frame.
 
 ## Decisions
 
-- **Boards are shipped.** Since artifact version 13 the Plan section shows boards as "Boards · new"
-  (green `label go` marker) rather than a "coming next" backlog, and "PM agents" became plain
-  "agents". The board picture is still a CSS drawing (the `board` array in `Landing.vue`), now
-  captioned as the feature; swap it for a screenshot when one exists. The FAQ explains what a board is.
-- **Several Claude subscriptions.** The hero claim, the Spawn ticks, the How it works node, the
+- **A shorter page** (artifact versions 37 and 42). The Developer Cowork section (`#cowork`, four
+  doors) and seven blocks are gone: Boards in Plan, Spawn and Files in Direct, the intro and the
+  diff-comments block in Review, the Governor (with the readiness drawing) in Autopilot, and Models
+  (with the status bar picture) in Extend. Their arrays, click-event values and CSS rules went with
+  them, `.feat.split.rev` included: every split block now has its text on the left. Review starts
+  with Source control, so `.wrap>.feat:first-child` drops that block's top margin. The pictures stay
+  in `public/shots/`, the folder of design screenshots.
+- **Boards** have no block of their own in Plan since version 42 (they had one from version 13). The
+  page shows a board in the hero film and in the Autopilot section, a CSS drawing (`kanban`), and the
+  FAQ explains what a board is.
+- **Several Claude subscriptions.** The How it works node, the
   "You also need Claude Code" note and the FAQ say an agent can run on any of the user's signed-in
   subscriptions (see the accounts service in `apps/desktop/src/main/services/accounts.ts`).
 - **Teams on a server** (artifact version 16). A Teams section (`#team`, in the nav), a Docker
@@ -48,30 +55,28 @@ itself). Keep new copy in that frame.
   The copy command is `docker compose up -d --build` in a clone (no published image), and the copy
   never says oIDE pools or picks plans by itself. The accounts picture is a CSS drawing (`accounts`).
   The guide page `guide/run-on-a-server.md` holds the details.
-- **Files, Source control and Max running.** Direct ends with a "Files · new" article on the image
-  tools and files opened from outside projects ([screen-files](screen-files.md),
-  [file-associations](file-associations.md)), drawn in CSS (`imageTools`). Source control has a tick
-  for rebase or merge on a diverged main; the Spawn tick and the subscriptions FAQ said Max running
-  counts per account (ADR 0024). Since the ADR 0024 amendment (2026-12-10) Max running is one limit for the whole
-  computer: the site's Landing, FAQ, guides and contributing page say so, and the Spawn tick names only the plan.
-- **Claude Code and Antigravity** (artifact version 19, after ADR 0030 and #128). The hero, the
-  fourth claim (`claude` or `agy`), Spawn, How it works ("Your agent CLI", "Anthropic or Google"),
+- **Source control and Max running.** Source control has a tick for rebase or merge on a diverged
+  main. Since the ADR 0024 amendment (2026-12-10) Max running is one limit for the whole computer:
+  the site's FAQ, guides and contributing page say so. The Files block on the image tools and on
+  files opened from outside projects ([screen-files](screen-files.md),
+  [file-associations](file-associations.md)) left the page with version 42.
+- **Claude Code and Antigravity** (artifact version 19, after ADR 0030 and #128). The hero, How it works ("Your agent CLI", "Anthropic or Google"),
   the "You also need Claude Code or Antigravity" note, the compare row ("your own plan"), the FAQ
   (a "Which coding agents does oIDE run?" entry; API key, credentials and "made by" answers) and the
   legal line name both CLIs. Several-subscriptions copy stays Claude-only, since accounts are per
   Claude Code sign-in. The Teams section, its FAQ and compare row keep the site's own wording (each
   teammate's Claude Code account, never "pooled" plans), which differs from the design's.
 - **Autopilot and Codex** (artifact version 29, the 1.0 release). An Autopilot section (`#autopilot`,
-  in the nav, the footer and a fourth Cowork door, `.doors.four`) shows the six-station line with a
+  in the nav and the footer) shows the six-station line with a
   card travelling along the rail (`line`, `.line`; the animation stops under reduced motion), a
   CSS drawing of a board on Autopilot (`kanban`, `.kb-cols`), the verification gate (`gate`) and
-  the readiness panel (`readiness`). Stations 04 (the reviewer agent), 05 and 06 are drawn as
+  three facts on what Autopilot never does by itself. Stations 04 (the reviewer agent), 05 and 06 are drawn as
   optional (dashed), since all three are off by default. The copy follows [autopilot](autopilot.md) and
   [verification](verification.md). Codex joins Claude Code and Antigravity wherever the copy names
   the CLIs (`codex`, "Anthropic, OpenAI or Google", Codex 0.172 or later in "You also need",
   OpenAI in the legal line); presets stay Claude Code only. Two compare rows (three CLIs side by
   side; a board that starts agents and verifies their work) and two Autopilot FAQ entries were added.
-  Boards lost its "new" marker. Since artifact version 36 the Autopilot and Download section labels
+  Since artifact version 36 the Autopilot and Download section labels
   read just "Autopilot" and "Download" (no "1.0"). Extend is now plain and Teams
   `alt`. The Teams compare row keeps the site's "each teammate's Claude plan" wording.
 - **The voice hero** (artifact version 42). The first section is `<section class="hero voice" id="voice">`:
@@ -156,7 +161,7 @@ itself). Keep new copy in that frame.
   | `discord` | `place` (nav, community, footer) | every Discord link |
   | `github` | `place`, `page` (repo, releases, issues, discussions, security, wiki) | every GitHub link |
   | `docs` | `place`, `page` (getting-started, keyboard, extensions, contributing, faq, run-on-a-server) | links into the docs |
-  | `section` | `place` (nav, cowork, plan, footer), `section` (plan, direct, review, autopilot, extend, team, how, compare, download) | in-page anchors |
+  | `section` | `place` (nav, footer), `section` (plan, direct, autopilot, extend, team, how, compare, download) | in-page anchors |
   | `copy-command` | `place` (team, card, download), `command` (docker, checksum), `os` | Copy buttons |
   | `theme-toggle` | `to` (dark, light) | the theme switch |
   | `hero-film` | `action` (pause, play) | the tour film's Pause/Play button (not hover, scrolling or a hidden tab); the name is from when the film was the hero |
