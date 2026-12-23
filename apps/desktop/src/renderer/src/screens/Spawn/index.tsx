@@ -381,9 +381,9 @@ export default function SpawnScreen() {
       showErrors({ form: 'Each scheduled run is one agent in a new worktree from main. Set Work in to a new worktree from main and Parallel attempts to 1.' });
       return;
     }
-    const { provider, projectId, title, autoTitle, goal, context, mode, strategy, customModel, accountId, techniques: tech, extensions: ext } = res.spec;
+    const { provider, projectId, title, autoTitle, goal, context, mode, strategy, customModel, accountId, techniques: tech, extensions: ext, extensionsOnly } = res.spec;
     setErrors({});
-    setScheduleSpec({ ...(provider ? { provider } : {}), projectId, title, ...(autoTitle ? { autoTitle } : {}), goal, context, mode, strategy, ...(customModel ? { customModel } : {}), ...(accountId ? { accountId } : {}), techniques: tech, extensions: ext });
+    setScheduleSpec({ ...(provider ? { provider } : {}), projectId, title, ...(autoTitle ? { autoTitle } : {}), goal, context, mode, strategy, ...(customModel ? { customModel } : {}), ...(accountId ? { accountId } : {}), techniques: tech, extensions: ext, ...(extensionsOnly ? { extensionsOnly } : {}) });
   };
 
   useKeymapScope('spawn', { 'composer.send': () => void submit() }, { modal: true, enabled: visible || pendingLeave !== null });

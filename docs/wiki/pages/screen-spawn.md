@@ -24,7 +24,7 @@ A 720px dialog over the Wall (`overlay: true` in `screens/registry.tsx`). Design
 | Advanced model settings | `strategy` | How agents pick models (one / separate subagent model / routed), a row per slot (model pills, effort), Model versions (Latest alias or a pinned version per family) |
 | Advanced techniques | `techniques[]` (Settings order) | `settings.forProject({projectId})` (global + `.oide/techniques.json` + extensions; `settings.techniques` without a project); default on = `enabledByDefault` (every built-in is off on a new install); placement badge (First message / System prompt) and the text when on |
 | Parallel attempts 1–6 | `attempts`, `attemptGroup` | group id generated when > 1 |
-| Tools from extensions | `extensions[]` | `extensions.installed` with tools; checked as in the last spawn (`settings.spawn.lastExtensions`, saved on spawn), else when on for the project (`extensions.enabledFor`, its `.oide/extensions.json` included); "asks first" / "read only" labels |
+| Tools from extensions | `extensions[]`, `extensionsOnly` | `extensions.installed` with tools; checked as in the last spawn (`settings.spawn.lastExtensions`, saved on spawn), else when on for the project (`extensions.enabledFor`, its `.oide/extensions.json` included); "asks first" / "read only" labels. Every one unticked sends `extensionsOnly: true`: the agent gets no extension. With none offered (no extension has tools, or the list is not known) neither is sent: it gets every extension on for the project |
 
 Spawn: button, or Ctrl/Cmd+Enter anywhere in the dialog (keymap `composer.send`, modal scope).
 `buildSpec()` validates with `AgentSpec.safeParse` plus oIDE rules, then `agents.spawn`; returned

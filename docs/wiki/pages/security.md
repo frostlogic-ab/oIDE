@@ -515,7 +515,9 @@ the user's plan without a click, so:
   prompt or question.
 - **Extensions can be limited per project** (`agents.autopilot.extensions`,
   [the extensions a start may use](autopilot.md#the-extensions-a-start-may-use)): a listed project's builders get only
-  those extensions' tools (`[]`: none), passed as `AgentSpec.extensionsOnly`, which only an Autopilot start may carry.
+  those extensions' tools (`[]`: none), passed as `AgentSpec.extensionsOnly`. Only Autopilot, the
+  window's Spawn (every extension unticked) and a schedule saved from it may carry that field; it is refused for
+  agents started by agents, reviewers and every other agent oIDE starts.
   It only narrows, and an extension added later stays out until ticked. Local settings only: `.oide/` and boards
   cannot set it (`test/security/autopilot.test.ts`). Not covered: custom MCP servers. Without a list, the builders get every
   extension on for the project.
