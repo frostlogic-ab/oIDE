@@ -3,7 +3,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { ProjectInfo, StatusUpdate } from '@oide/extension-api';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { CANCEL_SIGN_IN, cloudEnv, cloudOf, CONNECT, connectArgs, explain, GCLOUD_URL, GET_GCLOUD, GUIDE, GUIDE_URL, PUBLISH, publishQuestion, sharedIds, SIGN_IN, targetFrom } from '../dist/cloud.js';
+import { CANCEL_SIGN_IN, cloudEnv, cloudOf, CONNECT, connectArgs, explain, GCLOUD_URL, GET_GCLOUD, GUIDE, GUIDE_URL, isOffline, needsSignIn, PUBLISH, publishQuestion, sharedIds, SIGN_IN, targetFrom } from '../dist/cloud.js';
 import { CHECK, REMOVE, USE } from '../dist/omni.js';
 import { INDEX, repoIdFor, SYNC } from '../dist/projects.js';
 import { errorText, programCommand, redact } from '../dist/spannercg.js';
@@ -204,6 +204,34 @@ describe('Cloud Spanner: connecting', () => {
     await text(next, CONNECTED);
   });
 
+  it('applies corrected settings when the saved connection has a problem', { timeout: TIMEOUT }, async () => {
+    const pc = connected([], { instances: ['acme-prod/new-graph'] });
+    const o = pc.oide();
+    await text(o, 'There is no Cloud Spanner instance team-graph');
+    expect(commands(o.status())).toEqual([CHECK, GUIDE, CONNECT]);
+    o.settings.set('spannercg.cloudInstance', 'new-graph');
+    await o.press(CONNECT);
+    await text(o, CONNECTED);
+    expect(pc.connection()).toMatchObject({ instance: 'new-graph' });
+    // The same with a sign-in in between: it goes on to the new instance, and asks about the change once.
+    pc.changeGoogle({ signedIn: false, instances: ['acme-prod/third-graph'] });
+    await o.press(CHECK);
+    await text(o, /^Sign in to Google Cloud/);
+    expect(commands(o.status())).toEqual([SIGN_IN, CHECK, CONNECT]);
+    o.settings.set('spannercg.cloudInstance', 'third-graph');
+    await o.press(CONNECT);
+    await text(o, CONNECTED);
+    expect(pc.connection()).toMatchObject({ instance: 'third-graph' });
+    expect(o.questions.filter((q) => q.title === 'Connect to Cloud Spanner')).toHaveLength(2);
+  });
+
+  it('does not take a network that cannot reach the sign-in server for an expired sign-in', () => {
+    const wrapped = (why: string) => `2 UNKNOWN: Getting metadata from plugin failed with error: ${why}`;
+    const offline = wrapped('request to [hidden] failed, reason: getaddrinfo ENOTFOUND oauth2.googleapis.com');
+    expect([explain(offline, TARGET)?.kind, needsSignIn(offline), isOffline(offline)]).toEqual(['connection', false, true]);
+    for (const why of [wrapped('invalid_grant'), wrapped('invalid_rapt, request timed out'), wrapped('')]) expect([explain(why, TARGET)?.kind, needsSignIn(why), isOffline(why)]).toEqual(['sign-in', true, false]);
+  });
+
   it('tells a missing registry database and an API that is off from a missing instance', () => {
     expect(explain('5 NOT_FOUND: Database not found: projects/p/instances/i/databases/codegraph-registry', TARGET)?.kind).toBe('registry');
     expect(explain('7 PERMISSION_DENIED: Cloud Spanner API has not been used in project 1 before or it is disabled.', TARGET)?.kind).toBe('api');
@@ -299,7 +327,7 @@ describe('Cloud Spanner: read or publish', () => {
     const [bound, cloned] = pc.projects as [ProjectInfo, ProjectInfo];
     writeFileSync(path.join(bound.path, 'spannercg.json'), '{"repoId":"acme/bound"}');
     // Only the git remote says which repo it is.
-    pc.s.program('git', '@if "%1"=="config" echo git@github.com:acme/cloned.git', '[ "$1" = config ] && echo git@github.com:acme/cloned.git; exit 0');
+    pc.origin('git@github.com:acme/cloned.git');
     const o = pc.oide(() => true);
     await vi.waitFor(() => expect([o.projectState.get(bound.id), o.projectState.get(cloned.id)]).toEqual(['shared', 'shared']), soon);
     expect(o.of(bound)).toMatchObject({ state: 'ok', text: 'Shared: agents read it from Cloud Spanner', detail: expect.not.stringContaining('list_repos') });
@@ -445,6 +473,88 @@ describe('Cloud Spanner: read or publish', () => {
     expect(cloudWork(pc)).toHaveLength(1);
     await next.press(PUBLISH, p);
     await vi.waitFor(() => expect(published(pc)).toHaveLength(1), soon);
+  });
+
+  /** One computer of a team that has the same repo, so its oIDE and a teammate's give it the same id. */
+  function teammates(google: Partial<Google> = {}) {
+    const pc = connected(['billing'], google);
+    pc.origin('git@github.com:acme/billing.git');
+    const id = sharedIds('git@github.com:acme/billing.git', '')!.ours;
+    return { pc, p: pc.projects[0]!, id, teammatePublishes: () => pc.changeGoogle({ role: 'publish', databases: { [ADDRESS]: [id] } }) };
+  }
+  /** It reads the teammate's graph, and nothing of what follows touches that. */
+  async function onlyReads(pc: CloudComputer, o: Oide, p: ProjectInfo) {
+    await vi.waitFor(() => expect([o.projectState.get(p.id), o.of(p)?.text]).toEqual(['shared', 'Shared: agents read it from Cloud Spanner']), soon);
+    expect(existsSync(path.join(p.path, '.spannercg'))).toBe(false);
+    const before = cloudWork(pc);
+    o.filesChanged({ projectId: p.id, paths: ['a.ts'] });
+    await o.press(SYNC, p);
+    expect((await o.press(PUBLISH, p))?.message).toMatch(/Your team published it already/);
+    const next = pc.oide();
+    await vi.waitFor(() => expect(next.projectState.get(p.id)).toBe('shared'), soon);
+    await quiet();
+    expect(cloudWork(pc)).toEqual(before);
+  }
+
+  it.each(['Retry', 'a restart'])('a publish that was refused does not make a graph that a teammate publishes later its own: %s', { timeout: TIMEOUT }, async (how) => {
+    const { pc, p, id, teammatePublishes } = teammates({ role: 'read' });
+    const o = pc.oide();
+    await vi.waitFor(() => expect(commands(o.of(p))).toContain(PUBLISH), soon);
+    await o.press(PUBLISH, p);
+    await vi.waitFor(() => expect(o.of(p)?.text).toMatch(/no permission to publish/), soon);
+    expect(cloudWork(pc)).toMatchObject([{ args: 'index', repoId: id }]);
+    teammatePublishes();
+    const now = how === 'Retry' ? o : pc.oide();
+    if (how === 'Retry') await o.press(INDEX, p);
+    await onlyReads(pc, now, p);
+    expect(cloudWork(pc)).toHaveLength(1);
+  });
+
+  it('nor does one that was cancelled', { timeout: TIMEOUT }, async () => {
+    const { pc, p, teammatePublishes } = teammates();
+    const o = pc.oide();
+    await vi.waitFor(() => expect(commands(o.of(p))).toContain(PUBLISH), soon);
+    pc.jobsDo('hold', true);
+    await o.press(PUBLISH, p);
+    await vi.waitFor(() => expect(cloudWork(pc)).toHaveLength(1), soon);
+    await o.press('spannercg.cancelIndex', p);
+    await vi.waitFor(() => expect(o.projectState.get(p.id)).toBe('failed'), soon);
+    pc.jobsDo('hold', false);
+    teammatePublishes();
+    await o.press(CHECK);
+    await onlyReads(pc, o, p);
+  });
+
+  it('nor one during which the teammate was faster', { timeout: TIMEOUT }, async () => {
+    const { pc, p, teammatePublishes } = teammates();
+    const o = pc.oide();
+    await vi.waitFor(() => expect(commands(o.of(p))).toContain(PUBLISH), soon);
+    pc.jobsDo('hold', true);
+    await o.press(PUBLISH, p);
+    await vi.waitFor(() => expect(cloudWork(pc)).toHaveLength(1), soon);
+    teammatePublishes();
+    pc.jobsDo('hold', false);
+    await onlyReads(pc, o, p);
+  });
+
+  it('nor one that was published from here, deleted, and then published by a teammate', { timeout: TIMEOUT }, async () => {
+    const { pc, p, id, teammatePublishes } = teammates();
+    const o = pc.oide();
+    await vi.waitFor(() => expect(commands(o.of(p))).toContain(PUBLISH), soon);
+    await o.press(PUBLISH, p);
+    await vi.waitFor(() => expect(o.of(p)?.detail).toContain('In the database as'), soon);
+    pc.changeGoogle({ databases: {} });
+    await o.press(CHECK);
+    await vi.waitFor(() => expect(o.of(p)?.detail).toContain('Someone deleted it there'), soon);
+    const before = cloudWork(pc).length;
+    teammatePublishes();
+    await o.press(CHECK);
+    await vi.waitFor(() => expect(o.of(p)?.detail).toContain('oIDE publishes nothing to it'), soon);
+    // Its own finished index stays, and is synced on this computer alone.
+    await o.press(SYNC, p);
+    await vi.waitFor(() => expect(pc.work().at(-1)).toMatchObject({ args: 'sync', into: '' }), soon);
+    await quiet();
+    expect([cloudWork(pc).length, published(pc)]).toEqual([before, [id]]);
   });
 
   it('Remove ends publishing, leaves the graph to the team, and Publish asks again', { timeout: TIMEOUT }, async () => {

@@ -52,6 +52,31 @@ describe.concurrent('local Spanner Omni: what projects are indexed into', () => 
     await vi.waitFor(() => expect(c.seen.at(-1)).toEqual({ kind: 'shared', cloud: { instance: 'team', registryDatabase: 'codegraph-registry' } }), { timeout: 10_000 });
   }));
 
+  it("still notices that after a Connect to Cloud Spanner that failed", { timeout: TIMEOUT }, on({}, async (pc) => {
+    const server = net.createServer((s) => s.end());
+    await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+    const { port } = server.address() as net.AddressInfo;
+    const endpoint = `127.0.0.1:${port}`;
+    await new Promise((r) => server.close(r));
+    pc.connect({ backend: 'omni', endpoint });
+    const c = await pc.start(undefined, { lookAgainMs: 1000 });
+    expect(c.status()?.text).toBe("spannercg's database cannot be reached");
+    c.settings.set('spannercg.cloudProject', 'acme-prod');
+    c.settings.set('spannercg.cloudInstance', 'team-graph');
+    // There is no gcloud here.
+    await c.omni.connectCloud();
+    await vi.waitFor(() => expect(c.status()?.text).toMatch(/needs the Google Cloud CLI/), { timeout: 10_000 });
+    expect(c.status()?.actions?.map((a) => a.command)).toContain(CHECK);
+    pc.change((w) => w.reachable.push(endpoint));
+    const back = net.createServer((s) => s.end());
+    await new Promise<void>((r) => back.listen(port, '127.0.0.1', r));
+    try {
+      await vi.waitFor(() => expect(c.status()?.text).toBe('spannercg is connected to a database'), { timeout: 20_000 });
+    } finally {
+      back.close();
+    }
+  }));
+
   it("notices by itself when the person's own database, which was down at the start, is there", { timeout: TIMEOUT }, on({}, async (pc) => {
     const server = net.createServer((s) => s.destroy());
     const listen = (port: number) => new Promise<void>((r) => server.listen(port, '127.0.0.1', r));

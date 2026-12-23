@@ -256,5 +256,6 @@ Section 2 said that oIDE never runs `connect`, and the second amendment that not
 - **The id on a shared instance comes from the git remote**, not from oIDE's project id, so a second computer recognises it. Section 4 rejects
   the origin as an id because two clones on one computer would share one; here the second one reads, which is wanted.
 - **Never `--store-source`:** `SPANNERCG_STORE_SOURCE=0` on every run there, because a repo's `spannercg.json` can turn it on.
-- **Never `drop-repo` there.** A graph under an id that oIDE began to publish counts as published, and `sync` brings it up to date.
+- **Never `drop-repo` there.** A graph under an id that oIDE began to publish counts as published, and `sync` brings it up to date. That claim ends
+  once the list of repos lacks the id, because a teammate's oIDE uses the same one.
 - **Still unverified:** a real instance. Everything after the credentials check comes from upstream's code at 0.1.19 and from stand-ins.

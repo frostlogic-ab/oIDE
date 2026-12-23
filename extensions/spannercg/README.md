@@ -111,7 +111,8 @@ Each project is then in one of two uses:
   project there as it does with a local database. The yes is for this project and this instance; it is kept in
   `published.json` in the extension's data folder. **Remove spannercg index…** and cancelling the first publish end it.
 
-The name is `<repo>-<10 characters>`, made from the git remote, so a teammate's oIDE recognises it and only reads. A repo
+The name is `<repo>-<10 characters>`, made from the git remote, so a teammate's oIDE recognises it and only reads. When a publish
+fails or is cancelled and a teammate publishes the project first, it is theirs: the yes ends, and this computer reads it too. A repo
 without a remote gets a name of its own on each computer. oIDE deletes nothing in Cloud Spanner; use `spannercg drop-repo`.
 
 **Changing between local and Cloud** asks first, and says what is used now and then. The old database is kept; oIDE stops its own
@@ -125,7 +126,7 @@ it runs. The connection is one per computer, so your terminal uses it too.
 | … needs the Google Cloud CLI (gcloud) | **Get the Google Cloud CLI**, then Try again |
 | Your Google account has no permission to read | Ask for `roles/spanner.databaseReader` on the instance |
 | … no permission to publish | Ask for `roles/spanner.databaseUser`; a project's first publish makes a database, which needs `roles/spanner.databaseAdmin` |
-| There is no Cloud Spanner instance … | Check the two settings, or **How to set up an instance** |
+| There is no Cloud Spanner instance … | Correct the two settings and choose **Connect to another instance** (**Try again** after a failed Connect), or **How to set up an instance** |
 | spannercg is not set up on Cloud Spanner instance … | The instance has no registry database: the platform team runs `spannercg setup` |
 | Google Cloud cannot be reached | Check the connection, VPN or proxy |
 

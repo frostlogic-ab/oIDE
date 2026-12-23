@@ -566,7 +566,8 @@ export function createOmni(ctx, opts = {}) {
       const other = { command: CONNECT, title: 'Connect to another instance' };
       if (c.problem) {
         const p = problemOf(c.problem, c.cloud, CHECK_ACTION);
-        return show({ state: p.state, text: p.message, detail: `${c.where}\n${p.detail}`, actions: [...p.actions, USE_ACTION, ...remove] });
+        // The detail may say to correct the settings; this is what applies them.
+        return show({ state: p.state, text: p.message, detail: `${c.where}\n${p.detail}`, actions: [...p.actions, other, USE_ACTION, ...remove] });
       }
       return connected({
         state: 'ok',
@@ -788,7 +789,8 @@ export function createOmni(ctx, opts = {}) {
   async function signIn() {
     if (!(await cloud.signIn())) return check();
     const conn = await connection();
-    if (conn.kind === 'other' && conn.cloud) return check();
+    // `agreed`: it was missing for a change to another instance, which is not done yet.
+    if (conn.kind === 'other' && conn.cloud && !agreed) return check();
     const to = await cloud.target();
     return 'target' in to ? connectCloud(to.target) : check();
   }
@@ -834,14 +836,18 @@ export function createOmni(ctx, opts = {}) {
     if (stopping.signal.aborted) return;
     if (err instanceof CloudProblem) {
       ctx.log.warn(`Cloud Spanner: ${err.message}. ${err.detail}`);
-      const now = cloudOf(await readConfig().catch(() => undefined));
+      const config = await readConfig().catch(() => undefined);
+      const now = cloudOf(config);
       // Else what there was before still holds.
       if (now) {
         database = { kind: 'shared', cloud: now };
         await stopUnused();
       }
+      // The person's own Spanner Omni was down before this: go on waiting for it.
+      const theirs = localDatabase(config);
+      if (!database && theirs && !((await readState()).endpoints ?? []).includes(theirs.endpoint)) lookAgain(theirs.endpoint);
       const same = !now && database?.kind === 'local' ? `spannercg still uses the database on this computer (${database.endpoint}).` : '';
-      return show({ state: err.state, text: err.message, detail: [err.detail, same].filter(Boolean).join('\n'), actions: [...err.actions, ...(database && database.kind !== 'none' && !err.actions.some((a) => a.command === CHECK) ? [CHECK_ACTION] : [])] });
+      return show({ state: err.state, text: err.message, detail: [err.detail, same].filter(Boolean).join('\n'), actions: [...err.actions, ...(err.actions.some((a) => a.command === CHECK) ? [] : [CHECK_ACTION])] });
     }
     const p = err instanceof Problem ? err : new Problem('error', 'Local Spanner Omni could not be checked', redact(/** @type {Error} */ (err).message), RETRY);
     ctx.log.warn(`local Spanner Omni: ${p.message}. ${p.detail}`);
@@ -933,7 +939,10 @@ export function createOmni(ctx, opts = {}) {
     signIn: () => click(signIn),
     cancelSignIn: () => cloud.cancelSignIn(),
     use: () => click(use),
-    check: () => click(check),
+    check: () => {
+      if (!busy) agreed = '';
+      return click(check);
+    },
     remove: () => click(remove),
     /** The extension stops: tell Docker to stop the container, and do not wait the minutes that may take. */
     dispose() {

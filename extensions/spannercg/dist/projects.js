@@ -5,7 +5,7 @@
 import { statSync } from 'node:fs';
 import { appendFile, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { cloudAddress, cloudEnv, cloudName, createConsents, explain, idFrom, needsSignIn, NO_CONNECTION, PUBLISH, sharedIds, SIGN_IN } from './cloud.js';
+import { cloudAddress, cloudEnv, cloudName, createConsents, explain, idFrom, isOffline, needsSignIn, PUBLISH, sharedIds, SIGN_IN } from './cloud.js';
 import { createRunner } from './run.js';
 import { createSchedule, LOCAL_ONLY, matters } from './sync.js';
 import { committedRepoId, errorText, existingSetup, findOnPath, hasLocalIndex, indexSize, stopDaemon } from './spannercg.js';
@@ -258,6 +258,37 @@ export function createProjects(ctx, opts = {}) {
     if (db?.kind !== 'shared' || !db.cloud || !project.trusted || (await committedRepoId(project.path)) || (await destination(project))) return false;
     // After a removal its graph is still there, and still oIDE's to update.
     return (await consents.of(project.id, db.cloud))?.begun === true || !(await publishedByOthers(project));
+  }
+
+  /**
+   * Whether the graph that a project was to be published as is a teammate's, going by a list that was read just now. Then this
+   * project only reads it: the yes goes, and so does an index that oIDE did not finish on the way.
+   * @param {ProjectInfo} project @param {CloudTarget} target @param {Set<string>} now
+   * @param {boolean} [nothingSent] oIDE's last run ended before it could have made the graph
+   */
+  async function isTheirs(project, target, now, nothingSent = false) {
+    const consent = await consents.of(project.id, target);
+    if (!consent) return false;
+    const there = now.has(consent.repoId);
+    if (there && consent.begun && !nothingSent) return false;
+    if (!there) {
+      // Nothing arrived, or someone deleted it: a graph that appears under this id later is not oIDE's.
+      if (consent.begun) await consents.set(project.id, target, { ...consent, begun: false });
+      return false;
+    }
+    await consents.set(project.id, target, undefined);
+    wanted.delete(project.id);
+    failed.delete(project.id);
+    const entry = (await remembered())[project.path];
+    if (entry && !entry.at && !entry.removed) {
+      try {
+        await rm(path.join(project.path, '.spannercg'), { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+        await remember(project, undefined);
+      } catch (err) {
+        ctx.log.warn('an unfinished index could not be removed:', /** @type {Error} */ (err).message);
+      }
+    }
+    return true;
   }
 
   // ---- what is shown
@@ -732,6 +763,8 @@ export function createProjects(ctx, opts = {}) {
     const publishOnly = repoId !== undefined && hadLocal && (!before || before.at !== undefined);
     /** The local index is whole; what can still go wrong is the publishing. */
     let finished = false;
+    /** The graph was in Cloud Spanner before this run, and it is oIDE's. */
+    let wasThere = false;
     const synced = schedule.of(project.id).into;
     /** @type {ReturnType<typeof schedule.begin> | undefined} */
     let sync;
@@ -747,12 +780,8 @@ export function createProjects(ctx, opts = {}) {
         const now = await readPublished(use);
         if (!now) throw new Error(lastRead || 'Cloud Spanner could not be read.');
         if (setup === use) published = now;
-        if (now.has(repoId) && !to.cloud.consent.begun) {
-          // A teammate was faster: it is theirs, and this project reads it.
-          await consents.set(project.id, to.cloud.target, undefined);
-          wanted.delete(project.id);
-          return;
-        }
+        if (await isTheirs(project, to.cloud.target, now)) return;
+        wasThere = now.has(repoId);
       }
       if (!statSync(project.path, { throwIfNoEntry: false })?.isDirectory()) throw new Error(`The project's folder is not there: ${project.path}`);
       await show(project, { state: 'working', text: to?.cloud ? 'Indexing and publishing…' : 'Indexing…', detail: 'This can take a few minutes for a large project. Agents can work meanwhile.', actions: [CANCEL_ACTION] });
@@ -766,6 +795,12 @@ export function createProjects(ctx, opts = {}) {
       await hideFromGit(project.path).catch((err) => ctx.log.debug('.spannercg/ is not in .git/info/exclude:', err));
       if (to?.cloud && !signal.aborted) await consents.set(project.id, to.cloud.target, { ...to.cloud.consent, begun: true });
       const there = await runIndex(project, use, { args: publishOnly ? PUBLISH_ARGS : INDEX_ARGS, repoId, own: !bound }, signal);
+      if (there && !wasThere && to?.cloud && repoId) {
+        // It appeared since the look just before: a teammate was faster.
+        published = new Set([...(published ?? []), repoId]);
+        await isTheirs(project, to.cloud.target, published, true);
+        return;
+      }
       // spannercg refused before it made anything, so the index on this computer is still to come. A sync then sends what changed.
       if (there && !publishOnly && !signal.aborted) await runIndex(project, use, { args: INDEX_ARGS, repoId: undefined, own: false }, signal);
       // Exit code 0 means little (ADR 0065, section 5).
@@ -790,6 +825,7 @@ export function createProjects(ctx, opts = {}) {
       }
       if (signal.aborted) {
         if (disposed) return;
+        if (to?.cloud && !finished) await afterCutShort(project, use, to.cloud.target);
         // Not left for agents to read; one that was there before is spannercg's to repair.
         if (!hadLocal && !finished) await rm(path.join(project.path, '.spannercg'), { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
         return;
@@ -799,14 +835,30 @@ export function createProjects(ctx, opts = {}) {
     } catch (err) {
       if (disposed || signal.aborted) return;
       const why = /** @type {Error} */ (err).message;
-      failed.add(project.id);
       ctx.log.warn(`indexing a project failed: ${why}`);
       const p = to?.cloud && explain(why, to.cloud.target, 'publish');
+      if (to?.cloud && (await afterCutShort(project, use, to.cloud.target, !wasThere && p !== undefined && ['permission', 'api', 'instance', 'registry'].includes(p.kind)))) return;
+      failed.add(project.id);
       await show(project, { state: 'error', text: p ? p.text : to?.cloud ? 'Publishing to Cloud Spanner failed' : 'Indexing failed', detail: p ? `${p.detail}\n${why}` : why, actions: [...signInFor(why), index('Retry')] });
     } finally {
       // Once this job has left the queue.
       if (!disposed) setImmediate(() => void refresh());
     }
+  }
+
+  /**
+   * A publish ended early: see whether anything of it arrived. An unread list changes nothing; the next one that is read does.
+   * @param {ProjectInfo} project @param {Setup} use @param {CloudTarget} target @param {boolean} [nothingSent]
+   * @returns {Promise<boolean>} a teammate published it meanwhile, so this project reads it
+   */
+  async function afterCutShort(project, use, target, nothingSent = false) {
+    const now = await readPublished(use);
+    if (!now) {
+      if (nothingSent) await consents.set(project.id, target, { .../** @type {Consent} */ (await consents.of(project.id, target)), begun: false });
+      return false;
+    }
+    if (setup === use) published = now;
+    return isTheirs(project, target, now, nothingSent);
   }
 
   /** The CLI, with a database if there is one that runs. @returns {Setup | undefined} */
@@ -982,10 +1034,12 @@ export function createProjects(ctx, opts = {}) {
         // Read anew for Cloud Spanner: `sync` stops with an error when it cannot be reached, and may not get to the local index then.
         const now = (setup === use && !to.cloud ? published : undefined) ?? (await readPublished(use));
         if (setup === use && (now || !to.cloud)) published = now;
+        // Deleted there and published by a teammate since: then only the local index is synced.
+        if (now && to.cloud && (await isTheirs(project, to.cloud.target, now))) return run.undo();
         unread = !now;
         // Only what the database has already: a sync by itself never publishes a new project.
         known = now?.has(to.repoId) === true;
-        if (unread && to.cloud && !NO_CONNECTION.test(lastRead)) problem = lastRead;
+        if (unread && to.cloud && !isOffline(lastRead)) problem = lastRead;
       }
       // An empty id keeps it on this computer, see runIndex.
       const r = await runner.run(use.program, SYNC_ARGS, { cwd: project.path, timeout: SYNC_TIMEOUT_MS, signal, env: { ...(to && known ? targetEnv(to.db) : {}), SPANNERCG_REGISTRY_REPO_ID: to && known ? to.repoId : '' } });
@@ -994,7 +1048,7 @@ export function createProjects(ctx, opts = {}) {
       const said = `${r.stdout}\n${r.stderr}`;
       // Exit code 0 also when the database did not get it (ADR 0065, section 5).
       const refused = known && /^.*Could not update the remote.*$/m.exec(said)?.[0];
-      if (refused && !(to?.cloud ? NO_CONNECTION : /ECONNREFUSED|Could not connect|unreachable/i).test(refused)) problem = errorText(refused, '', '');
+      if (refused && !(to?.cloud ? isOffline(refused) : /ECONNREFUSED|Could not connect|unreachable/i.test(refused))) problem = errorText(refused, '', '');
       if (problem) {
         const p = to?.cloud && explain(problem, to.cloud.target, 'publish');
         throw new Error(p ? `${p.text}. ${p.detail}\n${problem}` : problem);
@@ -1111,6 +1165,9 @@ export function createProjects(ctx, opts = {}) {
       published = undefined;
       ids.clear();
       const now = await readPublished(next);
+      if (setup !== next) return;
+      const { database } = next;
+      if (now && database.kind === 'shared' && database.cloud) for (const p of await current()) if (p.trusted && !queue.has(p.id)) await isTheirs(p, database.cloud, now);
       if (setup !== next) return;
       published = now;
       return refresh();

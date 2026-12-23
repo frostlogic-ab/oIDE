@@ -322,6 +322,9 @@ What a person sees and which role each error needs: `extensions/spannercg/README
   Every other run gets an empty `SPANNERCG_REGISTRY_REPO_ID`. `cloudEnv` ties the run to the instance and sets `SPANNERCG_STORE_SOURCE=0`.
 - **Read:** `publishedByOthers` looks for the ids of `sharedIds` (the git remote without user name, scheme and port, and the folder inside the repo) in
   `repos --json`, which gives only names. Those ids are the same on every computer, so two people do not publish one repo twice.
+- **Whose graph:** because a teammate's oIDE gives the same id, `begun` in the yes says that a graph under it is oIDE's. It is set right before
+  `index` and cleared as soon as a newly read list lacks the id: after a run that failed or was cancelled, at a start, and before a sync. A graph that
+  appears without it is a teammate's (`isTheirs` in `projects.js`): the yes and an unfinished `.spannercg/` go, and the project is `shared`.
 - **Nothing is deleted there.** `index` refuses a graph that exists; under an id that oIDE began to publish (`begun`) that counts as done, and a sync
   brings it up to date. A graph that someone deleted is `elsewhere`, not published again by itself. Removing the index withdraws the yes.
 - **Each cloud sync reads `repos` first**, because a real `sync` ends with an error, not a warning, when it finds no sign-in. Then only the local index is synced.

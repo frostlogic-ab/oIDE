@@ -164,6 +164,11 @@ export class CloudComputer extends Computer {
     writeFileSync(path.join(this.s.dir, 'google.json'), JSON.stringify({ ...this.google(), ...change }));
   }
 
+  /** Every project is a clone of this repo. */
+  origin(url: string): void {
+    this.s.program('git', `@if "%1"=="config" echo ${url}`, `[ "$1" = config ] && echo ${url}; exit 0`);
+  }
+
   /** What `gcloud` was started with. */
   gcloudRuns(): string[] {
     const log = path.join(this.s.dir, 'gcloud.log');

@@ -47,7 +47,8 @@ const RULES = Object.freeze({
  * @typedef {{ instance: string, project?: string, registryDatabase: string }} CloudTarget Without `project` the Google libraries choose
  *   one; only a connection made in a terminal can lack it.
  * @typedef {{ repoId: string, at: string, begun?: boolean, done?: string, withdrawn?: boolean }} Consent The person's yes to publishing one
- *   project to one Cloud Spanner. `begun`: oIDE started to publish under this id, so a graph with it is oIDE's. `done`: when it was
+ *   project to one Cloud Spanner. `begun`: oIDE started to publish under this id when there was no graph with it, so one that is there is oIDE's. A
+ *   teammate's oIDE has the same id, so this goes again as soon as `repos` shows that nothing arrived (`isTheirs` in projects.js). `done`: when it was
  *   confirmed there. `withdrawn`: the person removed the index, so nothing more goes there.
  */
 
@@ -103,15 +104,20 @@ export function cloudEnv(t) {
 
 // ---- what went wrong
 
-const NO_SIGN_IN = /UNAUTHENTICATED|No active Google Cloud credentials|No Google Cloud credentials|load the default credentials|credentials are missing or expired|sign-in has expired|invalid_grant|invalid_rapt|\breauth\b|Getting metadata from plugin failed/i;
+const NO_SIGN_IN = /UNAUTHENTICATED|No active Google Cloud credentials|No Google Cloud credentials|load the default credentials|credentials are missing or expired|sign-in has expired|invalid_grant|invalid_rapt|\breauth\b/i;
+/** Around whatever went wrong while the Google libraries got a token: an expired sign-in, but also a network that does not reach Google's sign-in server. */
+const NO_TOKEN = /Getting metadata from plugin failed/i;
 const API_OFF = /SERVICE_DISABLED|API has not been used|is disabled\. Enable it/i;
 const NO_PERMISSION = /PERMISSION_DENIED|Your account can.t read|This account cannot access|missing IAM permission/i;
-export const NO_CONNECTION = /ECONNREFUSED|ECONNRESET|ENOTFOUND|ETIMEDOUT|EAI_AGAIN|EHOSTUNREACH|ENETUNREACH|\bUNAVAILABLE\b|DEADLINE_EXCEEDED|timed out|took too long|Could not (?:reach|connect)|unreachable\b(?! right now)/i;
+const NO_CONNECTION = /ECONNREFUSED|ECONNRESET|ENOTFOUND|ETIMEDOUT|EAI_AGAIN|EHOSTUNREACH|ENETUNREACH|\bUNAVAILABLE\b|DEADLINE_EXCEEDED|timed out|took too long|Could not (?:reach|connect)|unreachable\b(?! right now)/i;
 const NO_REGISTRY = /Database not found|No registry database|database '[^']*' does not exist/i;
 const NOT_FOUND = /\bNOT_FOUND\b|Instance not found|instance "[^"]*" was not found/i;
 
 /** @param {string} text */
-export const needsSignIn = (text) => NO_SIGN_IN.test(text);
+export const needsSignIn = (text) => NO_SIGN_IN.test(text) || (NO_TOKEN.test(text) && !NO_CONNECTION.test(text));
+
+/** Whether waiting for the network helps. @param {string} text */
+export const isOffline = (text) => NO_CONNECTION.test(text) && !needsSignIn(text);
 
 /**
  * What an error of spannercg on Cloud Spanner means, in words, with what to do about it. Undefined: not a known one.
