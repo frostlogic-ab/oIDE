@@ -351,6 +351,8 @@ export class VoiceInController {
     if (this.mic && !this.micIsFallback && this.micFor.includes(this.choice().id)) return;
     this.micOpening ??= this.openMic();
     await this.micOpening;
+    // The stand-in it meant to keep was closed meanwhile (let go, then pressed again at once).
+    if (!this.mic && this.session) await this.ensureMic();
   }
 
   /** Ask for the microphone once, for at most `MIC_OPEN_MS`: `getUserMedia` may never answer. */

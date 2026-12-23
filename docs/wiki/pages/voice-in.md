@@ -14,6 +14,7 @@ Related: [orchestrator](orchestrator.md), [telemetry](telemetry.md#voice-eventsv
 | Piece | Where | What it does |
 | --- | --- | --- |
 | Microphone | `renderer/src/lib/voice/microphone.ts` | `openMicrophone({ deviceId? })`: `getUserMedia` (audio only), an `AudioContext` at 16 kHz and a `ScriptProcessorNode`; **one stream out** of 16 kHz mono chunks (`onAudio`), a `level`, `onEnded` (the device went away), `close()` that stops every track; a suspended `AudioContext` is resumed. The cloud realtime card sends the same stream to its provider. |
+| Which microphone | `renderer/src/lib/voice/chooseMicrophone.ts` | `chooseMicrophone` (pure) picks the device from the saved id and name; `openChosenMicrophone` opens it, or a connected one once ([below](#which-microphone)). Settings uses the same function. |
 | Controller | `renderer/src/lib/voice/voiceIn.ts` | `VoiceInController`: push-to-talk keys, the global shortcut's `toggle`, Esc, the wake word's session, the model prompt; `useVoiceIn` is the view state (state, partial, level, model). `voiceIn.push(down)` for keys, `voiceIn.hold(down)` for the orchestrator button. |
 | Pill | `renderer/src/components/orchestrator/VoicePill.tsx` | The line at the bottom of the window: what was heard so far, the model download offer and its progress, "Listening for “Hey oIDE”" while the wake word keeps the microphone open. It also drives the top bar button's listening look and level ring (`useOrchestrator.setVoice`). |
 | Voice service | `main/voice/voice-in.ts` | `VoiceInService`: sessions, the voice activity detector, partials, the final decode, `startOnPartial`, the wake word match; sends each utterance **once**. |
@@ -55,6 +56,52 @@ as before. A cloud voice reports no `transcribing`, so there a press during the 
 
 Esc drops what a push or toggle heard (`voice.close { cancel: true }`). An utterance is at most 28 s (Whisper hears
 30 s). Whisper's noise tags (`[BLANK_AUDIO]`, `(music)`) are removed; an empty result sends nothing.
+
+### Which microphone
+
+Settings › Orchestrator › Microphone saves the device's id and its name (`microphoneId`, `microphoneLabel`, set and
+cleared together); neither saved = the system default. Every opening (a press, the wake word, a reopen after a
+disconnect) goes through `openChoice` in `voiceIn.ts`, inside the 8 s limit below, and picks in this order:
+
+1. the device with the saved id (a name that is missing or differs is saved);
+2. the **one** connected device with the saved name: used with no message, and its new id is saved. Two with that name
+   are not guessed between;
+3. the system default, else another connected device: the stand-in.
+
+- An empty list, or one with hidden ids or names, says nothing about what is connected: the default is opened first, the
+  devices are listed again, and it switches when the chosen one is there. A listed device that is gone when it opens
+  (`OverconstrainedError`, `NotFoundError`) gets the stand-in once; any other failure is shown.
+- The stand-in never changes the saved choice. The pill names both, above "Listening…": "USB microphone isn't connected.
+  Listening with Headset instead." ("Your chosen microphone" with no name saved), for 10 s, once per disappearance
+  (`micNotice`, `noticedFor`). Each press looks again, also while the wake word keeps the stand-in open, and switches
+  when the chosen one is back.
+- Picking another one in Settings while the microphone is open (the wake word) swaps the stream inside the session
+  (`syncMicrophone`); the old one closes once the new one is open.
+- With no microphone the pill says "No microphone was found." `micError` reads the error's `name` too and never
+  returns an empty line: Chromium's `OverconstrainedError` has an empty message, which used to show nothing.
+- Names stay in the settings on this computer: never logged, never in telemetry (only the setting's key is).
+
+**Why a saved id stopped matching** (reported on 1.11.0, Windows: after each restart the chosen microphone was "not
+connected"). Measured on 2026-12-23 with the built app (Electron 45, Windows 11, unpackaged) on throwaway user data,
+comparing the audio inputs of `enumerateDevices` between runs, with two real microphones and with Chromium's fake ones:
+
+| Compared | Result |
+| --- | --- |
+| Before and after `getUserMedia` in one run | The same ids, and names shown, before any microphone was opened. |
+| The permission checks that listing causes | Two `media` checks, `mediaType` `audio` (allowed) and `video` (refused); none without a `mediaType`. Allowing them all changed nothing in the audio inputs. |
+| Three runs on the same user data, closed normally | The same ids. |
+| A run killed after 20 s, then another | The same ids: the salt was in `Preferences`. |
+| A run on new user data killed within seconds, then another | **New ids**, each time: the salt was not written yet. |
+| After `session.clearStorageData()`, then another run | **New ids**: the salt is replaced. |
+| Another user data folder | Other ids. |
+
+So the ids being hidden until the microphone opens (the permission check) is ruled out, and `permissions.ts` is
+unchanged. The id does change when the profile's salt (`media.device_id_salt` in `Preferences`) is lost: Chromium hashes
+the ids with it, and writes it some seconds after it is made. **The report itself, a new id after every restart, was not
+reproduced:** with a salt on disk the ids stayed the same, and oIDE never clears the storage of its own session. Not
+tested: the packaged app, the reporter's profile, and a device that Windows itself lists anew (another USB port, a
+Bluetooth headset that connects later). The saved name covers a new id whatever its cause; the stand-in covers a device
+that is really away.
 
 ### When the microphone is slow, hangs or goes away
 
@@ -253,6 +300,11 @@ Event `voice.event`: `state` (idle, spotting, listening, transcribing), `partial
   the model; the idle stop; nothing after dispose.
 - The always-run fixture test checks the engine gets the fixture's speech sample for sample (the transcriber is
   scripted there); the real Whisper run on the fixture needs `OIDE_STT_MODEL_DIR`, since tests never download a model.
+- `chooseMicrophone.test.ts`: the order of the choice, shared names, hidden ids, the stand-in's name, one fallback, nothing
+  left open. `voiceIn.test.ts` ("which microphone"): the saved id and name, the message once per disappearance, back again,
+  the swap with the wake word on, no microphone, errors with no message. `VoicePill.test.tsx`: the line with "Listening…".
+- `apps/desktop/e2e/microphone-restart.spec.ts` picks one of Chromium's fake devices (`--use-fake-device-for-media-stream`),
+  restarts on the same user data (`launchApp`'s `userData` and `args`), sees it still chosen and opened, then a missing one.
 - `apps/desktop/e2e/orchestrator-design.spec.ts` plays `create-a-design.wav` through the window's microphone path in
   the built app (the orchestrator button held) with `OIDE_E2E_STT` (unpackaged builds only, `Platform.scriptedStt`):
   a scripted transcriber (`scriptedTranscriber`, text for speech, '' for quiet) stands in for Whisper and the model
@@ -317,11 +369,17 @@ Run before a release that touches voice, on Windows and on macOS, from a package
 12. Wake word on: "Hey oIDE, open the board" sends "open the board"; ordinary talk without it sends nothing and shows
     nothing. "Hey oIDE", a pause of a few seconds, then "open the board" sends it too. Note the CPU use while people talk nearby.
 13. Hold the orchestrator button in the top bar: same as holding the shortcut; its circle grows with the level.
-14. Pick another microphone (`microphoneId`) and unplug it: the pill says no microphone was found.
+14. Pick a microphone that is not the system default, quit and start again: Settings shows it by name, and a press uses it
+    (the system's microphone settings show which one is in use). Do it three times.
+    - Unplug it and press: the pill says "… isn't connected. Listening with … instead." above "Listening…", and what is
+      said is sent. A second press does not say it again. Settings shows its name with "(not connected)".
+    - Plug it in again, also in another USB port, and press: it is used, with no message.
+    - Wake word on: pick another microphone in Settings; the system shows the new one in use, and "Hey oIDE" works on it.
+    - With every microphone unplugged or disabled, a press says "No microphone was found."
 15. Unplug the microphone (or turn a Bluetooth headset off) while holding the shortcut: the pill says "The microphone was
     disconnected."; the next press listens on the microphone that is left.
 16. The same with the wake word on and nothing held: the message shows, and after Dismiss the pill says "Listening for
-    “Hey oIDE”" again (default microphone). Plug it in again, then press: it listens.
+    “Hey oIDE”" again (on a connected microphone). Plug it in again, then press: it listens.
 17. A slow microphone (a Bluetooth headset that has to switch profile): hold the shortcut for about half a second and
     let go before "Listening…" shows. The pill says the microphone was still opening, and the system's microphone mark
     goes away. A quick tap instead starts listening once it is open.

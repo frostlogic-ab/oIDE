@@ -831,6 +831,22 @@ describe('VoiceInController: which microphone', () => {
     expect(h.sent('voice.audio')).toHaveLength(1);
   });
 
+  it('let go and pressed again while it looks for the chosen one: the new press still gets a microphone', async () => {
+    const h = await start({ settings: CHOSEN, devices: [DEFAULT, HEADSET] });
+    await down(h);
+    h.emit({ kind: 'state', sessionId: 'v1', state: 'transcribing' });
+    h.advance(1000);
+    h.c.push(false);
+    h.c.push(true);
+    h.advance(1000);
+    h.c.push(false);
+    h.c.push(true);
+    await flush(h);
+    expect(h.open.size).toBe(1);
+    h.speak();
+    expect(h.sent('voice.audio')).toHaveLength(1);
+  });
+
   it('wake word on: another microphone picked in Settings replaces the open stream, in the same session', async () => {
     const h = await start({ settings: { ...CHOSEN, wakeWord: true }, devices: [DEFAULT, HEADSET, USB] });
     h.setSettings({ microphoneId: 'h1', microphoneLabel: 'Headset' });

@@ -128,7 +128,9 @@ setting looks like it belongs to the neighbouring project.
   cloud mode's Model and Voice (`realtimeModel`, `realtimeVoice`) are identifier fields; empty uses the provider's
   default. The key never comes back over IPC (`OrchestratorStatus.realtimeKeys` says only whether one is stored).
 - **Listening:** Push to talk (the Keyboard shortcuts recorder, `ComboRecorder.tsx`, saved portable as "Mod+Shift+K"),
-  Wake word, Microphone (`enumerateDevices` audio inputs; System default clears `microphoneId`), Spoken
+  Wake word, Microphone (`enumerateDevices` audio inputs; saves `microphoneId` with its name, `microphoneLabel`; System default
+  clears both; one that is away shows as its name with "(not connected)" and the row says which one listens until then, not while
+  the list loads or the ids are hidden; [voice in](voice-in.md#which-microphone)), Spoken
   language (`sttLanguage`, local mode only; `STT_LANGUAGES`, English first and the default, no Russian and no automatic
   choice; [voice in](voice-in.md#the-spoken-language)), Speech model (local mode only; `STT_MODELS` labels and download sizes), Start working before I finish talking (`startOnPartial`).
 - **Speaking:** Speak replies (its description says the status bar bell pauses the voice); in local mode the video export voice picker with its samples and pace (`voice`).
@@ -247,7 +249,7 @@ fail with a clear error until another model is picked. For a technique it names 
 ## Tests
 
 `OrchestratorSection.test.tsx` (jsdom): each control saves its key, push to talk records and saves a combo, the
-microphone list and System default, an out-of-range countdown is refused, Bypass all permissions saves only its key and disables the countdown, the switch starts and stops the service,
+microphone list and System default, the chosen microphone under a new id, missing, sharing its name or not listed yet, an out-of-range countdown is refused, Bypass all permissions saves only its key and disables the countdown, the switch starts and stops the service,
 a cloud mode without a key shows the key field and switches only after Save key, a stored key switches at once,
 Remove deletes the key and goes back to local, and the announce switch on its own.
 

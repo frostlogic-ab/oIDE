@@ -78,6 +78,10 @@ test('the chosen microphone is still chosen after a restart, and push to talk us
       const gone = { microphoneId: 'not-connected', microphoneLabel: 'USB microphone' };
       await invoke(page, 'settings.update', { patch: { orchestrator: gone } });
       await expect.poll(() => shown(page)).toBe('USB microphone (not connected)');
+      if (process.env.OIDE_E2E_SHOTS) {
+        await row(page).scrollIntoViewIfNeeded();
+        await page.screenshot({ path: join(process.env.OIDE_E2E_SHOTS, 'microphone-settings.png') });
+      }
       await page.keyboard.down('Control');
       await page.keyboard.down('Space');
       const pill = page.getByRole('status', { name: 'Voice' });
