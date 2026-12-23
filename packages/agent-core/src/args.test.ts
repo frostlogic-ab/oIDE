@@ -1370,8 +1370,9 @@ describe('orchestrator launch: its lookup subagent (wiki orchestrator.md › A d
 });
 
 describe('orchestrator launch: a short list of built-in tools (wiki orchestrator.md › What it starts with)', () => {
+  const toolsCli = CliInfo.parse({ ...cli, features: { ...cli.features, tools: true } });
   const orchSpec = () => spec({ kind: 'orchestrator', title: 'Orchestrator', workIn: 'artifact-folder' });
-  const orchCtx = (patch: Partial<LaunchContext> = {}) => ctx({ cwd: '/app/orchestrator/agt-1', branch: undefined, baseRef: undefined, ...patch });
+  const orchCtx = (patch: Partial<LaunchContext> = {}) => ctx({ cli: toolsCli, cwd: '/app/orchestrator/agt-1', branch: undefined, baseRef: undefined, ...patch });
 
   it('has what its contract, its lookup subagent and the person\'s skills need, and nothing that edits, runs or browses', () => {
     const tools = flagValue(buildLaunch(orchSpec(), orchCtx()).args, '--tools')!.split(',');
@@ -1387,7 +1388,7 @@ describe('orchestrator launch: a short list of built-in tools (wiki orchestrator
   });
 
   it('leaves an ordinary agent every tool', () => {
-    expect(buildLaunch(spec(), ctx()).args).not.toContain('--tools');
+    expect(buildLaunch(spec(), ctx({ cli: toolsCli })).args).not.toContain('--tools');
   });
 
   it('a CLI without --tools: no list, no error and no warning; the rest of the launch is the same', () => {
