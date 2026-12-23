@@ -11,9 +11,10 @@ import { MIC_DISCONNECTED, MIC_NOT_OPENED, MIC_OPEN_MS, MIC_REOPEN_MS, MIC_STILL
 
 const MODEL: VoiceModelStatus = { model: 'whisper-base', label: 'Whisper base', bytes: 160_609_290, installed: true };
 
-function setup(o: { settings?: Partial<OrchestratorSettings>; installed?: boolean; devices?: ListedMicrophone[] } = {}) {
+function setup(o: { settings?: Partial<OrchestratorSettings>; /** False: settings are not loaded until `load()`. */ loaded?: boolean; installed?: boolean; devices?: ListedMicrophone[] } = {}) {
   let t = 0;
   let settings: OrchestratorSettings = { ...DEFAULT_ORCHESTRATOR_SETTINGS, enabled: true, ...o.settings };
+  let loaded = o.loaded ?? true;
   const calls: Array<{ command: string; input: unknown }> = [];
   let listener: ((e: VoiceEvent) => void) | undefined;
   let next = 1;
@@ -73,7 +74,7 @@ function setup(o: { settings?: Partial<OrchestratorSettings>; installed?: boolea
         return () => (listener = undefined);
       }) as never,
     },
-    settings: () => settings,
+    settings: () => (loaded ? settings : null),
     openMicrophone,
     listMicrophones: async () => devices ?? [],
     isMac: false,
@@ -93,6 +94,7 @@ function setup(o: { settings?: Partial<OrchestratorSettings>; installed?: boolea
     advance: (ms: number) => (t += ms),
     emit: (e: VoiceEvent) => listener?.(e),
     sent: (command: string) => calls.filter((x) => x.command === command),
+    load: () => (loaded = true),
     setSettings: (p: Partial<OrchestratorSettings>) => (settings = { ...settings, ...p }),
     /** From now on the microphone does not open until `answer()`. */
     hang: () => (held = []),
@@ -933,6 +935,55 @@ describe('VoiceInController: main ends the session', () => {
 });
 
 describe('VoiceInController: wake word', () => {
+  it('at launch, settings first: the answer of voice.status starts it, once', async () => {
+    const h = setup({ settings: { wakeWord: true } });
+    h.c.connect();
+    expect(h.sent('voice.status')).toHaveLength(1);
+    expect(h.openMicrophone).not.toHaveBeenCalled();
+    await h.flush();
+    expect(h.sent('voice.open')).toEqual([{ command: 'voice.open', input: { trigger: 'wake' } }]);
+    expect(h.openMicrophone).toHaveBeenCalledTimes(1);
+    expect(h.open.size).toBe(1);
+    expect(useVoiceIn.getState().state).toBe('spotting');
+  });
+
+  it('at launch, voice.status first: the settings start it, once', async () => {
+    const h = setup({ settings: { wakeWord: true }, loaded: false });
+    h.c.connect();
+    await h.flush();
+    expect(useVoiceIn.getState().model?.installed).toBe(true);
+    expect(h.openMicrophone).not.toHaveBeenCalled();
+    h.load();
+    await h.c.syncWake();
+    await h.flush();
+    expect(h.sent('voice.open')).toEqual([{ command: 'voice.open', input: { trigger: 'wake' } }]);
+    expect(h.openMicrophone).toHaveBeenCalledTimes(1);
+    expect(h.open.size).toBe(1);
+  });
+
+  it.each([
+    ['the wake word off', { settings: { wakeWord: false } }],
+    ['the orchestrator off', { settings: { wakeWord: true, enabled: false } }],
+    ['the model not installed', { settings: { wakeWord: true }, installed: false }],
+  ])('at launch with %s: the answer of voice.status opens no microphone', async (_, o) => {
+    const h = setup(o);
+    h.c.connect();
+    await h.flush();
+    expect(useVoiceIn.getState().model).not.toBeNull();
+    expect(h.openMicrophone).not.toHaveBeenCalled();
+    expect(h.sent('voice.open')).toHaveLength(0);
+  });
+
+  it('stopped before voice.status answers: no microphone opens afterwards', async () => {
+    const h = setup({ settings: { wakeWord: true } });
+    const stop = h.c.connect();
+    stop();
+    await h.flush();
+    expect(useVoiceIn.getState().model).not.toBeNull();
+    expect(h.openMicrophone).not.toHaveBeenCalled();
+    expect(h.sent('voice.open')).toHaveLength(0);
+  });
+
   it('off (the default): the microphone is never open between pushes', async () => {
     const h = setup();
     expect(DEFAULT_ORCHESTRATOR_SETTINGS.wakeWord).toBe(false);

@@ -151,13 +151,21 @@ export class VoiceInController {
 
   /** Listen to main's `voice.event` and load the model status. Returns a stop. */
   connect(): () => void {
+    let stopped = false;
     this.offEvents = this.d.bridge.on('voice.event', (e) => this.onEvent(e));
     void this.d.bridge
       .invoke('voice.status', undefined)
-      .then((s) => useVoiceIn.setState({ model: s.model }))
+      .then((s) => {
+        useVoiceIn.setState({ model: s.model });
+        // The wake word needs the installed model: with settings already loaded, nothing else starts it.
+        if (!stopped) void this.syncWake();
+      })
       .catch(() => undefined);
     void this.syncWake();
-    return () => this.dispose();
+    return () => {
+      stopped = true;
+      this.dispose();
+    };
   }
 
   /** The push-to-talk key (or the orchestrator button) went down (`true`) or up (`false`). */
