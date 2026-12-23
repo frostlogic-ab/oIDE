@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -9,8 +10,8 @@ import { openStore, type SecretStore } from '@oide/store';
 import type { MainContext } from '../context.js';
 import { setConfirmOverride, type ConfirmOptions } from '../security/confirm.js';
 import { AllowedRoots } from '../security/roots.js';
-import { ExtensionsService, MAX_CHANGED_PATHS, runProjectMenuCommand, type ProjectMenuCommandDeps } from './extensions.js';
-import { GitService } from './git.js';
+import { ExtensionsService, FILES_BATCH_MS, MAX_CHANGED_PATHS, runProjectMenuCommand, type ProjectMenuCommandDeps } from './extensions.js';
+import { GitService, parcelWatch, type WatchFn } from './git.js';
 import { RESTART_HOST } from './extension-status.js';
 import type { Platform } from './platform.js';
 import { ProjectsService } from './projects.js';
@@ -456,16 +457,16 @@ describe('agentConfig: the project an agent’s MCP servers serve, with the buil
     await service.registry.setEnabled(SPANNERCG, true);
     const first = await agent('p1', { workIn: 'worktree-from-main' });
     const second = await agent('p1', { workIn: 'worktree-from-main', baseRef: 'feature' });
-    expect(args(first)).toEqual(['serve', '--mcp', '--path', path('p1')]);
+    expect(args(first)).toEqual(['serve', '--mcp', '--no-watch', '--path', path('p1')]);
     expect(args(second)).toEqual(args(first));
-    expect(args(await agent('p2'))).toEqual(['serve', '--mcp', '--path', path('p2')]);
+    expect(args(await agent('p2'))).toEqual(['serve', '--mcp', '--no-watch', '--path', path('p2')]);
   });
 
   it('a main checkout with ${…} in its path goes in through a variable, so no CLI expands it', async () => {
     const { service, agent, path } = await setup();
     await service.registry.setEnabled(SPANNERCG, true);
     const cfg = await agent('p3');
-    expect(args(cfg)).toEqual(['serve', '--mcp', '--path', '${OIDE_PROJECT_PATH}']);
+    expect(args(cfg)).toEqual(['serve', '--mcp', '--no-watch', '--path', '${OIDE_PROJECT_PATH}']);
     expect(cfg.env).toEqual({ OIDE_PROJECT_PATH: path('p3') });
     expect((await agent('p1')).env).toEqual({});
   });
@@ -524,7 +525,7 @@ describe('ExtensionsService: host code follows projects', () => {
   });
 
   /** Real services with built-ins `@t/<name>` that start off, host code in forked processes and a watcher the test fires. */
-  async function setup(names: string[]) {
+  async function setup(names: string[], watch?: WatchFn) {
     const root = mkdtempSync(join(tmpdir(), 'oide-ext-svc-'));
     closers.push(() => rmSync(root, { recursive: true, force: true, maxRetries: 5 }));
     for (const n of names) {
@@ -556,10 +557,10 @@ describe('ExtensionsService: host code follows projects', () => {
       agents: { list: () => [], get: () => undefined, setDiff: () => undefined },
       archiveMerged: async () => {},
       removeWorktreeOf: async () => false,
-      watch: async (dir: string, onChange: (paths: string[] | null) => void) => {
+      watch: watch ?? (async (dir: string, onChange: (paths: string[] | null) => void) => {
         watchers.set(dir, onChange);
         return { unsubscribe: async () => {} };
-      },
+      }),
     } as never);
     closers.push(() => git.dispose());
     git.onCheckoutChange((...a) => svc.checkoutChanged(...a)); // as in core.ts
@@ -634,6 +635,48 @@ describe('ExtensionsService: host code follows projects', () => {
       { projectId: on.id, paths: ['src/a.ts', 'b.ts'] },
       { projectId: on.id, paths: null },
     ]);
+  });
+
+  // What spannercg's sync depends on: git writes these files, not an editor.
+  it('a landed branch and a pull in the main checkout arrive as file changes; the work in the worktree before that does not', { timeout: 60_000 }, async () => {
+    let watching = 0;
+    const { root, svc, agents, git, project, of } = await setup(['one'], async (...a) => {
+      const sub = await parcelWatch(...a);
+      watching++;
+      return sub;
+    });
+    const run = (cwd: string, ...args: string[]) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@oide.invalid', '-c', 'commit.gpgsign=false', ...args], { cwd, stdio: 'pipe' });
+    const commit = (cwd: string, file: string) => {
+      writeFileSync(join(cwd, file), `export const ${file.replace('.ts', '')} = 1;\n`);
+      run(cwd, 'add', '-A');
+      run(cwd, 'commit', '-q', '-m', file);
+    };
+    const [main, origin, colleague, worktree] = ['main', 'origin.git', 'colleague', join('user-data', 'worktrees', 'w1')].map((d) => join(root, d)) as [string, string, string, string];
+    mkdirSync(main);
+    run(main, 'init', '-q', '-b', 'main');
+    commit(main, 'first.ts');
+    run(root, 'clone', '-q', '--bare', main, origin);
+    run(root, 'clone', '-q', origin, colleague);
+    run(main, 'remote', 'add', 'origin', origin);
+    run(main, 'worktree', 'add', '-q', '-b', 'agent', worktree);
+
+    const p = project('main');
+    agents.push({ id: 'a1', projectId: p.id, worktreePath: worktree } as AgentSummary);
+    git.watch(worktree, p.id);
+    await svc.setEnabled('@t/one', true, p.id);
+    await until(() => expect([svc.host?.state('@t/one'), watching]).toEqual(['running', 2]));
+    const changed = () => (of('files') as Array<{ paths: string[] | null }>).flatMap((c) => c.paths ?? ['?']);
+
+    commit(worktree, 'landed.ts');
+    await new Promise((r) => setTimeout(r, 3 * FILES_BATCH_MS));
+    expect(changed()).not.toContain('landed.ts');
+    run(main, 'merge', '-q', '--no-ff', '-m', 'land', 'agent');
+    await until(() => expect(changed()).toContain('landed.ts'));
+
+    commit(colleague, 'pulled.ts');
+    run(colleague, 'push', '-q');
+    run(main, 'pull', '-q', '--no-rebase', '--no-edit', 'origin', 'main');
+    await until(() => expect(changed()).toContain('pulled.ts'));
   });
 
   it('gives each extension its own storage folder', async () => {

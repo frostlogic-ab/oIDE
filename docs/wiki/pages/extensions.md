@@ -260,7 +260,7 @@ host code (`client.restart(name)`) and tells the supervisor the extension's MCP 
 | `@oide/ext-git` (Git) | Commands `git.openPullRequest` (`gh pr create --web --fill`) and `git.viewPullRequest` (`gh pr view --json …`, or `--web`) for an agent's worktree; no deploy targets, no agent tools. Capabilities: spawn, network github.com. |
 | `@oide/ext-browser-preview` (Browser preview) | Dependency-free stdio MCP server with one read-only tool `preview_url` (status, content type, redirect and `<title>` of a localhost URL; other hosts refused); inspector panel `browserPreview.panel` that iframes a localhost URL (posts `ready`, host answers `init` with the `browserPreview.defaultUrl` setting; no `<form>`, since the sandbox has no `allow-forms`); command `browserPreview.open` (opens the panel for the agent in Focus and navigates it). |
 | `@oide/ext-languages` (Languages) | Manifest only: language servers by command name, found on PATH (then the checkout's `node_modules/.bin`), else, for TypeScript/JavaScript, CSS, HTML, JSON and YAML, the copy that ships with oIDE run with the user's Node.js ([ADR 0020](../../adr/0020-bundle-common-language-servers.md)): `typescript-language-server --stdio` (.ts/.tsx/.js/.jsx/.mjs/.cjs/.mts/.cts), `pyright-langserver --stdio` (.py/.pyi), `rust-analyzer`, `gopls`, `clangd` (C/C++), `vscode-css-language-server` / `vscode-html-language-server` / `vscode-json-language-server --stdio` (from `vscode-langservers-extracted`, with `provideFormatter`), `yaml-language-server --stdio`, `bash-language-server start`. Each has an `install` command; when the server is missing the Files editor offers to run it in a terminal. Capabilities: spawn. |
-| `@oide/ext-spannercg` (spannercg) | Off by default (`oide.defaultEnabled: false`). Project right-click menu **Set up spannercg** (`spannercg.setupProject`, `contributes.menus` `context: project`; host code `dist/host.js`): starts whichever of the CLI, the database and the index is missing, and answers at once. Trusted projects without an index are [indexed by themselves](#spannercg-indexes-projects). MCP server `spannercg` started as `<spannercg.path> serve --mcp --path <main checkout>` (`${project.path}`; `"command": "${setting:spannercg.path}"`; default `spannercg` from PATH) (the user's own [SpannerCG](https://github.com/cloudspannerecosystem/spannercg) CLI or [oIDE's private copy](#the-spannercg-install), connected once with `spannercg connect` or `spannercg setup`). Declares all nine upstream tools, every one `read` because upstream marks them read-only (`spannercg_explore`, `spannercg_list_repos`, `spannercg_search`, `spannercg_callers`, `spannercg_callees`, `spannercg_impact`, `spannercg_node`, `spannercg_status`, `spannercg_files`); the server itself lists only explore (and list_repos on a shared instance) unless `SPANNERCG_MCP_TOOLS` names more. Setting `spannercg.path`. Capabilities: spawn, network spanner.googleapis.com, oauth2.googleapis.com, localhost (Spanner Omni). All agents of a project share the index of its main checkout; its `instructions` tell them that it has neither their edits nor their branch's commits, and to read a file in their own folder before they edit it. The tools return paths relative to the project, so they fit a worktree. Upstream takes the project only as an argument, no environment variable; checked by hand with a folder with a space, `&` and `%` through the npm `.cmd` shim (`e2e/spannercg-worktree-real.spec.ts`, on the person's own CLIs: `OIDE_E2E_REAL_CLAUDE`, `OIDE_E2E_REAL_SPANNERCG`). Install, Spanner Omni, sync and lifetime are decided in [ADR 0065](../../adr/0065-oide-sets-up-and-runs-spannercg.md), from [recordings](../raw/spannercg/README.md). Install, per-project setup and tools: `extensions/spannercg/README.md`. |
+| `@oide/ext-spannercg` (spannercg) | Off by default (`oide.defaultEnabled: false`). Project right-click menu **Set up spannercg** (`spannercg.setupProject`, `contributes.menus` `context: project`; host code `dist/host.js`): starts whichever of the CLI, the database and the index is missing, and answers at once. Trusted projects without an index are [indexed by themselves](#spannercg-indexes-projects), and indexes are [kept up to date](#spannercg-keeps-the-indexes-up-to-date). MCP server `spannercg` started as `<spannercg.path> serve --mcp --no-watch --path <main checkout>` (`${project.path}`; `"command": "${setting:spannercg.path}"`; default `spannercg` from PATH) (the user's own [SpannerCG](https://github.com/cloudspannerecosystem/spannercg) CLI or [oIDE's private copy](#the-spannercg-install), connected once with `spannercg connect` or `spannercg setup`). Declares all nine upstream tools, every one `read` because upstream marks them read-only (`spannercg_explore`, `spannercg_list_repos`, `spannercg_search`, `spannercg_callers`, `spannercg_callees`, `spannercg_impact`, `spannercg_node`, `spannercg_status`, `spannercg_files`); the server itself lists only explore (and list_repos on a shared instance) unless `SPANNERCG_MCP_TOOLS` names more. Settings `spannercg.path` and `spannercg.autoSync`. Capabilities: spawn, network spanner.googleapis.com, oauth2.googleapis.com, localhost (Spanner Omni). All agents of a project share the index of its main checkout; its `instructions` tell them that it has neither their edits nor their branch's commits, and to read a file in their own folder before they edit it. The tools return paths relative to the project, so they fit a worktree. Upstream takes the project only as an argument, no environment variable; checked by hand with a folder with a space, `&` and `%` through the npm `.cmd` shim (`e2e/spannercg-worktree-real.spec.ts`, on the person's own CLIs: `OIDE_E2E_REAL_CLAUDE`, `OIDE_E2E_REAL_SPANNERCG`). Install, Spanner Omni, sync and lifetime are decided in [ADR 0065](../../adr/0065-oide-sets-up-and-runs-spannercg.md), from [recordings](../raw/spannercg/README.md). Install, per-project setup and tools: `extensions/spannercg/README.md`. |
 | `@oide/ext-themes` (Accent themes) | Manifest only: themes Blue `#7AA2F7`, Green `#7FC8A9`, Violet `#C4A7E7`, Amber `#F2C078` (tokens `accent`, `accent-contrast`). Its old `themes.nextAccent` host command changed a setting nothing read; the renderer's "Next accent colour" replaces it. |
 
 ### The spannercg install
@@ -310,8 +310,8 @@ host code (`client.restart(name)`) and tells the supervisor the extension's MCP 
 person's own on a loopback address), `shared` (anything else, such as Cloud Spanner), or undefined while that is not settled or the
 database is down. [ADR 0065](../../adr/0065-oide-sets-up-and-runs-spannercg.md), section 6 and its second amendment.
 
-- **One queue** (`createQueue`) for every spannercg job in a project: one job at a time, never two for the same project. Later sync,
-  rebuild and remove jobs go through it too. Jobs get an `AbortSignal`; cancelling a waiting job only takes it out.
+- **One queue** (`createQueue`) for every spannercg job in a project: one job at a time, never two for the same project. Syncs go
+  through it too, and later rebuild and remove jobs. Jobs get an `AbortSignal`; cancelling a waiting job only takes it out.
 - **By itself** only with `none` or `local`, for trusted projects from `ctx.projects` (so always the main checkout). With
   `shared` it runs only when the person asks, with an **empty** `SPANNERCG_REGISTRY_REPO_ID`: spannercg then keeps the index local even
   when `spannercg.json` names a repo (tried with 0.1.19).
@@ -333,13 +333,35 @@ database is down. [ADR 0065](../../adr/0065-oide-sets-up-and-runs-spannercg.md),
 - Tests use a stand-in CLI (`src/projects.test.ts`). `e2e/spannercg-worktree-real.spec.ts` goes from turning the extension on to an
   agent's `spannercg_explore` with the person's own CLIs, only when asked.
 
+### spannercg keeps the indexes up to date
+
+`dist/sync.js` (`createSchedule`) decides when a project is due, `syncJob` in `dist/projects.js` runs `spannercg sync` in the same queue.
+[ADR 0065](../../adr/0065-oide-sets-up-and-runs-spannercg.md), third amendment.
+
+- **One mechanism:** agents' servers start with `--no-watch`, so only oIDE's sync updates an index. A running server sees the result.
+- **Due** 30 s after the last `ctx.projects.onFilesChanged`, at most 5 min after the first change; once after a start; and when the
+  database is back. A change during a sync makes the project due again; `check()` queues it once the job has ended, so one more, not one each.
+- **No loop:** `matters` drops changes that touch only `.spannercg/` (at any depth) or the root's `spannercg.json`.
+- **Pulls and landed branches** need nothing of their own: they change files in the main checkout. `extensions.test.ts` checks it with
+  the real watcher and git, and that the same commit in the agent's worktree sends nothing.
+- **Which:** trusted projects with a finished `.spannercg/`, also one that oIDE did not make. It publishes only to a database on this
+  computer that has the project already; else `SPANNERCG_REGISTRY_REPO_ID` is empty and the sync stays local.
+- **Database down:** the local index is synced with the CLI alone, and `into` remembers that the database lacks it. A sync that says
+  "Could not update the remote codebase knowledge" (exit code 0) counts the same when it could not connect, else as a failure.
+- **Failures** wait 1, 5, then 30 min each; file changes do not shorten that. Tries by itself do not show "Syncing…", because each new
+  turn to `error` would be a new toast. Retry is the command `spannercg.syncProject`.
+- **`spannercg.autoSync`** is read at every look, since host code is not told of a changed setting; turned on again, the next change syncs.
+- `projects.json` keeps the time of the last sync (`syncedAt`). Telemetry: `builtin_extension_status` leaves out routine syncs.
+- Tests: `src/sync.test.ts` moves oIDE's clock by hand and runs the stand-in CLI. `e2e/spannercg-worktree-real.spec.ts` renames a function in
+  the main checkout and lets a new agent find it, with the person's own CLIs, only when asked.
+
 The built-ins' bundled code lives in `dist/` (plain ESM, checked with `checkJs`); `extensions/.gitignore`
 re-includes `dist/` and `.gitattributes` pins LF so packed hashes match across OSes.
 
 ## Gaps
 
 - spannercg's answers call themselves identical to a Read and say not to read a shown file again, also in a worktree where the
-  file differs. oIDE can only contradict that in the server's `instructions`; upstream has no option for it (0.1.19).
+  file differs, and in the main checkout until the next sync. oIDE can only contradict that in the server's `instructions`; upstream has no option for it (0.1.19).
 - Declared `capabilities` are shown for consent, not enforced (open question 12, SEC-14): see Host
   process limits above. Revisit when Electron's utilityProcess supports Node's permission model.
 - Language servers (ADR 0019): no rename, code actions, semantic tokens, inlay hints or workspace

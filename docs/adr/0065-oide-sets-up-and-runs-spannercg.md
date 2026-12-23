@@ -212,3 +212,20 @@ gets its environment from the manifest, which cannot hold a port that is chosen 
   project gets a local index.
 - The repo id is at most 27 characters, because upstream cuts the database name after 30 (`defaultSpannerDatabaseId`, 0.1.19).
 - `drop-repo` runs only for an id that oIDE chose, when `index` refuses because an earlier run had published more than oIDE saw.
+
+## Third amendment (2026-12-23): oIDE's `sync` is the one thing that updates an index
+Section 5 left the local index to the watcher of `serve`, and `sync` to publishing. That is two mechanisms for one change, and the
+first stops five minutes after the last agent and never tells how it went. Agents now start `serve --mcp --no-watch --path …`, and
+oIDE runs `spannercg sync` for every index.
+
+- A running server sees what `sync` brought in, without a restart, and with `--no-watch` it takes in nothing by itself, also not
+  when a client connects (`no-watch/serve-no-watch.txt`).
+- **When:** 30 seconds after the last change in the main checkout, at most 5 minutes after the first; once after a start; after a failure
+  1, 5, then every 30 minutes. The setting `spannercg.autoSync` turns it off, and then nothing updates the index.
+- **Where to:** the local index always. Also a database on this computer when that has the project already, tied to it by the
+  environment as in the second amendment. Else the repo id is empty, which keeps `sync` local too (`no-watch/sync-empty-repo-id.txt`).
+  So nothing goes to Cloud Spanner, and a project without `.spannercg/`, which only reads a shared graph, is not synced.
+- **The database is down:** the local index is still synced, because agents read that one; publishing waits.
+- Indexes that oIDE did not make are synced too: before, the watcher of `serve` did that.
+- **The price:** an agent that works in the main checkout itself sees its edits in the graph after half a minute to five minutes, not
+  after seconds. The hint in section 4 says so.

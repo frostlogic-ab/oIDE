@@ -1,6 +1,6 @@
 // Host code for the spannercg extension: installs the CLI after asking (install.js), runs a local Spanner Omni for the
-// person who wants one (omni.js), indexes the projects (projects.js), and "Set up spannercg" on a project's right-click
-// menu, which starts whichever of these is missing.
+// person who wants one (omni.js), indexes the projects and keeps the indexes up to date (projects.js, sync.js), and "Set
+// up spannercg" on a project's right-click menu, which starts whichever of these is missing.
 import { startInstaller } from './install.js';
 import { startOmni } from './omni.js';
 import { SET_UP, startProjects } from './projects.js';
@@ -56,7 +56,7 @@ export function activate(ctx) {
   const installer = startInstaller(ctx, {
     onReady: (ready) => {
       cli = ready;
-      void projects.cli(true);
+      void projects.cli(ready.program);
       // The database waits for the CLI: it is connected with it.
       void omni.cliReady(ready).then(() => {
         if (databaseNext) startDatabase();
@@ -66,7 +66,7 @@ export function activate(ctx) {
     onNone: () => {
       cli = undefined;
       databaseNext = false;
-      void projects.cli(false);
+      void projects.cli(undefined);
       void projects.ready(undefined);
     },
   });

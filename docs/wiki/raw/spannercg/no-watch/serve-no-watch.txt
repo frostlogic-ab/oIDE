@@ -1,0 +1,27 @@
+spannercg: 0.1.19 (npm @google-cloud/spannercg)
+os: Windows 11 Enterprise 10.0.26300 x64
+date: 2026-12-23
+env set for this run: {"SPANNERCG_NO_UPDATE_CHECK":"1","SPANNERCG_MCP_TOOLS":"search,explore"}
+note: no database. Between the calls src/a.ts and src/b.ts are edited in <work>\repo; sync runs beside the open server
+$ spannercg serve --mcp --path <work>\repo --no-watch
+
+--- spannercg_search calls (the start of each answer)
+search oldName -> **Search Results (2 found)** oldName (function) src/a.ts:1
+[recorder: oldName renamed to newName, waited 8 s]
+search newName -> No results found for "newName"
+[recorder: spannercg sync -> exit code 0, "Synced 2 changed files"]
+search newName -> **Search Results (2 found)** newName (function) src/a.ts:1
+[recorder: client closed, newName renamed to closedName, waited 8 s, a new client]
+search closedName -> No results found for "closedName"
+[recorder: waited 4 s]
+search closedName -> No results found for "closedName"
+[recorder: spannercg sync -> exit code 0, "Synced 2 changed files"]
+search closedName -> **Search Results (2 found)** closedName (function) src/a.ts:1
+
+--- <home>\.spannercg\run\<hash>\daemon.log
+[<time>] [SpannerCG daemon] Listening on \\.\pipe\spannercg-<hash> (pid <pid>, v0.1.19). Idle timeout 300000ms.
+[<time>] [SpannerCG MCP] File watcher disabled — SPANNERCG_NO_WATCH=1 is set. The graph will not auto-update; run `spannercg sync` (or install the git sync hooks via `spannercg index`) to refresh.
+[<time>] [SpannerCG MCP] Query pool: up to 16 worker thread(s) for concurrent reads.
+
+--- the same without --no-watch
+search newName and search closedName find it before any sync; each sync then says "Already up to date".

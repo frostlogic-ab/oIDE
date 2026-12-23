@@ -3,7 +3,7 @@ import { spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import type { CommandHandler, ConfirmOptions, ExtensionContext, ProjectInfo, SettingValue, StatusUpdate } from '@oide/extension-api';
+import type { CommandHandler, ConfirmOptions, ExtensionContext, ProjectFilesChange, ProjectInfo, SettingValue, StatusUpdate } from '@oide/extension-api';
 import { programCommand } from '../dist/spannercg.js';
 
 export const WIN = process.platform === 'win32';
@@ -112,6 +112,7 @@ export function standInContext(storagePath: string, answer: (q: ConfirmOptions) 
   const questions: ConfirmOptions[] = [];
   const opened: string[] = [];
   const commands = new Map<string, CommandHandler>();
+  const fileListeners = new Set<(change: ProjectFilesChange) => void>();
   const nothing = () => undefined;
   const ctx = {
     extension: { name: '@oide/ext-spannercg', version: '1.0.0', path: '', storagePath },
@@ -120,12 +121,12 @@ export function standInContext(storagePath: string, answer: (q: ConfirmOptions) 
     // Like oIDE: the declared default while nothing is stored, and null once it was cleared.
     settings: { get: async (key: string) => (settings.has(key) ? settings.get(key) : 'spannercg'), set: async (key: string, value: SettingValue) => void settings.set(key, value) },
     ui: { confirm: async (q: ConfirmOptions) => (questions.push(q), answer(q)), openExternal: async (url: string) => void opened.push(url) },
-    projects: { list: async () => [...projects], onChange: () => ({ dispose: nothing }) },
+    projects: { list: async () => [...projects], onChange: () => ({ dispose: nothing }), onFilesChanged: (fn: (change: ProjectFilesChange) => void) => (fileListeners.add(fn), { dispose: () => void fileListeners.delete(fn) }) },
     status: {
       set: async (s: StatusUpdate) => void (s.projectId === undefined ? statuses.push(s) : projectStatus.set(s.projectId, s)),
       clear: async (projectId?: string) => void (projectId !== undefined && projectStatus.delete(projectId)),
     },
     log: { debug: nothing, info: nothing, warn: nothing, error: nothing },
   } as unknown as ExtensionContext;
-  return { ctx, settings, statuses, projects, projectStatus, questions, opened, commands, status: () => statuses.at(-1) };
+  return { ctx, settings, statuses, projects, projectStatus, questions, opened, commands, filesChanged: (change: ProjectFilesChange) => fileListeners.forEach((fn) => fn(change)), status: () => statuses.at(-1) };
 }

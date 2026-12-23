@@ -7,7 +7,9 @@ import { createProjects } from '../dist/projects.js';
 import { StandIn, standInContext } from './stand-in.test.helper.js';
 
 /** What the next `index` runs do: `hang` starts a child and never ends; `silent` says it worked but publishes nothing, `no-index` leaves no index; after `unconfirmed` the database cannot be read. */
-export type IndexMode = 'ok' | 'no-index' | 'unconfirmed' | 'hang' | 'fail' | 'publish-fail' | 'silent' | 'json' | 'active-once';
+export type IndexMode = 'ok' | 'no-index' | 'unconfirmed' | 'hang' | 'fail' | 'publish-fail' | 'silent' | 'json' | 'active-once' | SyncMode;
+/** What the next `sync` runs do: fail, hold until `release()`, or bring only the local index up to date because the database is down or refuses. */
+export type SyncMode = 'sync-fail' | 'sync-hold' | 'sync-unreached' | 'sync-refused';
 /** oIDE's own Spanner Omni, which spannercg is connected to until the test says otherwise. */
 export const LOCAL = { kind: 'local', endpoint: 'localhost:15010', registryDatabase: 'codegraph-registry' } as const;
 
@@ -38,6 +40,22 @@ if (args[0] === 'repos') { console.log(JSON.stringify(repos.map((repoId) => ({ r
 const env = process.env.SPANNERCG_REGISTRY_REPO_ID;
 appendFileSync(at('runs.log'), JSON.stringify({ args: args.join(' '), cwd: process.cwd(), repoId: env, overlap: existsSync(at('busy')) }) + '\\n');
 if (args[0] === 'drop-repo') { save(repos.filter((r) => r !== args[1])); process.exit(0); }
+if (args[0] === 'sync') {
+  if (!existsSync('.spannercg')) fail('[ERR] SpannerCG not initialized in ' + process.cwd());
+  const code = existsSync('code.ts') ? readFileSync('code.ts', 'utf8') : '';
+  const how = read('mode', 'ok');
+  writeFileSync(at('busy'), '');
+  while (how === 'sync-hold' && !existsSync(at('release'))) await new Promise((r) => setTimeout(r, 10));
+  if (how === 'sync-fail') fail('[ERR] Failed to sync: database is locked');
+  writeFileSync('.spannercg/spannercg.db', code);
+  if (env) {
+    const why = how === 'sync-unreached' ? 'Could not connect to local Spanner Omni (omni @ ' + target + ') (ECONNREFUSED).' : how === 'sync-refused' ? 'PERMISSION_DENIED' : undefined;
+    if (!why) writeFileSync(at('graph.json'), JSON.stringify({ target, repoId: env, code }));
+    console.log(why ? '!  Could not update the remote codebase knowledge (your local copy is fine): ' + why : '*  Remote codebase knowledge: updated 1 file (3 unchanged) in 1ms');
+  }
+  rmSync(at('busy'), { force: true });
+  process.exit(0);
+}
 if (args[0] !== 'index') fail('unknown command ' + args[0]);
 writeFileSync(at('busy'), '');
 const mode = read('mode', 'ok');
@@ -114,6 +132,17 @@ export class Projects {
     return git;
   }
 
+  /** Let a `sync-hold` run go on. */
+  release(): void {
+    writeFileSync(path.join(this.s.dir, 'release'), '');
+  }
+
+  /** What the last sync sent to a database. */
+  graph(): { target: string; repoId: string; code: string } | undefined {
+    const file = path.join(this.s.dir, 'graph.json');
+    return existsSync(file) ? (JSON.parse(readFileSync(file, 'utf8')) as { target: string; repoId: string; code: string }) : undefined;
+  }
+
   /** The database can be read again. */
   readable(): void {
     rmSync(path.join(this.s.dir, 'unreadable'));
@@ -131,9 +160,10 @@ export class Projects {
     return existsSync(file) ? (JSON.parse(readFileSync(file, 'utf8')) as number[]) : [];
   }
 
-  /** oIDE starts with the extension on for `list`. */
-  start(list: ProjectInfo[], opts: Parameters<typeof createProjects>[1] = {}) {
+  /** oIDE starts with the extension on for `list`. Only `sync.test.ts` lets it sync by itself. */
+  start(list: ProjectInfo[], { autoSync = false, ...opts }: Parameters<typeof createProjects>[1] & { autoSync?: boolean } = {}) {
     const c = standInContext(this.s.storagePath);
+    c.settings.set('spannercg.autoSync', autoSync);
     c.projects.push(...list);
     const projects = createProjects(c.ctx, { env: this.s.env, lastRunWaitMs: 10, ...opts });
     this.running.push(projects);
