@@ -1,18 +1,18 @@
 // @vitest-environment jsdom
 import { act, cleanup, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { DEFAULT_ORCHESTRATOR_SETTINGS, VOICE_PRESS_LINES, type OideBridge, type OrchestratorSettings, type VoiceEvent, type VoiceModelStatus, type VoicePressFailure } from '@oide/protocol';
+import { DEFAULT_ORCHESTRATOR_SETTINGS, VOICE_NOTICE_LINES, VOICE_PRESS_LINES, type OideBridge, type OrchestratorSettings, type VoiceEvent, type VoiceModelStatus, type VoicePressFailure } from '@oide/protocol';
 import { installFallbackBridge } from '../../lib/bridge';
 import { useVoiceIn, VoiceInController, type VoiceInView } from '../../lib/voice/voiceIn';
 import type { MicrophoneStream } from '../../lib/voice/microphone';
 import { useSettings } from '../../stores/settings';
-import { VoicePill, VoicePillHost } from './VoicePill';
+import { lastWords, NOTICE_MS, spokenTime, VoicePill, VoicePillHost } from './VoicePill';
 
 /** The pill (wiki voice-in.md › What came of a press): from the press until it listens, or the line that says why not. */
 
 const MODEL: VoiceModelStatus = { model: 'whisper-base', label: 'Whisper base', bytes: 160_609_290, installed: true };
 const DOWNLOADING: VoiceModelStatus = { ...MODEL, installed: false, download: { received: 50, total: 100 } };
-const IDLE: VoiceInView = { state: 'idle', opening: false, partial: '', last: null, level: 0, model: MODEL, needsModel: false, declined: false, waiting: false, error: null, micNotice: null };
+const IDLE: VoiceInView = { state: 'idle', opening: false, partial: '', pressSends: false, spoken: 0, notices: [], last: null, level: 0, model: MODEL, needsModel: false, declined: false, waiting: false, error: null, micNotice: null };
 const nothing = () => undefined;
 
 function Pill() {
@@ -118,6 +118,41 @@ describe('VoicePill: another microphone listens', () => {
   });
 });
 
+describe('VoicePill: a long message', () => {
+  it('shows the last words heard and the time spoken', () => {
+    const words = Array.from({ length: 200 }, (_, i) => `word${i}`).join(' ');
+    show({ micNotice: null, state: 'listening', partial: words, spoken: 605 });
+    const text = screen.getByRole('status').textContent!;
+    expect(text).toContain('word199');
+    expect(text).not.toContain('word0 ');
+    // The line is cut at its start, not at the words just said.
+    expect(screen.getByText(/word199/).closest('[dir="rtl"]')).toBeTruthy();
+    expect(screen.getByRole('timer', { name: 'Time spoken' }).textContent).toBe('10:05');
+    expect(lastWords('Open the board.')).toBe('Open the board.');
+    expect(lastWords(words)).toMatch(/^word\d+ .*word199$/);
+    expect(spokenTime(31)).toBe('0:31');
+  });
+
+  it('no time before it is told one', () => {
+    show({ state: 'listening', partial: 'Open the board.' });
+    expect(screen.queryByRole('timer')).toBeNull();
+  });
+
+  it('after a tap that only the next press ends, says how to send and how to cancel', () => {
+    show({ state: 'listening', pressSends: true });
+    expect(screen.getByText('Ctrl Space sends · Esc cancels')).toBeTruthy();
+    cleanup();
+    show({ state: 'listening' });
+    expect(screen.getByText('Esc cancels · Ctrl Space')).toBeTruthy();
+  });
+
+  it('says that a part was lost while it goes on listening', () => {
+    show({ state: 'listening', notices: ['gap'], partial: 'and then' });
+    expect(screen.getByText(VOICE_NOTICE_LINES.gap)).toBeTruthy();
+    expect(screen.getByText('and then')).toBeTruthy();
+  });
+});
+
 describe('VoicePillHost', () => {
   /** The pill as App mounts it, on a bridge that answers what `voice.*` needs. */
   async function host(orchestrator: Partial<OrchestratorSettings>) {
@@ -133,6 +168,20 @@ describe('VoicePillHost', () => {
     expect(screen.getByRole('status').textContent).toBe('Nothing was heard.');
     await act(() => vi.advanceTimersByTimeAsync(2500));
     expect(screen.getByRole('status').textContent).toContain('Downloading');
+  });
+
+  it('why listening stopped shows with what was sent, and goes after a while', async () => {
+    await host({ enabled: true });
+    act(() => useVoiceIn.setState({ model: MODEL, state: 'listening', notices: ['quiet'] }));
+    await act(() => vi.advanceTimersByTimeAsync(NOTICE_MS * 2));
+    expect(screen.getByText(VOICE_NOTICE_LINES.quiet)).toBeTruthy();
+    act(() => useVoiceIn.setState({ state: 'idle', last: { text: 'Open the board.', sent: true } }));
+    expect(screen.getByText(VOICE_NOTICE_LINES.quiet)).toBeTruthy();
+    expect(screen.getByText('Sent: Open the board.')).toBeTruthy();
+    await act(() => vi.advanceTimersByTimeAsync(3000));
+    expect(screen.getByRole('status').textContent).toBe(VOICE_NOTICE_LINES.quiet);
+    await act(() => vi.advanceTimersByTimeAsync(NOTICE_MS));
+    expect(screen.queryByRole('status')).toBeNull();
   });
 
   it('with the orchestrator off, shows only that it is off', async () => {

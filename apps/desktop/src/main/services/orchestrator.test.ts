@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
 import { AgentReducer, ClaudeCliDriver, createSummary, oideNoticeSummary, parseTranscript, Supervisor, type DriverStartOptions, type EventSink, type SettingsProvider, type WorktreeProvider } from '@oide/agent-core';
 import { OideMcpServer } from '@oide/mcp-server';
-import { CliInfo, Settings, type AgentEvent, type UserMessage, type AgentSpecInput, type AgentSummary, type OrchestratorEvent } from '@oide/protocol';
+import { AGENT_GOAL_MAX, CliInfo, ORCHESTRATOR_SEND_MAX, Settings, type AgentEvent, type UserMessage, type AgentSpecInput, type AgentSummary, type OrchestratorEvent } from '@oide/protocol';
 import { openStore } from '@oide/store';
 import { ORCHESTRATOR_HELLO, ORCHESTRATOR_RESTART_NOTE, OrchestratorService, toolLine, type OrchestratorDeps } from './orchestrator.js';
 import { OrchestratorLiveState } from './orchestrator-live-state.js';
@@ -189,6 +189,41 @@ describe('OrchestratorService with fake-claude (ADR 0059)', { timeout: 20_000 },
       { source: 'voice', tools: '1', waited: true },
       { source: 'text', tools: '0' },
     ]);
+  });
+
+  it('a dictation longer than one orchestrator.send reaches it whole: as its first message, as a message, and after a turn', async () => {
+    const h = await harness();
+    /** 15 minutes at a fast pace: over ORCHESTRATOR_SEND_MAX, with its own last word. */
+    const spec = (end: string) => `${'The board shows every card. '.repeat(900)}${end}`;
+    expect(spec('').length).toBeGreaterThan(ORCHESTRATOR_SEND_MAX);
+    await h.svc.send(spec('First.'), 'voice');
+    const [orch] = h.orchestrators();
+    await h.idle();
+    expect(h.userTexts(orch!.id)).toEqual([spec('First.')]);
+    await h.svc.send(spec('Second.'), 'voice');
+    await waitFor(() => h.userTexts(orch!.id).length === 2, 'the second message');
+    expect(h.userTexts(orch!.id)[1]).toBe(spec('Second.'));
+    // Two more while that turn runs go out together, also whole. The panel's waiting lines are cut, and show it.
+    await h.svc.send(spec('Third.'), 'voice');
+    await h.svc.send(spec('Fourth.'), 'voice');
+    for (const line of h.svc.status().waiting ?? []) {
+      expect(line.length).toBeLessThanOrEqual(ORCHESTRATOR_SEND_MAX);
+      expect(line.endsWith('…')).toBe(true);
+    }
+    await waitFor(() => h.userTexts(orch!.id).join('').includes('Fourth.'), 'the waiting words');
+    expect(h.userTexts(orch!.id).slice(2).join('\n\n')).toBe([spec('Third.'), spec('Fourth.')].join('\n\n'));
+  });
+
+  it('waiting words over what one message holds go out in turn, none cut', async () => {
+    const h = await harness();
+    await h.svc.start();
+    await h.idle();
+    const [orch] = h.orchestrators();
+    const words = Array.from({ length: 6 }, (_, i) => `${`Part ${i}. `.repeat(3000)}End ${i}.`);
+    for (const w of words) await h.svc.send(w, 'voice');
+    await waitFor(() => h.userTexts(orch!.id).join('').includes('End 5.'), 'every part');
+    expect(h.userTexts(orch!.id).slice(1).join('\n\n')).toBe(words.join('\n\n'));
+    for (const t of h.userTexts(orch!.id)) expect(t.length).toBeLessThanOrEqual(AGENT_GOAL_MAX);
   });
 
   it('"stop" ends the running turn instead of waiting for it', async () => {

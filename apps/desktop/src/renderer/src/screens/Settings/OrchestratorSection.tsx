@@ -10,6 +10,8 @@ import {
   OrchestratorSettings,
   STT_LANGUAGES,
   STT_MODELS,
+  VOICE_DICTATION_QUIET_MS,
+  VOICE_MESSAGE_MAX_MS,
   formatModelSize,
   realtimeVoiceNotice,
   type AgentProvider,
@@ -19,6 +21,7 @@ import {
   type OrchestratorPresentation,
   type OrchestratorRealtimeProvider,
   type OrchestratorSttModel,
+  type OrchestratorTapSend,
   type OrchestratorVoiceMode,
   type Settings,
   type VoiceModelStatus,
@@ -83,6 +86,11 @@ const SPEEDS: ReadonlyArray<{ value: OrchestratorDriveSpeed; label: string }> = 
   { value: 'fast', label: 'Fast' },
 ];
 
+const TAP_SENDS: ReadonlyArray<{ value: OrchestratorTapSend; label: string }> = [
+  { value: 'pause', label: 'When I pause' },
+  { value: 'press', label: 'When I press again' },
+];
+
 const VOICE_MODES: ReadonlyArray<{ value: OrchestratorVoiceMode; label: string; desc: string }> = [
   { value: 'local', label: 'On this computer', desc: 'Speech-to-text and the Kokoro voice run on this computer. No audio leaves it.' },
   { value: 'openai-realtime', label: ORCHESTRATOR_REALTIME_LABELS['openai-realtime'], desc: 'The fastest conversation, on your own OpenAI API key.' },
@@ -117,6 +125,8 @@ export function OrchestratorSection({ settings }: { settings: Settings }) {
   // A cloud mode picked without a stored key: shown (with its key field) but not saved until the key is.
   const [pending, setPending] = useState<OrchestratorRealtimeProvider | null>(null);
   const shownMode: OrchestratorVoiceMode = pending ?? o.voiceMode;
+  // A tap that ends with the next press is transcribed on this computer in every voice mode.
+  const transcribesHere = shownMode === 'local' || o.tapSend === 'press';
 
   useEffect(() => {
     void useOrchestrator.getState().refresh();
@@ -231,12 +241,22 @@ export function OrchestratorSection({ settings }: { settings: Settings }) {
 
       <Sec>Listening</Sec>
       <PushToTalkRow value={o.pushToTalk} />
+      <Row
+        title="When I tap to talk, send"
+        desc={
+          o.tapSend === 'press'
+            ? `Pauses do not send: press the shortcut again to send, or Esc to cancel. It stops by itself after ${VOICE_DICTATION_QUIET_MS / 60_000} minutes without speech, or ${VOICE_MESSAGE_MAX_MS / 60_000} minutes in all.${isCloud(shownMode) ? ' What you say after a tap is turned into text on this computer, with the speech model below.' : ''} Holding the shortcut still sends when you let go.`
+            : 'A tapped request is sent at your first pause. Choose “When I press again” to think aloud or dictate for minutes. Holding the shortcut sends when you let go.'
+        }
+      >
+        {() => <Pills label="When I tap to talk, send" options={TAP_SENDS} value={o.tapSend} onChange={(v) => void save({ tapSend: v })} />}
+      </Row>
+      {shownMode === 'local' && o.tapSend === 'pause' && <TapPauseRow value={o.tapPauseMs} early={o.startOnPartial} />}
       <Row title="Wake word" desc="Say “Hey oIDE” to start listening, without pressing a key. With voice on this computer only; it is heard there and nowhere else.">
         {({ titleId, descId }) => <Toggle aria-labelledby={titleId} aria-describedby={descId} checked={o.wakeWord} onChange={(v) => void save({ wakeWord: v })} />}
       </Row>
       <MicrophoneRow id={o.microphoneId} label={o.microphoneLabel} />
-      {shownMode === 'local' && <TapPauseRow value={o.tapPauseMs} early={o.startOnPartial} />}
-      {shownMode === 'local' && (
+      {transcribesHere && (
         <Row
           title="Spoken language"
           desc="The language you speak to it. English works best; quality differs between languages. Spoken replies, “Hey oIDE” and “cancel” stay in English."
@@ -252,7 +272,7 @@ export function OrchestratorSection({ settings }: { settings: Settings }) {
           )}
         </Row>
       )}
-      {shownMode === 'local' && (
+      {transcribesHere && (
         <Row title="Speech model" desc="Smaller is faster, larger is more accurate. It downloads once and runs only on this computer.">
           {({ titleId, descId }) => (
             <select aria-labelledby={titleId} aria-describedby={descId} className={inp} value={o.sttModel} onChange={(e) => void save({ sttModel: e.target.value })}>
@@ -265,7 +285,7 @@ export function OrchestratorSection({ settings }: { settings: Settings }) {
           )}
         </Row>
       )}
-      {shownMode === 'local' && <ModelStateRow model="stt" title="Speech model on this computer" />}
+      {transcribesHere && <ModelStateRow model="stt" title="Speech model on this computer" />}
       <Row title="Start working before I finish talking" desc="Sends a clearly complete request before your pause ends, so the answer comes sooner. It may sometimes start on half a sentence.">
         {({ titleId, descId }) => <Toggle aria-labelledby={titleId} aria-describedby={descId} checked={o.startOnPartial} onChange={(v) => void save({ startOnPartial: v })} />}
       </Row>

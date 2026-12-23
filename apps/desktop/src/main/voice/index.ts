@@ -21,7 +21,7 @@ import { VoiceOutService, type VoiceOutLineOutcome, type VoiceOutSource } from '
 import { loadWhisper, type SttModelPaths, type Transcriber } from './sherpa.js';
 import { SttEngine, type ForkSttHelper } from './stt-engine.js';
 import { SttModelStore, type DownloadOutcome } from './stt-models.js';
-import { VoiceInService, type LatencyBucket, type VoiceOutcome } from './voice-in.js';
+import { VoiceInService, type LatencyBucket, type LengthBucket, type VoiceOutcome } from './voice-in.js';
 import { RealtimeVoiceService } from './realtime/realtime-voice.js';
 
 export { VoiceInService } from './voice-in.js';
@@ -64,7 +64,7 @@ export interface VoiceInSetupDeps {
   fetch?: typeof fetch;
   send(text: string): Promise<void>;
   emit(e: VoiceEvent): void;
-  track?(name: 'voice_utterance', props: { trigger: string; outcome: VoiceOutcome; early: boolean; latency: LatencyBucket }): void;
+  track?(name: 'voice_utterance', props: { trigger: string; outcome: VoiceOutcome; early: boolean; latency: LatencyBucket; length: LengthBucket }): void;
   trackDownload?(props: { model: OrchestratorSettings['sttModel']; outcome: DownloadOutcome; source: VoiceModelDownloadSource }): void;
   listening?(active: boolean): void;
   heard?(text: string): void;

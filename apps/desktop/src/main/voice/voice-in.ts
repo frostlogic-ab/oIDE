@@ -4,6 +4,9 @@ import {
   matchWakeWord,
   pcm16ToFloat,
   sttMaxTokensPerSecond,
+  VOICE_DICTATION_QUIET_MS,
+  VOICE_GAP_MARK,
+  VOICE_MESSAGE_MAX_MS,
   VOICE_SAMPLE_RATE,
   VOICE_UTTERANCE_MAX_MS,
   type OrchestratorRealtimeProvider,
@@ -11,24 +14,29 @@ import {
   type OrchestratorVoiceMode,
   type SttLanguage,
   type VoiceEvent,
+  type VoiceNotice,
   type VoiceState,
   type VoiceTrigger,
 } from '@oide/protocol';
 import { IpcError } from '../ipc/router.js';
 import type { SttModelPaths, Transcriber } from './sherpa.js';
-import { EnergyVad } from './vad.js';
+import { EnergyVad, VAD_FRAME, type VadFrame } from './vad.js';
 import type { RealtimeLink } from './realtime/realtime-voice.js';
 
 /**
  * Voice in (ADR 0060, wiki voice-in.md): main's side of the person talking to the orchestrator. The renderer opens a
  * session and streams the microphone to it (16 kHz mono); this service finds the speech in it (`EnergyVad`), shows
  * what was heard so far, and sends each finished utterance's text to the orchestrator once, as
- * `orchestrator.send(text, 'voice')`. Audio lives in memory for one utterance only and is never stored, logged or
+ * `orchestrator.send(text, 'voice')`. Audio lives in memory until it is transcribed and is never stored, logged or
  * sent anywhere; the text goes to the window (`voice.event`) and the orchestrator only.
  *
  * - `push` (the shortcut is held): one utterance until it is let go; pauses inside it do not end it.
  * - `toggle` (tapped): the utterance ends at a pause (or the next tap), then the session closes. How long that pause is
  *   comes from Settings › Orchestrator › Pause before sending (`tapPauseMs`).
+ *   With `tapSend: 'press'` (`handsFree`) only the next tap ends it, or 2 minutes without speech.
+ * - A push or a tap longer than Whisper hears at once is cut into pieces (`cut`), at a quiet moment when there is one.
+ *   Pieces are transcribed in order while the person goes on talking and joined into one message (`Message`) at the end,
+ *   after 15 minutes at the latest. The state stays `listening` all along.
  * - `wake` (wake word on): the microphone stays open; each stretch of speech is checked for "Hey oIDE" and dropped
  *   unless it starts with it. After the wake word it listens until a pause, sends, and goes back to waiting. When the
  *   wake word was all that was said before the pause, it listens up to `WAKE_LISTEN_MS` for the request.
@@ -43,6 +51,8 @@ import type { RealtimeLink } from './realtime/realtime-voice.js';
  * streams as audio. "Hey oIDE, …" in one breath: the request is transcribed here and only the words after the wake
  * word go to the provider, as text (no audio of the wake word leaves the computer). Pauses are still found here. When the provider is not
  * available, the session carries on with local speech-to-text, starting with the audio the provider never got.
+ * A hands-free tap (`tapSend: 'press'`) never streams: the provider would answer at a pause. A key press opens as `push`,
+ * so with that setting its audio is kept here (`undecided`) until the press turns out to be a hold or a tap.
  */
 
 /** Quiet that ends a `wake` utterance, or one streamed to a cloud voice. A `toggle` heard here uses `tapPauseMs`. */
@@ -63,6 +73,14 @@ export const WAKE_LISTEN_MS = 8000;
  */
 export const TOGGLE_LISTEN_MS = 8000;
 
+/** A piece is cut in the longest quiet of its last seconds (`CUT_WINDOW_MS`) that lasts at least `CUT_QUIET_MS`. */
+export const CUT_WINDOW_MS = 10_000;
+export const CUT_QUIET_MS = 200;
+/** The window shows how long the person has been talking from here on. */
+export const SHOW_TIME_S = 30;
+/** Longest text of a `partial` or `final` event: the end of a longer partial, the start of a longer final. */
+const SHOWN_MAX = 2000;
+
 const ms = (n: number) => Math.round((n * VOICE_SAMPLE_RATE) / 1000);
 
 export type VoiceOutcome = 'sent' | 'empty' | 'cancelled' | 'failed';
@@ -70,6 +88,11 @@ export const LATENCY_BUCKETS = ['<300ms', '300ms-1s', '1-3s', '3s+'] as const;
 export type LatencyBucket = (typeof LATENCY_BUCKETS)[number];
 export function latencyBucket(msTaken: number): LatencyBucket {
   return msTaken < 300 ? '<300ms' : msTaken < 1000 ? '300ms-1s' : msTaken < 3000 ? '1-3s' : '3s+';
+}
+
+export type LengthBucket = '<30s' | '30s-2min' | '2-10min' | '10min+';
+export function lengthBucket(msSpoken: number): LengthBucket {
+  return msSpoken < 30_000 ? '<30s' : msSpoken < 120_000 ? '30s-2min' : msSpoken < 600_000 ? '2-10min' : '10min+';
 }
 
 export interface VoiceInDeps {
@@ -89,7 +112,7 @@ export interface VoiceInDeps {
   /** `orchestrator.send(text, 'voice')`. */
   send(text: string): Promise<void>;
   emit(e: VoiceEvent): void;
-  track?(props: { trigger: VoiceTrigger; outcome: VoiceOutcome; early: boolean; latency: LatencyBucket }): void;
+  track?(props: { trigger: VoiceTrigger; outcome: VoiceOutcome; early: boolean; latency: LatencyBucket; length: LengthBucket }): void;
   log?(message: string, detail?: unknown): void;
   /**
    * A session is open (true) or the last one closed (false): approval countdowns can be answered by voice now
@@ -119,6 +142,37 @@ export interface VoiceInDeps {
   now?(): number;
 }
 
+/** What one message has so far. Only text is kept of a piece once it is transcribed. */
+interface Message {
+  /** The text of each piece, in order ('' until it is transcribed, or when it holds no words). */
+  parts: string[];
+  /** Every piece so far is transcribed (never rejects: `error`). */
+  ready: Promise<void>;
+  /** Why the last lost piece was lost. */
+  error?: Error;
+  /** `Session.clock` when its speech started. */
+  since: number;
+  /** The time last shown, in seconds. */
+  shown: number;
+  /** The words of the current piece as last shown. */
+  live: string;
+  /** It is being sent: its pieces are transcribed also after the session closed. */
+  sending: boolean;
+}
+const newMessage = (since: number): Message => ({ parts: [], ready: Promise.resolve(), since, shown: 0, live: '', sending: false });
+const joined = (parts: readonly string[]) => parts.filter(Boolean).join(' ');
+
+/** A stretch of the session's audio, in samples since it opened. */
+interface Span {
+  from: number;
+  to: number;
+}
+function extend(spans: Span[], from: number, to: number): void {
+  const last = spans.at(-1);
+  if (last && from <= last.to) last.to = to;
+  else spans.push({ from, to });
+}
+
 class Session {
   readonly vad = new EnergyVad();
   phase: 'spotting' | 'listening';
@@ -127,6 +181,15 @@ class Session {
   samples = 0;
   /** Samples received in the whole session: the clock for timeouts. */
   clock = 0;
+  message = newMessage(0);
+  /** A tap that only the next press (or a limit) ends: fixed when it is tapped (Settings › `tapSend`). */
+  handsFree = false;
+  /** The cloud voice this push streams to if it turns out to be a hold (`hold`); its audio waits in `held`. */
+  undecided: OrchestratorRealtimeProvider | undefined;
+  /** Where the activity detector is, and the quiet and the speech it found in the audio still held here. */
+  private framed = 0;
+  private quiet: Span[] = [];
+  private speech: Span[] = [];
   /** Bumped at each new utterance: a decode that returns late for an older one is ignored. */
   utt = 0;
   heard = false;
@@ -159,8 +222,9 @@ class Session {
   /** The cloud utterance ended here; waiting for the provider to take it (or to fall back). */
   cloudEnding = false;
   /**
-   * The cloud voice fell back and the speech model is being checked (`toLocal`): the microphone's audio since then,
-   * not looked at yet. It is fed to the session once the session has its engine and the audio before it.
+   * The cloud voice fell back and the speech model is being checked (`toLocal`), or it is not known yet where this
+   * push goes (`undecided`): the microphone's audio since then, not looked at yet. It is fed to the session once the
+   * session has its engine (or its provider) and the audio before it.
    */
   held: Float32Array[] | undefined;
   /** The wake word and the request came in one breath: transcribe here, hand the words to this provider as text. */
@@ -174,10 +238,8 @@ class Session {
   constructor(
     readonly id: string,
     public trigger: VoiceTrigger,
-    engine: Promise<Transcriber> | undefined,
   ) {
     this.phase = trigger === 'wake' ? 'spotting' : 'listening';
-    this.engine = engine;
   }
 
   append(s: Float32Array): void {
@@ -196,6 +258,51 @@ class Session {
     return out;
   }
 
+  /** The activity detector's next frames: remember where it was quiet and where the person spoke. */
+  track(frames: readonly VadFrame[]): void {
+    for (const f of frames) {
+      const from = this.framed;
+      this.framed += VAD_FRAME;
+      if (!f.loud) extend(this.quiet, from, this.framed);
+      // Speech is reported at its third loud frame (`startFrames`).
+      else if (f.speaking) extend(this.speech, f.started ? from - 2 * VAD_FRAME : from, this.framed);
+    }
+  }
+
+  /** Where to cut a piece of at most `limit` samples: in the middle of its longest recent quiet, else at the limit. */
+  cutPoint(limit: number): number {
+    const start = this.clock - this.samples;
+    let best: Span | undefined;
+    for (const q of this.quiet) {
+      const span = { from: Math.max(q.from, start + limit - ms(CUT_WINDOW_MS)), to: Math.min(q.to, start + limit) };
+      const length = span.to - span.from;
+      if (length >= ms(CUT_QUIET_MS) && length >= (best ? best.to - best.from : 0)) best = span;
+    }
+    return best ? Math.floor((best.from + best.to) / 2) - start : limit;
+  }
+
+  /** The person spoke in the first `n` samples held here. */
+  spokeIn(n: number): boolean {
+    const start = this.clock - this.samples;
+    return this.speech.some((s) => s.from < start + n && s.to > start);
+  }
+
+  /** Take the first `n` samples out; the next one stays the first of what is held here. */
+  take(n: number): Float32Array {
+    const all = this.audio();
+    this.chunks = [all.slice(n)];
+    this.samples = all.length - n;
+    this.sinceDecode = this.samples;
+    this.forget();
+    return all.slice(0, n);
+  }
+
+  private forget(): void {
+    const start = this.clock - this.samples;
+    this.quiet = this.quiet.filter((s) => s.to > start);
+    this.speech = this.speech.filter((s) => s.to > start);
+  }
+
   /** Keep only the last `n` samples (the pre-roll while waiting for speech). */
   keepLast(n: number): void {
     if (this.samples <= n) return;
@@ -211,6 +318,8 @@ class Session {
       this.chunks = [];
       this.samples = 0;
     }
+    this.forget();
+    this.message = newMessage(this.clock);
     this.heard = false;
     this.language = undefined;
     this.done = false;
@@ -235,8 +344,10 @@ export class VoiceInService {
   async open(trigger: VoiceTrigger): Promise<{ sessionId: string }> {
     if (this.d.available && !this.d.available()) throw new IpcError('Voice needs the desktop app.', 'unavailable');
     const o = this.d.settings();
-    // A push or a tap talks to the cloud voice when one is chosen and available; the wake word is spotted locally.
-    const cloud = trigger === 'wake' ? undefined : this.d.realtime?.provider();
+    const press = o.tapSend === 'press';
+    // A push or a tap talks to the cloud voice when one is chosen and available; the wake word is spotted locally, and
+    // a tap that ends with the next press is transcribed locally (the provider would answer at a pause).
+    const cloud = trigger === 'wake' || (trigger === 'toggle' && press) ? undefined : this.d.realtime?.provider();
     // The model is downloading (voice setup): a push or a tap is kept and sent once it is ready, with no second press.
     let download: Promise<void> | undefined;
     if (!cloud && !(await this.d.model.isInstalled(o.sttModel))) {
@@ -244,16 +355,17 @@ export class VoiceInService {
       if (!download) throw new IpcError('Download the speech model first.', 'needs_model');
     }
     for (const s of [...this.sessions.values()]) this.drop(s, 'replaced');
-    const s = new Session(`v${(this.nextId++).toString(36)}`, trigger, cloud ? undefined : download ? this.engineAfter(download) : this.engine());
-    if (download) {
-      s.waitingForModel = true;
-      const ready = () => (s.waitingForModel = false);
-      download.then(ready, ready);
-    }
+    const s = new Session(`v${(this.nextId++).toString(36)}`, trigger);
+    if (!cloud) this.useLocal(s, download);
+    s.handsFree = trigger === 'toggle' && press;
     this.sessions.set(s.id, s);
     this.d.listening?.(true);
     this.state(s, s.phase === 'spotting' ? 'spotting' : 'listening');
-    if (cloud) this.toCloud(s, cloud, []);
+    if (cloud && press) {
+      // A key press opens as a push and may still turn out to be a tap: nothing is streamed before that is known.
+      s.undecided = cloud;
+      s.held = [];
+    } else if (cloud) this.toCloud(s, cloud, []);
     else if (trigger !== 'wake') this.mode('local');
     return { sessionId: s.id };
   }
@@ -263,24 +375,52 @@ export class VoiceInService {
     const s = this.sessions.get(sessionId);
     if (!s || s.closed || s.closing) return;
     const samples = pcm16ToFloat(new Uint8Array(Buffer.from(pcm, 'base64')));
-    if (s.held) s.held.push(samples);
-    else this.feed(s, samples);
+    this.receive(s, samples);
   }
 
-  /** The key was only tapped: a held session ends at the next pause instead of when the key goes up. */
-  tap(sessionId: string): void {
+  /**
+   * The key was only tapped: a held session ends at the next pause (or the next press, `tapSend`) instead of when the
+   * key goes up. Refused with `needs_model` when it must be transcribed here and the speech model is missing.
+   */
+  async tap(sessionId: string): Promise<void> {
     const s = this.sessions.get(sessionId);
-    if (s && !s.closed && s.trigger === 'push') {
-      s.trigger = 'toggle';
-      // The no-speech timeout counts from the tap.
-      s.listenSince = s.clock;
+    if (!s || s.closed || s.trigger !== 'push') return;
+    s.trigger = 'toggle';
+    // The no-speech timeout counts from the tap.
+    s.listenSince = s.clock;
+    const o = this.d.settings();
+    s.handsFree = !s.cloud && o.tapSend === 'press';
+    if (!s.undecided) return;
+    // The setting changed back since the press.
+    if (!s.handsFree) return this.streamHeld(s);
+    s.undecided = undefined;
+    const installed = await this.d.model.isInstalled(o.sttModel);
+    // Cancelled, replaced or quit during the check.
+    if (s.closed) return;
+    const download = installed ? undefined : this.d.model.downloading?.(o.sttModel);
+    if (!installed && !download) {
+      this.drop(s, 'ended');
+      throw new IpcError('Download the speech model first.', 'needs_model');
     }
+    this.useLocal(s, download);
+    this.mode('local');
+    this.feedHeld(s);
+    // The next press came during the check.
+    if (s.closing) await this.close(s.id);
+  }
+
+  /** The key is held, not tapped: a push that waited to know streams to the cloud voice from its first sample on. */
+  hold(sessionId: string): void {
+    const s = this.sessions.get(sessionId);
+    if (s?.undecided && !s.closed) this.streamHeld(s);
   }
 
   /** End a session: what was heard is sent (unless `cancel`); nothing is kept. */
   async close(sessionId: string, cancel = false): Promise<void> {
     const s = this.sessions.get(sessionId);
     if (!s || s.closed) return;
+    // Let go before it was known: only a hold ends this way (a tap is told first).
+    if (s.undecided && !cancel) this.streamHeld(s);
     s.closing = true;
     s.cancelled = cancel;
     if (s.cloud) {
@@ -288,14 +428,14 @@ export class VoiceInService {
       if (!s.cloudEnding) this.endCloud(s, cancel);
       return;
     }
-    // Falling back to local voice: `toLocal` ends the session once it holds everything that was said.
+    // The speech model is being checked: `toLocal` (or `tap`) ends the session once it holds everything that was said.
     if (s.held && !cancel) return;
     if (!cancel && s.phase === 'listening' && s.heard && !s.done) {
       const sent = this.finish(s, false);
       // Kept for the speech model (voice setup): the session ends now, its utterance is sent once the model is ready.
       if (!s.waitingForModel) await sent;
       else void sent;
-    } else if (cancel && s.phase === 'listening' && s.heard && !s.done) this.d.track?.({ trigger: s.trigger, outcome: 'cancelled', early: false, latency: '<300ms' });
+    } else if (cancel && s.phase === 'listening' && s.heard && !s.done) this.d.track?.({ trigger: s.trigger, outcome: 'cancelled', early: false, latency: '<300ms', length: this.length(s, s.message) });
     else if (!cancel) this.nothingHeard(s);
     this.drop(s, 'ended');
   }
@@ -322,10 +462,44 @@ export class VoiceInService {
     if (s.trigger !== 'wake' && !s.heard && !s.done) this.d.emit({ kind: 'final', sessionId: s.id, text: '', sent: false });
   }
 
+  /** Microphone audio: looked at now, or kept while it is not known yet who listens to it (`held`). */
+  private receive(s: Session, samples: Float32Array): void {
+    if (s.held) s.held.push(samples);
+    else this.feed(s, samples);
+  }
+
+  private feedHeld(s: Session): void {
+    const held = s.held ?? [];
+    s.held = undefined;
+    for (const samples of held) if (!s.closed) this.receive(s, samples);
+  }
+
+  private streamHeld(s: Session): void {
+    const provider = s.undecided!;
+    s.undecided = undefined;
+    const held = s.held ?? [];
+    s.held = undefined;
+    this.toCloud(s, provider, []);
+    // The provider may have fallen back at once: then this waits for the speech model (`toLocal`).
+    for (const samples of held) if (!s.closed) this.receive(s, samples);
+  }
+
+  /** How long the person spoke in this message so far, pauses included. */
+  private length(s: Session, m: Message): LengthBucket {
+    return lengthBucket(((s.clock - m.since) / VOICE_SAMPLE_RATE) * 1000);
+  }
+
+  private begin(s: Session): void {
+    if (!s.heard) s.message.since = s.clock;
+    s.heard = true;
+    this.languageOf(s);
+  }
+
   /** Feed samples to a session (exported for tests through `audio`). */
   private feed(s: Session, samples: Float32Array): void {
     const wasSpeaking = s.vad.speaking;
     const frames = s.vad.push(samples);
+    s.track(frames);
     s.clock += samples.length;
     if (s.vad.speaking !== wasSpeaking) this.d.emit({ kind: 'speech', speaking: s.vad.speaking });
     const started = frames.some((f) => f.started);
@@ -345,31 +519,88 @@ export class VoiceInService {
     }
     s.append(samples);
     if (started) {
-      s.heard = true;
+      this.begin(s);
       s.speechStarts++;
-      this.languageOf(s);
       this.d.speechStarted?.();
     }
     if (!s.heard) {
       if (s.woke && s.clock - s.listenSince > ms(WAKE_LISTEN_MS)) this.backToSpotting(s);
       else if (s.trigger === 'toggle' && s.clock - s.listenSince > ms(TOGGLE_LISTEN_MS)) {
         // Tapped and nothing said: end it, so the microphone does not stay open.
-        this.d.track?.({ trigger: s.trigger, outcome: 'empty', early: false, latency: '<300ms' });
+        this.d.track?.({ trigger: s.trigger, outcome: 'empty', early: false, latency: '<300ms', length: '<30s' });
         this.nothingHeard(s);
         this.drop(s, 'ended');
       } else s.keepLast(ms(PREROLL_MS));
       return;
     }
-    if (s.samples >= ms(VOICE_UTTERANCE_MAX_MS)) return void this.finish(s, false);
     const quiet = s.vad.silenceMs;
+    if (s.trigger === 'wake') {
+      if (s.samples >= ms(VOICE_UTTERANCE_MAX_MS)) return void this.finish(s, false);
+    } else {
+      this.cut(s);
+      const spoken = s.clock - s.message.since;
+      this.showTime(s, Math.floor(spoken / VOICE_SAMPLE_RATE));
+      if (spoken >= ms(VOICE_MESSAGE_MAX_MS)) return this.stopListening(s, 'length');
+      if (s.handsFree && quiet >= VOICE_DICTATION_QUIET_MS) return this.stopListening(s, 'quiet');
+    }
     if (quiet === 0) s.earlyChecked = false;
     const o = this.d.settings();
-    if (s.trigger !== 'push' && quiet >= (s.trigger === 'toggle' ? o.tapPauseMs : PAUSE_MS)) return void this.finish(s, false);
-    if (o.startOnPartial && quiet >= EARLY_QUIET_MS && !s.earlyChecked) {
+    if (s.trigger !== 'push' && !s.handsFree && quiet >= (s.trigger === 'toggle' ? o.tapPauseMs : PAUSE_MS)) return void this.finish(s, false);
+    if (!s.handsFree && o.startOnPartial && quiet >= EARLY_QUIET_MS && !s.earlyChecked) {
       s.earlyChecked = true;
       return void this.partial(s, true);
     }
     if (quiet === 0 && s.sinceDecode >= ms(PARTIAL_EVERY_MS)) void this.partial(s, false);
+  }
+
+  /** Listening ends on its own: what was heard is sent, the session closes and the window says why. */
+  private stopListening(s: Session, why: VoiceNotice): void {
+    this.d.emit({ kind: 'notice', sessionId: s.id, notice: why });
+    void this.finish(s, false, undefined, true);
+  }
+
+  private showTime(s: Session, seconds: number): void {
+    if (seconds < SHOW_TIME_S || seconds === s.message.shown) return;
+    s.message.shown = seconds;
+    this.d.emit({ kind: 'spoken', sessionId: s.id, seconds });
+  }
+
+  /** More audio than Whisper hears at once: transcribe the first pieces now; the rest is the start of the next one. */
+  private cut(s: Session): void {
+    const limit = ms(VOICE_UTTERANCE_MAX_MS);
+    while (s.samples > limit) {
+      const n = s.cutPoint(limit);
+      // Whisper writes words for a piece that is only quiet ("Thank you."): it is not transcribed.
+      const spoke = s.spokeIn(n);
+      const piece = s.take(n);
+      s.message.live = '';
+      if (spoke) this.piece(s, s.message, piece);
+    }
+  }
+
+  /** Transcribe one piece of a message, after the ones before it. A piece that fails twice leaves a mark. */
+  private piece(s: Session, m: Message, audio: Float32Array): void {
+    const i = m.parts.push('') - 1;
+    const decoded = this.decode(s, audio, false, this.languageOf(s), m).then(
+      (text) => {
+        m.parts[i] = cleanTranscript(text);
+        if (m.sending || s.closed || !m.parts[i]) return;
+        this.showWords(s, m);
+        this.d.heard?.(m.parts[i]!);
+      },
+      (err: unknown) => {
+        m.parts[i] = VOICE_GAP_MARK;
+        m.error = err instanceof Error ? err : new Error(String(err));
+        this.d.log?.('a piece of the message was not transcribed', m.error.message);
+        if (!s.cancelled) this.d.emit({ kind: 'notice', sessionId: s.id, notice: 'gap' });
+      },
+    );
+    m.ready = Promise.all([m.ready, decoded]).then(() => undefined);
+  }
+
+  /** What was heard so far: the end of it, when it is long. */
+  private showWords(s: Session, m: Message): void {
+    this.d.emit({ kind: 'partial', text: joined([...m.parts, m.live]).slice(-SHOWN_MAX) });
   }
 
   private spot(s: Session, samples: Float32Array, started: boolean): void {
@@ -463,18 +694,28 @@ export class VoiceInService {
       if (early) s.earlyChecked = false;
       return;
     }
-    const { utt, speechStarts } = s;
+    const { utt, speechStarts, message } = s;
+    const pieces = message.parts.length;
     s.sinceDecode = 0;
     let text: string;
     try {
       text = await this.decode(s, s.audio(), true, this.languageOf(s));
     } catch (err) {
-      return this.failed(s, err);
+      // One failed decode must not lose what was said: the words are decoded again with their piece. Only an engine
+      // that does not load ends the session.
+      const loaded = await s.engine?.then(
+        () => true,
+        () => false,
+      );
+      if (!loaded) return this.failed(s, err);
+      return this.d.log?.('a partial transcript failed', (err as Error)?.message);
     }
-    if (s.closed || s.closing || s.done || s.utt !== utt) return;
+    // A piece was cut meanwhile: this text is (partly) in it.
+    if (s.closed || s.closing || s.done || s.utt !== utt || message.parts.length !== pieces) return;
     const shown = this.strip(s, text);
     if (shown) {
-      this.d.emit({ kind: 'partial', text: shown.slice(0, 2000) });
+      message.live = shown;
+      this.showWords(s, message);
       this.d.heard?.(shown);
     }
     // The person spoke again during the decode: `text` is only the start of the request, so it goes on (`listen`).
@@ -482,10 +723,19 @@ export class VoiceInService {
     if (s.vad.silenceMs >= EARLY_QUIET_MS && isClearlyComplete(shown)) await this.finish(s, true, text);
   }
 
-  /** End the utterance: transcribe it (or use `text`, already transcribed), send it once, then go on per trigger. */
-  private async finish(s: Session, early: boolean, text?: string): Promise<void> {
+  /**
+   * End the utterance: transcribe what is left of it (or use `text`, already transcribed), send its pieces as one
+   * message, once, then go on per trigger (`end`: the session closes).
+   */
+  private async finish(s: Session, early: boolean, text?: string, end = false): Promise<void> {
     if (s.done) return;
     s.done = true;
+    const m = s.message;
+    m.sending = true;
+    if (s.trigger !== 'wake') this.cut(s);
+    // After the last piece there may only have been quiet.
+    const last = !m.parts.length || s.spokeIn(s.samples);
+    const length = this.length(s, m);
     const audio = s.audio();
     const heard = s.heard && audio.length > 0;
     const { utt, bareWake } = s;
@@ -495,16 +745,23 @@ export class VoiceInService {
     s.samples = 0;
     const started = this.d.now?.() ?? Date.now();
     this.state(s, 'transcribing');
-    if (s.waitingForModel && heard) {
+    if (s.waitingForModel && s.heard) {
       // The speech model is still downloading: keep this utterance and send it once it is ready. The microphone
       // closes now (a tap, or the key let go); only this utterance's audio is kept, in memory.
       this.d.emit({ kind: 'waiting', sessionId: s.id });
-      if (s.trigger !== 'push' || s.closing) this.drop(s, 'ended');
+      if (s.trigger !== 'push' || s.closing || end) this.drop(s, 'ended');
     }
     let outcome: VoiceOutcome = 'empty';
     try {
-      const raw = text ?? (heard ? await this.decode(s, audio, false, language) : '');
-      let words = this.strip(s, raw);
+      if (text !== undefined) m.parts.push(cleanTranscript(text));
+      else if (heard && last) this.piece(s, m, audio);
+      await m.ready;
+      // Esc while it was being transcribed.
+      if (s.cancelled) return this.d.track?.({ trigger: s.trigger, outcome: 'cancelled', early, latency: '<300ms', length });
+      // Nothing but lost pieces: there is no message, only the reason.
+      if (m.error && m.parts.every((p) => !p || p === VOICE_GAP_MARK)) throw m.error;
+      const raw = joined(m.parts);
+      let words = s.woke ? this.strip(s, raw) : raw;
       if (s.woke && (await this.onlyWakeWord(s, raw, audio, bareWake && language !== 'en'))) {
         if (!s.closing && !s.closed) {
           // Speech that started during the decode is the request already; it may even have ended (its own `finish`).
@@ -526,16 +783,16 @@ export class VoiceInService {
         await this.d.send(words);
         outcome = 'sent';
       }
-      this.d.emit({ kind: 'final', sessionId: s.id, text: words.slice(0, 2000), sent: outcome === 'sent' });
+      this.d.emit({ kind: 'final', sessionId: s.id, text: words.slice(0, SHOWN_MAX), sent: outcome === 'sent' });
     } catch (err) {
       outcome = 'failed';
       this.d.log?.('voice utterance failed', (err as Error).message);
       this.d.emit({ kind: 'error', sessionId: s.id, message: String((err as Error).message ?? err).slice(0, 500) });
     }
     const latency = latencyBucket((this.d.now?.() ?? Date.now()) - started);
-    this.d.track?.({ trigger: s.trigger, outcome, early, latency });
+    this.d.track?.({ trigger: s.trigger, outcome, early, latency, length });
     if (s.closing || s.closed) return;
-    if (s.trigger === 'toggle') this.drop(s, 'ended');
+    if (s.trigger === 'toggle' || end) this.drop(s, 'ended');
     else if (s.trigger === 'wake') this.backToSpotting(s);
     else this.state(s, 'listening');
   }
@@ -577,14 +834,24 @@ export class VoiceInService {
   /**
    * Decode in order, always in a stated language (a guessed one turns noisy English into another) and with that
    * language's token limit, if it has one. `optional` decodes (partials, wake checks) are skipped when one is already running.
+   * A piece of a message (`m`) that fails is tried once more, and is skipped when its message will not be sent.
    */
-  private decode(s: Session, audio: Float32Array, optional: boolean, language: SttLanguage): Promise<string> {
+  private decode(s: Session, audio: Float32Array, optional: boolean, language: SttLanguage, m?: Message): Promise<string> {
     if (optional && (this.busy || s.waitingForModel)) return Promise.resolve('');
     const run = async () => {
       this.busy = true;
       try {
         if (!s.engine) throw new Error('No speech engine for this session.');
-        return await (await s.engine).transcribe(audio, language, sttMaxTokensPerSecond(language));
+        const engine = await s.engine;
+        if (m && (s.cancelled || (s.closed && !m.sending))) return '';
+        const transcribe = () => engine.transcribe(audio, language, sttMaxTokensPerSecond(language));
+        if (!m) return await transcribe();
+        try {
+          return await transcribe();
+        } catch (err) {
+          this.d.log?.('a piece failed, trying once more', (err as Error)?.message);
+          return await transcribe();
+        }
       } finally {
         this.busy = false;
       }
@@ -606,6 +873,7 @@ export class VoiceInService {
     if (s.closed) return;
     s.closed = true;
     s.held = undefined;
+    s.undecided = undefined;
     if (s.cloud) {
       // Still streaming to the provider (replaced, quit): drop it there too.
       s.cloud = undefined;
@@ -621,6 +889,15 @@ export class VoiceInService {
   }
 
   // ------------------------------------------------------------------ cloud realtime voice
+
+  /** Transcribe this session here; `download` is the speech model's download under way, if it is not there yet. */
+  private useLocal(s: Session, download: Promise<void> | undefined): void {
+    s.engine = download ? this.engineAfter(download) : this.engine();
+    if (!download) return;
+    s.waitingForModel = true;
+    const ready = () => (s.waitingForModel = false);
+    download.then(ready, ready);
+  }
 
   private engine(): Promise<Transcriber> {
     const o = this.d.settings();
@@ -661,10 +938,7 @@ export class VoiceInService {
   private listenCloud(s: Session, samples: Float32Array, started: boolean): void {
     if (s.cloudEnding) return;
     this.d.realtime!.audio(s.id, samples);
-    if (started) {
-      s.heard = true;
-      this.languageOf(s);
-    }
+    if (started) this.begin(s);
     if (s.trigger === 'push') return;
     if (!s.heard) {
       // Tapped (or woken) and nothing said in time: nothing goes to the provider, the connection closes.

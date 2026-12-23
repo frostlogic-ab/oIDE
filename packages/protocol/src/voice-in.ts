@@ -14,8 +14,20 @@ export const VOICE_SAMPLE_RATE = 16_000;
 /** Longest `voice.audio` chunk: one second of 16-bit samples, base64 (32,000 bytes → 42,668 chars). */
 export const VOICE_AUDIO_CHUNK_MAX = 44_000;
 
-/** Whisper hears at most 30 s at once: an utterance ends (and is sent) at this length. */
+/**
+ * Whisper hears at most 30 s at once: the longest piece of audio it gets. A push or a tap longer than this is
+ * transcribed in pieces and sent as one message; a request after the wake word ends (and is sent) at this length.
+ */
 export const VOICE_UTTERANCE_MAX_MS = 28_000;
+
+/** A push or a tap stops listening at this length, and what was heard is sent: the microphone is never left open. */
+export const VOICE_MESSAGE_MAX_MS = 15 * 60_000;
+
+/** A tap that ends with the next press (`tapSend: 'press'`) stops listening after this long without speech. */
+export const VOICE_DICTATION_QUIET_MS = 2 * 60_000;
+
+/** Stands in the message where a piece could not be transcribed. */
+export const VOICE_GAP_MARK = '[a part here could not be transcribed]';
 
 /** One file of a speech model, pinned to a revision and checked by its SHA-256 after download. */
 export interface SttModelFile {
@@ -91,8 +103,8 @@ export const STT_MODEL_IDS: readonly OrchestratorSttModel[] = ORCHESTRATOR_STT_M
 
 /**
  * What opened a voice session. `push`: the shortcut is held (the utterance ends when it is let go). `toggle`: it was
- * tapped (the utterance ends at a pause, or at the next tap). `wake`: the wake word is on; the microphone stays open
- * and only speech that starts with "Hey oIDE" is heard, until a pause.
+ * tapped (the utterance ends at a pause, or at the next tap; with `tapSend: 'press'` only at the next tap). `wake`: the
+ * wake word is on; the microphone stays open and only speech that starts with "Hey oIDE" is heard, until a pause.
  */
 export const VoiceTrigger = z.enum(['push', 'toggle', 'wake']);
 export type VoiceTrigger = z.infer<typeof VoiceTrigger>;
@@ -116,6 +128,12 @@ export type VoiceAudioInput = z.infer<typeof VoiceAudioInput>;
 
 /** `voice.tap`: the push-to-talk key was let go quickly, so the held session becomes a toggled one. */
 export const VoiceTapInput = z.object({ sessionId: SessionId }).strict();
+
+/**
+ * `voice.hold`: the key is still down after a tap's time, so the press is a hold. Sent only with a cloud voice and
+ * `tapSend: 'press'`: until then main keeps the audio, since a tap is transcribed on this computer and never streamed.
+ */
+export const VoiceHoldInput = z.object({ sessionId: SessionId }).strict();
 
 /** End a session. `cancel`: drop what was heard (Esc), nothing is sent. */
 export const VoiceCloseInput = z.object({ sessionId: SessionId, cancel: z.boolean().default(false) }).strict();
@@ -158,11 +176,25 @@ export type VoiceStatus = z.infer<typeof VoiceStatus>;
 export const VoiceState = z.enum(['idle', 'spotting', 'listening', 'transcribing']);
 export type VoiceState = z.infer<typeof VoiceState>;
 
+/** What the person must know about a message: a piece was lost, or why listening stopped on its own. */
+export const VoiceNotice = z.enum(['gap', 'quiet', 'length']);
+export type VoiceNotice = z.infer<typeof VoiceNotice>;
+
+export const VOICE_NOTICE_LINES: Readonly<Record<VoiceNotice, string>> = {
+  gap: 'A part of what you said could not be turned into text. The message marks where.',
+  quiet: `Listening stopped after ${VOICE_DICTATION_QUIET_MS / 60_000} minutes without speech.`,
+  length: `Listening stopped: ${VOICE_MESSAGE_MAX_MS / 60_000} minutes is the longest one message can be.`,
+};
+
 /** `voice.event`: main → renderer. Text is shown in the window only; it is never logged or sent anywhere else. */
 export const VoiceEvent = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('state'), sessionId: SessionId.optional(), state: VoiceState }),
-  /** What was heard so far of the utterance (it changes as the person speaks). */
+  /** What was heard so far of the utterance (it changes as the person speaks); the end of it when it is long. */
   z.object({ kind: z.literal('partial'), text: z.string().max(2000) }),
+  /** How long the person has been talking, pauses included: once a second, from 30 s on. */
+  z.object({ kind: z.literal('spoken'), sessionId: SessionId, seconds: z.number().int().nonnegative() }),
+  /** Something the person must know about this message (`VOICE_NOTICE_LINES`). */
+  z.object({ kind: z.literal('notice'), sessionId: SessionId, notice: VoiceNotice }),
   /**
    * The utterance's final text; `sent` when it went to the orchestrator. Empty and not sent: the person pressed and
    * nothing was heard. It can come after the window let go of the session, so it names it (a cloud voice's turn does not).

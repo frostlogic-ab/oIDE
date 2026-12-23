@@ -23,6 +23,8 @@ export interface VadOptions {
 }
 
 export interface VadFrame {
+  /** This frame alone is loud enough to be speech (a click is loud too). */
+  loud: boolean;
   /** Speech in this frame (after the start hold). */
   speaking: boolean;
   /** Speech started at this frame. */
@@ -98,7 +100,7 @@ export class EnergyVad {
       // A short dip inside a word is not the end of speech: speech stays on for 300 ms of quiet.
       if (this.active && this.quietFrames * VAD_FRAME_MS >= 300) this.active = false;
     }
-    return { speaking: this.active, started, silenceMs: this.active ? 0 : this.quietFrames * VAD_FRAME_MS };
+    return { loud, speaking: this.active, started, silenceMs: this.active ? 0 : this.quietFrames * VAD_FRAME_MS };
   }
 }
 

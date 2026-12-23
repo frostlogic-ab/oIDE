@@ -186,6 +186,30 @@ describe('Settings › Orchestrator', () => {
     expect(screen.queryByRole('combobox', { name: 'Spoken language' })).toBeNull();
   });
 
+  it('"When I tap to talk, send": at a pause by default, or with the next press', async () => {
+    await open();
+    const pick = (name: string) => screen.getByRole('radio', { name });
+    expect(pick('When I pause').getAttribute('aria-checked')).toBe('true');
+    fireEvent.click(pick('When I press again'));
+    await waitFor(() => expect(patches().at(-1)).toEqual({ tapSend: 'press' }));
+    expect(screen.getByText(/press the shortcut again to send, or Esc to cancel\. It stops by itself after 2 minutes without speech, or 15 minutes in all\./)).toBeTruthy();
+    fireEvent.click(pick('When I pause'));
+    await waitFor(() => expect(patches().at(-1)).toEqual({ tapSend: 'pause' }));
+    expect(SECTIONS.find((x) => x.id === 'orchestrator')!.keywords).toContain('press again');
+  });
+
+  it('with a cloud voice, "When I press again" shows the speech model it needs, and its download', async () => {
+    keys = { 'openai-realtime': true, 'gemini-live': false };
+    seed({ voiceMode: 'openai-realtime' });
+    await open();
+    expect(screen.queryByRole('combobox', { name: 'Speech model' })).toBeNull();
+    fireEvent.click(screen.getByRole('radio', { name: 'When I press again' }));
+    await waitFor(() => expect(screen.getByRole('combobox', { name: 'Speech model' })).toBeTruthy());
+    expect(screen.getByRole('combobox', { name: 'Spoken language' })).toBeTruthy();
+    expect(screen.getByText(/turned into text on this computer, with the speech model below/)).toBeTruthy();
+    expect(await screen.findByRole('button', { name: /^Download the Whisper base/ })).toBeTruthy();
+  });
+
   it('pause before sending: five choices, with local voice only, and says when early sending can beat it', async () => {
     await open();
     const row = () => screen.queryByRole('combobox', { name: 'Pause before sending' }) as HTMLSelectElement | null;
@@ -207,6 +231,12 @@ describe('Settings › Orchestrator', () => {
     seed({ tapPauseMs: 1500 });
     await open();
     expect(row()!.selectedOptions[0]!.textContent).toBe('1.5 seconds');
+
+    // With "When I press again" no pause sends.
+    cleanup();
+    seed({ tapSend: 'press' });
+    await open();
+    expect(row()).toBeNull();
 
     // A cloud voice's provider decides when a turn ends.
     for (const voiceMode of ['openai-realtime', 'gemini-live']) {

@@ -129,14 +129,15 @@ setting looks like it belongs to the neighbouring project.
   default. The key never comes back over IPC (`OrchestratorStatus.realtimeKeys` says only whether one is stored).
 - **Listening:** Push to talk (the Keyboard shortcuts recorder, `ComboRecorder.tsx`, saved portable as "Mod+Shift+K"; a
   `text-warn` line says when another app holds the shortcut, and when it cannot be used from other apps, until that is fixed; a new
-  one is tested as it is saved; [voice in](voice-in.md#from-another-app)),
+  one is tested as it is saved; [voice in](voice-in.md#from-another-app)), When I tap to talk, send (`tapSend`: When I pause, the
+  default, or When I press again; [voice in](voice-in.md#hands-free-dictation)), Pause before sending
+  (`tapPauseMs`, local mode with When I pause only: 0.9, 2, 3, 5 or 10 seconds; its description says that a complete sentence can go sooner while
+  Start working before I finish talking is on; [voice in](voice-in.md#pause-before-sending)),
   Wake word, Microphone (`enumerateDevices` audio inputs; saves `microphoneId` with its name, `microphoneLabel`; System default
   clears both; one that is away shows as its name with "(not connected)" and the row says which one listens until then, not while
-  the list loads or the ids are hidden; [voice in](voice-in.md#which-microphone)), Pause before sending
-  (`tapPauseMs`, local mode only: 0.9, 2, 3, 5 or 10 seconds; its description says that a complete sentence can go sooner while
-  Start working before I finish talking is on; [voice in](voice-in.md#pause-before-sending)), Spoken
-  language (`sttLanguage`, local mode only; `STT_LANGUAGES`, English first and the default, no Russian and no automatic
-  choice; [voice in](voice-in.md#the-spoken-language)), Speech model (local mode only; `STT_MODELS` labels and download sizes), Start working before I finish talking (`startOnPartial`).
+  the list loads or the ids are hidden; [voice in](voice-in.md#which-microphone)), Spoken
+  language (`sttLanguage`, local mode, or any mode with When I press again; `STT_LANGUAGES`, English first and the default, no Russian and no automatic
+  choice; [voice in](voice-in.md#the-spoken-language)), Speech model (shown when Spoken language is; `STT_MODELS` labels and download sizes), Start working before I finish talking (`startOnPartial`).
 - **Speaking:** Speak replies (its description says the status bar bell pauses the voice); in local mode the video export voice picker with its samples and pace (`voice`).
 - **Approvals** (anchor `orchestrator-approvals`, opened by the panel's "Bypass on"): Bypass all permissions
   (`bypassApprovals`, off by default; [orchestrator](orchestrator.md#bypass-all-permissions)), with a `text-warn` warning in its
