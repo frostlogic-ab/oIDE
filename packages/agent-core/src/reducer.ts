@@ -371,7 +371,10 @@ export class AgentReducer {
         break;
       case 'init':
         this.processCost = 0;
-        if (e.sessionId) s.sessionId = e.sessionId;
+        if (e.sessionId) {
+          s.sessionId = e.sessionId;
+          delete s.freshSession;
+        }
         if (e.model) {
           s.model = e.model;
           s.contextWindow = this.windows.get(e.model);
@@ -381,6 +384,17 @@ export class AgentReducer {
           if (m) s.mode = m;
         }
         if (s.status === 'starting') s.status = 'running';
+        break;
+      case 'session-renewed':
+        // Codex and Antigravity named the new session already (init); Claude Code's is known to the CLI from its first turn.
+        if (s.sessionId !== e.sessionId) {
+          s.sessionId = e.sessionId;
+          s.freshSession = true;
+        }
+        // The new session's context is empty; what the agent used in tokens and cost keeps adding up.
+        s.contextUsed = 0;
+        delete s.contextBaseline;
+        this.processCost = 0;
         break;
       case 'mode-changed': {
         const m = toPermissionMode(e.mode);

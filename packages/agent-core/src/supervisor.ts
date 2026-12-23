@@ -99,6 +99,40 @@ export interface BackgroundStopReport {
   message?: string;
 }
 
+/** Why `renewSession` did not start a new session. All but `start-failed` left the agent as it was: try again later. */
+export type RenewRefusal =
+  | 'not-orchestrator'
+  | 'permission'
+  | 'background'
+  | 'running'
+  | 'launching'
+  | 'stopped'
+  | 'paused'
+  /** In error, paused by a plan limit, or it has no session yet. */
+  | 'not-idle'
+  /** The new session could not start: the old one was resumed. */
+  | 'start-failed'
+  /** Stopped, archived, removed or quit while it was renewed: the old session is kept. */
+  | 'ended';
+
+export type RenewResult = { renewed: true; sessionId: string } | { renewed: false; reason: RenewRefusal; message: string };
+
+/** The idle statuses a session may be renewed in (`waiting-on-job` has a live command). */
+const RENEWABLE: ReadonlySet<AgentStatus> = new Set(['has-question', 'turn-ended', 'ready-for-review', 'done']);
+
+/** A renewal under way (`renewSession`). */
+interface Renewal {
+  /** Claude Code: the id its new session is started with. Codex and Antigravity name theirs themselves (init). */
+  sessionId: string;
+  /** The new session's process, once started. */
+  handle?: AgentHandle;
+  /** Why it could not start: from the launch, or from its CLI. */
+  error?: string;
+  /** Resolves `up`: its CLI reported the session (init), or its process ended. */
+  settle: (up: boolean) => void;
+  up: Promise<boolean>;
+}
+
 /** Peer notes held for one idle agent (sendOrHold); the oldest goes first when more arrive. */
 const RIDERS_MAX = 10;
 /** The status an agent goes back to when it resumes with nothing to send. */
@@ -206,6 +240,8 @@ interface AgentRecord {
   restartMode?: PermissionMode;
   /** Its process is being ended to start it again on its session (`restartProcess`): messages wait for the new one. */
   restarting?: boolean;
+  /** Its CLI session is being replaced by a new one (`renewSession`); `launching` and `restarting` hold as well. */
+  renewal?: Renewal;
   /** The loop reading the live process's events: ends once its exit was taken in. */
   consuming?: Promise<void>;
   /** An idle live process got a message and is checking for a free running slot (see wake()). */
@@ -618,7 +654,8 @@ export class Supervisor {
         // Stopped, archived or removed while it waited: leave the status to that.
         if (this.launchAbandoned(rec, token)) return;
       }
-      this.emitDraft(rec, { type: 'status', status: 'starting', ...(resume ? { detail: 'resume' } : {}) });
+      // A renewal shows nothing: the agent stays as idle as it was.
+      if (!rec.renewal) this.emitDraft(rec, { type: 'status', status: 'starting', ...(resume ? { detail: 'resume' } : {}) });
       const settings = await this.deps.settings.get();
       const cli = await this.cliFor(rec.spec);
       if (!rec.worktree) {
@@ -717,7 +754,10 @@ export class Supervisor {
       const prDraft = reviewer || planner || orchestrator || rec.spec.artifactId ? true : await (async () => (await this.deps.settings.prDraft?.(rec.spec, rec.id)) !== false)().catch(() => true);
       let firstAttachments: MessageAttachment[] | undefined;
       // ACP agents resend their goal (with its files) until agy reported a session, whatever the queue said.
-      const sendsGoal = isRpcProvider(providerOf(rec.spec)) ? !rec.started : !(resume || rec.started);
+      // Never in a new session of an agent that worked before (`renewSession`), nor when such a session, still without
+      // a message, is started once more: the next message opens it.
+      const renewed = rec.renewal !== undefined || rec.reducer.summary.freshSession === true;
+      const sendsGoal = !renewed && (isRpcProvider(providerOf(rec.spec)) ? !rec.started : !(resume || rec.started));
       if (sendsGoal && rec.firstAttachments?.length) {
         const cwd = rec.worktree.path;
         firstAttachments = this.deps.attachments ? await this.deps.attachments.materialize({ agentId: rec.id, projectId: rec.spec.projectId, cwd, attachments: rec.firstAttachments }) : rec.firstAttachments;
@@ -733,11 +773,14 @@ export class Supervisor {
       const rpc = isRpcProvider(provider);
       // Such an agent resumes only a session its CLI reported (init): a launch that failed before that, or was
       // restarted for a mode change while booting, starts again with its goal.
-      const resuming = rpc ? rec.started : resume || rec.started;
+      // The Claude Code CLI knows no session that took no message: `--resume` would fail (checked on 2.1.354).
+      const resuming = !renewed && (rpc ? rec.started : resume || rec.started);
+      const sessionId = rec.renewal?.sessionId ?? rec.sessionId;
       const launchCtx: Parameters<typeof buildLaunch>[1] = {
         agentId: rec.id,
-        sessionId: rec.sessionId,
+        sessionId,
         resume: resuming,
+        ...(renewed ? { renewed: true } : {}),
         cwd: rec.worktree.path,
         ...(rec.worktree.branch ? { branch: rec.worktree.branch } : {}),
         ...(rec.worktree.baseRef ? { baseRef: rec.worktree.baseRef } : {}),
@@ -787,7 +830,7 @@ export class Supervisor {
       const broker = this.deps.broker;
       const handle = await this.driverFor(rec.spec).start(rec.spec, {
         agentId: rec.id,
-        sessionId: rec.sessionId,
+        sessionId,
         cwd: rec.worktree.path,
         launch: plan,
         nextSeq: () => rec.seq++,
@@ -803,6 +846,7 @@ export class Supervisor {
         return;
       }
       rec.handle = handle;
+      if (rec.renewal) rec.renewal.handle = handle;
       // A mode picked while the process was starting: apply it now, or the new process's init would undo it.
       if (rec.spec.mode !== launchedMode) {
         const picked = rec.spec.mode;
@@ -814,7 +858,9 @@ export class Supervisor {
       // Antigravity and Codex agents count as started once their CLI reported the session (init, in ingest).
       if (!rpc) rec.started = true;
       rec.consuming = this.consume(rec, handle);
-      if (plan.firstMessage) {
+      if (rec.renewal) {
+        // `renewSession` waits until the session is up, then hands over what is held.
+      } else if (plan.firstMessage) {
         // Such an agent keeps them until its CLI reports the session (init), for a relaunch that sends the goal again.
         if (!rpc) delete rec.firstAttachments;
         if (!rec.goalShown) this.emitDraft(rec, { type: 'user-text', text: messageText(plan.firstMessage), ...(firstAttachments?.length ? { attachments: firstAttachments } : {}) });
@@ -827,23 +873,30 @@ export class Supervisor {
     } catch (err) {
       this.deps.log?.('agent launch failed', err);
       // A cancelled launch's failure must not mark the agent errored (it was stopped, or resumed since).
-      if (!this.launchAbandoned(rec, token)) {
+      if (rec.renewal) rec.renewal.error = (err as Error).message;
+      else if (!this.launchAbandoned(rec, token)) {
         this.emitDraft(rec, { type: 'error', message: (err as Error).message, code: 'spawn' });
         this.emitDraft(rec, { type: 'status', status: 'error' });
       }
     } finally {
       if (rec.launchRun === run) delete rec.launchRun;
       settle();
-      rec.launching = false;
-      // Stopped while it launched, then written to: Stop empties `held`, so this came after it and starts the agent
-      // again. Before a waiting restart, which needs a live process; the new launch takes its mode too.
-      if (!this.closed && !rec.leaving && this.agents.get(rec.id) === rec && rec.reducer.summary.status === 'stopped' && rec.held.length) this.enqueueResume(rec);
-      // A waiting restart goes first: its launch delivers what is held.
-      else if (rec.restartMode !== undefined) void this.relaunchIfIdle(rec);
-      // Sent by a summary listener on the launch's last status, while `launching` still held it.
-      else if (rec.handle?.alive && rec.held.length) void this.wake(rec);
-      void this.pump();
+      // A renewal goes on (`launching` holds): it settles the agent itself.
+      if (!rec.renewal) this.launchOver(rec);
     }
+  }
+
+  /** A launch (or a renewal) ended: whatever came meanwhile goes on now. */
+  private launchOver(rec: AgentRecord): void {
+    rec.launching = false;
+    // Stopped while it launched, then written to: Stop empties `held`, so this came after it and starts the agent
+    // again. Before a waiting restart, which needs a live process; the new launch takes its mode too.
+    if (!this.closed && !rec.leaving && this.agents.get(rec.id) === rec && rec.reducer.summary.status === 'stopped' && rec.held.length) this.enqueueResume(rec);
+    // A waiting restart goes first: its launch delivers what is held.
+    else if (rec.restartMode !== undefined) void this.relaunchIfIdle(rec);
+    // Sent by a summary listener on the launch's last status, while `launching` still held it.
+    else if (rec.handle?.alive && rec.held.length) void this.wake(rec);
+    void this.pump();
   }
 
   /**
@@ -866,11 +919,12 @@ export class Supervisor {
 
   private async consume(rec: AgentRecord, handle: AgentHandle): Promise<void> {
     try {
-      for await (const e of handle.events) this.ingest(rec, e, rawJsonOf(e));
+      for await (const e of handle.events) this.ingest(rec, rec.renewal?.handle === handle ? this.renewalEvent(rec.renewal, e) : e, rawJsonOf(e));
     } catch (err) {
       this.deps.log?.('agent event stream failed', err);
     }
     if (rec.handle === handle) delete rec.handle;
+    if (rec.renewal?.handle === handle) rec.renewal.settle(false);
     // A newer process of this agent owns any prompts now pending: leave them alone.
     if (!rec.handle) {
       for (const [id] of rec.pendingPermissions) this.deps.broker.answer(id, { requestId: id, behavior: 'deny', message: 'The agent process exited' });
@@ -896,6 +950,7 @@ export class Supervisor {
       rec.sessionId = e.sessionId;
       rec.started = true;
       delete rec.firstAttachments;
+      rec.renewal?.settle(true);
     }
     // The CLI changes mode on its own (plan → manual after the plan is approved). Keep the spec in
     // step so a resume relaunches in the mode the agent is really in, not the one it was spawned with.
@@ -1470,9 +1525,114 @@ export class Supervisor {
     await this.relaunchIfIdle(rec);
   }
 
-  /** True while its process is ended only to be started again: that exit is no crash. */
+  /** True while its process is ended only to be started again (a restart, a new session): that exit is no crash. */
   isRestarting(agentId: string): boolean {
     return this.agents.get(agentId)?.restarting === true;
+  }
+
+  /**
+   * Start a new CLI session behind the same agent (the orchestrator only): its context is empty, while its id, events,
+   * totals, folder and panel stay. The new process reads Settings anew and waits: the next message is the first its
+   * session gets, never the agent's goal. Only an idle agent; otherwise refused, and the caller tries again later. If
+   * the new session cannot start, the old one is resumed and the answer says so.
+   */
+  async renewSession(agentId: string): Promise<RenewResult> {
+    const rec = this.require(agentId);
+    const refused = this.renewRefusal(rec);
+    if (refused) return refused;
+    // In line with mode changes: one under way ends first, one that comes meanwhile applies to the new process.
+    const run = (rec.modeChain ?? Promise.resolve()).then(() => this.renewRefusal(rec) ?? this.renew(rec));
+    rec.modeChain = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    return run;
+  }
+
+  private renewRefusal(rec: AgentRecord): Extract<RenewResult, { renewed: false }> | undefined {
+    const no = (reason: RenewRefusal, message: string) => ({ renewed: false as const, reason, message });
+    const s = rec.reducer.summary;
+    if (rec.spec.kind !== 'orchestrator') return no('not-orchestrator', 'Only the orchestrator gets a new session.');
+    if (this.closed || rec.leaving || this.agents.get(rec.id) !== rec) return no('ended', 'The agent is going away.');
+    if (s.status === 'stopped' || s.resumeBlocked) return no('stopped', 'The agent is stopped.');
+    if (s.status === 'paused') return no('paused', 'The agent is paused.');
+    if (rec.launching || rec.restarting || s.status === 'starting' || s.status === 'queued') return no('launching', 'Its CLI is starting.');
+    if (rec.pendingPermissions.size || s.status === 'needs-permission') return no('permission', 'A permission prompt is open.');
+    // Ending the process would end them, and nobody would hear their report.
+    // Claude Code lists its tasks itself; for Codex and Antigravity the tracker knows the subagents still out.
+    const { running, needsYou } = rec.reducer.tracker.counts();
+    const subagents = isRpcProvider(providerOf(rec.spec)) && !ACTIVE.has(s.status) ? running + needsYou : 0;
+    if (rec.handle?.alive && ((s.backgroundTasks ?? 0) > 0 || rec.reducer.background.running() > 0 || subagents > 0)) return no('background', 'A background subagent or command is still running.');
+    // A message on its way is a turn about to start.
+    if (ACTIVE.has(s.status) || rec.waking || rec.held.length || rec.handle?.hasHeld?.()) return no('running', 'A turn is running.');
+    if (!RENEWABLE.has(s.status) || !rec.started) return no('not-idle', `The agent is not idle (${s.status}).`);
+    return undefined;
+  }
+
+  private async renew(rec: AgentRecord): Promise<RenewResult> {
+    const previousSessionId = rec.sessionId;
+    let settle!: (up: boolean) => void;
+    const up = new Promise<boolean>((r) => (settle = r));
+    const renewal: Renewal = { sessionId: randomUUID(), up, settle };
+    // `launching` holds messages and any other launch until this is over; `restarting`: its exit is no crash.
+    rec.launching = true;
+    rec.restarting = true;
+    rec.renewal = renewal;
+    rec.idleStatus = rec.reducer.summary.status;
+    // Stop, Remove and Archive bump the token: whatever happens next, the old session is kept.
+    let token = rec.launchToken;
+    let over = false;
+    const ended = () => this.launchAbandoned(rec, token);
+    const refuse = (reason: RenewRefusal, message: string): RenewResult => ({ renewed: false, reason, message });
+    try {
+      await this.endProcess(rec);
+      if (ended()) return refuse('ended', 'The agent was stopped while its session was renewed.');
+      if (rec.handle?.alive) return refuse('start-failed', 'Its CLI process did not end, so it keeps its session.');
+      token++;
+      await this.launch(rec, false);
+      const handle = renewal.handle;
+      // Codex and Antigravity: up once they report the session. Claude Code reports it with its first turn only.
+      if (handle && !isRpcProvider(providerOf(rec.spec))) void (handle.cameUp?.() ?? Promise.resolve(handle.alive)).then(settle, () => settle(handle.alive));
+      const started = handle !== undefined && (await up);
+      if (started && this.agents.get(rec.id) === rec) {
+        const sessionId = isRpcProvider(providerOf(rec.spec)) ? rec.sessionId : renewal.sessionId;
+        rec.sessionId = sessionId;
+        this.emitDraft(rec, { type: 'session-renewed', sessionId, previousSessionId });
+        return { renewed: true, sessionId };
+      }
+      if (ended()) return refuse('ended', 'The agent was stopped while its session was renewed.');
+      await this.endProcess(rec);
+      const why = renewal.error ?? handle?.stderrTail().at(-1) ?? 'its CLI exited';
+      this.deps.log?.('the new session could not start; resuming the old one', why);
+      if (ended()) return refuse('ended', 'The agent was stopped while its session was renewed.');
+      // From here on it is an ordinary launch of the old session: a crash of it is one, and a failure shows.
+      rec.renewal = undefined;
+      rec.restarting = false;
+      // Paused meanwhile: Resume starts it.
+      if (rec.reducer.summary.status !== 'paused') {
+        over = true; // launch() ends it itself
+        await this.launch(rec, true);
+      }
+      return refuse('start-failed', `The new session could not start: ${why}`);
+    } finally {
+      if (!over) {
+        rec.renewal = undefined;
+        rec.restarting = false;
+        this.launchOver(rec);
+        // The new process went away again at once: what was held starts it, as a message to any idle agent does.
+        if (rec.held.length && !rec.launching && !rec.handle?.alive && !this.closed && !rec.leaving && this.agents.get(rec.id) === rec && RENEWABLE.has(rec.reducer.summary.status)) this.enqueueResume(rec);
+      }
+    }
+  }
+
+  /**
+   * An event of a process that opens a new session: its errors are the renewal's answer to its caller, not the agent's
+   * state (the old session goes on), so they are kept in the log only.
+   */
+  private renewalEvent(renewal: Renewal, e: AgentEvent): AgentEvent {
+    if (e.type !== 'error' && e.type !== 'rate-limit') return e;
+    renewal.error ??= e.message;
+    return { agentId: e.agentId, seq: e.seq, ts: e.ts, type: 'stderr', text: `[oide] The new session could not start: ${e.message}` };
   }
 
   private takeMode(rec: AgentRecord, mode: PermissionMode): void {
@@ -1484,6 +1644,16 @@ export class Supervisor {
   private async restartProcess(rec: AgentRecord): Promise<void> {
     rec.idleStatus = rec.reducer.summary.status;
     rec.restarting = true;
+    await this.endProcess(rec);
+    rec.restarting = false;
+    // Stopped, archived, removed or quit meanwhile: it stays down.
+    if (this.closed || rec.leaving || this.agents.get(rec.id) !== rec || rec.reducer.summary.status === 'stopped') return;
+    this.enqueueResume(rec);
+  }
+
+  /** End an agent's process so that another can start. Never throws. */
+  private async endProcess(rec: AgentRecord): Promise<void> {
+    if (!rec.handle) return;
     try {
       const drained = rec.consuming;
       await this.killProcess(rec);
@@ -1491,12 +1661,7 @@ export class Supervisor {
       await Promise.race([drained, new Promise((r) => setTimeout(r, 5000).unref())]);
     } catch (err) {
       this.deps.log?.('ending the process for a restart failed', (err as Error).message);
-    } finally {
-      rec.restarting = false;
     }
-    // Stopped, archived, removed or quit meanwhile: it stays down.
-    if (this.closed || rec.leaving || this.agents.get(rec.id) !== rec || rec.reducer.summary.status === 'stopped') return;
-    this.enqueueResume(rec);
   }
 
   private async killProcess(rec: AgentRecord): Promise<void> {

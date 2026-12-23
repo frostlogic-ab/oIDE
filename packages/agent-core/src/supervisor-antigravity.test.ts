@@ -205,6 +205,54 @@ describe('Supervisor with Antigravity agents (replayed real agy)', () => {
     expect(h.get(a!.id).sessionId).toBe('99587311-8400-4500-9abf-4f0bf45829ee');
   });
 
+  it('renewSession opens a new agy session without the old goal; the next message is its first prompt', async () => {
+    const h = await harness({ fixture: 'basic' });
+    const [a] = await h.sup.spawn(spec({ kind: 'orchestrator', title: 'Orchestrator', workIn: 'artifact-folder', goal: 'The first request.' }));
+    const id = a!.id;
+    const old = (await settled(h, id)).sessionId!;
+    const eventsBefore = h.events.length;
+    // The new agy process replays another recording: its session has an id of its own.
+    h.settings.antigravity.extraFlags = h.settings.antigravity.extraFlags!.replace('--replay-fixture=basic', '--replay-fixture=modes');
+    const r = await h.sup.renewSession(id);
+    expect(r).toMatchObject({ renewed: true, sessionId: '2f92424a-2690-4898-82c5-9819604b9024' });
+    expect(h.get(id)).toMatchObject({ status: 'turn-ended', sessionId: '2f92424a-2690-4898-82c5-9819604b9024', contextUsed: 0 });
+    expect(h.get(id).freshSession).toBeUndefined();
+    const added = h.events.slice(eventsBefore);
+    expect(added.filter((e) => e.type === 'session-renewed')).toMatchObject([{ previousSessionId: old }]);
+    // The replayer starts its log anew with each process: only the new one's messages.
+    const methods = () => h.sent().map((m) => m.method);
+    expect(methods()).toContain('session/new');
+    expect(methods()).not.toContain('session/resume');
+    expect(methods()).not.toContain('session/prompt');
+    const results = () => h.events.slice(eventsBefore).filter((e) => e.type === 'result').length;
+    expect(results()).toBe(0);
+    h.sup.send(id, { kind: 'text', text: 'What is next?' });
+    await waitFor(() => results() === 1, 15_000, 'the reply');
+    expect(h.sent().filter((m) => m.method === 'session/prompt').map((m) => (m.params!.prompt as { text: string }[])[0]!.text)).toEqual(['What is next?']);
+    expect(h.events.filter((e) => e.type === 'user-text' && e.text === 'The first request.')).toHaveLength(1);
+  }, 30_000);
+
+  it('renewSession resumes the old agy session when the new one cannot start', async () => {
+    const h = await harness({ fixture: 'basic' });
+    const [a] = await h.sup.spawn(spec({ kind: 'orchestrator', title: 'Orchestrator', workIn: 'artifact-folder' }));
+    const id = a!.id;
+    const old = (await settled(h, id)).sessionId!;
+    // Asked for a model agy does not offer (recorded), the new session ends before it is reported.
+    h.settings.antigravity.extraFlags = h.settings.antigravity.extraFlags!.replace('--replay-fixture=basic', '--replay-fixture=badmodel');
+    h.sup.spec(id)!.strategy.lead.model = 'no-such-model';
+    h.sup.on('event', (e) => {
+      // The old session comes back on the recorded resume.
+      if (e.type !== 'stderr' || !e.text.includes('The new session could not start')) return;
+      h.settings.antigravity.extraFlags = h.settings.antigravity.extraFlags!.replace('--replay-fixture=badmodel', '--replay-fixture=resume');
+      h.sup.spec(id)!.strategy.lead.model = 'default';
+    });
+    expect(await h.sup.renewSession(id)).toMatchObject({ renewed: false, reason: 'start-failed', message: expect.stringMatching(/does not offer that model/) });
+    await waitFor(() => h.sent().some((m) => m.method === 'session/resume'), 10_000, 'the old session resumed');
+    expect(h.sent().find((m) => m.method === 'session/resume')!.params).toMatchObject({ sessionId: old });
+    expect(h.get(id)).toMatchObject({ status: 'turn-ended', sessionId: old });
+    expect(h.events.some((e) => e.type === 'session-renewed' || e.type === 'error')).toBe(false);
+  }, 30_000);
+
   it('fails the launch with a clear message when agy is not found', async () => {
     const h = await harness({ fixture: 'basic', agy: CliInfo.parse({ provider: 'antigravity', found: false }) });
     const [a] = await h.sup.spawn(spec());

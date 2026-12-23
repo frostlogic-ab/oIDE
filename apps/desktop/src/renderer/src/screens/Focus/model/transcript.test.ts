@@ -23,6 +23,7 @@ describe('buildRows: event → transcript row mapping', () => {
         { type: 'status', status: 'running' },
         { type: 'todos', todos: [] },
         { type: 'plan-usage', status: 'allowed' },
+        { type: 'session-renewed', sessionId: 's2', previousSessionId: 's' },
         { type: 'unknown', rawType: 'x' },
       ]),
     );

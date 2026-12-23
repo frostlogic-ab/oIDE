@@ -77,6 +77,7 @@ sup.send(agentId, userMessage)   // held while paused/queued; an idle live proce
 await sup.answerPermission(agentId, answer)  // exact pending id only; "Always" → settings.addAllowRule + session rule
 await sup.setMode(agentId, mode) // control request, fallback interrupt + --resume; calls run in order per agent; the spec follows the CLI's own mode changes
 await sup.restartWhenIdle(agentId, mode) // start it again on its session, idle now or when its turn ends (the orchestrator's Bypass all permissions)
+await sup.renewSession(agentId)  // the orchestrator, idle: a new CLI session behind the same agent → { renewed: true, sessionId } or { renewed: false, reason, message }
 await sup.setModel(agentId, model, effort?) // spec + `model-changed` event at once; an idle process ends now, a working one after its turn (`relaunch`), and the next message resumes with the new --model / --effort; refused for a custom model
 await sup.stop / pause / resume(agentId); sup.compact(agentId); await sup.remove(agentId, { deleteWorktree })
 sup.stopSubagent(agentId, subagentId)
@@ -565,6 +566,31 @@ not offered `agents_start` (`AgentStarterService.canStart`, and the launch defau
 - **Attention**: main's badge and notifications count it only while it waits on a permission prompt; the renderer
   keeps it off the Wall (`onWall`) and shows those prompts in its panel. They carry no `suggestedRule` (it belongs to
   no project): `onPermissionRequest` drops it after `alwaysAllows` applied the person's own rules.
+
+### A new session behind the same agent
+
+`Supervisor.renewSession(agentId)` empties the orchestrator's context without a new chat: its process ends and a new one
+starts a **new CLI session** with today's Settings, contract and mode, while the agent's id, events, `seq`, totals, folder and
+panel stay. Nothing calls it yet: when to renew is a card of its own.
+- **Waits**: the new session runs no turn of its own. Its first message is the next one sent, never the agent's goal
+  (`LaunchContext.renewed`: the three launch builders make no `firstMessage`). Messages sent meanwhile are held and go to it, and
+  held notes (`sendOrHold`) after them. The agent reads idle throughout, and `isRestarting` is true: no crash, no restart note.
+- **Refused** with a `reason` (`RenewRefusal`), changing nothing: `not-orchestrator`, `permission` (open prompt), `background`
+  (live subagent or command), `running` (a turn, or a message on its way), `launching`, `stopped`, `paused`, `not-idle` (in error,
+  plan limit), `ended` (going away). It runs in line with mode changes (`modeChain`).
+- **Up or not**: Codex and Antigravity are up once they report the new thread or session (`init`). The Claude Code CLI
+  reports its session with the first turn only, so `AgentHandle.cameUp` sends an `interrupt` with no turn to end, which
+  2.1.354 answers in 0.4 s; an exit is a failure, no answer in 15 s from a running process is not.
+- **Marked** by one stored `session-renewed` event once it is up. The summary's session, `contextUsed` and `contextBaseline`
+  change with that event; tokens and cost keep adding up.
+- **Cannot start**: the old session is resumed (its transcript is never touched), what was held goes to it, and the answer is
+  `start-failed` with why. The failed CLI's errors are stored as `stderr` lines, not as the agent's error. Stop, Remove or
+  Archive meanwhile: `ended`, the old session is kept.
+- **Before its first message** a Claude Code session exists for oIDE only: `--resume` answers "No conversation found",
+  `--session-id` with the same id starts it (both checked on 2.1.354 without a turn). `AgentSummary.freshSession` says so, also
+  after oIDE restarts; every launch then uses `--session-id` and sends no goal. After that turn it is resumed like any other.
+- Tests: "renewSession" in `supervisor.test.ts`, `supervisor-antigravity.test.ts` and `supervisor-background.test.ts` (Codex),
+  `codex/driver.test.ts`, `reducer.test.ts`.
 
 ## Reviewer agents
 
