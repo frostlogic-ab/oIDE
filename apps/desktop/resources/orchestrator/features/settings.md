@@ -13,7 +13,7 @@ guide: [screens/settings.md, privacy.md]
 # Settings and app-level controls
 
 ## What it is
-Settings has three groups. **Agent CLIs**: Claude Code (CLI status, accounts, default mode, Allow Bypass, extra flags, and a Models tab with presets, model versions and custom models), Antigravity, Codex. **Work**: Agents (Max running, worktrees, notifications, fetch interval, Verify work before review, Autopilot limits, schedules), Orchestrator (its CLI, voice, Bypass all permissions and countdown, events), Techniques, Permissions, Projects (trust, checks, How work lands per project), Artifacts. **App**: Extensions, Keyboard shortcuts, Appearance (accent), Editor (auto save), Privacy (opt-in analytics and error reports, local crash reports, npm versions), Updates (channel, check, download, install), Diagnostics (CLI, git, gh, node, keychain, database, MCP port, logs; folders waiting to be removed). Every control saves on change; some settings can be overridden per project in its .oide folder. A banner names any settings file that could not be read.
+Settings has three groups. **Agent CLIs**: Claude Code (CLI status, accounts, default mode, Allow Bypass, extra flags, and a Models tab with presets, model versions and custom models), Antigravity, Codex. **Work**: Agents (Max running, worktrees, notifications, fetch interval, Verify work before review, Autopilot limits, schedules), Orchestrator (its CLI, voice, Bypass all permissions and countdown, events: whether it is told what agents do, and whether at once only what matters now or everything), Techniques, Permissions, Projects (trust, checks, How work lands per project), Artifacts. **App**: Extensions, Keyboard shortcuts, Appearance (accent), Editor (auto save), Privacy (opt-in analytics and error reports, local crash reports, npm versions), Updates (channel, check, download, install), Diagnostics (CLI, git, gh, node, keychain, database, MCP port, logs; folders waiting to be removed). Every control saves on change; some settings can be overridden per project in its .oide folder. A banner names any settings file that could not be read.
 
 ## When not to use it
 - To change one agent's mode or model: change that agent, not the default.
@@ -32,8 +32,11 @@ Settings feed every agent launch (defaults, techniques, models, permissions), Au
 No plan quota. Max running (Settings › Agents › Max running, default 3, one limit across the computer) is itself a setting: raising it runs more agents at once and burns the plan faster. Installing an update restarts oIDE: running agents stop and resume afterwards.
 
 ## How to drive it
-- `settings.get`: every setting as it is now. Read it in the same turn before you say what a setting is (Max running, the gate, landing, any other): the person can change it in the window without you hearing of it. If the read fails, say it could not be checked.
-- `settings.get` then `settings.update` with a deep partial patch (countdown; null resets a key).
+- `settings.get`: the settings as they are now. Give `oide_invoke` a `path` beside the command for the part you need
+  ({ command: 'settings.get', path: 'agents.autopilot' }, or one setting: 'agents.maxRunning'). Without it you get only
+  the sections and the names of their settings; `full: true` answers every value. A `path` where nothing is set answers
+  `value: null` and the names beside it. Read it in the same turn before you say what a setting is (Max running, the gate, landing, any other): the person can change it in the window without you hearing of it. If the read fails, say it could not be checked.
+- `settings.get` with the `path`, then `settings.update` with a deep partial patch (countdown; null resets a key).
 - `notifications.pause` { minutes } (5 to 1440) or { until: 'tomorrow' } (08:00), and `notifications.resume`: the same pause as the status bar bell, at once (no countdown), only when the person asks. A pause stops desktop pop-ups and your own voice; your replies stay in the panel. A second pause replaces the first. Never set it through `settings.update`.
 - `settings.loadErrors`: broken settings or .oide files.
 - `settings.techniques`, `settings.saveTechnique`, `settings.deleteTechnique`, `settings.builtIns`, `settings.forProject`: techniques and a project's effective defaults.

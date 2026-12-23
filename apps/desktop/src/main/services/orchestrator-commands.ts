@@ -7,17 +7,23 @@ import {
   driveDialogLabel,
   driveHighlightAfter,
   drivePlanFor,
+  hasShortAnswer,
   isReadCommand,
   listOrchestratorCommands,
   orchestratorLeftOut,
+  orchestratorShortAnswer,
   parseCommandDocs,
   patchesNotificationsPause,
+  settingsAtPath,
+  type ArtifactFolders,
   type CommandListing,
   type CommandName,
+  type CommandOutput,
   type IpcResult,
   type KanbanBoard,
   type OideCommandsInput,
   type OideInvokeInput,
+  type Settings,
 } from '@oide/protocol';
 // The source of the command registry, bundled as text: each command's JSDoc is its description for `oide_commands`.
 import IPC_SOURCE from '../../../../../packages/protocol/src/ipc.ts?raw';
@@ -40,7 +46,10 @@ import type { OrchestratorDriveService } from './orchestrator-drive.js';
  *   countdown and also with Bypass all permissions on, as `cards_approve` is (ADR 0037). So are `notifications.pause`
  *   and `notifications.resume` (`PERSON_ONLY_PAUSE`), and a `settings.update` whose patch sets or resets the same
  *   setting (`patchesNotificationsPause`; the whole patch): text from an agent or a card must not hide prompts that wait.
- * - Telemetry `orchestrator_invoke`: the registered command name and whether it succeeded, never its input or output.
+ * - A command in `ORCHESTRATOR_SHORT_ANSWERS` answers in short (`answer`), once the drive has read its whole output;
+ *   `full: true` answers it all, and `path` one part of `settings.get`. The window's own calls are never shortened.
+ * - Telemetry `orchestrator_invoke`: the registered command name, whether it succeeded and whether `full` was asked for,
+ *   never its input or output.
  */
 export interface OrchestratorCommandsDeps {
   isOrchestrator(agentId: string): boolean;
@@ -54,7 +63,9 @@ export interface OrchestratorCommandsDeps {
   bypass?(): boolean;
   /** Each command's description; defaults to the JSDoc of the bundled ipc.ts. */
   docs?(): Readonly<Record<string, string>>;
-  track?(props: { command: CommandName; ok: boolean; mode?: 'drive' | 'background' }): void;
+  /** A command started or wrote to this agent: the orchestrator hears every event of it (OrchestratorHandedOff). */
+  handedOff?(agentId: string): void;
+  track?(props: { command: CommandName; ok: boolean; mode?: 'drive' | 'background'; full?: true }): void;
   /**
    * A board as it is now and the cards that hold a person's approval, for `boardApplyApproval`. Unset: every
    * `artifacts.boardApply` batch that adds, moves or edits a card waits for the countdown.
@@ -103,6 +114,23 @@ export function bundledCommandDocs(): Readonly<Record<string, string>> {
   return parsedDocs;
 }
 
+/** The agents a command that succeeded handed work to: the ones it started, or the one it wrote to. */
+function handedOffBy(command: CommandName, input: unknown, output: unknown): string[] {
+  switch (command) {
+    case 'agents.spawn':
+      return (output as CommandOutput<'agents.spawn'>).map((a) => a.id);
+    case 'artifacts.planBoard':
+    case 'artifacts.startAgent':
+      return [(output as CommandOutput<'artifacts.planBoard'>).id];
+    case 'artifacts.startResearch':
+      return [(output as CommandOutput<'artifacts.startResearch'>).agent.id];
+    case 'agents.send':
+      return [(input as { agentId: string }).agentId];
+    default:
+      return [];
+  }
+}
+
 function isCommand(name: string): name is CommandName {
   return Object.hasOwn(Commands, name);
 }
@@ -129,6 +157,7 @@ export class OrchestratorCommandsService implements OrchestratorCommandsBackend 
       const r = await this.d.dispatch({ command, input: input.input });
       return r.ok ? r : { ok: false, error: { ...r.error, message: `${r.error.message}. Find the command with oide_commands.` } };
     }
+    if (input.path !== undefined && command !== 'settings.get') return this.done(command, { ok: false, error: { code: 'invalid_input', message: `path is only for settings.get. ${command} did not run: put what it takes in input.` } });
     const mode = this.d.drive?.modeFor(input.mode) ?? 'background';
     const drive = mode === 'drive';
     const leftOut = orchestratorLeftOut(command, undefined, drive);
@@ -160,8 +189,23 @@ export class OrchestratorCommandsService implements OrchestratorCommandsBackend 
       if (result !== 'allowed') return this.done(command, { ok: false, error: { ...COUNTDOWN_REFUSALS[result] } });
     }
     const result = await this.d.dispatch({ command, input: input.input });
+    if (result.ok) for (const id of handedOffBy(command, parsed.data, result.value)) this.d.handedOff?.(id);
     if (result.ok && plan) await this.d.drive?.after(mode, driveHighlightAfter(plan, command, result.value));
-    return this.done(command, result, this.d.drive ? mode : undefined);
+    const answer: IpcResult<unknown> = result.ok ? { ok: true, value: await this.answer(command, input, parsed.data, result.value) } : result;
+    return this.done(command, answer, this.d.drive ? mode : undefined, input.full === true && hasShortAnswer(command));
+  }
+
+  /** What the orchestrator reads of a command's output: one part of the settings, the short answer, or all of it. */
+  private async answer(command: CommandName, input: OideInvokeInput, parsed: unknown, output: unknown): Promise<unknown> {
+    try {
+      if (command === 'settings.get' && input.path !== undefined) return settingsAtPath(output as Settings, input.path);
+      if (input.full || !hasShortAnswer(command)) return output;
+      const folders = command === 'artifacts.list' ? await this.d.dispatch({ command: 'artifacts.folders', input: {} }) : undefined;
+      return orchestratorShortAnswer(command, output as never, parsed as never, folders?.ok ? { folders: folders.value as ArtifactFolders } : {});
+    } catch {
+      // The command has run: an output that cannot be shortened is answered whole, never as a failure to be retried.
+      return output;
+    }
   }
 
   /** `artifacts.boardApply` as the orchestrator's: the pill's line when the batch would approve work (ADR 0037). */
@@ -182,8 +226,8 @@ export class OrchestratorCommandsService implements OrchestratorCommandsBackend 
     return this.done(command, { ok: false, error: { code: 'forbidden', message: `${command} is not for the orchestrator: ${reason}` } });
   }
 
-  private done(command: CommandName, result: IpcResult<unknown>, mode?: 'drive' | 'background'): IpcResult<unknown> {
-    this.d.track?.({ command, ok: result.ok, ...(mode ? { mode } : {}) });
+  private done(command: CommandName, result: IpcResult<unknown>, mode?: 'drive' | 'background', full = false): IpcResult<unknown> {
+    this.d.track?.({ command, ok: result.ok, ...(mode ? { mode } : {}), ...(full ? { full: true } : {}) });
     return result;
   }
 

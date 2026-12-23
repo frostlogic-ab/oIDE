@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { AgentProvider } from '../../agent.js';
 import { OrchestratorAgentTool, OrchestratorConfirmationResult, OrchestratorConfirmFor, OrchestratorPresentation, OrchestratorRealtimeProvider, OrchestratorSource, OrchestratorVoiceMode } from '../../orchestrator.js';
 import { CardsApproveTracked } from '../../orchestrator-approvals.js';
-import { CountBucket } from '../buckets.js';
+import { ContextBucket, CountBucket } from '../buckets.js';
 import { def } from '../define.js';
 import { UiOpenOutcome, UiOpenTargetValue } from '../../ui-open.js';
 import { RealtimeFallbackReason } from '../../realtime-voice.js';
@@ -27,14 +27,20 @@ export const ORCHESTRATOR_EVENTS = {
   orchestrator_turn: def({
     from: 'main',
     question:
-      'Do people talk to the orchestrator or type to it, how many oIDE tool calls does one request take, and does the orchestrator stay free to talk (how often the person’s next request waited for a turn, and how often that turn ran past the nudge to hand off)? One per finished turn. Never the request, the reply or the tools’ input.',
-    props: z.object({ source: OrchestratorSource, tools: CountBucket, waited: z.boolean().optional(), nudged: z.boolean().optional() }),
+      'Do people talk to the orchestrator or type to it, how many oIDE tool calls does one request take, and does the orchestrator stay free to talk (how often the person’s next request waited for a turn, and how often that turn ran past the nudge to hand off), and how full is its context by then? One per finished turn the person started. Never the request, the reply or the tools’ input.',
+    props: z.object({ source: OrchestratorSource, tools: CountBucket, waited: z.boolean().optional(), nudged: z.boolean().optional(), context: ContextBucket.optional() }),
+  }),
+  orchestrator_notice_turn: def({
+    from: 'main',
+    question:
+      'How many of the turns oIDE’s notices wake end with nothing to say (quiet) and how many tell the person something (told), how many oIDE tool calls do they take, and how full is the context they read again? One per finished turn a notice woke. Never the notice, the reply or the tools’ input.',
+    props: z.object({ ended: z.enum(['quiet', 'told']), tools: CountBucket, context: ContextBucket.optional() }),
   }),
   orchestrator_invoke: def({
     from: 'main',
     question:
-      'Which oIDE commands does the orchestrator run through oide_invoke, so the feature map and its guide cover what people ask for, and does it drive the window or work in the background for them? One per call; the registered command name and the mode only, never its input or output.',
-    props: z.object({ command: CommandNameValue, ok: z.boolean(), mode: OrchestratorPresentation.optional() }),
+      'Which oIDE commands does the orchestrator run through oide_invoke, so the feature map and its guide cover what people ask for, and does it drive the window or work in the background for them? How often is a short answer not enough (full: the whole output was asked for)? One per call; the registered command name and these flags only, never its input or output.',
+    props: z.object({ command: CommandNameValue, ok: z.boolean(), mode: OrchestratorPresentation.optional(), full: z.boolean().optional() }),
   }),
   orchestrator_drive: def({
     from: 'main',

@@ -24,12 +24,17 @@ export type OideCommandsInput = z.infer<typeof OideCommandsInput>;
 /**
  * `oide_invoke`: one command and its input, exactly as the window's `oide.invoke(command, input)`. `mode`: drive or
  * background for this call (the person said "show me" or "in the background"); unset follows the request's mode.
+ * `path` and `full` shape only the answer (`ORCHESTRATOR_SHORT_ANSWERS`), never the command.
  */
 export const OideInvokeInput = z
   .object({
     command: z.string().trim().min(1).max(120),
     input: z.unknown().optional(),
     mode: UiCallMode.optional(),
+    /** `settings.get` only: the part to answer (`agents.autopilot`). */
+    path: z.string().trim().min(1).max(200).optional(),
+    /** The whole output of a command that otherwise answers in short. */
+    full: z.boolean().optional(),
   })
   .strict();
 export type OideInvokeInput = z.infer<typeof OideInvokeInput>;

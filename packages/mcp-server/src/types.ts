@@ -184,6 +184,8 @@ export interface StartApproval {
 export interface StartedAgentInfo {
   id: string;
   title: string;
+  /** Only for the orchestrator, which sees the agents of every project. */
+  projectId?: string;
   status: string;
   mode: string;
   branch?: string;
@@ -194,6 +196,21 @@ export interface StartedAgentInfo {
   pendingPermission?: string;
   /** Only while `waiting-on-job`: the commands it waits on. */
   runningCommands?: OrchestratorRunningCommand[];
+}
+
+/** What the orchestrator may ask `agents_list` for: idle agents too (`all`), or every agent of one project. */
+export interface AgentsListRequest {
+  all?: boolean;
+  projectId?: string;
+}
+
+/** What `agents_list` answers. `idle` and `short` only for the orchestrator, when idle agents were left out. */
+export interface AgentsListing {
+  agents: StartedAgentInfo[];
+  /** Idle agents that are only counted. */
+  idle?: number;
+  /** What was left out, and how to read it. */
+  short?: string;
 }
 
 /**
@@ -216,8 +233,11 @@ export interface AgentsBackend {
    * never starts a looser mode than the one approved.
    */
   start(ctx: ArtifactContext, request: StartAgentRequest, approved?: StartApproval): Promise<StartedAgentInfo & { linkedCard?: boolean }>;
-  /** The agents this agent started (live ones, newest first). */
-  list(ctx: ArtifactContext): StartedAgentInfo[];
+  /**
+   * The agents this agent started (live ones, newest first). For the orchestrator every live agent: those that need the
+   * person first, then the working ones, with idle ones counted unless `request` asks for them. Others' `request` is ignored.
+   */
+  list(ctx: ArtifactContext, request?: AgentsListRequest): AgentsListing;
 }
 
 /**

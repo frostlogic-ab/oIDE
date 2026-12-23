@@ -5,7 +5,7 @@
  *
  * Only oIDE's MCP tools make action lines, and only those that change or show something (reads such as `board_read`,
  * `oide_commands` or `artifacts.list` are left out). Lines oIDE wrote itself (its hello, the restart note, what changed
- * since its last message, notices) are not the person's and are left out too.
+ * since its last message, the routine events kept for it, notices) are not the person's and are left out too.
  */
 import { autopilotRequestOf, CARDS_APPROVE_TOOL, CardsApproveAnswer, LINE_NODE_TITLES, lineSettingsChangeText, ORCHESTRATOR_HELLO, ORCHESTRATOR_RESTART_NOTE, permissionExpiredText, UiOpenInput, withoutOrchestratorChanges, type AgentEvent, type UiOpenRequest } from '@oide/protocol';
 
@@ -104,7 +104,7 @@ function personText(e: Extract<AgentEvent, { type: 'user-text' }>): string | und
   if (e.origin === 'oide' || e.notice) return undefined;
   let text = e.text;
   if (text.startsWith(ORCHESTRATOR_RESTART_NOTE)) text = text.slice(ORCHESTRATOR_RESTART_NOTE.length);
-  // The restart note comes first, then what changed.
+  // The restart note comes first, then what changed and the routine events kept for this message.
   text = withoutOrchestratorChanges(text.trimStart()).trim();
   return text && text !== ORCHESTRATOR_HELLO ? text : undefined;
 }
@@ -203,7 +203,9 @@ function invokeLine(input: unknown, result: unknown, titles: Map<string, string>
     return { kind: 'action', verb: `Created ${str(args?.kind) ?? 'artifact'}`, name: str(args?.title) ?? str(obj(result)?.title) ?? 'an artifact', ...(id ? { open: { to: 'artifact', artifactId: id } } : {}) };
   }
   if (command === 'agents.spawn') {
-    const first = Array.isArray(result) ? obj(result[0]) : undefined;
+    // The short answer lists them in `agents`; `full: true` (and older conversations) the bare list.
+    const started = Array.isArray(result) ? result : obj(result)?.agents;
+    const first = Array.isArray(started) ? obj(started[0]) : undefined;
     const id = str(first?.id);
     return { kind: 'action', verb: 'Started agent', name: str(first?.title) ?? str(args?.title) ?? 'an agent', ...(id ? { open: { to: 'agent', agentId: id } } : {}) };
   }

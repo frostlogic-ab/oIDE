@@ -48,5 +48,5 @@ session ends only when the person archives it; archiving keeps the takes on disk
   projectId): opens the folder dialog for the person, then answers the agent id, or cancelled.
 - `agent_send` to that agent: ask for a change ("use the George voice, shorter ending"); it makes the next take.
 - `agent_read`: progress, a pending permission, or why a take failed.
-- `agents_list`: find a running video session.
+- `agents_list` (`all: true` for one whose turn ended): find a video session.
 - `artifacts.revealExport` with a take's path: show it in the file manager.
