@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import type { ConfirmOptions, ProjectInfo, StatusUpdate } from '@oide/extension-api';
+import type { ProjectInfo, StatusUpdate } from '@oide/extension-api';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { CANCEL_SIGN_IN, cloudEnv, cloudOf, CONNECT, connectArgs, explain, GCLOUD_URL, GET_GCLOUD, GUIDE, GUIDE_URL, PUBLISH, publishQuestion, sharedIds, SIGN_IN, targetFrom } from '../dist/cloud.js';
 import { CHECK, REMOVE, USE } from '../dist/omni.js';
