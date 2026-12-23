@@ -25,9 +25,10 @@ export const CODEX_REPLAY = resolve(appDir, '../../tools/codex-fixtures/bin', pr
  * Launches the built app (out/main/index.js) with a throwaway userData folder. `env` adds variables,
  * e.g. `OIDE_CLAUDE_PATH` (CLI override) and `OIDE_E2E_TRUST=trust` (answers the trust dialog).
  * `OIDE_E2E_TIPS: ''` shows the one-time teaching tips (they start as seen otherwise).
+ * `userData` runs on a folder the test made and removes itself (a restart on the same data); `args` go to Electron.
  */
-export async function launchApp(extraEnv: Record<string, string> = {}, opts: { userDataPrefix?: string } = {}): Promise<LaunchedApp> {
-  const userData = mkdtempSync(join(tmpdir(), opts.userDataPrefix ?? 'oide-e2e-'));
+export async function launchApp(extraEnv: Record<string, string> = {}, opts: { userDataPrefix?: string; userData?: string; args?: string[] } = {}): Promise<LaunchedApp> {
+  const userData = opts.userData ?? mkdtempSync(join(tmpdir(), opts.userDataPrefix ?? 'oide-e2e-'));
   const env: Record<string, string> = {};
   for (const [k, v] of Object.entries(process.env)) if (v !== undefined && k !== 'ELECTRON_RENDERER_URL') env[k] = v;
   env.OIDE_USER_DATA = userData;
@@ -47,7 +48,7 @@ export async function launchApp(extraEnv: Record<string, string> = {}, opts: { u
   if (process.env.OIDE_E2E_HEADED !== '1') env.OIDE_E2E_HIDDEN = '1';
   Object.assign(env, extraEnv);
   const app = await electron.launch({
-    args: [join(appDir, 'out/main/index.js'), ...(process.platform === 'linux' ? ['--no-sandbox'] : [])],
+    args: [join(appDir, 'out/main/index.js'), ...(process.platform === 'linux' ? ['--no-sandbox'] : []), ...(opts.args ?? [])],
     cwd: appDir,
     env,
   });
@@ -65,6 +66,7 @@ export async function launchApp(extraEnv: Record<string, string> = {}, opts: { u
     consoleErrors,
     close: async () => {
       await app.close();
+      if (opts.userData) return;
       // fs.promises.rm: some Node builds' rmSync silently skips non-ASCII paths on Windows.
       await rm(userData, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 });
     },
