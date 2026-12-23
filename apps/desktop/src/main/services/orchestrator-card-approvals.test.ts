@@ -2,6 +2,9 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
+import { OideMcpServer, type ArtifactsBackend } from '@oide/mcp-server';
 import { cardContentHash, CONFIRM_LABEL_MAX, resolveRoles, type AutopilotStatus, type BoardOp, type OrchestratorEvent, type OrchestratorPresentation, type UiOpenRequest } from '@oide/protocol';
 import { ArtifactStore, openStore } from '@oide/store';
 import type { MainContext } from '../context.js';
@@ -144,6 +147,31 @@ describe('cards_approve: approving', () => {
     expect(await t.columnOf(cardId)).toBe('Approved');
     expect(await t.approvals()).toMatchObject({ [cardId]: { state: 'approved' } });
     expect(t.tracked).toEqual([{ outcome: 'approved', cards: '1' }]);
+  });
+
+  it("approves a card with the version the orchestrator's short board_read gave", async () => {
+    const t = await setup({ bypass: true });
+    const cardId = await t.add('Fix login');
+    await t.add('Old work', 'Shipped');
+    const server = new OideMcpServer({
+      appDataDir: mkdtempSync(join(tmpdir(), 'oide-orch-cards-mcp-')),
+      artifacts: { readBoard: (_ctx: unknown, id: string) => t.artifacts.readBoard(id), updateBoard: () => Promise.reject(new Error('not in this test')) } as unknown as ArtifactsBackend,
+      orchestrator: { isOrchestrator: () => true, uiOpen: () => ({ ok: true }), approveCards: (_ctx, input) => t.svc.approve(input) },
+    });
+    try {
+      await server.start();
+      const reg = await server.registerAgent('agt-orch', { onPermissionRequest: () => undefined, onPermissionResolved: () => undefined, onReview: () => undefined }, {}, {});
+      const client = new Client({ name: 'test', version: '1' });
+      await client.connect(new StreamableHTTPClientTransport(new URL(reg.url), { requestInit: { headers: { 'X-Oide-Secret': reg.secret } } }));
+      const call = async (name: string, args: Record<string, unknown>) => JSON.parse(((await client.callTool({ name, arguments: args })) as { content: Array<{ text: string }> }).content[0]!.text) as Record<string, unknown>;
+      const read = (await call('board_read', { id: t.boardId })) as { version: number; cards: Array<{ id: string }> };
+      expect(read.cards.map((c) => c.id)).toEqual([cardId]);
+      expect(await call('cards_approve', { boardId: t.boardId, cardIds: [cardId], version: read.version })).toMatchObject({ outcome: 'approved', cards: [{ cardId, result: 'approved' }] });
+      expect(await t.approvals()).toMatchObject({ [cardId]: { state: 'approved' } });
+      await client.close();
+    } finally {
+      await server.close();
+    }
   });
 
   it('approves a card already in the queue in place: never approved, or edited since', async () => {

@@ -1538,7 +1538,7 @@ describe("the orchestrator's own prompts with Bypass all permissions (ADR 0059)"
       check: async (_ctx, r) => ({ title: r.title ?? 'New agent', mode: 'default' }),
       release: () => undefined,
       start: async (_ctx, r) => (started.push(r.goal), { id: 'agt-new', title: 'New agent', status: 'queued', mode: 'default' }),
-      list: () => [],
+      list: () => ({ agents: [] }),
     };
     const h = await harness({ extraFlags: '', agents, bypass: () => on });
     const [a] = await h.sup.spawn(orchestrator('[fake-scenario:permission] Run the tests.'));

@@ -181,7 +181,11 @@ describe('oide_invoke: work handed off', () => {
       confirm: async () => 'allowed',
       handedOff: (id) => void handedOff.push(id),
     });
-    expect(await svc.invoke(ORCH, { command, input })).toEqual(result);
+    expect(await svc.invoke(ORCH, { command, input, full: true })).toEqual(result);
+    // Answered in short, the same agents are recorded: they are read from the whole output.
+    const whole = handedOff.splice(0);
+    expect((await svc.invoke(ORCH, { command, input })).ok).toBe(result.ok);
+    expect(handedOff).toEqual(whole);
     return handedOff;
   };
   const spawn = { projectId: 'p1', title: 'Fix it', goal: 'Fix it', strategy: { kind: 'single', lead: model } };
@@ -543,10 +547,53 @@ describe('oide_invoke: the same router as the window', () => {
     expect(dispatched).toEqual([{ command: 'projects.open', input: { path: 'C:/repo' } }]);
   });
 
-  it('a read runs at once and answers the same value as the window', async () => {
+  it('a read runs at once, and with full answers the same value as the window', async () => {
     const { svc, router } = setup();
     const fromWindow = await router.dispatch({ command: 'settings.get' }, windowMeta);
-    expect(await svc.invoke(ORCH, { command: 'settings.get' })).toEqual(fromWindow);
+    expect(await svc.invoke(ORCH, { command: 'settings.get', full: true })).toEqual(fromWindow);
+    // A command with no short answer is answered whole as it is.
+    expect(await svc.invoke(ORCH, { command: 'artifacts.folders', input: {} })).toEqual(await router.dispatch({ command: 'artifacts.folders', input: {} }, windowMeta));
+  });
+
+  it('settings.get names the sections; with a path it answers only that part', async () => {
+    const { svc, db, tracked } = setup();
+    db.settings.update({ agents: { maxRunning: 7 } });
+    const outline = await svc.invoke(ORCH, { command: 'settings.get' });
+    expect(outline).toMatchObject({ ok: true, value: { sections: { agents: expect.arrayContaining(['maxRunning', 'autopilot']) } } });
+    expect(await svc.invoke(ORCH, { command: 'settings.get', path: 'agents.maxRunning' })).toEqual({ ok: true, value: { path: 'agents.maxRunning', value: 7 } });
+    expect(await svc.invoke(ORCH, { command: 'settings.get', path: 'agents.autopilot' })).toEqual({ ok: true, value: { path: 'agents.autopilot', value: db.settings.get().agents.autopilot } });
+    await svc.invoke(ORCH, { command: 'settings.get', full: true });
+    expect(tracked).toEqual([...Array.from({ length: 3 }, () => ({ command: 'settings.get', ok: true })), { command: 'settings.get', ok: true, full: true }]);
+  });
+
+  it('refuses a path on any other command, which does not run', async () => {
+    const { svc, dispatched } = setup();
+    expect(await svc.invoke(ORCH, { command: 'notifications.resume', path: 'agents' })).toMatchObject({ ok: false, error: { code: 'invalid_input', message: expect.stringMatching(/only for settings\.get.*did not run/) } });
+    expect(dispatched).toEqual([]);
+  });
+
+  it('artifacts.boardApply answers only the touched card; full: true answers everything', async () => {
+    const t = setup();
+    const { board, cardId, second } = await boardWithCard(t);
+    await t.artifacts.updateBoard(board.id, [{ op: 'add_card', title: 'Untouched' }], { author: 'user' });
+    const move = (column: string, full?: true) => t.svc.invoke(ORCH, { command: 'artifacts.boardApply', input: { id: board.id, ops: [{ op: 'move_card', cardId, column }] }, ...(full ? { full } : {}) });
+    // "In progress": a move that approves nothing.
+    const short = await move('In progress');
+    expect(short).toMatchObject({ ok: true, value: { id: board.id, title: 'Backlog', version: t.artifacts.metaOf(board.id).version, results: [{ op: 'move_card', cardId }] } });
+    expect(short.ok && (short.value as { cards: unknown[] }).cards).toEqual([{ id: cardId, title: 'Fix header', column: 'In progress' }]);
+    expect(JSON.stringify(short)).not.toContain('Untouched');
+    const full = await move('In review', true);
+    expect(full.ok && (full.value as { board: { cards: Array<{ title: string }> } }).board.cards.map((c) => c.title).sort()).toEqual(['Fix header', 'Untouched']);
+    expect(second).toBeTruthy();
+  });
+
+  it('artifacts.list names the folder each artifact is in', async () => {
+    const { svc, artifacts, router } = setup();
+    const filed = await artifacts.create({ title: 'Login', kind: 'doc' });
+    const made = await router.dispatch({ command: 'artifacts.folderCreate', input: { name: 'Plans' } }, windowMeta);
+    const folderId = (made.ok && (made.value as { id: string }).id) as string;
+    expect((await router.dispatch({ command: 'artifacts.place', input: { ids: [filed.id], folderId, via: 'menu' } }, windowMeta)).ok).toBe(true);
+    expect(await svc.invoke(ORCH, { command: 'artifacts.list', input: {} })).toMatchObject({ ok: true, value: { artifacts: [{ id: filed.id, title: 'Login', kind: 'doc', folder: 'Plans', version: 1 }] } });
   });
 });
 
@@ -666,6 +713,8 @@ describe('drive or background', () => {
       { kind: 'highlight', highlight: { kind: 'card', cardId }, ms: 500 },
     ]);
     expect(t.waits).toEqual([250, 500]);
+    // The answer is short; the highlight above came from the whole output.
+    expect(moved.ok && Object.keys(moved.value as object)).not.toContain('board');
     const card = (await t.artifacts.readBoard(board.id)).board.cards.find((c) => c.id === cardId)!;
     expect((await t.artifacts.readBoard(board.id)).board.columns.find((c) => c.id === card.column)?.name).toBe(second);
     expect(t.tracked.at(-1)).toEqual({ command: 'artifacts.boardApply', ok: true, mode: 'drive' });

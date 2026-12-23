@@ -65,7 +65,7 @@ describe('AgentStarterService (ADR 0027)', () => {
     expect(h.spawned[0]!.mode).toBe('default');
     expect(h.spawned[0]!.artifactId).toBeUndefined();
     expect(h.events).toEqual([{ name: 'agent_started_by_agent', props: { by: 'agent', outcome: 'started', mode: 'default', card: false } }]);
-    expect(h.svc.list(CTX).map((a) => a.id)).toEqual(['child-1']);
+    expect(h.svc.list(CTX).agents.map((a) => a.id)).toEqual(['child-1']);
   });
 
   it('starts agents of an Antigravity agent on Antigravity, on its model or a given agy model, never on a Claude Code account', async () => {
@@ -264,17 +264,59 @@ describe('AgentStarterService for the orchestrator (ADR 0059: no caller limits b
     const h = harness({ spec: orchestrator });
     h.live.push(summary('person-agent', { createdAt: 5 }), summary('gone', { archived: {} } as unknown as Partial<AgentSummary>));
     await h.svc.start(CTX, { goal: 'Fix it' });
-    expect(h.svc.list(CTX).map((a) => a.id).sort()).toEqual(['child-1', 'person-agent']);
+    expect(h.svc.list(CTX).agents.map((a) => a.id).sort()).toEqual(['child-1', 'person-agent']);
     const other = harness();
     other.live.push(summary('person-agent'));
-    expect(other.svc.list(CTX)).toEqual([]);
+    expect(other.svc.list(CTX)).toEqual({ agents: [] });
+  });
+
+  it('lists agents that need the person first, then working ones, and only counts idle ones unless asked', () => {
+    const h = harness({ spec: orchestrator });
+    const long = 'x'.repeat(3000);
+    h.live.push(
+      summary('idle', { status: 'turn-ended', createdAt: 90 }),
+      summary('works', { status: 'running', createdAt: 80, lastMessage: long }),
+      summary('submitted', { status: 'ready-for-review', createdAt: 70, review: { agentId: 'submitted', summary: long, checks: [], submittedAt: 1 } }),
+      summary('stopped-elsewhere', { status: 'stopped', projectId: 'p2', createdAt: 60 }),
+      summary('queued', { status: 'queued', createdAt: 50 }),
+      summary('asks', { status: 'needs-permission', projectId: 'p2', createdAt: 40, pendingPermission: { requestId: 'r', agentId: 'asks', toolName: 'Bash', input: {}, summary: 'Run npm test', createdAt: 1 } }),
+      summary('failed', { status: 'error', createdAt: 30 }),
+    );
+    const ids = (r: ReturnType<typeof h.svc.list>) => r.agents.map((a) => a.id);
+    const short = h.svc.list(CTX);
+    expect(ids(short)).toEqual(['asks', 'failed', 'submitted', 'works', 'queued']);
+    expect(short.idle).toBe(2);
+    expect(short.short).toMatch(/all: true.*projectId/);
+    expect(short.agents[0]).toMatchObject({ projectId: 'p2', pendingPermission: 'Run npm test' });
+    // agent_read has the rest of what an agent said.
+    expect(short.agents[2]!.review).toHaveLength(300);
+    expect(short.agents[3]!.lastMessage).toHaveLength(200);
+
+    const all = h.svc.list(CTX, { all: true });
+    expect(ids(all)).toEqual(['asks', 'failed', 'submitted', 'works', 'queued', 'idle', 'stopped-elsewhere']);
+    expect(all).not.toHaveProperty('idle');
+    expect(all).not.toHaveProperty('short');
+    expect(ids(h.svc.list(CTX, { projectId: 'p1' }))).toEqual(['failed', 'submitted', 'works', 'queued', 'idle']);
+    expect(h.svc.list(CTX, { projectId: 'nope' })).toEqual({ agents: [], short: 'No open project has that id.' });
+  });
+
+  it('answers an ordinary agent as before: its own agents, newest first, idle ones too, with their longer texts', () => {
+    const h = harness();
+    h.live.push(summary('asks', { status: 'needs-permission', startedBy: 'caller', createdAt: 1 }), summary('idle', { status: 'turn-ended', startedBy: 'caller', createdAt: 2, lastMessage: 'x'.repeat(3000) }), summary('other', { createdAt: 3 }));
+    const listed = h.svc.list(CTX, { projectId: 'nope' });
+    expect(listed).toEqual({
+      agents: [
+        { id: 'idle', title: 'idle', status: 'turn-ended', mode: 'default', lastMessage: `${'x'.repeat(599)}…` },
+        { id: 'asks', title: 'asks', status: 'needs-permission', mode: 'default' },
+      ],
+    });
   });
 
   it('lists the running commands of an agent that waits on a job', () => {
     const h = harness({ spec: orchestrator });
     const command = { id: 'c', agentId: 'waits', toolUseId: 't', command: 'pnpm publish', status: 'running' as const, startedAt: 1_000 };
     h.live.push(summary('waits', { status: 'waiting-on-job', backgroundCommands: [command, { ...command, id: 'd', status: 'done' }] }), summary('works', { status: 'running', backgroundCommands: [command] }));
-    const byId = Object.fromEntries(h.svc.list(CTX).map((a) => [a.id, a.runningCommands]));
+    const byId = Object.fromEntries(h.svc.list(CTX).agents.map((a) => [a.id, a.runningCommands]));
     expect(byId).toEqual({ waits: [{ label: 'pnpm publish', startedAt: new Date(1_000).toISOString() }], works: undefined });
   });
 });

@@ -206,7 +206,9 @@ function invokeLine(input: unknown, result: unknown, titles: Map<string, string>
     return { kind: 'action', verb: `Created ${str(args?.kind) ?? 'artifact'}`, name: str(args?.title) ?? str(obj(result)?.title) ?? 'an artifact', ...(id ? { open: { to: 'artifact', artifactId: id } } : {}) };
   }
   if (command === 'agents.spawn') {
-    const first = Array.isArray(result) ? obj(result[0]) : undefined;
+    // The short answer lists them in `agents`; `full: true` (and older conversations) the bare list.
+    const started = Array.isArray(result) ? result : obj(result)?.agents;
+    const first = Array.isArray(started) ? obj(started[0]) : undefined;
     const id = str(first?.id);
     return { kind: 'action', verb: 'Started agent', name: str(first?.title) ?? str(args?.title) ?? 'an agent', ...(id ? { open: { to: 'agent', agentId: id } } : {}) };
   }
