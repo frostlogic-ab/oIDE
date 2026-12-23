@@ -1201,8 +1201,9 @@ function namedProps(b: KanbanBoard, card: BoardCard): Record<string, unknown> {
 /**
  * The board as an agent reads it (`board_read`): names instead of ids where a name is what the
  * operations accept. With `cardId`, that card in full (body and comments); else every card in short.
+ * `countDone` (the orchestrator's whole-board read): the cards of done columns are only counted, on their column.
  */
-export function boardForAgent(b: KanbanBoard, opts: { cardId?: string; column?: string } = {}): unknown {
+export function boardForAgent(b: KanbanBoard, opts: { cardId?: string; column?: string; countDone?: boolean } = {}): unknown {
   const columnName = (id: string) => b.columns.find((c) => c.id === id)?.name ?? id;
   const done = new Set(resolveRoles(b).done);
   // Blockers by id and title, and whether one is still open. Approvals are never shown to agents.
@@ -1234,6 +1235,7 @@ export function boardForAgent(b: KanbanBoard, opts: { cardId?: string; column?: 
     };
   }
   const only = opts.column ? findColumn(b, opts.column).id : undefined;
+  const countDone = !!opts.countDone && !only && b.cards.some((c) => done.has(c.column));
   const r = resolveRoles(b);
   const roles = {
     ...(r.queue ? { queue: columnName(r.queue) } : {}),
@@ -1246,7 +1248,7 @@ export function boardForAgent(b: KanbanBoard, opts: { cardId?: string; column?: 
     roles,
     properties: b.properties.map((p) => ({ id: p.id, name: p.name, type: p.type, ...(p.options ? { options: p.options.map((o) => o.name) } : {}), showOnCard: p.showOnCard })),
     cards: b.cards
-      .filter((c) => !only || c.column === only)
+      .filter((c) => (only ? c.column === only : !countDone || !done.has(c.column)))
       .map((c) => ({
         id: c.id,
         title: c.title,
@@ -1258,6 +1260,7 @@ export function boardForAgent(b: KanbanBoard, opts: { cardId?: string; column?: 
         ...(c.agents.length ? { agents: c.agents } : {}),
         ...(c.designs?.length ? { designs: c.designs.length } : {}),
       })),
+    ...(countDone ? { short: `Cards in ${r.done.map(columnName).join(', ')} are only counted (columns[].cards): pass column to list one of them.` } : {}),
   };
 }
 

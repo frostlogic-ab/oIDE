@@ -42,7 +42,7 @@ Each running agent takes one slot of Settings › Agents › Max running (defaul
 - `agents.spawn`: the full Spawn input (project, CLI, model, mode, Work in).
 - `agents.setMode`: change the mode; Bypass waits for the person's confirmation.
 - `agent_send` or `agents.send`: a message as the person; an idle agent wakes (it may queue).
-- `agent_read`, `agents_list`, `agents.list`: status, pending prompt, review summary, last messages.
+- `agent_read`: status, pending prompt, review summary, last messages. `agents_list` finds an agent (idle ones with `all: true` or `projectId`).
 - `prompts_list` and `prompt_answer`: answer pending prompts (an allow waits for the person's countdown); `agents.answerPermission` is the window's path.
 - `agents.stop`: stop the running turn; the agent stays and can be messaged again.
 - `agents.pause` and `agents.resume`: stop the process (pending prompts are denied), then continue the same session.
