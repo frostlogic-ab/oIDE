@@ -206,6 +206,72 @@ describe('VoiceInService', () => {
     await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(1));
   });
 
+  /** `startOnPartial` on, and one push-to-talk stretch of speech whose early check is still being decoded. */
+  async function heldEarlyCheck() {
+    const audio = wav('create-a-design.wav');
+    const speech = audio.subarray(0, audio.length - VOICE_SAMPLE_RATE * 1.5);
+    const seen: Float32Array[] = [];
+    let hold = false;
+    let release = () => {};
+    const transcriber: Transcriber = {
+      async transcribe(samples) {
+        seen.push(samples);
+        if (hold) {
+          hold = false;
+          await new Promise<void>((r) => (release = r));
+        }
+        // Longer than one stretch and its quiet: the second stretch is in it.
+        return samples.length > speech.length * 1.5 ? 'Open the board and create a card.' : 'Open the board.';
+      },
+    };
+    const s = setup({ settings: { startOnPartial: true }, transcriber });
+    const { sessionId } = await s.service.open('push');
+    await stream(s.service, sessionId, speech);
+    // The partials of the speech itself are done: the next decode is the early check.
+    hold = true;
+    const before = seen.length;
+    await stream(s.service, sessionId, quiet(400));
+    expect(seen).toHaveLength(before + 1);
+    return { ...s, sessionId, speech, seen, early: seen[before]!, release: () => release() };
+  }
+  const settle = () => new Promise((r) => setTimeout(r, 20));
+
+  it('startOnPartial does not send the first part when the person speaks again while the early check is decoded', async () => {
+    const { service, send, track, events, sessionId, speech, seen, early, release } = await heldEarlyCheck();
+    await stream(service, sessionId, speech);
+    await stream(service, sessionId, quiet(400));
+    release();
+    await settle();
+    // Only shown: the request goes on.
+    expect(events.filter((e) => e.kind === 'partial').at(-1)).toEqual({ kind: 'partial', text: 'Open the board.' });
+    expect(send).not.toHaveBeenCalled();
+    // The same short quiet (still under the pause) is checked again, now with everything that was said.
+    await stream(service, sessionId, quiet(100));
+    await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(1));
+    expect(send).toHaveBeenCalledWith('Open the board and create a card.');
+    const loud = (a: Float32Array) => a.filter((x) => Math.abs(x) > 0.05).length;
+    expect(loud(early)).toBeGreaterThan(0);
+    expect(loud(seen.at(-1)!)).toBe(2 * loud(early));
+    await stream(service, sessionId, quiet(1000));
+    await service.close(sessionId);
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(track).toHaveBeenCalledTimes(1);
+  });
+
+  it('startOnPartial still sends early when only quiet arrives while the early check is decoded', async () => {
+    const { service, send, track, sessionId, release } = await heldEarlyCheck();
+    await stream(service, sessionId, quiet(300));
+    expect(send).not.toHaveBeenCalled();
+    release();
+    await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(1));
+    expect(send).toHaveBeenCalledWith('Open the board.');
+    await stream(service, sessionId, quiet(1000));
+    await service.close(sessionId);
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(track).toHaveBeenCalledTimes(1);
+    expect(track).toHaveBeenCalledWith(expect.objectContaining({ early: true, outcome: 'sent' }));
+  });
+
   it('wake word: a request that starts with "Hey oIDE" is sent without the wake word', async () => {
     const { service, events, send } = setup({ settings: { wakeWord: true }, transcriber: scripted('Hey oIDE, open the board.') });
     const { sessionId } = await service.open('wake');

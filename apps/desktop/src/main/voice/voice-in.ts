@@ -34,7 +34,7 @@ import type { RealtimeLink } from './realtime/realtime-voice.js';
  * - Language: an utterance is decoded in Settings › Orchestrator › Spoken language, one language from start to end; the
  *   wake word is always checked in English.
  * - `startOnPartial`: at the first short quiet, an utterance whose text reads as a complete request is sent at once,
- *   before the pause that would end it.
+ *   before the pause that would end it, unless the person spoke again while it was decoded.
  *
  * With a cloud realtime voice (Settings › Orchestrator, ADR 0059 Decision 10, wiki realtime-voice.md), a push or a tap
  * streams the microphone to the provider instead (`RealtimeVoiceService`), and the wake word is still spotted here, on
@@ -143,6 +143,8 @@ class Session {
   sinceDecode = 0;
   /** `startOnPartial` already checked this quiet stretch. */
   earlyChecked = false;
+  /** How many times speech started while listening: tells whether the person spoke again during a decode. */
+  speechStarts = 0;
   /** While listening after a bare wake word: `clock` when it began. */
   listenSince = 0;
   closing = false;
@@ -334,6 +336,7 @@ export class VoiceInService {
     s.append(samples);
     if (started) {
       s.heard = true;
+      s.speechStarts++;
       this.languageOf(s);
       this.d.speechStarted?.();
     }
@@ -448,7 +451,7 @@ export class VoiceInService {
       if (early) s.earlyChecked = false;
       return;
     }
-    const utt = s.utt;
+    const { utt, speechStarts } = s;
     s.sinceDecode = 0;
     let text: string;
     try {
@@ -462,7 +465,9 @@ export class VoiceInService {
       this.d.emit({ kind: 'partial', text: shown.slice(0, 2000) });
       this.d.heard?.(shown);
     }
-    if (early && s.vad.silenceMs >= EARLY_QUIET_MS && isClearlyComplete(shown)) await this.finish(s, true, text);
+    // The person spoke again during the decode: `text` is only the start of the request, so it goes on (`listen`).
+    if (!early || s.speechStarts !== speechStarts) return;
+    if (s.vad.silenceMs >= EARLY_QUIET_MS && isClearlyComplete(shown)) await this.finish(s, true, text);
   }
 
   /** End the utterance: transcribe it (or use `text`, already transcribed), send it once, then go on per trigger. */
