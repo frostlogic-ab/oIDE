@@ -29,6 +29,7 @@ import { OrchestratorHandoverService } from './orchestrator-handover.js';
 import { OrchestratorHeardService } from './orchestrator-heard.js';
 import { OrchestratorLiveState } from './orchestrator-live-state.js';
 import { OrchestratorThreadService } from './orchestrator-thread.js';
+import { OrchestratorTopicsService } from './orchestrator-topics.js';
 import { OrchestratorService } from './orchestrator.js';
 
 /**
@@ -133,15 +134,15 @@ const ASKS: Array<(s: string) => string> = [
 ];
 
 /** The 80 requests, two or so in a row on one subject before it changes, each with words of its own. */
-function requests(): string[] {
-  const left = SUBJECTS.map((s) => ASKS.map((ask) => ask(s)));
-  const all: string[] = [];
+function requests(): Array<{ text: string; subject: string }> {
+  const left = SUBJECTS.map((subject) => ASKS.map((ask) => ({ text: ask(subject), subject })));
+  const all: Array<{ text: string; subject: string }> = [];
   for (let block = 0; all.length < 80; block++) all.push(...left[(block * 5) % SUBJECTS.length]!.splice(0, 1 + (block % 3)));
   all.length = 80;
-  all[9] = DECISION;
-  all[LAST_BEFORE_NIGHT] = 'Is the export button in?';
-  all[LAST_BEFORE_NIGHT + 1] = YES;
-  all[LAST_BEFORE_NIGHT + 7] = LOOK_UP;
+  all[9] = { text: DECISION, subject: 'checkout' };
+  all[LAST_BEFORE_NIGHT] = { text: 'Is the export button in?', subject: 'billing export' };
+  all[LAST_BEFORE_NIGHT + 1] = { text: YES, subject: 'billing export' };
+  all[LAST_BEFORE_NIGHT + 7] = { text: LOOK_UP, subject: 'checkout' };
   return all;
 }
 
@@ -204,6 +205,8 @@ const items = <T>(size: number, one: (i: number, text: string) => T): T[] => Arr
 // ------------------------------------------------------------------ one run
 
 interface Parts {
+  /** It notes the person's topics (`topic_set` at each change of subject). */
+  topics?: boolean;
   announceScope: OrchestratorAnnounceScope;
   /** Commands answer in full, and no answer is cut. */
   fullAnswers?: boolean;
@@ -282,7 +285,17 @@ async function replay(name: string, parts: Parts): Promise<Run> {
   };
 
   const isOrchestrator = (id: string) => sup.spec(id)?.kind === 'orchestrator';
+  const orchestrators = () => store.agents.idsOfKind('orchestrator');
+  const topics = new OrchestratorTopicsService({
+    file: join(tempDir('oide-long-topics-'), 'topics.json'),
+    isOrchestrator,
+    turnFromPerson: () => svc.turnFromPerson(),
+    agents: orchestrators,
+    events: (id, o) => store.events.list(id, o),
+    began: () => svc.topicBegan(),
+  });
   const mcp = new OideMcpServer({
+    ...(parts.topics ? { orchestratorTopics: topics } : {}),
     appDataDir: tempDir('oide-long-app-'),
     ...(parts.fullAnswers ? { orchestratorResultMax: Infinity } : {}),
     orchestratorCommands: new OrchestratorCommandsService({
@@ -299,7 +312,8 @@ async function replay(name: string, parts: Parts): Promise<Run> {
     }),
     orchestratorThread: new OrchestratorThreadService({
       isOrchestrator,
-      agents: () => store.agents.idsOfKind('orchestrator'),
+      agents: orchestrators,
+      topicParts: (id) => topics.parts(id),
       events: (id, o) => store.events.list(id, o),
       turnFromPerson: () => svc.turnFromPerson(),
     }),
@@ -339,8 +353,10 @@ async function replay(name: string, parts: Parts): Promise<Run> {
   });
   await mcp.start();
 
-  const said = requests();
+  const asked = requests();
+  const said = asked.map((r) => r.text);
   const perRequest = calls(parts.fullAnswers === true);
+  if (parts.topics) asked.forEach(({ subject }, i) => subject !== asked[i - 1]?.subject && perRequest[i]!.unshift({ tool: 'mcp__oide__topic_set', input: { title: subject } }));
   const script = join(tempDir('oide-long-script-'), 'script.json');
   writeFileSync(
     script,
@@ -392,7 +408,8 @@ async function replay(name: string, parts: Parts): Promise<Run> {
     },
     liveState: new OrchestratorLiveState({ kv: store.ui.kv, settings: () => store.settings.get(), autopilot, board: () => undefined, projectName: () => 'shop' }),
     handover: new OrchestratorHandoverService({
-      agents: () => store.agents.idsOfKind('orchestrator'),
+      agents: orchestrators,
+      topics: () => topics.recent(),
       events: (id, o) => store.events.list(id, o),
       plans: () => ({ activeId: null, plans: [] }),
       handedOff,
@@ -551,9 +568,9 @@ describe('two days with the orchestrator in one thread (ADR 0066)', () => {
 
   beforeAll(async () => {
     vi.useFakeTimers({ now: Date.UTC(2026, 11, 21, 8), toFake: ['setTimeout', 'clearTimeout', 'Date'] });
-    after = await replay('after', { announceScope: 'needed' });
+    after = await replay('after', { announceScope: 'needed', topics: true });
     vi.setSystemTime(Date.UTC(2026, 11, 21, 8));
-    control = await replay('control', { announceScope: 'all', fullAnswers: true, renewal: { largeTokens: Infinity, hugeTokens: Infinity, coldMs: Infinity } });
+    control = await replay('control', { announceScope: 'all', fullAnswers: true, renewal: { largeTokens: Infinity, hugeTokens: Infinity, topicTokens: Infinity, coldMs: Infinity } });
     vi.useRealTimers();
     if (process.env.OIDE_LONG_THREAD_DIR) {
       for (const { db } of [control, after]) writeFileSync(db.replace(/\.db$/, '.md'), spawnSync(process.execPath, ['--no-warnings', REPORT, '--db', db], { encoding: 'utf8' }).stdout);
@@ -569,7 +586,7 @@ describe('two days with the orchestrator in one thread (ADR 0066)', () => {
       expect(r.warnings).toEqual([]);
       expect(r.events.filter((e) => e.type === 'tool-result' && (e.isError || e.content.includes('"ok":false')))).toEqual([]);
     }
-    const tools = (r: Run) => r.events.flatMap((e) => (e.type === 'tool-use' ? [e.name] : []));
+    const tools = (r: Run) => r.events.flatMap((e) => (e.type === 'tool-use' && e.name !== 'mcp__oide__topic_set' ? [e.name] : []));
     expect(tools(after)).toEqual(tools(control));
     expect(tools(after).length).toBeGreaterThan(100);
   });
@@ -592,29 +609,31 @@ describe('two days with the orchestrator in one thread (ADR 0066)', () => {
     for (const what of after.important) expect(notices.filter((t) => t.includes(`"${what}"`)), what).toHaveLength(1);
   });
 
-  it('gets every message of the person once and in order, over a renewal while they talk and one in the night', () => {
+  it('gets every message of the person once and in order, over renewals in the middle of the work and one in the night', () => {
     expect(after.renewals).toEqual([
       { reason: 'large', ok: true },
       { reason: 'cold', ok: true },
+      { reason: 'large', ok: true },
     ]);
-    expect(after.report.renewals).toBe(2);
+    expect(after.report.renewals).toBe(3);
     expect(personWords(after)).toEqual(after.sent);
     expect(personWords(control)).toEqual(after.sent);
   });
 
   it('opens each new session with the note, once: "Yes, do that." comes with the question it answers', () => {
     const opened = openers(after);
-    expect(opened).toHaveLength(2);
+    expect(opened).toHaveLength(3);
     for (const m of opened) expect(m.text.startsWith(ORCHESTRATOR_HANDOVER_START)).toBe(true);
     expect(after.messages.filter((m) => m.text.includes(ORCHESTRATOR_HANDOVER_START))).toEqual(opened);
-    const yes = opened.at(-1)!;
+    // After the night.
+    const yes = opened[1]!;
     expect(yes.text.endsWith(`\n\n${YES}`)).toBe(true);
     expect(yes.text).toContain(`You: ${QUESTION}`);
   });
 
   it('finds what was decided in an earlier session', () => {
     const asked = after.messages.findIndex((m) => m.text.endsWith(LOOK_UP));
-    expect(asked).toBeGreaterThan(after.messages.indexOf(openers(after).at(-1)!));
+    expect(asked).toBeGreaterThan(after.messages.indexOf(openers(after)[1]!));
     const [found] = answersOf(after, 'mcp__oide__thread_search');
     expect(found).toContain(DECISION);
   });
