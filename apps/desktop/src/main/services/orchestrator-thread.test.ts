@@ -44,7 +44,7 @@ function setup(deps: Partial<OrchestratorThreadDeps> = {}) {
   const reads: Array<{ agentId: string; limit: number }> = [];
   const svc = new OrchestratorThreadService({
     isOrchestrator: (id) => id === 'now',
-    agents: () => store.agents.list(),
+    agents: () => store.agents.idsOfKind('orchestrator'),
     events: (id, opts) => {
       reads.push({ agentId: id, limit: opts.limit });
       return store.events.list(id, opts);

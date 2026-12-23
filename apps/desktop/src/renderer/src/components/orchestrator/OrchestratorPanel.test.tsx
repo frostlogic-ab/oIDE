@@ -1,9 +1,16 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { Settings, type AgentEvent, type AgentSummary, type OrchestratorStatus, type PermissionRequest } from '@oide/protocol';
+import { Settings, type AgentEvent, type AgentSummary, type OrchestratorStatus, type OrchestratorThreadInput, type PermissionRequest } from '@oide/protocol';
 
-const invoke = vi.fn(async (command: string, _input?: unknown): Promise<unknown> => (command === 'agents.events' ? [] : null));
+/** Main's stored thread, oldest first; the cursor counts the older events left. */
+let stored: AgentEvent[] = [];
+const thread = ({ before, limit }: OrchestratorThreadInput) => {
+  const end = before === undefined ? stored.length : Number(before);
+  const start = Math.max(0, end - limit);
+  return { events: stored.slice(start, end).reverse(), ...(start > 0 ? { next: String(start) } : {}) };
+};
+const invoke = vi.fn(async (command: string, input?: unknown): Promise<unknown> => (command === 'orchestrator.thread' ? thread(input as OrchestratorThreadInput) : null));
 vi.mock('../../lib/bridge', () => ({
   oide: { invoke: (command: string, input?: unknown) => invoke(command, input), on: () => () => {} },
   invokeOr: async (command: string, input: unknown, fallback: unknown) => (await invoke(command, input)) ?? fallback,
@@ -15,7 +22,7 @@ const { useOrchestrator } = await import('../../stores/orchestrator');
 const { useAgents } = await import('../../stores/agents');
 const { useRouter } = await import('../../stores/router');
 const { useSettings } = await import('../../stores/settings');
-const { formatResetTime } = await import('../../lib/format');
+const { formatDay, formatResetTime } = await import('../../lib/format');
 const { agents } = await import('../../lib/mock/fixtures');
 const { useKeymapScope } = await import('../../lib/useKeymap');
 const { keymap } = await import('../../lib/keymap');
@@ -33,6 +40,7 @@ const said = (seq: number, text: string): AgentEvent => ({ type: 'user-text', te
 
 beforeEach(() => {
   invoke.mockClear();
+  stored = [];
   useAgents.setState({ byId: {}, order: [], events: { o1: [said(1, 'Write a feature card for offline sync.')] } });
   useOrchestrator.setState({ status: status(), plans: null });
 });
@@ -190,5 +198,127 @@ describe('OrchestratorPanel: voice paused', () => {
     expect(screen.queryByText(/^Voice paused/)).not.toBeNull();
     act(() => void vi.advanceTimersByTime(2_000));
     expect(screen.queryByText(/^Voice paused/)).toBeNull();
+  });
+});
+
+describe('OrchestratorPanel: one continuous thread', () => {
+  const DAY = 86_400_000;
+  /** Noon some days ago, so the day never depends on when the test runs. */
+  const noon = (daysAgo: number) => new Date(new Date().setHours(12, 0, 0, 0)).getTime() - daysAgo * DAY;
+  const at = (agentId: string, seq: number, ts: number, fields: Record<string, unknown>) => ({ agentId, seq, ts, ...fields }) as unknown as AgentEvent;
+  const person = (agentId: string, seq: number, ts: number, text: string) => at(agentId, seq, ts, { type: 'user-text', text });
+  /** A notice oIDE wrote and its quiet reply: no line. */
+  const hidden = (agentId: string, from: number, n: number, ts: number) =>
+    Array.from({ length: n }, (_, i) => at(agentId, from + i, ts, i % 2 ? { type: 'assistant-text', text: 'NOTHING_TO_SAY' } : { type: 'user-text', text: 'An agent finished.', origin: 'oide' }));
+  const pages = () => invoke.mock.calls.filter(([c]) => c === 'orchestrator.thread').length;
+  const list = () => screen.getByRole('list', { name: 'Orchestrator transcript' });
+  const settled = () => waitFor(() => expect(screen.queryByText('Loading earlier messages…')).toBeNull());
+
+  /** jsdom has no layout: each item is 50 px, the list shows 300 px. */
+  function layout() {
+    const items = (el: Element) => [...el.children];
+    const spies = [
+      vi.spyOn(HTMLElement.prototype, 'offsetTop', 'get').mockImplementation(function (this: HTMLElement) {
+        return this.parentElement ? items(this.parentElement).indexOf(this) * 50 : 0;
+      }),
+      vi.spyOn(Element.prototype, 'scrollHeight', 'get').mockImplementation(function (this: Element) {
+        return items(this).length * 50;
+      }),
+      vi.spyOn(Element.prototype, 'clientHeight', 'get').mockReturnValue(300),
+    ];
+    return () => spies.forEach((s) => s.mockRestore());
+  }
+  let restore = () => {};
+  afterEach(() => {
+    restore();
+    restore = () => {};
+  });
+  const scrollTo = (top: number) => {
+    list().scrollTop = top;
+    fireEvent.scroll(list());
+  };
+  /** Where a line is on the screen. */
+  const place = (text: string) => transcript().getByText(text).closest('li')!.offsetTop - list().scrollTop;
+
+  it("shows the person's last message on opening, with 1,000 hidden events after it", async () => {
+    stored = [person('o1', 1, noon(0), 'What is open?'), ...hidden('o1', 2, 1000, noon(0))];
+    useAgents.setState({ events: { o1: stored.slice(-100) } });
+    render(<OrchestratorPanel variant="popover" />);
+    expect(await transcript().findByText('What is open?')).toBeTruthy();
+    await settled();
+    expect(transcript().queryByText(/NOTHING_TO_SAY/)).toBeNull();
+  });
+
+  it('scrolling up loads older lines past hidden ones and across agents, and keeps the place, to the first message', async () => {
+    restore = layout();
+    const earlier = [...Array.from({ length: 40 }, (_, i) => person('o0', i, noon(3) + i, `early ${i}`)), ...hidden('o0', 40, 700, noon(3) + 100)];
+    stored = [...earlier, ...Array.from({ length: 300 }, (_, i) => person('o1', i, noon(1) + i, `late ${i}`))];
+    useAgents.setState({ events: {} });
+    render(<OrchestratorPanel variant="sidebar" />);
+    await transcript().findByText('late 299');
+    await settled();
+    // Opened at the end, with enough lines: one page.
+    expect(pages()).toBe(1);
+    expect(list().scrollTop).toBe(list().scrollHeight);
+    expect(transcript().queryByText('early 39')).toBeNull();
+
+    scrollTo(100);
+    const before = place('late 1');
+    await transcript().findByText('early 39');
+    await settled();
+    expect(place('late 1')).toBe(before);
+    // The two pages of hidden events alone did not stop it.
+    expect(pages()).toBe(4);
+    expect(transcript().getAllByRole('listitem').filter((li) => /early|late/.test(li.textContent)).map((li) => li.textContent)).toEqual([
+      ...Array.from({ length: 40 }, (_, i) => `You: early ${i}`),
+      ...Array.from({ length: 300 }, (_, i) => `You: late ${i}`),
+    ]);
+    // The start: nothing more to load.
+    scrollTo(0);
+    expect(pages()).toBe(4);
+    // Days, and no mark where the new agent began.
+    expect([...list().querySelectorAll('[data-day]')].map((d) => d.textContent)).toEqual([formatDay(noon(3)), 'Yesterday']);
+  });
+
+  it('a new reply keeps the place of a person who reads above, follows at the end, and their own words always show', async () => {
+    restore = layout();
+    stored = Array.from({ length: 40 }, (_, i) => person('o1', i, noon(0) + i, `line ${i}`));
+    useAgents.setState({ events: { o1: stored } });
+    render(<OrchestratorPanel variant="sidebar" />);
+    await settled();
+    const push = (e: AgentEvent) => act(() => useAgents.getState().applyBatch([e]));
+    push(at('o1', 40, noon(0) + 40, { type: 'assistant-text', text: 'First.' }));
+    expect(list().scrollTop).toBe(list().scrollHeight);
+    scrollTo(500);
+    push(at('o1', 41, noon(0) + 41, { type: 'assistant-text', text: 'Second.' }));
+    expect(list().scrollTop).toBe(500);
+    push(person('o1', 42, noon(0) + 42, 'And now?'));
+    expect(list().scrollTop).toBe(list().scrollHeight);
+  });
+
+  it('keeps the thread when a new agent takes over and the store drops the old one, each event once', async () => {
+    stored = [person('o1', 1, noon(0), 'Before')];
+    useAgents.setState({ events: { o1: stored } });
+    render(<OrchestratorPanel variant="sidebar" />);
+    await settled();
+    act(() => {
+      useAgents.getState().remove('o1');
+      useOrchestrator.setState({ status: status({ agentId: 'o2' }) });
+      useAgents.getState().applyBatch([person('o2', 1, noon(0) + 5, 'After')]);
+    });
+    expect(transcript().getAllByRole('listitem').map((li) => li.textContent).slice(0, 2)).toEqual(['You: Before', 'You: After']);
+    expect(transcript().getAllByText('Before')).toHaveLength(1);
+  });
+
+  it('a page that cannot be read says so, and Try again loads it', async () => {
+    stored = [person('o1', 0, noon(0), 'The first message')];
+    useAgents.setState({ events: {} });
+    vi.spyOn(console, 'warn').mockImplementationOnce(() => {});
+    invoke.mockRejectedValueOnce(new Error('locked'));
+    useOrchestrator.setState({ plans: { activeId: null, plans: [] } });
+    render(<OrchestratorPanel variant="sidebar" />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Try again' }));
+    expect(await transcript().findByText('The first message')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
   });
 });

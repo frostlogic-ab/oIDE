@@ -1066,7 +1066,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     // Earlier parts of the orchestrator's thread, read from the stored events of every orchestrator agent.
     orchestratorThread: new OrchestratorThreadService({
       isOrchestrator: isLiveOrchestrator,
-      agents: () => store.agents.list(),
+      agents: () => store.agents.idsOfKind('orchestrator'),
       events: (agentId, opts) => store.events.list(agentId, opts),
       turnFromPerson: () => orchestratorLate.current?.turnFromPerson() === true,
       // Which tool, how many lines and whether it stopped early only: never the words, a line or an id.

@@ -33,7 +33,7 @@ describe('orchestrator transcript entries', () => {
       ...call('c', 'mcp__oide__ui_open', wall),
     ];
     const entries = transcriptEntries(events);
-    expect(entries.map((e) => [e.seq, e.at, transcriptLineText(e.line)])).toEqual([
+    expect(entries.map((e) => [e.seq, e.line.at, transcriptLineText(e.line)])).toEqual([
       [0, 10, 'Opened the Wall'],
       [2, 30, 'Thanks'],
       [3, 40, 'Could not: Opened the Wall'],

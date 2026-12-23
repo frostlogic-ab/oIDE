@@ -38,8 +38,8 @@ const MIN_CUT = 80;
 
 export interface OrchestratorThreadDeps {
   isOrchestrator(agentId: string): boolean;
-  /** Every agent of this computer, archived ones too. */
-  agents(): Array<{ id: string; createdAt: number; spec: { kind?: string } }>;
+  /** The ids of every orchestrator agent of this computer, archived ones too, oldest first. */
+  agents(): string[];
   /** `store.events.list`: a page of one agent's events, oldest first. */
   events(agentId: string, opts: { beforeSeq?: number; afterSeq?: number; limit: number }): AgentEvent[];
   /** True while the running turn answers the person's words. */
@@ -78,19 +78,18 @@ export class OrchestratorThreadService implements OrchestratorThreadBackend {
     let backTo: number | undefined;
 
     // One orchestrator lives at a time, so the newest agent's lines are the newest lines.
-    search: for (const agent of this.orchestrators()) {
-      if (to !== undefined && agent.createdAt > to) continue;
-      const newest = this.d.events(agent.id, { limit: 1 })[0];
+    search: for (const agentId of this.d.agents().reverse()) {
+      const newest = this.d.events(agentId, { limit: 1 })[0];
       if (!newest || (from !== undefined && newest.ts < from)) continue;
-      let before = to !== undefined && newest.ts > to ? this.firstAfter(agent.id, to, newest.seq) : undefined;
-      if (agent.id === ctx.agentId && running !== undefined) before = Math.min(before ?? running, running);
-      for await (const page of this.pagesBack(agent.id, before, budget)) {
+      let before = to !== undefined && newest.ts > to ? this.firstAfter(agentId, to, newest.seq) : undefined;
+      if (agentId === ctx.agentId && running !== undefined) before = Math.min(before ?? running, running);
+      for await (const page of this.pagesBack(agentId, before, budget)) {
         for (const e of page.entries) {
-          if ((from !== undefined && e.at < from) || (to !== undefined && e.at > to)) continue;
+          if ((from !== undefined && e.line.at < from) || (to !== undefined && e.line.at > to)) continue;
           const text = transcriptLineText(e.line);
           const lower = text.toLowerCase();
           if (!words.every((w) => lower.includes(w))) continue;
-          lines.push(lineOf(agent.id, e, excerpt(text, Math.min(...words.map((w) => lower.indexOf(w))))));
+          lines.push(lineOf(agentId, e, excerpt(text, Math.min(...words.map((w) => lower.indexOf(w))))));
           if (lines.length >= last) break search;
         }
         backTo = page.from;
@@ -123,9 +122,9 @@ export class OrchestratorThreadService implements OrchestratorThreadBackend {
   async read(ctx: ArtifactContext, input: ThreadReadInput): Promise<ThreadReadAnswer> {
     this.check(ctx);
     const ref = parseThreadRef(input.ref);
-    const agent = ref && this.orchestrators().find((a) => a.id === ref.agentId);
-    const running = agent?.id === ctx.agentId ? await this.runningTurn(ctx.agentId) : undefined;
-    const found = ref && agent && (running === undefined || ref.seq < running) ? await this.around(agent.id, ref.seq, input.around ?? THREAD_LIMITS.around.default, running) : undefined;
+    const known = ref !== undefined && this.d.agents().includes(ref.agentId);
+    const running = known && ref.agentId === ctx.agentId ? await this.runningTurn(ctx.agentId) : undefined;
+    const found = known && (running === undefined || ref.seq < running) ? await this.around(ref.agentId, ref.seq, input.around ?? THREAD_LIMITS.around.default, running) : undefined;
     this.d.track?.({ tool: 'read', lines: countBucket(found?.lines.length ?? 0), stopped_early: false });
     if (!found) throw new IpcError('No earlier line has that ref. Use a ref that thread_search answered.', 'not_found');
     return { note: THREAD_RECORD_NOTE, ...found };
@@ -135,14 +134,6 @@ export class OrchestratorThreadService implements OrchestratorThreadBackend {
 
   private check(ctx: ArtifactContext): void {
     if (!this.d.isOrchestrator(ctx.agentId)) throw new IpcError(NOT_ORCHESTRATOR, 'forbidden');
-  }
-
-  /** Every orchestrator agent, the newest first. */
-  private orchestrators(): Array<{ id: string; createdAt: number }> {
-    return this.d
-      .agents()
-      .filter((a) => a.spec.kind === 'orchestrator')
-      .sort((x, y) => y.createdAt - x.createdAt);
   }
 
   private get page(): number {
@@ -270,7 +261,7 @@ export class OrchestratorThreadService implements OrchestratorThreadBackend {
 }
 
 function lineOf(agentId: string, e: TranscriptEntry, shown: { text: string; cut: boolean }): ThreadLine {
-  return { ref: threadRef(agentId, e.seq), at: localTime(e.at), who: e.line.kind, text: shown.text, ...(shown.cut ? { cut: true } : {}) };
+  return { ref: threadRef(agentId, e.seq), at: localTime(e.line.at), who: e.line.kind, text: shown.text, ...(shown.cut ? { cut: true } : {}) };
 }
 
 /** At most `THREAD_LIMITS.excerpt` characters of a line, around its first match. */

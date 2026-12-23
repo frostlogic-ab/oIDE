@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { AgentProvider, Effort, type HeardEvent, type HeardEventKind } from './agent.js';
+import { AgentEvent } from './events.js';
 import { Id } from './id.js';
 import { ORCHESTRATOR_GUIDE_TOOLS } from './orchestrator-guide.js';
 import { ORCHESTRATOR_PLAN_TOOLS, OrchestratorPlans } from './orchestrator-plans.js';
@@ -554,6 +555,21 @@ export const OrchestratorStatus = z.object({
   waiting: z.array(z.string().max(ORCHESTRATOR_SEND_MAX)).max(ORCHESTRATOR_WAITING_MAX).optional(),
 });
 export type OrchestratorStatus = z.infer<typeof OrchestratorStatus>;
+
+/**
+ * `orchestrator.thread`: one page of the panel's thread, the events of every orchestrator agent this computer has had.
+ * `before`: the `next` of the page before it, unset for the newest.
+ */
+export const OrchestratorThreadInput = z.object({ before: z.string().min(1).max(200_000).optional(), limit: z.number().int().min(1).max(1000) }).strict();
+export type OrchestratorThreadInput = z.infer<typeof OrchestratorThreadInput>;
+
+export const OrchestratorThreadPage = z.object({
+  /** Newest first by time, across agents. */
+  events: z.array(AgentEvent),
+  /** Opaque cursor of the older page; absent at the start of the thread. */
+  next: z.string().optional(),
+});
+export type OrchestratorThreadPage = z.infer<typeof OrchestratorThreadPage>;
 
 /** How an approval countdown ended. `denied-no-ui`: no window and no voice session could show it. */
 export const OrchestratorConfirmOutcome = z.enum(['allowed', 'cancelled', 'denied-no-ui']);

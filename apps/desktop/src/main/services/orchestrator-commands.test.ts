@@ -487,6 +487,11 @@ describe('oide_invoke: the same router as the window', () => {
     expect(tracked.map((t) => t.command)).toEqual(['dialog.pickFolder', 'orchestrator.confirmAnswer']);
   });
 
+  it("refuses orchestrator.thread: its panel's whole history would fill its context", async () => {
+    const { svc } = setup();
+    expect(await svc.invoke(ORCH, { command: 'orchestrator.thread', input: { limit: 10 } })).toMatchObject({ ok: false, error: { code: 'forbidden', message: expect.stringContaining('fill your context') } });
+  });
+
   it('a write to a protected path, a script run and a pushing pull wait for the countdown; cancelled, the router never sees them', async () => {
     const pills: string[] = [];
     const dispatched: string[] = [];
