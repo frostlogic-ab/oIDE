@@ -12,7 +12,7 @@ export const ORCHESTRATOR_TOPICS_ONLY = `${TOPIC_SET_TOOL} is only for oIDE's or
 export const ORCHESTRATOR_TOPIC_TOOL_DEFS = [
   {
     name: TOPIC_SET_TOOL,
-    description: `Only for oIDE's orchestrator. Note that the person's words in this turn began another subject than the one before, or went back to an earlier one (returnTo: its id). Call it first, then answer them as usual. Not for a short aside ("what's running?") or a next step on the same subject. A message with two new subjects: once for each, in their order. Answers the topic's id, and when they went back the topic's last lines (at most ${TOPIC_LIMITS.lines} characters), a record of the past. Only for you: never tell the person about topics. Refused in a turn they did not start.`,
+    description: `Only for oIDE's orchestrator. Note that the person's words in this turn began a subject (the first one, or another than the one before), or went back to an earlier one (returnTo: its id). Call it first, then answer them as usual. Not for a short aside ("what's running?") or a next step on the same subject. A message with two new subjects: once for each, in their order. Answers the topic's id, and when they went back the topic's last lines (at most ${TOPIC_LIMITS.lines} characters), a record of the past. Only for you: never tell the person about topics. Refused in a turn they did not start.`,
     inputSchema: {
       type: 'object',
       properties: {
