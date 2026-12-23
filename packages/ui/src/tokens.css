@@ -72,6 +72,12 @@
   --color-violet: #c4a7e7;
   --color-violet-bg: #4a3f66;
 
+  /* Artifact types (with violet): never a status. The same hues as the boards' pink and brown. */
+  --color-pink: #e79ac0;
+  --color-pink-line: #663f54;
+  --color-brown: #c4a484;
+  --color-brown-line: #5a4c3c;
+
   /* Overlays */
   --color-scrim: rgb(5 6 8 / 0.62);
   /* Light bubble for tooltips (the canvas `.tip`). Toasts are dark cards (ADR 0022). */

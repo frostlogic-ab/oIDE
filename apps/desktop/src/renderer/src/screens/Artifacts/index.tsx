@@ -36,6 +36,7 @@ import { draftIdsKey, hasDesignEdits, useArtifactDrafts } from './draftStore';
 import { useFileDrop, type DroppedFiles } from './drop';
 import { BrokenImportBadge, FixImportPanel } from './FixImportPanel';
 import { ArtifactPreview, KindThumb } from './Preview';
+import { ArtifactKindBadge } from './ArtifactKindBadge';
 import { ArtifactThumbnail } from './Thumbnail';
 import { ProjectPrompt, RetrievalCardLine, RetrievalStatus, useRetrieval } from './Retrieval';
 import { Viewer, type CompareSide, type ViewerMode } from './Viewer';
@@ -68,12 +69,11 @@ import {
 } from './selection';
 import { PlanBuildSection, usePlanBuild } from './PlanBuild';
 import { ResearchHandoffSection, useResearchHandoff } from './Research/handoff';
-import { ResearchBadge, ResearchQuestion } from './Research/ResearchRecord';
+import { ResearchQuestion } from './Research/ResearchRecord';
 import { useArtifactsView } from './viewStore';
 import { OnceTip } from '../../components/OnceTip';
 import {
   ARTIFACT_SORTS,
-  KIND_LABEL,
   KIND_TABS,
   activeRetrieval,
   agentsUsing,
@@ -1083,8 +1083,7 @@ export default function ArtifactsScreen() {
                           {hasDraft.has(a.id) && <Badge tone="warn">Unsaved</Badge>}
                         </span>
                         <span className="text-[12px] text-ink-3">
-                          {/* A research record: the Research badge names its kind (the title keeps its width). */}
-                          {isResearch(a) ? <ResearchBadge /> : KIND_LABEL[a.kind]} · {placeLabel(a, a.projectId ? projectName(a.projectId) : '')}
+                          <ArtifactKindBadge meta={a} /> · {placeLabel(a, a.projectId ? projectName(a.projectId) : '')}
                           {where && (
                             <>
                               {' · '}

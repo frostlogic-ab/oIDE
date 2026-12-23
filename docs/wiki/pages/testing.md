@@ -82,6 +82,8 @@ through the gate, so the suite must pass under load.
     run; what is left waits for that sweep.
   - Fixed names that tools share between runs, such as Node's `node-compile-cache`, can still appear in the temp folder.
   - Tests: `test/run-temp.test.ts`.
+- **CSS**: Vitest empties every CSS import. The one exception (`css.include` in `vitest.config.ts`) is the kit's tokens read
+  as text, `@oide/ui/tokens.css?raw`, so a contrast test checks the real colours.
 - **Worker limits** (`vitest.config.ts`): a third of the CPUs (at least 2), a quarter when
   `OIDE_CHECK_RUN=1` (`ChecksService` sets it on every check command). Vitest's default (one per CPU but
   one) let one run fill every core, and tests that start processes (git, fake-claude, node) starved

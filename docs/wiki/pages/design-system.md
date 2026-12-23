@@ -44,18 +44,25 @@ wordmark traced from Frostlogic's vector logo (roof in Frostlogic blue `#2491EB`
 | `ok` | `#7FC8A9` (bright `#A8E0C6`, bg `#12261D`, `#12201B`, `#22463A`) | Running, additions, passed |
 | `warn` | `#F2C078` (bg `#1A1813`, border `#5A4A2A`) | Needs you, heads-up |
 | `bad` | `#F08A8A` (bright `#F4B8B8`, bg `#2A1618`, border `#4A2A2A`) | Errors, deletions |
-| `violet` | `#C4A7E7` (bg `#4A3F66`) | Subagent / model letter chips |
+| `violet` | `#C4A7E7` (bg `#4A3F66`) | Subagent / model letter chips, the Whiteboard type badge |
+| `pink` | `#E79AC0` (border `#663F54`) | The Design type badge; also a board colour |
+| `brown` | `#C4A484` (border `#5A4C3C`) | The Board type badge; also a board colour |
 | `review-bg` | `#131822` (border `#2C3A55`) | Review-ready cards, hunk headers |
 
 Buttons on accent use text `#0B0D10`, weight 600.
 
+An artifact's type is never shown in a status colour (`ok`, `warn`, `bad`, `review`), since the same card can show one.
+In the Artifacts grid Design is pink, Doc neutral (`ink-3`), Research accent, Whiteboard violet and Board brown, always
+with an icon and a label (`ArtifactKindBadge`, [screen-artifacts](screen-artifacts.md)): the accent is the user's choice,
+so Research can share a colour with another badge.
+
 ### Board colours
 
 Kanban boards ([kanban-boards.md](kanban-boards.md)) colour columns and select options with nine
-named colours. Six are the palette's own hues: gray `#9AA3AE` (ink-3), yellow `#F2C078` (warn),
+named colours. Eight are the palette's own hues: gray `#9AA3AE` (ink-3), yellow `#F2C078` (warn),
 green `#7FC8A9` (ok), blue `#7AA2F7` (accent), purple `#C4A7E7` (the violet accent option), red
-`#F08A8A` (bad). Three are board-only, at the same lightness: brown `#C4A484`, orange `#EDA86A`,
-pink `#E79AC0`. A chip or column label is the hue as text on a 15% tint of itself with a 25% border;
+`#F08A8A` (bad), and brown `#C4A484` and pink `#E79AC0`, which the Board and Design type badges use
+too. Orange `#EDA86A` is board-only, at the same lightness. A chip or column label is the hue as text on a 15% tint of itself with a 25% border;
 a lane is a 5% tint; a card mixes 7% of its column's hue into `card`. Code: `Board/boardModel.ts`
 (`BOARD_HUE`, `chipStyle`, `laneStyle`, `cardStyle`).
 
@@ -129,7 +136,8 @@ soon as the user edits the field.
 `border-line` … `border-line-6`, `border-line-hover` (`#4A515C`), `text-ink` … `text-ink-5`,
 `text-ink-code` (`#B8BFC9`, activity lines), `text-ink-prose` (`#D5D9DF`, transcript prose),
 `text-on-accent`, `bg-accent`, `text-link`, and the status families `ok*`, `warn*` (incl.
-`warn-bg-2` `#221D12`, `warn-ink` `#A9A08E`, `warn-kbd` `#8A6A30`), `bad*`, `review*`, `violet*`.
+`warn-bg-2` `#221D12`, `warn-ink` `#A9A08E`, `warn-kbd` `#8A6A30`), `bad*`, `review*`, `violet*`,
+and the artifact type hues `pink*` and `brown*` (each with a `-line` border).
 Radii: `rounded-xs` 3, `rounded-sm` 6, `rounded-md` 8, `rounded-lg` 10, `rounded-xl` 12,
 `rounded-2xl` 14 (dialogs), `rounded-3xl` 16 (Spawn). Frame sizes: `h-header` 44, `w-rail` 56,
 `h-status` 26. Fonts: `font-sans` Inter, `font-mono` JetBrains Mono (bundled, latin 400–700 / 400–500).
@@ -149,7 +157,7 @@ colours come from `agentStatusMeta(status)` / `subagentStatusMeta(status)` (`lab
 
 | Component | Canvas source | Notes |
 | --- | --- | --- |
-| `Icon` | every `.ico` SVG | `name` from `ICON_NAMES`: agents, artifacts, file, source-control, marketplace, settings, search, chevron-left/right, terminal, pause, info, alert-circle, warning, arrow-up, check, plus, close, projects, folder, subagents; extras in the same style: chevron-down/up, stop, play, refresh, external-link, more, copy, trash, link, branch. `size` default 18; `title` makes it announced |
+| `Icon` | every `.ico` SVG | `name` from `ICON_NAMES`: agents, artifacts, file, source-control, marketplace, settings, search, chevron-left/right, terminal, pause, info, alert-circle, warning, arrow-up, check, plus, close, projects, folder, subagents; extras in the same style: chevron-down/up, stop, play, refresh, external-link, more, copy, trash, link, branch, whiteboard (two shapes joined by a line). `size` default 18; `title` makes it announced |
 | `Button`, `LinkButton` | Spawn agent, Open, Allow once, Review diff, Stop | variants `primary`/`accent`, `secondary`/`outline`, `ghost`, `warn`, `warn-outline`, `danger`, `review`, `review-outline`; sizes 28 / 32 / 36; `icon`, `kbd` (e.g. "Y"), `loading` (`Button` only) |
 | `IconButton` | Open project (+), dialog close | `aria-label` required; sizes 28 / 32 / 40 |
 | `StatusDot` | 6–8px dots | from `status`, `subagentStatus` or `color` |
@@ -167,7 +175,7 @@ colours come from `agentStatusMeta(status)` / `subagentStatusMeta(status)` (`lab
 | `TextField`, `TextArea`, `Select` | `.inp` fields, Spawn goal | real `<label>` (visible or `hideLabel`), `hint`, `error`; sizes 28 / 34 / 36; surfaces `card`, `chrome`; `TextArea` takes `resizable` (drag the bottom edge taller, never below `rows` lines; the Spawn goal uses it) |
 | `SectionLabel` | "PROJECTS", "AGENT TOOLS" | 11px uppercase 0.08em |
 | `Card` | tiles, panels | tones `default`, `needs` (amber), `review` (blue), `error` (red); radius 10 / 12 |
-| `Badge` | "not reviewed", "Bypass", "read only", "asks first", "edited" | tones `neutral`, `warn`, `ok`, `bad`, `review`, `accent`, `violet` |
+| `Badge` | "not reviewed", "Bypass", "read only", "asks first", "edited" | tones `neutral`, `warn`, `ok`, `bad`, `review`, `accent`, `violet`, `pink`, `brown`; `icon` draws one before the label at 12px |
 | `DiffStat` | "7 files · +214 −37" | U+2212 minus |
 | `Kbd` | Ctrl K, J, K, N, Esc | tones `default`, `on-fill`, `warn` |
 | `Dialog` | Compact this session?, Spawn | `role="dialog"` + `aria-modal`, focus trap, Esc, focus restore; `position` `center` / `top`; `icon`, `footer`; both variants cap the height at the window and scroll the body, so the header and footer actions stay on screen in a short window |

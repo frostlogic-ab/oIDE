@@ -97,6 +97,9 @@ export const STT_CHOICES: ReadonlyArray<{ value: OrchestratorSttModel; label: st
   size: formatModelSize(STT_MODELS[id].bytes),
 }));
 
+/** "Pause before sending" (`tapPauseMs`), in ms. */
+const TAP_PAUSES = [900, 2000, 3000, 5000, 10_000];
+
 const isCloud = (m: OrchestratorVoiceMode): m is OrchestratorRealtimeProvider => m !== 'local';
 
 /** A cloud provider's model or voice name, as `OrchestratorSettings` accepts it (an identifier). */
@@ -232,6 +235,7 @@ export function OrchestratorSection({ settings }: { settings: Settings }) {
         {({ titleId, descId }) => <Toggle aria-labelledby={titleId} aria-describedby={descId} checked={o.wakeWord} onChange={(v) => void save({ wakeWord: v })} />}
       </Row>
       <MicrophoneRow id={o.microphoneId} label={o.microphoneLabel} />
+      {shownMode === 'local' && <TapPauseRow value={o.tapPauseMs} early={o.startOnPartial} />}
       {shownMode === 'local' && (
         <Row
           title="Spoken language"
@@ -555,6 +559,31 @@ function PushToTalkRow({ value }: { value: string }) {
           </span>
         )
       }
+    </Row>
+  );
+}
+
+/**
+ * How long a tapped request waits in quiet before it is sent (`tapPauseMs`). Local voice only: a cloud provider decides
+ * itself when a turn ends. `early`: "Start working before I finish talking" is on, which can send before this wait is over.
+ */
+function TapPauseRow({ value, early }: { value: number; early: boolean }) {
+  // A value set another way (the orchestrator itself, the settings file) shows as it is.
+  const choices = TAP_PAUSES.includes(value) ? TAP_PAUSES : [...TAP_PAUSES, value].sort((a, b) => a - b);
+  return (
+    <Row
+      title="Pause before sending"
+      desc={`After you tap to talk, how long you can be quiet before it sends. Press again to send at once.${early ? ' “Start working before I finish talking” is on, so a complete sentence can be sent sooner.' : ''}`}
+    >
+      {({ titleId, descId }) => (
+        <select aria-labelledby={titleId} aria-describedby={descId} className={inp} value={value} onChange={(e) => void save({ tapPauseMs: Number(e.target.value) })}>
+          {choices.map((n) => (
+            <option key={n} value={n}>
+              {n / 1000} seconds
+            </option>
+          ))}
+        </select>
+      )}
     </Row>
   );
 }

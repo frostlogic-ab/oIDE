@@ -65,6 +65,12 @@ describe('OrchestratorSettings (ADR 0059)', () => {
     for (const s of [0, 2, 16, 60, 4.5, -5]) expect(OrchestratorSettings.safeParse({ confirmSeconds: s }).success, String(s)).toBe(false);
   });
 
+  it('tapPauseMs: whole milliseconds from 900 to 10,000; settings saved without it load with 900', () => {
+    expect(OrchestratorSettings.parse({ enabled: true, pushToTalk: 'F5', startOnPartial: true }).tapPauseMs).toBe(900);
+    for (const n of [900, 2000, 4321, 10_000]) expect(OrchestratorSettings.parse({ tapPauseMs: n }).tapPauseMs).toBe(n);
+    for (const n of [0, -900, 899, 10_001, 60_000, 2000.5, '2000', null]) expect(OrchestratorSettings.safeParse({ tapPauseMs: n }).success, String(n)).toBe(false);
+  });
+
   it('refuses unknown voices and speeds, but takes null (none picked)', () => {
     expect(OrchestratorSettings.safeParse({ voice: { id: 'bm_george', speed: 1.1 } }).success).toBe(true);
     expect(OrchestratorSettings.parse({ voice: null }).voice).toBeNull();

@@ -37,6 +37,8 @@ export default defineConfig({
     // One temp folder per run, deleted at its end (wiki testing.md, "Load and flakes").
     globalSetup: ['./test/setup/run-temp.ts'],
     setupFiles: ['./test/setup/env.ts'],
+    // Vitest empties every CSS import. The kit's tokens, read as text (`?raw`), stay: contrast tests check the real colours.
+    css: { include: [/\/packages\/ui\/src\/tokens\.css\?raw$/] },
     testTimeout: 20000,
     maxWorkers,
     sequence: { sequencer: cpus <= 4 ? SoakLast : BaseSequencer },
