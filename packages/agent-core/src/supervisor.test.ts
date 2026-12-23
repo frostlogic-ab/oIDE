@@ -1,4 +1,4 @@
-import { existsSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { OideMcpServer, type AgentsBackend } from '@oide/mcp-server';
@@ -1592,6 +1592,231 @@ describe("the orchestrator's own prompts with Bypass all permissions (ADR 0059)"
     expect(await bash).toEqual({ behavior: 'allow' });
     expect(h.sup.pendingPermissions(a!.id).map((r) => r.toolName)).toEqual(['AskUserQuestion', 'Write']);
   });
+});
+
+describe('renewSession: a new CLI session behind the same agent (the orchestrator)', () => {
+  const GOAL = 'The first request, from days ago.';
+  const orchestrator = () => spec({ kind: 'orchestrator', title: 'Orchestrator', workIn: 'artifact-folder', goal: GOAL });
+  type FakeRun = { args: string[]; stdin: Array<{ type: string; message?: { content: string | Array<{ text?: string }> } }> };
+
+  /** An idle orchestrator after its first turn, and what each of its CLI processes was started with and read. */
+  const idle = async (opts: Partial<Parameters<typeof harness>[0]> & { want?: string } = {}) => {
+    const rec = join(tempDir('oide-renew-'), 'rec.jsonl');
+    const { want, extraFlags, ...rest } = opts;
+    const h = await harness({ ...rest, extraFlags: `${extraFlags ?? '--fake-scenario basic'} --fake-record ${JSON.stringify(rec)}` });
+    const [a] = await h.sup.spawn(orchestrator());
+    const id = a!.id;
+    await status(h, id, want ?? 'turn-ended');
+    const runs = (): FakeRun[] => {
+      const out: FakeRun[] = [];
+      for (const line of readFileSync(rec, 'utf8').split('\n').filter(Boolean)) {
+        const l = JSON.parse(line) as { argv?: string[]; stdin?: FakeRun['stdin'][number] };
+        if (l.argv) out.push({ args: l.argv, stdin: [] });
+        else if (l.stdin) out.at(-1)!.stdin.push(l.stdin);
+      }
+      return out;
+    };
+    return { h, id, runs, user: (r: FakeRun) => r.stdin.filter((m) => m.type === 'user').map((m) => (typeof m.message!.content === 'string' ? m.message!.content : m.message!.content.map((c) => c.text ?? '').join(''))) };
+  };
+  const flag = (r: FakeRun, name: string) => (r.args.includes(name) ? r.args[r.args.indexOf(name) + 1] : undefined);
+  const said = (h: Harness, text: string) => h.events.filter((e) => e.type === 'user-text' && e.text === text).length;
+
+  it('starts the CLI with a new --session-id; the agent, its events and totals stay; the next message opens it, never the goal', async () => {
+    const t = await idle();
+    const { h, id } = t;
+    const old = h.get(id);
+    expect(old.contextUsed).toBeGreaterThan(0);
+    const before = structuredClone(h.events);
+    const statuses: string[] = [];
+    const exits: boolean[] = [];
+    h.sup.on('summary', (s) => void statuses.push(s.status));
+    h.sup.on('event', (e) => void (e.type === 'exit' && exits.push(h.sup.isRestarting(id))));
+    // Settings as they are now, not as they were at its first launch.
+    h.settings.orchestrator.confirmSeconds = 9;
+
+    const r = await h.sup.renewSession(id);
+    if (!r.renewed) throw new Error(r.message);
+    expect(r.sessionId).not.toBe(old.sessionId);
+    expect(h.sup.isRestarting(id)).toBe(false);
+    // Its exit came while it was restarting (no crash), and it never looked anything but idle.
+    expect(exits).toEqual([true]);
+    expect(new Set(statuses)).toEqual(new Set(['turn-ended']));
+    expect(h.get(id)).toMatchObject({ id, status: 'turn-ended', sessionId: r.sessionId, freshSession: true, contextUsed: 0, usage: old.usage, costUsd: old.costUsd });
+    expect(h.get(id).contextBaseline).toBeUndefined();
+    expect(h.events.slice(0, before.length)).toEqual(before);
+    const added = h.events.slice(before.length);
+    expect(added.filter((e) => e.type === 'session-renewed')).toMatchObject([{ sessionId: r.sessionId, previousSessionId: old.sessionId }]);
+    // It waits: no turn of its own.
+    await new Promise((res) => setTimeout(res, 300));
+    expect(added.some((e) => e.type === 'user-text' || e.type === 'result' || e.type === 'init')).toBe(false);
+
+    h.sup.send(id, { kind: 'text', text: 'Go on with the plan.' });
+    await waitFor(() => h.get(id).lastMessage === 'Hello from fake-claude. You said: Go on with the plan.' && h.get(id).status === 'turn-ended', 10_000, 'the reply');
+    const runs = t.runs();
+    expect(runs).toHaveLength(2);
+    expect(t.user(runs[0]!)).toEqual([GOAL]);
+    expect(flag(runs[1]!, '--session-id')).toBe(r.sessionId);
+    expect(runs[1]!.args).not.toContain('--resume');
+    expect(flag(runs[1]!, '--append-system-prompt')).not.toBe(flag(runs[0]!, '--append-system-prompt'));
+    expect(t.user(runs[1]!)).toEqual(['Go on with the plan.']);
+    expect(said(h, GOAL)).toBe(1);
+    expect(said(h, 'Go on with the plan.')).toBe(1);
+    const seqs = h.events.map((e) => e.seq);
+    expect(seqs.every((s, i) => i === 0 || s > seqs[i - 1]!)).toBe(true);
+    const now = h.get(id);
+    expect(now.sessionId).toBe(r.sessionId);
+    expect(now.freshSession).toBeUndefined();
+    expect(now.contextUsed).toBeGreaterThan(0);
+    expect(now.costUsd).toBeGreaterThan(old.costUsd!);
+  }, 30_000);
+
+  it('is refused while a turn runs, while it launches, stopped, paused and for any other agent, and changes nothing', async () => {
+    const t = await idle();
+    const { h, id } = t;
+    const refused = async (reason: string, agentId = id) => {
+      const was = h.sup.get(agentId)!.status;
+      expect(await h.sup.renewSession(agentId)).toMatchObject({ renewed: false, reason, message: expect.stringMatching(/\S/) });
+      expect(h.sup.get(agentId)!.status).toBe(was);
+    };
+    // A message on its way (the agent still reads idle), then its turn.
+    h.sup.send(id, { kind: 'text', text: 'count [fake-scenario:slow]' });
+    expect(await h.sup.renewSession(id)).toMatchObject({ renewed: false, reason: 'running' });
+    await status(h, id, 'running');
+    await refused('running');
+    await h.sup.pause(id);
+    await refused('paused');
+    await h.sup.stop(id);
+    await refused('stopped');
+    const resumed = h.sup.resume(id);
+    await refused('launching');
+    await resumed;
+    await status(h, id, 'turn-ended');
+    const [other] = await h.sup.spawn(spec());
+    await status(h, other!.id, 'turn-ended');
+    await refused('not-orchestrator', other!.id);
+    expect(h.events.some((e) => e.type === 'session-renewed')).toBe(false);
+    expect(new Set(t.runs().map((r) => flag(r, '--session-id') ?? flag(r, '--resume'))).size).toBe(2);
+    // Under way already: a second one is refused, the first goes on.
+    const first = h.sup.renewSession(id);
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(await h.sup.renewSession(id)).toMatchObject({ renewed: false, reason: 'launching' });
+    expect(await first).toMatchObject({ renewed: true });
+  }, 30_000);
+
+  it('is refused while a permission prompt is open', async () => {
+    const { h, id } = await idle({ extraFlags: '--fake-scenario permission', want: 'needs-permission' });
+    expect(await h.sup.renewSession(id)).toMatchObject({ renewed: false, reason: 'permission' });
+    expect(h.sup.pendingPermissions(id)).toHaveLength(1);
+  });
+
+  it('is refused while a background command runs (real recording)', async () => {
+    const { h, id, runs } = await idle({ extraFlags: '--fake-scenario replay:real-background-stop-task.jsonl', want: 'waiting-on-job' });
+    expect(await h.sup.renewSession(id)).toMatchObject({ renewed: false, reason: 'background' });
+    expect(runs()).toHaveLength(1);
+  });
+
+  it('messages sent meanwhile, and a note held before, go to the new session, once', async () => {
+    const t = await idle();
+    const { h, id } = t;
+    expect(h.sup.sendOrHold(id, { kind: 'text', text: 'a held note' })).toBe('held');
+    const renewing = h.sup.renewSession(id);
+    // At its process's exit, and once more while the new one starts.
+    let sent = 0;
+    h.sup.on('event', (e) => {
+      if (e.type === 'exit' && sent++ === 0) h.sup.send(id, { kind: 'text', text: 'while restarting' });
+    });
+    expect(await renewing).toMatchObject({ renewed: true });
+    await waitFor(() => t.user(t.runs()[1]!).length === 2, 10_000, 'both went out');
+    await status(h, id, 'turn-ended');
+    await new Promise((res) => setTimeout(res, 300));
+    const runs = t.runs();
+    expect(runs.map((r) => t.user(r))).toEqual([[GOAL], ['while restarting', 'a held note']]);
+    expect(said(h, 'while restarting')).toBe(1);
+  }, 30_000);
+
+  it.each<[string, (l: DriverStartOptions['launch']) => void, RegExp]>([
+    ['its CLI exits at once', (l) => void (l.args[l.args.indexOf('--permission-mode') + 1] = 'nope'), /permission-mode/],
+    ['its CLI cannot be run', (l) => void ((l.command = join(tempDir(), 'no-such-claude')), (l.args = [])), /Could not start the Claude Code CLI|ENOENT/],
+  ])('a new session that cannot start (%s) brings the old one back, and the caller is told', async (_how, breakIt, why) => {
+    let launches = 0;
+    const t = await idle({ onLaunch: (l) => void (launches++ === 1 && breakIt(l)) });
+    const { h, id } = t;
+    const old = h.get(id).sessionId!;
+    const renewing = h.sup.renewSession(id);
+    let sent = 0;
+    h.sup.on('event', (e) => {
+      if (e.type === 'exit' && sent++ === 0) h.sup.send(id, { kind: 'text', text: 'while restarting' });
+    });
+    const r = await renewing;
+    expect(r).toMatchObject({ renewed: false, reason: 'start-failed', message: expect.stringMatching(why) });
+    await waitFor(() => h.get(id).lastMessage === `Resumed session ${old}.`, 10_000, 'the old session answered');
+    await status(h, id, 'turn-ended');
+    expect(h.get(id)).toMatchObject({ sessionId: old });
+    expect(h.get(id).freshSession).toBeUndefined();
+    expect(h.sup.isRestarting(id)).toBe(false);
+    expect(launches).toBe(3);
+    const last = t.runs().at(-1)!;
+    expect(flag(last, '--resume')).toBe(old);
+    expect(t.user(last)).toEqual(['while restarting']);
+    expect(h.events.some((e) => e.type === 'session-renewed' || e.type === 'error')).toBe(false);
+  }, 30_000);
+
+  it('Stop while it is renewed keeps the old session, and the agent stays stopped', async () => {
+    let launches = 0;
+    let starting: (() => void) | undefined;
+    const started = new Promise<void>((r) => (starting = r));
+    let release!: () => void;
+    const t = await idle({
+      onLaunch: () => void launches++,
+      afterStart: async () => {
+        if (launches !== 2) return;
+        starting!();
+        await new Promise<void>((r) => (release = r));
+      },
+    });
+    const old = t.h.get(t.id).sessionId;
+    const renewing = t.h.sup.renewSession(t.id);
+    await started;
+    await t.h.sup.stop(t.id);
+    release();
+    expect(await renewing).toMatchObject({ renewed: false, reason: 'ended' });
+    expect(t.h.get(t.id)).toMatchObject({ status: 'stopped', sessionId: old });
+    expect(launches).toBe(2);
+    // It starts again on that session.
+    t.h.sup.send(t.id, { kind: 'text', text: 'hello' });
+    await waitFor(() => t.h.get(t.id).lastMessage === `Resumed session ${old}.`, 10_000, 'the old session answered');
+  }, 30_000);
+
+  it('restored from the store after a renewal, it resumes the new session; one still without a message is started, not resumed', async () => {
+    const { h, id } = await idle();
+    const r = await h.sup.renewSession(id);
+    if (!r.renewed) throw new Error(r.message);
+    const fresh = structuredClone(h.saved.get(id)!);
+    expect(fresh).toMatchObject({ sessionId: r.sessionId, freshSession: true });
+    h.sup.send(id, { kind: 'text', text: 'Go on with the plan.' });
+    await waitFor(() => h.get(id).lastMessage?.includes('Go on with the plan.') && h.get(id).status === 'turn-ended', 10_000, 'the reply');
+    const used = structuredClone(h.saved.get(id)!);
+
+    const restart = async (summary: AgentSummary) => {
+      const rec = join(tempDir('oide-renew-'), 'rec.jsonl');
+      const h2 = await harness({ extraFlags: `--fake-scenario basic --fake-record ${JSON.stringify(rec)}` });
+      h2.sup.restore([{ spec: h.sup.spec(id)!, summary, lastSeq: 500 }]);
+      h2.sup.send(id, { kind: 'text', text: 'hello again' });
+      await waitFor(() => h2.events.some((e) => e.type === 'result'), 10_000, 'restored reply');
+      const lines = readFileSync(rec, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l) as { argv?: string[]; stdin?: { type: string } });
+      expect(lines.filter((l) => l.stdin?.type === 'user')).toHaveLength(1);
+      expect(JSON.stringify(lines)).not.toContain(GOAL);
+      expect(h2.get(id)).toMatchObject({ sessionId: r.sessionId });
+      expect(h2.get(id).freshSession).toBeUndefined();
+      return { args: lines[0]!.argv!, stdin: [] };
+    };
+    const [a, b] = await Promise.all([restart(used), restart(fresh)]);
+    expect(flag(a, '--resume')).toBe(r.sessionId);
+    // The CLI keeps nothing of a session that took no message: `--resume` would fail.
+    expect(flag(b, '--session-id')).toBe(r.sessionId);
+    expect(b.args).not.toContain('--resume');
+  }, 30_000);
 });
 
 describe('model and effort changes, artifact agents', () => {

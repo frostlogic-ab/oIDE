@@ -246,7 +246,7 @@ export function buildAntigravityLaunch(spec: AgentSpec, ctx: LaunchContext & { a
 
   // First prompt: goal, then first-message techniques, then context chips (none on resume).
   let firstMessage: LaunchPlan['firstMessage'] = null;
-  if (!ctx.resume) {
+  if (!ctx.resume && !ctx.renewed) {
     const parts = [spec.goal.trim(), ...picked.filter((t) => t.placement === 'first-message').map((t) => t.text.trim())];
     const context = describeContext(spec.context, ctx.resolveArtifact, agyOideTool);
     if (context) parts.push(context);

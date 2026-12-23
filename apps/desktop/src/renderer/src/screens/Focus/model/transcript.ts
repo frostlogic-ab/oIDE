@@ -521,6 +521,7 @@ const INVISIBLE: ReadonlySet<AgentEvent['type']> = new Set([
   'subagent-task',
   'background-tasks',
   'plan-usage',
+  'session-renewed',
   'stderr',
   'unknown',
   'tool-result',
