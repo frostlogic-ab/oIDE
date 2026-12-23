@@ -78,6 +78,7 @@ function setup(o: { settings?: Partial<OrchestratorSettings>; installed?: boolea
   return {
     c,
     calls,
+    invoke,
     open,
     opened,
     openMicrophone,
@@ -341,6 +342,151 @@ describe('VoiceInController: push-to-talk', () => {
     h.emit({ kind: 'toggle' });
     await h.flush();
     expect(h.sent('voice.close')).toHaveLength(1);
+    expect(h.open.size).toBe(0);
+  });
+});
+
+describe('VoiceInController: a press while the last request is being transcribed', () => {
+  const view = () => useVoiceIn.getState();
+  const closes = (h: ReturnType<typeof setup>) => h.sent('voice.close').map((x) => x.input);
+  const opens = (h: ReturnType<typeof setup>) => h.sent('voice.open').map((x) => x.input);
+
+  /** A tapped request (`v1`) whose pause has passed: main turns it into text. */
+  async function transcribing(settings: Partial<OrchestratorSettings> = {}) {
+    const h = setup({ settings });
+    h.c.connect();
+    await h.flush();
+    h.c.push(true);
+    await h.flush();
+    h.c.push(false);
+    await h.flush();
+    expect(view().state).toBe('listening');
+    h.emit({ kind: 'partial', text: 'Open the board' });
+    h.emit({ kind: 'state', sessionId: 'v1', state: 'transcribing' });
+    expect(view().state).toBe('transcribing');
+    return h;
+  }
+
+  /** What main sends for `v1` when it is replaced during the decode, and then when its text has gone out. */
+  function lateEvents(h: ReturnType<typeof setup>) {
+    h.emit({ kind: 'state', sessionId: 'v1', state: 'idle' });
+    h.emit({ kind: 'closed', sessionId: 'v1', reason: 'replaced' });
+    h.emit({ kind: 'closed', sessionId: 'v1', reason: 'ended' });
+    h.emit({ kind: 'final', text: 'Open the board.', sent: true });
+  }
+
+  it.each(['the shortcut', "the global shortcut's toggle"])('%s opens a new session that listens; the earlier one is not cancelled', async (by) => {
+    const h = await transcribing();
+    if (by === 'the shortcut') {
+      h.c.push(true);
+      h.c.push(false);
+    } else h.emit({ kind: 'toggle' });
+    await h.flush();
+    expect(opens(h)).toHaveLength(2);
+    expect(closes(h)).toEqual([{ sessionId: 'v1', cancel: false }]);
+    expect(view()).toMatchObject({ state: 'listening', partial: '' });
+    expect(h.open.size).toBe(1);
+    h.speak();
+    expect(h.sent('voice.audio').at(-1)!.input).toMatchObject({ sessionId: 'v2' });
+
+    // Now it listens: the next press ends and sends it, as always.
+    if (by === 'the shortcut') h.c.push(true);
+    else h.emit({ kind: 'toggle' });
+    await h.flush();
+    expect(closes(h)).toEqual([
+      { sessionId: 'v1', cancel: false },
+      { sessionId: 'v2', cancel: false },
+    ]);
+    expect(opens(h)).toHaveLength(2);
+    expect(h.open.size).toBe(0);
+  });
+
+  it('late events of the earlier session leave the new one, its microphone and its text alone', async () => {
+    const h = await transcribing();
+    h.c.push(true);
+    h.c.push(false);
+    await h.flush();
+    h.emit({ kind: 'partial', text: 'Create a design' });
+    lateEvents(h);
+    await h.flush();
+    expect(view()).toMatchObject({ state: 'listening', partial: 'Create a design', last: { text: 'Open the board.', sent: true } });
+    expect(h.open.size).toBe(1);
+    h.speak();
+    expect(h.sent('voice.audio').at(-1)!.input).toMatchObject({ sessionId: 'v2' });
+    // Its own events still end it.
+    h.emit({ kind: 'state', sessionId: 'v2', state: 'transcribing' });
+    h.emit({ kind: 'final', text: 'Create a design.', sent: true });
+    expect(view()).toMatchObject({ partial: '', last: { text: 'Create a design.', sent: true } });
+    h.emit({ kind: 'state', sessionId: 'v2', state: 'idle' });
+    h.emit({ kind: 'closed', sessionId: 'v2', reason: 'ended' });
+    await h.flush();
+    expect(view().state).toBe('idle');
+    expect(h.open.size).toBe(0);
+  });
+
+  it('also when they arrive before voice.open has answered', async () => {
+    const h = await transcribing();
+    let answer!: () => void;
+    h.invoke.mockImplementationOnce(async () => ({ ok: true })); // voice.close of v1
+    h.invoke.mockImplementationOnce(() => new Promise((r) => (answer = () => r({ sessionId: 'v2' }))));
+    h.c.push(true);
+    h.c.push(false);
+    await h.flush();
+    expect(h.invoke).toHaveBeenLastCalledWith('voice.open', { trigger: 'push' });
+    lateEvents(h);
+    await h.flush();
+    expect(h.open.size).toBe(1);
+    h.speak();
+    answer();
+    await h.flush();
+    expect(view().state).toBe('listening');
+    expect(h.open.size).toBe(1);
+    // What was said before the answer reached the new session.
+    expect(h.sent('voice.audio').map((x) => x.input)).toEqual([expect.objectContaining({ sessionId: 'v2' })]);
+  });
+
+  it('a new session that cannot open leaves nothing on the pill but the reason', async () => {
+    const h = await transcribing();
+    h.invoke.mockImplementationOnce(async () => ({ ok: true })); // voice.close of v1
+    h.invoke.mockImplementationOnce(async () => Promise.reject(new Error('[unavailable] Voice stopped.')));
+    h.c.push(true);
+    h.c.push(false);
+    lateEvents(h);
+    await h.flush();
+    expect(view()).toMatchObject({ state: 'idle', error: 'Voice stopped.' });
+    expect(h.open.size).toBe(0);
+  });
+
+  it("with a cloud voice a turn's text still clears what was heard so far", async () => {
+    const h = setup({ settings: { voiceMode: 'openai-realtime' } });
+    h.c.connect();
+    await h.flush();
+    h.emit({ kind: 'toggle' });
+    await h.flush();
+    h.emit({ kind: 'partial', text: 'Open the' });
+    h.emit({ kind: 'final', text: 'Open the board.', sent: true });
+    expect(view()).toMatchObject({ partial: '', last: { text: 'Open the board.', sent: true } });
+  });
+
+  it('let go before the microphone opened, while an earlier request finishes: the pill does not stay on Listening', async () => {
+    const h = setup();
+    h.c.connect();
+    await h.flush();
+    h.c.push(true);
+    await h.flush();
+    h.advance(1000);
+    h.c.push(false);
+    await h.flush();
+    expect(view().state).toBe('listening');
+    h.hang();
+    h.c.push(true);
+    lateEvents(h);
+    h.advance(1000);
+    h.c.push(false);
+    expect(view().state).toBe('idle');
+    await h.answer();
+    expect(view().state).toBe('idle');
+    expect(opens(h)).toHaveLength(1);
     expect(h.open.size).toBe(0);
   });
 });
