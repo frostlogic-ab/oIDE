@@ -248,7 +248,7 @@ describe('Settings › Orchestrator', () => {
       seed({ microphoneId: 'u1', microphoneLabel: 'USB microphone' });
       await open();
       await waitFor(() => expect(shown()).toBe('USB microphone (not connected)'));
-      expect(about()).toContain('USB microphone isn’t connected. Until then it listens with Headset.');
+      expect(about()).toContain('USB microphone isn’t connected. Until it is back, it listens with Headset.');
     });
 
     it('settings of 1.11.0 (no name) and a missing microphone', async () => {

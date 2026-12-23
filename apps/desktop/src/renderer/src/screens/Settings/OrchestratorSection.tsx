@@ -577,7 +577,7 @@ function MicrophoneRow({ id, label }: { id: string | undefined; label: string | 
           The microphone it listens with.
           {used && (
             <span className="block mt-1 text-warn">
-              {ambiguous ? `More than one connected microphone is called ${name}, so pick yours.` : `${name} isn’t connected.`} Until then it listens with {used}.
+              {ambiguous ? `More than one connected microphone is called ${name}, so pick yours. Until then` : `${name} isn’t connected. Until it is back,`} it listens with {used}.
             </span>
           )}
         </>
