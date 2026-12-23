@@ -1,41 +1,39 @@
-// spannercg CLI helpers for the spannercg extension: per-project setup (`spannercg index`, see README.md).
-// No shell for the arguments: they are fixed, and nothing from the project goes into them.
-import { execFile } from 'node:child_process';
+// spannercg CLI helpers: what marks a project as indexed, how a program is found and started, and its error text.
 import { statSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 
-/** The per-project setup: `spannercg index` builds the project's graph (local `.spannercg/`, published when the machine is connected). */
-export const SETUP_ARGS = Object.freeze(['index']);
-
-/** Long enough for a large repo; the command answers the menu long before this (see `startSetup`). */
-export const SETUP_TIMEOUT_MS = 30 * 60_000;
-
-/** @param {unknown} p */
-export function checkProjectPath(p) {
-  if (typeof p !== 'string' || !path.isAbsolute(p)) throw new Error('An absolute project folder is needed');
-  if (!statSync(p, { throwIfNoEntry: false })?.isDirectory()) throw new Error(`Not a folder: ${p}`);
-  return p;
-}
-
 /**
- * What already marks the project as set up: its local index folder, or a committed `spannercg.json` that binds it
- * to a published repo (the engineer case in README.md). A `spannercg.json` with only exclude patterns (from
- * `spannercg census`) is not set up yet.
+ * The `repoId` of a committed `spannercg.json`, which binds the project to a published repo (the engineer case in README.md).
  * @param {string} projectPath
- * @returns {Promise<string | undefined>} the file or folder that shows it, or undefined
+ * @returns {Promise<string | undefined>}
  */
-export async function existingSetup(projectPath) {
-  if (statSync(path.join(projectPath, '.spannercg'), { throwIfNoEntry: false })?.isDirectory()) return '.spannercg/';
+export async function committedRepoId(projectPath) {
   const text = await readFile(path.join(projectPath, 'spannercg.json'), 'utf8').catch(() => undefined);
   if (text === undefined) return undefined;
   try {
     const json = JSON.parse(text);
-    if (json && typeof json === 'object' && typeof json.repoId === 'string' && json.repoId) return 'spannercg.json';
+    if (json && typeof json === 'object' && typeof json.repoId === 'string' && json.repoId) return json.repoId;
   } catch {
     // Not JSON: let spannercg itself report it.
   }
   return undefined;
+}
+
+/** Whether the project has a local index folder. @param {string} projectPath */
+export function hasLocalIndex(projectPath) {
+  return statSync(path.join(projectPath, '.spannercg'), { throwIfNoEntry: false })?.isDirectory() === true;
+}
+
+/**
+ * What already marks the project as set up: its local index folder, or a `spannercg.json` with a `repoId`. One with only
+ * exclude patterns (from `spannercg census`) is not set up yet.
+ * @param {string} projectPath
+ * @returns {Promise<string | undefined>} the file or folder that shows it, or undefined
+ */
+export async function existingSetup(projectPath) {
+  if (hasLocalIndex(projectPath)) return '.spannercg/';
+  return (await committedRepoId(projectPath)) ? 'spannercg.json' : undefined;
 }
 
 /**
@@ -96,58 +94,14 @@ export function programCommand(bin, args, platform = process.platform, env = pro
 }
 
 /**
- * The command for the setup.
- * @param {string} bin the resolved program
- * @param {NodeJS.Platform} [platform]
- * @param {Record<string, string | undefined>} [env]
- */
-export function setupCommand(bin, platform = process.platform, env = process.env) {
-  return programCommand(bin, SETUP_ARGS, platform, env);
-}
-
-/** Thrown when the spannercg program is missing. */
-export class NotInstalledError extends Error {}
-
-/**
- * Run the setup in the project folder.
- * @param {string} bin the `spannercg.path` setting
- * @param {string} cwd the project folder
- * @returns {Promise<string>} spannercg's stdout
- */
-export function runSetup(bin, cwd) {
-  /** @type {{ file: string, args: string[], verbatim: boolean }} */
-  let cmd;
-  try {
-    const resolved = resolveBinary(bin);
-    // A path to nothing: cmd.exe would only say "not recognized", so answer before spawning.
-    if (/[\\/]/.test(resolved) && !statSync(resolved, { throwIfNoEntry: false })?.isFile()) throw new NotInstalledError(bin);
-    cmd = setupCommand(resolved);
-  } catch (err) {
-    return Promise.reject(err);
-  }
-  const { file, args, verbatim } = cmd;
-  return new Promise((resolve, reject) => {
-    execFile(file, args, { cwd, timeout: SETUP_TIMEOUT_MS, windowsHide: true, windowsVerbatimArguments: verbatim, maxBuffer: 16 * 1024 * 1024, env: { ...process.env, CI: '1' } }, (err, stdout, stderr) => {
-      if (err) {
-        const code = /** @type {NodeJS.ErrnoException} */ (err).code;
-        if (code === 'ENOENT') reject(new NotInstalledError(bin));
-        else reject(new Error(errorText(String(stderr), String(stdout), err.message)));
-        return;
-      }
-      resolve(String(stdout));
-    });
-  });
-}
-
-/**
  * spannercg's own error text: stderr, else the end of stdout, trimmed to a toast.
  * @param {string} stderr
  * @param {string} stdout
  * @param {string} fallback
  */
 export function errorText(stderr, stdout, fallback) {
-  // Strip ANSI colour codes.
-  const clean = (/** @type {string} */ s) => s.replace(/\u001b\[[0-9;]*m/g, '').trim();
+  // Without ANSI colour codes, and without the lines that only draw the rail beside its output.
+  const clean = (/** @type {string} */ s) => s.replace(/\u001b\[[0-9;]*m/g, '').replace(/^[ \t]*[|│][ \t]*$\r?\n?/gm, '').trim();
   const text = clean(stderr) || clean(stdout).split('\n').slice(-3).join('\n') || fallback;
   return text.split('\n').map((l) => l.trim()).filter(Boolean).slice(-4).join(' ').slice(0, 500);
 }

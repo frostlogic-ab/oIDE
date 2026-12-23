@@ -95,7 +95,13 @@ if (args[0] === 'repos') {
   if (!existsSync(config)) fail('[ERR] No shared instance is configured on this machine - run \`spannercg setup\`');
   const { endpoint, instance } = JSON.parse(readFileSync(config, 'utf8'));
   if (!reachable(endpoint ?? instance)) fail('[ERR] repos failed: could not connect (' + endpoint + ') (ECONNREFUSED)');
-  console.log('[]');
+  console.log(existsSync(file + '.repos') ? readFileSync(file + '.repos', 'utf8') : '[]');
+} else if (args[0] === '--version') {
+  console.log('0.1.19');
+} else if (args[0] === 'index') {
+  const repoId = process.env.SPANNERCG_REGISTRY_REPO_ID;
+  if (!args.includes('--no-local-state')) mkdirSync('.spannercg');
+  if (repoId) writeFileSync(file + '.repos', JSON.stringify([{ repoId }]));
 } else if (args[0] === 'setup') {
   const endpoint = args[args.indexOf('--endpoint') + 1];
   if (!reachable(endpoint)) { console.log('x  Could not connect to local Spanner Omni'); process.exit(1); }
