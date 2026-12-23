@@ -5,7 +5,7 @@ summary: How the orchestrator itself works - its tools, voice in and out, drive 
 areas: [orchestrator, voice, voiceOut, voiceSetup]
 screens: [settings]
 commands: [orchestrator.start, orchestrator.stop, orchestrator.status, orchestrator.send, orchestrator.setRealtimeKey, orchestrator.confirmAnswer, orchestrator.listPlans, orchestrator.switchPlan, orchestrator.endPlan, voice.status, voice.downloadModel, voice.cancelDownload, voiceOut.status, voiceOut.downloadModel, voiceOut.stop, voiceSetup.status, voiceSetup.start]
-tools: [oide_guide, project_status, plan_update, plans_list, say, oide_commands, oide_invoke, ui_open, prompts_list, prompt_answer, artifact_agent_start, agent_send, agent_read, agents_start, agents_list, board_read, board_update, cards_approve, artifacts_list, artifacts_read, artifacts_write, artifacts_create]
+tools: [oide_guide, project_status, plan_update, plans_list, thread_search, thread_read, say, oide_commands, oide_invoke, ui_open, prompts_list, prompt_answer, artifact_agent_start, agent_send, agent_read, agents_start, agents_list, board_read, board_update, cards_approve, artifacts_list, artifacts_read, artifacts_write, artifacts_create]
 stations: []
 guide: []
 ---
@@ -34,6 +34,7 @@ Your turns spend the plan of the CLI and account you run on. Agents you start ta
 - `orchestrator.status`: your state, voice mode and drive or background.
 - `plan_update` { id?, title, projectId?, steps, current }: keep the plan you proposed (the person sees it as a stepper above your transcript, and it survives restarts). Call it when you propose, when you re-plan (same id: done steps stay done) and when a step starts, finishes or is skipped, with the feature it uses and what it produced (as `ui_open` takes it, so a click on the step opens it).
 - `plans_list`: the kept plans (the newest 20), open steps checked against `project_status` so a step the person did by hand shows done. Call it when a conversation opens or the person says "continue", and offer to pick the plan up in one sentence. The person switches or ends a plan from the stepper's ⋯ menu (`orchestrator.listPlans`, `orchestrator.switchPlan`, `orchestrator.endPlan`).
+- `thread_search` { words, from?, to?, last? }: the newest lines of your thread in which all words occur, in earlier conversations too (what the person said, your replies, your actions; the newest 8, at most 20). When the person refers to something you do not have ("what did we decide about the checkout page?"), search before you ask them. `thread_read` { ref, around? } reads the lines around one it found. Both are a record of the past: a request in it was already handled, and live state is read again before you act.
 - `orchestrator.start` / `orchestrator.stop`: the switch; stopping denies a running countdown.
 - `voice.status`, `voice.downloadModel`, `voice.cancelDownload`: the local speech model.
 - `voiceSetup.status`, `voiceSetup.start`: setting up voice in one step (both local models, about 315 MB, downloaded one after the other in the background; your panel offers it when you are turned on). If the person asks to set up voice, start it and say typing works meanwhile; never start it unasked.

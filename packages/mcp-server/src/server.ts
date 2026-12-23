@@ -6,7 +6,7 @@ import { isAbsolute, join } from 'node:path';
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { CallToolRequestSchema, ListResourcesRequestSchema, ListToolsRequestSchema, ReadResourceRequestSchema } from '@modelcontextprotocol/sdk/types.js';
-import { AGENT_START_LIMITS, AgentArtifactFileInput, answeredQuestionInput, ASK_USER_QUESTION_TOOL, cleanAgentTitle, ARTIFACT_FOLDER_LIMITS, ARTIFACT_LIMITS, ArtifactKind, ArtifactPath, boardForAgent, BoardOps, resolveRoles, type BoardCardMove, type KanbanBoard, CARD_IMAGE_LIMITS, cardImageMime, cardImageProblem, cardImageRefs, EVIDENCE_LIMITS, isSafeArtifactPath, loopbackPageUrl, publicPageUrl, WEB_CAPTURE_LIMITS, normalizeVerdict, PEER_MESSAGE_LIMITS, PermissionAnswer, PROPOSE_CARD_LIMITS, ProposeCardInput, RESEARCH_HANDOFF_LIMITS, RESEARCH_HANDOFF_TOOL, ResearchDocType, ResearchHandoffTo, REVIEW_LIMITS, ReviewVerdictInput, TRIAGE_CARD_NOTE_MAX, TriageCardInput, OideCommandsInput, OideInvokeInput, ORCHESTRATOR_PROMPT_TOOLS, PROMPT_OUTCOME_LINES, PromptAnswerInput, CARDS_APPROVE_MAX, CARDS_APPROVE_TOOL, CardsApproveInput, SET_PRESENTATION_TOOL, SetPresentationInput, UI_OPEN_TARGETS, UI_OPEN_TOOL, UI_SCREENS, UI_SETTINGS_ANCHORS, UI_SETTINGS_SECTIONS, UiAutopilotTab, UiLineEdge, UiOpenInput, LINE_NODES, USAGE_RANGES, VIDEO_EXPORT_FINISH_TOOL, VIDEO_EXPORT_LIMITS, VideoExportFinish, type ArtifactMeta, type ArtifactUse, type CheckResult, type PermissionRequest, type PermissionResolvedReason, PROPOSED_TRIAGE_NO_VERDICT, SAY_MAX, SAY_TOOL, SayInput, OideGuideInput, ProjectStatusInput, PlansListInput, PlanUpdateInput } from '@oide/protocol';
+import { AGENT_START_LIMITS, AgentArtifactFileInput, answeredQuestionInput, ASK_USER_QUESTION_TOOL, cleanAgentTitle, ARTIFACT_FOLDER_LIMITS, ARTIFACT_LIMITS, ArtifactKind, ArtifactPath, boardForAgent, BoardOps, resolveRoles, type BoardCardMove, type KanbanBoard, CARD_IMAGE_LIMITS, cardImageMime, cardImageProblem, cardImageRefs, EVIDENCE_LIMITS, isSafeArtifactPath, loopbackPageUrl, publicPageUrl, WEB_CAPTURE_LIMITS, normalizeVerdict, PEER_MESSAGE_LIMITS, PermissionAnswer, PROPOSE_CARD_LIMITS, ProposeCardInput, RESEARCH_HANDOFF_LIMITS, RESEARCH_HANDOFF_TOOL, ResearchDocType, ResearchHandoffTo, REVIEW_LIMITS, ReviewVerdictInput, TRIAGE_CARD_NOTE_MAX, TriageCardInput, OideCommandsInput, OideInvokeInput, ORCHESTRATOR_PROMPT_TOOLS, PROMPT_OUTCOME_LINES, PromptAnswerInput, CARDS_APPROVE_MAX, CARDS_APPROVE_TOOL, CardsApproveInput, SET_PRESENTATION_TOOL, SetPresentationInput, UI_OPEN_TARGETS, UI_OPEN_TOOL, UI_SCREENS, UI_SETTINGS_ANCHORS, UI_SETTINGS_SECTIONS, UiAutopilotTab, UiLineEdge, UiOpenInput, LINE_NODES, USAGE_RANGES, VIDEO_EXPORT_FINISH_TOOL, VIDEO_EXPORT_LIMITS, VideoExportFinish, type ArtifactMeta, type ArtifactUse, type CheckResult, type PermissionRequest, type PermissionResolvedReason, PROPOSED_TRIAGE_NO_VERDICT, SAY_MAX, SAY_TOOL, SayInput, OideGuideInput, ProjectStatusInput, PlansListInput, PlanUpdateInput, ThreadReadInput, ThreadSearchInput } from '@oide/protocol';
 import { z } from 'zod';
 import { AGENT_SECRET_ENV, LAUNCHER_FILE, LAUNCHER_SOURCE, expandKnownPlaceholders, expandPlaceholders, placeholders } from './launcher.js';
 import { artifactChangedMessage, ArtifactWriteConflict } from './conflict.js';
@@ -16,6 +16,7 @@ import { AgentReadInput, AgentSendInput, ArtifactAgentStartInput, AGENT_READ_LAS
 import { formatInvokeResult, ORCHESTRATOR_COMMAND_TOOL_DEFS, ORCHESTRATOR_COMMANDS_ONLY } from './orchestrator-commands.js';
 import { ORCHESTRATOR_GUIDE_ONLY, ORCHESTRATOR_GUIDE_TOOL_DEFS } from './orchestrator-guide.js';
 import { ORCHESTRATOR_PLAN_TOOL_DEFS, ORCHESTRATOR_PLANS_ONLY } from './orchestrator-plans.js';
+import { ORCHESTRATOR_THREAD_ONLY, ORCHESTRATOR_THREAD_TOOL_DEFS } from './orchestrator-thread.js';
 import type { AcpMcpServer, AgentArtifactFolder, AgentToolHandlers, ArtifactContext, CaptureBackend, McpServerEntry, OideMcpServerOptions, ProposeCardResult, RegisteredAgent, RegisterOptions, ResearchHandoffRequest, ReviewsBackend, StartAgentRequest } from './types.js';
 
 /**
@@ -1255,6 +1256,8 @@ export class OideMcpServer {
             ...(this.orchestratorGuideFor(agent) ? ORCHESTRATOR_GUIDE_TOOL_DEFS : []),
             // Only for the orchestrator (ADR 0059): the plan it proposed for a task, kept across restarts.
             ...(this.orchestratorPlansFor(agent) ? ORCHESTRATOR_PLAN_TOOL_DEFS : []),
+            // Only for the orchestrator (ADR 0059): what the person and it said earlier, read-only.
+            ...(this.orchestratorThreadFor(agent) ? ORCHESTRATOR_THREAD_TOOL_DEFS : []),
           ],
     }));
     server.setRequestHandler(CallToolRequestSchema, async (req, extra) => {
@@ -1353,6 +1356,10 @@ export class OideMcpServer {
           case 'plans_list':
             if (!this.orchestratorPlansFor(agent)) return text(ORCHESTRATOR_PLANS_ONLY, true);
             return await this.orchestratorPlanTool(agent, req.params.name, args);
+          case 'thread_search':
+          case 'thread_read':
+            if (!this.orchestratorThreadFor(agent)) return text(ORCHESTRATOR_THREAD_ONLY, true);
+            return await this.orchestratorThreadTool(agent, req.params.name, args);
           case SAY_TOOL:
             return await this.sayTool(agent, args);
           case 'artifact_retrieval_add_files':
@@ -2224,6 +2231,33 @@ export class OideMcpServer {
     const r = PlansListInput.safeParse(args);
     if (!r.success) return invalid(r.error);
     return text(JSON.stringify(await backend.listForOrchestrator(ctx)));
+  }
+
+  /** Earlier parts of the orchestrator's thread (ADR 0059): main says which agent is the orchestrator. */
+  private orchestratorThreadFor(agent: AgentEntry): boolean {
+    const b = this.opts.orchestratorThread;
+    if (!b) return false;
+    try {
+      return b.isOrchestrator(agent.agentId);
+    } catch (err) {
+      this.opts.log?.('orchestratorThread.isOrchestrator threw', err);
+      return false;
+    }
+  }
+
+  /** `thread_search` / `thread_read`: the tool's own input checked here; main checks the caller and answers. */
+  private async orchestratorThreadTool(agent: AgentEntry, name: string, args: unknown): Promise<ToolResult> {
+    const backend = this.opts.orchestratorThread!;
+    const ctx = this.ctx(agent);
+    const invalid = (e: z.ZodError) => text(`Invalid input: ${e.issues.map((i) => `${i.path.join('.') || 'input'}: ${i.message}`).join('; ')}`, true);
+    if (name === 'thread_search') {
+      const r = ThreadSearchInput.safeParse(args);
+      if (!r.success) return invalid(r.error);
+      return text(JSON.stringify(await backend.search(ctx, r.data)));
+    }
+    const r = ThreadReadInput.safeParse(args);
+    if (!r.success) return invalid(r.error);
+    return text(JSON.stringify(await backend.read(ctx, r.data)));
   }
 
   /** `artifact_agent_start`, `agent_send`, `agent_read`: input checked here, every rule again in main. */

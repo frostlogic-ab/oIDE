@@ -1,4 +1,4 @@
-import type { AgentArtifactFileInput, ArtifactFile, ArtifactFileContent, ArtifactKind, ArtifactMeta, ArtifactUse, BoardCardMove, BoardOp, BoardOpResult, CheckResult, FileDiff, KanbanBoard, PermissionRequest, PermissionResolvedReason, ProposeCardInput, ProposedBy, ReviewEvidence, ReviewVerdictInput, TriageCardInput, UiOpenInput, UiOpenResult, VideoExportFinish, ListedPrompt, ResearchDocType, ResearchHandoffTo, PromptAnswerInput, PromptAnswerOutcome, CardsApproveAnswer, CardsApproveInput, CommandListing, IpcResult, OideCommandsInput, OideInvokeInput, OrchestratorPresentation, SayInput, BoardTriageScope, OideGuideInput, ProjectStatusAnswer, ProjectStatusInput, PlanUpdateInput } from '@oide/protocol';
+import type { AgentArtifactFileInput, ArtifactFile, ArtifactFileContent, ArtifactKind, ArtifactMeta, ArtifactUse, BoardCardMove, BoardOp, BoardOpResult, CheckResult, FileDiff, KanbanBoard, PermissionRequest, PermissionResolvedReason, ProposeCardInput, ProposedBy, ReviewEvidence, ReviewVerdictInput, TriageCardInput, UiOpenInput, UiOpenResult, VideoExportFinish, ListedPrompt, ResearchDocType, ResearchHandoffTo, PromptAnswerInput, PromptAnswerOutcome, CardsApproveAnswer, CardsApproveInput, CommandListing, IpcResult, OideCommandsInput, OideInvokeInput, OrchestratorPresentation, SayInput, BoardTriageScope, OideGuideInput, ProjectStatusAnswer, ProjectStatusInput, PlanUpdateInput, ThreadReadAnswer, ThreadReadInput, ThreadSearchAnswer, ThreadSearchInput } from '@oide/protocol';
 
 /**
  * Types shared with @oide/agent-core. They are declared here structurally (no dependency on
@@ -585,6 +585,17 @@ export interface OrchestratorPlansBackend {
   listForOrchestrator(ctx: ArtifactContext): Promise<unknown>;
 }
 
+/**
+ * Implemented in main (`services/orchestrator-thread.ts`): earlier parts of the orchestrator's thread, over every
+ * orchestrator agent of this computer. Read-only.
+ */
+export interface OrchestratorThreadBackend {
+  /** True for a live agent with `AgentSpec.kind: 'orchestrator'`: only then are the tools offered and run. */
+  isOrchestrator(agentId: string): boolean;
+  search(ctx: ArtifactContext, input: ThreadSearchInput): Promise<ThreadSearchAnswer>;
+  read(ctx: ArtifactContext, input: ThreadReadInput): Promise<ThreadReadAnswer>;
+}
+
 export interface OideMcpServerOptions {
   /** `<app-data>`; mcp.json files go to `<app-data>/agents/<id>/mcp.json`. */
   appDataDir: string;
@@ -610,6 +621,8 @@ export interface OideMcpServerOptions {
   orchestratorGuide?: OrchestratorGuideBackend;
   /** The orchestrator's plans (ADR 0059): `plan_update` and `plans_list`; orchestrator only. */
   orchestratorPlans?: OrchestratorPlansBackend;
+  /** Earlier parts of the orchestrator's thread (ADR 0059): `thread_search` and `thread_read`; orchestrator only. */
+  orchestratorThread?: OrchestratorThreadBackend;
   /** The orchestrator (ADR 0059): `ui_open`, offered only to the orchestrator agent. */
   orchestrator?: OrchestratorBackend;
   onArtifactUse?: (use: ArtifactUse) => void;

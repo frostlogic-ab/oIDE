@@ -22,6 +22,7 @@ import { OrchestratorCommandsService } from './orchestrator-commands.js';
 import { OrchestratorDriveService } from './orchestrator-drive.js';
 import { OrchestratorGuideService } from './orchestrator-guide.js';
 import { OrchestratorPlansService } from './orchestrator-plans.js';
+import { OrchestratorThreadService } from './orchestrator-thread.js';
 import { OrchestratorHeardService } from './orchestrator-heard.js';
 import { OrchestratorLiveState } from './orchestrator-live-state.js';
 import { designRulesRef } from './design-rules.js';
@@ -1057,6 +1058,15 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     orchestratorGuide,
     // The orchestrator's plans: the plan it proposed for a task, kept in <userData>/orchestrator/plans.json.
     orchestratorPlans,
+    // Earlier parts of the orchestrator's thread, read from the stored events of every orchestrator agent.
+    orchestratorThread: new OrchestratorThreadService({
+      isOrchestrator: isLiveOrchestrator,
+      agents: () => store.agents.list(),
+      events: (agentId, opts) => store.events.list(agentId, opts),
+      turnFromPerson: () => orchestratorLate.current?.turnFromPerson() === true,
+      // Which tool, how many lines and whether it stopped early only: never the words, a line or an id.
+      track: (props) => void ctx.telemetry?.service.track('orchestrator_thread', props),
+    }),
     onArtifactUse: (u) => ctx.emit('artifacts.changed', u.artifactId && u.artifactId !== '*' ? { id: u.artifactId, change: 'used' } : {}),
     log: (m, d) => ctx.log.debug('[mcp]', m, d ?? ''),
     // SEC-11: secret-bearing custom stdio servers start through the launcher (needs an absolute node).

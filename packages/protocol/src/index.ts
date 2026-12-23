@@ -52,6 +52,8 @@ export * from './orchestrator-commands.js';
 export * from './orchestrator-drive.js';
 export * from './orchestrator-guide.js';
 export * from './orchestrator-plans.js';
+export * from './orchestrator-thread.js';
+export * from './orchestrator-transcript.js';
 export * from './ui-open.js';
 export * from './voice-in.js';
 export * from './realtime-voice.js';
