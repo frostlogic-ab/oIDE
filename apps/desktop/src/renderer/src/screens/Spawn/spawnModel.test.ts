@@ -11,6 +11,8 @@ import {
   defaultExtensions,
   initialForm,
   matchPreset,
+  modelFor,
+  slotVersion,
   slotsFromStrategy,
   strategySummary,
   accountOptions,
@@ -50,6 +52,16 @@ describe('initialForm', () => {
     const f = initialForm({ settings, projects, scope: 'all', params: { projectId: 'docs-site', context: [{ kind: 'artifact', id: 'art-1', title: 'Main window v2' }] }, cli: null });
     expect(f.projectId).toBe('docs-site');
     expect(f.context).toEqual([{ kind: 'artifact', id: 'art-1', title: 'Main window v2' }]);
+  });
+});
+
+describe('modelFor', () => {
+  it('turns a version into its exact id and back, and Latest into the family alias', () => {
+    expect(modelFor('opus', '5.6')).toBe('claude-opus-5-6');
+    expect(modelFor('sonnet', '5.6')).toBe('claude-sonnet-5-6');
+    expect(modelFor('sonnet', '5.5')).toBe('claude-sonnet-5-5');
+    expect(modelFor('opus', 'latest')).toBe('opus');
+    expect(slotVersion('claude-opus-5-6')).toBe('5.6');
   });
 });
 

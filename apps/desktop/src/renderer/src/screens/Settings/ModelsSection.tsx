@@ -229,7 +229,7 @@ export function ModelsSection({ settings, builtIns, embedded = false }: { settin
 
       <Sec>Model versions</Sec>
       <Rd className="mt-1.5">
-        Presets and Spawn refer to a model family. Pick which version each family means. "Latest" follows new releases. Pinning keeps a version fixed. The list comes from the CLI.
+        Presets and Spawn refer to a model family. Pick which version each family means. "Latest" passes the family name to the Claude Code CLI, which picks the model. Pinning keeps a version fixed. The versions listed are the ones this oIDE release knows.
       </Rd>
       {MODEL_FAMILIES.map((fam) => {
         const v = settings.models.versions[fam] ?? 'latest';
