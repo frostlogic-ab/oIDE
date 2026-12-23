@@ -32,6 +32,8 @@ import { useCodex } from '../../stores/codex';
 import { useOrchestrator } from '../../stores/orchestrator';
 import { settingsAnchorId } from '../../stores/router';
 import { toast } from '../../stores/ui';
+import { chooseMicrophone, microphoneName, realMicrophones, type ListedMicrophone } from '../../lib/voice/chooseMicrophone';
+import { listMicrophones } from '../../lib/voice/microphone';
 import { useVoiceSetup } from '../../lib/voice/voiceSetup';
 import { VoiceSetupHost } from '../../components/orchestrator/VoiceSetupLine';
 import { VoicePicker } from '../Artifacts/VoicePicker';
@@ -228,7 +230,7 @@ export function OrchestratorSection({ settings }: { settings: Settings }) {
       <Row title="Wake word" desc="Say “Hey oIDE” to start listening, without pressing a key. With voice on this computer only; it is heard there and nowhere else.">
         {({ titleId, descId }) => <Toggle aria-labelledby={titleId} aria-describedby={descId} checked={o.wakeWord} onChange={(v) => void save({ wakeWord: v })} />}
       </Row>
-      <MicrophoneRow value={o.microphoneId} />
+      <MicrophoneRow id={o.microphoneId} label={o.microphoneLabel} />
       {shownMode === 'local' && (
         <Row
           title="Spoken language"
@@ -539,18 +541,14 @@ function PushToTalkRow({ value }: { value: string }) {
   );
 }
 
-/** The audio inputs the system lists. Names show once the person has allowed the microphone. */
-function useMicrophones(): MediaDeviceInfo[] {
-  const [devices, setDevices] = useState<MediaDeviceInfo[]>([]);
+/** The audio inputs the system lists (its `default` alias included), or null until they are listed. */
+function useMicrophones(): ListedMicrophone[] | null {
+  const [devices, setDevices] = useState<ListedMicrophone[] | null>(null);
   useEffect(() => {
     const md = typeof navigator !== 'undefined' ? navigator.mediaDevices : undefined;
     if (!md?.enumerateDevices) return;
     let live = true;
-    const load = () =>
-      void md
-        .enumerateDevices()
-        .then((all) => live && setDevices(all.filter((d) => d.kind === 'audioinput' && d.deviceId && d.deviceId !== 'default' && d.deviceId !== 'communications')))
-        .catch(() => undefined);
+    const load = () => void listMicrophones().then((all) => live && setDevices(all));
     load();
     md.addEventListener?.('devicechange', load);
     return () => {
@@ -561,21 +559,48 @@ function useMicrophones(): MediaDeviceInfo[] {
   return devices;
 }
 
-function MicrophoneRow({ value }: { value: string | undefined }) {
-  const mics = useMicrophones();
-  const missing = value !== undefined && !mics.some((m) => m.deviceId === value);
+/** The chosen microphone by name, also while it is not connected (then with the one used meanwhile). */
+function MicrophoneRow({ id, label }: { id: string | undefined; label: string | undefined }) {
+  const listed = useMicrophones();
+  const mics = realMicrophones(listed ?? []);
+  const pick = chooseMicrophone({ id, label }, listed ?? []);
+  // Under a new id, the device with its name is the chosen one: the next press saves the id.
+  const value = pick.kind === 'chosen' ? pick.deviceId : (id ?? '');
+  const name = label ?? 'Your chosen microphone';
+  const used = pick.kind === 'fallback' ? (pick.label ?? 'the system default') : null;
+  const ambiguous = pick.kind === 'fallback' && pick.reason === 'ambiguous';
   return (
-    <Row title="Microphone" desc="The microphone it listens with.">
+    <Row
+      title="Microphone"
+      desc={
+        <>
+          The microphone it listens with.
+          {used && (
+            <span className="block mt-1 text-warn">
+              {ambiguous ? `More than one connected microphone is called ${name}, so pick yours. Until then` : `${name} isn’t connected. Until it is back,`} it listens with {used}.
+            </span>
+          )}
+        </>
+      }
+    >
       {({ titleId, descId }) => (
         <select
           aria-labelledby={titleId}
           aria-describedby={descId}
           className={cn(inp, 'max-w-[280px]')}
-          value={value ?? ''}
-          onChange={(e) => void save({ microphoneId: e.target.value === '' ? null : e.target.value })}
+          value={value}
+          onChange={(e) => {
+            const picked = mics.find((m) => m.deviceId === e.target.value);
+            void save({ microphoneId: picked?.deviceId ?? null, microphoneLabel: (picked && microphoneName(picked.label)) || null });
+          }}
         >
           <option value="">System default</option>
-          {missing && <option value={value}>A microphone that is not connected</option>}
+          {id && pick.kind !== 'chosen' && (
+            <option value={id}>
+              {name}
+              {pick.kind === 'fallback' && !ambiguous && ' (not connected)'}
+            </option>
+          )}
           {mics.map((m, i) => (
             <option key={m.deviceId} value={m.deviceId}>
               {m.label || `Microphone ${i + 1}`}

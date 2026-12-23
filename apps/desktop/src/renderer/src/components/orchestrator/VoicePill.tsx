@@ -13,7 +13,7 @@ import { useVoiceSetup } from '../../lib/voice/voiceSetup';
 /**
  * Voice in (ADR 0060, wiki voice-in.md): the line at the bottom of the window while the person talks to the
  * orchestrator. It shows what was heard so far, offers the speech model download the first time (its size stated),
- * the download's progress, and a small "listening for Hey oIDE" mark while the wake word keeps the microphone open.
+ * the download's progress, which microphone listens while the chosen one is not connected, and a small "listening for Hey oIDE" mark while the wake word keeps the microphone open.
  */
 
 function MicIcon({ className = '' }: { className?: string }) {
@@ -27,6 +27,14 @@ function MicIcon({ className = '' }: { className?: string }) {
 }
 
 const SHELL = 'fixed left-1/2 -translate-x-1/2 bottom-[38px] z-50 flex items-center gap-3 max-w-[min(640px,calc(100vw-32px))] rounded-[10px] border bg-card px-3 py-1.5 shadow-lg text-[13px] text-ink';
+
+/** How long the line about another microphone stays. */
+export const MIC_NOTICE_MS = 10_000;
+
+/** Another microphone listens: its own line, above what the pill says anyway. */
+function MicNotice({ text }: { text: string | null }) {
+  return text ? <span className="block text-[12px] text-warn">{text}</span> : null;
+}
 
 export interface VoicePillProps {
   view: VoiceInView;
@@ -108,7 +116,10 @@ export function VoicePill({ view, shortcut, onDownload, onCancelDownload, onDism
         <div className="h-3 w-1 shrink-0 overflow-hidden rounded-full bg-line-3" aria-hidden="true">
           <div className="w-full bg-accent" style={{ height: `${Math.round(Math.min(1, view.level * 2.5) * 100)}%`, marginTop: 'auto' }} />
         </div>
-        <span className={`min-w-0 truncate ${view.partial ? 'text-ink' : 'text-ink-3'}`}>{text}</span>
+        <span className="min-w-0">
+          <MicNotice text={view.micNotice} />
+          <span className={`block truncate ${view.partial ? 'text-ink' : 'text-ink-3'}`}>{text}</span>
+        </span>
         <span className="shrink-0 text-[11.5px] text-ink-4">Esc cancels · {shortcut}</span>
       </div>
     );
@@ -117,7 +128,21 @@ export function VoicePill({ view, shortcut, onDownload, onCancelDownload, onDism
     return (
       <div role="status" aria-label="Voice" className={`${SHELL} border-line-2 py-1 text-[12px] text-ink-3`}>
         <MicIcon className="text-ok" />
-        <span>Listening for “Hey oIDE”</span>
+        <span className="min-w-0">
+          <MicNotice text={view.micNotice} />
+          <span className="block">Listening for “Hey oIDE”</span>
+        </span>
+      </div>
+    );
+  }
+  // A short press can be over before the line was read.
+  if (view.micNotice) {
+    return (
+      <div role="status" aria-label="Voice" className={`${SHELL} border-line-2`}>
+        <MicIcon className="text-ink-3" />
+        <span className="min-w-0">
+          <MicNotice text={view.micNotice} />
+        </span>
       </div>
     );
   }
@@ -189,6 +214,18 @@ export function VoicePillHost() {
     void voiceIn?.syncWake();
   }, [orchestrator?.enabled, orchestrator?.wakeWord, orchestrator?.voiceMode, orchestrator?.sttModel]);
 
+  // An open microphone follows the one chosen there.
+  useEffect(() => {
+    void voiceIn?.syncMicrophone();
+  }, [orchestrator?.microphoneId]);
+
+  useEffect(() => {
+    // An error covers the line: its time starts once it shows.
+    if (!view.micNotice || view.error) return;
+    const t = setTimeout(() => useVoiceIn.setState({ micNotice: null }), MIC_NOTICE_MS);
+    return () => clearTimeout(t);
+  }, [view.micNotice, view.error]);
+
   // The last sent request shows briefly, then the pill goes away.
   const [, setTick] = useState(0);
   useEffect(() => {
@@ -205,7 +242,10 @@ export function VoicePillHost() {
     return (
       <div role="status" aria-live="polite" aria-label="Voice" className={`${SHELL} border-line-2`}>
         <MicIcon className="text-ink-3" />
-        <span className="min-w-0 truncate text-ink-2">{view.last.sent ? `Sent: ${view.last.text}` : 'Nothing was heard.'}</span>
+        <span className="min-w-0">
+          <MicNotice text={view.micNotice} />
+          <span className="block truncate text-ink-2">{view.last.sent ? `Sent: ${view.last.text}` : 'Nothing was heard.'}</span>
+        </span>
       </div>
     );
   }

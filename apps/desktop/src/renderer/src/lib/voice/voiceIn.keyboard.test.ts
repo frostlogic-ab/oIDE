@@ -27,6 +27,7 @@ function setup() {
     bridge: { invoke: invoke as never, on: (() => () => undefined) as never },
     settings: () => settings,
     openMicrophone,
+    listMicrophones: async () => [],
     isMac: false,
     now: () => t,
   });
