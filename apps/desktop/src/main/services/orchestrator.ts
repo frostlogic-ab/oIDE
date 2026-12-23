@@ -2,6 +2,7 @@ import {
   AGENT_GOAL_MAX,
   AGY_DEFAULT_MODEL,
   CODEX_DEFAULT_MODEL,
+  contextBucket,
   countBucket,
   isOrchestratorInterrupt,
   isOrchestratorQuietReply,
@@ -16,6 +17,7 @@ import {
   type AgentSpecInput,
   type AgentStatus,
   type AgentSummary,
+  type ContextBucket,
   type OrchestratorEvent,
   type OrchestratorRealtimeProvider,
   type OrchestratorSource,
@@ -98,7 +100,7 @@ export interface OrchestratorDeps {
   emit(e: OrchestratorEvent): void;
   /** Whether a cloud realtime key is stored, per provider (the cloud realtime card stores them). */
   realtimeKeys?(): Record<OrchestratorRealtimeProvider, boolean>;
-  track?(name: 'orchestrator_started' | 'orchestrator_turn', props: Record<string, unknown>): void;
+  track?(name: 'orchestrator_started' | 'orchestrator_turn' | 'orchestrator_notice_turn', props: Record<string, unknown>): void;
   log?(message: string, detail?: unknown): void;
   /**
    * Voice approvals: a cancel word in the person's words cancels a running countdown here, with no model turn, and a
@@ -144,6 +146,8 @@ export class OrchestratorService {
   private lastState: string | undefined;
   /** The turn under way: where its request came from, its tool calls, whether words waited for it and it was nudged (telemetry). */
   private turn: { source: OrchestratorSource; tools: number; waited?: boolean; nudged?: boolean } | undefined;
+  /** The turn under way was woken by one of oIDE's notices (`notify`): its tool calls (telemetry). Never set with `turn`. */
+  private noticeTurn: { tools: number } | undefined;
   /**
    * Its CLI ended the turn (a `result`) while background subagents still run: the agent's status stays `running` until
    * they report, but nothing is under way for the person. Cleared when a turn starts again (ours, or the CLI's own
@@ -202,6 +206,7 @@ export class OrchestratorService {
     this.on = false;
     this.pending = [];
     this.turn = undefined;
+    this.noticeTurn = undefined;
     this.turnOver = false;
     this.clearRestart();
     this.clearNudge();
@@ -286,6 +291,7 @@ export class OrchestratorService {
     }
     if (e.type === 'tool-use') {
       if (this.turn) this.turn.tools++;
+      if (this.noticeTurn) this.noticeTurn.tools++;
       this.d.emit({ kind: 'activity', text: toolLine(e.name, e.input) });
     } else if (e.type === 'assistant-text' && e.text.trim() && !isOrchestratorQuietReply(e.text)) {
       // A reply of only NOTHING_TO_SAY (an event notice not worth saying aloud) is neither shown nor spoken.
@@ -293,8 +299,12 @@ export class OrchestratorService {
       this.d.emit({ kind: 'reply', text: e.text.slice(0, ORCHESTRATOR_SEND_MAX), speak: this.speaks() });
     } else if (e.type === 'result' && !e.localCommand) {
       const t = this.turn;
-      if (t) this.d.track?.('orchestrator_turn', { source: t.source, tools: countBucket(t.tools), ...(t.waited ? { waited: true } : {}), ...(t.nudged ? { nudged: true } : {}) });
+      if (t) this.d.track?.('orchestrator_turn', { source: t.source, tools: countBucket(t.tools), ...(t.waited ? { waited: true } : {}), ...(t.nudged ? { nudged: true } : {}), ...this.contextProp() });
+      // A failed turn that said nothing (a rate limit) did not choose to stay quiet: it is not counted.
+      const told = this.lastReply.trim() !== '';
+      if (this.noticeTurn && (told || !e.isError)) this.d.track?.('orchestrator_notice_turn', { ended: told ? 'told' : 'quiet', tools: countBucket(this.noticeTurn.tools), ...this.contextProp() });
       this.turn = undefined;
+      this.noticeTurn = undefined;
       // Still `running` after its result: only background subagents run. The turn is over; words that waited go now.
       if (this.current()?.status === 'running') this.turnOver = true;
       // The final reply of a turn for the person or a notice (not oIDE's hello or restart note), when speak replies is on.
@@ -348,6 +358,8 @@ export class OrchestratorService {
     this.turnOver = false;
     // This turn is the notice's: a turn of the person's that ended without a result (paused in Focus) is not it.
     this.turn = undefined;
+    const noticeTurn = this.noticeTurn;
+    this.noticeTurn = { tools: 0 };
     try {
       this.d.supervisor.send(a.id, msg);
       this.lastReply = '';
@@ -358,6 +370,7 @@ export class OrchestratorService {
     } catch (err) {
       this.turnOver = over;
       this.turn = turn;
+      this.noticeTurn = noticeTurn;
       this.d.log?.('orchestrator notice failed', (err as Error).message);
       return 'off';
     }
@@ -476,6 +489,7 @@ export class OrchestratorService {
     this.agentId = a.id;
     this.lastStatus = a.status;
     this.turn = first.length ? { source: first[first.length - 1]!.source, tools: 0 } : undefined;
+    this.noticeTurn = undefined;
     this.lastReply = '';
     this.speakTurn = first.length > 0;
     this.d.track?.('orchestrator_started', { provider, voice_mode: o.voiceMode, presentation: o.presentation, bypass_approvals: o.bypassApprovals });
@@ -488,6 +502,12 @@ export class OrchestratorService {
    */
   private working(a: AgentSummary): boolean {
     return BUSY.has(a.status) && !(a.status === 'running' && this.turnOver && a.id === this.agentId);
+  }
+
+  /** How full its context is, as a bucket (telemetry); nothing before its CLI reported it. */
+  private contextProp(): { context?: ContextBucket } {
+    const used = this.current()?.contextUsed;
+    return used ? { context: contextBucket(used) } : {};
   }
 
   /** Notes when a turn begins (each gets one nudge) and ends (no nudge). */
@@ -568,6 +588,7 @@ export class OrchestratorService {
     const text = [...(this.restartNote ? [ORCHESTRATOR_RESTART_NOTE] : []), ...(changes?.block ? [changes.block] : []), words].join('\n\n');
     this.restartNote = false;
     this.turn = { source: batch[batch.length - 1]!.source, tools: 0 };
+    this.noticeTurn = undefined;
     this.lastReply = '';
     this.speakTurn = true;
     const over = this.turnOver;
@@ -595,6 +616,7 @@ export class OrchestratorService {
   private async interrupt(agentId: string): Promise<void> {
     this.pending = [];
     this.turn = undefined;
+    this.noticeTurn = undefined;
     this.clearNudge();
     // Nothing waits any more: a nudge held behind a prompt must not reach it with the next message.
     this.dropNudge(agentId);
@@ -625,6 +647,7 @@ export class OrchestratorService {
     this.restarts.push(now);
     this.restartNote = true;
     this.turn = undefined;
+    this.noticeTurn = undefined;
     this.turnOver = false;
     this.clearRestart();
     this.restartTimer = setTimeout(() => {

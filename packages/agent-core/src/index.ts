@@ -8,6 +8,7 @@ export * from './tool-use-origins.js';
 export * from './background.js';
 export * from './reducer.js';
 export * from './context-window.js';
+export * from './context-report.js';
 export * from './ports.js';
 export * from './supervisor.js';
 export * from './acp/jsonrpc.js';
