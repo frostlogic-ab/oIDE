@@ -18,7 +18,6 @@ import { launchApp, type LaunchedApp } from './app';
  * config goes to a folder of the test, and every container that was there before has to be there afterwards.
  */
 
-const EXT = '@oide/ext-spannercg';
 const NAME = 'oide-spanner-omni';
 /** Where to put screenshots, if anywhere. */
 const SHOTS = process.env.OIDE_E2E_SHOTS;
