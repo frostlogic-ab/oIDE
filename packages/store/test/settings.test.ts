@@ -50,7 +50,11 @@ describe('defaults', () => {
   it('resolves model versions', () => {
     expect(resolveModel('opus')).toBe('opus');
     expect(resolveModel('opus', { opus: 'latest' })).toBe('opus');
+    expect(resolveModel('opus', { opus: '5.6' })).toBe('claude-opus-5-6');
+    expect(resolveModel('opus', { opus: '5.5' })).toBe('claude-opus-5-5');
     expect(resolveModel('opus', { opus: '4.8' })).toBe('claude-opus-4-8');
+    expect(resolveModel('sonnet', { sonnet: '5.6' })).toBe('claude-sonnet-5-6');
+    expect(resolveModel('sonnet', { sonnet: '5.5' })).toBe('claude-sonnet-5-5');
     expect(resolveModel('Sonnet', { sonnet: '5.5' })).toBe('claude-sonnet-5-5');
     expect(resolveModel('claude-opus-5', { opus: '4.8' })).toBe('claude-opus-5');
     expect(resolveModel('local-coder')).toBe('local-coder');

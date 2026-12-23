@@ -134,7 +134,7 @@ Details worth knowing:
 - Each `user` tool_result carries `tool_use_result` (structured: file, structuredPatch, stdout…) and
   `tool_result_meta[{permission_decision:{decision,source,reason_type}}]`.
 - `result.modelUsage[model].contextWindow` is the authoritative window: **1,000,000** for `claude-opus-5-5`,
-  `claude-sonnet-5-5`, `claude-haiku-5-5` and `claude-fable-5-2` (also `model_usage_since_last_result`). `modelUsage` lists every
+  `claude-sonnet-5-5`, `claude-haiku-5-5`, `claude-fable-5-2`, `claude-opus-5-6` and `claude-sonnet-5-6` (also `model_usage_since_last_result`). `modelUsage` lists every
   model the turn used, so the parser keeps the per-model map (`result.contextWindows`) and the reducer
   picks the lead model's entry (`[1m]` suffix stripped), never the largest.
 - `/context` in stream-json: a `system/init`, then a **synthetic** assistant message (`model:"<synthetic>"`,
@@ -159,6 +159,23 @@ Details worth knowing:
   assistant `error:"rate_limit"` and `api_error_status:429` as a limit hit (shapes partly guessed).
 - Plan mode on this account switched the model to Sonnet (the user's own `opusplan`-style setting); the
   model in `message.model` is the truth, not the `--model` flag.
+
+## Model aliases and windows
+
+Checked 2026-12-23 with the real CLI **2.1.354** on Windows 11: one one-line stream-json session per row, in an
+empty temp folder, with `--tools ""`, `--strict-mcp-config`, `--setting-sources project` and no inherited
+`CLAUDE*` / `ANTHROPIC*` variables, so no user setting picked the model.
+
+| `--model` | `system/init.model` | `message.model` | `result.modelUsage[model].contextWindow` |
+|---|---|---|---|
+| `sonnet` | `claude-sonnet-5-6` | `claude-sonnet-5-6` | 1,000,000 |
+| `opus` | `claude-opus-5-6` | `claude-opus-5-6` | 1,000,000 |
+| `claude-sonnet-5-6` | `claude-sonnet-5-6` | `claude-sonnet-5-6` | 1,000,000 |
+| `claude-opus-5-6` | `claude-opus-5-6` | `claude-opus-5-6` | 1,000,000 |
+
+What an alias means is the CLI's choice and changes with its version; an older CLI can still give 5.5. oIDE sends
+the alias on Latest, and its own list (`KNOWN_MODEL_VERSIONS`) only names the versions that can be pinned. When a
+model comes out, repeat this check before adding its id to that list and to `CONTEXT_WINDOWS`.
 
 ## Background commands
 
