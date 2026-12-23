@@ -39,8 +39,8 @@ export const ORCHESTRATOR_EVENTS = {
   orchestrator_invoke: def({
     from: 'main',
     question:
-      'Which oIDE commands does the orchestrator run through oide_invoke, so the feature map and its guide cover what people ask for, and does it drive the window or work in the background for them? One per call; the registered command name and the mode only, never its input or output.',
-    props: z.object({ command: CommandNameValue, ok: z.boolean(), mode: OrchestratorPresentation.optional() }),
+      'Which oIDE commands does the orchestrator run through oide_invoke, so the feature map and its guide cover what people ask for, and does it drive the window or work in the background for them? How often is a short answer not enough (full: the whole output was asked for)? One per call; the registered command name and these flags only, never its input or output.',
+    props: z.object({ command: CommandNameValue, ok: z.boolean(), mode: OrchestratorPresentation.optional(), full: z.boolean().optional() }),
   }),
   orchestrator_drive: def({
     from: 'main',

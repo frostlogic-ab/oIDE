@@ -765,6 +765,29 @@ describe('board tools (ADR 0022)', () => {
       return { a, b, c, orchestrator: await client('agt-orch'), plain: await client('agt-plain'), update };
     }
 
+    it("the orchestrator's board_read only counts done cards and carries the version; another agent reads every card, as before", async () => {
+      const { a, b, c, orchestrator, plain, update } = await withBoard();
+      const done = (await update(orchestrator, [{ op: 'add_card', title: 'D', column: 'Shipped' }])) as { results?: Array<{ cardId: string }> };
+      const d = done.results![0]!.cardId;
+      type View = { version: number; short?: string; cards: Array<{ id: string }>; columns: Array<{ name: string; cards: number }> };
+      const read = async (from: Client, args: Record<string, unknown> = {}) => JSON.parse(textOf(await from.callTool({ name: 'board_read', arguments: { id: 'art-b', ...args } }))) as View;
+      const short = await read(orchestrator);
+      expect(short.version).toBe(2);
+      expect(short.cards.map((x) => x.id)).toEqual([a, b, c]);
+      expect(short.columns.find((x) => x.name === 'Shipped')!.cards).toBe(1);
+      expect(short.short).toMatch(/Shipped, Won't do are only counted.*column/);
+      // Asked for, a done column lists its cards, and one card reads in full.
+      expect((await read(orchestrator, { column: 'Shipped' })).cards.map((x) => x.id)).toEqual([d]);
+      expect(await read(orchestrator, { cardId: d })).toMatchObject({ board: { version: 2 }, card: { id: d } });
+
+      const whole = await read(plain);
+      expect(whole.cards.map((x) => x.id)).toEqual([a, b, c, d]);
+      expect(Object.keys(whole)).toEqual(['id', 'title', 'version', 'columns', 'roles', 'properties', 'cards']);
+      const description = async (from: Client) => (await from.listTools()).tools.find((t) => t.name === 'board_read')!.description;
+      expect(await description(orchestrator)).toMatch(/done columns are left out and only counted/);
+      expect(await description(plain)).not.toMatch(/only counted/);
+    });
+
     it('a move or an add into the queue carries the note, worded for who asks', async () => {
       const { a, orchestrator, plain, update } = await withBoard();
       const moved = await update(orchestrator, [{ op: 'move_card', cardId: a, column: 'Approved' }]);
@@ -833,6 +856,8 @@ describe('agent tools (ADR 0027)', () => {
   async function withAgents(canStart: (agentId: string) => boolean, retrievalAgent?: string) {
     const calls: Array<{ op: string; agentId: string; projectId?: string; request: StartAgentRequest }> = [];
     const approvals: unknown[] = [];
+    /** What each `agents_list` asked main for. */
+    const asked: unknown[] = [];
     const agents: AgentsBackend = {
       canStart,
       check: async (ctx, request) => {
@@ -847,18 +872,36 @@ describe('agent tools (ADR 0027)', () => {
         if (approved) approvals.push(approved);
         return { id: 'agt-child', title: request.title ?? 'Child', status: 'queued', mode: request.mode ?? 'default' };
       },
-      list: (ctx) => [{ id: 'agt-child', title: `child of ${ctx.agentId}`, status: 'running', mode: 'default' }],
+      list: (ctx, request) => (asked.push(request), { agents: [{ id: 'agt-child', title: `child of ${ctx.agentId}`, status: 'running', mode: 'default' }] }),
     };
     const appDataDir = mkdtempSync(join(tmpdir(), 'oide-mcp-'));
-    const server = new OideMcpServer({ appDataDir, agents, ...(retrievalAgent ? { artifacts: { ...memoryArtifacts(), isRetrievalAgent: (id: string) => id === retrievalAgent } } : {}) });
+    const server = new OideMcpServer({ appDataDir, agents, orchestrator: { isOrchestrator: (id) => id === 'agt-orch', uiOpen: () => ({ ok: true }) }, ...(retrievalAgent ? { artifacts: { ...memoryArtifacts(), isRetrievalAgent: (id: string) => id === retrievalAgent } } : {}) });
     servers.push(server);
     await server.start();
-    return { server, calls, approvals };
+    return { server, calls, approvals, asked };
   }
   const nextRequest = async (rec: ReturnType<typeof recorder>, n: number) => {
     for (let i = 0; i < 200 && rec.requests.length < n; i++) await new Promise((r) => setTimeout(r, 10));
     return rec.requests[n - 1]!;
   };
+
+  it("agents_list: the orchestrator may ask for idle agents or one project; any other agent's tool takes nothing, as before", async () => {
+    const { server, asked } = await withAgents(() => true);
+    for (const id of ['agt-orch', 'agent-1']) {
+      const reg = await server.registerAgent(id, recorder().handlers, {}, { projectId: 'p1' });
+      const client = await connect(reg.url, reg.secret);
+      const tool = (await client.listTools()).tools.find((t) => t.name === 'agents_list')!;
+      const orchestrator = id === 'agt-orch';
+      expect(Object.keys(tool.inputSchema.properties ?? {})).toEqual(orchestrator ? ['all', 'projectId'] : []);
+      expect(tool.description).toMatch(orchestrator ? /only counted \(idle\)/ : /you started with agents_start/);
+      asked.length = 0;
+      const answer = await client.callTool({ name: 'agents_list', arguments: { all: true, projectId: 'p1' } });
+      expect(JSON.parse(textOf(answer))).toEqual({ agents: [{ id: 'agt-child', title: `child of ${id}`, status: 'running', mode: 'default' }] });
+      expect(asked).toEqual([orchestrator ? { all: true, projectId: 'p1' } : undefined]);
+      expect((await client.callTool({ name: 'agents_list', arguments: { all: 'yes' } })).isError ?? false).toBe(orchestrator);
+      await client.close();
+    }
+  });
 
   it('agents_start: main checks, oIDE asks the user, then main starts it with the caller and its project', async () => {
     const { server, calls, approvals } = await withAgents(() => true);
@@ -1041,7 +1084,7 @@ describe('reviewer tools (ADR 0034)', () => {
       },
     };
     const appDataDir = mkdtempSync(join(tmpdir(), 'oide-mcp-'));
-    const agents: AgentsBackend = { canStart: () => true, check: async () => ({ title: 't', mode: 'default' }), release: () => undefined, start: async () => ({ id: 'x', title: 'x', status: 'queued', mode: 'default' }), list: () => [] };
+    const agents: AgentsBackend = { canStart: () => true, check: async () => ({ title: 't', mode: 'default' }), release: () => undefined, start: async () => ({ id: 'x', title: 'x', status: 'queued', mode: 'default' }), list: () => ({ agents: [] }) };
     const server = new OideMcpServer({ appDataDir, reviews, agents, artifacts: { ...memoryArtifacts(), readBoard: async () => { throw new Error('no'); }, updateBoard: async () => { throw new Error('no'); } } });
     servers.push(server);
     await server.start();
@@ -1451,7 +1494,7 @@ describe('video export agent (ADR 0052)', () => {
       check: async (ctx, request) => (starts.push(ctx.agentId), { title: request.title ?? 'x', mode: 'default' }),
       release: () => undefined,
       start: async () => ({ id: 'agt-child', title: 'Child', status: 'queued', mode: 'default' }),
-      list: () => [],
+      list: () => ({ agents: [] }),
     };
     const capture: CaptureBackend = {
       capture: async () => {
@@ -1593,7 +1636,7 @@ describe('research agent (ADR 0056)', () => {
       check: async (ctx, request) => (reached.push(`start:${ctx.agentId}`), { title: request.title ?? 'x', mode: 'default' }),
       release: () => undefined,
       start: async () => ({ id: 'agt-child', title: 'Child', status: 'queued', mode: 'default' }),
-      list: () => (reached.push('list'), []),
+      list: () => (reached.push('list'), { agents: [] }),
     };
     const server = new OideMcpServer({ appDataDir, artifacts, agents, ...(opts.research !== false ? { research: { isResearch: (id: string) => id === 'agent-research' } } : {}) });
     servers.push(server);

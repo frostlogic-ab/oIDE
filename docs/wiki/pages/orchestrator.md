@@ -720,7 +720,11 @@ and writes into agents' chats as the person, with three MCP tools offered to it 
 Main's side is `main/services/orchestrator-agents.ts` (`OrchestratorAgentsService`), which checks on every call that
 the caller is the live orchestrator. The orchestrator also gets `artifacts_*`, `board_*`, `agents_start` and
 `agents_list` with no caller limits beyond the person's own (ADR 0059 decision 6): every project's artifacts, no
-"Agents can start agents" setting or live limit, a mode cap of Auto, and `agents_list` lists every live agent. Agents
+"Agents can start agents" setting or live limit, a mode cap of Auto, and `agents_list` covers every live agent: those that
+need the person first (a prompt, a question, an error, the plan limit, then ready for review), then the working ones,
+with at most 200 characters of the last message and 300 of the review. Idle ones (turn ended, paused, stopped, done) are
+only counted (`idle`); `{ all: true }` lists them, `{ projectId }` every agent of one project. `board_read` of a whole
+board only counts the cards of done columns ([mcp-server](mcp-server.md#tools)). Agents
 it starts are still ordinary (never Bypass, one level, queued behind Max running). Telemetry: `orchestrator_agent_tool`.
 
 Tests: `packages/mcp-server/src/orchestrator-agents.test.ts` (refused to other agents, input limits, `agent_read`
@@ -809,6 +813,23 @@ command without one).
   extensions turned on) still show after the countdown: the person clicks those as always. The tool answers the
   command's output as JSON (cut at 100 000 characters, saying so) or `{ ok: false, error: { code, message } }` as an
   error. Pre-allowed in every CLI (`OIDE_SELF_ASKING_TOOLS`): it asks the person itself through the countdown.
+- **Short answers** (`ORCHESTRATOR_SHORT_ANSWERS`, `packages/protocol/src/orchestrator-short-answers.ts`): the commands
+  with the largest, least used outputs answer the orchestrator in short, after drive mode's highlight has read the whole
+  output. The window's own calls are never shortened. Each short answer says in `short` what is left out.
+
+  | Command | Short answer |
+  | --- | --- |
+  | `artifacts.boardApply` | board `id`, `title`, `version`, `results`, `approved`, `closed`, and `cards`: only the ones the batch touched (`id`, `title`, `column`) |
+  | `agents.list`, `agents.spawn` | `agents`: `id`, `title`, `status`, `projectId`, `waitsFor` (its prompt or question, its running commands, the plan limit, its error) |
+  | `extensions.index` | `extensions`: `name` and newest `version` |
+  | `extensions.installed` | `extensions`: `id`, `name`, `version`, `on` (every project), `offIn` / `onIn` (the project ids that differ) |
+  | `artifacts.list` | `artifacts`: `id`, `title`, `kind`, `folder` (names joined by `/`, read with `artifacts.folders`; empty at the top level), `version` |
+  | `settings.get` | `sections`: the top-level sections and the names of their settings, no values |
+
+  `oide_invoke { full: true }` answers the whole output instead (for a command that changes something, only on its first
+  call: it must never run twice to be read). `oide_invoke { command: 'settings.get', path: 'agents.autopilot' }` answers
+  only that part, `{ path, value }`; where nothing is set, `value: null` with the names beside it. `path` on any other
+  command is refused and nothing runs. Neither is an input of the window's command.
 - **Approving work only in the person's turn** (`OrchestratorService.turnFromPerson`, ADR 0037): in a turn a notice or a
   subagent's report woke, `artifacts.boardApprove` and an `artifacts.boardApply` batch that would approve a card or change
   an approved one are refused `{ code: 'not-asked' }` (`NOT_ASKED_INVOKE_REFUSAL`: ask the person first), before the window
@@ -841,7 +862,7 @@ command without one).
 - **The transcript**: each invoke is an action line in its panel (`transcript.ts`): `artifacts.boardApply` reads like
   `board_update` ("Moved *Fix header* to Approved"), and approvals, design comments (`artifacts.setPins`), settings and
   merges have their own verbs; reads (`.list`, `.get`, …) make no line. Telemetry: `orchestrator_invoke` (the
-  registered command name and `ok`, never input or output).
+  registered command name, `ok`, and `full` when the whole output was asked for; never input or output).
 
 Tests: `packages/protocol/src/orchestrator-commands.test.ts` (every command has a JSDoc and a schema, search, areas,
 left-out), `apps/desktop/src/main/services/orchestrator-commands.test.ts` (through the real router and handlers: bad
@@ -849,7 +870,8 @@ input gives the window's message, a setting, a design comment, a card added and 
 approved and a verified branch merged on a fake git after the countdown, a cancel runs nothing, no window runs nothing,
 no approval and no pause of notifications in a turn the person did not start, Bypass on or off,
 left-out and non-orchestrator refusals), `apps/desktop/src/main/ipc/confirm-coverage.test.ts` (confirmation coverage),
-`packages/mcp-server/src/orchestrator-commands.test.ts` and `transcript.test.ts`.
+`packages/protocol/src/orchestrator-short-answers.test.ts` (each short answer's fields, and at most a fifth of 80 cards,
+40 agents or 30 extensions), `packages/mcp-server/src/orchestrator-commands.test.ts` and `transcript.test.ts`.
 
 ## The feature map and project status
 

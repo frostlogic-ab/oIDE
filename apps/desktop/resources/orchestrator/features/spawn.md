@@ -40,5 +40,5 @@ Each attempt is a full agent: one Max running slot while it works (Settings › 
 - `agents_start`: the quick path for one agent with defaults (mode at most Auto, never Bypass).
 - `agents.goal`: an agent's original goal and project.
 - `agents.setGoal`: edit the goal of an agent still Queued and not started.
-- `agents.list` or `agents_list`: the new agents' status.
+- `agents_list`: the new agents' status (`all: true` when a turn has already ended).
 - `ui_open` with the spawn screen: show the person the dialog to fill in themselves.
