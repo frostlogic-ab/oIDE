@@ -156,7 +156,7 @@ describe('orchestratorContract', () => {
     expect(contract).toContain('## What oIDE tells you');
     expect(contract).toContain('worth saying aloud');
     // Told now, or in a block before the person's next message.
-    expect(contract).toContain('at every step of work you handed off');
+    expect(contract).toContain('at every step of work you handed off or follow');
     expect(contract).toContain('from "Happened since your last message" to "End of oIDE\'s note"');
     expect(contract).toContain('That replaces anything you remember about Autopilot.');
     expect(contract).toContain('"The landing page design is ready. Want me to open it?"');
@@ -400,6 +400,8 @@ describe('orchestratorContract: a dispatcher, not a worker', () => {
     expect(contract).toMatch(/Several requests in one message: split them, start each one on its own, and confirm all of them in one short reply/);
     // Say who has the work, report back on the finished notice.
     expect(contract).toContain(`"The board agent is writing it; I'll tell you when it's ready"`);
+    // Work it did not hand off is followed only when the person asks, and let go again.
+    expect(contract).toMatch(/When the person asks to hear about work you did not hand off [^\n]*`work_follow`[^\n]*stop following \(`on: false`\) when they ask/);
     // Status from live state, in the same short turn.
     expect(contract).toMatch(/A status question is answered from live state \(`agents_list`, `agent_read`, `board_read`, `autopilot\.status`, `settings\.get`\) in the same short turn/);
     // The nudge.

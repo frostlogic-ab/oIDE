@@ -95,6 +95,8 @@ rule is there):
   ("Started the card for X and the research on Y; Z is in review").
 - Say who has the work ("The board agent is writing it; I'll tell you when it's ready"), end the turn, and tell the
   person when oIDE's notice says it finished ([What the orchestrator hears](#what-the-orchestrator-hears-mainservicesorchestrator-heardts)).
+- When the person asks to hear about work it did not hand off, follow it with [`work_follow`](#told-now-or-kept) (rule `follow`): the agent, or
+  the board; only what they asked for, and stop when they ask or when it is done.
 - A status question is answered from live state (`agents_list`, `agent_read`, `board_read`) in the same short turn,
   never by waiting on the work.
 - When oIDE says the person has a new request waiting (the nudge), hand off what it is doing and end the turn.
@@ -194,7 +196,7 @@ oIDE decides by rule, with no model, which events start a turn (`orchestrator.an
 
 | | Events |
 | --- | --- |
-| **Told now** (a notice) | `needs-permission`, `question`, `auto-blocked`, `failed`, `gate-failed`, `needs-person`, `main-ci-failing` of any agent, and **every** event of work the orchestrator handed off |
+| **Told now** (a notice) | `needs-permission`, `question`, `auto-blocked`, `failed`, `gate-failed`, `needs-person`, `main-ci-failing` of any agent, and **every** event of work the orchestrator handed off or follows |
 | **Kept** (no turn) | `finished` (also one that ends with a question in its chat), `sent-back`, `verified`, `merged` of any other agent (`ORCHESTRATOR_KEPT_WORDS`) |
 
 `all` tells every event as a notice and keeps nothing.
@@ -205,6 +207,19 @@ oIDE decides by rule, with no model, which events start a turn (`orchestrator.an
   `artifacts.startAgent` or `agents.send`. The ids are kept in `ui_state` (`orchestrator-handed-off`), so a restart does
   not forget them; an id goes when its agent is merged, archived or removed. `archived()` reads it before `forget` drops
   it, so the merge itself is told. Work Autopilot starts from cards it approved is not handed off.
+- **Followed work** (`work_follow { agentId? | boardId?, on }`): "tell me when the login card is merged" for work it did not
+  start. Main's side is `OrchestratorAgentsService.follow`; the list is in the same `OrchestratorHandedOff`, kept in
+  `ui_state` (`orchestrator-followed`, ids only), so it survives a restart. At most 20 items
+  (`ORCHESTRATOR_AGENT_LIMITS.followed`); handed-off agents do not count.
+  - A followed **agent** goes like a handed-off one: merged (told first), archived or removed. `on: false` also lets go
+    of an agent it handed off itself.
+  - A followed **board** covers every agent on it, looked up when the event comes (`orchestratorBoardsOf` in `core.ts`:
+    the card links `BoardFollowService` indexes, the agent's own Autopilot card, and the board a triage agent triages), so agents
+    that start later count too. It stays until `on: false` or the board is deleted; switching Autopilot off does not end it.
+  - The answer lists everything followed now, by title, with a `note` when "I'll tell you" or "I stopped" would be
+    untrue: `announceEvents` is off, `announceScope` is `all`, or the agent is on a board still followed.
+  - Refused in one sentence: an unknown id, both ids or none, a 21st item, itself, and a reviewer (its verdict comes with
+    the work it reviews).
 - **The kept block.** `OrchestratorService.flush` puts the kept events before the person's next words, after the
   [Changed since your last message](#what-changed-since-its-last-message-mainservicesorchestrator-live-statets) block:
 
@@ -244,7 +259,7 @@ oIDE decides by rule, with no model, which events start a turn (`orchestrator.an
   notice itself ends with one short line, not the whole rule. The kept block is background: not read out. The
   Autopilot state in a notice replaces anything it remembers about Autopilot.
 
-Tests: `orchestrator-heard.test.ts` (told now or kept, the handed-off list across a restart; batched; Needs you not delayed; the switch off sends nothing; not running keeps
+Tests: `orchestrator-heard.test.ts` (told now or kept, a followed board and agent, both lists across a restart; batched; Needs you not delayed; the switch off sends nothing; not running keeps
 the last 20; a pause holds, one notice at its end; the Autopilot state as it is at the send), `autopilot.test.ts` (`switches`), `orchestrator.test.ts` (`notify` per state, the quiet reply, the kept block once and again after a failed send), `messages.test.ts` in agent-core (the
 notice text) and `screens/Settings/OrchestratorSection.test.tsx` (the switch).
 
@@ -486,8 +501,9 @@ Tests: `packages/mcp-server/src/ui-open.test.ts` (listed and accepted for the or
 ## Tools that do not ask
 
 "Show me where the research agent is working" just moves the window. The orchestrator's launch pre-allows its everyday
-oIDE tools: `ui_open`, `set_presentation`, `agent_read`, `agent_send`, `artifact_agent_start` and `artifacts_create`.
-They do nothing it cannot already do through `oide_invoke` without a countdown, so a prompt would add no protection.
+oIDE tools: `ui_open`, `set_presentation`, `agent_read`, `agent_send`, `artifact_agent_start`, `work_follow` and `artifacts_create`.
+They do nothing it cannot already do through `oide_invoke` without a countdown (`work_follow` only changes what oIDE tells
+it), so a prompt would add no protection.
 `thread_search` and `thread_read` ([below](#looking-up-the-thread)) are on the list too: they only read its own thread.
 
 - One list, `ORCHESTRATOR_EVERYDAY_TOOLS` (`packages/agent-core/src/args.ts`), for `kind: 'orchestrator'` only: in
@@ -748,7 +764,7 @@ with no pill and no prompt; with the switch off the same request counts down). I
 ## Talking to other agents
 
 "Create a design for this brief, then tell its agent to build the hero": the orchestrator opens artifact conversations
-and writes into agents' chats as the person, with three MCP tools offered to it alone
+and writes into agents' chats as the person, with MCP tools offered to it alone
 ([mcp-server](mcp-server.md#tools); `ORCHESTRATOR_AGENT_TOOLS`, `ORCHESTRATOR_AGENT_LIMITS`):
 
 - `artifact_agent_start { artifactId, text, mode?, model? }`: a conversation on the artifact exactly as from its Agent
@@ -762,6 +778,7 @@ and writes into agents' chats as the person, with three MCP tools offered to it 
   For a `waiting-on-job` agent also `runningCommands`: what it waits on, `{ label, startedAt }` (ISO), oldest first, at
   most 5. The label is the agent's own text (`commandLabel`), one line of at most 120 characters, and data too.
   `agents_list` gives the same (`runningCommands()` in `orchestrator-agents.ts`). Absent when no command is listed.
+- `work_follow { agentId? | boardId?, on }`: be told every event of work it did not start ([Told now, or kept](#told-now-or-kept)).
 
 Main's side is `main/services/orchestrator-agents.ts` (`OrchestratorAgentsService`), which checks on every call that
 the caller is the live orchestrator. The orchestrator also gets `artifacts_*`, `board_*`, `agents_start` and
