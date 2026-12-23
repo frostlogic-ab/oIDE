@@ -46,39 +46,46 @@ function StatusLine({ status, project }: { status: ExtensionStatus; project?: st
       <span className="h-[18px] flex items-center">
         <StatusIcon state={status.state} />
       </span>
-      <div className="flex-1 min-w-0 flex flex-col gap-1">
-        <span className="text-ink break-words">
-          {project && <span className="font-semibold">{project}: </span>}
-          {status.text}
-        </span>
-        {status.detail && <span className="text-ink-3 whitespace-pre-line break-words">{status.detail}</span>}
-        {percent !== undefined && (
-          <span className="flex items-center gap-2">
-            <span
-              role="progressbar"
-              aria-label={project ? `${project}: ${status.text}` : status.text}
-              aria-valuemin={0}
-              aria-valuemax={100}
-              aria-valuenow={percent}
-              className="flex-1 h-1.5 rounded-full bg-chrome overflow-hidden"
-            >
-              <span className="block h-full bg-accent" style={{ width: `${percent}%` }} />
-            </span>
-            <span className="font-mono text-[11.5px] text-ink-3">{percent}%</span>
+      {/* The text asks for a readable width first: buttons that do not fit in what is left go to a row below it, together. */}
+      <div className="flex-1 min-w-0 flex flex-wrap items-start gap-2">
+        <div className="grow basis-[max(60%,280px)] min-w-0 flex flex-col gap-1">
+          <span className="text-ink break-words">
+            {project && <span className="font-semibold">{project}: </span>}
+            {status.text}
           </span>
+          {status.detail && <span className="text-ink-3 whitespace-pre-line break-words">{status.detail}</span>}
+          {percent !== undefined && (
+            <span className="flex items-center gap-2">
+              <span
+                role="progressbar"
+                aria-label={project ? `${project}: ${status.text}` : status.text}
+                aria-valuemin={0}
+                aria-valuemax={100}
+                aria-valuenow={percent}
+                className="flex-1 h-1.5 rounded-full bg-chrome overflow-hidden"
+              >
+                <span className="block h-full bg-accent" style={{ width: `${percent}%` }} />
+              </span>
+              <span className="font-mono text-[11.5px] text-ink-3">{percent}%</span>
+            </span>
+          )}
+        </div>
+        {status.actions.length > 0 && (
+          <div className="min-w-0 flex flex-wrap gap-2">
+            {status.actions.map((a) => (
+              <button
+                key={a.command}
+                type="button"
+                className={outlineBtn}
+                aria-label={project ? `${a.title}: ${project}` : undefined}
+                onClick={() => void runStatusAction(status, a)}
+              >
+                {a.title}
+              </button>
+            ))}
+          </div>
         )}
       </div>
-      {status.actions.map((a) => (
-        <button
-          key={a.command}
-          type="button"
-          className={outlineBtn}
-          aria-label={project ? `${a.title}: ${project}` : undefined}
-          onClick={() => void runStatusAction(status, a)}
-        >
-          {a.title}
-        </button>
-      ))}
     </li>
   );
 }
