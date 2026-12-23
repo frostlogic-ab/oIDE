@@ -329,7 +329,9 @@ describe('Cloud Spanner: read or publish', () => {
     // Only the git remote says which repo it is.
     pc.origin('git@github.com:acme/cloned.git');
     const o = pc.oide(() => true);
-    await vi.waitFor(() => expect([o.projectState.get(bound.id), o.projectState.get(cloned.id)]).toEqual(['shared', 'shared']), soon);
+    // The menu's state is set a moment before the status is shown, and until the database was read the status is another one.
+    const shared = ['shared', 'Shared: agents read it from Cloud Spanner'];
+    await vi.waitFor(() => expect([bound, cloned].map((p) => [o.projectState.get(p.id), o.of(p)?.text])).toEqual([shared, shared]), soon);
     expect(o.of(bound)).toMatchObject({ state: 'ok', text: 'Shared: agents read it from Cloud Spanner', detail: expect.not.stringContaining('list_repos') });
     expect(o.of(cloned)).toMatchObject({ state: 'ok', text: 'Shared: agents read it from Cloud Spanner', detail: expect.stringContaining('"acme/cloned"') });
     for (const p of [bound, cloned]) {
