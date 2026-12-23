@@ -88,6 +88,21 @@ function patchesBypassApprovals(i: Record<string, unknown>): boolean {
 }
 
 /**
+ * True for a `settings.update` input whose patch changes the pause of notifications: it names
+ * `agents.notifications.snoozedUntil`, whatever its value and whatever else it changes, or resets it from above
+ * (`null` for `agents` or `agents.notifications`). Not left out: main refuses it only in a turn the person did not start.
+ */
+export function patchesNotificationsPause(input: unknown): boolean {
+  let at = input;
+  for (const key of ['patch', 'agents', 'notifications']) {
+    if (!at || typeof at !== 'object' || !Object.hasOwn(at, key)) return false;
+    at = (at as Record<string, unknown>)[key];
+    if (at === null) return key !== 'patch';
+  }
+  return typeof at === 'object' && Object.hasOwn(at as object, 'snoozedUntil');
+}
+
+/**
  * Commands left out only for some input: the call that just opens a native picker (no path given; with a path they
  * run, under the command's own rules: a folder the person picked this session or one already open in oIDE), and the
  * settings change that would switch the orchestrator's own approvals off (or on again): the person's alone.
