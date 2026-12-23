@@ -1,18 +1,25 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { HeardEventsNotice, type AgentSummary, type UserMessage } from '@oide/protocol';
+import { HeardEventsNotice, ORCHESTRATOR_KEPT_LIMITS, type AgentSummary, type OrchestratorAnnounceScope, type UserMessage } from '@oide/protocol';
 import { oideNoticeText } from '@oide/agent-core';
+import { openStore } from '@oide/store';
 import type { AutopilotSwitches } from './autopilot.js';
 import { JOB_END_HOLD_MS } from './job-end-hold.js';
+import { ORCHESTRATOR_HANDED_OFF_KEY, OrchestratorHandedOff } from './orchestrator-handed-off.js';
 import { BATCH_MS, BUSY_GAP_MS, OrchestratorHeardService, type OrchestratorHeardDeps } from './orchestrator-heard.js';
 
 const agent = (id: string, patch: Partial<AgentSummary> = {}): AgentSummary => ({ id, title: `Agent ${id}`, projectId: 'p1', status: 'running', createdAt: 0, ...patch }) as AgentSummary;
 
-function setup(o: { enabled?: boolean; busy?: boolean; delivery?: 'now' | 'held' | 'woke' | 'off'; gateHolds?: boolean; autopilot?: () => AutopilotSwitches | undefined } = {}) {
-  const state = { enabled: o.enabled ?? true, busy: o.busy ?? false, delivery: o.delivery ?? 'woke', gateHolds: o.gateHolds ?? false, pausedUntil: 0 };
+/** `scope` defaults to `all` here: every event goes out, which is what batching, pausing and the rest are tested with. */
+function setup(o: { scope?: OrchestratorAnnounceScope; store?: ReturnType<typeof openStore>; enabled?: boolean; busy?: boolean; delivery?: 'now' | 'held' | 'woke' | 'off'; gateHolds?: boolean; autopilot?: () => AutopilotSwitches | undefined } = {}) {
+  const store = o.store ?? openStore(':memory:');
+  const handedOff = new OrchestratorHandedOff({ kv: store.ui.kv });
+  const state = { scope: o.scope ?? ('all' as OrchestratorAnnounceScope), enabled: o.enabled ?? true, busy: o.busy ?? false, delivery: o.delivery ?? 'woke', gateHolds: o.gateHolds ?? false, pausedUntil: 0 };
   const sent: HeardEventsNotice[] = [];
   const tracked: unknown[] = [];
   const deps: OrchestratorHeardDeps = {
     enabled: () => state.enabled,
+    scope: () => state.scope,
+    handedOff,
     deliver: (m: UserMessage) => {
       if (state.delivery !== 'off') sent.push(m as HeardEventsNotice);
       return state.delivery;
@@ -33,7 +40,7 @@ function setup(o: { enabled?: boolean; busy?: boolean; delivery?: 'now' | 'held'
     svc.observe(agent(id, to));
   };
   const kinds = () => sent.map((m) => m.events.map((e) => e.kind));
-  return { svc, sent, tracked, state, turn, kinds };
+  return { svc, sent, tracked, state, turn, kinds, handedOff, store };
 }
 
 beforeEach(() => {
@@ -445,5 +452,116 @@ describe('OrchestratorHeardService: how Autopilot stands', () => {
     vi.advanceTimersByTime(BATCH_MS);
     expect(t.kinds()).toEqual([['finished']]);
     expect(t.sent[0]).not.toHaveProperty('autopilot');
+  });
+});
+
+describe('OrchestratorHeardService: told now, or kept for the next message', () => {
+  const merged = (id: string) => agent(id, { status: 'done', archived: { at: 1, reason: 'merged', worktreeRemoved: false } });
+  const prompt: Partial<AgentSummary> = { status: 'needs-permission', pendingPermission: { requestId: 'r1', toolName: 'Bash', input: {}, summary: 'Run npm install' } as never };
+  const fixing: Partial<AgentSummary> = { verification: { state: 'fixing', fixing: 'checks' } as never };
+  /** Every routine step of one builder, from its submit to its merge. */
+  const routine = (t: ReturnType<typeof setup>, id: string) => {
+    t.turn(id, { status: 'ready-for-review' });
+    t.svc.observe(agent(id, fixing));
+    t.svc.gateEnded(id, { outcome: 'verified' }, agent(id));
+    t.svc.archived(merged(id));
+    vi.advanceTimersByTime(BATCH_MS);
+  };
+
+  it('routine steps of an Autopilot builder deliver nothing and are kept, a merge and a verdict included', () => {
+    const t = setup({ scope: 'needed' });
+    routine(t, 'builder');
+    vi.advanceTimersByTime(BUSY_GAP_MS);
+    expect(t.sent).toEqual([]);
+    expect(t.tracked).toEqual([]);
+    expect(t.svc.kept().block).toContain('1 finished a turn, 1 sent back by the gate to fix, 1 Verified, 1 merged. Newest first: "Agent builder" merged.');
+  });
+
+  it('the same steps of an agent the orchestrator started are delivered, its merge last; then its id goes', () => {
+    const t = setup({ scope: 'needed' });
+    t.handedOff.add('mine');
+    routine(t, 'mine');
+    expect(t.kinds()).toEqual([['finished', 'sent-back', 'verified', 'merged']]);
+    expect(t.svc.kept().block).toBeUndefined();
+    expect(t.handedOff.has('mine')).toBe(false);
+    expect(t.store.ui.kv.get(ORCHESTRATOR_HANDED_OFF_KEY)).toEqual([]);
+  });
+
+  it('a permission prompt, a failure, a failed gate, human paths and red CI are delivered for any agent', () => {
+    const t = setup({ scope: 'needed' });
+    t.turn('a', prompt);
+    t.turn('b', { status: 'error', error: 'CLI exited' });
+    t.svc.gateEnded('c', { outcome: 'failed', message: 'Tests fail' }, agent('c'));
+    t.svc.gateEnded('d', { outcome: 'needs-person' }, agent('d'));
+    t.svc.mainCiFailing('p1', 'CI');
+    vi.advanceTimersByTime(BATCH_MS);
+    expect(t.kinds()).toEqual([['needs-permission'], ['failed', 'gate-failed', 'needs-person', 'main-ci-failing']]);
+    expect(t.svc.kept().block).toBeUndefined();
+  });
+
+  it('`all` delivers everything and keeps nothing', () => {
+    const t = setup({ scope: 'all' });
+    routine(t, 'builder');
+    expect(t.kinds()).toEqual([['finished', 'sent-back', 'verified', 'merged']]);
+    expect(t.svc.kept().block).toBeUndefined();
+  });
+
+  it('the handed-off list survives a new instance on the same store; archived or removed, an id goes', () => {
+    const store = openStore(':memory:');
+    const before = setup({ scope: 'needed', store });
+    for (const id of ['a', 'b', 'c']) before.handedOff.add(id);
+    before.svc.dispose();
+
+    const t = setup({ scope: 'needed', store });
+    t.turn('a', { status: 'ready-for-review' });
+    vi.advanceTimersByTime(BATCH_MS);
+    expect(t.kinds()).toEqual([['finished']]);
+    t.svc.forget('b');
+    t.svc.archived(agent('c', { status: 'done', archived: { at: 1, reason: 'completed', worktreeRemoved: false } }));
+    expect(store.ui.kv.get(ORCHESTRATOR_HANDED_OFF_KEY)).toEqual(['a']);
+    t.svc.archived(merged('a'));
+    vi.advanceTimersByTime(BATCH_MS);
+    expect(t.kinds()).toEqual([['finished'], ['merged']]);
+    expect(setup({ store }).handedOff.has('a')).toBe(false);
+  });
+
+  it('kept events stay until they were sent; one that comes meanwhile waits for the message after', () => {
+    const t = setup({ scope: 'needed' });
+    t.turn('a', { status: 'done' });
+    const first = t.svc.kept();
+    expect(t.svc.kept().block).toBe(first.block);
+    t.turn('b', { status: 'done' });
+    first.sent();
+    const second = t.svc.kept().block;
+    expect(second).toContain('"Agent b"');
+    expect(second).not.toContain('"Agent a"');
+  });
+
+  it('keeps the newest 20, counts the older ones and stays within its limit', () => {
+    const t = setup({ scope: 'needed' });
+    for (let i = 0; i < 30; i++) t.turn(`a${i}`, { status: 'done', title: `${i} ${'x'.repeat(200)}` });
+    const kept = t.svc.kept();
+    expect(kept.block).toContain(': 20 finished a turn, 10 older not listed. Newest first: "29 x');
+    expect(kept.block!.length).toBeLessThanOrEqual(ORCHESTRATOR_KEPT_LIMITS.text);
+    kept.sent();
+    t.turn('b', { status: 'done' });
+    expect(t.svc.kept().block).toContain(': 1 finished a turn. ');
+  });
+
+  it('a pause of notifications holds the kept events too; the switch off drops them', () => {
+    const t = setup({ scope: 'needed' });
+    t.turn('a', { status: 'done' });
+    t.state.pausedUntil = Date.now() + 60_000;
+    const paused = t.svc.kept();
+    expect(paused.block).toBeUndefined();
+    paused.sent();
+    vi.advanceTimersByTime(60_000);
+    expect(t.svc.kept().block).toContain('"Agent a"');
+
+    t.state.enabled = false;
+    t.svc.settingsChanged();
+    t.turn('b', { status: 'done' });
+    t.state.enabled = true;
+    expect(t.svc.kept().block).toBeUndefined();
   });
 });
