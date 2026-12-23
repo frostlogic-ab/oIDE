@@ -19,6 +19,8 @@ the person's or an event notice, starts with a handover note that oIDE writes fr
 - **Too large**: above 100,000 tokens, at the first quiet moment (2 minutes since the person spoke or was answered);
   above 150,000, when the turn ends.
 - **Cold**: idle for 60 minutes, so the cache is probably gone and a small session costs less than writing the old one.
+- **Another topic**: the turn that began one ended at least 30,000 tokens above the session's start. Most of the context is
+  then about something else (amendment below).
 - **Never** while anything is under way: a turn, waiting words, a prompt, a countdown, a drive, a background subagent or
   command, or the person talking. At most once in 10 minutes, except above 150,000.
 - **Against the start size**: the session must have grown by 20,000 tokens. A large contract or tool list comes back in
@@ -35,7 +37,17 @@ the person's or an event notice, starts with a handover note that oIDE writes fr
 ### Compared with one session per topic, shown to the person
 - They would have to choose or name a topic before they speak, or correct oIDE's guess. By voice there is nowhere to pick.
 - Requests cross topics ("and merge the login card too"), and each session would know half.
-- It gives up the one thread that ADR 0059 promises. Topics can still shape the note later, without the person seeing it.
+- It gives up the one thread that ADR 0059 promises. Topics shape the note instead, without the person seeing it (amendment 2026-12-23).
+
+### Amendment 2026-12-23: the person's topics shape the note
+- The orchestrator notes a change of subject itself (`topic_set`), silently. oIDE keeps which parts of the thread belong to
+  which topic, never what was said ([orchestrator](../wiki/pages/orchestrator.md#the-persons-topics)).
+- The note's last lines are the current topic's, with the thread's last reply always in; up to 8 other topics get one line,
+  and going back to one gives its last lines. Without any topic the note is as it was.
+- A new topic is the third reason to renew. Only the context its first turn ended with counts: what comes later is about
+  the new topic, and renewing would drop what the person is busy with.
+- It stays one thread and one session at a time. A change the model misses falls back to the older behaviour: renewal by
+  size or age, and the lines before it stay in the note.
 
 ## Consequences
 - The orchestrator forgets the details of older turns unless it looks them up. The note covers the last 6 messages, the

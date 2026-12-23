@@ -1,4 +1,4 @@
-import type { AgentArtifactFileInput, ArtifactFile, ArtifactFileContent, ArtifactKind, ArtifactMeta, ArtifactUse, BoardCardMove, BoardOp, BoardOpResult, CheckResult, FileDiff, KanbanBoard, PermissionRequest, PermissionResolvedReason, ProposeCardInput, ProposedBy, ReviewEvidence, ReviewVerdictInput, TriageCardInput, UiOpenInput, UiOpenResult, VideoExportFinish, ListedPrompt, ResearchDocType, ResearchHandoffTo, PromptAnswerInput, PromptAnswerOutcome, CardsApproveAnswer, CardsApproveInput, CommandListing, IpcResult, OideCommandsInput, OideInvokeInput, OrchestratorPresentation, SayInput, BoardTriageScope, OideGuideInput, ProjectStatusAnswer, ProjectStatusInput, PlanUpdateInput, ThreadReadAnswer, ThreadReadInput, ThreadSearchAnswer, ThreadSearchInput, WishKeepAnswer, WishKeepInput } from '@oide/protocol';
+import type { AgentArtifactFileInput, ArtifactFile, ArtifactFileContent, ArtifactKind, ArtifactMeta, ArtifactUse, BoardCardMove, BoardOp, BoardOpResult, CheckResult, FileDiff, KanbanBoard, PermissionRequest, PermissionResolvedReason, ProposeCardInput, ProposedBy, ReviewEvidence, ReviewVerdictInput, TriageCardInput, UiOpenInput, UiOpenResult, VideoExportFinish, ListedPrompt, ResearchDocType, ResearchHandoffTo, PromptAnswerInput, PromptAnswerOutcome, CardsApproveAnswer, CardsApproveInput, CommandListing, IpcResult, OideCommandsInput, OideInvokeInput, OrchestratorPresentation, SayInput, BoardTriageScope, OideGuideInput, ProjectStatusAnswer, ProjectStatusInput, PlanUpdateInput, ThreadReadAnswer, ThreadReadInput, ThreadSearchAnswer, ThreadSearchInput, TopicSetAnswer, TopicSetInput, WishKeepAnswer, WishKeepInput } from '@oide/protocol';
 
 /**
  * Types shared with @oide/agent-core. They are declared here structurally (no dependency on
@@ -637,6 +637,16 @@ export interface OrchestratorWishesBackend {
   keep(ctx: ArtifactContext, input: WishKeepInput): WishKeepAnswer | Promise<WishKeepAnswer>;
 }
 
+/**
+ * Implemented in main (`services/orchestrator-topics.ts`): which topic the person is on, and which parts of the thread
+ * belong to each. Main refuses it in a turn the person did not start.
+ */
+export interface OrchestratorTopicsBackend {
+  /** True for a live agent with `AgentSpec.kind: 'orchestrator'`: only then is the tool offered and run. */
+  isOrchestrator(agentId: string): boolean;
+  set(ctx: ArtifactContext, input: TopicSetInput): TopicSetAnswer | Promise<TopicSetAnswer>;
+}
+
 export interface OideMcpServerOptions {
   /** `<app-data>`; mcp.json files go to `<app-data>/agents/<id>/mcp.json`. */
   appDataDir: string;
@@ -666,6 +676,8 @@ export interface OideMcpServerOptions {
   orchestratorThread?: OrchestratorThreadBackend;
   /** The person's standing wishes (ADR 0059): `wish_keep`; orchestrator only. */
   orchestratorWishes?: OrchestratorWishesBackend;
+  /** The person's topics (ADR 0066): `topic_set`; orchestrator only. */
+  orchestratorTopics?: OrchestratorTopicsBackend;
   /** The orchestrator (ADR 0059): `ui_open`, offered only to the orchestrator agent. */
   orchestrator?: OrchestratorBackend;
   /** Longest tool answer to the orchestrator, in characters (tests: `Infinity` cuts nothing). Default `ORCHESTRATOR_RESULT_MAX`. */

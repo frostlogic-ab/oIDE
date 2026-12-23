@@ -7,7 +7,9 @@ import {
   type AgentStatus,
   type AgentSummary,
   type OrchestratorPlans,
+  type OrchestratorTopic,
   type OrchestratorWish,
+  type TopicPart,
   type TranscriptLine,
 } from '@oide/protocol';
 import type { KvRepo } from '@oide/store';
@@ -17,7 +19,8 @@ import type { ToldChanges } from './orchestrator-live-state.js';
 /**
  * The handover note a fresh orchestrator session starts from (ADR 0059, wiki orchestrator.md › The handover note): gathers
  * what `orchestratorHandover` writes it from. The thread's last lines come from the stored events of every orchestrator
- * agent, with the panel's own line builder, so notices, quiet replies and oIDE's own blocks are never in it.
+ * agent, with the panel's own line builder, so notices, quiet replies and oIDE's own blocks are never in it. Once the
+ * person has a topic (OrchestratorTopicsService) they are that topic's lines, and the thread's last reply.
  *
  * Ask for it while no turn runs and before the person's next words are sent: every request in it reads as handled.
  *
@@ -44,6 +47,8 @@ export interface OrchestratorHandoverDeps {
   handedOff: { has(agentId: string): boolean };
   summaries(): readonly AgentSummary[];
   wishes(): readonly OrchestratorWish[];
+  /** The person's topics, last used first; `current` is the first of them, with its parts of the thread. Unset: none. */
+  topics?(): { current?: OrchestratorTopic; others: readonly OrchestratorTopic[] };
   /** Unset: which session still needs the note is kept in memory only. */
   kv?: Pick<KvRepo, 'get' | 'set'>;
   log?(message: string, detail?: unknown): void;
@@ -78,8 +83,11 @@ export class OrchestratorHandoverService {
   note(): string {
     const plan = activePlan(this.d.plans());
     const open = plan?.steps.some((s) => s.state === 'todo' || s.state === 'doing');
+    const { current, others = [] } = this.d.topics?.() ?? {};
     return orchestratorHandover({
-      lines: this.lines(),
+      lines: current ? this.topicLines(current.parts) : this.lines(this.thread(), enough),
+      ...(current ? { topic: current } : {}),
+      topics: others,
       ...(plan && open ? { plan } : {}),
       work: this.d
         .summaries()
@@ -100,28 +108,47 @@ export class OrchestratorHandoverService {
     }
   }
 
-  /** The thread's last lines, oldest first: back to enough of the person's messages, over earlier agents too. */
-  private lines(): TranscriptLine[] {
+  /** The whole thread: every orchestrator agent, oldest first. */
+  private thread(): TopicPart[] {
+    return this.d.agents().map((agentId) => ({ agentId, from: 0 }));
+  }
+
+  /** The topic's last lines, and the thread's last reply in its place: the person may answer that one next. */
+  private topicLines(parts: readonly TopicPart[]): TranscriptLine[] {
+    const lines = this.lines(parts, enough);
+    const reply = this.lines(this.thread(), hasReply).findLast((l) => l.kind === 'reply');
+    if (!reply || lines.some((l) => l.key === reply.key)) return lines;
+    const at = lines.findIndex((l) => l.at > reply.at);
+    return at < 0 ? [...lines, reply] : lines.toSpliced(at, 0, reply);
+  }
+
+  /** The last lines of these parts (oldest first), oldest first: back until `stop` has what it needs, over earlier agents too. */
+  private lines(parts: readonly TopicPart[], stop: (lines: readonly TranscriptLine[]) => boolean): TranscriptLine[] {
     let lines: TranscriptLine[] = [];
     let pages = 0;
-    for (const agentId of this.d.agents().reverse()) {
+    for (const { agentId, from, to } of parts.toReversed()) {
       let events: AgentEvent[] = [];
       let own: TranscriptLine[] = [];
-      for (let more = true; more && pages < PAGES && !enough([...own, ...lines]); pages++) {
+      for (let more = true; more && pages < PAGES && !stop([...own, ...lines]); pages++) {
         const limit = this.d.pageSize ?? HANDOVER_PAGE;
-        const page = this.d.events(agentId, { ...(events[0] ? { beforeSeq: events[0].seq } : {}), limit });
-        more = page.length === limit;
+        const before = events[0]?.seq ?? (to === undefined ? undefined : to + 1);
+        const page = this.d.events(agentId, { ...(before === undefined ? {} : { beforeSeq: before }), limit });
+        more = page.length === limit && page[0]!.seq > from;
         // Read again as a whole: the names an action shows, and its outcome, can be on another page.
-        events = [...page, ...events];
+        events = [...page.filter((e) => e.seq >= from), ...events];
         own = transcriptLines(events);
       }
       lines = [...own, ...lines];
-      if (pages >= PAGES || enough(lines)) break;
+      if (pages >= PAGES || stop(lines)) break;
     }
     return lines;
   }
 }
 
+function hasReply(lines: readonly TranscriptLine[]): boolean {
+  return lines.some((l) => l.kind === 'reply');
+}
+
 function enough(lines: readonly TranscriptLine[]): boolean {
-  return lines.filter((l) => l.kind === 'person').length > HANDOVER_LIMITS.messages && lines.some((l) => l.kind === 'reply');
+  return lines.filter((l) => l.kind === 'person').length > HANDOVER_LIMITS.messages && hasReply(lines);
 }

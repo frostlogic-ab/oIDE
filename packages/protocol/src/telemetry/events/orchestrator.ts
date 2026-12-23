@@ -39,7 +39,7 @@ export const ORCHESTRATOR_EVENTS = {
   orchestrator_session_renewed: def({
     from: 'main',
     question:
-      'Does oIDE keep the orchestrator’s context small by itself: how often does it give it a fresh session, because its context was large or its cache cold, how full was the context before, and how often is the renewal refused or does it fail? One per attempt. Never the handover note or an id.',
+      'Does oIDE keep the orchestrator’s context small by itself: how often does it give it a fresh session, because its context was large, its cache cold or the person began another topic, how full was the context before, and how often is the renewal refused or does it fail? One per attempt. Never the handover note, a topic or an id.',
     props: z.object({ reason: OrchestratorRenewalReason, before: ContextBucket, ok: z.boolean() }),
   }),
   orchestrator_invoke: def({

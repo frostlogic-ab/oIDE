@@ -55,6 +55,7 @@ export * from './orchestrator-guide.js';
 export * from './orchestrator-plans.js';
 export * from './orchestrator-thread.js';
 export * from './orchestrator-wishes.js';
+export * from './orchestrator-topics.js';
 export * from './orchestrator-handover.js';
 export * from './orchestrator-transcript.js';
 export * from './ui-open.js';

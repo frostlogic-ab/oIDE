@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { TopicId } from './orchestrator-topics.js';
 
 /**
  * Looking up earlier parts of the orchestrator's thread (ADR 0059, wiki orchestrator.md › Looking up the thread):
@@ -66,6 +67,8 @@ export const ThreadSearchInput = z
     from: when('from').optional(),
     to: when('to').optional(),
     last: z.number().int().min(1).max(THREAD_LIMITS.last.max).optional(),
+    /** Only lines of this topic (`topic_set`). */
+    topic: TopicId.optional(),
   })
   .strict()
   .refine((v) => !v.from || !v.to || (threadTime(v.from, 'from') ?? 0) <= (threadTime(v.to, 'to') ?? 0), { message: 'from is after to.', path: ['from'] });

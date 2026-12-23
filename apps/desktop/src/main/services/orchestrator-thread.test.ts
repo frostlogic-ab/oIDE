@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { ORCHESTRATOR_HELLO, ORCHESTRATOR_QUIET_REPLY, ORCHESTRATOR_RESTART_NOTE, orchestratorChangesBlock, THREAD_LIMITS, THREAD_RECORD_NOTE, type AgentEventDraft, type AgentSpecInput } from '@oide/protocol';
+import { ORCHESTRATOR_HELLO, ORCHESTRATOR_QUIET_REPLY, ORCHESTRATOR_RESTART_NOTE, orchestratorChangesBlock, THREAD_LIMITS, THREAD_RECORD_NOTE, type AgentEventDraft, type AgentSpecInput, type TopicPart } from '@oide/protocol';
 import { openStore, type Store } from '@oide/store';
 import { OrchestratorThreadService, type OrchestratorThreadDeps } from './orchestrator-thread.js';
 
@@ -58,6 +58,29 @@ function setup(deps: Partial<OrchestratorThreadDeps> = {}) {
 }
 
 describe('thread_search', () => {
+  it("with a topic finds only that topic's lines, over its parts and pages, newest first", async () => {
+    let parts: Record<string, TopicPart[]> = {};
+    const t = setup({ topicParts: (id) => parts[id], pageSize: 3 });
+    t.person('old', 'page before any topic');
+    const a = t.person('old', 'checkout page 1').seq;
+    for (let i = 2; i < 8; i++) t.reply('old', `checkout page ${i}`);
+    const aEnd = t.reply('old', 'checkout page 8').seq;
+    const b = t.person('old', 'landing page').seq;
+    t.reply('old', 'landing page done');
+    t.person('now', 'another landing page');
+    const back = t.person('now', 'back to the checkout page').seq;
+    parts = { t1: [{ agentId: 'old', from: a, to: aEnd }, { agentId: 'now', from: back }], t2: [{ agentId: 'old', from: b, to: b }] };
+    expect(await t.texts('page', { topic: 't1', last: 20 })).toEqual(['back to the checkout page', ...Array.from({ length: 8 }, (_, i) => `checkout page ${8 - i}`)]);
+    expect(await t.texts('page', { topic: 't2' })).toEqual(['landing page']);
+    expect(await t.texts('landing', { topic: 't1' })).toEqual([]);
+    // Everything in the topic was read: not "stopped early", though older lines are left.
+    expect((await t.svc.search(CTX, { words: 'landing', topic: 't1' })).stoppedEarly).toBeUndefined();
+    // Dates still count within it.
+    expect(await t.texts('page', { topic: 't1', from: '2026-12-21' })).toEqual(['back to the checkout page']);
+    expect(await t.texts('page', { topic: 't1', to: '2026-12-15', last: 1 })).toEqual(['checkout page 8']);
+    await expect(t.svc.search(CTX, { words: 'page', topic: 't9' })).rejects.toThrow(/No topic t9/);
+  });
+
   it("finds a person's line from an earlier, archived orchestrator agent, with its time and a ref", async () => {
     const t = setup();
     const said = t.person('old', 'Let us use one page for the Checkout, no steps');
