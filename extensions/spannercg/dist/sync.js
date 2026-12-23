@@ -17,6 +17,7 @@ export const LOCAL_ONLY = 'local';
  * @property {ReturnType<typeof setTimeout>} [timer]
  * @property {boolean} due A sync should run as soon as it can.
  * @property {boolean} asked The person asked for it.
+ * @property {boolean} [held] The person cancelled it: not before the next change, or before they ask.
  * @property {string} [into] What the index reached since the start: LOCAL_ONLY, or the address of the database too.
  * @property {string} [at] When that was.
  * @property {number} fails Failures in a row.
@@ -72,6 +73,7 @@ export function createSchedule(onDue) {
     changed(id) {
       const e = this.of(id);
       const now = Date.now();
+      e.held = false;
       e.since ??= now;
       // After a failure only the longer waits count.
       if (!e.due && !e.fails) arm(e, Math.min(QUIET_MS, e.since + MAX_WAIT_MS - now));
@@ -80,7 +82,13 @@ export function createSchedule(onDue) {
     ask(id) {
       const e = this.of(id);
       disarm(e);
-      Object.assign(e, { due: true, asked: true, fails: 0, unreached: 0 });
+      Object.assign(e, { due: true, asked: true, held: false, fails: 0, unreached: 0 });
+    },
+    /** The person cancelled a sync, one that waits or the running one. @param {string} id */
+    hold(id) {
+      const e = this.of(id);
+      disarm(e);
+      Object.assign(e, { held: true, asked: false });
     },
     /** Do not wait any longer to try again. @param {string} id */
     hurry(id) {
@@ -138,6 +146,7 @@ export function createSchedule(onDue) {
         /** Cut short: as if it had not run. */
         undo() {
           e.since = since ?? e.since;
+          if (e.held) return;
           e.asked ||= asked;
           e.due = true;
         },

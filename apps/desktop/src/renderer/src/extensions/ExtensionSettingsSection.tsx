@@ -8,7 +8,7 @@ import { useEffect, useState } from 'react';
 import type { ExtensionSettingField, InstalledExtension } from '@oide/protocol';
 import { Badge, Button, Dialog, cn } from '@oide/ui';
 import { invokeOr, ipcErrorMessage, oide } from '../lib/bridge';
-import { navigate } from '../stores/router';
+import { extensionSettingsId, navigate } from '../stores/router';
 import { useSettings } from '../stores/settings';
 import { toast } from '../stores/ui';
 import { H1, Rd, Row, Sec, inp, inpSm, outlineBtn, savePatch } from '../screens/Settings/ui';
@@ -122,7 +122,7 @@ function ExtensionFields({ ext }: { ext: InstalledExtension }) {
   };
 
   return (
-    <section aria-label={`${ext.displayName} settings`}>
+    <section id={extensionSettingsId(ext.name)} tabIndex={-1} aria-label={`${ext.displayName} settings`} className="outline-none">
       <Sec className="flex items-center gap-2">
         <span>{ext.displayName}</span>
         {!isOnSomewhere(ext) && <Badge>Off</Badge>}

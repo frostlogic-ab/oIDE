@@ -223,14 +223,17 @@ export function registerCoreCommands(): () => void {
 /**
  * Commands contributed by installed extensions run in the extension host. In Focus they get the
  * agent as their argument (`{ agentId }`), so "Open browser preview" opens in that agent's inspector.
- * Panels and themes add their own entries (extensions/commands.ts).
+ * Panels and themes add their own entries (extensions/commands.ts). A command that is on a project's menu for some states only
+ * (`contributes.menus[].when`) needs that project, so it is not here.
  */
 export function registerExtensionCommands(installed: InstalledExtension[]): void {
   commands.clearSource('extension');
   const list: Command[] = [];
   for (const ext of installed) {
     if (!isOnSomewhere(ext)) continue;
-    for (const c of ext.manifest.oide.contributes.commands) {
+    const { commands: contributed, menus } = ext.manifest.oide.contributes;
+    for (const c of contributed) {
+      if (menus.some((m) => m.command === c.id && m.when)) continue;
       if (c.keybinding) keymap.define(`ext:${c.id}`, [c.keybinding]);
       list.push({
         id: c.id,

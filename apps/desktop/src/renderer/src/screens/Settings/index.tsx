@@ -9,7 +9,7 @@ import { Spinner, cn } from '@oide/ui';
 import { invokeOr } from '../../lib/bridge';
 import { matchesWords, queryWords } from '../../lib/search';
 import { useProjects } from '../../stores/projects';
-import { settingsAnchorId, useRouter } from '../../stores/router';
+import { extensionSettingsId, settingsAnchorId, useRouter } from '../../stores/router';
 import { useSettings } from '../../stores/settings';
 import { AgentsSection } from './AgentsSection';
 import { AntigravitySection } from './AntigravitySection';
@@ -108,6 +108,7 @@ export default function SettingsScreen() {
   const go = (id: SectionId) => useRouter.getState().replace('settings', { section: id });
   const anchor = route.screen === 'settings' ? route.params.anchor : undefined;
   const anchorProject = route.screen === 'settings' ? route.params.projectId : undefined;
+  const extension = route.screen === 'settings' ? route.params.extension : undefined;
 
   const settings = useSettings((s) => s.settings);
   const projects = useProjects((s) => s.list);
@@ -137,8 +138,8 @@ export default function SettingsScreen() {
   // section has drawn it (a block can wait for a load, so a few frames), then drop the anchor from the
   // route so a later visit starts at the top.
   useEffect(() => {
-    if (!anchor || !settings) return;
-    const id = settingsAnchorId(anchor, anchorProject);
+    const id = extension ? extensionSettingsId(extension) : anchor && settingsAnchorId(anchor, anchorProject);
+    if (!id || !settings) return;
     return eachFrame((last) => {
       const el = document.getElementById(id);
       // A block in a collapsed panel (Settings › Projects) waits until its panel has opened.
@@ -152,7 +153,7 @@ export default function SettingsScreen() {
     });
     // `settings` only gates the first look: a settings change must not look again.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [anchor, anchorProject, !settings, section]);
+  }, [anchor, anchorProject, extension, !settings, section]);
 
   // Chosen from a search: scroll to the first row holding the words, open its Projects panel if it is in
   // a collapsed one, focus it and outline it for a moment. No such row: stay at the top.

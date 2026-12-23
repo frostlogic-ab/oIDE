@@ -1,11 +1,10 @@
 // Host code for the spannercg extension: installs the CLI after asking (install.js), runs a local Spanner Omni for the
-// person who wants one (omni.js), indexes the projects and keeps the indexes up to date (projects.js, sync.js), and "Set
-// up spannercg" on a project's right-click menu, which starts whichever of these is missing.
+// person who wants one (omni.js), indexes the projects and keeps the indexes up to date (projects.js, sync.js), and a project's
+// right-click menu: "Set up spannercg", which starts whichever of these is missing, and what menu.js offers after that.
 import { startInstaller } from './install.js';
+import { startMenu, WHERE } from './menu.js';
 import { startOmni } from './omni.js';
 import { SET_UP, startProjects } from './projects.js';
-
-const WHERE = 'Its status is in Settings › Extensions › spannercg and beside the project in the Projects sidebar.';
 
 /**
  * The `spannercg.setupProject` handler. Takes `{ projectId }` from the project menu and answers at once; what happens
@@ -78,6 +77,7 @@ export function activate(ctx) {
     return true;
   };
   ctx.subscriptions.push(ctx.commands.register(SET_UP, setupProjectHandler(projects, startMissing)));
+  startMenu(ctx, projects);
 }
 
 export function deactivate() {}
