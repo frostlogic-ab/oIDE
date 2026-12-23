@@ -33,7 +33,7 @@ export function rebuildQuestion(project, { target, kept }) {
 }
 
 /** @param {import('@oide/extension-api').ProjectInfo} project @param {Plan} plan @returns {ConfirmOptions} */
-export function removeQuestion(project, { target, kept }) {
+export function removeQuestion(project, { target, kept, reads }) {
   return {
     title: 'Remove spannercg index',
     message: `Remove the spannercg index of ${short(project.name)}?`,
@@ -46,7 +46,9 @@ export function removeQuestion(project, { target, kept }) {
       ...(kept === 'others' ? ['The graph in the database stays: another project uses it too.'] : []),
       ...(kept === 'theirs' ? ['The graph that spannercg.json names stays in the database: oIDE did not publish it. You can delete it with spannercg drop-repo.'] : []),
       'Your code, a spannercg.json in the project, and the indexes of other projects are not touched.',
-      "Agents then lose spannercg's answers about this project. oIDE does not index it again by itself; Set up spannercg does.",
+      reads
+        ? `Agents then read the graph "${short(reads)}" from the database instead. For an index on this computer again, choose Index on this computer in the project's status.`
+        : "Agents then lose spannercg's answers about this project. oIDE does not index it again by itself; Set up spannercg does.",
     ].join('\n'),
     confirmLabel: 'Remove index',
     danger: true,

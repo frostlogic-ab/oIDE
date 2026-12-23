@@ -73,6 +73,57 @@ async function running(p: ProjectInfo, database: typeof NONE | typeof LOCAL = NO
 }
 
 describe('spannercg sync: when', () => {
+  it('a retry that the person cancels stops the retries, and the next change syncs again', { timeout: TIMEOUT }, async () => {
+    const p = indexed();
+    pc.mode('sync-fail');
+    const o = await running(p);
+    expect(o.status(p)?.detail).toContain('oIDE tries again after 1 minute');
+    pc.mode('sync-hold');
+    vi.advanceTimersByTime(RETRY_MS[0]!);
+    await until(() => expect(syncs()).toHaveLength(2));
+    expect(await o.projects.cancel(p.id)).toBe(true);
+    await until(() => expect(o.projectState.get(p.id)).toBe('ready'));
+    await until(() => expect(o.status(p)?.detail).toContain('You cancelled the last try; oIDE syncs again after the next change.'));
+    expect(o.status(p)?.detail).not.toContain('tries again');
+    vi.advanceTimersByTime(RETRY_MS[2]!);
+    await settled(o, 2);
+
+    pc.mode('ok');
+    code(p, 'newName');
+    change(o, p);
+    vi.advanceTimersByTime(QUIET_MS - 1);
+    await settled(o, 2);
+    vi.advanceTimersByTime(1);
+    await synced(o, 3);
+    expect(o.status(p)).toMatchObject({ state: 'ok', text: expect.stringMatching(/^Up to date/) });
+  });
+
+  it('after a rebuild that failed, the status follows the syncs and keeps the last error', { timeout: TIMEOUT }, async () => {
+    const p = indexed();
+    const o = await running(p);
+    const rebuild = async () => {
+      const plan = await o.projects.plan(p);
+      if ('problem' in plan) throw new Error(plan.problem);
+      pc.mode('fail');
+      expect(await o.projects.start(p.id, 'rebuild', plan)).toBe(true);
+      await until(() => expect(o.status(p)).toMatchObject({ state: 'error', text: 'Rebuilding the index failed', detail: expect.stringContaining('boom') }));
+      await until(() => expect(o.projectState.get(p.id)).toBe('ready'));
+    };
+    await rebuild();
+    // Not at once, or nobody would see the error.
+    await settled(o, 1);
+    pc.mode('ok');
+    vi.advanceTimersByTime(QUIET_MS);
+    await synced(o, 2);
+    expect(o.status(p)).toMatchObject({ state: 'ok', text: expect.stringMatching(/^Up to date, last sync/), detail: expect.stringMatching(/Last error, .*: Rebuilding the index failed\. .*boom/) });
+
+    await rebuild();
+    pc.mode('sync-fail');
+    vi.advanceTimersByTime(QUIET_MS);
+    await synced(o, 3);
+    expect(o.status(p)).toMatchObject({ state: 'error', text: expect.stringMatching(/^Out of date since/), detail: expect.stringMatching(/database is locked[^]*Last error, .*boom/) });
+  });
+
   it('a burst of changes gives one sync, 30 seconds after the last one', { timeout: TIMEOUT }, async () => {
     const p = indexed();
     const o = await running(p);

@@ -188,6 +188,11 @@ export class Computer {
     return existsSync(file) ? (JSON.parse(readFileSync(file, 'utf8')) as { repoId: string }[]).map((r) => r.repoId) : [];
   }
 
+  /** Someone else publishes these. */
+  publish(...repoIds: string[]): void {
+    writeFileSync(`${this.file}.repos`, JSON.stringify(repoIds.map((repoId) => ({ repoId }))));
+  }
+
   /** The next jobs `hold` until this is turned off, or `fail`. */
   jobsDo(what: 'hold' | 'fail', on: boolean): void {
     if (on) writeFileSync(`${this.file}.${what}`, '');

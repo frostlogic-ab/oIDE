@@ -340,6 +340,9 @@ database is down. [ADR 0065](../../adr/0065-oide-sets-up-and-runs-spannercg.md),
 
 - **State:** `menuState` derives `none`, `busy`, `ready`, `failed` or `shared` from the queue and what `look` finds, and `check()` sets it at every
   look: at the start, and when a job is queued or ends. Nothing about it is stored by the extension. A local index means `ready`, whatever failed since.
+  `shared` needs the graph to be in the connected database's list (`Look.reads`); a `repoId` that nothing here can read is `none`.
+- **Errors:** a failed rebuild or removal is kept in `troubles`, not in `failed`, so the project's status goes on. The newest error is the
+  headline; once a sync works it is the "Last error" line. The sync that makes up for a failed rebuild waits 30 s, so that the error is seen.
 - **Rebuild and remove** are jobs in the same queue, before the others that wait. What the dialog named is the job's `Plan`; `asPlanned`
   compares it with what is there when the job starts, and `omni.isConnected` looks at `config.json` once more.
 - **Only its own graph:** `planOf` gives a graph to drop only when `projects.json` says that oIDE published it for this project (or the id is
@@ -348,9 +351,9 @@ database is down. [ADR 0065](../../adr/0065-oide-sets-up-and-runs-spannercg.md),
 - **`stopDaemon`** ends upstream's background process of that project, which keeps the index open, once it has answered with its process id.
 - **After a removal** `projects.json` keeps `removed: true` for the folder. An index made in a terminal later counts again.
 - **Cut short:** `partial: true` stays until a sync or a rebuild works.
-- **A cancelled sync** is `held` in `sync.js` until the next change or Sync now.
+- **A cancelled sync** is `held` in `sync.js` until the next change or Sync now, and its failures are forgotten, or no change would plan one.
 - Telemetry: nothing new; `extension_project_command_run` and `builtin_extension_status` count them.
-- Tests: `src/host.test.ts`. By hand, in the real app with the person's own spannercg: `e2e/spannercg-menu-real.spec.ts`. It puts a stand-in
+- Tests: `src/host.test.ts`, and `src/daemon.test.ts` for `stopDaemon` (an old note, another process id, another project). By hand, in the real app with the person's own spannercg: `e2e/spannercg-menu-real.spec.ts`. It puts a stand-in
   `docker` first on PATH, because it answers every dialog with yes, Spanner Omni's licence too.
 
 ### spannercg keeps the indexes up to date

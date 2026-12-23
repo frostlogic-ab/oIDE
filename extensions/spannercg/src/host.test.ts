@@ -72,6 +72,8 @@ describe('spannercg host: Set up spannercg', () => {
     const c = start({ cli: false, answer: () => false, before: (dir) => writeFileSync(path.join(dir, 'spannercg.json'), '{"repoId":"acme/billing"}') });
     await vi.waitFor(() => expect(c.projectState()).toMatchObject({ state: 'attention', text: 'Indexed, but there is no spannercg that starts', actions: [{ command: 'spannercg.setupProject' }] }), soon);
     expect(c.questions).toHaveLength(1);
+    // Nothing reads that graph yet, so the menu offers Set up.
+    expect(c.stateChanges).toEqual([]);
     const message = await c.setUp();
     expect(message).toMatch(/^billing is already indexed\. Setting up what else spannercg needs/);
     expect(message).not.toContain('get spannercg');
@@ -188,11 +190,27 @@ describe('spannercg host: the project menu', () => {
     indexByHand(byHand!);
     // It reads what a platform team publishes.
     writeFileSync(path.join(reader!.path, 'spannercg.json'), '{"repoId":"acme/reader"}');
+    pc.publish('acme/reader');
     const o = oide();
     await o.becomes(byHand!, 'ready');
     await o.becomes(reader!, 'shared');
     expect(pc.jobs()).toEqual([]);
     expect(await o.choose('syncProject', reader!)).toEqual({ message: 'reader has no spannercg index on this computer. Nothing was started.' });
+  });
+
+  it('offers Set up when spannercg.json names a graph that cannot be read here', { timeout: 60_000 }, async () => {
+    for (const database of ['none', 'local', 'cloud'] as const) {
+      const { pc, projects: [p], indexed, oide } = computer(['shop'], { database });
+      writeFileSync(path.join(p!.path, 'spannercg.json'), '{"repoId":"acme/shop"}');
+      const o = oide();
+      await o.settled();
+      await vi.waitFor(() => expect(o.projectStatus.get(p!.id)?.text).toBe('The index belongs to a database that is not connected'), soon);
+      expect(o.projectState.get(p!.id)).toBe('none');
+      expect(pc.jobs()).toEqual([]);
+      await o.choose('setupProject', p!);
+      await o.becomes(p!, 'ready');
+      expect(indexed(p!)).toBe(true);
+    }
   });
 
   it('is failed when the setup never finished', { timeout: 60_000 }, async () => {
@@ -330,17 +348,29 @@ describe('spannercg host: the project menu', () => {
   it('with Cloud Spanner, Remove deletes only the files on this computer', { timeout: 60_000 }, async () => {
     const { pc, projects: [p], indexed, indexByHand, oide } = computer(['shop'], { database: 'cloud' });
     writeFileSync(path.join(p!.path, 'spannercg.json'), '{"repoId":"acme/shop"}');
+    pc.publish('acme/shop');
     indexByHand(p!);
     const o = oide();
     await o.settled();
     await o.becomes(p!, 'ready');
     await o.choose('removeProject', p!);
     expect(o.questions.at(-1)!.detail).toContain('oIDE does not delete it');
+    expect(o.questions.at(-1)!.detail).toContain('Agents then read the graph "acme/shop" from the database instead.');
+    expect(o.questions.at(-1)!.detail).not.toContain('Set up spannercg');
     await vi.waitFor(() => expect(indexed(p!)).toBe(false), soon);
     await quiet();
     expect(pc.jobs()).toEqual(['shop: uninit --force']);
     expect(pc.runs('spannercg').some((r) => r.startsWith('drop-repo'))).toBe(false);
     expect(existsSync(path.join(p!.path, 'spannercg.json'))).toBe(true);
+
+    // Agents still read the shared graph, and the status has the way back.
+    await o.becomes(p!, 'shared');
+    expect(o.projectStatus.get(p!.id)?.actions).toEqual([{ command: 'spannercg.indexProject', title: 'Index on this computer' }]);
+    await o.commands.get('spannercg.indexProject')!({ projectId: p!.id });
+    await o.becomes(p!, 'ready');
+    expect(indexed(p!)).toBe(true);
+    expect(pc.jobs()).toEqual(['shop: uninit --force', 'shop: index']);
+    expect(pc.published()).toEqual(['acme/shop']);
   });
 
   it('Remove changes nothing when spannercg was connected to Cloud Spanner while the question was open', { timeout: 60_000 }, async () => {

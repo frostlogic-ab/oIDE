@@ -18,11 +18,12 @@ export const LOCAL_ONLY = 'local';
  * @property {boolean} due A sync should run as soon as it can.
  * @property {boolean} asked The person asked for it.
  * @property {boolean} [held] The person cancelled it: not before the next change, or before they ask.
+ * @property {boolean} [waits] The next sync waits for its time, although there was none since the start.
  * @property {string} [into] What the index reached since the start: LOCAL_ONLY, or the address of the database too.
  * @property {string} [at] When that was.
  * @property {number} fails Failures in a row.
  * @property {number} unreached Runs in a row that brought the local index up to date, but did not reach the database.
- * @property {{ since: number, why: string }} [error] Why the index is out of date, until a sync works.
+ * @property {{ since: number, why: string, at: number }} [error] Why the index is out of date, until a sync works. `at`: the last try.
  */
 
 /**
@@ -73,7 +74,8 @@ export function createSchedule(onDue) {
     changed(id) {
       const e = this.of(id);
       const now = Date.now();
-      e.held = false;
+      // What was cancelled does not hurry the next one.
+      if (e.held) Object.assign(e, { held: false, waits: true, since: undefined });
       e.since ??= now;
       // After a failure only the longer waits count.
       if (!e.due && !e.fails) arm(e, Math.min(QUIET_MS, e.since + MAX_WAIT_MS - now));
@@ -84,11 +86,11 @@ export function createSchedule(onDue) {
       disarm(e);
       Object.assign(e, { due: true, asked: true, held: false, fails: 0, unreached: 0 });
     },
-    /** The person cancelled a sync, one that waits or the running one. @param {string} id */
+    /** The person cancelled a sync, one that waits or the running one: no retry either, but the next change plans one. @param {string} id */
     hold(id) {
       const e = this.of(id);
       disarm(e);
-      Object.assign(e, { held: true, asked: false });
+      Object.assign(e, { held: true, asked: false, fails: 0, unreached: 0 });
     },
     /** Do not wait any longer to try again. @param {string} id */
     hurry(id) {
@@ -116,7 +118,7 @@ export function createSchedule(onDue) {
       const e = this.of(id);
       const { since, asked } = e;
       disarm(e);
-      Object.assign(e, { since: undefined, asked: false });
+      Object.assign(e, { since: undefined, asked: false, waits: false });
       // While runs fail, `changed` plans nothing, so a change during the one that works is planned here.
       const planned = () => {
         if (e.since !== undefined && !e.timer && !e.due) arm(e, QUIET_MS);
@@ -133,7 +135,7 @@ export function createSchedule(onDue) {
           // The next try takes in what became due meanwhile, and has to wait like any other.
           e.due = false;
           e.since = since ?? e.since;
-          e.error = { since: e.error?.since ?? since ?? last, why };
+          e.error = { since: e.error?.since ?? since ?? last, why, at: Date.now() };
           retry(e, e.fails++);
         },
         /** The local index is right, but the database could not be reached. */
@@ -142,6 +144,12 @@ export function createSchedule(onDue) {
           // A change meanwhile has its own, shorter wait.
           if (!planned()) retry(e, e.unreached);
           e.unreached++;
+        },
+        /** Something else did not finish, which a sync makes up for: soon, but not at once. */
+        later() {
+          e.since = since ?? e.since;
+          e.waits = true;
+          if (!e.due) arm(e, QUIET_MS);
         },
         /** Cut short: as if it had not run. */
         undo() {

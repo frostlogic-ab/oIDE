@@ -17,14 +17,18 @@ export function setupProjectHandler(projects, startMissing) {
   return async (arg) => {
     const { projectId } = /** @type {{ projectId?: unknown }} */ (arg ?? {});
     if (typeof projectId !== 'string') throw new Error('Choose Set up spannercg on a project.');
-    const { project, look } = await projects.state(projectId);
+    const { project, look, local, reads } = await projects.state(projectId);
     if (look === 'untrusted') return { message: `Trust ${project.name} to index it. Nothing was started.` };
     if (look === 'queued') return { message: `${project.name} is already being indexed. ${WHERE}` };
     if (look === 'indexed') {
       // The index alone is not enough: without the CLI agents cannot use it.
-      return startMissing()
-        ? { message: `${project.name} is already indexed. Setting up what else spannercg needs. ${WHERE}` }
-        : { message: `${project.name} is already indexed; nothing was changed. New agents in this project get spannercg's tools.` };
+      if (startMissing()) return { message: `${project.name} is already indexed. Setting up what else spannercg needs. ${WHERE}` };
+      // spannercg.json names a graph, but the database does not give it: an index on this computer does not need it.
+      if (!local && !reads) {
+        void projects.request(projectId);
+        return { message: `Setting up spannercg in ${project.name}. ${WHERE}` };
+      }
+      return { message: `${project.name} is already indexed; nothing was changed. New agents in this project get spannercg's tools.` };
     }
     void projects.request(projectId);
     startMissing();
