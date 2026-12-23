@@ -528,6 +528,15 @@ export interface OrchestratorSendResult {
   delivered: 'now' | 'woken' | 'queued';
 }
 
+/** One agent or board the orchestrator follows for the person (`work_follow`). The title is data. */
+export type OrchestratorFollowed = { agentId: string; title: string } | { boardId: string; title: string };
+
+/** What `work_follow` answers: everything followed now, and what the person should know about it (a setting, a followed board). */
+export interface OrchestratorFollowResult {
+  following: OrchestratorFollowed[];
+  note?: string;
+}
+
 /**
  * Implemented in main (`services/orchestrator-agents.ts`): the orchestrator (ADR 0059) starts artifact agents and
  * writes to any live agent as the person. Only an orchestrator agent is offered the tools; main checks it again on
@@ -542,6 +551,8 @@ export interface OrchestratorAgentsBackend {
   send(ctx: ArtifactContext, input: { agentId: string; text: string }): OrchestratorSendResult | Promise<OrchestratorSendResult>;
   /** The agent's status and its last `last` messages; the server caps the text it hands back. */
   read(ctx: ArtifactContext, input: { agentId: string; last: number }): OrchestratorAgentView | Promise<OrchestratorAgentView>;
+  /** Tell the orchestrator every event of one agent, or of every agent on one board, or stop. Exactly one of the ids. */
+  follow(ctx: ArtifactContext, input: { agentId?: string; boardId?: string; on: boolean }): OrchestratorFollowResult | Promise<OrchestratorFollowResult>;
 }
 
 /**
@@ -602,7 +613,7 @@ export interface OideMcpServerOptions {
   videoExport?: VideoExportBackend;
   /** Research agents (ADR 0056): their short tool list, and the refusal of everything else oIDE offers. */
   research?: ResearchBackend;
-  /** The orchestrator's agent tools (ADR 0059): `artifact_agent_start`, `agent_send`, `agent_read`; orchestrator only. */
+  /** The orchestrator's agent tools (ADR 0059): `artifact_agent_start`, `agent_send`, `agent_read`, `work_follow`; orchestrator only. */
   orchestratorAgents?: OrchestratorAgentsBackend;
   /** Parity with the person (ADR 0059): `oide_commands` and `oide_invoke`; orchestrator only. */
   orchestratorCommands?: OrchestratorCommandsBackend;

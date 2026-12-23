@@ -1,7 +1,9 @@
 import { describe, expect, it, vi } from 'vitest';
 import { MAX_LIVE_ARTIFACT_CONVERSATIONS, ORCHESTRATOR_AGENT_LIMITS, type AgentEvent, type AgentSpec, type AgentSpecInput, type AgentSummary, type ArtifactMeta, type UserMessage } from '@oide/protocol';
+import { openStore } from '@oide/store';
 import { ArtifactAgentService } from './artifact-agent.js';
 import { conversationMessages, OrchestratorAgentsService } from './orchestrator-agents.js';
+import { OrchestratorHandedOff } from './orchestrator-handed-off.js';
 
 const summary = (over: Partial<AgentSummary>): AgentSummary => ({ projectId: 'p1', title: 'Agent', status: 'ready-for-review', createdAt: 0, ...over }) as AgentSummary;
 const meta = { id: 'art-1', slug: 'login', title: 'Login', kind: 'design', projectId: 'p1', location: 'app-data', version: 2, entry: 'index.html', createdAt: 0, updatedAt: 0 } as ArtifactMeta;
@@ -32,6 +34,9 @@ function setup(opts: { live?: number; defaultMode?: AgentSpec['mode']; events?: 
   const sent: Array<{ id: string; msg: UserMessage }> = [];
   const track = vi.fn();
   const handedOff: string[] = [];
+  const followed = new OrchestratorHandedOff({ kv: openStore(':memory:').ui.kv });
+  const boards = new Map(Array.from({ length: 25 }, (_, i) => [`b${i}`, `Board ${i}`]));
+  const state = { announces: 'needed' as 'needed' | 'all' | 'off', boardsOf: {} as Record<string, string[]> };
   const svc = new OrchestratorAgentsService({
     agent: (id) => agents.find((a) => a.id === id),
     spec: (id) => specs[id] as AgentSpec | undefined,
@@ -43,9 +48,13 @@ function setup(opts: { live?: number; defaultMode?: AgentSpec['mode']; events?: 
     },
     events: () => opts.events ?? [],
     handedOff: (id) => void handedOff.push(id),
+    followed,
+    board: (id) => (boards.has(id) ? { title: boards.get(id)! } : undefined),
+    boardsOf: (id) => state.boardsOf[id] ?? [],
+    announces: () => state.announces,
     track,
   });
-  return { svc, spawned, sent, track, handedOff };
+  return { svc, spawned, sent, track, handedOff, followed, boards, agents, specs, state };
 }
 
 const ORCH = { agentId: 'orch', projectId: 'p1' };
@@ -119,6 +128,64 @@ describe('OrchestratorAgentsService (ADR 0059)', () => {
     await err(() => full.svc.startArtifactAgent(ORCH, { artifactId: 'art-1', text: 'Build it' }));
     await err(() => full.svc.send(ORCH, { agentId: 'nope', text: 'Hi' }));
     expect(full.handedOff).toEqual([]);
+  });
+
+  it('work_follow follows an agent or a board and answers everything followed now, by title', () => {
+    const { svc, followed, track } = setup();
+    expect(svc.follow(ORCH, { agentId: 'builder', on: true })).toEqual({ following: [{ agentId: 'builder', title: 'Retry loop' }] });
+    const both = [{ agentId: 'builder', title: 'Retry loop' }, { boardId: 'b1', title: 'Board 1' }];
+    expect(svc.follow(ORCH, { boardId: 'b1', on: true })).toEqual({ following: both });
+    // Again changes nothing.
+    expect(svc.follow(ORCH, { boardId: 'b1', on: true })).toEqual({ following: both });
+    expect(followed.has('builder')).toBe(true);
+    expect(svc.follow(ORCH, { agentId: 'builder', on: false })).toEqual({ following: [{ boardId: 'b1', title: 'Board 1' }] });
+    expect(svc.follow(ORCH, { boardId: 'b1', on: false })).toEqual({ following: [] });
+    expect(track).toHaveBeenCalledWith({ tool: 'work_follow', outcome: 'ok', target: 'branch' });
+    expect(track).toHaveBeenCalledWith({ tool: 'work_follow', outcome: 'ok', target: 'board' });
+  });
+
+  it('work_follow off also lets go of an agent the orchestrator handed off', () => {
+    const { svc, followed } = setup();
+    followed.add('builder');
+    svc.follow(ORCH, { agentId: 'builder', on: false });
+    expect(followed.has('builder')).toBe(false);
+  });
+
+  it('work_follow refuses another agent, an unknown id, itself, a reviewer, and both ids or none', () => {
+    const { svc, followed, track, specs } = setup();
+    expect(err(() => svc.follow(BUILDER, { boardId: 'b1', on: true }))).toMatchObject({ code: 'forbidden' });
+    expect(err(() => svc.follow(ORCH, { agentId: 'nope', on: true }))).toMatchObject({ code: 'not_found', message: 'No live agent has that id: agents_list lists them.' });
+    expect(err(() => svc.follow(ORCH, { boardId: 'nope', on: true }))).toMatchObject({ code: 'not_found', message: 'No board has that id: artifacts_list lists them.' });
+    expect(err(() => svc.follow(ORCH, { agentId: 'orch', on: true }))).toMatchObject({ code: 'invalid_input' });
+    specs.design!.reviewOf = 'builder';
+    expect(err(() => svc.follow(ORCH, { agentId: 'design', on: true }))).toMatchObject({ code: 'invalid_input' });
+    expect(err(() => svc.follow(ORCH, { agentId: 'builder', boardId: 'b1', on: true }))).toMatchObject({ code: 'invalid_input' });
+    expect(err(() => svc.follow(ORCH, { on: true }))).toMatchObject({ code: 'invalid_input' });
+    expect(followed.followed()).toEqual([]);
+    expect(track.mock.calls.every(([p]) => p.outcome === 'refused')).toBe(true);
+  });
+
+  it(`work_follow refuses item ${ORCHESTRATOR_AGENT_LIMITS.followed + 1}; one already followed still answers, and a deleted board makes room`, () => {
+    const { svc, followed, boards } = setup();
+    for (let i = 0; i < ORCHESTRATOR_AGENT_LIMITS.followed; i++) svc.follow(ORCH, { boardId: `b${i}`, on: true });
+    expect(err(() => svc.follow(ORCH, { agentId: 'builder', on: true }))).toMatchObject({ code: 'busy', message: expect.stringContaining('stop following one first') });
+    expect(followed.has('builder')).toBe(false);
+    expect(svc.follow(ORCH, { boardId: 'b0', on: true }).following).toHaveLength(ORCHESTRATOR_AGENT_LIMITS.followed);
+    boards.delete('b3');
+    const { following } = svc.follow(ORCH, { agentId: 'builder', on: true });
+    expect(following).toHaveLength(ORCHESTRATOR_AGENT_LIMITS.followed);
+    expect(following).not.toContainEqual(expect.objectContaining({ boardId: 'b3' }));
+  });
+
+  it('work_follow says when a setting or a followed board makes the answer untrue', () => {
+    const { svc, state } = setup();
+    state.boardsOf = { builder: ['b1'] };
+    svc.follow(ORCH, { boardId: 'b1', on: true });
+    expect(svc.follow(ORCH, { agentId: 'builder', on: false }).note).toContain('on the board "Board 1", which you still follow');
+    state.announces = 'off';
+    expect(svc.follow(ORCH, { agentId: 'builder', on: true }).note).toContain('is off, so nothing is told');
+    state.announces = 'all';
+    expect(svc.follow(ORCH, { boardId: 'b1', on: false }).note).toContain('still told');
   });
 
   it('refuses an unknown agent, itself, and a text that is empty or over the limit', async () => {

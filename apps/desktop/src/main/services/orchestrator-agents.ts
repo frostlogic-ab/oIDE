@@ -1,11 +1,12 @@
-import type { ArtifactContext, OrchestratorAgentsBackend, OrchestratorAgentView, OrchestratorArtifactStart, OrchestratorRunningCommand, OrchestratorReadMessage, OrchestratorSendResult } from '@oide/mcp-server';
-import { commandLabel, ORCHESTRATOR_AGENT_LIMITS, type AgentEvent, type AgentSpec, type AgentSummary, type OrchestratorAgentTool, type UserMessage } from '@oide/protocol';
+import type { ArtifactContext, OrchestratorAgentsBackend, OrchestratorAgentView, OrchestratorArtifactStart, OrchestratorFollowed, OrchestratorFollowResult, OrchestratorRunningCommand, OrchestratorReadMessage, OrchestratorSendResult } from '@oide/mcp-server';
+import { commandLabel, ORCHESTRATOR_AGENT_LIMITS, type AgentEvent, type AgentSpec, type AgentSummary, type OrchestratorAgentTool, type OrchestratorAnnounceScope, type UserMessage } from '@oide/protocol';
 import { IpcError } from '../ipc/router.js';
 import type { StartArtifactAgentInput } from './artifact-agent.js';
+import type { FollowedItem, OrchestratorHandedOff } from './orchestrator-handed-off.js';
 
 /**
  * The orchestrator's agent tools (ADR 0059, mcp-server.md › Orchestrator): main's side of `artifact_agent_start`,
- * `agent_send` and `agent_read`. Only the live orchestrator (`AgentSpec.kind: 'orchestrator'`) may call them; every
+ * `agent_send`, `agent_read` and `work_follow`. Only the live orchestrator (`AgentSpec.kind: 'orchestrator'`) may call them; every
  * call checks that again here.
  * - `artifact_agent_start` goes through `ArtifactAgentService.start`, the path of the artifact's Agent panel: the
  *   same cap of three live conversations, account and model rules. The conversation is the person's (no `startedBy`),
@@ -14,6 +15,9 @@ import type { StartArtifactAgentInput } from './artifact-agent.js';
  *   working agent reads it mid-turn, an idle one wakes (taking a Max running slot or queueing for one). An agent over
  *   its budget per card is refused, as for every sender but the person at the window.
  * - `agent_read` reads the agent's stored transcript: its last messages from the person, the agent and oIDE.
+ * - `work_follow` changes the list OrchestratorHeardService reads (`OrchestratorHandedOff`), and nothing else: from then
+ *   on every event of that agent, or of every agent on that board, is told. Stopping an agent also lets go of one the
+ *   orchestrator handed off itself.
  */
 export interface OrchestratorAgentsDeps {
   /** A live agent (`supervisor.get`). */
@@ -25,10 +29,18 @@ export interface OrchestratorAgentsDeps {
   send(agentId: string, msg: UserMessage): void | Promise<void>;
   /** The orchestrator started or wrote to this agent: it hears every event of it (OrchestratorHandedOff). */
   handedOff?(agentId: string): void;
+  /** What the orchestrator follows for the person, kept across restarts. */
+  followed: Pick<OrchestratorHandedOff, 'followed' | 'follow' | 'has' | 'hasBoard' | 'drop' | 'dropBoard'>;
+  /** A board that exists, or undefined (unknown, deleted, or another kind of artifact). */
+  board(id: string): { title: string } | undefined;
+  /** The boards an agent works on (the same lookup OrchestratorHeardService uses). */
+  boardsOf(agentId: string): readonly string[];
+  /** Settings › Orchestrator: what it is told at once, or `off` when Tell me when agents finish or need me is off. */
+  announces(): OrchestratorAnnounceScope | 'off';
   /** The newest `limit` stored events of an agent, oldest first. */
   events(agentId: string, limit: number): AgentEvent[];
   /** `orchestrator_agent_tool`: the tool, the outcome and the kind of target only. */
-  track?(props: { tool: OrchestratorAgentTool; outcome: 'ok' | 'busy' | 'refused'; target?: OrchestratorAgentView['kind'] }): void;
+  track?(props: { tool: OrchestratorAgentTool; outcome: 'ok' | 'busy' | 'refused'; target?: OrchestratorAgentView['kind'] | 'board' }): void;
 }
 
 /** Statuses in which a sent message is read in the running turn. */
@@ -109,6 +121,67 @@ export class OrchestratorAgentsService implements OrchestratorAgentsBackend {
       ...runningCommands(a),
       messages: conversationMessages(this.d.events(a.id, EVENTS_READ), last),
     };
+  }
+
+  follow(ctx: ArtifactContext, input: { agentId?: string; boardId?: string; on: boolean }): OrchestratorFollowResult {
+    this.caller(ctx, 'work_follow');
+    if ((input.agentId === undefined) === (input.boardId === undefined)) throw this.refused('Give exactly one of agentId and boardId.', 'invalid_input');
+    const list = this.d.followed;
+    this.dropGone();
+    let target: OrchestratorAgentView['kind'] | 'board';
+    let item: FollowedItem;
+    let known: boolean;
+    if (input.boardId !== undefined) {
+      const id = input.boardId.trim();
+      if (!this.d.board(id)) throw this.refused('No board has that id: artifacts_list lists them.', 'not_found');
+      [target, item, known] = ['board', { kind: 'board', id }, list.hasBoard(id)];
+    } else {
+      const a = this.target(ctx, input.agentId!, 'work_follow');
+      // Its events are never told (OrchestratorHeardService `ignored`): following it would promise what never comes.
+      if (this.d.spec(a.id)?.reviewOf) throw this.refused("That agent reviews another one's work, and its verdict comes with that work: follow the agent it reviews.", 'invalid_input');
+      [target, item, known] = [this.kindOf(a), { kind: 'agent', id: a.id }, list.followed().some((f) => f.kind === 'agent' && f.id === a.id)];
+    }
+    if (!input.on) {
+      if (item.kind === 'board') list.dropBoard(item.id);
+      else list.drop(item.id);
+    } else if (!known) {
+      if (list.followed().length >= ORCHESTRATOR_AGENT_LIMITS.followed) throw this.refused(`You already follow ${ORCHESTRATOR_AGENT_LIMITS.followed} agents and boards, the most at once: stop following one first.`, 'busy');
+      list.follow(item);
+    }
+    this.d.track?.({ tool: 'work_follow', outcome: 'ok', target });
+    const note = this.followNote(item, input.on);
+    return { following: list.followed().map((f) => this.followedView(f)), ...(note ? { note } : {}) };
+  }
+
+  /** What would make "I'll tell you" or "I stopped" untrue: a setting, or a followed board the agent is on. */
+  private followNote(item: FollowedItem, on: boolean): string | undefined {
+    const announces = this.d.announces();
+    if (on) return announces === 'off' ? 'Settings › Orchestrator › Tell me when agents finish or need me is off, so nothing is told until the person turns it on.' : undefined;
+    if (announces === 'all') return 'Settings › Orchestrator › What it is told at once is Everything, so this work is still told.';
+    const boardId = item.kind === 'agent' ? this.d.boardsOf(item.id).find((id) => this.d.followed.hasBoard(id)) : undefined;
+    return boardId === undefined ? undefined : `This agent is on the board "${this.d.board(boardId)?.title ?? 'Untitled board'}", which you still follow, so it is still told.`;
+  }
+
+  /** Followed work that went without an event (a board deleted while its project was closed) holds no place in the list. */
+  private dropGone(): void {
+    for (const f of this.d.followed.followed()) {
+      if (f.kind === 'board') {
+        if (!this.d.board(f.id)) this.d.followed.dropBoard(f.id);
+        continue;
+      }
+      const a = this.d.agent(f.id);
+      if (!a || a.archived) this.d.followed.drop(f.id);
+    }
+  }
+
+  private followedView(f: FollowedItem): OrchestratorFollowed {
+    if (f.kind === 'board') return { boardId: f.id, title: this.d.board(f.id)?.title ?? 'Untitled board' };
+    return { agentId: f.id, title: this.d.agent(f.id)?.title.trim() || 'Untitled agent' };
+  }
+
+  private refused(message: string, code: 'invalid_input' | 'not_found' | 'busy'): IpcError {
+    this.d.track?.({ tool: 'work_follow', outcome: 'refused' });
+    return new IpcError(message, code);
   }
 
   private caller(ctx: ArtifactContext, tool: OrchestratorAgentTool): AgentSummary {
