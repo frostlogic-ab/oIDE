@@ -22,6 +22,7 @@ import { OrchestratorCommandsService } from './orchestrator-commands.js';
 import { OrchestratorDriveService } from './orchestrator-drive.js';
 import { OrchestratorGuideService } from './orchestrator-guide.js';
 import { OrchestratorPlansService } from './orchestrator-plans.js';
+import { OrchestratorHandedOff } from './orchestrator-handed-off.js';
 import { OrchestratorThreadService } from './orchestrator-thread.js';
 import { OrchestratorHeardService } from './orchestrator-heard.js';
 import { OrchestratorLiveState } from './orchestrator-live-state.js';
@@ -831,6 +832,8 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
   // Drive or background (ADR 0059): drive mode routes the window before each orchestrator command and pulses what
   // changed; the person's own input pauses it. The orchestrator service is made later (its notices and Stop).
   const orchestratorLate: { current?: OrchestratorService } = {};
+  // The agents the orchestrator started or wrote to: it hears every event of theirs (OrchestratorHeardService).
+  const orchestratorHandedOff = new OrchestratorHandedOff({ kv: store.ui.kv, log: (m, d) => ctx.log.warn('[orchestrator]', m, d ?? '') });
   const showWindow = (request: UiOpenRequest): boolean => {
     const w = ctx.getWindow();
     if (!w || w.isDestroyed()) return false;
@@ -1029,6 +1032,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
         return late.agents.send(id, msg);
       },
       events: (id, limit) => late.agents?.events(id, undefined, limit) ?? [],
+      handedOff: (id) => orchestratorHandedOff.add(id),
       // The tool, the outcome and the kind of target only: never the text, an id or a title.
       track: (props) => void ctx.telemetry?.service.track('orchestrator_agent_tool', props),
     }),
@@ -1043,6 +1047,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
       dispatch: (request) => (ctx.invoke ? ctx.invoke(request) : Promise.resolve({ ok: false as const, error: { code: 'unavailable', message: 'oIDE is still starting. Try again in a moment.' } })),
       bypass: () => settings.get().orchestrator.bypassApprovals,
       confirm: (label, signal) => confirmations.confirm({ for: 'command', label, ...(signal ? { signal } : {}) }),
+      handedOff: (id) => orchestratorHandedOff.add(id),
       // The registered command name and the outcome only: never the input or output.
       track: (props) => void ctx.telemetry?.service.track('orchestrator_invoke', props),
       drive,
@@ -1620,6 +1625,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
         agents.noteCardStarted(agentId, boardId, cardId, approvedAt);
       },
     },
+    handedOff: (id) => orchestratorHandedOff.add(id),
     track: (name, props) => void ctx.telemetry?.service.track(name, props),
     log: (m, d) => ctx.log.warn(m, d ?? ''),
   });
@@ -1684,6 +1690,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     relay: (text) => realtimeVoice.current?.relay(text) ?? false,
   });
   // The orchestrator (ADR 0059): one long-lived conversation main owns, filed under the most recently opened project.
+  const heardLate: { current?: OrchestratorHeardService } = {};
   const orchestrator = new OrchestratorService({
     supervisor: agents.supervisor,
     spawn: (spec) => agents.spawnOrchestrator(spec),
@@ -1702,6 +1709,8 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
       projectName: (id) => store.projects.get(id)?.name,
       log: (m, d) => ctx.log.warn('[orchestrator]', m, d ?? ''),
     }),
+    // The routine events it was not woken for go there too (made below).
+    keptEvents: () => heardLate.current?.kept(),
     // Whether a cloud realtime voice key is stored (Settings › Orchestrator); never the key.
     realtimeKeys: () => ({ 'openai-realtime': secrets.has(secretKeys.realtimeVoice('openai-realtime')), 'gemini-live': secrets.has(secretKeys.realtimeVoice('gemini-live')) }),
     drive,
@@ -1793,6 +1802,8 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
       const o = settings.get().orchestrator;
       return o.enabled && o.announceEvents;
     },
+    scope: () => settings.get().orchestrator.announceScope,
+    handedOff: orchestratorHandedOff,
     deliver: (msg) => orchestrator.notify(msg),
     busy: () => orchestrator.busy(),
     pausedUntil: () => settings.get().agents.notifications.snoozedUntil,
@@ -1805,6 +1816,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     autopilot: () => late.autopilot?.switches(),
     track: (props) => void ctx.telemetry?.service.track('orchestrator_notice', { events: countBucket(props.events), needs_you: props.needs_you, delivery: props.delivery }),
   });
+  heardLate.current = orchestratorHeard;
   agents.supervisor.on('summary', (s) => (s.kind === 'orchestrator' ? orchestratorHeard.orchestratorChanged() : orchestratorHeard.observe(s)));
   agents.supervisor.on('archived', (s) => orchestratorHeard.archived(s));
   agents.supervisor.on('removed', (id) => orchestratorHeard.forget(id));

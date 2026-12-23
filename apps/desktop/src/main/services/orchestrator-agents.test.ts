@@ -31,6 +31,7 @@ function setup(opts: { live?: number; defaultMode?: AgentSpec['mode']; events?: 
   } as ConstructorParameters<typeof ArtifactAgentService>[0]);
   const sent: Array<{ id: string; msg: UserMessage }> = [];
   const track = vi.fn();
+  const handedOff: string[] = [];
   const svc = new OrchestratorAgentsService({
     agent: (id) => agents.find((a) => a.id === id),
     spec: (id) => specs[id] as AgentSpec | undefined,
@@ -41,9 +42,10 @@ function setup(opts: { live?: number; defaultMode?: AgentSpec['mode']; events?: 
       if (a && a.status === 'has-question') a.status = 'running';
     },
     events: () => opts.events ?? [],
+    handedOff: (id) => void handedOff.push(id),
     track,
   });
-  return { svc, spawned, sent, track };
+  return { svc, spawned, sent, track, handedOff };
 }
 
 const ORCH = { agentId: 'orch', projectId: 'p1' };
@@ -106,6 +108,17 @@ describe('OrchestratorAgentsService (ADR 0059)', () => {
     expect(out).toEqual({ agentId: 'design', title: 'Login design', delivered: 'woken' });
     expect(track).toHaveBeenCalledWith({ tool: 'agent_send', outcome: 'ok', target: 'artifact' });
     expect(await svc.send(ORCH, { agentId: 'builder', text: 'Also log it.' })).toMatchObject({ delivered: 'now' });
+  });
+
+  it('records what it started or wrote to as handed off, and nothing that was refused', async () => {
+    const { svc, handedOff } = setup();
+    await svc.startArtifactAgent(ORCH, { artifactId: 'art-1', text: 'Build it' });
+    await svc.send(ORCH, { agentId: 'builder', text: 'Also log it.' });
+    expect(handedOff).toEqual(['new', 'builder']);
+    const full = setup({ live: MAX_LIVE_ARTIFACT_CONVERSATIONS });
+    await err(() => full.svc.startArtifactAgent(ORCH, { artifactId: 'art-1', text: 'Build it' }));
+    await err(() => full.svc.send(ORCH, { agentId: 'nope', text: 'Hi' }));
+    expect(full.handedOff).toEqual([]);
   });
 
   it('refuses an unknown agent, itself, and a text that is empty or over the limit', async () => {

@@ -73,6 +73,8 @@ export interface AgentStarterDeps {
     check(ctx: ArtifactContext, boardId: string, cardId: string): Promise<void>;
     link(ctx: ArtifactContext, boardId: string, cardId: string, agentId: string): Promise<void>;
   };
+  /** The orchestrator started this agent: it hears every event of it (OrchestratorHandedOff). */
+  handedOff?(agentId: string): void;
   track?: <K extends TelemetryEventName>(name: K, props: TelemetryEventProps<K>) => void;
   log?: (message: string, detail?: unknown) => void;
 }
@@ -314,6 +316,7 @@ export class AgentStarterService implements AgentsBackend {
       startedBy: caller.id,
     });
     if (!agent) throw new AgentStartError('The agent could not be started.', 'refused');
+    if (spec.kind === 'orchestrator') this.d.handedOff?.(agent.id);
     let linkedCard: boolean | undefined;
     if (req.card && this.d.cards) {
       try {
