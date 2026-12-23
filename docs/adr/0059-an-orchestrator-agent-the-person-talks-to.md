@@ -131,3 +131,9 @@ Details the decision did not settle:
 [ADR 0063](0063-the-orchestrator-can-skip-its-approvals-when-the.md) amends Decision 8: a setting only the person can
 change (`orchestrator.bypassApprovals`, off by default) skips the countdowns and has oIDE allow the orchestrator's own
 prompts, except its questions and edits of protected paths.
+
+## Amendment 2026-12-23: a session that renews itself
+
+[ADR 0066](0066-renew-the-orchestrator-s-session-with-a-note.md): the one conversation is no longer one CLI session. When
+its context is large or its cache cold, oIDE goes on in a fresh session that starts from a note oIDE writes. The agent and
+the thread the person sees stay the same.

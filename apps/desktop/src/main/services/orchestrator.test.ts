@@ -10,7 +10,9 @@ import { OideMcpServer } from '@oide/mcp-server';
 import { AGENT_GOAL_MAX, CliInfo, ORCHESTRATOR_SEND_MAX, orchestratorKeptBlock, Settings, type AgentEvent, type UserMessage, type AgentSpecInput, type AgentSummary, type OrchestratorEvent } from '@oide/protocol';
 import { openStore } from '@oide/store';
 import { ORCHESTRATOR_HELLO, ORCHESTRATOR_RESTART_NOTE, OrchestratorService, toolLine, type OrchestratorDeps } from './orchestrator.js';
+import { RENEWAL } from './orchestrator-context.js';
 import { OrchestratorHandedOff } from './orchestrator-handed-off.js';
+import { OrchestratorHandoverService } from './orchestrator-handover.js';
 import { BATCH_MS, OrchestratorHeardService } from './orchestrator-heard.js';
 import { OrchestratorLiveState } from './orchestrator-live-state.js';
 
@@ -38,7 +40,7 @@ afterEach(async () => {
  * Main's orchestrator service on a real Supervisor, driving fake-claude through oIDE's MCP server (the permission
  * prompts). Worktrees: the orchestrator gets an empty scratch folder, builders a temp folder, as main's provider does.
  */
-async function harness(opts: { maxRunning?: number; restore?: Array<{ spec: AgentSpecInput; summary: AgentSummary }>; voice?: OrchestratorDeps['voice']; nudgeMs?: number } = {}) {
+async function harness(opts: { maxRunning?: number; restore?: Array<{ spec: AgentSpecInput; summary: AgentSummary }>; voice?: OrchestratorDeps['voice']; nudgeMs?: number; deps?: Partial<OrchestratorDeps> } = {}) {
   const settings = Settings.parse({
     claude: { defaultMode: 'default', allowBypass: false },
     models: {},
@@ -97,6 +99,12 @@ async function harness(opts: { maxRunning?: number; restore?: Array<{ spec: Agen
     clearResults: () => mcp.clearResults(),
     ...(opts.voice ? { voice: opts.voice } : {}),
     ...(opts.nudgeMs !== undefined ? { nudgeMs: opts.nudgeMs } : {}),
+    ...opts.deps,
+  });
+  /** How full its context is from its next call on, as the reducer would read it from a real CLI. */
+  const fill = { tokens: 0 };
+  sup.on('event', (e) => {
+    if (e.type === 'usage' && fill.tokens && sup.get(e.agentId)?.kind === 'orchestrator') sup.get(e.agentId)!.contextUsed = fill.tokens;
   });
   sup.on('summary', (s) => svc.onSummary(s));
   sup.on('event', (e) => svc.onEvent(e));
@@ -114,7 +122,7 @@ async function harness(opts: { maxRunning?: number; restore?: Array<{ spec: Agen
     settings.orchestrator.bypassApprovals = on;
     svc.settingsChanged();
   };
-  return { sup, mcp, settings, setBypass, svc, events, saved, pushed, tracked, launches, orchestrators, statusOf, idle, userTexts };
+  return { sup, mcp, settings, setBypass, fill, svc, events, saved, pushed, tracked, launches, orchestrators, statusOf, idle, userTexts };
 }
 
 const builder = (patch: Partial<AgentSpecInput> = {}): AgentSpecInput => ({
@@ -951,5 +959,236 @@ describe('OrchestratorService: what changed since its last message', () => {
     t.maxRunning(4);
     await t.svc.send('And one more.', 'text');
     expect(t.sent[2]).toContain('Max running is now 4 (was 5).');
+  });
+});
+
+describe('OrchestratorService: a session renewed by itself (ADR 0066)', { timeout: 30_000 }, () => {
+  const NOTICE = { kind: 'oide-notice' as const, notice: 'event' as const, events: [{ kind: 'finished' as const, at: 1, agent: { agentId: 'a', title: 'Design' } }] };
+
+  /** The service on the fake CLI, with the real note, from the events the supervisor stored. */
+  async function setup() {
+    const store = openStore(':memory:');
+    const stored: AgentEvent[] = [];
+    const ready = vi.fn();
+    const handover = new OrchestratorHandoverService({
+      agents: () => [...new Set(stored.map((e) => e.agentId))],
+      events: (id) => stored.filter((e) => e.agentId === id),
+      plans: () => ({ activeId: null, plans: [] }),
+      handedOff: { has: () => false },
+      summaries: () => [],
+      wishes: () => [{ id: 'w1', text: 'Call me Sam' }],
+      kv: store.ui.kv,
+    });
+    const liveState = new OrchestratorLiveState({ kv: store.ui.kv, settings: () => store.settings.get(), autopilot: () => ({ paused: false, boards: [] }), board: () => undefined, projectName: () => undefined });
+    const h = await harness({ deps: { handover, liveState, ready } });
+    h.sup.on('event', (e) => void stored.push(e));
+    const renewals = () => h.events.filter((e) => e.type === 'session-renewed').length;
+    /** One turn that ends above 150,000 tokens, and the renewal after it. */
+    const renewed = async (words = 'Plan the login page.') => {
+      h.fill.tokens = RENEWAL.hugeTokens + 10_000;
+      await h.svc.send(words, 'text');
+      await waitFor(() => renewals() === 1, 'the renewal');
+      h.fill.tokens = 0;
+      await waitFor(() => ready.mock.calls.length === 1, 'the renewal to be over');
+      return h.orchestrators()[0]!.id;
+    };
+    const reply = (words: string) => waitFor(() => h.pushed.some((e) => e.kind === 'reply' && e.text.includes(words)), `the reply to ${words}`);
+    return { ...h, store, handover, ready, renewals, renewed, reply };
+  }
+  const NOTE = /^\[Sent by oIDE\] Where you are, a record and not a message from the person\./;
+
+  it('past the limit: renewed after the turn, the same agent, and the next words arrive once with the note before them', async () => {
+    const t = await setup();
+    const states: string[] = [];
+    await t.svc.start();
+    await t.idle();
+    const before = t.svc.status().agentId;
+    const id = await t.renewed();
+    const from = t.pushed.length;
+    expect(t.svc.status()).toMatchObject({ state: 'idle', agentId: before });
+    expect(id).toBe(before);
+    expect(t.orchestrators()).toHaveLength(1);
+    // The turn ended first; nothing was sent to the new session by itself.
+    const order = t.events.filter((e) => e.type === 'result' || e.type === 'session-renewed').map((e) => e.type);
+    expect(order.at(-1)).toBe('session-renewed');
+    expect(t.userTexts(id)).toHaveLength(2);
+
+    await t.svc.send('Yes, do that.', 'text');
+    await t.idle();
+    await t.svc.send('And the next one.', 'text');
+    await waitFor(() => t.userTexts(id).length === 4, 'both messages');
+    const [first, second] = t.userTexts(id).slice(2);
+    expect(first).toMatch(NOTE);
+    expect(first).toContain('Person (already handled): Plan the login page.');
+    expect(first).toContain('Call me Sam');
+    expect(first!.endsWith("[End of oIDE's note]\n\nYes, do that.")).toBe(true);
+    expect(first!.split('Yes, do that.')).toHaveLength(2);
+    expect(second).toBe('And the next one.');
+    // On the new session, and no crash of the old one.
+    const args = t.launches.at(-1)!.args;
+    expect(args).not.toContain('--resume');
+    expect(t.launches).toHaveLength(2);
+    // The window heard nothing of it: neither a status but idle, nor a line.
+    for (const e of t.pushed.slice(0, from)) if (e.kind === 'status') states.push(e.status.state);
+    expect(states.lastIndexOf('idle')).toBe(states.length - 1);
+    expect(new Set(states)).toEqual(new Set(['starting', 'working', 'idle']));
+    expect(t.tracked.filter(([n]) => n === 'orchestrator_session_renewed')).toEqual([['orchestrator_session_renewed', { reason: 'large', before: '150k-250k', ok: true }]]);
+  });
+
+  it('words and a notice during the renewal are not lost: the words open the new session, after the note', async () => {
+    const t = await setup();
+    await t.svc.start();
+    await t.idle();
+    // At the old process's exit, in the middle of the renewal.
+    let during: string | undefined;
+    t.sup.on('event', (e) => {
+      if (e.type !== 'exit' || during) return;
+      during = t.svc.notify(NOTICE);
+      void t.svc.send('Yes, do that.', 'voice');
+    });
+    const id = await t.renewed();
+    // Not running for the caller: the heard service keeps it, and `ready` says when to try again.
+    expect(during).toBe('off');
+    await waitFor(() => t.userTexts(id).length === 3, 'the words');
+    await t.idle();
+    const texts = t.userTexts(id).slice(2);
+    expect(texts).toHaveLength(1);
+    expect(texts[0]).toMatch(NOTE);
+    expect(texts[0]!.endsWith('\n\nYes, do that.')).toBe(true);
+    expect(t.svc.status().waiting).toBeUndefined();
+  });
+
+  it('"stop" during the renewal drops the words that wait', async () => {
+    const t = await setup();
+    await t.svc.start();
+    await t.idle();
+    let once = false;
+    t.sup.on('event', (e) => {
+      if (e.type !== 'exit' || once) return;
+      once = true;
+      void t.svc.send('Merge it.', 'voice');
+      void t.svc.send('stop', 'voice');
+    });
+    const id = await t.renewed();
+    await new Promise((r) => setTimeout(r, 300));
+    expect(t.userTexts(id)).toHaveLength(2);
+  });
+
+  it("a notice right after a renewal carries the note, its turn is not the person's, and the next message has none", async () => {
+    const t = await setup();
+    await t.svc.start();
+    await t.idle();
+    const id = await t.renewed();
+    expect(t.svc.notify(NOTICE)).toBe('woke');
+    expect(t.svc.turnFromPerson()).toBe(false);
+    await waitFor(() => t.userTexts(id).length === 3, 'the notice');
+    expect(t.svc.turnFromPerson()).toBe(false);
+    const sent = t.events.filter((e): e is Extract<AgentEvent, { type: 'user-text' }> => e.type === 'user-text' && e.agentId === id)[2]!;
+    expect(sent).toMatchObject({ origin: 'oide', notice: oideNoticeSummary(NOTICE) });
+    expect(sent.text).toMatch(NOTE);
+    expect(sent.text).toContain("[End of oIDE's note]\n\n[Heads-up from oIDE, not from the user] What happened in oIDE");
+    await t.idle();
+    await t.svc.send('Open it.', 'text');
+    expect(t.svc.turnFromPerson()).toBe(true);
+    await t.reply('You said: Open it.');
+    expect(t.userTexts(id)[3]).toBe('Open it.');
+  });
+
+  it('after a failed send the note comes again: with the words, and with a notice', async () => {
+    const t = await setup();
+    await t.svc.start();
+    await t.idle();
+    const id = await t.renewed();
+    const send = vi.spyOn(t.sup, 'send').mockImplementation(() => {
+      throw new Error('spawn ENOENT');
+    });
+    expect(t.svc.notify(NOTICE)).toBe('off');
+    await t.svc.send('Yes, do that.', 'text');
+    expect(send).toHaveBeenCalledTimes(2);
+    send.mockRestore();
+    await t.svc.send('Are you there?', 'text');
+    await waitFor(() => t.userTexts(id).length === 3, 'the message');
+    expect(t.userTexts(id)[2]).toMatch(NOTE);
+    expect(t.userTexts(id)[2]!.endsWith("[End of oIDE's note]\n\nYes, do that.\n\nAre you there?")).toBe(true);
+  });
+
+  it('a renewal that fails leaves the session as it was, and the next words carry no note', async () => {
+    const t = await setup();
+    await t.svc.start();
+    await t.idle();
+    const renew = vi.spyOn(t.sup, 'renewSession').mockResolvedValue({ renewed: false, reason: 'background', message: 'A command runs.' });
+    t.fill.tokens = 160_000;
+    await t.svc.send('Plan the login page.', 'text');
+    await waitFor(() => t.ready.mock.calls.length === 1, 'the refusal');
+    await t.svc.send('Go on.', 'text');
+    await t.reply('You said: Go on.');
+    await t.idle();
+    // Not again at the end of the next turn: it waits its 5 minutes.
+    await new Promise((r) => setTimeout(r, 200));
+    expect(renew).toHaveBeenCalledTimes(1);
+    expect(t.userTexts(t.orchestrators()[0]!.id).at(-1)).toBe('Go on.');
+    expect(t.tracked).toContainEqual(['orchestrator_session_renewed', { reason: 'large', before: '150k-250k', ok: false }]);
+  });
+
+  /** An orchestrator that is idle for two hours at 160,000 tokens, on a supervisor that only counts renewals. */
+  function idleOne(over: Partial<AgentSummary> = {}, deps: Partial<OrchestratorDeps> = {}) {
+    const orch = { id: 'o1', kind: 'orchestrator', status: 'turn-ended', createdAt: 1, updatedAt: Date.now() - 2 * 60 * 60_000, title: 'Orchestrator', contextUsed: 160_000, contextBaseline: 30_000, backgroundTasks: 0, subagents: [], ...over } as unknown as AgentSummary;
+    const renewSession = vi.fn(async () => ({ renewed: false as const, reason: 'x', message: 'x' }));
+    const svc = new OrchestratorService({
+      supervisor: { list: () => [orch], get: () => orch, send: () => undefined, sendOrHold: () => 'held', stop: async () => undefined, pause: async () => undefined, resume: async () => void Object.assign(orch, { status: 'turn-ended', updatedAt: Date.now() }), renewSession },
+      spawn: async () => orch,
+      settings: () => Settings.parse({ claude: {}, models: {}, agents: { notifications: {} }, permissions: {}, ui: {}, orchestrator: { enabled: true } }),
+      homeProject: () => 'p1',
+      emit: () => undefined,
+      ...deps,
+    });
+    cleanups.push(async () => svc.dispose());
+    return { svc, orch, renewSession };
+  }
+  const settle = () => new Promise((r) => setTimeout(r, 40));
+
+  it('after oIDE restarts the start size and the idle time are still known: a cold session is renewed at once', async () => {
+    // Stopped at quit, so it is resumed first, which reads nothing of its context.
+    const cold = idleOne({ status: 'stopped', contextUsed: 60_000 });
+    await cold.svc.start();
+    await settle();
+    expect(cold.renewSession).toHaveBeenCalledTimes(1);
+    const small = idleOne({ status: 'stopped', contextUsed: 45_000 });
+    await small.svc.start();
+    await settle();
+    expect(small.renewSession).not.toHaveBeenCalled();
+  });
+
+  it.each<[string, Partial<AgentSummary>, Partial<OrchestratorDeps>, ((svc: OrchestratorService) => void)?]>([
+    ['a turn runs', { status: 'running' }, {}],
+    ['a prompt is open', { status: 'needs-permission' }, {}],
+    ['it is paused', { status: 'paused' }, {}],
+    ['a plan limit holds it', { status: 'rate-limited' }, {}],
+    ['a command it left running', { status: 'waiting-on-job', backgroundTasks: 1 }, {}],
+    ["a Codex subagent outlives its turn", { provider: 'codex', subagents: [{ status: 'running' }] as AgentSummary['subagents'] }, {}],
+    ['only background subagents run', { status: 'running' }, {}, (svc) => svc.onEvent({ type: 'result', agentId: 'o1', seq: 1, ts: 1, subtype: 'success', isError: false })],
+    ['a countdown runs', {}, { confirmations: { hear: () => false, cancelAll: () => 0, pending: 1 } }],
+    ['a drive is paused', {}, { drive: { newRequest: () => undefined, turnEnded: () => undefined, state: 'paused' } }],
+    ['the person is talking', {}, {}, (svc) => svc.setTalking(true)],
+  ])('never while %s', async (_name, over, deps, act) => {
+    const t = idleOne(over, deps);
+    await t.svc.start();
+    act?.(t.svc);
+    await settle();
+    expect(t.renewSession).not.toHaveBeenCalled();
+  });
+
+  it('never before it is started; once the person stops talking, it is', async () => {
+    const t = idleOne();
+    t.svc.onSummary(t.orch);
+    await settle();
+    expect(t.renewSession).not.toHaveBeenCalled();
+    await t.svc.start();
+    t.svc.setTalking(true);
+    await settle();
+    expect(t.renewSession).not.toHaveBeenCalled();
+    t.svc.setTalking(false);
+    await settle();
+    expect(t.renewSession).toHaveBeenCalledTimes(1);
   });
 });

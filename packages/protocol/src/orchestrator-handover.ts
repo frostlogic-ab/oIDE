@@ -1,4 +1,4 @@
-import type { AgentStatus } from './agent.js';
+import { HEARD_NOTICE_LIMITS, type AgentStatus } from './agent.js';
 import { ORCHESTRATOR_CHANGES_END, ORCHESTRATOR_HANDOVER_START } from './orchestrator.js';
 import { ORCHESTRATOR_PLAN_TOOLS, type OrchestratorPlan } from './orchestrator-plans.js';
 import { ORCHESTRATOR_THREAD_TOOLS } from './orchestrator-thread.js';
@@ -15,8 +15,8 @@ import { WISH_KEEP_TOOL, WISH_LIMITS, type OrchestratorWish } from './orchestrat
  */
 
 export const HANDOVER_LIMITS = {
-  /** The whole note, its start and end included. */
-  text: 6_000,
+  /** The whole note, its start and end included: what an event notice can carry. */
+  text: HEARD_NOTICE_LIMITS.handover,
   /** The last reply, which may hold the question the person is about to answer. A longer one keeps its end. */
   reply: 1_500,
   /** The person's last messages that are in the note, with all that followed them, as long as `text` allows. */

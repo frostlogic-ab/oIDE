@@ -182,7 +182,7 @@ export interface Services {
   /** The orchestrator (ADR 0059): one long-lived agent the person talks to; no Max running slot. */
   orchestrator: OrchestratorService;
   orchestratorPlans: OrchestratorPlansService;
-  /** Writes the note a fresh orchestrator session starts from; nothing sends it yet. */
+  /** Writes the note a renewed orchestrator session starts from, and keeps which session still has to get it. */
   orchestratorHandover: OrchestratorHandoverService;
   /** Voice approvals: the countdowns in front of the orchestrator's risky steps (the pill's Cancel and Now). */
   confirmations: ConfirmationService;
@@ -935,6 +935,8 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     handedOff: orchestratorHandedOff,
     summaries: () => late.agents?.supervisor.list() ?? [],
     wishes: () => orchestratorWishes.list(),
+    kv: store.ui.kv,
+    log: (m, d) => ctx.log.warn('[orchestrator]', m, d ?? ''),
   });
   const mcp = new OideMcpServer({
     appDataDir: ctx.userDataDir,
@@ -1756,6 +1758,9 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     }),
     // The routine events it was not woken for go there too (made below).
     keptEvents: () => heardLate.current?.kept(),
+    // Its session is renewed when its context is large or cold: the note goes first, and held notices go out after it.
+    handover: orchestratorHandover,
+    ready: () => heardLate.current?.orchestratorChanged(),
     // Whether a cloud realtime voice key is stored (Settings › Orchestrator); never the key.
     realtimeKeys: () => ({ 'openai-realtime': secrets.has(secretKeys.realtimeVoice('openai-realtime')), 'gemini-live': secrets.has(secretKeys.realtimeVoice('gemini-live')) }),
     drive,
@@ -1770,6 +1775,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     if (e.type === 'permission-resolved') promptApprovals.resolved(e.requestId);
   });
   // Voice in (ADR 0060): the microphone stream becomes text on this computer; only the text reaches the orchestrator.
+  const talkingIn = new Set<string>();
   const voice = createVoiceIn({
     userDataDir: ctx.userDataDir,
     settings: () => settings.get().orchestrator,
@@ -1781,6 +1787,12 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     emit: (e) => {
       ctx.emit('voice.event', e);
       if (e.kind === 'model') voiceSetupLate.current?.modelChanged();
+      if (e.kind !== 'state' || !e.sessionId) return;
+      // A held key, a tapped request or what follows the wake word; waiting for the wake word (`spotting`) is not talking.
+      if (e.state === 'listening' || e.state === 'transcribing') talkingIn.add(e.sessionId);
+      else talkingIn.delete(e.sessionId);
+      orchestrator.setTalking(talkingIn.size > 0);
+      heardLate.current?.setTalking(talkingIn.size > 0);
     },
     track: (name, props) => void ctx.telemetry?.service.track(name, props as never),
     trackDownload: (props) => void ctx.telemetry?.service.track('voice_model_download', props),

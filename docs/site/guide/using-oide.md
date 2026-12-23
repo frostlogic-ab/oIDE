@@ -56,6 +56,11 @@ During a pause nothing pops up and the orchestrator says nothing aloud; its repl
 turns amber and crossed out while paused; click it and choose **Resume notifications** to end the pause early. The
 command bar has the same: **Pause notifications for 1 hour**.
 
+## The orchestrator
+
+The orchestrator (the agent you talk to, which runs oIDE for you) has one thread: it goes on for weeks, and you never need
+to start a new chat. oIDE keeps its memory small by itself, and it can look up what you said before.
+
 ## Schedules
 
 Some work comes back on its own: bump the dependencies every Monday, run a lint every night. In

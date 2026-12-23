@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { AgentProvider } from '../../agent.js';
-import { OrchestratorAgentTool, OrchestratorConfirmationResult, OrchestratorConfirmFor, OrchestratorPresentation, OrchestratorRealtimeProvider, OrchestratorSource, OrchestratorVoiceMode } from '../../orchestrator.js';
+import { OrchestratorAgentTool, OrchestratorConfirmationResult, OrchestratorConfirmFor, OrchestratorPresentation, OrchestratorRealtimeProvider, OrchestratorRenewalReason, OrchestratorSource, OrchestratorVoiceMode } from '../../orchestrator.js';
 import { CardsApproveTracked } from '../../orchestrator-approvals.js';
 import { ContextBucket, CountBucket } from '../buckets.js';
 import { def } from '../define.js';
@@ -35,6 +35,12 @@ export const ORCHESTRATOR_EVENTS = {
     question:
       'How many of the turns oIDE’s notices wake end with nothing to say (quiet) and how many tell the person something (told), how many oIDE tool calls do they take, and how full is the context they read again? One per finished turn a notice woke. Never the notice, the reply or the tools’ input.',
     props: z.object({ ended: z.enum(['quiet', 'told']), tools: CountBucket, context: ContextBucket.optional() }),
+  }),
+  orchestrator_session_renewed: def({
+    from: 'main',
+    question:
+      'Does oIDE keep the orchestrator’s context small by itself: how often does it give it a fresh session, because its context was large or its cache cold, how full was the context before, and how often is the renewal refused or does it fail? One per attempt. Never the handover note or an id.',
+    props: z.object({ reason: OrchestratorRenewalReason, before: ContextBucket, ok: z.boolean() }),
   }),
   orchestrator_invoke: def({
     from: 'main',

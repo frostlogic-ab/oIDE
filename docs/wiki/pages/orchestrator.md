@@ -42,6 +42,8 @@ no slot, launch, attention): [agent-supervisor](agent-supervisor.md#the-orchestr
   the agent's goal. Waiting requests that together pass `AGENT_GOAL_MAX` (100,000) go out in more than one turn. Only the
   panel's waiting line of a longer one is cut, and ends in "…". A turn that ended while only background subagents run counts as
   idle, and a turn that runs long while words wait gets one nudge: [A dispatcher, not a worker](#a-dispatcher-not-a-worker).
+- **Its session is renewed by itself** when its context is large or its cache cold, between two turns; the agent and the
+  thread stay: [Renewing the session](#renewing-the-session-mainservicesorchestrator-contextts).
 - **`stop()`** ends its CLI; the session stays resumable and the next `start()` resumes it.
 - **When its CLI exits** on its own (not stopped or paused, not a rate limit: hard rule 6), it is resumed after 2 s,
   and its next message starts with `ORCHESTRATOR_RESTART_NOTE` (then [what changed](#what-changed-since-its-last-message-mainservicesorchestrator-live-statets)). At most `RESTART_LIMIT` (3) times in 10 minutes; then
@@ -269,8 +271,8 @@ example, says nothing about whether Autopilot is on now.
 
 ## What changed since its last message (`main/services/orchestrator-live-state.ts`)
 
-The person switches Autopilot, pauses it or changes a limit in the window, and the orchestrator's conversation is
-resumed for days, so an old "Autopilot is off" could stay in it. `OrchestratorLiveState` (wired in `services/core.ts`)
+The person switches Autopilot, pauses it or changes a limit in the window, and one orchestrator session can span many
+hours and restarts of oIDE (until it is [renewed](#renewing-the-session-mainservicesorchestrator-contextts)), so an old "Autopilot is off" could stay in it. `OrchestratorLiveState` (wired in `services/core.ts`)
 keeps what it was last told and compares it with the state now. When they differ, `OrchestratorService.flush` puts one
 block before the person's next words, in the same message:
 
@@ -308,7 +310,8 @@ Tests: `orchestrator-live-state.test.ts` (each change, off and on again, the cut
 
 ## What fills its context (`tools/orchestrator-context/report.mjs`)
 
-The orchestrator is one conversation resumed for days, and each model call reads all of it again. A dev script reports
+The orchestrator is one long conversation, and each model call reads all of its session again (which is why oIDE
+[renews the session](#renewing-the-session-mainservicesorchestrator-contextts)). A dev script reports
 what is in it, so a change that should make it smaller can show a before and an after:
 
 ```
@@ -1183,9 +1186,11 @@ Tests: `apps/desktop/src/main/services/orchestrator-wishes.test.ts`, `packages/m
 ## The handover note
 
 What a fresh session has to know so that "yes, do that" still works. oIDE writes the note itself from what it has in
-structured form: no model call, and the same on every CLI. **Nothing sends it yet**: renewing the session when its
-context is large or cold comes later. `orchestratorHandover(input)` (`packages/protocol/src/orchestrator-handover.ts`)
+structured form: no model call, and the same on every CLI. It goes first in the first message of a
+[renewed session](#renewing-the-session-mainservicesorchestrator-contextts). `orchestratorHandover(input)` (`packages/protocol/src/orchestrator-handover.ts`)
 is a pure function; `OrchestratorHandoverService.note()` (`main/services/orchestrator-handover.ts`) gathers its input.
+`renewed(agentId)` marks the note as due (in `ui_state`, `orchestrator-handover`, so also after oIDE restarts), and
+`pending(agentId)` gives it with a `sent()` that ends that.
 
 In this order, a part with nothing in it left out:
 
@@ -1212,6 +1217,40 @@ In this order, a part with nothing in it left out:
 
 Tests: `packages/protocol/src/orchestrator-handover.test.ts`, `apps/desktop/src/main/services/orchestrator-handover.test.ts`,
 `components/orchestrator/transcript.test.ts` (hidden in the panel).
+
+## Renewing the session (`main/services/orchestrator-context.ts`)
+
+The person has one thread and never needs a new chat. Behind it oIDE replaces the CLI session by a fresh one, between two
+turns, before its context gets expensive. Decision, also against `/compact` and one session per topic:
+[ADR 0066](../../adr/0066-renew-the-orchestrator-s-session-with-a-note.md). `decideRenewal(facts, history, now)` is the pure
+policy, `RENEWAL` holds every number, and `OrchestratorContext` asks it on every change and at least once a minute (a
+timer stands still while the computer sleeps).
+
+| Why | When |
+| --- | --- |
+| `large` | `contextUsed` above 100,000 tokens, and 2 minutes since the person last spoke or got a reply to what they said |
+| `large` | above 150,000: when the turn ends |
+| `cold` | 60 minutes since its CLI last worked: its cache is probably gone, and the next call would write all of it again |
+
+- **It must have grown by 20,000 tokens** since the session's first call (`AgentSummary.contextBaseline`, stored with the
+  agent, so known after a restart). A large base comes back in every new session, so it alone never causes a renewal.
+- **Never while** a turn runs, words wait, a prompt or countdown is open, a drive is under way or paused, a background
+  subagent or command runs, or the person is talking (`setTalking`: a voice session that listens or transcribes, not one
+  that waits for the wake word). Nor when it is off, paused, in error or held by a plan limit.
+- **Never twice within 10 minutes**, except above 150,000. One that is refused or fails is tried again after 5 minutes, at
+  most 3 times an hour; each is logged.
+- **How.** `supervisor.renewSession` ([agent-supervisor](agent-supervisor.md#a-new-session-behind-the-same-agent)). Meanwhile
+  the person's words wait in the service and `notify` answers `off`, so the heard service keeps its events; both go out
+  when it is over (`ready`). "Stop" drops the words that wait. On `session-renewed` the handover note is due,
+  `OrchestratorLiveState` starts anew, and the kept tool answers are dropped.
+- **The next message starts with [the note](#the-handover-note)**, before what changed and the kept events, once: the
+  person's words as text, or an event notice in its `handover` field (`HeardEventsNotice`), so that its turn still counts
+  as started by a notice and approves nothing. After a failed send the note comes again. It replaces the restart note.
+- **The person sees nothing**: the state stays `idle`, the panel shows one thread, the voice says nothing.
+- **Telemetry**: `orchestrator_session_renewed` (why, how full it was as a bucket, whether it worked).
+
+Tests: `orchestrator-context.test.ts` (the policy as a table, with a fake clock), "a session renewed by itself" in
+`orchestrator.test.ts` (fake CLI), `orchestrator-handover.test.ts` (due until sent), `transcript.test.ts` (one thread).
 
 ## The top bar button
 
@@ -1371,6 +1410,6 @@ typing when off starts it, action lines link, Stop and Esc twice), `components/o
 ### Telemetry
 
 `orchestrator_started`, `orchestrator_turn`, `orchestrator_notice_turn` (quiet or told), both with a bucket of how full
-its context is, `orchestrator_invoke` (the registered command name only), `orchestrator_wish`,
+its context is, `orchestrator_session_renewed`, `orchestrator_invoke` (the registered command name only), `orchestrator_wish`,
 `orchestrator_confirmation` and `orchestrator_notice` (events per notice, whether Needs you was in it, how it was delivered); see [telemetry](telemetry.md#orchestrator-eventsorchestratorts). Never transcript text,
 replies, command input or the key.

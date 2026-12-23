@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { UserMessage, type CheckFailureMessage, type HeardAutopilot, type MessageAttachment } from '@oide/protocol';
+import { HeardEventsNotice, orchestratorHandover, UserMessage, type CheckFailureMessage, type HeardAutopilot, type MessageAttachment } from '@oide/protocol';
 import { agyOideTool } from './acp/launch.js';
 import { buildLaunch } from './args.js';
 import { CHECK_FAILURE_HEADER, CI_FAILURE_HEADER, MERGE_CONFLICTS_HEADER, checkFailureText, ciFailureText, contentBlocks, describeFiles, isOideMessage, mergeConflictsText, messageText, oideNoticeSummary, oideNoticeText, toStreamJson } from './messages.js';
@@ -367,6 +367,13 @@ describe("oideNoticeText: the orchestrator's event notice", () => {
     expect(text).toContain('one short sentence');
     expect(text).toContain('NOTHING_TO_SAY');
     expect(oideNoticeSummary(msg)).toBe('oIDE told the orchestrator what happened: 3 events');
+  });
+
+  it('the first message of a renewed session: the handover note first, then the notice as ever', () => {
+    const handover = orchestratorHandover({ lines: [], work: [], wishes: [{ id: 'w1', text: 'Call me Sam' }] });
+    const withNote = HeardEventsNotice.parse({ ...msg, handover });
+    expect(oideNoticeText(withNote)).toBe(`${handover}\n\n${oideNoticeText(msg)}`);
+    expect(oideNoticeSummary(withNote)).toBe(oideNoticeSummary(msg));
   });
 
   describe('how Autopilot stood', () => {
