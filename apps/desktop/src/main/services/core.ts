@@ -1075,7 +1075,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     }
   }
 
-  const cli = new CliService({ settings, emit: ctx.emit, override: platform.cliPathOverride });
+  const cli = new CliService({ settings, kv: store.ui.kv, emit: ctx.emit, override: platform.cliPathOverride });
   const agy = new AgyCliService({ settings, emit: ctx.emit, override: platform.agyPathOverride, ...(opts.detectAgy ? { detect: opts.detectAgy } : {}) });
   const codex = new CodexCliService({ settings, emit: ctx.emit, override: platform.codexPathOverride, ...(opts.detectCodex ? { detect: opts.detectCodex } : {}) });
   const picked = new Set<string>();

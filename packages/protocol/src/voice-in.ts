@@ -134,10 +134,23 @@ export const VoiceModelStatus = z.object({
 });
 export type VoiceModelStatus = z.infer<typeof VoiceModelStatus>;
 
+/**
+ * Whether the push-to-talk shortcut works while another app has focus (a global shortcut). `taken`: another app holds
+ * it. `unusable`: it cannot be a global shortcut (no modifier, or a key the system does not take).
+ */
+export const VoiceShortcutState = z.enum(['working', 'taken', 'unusable']);
+export type VoiceShortcutState = z.infer<typeof VoiceShortcutState>;
+
+/** The last result for one shortcut (`orchestrator.pushToTalk`); a window ignores it once the setting is another one. */
+export const VoiceShortcutStatus = z.object({ combo: z.string().min(1).max(40), state: VoiceShortcutState });
+export type VoiceShortcutStatus = z.infer<typeof VoiceShortcutStatus>;
+
 export const VoiceStatus = z.object({
   /** False in web mode and where the speech engine cannot load on this computer. */
   available: z.boolean(),
   model: VoiceModelStatus,
+  /** Unset: not tried yet, or the orchestrator is off. */
+  shortcut: VoiceShortcutStatus.optional(),
 });
 export type VoiceStatus = z.infer<typeof VoiceStatus>;
 
@@ -171,6 +184,10 @@ export const VoiceEvent = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('closed'), sessionId: SessionId, reason: z.enum(['ended', 'replaced']) }),
   /** The push-to-talk shortcut was pressed while no oIDE window had focus (a global shortcut gives no key-up: a tap). */
   z.object({ kind: z.literal('toggle') }),
+  /** Whether the push-to-talk shortcut works from other apps changed (`VoiceStatus.shortcut`), for every window. */
+  z.object({ kind: z.literal('shortcut'), status: VoiceShortcutStatus.optional() }),
+  /** Another app holds the push-to-talk shortcut: sent to one window, once per shortcut, which warns the person. */
+  z.object({ kind: z.literal('shortcut-taken'), combo: VoiceShortcutStatus.shape.combo }),
   /**
    * The push-to-talk shortcut went down, or up, or Esc was pressed, while an iframe of this window (a design preview,
    * an extension panel) had the keyboard focus: the window itself never sees those keys, so main tells it.

@@ -899,6 +899,24 @@ export type ProjectChecks = z.infer<typeof ProjectChecks>;
 export const CliModel = z.object({ id: z.string().min(1).max(200), label: z.string().max(200) });
 export type CliModel = z.infer<typeof CliModel>;
 
+/** The model families Presets and Spawn refer to; each is also an alias the Claude Code CLI takes. */
+export const MODEL_FAMILIES = ['haiku', 'sonnet', 'opus', 'fable'] as const;
+export type ModelFamily = (typeof MODEL_FAMILIES)[number];
+
+/** Which model the Claude Code CLI ran for a bare family alias (`--model opus`), as an agent's `init` reported it. */
+export const LatestModel = z.object({
+  /** The exact id, as reported (`claude-opus-5-6`). */
+  id: z.string().min(1).max(200),
+  /** The CLI version that ran it. */
+  cliVersion: z.string().max(100).optional(),
+  /** When this id and CLI version were first reported (ms). */
+  at: z.number(),
+});
+export type LatestModel = z.infer<typeof LatestModel>;
+/** Model family (`MODEL_FAMILIES`) → what the CLI last ran for its alias. */
+export const LatestModels = z.partialRecord(z.enum(MODEL_FAMILIES), LatestModel);
+export type LatestModels = z.infer<typeof LatestModels>;
+
 export const CliInfo = z.object({
   /** Which agent CLI this describes. Unset = Claude Code. */
   provider: AgentProvider.optional(),
@@ -920,6 +938,8 @@ export const CliInfo = z.object({
     .array(z.object({ usedPercent: z.number().min(0).max(1000), windowMinutes: z.number().int().min(0).optional(), resetsAt: z.number().optional() }))
     .max(4)
     .optional(),
+  /** Claude Code: the model each family alias really ran, learned from agents on Latest. A family no agent ran yet is absent. */
+  latestModels: LatestModels.optional(),
 });
 export type CliInfo = z.infer<typeof CliInfo>;
 
@@ -971,12 +991,10 @@ export function baseModelId(model: string): string {
 }
 
 /**
- * Model families Presets and Spawn refer to, and the versions oIDE knows for each (newest first).
+ * The versions oIDE knows for each model family (newest first).
  * Settings > Models > Model versions pins a family to one of these; "latest" passes the family alias
  * to the CLI so it follows new releases, even ones missing here.
  */
-export const MODEL_FAMILIES = ['haiku', 'sonnet', 'opus', 'fable'] as const;
-export type ModelFamily = (typeof MODEL_FAMILIES)[number];
 export const KNOWN_MODEL_VERSIONS: Record<ModelFamily, Array<{ version: string; id: string }>> = {
   haiku: [{ version: '5.5', id: 'claude-haiku-5-5' }],
   sonnet: [
@@ -991,6 +1009,22 @@ export const KNOWN_MODEL_VERSIONS: Record<ModelFamily, Array<{ version: string; 
   ],
   fable: [{ version: '5.2', id: 'claude-fable-5-2' }],
 };
+
+/** The family when `model` is a bare alias (`opus`): the CLI picks the version. Undefined for an exact id. */
+export function bareModelFamily(model: string): ModelFamily | undefined {
+  return MODEL_FAMILIES.find((f) => f === model.trim().toLowerCase());
+}
+
+/**
+ * How the model the CLI ran for a family's alias compares with the versions this oIDE release knows: `behind` when
+ * it is a known version but not the newest one, `current` when it is the newest or one oIDE does not know (a newer
+ * CLI knows more models than oIDE does), `unknown` when no agent reported one yet.
+ */
+export function latestModelState(family: ModelFamily, entry: Pick<LatestModel, 'id'> | undefined): 'unknown' | 'current' | 'behind' {
+  if (!entry) return 'unknown';
+  const id = baseModelId(entry.id);
+  return KNOWN_MODEL_VERSIONS[family].findIndex((v) => v.id === id) > 0 ? 'behind' : 'current';
+}
 
 /**
  * Turn a slot model ("opus", or an exact id) into what goes to `--model`: the family alias when the

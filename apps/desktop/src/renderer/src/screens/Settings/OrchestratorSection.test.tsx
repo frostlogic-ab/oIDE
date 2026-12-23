@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { KOKORO_MODEL, STT_MODELS, Settings, formatModelSize, type OideBridge, type OrchestratorStatus, type UiSettingsSection, type VoiceSetupStatus } from '@oide/protocol';
+import { useShortcutStatus } from '../../lib/voice/shortcutStatus';
 import { useVoiceSetup } from '../../lib/voice/voiceSetup';
 import { installFallbackBridge } from '../../lib/bridge';
 import { useOrchestrator } from '../../stores/orchestrator';
@@ -100,6 +101,7 @@ beforeEach(() => {
   keys = { 'openai-realtime': false, 'gemini-live': false };
   have = { stt: new Set(), tts: false };
   useVoiceSetup.setState({ status: null });
+  useShortcutStatus.setState({ status: null });
   useOrchestrator.setState({ status: null });
   seed();
 });
@@ -198,6 +200,33 @@ describe('Settings › Orchestrator', () => {
     fireEvent.keyDown(screen.getByTestId('record-push-to-talk'), { key: 'Escape' });
     expect(screen.queryByTestId('record-push-to-talk')).toBeNull();
     expect(patches()).toHaveLength(1);
+  });
+
+  it('push to talk says when the shortcut is taken or cannot be used from other apps, until that is fixed', async () => {
+    seed({ enabled: true });
+    await open();
+    const set = (combo: string, state: 'working' | 'taken' | 'unusable') => act(() => useShortcutStatus.setState({ status: { combo, state } }));
+    const line = () => screen.queryByText(/so push to talk works only inside oIDE/)?.textContent;
+    const others = () => screen.queryByText(/From another app, each press starts or stops listening\./);
+    expect(line()).toBeUndefined();
+    expect(others()).not.toBeNull();
+
+    set('Ctrl+Space', 'taken');
+    expect(line()).toMatch(/^Ctrl Space is used by another app, so push to talk works only inside oIDE\. Choose another shortcut/);
+    expect(others()).toBeNull();
+    set('Ctrl+Space', 'working');
+    expect(line()).toBeUndefined();
+    expect(others()).not.toBeNull();
+
+    // Saving another one: the old result says nothing about it, main's answer does.
+    set('Ctrl+Space', 'taken');
+    fireEvent.click(screen.getByRole('button', { name: 'Change shortcut for Push to talk' }));
+    fireEvent.keyDown(screen.getByTestId('record-push-to-talk'), { key: 'F5' });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(patches().at(-1)).toEqual({ pushToTalk: 'F5' }));
+    await waitFor(() => expect(line()).toBeUndefined());
+    set('F5', 'unusable');
+    expect(line()).toMatch(/^F5 can’t be used from other apps, so push to talk works only inside oIDE\. To talk from other apps, choose Ctrl or Alt with/);
   });
 
   it('lists the microphones and saves the one picked; System default clears it', async () => {

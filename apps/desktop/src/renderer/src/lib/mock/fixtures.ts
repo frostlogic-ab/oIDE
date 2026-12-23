@@ -290,7 +290,18 @@ export const artifacts: ArtifactMeta[] = [
   { id: 'art-lifecycle', slug: 'session-lifecycle', title: 'Session lifecycle', kind: 'whiteboard', projectId: 'oide', location: 'app-data', version: 2, entry: 'board.excalidraw', createdAt: ago(900), updatedAt: ago(200) },
 ].map((a) => ArtifactMeta.parse(a));
 
-export const cli: CliInfo = CliInfo.parse({ found: true, path: '/usr/local/bin/claude', version: '2.1.325', inTestedRange: true, signedIn: 'yes' });
+export const cli: CliInfo = CliInfo.parse({
+  found: true,
+  path: '/usr/local/bin/claude',
+  version: '2.1.325',
+  inTestedRange: true,
+  signedIn: 'yes',
+  // Settings › Models: Sonnet behind (this CLI ran 5.5), Haiku current, Opus and Fable not reported yet.
+  latestModels: {
+    sonnet: { id: 'claude-sonnet-5-5', cliVersion: '2.1.325', at: ago(60) },
+    haiku: { id: 'claude-haiku-5-5', cliVersion: '2.1.325', at: ago(90) },
+  },
+});
 
 export const usage = {
   sessions: 6,

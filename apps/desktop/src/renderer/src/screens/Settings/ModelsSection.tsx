@@ -2,16 +2,21 @@ import { useState } from 'react';
 import {
   KNOWN_MODEL_VERSIONS,
   MODEL_FAMILIES,
+  baseModelId,
+  latestModelState,
   resolveModel,
+  type CliInfo,
   type CustomModel,
   type Effort,
   type FocusPreset,
+  type ModelFamily,
   type ModelSlot,
   type ModelStrategy,
   type Settings,
 } from '@oide/protocol';
 import { Button, Dialog, SegmentedControl, Tabs, cn } from '@oide/ui';
 import { ipcErrorMessage, oide } from '../../lib/bridge';
+import { useCli } from '../../stores/cli';
 import { toast } from '../../stores/ui';
 import { CustomModelForm, PROVIDER_LABEL } from './CustomModelForm';
 import { H1, Pills, Rd, Row, Sec, inp, outlineBtn, savePatch } from './ui';
@@ -85,6 +90,7 @@ export function ModelsSection({ settings, builtIns, embedded = false }: { settin
   const [editId, setEditId] = useState(settings.models.defaultPresetId !== 'custom' && presets.some((p) => p.id === settings.models.defaultPresetId) ? settings.models.defaultPresetId : (presets[0]?.id ?? 'balanced'));
   const preset = presets.find((p) => p.id === editId) ?? presets[0];
   const customs = settings.models.custom;
+  const cli = useCli((s) => s.info);
 
   const modelName = (m: string) => {
     if (m.startsWith(CUSTOM_PREFIX)) return customs.find((c) => c.id === m.slice(CUSTOM_PREFIX.length))?.name ?? m;
@@ -234,9 +240,9 @@ export function ModelsSection({ settings, builtIns, embedded = false }: { settin
       {MODEL_FAMILIES.map((fam) => {
         const v = settings.models.versions[fam] ?? 'latest';
         const list = KNOWN_MODEL_VERSIONS[fam];
-        const resolved = v === 'latest' ? `${list[0]!.id} (latest)` : resolveModel(fam, settings.models.versions);
+        const desc = v === 'latest' ? <LatestDesc family={fam} cli={cli} /> : <span className="font-mono text-[11.5px]">uses {resolveModel(fam, settings.models.versions)}</span>;
         return (
-          <Row key={fam} title={FAMILY_LABEL[fam]} desc={<span className="font-mono text-[11.5px]">uses {resolved}</span>}>
+          <Row key={fam} title={FAMILY_LABEL[fam]} desc={desc}>
             {({ titleId }) => (
               <select
                 aria-label={`${FAMILY_LABEL[fam]} version`}
@@ -258,6 +264,30 @@ export function ModelsSection({ settings, builtIns, embedded = false }: { settin
       })}
 
       <YourModels customs={customs} presets={presets} />
+    </>
+  );
+}
+
+/**
+ * What a family on Latest runs: the model the CLI last reported for its alias, never one read off oIDE's own list. When
+ * that is not the newest version oIDE knows, the CLI is behind; said only while that same CLI version is installed.
+ */
+function LatestDesc({ family, cli }: { family: ModelFamily; cli: CliInfo | null }) {
+  const ran = cli?.latestModels?.[family];
+  if (!ran) return <>The CLI picks the newest model it knows. oIDE shows which one after the first agent runs on it.</>;
+  const list = KNOWN_MODEL_VERSIONS[family];
+  const behind = latestModelState(family, ran) === 'behind' && ran.cliVersion !== undefined && ran.cliVersion === cli?.version;
+  const ranVersion = list.find((x) => x.id === baseModelId(ran.id))?.version;
+  return (
+    <>
+      <span className="font-mono text-[11.5px]">
+        uses {ran.id} (latest, reported by {ran.cliVersion ? `CLI ${ran.cliVersion}` : 'the CLI'})
+      </span>
+      {behind && (
+        <span className="block mt-[3px] text-warn">
+          Claude Code CLI {ran.cliVersion} ran {FAMILY_LABEL[family]} {ranVersion} for Latest. {FAMILY_LABEL[family]} {list[0]!.version} is available: update the CLI.
+        </span>
+      )}
     </>
   );
 }

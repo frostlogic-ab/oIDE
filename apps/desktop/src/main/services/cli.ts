@@ -1,24 +1,31 @@
 import { detectAntigravity, detectCli, detectCodex } from '@oide/agent-core';
-import { CliInfo, type AgentProvider } from '@oide/protocol';
-import type { SettingsService } from '@oide/store';
+import { CliInfo, LatestModels, type AgentProvider, type ModelFamily } from '@oide/protocol';
+import type { KvRepo, SettingsService } from '@oide/store';
 import type { Emit } from '../ipc/emit.js';
+
+/** `ui_state` key: the model each family alias ran (`CliInfo.latestModels`), so Settings can name it after a restart. */
+export const LATEST_MODELS_KEY = 'cli:latest-models';
 
 /**
  * Finds and checks the user's `claude` binary (`--version` / `--help` only; no model call, no
- * credentials). Sign-in state is learned from agents (init → yes, auth error → no). Re-detects
+ * credentials). Sign-in state is learned from agents (init → yes, auth error → no), and so is the model
+ * each family alias runs (`noteLatestModel`, kept in `ui_state`). Re-detects
  * when Settings > Claude Code > CLI path changes. `override` (OIDE_CLAUDE_PATH) wins for tests.
  */
 export class CliService {
-  private info: CliInfo = CliInfo.parse({ found: false });
+  private info: CliInfo;
   private detected: Promise<CliInfo> | undefined;
   private signedIn: CliInfo['signedIn'] = 'unknown';
+  private latestModels: LatestModels;
   private lastPath: string | undefined;
   /** Numbers detections, so only the latest one's answer is kept. */
   private runs = 0;
 
   constructor(
-    private readonly o: { settings: SettingsService; emit: Emit; override?: string | undefined },
+    private readonly o: { settings: SettingsService; kv: KvRepo; emit: Emit; override?: string | undefined; detect?: typeof detectCli },
   ) {
+    this.latestModels = o.kv.get(LATEST_MODELS_KEY, LatestModels) ?? {};
+    this.info = CliInfo.parse({ found: false, latestModels: this.latestModels });
     this.lastPath = o.settings.get().claude.cliPath;
     o.settings.onChange((s) => {
       if (s.claude.cliPath !== this.lastPath) {
@@ -40,10 +47,10 @@ export class CliService {
   detect(): Promise<CliInfo> {
     const path = this.o.override ?? this.o.settings.get().claude.cliPath;
     const run = ++this.runs;
-    const p = detectCli(path || undefined).then((info) => {
+    const p = (this.o.detect ?? detectCli)(path || undefined).then((info) => {
       // An earlier detection that answers after a newer one (the CLI path changed meanwhile) is dropped.
       if (run !== this.runs) return this.detected ?? this.info;
-      this.info = { ...info, signedIn: this.signedIn };
+      this.info = { ...info, signedIn: this.signedIn, latestModels: this.latestModels };
       this.o.emit('cli.changed', this.info);
       return this.info;
     });
@@ -56,6 +63,21 @@ export class CliService {
     this.signedIn = state;
     this.info = { ...this.info, signedIn: state };
     this.o.emit('cli.changed', this.info);
+  }
+
+  /**
+   * An agent started with the bare alias `family` reported the model the CLI ran. Every turn starts with an `init`,
+   * so only another id or CLI version is stored and sent. All accounts share one CLI: the last report wins.
+   */
+  noteLatestModel(family: ModelFamily, id: string, cliVersion: string | undefined, at = Date.now()): void {
+    const known = this.latestModels[family];
+    if (known?.id === id && known.cliVersion === cliVersion) return;
+    const next = LatestModels.safeParse({ ...this.latestModels, [family]: { id, ...(cliVersion ? { cliVersion } : {}), at } });
+    if (!next.success) return;
+    this.latestModels = next.data;
+    this.info = { ...this.info, latestModels: this.latestModels };
+    this.o.emit('cli.changed', this.info);
+    this.o.kv.set(LATEST_MODELS_KEY, this.latestModels);
   }
 }
 

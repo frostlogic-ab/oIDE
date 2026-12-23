@@ -9,6 +9,7 @@ import type {
   VoiceModelDownloadSource,
   VoiceOutEvent,
   VoiceOutStopReason,
+  VoiceShortcutStatus,
   VoiceStatus,
 } from '@oide/protocol';
 import type { SecretStore } from '@oide/store';
@@ -43,6 +44,8 @@ export interface VoiceInSetup {
   realtime: RealtimeVoiceService;
   models: SttModelStore;
   status(): Promise<VoiceStatus>;
+  /** Whether the push-to-talk shortcut works from other apps (`PushToTalkShortcut`): kept for `status`, told to every window. */
+  setShortcut(status: VoiceShortcutStatus | undefined): void;
   dispose(): void;
 }
 
@@ -125,11 +128,16 @@ export function createVoiceIn(d: VoiceInSetupDeps): VoiceInSetup {
     ...(d.speechStarted ? { speechStarted: d.speechStarted } : {}),
     ...(d.log ? { log: d.log } : {}),
   });
+  let shortcut: VoiceShortcutStatus | undefined;
   return {
     service,
     realtime,
     models,
-    status: async () => ({ available: d.available, model: await models.status(d.settings().sttModel) }),
+    status: async () => ({ available: d.available, model: await models.status(d.settings().sttModel), ...(shortcut ? { shortcut } : {}) }),
+    setShortcut: (status) => {
+      shortcut = status;
+      d.emit({ kind: 'shortcut', ...(status ? { status } : {}) });
+    },
     dispose: () => {
       service.dispose();
       realtime.dispose();
