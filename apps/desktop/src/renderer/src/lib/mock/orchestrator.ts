@@ -95,7 +95,7 @@ function seedDays(agentId: string, daysAgo: readonly number[], firstSeq: number)
   for (const days of daysAgo) {
     let ts = new Date(new Date().setHours(9, 0, 0, 0)).setDate(new Date().getDate() - days);
     const e = (fields: Record<string, unknown>) => out.push({ agentId, seq: seq++, ts: (ts += 60_000), ...fields } as unknown as AgentEvent);
-    if (seq === 0) {
+    if (agentId === MOCK_EARLIER_ORCHESTRATOR_ID && seq === 0) {
       e({ type: 'user-text', text: 'Hello! Help me plan the launch of our landing page.' });
       e({ type: 'assistant-text', text: 'Gladly. Shall I start with a brief, or do you have one already?' });
     }
