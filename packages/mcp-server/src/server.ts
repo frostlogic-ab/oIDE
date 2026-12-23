@@ -568,14 +568,14 @@ const TOOLS = {
   prompts_list: {
     name: ORCHESTRATOR_PROMPT_TOOLS.list,
     description:
-      "Only for oIDE's orchestrator: every pending permission prompt and question of the other agents (the person's Needs you), oldest first: requestId, agentId, agent (its title), kind (permission, question, plan, agent-start), summary (\"Run npm test\"), toolName, suggestedRule (what always would save), questions (with their option labels) and waitingMs. Read-only.",
+      "Every pending permission prompt and question of the other agents (the person's Needs you), oldest first: requestId, agentId, agent (its title), kind (permission, question, plan, agent-start), summary (\"Run npm test\"), toolName, suggestedRule (what always would save), questions (with their option labels) and waitingMs. Read-only.",
     inputSchema: { type: 'object', properties: {} },
     annotations: { readOnlyHint: true },
   },
   prompt_answer: {
     name: ORCHESTRATOR_PROMPT_TOOLS.answer,
     description:
-      "Only for oIDE's orchestrator: answer one pending prompt from prompts_list for the person. decision: deny (at once), allow, or always (allow and save its suggestedRule for the project; only when prompts_list shows one). allow and always first show the person a countdown they can cancel, and the call waits for it: say in one sentence what you are allowing before you call. (No countdown runs while the person has Bypass all permissions on.) For a question, pass answers keyed by the exact question text (the chosen option label, several joined with \", \", or the person's own words); deny skips the questions. Answers { outcome, say }: allowed, always, denied, cancelled (the person stopped it; the prompt was denied: do not try again), denied-no-ui (nobody could see the countdown) or gone (answered elsewhere).",
+      "Answer one pending prompt from prompts_list for the person. decision: deny (at once), allow, or always (allow and save its suggestedRule for the project; only when prompts_list shows one). allow and always first show the person a countdown they can cancel, and the call waits for it: say in one sentence what you are allowing before you call. (No countdown runs while the person has Bypass all permissions on.) For a question, pass answers keyed by the exact question text (the chosen option label, several joined with \", \", or the person's own words); deny skips the questions. Answers { outcome, say }: allowed, always, denied, cancelled (the person stopped it; the prompt was denied: do not try again), denied-no-ui (nobody could see the countdown) or gone (answered elsewhere).",
     inputSchema: {
       type: 'object',
       properties: {
@@ -589,7 +589,7 @@ const TOOLS = {
   cards_approve: {
     name: CARDS_APPROVE_TOOL,
     description:
-      "Only for oIDE's orchestrator: approve board cards for work, for the person, when they asked you to (board_update moves a card but approves nothing). Read the cards with board_read first and pass the board version it returned: when a card's title, description, blockers or designs changed since, nothing is approved and readAgain names the cards to read again. A card outside the queue is moved into it; one already there is approved in place; a card in progress, in review or done is not approved. The person sees one countdown naming the cards, which they can cancel, and the call waits for it: say in one sentence what you are approving before you call. (No countdown runs while the person has Bypass all permissions on.) Refused in a turn the person did not start: ask them first. Answers { outcome, cards: [{ cardId, title, result: approved | already-approved | not-approved, reason, blockedBy }], readAgain, autopilot: on | off | paused, say }: tell the person when Autopilot will not start them.",
+      "Approve board cards for work, for the person, when they asked you to (board_update moves a card but approves nothing). Read the cards with board_read first and pass the board version it returned: when a card's title, description, blockers or designs changed since, nothing is approved and readAgain names the cards to read again. A card outside the queue is moved into it; one already there is approved in place; a card in progress, in review or done is not approved. The person sees one countdown naming the cards, which they can cancel, and the call waits for it: say in one sentence what you are approving before you call. (No countdown runs while the person has Bypass all permissions on.) Refused in a turn the person did not start: ask them first. Answers { outcome, cards: [{ cardId, title, result: approved | already-approved | not-approved, reason, blockedBy }], readAgain, autopilot: on | off | paused, say }: tell the person when Autopilot will not start them.",
     inputSchema: {
       type: 'object',
       properties: {
@@ -604,7 +604,7 @@ const TOOLS = {
   },
   say: {
     name: SAY_TOOL,
-    description: `Only for oIDE's orchestrator: speak one short progress line to the person while you work ("Creating the design now."), at most ${SAY_MAX} characters, one sentence, no ids, paths or code. Lines are spoken in order, after any still being spoken; the call returns at once. Your final reply's first sentences are spoken too, so do not repeat it here. Answers { spoken: true }, or { spoken: false, reason } when nothing is spoken (no voice picked, a cloud voice, the voice model is not downloaded yet, or notifications are paused): carry on, the person reads your reply.`,
+    description: `Speak one short progress line to the person while you work ("Creating the design now."), at most ${SAY_MAX} characters, one sentence, no ids, paths or code. Lines are spoken in order, after any still being spoken; the call returns at once. Your final reply's first sentences are spoken too, so do not repeat it here. Answers { spoken: true }, or { spoken: false, reason } when nothing is spoken (no voice picked, a cloud voice, the voice model is not downloaded yet, or notifications are paused): carry on, the person reads your reply.`,
     inputSchema: {
       type: 'object',
       properties: { text: { type: 'string', description: 'The line to speak.' } },
@@ -614,7 +614,7 @@ const TOOLS = {
   ui_open: {
     name: UI_OPEN_TOOL,
     description:
-      "Only for oIDE's orchestrator: show the person something by moving the oIDE window there (drive mode, or when they ask to see it). target: screen (id: the screen, e.g. wall, artifacts, autopilot, settings), artifact (id: the artifact), card (id: the card, boardId: its board; the board opens on it), agent (id: the agent; it opens in Focus, or an artifact agent in its artifact's Agent panel) settings (section, and anchor for a block of it; projectId for a project's own block) or autopilot (the Autopilot line: node selects a stage, edge a send-back edge, runId traces a past run on the Runs tab, range the past runs' range, tab overview or runs; projectId switches the window's scope to that project). Answers { ok: true }, or { ok: false, reason } when an id is unknown or no oIDE window is open: say so, never claim it is shown.",
+      "Show the person something by moving the oIDE window there (drive mode, or when they ask to see it). target: screen, artifact, card (its board opens on it), agent (in Focus, or an artifact agent in its artifact's Agent panel), settings (a section, or a block of it) or autopilot (the Autopilot line: a stage, a send-back edge or a past run). Answers { ok: true }, or { ok: false, reason } when an id is unknown or no oIDE window is open: say so, never claim it is shown.",
     inputSchema: {
       type: 'object',
       properties: {
@@ -637,7 +637,7 @@ const TOOLS = {
   set_presentation: {
     name: SET_PRESENTATION_TOOL,
     description:
-      "Only for oIDE's orchestrator: drive or background for the rest of the person's current request. drive: oIDE moves the window to where the person would act before each oide_invoke and ui_open and pulses what changed; the person's own click, key or scroll pauses you. background: the window stays where the person is. Their next request goes back to the default from Settings. A call's own mode still wins.",
+      "Drive or background for the rest of the person's current request. drive: oIDE moves the window to where the person would act before each oide_invoke and ui_open and pulses what changed; the person's own click, key or scroll pauses you. background: the window stays where the person is. Their next request goes back to the default from Settings. A call's own mode still wins.",
     inputSchema: { type: 'object', properties: { mode: { type: 'string', enum: ['drive', 'background'] } }, required: ['mode'] },
   },
   agents_list: {
