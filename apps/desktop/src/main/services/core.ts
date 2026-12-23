@@ -658,6 +658,17 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
 
   // Set below: the artifact store and the MCP server are created before the services they call into.
   const late: { localLanding?: LocalLandingService; agents?: AgentsService; retrieval?: ArtifactRetrievalService; videoExport?: ArtifactVideoExportService; starter?: AgentStarterService; reviewer?: ReviewerService; boardFollow?: BoardFollowService; cardChanges?: CardChangeService; verification?: VerificationService; autopilot?: AutopilotService; mainFix?: MainFixService; schedules?: ScheduleService; issueSync?: IssueSyncService; landedNotices?: LandedNoticeService; prewarmer?: WorktreePrewarmer; artifactAgents?: ArtifactAgentService; research?: ResearchService } = {};
+  // What the orchestrator started, wrote to or follows: it hears every event of it (OrchestratorHeardService).
+  const orchestratorHandedOff = new OrchestratorHandedOff({ kv: store.ui.kv, log: (m, d) => ctx.log.warn('[orchestrator]', m, d ?? '') });
+  /** The boards an agent works on: its linked cards', its Autopilot card's (linked a moment after it starts), and the one it triages. */
+  const orchestratorBoardsOf = (agentId: string): string[] => {
+    const spec = late.agents?.supervisor.spec(agentId);
+    return [
+      ...(late.boardFollow?.cardsOf(agentId) ?? []).map((c) => c.boardId),
+      ...(spec?.autopilot ? [spec.autopilot.boardId] : []),
+      ...(spec?.boardTriage && spec.artifactId ? [spec.artifactId] : []),
+    ];
+  };
   // Worktree folders are deleted in a helper process (a big node_modules no longer stalls main's file
   // reads, artifact previews among them), after a move into `<userData>/worktree-trash` that frees the path at once.
   const treeDeleter = new TreeDeleter({
@@ -694,6 +705,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
       if (!id || late.autopilot?.watches(id)) late.autopilot?.poke();
       if (id && info?.change === 'deleted') late.autopilot?.forget(id);
       if (id && info?.change === 'deleted') late.issueSync?.forget(id);
+      if (id && info?.change === 'deleted') orchestratorHandedOff.dropBoard(id);
     },
     // A person's card approvals (ADR 0037): pruned on every board change, added only by the user's path.
     approvals: store.boardApprovals,
@@ -832,8 +844,6 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
   // Drive or background (ADR 0059): drive mode routes the window before each orchestrator command and pulses what
   // changed; the person's own input pauses it. The orchestrator service is made later (its notices and Stop).
   const orchestratorLate: { current?: OrchestratorService } = {};
-  // The agents the orchestrator started or wrote to: it hears every event of theirs (OrchestratorHeardService).
-  const orchestratorHandedOff = new OrchestratorHandedOff({ kv: store.ui.kv, log: (m, d) => ctx.log.warn('[orchestrator]', m, d ?? '') });
   const showWindow = (request: UiOpenRequest): boolean => {
     const w = ctx.getWindow();
     if (!w || w.isDestroyed()) return false;
@@ -1022,7 +1032,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
       say: (_c, input) => voiceOut.service.say(input.text),
     },
     // The orchestrator's agent tools (ADR 0059): start an artifact's conversation as from its Agent panel, write to any
-    // live agent as the person (AgentsService.send: it wakes), and read an agent's last messages.
+    // live agent as the person (AgentsService.send: it wakes), read an agent's last messages, and follow work it did not start.
     orchestratorAgents: new OrchestratorAgentsService({
       agent: (id) => late.agents?.supervisor.get(id),
       spec: (id) => late.agents?.supervisor.spec(id),
@@ -1033,6 +1043,17 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
       },
       events: (id, limit) => late.agents?.events(id, undefined, limit) ?? [],
       handedOff: (id) => orchestratorHandedOff.add(id),
+      followed: orchestratorHandedOff,
+      board: (id) => {
+        try {
+          const meta = artifacts.metaOf(id);
+          return meta.kind === 'board' ? { title: meta.title } : undefined;
+        } catch {
+          return undefined;
+        }
+      },
+      boardsOf: (id) => orchestratorBoardsOf(id),
+      announces: () => (settings.get().orchestrator.announceEvents ? settings.get().orchestrator.announceScope : 'off'),
       // The tool, the outcome and the kind of target only: never the text, an id or a title.
       track: (props) => void ctx.telemetry?.service.track('orchestrator_agent_tool', props),
     }),
@@ -1805,6 +1826,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     },
     scope: () => settings.get().orchestrator.announceScope,
     handedOff: orchestratorHandedOff,
+    boardsOf: orchestratorBoardsOf,
     deliver: (msg) => orchestrator.notify(msg),
     busy: () => orchestrator.busy(),
     pausedUntil: () => settings.get().agents.notifications.snoozedUntil,

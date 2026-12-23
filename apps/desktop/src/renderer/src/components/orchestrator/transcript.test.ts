@@ -115,12 +115,16 @@ describe('orchestrator transcript', () => {
       ...call('d', 'Bash', { command: 'ls' }, 'x'),
       ...call('e', 'mcp__oide__artifact_agent_start', { artifactId: 'art1', text: 'hi' }, { ok: true, agentId: 'ag2', title: 'Design chat' }),
       ...call('f', 'mcp__oide__agent_send', { agentId: 'ag2', text: 'more' }, { ok: true }),
+      ...call('g', 'mcp__oide__work_follow', { boardId: 'b1', on: true }, { ok: true, following: [] }),
+      ...call('h', 'mcp__oide__work_follow', { agentId: 'ag2', on: false }, { ok: true, following: [] }),
     ]);
     expect(lines.map((l) => l.kind === 'action' && [l.verb, l.name, l.open])).toEqual([
       ['Opened', 'the Wall', { to: 'screen', screen: 'wall' }],
       ['Started agent', 'Fix it', { to: 'agent', agentId: 'ag1' }],
       ['Started a conversation on', 'an artifact', { to: 'agent', agentId: 'ag2', artifactId: 'art1' }],
       ['Wrote to', 'Design chat', { to: 'agent', agentId: 'ag2' }],
+      ['Followed', 'a board', { to: 'artifact', artifactId: 'b1' }],
+      ['Stopped following', 'Design chat', { to: 'agent', agentId: 'ag2' }],
     ]);
   });
 

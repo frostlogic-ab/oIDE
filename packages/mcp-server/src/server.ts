@@ -12,7 +12,7 @@ import { AGENT_SECRET_ENV, LAUNCHER_FILE, LAUNCHER_SOURCE, expandKnownPlaceholde
 import { artifactChangedMessage, ArtifactWriteConflict } from './conflict.js';
 import { suggestRule, summarizeTool } from './rules.js';
 import { cleanPeerNote, formatPeers, PEERS_LIMITS } from './peers.js';
-import { AgentReadInput, AgentSendInput, ArtifactAgentStartInput, AGENT_READ_LAST_DEFAULT, formatAgentRead, ORCHESTRATOR_AGENT_TOOL_DEFS, ORCHESTRATOR_AGENTS_ONLY } from './orchestrator-agents.js';
+import { AgentReadInput, AgentSendInput, ArtifactAgentStartInput, AGENT_READ_LAST_DEFAULT, formatAgentRead, ORCHESTRATOR_AGENT_TOOL_DEFS, ORCHESTRATOR_AGENTS_ONLY, WorkFollowInput } from './orchestrator-agents.js';
 import { formatInvokeResult, ORCHESTRATOR_COMMAND_TOOL_DEFS, ORCHESTRATOR_COMMANDS_ONLY } from './orchestrator-commands.js';
 import { ORCHESTRATOR_GUIDE_ONLY, ORCHESTRATOR_GUIDE_TOOL_DEFS } from './orchestrator-guide.js';
 import { ORCHESTRATOR_PLAN_TOOL_DEFS, ORCHESTRATOR_PLANS_ONLY } from './orchestrator-plans.js';
@@ -1377,6 +1377,7 @@ export class OideMcpServer {
           case 'artifact_agent_start':
           case 'agent_send':
           case 'agent_read':
+          case 'work_follow':
             if (!this.orchestratorAgentsFor(agent)) return text(ORCHESTRATOR_AGENTS_ONLY, true);
             return await this.orchestratorAgentTool(agent, req.params.name, args);
           case UI_OPEN_TOOL:
@@ -2339,7 +2340,7 @@ export class OideMcpServer {
     return text(out.text, out.isError);
   }
 
-  /** `artifact_agent_start`, `agent_send`, `agent_read`: input checked here, every rule again in main. */
+  /** `artifact_agent_start`, `agent_send`, `agent_read`, `work_follow`: input checked here, every rule again in main. */
   private async orchestratorAgentTool(agent: AgentEntry, name: string, args: unknown): Promise<ToolResult> {
     const backend = this.opts.orchestratorAgents!;
     const ctx = this.ctx(agent);
@@ -2357,6 +2358,12 @@ export class OideMcpServer {
       if (!r.success) return invalid(r.error);
       const out = await backend.send(ctx, r.data);
       return text(JSON.stringify({ ok: true, ...out }));
+    }
+    if (name === 'work_follow') {
+      const r = WorkFollowInput.safeParse(args);
+      if (!r.success) return invalid(r.error);
+      const { agentId, boardId, on } = r.data;
+      return text(JSON.stringify({ ok: true, ...(await backend.follow(ctx, { ...(agentId ? { agentId } : {}), ...(boardId ? { boardId } : {}), on })) }));
     }
     const r = AgentReadInput.safeParse(args);
     if (!r.success) return invalid(r.error);

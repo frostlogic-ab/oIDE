@@ -4,7 +4,7 @@ import { oideNoticeText } from '@oide/agent-core';
 import { openStore } from '@oide/store';
 import type { AutopilotSwitches } from './autopilot.js';
 import { JOB_END_HOLD_MS } from './job-end-hold.js';
-import { ORCHESTRATOR_HANDED_OFF_KEY, OrchestratorHandedOff } from './orchestrator-handed-off.js';
+import { ORCHESTRATOR_FOLLOWED_KEY, ORCHESTRATOR_HANDED_OFF_KEY, OrchestratorHandedOff } from './orchestrator-handed-off.js';
 import { BATCH_MS, BUSY_GAP_MS, OrchestratorHeardService, type OrchestratorHeardDeps } from './orchestrator-heard.js';
 
 const agent = (id: string, patch: Partial<AgentSummary> = {}): AgentSummary => ({ id, title: `Agent ${id}`, projectId: 'p1', status: 'running', createdAt: 0, ...patch }) as AgentSummary;
@@ -14,12 +14,14 @@ function setup(o: { scope?: OrchestratorAnnounceScope; store?: ReturnType<typeof
   const store = o.store ?? openStore(':memory:');
   const handedOff = new OrchestratorHandedOff({ kv: store.ui.kv });
   const state = { scope: o.scope ?? ('all' as OrchestratorAnnounceScope), enabled: o.enabled ?? true, busy: o.busy ?? false, delivery: o.delivery ?? 'woke', gateHolds: o.gateHolds ?? false, pausedUntil: 0 };
+  const boardsOf: Record<string, string[]> = {};
   const sent: HeardEventsNotice[] = [];
   const tracked: unknown[] = [];
   const deps: OrchestratorHeardDeps = {
     enabled: () => state.enabled,
     scope: () => state.scope,
     handedOff,
+    boardsOf: (id) => boardsOf[id] ?? [],
     deliver: (m: UserMessage) => {
       if (state.delivery !== 'off') sent.push(m as HeardEventsNotice);
       return state.delivery;
@@ -40,7 +42,7 @@ function setup(o: { scope?: OrchestratorAnnounceScope; store?: ReturnType<typeof
     svc.observe(agent(id, to));
   };
   const kinds = () => sent.map((m) => m.events.map((e) => e.kind));
-  return { svc, sent, tracked, state, turn, kinds, handedOff, store };
+  return { svc, sent, tracked, state, turn, kinds, handedOff, boardsOf, store };
 }
 
 beforeEach(() => {
@@ -523,6 +525,62 @@ describe('OrchestratorHeardService: told now, or kept for the next message', () 
     vi.advanceTimersByTime(BATCH_MS);
     expect(t.kinds()).toEqual([['finished'], ['merged']]);
     expect(setup({ store }).handedOff.has('a')).toBe(false);
+  });
+
+  it('a followed board delivers every step of the agents on it, also one that started later; off, they are kept again', () => {
+    const t = setup({ scope: 'needed' });
+    t.boardsOf.early = ['b1'];
+    t.handedOff.follow({ kind: 'board', id: 'b1' });
+    routine(t, 'early');
+    expect(t.kinds()).toEqual([['finished', 'sent-back', 'verified', 'merged']]);
+    // Started after the follow, and the triage agent: covered by the board, not by an id of their own.
+    t.boardsOf.later = ['b0', 'b1'];
+    t.svc.archived(merged('later'));
+    t.boardsOf.triage = ['b1'];
+    t.turn('triage', { status: 'turn-ended' });
+    vi.advanceTimersByTime(BATCH_MS);
+    expect(t.kinds()).toEqual([['finished', 'sent-back', 'verified', 'merged'], ['merged', 'finished']]);
+    // The board stays followed after its agents merged; an agent on another board is kept.
+    t.boardsOf.other = ['b2'];
+    t.svc.archived(merged('other'));
+    vi.advanceTimersByTime(BATCH_MS);
+    expect(t.sent).toHaveLength(2);
+    expect(t.svc.kept().block).toContain('"Agent other" merged');
+
+    t.handedOff.dropBoard('b1');
+    t.boardsOf.last = ['b1'];
+    t.svc.archived(merged('last'));
+    vi.advanceTimersByTime(BATCH_MS);
+    expect(t.sent).toHaveLength(2);
+    expect(t.svc.kept().block).toContain('"Agent last" merged');
+  });
+
+  it('a followed agent is told to its merge, then leaves the list', () => {
+    const t = setup({ scope: 'needed' });
+    t.handedOff.follow({ kind: 'agent', id: 'a' });
+    t.svc.archived(merged('a'));
+    vi.advanceTimersByTime(BATCH_MS);
+    expect(t.kinds()).toEqual([['merged']]);
+    expect(t.handedOff.followed()).toEqual([]);
+  });
+
+  it('what is followed survives a new instance on the same store, and so does letting it go', () => {
+    const store = openStore(':memory:');
+    const before = setup({ scope: 'needed', store });
+    before.handedOff.follow({ kind: 'board', id: 'b1' });
+    before.handedOff.follow({ kind: 'agent', id: 'a' });
+    before.svc.dispose();
+
+    const t = setup({ scope: 'needed', store });
+    expect(t.handedOff.followed()).toEqual([{ kind: 'board', id: 'b1' }, { kind: 'agent', id: 'a' }]);
+    t.boardsOf.b = ['b1'];
+    t.svc.archived(merged('a'));
+    t.svc.archived(merged('b'));
+    vi.advanceTimersByTime(BATCH_MS);
+    expect(t.kinds()).toEqual([['merged', 'merged']]);
+    expect(store.ui.kv.get(ORCHESTRATOR_FOLLOWED_KEY)).toEqual([{ kind: 'board', id: 'b1' }]);
+    t.handedOff.dropBoard('b1');
+    expect(setup({ store }).handedOff.followed()).toEqual([]);
   });
 
   it('kept events stay until they were sent; one that comes meanwhile waits for the message after', () => {

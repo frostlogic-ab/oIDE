@@ -26,7 +26,8 @@ import type { ToldChanges } from './orchestrator-live-state.js';
  * The orchestrator decides whether any of it is worth saying aloud (its contract).
  *
  * - Told now, or kept (`announceScope`): what needs the person or went wrong, and every event of work the orchestrator
- *   handed off (`OrchestratorHandedOff`), go out as notices. The routine events of any other agent
+ *   handed off or follows for the person (`OrchestratorHandedOff`; a followed board covers every agent on it, looked up
+ *   when the event comes), go out as notices. The routine events of any other agent
  *   (`ORCHESTRATOR_KEPT_WORDS`) start no turn: they are kept for a block before the person's next words (`kept`).
  *   `all`: every event is a notice.
  * - Batching: events within `BATCH_MS` go out as one notice; while the person is talking or a turn runs, at most one
@@ -68,8 +69,10 @@ export interface OrchestratorHeardDeps {
   enabled(): boolean;
   /** Settings › Orchestrator › How much it hears: `all` keeps nothing for the person's next message. */
   scope(): OrchestratorAnnounceScope;
-  /** The agents the orchestrator started or wrote to: every event of theirs is told. */
-  handedOff: Pick<OrchestratorHandedOff, 'has' | 'drop'>;
+  /** The agents the orchestrator started, wrote to or follows, and the boards it follows: every event of theirs is told. */
+  handedOff: Pick<OrchestratorHandedOff, 'has' | 'hasBoard' | 'drop'>;
+  /** The boards an agent works on: those with a card linked to it, or the board it triages. */
+  boardsOf?(agentId: string): readonly string[];
   /** `OrchestratorService.notify`: `off` when it is not running (the notice is kept here). */
   deliver(msg: UserMessage): 'now' | 'held' | 'woke' | 'off';
   /** `OrchestratorService.busy`: a turn runs or the person's words wait for one. */
@@ -178,8 +181,8 @@ export class OrchestratorHeardService {
 
   /** `supervisor.on('archived')`: work merged (its branch, or its pull request). */
   archived(s: AgentSummary): void {
-    // Read before `forget` drops the id: the merge of handed-off work is told.
-    const handedOff = this.d.handedOff.has(s.id);
+    // Read before `forget` drops the id: the merge of handed-off or followed work is told.
+    const handedOff = this.tellsAll(s.id);
     this.forget(s.id);
     if (s.archived?.reason !== 'merged' || s.kind === 'orchestrator' || this.d.ignored(s.id)) return;
     this.push({ kind: 'merged', agent: { agentId: s.id, title: s.title.trim() || 'Untitled agent' }, ...this.project(s.projectId) }, undefined, handedOff);
@@ -253,7 +256,7 @@ export class OrchestratorHeardService {
 
   // ------------------------------------------------------------------ internals
 
-  private push(e: Omit<HeardEvent, 'at'>, requestId?: string, handedOff = e.agent !== undefined && this.d.handedOff.has(e.agent.agentId)): void {
+  private push(e: Omit<HeardEvent, 'at'>, requestId?: string, handedOff = e.agent !== undefined && this.tellsAll(e.agent.agentId)): void {
     if (this.closed || !this.d.enabled()) return;
     const detail = e.detail?.replace(/\s+/g, ' ').trim().slice(0, HEARD_NOTICE_LIMITS.detail);
     const { detail: _, ...rest } = e;
@@ -274,6 +277,11 @@ export class OrchestratorHeardService {
       return;
     }
     if (!this.timer) this.schedule();
+  }
+
+  /** Every event of this agent is told: handed off, followed, or on a followed board. */
+  private tellsAll(agentId: string): boolean {
+    return this.d.handedOff.has(agentId) || (this.d.boardsOf?.(agentId).some((id) => this.d.handedOff.hasBoard(id)) ?? false);
   }
 
   /** The next notice: `BATCH_MS` from now, and not within `BUSY_GAP_MS` of the last one while busy. */
