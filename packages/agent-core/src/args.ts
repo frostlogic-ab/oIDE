@@ -581,6 +581,14 @@ export function orchestratorAgents(): Record<string, SubagentDefinition> {
   };
 }
 
+/**
+ * Built-in tools the orchestrator gets (`--tools`, wiki orchestrator.md › What it starts with): what its contract relies
+ * on and the person's own skills, nothing that edits, runs commands or browses. It acts through oIDE's MCP tools, which
+ * the flag does not touch. Read also opens a large answer the CLI saved to a file; Grep and Glob are for its lookup
+ * subagent, which gets no built-in tool the main thread lacks.
+ */
+export const ORCHESTRATOR_TOOLS_BUILTIN = ['Read', 'Grep', 'Glob', 'ToolSearch', 'Agent', 'AskUserQuestion', 'Skill'] as const;
+
 /** subagent_type → tier/model/effort, used by SubagentTracker. */
 export interface TierInfo {
   tier: SubagentTier;
@@ -1530,6 +1538,8 @@ export function buildLaunch(spec: AgentSpec, ctx: LaunchContext): LaunchPlan {
     else warnings.push('This CLI has no --tools flag; the triage agent relies on its deny rules');
     if (ctx.projectPath) args.push('--add-dir', ctx.projectPath);
   }
+  // A shorter start for the orchestrator, not a safety rule: a CLI without the flag gives it every tool, as before.
+  if (orchestrator && hasFeature(cli, 'tools')) args.push('--tools', ORCHESTRATOR_TOOLS_BUILTIN.join(','));
   if (!reviewer && !planner && !triage && ctx.trusted === false && ctx.projectRules?.allow.length) warnings.push('Untrusted project: .oide/permissions.json allow rules ignored');
   // Rules come from .oide/ files and settings: drop any that could split into extra rules.
   const badAllow = allow.filter((r) => !isValidPermissionRule(r));

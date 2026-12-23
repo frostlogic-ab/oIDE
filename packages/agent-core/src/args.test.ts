@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { AgentSpec, CliInfo, GATES_TECHNIQUE_TEXT, Technique } from '@oide/protocol';
-import { allowListEnv, ARTIFACT_SUBAGENTS_CONTRACT, ORCHESTRATOR_LOOKUP_TOOLS, orchestratorAgents, artifactContract, askRuleCovers, prContract, researchAgents, researchContract, RESEARCH_AGENT_NAMES, subagentTiers, videoExportContract, buildLaunch, projectReadOnlyRules, editStaysInside, requestTargetsProtectedPath, customModelEnv, disallowedModelEnvKeys, filterExtraFlags, isAllowedModelEnvEntry, isAllowedModelEnvKey, LaunchError, shellSplit, type LaunchContext } from './args.js';
+import { allowListEnv, ARTIFACT_SUBAGENTS_CONTRACT, ORCHESTRATOR_LOOKUP_TOOLS, ORCHESTRATOR_TOOLS_BUILTIN, orchestratorAgents, artifactContract, askRuleCovers, prContract, researchAgents, researchContract, RESEARCH_AGENT_NAMES, subagentTiers, videoExportContract, buildLaunch, projectReadOnlyRules, editStaysInside, requestTargetsProtectedPath, customModelEnv, disallowedModelEnvKeys, filterExtraFlags, isAllowedModelEnvEntry, isAllowedModelEnvKey, LaunchError, shellSplit, type LaunchContext } from './args.js';
 import { linkSync, mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tempDir, testSettings } from '../test/helpers.js';
@@ -1366,6 +1366,37 @@ describe('orchestrator launch: its lookup subagent (wiki orchestrator.md › A d
     const prompt = flagValue(p.args, '--append-system-prompt')!;
     expect(prompt).not.toContain('oide-lookup');
     expect(prompt).toContain('You have no subagents');
+  });
+});
+
+describe('orchestrator launch: a short list of built-in tools (wiki orchestrator.md › What it starts with)', () => {
+  const toolsCli = CliInfo.parse({ ...cli, features: { ...cli.features, tools: true } });
+  const orchSpec = () => spec({ kind: 'orchestrator', title: 'Orchestrator', workIn: 'artifact-folder' });
+  const orchCtx = (patch: Partial<LaunchContext> = {}) => ctx({ cli: toolsCli, cwd: '/app/orchestrator/agt-1', branch: undefined, baseRef: undefined, ...patch });
+
+  it('has what its contract, its lookup subagent and the person\'s skills need, and nothing that edits, runs or browses', () => {
+    const tools = flagValue(buildLaunch(orchSpec(), orchCtx()).args, '--tools')!.split(',');
+    expect(tools).toEqual(['Read', 'Grep', 'Glob', 'ToolSearch', 'Agent', 'AskUserQuestion', 'Skill']);
+    expect(tools).toEqual([...ORCHESTRATOR_TOOLS_BUILTIN]);
+    // A subagent gets no built-in tool the main thread lacks.
+    expect(tools).toEqual(expect.arrayContaining(ORCHESTRATOR_LOOKUP_TOOLS.filter((t) => !t.startsWith('mcp__'))));
+    for (const t of ['Bash', 'PowerShell', 'Edit', 'Write', 'NotebookEdit', 'WebFetch', 'WebSearch']) expect(tools).not.toContain(t);
+  });
+
+  it('keeps the list when its session is resumed', () => {
+    expect(flagValue(buildLaunch(orchSpec(), orchCtx({ resume: true })).args, '--tools')).toBe(ORCHESTRATOR_TOOLS_BUILTIN.join(','));
+  });
+
+  it('leaves an ordinary agent every tool', () => {
+    expect(buildLaunch(spec(), ctx({ cli: toolsCli })).args).not.toContain('--tools');
+  });
+
+  it('a CLI without --tools: no list, no error and no warning; the rest of the launch is the same', () => {
+    const full = buildLaunch(orchSpec(), orchCtx());
+    const old = buildLaunch(orchSpec(), orchCtx({ cli: CliInfo.parse({ ...cli, features: { ...cli.features, tools: false } }) }));
+    const at = full.args.indexOf('--tools');
+    expect(old.args).toEqual([...full.args.slice(0, at), ...full.args.slice(at + 2)]);
+    expect(old.warnings).toEqual(full.warnings);
   });
 });
 
