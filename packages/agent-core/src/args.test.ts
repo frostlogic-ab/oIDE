@@ -1401,7 +1401,7 @@ describe('orchestrator launch: a short list of built-in tools (wiki orchestrator
 });
 
 describe('orchestrator launch: its everyday oIDE tools are pre-allowed (wiki orchestrator.md › Tools that do not ask)', () => {
-  const EVERYDAY = ['ui_open', 'set_presentation', 'agent_read', 'agent_send', 'artifact_agent_start', 'work_follow', 'artifacts_create', 'thread_search', 'thread_read', 'result_read'].map((t) => `mcp__oide__${t}`);
+  const EVERYDAY = ['ui_open', 'set_presentation', 'agent_read', 'agent_send', 'artifact_agent_start', 'work_follow', 'artifacts_create', 'thread_search', 'thread_read', 'result_read', 'wish_keep'].map((t) => `mcp__oide__${t}`);
   const orch = (patch: Partial<LaunchContext> = {}) =>
     buildLaunch(spec({ kind: 'orchestrator', title: 'Orchestrator', workIn: 'artifact-folder' }), ctx({ cwd: '/app/orchestrator/agt-1', branch: undefined, baseRef: undefined, ...patch }));
   const rules = (p: ReturnType<typeof buildLaunch>, flag: string) => (flagValue(p.args, flag) ?? '').split(',');

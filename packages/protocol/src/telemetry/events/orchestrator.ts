@@ -96,6 +96,12 @@ export const ORCHESTRATOR_EVENTS = {
       'Does the orchestrator look up earlier parts of its thread instead of asking the person again, how often does a search find something, and how often does it stop at its bound? One per call. Never the words, a line, a date or an id.',
     props: z.object({ tool: z.enum(['search', 'read']), lines: CountBucket, stopped_early: z.boolean() }),
   }),
+  orchestrator_wish: def({
+    from: 'main',
+    question:
+      'Do people ask the orchestrator to hold something from now on, how many such wishes do they have, do they take them back, and how often is one refused (over the limits, not found, not saved, or a turn the person did not start)? One per wish_keep call that reaches main. Never a wish or its id.',
+    props: z.object({ outcome: z.enum(['kept', 'removed', 'full', 'not-found', 'not-asked', 'failed']), wishes: CountBucket }),
+  }),
   orchestrator_voice_mode: def({
     from: 'main',
     question:
