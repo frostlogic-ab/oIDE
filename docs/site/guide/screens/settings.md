@@ -19,7 +19,9 @@ default back to Auto), and **Extra CLI flags** passed to every agent.
 - **Default focus**: the preset Spawn starts with, or "Custom (last used)".
 - **Presets**: edit Cheap, Balanced and Quality (strategy, model and effort per slot), or reset them.
 - **Model versions**: per family (Haiku, Sonnet, Opus, Fable), **Latest** (the CLI's alias follows
-  new releases) or a pinned version.
+  new releases) or a pinned version. On Latest, the row shows the model your CLI last ran for that
+  family and the CLI version that ran it, once an agent has run on it. When oIDE knows a newer version
+  than the one your CLI ran, it says so: update the Claude Code CLI to get it.
 - **Your models**: third-party endpoints (a compatible API, a local server, Bedrock, Vertex) with
   **Test connection**. API keys go to the OS keychain and are never shown again. Custom models can
   be used for the lead agent only.
