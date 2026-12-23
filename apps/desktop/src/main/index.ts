@@ -36,6 +36,7 @@ import { electronTransport, fileSinkTransport, isOnline } from './telemetry/elec
 import { TelemetryObservers } from './telemetry/observers.js';
 import { createScrubber } from './telemetry/scrub.js';
 import { TelemetryService, unavailableReason } from './telemetry/service.js';
+import { PushToTalkFrame } from './voice/push-to-talk-frame.js';
 import { PushToTalkShortcut } from './voice/push-to-talk-shortcut.js';
 
 /** Injected by electron-vite from `OIDE_UMAMI_HOST` / `OIDE_UMAMI_WEBSITE_ID` (official defaults; empty = compiled out). */
@@ -542,6 +543,20 @@ async function start(): Promise<void> {
     win.on('focus', () => {
       windows.focused(win);
       services.git.onWindowFocus();
+    });
+    // Push-to-talk while a design preview or an extension panel has the focus: its keys never reach the window's own
+    // listener, so main tells this window (voice/push-to-talk-frame.ts).
+    const frameKeys = new PushToTalkFrame(process.platform === 'darwin');
+    const sendVoice = createEmitter(() => [win.webContents], log);
+    win.webContents.on('before-input-event', (event, input) => {
+      const inFrame = (win.webContents.focusedFrame?.parent ?? null) !== null;
+      const { prevent, send } = frameKeys.onInput(input, services.store.settings.get().orchestrator, inFrame);
+      if (prevent) event.preventDefault();
+      if (send) sendVoice('voice.event', { kind: send });
+    });
+    win.on('blur', () => {
+      const send = frameKeys.onBlur();
+      if (send) sendVoice('voice.event', { kind: send });
     });
     watchRenderer(win.webContents, {
       log,

@@ -454,6 +454,16 @@ export class VoiceInController {
       case 'toggle':
         this.toggle();
         return;
+      // The same keys as `onKey`, pressed inside an iframe of this window (main/voice/push-to-talk-frame.ts).
+      case 'press':
+        this.push(true);
+        return;
+      case 'release':
+        this.push(false);
+        return;
+      case 'cancel':
+        this.cancel();
+        return;
       case 'error':
         if (s || useVoiceIn.getState().waiting) useVoiceIn.setState({ error: e.message, waiting: false });
         return;
@@ -474,8 +484,6 @@ function keyCombo(e: VoiceKeyEvent): string {
     altKey: e.altKey,
     shiftKey: e.shiftKey,
     metaKey: e.metaKey,
-    target: null,
-    preventDefault: () => undefined,
   });
 }
 
