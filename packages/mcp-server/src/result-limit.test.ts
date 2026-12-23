@@ -9,6 +9,7 @@ import { cutAnswer, limitResult, ORCHESTRATOR_RESULT_MAX, pathSteps, readResult,
 import { OideMcpServer } from './server.js';
 import type { AgentToolHandlers } from './types.js';
 
+// eslint-disable-next-line @typescript-eslint/no-explicit-any -- parsed answers, read field by field
 type Any = Record<string, any>;
 const cards = (n: number, body = 900) => Array.from({ length: n }, (_, i) => ({ id: `c_${i}`, title: `Card ${i}`, column: 'Proposed', body: `${i}:${'x'.repeat(body)}` }));
 const cut = (v: unknown, wanted?: ReadonlySet<string>) => {

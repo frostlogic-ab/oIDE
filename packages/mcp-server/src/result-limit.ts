@@ -1,4 +1,3 @@
-import { randomBytes } from 'node:crypto';
 import { ORCHESTRATOR_AGENT_LIMITS, ORCHESTRATOR_RESULT_TOOL } from '@oide/protocol';
 import { z } from 'zod';
 
@@ -59,10 +58,10 @@ export class ResultStore {
 
   /** Keep an answer and return its id; undefined when it is too large to keep at all. */
   keep(agentId: string, text: string): string | undefined {
-    const bytes = Buffer.byteLength(text);
+    const bytes = new TextEncoder().encode(text).length;
     if (bytes > this.limits.bytes) return undefined;
     // Random, not counted up: the conversation outlives the store, and an old id must never name a newer answer.
-    const id = `res_${randomBytes(5).toString('hex')}`;
+    const id = `res_${crypto.randomUUID().slice(0, 13)}`;
     this.kept.set(id, { agentId, text, bytes });
     this.bytes += bytes;
     for (const old of this.kept.keys()) {
@@ -133,8 +132,9 @@ export function idsIn(v: unknown, into = new Set<string>(), depth = 0): Set<stri
   for (const [k, x] of Object.entries(v)) {
     if (typeof x === 'string') {
       if (/^(id|cardId|agentId|artifactId|boardId)$/.test(k)) into.add(x);
-    } else if (k === 'cardIds' && Array.isArray(x)) for (const id of x) typeof id === 'string' && into.add(id);
-    else idsIn(x, into, depth + 1);
+    } else if (k === 'cardIds' && Array.isArray(x)) {
+      for (const id of x) if (typeof id === 'string') into.add(id);
+    } else idsIn(x, into, depth + 1);
   }
   return into;
 }

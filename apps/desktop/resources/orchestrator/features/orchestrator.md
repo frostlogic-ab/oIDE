@@ -5,7 +5,7 @@ summary: How the orchestrator itself works - its tools, voice in and out, drive 
 areas: [orchestrator, voice, voiceOut, voiceSetup]
 screens: [settings]
 commands: [orchestrator.start, orchestrator.stop, orchestrator.status, orchestrator.send, orchestrator.setRealtimeKey, orchestrator.confirmAnswer, orchestrator.listPlans, orchestrator.switchPlan, orchestrator.endPlan, voice.status, voice.downloadModel, voice.cancelDownload, voiceOut.status, voiceOut.downloadModel, voiceOut.stop, voiceSetup.status, voiceSetup.start]
-tools: [oide_guide, project_status, plan_update, plans_list, say, oide_commands, oide_invoke, ui_open, prompts_list, prompt_answer, artifact_agent_start, agent_send, agent_read, agents_start, agents_list, board_read, board_update, cards_approve, artifacts_list, artifacts_read, artifacts_write, artifacts_create]
+tools: [oide_guide, project_status, plan_update, plans_list, say, oide_commands, oide_invoke, ui_open, prompts_list, prompt_answer, artifact_agent_start, agent_send, agent_read, agents_start, agents_list, board_read, board_update, cards_approve, artifacts_list, artifacts_read, artifacts_write, artifacts_create, result_read]
 stations: []
 guide: []
 ---
@@ -32,6 +32,7 @@ Your turns spend the plan of the CLI and account you run on. Agents you start ta
 
 ## How to drive it
 - `orchestrator.status`: your state, voice mode and drive or background.
+- `result_read` { id, path?, offset?, limit? }: a part of an answer that came cut (it has a `_cut` note with a `resultId`), such as `cards[12].body` or `cards[<card id>]`. Read only the part you need, never the whole thing again, and never write a cut text back as if it were whole. When the id is gone, run the command again.
 - `plan_update` { id?, title, projectId?, steps, current }: keep the plan you proposed (the person sees it as a stepper above your transcript, and it survives restarts). Call it when you propose, when you re-plan (same id: done steps stay done) and when a step starts, finishes or is skipped, with the feature it uses and what it produced (as `ui_open` takes it, so a click on the step opens it).
 - `plans_list`: the kept plans (the newest 20), open steps checked against `project_status` so a step the person did by hand shows done. Call it when a conversation opens or the person says "continue", and offer to pick the plan up in one sentence. The person switches or ends a plan from the stepper's ⋯ menu (`orchestrator.listPlans`, `orchestrator.switchPlan`, `orchestrator.endPlan`).
 - `orchestrator.start` / `orchestrator.stop`: the switch; stopping denies a running countdown.

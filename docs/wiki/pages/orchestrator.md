@@ -102,7 +102,7 @@ rule is there):
 **Subagents where the CLI has them.** On Claude Code its launch carries one `--agents` definition
 (`orchestratorAgents()` in `packages/agent-core/src/args.ts`): `oide-lookup`, read-only (`ORCHESTRATOR_LOOKUP_TOOLS`:
 Read, Grep, Glob and oIDE's read tools board_read, artifacts_list, artifacts_read, agents_list, agent_read,
-project_status, oide_guide) on `haiku`; the contract tells it to start it with `run_in_background: true` and end its
+project_status, oide_guide, result_read) on `haiku`; the contract tells it to start it with `run_in_background: true` and end its
 turn; on a Claude Code CLI without `--agents` the contract names no subagent (`orchestratorPrompt(settings, subagents)`
 takes what the launch really gave). On Antigravity the contract names `invoke_subagent` (already background). Codex has no subagents: its contract
 says so, and lookups go to oIDE agents. (`orchestratorPrompt` picks the lines from Settings › Orchestrator › CLI.)
@@ -284,8 +284,8 @@ Tests: `packages/mcp-server/src/ui-open.test.ts` (listed and accepted for the or
 ## Tools that do not ask
 
 "Show me where the research agent is working" just moves the window. The orchestrator's launch pre-allows its everyday
-oIDE tools: `ui_open`, `set_presentation`, `agent_read`, `agent_send`, `artifact_agent_start` and `artifacts_create`.
-They do nothing it cannot already do through `oide_invoke` without a countdown, so a prompt would add no protection.
+oIDE tools: `ui_open`, `set_presentation`, `agent_read`, `agent_send`, `artifact_agent_start`, `artifacts_create` and
+`result_read` (a part of an answer it already got). They do nothing it cannot already do through `oide_invoke` without a countdown, so a prompt would add no protection.
 
 - One list, `ORCHESTRATOR_EVERYDAY_TOOLS` (`packages/agent-core/src/args.ts`), for `kind: 'orchestrator'` only: in
   `--allowedTools` on Claude Code, in `autoAllow` on Antigravity and Codex. An ordinary agent's launch gains none.
@@ -650,7 +650,7 @@ command without one).
   input) runs only after the countdown; cancelled answers `{ code: 'cancelled' }`, no window or voice session
   `{ code: 'denied-no-ui' }`, and nothing ran. Main's own native confirmations (custom models, auto-merge, a CLI path,
   extensions turned on) still show after the countdown: the person clicks those as always. The tool answers the
-  command's output as JSON (cut at 100 000 characters, saying so) or `{ ok: false, error: { code, message } }` as an
+  command's output as JSON (a long one is cut: [Long answers](#long-answers-result_read)) or `{ ok: false, error: { code, message } }` as an
   error. Pre-allowed in every CLI (`OIDE_SELF_ASKING_TOOLS`): it asks the person itself through the countdown.
 - **Approving work only in the person's turn** (`OrchestratorService.turnFromPerson`, ADR 0037): in a turn a notice or a
   subagent's report woke, `artifacts.boardApprove` and an `artifacts.boardApply` batch that would approve a card or change
@@ -693,6 +693,14 @@ approved and a verified branch merged on a fake git after the countdown, a cance
 no approval and no pause of notifications in a turn the person did not start, Bypass on or off,
 left-out and non-orchestrator refusals), `apps/desktop/src/main/ipc/confirm-coverage.test.ts` (confirmation coverage),
 `packages/mcp-server/src/orchestrator-commands.test.ts` and `transcript.test.ts`.
+
+## Long answers (`result_read`)
+
+What a tool answers stays in the conversation, so no oIDE tool answers the orchestrator more than 12 000 characters. A
+longer answer is cut in its own shape, ids, titles and outcomes last, with a `resultId`; `result_read { id, path }` reads
+the part it needs, and the contract tells it never to fetch the whole thing again. The whole answers live in main's memory
+only (the newest 20, at most 5 MB) and are forgotten when it stops: `OrchestratorService` calls `clearResults` in `stop`, when
+its agent stops any other way, and when it is archived or removed. How the cut works: [the MCP server](mcp-server.md#large-answers-to-the-orchestrator).
 
 ## The feature map and project status
 
@@ -906,7 +914,7 @@ Running counts (`onWall` in `stores/agents.ts`). It is reached only here and in 
   `components/orchestrator/transcript.ts`): the person's lines (voice or typed; oIDE's hello and restart note are left
   out), its replies, and each oIDE action as a short line ("Created design *Landing page*", "Moved *Fix header* to
   Approved", "Opened *the Wall*", "Started agent *Fix it*", "Wrote to *Design chat*"). Reads (`board_read`,
-  `oide_commands`, `artifacts.list`, `agent_read`, …) and the CLI's own tools make no line. Names come from ids and
+  `oide_commands`, `artifacts.list`, `agent_read`, `result_read`, …) and the CLI's own tools make no line. Names come from ids and
   titles seen earlier in the same transcript. A line links to what it touched and routes as `ui_open` does
   (`openUiRequest`); a refused or failed call says "Could not:" and has no link. A call whose permission prompt expired
   unanswered shows "The permission request expired before it was answered: Open Landing page" in place of its line, so it
