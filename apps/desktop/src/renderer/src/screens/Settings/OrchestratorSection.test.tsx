@@ -186,6 +186,38 @@ describe('Settings › Orchestrator', () => {
     expect(screen.queryByRole('combobox', { name: 'Spoken language' })).toBeNull();
   });
 
+  it('pause before sending: five choices, with local voice only, and says when early sending can beat it', async () => {
+    await open();
+    const row = () => screen.queryByRole('combobox', { name: 'Pause before sending' }) as HTMLSelectElement | null;
+    const about = () => document.getElementById(row()!.getAttribute('aria-describedby')!)!.textContent;
+    const plain = 'After you tap to talk, how long you can be quiet before it sends. Press again to send at once.';
+    expect(row()!.value).toBe('900');
+    expect([...row()!.options].map((o) => o.textContent)).toEqual(['0.9 seconds', '2 seconds', '3 seconds', '5 seconds', '10 seconds']);
+    expect(about()).toBe(plain);
+    fireEvent.change(row()!, { target: { value: '5000' } });
+    await waitFor(() => expect(patches().at(-1)).toEqual({ tapPauseMs: 5000 }));
+    await waitFor(() => expect(row()!.value).toBe('5000'));
+
+    fireEvent.click(screen.getByRole('switch', { name: 'Start working before I finish talking' }));
+    await waitFor(() => expect(about()).toBe(`${plain} “Start working before I finish talking” is on, so a complete sentence can be sent sooner.`));
+    expect(SECTIONS.find((x) => x.id === 'orchestrator')!.keywords).toContain('pause before sending');
+
+    // A value that is not one of the five (set by the orchestrator, say) is shown, not hidden behind another one.
+    cleanup();
+    seed({ tapPauseMs: 1500 });
+    await open();
+    expect(row()!.selectedOptions[0]!.textContent).toBe('1.5 seconds');
+
+    // A cloud voice's provider decides when a turn ends.
+    for (const voiceMode of ['openai-realtime', 'gemini-live']) {
+      cleanup();
+      keys = { 'openai-realtime': true, 'gemini-live': true };
+      seed({ voiceMode });
+      await open();
+      expect(row(), voiceMode).toBeNull();
+    }
+  });
+
   it('push to talk uses the Keyboard shortcuts recorder and saves the combo', async () => {
     await open();
     expect(screen.getByText('Ctrl Space')).toBeTruthy();
