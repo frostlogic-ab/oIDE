@@ -10,6 +10,9 @@ import {
   type OrchestratorWish,
   type TranscriptLine,
 } from '@oide/protocol';
+import type { KvRepo } from '@oide/store';
+import { z } from 'zod';
+import type { ToldChanges } from './orchestrator-live-state.js';
 
 /**
  * The handover note a fresh orchestrator session starts from (ADR 0059, wiki orchestrator.md › The handover note): gathers
@@ -17,8 +20,13 @@ import {
  * agent, with the panel's own line builder, so notices, quiet replies and oIDE's own blocks are never in it.
  *
  * Ask for it while no turn runs and before the person's next words are sent: every request in it reads as handled.
- * Nothing sends it yet.
+ *
+ * It also keeps which session still has to get the note (`renewed`, `pending`), in `ui_state`: oIDE can be closed
+ * between the renewal and the next message.
  */
+
+export const ORCHESTRATOR_HANDOVER_KEY = 'orchestrator-handover';
+const Due = z.object({ agentId: z.string().nullable() });
 
 /** Events read at once, and how many such reads one note takes at most (the store is synchronous). */
 export const HANDOVER_PAGE = 500;
@@ -36,11 +44,35 @@ export interface OrchestratorHandoverDeps {
   handedOff: { has(agentId: string): boolean };
   summaries(): readonly AgentSummary[];
   wishes(): readonly OrchestratorWish[];
+  /** Unset: which session still needs the note is kept in memory only. */
+  kv?: Pick<KvRepo, 'get' | 'set'>;
+  log?(message: string, detail?: unknown): void;
   pageSize?: number;
 }
 
 export class OrchestratorHandoverService {
+  /** The agent whose new session has not got the note yet; undefined until `ui_state` was read. */
+  private due: string | null | undefined;
+
   constructor(private readonly d: OrchestratorHandoverDeps) {}
+
+  /** This agent goes on in a new session: its next message carries the note. */
+  renewed(agentId: string): void {
+    this.setDue(agentId);
+  }
+
+  /** The note for this agent's next message, and what to call once it was sent; undefined when it needs none. Never throws. */
+  pending(agentId: string): ToldChanges | undefined {
+    try {
+      if (this.due === undefined) this.due = this.d.kv?.get(ORCHESTRATOR_HANDOVER_KEY, Due)?.agentId ?? null;
+      if (this.due !== agentId) return undefined;
+      return { block: this.note(), sent: () => this.setDue(null) };
+    } catch (err) {
+      // The person's words go out all the same; the note comes with the message after them.
+      this.d.log?.('writing the handover note failed', (err as Error).message);
+      return undefined;
+    }
+  }
 
   /** The note, as things stand now. */
   note(): string {
@@ -56,6 +88,16 @@ export class OrchestratorHandoverService {
         .map((s) => ({ agentId: s.id, ...(s.artifactId ? { artifactId: s.artifactId } : {}), title: s.title, status: s.status })),
       wishes: this.d.wishes(),
     });
+  }
+
+  /** Never throws: after a send, an error here must not read as a send that failed. */
+  private setDue(agentId: string | null): void {
+    this.due = agentId;
+    try {
+      this.d.kv?.set(ORCHESTRATOR_HANDOVER_KEY, { agentId });
+    } catch (err) {
+      this.d.log?.('keeping that the handover note is due failed', (err as Error).message);
+    }
   }
 
   /** The thread's last lines, oldest first: back to enough of the person's messages, over earlier agents too. */

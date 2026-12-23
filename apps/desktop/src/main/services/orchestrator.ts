@@ -6,6 +6,7 @@ import {
   countBucket,
   isOrchestratorInterrupt,
   isOrchestratorQuietReply,
+  isRpcProvider,
   notificationsPausedUntil,
   ORCHESTRATOR_ACTIVITY_MAX,
   ORCHESTRATOR_HELLO,
@@ -13,11 +14,13 @@ import {
   ORCHESTRATOR_SEND_MAX,
   ORCHESTRATOR_TURN_NUDGE_MS,
   ORCHESTRATOR_WAITING_MAX,
+  providerOf,
   type AgentEvent,
   type AgentSpecInput,
   type AgentStatus,
   type AgentSummary,
   type ContextBucket,
+  type OrchestratorDriveState,
   type OrchestratorEvent,
   type OrchestratorRealtimeProvider,
   type OrchestratorSource,
@@ -30,6 +33,8 @@ import {
 import { IpcError } from '../ipc/router.js';
 import type { VoiceOutService } from '../voice/voice-out.js';
 import { heardWhileCounting, type ConfirmationService } from './orchestrator-approvals.js';
+import { OrchestratorContext, type RenewalFacts, type RenewalHold } from './orchestrator-context.js';
+import type { OrchestratorHandoverService } from './orchestrator-handover.js';
 import type { OrchestratorLiveState, ToldChanges } from './orchestrator-live-state.js';
 
 /**
@@ -55,6 +60,9 @@ import type { OrchestratorLiveState, ToldChanges } from './orchestrator-live-sta
  *   stop the speech as well as the turn.
  * - Bypass all permissions (`bypassApprovals`): the supervisor allows its own prompts and the countdowns are skipped, both
  *   read live. A change (`settingsChanged`) also restarts its CLI on its session once idle, for its mode and contract.
+ * - When its context is large or its cache cold, its session is renewed between two turns (ADR 0066,
+ *   orchestrator-context.ts). What comes meanwhile waits here, and the next message starts with the handover note. The
+ *   person sees nothing: the same agent, the same thread, `idle` throughout.
  */
 
 /** Restarts after the CLI exited on its own, within `RESTART_WINDOW_MS`, before it stays in `error`. */
@@ -68,6 +76,9 @@ export { ORCHESTRATOR_HELLO, ORCHESTRATOR_RESTART_NOTE };
 const BUSY: ReadonlySet<AgentStatus> = new Set(['queued', 'starting', 'running', 'needs-permission']);
 /** Statuses with no process that the next message alone may not bring back: `start` resumes these. */
 const ENDED: ReadonlySet<AgentStatus> = new Set(['stopped', 'error', 'done']);
+
+/** Idle, with a session that can be replaced. */
+const RENEWABLE: ReadonlySet<AgentStatus> = new Set(['has-question', 'turn-ended', 'ready-for-review']);
 
 /** What the service needs of the supervisor (`AgentsService.supervisor`). */
 export interface OrchestratorSupervisor {
@@ -87,6 +98,8 @@ export interface OrchestratorSupervisor {
   restartWhenIdle?(agentId: string, mode: PermissionMode): Promise<void>;
   /** Its CLI is ended only to be started again (`restartWhenIdle`): that exit is no crash. */
   isRestarting?(agentId: string): boolean;
+  /** Replace its CLI session by a new, empty one behind the same agent; refused while it is not idle. */
+  renewSession?(agentId: string): Promise<{ renewed: true } | { renewed: false; reason: string; message: string }>;
 }
 
 export interface OrchestratorDeps {
@@ -100,19 +113,23 @@ export interface OrchestratorDeps {
   emit(e: OrchestratorEvent): void;
   /** Whether a cloud realtime key is stored, per provider (the cloud realtime card stores them). */
   realtimeKeys?(): Record<OrchestratorRealtimeProvider, boolean>;
-  track?(name: 'orchestrator_started' | 'orchestrator_turn' | 'orchestrator_notice_turn', props: Record<string, unknown>): void;
+  track?(name: 'orchestrator_started' | 'orchestrator_turn' | 'orchestrator_notice_turn' | 'orchestrator_session_renewed', props: Record<string, unknown>): void;
   log?(message: string, detail?: unknown): void;
   /**
    * Voice approvals: a cancel word in the person's words cancels a running countdown here, with no model turn, and a
    * stop cancels every countdown.
    */
-  confirmations?: Pick<ConfirmationService, 'hear' | 'cancelAll'>;
+  confirmations?: Pick<ConfirmationService, 'hear' | 'cancelAll'> & { readonly pending?: number };
   /** Drive or background: each request from the person starts in the default mode; a turn's end ends the drive. */
-  drive?: { newRequest(): void; turnEnded(): void };
+  drive?: { newRequest(): void; turnEnded(): void; readonly state?: OrchestratorDriveState };
   /** What it was last told of Autopilot and the line's settings: what changed since goes before the person's next words. */
   liveState?: Pick<OrchestratorLiveState, 'started' | 'changes'>;
   /** The routine events it was not woken for (`OrchestratorHeardService.kept`): they go before the person's next words too. */
   keptEvents?(): ToldChanges | undefined;
+  /** The note a renewed session starts from: it goes first in the next message, the person's or an event notice. */
+  handover?: Pick<OrchestratorHandoverService, 'renewed' | 'pending'>;
+  /** A renewal is over: what `notify` answered `off` to meanwhile can go out (`OrchestratorHeardService`). */
+  ready?(): void;
   /** Voice out: speaks turn replies, the earcon for a voice request, and stops speaking on "stop" or Esc twice. */
   voice?: Pick<VoiceOutService, 'reply' | 'ack' | 'stop' | 'prewarm'> & Partial<Pick<VoiceOutService, 'turnStarted'>>;
   /** Forget the full tool answers kept for `result_read` (`OideMcpServer.clearResults`): one may hold a secret. */
@@ -171,11 +188,26 @@ export class OrchestratorService {
   /** An interrupt under way (`interruptTurn`): a second one waits for it instead of pausing again. */
   private interrupting: Promise<void> | undefined;
 
+  /** When its session is renewed; when its CLI last worked, and when the person last spoke or was answered. */
+  private readonly context: OrchestratorContext;
+  private activeAt: number | undefined;
+  private personAt: number | undefined;
+  /** The person holds push-to-talk or is mid-sentence (voice in). */
+  private talking = false;
+
   /** Bypass all permissions as last seen (`settingsChanged` compares). */
   private bypass: boolean;
 
   constructor(private readonly d: OrchestratorDeps) {
     this.bypass = d.settings().orchestrator.bypassApprovals;
+    this.context = new OrchestratorContext({
+      facts: () => this.renewalFacts(),
+      renew: () => this.renewSession(),
+      over: () => this.renewalOver(),
+      track: ({ reason, used, ok }) => d.track?.('orchestrator_session_renewed', { reason, before: contextBucket(used), ok }),
+      log: (message, detail) => d.log?.(message, detail),
+      now: () => this.now(),
+    });
   }
 
   /** Its agent, if it has one (its transcript). */
@@ -234,6 +266,7 @@ export class OrchestratorService {
     // Never cut: a long dictation can be longer than `ORCHESTRATOR_SEND_MAX`, what one `orchestrator.send` carries.
     const words = text.trim();
     if (!words) return;
+    this.personAt = this.now();
     const interrupting = isOrchestratorInterrupt(words);
     // "stop" / "cancel" always stops what it is saying, whatever else the words do.
     if (interrupting) this.d.voice?.stop(source === 'voice' ? 'voice' : 'button');
@@ -244,6 +277,7 @@ export class OrchestratorService {
     if (a && this.on && interrupting) {
       // Also when only its background subagents run (its turn is over): "stop" ends them too.
       if (BUSY.has(a.status)) await this.interrupt(a.id);
+      else this.dropHeldWords();
       return;
     }
     this.d.drive?.newRequest();
@@ -272,7 +306,15 @@ export class OrchestratorService {
     if (a && this.on && BUSY.has(a.status)) {
       this.interrupting ??= this.interrupt(a.id).finally(() => (this.interrupting = undefined));
       await this.interrupting;
-    }
+    } else this.dropHeldWords();
+  }
+
+  /** The person started or stopped talking (voice in): its session is not renewed meanwhile. */
+  setTalking(on: boolean): void {
+    if (on === this.talking) return;
+    this.talking = on;
+    this.personAt = this.now();
+    this.context.changed();
   }
 
   /** `supervisor.on('summary')`: its state, and the words that waited go out once its turn is over. */
@@ -286,15 +328,17 @@ export class OrchestratorService {
     this.flush();
     this.observe();
     this.publish();
+    this.context.changed();
   }
 
   /** `supervisor.on('event')`: tool calls and replies to the window, turn telemetry, and a restart when its CLI exits. */
   onEvent(e: AgentEvent): void {
     if (e.agentId !== this.agentId) return;
     if (e.type === 'exit') return this.onExit();
-    // Its context starts empty: the answers it could still read a part of are no longer in it.
-    if (e.type === 'session-renewed') return this.d.clearResults?.();
+    if (e.type === 'session-renewed') return this.onRenewed(e.agentId);
     if (e.parentToolUseId) return;
+    // A call read its context, so its cache is warm. Starting its CLI again (`init`) reads nothing.
+    if (e.type === 'assistant-text' || e.type === 'tool-use' || e.type === 'usage' || e.type === 'result') this.activeAt = this.now();
     // The CLI started a turn of its own (a background subagent's report woke it): under way again.
     if (this.turnOver && (e.type === 'init' || e.type === 'assistant-text' || e.type === 'tool-use')) {
       this.turnOver = false;
@@ -311,6 +355,8 @@ export class OrchestratorService {
       this.d.emit({ kind: 'reply', text: e.text.slice(0, ORCHESTRATOR_SEND_MAX), speak: this.speaks() });
     } else if (e.type === 'result' && !e.localCommand) {
       const t = this.turn;
+      // It is the person's move now.
+      if (t) this.personAt = this.now();
       if (t) this.d.track?.('orchestrator_turn', { source: t.source, tools: countBucket(t.tools), ...(t.waited ? { waited: true } : {}), ...(t.nudged ? { nudged: true } : {}), ...this.contextProp() });
       // A failed turn that said nothing (a rate limit) did not choose to stay quiet: it is not counted.
       const told = this.lastReply.trim() !== '';
@@ -330,6 +376,7 @@ export class OrchestratorService {
         this.flush();
         this.observe();
         this.publish();
+        this.context.changed();
       }
     }
   }
@@ -356,10 +403,11 @@ export class OrchestratorService {
    * One of oIDE's notices (what happened, OrchestratorHeardService): mid-turn while a turn runs, held behind an open
    * prompt until it is answered (`supervisor.sendOrHold`); an idle orchestrator is woken with it as its next turn, so
    * it can tell the person unprompted (it takes no running slot). `off`: it is not running (off, starting, paused,
-   * ended, restarting): nothing was sent, the caller keeps it.
+   * ended, restarting, its session being renewed): nothing was sent, the caller keeps it. An event notice that opens a
+   * renewed session carries the handover note.
    */
   notify(msg: UserMessage): 'now' | 'held' | 'woke' | 'off' {
-    const a = this.on && !this.error && !this.restartTimer ? this.current() : undefined;
+    const a = this.on && !this.error && !this.restartTimer && !this.context.renewing ? this.current() : undefined;
     if (!a || ENDED.has(a.status) || a.status === 'paused' || a.status === 'queued' || a.status === 'starting' || a.status === 'rate-limited') return 'off';
     if (this.working(a)) return this.d.supervisor.sendOrHold(a.id, msg);
     // The person's words that waited go first, as their own turn; the notice rides behind them.
@@ -372,8 +420,11 @@ export class OrchestratorService {
     this.turn = undefined;
     const noticeTurn = this.noticeTurn;
     this.noticeTurn = { tools: 0 };
+    const isEvent = msg.kind === 'oide-notice' && msg.notice === 'event';
+    const handover = isEvent ? this.d.handover?.pending(a.id) : undefined;
     try {
-      this.d.supervisor.send(a.id, msg);
+      this.d.supervisor.send(a.id, isEvent && handover?.block ? { ...msg, handover: handover.block } : msg);
+      handover?.sent();
       this.lastReply = '';
       this.speakTurn = true;
       this.observe();
@@ -418,9 +469,63 @@ export class OrchestratorService {
     this.closed = true;
     this.clearRestart();
     this.clearNudge();
+    this.context.dispose();
   }
 
   // ------------------------------------------------------------------ internals
+
+  private now(): number {
+    return this.d.now?.() ?? Date.now();
+  }
+
+  /** What `decideRenewal` needs; undefined while it has no agent, or a supervisor that cannot renew. */
+  private renewalFacts(): RenewalFacts | undefined {
+    const a = this.current();
+    if (!a || !this.d.supervisor.renewSession) return undefined;
+    return { used: a.contextUsed, start: a.contextBaseline, activeAt: this.activeAt ?? a.updatedAt, personAt: this.personAt, holds: this.renewalHolds(a) };
+  }
+
+  private renewalHolds(a: AgentSummary): RenewalHold[] {
+    // The CLI lists its live tasks; Codex and Antigravity show subagents that outlive a turn here only.
+    const subagents = isRpcProvider(providerOf(a)) && a.subagents.some((s) => s.status === 'running' || s.status === 'needs-permission');
+    const holds: Array<[RenewalHold, boolean]> = [
+      ['prompt', a.status === 'needs-permission'],
+      ['turn', this.working(a)],
+      ['background', (a.status === 'running' && this.turnOver) || a.backgroundTasks > 0 || subagents],
+      ['not-idle', !this.on || this.error !== undefined || this.restartTimer !== undefined || (!RENEWABLE.has(a.status) && a.status !== 'running')],
+      ['words', this.pending.length > 0],
+      ['countdown', (this.d.confirmations?.pending ?? 0) > 0],
+      ['drive', (this.d.drive?.state ?? 'off') !== 'off'],
+      ['talking', this.talking],
+    ];
+    return holds.flatMap(([hold, on]) => (on ? [hold] : []));
+  }
+
+  private renewSession(): ReturnType<NonNullable<OrchestratorSupervisor['renewSession']>> {
+    return this.d.supervisor.renewSession!(this.current()!.id);
+  }
+
+  /** Its context starts empty: the next message carries the note, and it was told nothing of the live state yet. */
+  private onRenewed(agentId: string): void {
+    this.d.clearResults?.();
+    this.d.handover?.renewed(agentId);
+    this.d.liveState?.started()(agentId);
+  }
+
+  /** Renewed or not: the words that waited meanwhile go out, then oIDE's notices. */
+  private renewalOver(): void {
+    this.flush();
+    this.observe();
+    this.publish();
+    this.d.ready?.();
+  }
+
+  /** "stop" or Esc while its session is renewed: no turn to end, but the words that wait go no further. */
+  private dropHeldWords(): void {
+    if (!this.context.renewing || !this.pending.length) return;
+    this.pending = [];
+    this.publish();
+  }
 
   /** The orchestrator agent: the one it started or resumed, else the newest left from an earlier run. */
   private current(): AgentSummary | undefined {
@@ -436,6 +541,8 @@ export class OrchestratorService {
     if (found) {
       this.agentId = found.id;
       this.lastStatus = found.status;
+      // From an earlier run of oIDE: its last change then, read before a resume sets a new one.
+      this.activeAt ??= found.updatedAt;
     }
     return found;
   }
@@ -460,6 +567,7 @@ export class OrchestratorService {
       }
       this.flush();
       this.publish();
+      this.context.changed();
       return;
     }
     await this.spawn();
@@ -528,7 +636,7 @@ export class OrchestratorService {
     const a = this.on ? this.current() : undefined;
     const working = a !== undefined && this.working(a);
     if (working && !this.wasWorking) {
-      this.turnStartedAt = this.d.now?.() ?? Date.now();
+      this.turnStartedAt = this.now();
       this.nudged = false;
     }
     this.wasWorking = working;
@@ -539,7 +647,7 @@ export class OrchestratorService {
   /** While a turn runs and the person's words wait: one nudge, once the turn is `nudgeMs` old. */
   private armNudge(): void {
     if (this.nudged || this.nudgeTimer || !this.pending.length || !this.wasWorking) return;
-    const now = this.d.now?.() ?? Date.now();
+    const now = this.now();
     const delay = Math.max(0, this.turnStartedAt + (this.d.nudgeMs ?? ORCHESTRATOR_TURN_NUDGE_MS) - now);
     this.nudgeTimer = setTimeout(() => {
       this.nudgeTimer = undefined;
@@ -589,17 +697,19 @@ export class OrchestratorService {
 
   /** The words that waited go out as one message, once no turn runs. */
   private flush(): void {
-    if (!this.on || !this.pending.length) return;
+    // While its session is renewed they wait here: the supervisor would hand them over without the note.
+    if (!this.on || !this.pending.length || this.context.renewing) return;
     const a = this.current();
     if (!a || this.working(a) || ENDED.has(a.status) || a.status === 'paused') return;
     const batch = this.takePending();
     // The words go out now: a nudge still held behind a prompt (the turn ended without it) no longer applies.
     this.dropNudge(a.id);
     const words = batch.map((p) => p.text).join('\n\n');
+    const handover = this.d.handover?.pending(a.id);
     const changes = this.d.liveState?.changes(a.id);
     const kept = this.d.keptEvents?.();
-    // oIDE's own lines first; they never cut the person's words short.
-    const text = [...(this.restartNote ? [ORCHESTRATOR_RESTART_NOTE] : []), ...(changes?.block ? [changes.block] : []), ...(kept?.block ? [kept.block] : []), words].join('\n\n');
+    // oIDE's own lines first; they never cut the person's words short. A new session was never "started again".
+    const text = [...(handover?.block ? [handover.block] : this.restartNote ? [ORCHESTRATOR_RESTART_NOTE] : []), ...(changes?.block ? [changes.block] : []), ...(kept?.block ? [kept.block] : []), words].join('\n\n');
     this.restartNote = false;
     this.turn = { source: batch[batch.length - 1]!.source, tools: 0 };
     this.noticeTurn = undefined;
@@ -614,7 +724,8 @@ export class OrchestratorService {
       // An idle orchestrator wakes at once (it takes no running slot); one with no process resumes its session. One
       // whose turn ended with background subagents still running reads them at once as its next turn.
       this.d.supervisor.send(a.id, { kind: 'text', text });
-      // Told only now: after a failed send the changes and the kept events come again.
+      // Told only now: after a failed send the note, the changes and the kept events come again.
+      handover?.sent();
       changes?.sent();
       kept?.sent();
       this.observe();
@@ -651,7 +762,7 @@ export class OrchestratorService {
     if (this.d.supervisor.isRestarting?.(a.id)) return;
     // A rate limit is not retried (hard rule 6): the person's next request tries again.
     if (a.status === 'rate-limited') return;
-    const now = this.d.now?.() ?? Date.now();
+    const now = this.now();
     this.restarts = this.restarts.filter((t) => now - t < RESTART_WINDOW_MS);
     if (this.restarts.length >= RESTART_LIMIT) {
       this.error = `The orchestrator's CLI exited ${RESTART_LIMIT} times in a few minutes${a.error ? `: ${a.error}` : ''}. Start it again when the problem is fixed.`;

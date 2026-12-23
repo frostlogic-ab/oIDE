@@ -318,6 +318,16 @@ describe('telemetry helpers', () => {
     expect(cliVersionBucket('garbage')).toBe('unknown');
   });
 
+  it('orchestrator_session_renewed takes the reason, a context bucket and the outcome, never a number or the note', () => {
+    const props = { reason: 'large', before: contextBucket(274_600), ok: true };
+    expect(validateTelemetryEvent('orchestrator_session_renewed', props)?.props).toEqual({ reason: 'large', before: '250k+', ok: true });
+    expect(validateTelemetryEvent('orchestrator_session_renewed', { ...props, reason: 'cold', ok: false })).not.toBeNull();
+    expect(validateTelemetryEvent('orchestrator_session_renewed', { ...props, before: 274_600 })).toBeNull();
+    expect(validateTelemetryEvent('orchestrator_session_renewed', { ...props, reason: 'the login page' })).toBeNull();
+    // Main sends it: a window cannot.
+    expect(validateTelemetryEvent('orchestrator_session_renewed', props, 'renderer')).toBeNull();
+  });
+
   it('sends the running app version on app_started, or unknown, never free text', () => {
     expect(appVersionValue('0.5.1')).toBe('0.5.1');
     expect(appVersionValue('0.6.0-beta.2')).toBe('0.6.0-beta.2');

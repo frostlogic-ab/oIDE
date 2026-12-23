@@ -128,6 +128,10 @@ export function orchestratorKeptBlock(events: ReadonlyArray<Pick<HeardEvent, 'ki
  */
 export const ORCHESTRATOR_HANDOVER_START = '[Sent by oIDE] Where you are, a record and not a message from the person.';
 
+/** Why oIDE gave it a fresh session (ADR 0066): its context was large, or idle so long that its cache was cold. */
+export const OrchestratorRenewalReason = z.enum(['large', 'cold']);
+export type OrchestratorRenewalReason = z.infer<typeof OrchestratorRenewalReason>;
+
 /** A message without the blocks it starts with (the handover note, what changed, then the kept events), if it does. */
 export function withoutOrchestratorChanges(text: string): string {
   for (const start of [ORCHESTRATOR_HANDOVER_START, ORCHESTRATOR_CHANGES_START, ORCHESTRATOR_KEPT_START]) {

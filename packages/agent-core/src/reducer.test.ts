@@ -457,6 +457,13 @@ describe('AgentReducer: a renewed session (session-renewed)', () => {
     expect(r.summary.freshSession).toBeUndefined();
   });
 
+  it('keeps the start size also on a CLI that reports its context apart from usage (Codex, Antigravity)', () => {
+    const r = new AgentReducer(fresh());
+    // Antigravity says 0 when the session opens.
+    for (const used of [0, 10_664, 31_000]) r.apply(ev({ type: 'context-usage', used, window: 1_048_576 }));
+    expect(r.summary).toMatchObject({ contextUsed: 31_000, contextBaseline: 10_664 });
+  });
+
   it('a session its CLI reported already (Codex, Antigravity) is not fresh: it can be resumed', () => {
     const r = new AgentReducer(fresh());
     for (const e of [init('s1'), ...turn('m1', 90_000, 0), init('s2'), ev({ type: 'session-renewed', sessionId: 's2', previousSessionId: 's1' })]) r.apply(e);

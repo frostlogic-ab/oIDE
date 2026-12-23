@@ -255,7 +255,7 @@ model's entry, `[1m]` stripped) and `/context`'s `raw_max_tokens`; before any re
 `contextWindowFor(model)` (1M for Opus and Sonnet 5.6, the 5.5 models, `claude-fable-5-2` and the family aliases, 200k for
 unverified ones). A lead request larger than an unlearned window lifts it to 1M. A restored summary
 seeds the book with a stored window larger than the table's. `/compact` sets `contextUsed` to `post_tokens`;
-a `context-usage` event (from `/context`) sets both values. `contextBaseline` is the first lead request;
+a `context-usage` event (from `/context`) sets both values. `contextBaseline` is the first lead request (on Codex and Antigravity the first `context-usage` above 0);
 the ring tooltip reads "N of W tokens (P%) · includes system prompt and tools" and, when the baseline is at
 least 50k or 10% of the window, says the session started there before any work.
 
@@ -571,7 +571,7 @@ not offered `agents_start` (`AgentStarterService.canStart`, and the launch defau
 
 `Supervisor.renewSession(agentId)` empties the orchestrator's context without a new chat: its process ends and a new one
 starts a **new CLI session** with today's Settings, contract and mode, while the agent's id, events, `seq`, totals, folder and
-panel stay. Nothing calls it yet: when to renew is a card of its own.
+panel stay. When: [orchestrator](orchestrator.md#renewing-the-session-mainservicesorchestrator-contextts).
 - **Waits**: the new session runs no turn of its own. Its first message is the next one sent, never the agent's goal
   (`LaunchContext.renewed`: the three launch builders make no `firstMessage`). Messages sent meanwhile are held and go to it, and
   held notes (`sendOrHold`) after them. The agent reads idle throughout, and `isRestarting` is true: no crash, no restart note.

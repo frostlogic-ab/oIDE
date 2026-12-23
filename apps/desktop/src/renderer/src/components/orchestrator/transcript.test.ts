@@ -95,6 +95,22 @@ describe('orchestrator transcript', () => {
     expect(lines.map((l) => (l.kind === 'person' ? l.text : l.kind))).toEqual(['yes, do that', 'Then the board']);
   });
 
+  it('before and after a renewed session the lines are one thread, with nothing about the renewal', () => {
+    const before = [ev('user-text', { text: 'Plan the login page' }), ev('assistant-text', { text: 'Shall I start it?' })];
+    const note = orchestratorHandover({ lines: transcriptLines(before), work: [], wishes: [] });
+    const lines = transcriptLines([
+      ...before,
+      ev('session-renewed', { sessionId: 's2', previousSessionId: 's1' }),
+      // A notice opened the new session with the note; the person's words after another renewal carry it themselves.
+      ev('user-text', { text: `${note}\n\n[Heads-up from oIDE, not from the user] What happened in oIDE`, origin: 'oide', notice: 'oIDE told the orchestrator what happened: 1 event' }),
+      ev('assistant-text', { text: 'NOTHING_TO_SAY' }),
+      ev('session-renewed', { sessionId: 's3', previousSessionId: 's2' }),
+      ev('user-text', { text: `${note}\n\nYes, do that` }),
+      ev('assistant-text', { text: 'Started.' }),
+    ]);
+    expect(lines.map((l) => (l.kind === 'action' ? l.verb : `${l.kind}: ${l.text}`))).toEqual(['person: Plan the login page', 'reply: Shall I start it?', 'person: Yes, do that', 'reply: Started.']);
+  });
+
   it('shows a wish it kept or removed by its text', () => {
     const lines = transcriptLines([
       ...call('k', 'mcp__oide__wish_keep', { text: 'Call me Sam' }, { ok: true, kept: { id: 'w1', text: 'Call me Sam' }, wishes: [] }),

@@ -112,6 +112,39 @@ describe('OrchestratorHandoverService', () => {
     expect(setup({ wishes: () => [{ id: 'w2', text: 'Call me Sam' }] }).svc.note()).toContain('- w2: Call me Sam');
   });
 
+  it('is due for the renewed agent until it was sent, also after oIDE restarts', () => {
+    const store = openStore(':memory:');
+    stores.push(store);
+    const run = () => setup({ kv: store.ui.kv }).svc;
+    const first = run();
+    expect(first.pending('now')).toBeUndefined();
+    first.renewed('now');
+    expect(first.pending('old')).toBeUndefined();
+    expect(first.pending('now')?.block).toContain(ORCHESTRATOR_HANDOVER_START);
+    // Asked for, but the send failed: still due, in the next run too.
+    const second = run();
+    second.pending('now')!.sent();
+    expect(second.pending('now')).toBeUndefined();
+    expect(run().pending('now')).toBeUndefined();
+  });
+
+  it('a note that cannot be written holds no message up, and stays due', () => {
+    let broken = true;
+    const log: string[] = [];
+    const t = setup({
+      wishes: () => {
+        if (broken) throw new Error('disk');
+        return [];
+      },
+      log: (m) => void log.push(m),
+    });
+    t.svc.renewed('now');
+    expect(t.svc.pending('now')).toBeUndefined();
+    expect(log).toHaveLength(1);
+    broken = false;
+    expect(t.svc.pending('now')?.block).toContain(ORCHESTRATOR_HANDOVER_START);
+  });
+
   it('gives a short valid note for an empty thread', () => {
     const note = setup().svc.note();
     expect(note.startsWith(ORCHESTRATOR_HANDOVER_START)).toBe(true);

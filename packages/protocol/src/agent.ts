@@ -2053,7 +2053,7 @@ export type HeardEventKind = z.infer<typeof HeardEventKind>;
 export const HEARD_NEEDS_YOU: ReadonlySet<HeardEventKind> = new Set(['needs-permission', 'question', 'auto-blocked']);
 
 /** Bounds of an event notice: events per notice (the newest are kept), the length of one event's detail, and the boards its Autopilot state names. */
-export const HEARD_NOTICE_LIMITS = { events: 20, detail: 300, boards: 10 } as const;
+export const HEARD_NOTICE_LIMITS = { events: 20, detail: 300, boards: 10, handover: 6_000 } as const;
 
 export const HeardEvent = z.object({
   kind: HeardEventKind,
@@ -2110,6 +2110,8 @@ export const HeardEventsNotice = z.object({
   events: z.array(HeardEvent).min(1).max(HEARD_NOTICE_LIMITS.events),
   /** Unset: it could not be read. */
   autopilot: HeardAutopilot.optional(),
+  /** The handover note (`orchestratorHandover`), when this is the first message of a renewed session: it goes first. */
+  handover: z.string().min(1).max(HEARD_NOTICE_LIMITS.handover).optional(),
 });
 export type HeardEventsNotice = z.infer<typeof HeardEventsNotice>;
 

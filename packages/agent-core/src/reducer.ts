@@ -470,6 +470,8 @@ export class AgentReducer {
       case 'context-usage':
         if (lead) {
           s.contextUsed = e.used;
+          // Codex and Antigravity report it here only; agy says 0 before the first request.
+          if (e.used > 0) s.contextBaseline ??= e.used;
           s.contextWindow = e.window;
           this.windows.learn(e.model ?? s.model, e.window);
         }
