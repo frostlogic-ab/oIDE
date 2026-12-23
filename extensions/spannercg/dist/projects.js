@@ -1,24 +1,34 @@
-// Indexes projects by itself (ADR 0065): one queue for every spannercg job in a project, and what state each project is in.
+// Indexes projects by itself and keeps the indexes up to date (ADR 0065): one queue for every spannercg job in a project,
+// and what state each project is in.
 // Everything runs in the project's main checkout, never in an agent's worktree, and nothing in an untrusted project.
 import { createHash } from 'node:crypto';
 import { statSync } from 'node:fs';
 import { appendFile, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { createRunner } from './run.js';
+import { createSchedule, LOCAL_ONLY, matters } from './sync.js';
 import { committedRepoId, errorText, existingSetup, findOnPath, hasLocalIndex } from './spannercg.js';
 
 /** Retry, Index now and Index again buttons all run this. */
 export const INDEX = 'spannercg.indexProject';
 export const CANCEL = 'spannercg.cancelIndex';
+/** Retry after a sync that failed. */
+export const SYNC = 'spannercg.syncProject';
 /** On the project's right-click menu (host.js). */
 export const SET_UP = 'spannercg.setupProject';
 
 export const INDEX_ARGS = Object.freeze(['index']);
 /** Publishes without touching `.spannercg/`, which agents may have open (Windows then refuses a rebuild). */
 export const PUBLISH_ARGS = Object.freeze(['index', '--no-local-state']);
+/** Only the changed files, into the local index and, with a repo id, into the database. */
+export const SYNC_ARGS = Object.freeze(['sync']);
+/** The setting (package.json) that turns syncs by itself off. */
+export const AUTO_SYNC = 'spannercg.autoSync';
 
 /** A large repo takes long, and the person can cancel. */
 const INDEX_TIMEOUT_MS = 4 * 60 * 60_000;
+/** A sync has no Cancel, and holds up the other projects. */
+const SYNC_TIMEOUT_MS = 60 * 60_000;
 /** spannercg takes a run that was cut short for a live one until its last sign of life is 90 seconds old. */
 const LAST_RUN_WAITS = 4;
 const LAST_RUN_WAIT_MS = 30_000;
@@ -30,8 +40,9 @@ const LAST_RUN_WAIT_MS = 30_000;
  * @typedef {import('./omni.js').Database} Database
  * @typedef {import('./omni.js').LocalDatabase} LocalDatabase
  * @typedef {{ program: string, database: Database }} Setup The CLI that works, and what there is to index into.
- * @typedef {{ at?: string, repoId?: string, cancelled?: boolean, wroteJson?: boolean }} Entry What oIDE did in a project. Without
+ * @typedef {{ at?: string, repoId?: string, cancelled?: boolean, wroteJson?: boolean, syncedAt?: string }} Entry What oIDE did in a project. Without
  *   `at` its index was started and never finished. `repoId`: what it was published as, once that is confirmed. `cancelled`: not again by itself.
+ *   `syncedAt`: the last sync after `at`.
  * @typedef {{ kind: 'untrusted' } | { kind: 'cancelled' } | { kind: 'missing' } | { kind: 'unpublished' } | { kind: 'elsewhere', repoId: string }
  *   | { kind: 'indexed', byUs: boolean }} Look `missing`: no index, or one that was cut short. `unpublished`: oIDE made it before
  *   there was a database. `elsewhere`: it belongs to a database that is not the connected one.
@@ -86,8 +97,8 @@ export function repoIdFor(project) {
   return `${name || 'project'}-${createHash('sha256').update(project.id).digest('hex').slice(0, 10)}`;
 }
 
-/** @param {string} iso */
-const when = (iso) => new Date(iso).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+/** @param {string | number} at */
+const when = (at) => new Date(at).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 
 /**
  * The environment that ties a run to this database (ADR 0065, section 2). Without it spannercg uses whatever this computer is
@@ -116,6 +127,8 @@ export function createProjects(ctx, opts = {}) {
   let setup;
   /** No CLI that starts, as far as is known. */
   let noCli = false;
+  /** The CLI that starts, also while the database is not ready. @type {string | undefined} */
+  let program;
   /** The ids that the connected database has; undefined: not known. @type {Set<string> | undefined} */
   let published;
   /** @type {ProjectInfo[] | undefined} */
@@ -124,6 +137,7 @@ export function createProjects(ctx, opts = {}) {
   const failed = new Set();
   /** Projects the person asked to index, until it is done. @type {Set<string>} */
   const wanted = new Set();
+  const schedule = createSchedule(() => void refresh());
 
   // ---- what is remembered
 
@@ -173,9 +187,21 @@ export function createProjects(ctx, opts = {}) {
   const index = (title) => ({ command: INDEX, title });
   const CANCEL_ACTION = { command: CANCEL, title: 'Cancel' };
 
-  /** @param {ProjectInfo} project @param {Look} look @returns {Promise<Omit<StatusUpdate, 'projectId'> | undefined>} */
-  async function statusOf(project, look) {
+  /** When the index was last known to be right. @param {ProjectInfo} project @param {Entry | undefined} entry */
+  const indexedAt = (project, entry) => entry?.syncedAt ?? entry?.at ?? statSync(path.join(project.path, '.spannercg', 'spannercg.db'), { throwIfNoEntry: false })?.mtime.toISOString();
+
+  /** @param {ProjectInfo} project @param {Look} look @param {boolean} auto @returns {Promise<Omit<StatusUpdate, 'projectId'> | undefined>} */
+  async function statusOf(project, look, auto) {
     const shared = setup?.database.kind === 'shared';
+    const sync = project.trusted ? schedule.of(project.id) : undefined;
+    if (sync?.error && !noCli && look.kind !== 'missing') {
+      return {
+        state: 'error',
+        text: `Out of date since ${when(sync.error.since)}`,
+        detail: `${sync.error.why}\nAgents still get the older index.${auto ? ' oIDE tries again after 1 minute, then 5, then every 30.' : ''}`,
+        actions: [{ command: SYNC, title: 'Retry' }],
+      };
+    }
     switch (look.kind) {
       case 'untrusted':
         return { state: 'attention', text: 'Trust this project to index it', detail: 'oIDE runs nothing in a project you do not trust.' };
@@ -216,15 +242,27 @@ export function createProjects(ctx, opts = {}) {
             actions: [{ command: SET_UP, title: 'Set up spannercg' }],
           };
         }
+        const local = hasLocalIndex(project.path);
         const lines = [
-          entry?.at ? '' : 'oIDE did not make this index and leaves it as it is.',
+          entry?.at ? '' : `oIDE did not make this index${auto && local ? ', but keeps it up to date.' : ' and leaves it as it is.'}`,
           look.kind === 'unpublished' ? 'It is not in the database: publishing it was cancelled.' : entry?.repoId && published?.has(entry.repoId) ? `In the database as "${entry.repoId}".` : '',
           json ? 'spannercg wrote a new spannercg.json in the main checkout. oIDE does not commit it: that is up to you.' : '',
         ];
-        const at = entry?.at ?? statSync(path.join(project.path, '.spannercg', 'spannercg.db'), { throwIfNoEntry: false })?.mtime.toISOString();
+        // The database has an older index than the project's folder, and is not there to get the new one.
+        if (auto && sync?.into === LOCAL_ONLY && (sync.unreached || (!setup && (entry?.repoId ?? (await committedRepoId(project.path)))))) {
+          return {
+            state: 'attention',
+            text: 'Up to date on this computer; the database is not running',
+            detail: `Agents in this project get the index of ${when(sync.at ?? Date.now())}. The database gets it too once it runs.${setup ? '' : ' The status of spannercg itself says why it does not.'}`,
+          };
+        }
+        const at = indexedAt(project, entry);
+        if (local && !auto) lines.push('Automatic sync is off (spannercg.autoSync), so changes since then are missing.');
+        // Since a start: before the first sync nobody knows whether the code changed meanwhile.
+        const upToDate = auto && sync?.into && (entry ? entry.syncedAt : sync.at);
         return {
           state: 'ok',
-          text: `Indexed${at ? ` ${when(at)}` : ''}${json ? '; spannercg.json is new' : ''}`,
+          text: `${upToDate ? `Up to date, last sync ${when(upToDate)}` : at ? `Indexed ${when(at)}` : 'Indexed'}${json ? '; spannercg.json is new' : ''}`,
           detail: lines.filter(Boolean).join('\n') || "New agents in this project get spannercg's answers.",
           ...(look.kind === 'unpublished' ? { actions: [index('Index again')] } : {}),
         };
@@ -279,25 +317,60 @@ export function createProjects(ctx, opts = {}) {
     return (projects ??= list);
   }
 
-  /** Queue what has to be indexed, and show how each project is. */
+  /**
+   * The id that a sync should publish under; undefined: the local index alone.
+   * @param {ProjectInfo} project @param {Look} look
+   */
+  async function syncedAs(project, look) {
+    if (setup?.database.kind !== 'local' || look.kind !== 'indexed') return undefined;
+    return (await committedRepoId(project.path)) ?? (await remembered())[project.path]?.repoId;
+  }
+
+  /** @param {ProjectInfo} project @param {Look} look @param {boolean} auto */
+  async function needsSync(project, look, auto) {
+    // Without an index of its own a project only reads what someone else publishes.
+    if (!project.trusted) return false;
+    const entry = (await remembered())[project.path];
+    if (!hasLocalIndex(project.path) || (entry && !entry.at)) {
+      schedule.idle(project.id);
+      return false;
+    }
+    const sync = schedule.of(project.id);
+    if (!auto && !sync.asked) {
+      schedule.skip(project.id);
+      return false;
+    }
+    if (sync.due) return setup !== undefined || program !== undefined;
+    if (!setup || sync.fails || sync.unreached) return false;
+    // Once after a start, and once the database is back.
+    if (!sync.into) return true;
+    return setup.database.kind === 'local' && sync.into !== setup.database.endpoint && (await syncedAs(project, look)) !== undefined;
+  }
+
+  /** Queue what has to be indexed or synced, and show how each project is. */
   async function check() {
+    // Off only when the person said so.
+    const auto = (await ctx.settings.get(AUTO_SYNC).catch(() => undefined)) !== false;
     for (const project of await current()) {
       if (disposed) return;
-      if (queue.has(project.id) || failed.has(project.id)) continue;
+      if (queue.has(project.id)) continue;
       const found = await look(project);
       // It may be gone, or not trusted any more, by now.
       if (!projects?.includes(project) || queue.has(project.id)) continue;
+      const broken = failed.has(project.id);
       const asked = wanted.has(project.id);
       const entry = (await remembered())[project.path];
       const byItself = setup && setup.database.kind !== 'shared' && (found.kind === 'missing' || (found.kind === 'unpublished' && !entry?.cancelled));
-      if (setup && found.kind !== 'untrusted' && (byItself || (asked && found.kind !== 'indexed'))) {
+      if (!broken && setup && found.kind !== 'untrusted' && (byItself || (asked && found.kind !== 'indexed'))) {
         // Shown before it is queued, so that it does not come after what the job shows.
         await show(project, { state: 'working', text: 'Waiting to be indexed', detail: 'oIDE indexes one project at a time.', actions: [CANCEL_ACTION] });
         if (setup && projects?.includes(project)) queue.add(project.id, (signal) => indexJob(project, signal));
-      } else {
-        if (found.kind === 'indexed') wanted.delete(project.id);
-        await show(project, await statusOf(project, found));
+        continue;
       }
+      if (found.kind === 'indexed') wanted.delete(project.id);
+      const sync = await needsSync(project, found, auto);
+      if (!broken) await show(project, await statusOf(project, found, auto));
+      if (sync && projects?.includes(project)) queue.add(project.id, (signal) => syncJob(project, signal));
     }
   }
 
@@ -387,6 +460,9 @@ export function createProjects(ctx, opts = {}) {
     const publishOnly = repoId !== undefined && hadLocal && (!before || before.at !== undefined);
     /** The local index is whole; what can still go wrong is the publishing. */
     let finished = false;
+    const synced = schedule.of(project.id).into;
+    /** @type {ReturnType<typeof schedule.begin> | undefined} */
+    let sync;
     try {
       if (use.database.kind === 'local' && opts.isConnected && !(await opts.isConnected(use.database))) {
         // Not again with what is no longer true: `ready` tells what is.
@@ -397,7 +473,11 @@ export function createProjects(ctx, opts = {}) {
       await show(project, { state: 'working', text: 'Indexing…', detail: 'This can take a few minutes for a large project. Agents can work meanwhile.', actions: [CANCEL_ACTION] });
       // First, so that an index cut short by the end of oIDE is not taken for a finished one.
       if (signal.aborted) return;
-      if (!publishOnly) await remember(project, {});
+      if (!publishOnly) {
+        await remember(project, {});
+        // It takes in every change until now.
+        sync = schedule.begin(project.id);
+      }
       await hideFromGit(project.path).catch((err) => ctx.log.debug('.spannercg/ is not in .git/info/exclude:', err));
       await runIndex(project, use, { args: publishOnly ? PUBLISH_ARGS : INDEX_ARGS, repoId, own: !bound }, signal);
       // Exit code 0 means little (ADR 0065, section 5).
@@ -406,8 +486,9 @@ export function createProjects(ctx, opts = {}) {
         const json = await readJson(project.path);
         const wroteJson = (jsonBefore === undefined && json !== undefined) || before?.wroteJson;
         /** @type {Entry} */
-        const entry = { at: publishOnly && before?.at ? before.at : new Date().toISOString(), ...(wroteJson ? { wroteJson } : {}) };
+        const entry = { ...(publishOnly && before?.at ? { at: before.at, ...(before.syncedAt ? { syncedAt: before.syncedAt } : {}) } : { at: new Date().toISOString() }), ...(wroteJson ? { wroteJson } : {}) };
         finished = true;
+        sync?.done(LOCAL_ONLY);
         // Without the id until it is confirmed. An index that oIDE did not make becomes its own only then.
         if (!publishOnly || before) await remember(project, entry);
         if (repoId) {
@@ -416,6 +497,8 @@ export function createProjects(ctx, opts = {}) {
           if (setup === use) published = now;
           if (!now.has(repoId)) throw new Error('spannercg finished, but the project is not in the database.');
           if (!signal.aborted) await remember(project, { ...entry, repoId });
+          // Publishing alone leaves the local index as it was, so what that still lacks is synced.
+          if ((sync || synced) && use.database.kind === 'local') schedule.of(project.id).into = use.database.endpoint;
         }
       }
       if (signal.aborted) {
@@ -437,6 +520,61 @@ export function createProjects(ctx, opts = {}) {
     }
   }
 
+  /**
+   * `spannercg sync`: brings the local index up to date and, where the project is published, a database on this computer. The old index
+   * stays when it fails.
+   * @param {ProjectInfo} project @param {AbortSignal} signal
+   */
+  async function syncJob(project, signal) {
+    // The local index needs no database.
+    const use = setup ?? (program ? { program, database: /** @type {const} */ ({ kind: 'none' }) } : undefined);
+    if (!use) return;
+    const { asked, error } = schedule.of(project.id);
+    const run = schedule.begin(project.id);
+    try {
+      const repoId = await syncedAs(project, await look(project));
+      const target = repoId && setup === use && use.database.kind === 'local' ? use.database : undefined;
+      let known = false;
+      if (target && opts.isConnected && !(await opts.isConnected(target))) {
+        if (setup === use) setup = undefined;
+        return run.undo();
+      }
+      if (signal.aborted) return run.undo();
+      // Tries by itself after a failure stay quiet, or each one would show its error as a new one.
+      if ((asked || !error) && !failed.has(project.id)) await show(project, { state: 'working', text: 'Syncing…', detail: 'Bringing the index up to date with the changed files. Agents can work meanwhile.' });
+      let unread = false;
+      if (target && repoId) {
+        const now = (setup === use ? published : undefined) ?? (await readPublished(use));
+        if (setup === use) published = now;
+        unread = !now;
+        // Only what the database has already: a sync by itself never publishes a new project.
+        known = now?.has(repoId) === true;
+      }
+      // An empty id keeps it on this computer, see runIndex.
+      const r = await runner.run(use.program, SYNC_ARGS, { cwd: project.path, timeout: SYNC_TIMEOUT_MS, signal, env: { ...(target && known ? targetEnv(target) : {}), SPANNERCG_REGISTRY_REPO_ID: known ? repoId : '' } });
+      if (signal.aborted) return run.undo();
+      if (!r.ok) throw new Error(errorText(r.stderr, r.stdout, r.message));
+      const said = `${r.stdout}\n${r.stderr}`;
+      // Exit code 0 also when the database did not get it (ADR 0065, section 5).
+      const refused = known && /^.*Could not update the remote.*$/m.exec(said)?.[0];
+      if (refused && !/ECONNREFUSED|Could not connect|unreachable/i.test(refused)) throw new Error(errorText(refused, '', ''));
+      if (known && !refused && !/Remote codebase knowledge(:| is already)/.test(said)) throw new Error('spannercg finished, but did not say that the database is up to date.');
+      if (refused || unread) run.unreached();
+      else run.done(target && known ? target.endpoint : LOCAL_ONLY);
+      const { at } = schedule.of(project.id);
+      const entry = (await remembered())[project.path];
+      if (entry?.at && at) await remember(project, { ...entry, syncedAt: at });
+    } catch (err) {
+      if (disposed || signal.aborted) return;
+      const why = /** @type {Error} */ (err).message;
+      ctx.log.warn(`syncing a project failed: ${why}`);
+      const last = indexedAt(project, (await remembered())[project.path]);
+      run.failed(why, last ? Date.parse(last) : Date.now());
+    } finally {
+      if (!disposed) setImmediate(() => void refresh());
+    }
+  }
+
   /** @param {ProjectInfo[]} now */
   function changed(now) {
     const before = projects ?? [];
@@ -445,6 +583,7 @@ export function createProjects(ctx, opts = {}) {
       const still = now.find((n) => n.id === p.id);
       if (still?.trusted && still.path === p.path) continue;
       queue.cancel(p.id);
+      schedule.drop(p.id);
       failed.delete(p.id);
       wanted.delete(p.id);
     }
@@ -457,9 +596,21 @@ export function createProjects(ctx, opts = {}) {
   return {
     changed,
     refresh,
-    /** Whether there is a CLI that starts. @param {boolean} yes */
-    cli(yes) {
-      noCli = !yes;
+    /** The CLI that starts; undefined: there is none. @param {string | undefined} found */
+    cli(found) {
+      noCli = !found;
+      program = found;
+      return refresh();
+    },
+    /** Files changed in a project's main checkout. @param {import('@oide/extension-api').ProjectFilesChange} change */
+    filesChanged({ projectId, paths }) {
+      if (!disposed && matters(paths) && projects?.some((p) => p.id === projectId && p.trusted)) schedule.changed(projectId);
+    },
+    /** The person asks to bring the index up to date: Retry. @param {string} projectId */
+    async sync(projectId) {
+      const project = await find(projectId);
+      if (!project?.trusted || queue.has(projectId)) return;
+      schedule.ask(projectId);
       return refresh();
     },
     /** The CLI and the database are ready, or (undefined) not any more. The running job goes on. @param {Setup | undefined} next */
@@ -470,6 +621,9 @@ export function createProjects(ctx, opts = {}) {
         return refresh();
       }
       failed.clear();
+      for (const p of projects ?? []) schedule.hurry(p.id);
+      // Another database may have other projects.
+      published = undefined;
       const now = await readPublished(next);
       if (setup !== next) return;
       published = now;
@@ -479,12 +633,14 @@ export function createProjects(ctx, opts = {}) {
     async state(projectId) {
       const project = await find(projectId);
       if (!project) throw new Error('spannercg is not on for this project.');
-      return { project, look: queue.has(projectId) ? /** @type {const} */ ('queued') : (await look(project)).kind };
+      const { kind } = await look(project);
+      // A project that is indexed is in the queue for a sync only.
+      return { project, look: kind !== 'indexed' && queue.has(projectId) ? /** @type {const} */ ('queued') : kind };
     },
     /** The person asks for it: Set up spannercg, Retry, Index now, Index again. @param {string} projectId */
     async request(projectId) {
       const project = await find(projectId);
-      if (!project || queue.has(projectId)) return;
+      if (!project) return;
       const entry = (await remembered())[project.path];
       if (entry?.cancelled) {
         const { cancelled: _, ...rest } = entry;
@@ -492,6 +648,7 @@ export function createProjects(ctx, opts = {}) {
       }
       failed.delete(projectId);
       wanted.add(projectId);
+      // Also after a sync that runs right now.
       return refresh();
     },
     /** @param {string} projectId */
@@ -510,13 +667,14 @@ export function createProjects(ctx, opts = {}) {
     /** The extension stops: end the running job. What it did not finish is done again next time. */
     dispose() {
       disposed = true;
+      schedule.dispose();
       queue.cancelAll();
       runner.dispose();
     },
   };
 }
 
-/** Register the buttons and follow the projects. Nothing is indexed until the setup is `ready`. @param {ExtensionContext} ctx @param {(db: LocalDatabase) => Promise<boolean>} isConnected */
+/** Register the buttons and follow the projects and their files. Nothing is indexed until the setup is `ready`. @param {ExtensionContext} ctx @param {(db: LocalDatabase) => Promise<boolean>} isConnected */
 export function startProjects(ctx, isConnected) {
   const projects = createProjects(ctx, { isConnected });
   /** @param {(projectId: string) => Promise<void>} fn @returns {import('@oide/extension-api').CommandHandler} */
@@ -529,7 +687,9 @@ export function startProjects(ctx, isConnected) {
     projects,
     ctx.commands.register(INDEX, onProject(projects.request)),
     ctx.commands.register(CANCEL, onProject(projects.cancel)),
+    ctx.commands.register(SYNC, onProject(projects.sync)),
     ctx.projects.onChange((list) => void projects.changed(list)),
+    ctx.projects.onFilesChanged(projects.filesChanged),
   );
   void projects.refresh();
   return projects;

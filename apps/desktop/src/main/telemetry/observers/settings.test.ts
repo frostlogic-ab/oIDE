@@ -56,6 +56,13 @@ describe('settings and extensions', () => {
     expect(events).toEqual([props('working', 'project'), props('error', 'project'), props('error', 'global'), props('error', 'project')]);
   });
 
+  it('builtin_extension_status: routine work after a success sends nothing until it ends differently', () => {
+    const { o, events } = make();
+    for (const state of ['working', 'ok', 'working', 'ok', 'working', 'ok', 'working', 'error', 'working', 'ok'])
+      o.emitted('extensions.statusChanged', { extension: '@oide/ext-spannercg', projectId: 'p1', builtin: true, status: { extension: '@oide/ext-spannercg', state, text: 'Syncing', actions: [] } });
+    expect(events.map((e) => e.props.state)).toEqual(['working', 'ok', 'error', 'working', 'ok']);
+  });
+
   it('setting_changed: allow-listed keys only, never values, rate limited per key', () => {
     const { o, events } = make();
     o.command(

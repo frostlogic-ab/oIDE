@@ -57,6 +57,8 @@ export const settings: ObserverSection = {
       const key = `${id.data} ${projectId ?? ''}`;
       const last = ctx.state.extensionStatus.get(key);
       if (!status) ctx.state.extensionStatus.delete(key);
+      // Routine work that starts again after it succeeded (a sync every few minutes) is no news; how it ends may be.
+      else if (status.state === 'working' && last === 'ok') return;
       else if (status.state !== last) {
         ctx.state.extensionStatus.set(key, status.state);
         ctx.emit('builtin_extension_status', { extension: id.data, state: status.state, scope: projectId ? 'project' : 'global' });

@@ -10,7 +10,7 @@ one file per entry (entries up to 2026-11-27 are in the frozen [log.md](log.md))
 - [raw/design/](raw/design/): the Mission Control design screens (Main, Focus, Spawn, SourceControl, Review, Artifacts, Marketplace, Files, Settings).
 - [raw/design/website/](raw/design/website/): the first oIDE Website design (home page top, middle, bottom and phone; `site.css`).
 - [raw/design/website-2026-11-27/](raw/design/website-2026-11-27/): the current oIDE Website design, the "Developer Cowork" copy (Main, Direct, Features, More, Phone; `site.css`).
-- [raw/spannercg/](raw/spannercg/README.md): real runs of spannercg 0.1.19 and Spanner Omni (help, index, sync, serve in worktrees, containers), for ADR 0065.
+- [raw/spannercg/](raw/spannercg/README.md): real runs of spannercg 0.1.19 and Spanner Omni (help, index, sync, serve in worktrees, containers), for ADR 0065. `no-watch/` was added on 2026-12-23: `serve --no-watch` beside `sync`.
 - [raw/claude-cli-help-2.1.325.txt](raw/claude-cli-help-2.1.325.txt): `claude --help` of the CLI version oIDE was first built against.
 
 ## Overview

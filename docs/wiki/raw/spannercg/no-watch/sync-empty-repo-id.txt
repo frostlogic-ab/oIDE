@@ -1,0 +1,30 @@
+spannercg: 0.1.19 (npm @google-cloud/spannercg)
+os: Windows 11 Enterprise 10.0.26300 x64
+date: 2026-12-23
+note: spannercg.json holds {"repoId":"acme/x"}; nothing listens on the port. An attempt to publish would show an error
+env set for both runs: {"SPANNERCG_SPANNER_BACKEND":"omni","SPANNERCG_SPANNER_ENDPOINT":"localhost:15999","SPANNERCG_NO_UPDATE_CHECK":"1"}
+stdin: not a terminal
+
+$ spannercg sync        (also with SPANNERCG_REGISTRY_REPO_ID set to an empty string)
+exit code: 0
+--- output
+┌  Syncing codebase knowledge
+│
+Scanning files...
+│
+●  Already up to date
+│
+└  Done
+
+$ spannercg sync        (without SPANNERCG_REGISTRY_REPO_ID)
+exit code: 0
+--- output
+┌  Syncing codebase knowledge
+│
+Scanning files...
+│
+●  Already up to date
+│
+▲  Could not update the remote codebase knowledge (your local copy is fine): Could not connect to local Spanner Omni (omni @ localhost:15999) (ECONNREFUSED). Make sure the local Spanner Omni Docker container is running (`docker ps`), or if you just started the container (`docker run -d ...`), wait a few seconds for port 15999 to open and retry.
+│
+└  Done

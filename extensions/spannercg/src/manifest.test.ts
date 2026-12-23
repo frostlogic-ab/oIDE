@@ -41,9 +41,10 @@ describe('spannercg extension', () => {
     expect(l.activation).toEqual(['onStartup', 'onCommand:spannercg.setupProject']);
   });
 
-  it('starts the spannercg MCP server with the spannercg.path setting, for the main checkout of the agent\'s project', () => {
+  // `--no-watch`: oIDE's own sync is the one thing that keeps the index up to date (ADR 0065, third amendment).
+  it('starts the spannercg MCP server with the spannercg.path setting, without its own watcher, for the main checkout of the agent\'s project', () => {
     const s = loadManifest(root).mcpServers.spannercg;
-    expect(s).toMatchObject({ command: 'spannercg', commandSetting: 'spannercg.path', args: ['serve', '--mcp', '--path', '${project.path}'], env: {} });
+    expect(s).toMatchObject({ command: 'spannercg', commandSetting: 'spannercg.path', args: ['serve', '--mcp', '--no-watch', '--path', '${project.path}'], env: {} });
   });
 
   it('tells agents that the index shows the main checkout, not their edits', () => {
@@ -64,9 +65,10 @@ describe('spannercg extension', () => {
     }
   });
 
-  it('has a non-secret path setting and nothing secret', () => {
+  it('has a path setting, automatic sync that is on, and nothing secret', () => {
     const settings = loadManifest(root).manifest.oide.contributes.settings;
     expect(settings['spannercg.path']).toMatchObject({ type: 'string', default: 'spannercg', secret: false });
+    expect(settings['spannercg.autoSync']).toMatchObject({ type: 'boolean', default: true, secret: false });
     expect(Object.values(settings).some((s) => s.secret)).toBe(false);
   });
 
@@ -74,14 +76,14 @@ describe('spannercg extension', () => {
     const loaded = loadManifest(root);
     const record = { name: loaded.manifest.name, manifest: loaded.manifest, source: 'builtin', disabledTools: [] } as unknown as BuildMcpConfigInput['extensions'][number]['record'];
     const on = buildMcpConfig({ projectId: 'p', projectPath: '/repos/shop', extensions: [{ record, loaded }], customServers: [] });
-    expect(on.mcpServers.spannercg).toMatchObject({ type: 'stdio', command: 'spannercg', args: ['serve', '--mcp', '--path', '/repos/shop'] });
+    expect(on.mcpServers.spannercg).toMatchObject({ type: 'stdio', command: 'spannercg', args: ['serve', '--mcp', '--no-watch', '--path', '/repos/shop'] });
     expect(on.instructions.map((i) => i.server)).toEqual(['spannercg']);
     expect(on.allowedTools).toEqual(TOOLS.map((t) => `mcp__spannercg__${t}`).sort());
     const off = buildMcpConfig({ projectId: 'p', extensions: [], customServers: [] });
     expect(off.mcpServers.spannercg).toBeUndefined();
     // spannercg.path unset: `spannercg` from PATH; set: that program.
     const custom = buildMcpConfig({ projectId: 'p', projectPath: '/repos/shop', extensions: [{ record, loaded }], customServers: [], extensionSettings: { [loaded.manifest.name]: { 'spannercg.path': '/opt/spannercg/bin/spannercg' } } });
-    expect(custom.mcpServers.spannercg).toMatchObject({ command: '/opt/spannercg/bin/spannercg', args: ['serve', '--mcp', '--path', '/repos/shop'] });
+    expect(custom.mcpServers.spannercg).toMatchObject({ command: '/opt/spannercg/bin/spannercg', args: ['serve', '--mcp', '--no-watch', '--path', '/repos/shop'] });
   });
 
   it('starts the installed program for a new agent after an install', async () => {
