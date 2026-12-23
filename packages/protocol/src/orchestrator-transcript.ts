@@ -16,7 +16,7 @@ import { lineSettingsChangeText, LINE_NODE_TITLES } from './autopilot-line.js';
 import { permissionExpiredText, type AgentEvent } from './events.js';
 import { CARDS_APPROVE_TOOL, CardsApproveAnswer } from './orchestrator-approvals.js';
 import { ORCHESTRATOR_THREAD_TOOLS } from './orchestrator-thread.js';
-import { isOrchestratorQuietReply, ORCHESTRATOR_HELLO, ORCHESTRATOR_RESTART_NOTE, withoutOrchestratorChanges } from './orchestrator.js';
+import { isOrchestratorQuietReply, ORCHESTRATOR_HELLO, ORCHESTRATOR_RESTART_NOTE, ORCHESTRATOR_RESULT_TOOL, withoutOrchestratorChanges } from './orchestrator.js';
 import { autopilotRequestOf, UiOpenInput, type UiOpenRequest } from './ui-open.js';
 
 /** `key` is unique across agents; `at` is when (the line's first event), for the day separators. */
@@ -61,6 +61,8 @@ const READ_TOOLS: ReadonlySet<string> = new Set([
   // Looking up earlier parts of this same thread.
   ORCHESTRATOR_THREAD_TOOLS.search,
   ORCHESTRATOR_THREAD_TOOLS.read,
+  // A part of an answer that came cut.
+  ORCHESTRATOR_RESULT_TOOL,
 ]);
 
 /** A command whose last word reads only (`artifacts.list`, `agents.events`, `orchestrator.status`). */

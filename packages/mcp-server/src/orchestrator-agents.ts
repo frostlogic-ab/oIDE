@@ -1,5 +1,6 @@
 import { ORCHESTRATOR_AGENT_LIMITS, ORCHESTRATOR_AGENT_TOOLS, OrchestratorArtifactMode } from '@oide/protocol';
 import { z } from 'zod';
+import { ORCHESTRATOR_RESULT_MAX } from './result-limit.js';
 import type { OrchestratorAgentView, OrchestratorReadMessage } from './types.js';
 
 /**
@@ -93,7 +94,8 @@ function cutMessage(t: string, max: number): string {
 /**
  * What `agent_read` answers: the agent's state and its newest messages that fit, each cut to
  * ORCHESTRATOR_AGENT_LIMITS.message and all of them to ORCHESTRATOR_AGENT_LIMITS.total (older ones go first),
- * saying what was left out. The messages are marked as data.
+ * saying what was left out. The messages are marked as data. The whole answer stays within ORCHESTRATOR_RESULT_MAX,
+ * so the general cut, which keeps the start of a list, never drops the newest message.
  */
 export function formatAgentRead(view: OrchestratorAgentView, limits: { message: number; total: number } = { message: L.message, total: L.total }): string {
   const kept: OrchestratorReadMessage[] = [];
@@ -106,9 +108,8 @@ export function formatAgentRead(view: OrchestratorAgentView, limits: { message: 
     used += [...t].length;
     kept.unshift({ from: m.from, text: t });
   }
-  const omitted = view.messages.length - kept.length;
   const cut = (s: string | undefined, n: number) => (s === undefined ? undefined : cutMessage(s, n));
-  return JSON.stringify({
+  const answer = (omitted: number) => JSON.stringify({
     agentId: view.agentId,
     title: view.title,
     status: view.status,
@@ -121,4 +122,10 @@ export function formatAgentRead(view: OrchestratorAgentView, limits: { message: 
     ...(omitted > 0 ? { omitted: `${omitted} earlier message${omitted === 1 ? '' : 's'} left out to keep this short.` } : {}),
     messages: kept,
   });
+  let out = answer(view.messages.length - kept.length);
+  while (out.length > ORCHESTRATOR_RESULT_MAX && kept.length > 1) {
+    kept.shift();
+    out = answer(view.messages.length - kept.length);
+  }
+  return out;
 }

@@ -27,6 +27,9 @@ export const ORCHESTRATOR_TOOLS = {
   invoke: 'oide_invoke',
 } as const;
 
+/** Reads a part of a tool answer that was cut for the orchestrator (`packages/mcp-server/src/result-limit.ts`). */
+export const ORCHESTRATOR_RESULT_TOOL = 'result_read';
+
 /** The cloud realtime voice model's one and only tool: hand a request to the CLI orchestrator (ADR 0059). */
 export const REALTIME_SEND_TOOL = 'orchestrator_send';
 
@@ -414,6 +417,7 @@ export function orchestratorContract(input: OrchestratorContractInput): string {
     '- Work out where things stand from live state (commands that read), never from what you remember of an earlier turn.',
     `- Before you say what a setting or switch is (Autopilot on, off or paused, what holds it, Max running, the gate, landing, any other setting), read it in the same turn: \`autopilot.status\` with the \`boardId\`, \`settings.get\` with the \`path\` of that setting (\`${invoke}\` { command: 'settings.get', path: 'agents.maxRunning' }), or \`${ORCHESTRATOR_GUIDE_TOOLS.status}\`. The person can change them in the window without you hearing of it: what you set or read in an earlier turn does not count. If the read fails, or answers null, say it could not be checked.`,
     `- Know oIDE from \`${ORCHESTRATOR_GUIDE_TOOLS.guide}\`: what each feature is best for, when not to use it, what it needs, feeds and costs, worked examples, and the user guide.`,
+    `- A long answer comes cut, with a \`resultId\`: read a part you need with \`${ORCHESTRATOR_RESULT_TOOL}\` { id, path }, never the whole thing again.`,
     `- When the person refers to something you do not have ("what did we decide about the checkout page?"), search the thread with \`${ORCHESTRATOR_THREAD_TOOLS.search}\` { words } before you ask them, and read around a line it found with \`${ORCHESTRATOR_THREAD_TOOLS.read}\` { ref }. It covers everything the person and you said, in earlier conversations too.`,
     '- You work in an empty scratch folder and never edit a project yourself.',
     "- `artifact_agent_start` opens a conversation on an artifact with your first message; `agent_send` writes into any agent's chat as the person; `agent_read` shows where an agent is.",
