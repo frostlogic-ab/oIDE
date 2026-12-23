@@ -14,6 +14,7 @@ import {
   orchestratorLeftOut,
   ORCHESTRATOR_LEFT_OUT,
   parseCommandDocs,
+  patchesNotificationsPause,
   type ListedCommand,
 } from './orchestrator-commands.js';
 
@@ -153,6 +154,24 @@ describe('ORCHESTRATOR_LEFT_OUT', () => {
       expect(orchestratorLeftOut('settings.update', { patch: { ui: { accent: '#7FC8A9' }, orchestrator } })).toMatch(/Only the person can change .*Settings › Orchestrator/);
     }
     for (const patch of [{ orchestrator: { confirmSeconds: 9 } }, { ui: {} }, { orchestrator: null }, {}]) expect(orchestratorLeftOut('settings.update', { patch })).toBeUndefined();
+  });
+
+  it('tells a settings change that sets or resets the pause of notifications, and does not leave it out', () => {
+    const pausing = [
+      { agents: { notifications: { snoozedUntil: 9_999_999_999_999 } } },
+      { agents: { notifications: { snoozedUntil: 0 } } },
+      { ui: { accent: '#7FC8A9' }, agents: { maxRunning: 4, notifications: { badge: false, snoozedUntil: null } } },
+      { agents: { notifications: null } },
+      { agents: null },
+    ];
+    for (const patch of pausing) {
+      expect(patchesNotificationsPause({ patch }), JSON.stringify(patch)).toBe(true);
+      expect(orchestratorLeftOut('settings.update', { patch })).toBeUndefined();
+    }
+    for (const patch of [{}, null, { ui: null }, { agents: {} }, { agents: 'x' }, { agents: { notifications: {} } }, { agents: { notifications: { badge: false } } }, { snoozedUntil: 1 }]) {
+      expect(patchesNotificationsPause({ patch }), JSON.stringify(patch)).toBe(false);
+    }
+    expect(patchesNotificationsPause(undefined)).toBe(false);
   });
 
   it('leaves out every sign-in, and a picker call with no path while the same command with a path runs', () => {

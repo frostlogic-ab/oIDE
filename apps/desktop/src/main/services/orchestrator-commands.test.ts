@@ -247,6 +247,42 @@ describe('oide_invoke: pausing notifications is the person\'s to ask for', () =>
     });
   }
 
+  for (const bypass of [false, true]) {
+    it(`refuses a settings.update that sets or resets the pause, whole, in a turn a notice started (${bypass ? 'Bypass on' : 'Bypass off'})`, async () => {
+      const t = setup({ presentation: 'drive' });
+      t.db.settings.update({ orchestrator: { bypassApprovals: bypass } });
+      t.turn.person = false;
+      const future = Date.now() + 3_600_000;
+      const refused = async (patch: Record<string, unknown>) => {
+        const before = t.db.settings.get();
+        expect(await t.svc.invoke(ORCH, { command: 'settings.update', input: { patch } }), JSON.stringify(patch)).toEqual({ ok: false, error: NOT_ASKED_PAUSE_REFUSAL });
+        expect(t.db.settings.get()).toEqual(before);
+      };
+      await refused({ agents: { notifications: { snoozedUntil: future } } });
+      await refused({ ui: { accent: '#7FC8A9' }, agents: { notifications: { badge: false, snoozedUntil: future } } });
+      // During a pause: ending it, or resetting it from above, is the person's too.
+      t.db.settings.update({ agents: { notifications: { snoozedUntil: future } } });
+      for (const patch of [{ agents: { notifications: { snoozedUntil: 0 } } }, { agents: { notifications: null } }, { agents: null }]) await refused(patch);
+      expect(pausedUntil(t)).toBe(future);
+      expect(t.pills).toEqual([]);
+      expect(t.dispatched).toEqual([]);
+      expect(t.routes).toEqual([]);
+    });
+  }
+
+  it("with Bypass on, any other settings patch is saved in a notice's turn, and the pause in the person's", async () => {
+    const t = setup();
+    t.db.settings.update({ orchestrator: { bypassApprovals: true } });
+    t.turn.person = false;
+    expect((await t.svc.invoke(ORCH, { command: 'settings.update', input: { patch: { ui: { accent: '#7FC8A9' } } } })).ok).toBe(true);
+    expect(t.db.settings.get().ui.accent).toBe('#7FC8A9');
+    t.turn.person = true;
+    const future = Date.now() + 3_600_000;
+    expect((await t.svc.invoke(ORCH, { command: 'settings.update', input: { patch: { agents: { notifications: { snoozedUntil: future } } } } })).ok).toBe(true);
+    expect(pausedUntil(t)).toBe(future);
+    expect(t.pills).toEqual([]);
+  });
+
   it('oide_commands describes both and marks neither with a countdown', () => {
     const r = setup().svc.list(ORCH, { area: 'notifications' });
     expect('commands' in r && r.commands.map((c) => [c.name, c.countdown])).toEqual([['notifications.pause', undefined], ['notifications.resume', undefined]]);
