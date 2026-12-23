@@ -2,12 +2,14 @@ import { mkdirSync, mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AgentReducer, ClaudeCliDriver, createSummary, oideNoticeSummary, parseTranscript, Supervisor, type DriverStartOptions, type EventSink, type SettingsProvider, type WorktreeProvider } from '@oide/agent-core';
 import { OideMcpServer } from '@oide/mcp-server';
-import { AGENT_GOAL_MAX, CliInfo, ORCHESTRATOR_SEND_MAX, Settings, type AgentEvent, type UserMessage, type AgentSpecInput, type AgentSummary, type OrchestratorEvent } from '@oide/protocol';
+import { AGENT_GOAL_MAX, CliInfo, ORCHESTRATOR_SEND_MAX, orchestratorKeptBlock, Settings, type AgentEvent, type UserMessage, type AgentSpecInput, type AgentSummary, type OrchestratorEvent } from '@oide/protocol';
 import { openStore } from '@oide/store';
 import { ORCHESTRATOR_HELLO, ORCHESTRATOR_RESTART_NOTE, OrchestratorService, toolLine, type OrchestratorDeps } from './orchestrator.js';
+import { OrchestratorHandedOff } from './orchestrator-handed-off.js';
+import { BATCH_MS, OrchestratorHeardService } from './orchestrator-heard.js';
 import { OrchestratorLiveState } from './orchestrator-live-state.js';
 
 const FAKE_CLAUDE = fileURLToPath(new URL('../../../../../tools/fake-claude/bin/fake-claude.mjs', import.meta.url));
@@ -186,8 +188,8 @@ describe('OrchestratorService with fake-claude (ADR 0059)', { timeout: 20_000 },
     await h.idle();
     expect(h.tracked.filter(([n]) => n === 'orchestrator_turn').map(([, p]) => p)).toEqual([
       // The person's next words waited for this turn.
-      { source: 'voice', tools: '1', waited: true },
-      { source: 'text', tools: '0' },
+      { source: 'voice', tools: '1', waited: true, context: '<50k' },
+      { source: 'text', tools: '0', context: '<50k' },
     ]);
   });
 
@@ -478,7 +480,7 @@ describe('OrchestratorService: the nudge when the person waits (wiki orchestrato
     const n = nudges(h, orch.id)[0] as Extract<AgentEvent, { type: 'user-text' }>;
     expect(n.origin).toBe('oide');
     expect(n.text).toContain('The person has a new request waiting: hand off what you are doing and end this turn.');
-    expect(h.tracked.find(([name, p]) => name === 'orchestrator_turn' && p.nudged)?.[1]).toEqual({ source: 'voice', tools: '1', waited: true, nudged: true });
+    expect(h.tracked.find(([name, p]) => name === 'orchestrator_turn' && p.nudged)?.[1]).toEqual({ source: 'voice', tools: '1', waited: true, nudged: true, context: '<50k' });
   });
 
   it('"stop" after a nudge held behind a prompt drops the nudge: the next message does not carry it', async () => {
@@ -509,8 +511,8 @@ describe('OrchestratorService: the nudge when the person waits (wiki orchestrato
     await h.idle();
     expect(nudges(h, orch.id)).toEqual([]);
     expect(h.tracked.filter(([n]) => n === 'orchestrator_turn').map(([, p]) => p)).toEqual([
-      { source: 'voice', tools: '1', waited: true },
-      { source: 'voice', tools: '0' },
+      { source: 'voice', tools: '1', waited: true, context: '<50k' },
+      { source: 'voice', tools: '0', context: '<50k' },
     ]);
   });
 });
@@ -635,7 +637,9 @@ describe("OrchestratorService.notify: oIDE's event notices", () => {
     const calls: Array<[string, string]> = [];
     const orch = status ? ({ id: 'o1', kind: 'orchestrator', status, createdAt: 1, title: 'Orchestrator' } as AgentSummary) : undefined;
     const pushed: OrchestratorEvent[] = [];
+    const tracked: Array<[string, Record<string, unknown>]> = [];
     const svc = new OrchestratorService({
+      track: (name, props) => void tracked.push([name, props]),
       supervisor: {
         list: () => (orch ? [orch] : []),
         get: (id) => (id === orch?.id ? orch : undefined),
@@ -655,7 +659,14 @@ describe("OrchestratorService.notify: oIDE's event notices", () => {
       homeProject: () => 'p1',
       emit: (e) => void pushed.push(e),
     });
-    return { svc, calls, pushed };
+    /** What its CLI does, as the supervisor's events; `contextUsed` is what the reducer last read. */
+    const cli = {
+      context: (tokens: number) => void (orch!.contextUsed = tokens),
+      say: (text: string) => svc.onEvent({ type: 'assistant-text', agentId: 'o1', seq: 1, ts: 1, text }),
+      tool: () => svc.onEvent({ type: 'tool-use', agentId: 'o1', seq: 1, ts: 1, toolUseId: 't', name: 'mcp__oide__agents_list', input: {} }),
+      end: (isError = false) => svc.onEvent({ type: 'result', agentId: 'o1', seq: 1, ts: 1, subtype: 'success', isError }),
+    };
+    return { svc, calls, pushed, tracked, cli };
   }
 
   it('off: nothing is sent', () => {
@@ -698,6 +709,51 @@ describe("OrchestratorService.notify: oIDE's event notices", () => {
     expect(svc.turnFromPerson()).toBe(false);
   });
 
+  it('telemetry: a turn reports its context bucket', async () => {
+    const { svc, cli, tracked } = fake('has-question');
+    await svc.start();
+    // Before its CLI reported any usage there is no bucket.
+    await svc.send('Hello', 'text');
+    cli.end();
+    await svc.send('What runs now?', 'voice');
+    cli.context(198_021);
+    cli.tool();
+    cli.end();
+    expect(tracked).toEqual([
+      ['orchestrator_turn', { source: 'text', tools: '0' }],
+      ['orchestrator_turn', { source: 'voice', tools: '1', context: '150k-250k' }],
+    ]);
+  });
+
+  it('telemetry: a notice turn reports quiet or told, and is never counted as the person’s', async () => {
+    const { svc, cli, tracked } = fake('has-question');
+    await svc.start();
+    cli.context(274_600);
+    svc.notify(notice);
+    cli.say('NOTHING_TO_SAY');
+    cli.end();
+    svc.notify(notice);
+    cli.tool();
+    cli.say('The landing page design is ready. Want me to open it?');
+    cli.end();
+    expect(tracked).toEqual([
+      ['orchestrator_notice_turn', { ended: 'quiet', tools: '0', context: '250k+' }],
+      ['orchestrator_notice_turn', { ended: 'told', tools: '1', context: '250k+' }],
+    ]);
+    // A failed turn that said nothing did not choose to be quiet; a turn no notice woke is not one either.
+    tracked.length = 0;
+    svc.notify(notice);
+    cli.end(true);
+    cli.say('My lookup is done.');
+    cli.end();
+    expect(tracked).toEqual([]);
+    // The person's turn after a notice's that never ended is theirs alone.
+    svc.notify(notice);
+    await svc.send('Open it', 'text');
+    cli.end();
+    expect(tracked).toEqual([['orchestrator_turn', { source: 'text', tools: '0', context: '250k+' }]]);
+  });
+
   it('a reply of only NOTHING_TO_SAY is neither shown nor spoken', async () => {
     const { svc, pushed } = fake('has-question');
     await svc.start();
@@ -718,7 +774,19 @@ describe('OrchestratorService: what changed since its last message', () => {
     let orch = o.existing === false ? undefined : ({ id: 'o1', kind: 'orchestrator', status: 'has-question', createdAt: 1, title: 'Orchestrator' } as AgentSummary);
     const liveState = new OrchestratorLiveState({ kv: store.ui.kv, settings: () => store.settings.get(), autopilot: () => ({ paused: false, boards: [] }), board: () => undefined, projectName: () => undefined });
     if (orch) liveState.started()('o1');
-    const svc = new OrchestratorService({
+    // What it hears, as core wires it: routine events wait for the person's next words.
+    const heard = new OrchestratorHeardService({
+      enabled: () => true,
+      scope: () => store.settings.get().orchestrator.announceScope,
+      handedOff: new OrchestratorHandedOff({ kv: store.ui.kv }),
+      deliver: (msg) => svc.notify(msg),
+      busy: () => svc.busy(),
+      pausedUntil: () => 0,
+      ignored: () => false,
+      gateHolds: () => false,
+    });
+    cleanups.push(async () => heard.dispose());
+    const svc: OrchestratorService = new OrchestratorService({
       supervisor: {
         list: () => (orch ? [orch] : []),
         get: (id) => (id === orch?.id ? orch : undefined),
@@ -739,6 +807,7 @@ describe('OrchestratorService: what changed since its last message', () => {
       homeProject: () => 'p1',
       emit: () => undefined,
       liveState,
+      keptEvents: () => heard.kept(),
       restartDelayMs: 60_000,
     });
     cleanups.push(async () => svc.dispose());
@@ -746,7 +815,9 @@ describe('OrchestratorService: what changed since its last message', () => {
       store.settings.update({ agents: { maxRunning: n } });
       svc.settingsChanged();
     };
-    return { svc, sent, maxRunning, fail: (on: boolean) => void (failing = on) };
+    /** Another agent's work merged: a routine event. */
+    const merge = (title: string) => heard.archived({ id: title, title, projectId: 'p1', status: 'done', archived: { at: 1, reason: 'merged', worktreeRemoved: false } } as AgentSummary);
+    return { svc, sent, maxRunning, merge, fail: (on: boolean) => void (failing = on) };
   }
   const BLOCK = "[Sent by oIDE] Changed since your last message: Max running is now 5 (was 3).\n[End of oIDE's note]";
 
@@ -778,6 +849,45 @@ describe('OrchestratorService: what changed since its last message', () => {
     t.fail(false);
     await t.svc.send('Are you there?', 'text');
     expect(t.sent).toEqual([`${BLOCK}\n\nStart the next card.\n\nAre you there?`]);
+  });
+
+  const kept = (...titles: string[]) => orchestratorKeptBlock(titles.map((title) => ({ kind: 'merged', agent: { agentId: title, title } })));
+
+  it("kept events come once, before the person's next words and after what changed", async () => {
+    const t = setup();
+    await t.svc.start();
+    t.merge('Fix header');
+    t.maxRunning(5);
+    await t.svc.send('What is new?', 'text');
+    await t.svc.send('Thanks.', 'text');
+    expect(t.sent).toEqual([`${BLOCK}\n\n${kept('Fix header')}\n\nWhat is new?`, 'Thanks.']);
+  });
+
+  it('kept events alone start no turn', async () => {
+    vi.useFakeTimers();
+    try {
+      const t = setup();
+      await t.svc.start();
+      t.merge('Fix header');
+      vi.advanceTimersByTime(BATCH_MS * 20);
+      expect(t.sent).toEqual([]);
+      expect(t.svc.busy()).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('after a send that failed, the kept events come again with the next message', async () => {
+    const t = setup();
+    await t.svc.start();
+    t.merge('Fix header');
+    t.fail(true);
+    await t.svc.send('What is new?', 'text');
+    expect(t.sent).toEqual([]);
+    t.fail(false);
+    t.merge('Fix footer');
+    await t.svc.send('Are you there?', 'text');
+    expect(t.sent).toEqual([`${kept('Fix header', 'Fix footer')}\n\nWhat is new?\n\nAre you there?`]);
   });
 
   it('comes after the restart note, and never cuts the longest request short', async () => {

@@ -18,6 +18,7 @@ import {
   type ArtifactFolders,
   type CommandListing,
   type CommandName,
+  type CommandOutput,
   type IpcResult,
   type KanbanBoard,
   type OideCommandsInput,
@@ -62,6 +63,8 @@ export interface OrchestratorCommandsDeps {
   bypass?(): boolean;
   /** Each command's description; defaults to the JSDoc of the bundled ipc.ts. */
   docs?(): Readonly<Record<string, string>>;
+  /** A command started or wrote to this agent: the orchestrator hears every event of it (OrchestratorHandedOff). */
+  handedOff?(agentId: string): void;
   track?(props: { command: CommandName; ok: boolean; mode?: 'drive' | 'background'; full?: true }): void;
   /**
    * A board as it is now and the cards that hold a person's approval, for `boardApplyApproval`. Unset: every
@@ -109,6 +112,23 @@ let parsedDocs: Record<string, string> | undefined;
 export function bundledCommandDocs(): Readonly<Record<string, string>> {
   parsedDocs ??= parseCommandDocs(IPC_SOURCE);
   return parsedDocs;
+}
+
+/** The agents a command that succeeded handed work to: the ones it started, or the one it wrote to. */
+function handedOffBy(command: CommandName, input: unknown, output: unknown): string[] {
+  switch (command) {
+    case 'agents.spawn':
+      return (output as CommandOutput<'agents.spawn'>).map((a) => a.id);
+    case 'artifacts.planBoard':
+    case 'artifacts.startAgent':
+      return [(output as CommandOutput<'artifacts.planBoard'>).id];
+    case 'artifacts.startResearch':
+      return [(output as CommandOutput<'artifacts.startResearch'>).agent.id];
+    case 'agents.send':
+      return [(input as { agentId: string }).agentId];
+    default:
+      return [];
+  }
 }
 
 function isCommand(name: string): name is CommandName {
@@ -169,6 +189,7 @@ export class OrchestratorCommandsService implements OrchestratorCommandsBackend 
       if (result !== 'allowed') return this.done(command, { ok: false, error: { ...COUNTDOWN_REFUSALS[result] } });
     }
     const result = await this.d.dispatch({ command, input: input.input });
+    if (result.ok) for (const id of handedOffBy(command, parsed.data, result.value)) this.d.handedOff?.(id);
     if (result.ok && plan) await this.d.drive?.after(mode, driveHighlightAfter(plan, command, result.value));
     const answer: IpcResult<unknown> = result.ok ? { ok: true, value: await this.answer(command, input, parsed.data, result.value) } : result;
     return this.done(command, answer, this.d.drive ? mode : undefined, input.full === true && hasShortAnswer(command));

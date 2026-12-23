@@ -2,16 +2,21 @@ import {
   askedQuestions,
   HEARD_NEEDS_YOU,
   HEARD_NOTICE_LIMITS,
+  isOrchestratorKeptKind,
+  orchestratorKeptBlock,
   waitsAfterAutoBlock,
   type AgentStatus,
   type AgentSummary,
   type HeardAutopilot,
   type HeardEvent,
   type HeardEventsNotice,
+  type OrchestratorAnnounceScope,
   type UserMessage,
 } from '@oide/protocol';
 import type { AutopilotSwitches } from './autopilot.js';
 import { JobEndHold } from './job-end-hold.js';
+import type { OrchestratorHandedOff } from './orchestrator-handed-off.js';
+import type { ToldChanges } from './orchestrator-live-state.js';
 
 /**
  * What the orchestrator hears (ADR 0059, wiki orchestrator.md › What the orchestrator hears). The person is not
@@ -20,6 +25,10 @@ import { JobEndHold } from './job-end-hold.js';
  * AskUserQuestion, Auto mode stopped it); the gate Verified work or sent it back; work merged; CI failing on main.
  * The orchestrator decides whether any of it is worth saying aloud (its contract).
  *
+ * - Told now, or kept (`announceScope`): what needs the person or went wrong, and every event of work the orchestrator
+ *   handed off (`OrchestratorHandedOff`), go out as notices. The routine events of any other agent
+ *   (`ORCHESTRATOR_KEPT_WORDS`) start no turn: they are kept for a block before the person's next words (`kept`).
+ *   `all`: every event is a notice.
  * - Batching: events within `BATCH_MS` go out as one notice; while the person is talking or a turn runs, at most one
  *   notice every `BUSY_GAP_MS`. Needs you goes at once, with whatever waits.
  * - Settings › Orchestrator › Tell me when agents finish or need me (`announceEvents`) off: nothing is kept or sent.
@@ -57,6 +66,10 @@ export interface HeardGateEnd {
 export interface OrchestratorHeardDeps {
   /** Settings › Orchestrator: on, and Tell me when agents finish or need me on. */
   enabled(): boolean;
+  /** Settings › Orchestrator › How much it hears: `all` keeps nothing for the person's next message. */
+  scope(): OrchestratorAnnounceScope;
+  /** The agents the orchestrator started or wrote to: every event of theirs is told. */
+  handedOff: Pick<OrchestratorHandedOff, 'has' | 'drop'>;
   /** `OrchestratorService.notify`: `off` when it is not running (the notice is kept here). */
   deliver(msg: UserMessage): 'now' | 'held' | 'woke' | 'off';
   /** `OrchestratorService.busy`: a turn runs or the person's words wait for one. */
@@ -83,6 +96,9 @@ interface Seen {
 
 export class OrchestratorHeardService {
   private queue: HeardEvent[] = [];
+  /** Routine events that start no turn, for the block before the person's next words: the newest, and how many older ones fell out. */
+  private routine: HeardEvent[] = [];
+  private routineOlder = 0;
   /** The permission request a queued event is about: once answered, the event is dropped. Never in the notice. */
   private readonly requestIds = new WeakMap<HeardEvent, string>();
   private timer: ReturnType<typeof setTimeout> | undefined;
@@ -162,9 +178,11 @@ export class OrchestratorHeardService {
 
   /** `supervisor.on('archived')`: work merged (its branch, or its pull request). */
   archived(s: AgentSummary): void {
+    // Read before `forget` drops the id: the merge of handed-off work is told.
+    const handedOff = this.d.handedOff.has(s.id);
     this.forget(s.id);
     if (s.archived?.reason !== 'merged' || s.kind === 'orchestrator' || this.d.ignored(s.id)) return;
-    this.push({ kind: 'merged', agent: { agentId: s.id, title: s.title.trim() || 'Untitled agent' }, ...this.project(s.projectId) });
+    this.push({ kind: 'merged', agent: { agentId: s.id, title: s.title.trim() || 'Untitled agent' }, ...this.project(s.projectId) }, undefined, handedOff);
   }
 
   /** `MainCiWatcher`: a workflow on a project's main turned red. */
@@ -187,13 +205,34 @@ export class OrchestratorHeardService {
     if (!this.d.enabled()) {
       this.clearTimer();
       this.queue = [];
+      this.dropRoutine();
     } else if (this.holding) {
       this.clearTimer();
       this.flush(true);
     }
   }
 
+  /**
+   * The routine events kept for the person's next words, and what to call once they were sent. Nothing while
+   * notifications are paused: they stay kept until a message after the pause.
+   */
+  kept(): ToldChanges {
+    const events = this.routine;
+    const older = this.routineOlder;
+    if (!events.length || !this.d.enabled() || this.d.pausedUntil() > this.now()) return { sent: () => undefined };
+    return {
+      block: orchestratorKeptBlock(events, older),
+      // Only what the block told: an event that came meanwhile waits for the next message.
+      sent: () => {
+        this.routine = this.routine.filter((e) => !events.includes(e));
+        this.routineOlder -= older;
+      },
+    };
+  }
+
+  /** An agent left the Wall (merged, archived or removed). */
   forget(agentId: string): void {
+    this.d.handedOff.drop(agentId);
     this.seen.delete(agentId);
     this.heldByGate.delete(agentId);
     this.jobEnds.cancel(agentId);
@@ -204,6 +243,7 @@ export class OrchestratorHeardService {
     this.clearTimer();
     this.jobEnds.dispose();
     this.queue = [];
+    this.dropRoutine();
   }
 
   /** Events waiting to go out (tests). */
@@ -213,11 +253,17 @@ export class OrchestratorHeardService {
 
   // ------------------------------------------------------------------ internals
 
-  private push(e: Omit<HeardEvent, 'at'>, requestId?: string): void {
+  private push(e: Omit<HeardEvent, 'at'>, requestId?: string, handedOff = e.agent !== undefined && this.d.handedOff.has(e.agent.agentId)): void {
     if (this.closed || !this.d.enabled()) return;
     const detail = e.detail?.replace(/\s+/g, ' ').trim().slice(0, HEARD_NOTICE_LIMITS.detail);
     const { detail: _, ...rest } = e;
     const event: HeardEvent = { ...rest, ...(detail ? { detail } : {}), at: this.now() };
+    if (isOrchestratorKeptKind(e.kind) && !handedOff && this.d.scope() !== 'all') {
+      const all = [...this.routine, event];
+      this.routine = all.slice(-HEARD_NOTICE_LIMITS.events);
+      this.routineOlder += all.length - this.routine.length;
+      return;
+    }
     if (requestId !== undefined) this.requestIds.set(event, requestId);
     this.queue.push(event);
     // Only the newest are kept: an orchestrator that is not running never piles up a backlog.
@@ -299,6 +345,11 @@ export class OrchestratorHeardService {
     } catch {
       return {};
     }
+  }
+
+  private dropRoutine(): void {
+    this.routine = [];
+    this.routineOlder = 0;
   }
 
   private isBusy(): boolean {

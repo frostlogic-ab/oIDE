@@ -143,7 +143,9 @@ setting looks like it belongs to the neighbouring project.
   (`bypassApprovals`, off by default; [orchestrator](orchestrator.md#bypass-all-permissions)), with a `text-warn` warning in its
   description while it is on: what can influence it, and what still waits for the person. Countdown, whole seconds 3 to 15 (`ORCHESTRATOR_CONFIRM_SECONDS`), saved on blur or Enter; anything
   else shows "Choose 3 to 15 seconds." and is not saved. While bypass is on it is disabled and says why; its number is kept.
-- **Events:** Tell me when agents finish or need me (`announceEvents`).
+- **Events:** Tell me when agents finish or need me (`announceEvents`), and What it is told at once (`announceScope`): What
+  matters now (the default) or Everything; disabled, with the reason, while the first is off
+  ([orchestrator](orchestrator.md#told-now-or-kept)).
 
 ## Agent branches and worktrees
 

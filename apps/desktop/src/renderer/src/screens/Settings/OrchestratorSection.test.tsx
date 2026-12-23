@@ -485,6 +485,22 @@ describe('Settings › Orchestrator', () => {
     expect(keys['openai-realtime']).toBe(false);
   });
 
+  it('what it is told at once: what matters now by default, everything on choice, disabled while the switch is off', async () => {
+    await open();
+    const scope = () => screen.getByRole('combobox', { name: 'What it is told at once' }) as HTMLSelectElement;
+    expect(scope().value).toBe('needed');
+    expect([...scope().options].map((o) => o.textContent)).toEqual(['What matters now', 'Everything']);
+    expect(scope().disabled).toBe(false);
+    fireEvent.change(scope(), { target: { value: 'all' } });
+    await waitFor(() => expect(patches().at(-1)).toEqual({ announceScope: 'all' }));
+    await waitFor(() => expect(screen.getByText(/Each notice is a turn that uses your plan/)).toBeTruthy());
+
+    fireEvent.click(screen.getByRole('switch', { name: 'Tell me when agents finish or need me' }));
+    await waitFor(() => expect(scope().disabled).toBe(true));
+    expect(scope().value).toBe('all');
+    expect(screen.getByText('Not used while “Tell me when agents finish or need me” is off.')).toBeTruthy();
+  });
+
   it('renders on its own with the announce switch on by default', () => {
     const update = vi.fn(async () => null);
     useSettings.setState({ update } as never);

@@ -5,6 +5,7 @@ import {
   BuiltinExtensionId,
   BUILTIN_SLASH_COMMANDS,
   cliVersionBucket,
+  contextBucket,
   countBucket,
   durationBucket,
   memoryBucket,
@@ -262,6 +263,25 @@ describe('telemetry catalogue', () => {
   });
 });
 
+describe('orchestrator turns', () => {
+  it('orchestrator_turn may carry its context as a bucket, never the token count', () => {
+    const ok = { source: 'voice', tools: '1', context: '150k-250k' };
+    expect(validateTelemetryEvent('orchestrator_turn', { ...ok, text: 'secret' }, 'main')).toEqual({ name: 'orchestrator_turn', props: ok });
+    expect(validateTelemetryEvent('orchestrator_turn', { source: 'voice', tools: '1' }, 'main')).not.toBeNull();
+    for (const context of [274_600, '100k-1M', 'secret']) expect(validateTelemetryEvent('orchestrator_turn', { ...ok, context }, 'main')).toBeNull();
+  });
+
+  it('orchestrator_notice_turn says quiet or told, from main only, never the reply', () => {
+    for (const ended of ['quiet', 'told']) {
+      const ok = { ended, tools: '0', context: '250k+' };
+      expect(validateTelemetryEvent('orchestrator_notice_turn', { ...ok, reply: 'The design is ready' }, 'main')).toEqual({ name: 'orchestrator_notice_turn', props: ok });
+      expect(validateTelemetryEvent('orchestrator_notice_turn', ok, 'renderer')).toBeNull();
+    }
+    expect(validateTelemetryEvent('orchestrator_notice_turn', { ended: 'NOTHING_TO_SAY', tools: '0' }, 'main')).toBeNull();
+    expect(validateTelemetryEvent('orchestrator_notice_turn', { ended: 'quiet' }, 'main')).toBeNull();
+  });
+});
+
 describe('telemetry helpers', () => {
   it('buckets counts, durations, tokens and memory', () => {
     expect([0, 1, 3, 10, 50, 500].map(countBucket)).toEqual(['0', '1', '2-5', '6-20', '21-100', '100+']);
@@ -279,6 +299,18 @@ describe('telemetry helpers', () => {
       '100k-1M',
       '1M-10M',
       '10M+',
+    ]);
+    expect([0, 49_999, 50_000, 100_000, 149_999, 150_000, 249_999, 250_000, 900_000, Number.NaN].map(contextBucket)).toEqual([
+      '<50k',
+      '<50k',
+      '50k-100k',
+      '100k-150k',
+      '100k-150k',
+      '150k-250k',
+      '150k-250k',
+      '250k+',
+      '250k+',
+      '<50k',
     ]);
     expect(memoryBucket(300 * 1024 * 1024)).toBe('256-512MB');
     expect(screenBucket(1920, 1080)).toBe('1900x1000');
