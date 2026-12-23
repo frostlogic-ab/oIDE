@@ -386,8 +386,6 @@ function keyCombo(e: VoiceKeyEvent): string {
     altKey: e.altKey,
     shiftKey: e.shiftKey,
     metaKey: e.metaKey,
-    target: null,
-    preventDefault: () => undefined,
   });
 }
 

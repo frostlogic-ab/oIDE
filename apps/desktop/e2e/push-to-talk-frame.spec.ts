@@ -69,7 +69,7 @@ const releaseShortcut = async () => {
   await key('keyUp', 'Control');
 };
 
-/** With an iframe focused: hold and let go, tap and press again, Esc, and the window losing focus during a hold. */
+/** With an iframe focused (`focus()`: a scripted click does not always move the browser's focus): hold and let go, tap and press again, Esc, and the window losing focus during a hold. */
 async function talksFromTheFrame(page: Page) {
   await expect.poll(focusInFrame).toBe(true);
   const listening = page.getByRole('status', { name: 'Voice' }).filter({ hasText: 'Esc cancels' });
@@ -120,8 +120,9 @@ test('push-to-talk works while a design preview has the focus', async () => {
   const nav = page.getByRole('navigation', { name: 'Primary' });
   await nav.getByRole('link', { name: 'Artifacts' }).or(nav.getByRole('button', { name: 'Artifacts' })).first().click();
   await page.getByRole('button', { name: /E2E talk design/ }).first().dblclick();
-  const frame = page.getByRole('region', { name: 'E2E talk design (open)' }).frameLocator('iframe');
-  await frame.getByRole('button', { name: 'Buy' }).click({ timeout: 20_000 });
+  const iframe = page.getByRole('region', { name: 'E2E talk design (open)' }).locator('iframe');
+  await expect(iframe.contentFrame().getByRole('button', { name: 'Buy' })).toBeVisible({ timeout: 20_000 });
+  await iframe.focus();
   await talksFromTheFrame(page);
   await pressShortcut();
   await expect(page.getByRole('status', { name: 'Voice' })).toContainText('Listening');
@@ -149,7 +150,9 @@ test('push-to-talk works while an extension panel has the focus', async () => {
   await page.keyboard.press('Enter');
   const inspector = page.getByRole('complementary', { name: 'Inspector' });
   await inspector.getByRole('tab', { name: 'Preview' }).click();
-  await page.frameLocator('iframe[title="Preview"]').getByRole('textbox', { name: 'Local URL' }).click({ timeout: 20_000 });
+  const iframe = inspector.locator('iframe[title="Preview"]');
+  await expect(iframe.contentFrame().getByRole('textbox', { name: 'Local URL' })).toBeVisible({ timeout: 20_000 });
+  await iframe.focus();
   await talksFromTheFrame(page);
 });
 
