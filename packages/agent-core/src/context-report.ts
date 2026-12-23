@@ -71,6 +71,8 @@ export interface ContextReport {
   /** The ten steps that added the most, largest first. */
   largestSteps: ContextStep[];
   compactions: number;
+  /** Times oIDE gave the agent a new session (`session-renewed`): its context started again. */
+  renewals: number;
   /** Calls that wrote most of the context to the cache again, because the cache had gone cold. */
   cacheRewrites: CacheRewrite[];
 }
@@ -121,6 +123,7 @@ export function contextReport(events: readonly AgentEvent[]): ContextReport {
     growth: { estimate: true, note: GROWTH_NOTE, total: 0, person: share(), notices: share(), replies: share(), thinking: share(), other: share(), unknown: 0, tools: {}, commands: {} },
     largestSteps: [],
     compactions: 0,
+    renewals: 0,
     cacheRewrites: [],
   };
   const g = r.growth;
@@ -143,7 +146,8 @@ export function contextReport(events: readonly AgentEvent[]): ContextReport {
   let blocks: Incoming[] = [];
   let blocksId: string | undefined;
   let previous: { context: number; ts: number } | undefined;
-  let compacted = false;
+  /** The context starts again at the next call: after a compaction, or in a new session. */
+  let restarted = false;
 
   /** Messages no call has read yet: they say who started the next turn, also when they came during the last one. */
   let unread = new Set<TurnStarter>();
@@ -186,18 +190,18 @@ export function contextReport(events: readonly AgentEvent[]): ContextReport {
     if (!previous) r.context.start = context;
     r.context.end = context;
     r.context.peak = Math.max(r.context.peak, context);
-    if (previous && !compacted) {
+    if (previous && !restarted) {
       if (usage && usage.cacheRead < previous.context / 2 && usage.cacheCreation > context / 2) {
         r.cacheRewrites.push({ call: r.calls, written: usage.cacheCreation, idleMs: Math.max(0, ts - previous.ts) });
       }
       if (context > previous.context) grow(context - previous.context);
     }
-    // What the first call or the call after a compaction read is part of its start, not growth.
+    // What the first call or the call after a compaction or a renewal read is part of its start, not growth.
     incoming = [];
     // This call's own first blocks: the next call reads them.
     settleBlocks();
     previous = { context, ts };
-    compacted = false;
+    restarted = false;
   };
 
   const grow = (tokens: number) => {
@@ -272,8 +276,12 @@ export function contextReport(events: readonly AgentEvent[]): ContextReport {
       case 'compact':
         if (e.phase === 'done') {
           r.compactions++;
-          compacted = true;
+          restarted = true;
         }
+        break;
+      case 'session-renewed':
+        r.renewals++;
+        restarted = true;
         break;
       case 'result':
         settleBlocks();

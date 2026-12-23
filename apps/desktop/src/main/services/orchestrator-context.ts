@@ -26,6 +26,8 @@ export const RENEWAL = {
   /** It looks again at least this often: a countdown can end without a word, and a timer stands still while the computer sleeps. */
   checkMs: 60_000,
 } as const;
+/** `RENEWAL`, or other numbers in its place (`OrchestratorDeps.renewal`: a test, an e2e run). */
+export type RenewalLimits = { readonly [K in keyof typeof RENEWAL]: number };
 
 /** Why its session must stay as it is now. */
 export type RenewalHold =
@@ -63,24 +65,24 @@ export interface RenewalHistory {
 /** `at`: the time from which it may be renewed, if nothing changes. */
 export type RenewalDecision = { renew: OrchestratorRenewalReason } | { at: number } | 'keep';
 
-export function decideRenewal(f: RenewalFacts, h: RenewalHistory, now: number): RenewalDecision {
+export function decideRenewal(f: RenewalFacts, h: RenewalHistory, now: number, limits: RenewalLimits = RENEWAL): RenewalDecision {
   // Against the start size: a new session starts at about that size again, however large it is.
-  if (f.holds.length || !(f.used - (f.start ?? 0) >= RENEWAL.grownTokens)) return 'keep';
-  const huge = f.used > RENEWAL.hugeTokens;
-  const large = f.used > RENEWAL.largeTokens;
-  const due = huge ? now : large ? (f.personAt === undefined ? now : f.personAt + RENEWAL.quietMs) : f.activeAt + RENEWAL.coldMs;
-  const failed = recentFailures(h, now);
+  if (f.holds.length || !(f.used - (f.start ?? 0) >= limits.grownTokens)) return 'keep';
+  const huge = f.used > limits.hugeTokens;
+  const large = f.used > limits.largeTokens;
+  const due = huge ? now : large ? (f.personAt === undefined ? now : f.personAt + limits.quietMs) : f.activeAt + limits.coldMs;
+  const failed = recentFailures(h, now, limits);
   const at = Math.max(
     due,
-    !huge && h.renewedAt !== undefined ? h.renewedAt + RENEWAL.gapMs : 0,
-    failed.length ? failed.at(-1)! + RENEWAL.retryMs : 0,
-    failed.length >= RENEWAL.failures ? failed.at(-RENEWAL.failures)! + RENEWAL.failureWindowMs : 0,
+    !huge && h.renewedAt !== undefined ? h.renewedAt + limits.gapMs : 0,
+    failed.length ? failed.at(-1)! + limits.retryMs : 0,
+    failed.length >= limits.failures ? failed.at(-limits.failures)! + limits.failureWindowMs : 0,
   );
   return at > now ? { at } : { renew: large ? 'large' : 'cold' };
 }
 
-function recentFailures(h: RenewalHistory, now: number): number[] {
-  return h.failedAt.filter((t) => now - t < RENEWAL.failureWindowMs);
+function recentFailures(h: RenewalHistory, now: number, limits: RenewalLimits): number[] {
+  return h.failedAt.filter((t) => now - t < limits.failureWindowMs);
 }
 
 export interface OrchestratorContextDeps {
@@ -93,6 +95,8 @@ export interface OrchestratorContextDeps {
   track?(props: { reason: OrchestratorRenewalReason; used: number; ok: boolean }): void;
   log?(message: string, detail?: unknown): void;
   now(): number;
+  /** Numbers to use instead of `RENEWAL`'s; `Infinity` for a size and `coldMs` never renews. */
+  limits?: Partial<RenewalLimits>;
 }
 
 export class OrchestratorContext {
@@ -101,8 +105,11 @@ export class OrchestratorContext {
   private failedAt: number[] = [];
   private running = false;
   private closed = false;
+  private readonly limits: RenewalLimits;
 
-  constructor(private readonly d: OrchestratorContextDeps) {}
+  constructor(private readonly d: OrchestratorContextDeps) {
+    this.limits = { ...RENEWAL, ...d.limits };
+  }
 
   /** Its session is being replaced: nothing may be sent to it now, or it would reach the new one without the note. */
   get renewing(): boolean {
@@ -116,8 +123,8 @@ export class OrchestratorContext {
     const facts = this.d.facts();
     if (!facts) return;
     const now = this.d.now();
-    const next = decideRenewal(facts, this.history(), now);
-    const wait = next === 'keep' ? RENEWAL.checkMs : 'renew' in next ? 0 : Math.min(next.at - now, RENEWAL.checkMs);
+    const next = decideRenewal(facts, this.history(), now, this.limits);
+    const wait = next === 'keep' ? this.limits.checkMs : 'renew' in next ? 0 : Math.min(next.at - now, this.limits.checkMs);
     this.timer = setTimeout(() => this.look(), wait);
     this.timer.unref?.();
   }
@@ -131,7 +138,7 @@ export class OrchestratorContext {
 
   private look(): void {
     const facts = this.closed || this.running ? undefined : this.d.facts();
-    const next = facts && decideRenewal(facts, this.history(), this.d.now());
+    const next = facts && decideRenewal(facts, this.history(), this.d.now(), this.limits);
     if (facts && next && next !== 'keep' && 'renew' in next) void this.run(next.renew, facts.used);
     else this.changed();
   }
@@ -153,8 +160,8 @@ export class OrchestratorContext {
     const now = this.d.now();
     if (ok) this.renewedAt = now;
     else {
-      this.failedAt = [...recentFailures(this.history(), now), now];
-      const last = this.failedAt.length >= RENEWAL.failures ? `; ${RENEWAL.failures} times within an hour, so it waits` : '';
+      this.failedAt = [...recentFailures(this.history(), now, this.limits), now];
+      const last = this.failedAt.length >= this.limits.failures ? `; ${this.limits.failures} times within an hour, so it waits` : '';
       this.d.log?.(`the orchestrator's session was not renewed (${reason})${last}`, why);
     }
     this.d.track?.({ reason, used, ok });

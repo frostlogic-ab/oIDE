@@ -76,6 +76,7 @@ function markdown(r) {
         ['Turns started (person / notice / other)', `${n(turns)} (${n(r.turns.person)} / ${n(r.turns.notice)} / ${n(r.turns.other)})`],
         ['Notice turns that ended in the quiet reply', `${n(r.quietNoticeTurns)} (${percent(r.quietNoticeTurns, r.turns.notice)})`],
         ['Compactions', n(r.compactions)],
+        ['Sessions renewed', n(r.renewals)],
         ['Full cache rewrites', `${n(r.cacheRewrites.length)} (${n(r.cacheRewrites.reduce((sum, c) => sum + c.written, 0))} tokens)`],
       ],
     ),

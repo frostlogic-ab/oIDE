@@ -160,6 +160,17 @@ describe('contextReport', () => {
     expect(r.turns.person).toBe(3);
   });
 
+  it('counts a renewed session, and its first call as neither growth nor a cold cache rewrite', () => {
+    const r = contextReport(
+      timeline([person('x'), usage('m1', 0, 30_000), usage('m2', 30_000, 80_000), end, { type: 'session-renewed', sessionId: 's2', previousSessionId: 's1' }, person('Go on'), usage('m3', 0, 32_000), usage('m4', 32_000, 500), end]),
+    );
+    expect(r.renewals).toBe(1);
+    expect(r.cacheRewrites).toEqual([]);
+    expect(r.context).toEqual({ start: 30_000, end: 32_500, peak: 110_000 });
+    expect(r.growth.total).toBe(80_500);
+    expect(r.turns.person).toBe(2);
+  });
+
   it('keeps the ten largest steps, and never a command name oIDE does not have', () => {
     const events: AgentEventDraft[] = [tool('t0', 'oide_invoke', { command: 'my secret plan' }), usage('m0', 0, 1_000)];
     let context = 1_000;

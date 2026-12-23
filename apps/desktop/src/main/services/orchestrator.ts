@@ -33,7 +33,7 @@ import {
 import { IpcError } from '../ipc/router.js';
 import type { VoiceOutService } from '../voice/voice-out.js';
 import { heardWhileCounting, type ConfirmationService } from './orchestrator-approvals.js';
-import { OrchestratorContext, type RenewalFacts, type RenewalHold } from './orchestrator-context.js';
+import { OrchestratorContext, type RenewalFacts, type RenewalHold, type RenewalLimits } from './orchestrator-context.js';
 import type { OrchestratorHandoverService } from './orchestrator-handover.js';
 import type { OrchestratorLiveState, ToldChanges } from './orchestrator-live-state.js';
 
@@ -138,6 +138,8 @@ export interface OrchestratorDeps {
   restartDelayMs?: number;
   /** How long a turn runs, with the person's words waiting, before its one nudge (default `ORCHESTRATOR_TURN_NUDGE_MS`). */
   nudgeMs?: number;
+  /** When its session is renewed, instead of `RENEWAL`'s numbers (tests, and `OIDE_E2E_RENEW_AT`). */
+  renewal?: Partial<RenewalLimits>;
   now?(): number;
 }
 
@@ -207,6 +209,7 @@ export class OrchestratorService {
       track: ({ reason, used, ok }) => d.track?.('orchestrator_session_renewed', { reason, before: contextBucket(used), ok }),
       log: (message, detail) => d.log?.(message, detail),
       now: () => this.now(),
+      ...(d.renewal ? { limits: d.renewal } : {}),
     });
   }
 
