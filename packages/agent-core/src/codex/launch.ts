@@ -277,7 +277,7 @@ export function buildCodexLaunch(spec: AgentSpec, ctx: LaunchContext & { acpServ
   if ((ctx.platform ?? process.platform) === 'win32') env.NoDefaultCurrentDirectoryInExePath = '1';
 
   let firstMessage: LaunchPlan['firstMessage'] = null;
-  if (!ctx.resume) {
+  if (!ctx.resume && !ctx.renewed) {
     const parts = [spec.goal.trim(), ...picked.filter((t) => t.placement === 'first-message').map((t) => t.text.trim())];
     const context = describeContext(spec.context, ctx.resolveArtifact, codexOideTool);
     if (context) parts.push(context);

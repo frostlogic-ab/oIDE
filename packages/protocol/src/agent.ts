@@ -1652,6 +1652,11 @@ export const AgentSummary = z.object({
   /** The agent CLI it runs on (from its spec). Unset = Claude Code. */
   provider: AgentProvider.optional(),
   sessionId: z.string().optional(),
+  /**
+   * `sessionId` is a renewed Claude Code session that has taken no message yet (`Supervisor.renewSession`): the CLI keeps
+   * nothing of it, so it is started with `--session-id` again, never `--resume`. Cleared by its first turn's init.
+   */
+  freshSession: z.literal(true).optional(),
   branch: z.string().optional(),
   worktreePath: z.string().optional(),
   baseRef: z.string().optional(),
