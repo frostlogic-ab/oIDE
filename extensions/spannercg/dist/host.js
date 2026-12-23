@@ -1,105 +1,66 @@
 // Host code for the spannercg extension: installs the CLI after asking (install.js), runs a local Spanner Omni for the
-// person who wants one (omni.js), and "Set up spannercg" on a project's right-click menu.
-import { statSync } from 'node:fs';
-import { readFile } from 'node:fs/promises';
-import path from 'node:path';
+// person who wants one (omni.js), indexes the projects (projects.js), and "Set up spannercg" on a project's right-click
+// menu, which starts whichever of these is missing.
 import { startInstaller } from './install.js';
 import { startOmni } from './omni.js';
-import { checkProjectPath, existingSetup, NotInstalledError, runSetup } from './spannercg.js';
+import { startProjects } from './projects.js';
 
-/** Command handlers time out after 15 s; answer before that and let a longer setup finish in the background. */
-export const ANSWER_WITHIN_MS = 10_000;
-
-export const SETTING_UP = 'Setting up spannercg… This can take a few minutes on a large project; the outcome goes to the extension log.';
-
-/** @param {import('@oide/extension-api').ExtensionContext} ctx */
-async function spannercgPath(ctx) {
-  const v = await ctx.settings.get('spannercg.path');
-  return typeof v === 'string' && v.trim() ? v.trim() : 'spannercg';
-}
-
-/** @param {string} bin */
-export function notInstalledMessage(bin) {
-  return bin === 'spannercg'
-    ? 'spannercg is not installed. Choose Install in Settings › Extensions › spannercg, then Set up spannercg again.'
-    : `spannercg is not at ${bin}. Correct spannercg.path in Settings › Extensions, or empty it to let oIDE install spannercg.`;
-}
+const WHERE = 'Its status is in Settings › Extensions › spannercg and beside the project in the Projects sidebar.';
 
 /**
- * The success message: what the setup wrote, and that new agents get the tools.
- * @param {string} name
- * @param {string} projectPath
- * @param {string | undefined} jsonBefore spannercg.json before the setup
- * @param {string} stdout
- */
-async function successMessage(name, projectPath, jsonBefore, stdout) {
-  const wrote = [];
-  if (statSync(path.join(projectPath, '.spannercg'), { throwIfNoEntry: false })?.isDirectory()) wrote.push('.spannercg/ (the local index)');
-  const jsonAfter = await readFile(path.join(projectPath, 'spannercg.json'), 'utf8').catch(() => undefined);
-  if (jsonAfter !== undefined && jsonAfter !== jsonBefore) wrote.push('spannercg.json');
-  const what = wrote.length ? `wrote ${wrote.join(' and ')}` : 'indexed the project';
-  const local = /No remote backend configured|Repo not bound/.test(stdout)
-    ? ' Local index only: run spannercg connect in a terminal to use a shared instance.'
-    : '';
-  return `spannercg is set up in ${name}: ${what}.${local} New agents in this project get spannercg's tools.`;
-}
-
-/**
- * The `spannercg.setupProject` handler. Takes `{ projectId, projectPath, projectName? }` from the project menu.
- * @param {import('@oide/extension-api').ExtensionContext} ctx
- * @param {{ answerWithinMs?: number }} [opts]
+ * The `spannercg.setupProject` handler. Takes `{ projectId }` from the project menu and answers at once; what happens
+ * next shows as the project's status. The folder comes from oIDE's project list, so it is always the main checkout.
+ * @param {Pick<ReturnType<typeof startProjects>, 'state' | 'request'>} projects
+ * @param {() => void} startMissing starts the install of the CLI, or the database
  * @returns {import('@oide/extension-api').CommandHandler}
  */
-export function setupProjectHandler(ctx, opts = {}) {
-  const answerWithin = opts.answerWithinMs ?? ANSWER_WITHIN_MS;
-  /** Setups still running, by project folder: a second click reports it instead of starting another. */
-  const running = new Set();
+export function setupProjectHandler(projects, startMissing) {
   return async (arg) => {
-    const a = /** @type {{ projectPath?: unknown, projectName?: unknown }} */ (arg && typeof arg === 'object' ? arg : {});
-    const projectPath = checkProjectPath(a.projectPath);
-    const name = typeof a.projectName === 'string' && a.projectName ? a.projectName : path.basename(projectPath);
-    if (running.has(projectPath)) return { message: `spannercg is still being set up in ${name}.` };
-    const found = await existingSetup(projectPath);
-    if (found) return { message: `${name} is already set up for spannercg (${found} is there); nothing was changed. Agents in this project get spannercg's tools.` };
-
-    const bin = await spannercgPath(ctx);
-    const jsonBefore = await readFile(path.join(projectPath, 'spannercg.json'), 'utf8').catch(() => undefined);
-    running.add(projectPath);
-    const job = runSetup(bin, projectPath).then(
-      (stdout) => successMessage(name, projectPath, jsonBefore, stdout),
-      (err) => {
-        if (err instanceof NotInstalledError) return notInstalledMessage(bin);
-        throw err;
-      },
-    );
-    const done = () => running.delete(projectPath);
-    job.then(done, done);
-
-    /** @type {ReturnType<typeof setTimeout> | undefined} */
-    let timer;
-    const pending = new Promise((resolve) => {
-      timer = setTimeout(() => resolve(undefined), answerWithin);
-    });
-    try {
-      const message = await Promise.race([job, pending]);
-      if (message !== undefined) return { message };
-    } finally {
-      clearTimeout(timer);
-    }
-    job.then(
-      (message) => ctx.log.info(message),
-      (err) => ctx.log.error(`spannercg setup failed in ${name}: ${/** @type {Error} */ (err).message}`),
-    );
-    return { message: SETTING_UP };
+    const { projectId } = /** @type {{ projectId?: unknown }} */ (arg ?? {});
+    if (typeof projectId !== 'string') throw new Error('Choose Set up spannercg on a project.');
+    const { project, look } = await projects.state(projectId);
+    if (look === 'untrusted') return { message: `Trust ${project.name} to index it. Nothing was started.` };
+    if (look === 'queued') return { message: `${project.name} is already being indexed. ${WHERE}` };
+    if (look === 'indexed') return { message: `${project.name} is already indexed; nothing was changed. New agents in this project get spannercg's tools.` };
+    void projects.request(projectId);
+    startMissing();
+    return { message: `Setting up spannercg in ${project.name}. ${WHERE}` };
   };
 }
 
 /** @param {import('@oide/extension-api').ExtensionContext} ctx */
 export function activate(ctx) {
-  ctx.subscriptions.push(ctx.commands.register('spannercg.setupProject', setupProjectHandler(ctx)));
-  // The database waits for the CLI: it is connected with it.
-  const omni = startOmni(ctx);
-  startInstaller(ctx, omni.cliReady);
+  const projects = startProjects(ctx);
+  /** @type {import('./install.js').ReadyCli | undefined} */
+  let cli;
+  /** @type {import('./omni.js').Database | undefined} */
+  let database;
+  /** Set up spannercg was chosen while there was no CLI, which the database needs. */
+  let databaseNext = false;
+
+  const omni = startOmni(ctx, (db) => {
+    database = db;
+    void projects.ready(cli && db ? { program: cli.program, database: db } : undefined).catch((err) => ctx.log.error('spannercg projects:', err));
+  });
+  const startDatabase = () => {
+    // It asks about the licence first; after a no, projects still get an index of their own.
+    if (!database || database === 'none') void omni.use();
+  };
+  const installer = startInstaller(ctx, (ready) => {
+    cli = ready;
+    // The database waits for the CLI: it is connected with it.
+    void omni.cliReady(ready).then(() => {
+      if (databaseNext) startDatabase();
+      databaseNext = false;
+    });
+  });
+
+  const startMissing = () => {
+    if (cli) return startDatabase();
+    databaseNext = true;
+    void installer.install();
+  };
+  ctx.subscriptions.push(ctx.commands.register('spannercg.setupProject', setupProjectHandler(projects, startMissing)));
 }
 
 export function deactivate() {}

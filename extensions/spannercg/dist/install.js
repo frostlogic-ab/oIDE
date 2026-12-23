@@ -422,4 +422,5 @@ export function startInstaller(ctx, onReady) {
     ctx.commands.register(OPEN_NODEJS, () => ctx.ui.openExternal(NODEJS_URL)),
   );
   void installer.start();
+  return installer;
 }

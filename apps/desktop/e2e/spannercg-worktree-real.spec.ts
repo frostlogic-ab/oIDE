@@ -2,24 +2,27 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { delimiter, dirname, join } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
 import { launchApp, type LaunchedApp } from './app';
 
 /**
- * The manual check of "agents in worktrees use their project's index" (wiki extensions.md, ADR 0065), on the person's
- * OWN Claude Code CLI and an installed spannercg: it runs only when both variables name them, never in CI (it signs in
- * as the person and costs plan usage).
+ * The manual check of "projects are indexed by themselves" and "agents in worktrees use their project's index" (wiki
+ * extensions.md, ADR 0065), on the person's OWN Claude Code CLI and an installed spannercg: it runs only when both
+ * variables name them, never in CI (it signs in as the person and costs plan usage).
  *
- *   OIDE_E2E_REAL_CLAUDE=claude OIDE_E2E_REAL_SPANNERCG=<spannercg.cmd or its codegraph.js> \
+ *   OIDE_E2E_REAL_CLAUDE=claude OIDE_E2E_REAL_SPANNERCG=<full path of spannercg, or spannercg.cmd> \
  *     pnpm --filter @oide/desktop exec playwright test e2e/spannercg-worktree-real.spec.ts
  *
- * A project is indexed from its main checkout; an agent in a worktree finds a function through spannercg_explore and
- * changes it. The edit must land in the worktree only, and git must see no other file there.
+ * Turning the extension on for a project ends in "Indexed" without a terminal; an agent in a worktree then finds a
+ * function through spannercg_explore and changes it. The edit must land in the worktree only, and git must see no other
+ * file there. spannercg's connection is an empty one of the test, so nothing is published to the person's database.
  */
 
 const CLI = process.env.OIDE_E2E_REAL_CLAUDE;
 const SPANNERCG = process.env.OIDE_E2E_REAL_SPANNERCG;
+/** Where to put screenshots, if anywhere. */
+const SHOTS = process.env.OIDE_E2E_SHOTS;
 
 type Invoke = (command: string, input?: unknown) => Promise<unknown>;
 const invoker = (page: Page): Invoke => (command, input) =>
@@ -112,22 +115,28 @@ for (const c of [
       gitIn(repo, 'remote', 'add', 'origin', join(root, 'origin.git'));
       gitIn(repo, 'push', '-q', '-u', 'origin', 'main');
     }
-    // Indexed from the main checkout with a throwaway home: a local index, whatever this machine is connected to.
-    const home = join(root, 'home');
-    mkdirSync(home);
-    const node = SPANNERCG!.endsWith('.js');
-    execFileSync(node ? process.execPath : SPANNERCG!, [...(node ? [SPANNERCG!] : []), 'index'], {
-      cwd: repo,
-      env: { ...process.env, HOME: home, USERPROFILE: home, APPDATA: home, LOCALAPPDATA: home, XDG_CONFIG_HOME: home },
-      stdio: ['ignore', 'pipe', 'pipe'],
-      shell: !node && process.platform === 'win32',
+    const config = join(root, 'config');
+    mkdirSync(config);
+    const pathKey = Object.keys(process.env).find((k) => k.toUpperCase() === 'PATH')!;
+    ctx = await launchApp({
+      OIDE_CLAUDE_PATH: CLI!,
+      OIDE_E2E_TRUST: 'trust',
+      OIDE_E2E_OPEN_PATHS: repo,
+      APPDATA: config,
+      XDG_CONFIG_HOME: config,
+      [pathKey]: `${dirname(SPANNERCG!)}${delimiter}${process.env[pathKey]}`,
     });
-    expect(existsSync(join(repo, '.spannercg'))).toBe(true);
-
-    ctx = await launchApp({ OIDE_CLAUDE_PATH: CLI!, OIDE_E2E_TRUST: 'trust', OIDE_E2E_OPEN_PATHS: repo });
     const invoke = invoker(ctx.page);
     const project = (await invoke('projects.open', { path: repo })) as { id: string };
     await invoke('extensions.setEnabled', { id: '@oide/ext-spannercg', projectId: project.id, enabled: true });
+    await ctx.page.getByRole('navigation', { name: 'Primary' }).getByRole('button', { name: 'Settings' }).click();
+    await ctx.page.getByRole('navigation', { name: 'Settings' }).getByRole('button', { name: 'Extensions' }).click();
+    await expect(ctx.page.getByText(/^(.*: )?Indexed .*\d/)).toBeVisible({ timeout: 60_000 });
+    if (SHOTS) await ctx.page.screenshot({ path: join(SHOTS, `indexed-${c.folder.replace(/\W+/g, '-')}.png`) });
+    expect(existsSync(join(repo, '.spannercg'))).toBe(true);
+    // Hidden through .git/info/exclude, not through a file of the project.
+    expect(gitIn(repo, 'status', '--porcelain', '--untracked-files=all')).toBe('');
+
     const [agent] = (await invoke('agents.spawn', {
       projectId: project.id,
       title: 'Round the charge',

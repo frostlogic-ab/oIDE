@@ -15,7 +15,7 @@ vi.mock('node:child_process', async (importOriginal) => {
       spawned.push([a[0], ...(Array.isArray(a[1]) ? a[1] : [])].join(' '));
       return fn(...a);
     };
-  return { ...real, execFile: counted(real.execFile as (...a: unknown[]) => ChildProcess), spawnSync: counted(real.spawnSync as (...a: unknown[]) => unknown) };
+  return { ...real, spawn: counted(real.spawn as (...a: unknown[]) => ChildProcess), spawnSync: counted(real.spawnSync as (...a: unknown[]) => unknown) };
 });
 
 /** Each test has its own stand-in, so tests that do not look at `spawned` run side by side. */
