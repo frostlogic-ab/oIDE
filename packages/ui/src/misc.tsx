@@ -43,7 +43,7 @@ export function Card({ tone = 'default', radius = 12, as: Tag = 'div', interacti
   );
 }
 
-export type BadgeTone = 'neutral' | 'warn' | 'ok' | 'bad' | 'review' | 'accent' | 'violet';
+export type BadgeTone = 'neutral' | 'warn' | 'ok' | 'bad' | 'review' | 'accent' | 'violet' | 'pink' | 'brown';
 
 const BADGE_TONE: Record<BadgeTone, string> = {
   neutral: 'border-line-4 text-ink-3',
@@ -53,6 +53,8 @@ const BADGE_TONE: Record<BadgeTone, string> = {
   review: 'border-review-line text-review bg-review-bg',
   accent: 'border-accent text-accent',
   violet: 'border-violet-bg text-violet',
+  pink: 'border-pink-line text-pink',
+  brown: 'border-brown-line text-brown',
 };
 
 export interface BadgeProps extends HTMLAttributes<HTMLSpanElement> {

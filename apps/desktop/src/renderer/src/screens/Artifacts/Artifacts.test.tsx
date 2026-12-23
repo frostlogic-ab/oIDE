@@ -2,6 +2,8 @@
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react';
 import { AgentSummary, ArtifactMeta, ArtifactUse, Project, applyBoardOps, defaultBoard, serializeBoard, type ArtifactVersion, type DesignCardLink, type DesignPlanned, type OideBridge } from '@oide/protocol';
+import tokensCss from '@oide/ui/tokens.css?raw';
+import { ACCENT_OPTIONS, Icon, type IconName } from '@oide/ui';
 import { installFallbackBridge } from '../../lib/bridge';
 import { useAgents } from '../../stores/agents';
 import { useProjects } from '../../stores/projects';
@@ -1006,8 +1008,50 @@ describe('Research records (screen-artifacts.md › Research records, ADR 0056)'
     const [hi, lo] = [lum(a), lum(b)].sort((x, y) => y - x);
     return (hi! + 0.05) / (lo! + 0.05);
   };
-  // The design tokens (design-system.md): the badge's accent text on a card or a selected card; the strip's text on the panel.
-  const TOKENS = { accent: '#7AA2F7', warn: '#F2C078', ink2: '#C9CED6', card: '#15181D', selected: '#1E2430', panel: '#111418' };
+  /** A colour from the kit's own tokens.css: a type badge's text on a card or a selected card; the strip's text on the panel. */
+  const token = (name: string) => {
+    const hex = new RegExp(`--color-${name}: (#[0-9a-f]{6});`).exec(tokensCss)?.[1];
+    if (!hex) throw new Error(`no colour token ${name}`);
+    return hex;
+  };
+  /** One card of each type: its title, then its badge's label, icon and text colour. */
+  const TYPES: Array<{ title: RegExp; label: string; icon: IconName; color: string }> = [
+    { title: /Main window v2/, label: 'Design', icon: 'frame', color: 'pink' },
+    { title: /Webhook retry design/, label: 'Doc', icon: 'file', color: 'ink-3' },
+    { title: /Research: Should we add SSO/, label: 'Research', icon: 'research', color: 'accent' },
+    { title: /Session lifecycle/, label: 'Whiteboard', icon: 'whiteboard', color: 'violet' },
+    { title: /Release board/, label: 'Board', icon: 'board', color: 'brown' },
+  ];
+  const withEveryType = () => {
+    list.push(record(), meta('a-kanban', 'Release board', 'board', 'oide', { updatedAt: now - 3000, entry: 'board.json' }));
+    onTestFinished(() => void list.splice(-2));
+  };
+  /** The text colour utility of a badge (`text-[11px]` is its size). */
+  const textColor = (badge: HTMLElement) => badge.className.split(' ').filter((c) => /^text-[a-z]/.test(c));
+
+  it('every type has its own badge, alike but for the icon, label and colour, before the unchanged location text', async () => {
+    withEveryType();
+    render(<ArtifactsScreen />);
+    const shapes = new Set<string>();
+    for (const t of TYPES) {
+      const card = await cardOf(t.title);
+      const badge = within(card).getByText(t.label, { exact: true });
+      const icon = badge.querySelector('svg')!;
+      const drawn = render(<Icon name={t.icon} size={12} />);
+      expect(icon.outerHTML, t.label).toBe(drawn.container.innerHTML);
+      drawn.unmount();
+      expect(textColor(badge), t.label).toEqual([`text-${t.color}`]);
+      // Never a status tone.
+      expect(badge.className).not.toMatch(/-(ok|warn|bad|review)\b/);
+      // Height, padding, radius, text size: every class but the tone's.
+      shapes.add(badge.className.split(' ').filter((c) => c !== `text-${t.color}` && !/^border-/.test(c)).join(' '));
+      // On the second line, not in the title's row.
+      const line = badge.parentElement!;
+      expect(line.querySelector('span[title]')).toBeNull();
+      expect(line.textContent).toBe(`${t.label} · ${t.label === 'Doc' ? 'billing-api' : 'oide'} · in the repo`);
+    }
+    expect(shapes.size).toBe(1);
+  });
 
   it('Research filters the records, Docs leaves them out, and the card carries a Research badge', async () => {
     list.push(record());
@@ -1113,16 +1157,17 @@ describe('Research records (screen-artifacts.md › Research records, ADR 0056)'
   });
 
   it('the badge and strip text meet 4.5:1 contrast', async () => {
-    list.push(record());
-    onTestFinished(() => void list.pop());
+    withEveryType();
     render(<ArtifactsScreen />);
-    const badge = within(await cardOf(/Research: Should we add SSO/)).getByText('Research');
-    expect(badge.className).toMatch(/\btext-accent\b/);
-    expect(contrast(TOKENS.accent, TOKENS.card)).toBeGreaterThanOrEqual(4.5);
-    expect(contrast(TOKENS.accent, TOKENS.selected)).toBeGreaterThanOrEqual(4.5);
+    for (const t of TYPES) {
+      const [color] = textColor(within(await cardOf(t.title)).getByText(t.label, { exact: true }));
+      for (const ground of ['card', 'selected']) expect(contrast(token(color!.replace('text-', '')), token(ground)), `${t.label} on ${ground}`).toBeGreaterThanOrEqual(4.5);
+    }
+    // Research follows the accent the person picks.
+    for (const accent of ACCENT_OPTIONS) for (const ground of ['card', 'selected']) expect(contrast(accent.value, token(ground)), `${accent.id} on ${ground}`).toBeGreaterThanOrEqual(4.5);
     // The strip: Researching… in ink-2, the question in warn, both on the panel.
-    expect(contrast(TOKENS.ink2, TOKENS.panel)).toBeGreaterThanOrEqual(4.5);
-    expect(contrast(TOKENS.warn, TOKENS.panel)).toBeGreaterThanOrEqual(4.5);
+    expect(contrast(token('ink-2'), token('panel'))).toBeGreaterThanOrEqual(4.5);
+    expect(contrast(token('warn'), token('panel'))).toBeGreaterThanOrEqual(4.5);
   });
 });
 

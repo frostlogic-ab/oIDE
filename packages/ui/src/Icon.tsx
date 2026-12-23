@@ -30,6 +30,14 @@ const P = {
       <path d="M9 4v16M15 4v16" />
     </>
   ),
+  /** Extra: whiteboard (artifact kind `whiteboard`): two shapes joined by a line, as on its placeholder thumbnail. */
+  whiteboard: (
+    <>
+      <rect x="2.5" y="4" width="8" height="8" rx="1.5" />
+      <circle cx="17" cy="16" r="4.5" />
+      <path d="M6.5 12v2.5a1.5 1.5 0 0 0 1.5 1.5h4.5" />
+    </>
+  ),
   /** Rail: Files; also file rows and file context chips. */
   file: (
     <>

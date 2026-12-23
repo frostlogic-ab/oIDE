@@ -9,9 +9,10 @@ import { matchesWords, queryWords } from '../../../lib/search';
 
 /**
  * Base hues on the oIDE palette: gray, yellow, green, blue, purple and red are design tokens (ink-3,
- * warn, ok, accent, the violet accent option, bad); brown, orange and pink are board-only hues of the
- * same lightness (design-system.md › Board colours). Chips and column headers use the hue as text on a
- * ~15% tint of itself over the dark surface (at least 4.5:1).
+ * warn, ok, accent, the violet accent option, bad), and so are brown and pink (also the Board and Design
+ * type badges in the Artifacts grid); orange is a board-only hue of the same lightness (design-system.md ›
+ * Board colours). Chips and column headers use the hue as text on a ~15% tint of itself over the dark
+ * surface (at least 4.5:1).
  */
 export const BOARD_HUE: Record<BoardColor, string> = {
   gray: '#9AA3AE',
