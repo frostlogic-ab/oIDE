@@ -1,7 +1,9 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { setFlagsFromString } from 'node:v8';
+import { runInNewContext } from 'node:vm';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
-import { DEFAULT_ORCHESTRATOR_SETTINGS, floatToPcm16, STT_LANGUAGES, VOICE_SAMPLE_RATE, type OrchestratorSettings, type SttLanguage, type VoiceEvent, type VoiceOutEvent } from '@oide/protocol';
+import { DEFAULT_ORCHESTRATOR_SETTINGS, floatToPcm16, STT_LANGUAGES, VOICE_DICTATION_QUIET_MS, VOICE_GAP_MARK, VOICE_MESSAGE_MAX_MS, VOICE_SAMPLE_RATE, VOICE_UTTERANCE_MAX_MS, type OrchestratorSettings, type SttLanguage, type VoiceEvent, type VoiceOutEvent } from '@oide/protocol';
 import { loadWhisper, type Transcriber, type WhisperTranscriber } from './sherpa.js';
 import { TOGGLE_LISTEN_MS, VoiceInService, WAKE_LISTEN_MS, type VoiceInDeps } from './voice-in.js';
 import type { RealtimeLink } from './realtime/realtime-voice.js';
@@ -951,6 +953,354 @@ describe('VoiceInService', () => {
       await service.close(sessionId, cancel);
       expect(finals(events)).toHaveLength(said);
       expect(events).toContainEqual({ kind: 'closed', sessionId, reason: 'ended' });
+    });
+  });
+
+  describe('a long message', () => {
+    const RATE = VOICE_SAMPLE_RATE;
+    const PIECE = (RATE * VOICE_UTTERANCE_MAX_MS) / 1000;
+    const MARK = 0.95;
+    /**
+     * Speech whose every second says its own word: `from`, `from + 1`, … (its loudness is the number, and one marked
+     * sample in its middle is where the word is). `pauses`: 300 ms of quiet at the end of every ninth second.
+     */
+    function talk(seconds: number, { from = 0, pauses = false } = {}): Float32Array {
+      const out = new Float32Array(seconds * RATE);
+      for (let k = 0; k < seconds; k++) {
+        const level = 0.1 + (from + k) * 0.0005;
+        const loud = pauses && k % 9 === 8 ? RATE * 0.7 : RATE;
+        for (let i = 0; i < loud; i++) out[k * RATE + i] = i % 2 ? -level : level;
+        out[k * RATE + RATE / 2] = MARK;
+      }
+      return out;
+    }
+    /** Every word whose middle is in `samples`, and where the first one is. */
+    function hear(samples: Float32Array): { words: number[]; at: number } {
+      const words: number[] = [];
+      let at = -1;
+      for (let i = 0; i < samples.length; i++) {
+        if (samples[i]! < 0.9) continue;
+        if (at < 0) at = i;
+        words.push(Math.round((Math.abs(samples[i + 1] ?? samples[i - 1]!) - 0.1) / 0.0005));
+      }
+      return { words, at };
+    }
+    const say = (words: number[]) => words.map((k) => `w${k}`).join(' ');
+    const upTo = (n: number, from = 0) => say(Array.from({ length: n }, (_, i) => from + i));
+    const listener = (): Transcriber => ({ transcribe: async (samples) => say(hear(samples).words) });
+    const settle = () => new Promise((r) => setTimeout(r, 20));
+    const states = (events: VoiceEvent[]) => events.flatMap((e) => (e.kind === 'state' ? [e.state] : []));
+    const notices = (events: VoiceEvent[]) => events.flatMap((e) => (e.kind === 'notice' ? [e.notice] : []));
+
+    it.each([
+      ['no pause at all', false],
+      ['short pauses', true],
+    ])('10 minutes held, %s: one message after the release, with every sample in it', { timeout: 60_000 }, async (_name, pauses) => {
+      const source = talk(600, { pauses });
+      /** Where each decode's audio sits in `source`, in decode order (a partial and its piece start at the same sample). */
+      const decodes: { from: number; to: number }[] = [];
+      const audio: WeakRef<Float32Array>[] = [];
+      let wrong = 0;
+      const transcriber: Transcriber = {
+        async transcribe(samples) {
+          const { words, at } = hear(samples);
+          const from = words[0]! * RATE + RATE / 2 - at;
+          decodes.push({ from, to: from + samples.length });
+          audio.push(new WeakRef(samples));
+          for (let i = 0; i < samples.length; i++) if (Math.abs(samples[i]! - (source[from + i] ?? 0)) > 1 / 16_000) wrong++;
+          return say(words);
+        },
+      };
+      const { service, events, send, track } = setup({ transcriber });
+      const { sessionId } = await service.open('push');
+      await stream(service, sessionId, quiet(1000));
+      await stream(service, sessionId, source);
+      expect(send).not.toHaveBeenCalled();
+      expect(states(events)).toEqual(['listening']);
+
+      // What was transcribed is let go of: only the piece being spoken (and its last partial) may still be in memory.
+      setFlagsFromString('--expose-gc');
+      await settle();
+      (runInNewContext('gc') as () => void)();
+      const kept = audio.reduce((n, ref) => n + (ref.deref()?.length ?? 0), 0);
+      expect(kept).toBeLessThanOrEqual(2 * PIECE);
+
+      await service.close(sessionId);
+      expect(send.mock.calls).toEqual([[upTo(600)]]);
+      expect(states(events)).toEqual(['listening', 'transcribing', 'idle']);
+      expect(finals(events)).toHaveLength(1);
+      expect(notices(events)).toEqual([]);
+      expect(track.mock.calls).toEqual([[expect.objectContaining({ trigger: 'push', outcome: 'sent' })]]);
+
+      // The pieces follow each other sample by sample, from before the first sound to the last one.
+      expect(wrong).toBe(0);
+      let end = Math.min(...decodes.map((d) => d.from));
+      expect(end).toBeLessThanOrEqual(0);
+      const cuts: number[] = [];
+      while (end < source.length) {
+        const piece = decodes.filter((d) => d.from === end).at(-1);
+        expect(piece, `the piece from sample ${end}`).toBeDefined();
+        expect(piece!.to - piece!.from).toBeLessThanOrEqual(PIECE);
+        end = piece!.to;
+        if (end < source.length) cuts.push(end);
+      }
+      expect(cuts.length).toBeGreaterThanOrEqual(21);
+      if (pauses) expect(cuts.filter((c) => source[c] !== 0)).toEqual([]);
+    });
+
+    it('shows the last words, and the time spoken from 30 seconds on', async () => {
+      const { service, events } = setup({ transcriber: listener() });
+      const { sessionId } = await service.open('push');
+      await stream(service, sessionId, talk(29));
+      expect(events.some((e) => e.kind === 'spoken')).toBe(false);
+      await stream(service, sessionId, talk(4, { from: 29 }));
+      expect(events.flatMap((e) => (e.kind === 'spoken' ? [e.seconds] : []))).toEqual([30, 31, 32]);
+      // Also the words of the piece before this one.
+      expect(events.flatMap((e) => (e.kind === 'partial' ? [e.text] : [])).at(-1)).toMatch(/^w0 w1 .* w27 w28 w29 w30/);
+      await service.close(sessionId, true);
+    });
+
+    describe('with "When I press again"', () => {
+      const settings = { tapSend: 'press', startOnPartial: true } as const;
+
+      it.each(['push', 'toggle'] as const)('pauses of 30 seconds do not send, the next press sends one message (opened with %s)', async (trigger) => {
+        const { service, events, send, track } = setup({ settings, transcriber: { transcribe: async (a) => (hear(a).words.length ? `${say(hear(a).words)} is all.` : 'Thank you.') } });
+        const { sessionId } = await service.open(trigger);
+        if (trigger === 'push') await service.tap(sessionId);
+        for (const from of [0, 5, 10]) {
+          await stream(service, sessionId, talk(5, { from }));
+          await stream(service, sessionId, quiet(30_000), 500);
+        }
+        await settle();
+        expect(send).not.toHaveBeenCalled();
+        expect(states(events)).toEqual(['listening']);
+        await service.close(sessionId);
+        expect(send).toHaveBeenCalledTimes(1);
+        const text = send.mock.calls[0]![0];
+        expect(text.match(/w\d+/g)!.join(' ')).toBe(upTo(15));
+        // Pieces of only quiet are not transcribed: Whisper would write words for them.
+        expect(text).not.toContain('Thank you.');
+        expect(track.mock.calls).toEqual([[expect.objectContaining({ trigger: 'toggle', outcome: 'sent', early: false, length: '30s-2min' })]]);
+      });
+
+      it('holding the key still sends on release, and the wake word at a pause', async () => {
+        const { service, send } = setup({ settings: { ...settings, startOnPartial: false, wakeWord: true }, transcriber: scripted('Hey oIDE, open the board.') });
+        const held = await service.open('push');
+        await stream(service, held.sessionId, talk(2));
+        await stream(service, held.sessionId, quiet(3000));
+        expect(send).not.toHaveBeenCalled();
+        await service.close(held.sessionId);
+        expect(send).toHaveBeenCalledTimes(1);
+        const wake = await service.open('wake');
+        await stream(service, wake.sessionId, wav('hey-oide-open-the-board.wav'));
+        await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(2));
+      });
+
+      it('a tap with nothing said still ends after TOGGLE_LISTEN_MS', async () => {
+        const { service, events, send } = setup({ settings });
+        const { sessionId } = await service.open('toggle');
+        await stream(service, sessionId, quiet(TOGGLE_LISTEN_MS + 500), 500);
+        expect(events).toContainEqual({ kind: 'closed', sessionId, reason: 'ended' });
+        expect(notices(events)).toEqual([]);
+        expect(send).not.toHaveBeenCalled();
+      });
+
+      it('2 minutes of quiet stop it: the text is sent once, and it says why', async () => {
+        const { service, events, send } = setup({ settings, transcriber: listener() });
+        const { sessionId } = await service.open('toggle');
+        await stream(service, sessionId, talk(3));
+        await stream(service, sessionId, quiet(VOICE_DICTATION_QUIET_MS - 1000), 500);
+        expect(notices(events)).toEqual([]);
+        await stream(service, sessionId, quiet(2000), 500);
+        await vi.waitFor(() => expect(events).toContainEqual({ kind: 'closed', sessionId, reason: 'ended' }));
+        await stream(service, sessionId, talk(3));
+        await service.close(sessionId);
+        expect(send.mock.calls).toEqual([[upTo(3)]]);
+        expect(notices(events)).toEqual(['quiet']);
+      });
+    });
+
+    it.each(['toggle', 'push'] as const)('15 minutes stop it: the text is sent once, and it says why (%s)', { timeout: 60_000 }, async (trigger) => {
+      const { service, events, send, track } = setup({ settings: { tapSend: 'press' }, transcriber: listener() });
+      const { sessionId } = await service.open(trigger);
+      const minutes = VOICE_MESSAGE_MAX_MS / 60_000;
+      await stream(service, sessionId, talk(minutes * 60 + 5), 1000);
+      await vi.waitFor(() => expect(events).toContainEqual({ kind: 'closed', sessionId, reason: 'ended' }));
+      await service.close(sessionId);
+      expect(send).toHaveBeenCalledTimes(1);
+      const words = send.mock.calls[0]![0].split(' ');
+      expect(words.length).toBeGreaterThanOrEqual(minutes * 60);
+      expect(words.join(' ')).toBe(upTo(words.length));
+      expect(notices(events)).toEqual(['length']);
+      expect(track.mock.calls).toEqual([[expect.objectContaining({ trigger, outcome: 'sent', length: '10min+' })]]);
+    });
+
+    it('Esc after several minutes sends nothing, also while the end is still being transcribed', async () => {
+      const a = setup({ transcriber: listener() });
+      const held = await a.service.open('push');
+      await stream(a.service, held.sessionId, talk(200), 500);
+      await a.service.close(held.sessionId, true);
+      await settle();
+      expect(a.send).not.toHaveBeenCalled();
+      expect(finals(a.events)).toEqual([]);
+      expect(a.track.mock.calls).toEqual([[expect.objectContaining({ outcome: 'cancelled', length: '2-10min' })]]);
+
+      let release!: () => void;
+      const slow = new Promise<void>((r) => (release = r));
+      const b = setup({ transcriber: { transcribe: async (x) => (await slow, say(hear(x).words)) } });
+      const second = await b.service.open('push');
+      await stream(b.service, second.sessionId, talk(60), 500);
+      const letGo = b.service.close(second.sessionId);
+      await b.service.close(second.sessionId, true);
+      release();
+      await letGo;
+      expect(b.send).not.toHaveBeenCalled();
+      expect(finals(b.events)).toEqual([]);
+      expect(b.track.mock.calls).toEqual([[expect.objectContaining({ outcome: 'cancelled' })]]);
+    });
+
+    /** Fails `times` times for the piece (or partial) that holds word 40. */
+    function failing(times: number) {
+      let left = times;
+      const transcribe = vi.fn(async (samples: Float32Array) => {
+        const { words } = hear(samples);
+        if (words.includes(40) && left-- > 0) throw new Error('The speech helper exited.');
+        return say(words);
+      });
+      return { transcribe };
+    }
+
+    it('a piece that fails twice leaves a marked gap and says so; the rest is sent', async () => {
+      const { service, events, send } = setup({ transcriber: failing(Infinity) });
+      const { sessionId } = await service.open('push');
+      await stream(service, sessionId, talk(90));
+      expect(notices(events)).toEqual(['gap']);
+      expect(states(events)).toEqual(['listening']);
+      await service.close(sessionId);
+      expect(send.mock.calls).toEqual([[`${upTo(28)} ${VOICE_GAP_MARK} ${upTo(34, 56)}`]]);
+      expect(events.some((e) => e.kind === 'error')).toBe(false);
+    });
+
+    it('a piece that fails once is tried again: nothing is lost', async () => {
+      const { service, events, send, deps } = setup();
+      // The first decode of the whole piece fails, not a partial.
+      let failed = false;
+      deps.transcriber = async () => ({
+        transcribe: async (samples) => {
+          if (!failed && samples.length === PIECE) {
+            failed = true;
+            throw new Error('The speech helper exited.');
+          }
+          return say(hear(samples).words);
+        },
+      });
+      const { sessionId } = await service.open('push');
+      await stream(service, sessionId, talk(40));
+      await service.close(sessionId);
+      expect(failed).toBe(true);
+      expect(send.mock.calls).toEqual([[upTo(40)]]);
+      expect(notices(events)).toEqual([]);
+    });
+
+    it('nothing could be transcribed: an error and no message', async () => {
+      const { service, events, send } = setup({ transcriber: { transcribe: () => Promise.reject(new Error('The speech helper exited.')) } });
+      const { sessionId } = await service.open('push');
+      await stream(service, sessionId, talk(40));
+      await service.close(sessionId);
+      expect(send).not.toHaveBeenCalled();
+      expect(events).toContainEqual({ kind: 'error', sessionId, message: 'The speech helper exited.' });
+    });
+
+    it('a cancel word reaches a running countdown while the person dictates', async () => {
+      const { service, deps } = setup({ settings: { tapSend: 'press' }, transcriber: { transcribe: async (a) => (hear(a).words.includes(35) ? 'please cancel' : 'and then') } });
+      const heard = vi.fn();
+      deps.heard = heard;
+      const { sessionId } = await service.open('toggle');
+      await stream(service, sessionId, talk(34));
+      expect(heard).not.toHaveBeenCalledWith('please cancel');
+      await stream(service, sessionId, talk(3, { from: 34 }));
+      expect(heard).toHaveBeenCalledWith('please cancel');
+      await service.close(sessionId, true);
+    });
+
+    describe('with a cloud voice and "When I press again"', () => {
+      function cloud(o: { installed?: boolean } = {}) {
+        const r = setup({ settings: { tapSend: 'press', voiceMode: 'openai-realtime' }, transcriber: listener(), ...o });
+        const streamed: Float32Array[] = [];
+        const realtime = {
+          provider: () => 'openai-realtime' as const,
+          open: vi.fn((_id: string, _link: RealtimeLink, initial: Float32Array[] = []) => void streamed.push(...initial)),
+          ask: vi.fn(),
+          audio: vi.fn((_id: string, samples: Float32Array) => void streamed.push(samples)),
+          close: vi.fn((_id: string, _cancel: boolean) => realtime.open.mock.calls.at(-1)![1].ended()),
+        };
+        r.deps.realtime = realtime;
+        const sent = () => streamed.reduce((n, a) => n + a.length, 0);
+        return { ...r, realtime, sent };
+      }
+
+      it.each(['push', 'toggle'] as const)('a tapped dictation (opened with %s) sends no audio to the provider, and one message to the orchestrator', async (trigger) => {
+        const { service, send, realtime } = cloud();
+        const { sessionId } = await service.open(trigger);
+        if (trigger === 'push') {
+          // The key is still down: it is not known yet that this is a tap.
+          await stream(service, sessionId, talk(1).subarray(0, RATE * 0.2));
+          const tapped = service.tap(sessionId);
+          await stream(service, sessionId, talk(1).subarray(RATE * 0.2));
+          await tapped;
+        } else await stream(service, sessionId, talk(1));
+        await stream(service, sessionId, talk(3, { from: 1 }));
+        await stream(service, sessionId, quiet(30_000), 500);
+        await stream(service, sessionId, talk(4, { from: 4 }));
+        expect(send).not.toHaveBeenCalled();
+        await service.close(sessionId);
+        expect(send.mock.calls).toEqual([[upTo(8)]]);
+        expect(realtime.open).not.toHaveBeenCalled();
+        expect(realtime.audio).not.toHaveBeenCalled();
+        expect(realtime.ask).not.toHaveBeenCalled();
+      });
+
+      it('a held key streams from its first sample on, once it is known that it is held', async () => {
+        const { service, send, realtime, sent } = cloud();
+        const { sessionId } = await service.open('push');
+        await stream(service, sessionId, talk(1).subarray(0, RATE * 0.4));
+        expect(realtime.open).not.toHaveBeenCalled();
+        service.hold(sessionId);
+        expect(sent()).toBe(RATE * 0.4);
+        await stream(service, sessionId, talk(2));
+        expect(sent()).toBe(RATE * 2.4);
+        await service.close(sessionId);
+        expect(realtime.close).toHaveBeenCalledWith(sessionId, false);
+        expect(send).not.toHaveBeenCalled();
+      });
+
+      it('let go before that: it was a hold; Esc before that: nothing is streamed', async () => {
+        const a = cloud();
+        const held = await a.service.open('push');
+        await stream(a.service, held.sessionId, talk(1));
+        await a.service.close(held.sessionId);
+        expect(a.sent()).toBe(RATE);
+        expect(a.realtime.close).toHaveBeenCalledWith(held.sessionId, false);
+
+        const b = cloud();
+        const esc = await b.service.open('push');
+        await stream(b.service, esc.sessionId, talk(1));
+        await b.service.close(esc.sessionId, true);
+        expect(b.realtime.open).not.toHaveBeenCalled();
+        expect(b.events).toContainEqual({ kind: 'closed', sessionId: esc.sessionId, reason: 'ended' });
+      });
+
+      it('without the speech model a tap is refused, so the window offers the download; a held key works', async () => {
+        const { service, events, realtime } = cloud({ installed: false });
+        await expect(service.open('toggle')).rejects.toMatchObject({ code: 'needs_model' });
+        const { sessionId } = await service.open('push');
+        await expect(service.tap(sessionId)).rejects.toMatchObject({ code: 'needs_model' });
+        expect(events).toContainEqual({ kind: 'closed', sessionId, reason: 'ended' });
+        expect(realtime.open).not.toHaveBeenCalled();
+        const held = await service.open('push');
+        service.hold(held.sessionId);
+        expect(realtime.open).toHaveBeenCalledTimes(1);
+      });
     });
   });
 

@@ -37,7 +37,7 @@ import { OrchestratorConfirmAnswerInput } from './orchestrator-approvals.js';
 import { OrchestratorPlanIdInput, OrchestratorPlans } from './orchestrator-plans.js';
 import { UiOpenRequest } from './ui-open.js';
 // Voice in (ADR 0060). Its own line, so the lists above merge cleanly.
-import { VoiceAudioInput, VoiceCloseInput, VoiceEvent, VoiceOpenInput, VoiceOpenOutput, VoicePressedInput, VoiceStatus, VoiceTapInput } from './voice-in.js';
+import { VoiceAudioInput, VoiceCloseInput, VoiceEvent, VoiceHoldInput, VoiceOpenInput, VoiceOpenOutput, VoicePressedInput, VoiceStatus, VoiceTapInput } from './voice-in.js';
 // The cloud realtime voice (ADR 0059 Decision 10). Its own line, so the lists above merge cleanly.
 import { RealtimeVoiceEvent } from './realtime-voice.js';
 import { VoiceOutEvent, VoiceOutPlayedInput, VoiceOutStatus } from './voice-out.js';
@@ -1753,8 +1753,13 @@ export const Commands = {
   'voice.open': cmd(VoiceOpenInput, VoiceOpenOutput),
   /** One chunk of the session's microphone stream (16 kHz mono 16-bit). Never stored. */
   'voice.audio': cmd(VoiceAudioInput, Ok),
-  /** The shortcut was only tapped: the held (`push`) session becomes a `toggle` one that ends at a pause. */
+  /**
+   * The shortcut was only tapped: the held (`push`) session becomes a `toggle` one that ends at a pause or the next
+   * press. `needs_model`: it is to be transcribed on this computer (a cloud voice, `tapSend: 'press'`) and cannot be.
+   */
   'voice.tap': cmd(VoiceTapInput, Ok),
+  /** The shortcut is held, not tapped: with a cloud voice and `tapSend: 'press'`, streaming starts now. */
+  'voice.hold': cmd(VoiceHoldInput, Ok),
   /** End a session: what was heard is transcribed and sent, unless `cancel`. */
   'voice.close': cmd(VoiceCloseInput, Ok),
   /**

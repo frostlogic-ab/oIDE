@@ -8,20 +8,24 @@ import { def } from '../define.js';
 /** How long the final transcript took after the utterance ended (voice in, ADR 0060). */
 export const VoiceLatencyBucket = z.enum(['<300ms', '300ms-1s', '1-3s', '3s+']);
 
+/** How long the person spoke, pauses included, from the first speech to the end. */
+export const VoiceLengthBucket = z.enum(['<30s', '30s-2min', '2-10min', '10min+']);
+
 /**
- * Voice in (ADR 0060): on-device speech-to-text for the orchestrator. Never a transcript, audio, the microphone's
- * name or how long the person spoke.
+ * Voice in (ADR 0060): on-device speech-to-text for the orchestrator. Never a transcript, audio or the microphone's
+ * name; of how long the person spoke, only a coarse bucket (`VoiceLengthBucket`).
  */
 export const VOICE_EVENTS = {
   voice_utterance: def({
     from: 'main',
     question:
-      'Do people talk to the orchestrator with push-to-talk (held or tapped) or the wake word, does what they say reach it (or come out empty, cancelled or failed), does "start before I finish" send early, and is the on-device model fast enough? One per utterance; never its text or audio.',
+      'Do people talk to the orchestrator with push-to-talk (held or tapped) or the wake word, does what they say reach it (or come out empty, cancelled or failed), does "start before I finish" send early, is the on-device model fast enough, and do people dictate for minutes at a time (`length`, a coarse bucket)? One per utterance; never its text or audio.',
     props: z.object({
       trigger: VoiceTrigger,
       outcome: z.enum(['sent', 'empty', 'cancelled', 'failed']),
       early: z.boolean(),
       latency: VoiceLatencyBucket,
+      length: VoiceLengthBucket,
     }),
   }),
   voice_press: def({

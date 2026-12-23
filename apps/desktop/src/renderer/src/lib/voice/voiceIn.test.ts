@@ -121,7 +121,7 @@ function setup(o: { settings?: Partial<OrchestratorSettings>; installed?: boolea
   };
 }
 
-beforeEach(() => useVoiceIn.setState({ state: 'idle', opening: false, partial: '', last: null, level: 0, model: null, needsModel: false, declined: false, waiting: false, error: null, micNotice: null }));
+beforeEach(() => useVoiceIn.setState({ state: 'idle', opening: false, partial: '', pressSends: false, spoken: 0, notices: [], last: null, level: 0, model: null, needsModel: false, declined: false, waiting: false, error: null, micNotice: null }));
 afterEach(() => vi.useRealTimers());
 
 describe('VoiceInController: keys pressed in an iframe (main sends them)', () => {

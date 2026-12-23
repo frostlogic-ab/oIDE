@@ -12,7 +12,7 @@ import { VoicePill, VoicePillHost } from './VoicePill';
 
 const MODEL: VoiceModelStatus = { model: 'whisper-base', label: 'Whisper base', bytes: 160_609_290, installed: true };
 const DOWNLOADING: VoiceModelStatus = { ...MODEL, installed: false, download: { received: 50, total: 100 } };
-const IDLE: VoiceInView = { state: 'idle', opening: false, partial: '', last: null, level: 0, model: MODEL, needsModel: false, declined: false, waiting: false, error: null, micNotice: null };
+const IDLE: VoiceInView = { state: 'idle', opening: false, partial: '', pressSends: false, spoken: 0, notices: [], last: null, level: 0, model: MODEL, needsModel: false, declined: false, waiting: false, error: null, micNotice: null };
 const nothing = () => undefined;
 
 function Pill() {

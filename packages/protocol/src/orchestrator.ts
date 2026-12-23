@@ -158,6 +158,13 @@ export type OrchestratorSttModel = z.infer<typeof OrchestratorSttModel>;
 /** The language the person speaks (local voice mode): an offered code only, so never Russian, '' or "auto". */
 export const OrchestratorSttLanguage = z.enum(STT_LANGUAGE_CODES as readonly [SttLanguage, ...SttLanguage[]]);
 
+/**
+ * "When I tap to talk, send": `pause` sends a tapped request at a pause; `press` listens through pauses until the
+ * shortcut is pressed again (a dictation, always transcribed on this computer).
+ */
+export const OrchestratorTapSend = z.enum(['pause', 'press']);
+export type OrchestratorTapSend = z.infer<typeof OrchestratorTapSend>;
+
 /** A cloud provider's model or voice name: an identifier, never free text. */
 const RealtimeName = z
   .string()
@@ -185,6 +192,8 @@ export const OrchestratorSettings = z
     effort: Effort.default('medium'),
     /** The push-to-talk shortcut, a key combo in the keymap's format ("Ctrl+Space", "Mod+Shift+K"). Held: records; tapped: toggles. */
     pushToTalk: z.string().min(1).max(40).default('Ctrl+Space'),
+    /** What sends a tapped request. Holding the key always sends on release, the wake word at a pause. */
+    tapSend: OrchestratorTapSend.default('pause'),
     /** A local keyword spotter ("Hey oIDE") that opens listening until a pause. Off by default. */
     wakeWord: z.boolean().default(false),
     /** The microphone (a `MediaDeviceInfo.deviceId`); unset = the system default. */
@@ -396,7 +405,7 @@ export function realtimeVoiceInstructions(_input: RealtimeVoiceInstructionsInput
   ].join('\n');
 }
 
-/** Longest request one `orchestrator.send` carries. */
+/** Longest request one `orchestrator.send` carries. A long dictation can be longer: main takes it whole (`OrchestratorService.send`). */
 export const ORCHESTRATOR_SEND_MAX = 20_000;
 
 /** Where a request came from: a final transcript (local speech-to-text or the realtime model) or the chat box. */
@@ -465,7 +474,8 @@ export const OrchestratorStatus = z.object({
   error: z.string().max(2000).optional(),
   /**
    * The person's requests held while a turn runs (oldest first, at most `ORCHESTRATOR_WAITING_MAX`): its panel shows
-   * each as their line marked waiting until it went out. Absent when none waits.
+   * each as their line marked waiting until it went out. A line over the limit is shown cut with "…"; it goes out whole.
+   * Absent when none waits.
    */
   waiting: z.array(z.string().max(ORCHESTRATOR_SEND_MAX)).max(ORCHESTRATOR_WAITING_MAX).optional(),
 });

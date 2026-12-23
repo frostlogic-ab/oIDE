@@ -1,4 +1,5 @@
 import {
+  AGENT_GOAL_MAX,
   AGY_DEFAULT_MODEL,
   CODEX_DEFAULT_MODEL,
   countBucket,
@@ -117,6 +118,9 @@ export interface OrchestratorDeps {
   now?(): number;
 }
 
+/** A waiting request as its panel shows it (`OrchestratorStatus.waiting`): a longer one ends in "…" there only. */
+const shownText = (text: string) => (text.length > ORCHESTRATOR_SEND_MAX ? `${text.slice(0, ORCHESTRATOR_SEND_MAX - 1)}…` : text);
+
 interface Pending {
   text: string;
   source: OrchestratorSource;
@@ -182,7 +186,7 @@ export class OrchestratorService {
       presentation: o.presentation,
       realtimeKeys: this.d.realtimeKeys?.() ?? { 'openai-realtime': false, 'gemini-live': false },
       ...(error ? { error: error.slice(0, 2000) } : {}),
-      ...(this.pending.length ? { waiting: this.pending.slice(-ORCHESTRATOR_WAITING_MAX).map((p) => p.text) } : {}),
+      ...(this.pending.length ? { waiting: this.pending.slice(-ORCHESTRATOR_WAITING_MAX).map((p) => shownText(p.text)) } : {}),
     };
   }
 
@@ -214,7 +218,8 @@ export class OrchestratorService {
    * off. While a turn runs, the words wait for the next turn; a bare "stop" or "cancel" ends the turn instead.
    */
   async send(text: string, source: OrchestratorSource): Promise<void> {
-    const words = text.trim().slice(0, ORCHESTRATOR_SEND_MAX);
+    // Never cut: a long dictation can be longer than `ORCHESTRATOR_SEND_MAX`, what one `orchestrator.send` carries.
+    const words = text.trim();
     if (!words) return;
     const interrupting = isOrchestratorInterrupt(words);
     // "stop" / "cancel" always stops what it is saying, whatever else the words do.
@@ -443,7 +448,7 @@ export class OrchestratorService {
     const settings = this.d.settings();
     const o = settings.orchestrator;
     // Its first message is what the person said (if anything waits), so the first turn answers them.
-    const first = this.pending.splice(0);
+    const first = this.takePending();
     const goal = first.length ? first.map((p) => p.text).join('\n\n') : ORCHESTRATOR_HELLO;
     const provider = o.provider;
     // A new conversation starts from the state now: only later changes are told.
@@ -454,7 +459,7 @@ export class OrchestratorService {
         ...(provider === 'claude' ? {} : { provider }),
         projectId,
         title: 'Orchestrator',
-        goal: goal.slice(0, ORCHESTRATOR_SEND_MAX),
+        goal,
         workIn: 'artifact-folder',
         mode: modeFor(settings),
         strategy: { kind: 'single', lead: { model: modelFor(settings), effort: o.effort } },
@@ -534,15 +539,30 @@ export class OrchestratorService {
     this.nudgeTimer = undefined;
   }
 
+  /**
+   * The words that go out next, whole: as many of the waiting requests as one message (or a first message, the agent's
+   * goal) holds. Any left over wait for the turn after it.
+   */
+  private takePending(): Pending[] {
+    let size = 0;
+    let n = 0;
+    for (const p of this.pending) {
+      size += p.text.length + 2;
+      if (n > 0 && size > AGENT_GOAL_MAX) break;
+      n++;
+    }
+    return this.pending.splice(0, n);
+  }
+
   /** The words that waited go out as one message, once no turn runs. */
   private flush(): void {
     if (!this.on || !this.pending.length) return;
     const a = this.current();
     if (!a || this.working(a) || ENDED.has(a.status) || a.status === 'paused') return;
-    const batch = this.pending.splice(0);
+    const batch = this.takePending();
     // The words go out now: a nudge still held behind a prompt (the turn ended without it) no longer applies.
     this.dropNudge(a.id);
-    const words = batch.map((p) => p.text).join('\n\n').slice(0, ORCHESTRATOR_SEND_MAX);
+    const words = batch.map((p) => p.text).join('\n\n');
     const changes = this.d.liveState?.changes(a.id);
     // oIDE's own lines first; they never cut the person's words short.
     const text = [...(this.restartNote ? [ORCHESTRATOR_RESTART_NOTE] : []), ...(changes?.block ? [changes.block] : []), words].join('\n\n');

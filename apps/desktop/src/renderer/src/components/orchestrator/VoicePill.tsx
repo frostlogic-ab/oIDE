@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Button } from '@oide/ui';
-import { formatModelSize, VOICE_PRESS_LINES, type OrchestratorSettings } from '@oide/protocol';
+import { formatModelSize, VOICE_NOTICE_LINES, VOICE_PRESS_LINES, type OrchestratorSettings, type VoiceNotice } from '@oide/protocol';
 import { oide } from '../../lib/bridge';
 import { comboLabel } from '../../lib/keymap';
 import { useSettings } from '../../stores/settings';
@@ -12,7 +12,8 @@ import { useVoiceSetup } from '../../lib/voice/voiceSetup';
 
 /**
  * Voice in (ADR 0060, wiki voice-in.md): the line at the bottom of the window while the person talks to the
- * orchestrator. It shows that the microphone opens, what was heard so far or why it does not listen, offers the speech
+ * orchestrator. It shows that the microphone opens, the last words heard (and after 30 s for how long the person has been
+ * talking) or why it does not listen, what became of a long message that did not go as planned, offers the speech
  * model download the first time (its size stated), the download's progress, which microphone listens while the chosen
  * one is not connected, and a small "listening for Hey oIDE" mark while the wake word keeps the microphone open.
  */
@@ -35,6 +36,32 @@ export const MIC_NOTICE_MS = 10_000;
 /** Another microphone listens: its own line, above what the pill says anyway. */
 function MicNotice({ text }: { text: string | null }) {
   return text ? <span className="block text-[12px] text-warn">{text}</span> : null;
+}
+
+/** How long the lines about the last message (`VOICE_NOTICE_LINES`) stay once it no longer listens. */
+export const NOTICE_MS = 10_000;
+
+/** A lost piece of the message, or why listening stopped on its own. */
+function Notices({ notices }: { notices: readonly VoiceNotice[] }) {
+  return notices.map((n) => (
+    <span key={n} className="block text-[12px] text-warn">
+      {VOICE_NOTICE_LINES[n]}
+    </span>
+  ));
+}
+
+const LAST_WORDS = 80;
+/** The end of a long text, from a whole word on: what was just said, not how it began. */
+export function lastWords(text: string): string {
+  if (text.length <= LAST_WORDS) return text;
+  const end = text.slice(-LAST_WORDS);
+  const space = end.indexOf(' ');
+  return `…${space < 0 ? end : end.slice(space + 1)}`;
+}
+
+/** "12:05" */
+export function spokenTime(seconds: number): string {
+  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
 }
 
 export interface VoicePillProps {
@@ -119,7 +146,7 @@ export function VoicePill({ view, shortcut, onDownload, onCancelDownload, onDism
     );
   }
   if (view.state === 'listening' || view.state === 'transcribing') {
-    const text = view.partial || (view.state === 'transcribing' ? 'Working it out…' : 'Listening…');
+    const text = lastWords(view.partial) || (view.state === 'transcribing' ? 'Working it out…' : 'Listening…');
     return (
       <div role="status" aria-live="polite" aria-label="Voice" className={`${SHELL} border-accent`}>
         <span className="relative flex shrink-0 items-center justify-center text-accent">
@@ -130,9 +157,15 @@ export function VoicePill({ view, shortcut, onDownload, onCancelDownload, onDism
         </div>
         <span className="min-w-0">
           <MicNotice text={view.micNotice} />
+          <Notices notices={view.notices} />
           <span className={`block truncate ${view.partial ? 'text-ink' : 'text-ink-3'}`}>{text}</span>
         </span>
-        <span className="shrink-0 text-[11.5px] text-ink-4">Esc cancels · {shortcut}</span>
+        {view.spoken > 0 && (
+          <span role="timer" aria-live="off" aria-label="Time spoken" className="shrink-0 font-mono text-[11.5px] text-ink-3">
+            {spokenTime(view.spoken)}
+          </span>
+        )}
+        <span className="shrink-0 text-[11.5px] text-ink-4">{view.pressSends && view.state === 'listening' ? `${shortcut} sends · Esc cancels` : `Esc cancels · ${shortcut}`}</span>
       </div>
     );
   }
@@ -142,18 +175,20 @@ export function VoicePill({ view, shortcut, onDownload, onCancelDownload, onDism
         <MicIcon className="text-ok" />
         <span className="min-w-0">
           <MicNotice text={view.micNotice} />
+          <Notices notices={view.notices} />
           <span className="block">Listening for “Hey oIDE”</span>
         </span>
       </div>
     );
   }
   // A short press can be over before the line was read.
-  if (view.micNotice) {
+  if (view.micNotice || view.notices.length) {
     return (
       <div role="status" aria-label="Voice" className={`${SHELL} border-line-2`}>
         <MicIcon className="text-ink-3" />
         <span className="min-w-0">
           <MicNotice text={view.micNotice} />
+          <Notices notices={view.notices} />
         </span>
       </div>
     );
@@ -238,6 +273,14 @@ export function VoicePillHost() {
     return () => clearTimeout(t);
   }, [view.micNotice, view.error]);
 
+  // The lines about a message stay while it listens or is transcribed, then for a while.
+  const over = view.state === 'idle' || view.state === 'spotting';
+  useEffect(() => {
+    if (!view.notices.length || !over || view.error) return;
+    const t = setTimeout(() => useVoiceIn.setState({ notices: [] }), NOTICE_MS);
+    return () => clearTimeout(t);
+  }, [view.notices, over, view.error]);
+
   // The last sent request shows briefly, then the pill goes away.
   const [, setTick] = useState(0);
   useEffect(() => {
@@ -257,6 +300,7 @@ export function VoicePillHost() {
         <MicIcon className="text-ink-3" />
         <span className="min-w-0">
           <MicNotice text={view.micNotice} />
+          <Notices notices={view.notices} />
           <span className="block truncate text-ink-2">{view.last.sent ? `Sent: ${view.last.text}` : 'Nothing was heard.'}</span>
         </span>
       </div>
