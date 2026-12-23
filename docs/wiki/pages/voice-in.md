@@ -45,6 +45,14 @@ otherwise), and the window that owns it closes its microphone:
   goes back to waiting for the wake word.
   A push takes over the wake session on the same microphone stream and gives it back when it ends.
 
+**A press while the last request is being transcribed** starts the next one (the shortcut and the global `toggle`): the
+wait can be long when the engine has stopped after 5 idle minutes and must load its model again. The controller
+remembers main's `transcribing` state for its session and closes that session without `cancel`; main has the
+utterance's audio already, so the earlier request is still sent once, before the new one. Events of the earlier session
+that arrive late do not touch the new session, its microphone or its text so far, also before `voice.open` has
+answered; the earlier `final` still counts as the last sent request. While a session listens, a press ends and sends it
+as before. A cloud voice reports no `transcribing`, so there a press during the provider's turn is unchanged.
+
 Esc drops what a push or toggle heard (`voice.close { cancel: true }`). An utterance is at most 28 s (Whisper hears
 30 s). Whisper's noise tags (`[BLANK_AUDIO]`, `(music)`) are removed; an empty result sends nothing.
 
@@ -212,7 +220,8 @@ Event `voice.event`: `state` (idle, spotting, listening, transcribing), `partial
   `<size>-tokens.txt`, it also runs the real engine on the fixture and checks that it
   reports each offered language's code back (skipped otherwise: tests never download).
 - `renderer/src/lib/voice/voiceIn.test.ts`: push-to-talk start and stop, tap, Esc, the global toggle, and the wake
-  word off never opening the microphone between pushes (on: one stream for both). `voiceIn.keyboard.test.ts` (jsdom)
+  word off never opening the microphone between pushes (on: one stream for both), a press while the last request is
+  transcribed. `voiceIn.keyboard.test.ts` (jsdom)
   drives the same keys with real `KeyboardEvent`s: their key and modifier fields are prototype getters, so the
   controller copies them one by one; spreading the event drops them (the shortcut threw on every key).
 - `languages.eval.test.ts`: what counts as cut short (always run), and the check of real recordings

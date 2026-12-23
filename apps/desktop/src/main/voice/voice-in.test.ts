@@ -729,6 +729,41 @@ describe('VoiceInService', () => {
     expect(send).not.toHaveBeenCalled();
   });
 
+  // The window closes the earlier session first; another window's press only opens its own.
+  it.each([true, false])('a new session during the decode: the earlier request is still sent once, and the new one on its own (closed first: %s)', async (closeFirst) => {
+    let release!: () => void;
+    const loading = new Promise<void>((r) => (release = r));
+    const speech = wav('create-a-design.wav').subarray(0, VOICE_SAMPLE_RATE * 1.5);
+    const peak = (a: Float32Array) => a.reduce((m, x) => Math.max(m, Math.abs(x)), 0);
+    const loudest = peak(speech);
+    // The engine loads its model: every decode waits. The second request is said at half the volume, to tell them apart.
+    const transcribe = vi.fn(async (samples: Float32Array) => {
+      await loading;
+      return peak(samples) > loudest * 0.75 ? 'Open the board.' : 'Create a design for this brief.';
+    });
+    const { service, events, send, track } = setup({ transcriber: { transcribe } });
+    // The request, then the pause that ends a tapped one.
+    const say = async (sessionId: string, audio: Float32Array) => {
+      await stream(service, sessionId, audio);
+      await stream(service, sessionId, quiet(1100));
+    };
+    const first = await service.open('toggle');
+    await say(first.sessionId, speech);
+    expect(events).toContainEqual({ kind: 'state', sessionId: first.sessionId, state: 'transcribing' });
+    await vi.waitFor(() => expect(transcribe).toHaveBeenCalledTimes(1));
+
+    if (closeFirst) void service.close(first.sessionId);
+    const second = await service.open('toggle');
+    expect(events.filter((e) => e.kind === 'closed')).toEqual([{ kind: 'closed', sessionId: first.sessionId, reason: closeFirst ? 'ended' : 'replaced' }]);
+    expect(send).not.toHaveBeenCalled();
+    await say(second.sessionId, speech.map((x) => x / 2));
+    release();
+    await vi.waitFor(() => expect(events).toContainEqual({ kind: 'closed', sessionId: second.sessionId, reason: 'ended' }));
+    expect(send.mock.calls).toEqual([['Open the board.'], ['Create a design for this brief.']]);
+    expect(finals(events)).toHaveLength(2);
+    expect(track.mock.calls.map(([p]) => (p as { outcome: string }).outcome)).toEqual(['sent', 'sent']);
+  });
+
   it('a tap with nothing said ends after TOGGLE_LISTEN_MS and closes, and later speech is never sent', async () => {
     const { service, events, send, track, listening } = setup();
     const { sessionId } = await service.open('toggle');
