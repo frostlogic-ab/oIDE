@@ -16,7 +16,8 @@ Code: `packages/protocol/src/schedules.ts` (schemas, `nextRunAfter`, `describeRu
 ## What a schedule holds
 
 - **The spec** (`ScheduleSpec`, a pick of `AgentSpec`): project, title, goal, context chips, agent CLI,
-  account, model strategy, custom model, techniques, extensions, mode. **Never Bypass**: the schema
+  account, model strategy, custom model, techniques, extensions (`extensionsOnly` too: saved with every one
+  unticked, its agents get none), mode. **Never Bypass**: the schema
   refuses it when saved, and the service checks again when it runs. Every run works in its own new
   worktree from main, one attempt, no attachments.
 - **The rule** (`ScheduleRule`): `daily` at HH:MM, `weekdays` (chosen days, `Date.getDay()` numbers) at
