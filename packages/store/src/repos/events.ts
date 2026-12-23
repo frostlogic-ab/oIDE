@@ -204,7 +204,8 @@ export class EventsRepo {
    *
    * - Agents on the Wall: turned into one summary row per agent (counts by type, tools used, token
    *   totals, last assistant text and result) and deleted, as before.
-   * - Archived agents keep a readable transcript (Focus opens them read-only): their old events are
+   * - Archived agents (Focus opens them read-only) and orchestrator agents, archived or not (the panel
+   *   is one continuous thread), keep a readable transcript: their old events are
    *   compacted, not deleted. Bookkeeping events nobody reads back (usage, context and plan meters,
    *   background-task counts, stderr, unknown) go into a summary row and are deleted; the rest stay
    *   without their raw CLI JSON, and tool output is cut to TRIMMED_TOOL_OUTPUT characters.
@@ -213,13 +214,16 @@ export class EventsRepo {
     const cutoff = now - days * DAY;
     return this.d.transaction(() => {
       const agents = (
-        this.d.db.prepare('SELECT DISTINCT e.agent_id AS agent_id, a.archived_at AS archived_at FROM events e JOIN agents a ON a.id = e.agent_id WHERE e.ts < ?').all(cutoff) as Row[]
-      ).map((r) => ({ id: String(r.agent_id), archived: r.archived_at !== null && r.archived_at !== undefined }));
+        // CASE: a row whose spec is not JSON has no kind, instead of failing the whole clean-up.
+        this.d.db
+          .prepare("SELECT DISTINCT e.agent_id AS agent_id, a.archived_at AS archived_at, (CASE WHEN json_valid(a.spec) THEN json_extract(a.spec, '$.kind') END) AS kind FROM events e JOIN agents a ON a.id = e.agent_id WHERE e.ts < ?")
+          .all(cutoff) as Row[]
+      ).map((r) => ({ id: String(r.agent_id), keepTranscript: (r.archived_at !== null && r.archived_at !== undefined) || r.kind === 'orchestrator' }));
       let removed = 0;
       let trimmed = 0;
       let touched = 0;
-      for (const { id: agentId, archived } of agents) {
-        if (archived) {
+      for (const { id: agentId, keepTranscript } of agents) {
+        if (keepTranscript) {
           const r = this.compactArchived(agentId, cutoff);
           removed += r.removed;
           trimmed += r.trimmed;
@@ -270,9 +274,9 @@ export class EventsRepo {
   }
 }
 
-/** Event types of archived agents that compaction deletes (into a summary row) after the retention period. */
+/** Event types of archived agents and orchestrators that compaction deletes (into a summary row) after the retention period. */
 export const ARCHIVE_NOISE: readonly string[] = ['usage', 'context-usage', 'background-tasks', 'plan-usage', 'stderr', 'unknown'];
-/** Tool output kept per tool-result event of an archived agent after the retention period. */
+/** Tool output kept per tool-result event of an archived agent or an orchestrator after the retention period. */
 export const TRIMMED_TOOL_OUTPUT = 4000;
 
 export function summarize(agentId: string, events: AgentEvent[]): EventSummary {

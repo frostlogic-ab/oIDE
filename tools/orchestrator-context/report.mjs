@@ -110,5 +110,5 @@ if (args.json) console.log(JSON.stringify({ ...report, unreadableEvents: read.un
 else {
   console.log(markdown(report));
   if (read.unreadable) console.log(`\n${n(read.unreadable)} stored events could not be read and are not counted.`);
-  if (read.compacted) console.log('\nThe oldest events were removed by the 30-day retention, so the start is not the first call.');
+  if (read.compacted) console.log('\nThe 30-day retention removed old events (of an orchestrator only bookkeeping, such as usage), so the start is not the first call, and messages and turns may go back further than calls and tokens.');
 }
