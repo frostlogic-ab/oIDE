@@ -186,7 +186,8 @@ oIDE runs `spannercg sync` in the main checkout of every trusted project that ha
 - **When it fails** agents keep the older index. The status says "Out of date since", with spannercg's own words and **Retry**. oIDE tries
   again by itself after 1 minute, then 5, then every 30.
 - **The database is not running:** the local index is synced all the same. The status says that the database is not running, and it
-  gets the changes once it is back.
+  gets the changes once it is back. For your own Spanner Omni on this computer oIDE looks every 30 seconds whether its port answers; when
+  oIDE's own could not start, its status says why.
 - **Turn it off** with `spannercg.autoSync` in Settings › Extensions. Nothing then updates the index, because oIDE starts the agents'
   server with `--no-watch`.
 

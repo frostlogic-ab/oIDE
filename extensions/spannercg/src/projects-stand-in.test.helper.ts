@@ -43,9 +43,10 @@ if (args[0] === 'drop-repo') { save(repos.filter((r) => r !== args[1])); process
 if (args[0] === 'sync') {
   if (!existsSync('.spannercg')) fail('[ERR] SpannerCG not initialized in ' + process.cwd());
   const code = existsSync('code.ts') ? readFileSync('code.ts', 'utf8') : '';
-  const how = read('mode', 'ok');
+  let how = read('mode', 'ok');
   writeFileSync(at('busy'), '');
   while (how === 'sync-hold' && !existsSync(at('release'))) await new Promise((r) => setTimeout(r, 10));
+  how = read('mode', 'ok');
   if (how === 'sync-fail') fail('[ERR] Failed to sync: database is locked');
   writeFileSync('.spannercg/spannercg.db', code);
   if (env) {
@@ -132,7 +133,7 @@ export class Projects {
     return git;
   }
 
-  /** Let a `sync-hold` run go on. */
+  /** Let a `sync-hold` run go on; it ends as the mode says then. */
   release(): void {
     writeFileSync(path.join(this.s.dir, 'release'), '');
   }

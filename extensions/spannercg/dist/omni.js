@@ -36,6 +36,9 @@ const STOP_TIMEOUT_MS = 150_000;
 /** Waits before each new start of a container that crashed; after the last one it stays stopped. */
 export const RESTART_WAITS_MS = Object.freeze([5_000, 20_000, 60_000]);
 
+/** Between two looks at a database of the person's own that is down; longer each time its port answers and it still does not work. */
+const LOOK_AGAIN_MS = 30_000;
+
 /** What Spanner Omni logs when something stops it. Its exit code does not tell: Docker's default stop ends in 137, like a crash. */
 const TOLD_TO_STOP = 'Start to shutdown due to signal';
 const NOT_RUNNING = /failed to connect to the docker API|cannot connect to the docker daemon|error during connect|docker daemon is not running|docker desktop is (?:not running|unable to start|manually paused)/i;
@@ -116,6 +119,21 @@ export function pullProgress(output) {
   return layers.size ? [...layers.values()].reduce((a, b) => a + b, 0) / layers.size : 0;
 }
 
+/** Whether something listens at an address on this computer. @param {string} endpoint as `localDatabase` accepts it @returns {Promise<boolean>} */
+function answers(endpoint) {
+  const at = endpoint.lastIndexOf(':');
+  return new Promise((resolve) => {
+    const socket = net.connect({ host: endpoint.slice(0, at).replace(/^\[|\]$/g, ''), port: Number(endpoint.slice(at + 1)) });
+    /** @param {boolean} yes */
+    const end = (yes) => {
+      socket.destroy();
+      resolve(yes);
+    };
+    socket.setTimeout(5_000, () => end(false));
+    socket.once('connect', () => end(true)).once('error', () => end(false));
+  });
+}
+
 /** Whether nothing listens on `127.0.0.1:port` (0: any); the port if so. @param {number} port @returns {Promise<number | undefined>} */
 function freePort(port) {
   return new Promise((resolve) => {
@@ -130,7 +148,7 @@ function freePort(port) {
 
 /**
  * @param {ExtensionContext} ctx
- * @param {{ onDatabase?: (db: Database | undefined) => void, env?: Record<string, string | undefined>, port?: number, pollMs?: number, readyTimeoutMs?: number, restartWaitsMs?: readonly number[] }} [opts]
+ * @param {{ onDatabase?: (db: Database | undefined) => void, env?: Record<string, string | undefined>, port?: number, pollMs?: number, readyTimeoutMs?: number, restartWaitsMs?: readonly number[], lookAgainMs?: number }} [opts]
  *   `onDatabase`: what there is to index into, undefined while that is not settled or the database is down. The others are for tests.
  */
 export function createOmni(ctx, opts = {}) {
@@ -152,6 +170,10 @@ export function createOmni(ctx, opts = {}) {
   /** Ends the wait for the running container to exit. @type {AbortController | undefined} */
   let watching;
   let restarts = 0;
+  /** Until the next look at a database of the person's own that is down. @type {ReturnType<typeof setTimeout> | undefined} */
+  let lookingAgain;
+  /** Looks in a row that found its port open and the database still not working. */
+  let vainLooks = 0;
   /** What there is to index into, told to `onDatabase` when a step ends. @type {Database | undefined} */
   let database;
 
@@ -468,10 +490,32 @@ export function createOmni(ctx, opts = {}) {
 
   // ---- the steps together
 
+  /**
+   * The person's own Spanner Omni on this computer is down, and no one says when it is back: look at the connection anew once its
+   * port answers. Starts no program until then.
+   * @param {string} endpoint
+   */
+  function lookAgain(endpoint) {
+    clearTimeout(lookingAgain);
+    if (stopping.signal.aborted) return;
+    lookingAgain = setTimeout(async () => {
+      const open = await answers(endpoint);
+      if (stopping.signal.aborted || busy) return;
+      if (!open) {
+        vainLooks = 0;
+        return lookAgain(endpoint);
+      }
+      vainLooks++;
+      void exclusively(check);
+    }, (opts.lookAgainMs ?? LOOK_AGAIN_MS) * 2 ** Math.min(vainLooks, 4));
+  }
+
   /** A connection oIDE did not make: use it as it is. @param {Extract<Connection, { kind: 'other' }>} c @param {State} state */
   function leaveAlone(c, state) {
     const actions = state.accepted ? [REMOVE_ACTION] : [];
     database = !c.local ? { kind: 'shared' } : c.problem ? undefined : c.local;
+    if (c.local && c.problem) lookAgain(c.local.endpoint);
+    else vainLooks = 0;
     if (c.problem) return show({ state: 'attention', text: "spannercg's database cannot be reached", detail: `${c.where}\n${c.problem}\noIDE did not make this connection and does not change it.`, actions: [{ command: CHECK, title: 'Check again' }, ...actions] });
     return show({ state: 'ok', text: 'spannercg is connected to a database', detail: `${c.where}\noIDE did not make this connection and does not change it.`, actions });
   }
@@ -666,6 +710,8 @@ export function createOmni(ctx, opts = {}) {
   /** One at a time: a click while something runs changes nothing. @param {() => Promise<void>} job */
   function exclusively(job) {
     if (busy) return busy;
+    // What this step finds decides whether to look again.
+    clearTimeout(lookingAgain);
     opts.onDatabase?.(undefined);
     busy = job()
       .catch(failed)
@@ -714,6 +760,7 @@ export function createOmni(ctx, opts = {}) {
     /** The extension stops: tell Docker to stop the container, and do not wait the minutes that may take. */
     dispose() {
       stopping.abort();
+      clearTimeout(lookingAgain);
       const program = findOnPath('docker', env);
       if (started && program) {
         const cmd = programCommand(program, [...STOP_ARGS, started], process.platform, env);

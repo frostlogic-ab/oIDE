@@ -253,7 +253,7 @@ export function createProjects(ctx, opts = {}) {
           return {
             state: 'attention',
             text: 'Up to date on this computer; the database is not running',
-            detail: `Agents in this project get the index of ${when(sync.at ?? Date.now())}. The database gets it too once it runs.`,
+            detail: `Agents in this project get the index of ${when(sync.at ?? Date.now())}. The database gets it too once it runs.${setup ? '' : ' The status of spannercg itself says why it does not.'}`,
           };
         }
         const at = indexedAt(project, entry);
@@ -329,9 +329,12 @@ export function createProjects(ctx, opts = {}) {
   /** @param {ProjectInfo} project @param {Look} look @param {boolean} auto */
   async function needsSync(project, look, auto) {
     // Without an index of its own a project only reads what someone else publishes.
-    if (!project.trusted || !hasLocalIndex(project.path)) return false;
+    if (!project.trusted) return false;
     const entry = (await remembered())[project.path];
-    if (entry && !entry.at) return false;
+    if (!hasLocalIndex(project.path) || (entry && !entry.at)) {
+      schedule.idle(project.id);
+      return false;
+    }
     const sync = schedule.of(project.id);
     if (!auto && !sync.asked) {
       schedule.skip(project.id);

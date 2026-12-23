@@ -51,6 +51,37 @@ describe.concurrent('local Spanner Omni: what projects are indexed into', () => 
     await vi.waitFor(() => expect(c.seen.at(-1)).toEqual({ kind: 'shared' }), { timeout: 10_000 });
   }));
 
+  it("notices by itself when the person's own database, which was down at the start, is there", { timeout: TIMEOUT }, on({}, async (pc) => {
+    const server = net.createServer((s) => s.destroy());
+    const listen = (port: number) => new Promise<void>((r) => server.listen(port, '127.0.0.1', r));
+    await listen(0);
+    const { port } = server.address() as net.AddressInfo;
+    await new Promise((r) => server.close(r));
+    const db = { kind: 'local', endpoint: `127.0.0.1:${port}` };
+    pc.connect({ backend: 'omni', endpoint: db.endpoint });
+    const seen: unknown[] = [];
+    const c = await pc.start(() => true, { onDatabase: (d) => seen.push(d), lookAgainMs: 20 });
+    expect(c.status()?.text).toBe("spannercg's database cannot be reached");
+    // While nothing listens it starts no program to find out.
+    await new Promise((r) => setTimeout(r, 300));
+    expect(seen).toEqual([undefined, undefined]);
+    expect(pc.runs('spannercg')).toHaveLength(1);
+    try {
+      // The port answers before the database does.
+      await listen(port);
+      await vi.waitFor(() => expect(pc.runs('spannercg').length).toBeGreaterThan(1), { timeout: 10_000 });
+      expect(seen.at(-1)).toBeUndefined();
+      pc.change((w) => w.reachable.push(db.endpoint));
+      await vi.waitFor(() => expect(seen.at(-1)).toEqual(db), { timeout: 10_000 });
+      expect(c.status()?.text).toBe('spannercg is connected to a database');
+      const runs = pc.runs('spannercg').length;
+      await new Promise((r) => setTimeout(r, 300));
+      expect(pc.runs('spannercg')).toHaveLength(runs);
+    } finally {
+      server.close();
+    }
+  }));
+
   it('none, then a local one, and nothing while it is down', { timeout: TIMEOUT }, on({}, async (pc) => {
     const c = await last(pc);
     expect(c.seen).toEqual([undefined, { kind: 'none' }]);

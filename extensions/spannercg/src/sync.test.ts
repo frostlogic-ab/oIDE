@@ -190,6 +190,30 @@ describe('spannercg sync: when', () => {
     expect(syncs()[0]?.cwd).toBe(p.path);
   });
 
+  it('syncs an index that the person made in a terminal long after the start', { timeout: TIMEOUT }, async () => {
+    const p = pc.project('later');
+    const o = start([p]);
+    await o.projects.ready({ program: pc.program, database: { kind: 'shared' } });
+    // The look after a start, and one after a change, find no index.
+    vi.advanceTimersByTime(QUIET_MS);
+    await settled(o, 0);
+    change(o, p);
+    vi.advanceTimersByTime(MAX_WAIT_MS);
+    await settled(o, 0);
+    expect(o.status(p)?.text).toMatch(/^Not indexed/);
+
+    mkdirSync(path.dirname(db(p)));
+    writeFileSync(db(p), 'old');
+    change(o, p, ['.spannercg/spannercg.db', 'spannercg.json']);
+    code(p, 'newName');
+    change(o, p);
+    vi.advanceTimersByTime(QUIET_MS);
+    // Not through `synced`: that would look at the projects by itself.
+    await until(() => expect(o.status(p)?.text).toMatch(/^Up to date/));
+    expect(readFileSync(db(p), 'utf8')).toBe('newName');
+    expect(syncs()).toHaveLength(1);
+  });
+
   it('a change during the first index is synced after it', { timeout: TIMEOUT }, async () => {
     const p = pc.project('fresh');
     code(p, 'oldName');
@@ -259,6 +283,24 @@ describe('spannercg sync: failures', () => {
     vi.advanceTimersByTime(RETRY_MS[0]!);
     n++;
     await over();
+  });
+
+  it('waits the full minute also when a change became due while the sync that fails still ran', { timeout: TIMEOUT }, async () => {
+    const p = indexed();
+    const o = await running(p);
+    pc.mode('sync-hold');
+    change(o, p);
+    vi.advanceTimersByTime(QUIET_MS);
+    await until(() => expect(syncs()).toHaveLength(2));
+    change(o, p);
+    vi.advanceTimersByTime(QUIET_MS);
+    pc.mode('sync-fail');
+    pc.release();
+    await until(() => expect(o.status(p)?.state).toBe('error'));
+    vi.advanceTimersByTime(RETRY_MS[0]! - 1);
+    await settled(o, 2);
+    vi.advanceTimersByTime(1);
+    await until(() => expect(syncs()).toHaveLength(3));
   });
 
   it('a change during the try that works is synced too', { timeout: TIMEOUT }, async () => {

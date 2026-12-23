@@ -346,9 +346,13 @@ database is down. [ADR 0065](../../adr/0065-oide-sets-up-and-runs-spannercg.md),
   the real watcher and git, and that the same commit in the agent's worktree sends nothing.
 - **Which:** trusted projects with a finished `.spannercg/`, also one that oIDE did not make. It publishes only to a database on this
   computer that has the project already; else `SPANNERCG_REGISTRY_REPO_ID` is empty and the sync stays local.
-- **Database down:** the local index is synced with the CLI alone, and `into` remembers that the database lacks it. A sync that says
+- **No index yet:** a project that is due without one is not due any more (`idle`), so that a change after the person ran `spannercg index`
+  plans a sync again.
+- **Database down:** the local index is synced with the CLI alone, and `into` remembers that the database lacks it. The person's own
+  Spanner Omni on a loopback address, down when oIDE looked, is noticed by `lookAgain` in `omni.js`: a connect to its port every 30 s, and
+  only when that answers the CLI is asked (less often while it answers and still does not work). A sync that says
   "Could not update the remote codebase knowledge" (exit code 0) counts the same when it could not connect, else as a failure.
-- **Failures** wait 1, 5, then 30 min each; file changes do not shorten that. Tries by itself do not show "Syncing…", because each new
+- **Failures** wait 1, 5, then 30 min each; file changes do not shorten that, also not one that became due while the failing sync ran. Tries by itself do not show "Syncing…", because each new
   turn to `error` would be a new toast. Retry is the command `spannercg.syncProject`.
 - **`spannercg.autoSync`** is read at every look, since host code is not told of a changed setting; turned on again, the next change syncs.
 - `projects.json` keeps the time of the last sync (`syncedAt`). Telemetry: `builtin_extension_status` leaves out routine syncs.

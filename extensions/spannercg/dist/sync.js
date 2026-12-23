@@ -89,6 +89,11 @@ export function createSchedule(onDue) {
       disarm(e);
       Object.assign(e, { due: true, fails: 0, unreached: 0 });
     },
+    /** There is no index to sync: a later change plans one again, in case there is an index by then. @param {string} id */
+    idle(id) {
+      const e = this.of(id);
+      if (e.due) Object.assign(e, { due: false, asked: false, since: undefined });
+    },
     /** Automatic sync is off: forget what was planned, and know that the index was not looked after. @param {string} id */
     skip(id) {
       const e = this.of(id);
@@ -117,6 +122,8 @@ export function createSchedule(onDue) {
         },
         /** @param {string} why @param {number} last when the index was last known to be right */
         failed(why, last) {
+          // The next try takes in what became due meanwhile, and has to wait like any other.
+          e.due = false;
           e.since = since ?? e.since;
           e.error = { since: e.error?.since ?? since ?? last, why };
           retry(e, e.fails++);
