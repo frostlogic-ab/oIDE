@@ -922,7 +922,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
       check: (c, request) => (late.starter ? late.starter.check(c, request) : Promise.reject(new Error('oIDE is still starting. Try again in a moment.'))),
       release: (c, request, outcome) => late.starter?.release(c, request, outcome),
       start: (c, request, approved) => (late.starter ? late.starter.start(c, request, approved) : Promise.reject(new Error('oIDE is still starting. Try again in a moment.'))),
-      list: (c) => late.starter?.list(c) ?? [],
+      list: (c, request) => late.starter?.list(c, request) ?? { agents: [] },
     },
     // Reviewer agents (ADR 0034): main checks every call against the reviewer's `reviewOf`.
     reviews: {

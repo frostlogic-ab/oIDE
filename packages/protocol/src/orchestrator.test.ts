@@ -259,7 +259,7 @@ describe('orchestratorContract: a setting is read before it is stated', () => {
     it(`requires a read in the same turn, and names the reads (${bypass})`, () => {
       const rule = lines.find((l) => l.startsWith('- Before you say what a setting or switch is'))!;
       expect(rule).toMatch(/Autopilot on, off or paused, what holds it, Max running, the gate, landing, any other setting/);
-      expect(rule).toContain('read it in the same turn: `autopilot.status` with the `boardId`, `settings.get`, or `project_status`');
+      expect(rule).toContain('read it in the same turn: `autopilot.status` with the `boardId`, `settings.get` with the `path` of that setting (`oide_invoke` { command: \'settings.get\', path: \'agents.maxRunning\' }), or `project_status`');
       expect(rule).toContain('what you set or read in an earlier turn does not count');
       expect(rule).toContain('If the read fails, or answers null, say it could not be checked.');
     });
@@ -354,6 +354,7 @@ describe('orchestrator telemetry', () => {
     expect(validateTelemetryEvent('orchestrator_started', { provider: 'claude', voice_mode: 'local', presentation: 'drive' }, 'main')?.props).toEqual({ provider: 'claude', voice_mode: 'local', presentation: 'drive' });
     expect(validateTelemetryEvent('orchestrator_turn', { source: 'voice', tools: '2-5', text: 'secret' }, 'main')?.props).toEqual({ source: 'voice', tools: '2-5' });
     expect(validateTelemetryEvent('orchestrator_invoke', { command: 'agents.spawn', ok: true, input: { goal: 'x' } }, 'main')?.props).toEqual({ command: 'agents.spawn', ok: true });
+    expect(validateTelemetryEvent('orchestrator_invoke', { command: 'agents.list', ok: true, full: true }, 'main')?.props).toEqual({ command: 'agents.list', ok: true, full: true });
     expect(validateTelemetryEvent('orchestrator_invoke', { command: 'make a design', ok: true }, 'main')).toBeNull();
     expect(validateTelemetryEvent('orchestrator_confirmation', { outcome: 'denied-no-ui', for: 'permission' }, 'main')?.props).toEqual({ outcome: 'denied-no-ui', for: 'permission' });
     expect(validateTelemetryEvent('orchestrator_started', { provider: 'claude', voice_mode: 'local', presentation: 'drive', bypass_approvals: true }, 'main')?.props).toMatchObject({ bypass_approvals: true });

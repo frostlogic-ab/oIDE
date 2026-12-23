@@ -1,5 +1,5 @@
-import { AGENT_START_LIMITS, AGY_DEFAULT_MODEL, CODEX_DEFAULT_MODEL, cleanAgentTitle, type AgentProvider, type AgentSpec, type AgentSpecInput, type AgentSummary, type ArtifactKind, type ModelStrategy, type PermissionMode, type Settings, type TelemetryEventName, type TelemetryEventProps } from '@oide/protocol';
-import type { AgentsBackend, ArtifactContext, StartAgentRequest, StartApproval, StartedAgentInfo } from '@oide/mcp-server';
+import { AGENT_START_LIMITS, AGY_DEFAULT_MODEL, CODEX_DEFAULT_MODEL, cleanAgentTitle, NEEDS_YOU, type AgentProvider, type AgentSpec, type AgentSpecInput, type AgentStatus, type AgentSummary, type ArtifactKind, type ModelStrategy, type PermissionMode, type Settings, type TelemetryEventName, type TelemetryEventProps } from '@oide/protocol';
+import type { AgentsBackend, AgentsListing, AgentsListRequest, ArtifactContext, StartAgentRequest, StartApproval, StartedAgentInfo } from '@oide/mcp-server';
 import { runningCommands } from './orchestrator-agents.js';
 
 /**
@@ -16,7 +16,8 @@ import { runningCommands } from './orchestrator-agents.js';
  * - The caller's Claude Code account (the same plan and Max running pool, ADR 0024).
  * - A card link only on a board the caller may see (and, for an artifact agent, its own board).
  * The orchestrator (ADR 0059: parity with the person, no caller limits) is the exception: the setting and the live
- * limit do not apply, its mode cap is Auto whatever its own mode, and `agents_list` shows every live agent. What it
+ * limit do not apply, its mode cap is Auto whatever its own mode, and `agents_list` shows every live agent (those that need
+ * the person first, then the working ones; idle ones are counted unless it asks for them). What it
  * starts is still an ordinary agent: never Bypass, one level, queued behind Max running.
  */
 
@@ -91,18 +92,32 @@ export function titleFromGoal(goal: string): string {
 
 const cut = (s: string | undefined, n: number) => (s === undefined ? undefined : s.length > n ? `${s.slice(0, n - 1)}…` : s);
 
-export function startedAgentInfo(a: AgentSummary): StartedAgentInfo {
+/** How much of an agent's own words `agents_list` shows; the orchestrator, which sees every agent, reads the rest with `agent_read`. */
+const INFO_CHARS = { lastMessage: 600, review: 2000 };
+const ORCHESTRATOR_INFO_CHARS = { lastMessage: 200, review: 300 };
+
+export function startedAgentInfo(a: AgentSummary, chars = INFO_CHARS): StartedAgentInfo {
   return {
     id: a.id,
     title: a.title,
     status: a.status,
     mode: a.mode,
     ...(a.branch ? { branch: a.branch } : {}),
-    ...(a.lastMessage ? { lastMessage: cut(a.lastMessage, 600)! } : {}),
-    ...(a.review ? { review: cut(a.review.summary, 2000)! } : {}),
+    ...(a.lastMessage ? { lastMessage: cut(a.lastMessage, chars.lastMessage)! } : {}),
+    ...(a.review ? { review: cut(a.review.summary, chars.review)! } : {}),
     ...(a.pendingPermission ? { pendingPermission: a.pendingPermission.summary } : {}),
     ...runningCommands(a),
   };
+}
+
+/** Agents at work, or waiting for their turn to work: listed after those that need the person. */
+const WORKING: ReadonlySet<AgentStatus> = new Set<AgentStatus>(['queued', 'starting', 'running', 'waiting-on-job']);
+
+/** The orchestrator's order: asks the person (0), waits for their review (1), works (2), idle (3). */
+function listRank(a: AgentSummary): 0 | 1 | 2 | 3 {
+  if (NEEDS_YOU.has(a.status) || a.pendingPermission) return 0;
+  if (a.status === 'ready-for-review') return 1;
+  return WORKING.has(a.status) ? 2 : 3;
 }
 
 export class AgentStarterService implements AgentsBackend {
@@ -121,14 +136,23 @@ export class AgentStarterService implements AgentsBackend {
     return this.d.settings().agents.agentsCanStartAgents !== false && !spec?.startedBy && !spec?.autopilot && !spec?.schedule && !spec?.boardPlan && !spec?.boardTriage && spec?.purpose === undefined && !this.d.isRetrievalAgent?.(agentId);
   }
 
-  list(ctx: ArtifactContext): StartedAgentInfo[] {
+  list(ctx: ArtifactContext, request: AgentsListRequest = {}): AgentsListing {
     // The orchestrator sees every live agent, as the person sees the Wall; any other agent the ones it started.
-    const all = this.isOrchestrator(ctx.agentId);
-    return this.d
+    const orchestrator = this.isOrchestrator(ctx.agentId);
+    const live = this.d
       .agents()
-      .filter((a) => !a.archived && (all ? a.id !== ctx.agentId : a.startedBy === ctx.agentId))
-      .sort((a, b) => b.createdAt - a.createdAt)
-      .map(startedAgentInfo);
+      .filter((a) => !a.archived && (orchestrator ? a.id !== ctx.agentId : a.startedBy === ctx.agentId))
+      .sort((a, b) => b.createdAt - a.createdAt);
+    if (!orchestrator) return { agents: live.map((a) => startedAgentInfo(a)) };
+    const { all, projectId } = request;
+    const asked = live.filter((a) => !projectId || a.projectId === projectId).sort((a, b) => listRank(a) - listRank(b));
+    const listed = all || projectId ? asked : asked.filter((a) => listRank(a) < 3);
+    const idle = asked.length - listed.length;
+    return {
+      agents: listed.map((a) => ({ ...startedAgentInfo(a, ORCHESTRATOR_INFO_CHARS), projectId: a.projectId })),
+      ...(idle ? { idle, short: 'idle: agents whose turn ended, paused, stopped or done, only counted. all: true lists them, projectId every agent of one project.' } : {}),
+      ...(projectId && !this.d.hasProject(projectId) ? { short: 'No open project has that id.' } : {}),
+    };
   }
 
   /**

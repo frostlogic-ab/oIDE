@@ -34,7 +34,7 @@ The marketplace index (bundled, or an https index URL set in Settings › Extens
 No plan quota by itself; tools an agent calls spend that agent's turn. No Max running slot (Settings › Agents › Max running, default 3, one limit across the computer). Each tool an agent has adds to its context.
 
 ## How to drive it
-- `extensions.index` / `extensions.installed` / `extensions.updates`: what is offered, installed and updatable.
+- `extensions.index` / `extensions.installed` / `extensions.updates`: what is offered, installed and updatable. The first two answer names, versions and on or off; `full: true` on `oide_invoke` adds descriptions, tools and manifests.
 - `extensions.install`, `extensions.update`, `extensions.uninstall`: countdown, then the person's native consent.
 - `extensions.setEnabled`: on or off, for all projects or one; `extensions.setToolEnabled`: one tool.
 - `extensions.addFromFolder`: only with a folder the person picked or one already open; otherwise ask them to add it in the window. `extensions.addFromGit`: countdown, then a native confirmation.

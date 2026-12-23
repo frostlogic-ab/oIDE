@@ -130,6 +130,8 @@ describe('oide_commands', () => {
     expect(OideCommandsInput.safeParse({ search: 'card', area: 'artifacts' }).success).toBe(true);
     expect(OideCommandsInput.safeParse({ query: 'card' }).success).toBe(false);
     expect(OideInvokeInput.safeParse({ command: 'agents.list' }).success).toBe(true);
+    expect(OideInvokeInput.safeParse({ command: 'settings.get', path: 'agents.autopilot' }).success).toBe(true);
+    expect(OideInvokeInput.safeParse({ command: 'agents.list', full: true }).success).toBe(true);
     expect(OideInvokeInput.safeParse({ command: '', input: {} }).success).toBe(false);
     expect(OideInvokeInput.safeParse({ command: 'agents.list', input: {}, extra: 1 }).success).toBe(false);
   });
