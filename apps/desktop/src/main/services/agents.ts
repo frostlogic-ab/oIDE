@@ -5,7 +5,7 @@ import { LaunchError, Supervisor, WORKTREE_GONE, type AgentDriver, type DesignRu
 import { BranchGoneError, Git, WorktreePathTakenError, isInside, pathKey, samePath, type CreatedWorktree, type CreateWorktreeOptions, type WorktreeManager } from '@oide/git';
 import type { OideMcpServer } from '@oide/mcp-server';
 import { ENTRY_FILES, entryFileOf, readOideFile, type PlanUsageRepo, type SecretStore, type SettingsService, type Store } from '@oide/store';
-import { askedQuestions, budgetHeld, landingModeOf, notificationsPausedUntil, cleanAgentTitle, DEFAULT_ACCOUNT, isArtifactConversation, isEmptyOideBoard, isOverBudget, overBudgetText, providerOf, waitsAfterAutoBlock, isImportStubContent, modelFamilyOf, needsPerson, isSafeArtifactPath, LEGACY_IMPORT_STUB_MAX_BYTES, repairAgentSummary, type AgentEvent, type AgentSpec, type AgentSpecInput, type AgentStatus, type AgentSummary, type ArchiveReason, type ArtifactKind, type AutoBlocked, type Effort, type FlowDispatch, type FlowEventKind, type FlowGateBatch, type PermissionAnswer, type PermissionMode, type Project, type Settings, type UserMessage } from '@oide/protocol';
+import { askedQuestions, bareModelFamily, budgetHeld, landingModeOf, notificationsPausedUntil, cleanAgentTitle, DEFAULT_ACCOUNT, isArtifactConversation, isEmptyOideBoard, isOverBudget, overBudgetText, providerOf, waitsAfterAutoBlock, isImportStubContent, modelFamilyOf, needsPerson, isSafeArtifactPath, LEGACY_IMPORT_STUB_MAX_BYTES, repairAgentSummary, type AgentEvent, type AgentSpec, type AgentSpecInput, type AgentStatus, type AgentSummary, type ArchiveReason, type ArtifactKind, type AutoBlocked, type Effort, type ModelFamily, type FlowDispatch, type FlowEventKind, type FlowGateBatch, type PermissionAnswer, type PermissionMode, type Project, type Settings, type UserMessage } from '@oide/protocol';
 import type { MainContext } from '../context.js';
 import { IpcError } from '../ipc/router.js';
 import { boundModelKey } from '../security/model-keys.js';
@@ -169,6 +169,19 @@ export function showAgentFromNotification(ctx: Pick<MainContext, 'getWindow' | '
   }
   // A video export session (ADR 0052) is a Wall session: the window comes forward, nothing opens its design.
   if (s.artifactId && isArtifactConversation(s)) (ctx.emitActive ?? ctx.emit)('artifacts.openRequested', { id: s.artifactId, agentId: s.id });
+}
+
+/**
+ * The family whose Latest an agent's `init` tells about: a Claude Code agent started with a bare alias (`opus`), so the
+ * CLI picked the model. Not a pinned id, a custom model or another CLI, and not Plan mode, where the CLI may switch
+ * models by itself. A model of another family is no answer either: the agent was just moved to this alias and its old
+ * process is still finishing.
+ */
+export function latestFamilyOf(spec: AgentSpec | undefined, e: Pick<Extract<AgentEvent, { type: 'init' }>, 'model' | 'permissionMode'>): ModelFamily | undefined {
+  if (!spec || providerOf(spec) !== 'claude' || spec.customModel || e.permissionMode === 'plan' || !e.model) return undefined;
+  const family = bareModelFamily(spec.strategy.lead.model);
+  const ran = modelFamilyOf(e.model);
+  return ran === family || ran === 'other' ? family : undefined;
 }
 
 /**
@@ -766,7 +779,11 @@ export class AgentsService {
           other?.noteSignedIn('yes');
           if (e.planName) other?.notePlan(e.planName);
         }
-        else if (!this.accountOf(e.agentId)) o.cli.noteSignedIn('yes');
+        else {
+          if (!this.accountOf(e.agentId)) o.cli.noteSignedIn('yes');
+          const family = latestFamilyOf(this.supervisor.spec(e.agentId), e);
+          if (family) o.cli.noteLatestModel(family, e.model, e.cliVersion, e.ts);
+        }
         break;
       case 'rate-limit':
         // agy says when its quota resets ("Resets in 165h17m45s"); without that, an hour as a reminder.
