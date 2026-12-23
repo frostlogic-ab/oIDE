@@ -192,7 +192,7 @@ describe('buildCodexLaunch for a reviewer (cross-vendor review, ADR 0034)', () =
 });
 
 describe('the orchestrator’s everyday oIDE tools', () => {
-  const EVERYDAY = ['ui_open', 'set_presentation', 'agent_read', 'agent_send', 'artifact_agent_start', 'artifacts_create'].map((t) => `mcp__oide__${t}`);
+  const EVERYDAY = ['ui_open', 'set_presentation', 'agent_read', 'agent_send', 'artifact_agent_start', 'artifacts_create', 'thread_search', 'thread_read'].map((t) => `mcp__oide__${t}`);
   const orch = () => spec({ kind: 'orchestrator', workIn: 'artifact-folder' });
 
   it('are answered without a prompt for the orchestrator only; board_update and artifacts_write still ask', () => {
