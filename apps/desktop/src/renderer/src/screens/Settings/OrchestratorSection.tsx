@@ -17,6 +17,7 @@ import {
   type AgentProvider,
   type CliModel,
   type Effort,
+  type OrchestratorAnnounceScope,
   type OrchestratorDriveSpeed,
   type OrchestratorPresentation,
   type OrchestratorRealtimeProvider,
@@ -89,6 +90,11 @@ const SPEEDS: ReadonlyArray<{ value: OrchestratorDriveSpeed; label: string }> = 
 const TAP_SENDS: ReadonlyArray<{ value: OrchestratorTapSend; label: string }> = [
   { value: 'pause', label: 'When I pause' },
   { value: 'press', label: 'When I press again' },
+];
+
+const ANNOUNCE_SCOPES: ReadonlyArray<{ value: OrchestratorAnnounceScope; label: string }> = [
+  { value: 'needed', label: 'What matters now' },
+  { value: 'all', label: 'Everything' },
 ];
 
 const VOICE_MODES: ReadonlyArray<{ value: OrchestratorVoiceMode; label: string; desc: string }> = [
@@ -310,6 +316,7 @@ export function OrchestratorSection({ settings }: { settings: Settings }) {
 
       <Sec>Events</Sec>
       <OrchestratorAnnounceSwitch settings={settings} />
+      <AnnounceScopeRow scope={o.announceScope} on={o.announceEvents} />
     </>
   );
 }
@@ -371,6 +378,40 @@ export function OrchestratorAnnounceSwitch({ settings }: { settings: Settings })
           checked={settings.orchestrator.announceEvents}
           onChange={(v) => void savePatch({ orchestrator: { announceEvents: v } })}
         />
+      )}
+    </Row>
+  );
+}
+
+/** How much of it starts a turn (`orchestrator.announceScope`); off with the switch above. */
+function AnnounceScopeRow({ scope, on }: { scope: OrchestratorAnnounceScope; on: boolean }) {
+  return (
+    <Row
+      setting="orchestrator.announceScope"
+      title="What it is told at once"
+      desc={
+        !on
+          ? 'Not used while “Tell me when agents finish or need me” is off.'
+          : scope === 'all'
+            ? 'It hears every event of every agent as it happens. Each notice is a turn that uses your plan.'
+            : 'It hears at once what needs you or went wrong, and every step of work it started or wrote to. Other agents’ routine steps (finished, sent back, Verified, merged) wait for your next message and start no turn.'
+      }
+    >
+      {({ titleId, descId }) => (
+        <select
+          aria-labelledby={titleId}
+          aria-describedby={descId}
+          className={inp}
+          disabled={!on}
+          value={scope}
+          onChange={(e) => void save({ announceScope: e.target.value as OrchestratorAnnounceScope })}
+        >
+          {ANNOUNCE_SCOPES.map((s) => (
+            <option key={s.value} value={s.value}>
+              {s.label}
+            </option>
+          ))}
+        </select>
       )}
     </Row>
   );

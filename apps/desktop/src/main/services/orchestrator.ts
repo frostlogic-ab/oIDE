@@ -30,7 +30,7 @@ import {
 import { IpcError } from '../ipc/router.js';
 import type { VoiceOutService } from '../voice/voice-out.js';
 import { heardWhileCounting, type ConfirmationService } from './orchestrator-approvals.js';
-import type { OrchestratorLiveState } from './orchestrator-live-state.js';
+import type { OrchestratorLiveState, ToldChanges } from './orchestrator-live-state.js';
 
 /**
  * The orchestrator service (ADR 0059, wiki orchestrator.md): main owns one long-lived orchestrator conversation that
@@ -111,6 +111,8 @@ export interface OrchestratorDeps {
   drive?: { newRequest(): void; turnEnded(): void };
   /** What it was last told of Autopilot and the line's settings: what changed since goes before the person's next words. */
   liveState?: Pick<OrchestratorLiveState, 'started' | 'changes'>;
+  /** The routine events it was not woken for (`OrchestratorHeardService.kept`): they go before the person's next words too. */
+  keptEvents?(): ToldChanges | undefined;
   /** Voice out: speaks turn replies, the earcon for a voice request, and stops speaking on "stop" or Esc twice. */
   voice?: Pick<VoiceOutService, 'reply' | 'ack' | 'stop' | 'prewarm'> & Partial<Pick<VoiceOutService, 'turnStarted'>>;
   /** Wait before starting an exited CLI again (default 2 s; tests pass 0). */
@@ -584,8 +586,9 @@ export class OrchestratorService {
     this.dropNudge(a.id);
     const words = batch.map((p) => p.text).join('\n\n');
     const changes = this.d.liveState?.changes(a.id);
+    const kept = this.d.keptEvents?.();
     // oIDE's own lines first; they never cut the person's words short.
-    const text = [...(this.restartNote ? [ORCHESTRATOR_RESTART_NOTE] : []), ...(changes?.block ? [changes.block] : []), words].join('\n\n');
+    const text = [...(this.restartNote ? [ORCHESTRATOR_RESTART_NOTE] : []), ...(changes?.block ? [changes.block] : []), ...(kept?.block ? [kept.block] : []), words].join('\n\n');
     this.restartNote = false;
     this.turn = { source: batch[batch.length - 1]!.source, tools: 0 };
     this.noticeTurn = undefined;
@@ -600,8 +603,9 @@ export class OrchestratorService {
       // An idle orchestrator wakes at once (it takes no running slot); one with no process resumes its session. One
       // whose turn ended with background subagents still running reads them at once as its next turn.
       this.d.supervisor.send(a.id, { kind: 'text', text });
-      // Told only now: after a failed send the changes come again.
+      // Told only now: after a failed send the changes and the kept events come again.
       changes?.sent();
+      kept?.sent();
       this.observe();
     } catch (err) {
       this.turnOver = over;

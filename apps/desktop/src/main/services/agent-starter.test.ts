@@ -16,6 +16,7 @@ function harness(opts: { mode?: PermissionMode; defaultMode?: PermissionMode; sp
   const spawned: AgentSpecInput[] = [];
   const events: Array<{ name: string; props: unknown }> = [];
   const links: string[] = [];
+  const handedOff: string[] = [];
   const defaultsFor: string[] = [];
   let n = 0;
   const deps: AgentStarterDeps = {
@@ -46,9 +47,10 @@ function harness(opts: { mode?: PermissionMode; defaultMode?: PermissionMode; sp
       },
       link: async (_c, boardId, cardId, agentId) => void links.push(`${boardId}/${cardId}->${agentId}`),
     },
+    handedOff: (id) => void handedOff.push(id),
     track: (name, props) => void events.push({ name, props }),
   };
-  return { svc: new AgentStarterService(deps), spawned, events, links, live, specs, defaultsFor };
+  return { svc: new AgentStarterService(deps), spawned, events, links, handedOff, live, specs, defaultsFor };
 }
 
 const CTX = { agentId: 'caller', projectId: 'p1' };
@@ -247,6 +249,15 @@ describe('AgentStarterService for the orchestrator (ADR 0059: no caller limits b
     expect(h.spawned[0]).toMatchObject({ mode: 'auto', startedBy: 'caller', workIn: 'worktree-from-main' });
     await h.svc.start(CTX, { goal: 'Edits', mode: 'acceptEdits' });
     expect(h.spawned.at(-1)!.mode).toBe('acceptEdits');
+  });
+
+  it('what it starts is work it handed off; what another agent starts is not', async () => {
+    const h = harness({ spec: orchestrator });
+    await h.svc.start(CTX, { goal: 'Fix it' });
+    expect(h.handedOff).toEqual(['child-1']);
+    const other = harness();
+    await other.svc.start(CTX, { goal: 'Fix it' });
+    expect(other.handedOff).toEqual([]);
   });
 
   it('lists every live agent, not only the ones it started; another agent still sees only its own', async () => {

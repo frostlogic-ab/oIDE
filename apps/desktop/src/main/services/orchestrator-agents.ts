@@ -23,6 +23,8 @@ export interface OrchestratorAgentsDeps {
   startArtifactAgent(input: StartArtifactAgentInput): Promise<AgentSummary>;
   /** `AgentsService.send` (wakes an idle agent). */
   send(agentId: string, msg: UserMessage): void | Promise<void>;
+  /** The orchestrator started or wrote to this agent: it hears every event of it (OrchestratorHandedOff). */
+  handedOff?(agentId: string): void;
   /** The newest `limit` stored events of an agent, oldest first. */
   events(agentId: string, limit: number): AgentEvent[];
   /** `orchestrator_agent_tool`: the tool, the outcome and the kind of target only. */
@@ -60,6 +62,7 @@ export class OrchestratorAgentsService implements OrchestratorAgentsBackend {
         ...(input.model ? { model: { model: input.model } } : {}),
         byAgent: true,
       });
+      this.d.handedOff?.(a.id);
       this.d.track?.({ tool: 'artifact_agent_start', outcome: 'ok', target: 'artifact' });
       return { agentId: a.id, title: a.title, status: a.status };
     } catch (err) {
@@ -81,6 +84,7 @@ export class OrchestratorAgentsService implements OrchestratorAgentsBackend {
       this.d.track?.({ tool: 'agent_send', outcome: 'refused', target });
       throw err;
     }
+    this.d.handedOff?.(to.id);
     const after = this.d.agent(to.id)?.status ?? before;
     const delivered: OrchestratorSendResult['delivered'] = IN_TURN.has(before) ? 'now' : WAITING.has(after) ? 'queued' : 'woken';
     this.d.track?.({ tool: 'agent_send', outcome: 'ok', target });

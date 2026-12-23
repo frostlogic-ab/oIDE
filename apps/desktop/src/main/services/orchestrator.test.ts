@@ -2,12 +2,14 @@ import { mkdirSync, mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AgentReducer, ClaudeCliDriver, createSummary, oideNoticeSummary, parseTranscript, Supervisor, type DriverStartOptions, type EventSink, type SettingsProvider, type WorktreeProvider } from '@oide/agent-core';
 import { OideMcpServer } from '@oide/mcp-server';
-import { AGENT_GOAL_MAX, CliInfo, ORCHESTRATOR_SEND_MAX, Settings, type AgentEvent, type UserMessage, type AgentSpecInput, type AgentSummary, type OrchestratorEvent } from '@oide/protocol';
+import { AGENT_GOAL_MAX, CliInfo, ORCHESTRATOR_SEND_MAX, orchestratorKeptBlock, Settings, type AgentEvent, type UserMessage, type AgentSpecInput, type AgentSummary, type OrchestratorEvent } from '@oide/protocol';
 import { openStore } from '@oide/store';
 import { ORCHESTRATOR_HELLO, ORCHESTRATOR_RESTART_NOTE, OrchestratorService, toolLine, type OrchestratorDeps } from './orchestrator.js';
+import { OrchestratorHandedOff } from './orchestrator-handed-off.js';
+import { BATCH_MS, OrchestratorHeardService } from './orchestrator-heard.js';
 import { OrchestratorLiveState } from './orchestrator-live-state.js';
 
 const FAKE_CLAUDE = fileURLToPath(new URL('../../../../../tools/fake-claude/bin/fake-claude.mjs', import.meta.url));
@@ -772,7 +774,19 @@ describe('OrchestratorService: what changed since its last message', () => {
     let orch = o.existing === false ? undefined : ({ id: 'o1', kind: 'orchestrator', status: 'has-question', createdAt: 1, title: 'Orchestrator' } as AgentSummary);
     const liveState = new OrchestratorLiveState({ kv: store.ui.kv, settings: () => store.settings.get(), autopilot: () => ({ paused: false, boards: [] }), board: () => undefined, projectName: () => undefined });
     if (orch) liveState.started()('o1');
-    const svc = new OrchestratorService({
+    // What it hears, as core wires it: routine events wait for the person's next words.
+    const heard = new OrchestratorHeardService({
+      enabled: () => true,
+      scope: () => store.settings.get().orchestrator.announceScope,
+      handedOff: new OrchestratorHandedOff({ kv: store.ui.kv }),
+      deliver: (msg) => svc.notify(msg),
+      busy: () => svc.busy(),
+      pausedUntil: () => 0,
+      ignored: () => false,
+      gateHolds: () => false,
+    });
+    cleanups.push(async () => heard.dispose());
+    const svc: OrchestratorService = new OrchestratorService({
       supervisor: {
         list: () => (orch ? [orch] : []),
         get: (id) => (id === orch?.id ? orch : undefined),
@@ -793,6 +807,7 @@ describe('OrchestratorService: what changed since its last message', () => {
       homeProject: () => 'p1',
       emit: () => undefined,
       liveState,
+      keptEvents: () => heard.kept(),
       restartDelayMs: 60_000,
     });
     cleanups.push(async () => svc.dispose());
@@ -800,7 +815,9 @@ describe('OrchestratorService: what changed since its last message', () => {
       store.settings.update({ agents: { maxRunning: n } });
       svc.settingsChanged();
     };
-    return { svc, sent, maxRunning, fail: (on: boolean) => void (failing = on) };
+    /** Another agent's work merged: a routine event. */
+    const merge = (title: string) => heard.archived({ id: title, title, projectId: 'p1', status: 'done', archived: { at: 1, reason: 'merged', worktreeRemoved: false } } as AgentSummary);
+    return { svc, sent, maxRunning, merge, fail: (on: boolean) => void (failing = on) };
   }
   const BLOCK = "[Sent by oIDE] Changed since your last message: Max running is now 5 (was 3).\n[End of oIDE's note]";
 
@@ -832,6 +849,45 @@ describe('OrchestratorService: what changed since its last message', () => {
     t.fail(false);
     await t.svc.send('Are you there?', 'text');
     expect(t.sent).toEqual([`${BLOCK}\n\nStart the next card.\n\nAre you there?`]);
+  });
+
+  const kept = (...titles: string[]) => orchestratorKeptBlock(titles.map((title) => ({ kind: 'merged', agent: { agentId: title, title } })));
+
+  it("kept events come once, before the person's next words and after what changed", async () => {
+    const t = setup();
+    await t.svc.start();
+    t.merge('Fix header');
+    t.maxRunning(5);
+    await t.svc.send('What is new?', 'text');
+    await t.svc.send('Thanks.', 'text');
+    expect(t.sent).toEqual([`${BLOCK}\n\n${kept('Fix header')}\n\nWhat is new?`, 'Thanks.']);
+  });
+
+  it('kept events alone start no turn', async () => {
+    vi.useFakeTimers();
+    try {
+      const t = setup();
+      await t.svc.start();
+      t.merge('Fix header');
+      vi.advanceTimersByTime(BATCH_MS * 20);
+      expect(t.sent).toEqual([]);
+      expect(t.svc.busy()).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('after a send that failed, the kept events come again with the next message', async () => {
+    const t = setup();
+    await t.svc.start();
+    t.merge('Fix header');
+    t.fail(true);
+    await t.svc.send('What is new?', 'text');
+    expect(t.sent).toEqual([]);
+    t.fail(false);
+    t.merge('Fix footer');
+    await t.svc.send('Are you there?', 'text');
+    expect(t.sent).toEqual([`${kept('Fix header', 'Fix footer')}\n\nWhat is new?\n\nAre you there?`]);
   });
 
   it('comes after the restart note, and never cuts the longest request short', async () => {
