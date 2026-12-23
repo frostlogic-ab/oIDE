@@ -499,12 +499,19 @@ async function start(): Promise<void> {
     settings: () => services.store.settings.get().orchestrator,
     toggle: () => emitActive('voice.event', { kind: 'toggle' }),
     log: (m, d) => log.warn('[voice]', m, d ?? ''),
+    info: (m, d) => log.info('[voice]', m, d ?? ''),
+    report: (status) => services.voice.setShortcut(status),
+    warn: (combo) => emitActive('voice.event', { kind: 'shortcut-taken', combo }),
+    track: (state) => telemetry.track('voice_shortcut', { state }),
   });
-  // Focus moves between windows in two steps (blur, then focus): look once both have happened.
-  const updatePushToTalk = () => setImmediate(() => pushToTalk.update());
-  app.on('browser-window-focus', updatePushToTalk);
-  app.on('browser-window-blur', updatePushToTalk);
-  services.store.settings.onChange(updatePushToTalk);
+  /** From the first window's load on: also registers the shortcut when that window opened without focus. */
+  const startPushToTalk = () => {
+    // Focus moves between windows in two steps (blur, then focus): look once both have happened.
+    app.on('browser-window-focus', () => setImmediate(() => pushToTalk.update()));
+    app.on('browser-window-blur', () => setImmediate(() => pushToTalk.focusLeft()));
+    services.store.settings.onChange(() => setImmediate(() => pushToTalk.settingsChanged()));
+    pushToTalk.update();
+  };
   ctx.onQuit(() => pushToTalk.dispose(), 'push-to-talk shortcut');
   live.services = services;
   void openFromShell(earlyFiles.splice(0));
@@ -602,6 +609,8 @@ async function start(): Promise<void> {
   startup.mark('window.create');
   // Resolves on the window's did-finish-load, where the `window` phase is marked and logged.
   await loadApp(firstWindow);
+  // A moment later the page listens to main's events, so a warning about the shortcut is not lost.
+  setTimeout(startPushToTalk, 500);
 
   openAnotherWindow = (trigger) => {
     if (quitRequested) return;

@@ -5,8 +5,9 @@
  * it). `?orchestrator=...&panel=open|pinned` opens its panel. With an orchestrator, two kept plans; the active one
  * ("Todo app") shows as the panel's stepper. `?orchestrator=idle&voice=listening|speaking&level=0.6` puts the button's
  * circle in that voice look, `level` (0..1) being the microphone level while listening (main.tsx).
+ * `?shortcut=taken|unusable`: what Settings says of the push-to-talk shortcut in other apps.
  */
-import type { AgentEvent, AgentSummary, OrchestratorPlans, PermissionRequest, OrchestratorState, OrchestratorStatus } from '@oide/protocol';
+import { VoiceShortcutState, type AgentEvent, type AgentSummary, type OrchestratorPlans, type PermissionRequest, type OrchestratorState, type OrchestratorStatus, type VoiceShortcutStatus } from '@oide/protocol';
 
 export const MOCK_ORCHESTRATOR_ID = 'a-orchestrator';
 
@@ -15,6 +16,11 @@ export function orchestratorMockState(search: string): OrchestratorState | null 
   if (v === 'idle' || v === 'working') return v;
   if (v === 'confirm') return 'needs-you';
   return null;
+}
+
+export function shortcutMockStatus(search: string, combo: string): { shortcut?: VoiceShortcutStatus } {
+  const state = VoiceShortcutState.safeParse(new URLSearchParams(search).get('shortcut'));
+  return state.success ? { shortcut: { combo, state: state.data } } : {};
 }
 
 export function orchestratorMockStatus(state: OrchestratorState | null): OrchestratorStatus {

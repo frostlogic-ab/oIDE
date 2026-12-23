@@ -25,6 +25,7 @@ import { connectVideoTakeToasts } from '../screens/Artifacts/exportDesign';
 import { connectUiOpenRequests } from './uiOpen';
 import { connectOrchestrator, useOrchestrator } from '../stores/orchestrator';
 import { isWebMode } from './web/bridge';
+import { connectShortcutStatus } from './voice/shortcutStatus';
 import { connectVoiceSetup } from './voice/voiceSetup';
 
 /**
@@ -148,6 +149,8 @@ export function startStores(): () => void {
     connectOrchestrator(),
     // Voice setup: the one offer of both on-device models and its progress line (wiki voice-in.md).
     connectVoiceSetup(),
+    // Whether push to talk works from other apps: the warning when another app holds its shortcut.
+    connectShortcutStatus(),
     connectKeybindings(),
     connectUsage(() => Promise.all([quiet(useCli.getState().refreshUsage()), quiet(useAccounts.getState().refresh())])),
     // A needs-permission toast goes as soon as its prompt is answered (here, on the tile, or in Focus).

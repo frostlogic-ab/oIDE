@@ -21,7 +21,7 @@ Related: [orchestrator](orchestrator.md), [telemetry](telemetry.md#voice-eventsv
 | Activity detector | `main/voice/vad.ts` | `EnergyVad`: 30 ms frames, an adaptive noise floor; speech after 90 ms of loud frames, a pause after 900 ms of quiet. Speech starting in a listening session (or "Hey oIDE" heard) calls `speechStarted`: [voice out](voice-out.md)'s barge-in. |
 | Engine | `main/voice/sherpa.ts`, `stt-worker.ts`, `stt-engine.ts` | Whisper through `sherpa-onnx-node` in its own utility process (`out/main/stt-worker.js`), one model loaded, stopped after 5 idle minutes. |
 | Models | `main/voice/stt-models.ts`, `STT_MODELS` in `packages/protocol/src/voice-in.ts` | Downloads into `<userData>/voice/stt/<model>/` from a pinned Hugging Face revision; each file checked against its SHA-256 and size (`.part` until then). |
-| Global shortcut | `main/voice/push-to-talk-shortcut.ts` | Registered only while no oIDE window has focus and the orchestrator is on; each press is a tap. |
+| Global shortcut | `main/voice/push-to-talk-shortcut.ts` | Registered only while no oIDE window has focus and the orchestrator is on; each press is a tap. Another app may hold it ([below](#from-another-app)); `renderer/src/lib/voice/shortcutStatus.ts` shows that. |
 | Keys in an iframe | `main/voice/push-to-talk-frame.ts` | `PushToTalkFrame`, one per window: the shortcut and Esc while a design preview or an extension panel has the focus ([below](#focus-in-a-preview-or-a-panel)). |
 
 ## Sessions
@@ -121,6 +121,29 @@ is blocked, because Space going up clicks the iframe's focused button. No other 
 
 Combos are matched by one implementation, `packages/protocol/src/key-combo.ts`, which the renderer's `lib/keymap.ts`
 re-exports.
+
+### From another app
+
+`PushToTalkShortcut` (main) registers the shortcut with the operating system while no oIDE window has focus. It looks
+half a second after the first window has loaded (so a window that opened without focus has the shortcut too, and the page
+already listens to main), on each window focus and settings change, and at each blur, then once more 300 ms later
+(`FOCUS_RECHECK_MS`) in case the first look still saw a focused window.
+
+- **Another app holds it.** It is tried again each time focus leaves oIDE, never on a timer, so it works once that app
+  lets go of it. A refusal and the later success are logged once each.
+- **It cannot be a global shortcut.** `toAccelerator` refuses a key with no modifier (every other app would lose that key)
+  and keys not in its table. The shortcut still works inside oIDE.
+- **The state** (`VoiceShortcutStatus { combo, state }`: `working`, `taken`, `unusable`) is in `voice.status` and goes to
+  every window as `voice.event { shortcut }` when it changes. The last one is kept while an oIDE window has focus. There
+  is none before the first try and, except for `unusable`, while the orchestrator is off. Settings › Orchestrator shows
+  `taken` and `unusable` under Push to talk; it ignores a result for another `combo` than the saved one.
+- **Saving a shortcut** (or turning the orchestrator on) in a focused window tests it at once: registered and released in
+  the same step, so Settings says straight away that it is taken. Otherwise it stays unregistered while a window has focus.
+- **One warning per shortcut and app run**: main sends `voice.event { shortcut-taken }` to the window used last, which
+  writes the line with the shortcut's label. The toast stays until closed (the person is usually just leaving for the other
+  app) and goes when the shortcut works or is changed.
+
+Telemetry: `voice_shortcut { state }`, never the shortcut.
 
 ### When the microphone is slow, hangs or goes away
 
@@ -285,7 +308,7 @@ Turning the orchestrator on is the only setup step (`main/voice/voice-setup.ts`,
 
 | Command | Input → output |
 | --- | --- |
-| `voice.status` | none → `VoiceStatus { available, model: VoiceModelStatus }` |
+| `voice.status` | none → `VoiceStatus { available, model: VoiceModelStatus, shortcut?: VoiceShortcutStatus }` |
 | `voice.downloadModel` | `{ source?: settings \| prompt }` (telemetry) → `VoiceStatus` |
 | `voice.cancelDownload` / `voice.removeModel` | none → `VoiceStatus` |
 | `voice.open` | `{ trigger: push \| toggle \| wake }` → `{ sessionId }`; `needs_model` before the download (a push or tap during it opens and is kept: Setting up voice) (not for a push or tap with a cloud voice, which streams to the provider: [realtime voice](realtime-voice.md)), `unavailable` in web mode |
@@ -295,7 +318,8 @@ Turning the orchestrator on is the only setup step (`main/voice/voice-setup.ts`,
 
 Event `voice.event`: `state` (idle, spotting, listening, transcribing), `partial`, `final { text, sent }`,
 `speech { speaking }`, `model { status }`, `waiting { sessionId }` (kept for the speech model), `closed { sessionId, reason: ended | replaced }`, `toggle`,
-`press` / `release` / `cancel` (keys pressed in an iframe, to that window only), `error`.
+`press` / `release` / `cancel` (keys pressed in an iframe, to that window only), `shortcut { status? }`,
+`shortcut-taken { combo }` (one window: [from another app](#from-another-app)), `error`.
 
 ## Tests
 
@@ -314,6 +338,9 @@ Event `voice.event`: `state` (idle, spotting, listening, transcribing), `partial
   `microphone.test.ts`: the ended track and the suspended context, on fake browser audio. `voiceIn.keyboard.test.ts` (jsdom)
   drives the same keys with real `KeyboardEvent`s: their key and modifier fields are prototype getters, so the
   controller copies them one by one; spreading the event drops them (the shortcut threw on every key).
+- `main/voice/push-to-talk-shortcut.test.ts`: registered only without focus, the first look, the second look after a blur, a
+  refused shortcut tried again when focus leaves, the state, one warning per shortcut, the test on saving, the log lines.
+  `shortcutStatus.test.ts`: the last result and the toast; `OrchestratorSection.test.tsx`: the lines in Settings.
 - `main/voice/push-to-talk-frame.test.ts`: what each key does with the focus in an iframe and in the page. In the built
   app, `apps/desktop/e2e/push-to-talk-frame.spec.ts` holds, taps, cancels and loses the window's focus in a design preview
   and in an extension panel (keys through `sendInputEvent`: Playwright's own keyboard skips `before-input-event`).
@@ -389,6 +416,8 @@ Run before a release that touches voice, on Windows and on macOS, from a package
 9. Esc while holding: nothing is sent.
 10. `startOnPartial` on: a full sentence is sent before the pause ends; "Create a design for the…" then a pause waits.
 11. With another app focused, press Ctrl+Space (a tap) and speak: it sends; oIDE's window does not need focus.
+    - Let another app hold the shortcut (for example PowerToys), then leave oIDE: one toast says so, and so does Settings ›
+      Orchestrator. Free it there, go to oIDE and leave again: it works and the line is gone.
 12. Wake word on: "Hey oIDE, open the board" sends "open the board"; ordinary talk without it sends nothing and shows
     nothing. "Hey oIDE", a pause of a few seconds, then "open the board" sends it too. Note the CPU use while people talk nearby.
 13. Hold the orchestrator button in the top bar: same as holding the shortcut; its circle grows with the level.

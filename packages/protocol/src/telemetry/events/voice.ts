@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { OrchestratorSttModel } from '../../orchestrator.js';
-import { VoiceTrigger } from '../../voice-in.js';
+import { VoiceShortcutState, VoiceTrigger } from '../../voice-in.js';
 import { VoiceOutStopReason } from '../../voice-out.js';
 import { VoiceModelDownloadSource } from '../../voice-setup.js';
 import { def } from '../define.js';
@@ -29,6 +29,12 @@ export const VOICE_EVENTS = {
     question:
       'Which on-device speech model size do people download, from where (the one voice setup offer, Settings, or the first push-to-talk), and do downloads finish, fail or get cancelled? One per download.',
     props: z.object({ model: OrchestratorSttModel, outcome: z.enum(['done', 'failed', 'cancelled']), source: VoiceModelDownloadSource }),
+  }),
+  voice_shortcut: def({
+    from: 'main',
+    question:
+      'Does the push-to-talk shortcut work while another app has focus, or is it taken by another app or not usable there (no modifier, a key the system does not take)? One per result that differs from the last, while the orchestrator is on; never the shortcut.',
+    props: z.object({ state: VoiceShortcutState }),
   }),
   voice_out_line: def({
     from: 'main',
