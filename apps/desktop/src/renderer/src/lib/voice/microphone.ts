@@ -1,4 +1,5 @@
 import { VOICE_SAMPLE_RATE } from '@oide/protocol';
+import type { ListedMicrophone } from './chooseMicrophone';
 
 /**
  * The microphone (ADR 0060, wiki voice-in.md): one audio stream out, 16 kHz mono samples in [-1, 1], about every
@@ -28,6 +29,15 @@ export const browserMicrophone: MicrophoneDeps = {
   getUserMedia: (c) => navigator.mediaDevices.getUserMedia(c),
   createAudioContext: (o) => new AudioContext(o),
 };
+
+/** The audio inputs the system lists, its `default` alias included; empty when they cannot be listed. */
+export async function listMicrophones(): Promise<ListedMicrophone[]> {
+  try {
+    return (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === 'audioinput');
+  } catch {
+    return [];
+  }
+}
 
 /** Samples per processing block (2048 at 16 kHz: 128 ms). */
 const BLOCK = 2048;
