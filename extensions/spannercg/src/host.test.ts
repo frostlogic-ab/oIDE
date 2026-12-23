@@ -309,13 +309,22 @@ describe('spannercg host: the project menu', () => {
     expect(pc.jobs().filter((j) => /drop-repo|uninit/.test(j))).toEqual([`a: drop-repo ${repoIdFor(a!)} --yes`, 'a: uninit --force']);
     expect([a!, b!, c!].map(indexed)).toEqual([false, true, true]);
 
-    // Two folders of one repo: its graph is the other one's too.
-    writeFileSync(path.join(a!.path, 'spannercg.json'), JSON.stringify({ repoId: repoIdFor(b!) }));
-    indexByHand(a!);
-    await o.choose('removeProject', a!);
+    // The repo itself names a graph: the one of another project, or a command.
+    for (const repoId of [repoIdFor(b!), 'x&calc']) {
+      writeFileSync(path.join(a!.path, 'spannercg.json'), JSON.stringify({ repoId }));
+      indexByHand(a!);
+      await o.choose('removeProject', a!);
+      expect(o.questions.at(-1)!.detail).toContain('oIDE did not publish it');
+      await vi.waitFor(() => expect(indexed(a!)).toBe(false), soon);
+      await vi.waitFor(() => expect(o.projectStatus.get(a!.id)?.state).not.toBe('working'), soon);
+    }
+    // Two folders of one repo: the graph that one of them published is the other one's too.
+    writeFileSync(path.join(c!.path, 'spannercg.json'), JSON.stringify({ repoId: repoIdFor(b!) }));
+    await o.choose('removeProject', b!);
     expect(o.questions.at(-1)!.detail).toContain('another project uses it too');
-    await vi.waitFor(() => expect(indexed(a!)).toBe(false), soon);
+    await vi.waitFor(() => expect(indexed(b!)).toBe(false), soon);
     expect(pc.published()).toEqual([b!, c!].map(repoIdFor));
+    expect(pc.jobs().filter((j) => j.includes('drop-repo'))).toHaveLength(1);
   });
 
   it('with Cloud Spanner, Remove deletes only the files on this computer', { timeout: 60_000 }, async () => {
@@ -406,6 +415,8 @@ describe('spannercg command line', () => {
     });
     expect(() => programCommand('C:\\x\\a&calc.cmd', ['index'], 'win32', {})).toThrow(/cannot run safely/);
     expect(() => programCommand('C:\\x\\%PATH%.cmd', ['index'], 'win32', {})).toThrow(/cannot run safely/);
+    for (const arg of ['x&calc', 'a b', '%PATH%', '"', 'x|y', 'x\ny', '']) expect(() => programCommand(shim, ['drop-repo', arg, '--yes'], 'win32', {})).toThrow(/cannot pass this argument safely/);
+    expect(programCommand(shim, ['drop-repo', 'acme/billing-1.0', '--yes'], 'win32', {}).verbatim).toBe(true);
   });
 
   it('finds a Windows shim on PATH by PATHEXT, and leaves paths alone', () => {

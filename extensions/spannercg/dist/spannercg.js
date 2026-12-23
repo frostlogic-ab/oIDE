@@ -159,7 +159,7 @@ export function findOnPath(bin, env = process.env, platform = process.platform) 
  * The program and arguments to start. A Windows `.cmd`/`.bat` shim (what `npm i -g` installs) only runs
  * through cmd.exe; it gets the fixed arguments and the quoted shim path, never shell syntax from anywhere else.
  * @param {string} bin the resolved program
- * @param {readonly string[]} args fixed arguments, without spaces or characters cmd.exe reads
+ * @param {readonly string[]} args without spaces or characters cmd.exe reads: with one, a shim is not started
  * @param {NodeJS.Platform} [platform]
  * @param {Record<string, string | undefined>} [env]
  * @returns {{ file: string, args: string[], verbatim: boolean }}
@@ -167,6 +167,8 @@ export function findOnPath(bin, env = process.env, platform = process.platform) 
 export function programCommand(bin, args, platform = process.platform, env = process.env) {
   if (platform === 'win32' && /\.(cmd|bat)$/i.test(bin)) {
     if (/["%^&|<>\r\n]/.test(bin)) throw new Error(`The program's path has characters cmd.exe cannot run safely: ${bin}`);
+    const unsafe = args.find((a) => !/^[\w./:@=,{}+-]+$/.test(a));
+    if (unsafe !== undefined) throw new Error(`cmd.exe cannot pass this argument safely: ${JSON.stringify(unsafe)}`);
     return { file: env['ComSpec'] || 'cmd.exe', args: ['/d', '/s', '/c', `""${bin}" ${args.join(' ')}"`], verbatim: true };
   }
   return { file: bin, args: [...args], verbatim: false };

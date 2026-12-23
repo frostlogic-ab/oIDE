@@ -16,6 +16,7 @@ import { useProjects } from '../stores/projects';
 import { useSettings } from '../stores/settings';
 import { useUi } from '../stores/ui';
 import { Inspector, type InspectorTab } from '../screens/Focus/components/Inspector';
+import SettingsScreen from '../screens/Settings';
 import { AppearanceSection } from '../screens/Settings/OtherSections';
 import { DeployActions } from './DeployActions';
 import { ExtensionSettingsSection } from './ExtensionSettingsSection';
@@ -372,6 +373,20 @@ describe('extension status', () => {
     expect(within(section).getByRole('progressbar', { name: 'shop: Indexing' }).getAttribute('aria-valuenow')).toBe('0');
     emitStatus(null, 'p1');
     expect(within(section).queryByText('Indexing')).toBeNull();
+  });
+
+  it('Settings opens at the extension the route names', async () => {
+    const scrolled: string[] = [];
+    Element.prototype.scrollIntoView = function (this: Element) {
+      scrolled.push(this.id);
+    };
+    await open();
+    useSettings.setState({ settings: Settings.parse({ claude: {}, models: {}, agents: { notifications: {} }, permissions: {}, ui: {} }) });
+    act(() => useRouter.setState({ route: { screen: 'settings', params: { section: 'ext', extension: NAME } }, back: [], forward: [] }));
+    render(<SettingsScreen />);
+    await waitFor(() => expect(scrolled).toEqual([`settings-ext-${NAME}`]));
+    expect(document.activeElement).toBe(screen.getByRole('region', { name: 'UI sample settings' }));
+    expect(useRouter.getState().route).toEqual({ screen: 'settings', params: { section: 'ext' } });
   });
 
   it('the same error twice gives one toast with its first action; the toast goes when the error is over', async () => {

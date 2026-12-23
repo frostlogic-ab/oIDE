@@ -37,6 +37,8 @@ const SYNC_TIMEOUT_MS = 60 * 60_000;
 const LAST_RUN_WAITS = 4;
 const LAST_RUN_WAIT_MS = 30_000;
 const NO_CLI = 'There is no spannercg that starts. Settings › Extensions › spannercg says what to do.';
+/** What oIDE passes to `drop-repo`. */
+const REPO_ID = /^[A-Za-z0-9][\w./-]{0,199}$/;
 const ACTIVE = /Another indexing run is active/i;
 
 /**
@@ -52,9 +54,9 @@ const ACTIVE = /Another indexing run is active/i;
  *   `removed`: the person removed the index, so it is not made again by itself.
  * @typedef {'none' | 'busy' | 'ready' | 'failed' | 'shared'} MenuState What the project's right-click menu goes by (package.json).
  * @typedef {'index' | 'sync' | 'rebuild' | 'remove'} JobKind
- * @typedef {{ target?: { repoId: string, endpoint: string }, kept?: 'shared' | 'others' }} Plan What a rebuild or a removal may touch besides the
+ * @typedef {{ target?: { repoId: string, endpoint: string }, kept?: 'shared' | 'others' | 'theirs' }} Plan What a rebuild or a removal may touch besides the
  *   project's own folder: the project's graph in a database on this computer. The person said yes to exactly this. `kept`: why a graph stays:
- *   it is in a shared database, or other projects use it too.
+ *   it is in a shared database, other projects use it too, or oIDE did not publish it.
  * @typedef {{ kind: 'untrusted' } | { kind: 'cancelled' } | { kind: 'removed' } | { kind: 'missing', begun: boolean } | { kind: 'unpublished' } | { kind: 'elsewhere', repoId: string }
  *   | { kind: 'indexed', byUs: boolean }} Look `missing`: no index, or one that was cut short (`begun`). `unpublished`: oIDE made it before
  *   there was a database. `elsewhere`: it belongs to a database that is not the connected one.
@@ -116,6 +118,9 @@ export function repoIdFor(project) {
 
 /** @param {string | number} at */
 const when = (at) => new Date(at).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+
+/** @param {number} n @param {string} what */
+const count = (n, what) => `${n.toLocaleString()} ${what}${n === 1 ? '' : 's'}`;
 
 /**
  * The environment that ties a run to this database (ADR 0065, section 2). Without it spannercg uses whatever this computer is
@@ -235,7 +240,7 @@ export function createProjects(ctx, opts = {}) {
     const at = db?.kind === 'local' ? `Spanner Omni on this computer (${db.endpoint})` : '';
     return [
       syncedAt ? `Last sync: ${when(syncedAt)}.` : '',
-      size ? `${size.files.toLocaleString()} files, ${size.symbols.toLocaleString()} symbols.` : '',
+      size ? `${count(size.files, 'file')}, ${count(size.symbols, 'symbol')}.` : '',
       !db
         ? ''
         : db.kind === 'none'
@@ -662,6 +667,9 @@ export function createProjects(ctx, opts = {}) {
     if (!setup && known) return { problem: "spannercg's database is not ready, and this project may be in it. Start it first: see Settings › Extensions › spannercg." };
     if (use.database.kind !== 'local') return use.database.kind === 'shared' ? { kept: 'shared' } : {};
     if (known) {
+      // The id can come from the repo's own spannercg.json, which may name any graph: only what oIDE published for this project is its to delete.
+      if (known !== all[project.path]?.repoId && known !== repoIdFor(project)) return { kept: 'theirs' };
+      if (!REPO_ID.test(known)) return { problem: 'spannercg.json has a repoId with characters that oIDE does not pass on.' };
       const others = [...new Set([...Object.keys(all), ...(await current()).map((p) => p.path)])].filter((p) => p !== project.path);
       for (const other of others) if (((await committedRepoId(other)) ?? all[other]?.repoId) === known) return { kept: 'others' };
     }
@@ -739,7 +747,7 @@ export function createProjects(ctx, opts = {}) {
       sync.done(LOCAL_ONLY);
       sync = undefined;
       /** @type {Entry} */
-      const entry = { at: new Date().toISOString(), ...(before.wroteJson ? { wroteJson: true } : {}) };
+      const entry = { at: new Date().toISOString(), ...(before.wroteJson ? { wroteJson: true } : {}), ...(!plan.target && before.repoId ? { repoId: before.repoId } : {}) };
       await remember(project, entry);
       if (plan.target && repoId) {
         await confirmPublished(use, repoId);

@@ -170,6 +170,16 @@ describe('Projects sidebar right-click menu', () => {
     });
     expect(invoke).toHaveBeenCalledWith('extensions.runProjectCommand', { commandId: 'spanner.setup', projectId: 'oide' });
     await waitFor(() => expect(useUi.getState().toasts.some((t) => t.message === 'Spanner is set up' && t.action?.label === 'Open')).toBe(true));
+
+    // A command can answer that its place is Settings › Extensions: no toast then.
+    const toasts = useUi.getState().toasts.length;
+    vi.mocked(bridge.invoke).mockImplementation(((cmd: string, input: unknown) => (cmd === 'extensions.runProjectCommand' ? Promise.resolve({ openSettings: true }) : real(cmd as never, input as never))) as never);
+    const again = await openMenu('oide');
+    await act(async () => {
+      fireEvent.click(item(again, 'Set up spanner'));
+    });
+    expect(useRouter.getState().route).toEqual({ screen: 'settings', params: { section: 'ext', extension: '@acme/spanner' } });
+    expect(useUi.getState().toasts).toHaveLength(toasts);
     useExtensions.setState({ installed: [] });
   });
 

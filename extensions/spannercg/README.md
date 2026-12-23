@@ -7,7 +7,7 @@ you cloned and repos you never did.
 
 The extension does not bundle spannercg. It uses the `spannercg` program you installed or, when there is
 none, asks once and installs a private copy (below). It starts that program as an MCP server for every agent in a project where the extension is on, and adds
-**Set up spannercg** to that project's right-click menu (below). It indexes those projects by itself (below). It ships turned off
+items to that project's right-click menu (below). It indexes those projects by itself (below). It ships turned off
 (`oide.defaultEnabled: false`); turn it on in Marketplace, globally or for one project.
 
 What oIDE decided about installing and running it, and why, is in
@@ -169,7 +169,8 @@ later. Host code: `dist/projects.js`. It runs in the project's main checkout, ne
 - **Done means checked:** the local index has to be there, and a published project has to be in `spannercg repos`. If that list cannot
   be read, the status says that publishing could not be confirmed.
 - **Windows:** `index` cannot rebuild `.spannercg/` while an agent's server has it open. The status then shows that error; end
-  the agents of the project, wait five minutes, and choose Retry.
+  the agents of the project, wait five minutes, and choose Retry. (**Rebuild** and **Remove** on the project's menu end spannercg's
+  background process themselves.)
 
 ## Indexes are kept up to date
 
@@ -183,6 +184,8 @@ oIDE runs `spannercg sync` in the main checkout of every trusted project that ha
   run `spannercg sync` yourself. A project without `.spannercg/`, which only reads a shared graph, is never synced.
 - **Uncommitted changes** are in the index too.
 - **Status:** "Syncing…", then "Up to date, last sync" with the time. No message pops up for it.
+- **Sync spannercg now** on the project's menu does not wait, also with automatic sync off or after an error. A sync that you cancel does
+  not start again before the next change.
 - **When it fails** agents keep the older index. The status says "Out of date since", with spannercg's own words and **Retry**. oIDE tries
   again by itself after 1 minute, then 5, then every 30.
 - **The database is not running:** the local index is synced all the same. The status says that the database is not running, and it
@@ -191,10 +194,37 @@ oIDE runs `spannercg sync` in the main checkout of every trusted project that ha
 - **Turn it off** with `spannercg.autoSync` in Settings › Extensions. Nothing then updates the index, because oIDE starts the agents'
   server with `--no-watch`.
 
-## Set up spannercg (project right-click menu)
+## The project's right-click menu
 
-Where the extension is on, right-click a project in the Projects sidebar › **Set up spannercg** (`spannercg.setupProject`,
-`dist/host.js`). It starts whatever is missing and answers at once; the rest shows as the project's status:
+Where the extension is on, a project's menu in the Projects sidebar shows what fits its state (`dist/menu.js`, `dist/host.js`; the
+state comes from `menuState` in `dist/projects.js`):
+
+| State | Items |
+| --- | --- |
+| No index (`none`) | Set up spannercg |
+| A job waits or runs, a sync too (`busy`) | Cancel spannercg job, spannercg status |
+| Has an index, also one you made yourself (`ready`) | Sync spannercg now, Rebuild spannercg index…, spannercg status, Remove spannercg index… |
+| The setup never finished, or was cancelled (`failed`) | Set up spannercg, spannercg status |
+| Only reads a graph that someone else publishes (`shared`) | spannercg status |
+
+A sync or rebuild that failed leaves the project `ready`. Each item looks at the project again before it does anything.
+
+- **spannercg status** opens Settings › Extensions at spannercg. The project's line shows the last sync, the number of files and symbols, the
+  database in use, and the last error.
+- **Rebuild spannercg index…** asks first. It runs `spannercg index` on the whole project. If oIDE published the project to a Spanner Omni on
+  this computer, it runs `drop-repo` before that and publishes again. Agents may get no or incomplete answers from spannercg meanwhile. When a
+  rebuild does not finish, the status says that the index may lack files, and the next sync brings them in.
+- **Remove spannercg index…** asks first, and names the project and what is deleted. It ends the project's running job, drops the project's
+  graph from Spanner Omni on this computer, and runs `spannercg uninit --force`. It never deletes `spannercg.json`. oIDE does not index the project by
+  itself after that, also not after a restart; **Set up spannercg** does.
+- **What oIDE never deletes:** a graph in Cloud Spanner or on another computer, a graph that another project uses too, and a graph that oIDE
+  did not publish for this project (a `spannercg.json` can name any graph). The dialog says so. Use `spannercg drop-repo` for those.
+- When the database that the project may be in is not running, Rebuild and Remove do nothing and say so. The same when spannercg was connected to
+  something else while the question was open.
+
+### Set up spannercg
+
+**Set up spannercg** (`spannercg.setupProject`, `dist/host.js`) starts whatever is missing and answers at once; the rest shows as the project's status:
 
 1. No CLI: the install, which asks first.
 2. No database: **Use local Spanner Omni**, which asks about the licence first. After Cancel, or without Docker, the project still

@@ -229,3 +229,14 @@ oIDE runs `spannercg sync` for every index.
 - Indexes that oIDE did not make are synced too: before, the watcher of `serve` did that.
 - **The price:** an agent that works in the main checkout itself sees its edits in the graph after half a minute to five minutes, not
   after seconds. The hint in section 4 says so.
+
+## Fourth amendment (2026-12-23): rebuild and remove, when the person asks
+- **Rebuild** is section 5's full rebuild: `index`, after `drop-repo <id> --yes` when the project is published on this computer.
+- **Remove** is that `drop-repo`, then `uninit --force`. oIDE remembers it, so that the second amendment does not index the project again.
+- Both ask first, and touch only what the question named. If the connection has changed by then, nothing runs.
+- `drop-repo` still runs only for a graph that oIDE itself published, and that no other project uses. A repo's `spannercg.json` can name any
+  graph, so its `repoId` alone is no reason to delete one. Never in a shared database.
+- oIDE ends the background process of section 5 on every system, not only on Windows, so that agents do not go on with the old index. It finds
+  it in `~/.spannercg/daemons/` and first connects to it: the process has to answer with that process id. Agents' servers go on without
+  it (tried with 0.1.19 on Windows 11).
+- The number of files and symbols is counted in `.spannercg/spannercg.db`, because no command prints them for one project.
