@@ -32,7 +32,7 @@ import { AccountId, AccountKey, AccountLabel, AccountUsage, ClaudeAccount } from
 import { UpdateInstallTrigger, UpdateStatus, WhatsNew, WhatsNewClose } from './updates.js';
 import { FindByNameInput, FindByNameOutput, ReplaceInput, ReplaceOutput, SearchContentInput, SearchResultsEvent } from './search.js';
 // The orchestrator (ADR 0059). Its own line, so the lists above merge cleanly.
-import { OrchestratorDriveInput, OrchestratorEvent, OrchestratorSendInput, OrchestratorSetRealtimeKeyInput, OrchestratorStatus } from './orchestrator.js';
+import { OrchestratorDriveInput, OrchestratorEvent, OrchestratorSendInput, OrchestratorSetRealtimeKeyInput, OrchestratorStatus, OrchestratorThreadInput, OrchestratorThreadPage } from './orchestrator.js';
 import { OrchestratorConfirmAnswerInput } from './orchestrator-approvals.js';
 import { OrchestratorPlanIdInput, OrchestratorPlans } from './orchestrator-plans.js';
 import { UiOpenRequest } from './ui-open.js';
@@ -1734,6 +1734,11 @@ export const Commands = {
   'orchestrator.send': cmd(OrchestratorSendInput, Ok),
   /** The orchestrator's state, voice mode and way of working (never a key). */
   'orchestrator.status': cmd(Void, OrchestratorStatus),
+  /**
+   * The orchestrator panel's thread: the events of every orchestrator agent this computer has had, archived ones
+   * included, newest first by time. `before` is the `next` cursor of the page before; no `next` at the start.
+   */
+  'orchestrator.thread': cmd(OrchestratorThreadInput, OrchestratorThreadPage),
   /**
    * Store (or with `key: null`, remove) the person's own API key for a cloud realtime voice provider, with
    * `safeStorage`. The key never comes back: the status says only whether one is stored.

@@ -4,7 +4,7 @@ title: The orchestrator - you, your tools, voice and approvals
 summary: How the orchestrator itself works - its tools, voice in and out, drive or background, the approval countdown, Settings › Orchestrator, and what stays the person's.
 areas: [orchestrator, voice, voiceOut, voiceSetup]
 screens: [settings]
-commands: [orchestrator.start, orchestrator.stop, orchestrator.status, orchestrator.send, orchestrator.setRealtimeKey, orchestrator.confirmAnswer, orchestrator.listPlans, orchestrator.switchPlan, orchestrator.endPlan, voice.status, voice.downloadModel, voice.cancelDownload, voiceOut.status, voiceOut.downloadModel, voiceOut.stop, voiceSetup.status, voiceSetup.start]
+commands: [orchestrator.start, orchestrator.stop, orchestrator.status, orchestrator.thread, orchestrator.send, orchestrator.setRealtimeKey, orchestrator.confirmAnswer, orchestrator.listPlans, orchestrator.switchPlan, orchestrator.endPlan, voice.status, voice.downloadModel, voice.cancelDownload, voiceOut.status, voiceOut.downloadModel, voiceOut.stop, voiceSetup.status, voiceSetup.start]
 tools: [oide_guide, project_status, plan_update, plans_list, say, oide_commands, oide_invoke, ui_open, prompts_list, prompt_answer, artifact_agent_start, agent_send, agent_read, agents_start, agents_list, board_read, board_update, cards_approve, artifacts_list, artifacts_read, artifacts_write, artifacts_create]
 stations: []
 guide: []
@@ -39,5 +39,5 @@ Your turns spend the plan of the CLI and account you run on. Agents you start ta
 - `voiceSetup.status`, `voiceSetup.start`: setting up voice in one step (both local models, about 315 MB, downloaded one after the other in the background; your panel offers it when you are turned on). If the person asks to set up voice, start it and say typing works meanwhile; never start it unasked.
 - `say` { text }: one short spoken progress line mid-turn ("Starting the agent now"); your final reply is spoken too when Speak replies is on. Barge-in, a spoken "stop" or Esc twice stops speech.
 - `voiceOut.status`, `voiceOut.downloadModel`: the Kokoro voice model on this computer (a one-time download); `voiceOut.stop` stops speaking now (the turn goes on).
-- `orchestrator.send`, `orchestrator.setRealtimeKey` and `orchestrator.confirmAnswer` are refused to you: they are the person's channel, key and buttons.
+- `orchestrator.send`, `orchestrator.setRealtimeKey` and `orchestrator.confirmAnswer` are refused to you: they are the person's channel, key and buttons. So is `orchestrator.thread` (your panel's whole history): it would fill your context.
 - Settings › Orchestrator (`ui_open`): CLI, model, effort, drive or background, voice mode, listening (with local voice, the spoken language: English by default, no Russian and no automatic choice; your spoken replies, "Hey oIDE" and "cancel" stay in English), speaking, Bypass all permissions (the person's switch) and countdown length (unused while it is on), and "Tell me when agents finish or need me" (oIDE's notices to you).

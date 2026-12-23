@@ -1,15 +1,19 @@
 /**
  * dev:web: the orchestrator (ADR 0059) for the top bar button and its panel. `?orchestrator=idle|working|confirm`
- * seeds its agent with a short transcript in that state (`confirm`: its own permission prompt waits in the panel);
+ * seeds its agent with a transcript in that state (`confirm`: its own permission prompt waits in the panel), the end of
+ * a thread over several days that an earlier, archived orchestrator agent began (`orchestrator.thread`, in pages);
  * without it, it is off with no agent (the first message starts
  * it). `?orchestrator=...&panel=open|pinned` opens its panel. With an orchestrator, two kept plans; the active one
  * ("Todo app") shows as the panel's stepper. `?orchestrator=idle&voice=listening|speaking&level=0.6` puts the button's
  * circle in that voice look, `level` (0..1) being the microphone level while listening (main.tsx).
  * `?shortcut=taken|unusable`: what Settings says of the push-to-talk shortcut in other apps.
  */
-import { VoiceShortcutState, type AgentEvent, type AgentSummary, type OrchestratorPlans, type PermissionRequest, type OrchestratorState, type OrchestratorStatus, type VoiceShortcutStatus } from '@oide/protocol';
+import { VoiceShortcutState, type AgentEvent, type AgentSummary, type OrchestratorPlans, type PermissionRequest, type OrchestratorState, type OrchestratorStatus, type OrchestratorThreadInput, type OrchestratorThreadPage, type VoiceShortcutStatus } from '@oide/protocol';
 
 export const MOCK_ORCHESTRATOR_ID = 'a-orchestrator';
+
+/** The orchestrator agent before it, whose session could not come back: no summary, only its events in the thread. */
+export const MOCK_EARLIER_ORCHESTRATOR_ID = 'a-orchestrator-earlier';
 
 export function orchestratorMockState(search: string): OrchestratorState | null {
   const v = new URLSearchParams(search).get('orchestrator');
@@ -47,14 +51,16 @@ export function seedOrchestrator(base: AgentSummary, state: OrchestratorState | 
     status: state === 'working' ? 'running' : pendingPermission ? 'needs-permission' : 'done',
     pendingPermission,
   };
-  let seq = 0;
-  const t0 = Date.now() - 4 * 60_000;
+  const earlier = seedDays(MOCK_ORCHESTRATOR_ID, [1], 0);
+  let seq = earlier.length;
+  const t0 = Date.now() - 4 * 60_000 - seq * 4000;
   const e = (fields: Record<string, unknown>): AgentEvent => ({ agentId: MOCK_ORCHESTRATOR_ID, seq: seq++, ts: t0 + seq * 4000, ...fields }) as unknown as AgentEvent;
   const tool = (id: string, name: string, input: unknown, result: unknown): AgentEvent[] => [
     e({ type: 'tool-use', toolUseId: id, name: `mcp__oide__${name}`, input }),
     e({ type: 'tool-result', toolUseId: id, isError: false, content: JSON.stringify(result) }),
   ];
   const events: AgentEvent[] = [
+    ...earlier,
     e({ type: 'user-text', text: 'Create a design for the landing page brief, move Fix header to Approved and approve it.' }),
     ...tool('t1', 'oide_commands', { filter: 'artifacts' }, []),
     ...tool('t2', 'artifacts_create', { kind: 'design', title: 'Landing page' }, { ok: true, id: 'art-landing', version: 1 }),
@@ -68,6 +74,54 @@ export function seedOrchestrator(base: AgentSummary, state: OrchestratorState | 
     ...(state === 'working' ? [e({ type: 'tool-use', toolUseId: 't6', name: 'mcp__oide__oide_invoke', input: { command: 'agents.spawn', input: { title: 'Build the landing page' } } })] : []),
   ];
   return { agent, events };
+}
+
+/** What the person and the orchestrator said on earlier days, by day; a day is as long as it takes to scroll. */
+const TALKS: ReadonlyArray<readonly [string, string]> = [
+  ['What is still open on the Backlog board?', 'Seven cards. Two wait for your approval: Fix header and Dark mode.'],
+  ['Which of the two is smaller?', 'Fix header: one component and its test. Dark mode touches every screen.'],
+  ['Start with the small one, and tell me when it is ready.', 'I will tell you when Fix header is ready for review.'],
+  ['How is it going?', 'The agent has the header fixed and is running the tests now.'],
+  ['Did the checks pass?', 'Yes, typecheck, lint and tests passed. It waits for your review.'],
+  ['Merge it.', 'Merged Fix header into main.'],
+  ['Write down what we decided about the landing page.', 'I added it to the brief: one page, no sign-up form, and the launch video at the top.'],
+  ['Thanks, that is all for today.', 'Good. Two agents are still working; I will tell you if one needs you.'],
+];
+
+/** An agent's events on each of the days (how many days ago, oldest first), with hidden notices and quiet replies between. */
+function seedDays(agentId: string, daysAgo: readonly number[], firstSeq: number): AgentEvent[] {
+  let seq = firstSeq;
+  const out: AgentEvent[] = [];
+  for (const days of daysAgo) {
+    let ts = new Date(new Date().setHours(9, 0, 0, 0)).setDate(new Date().getDate() - days);
+    const e = (fields: Record<string, unknown>) => out.push({ agentId, seq: seq++, ts: (ts += 60_000), ...fields } as unknown as AgentEvent);
+    if (seq === 0) {
+      e({ type: 'user-text', text: 'Hello! Help me plan the launch of our landing page.' });
+      e({ type: 'assistant-text', text: 'Gladly. Shall I start with a brief, or do you have one already?' });
+    }
+    for (const [asked, answer] of TALKS) {
+      e({ type: 'user-text', text: asked });
+      e({ type: 'assistant-text', text: answer });
+      for (let i = 0; i < 12; i++) {
+        e({ type: 'user-text', text: 'An agent finished its turn.', origin: 'oide' });
+        e({ type: 'assistant-text', text: 'NOTHING_TO_SAY' });
+      }
+    }
+  }
+  return out;
+}
+
+/** The archived orchestrator agent's events: the first days of the thread. */
+export function seedEarlierOrchestrator(): AgentEvent[] {
+  return seedDays(MOCK_EARLIER_ORCHESTRATOR_ID, [5, 3, 2], 0);
+}
+
+/** `orchestrator.thread` over both agents. The cursor counts the older events left, so new ones do not move it. */
+export function orchestratorMockThread(events: ReadonlyMap<string, AgentEvent[]>, { before, limit }: OrchestratorThreadInput): OrchestratorThreadPage {
+  const all = [MOCK_EARLIER_ORCHESTRATOR_ID, MOCK_ORCHESTRATOR_ID].flatMap((id) => events.get(id) ?? []);
+  const end = before === undefined ? all.length : Number(before);
+  const start = Math.max(0, end - limit);
+  return { events: all.slice(start, end).reverse(), ...(start > 0 ? { next: String(start) } : {}) };
 }
 
 /** Its kept plans (the panel's stepper): the active "Todo app" mid-way, and an older one. None while it is off. */
