@@ -859,6 +859,24 @@ on, text from agents, cards and files that steers the orchestrator meets no coun
 - `ctx.ui.openExternal` opens any `https:` URL without credentials, with no "Open link?" question: host code could start
   a browser itself. In web mode only allow-listed sites open.
 
+## Google sign-in for spannercg
+
+The built-in spannercg extension can connect to a team's Cloud Spanner ([extensions](extensions.md#spannercg-on-cloud-spanner)). oIDE handles no
+Google credential on the way:
+
+- **Never read, stored or logged.** After a question it starts the person's own `gcloud auth application-default login`; gcloud writes the
+  sign-in and the spannercg CLI reads it. No code names a Google credential file or variable, or asks gcloud for a token
+  (`cloud.test.ts` checks `extensions/spannercg/dist`).
+- **Error text** goes through `redact` (`dist/spannercg.js`, inside `errorText`) before it is cut, shown or logged: Google tokens,
+  authorization codes and headers, JWTs, private keys, secret-looking `key: value` pairs, sign-in addresses, user info in URLs, and e-mail addresses
+  (account names). oIDE's own log redaction (below) comes on top; it does not hide account names.
+- **Command lines:** project, instance and database ids must match Google's formats before anything runs, and are passed as separate
+  arguments, never through a shell. For a `.cmd` shim `programCommand` checks them once more.
+- **Uploading code information needs its own yes**, per project and per instance, in a native dialog that names the instance and what is
+  uploaded. Without it every `index` and `sync` runs with an empty repo id, which keeps spannercg local whatever the repo's
+  `spannercg.json` says. The text of files is never uploaded, also when that file asks for it. A repo's committed `repoId` is only read.
+- **Agents** use the same machine-wide connection through the MCP server, with read-only tools. They cannot publish.
+
 ## Custom model test ("Test connection")
 
 `settings.testCustomModel` sends one minimal request (`POST <base>/v1/messages`, `max_tokens: 1`) to

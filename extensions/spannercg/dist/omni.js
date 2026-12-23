@@ -1,13 +1,15 @@
-// Runs a local Spanner Omni in Docker for the person who asks for one (ADR 0065, sections 2 and 3). Nothing is
-// downloaded before they accept its licence, a connection they made themselves is never changed, and only containers,
-// volumes and networks with oIDE's label are touched.
+// spannercg's one connection on this computer: runs a local Spanner Omni in Docker for the person who asks for one (ADR 0065,
+// sections 2 and 3), and changes to a team's Cloud Spanner and back (cloud.js does the connecting). Nothing is downloaded before
+// they accept its licence, a connection they made themselves changes only after a question, and only containers, volumes and
+// networks with oIDE's label are touched.
 import { spawn } from 'node:child_process';
 import { readFile, rename, rm, writeFile } from 'node:fs/promises';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
+import { CANCEL_SIGN_IN, cloudAddress, cloudName, cloudOf, CloudProblem, CONNECT, createCloud, GCLOUD_URL, GET_GCLOUD, GUIDE, GUIDE_URL, problemOf, SIGN_IN } from './cloud.js';
 import { createRunner } from './run.js';
-import { errorText, findOnPath, programCommand } from './spannercg.js';
+import { errorText, findOnPath, Problem, programCommand, redact } from './spannercg.js';
 
 /** The version upstream names (2026.r4-lts.1), pinned by digest. A new one is a new question to the person. */
 export const IMAGE = 'us-docker.pkg.dev/spanner-omni/images/spanner-omni@sha256:22ece4b77a8de04b47d9506b9c09e675d909a184e1cf98a20cc41bf2259aef48';
@@ -52,31 +54,28 @@ const PORT_TAKEN = /port is already allocated|address already in use|ports are n
  * @typedef {import('@oide/extension-api').StatusAction} StatusAction
  * @typedef {import('./install.js').ReadyCli} ReadyCli
  * @typedef {{ licence: string, version: string, image: string, at: string }} Accepted
- * @typedef {{ accepted?: Accepted, setUp?: boolean, endpoints?: string[], pulled?: string[] }} State
+ * @typedef {import('./cloud.js').CloudTarget} CloudTarget
+ * @typedef {{ accepted?: Accepted, setUp?: boolean, endpoints?: string[], pulled?: string[], theirs?: string | undefined }} State
  *   `endpoints`: the addresses oIDE gave to `spannercg setup`, so it knows its own connection again. `pulled`: the images
- *   oIDE downloaded and has not deleted yet, the only ones it deletes.
- * @typedef {{ kind: 'none' } | { kind: 'ours', endpoint: string } | { kind: 'other', where: string, local?: LocalDatabase, problem?: string }} Connection
+ *   oIDE downloaded and has not deleted yet, the only ones it deletes. `theirs`: the person's own Spanner Omni that Cloud Spanner replaced,
+ *   the way back to it.
+ * @typedef {{ kind: 'none' } | { kind: 'ours', endpoint: string } | { kind: 'other', where: string, local?: LocalDatabase, cloud?: CloudTarget, problem?: string }} Connection
  *   `local`: a Spanner Omni on this computer that the person runs.
  * @typedef {{ kind: 'local', endpoint: string, registryDatabase?: string }} LocalDatabase
- * @typedef {{ kind: 'none' } | LocalDatabase | { kind: 'shared' }} Database What index jobs may use: no database, one on this
- *   computer, or one that others may read, such as Cloud Spanner.
+ * @typedef {{ kind: 'shared', cloud?: CloudTarget }} SharedDatabase
+ * @typedef {{ kind: 'none' } | LocalDatabase | SharedDatabase} Database What index jobs may use: no database, one on this
+ *   computer, or one that others may read. Only into a `cloud` can the person let oIDE publish a project.
  * @typedef {{ id: string, running: boolean, exitCode: number, startedAt: string, port: number | undefined, fits: boolean, wasRunning?: boolean }} Container
  */
-
-/** Something the person has to know: a status with a readable line, and what they can do. */
-class Problem extends Error {
-  /** @param {StatusUpdate['state']} state @param {string} text @param {string} detail @param {StatusAction} action */
-  constructor(state, text, detail, action) {
-    super(text);
-    this.state = state;
-    this.detail = detail;
-    this.action = action;
-  }
-}
 
 const RETRY = Object.freeze({ command: USE, title: 'Retry' });
 const REMOVE_ACTION = Object.freeze({ command: REMOVE, title: 'Remove local Spanner Omni' });
 const LICENCE_ACTION = Object.freeze({ command: READ_LICENCE, title: 'Read the licence' });
+const USE_ACTION = Object.freeze({ command: USE, title: 'Use local Spanner Omni' });
+const CHECK_ACTION = Object.freeze({ command: CHECK, title: 'Check again' });
+const CONNECT_ACTION = Object.freeze({ command: CONNECT, title: 'Connect to Cloud Spanner' });
+/** Names of projects in a status, before "and … more". */
+const MAX_NAMES = 10;
 
 /** The container, on `127.0.0.1` only, in a network of its own because the database has no sign-in. @param {number} port */
 export function createArgs(port) {
@@ -107,6 +106,9 @@ function localDatabase(c) {
   if (c?.['backend'] !== 'omni' || typeof c['endpoint'] !== 'string' || !/^(localhost|127(\.\d{1,3}){3}|\[::1\]):\d+$/i.test(c['endpoint'])) return undefined;
   return { kind: 'local', endpoint: c['endpoint'], ...(typeof c['registryDatabase'] === 'string' ? { registryDatabase: c['registryDatabase'] } : {}) };
 }
+
+/** The database behind a connection that oIDE did not make itself, or undefined while that is a local one that is down. @param {Extract<Connection, { kind: 'other' }>} c @returns {Database | undefined} */
+const databaseOf = (c) => (c.local ? (c.problem ? undefined : c.local) : { kind: 'shared', ...(c.cloud ? { cloud: c.cloud } : {}) });
 
 /** How much of a `docker pull` is done, 0 to 1, from the lines it prints without a terminal. @param {string} output */
 export function pullProgress(output) {
@@ -176,6 +178,14 @@ export function createOmni(ctx, opts = {}) {
   let vainLooks = 0;
   /** What there is to index into, told to `onDatabase` when a step ends. @type {Database | undefined} */
   let database;
+  /** The projects that the connected database does not have. @type {string[]} */
+  let missing = [];
+  /** Shows the status of a working connection anew, with `missing` as it is by then. @type {(() => Promise<void>) | undefined} */
+  let showConnected;
+  /** The Cloud Spanner that the person agreed to leave for the local database that is being started. @type {string | undefined} */
+  let replacing;
+  /** The last change of connection that the person agreed to: a sign-in in between does not ask again. */
+  let agreed = '';
 
   // ---- what is remembered
 
@@ -212,12 +222,26 @@ export function createOmni(ctx, opts = {}) {
     if (install && installFailed && status.state !== 'error') {
       return ctx.status.set({ state: install.state, text: install.text, detail: both(install, status), actions: [...installActions, ...(status.actions ?? [])].slice(0, 3) });
     }
-    const actions = [...(status.actions ?? []), ...(status.state === 'working' ? [] : installActions)].slice(0, 3);
+    // The licence has its address in the question too, so it is the first to make room.
+    const own = status.actions ?? [];
+    const actions = [...own.filter((a) => a !== LICENCE_ACTION), ...(status.state === 'working' ? [] : installActions), ...own.filter((a) => a === LICENCE_ACTION)].slice(0, 3);
     await ctx.status.set({ ...status, text: status.text.slice(0, 200), detail: both(status, install), ...(actions.length ? { actions } : {}) });
   }
 
   /** @param {string} text @param {string} detail @param {number} [progress] */
   const working = (text, detail, progress) => show({ state: 'working', text, detail, ...(progress === undefined ? {} : { progress }) });
+
+  /** The status of a connection that works. It names the projects that are not in that database, also when they change. @param {StatusUpdate} status */
+  function connected(status) {
+    showConnected = () => {
+      const more = missing.length > MAX_NAMES ? ` and ${missing.length - MAX_NAMES} more` : '';
+      const names = missing.slice(0, MAX_NAMES).map((n) => (n.length > 40 ? `${n.slice(0, 39)}…` : n));
+      return show({ ...status, detail: [status.detail, names.length ? `Projects that are not in this database: ${names.join(', ')}${more}.` : ''].filter(Boolean).join('\n') });
+    };
+    return showConnected();
+  }
+
+  const cloud = createCloud(ctx, { env, runner, configFile: configFile(env), working: (text, detail, actions) => show({ state: 'working', text, detail, ...(actions ? { actions } : {}) }) });
 
   // ---- Docker
 
@@ -297,6 +321,22 @@ export function createOmni(ctx, opts = {}) {
     await must("oIDE's old container could not be stopped", [...STOP_ARGS, id], { timeout: STOP_TIMEOUT_MS });
     await must("oIDE's old container could not be removed", ['rm', id]);
     if (started === id) started = undefined;
+  }
+
+  /** oIDE's container is not used any more: stop it. Its data stays in the volume. */
+  async function stopUnused() {
+    unwatch();
+    if (!started) return;
+    const id = started;
+    started = undefined;
+    await working('Stopping local Spanner Omni…', 'spannercg does not use it any more. Your indexes in it are kept.');
+    try {
+      const r = await docker([...STOP_ARGS, id], { timeout: STOP_TIMEOUT_MS });
+      if (!r.ok) ctx.log.warn('local Spanner Omni could not be stopped:', reason(r));
+    } catch (err) {
+      // Docker itself is gone, and the container with it.
+      ctx.log.warn('local Spanner Omni could not be stopped:', /** @type {Error} */ (err).message);
+    }
   }
 
   async function download() {
@@ -451,30 +491,35 @@ export function createOmni(ctx, opts = {}) {
   async function connection() {
     const { endpoints = [] } = await readState();
     let where = 'the connection that is set on this computer';
-    /** @type {LocalDatabase | undefined} */
-    let local;
+    /** @type {{ local?: LocalDatabase, cloud?: CloudTarget }} */
+    let known = {};
     try {
       const c = await readConfig();
       if (c?.backend === 'omni' && typeof c.endpoint === 'string') {
         if (endpoints.includes(c.endpoint)) return { kind: 'ours', endpoint: c.endpoint };
         where = `Spanner Omni at ${c.endpoint}`;
-        local = localDatabase(c);
-      } else if (typeof c?.instance === 'string') where = `Google Cloud Spanner, instance ${c.instance}`;
+        const local = localDatabase(c);
+        if (local) known = { local };
+      } else if (typeof c?.instance === 'string') {
+        const to = cloudOf(c);
+        where = to ? cloudName(to) : `Google Cloud Spanner, instance ${c.instance}`;
+        if (to) known = { cloud: to };
+      }
     } catch (err) {
       return { kind: 'other', where: configFile(env), problem: `The file could not be read: ${/** @type {Error} */ (err).message}` };
     }
     const r = await spannercg(['repos', '--json']);
-    if (r.ok) return { kind: 'other', where, ...(local ? { local } : {}) };
+    if (r.ok) return { kind: 'other', where, ...known };
     if (/No shared instance is configured/i.test(r.stderr + r.stdout)) return { kind: 'none' };
-    return { kind: 'other', where, ...(local ? { local } : {}), problem: reason(r) };
+    return { kind: 'other', where, ...known, problem: reason(r) };
   }
 
-  /** Point the CLI at the container, unless it is already. Its config is written only when it had none, or oIDE's own. @param {number} port */
+  /** Point the CLI at the container, unless it is already. Its config is written only when it had none, oIDE's own, or the Cloud Spanner that the person agreed to leave. @param {number} port */
   async function connect(port) {
     const endpoint = `localhost:${port}`;
     const before = await connection();
-    if (before.kind === 'other') return before;
-    if (before.kind === 'none' || before.endpoint !== endpoint || !(await spannercg(['repos', '--json'])).ok) {
+    if (before.kind === 'other' && !(before.cloud && cloudAddress(before.cloud) === replacing)) return before;
+    if (before.kind !== 'ours' || before.endpoint !== endpoint || !(await spannercg(['repos', '--json'])).ok) {
       await working('Connecting spannercg to local Spanner Omni…', '');
       const { endpoints = [] } = await readState();
       await remember({ endpoints: [...new Set([...endpoints, endpoint])] });
@@ -510,14 +555,30 @@ export function createOmni(ctx, opts = {}) {
     }, (opts.lookAgainMs ?? LOOK_AGAIN_MS) * 2 ** Math.min(vainLooks, 4));
   }
 
-  /** A connection oIDE did not make: use it as it is. @param {Extract<Connection, { kind: 'other' }>} c @param {State} state */
-  function leaveAlone(c, state) {
-    const actions = state.accepted ? [REMOVE_ACTION] : [];
-    database = !c.local ? { kind: 'shared' } : c.problem ? undefined : c.local;
+  /** A connection to something else than oIDE's own container: use it as it is. @param {Extract<Connection, { kind: 'other' }>} c @param {State} state */
+  async function leaveAlone(c, state) {
+    await stopUnused();
+    const remove = state.accepted ? [REMOVE_ACTION] : [];
+    database = databaseOf(c);
     if (c.local && c.problem) lookAgain(c.local.endpoint);
     else vainLooks = 0;
-    if (c.problem) return show({ state: 'attention', text: "spannercg's database cannot be reached", detail: `${c.where}\n${c.problem}\noIDE did not make this connection and does not change it.`, actions: [{ command: CHECK, title: 'Check again' }, ...actions] });
-    return show({ state: 'ok', text: 'spannercg is connected to a database', detail: `${c.where}\noIDE did not make this connection and does not change it.`, actions });
+    if (c.cloud) {
+      const other = { command: CONNECT, title: 'Connect to another instance' };
+      if (c.problem) {
+        const p = problemOf(c.problem, c.cloud, CHECK_ACTION);
+        // The detail may say to correct the settings; this is what applies them.
+        return show({ state: p.state, text: p.message, detail: `${c.where}\n${p.detail}`, actions: [...p.actions, other, USE_ACTION, ...remove] });
+      }
+      return connected({
+        state: 'ok',
+        text: 'spannercg is connected to Cloud Spanner',
+        detail: `${c.where}\nAgents can ask about every repo that is published there. oIDE publishes a project only after you choose Publish in its status.`,
+        actions: [USE_ACTION, other, ...remove],
+      });
+    }
+    const note = 'oIDE did not make this connection, and changes it only after asking you.';
+    if (c.problem) return show({ state: 'attention', text: "spannercg's database cannot be reached", detail: `${c.where}\n${c.problem}\n${note}`, actions: [CHECK_ACTION, CONNECT_ACTION, ...remove] });
+    return connected({ state: 'ok', text: 'spannercg is connected to a database', detail: `${c.where}\n${note}`, actions: [CONNECT_ACTION, ...remove] });
   }
 
   function offer() {
@@ -525,8 +586,8 @@ export function createOmni(ctx, opts = {}) {
     return show({
       state: 'ok',
       text: 'spannercg is ready; no database is connected',
-      detail: 'Each project can have an index of its own without one. A database adds questions across projects. Spanner Omni is one that runs on this computer; its licence allows only non-production and non-commercial use.',
-      actions: [{ command: USE, title: 'Use local Spanner Omni' }, LICENCE_ACTION],
+      detail: "Each project can have an index of its own without one. A database adds questions across projects. Spanner Omni is one that runs on this computer; its licence allows only non-production and non-commercial use. Cloud Spanner is your team's, on Google Cloud; connecting to it publishes nothing.",
+      actions: [USE_ACTION, CONNECT_ACTION, LICENCE_ACTION],
     });
   }
 
@@ -567,15 +628,13 @@ export function createOmni(ctx, opts = {}) {
         const other = await connect(/** @type {number} */ (c.port));
         if (other) {
           // The person connected spannercg themselves meanwhile.
-          await docker([...STOP_ARGS, c.id], { timeout: STOP_TIMEOUT_MS });
-          started = undefined;
           return leaveAlone(other, await readState());
         }
-        await show({
+        await connected({
           state: 'ok',
           text: 'Local Spanner Omni is running',
           detail: `On this computer only, at localhost:${c.port}. oIDE stops it when oIDE closes. For non-production and non-commercial use only.`,
-          actions: [REMOVE_ACTION, LICENCE_ACTION],
+          actions: [CONNECT_ACTION, REMOVE_ACTION, LICENCE_ACTION],
         });
         watch(c.id);
         database = localDatabase(await readConfig());
@@ -652,11 +711,88 @@ export function createOmni(ctx, opts = {}) {
   async function use() {
     const state = await readState();
     const conn = await connection();
-    if (conn.kind === 'other') return leaveAlone(conn, state);
+    if (conn.kind === 'other' && !conn.cloud) return leaveAlone(conn, state);
+    const theirs = conn.kind === 'other' && state.theirs && (await answers(state.theirs)) ? state.theirs : undefined;
     // Before the question: no one should accept a licence for something that cannot run.
-    await checkDocker();
-    if (!isAccepted(state) && !(await ask())) return check();
-    await bringUp();
+    if (!theirs) await checkDocker();
+    if (conn.kind === 'other' && conn.cloud) {
+      const yes = await ctx.ui.confirm({
+        title: 'Use local Spanner Omni',
+        message: `Change spannercg from Cloud Spanner to ${theirs ? 'your own Spanner Omni on this computer' : 'local Spanner Omni'}?`,
+        detail: [
+          `Now: ${conn.where}.`,
+          `Then: ${theirs ? `your Spanner Omni at ${theirs}` : "oIDE's Spanner Omni, only on this computer"}.`,
+          ...(state.theirs && !theirs ? [`Your own Spanner Omni at ${state.theirs} does not answer, so oIDE uses its own.`] : []),
+          '',
+          'Nothing is deleted in Cloud Spanner, and oIDE sends nothing more there meanwhile. This changes the connection for every program on this computer that uses spannercg.',
+          'Your projects keep their index on this computer, and oIDE puts them into the local database. Projects that you only read from Cloud Spanner get an index of their own when you ask for it.',
+        ].join('\n'),
+        confirmLabel: 'Change to local',
+      });
+      if (!yes) return leaveAlone(conn, state);
+      if (theirs) return backTo(theirs);
+      replacing = cloudAddress(conn.cloud);
+    }
+    try {
+      if (!isAccepted(state) && !(await ask())) return check();
+      await bringUp();
+    } finally {
+      replacing = undefined;
+    }
+  }
+
+  /** To the Spanner Omni that the person runs themselves, which Cloud Spanner had replaced. @param {string} endpoint */
+  async function backTo(endpoint) {
+    await working('Connecting spannercg to your Spanner Omni…', endpoint);
+    const r = await spannercg(['setup', '--backend', 'omni', '--endpoint', endpoint], 3 * 60_000);
+    if (localDatabase(await readConfig())?.endpoint !== endpoint) throw new Problem('error', 'spannercg could not connect to your Spanner Omni', reason(r), RETRY);
+    await remember({ theirs: undefined });
+    await check();
+  }
+
+  /** @param {Required<CloudTarget>} target */
+  async function connectCloud(target) {
+    const state = await readState();
+    const conn = await connection();
+    const same = conn.kind === 'other' && conn.cloud && cloudAddress(conn.cloud) === cloudAddress(target);
+    if (same && !conn.problem) return leaveAlone(conn, state);
+    // Before the question, as for Docker.
+    cloud.needGcloud();
+    const from = conn.kind === 'ours' ? `local Spanner Omni at ${conn.endpoint}` : conn.kind === 'other' ? conn.where : '';
+    const change = `${from} > ${cloudAddress(target)}`;
+    if (from && !same && agreed !== change) {
+      const local = conn.kind === 'ours' || (conn.kind === 'other' && conn.local);
+      const yes = await ctx.ui.confirm({
+        title: 'Connect to Cloud Spanner',
+        message: `Change spannercg to the Cloud Spanner instance ${target.instance}?`,
+        detail: [
+          `Now: ${from}.`,
+          `Then: ${cloudName(target)}.`,
+          '',
+          `The old database and the indexes in it are kept${conn.kind === 'ours' ? '; oIDE stops its Spanner Omni while it is not used' : ''}. You can change back at any time. This changes the connection for every program on this computer that uses spannercg.`,
+          `${local ? 'Your projects keep their index on this computer. ' : ''}Connecting publishes nothing: projects that are not in Cloud Spanner yet are listed in the status afterwards, and each one has its own Publish.`,
+        ].join('\n'),
+        confirmLabel: 'Change to Cloud Spanner',
+      });
+      if (!yes) return check();
+      agreed = change;
+    }
+    if (conn.kind === 'other' && conn.local) await remember({ theirs: conn.local.endpoint });
+    await cloud.connect(/** @type {ReadyCli} */ (cli).program, target);
+    agreed = '';
+    const now = await connection();
+    if (now.kind !== 'other') throw new Error('spannercg did not keep the connection.');
+    await leaveAlone(now, state);
+  }
+
+  /** The Sign in button: then go on with what it was missing for. */
+  async function signIn() {
+    if (!(await cloud.signIn())) return check();
+    const conn = await connection();
+    // `agreed`: it was missing for a change to another instance, which is not done yet.
+    if (conn.kind === 'other' && conn.cloud && !agreed) return check();
+    const to = await cloud.target();
+    return 'target' in to ? connectCloud(to.target) : check();
   }
 
   async function remove() {
@@ -698,11 +834,33 @@ export function createOmni(ctx, opts = {}) {
   /** @param {unknown} err */
   async function failed(err) {
     if (stopping.signal.aborted) return;
-    const p = err instanceof Problem ? err : new Problem('error', 'Local Spanner Omni could not be checked', /** @type {Error} */ (err).message, RETRY);
+    if (err instanceof CloudProblem) {
+      ctx.log.warn(`Cloud Spanner: ${err.message}. ${err.detail}`);
+      const config = await readConfig().catch(() => undefined);
+      const now = cloudOf(config);
+      // Else what there was before still holds.
+      if (now) {
+        database = { kind: 'shared', cloud: now };
+        await stopUnused();
+      }
+      // The person's own Spanner Omni was down before this: go on waiting for it.
+      const theirs = localDatabase(config);
+      if (!database && theirs && !((await readState()).endpoints ?? []).includes(theirs.endpoint)) lookAgain(theirs.endpoint);
+      const same = !now && database?.kind === 'local' ? `spannercg still uses the database on this computer (${database.endpoint}).` : '';
+      return show({ state: err.state, text: err.message, detail: [err.detail, same].filter(Boolean).join('\n'), actions: [...err.actions, ...(err.actions.some((a) => a.command === CHECK) ? [] : [CHECK_ACTION])] });
+    }
+    const p = err instanceof Problem ? err : new Problem('error', 'Local Spanner Omni could not be checked', redact(/** @type {Error} */ (err).message), RETRY);
     ctx.log.warn(`local Spanner Omni: ${p.message}. ${p.detail}`);
+    const conn = await connection();
+    if (conn.kind === 'other' && conn.cloud) {
+      // It was to replace Cloud Spanner, which therefore goes on.
+      await stopUnused();
+      database = databaseOf(conn);
+      return show({ state: p.state, text: p.message, detail: `${p.detail}\nspannercg still uses ${conn.where}.`, actions: [p.action, ...(p.action.command === GET_DOCKER ? [RETRY] : []), CHECK_ACTION] });
+    }
     const { accepted, setUp } = await readState();
     // Without one that ever worked, nothing waits for it: projects get an index of their own.
-    database = !setUp && (await connection()).kind === 'none' ? { kind: 'none' } : undefined;
+    database = !setUp && conn.kind === 'none' ? { kind: 'none' } : undefined;
     const more = [...(p.action.command === GET_DOCKER ? [RETRY] : []), ...(accepted && p.action !== REMOVE_ACTION ? [REMOVE_ACTION] : []), LICENCE_ACTION];
     await show({ state: p.state, text: p.message, detail: p.detail, actions: [p.action, ...more] });
   }
@@ -712,6 +870,8 @@ export function createOmni(ctx, opts = {}) {
     if (busy) return busy;
     // What this step finds decides whether to look again.
     clearTimeout(lookingAgain);
+    showConnected = undefined;
+    missing = [];
     opts.onDatabase?.(undefined);
     busy = job()
       .catch(failed)
@@ -746,16 +906,43 @@ export function createOmni(ctx, opts = {}) {
     /**
      * Whether spannercg is still connected to this database. The person can connect it to another one in a terminal at any
      * time; then this looks at the connection anew, and `onDatabase` tells.
-     * @param {LocalDatabase} db
+     * @param {LocalDatabase | SharedDatabase} db
      */
     async isConnected(db) {
-      const now = localDatabase(await readConfig().catch(() => undefined));
-      if (now?.endpoint === db.endpoint && now.registryDatabase === db.registryDatabase) return true;
+      const config = await readConfig().catch(() => undefined);
+      if (db.kind === 'local') {
+        const now = localDatabase(config);
+        if (now?.endpoint === db.endpoint && now.registryDatabase === db.registryDatabase) return true;
+      } else {
+        const now = cloudOf(config);
+        if (now && db.cloud && cloudAddress(now) === cloudAddress(db.cloud)) return true;
+      }
       void exclusivelyAfresh(check);
       return false;
     },
+    /** The projects that the connected database lacks, for the status. @param {string[]} names */
+    setMissing(names) {
+      if (names.join('\n') === missing.join('\n')) return;
+      missing = names;
+      if (!busy) void showConnected?.().catch((err) => ctx.log.debug('no status:', err));
+    },
+    /**
+     * The Connect to Cloud Spanner button. Nothing starts before the settings are filled in and have the right format.
+     * @returns {Promise<{ openSettings: true, message: string } | undefined>} what the person has to fill in
+     */
+    async connectCloud() {
+      const to = await cloud.target();
+      if ('problem' in to) return { openSettings: true, message: to.problem };
+      void click(() => connectCloud(to.target));
+      return undefined;
+    },
+    signIn: () => click(signIn),
+    cancelSignIn: () => cloud.cancelSignIn(),
     use: () => click(use),
-    check: () => click(check),
+    check: () => {
+      if (!busy) agreed = '';
+      return click(check);
+    },
     remove: () => click(remove),
     /** The extension stops: tell Docker to stop the container, and do not wait the minutes that may take. */
     dispose() {
@@ -784,6 +971,11 @@ export function startOmni(ctx, onDatabase) {
     ctx.commands.register(REMOVE, () => void omni.remove()),
     ctx.commands.register(READ_LICENCE, () => ctx.ui.openExternal(LICENCE.url)),
     ctx.commands.register(GET_DOCKER, () => ctx.ui.openExternal(DOCKER_URL)),
+    ctx.commands.register(CONNECT, () => omni.connectCloud()),
+    ctx.commands.register(SIGN_IN, () => void omni.signIn()),
+    ctx.commands.register(CANCEL_SIGN_IN, () => omni.cancelSignIn()),
+    ctx.commands.register(GET_GCLOUD, () => ctx.ui.openExternal(GCLOUD_URL)),
+    ctx.commands.register(GUIDE, () => ctx.ui.openExternal(GUIDE_URL)),
   );
   return omni;
 }

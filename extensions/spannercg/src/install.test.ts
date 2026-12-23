@@ -18,6 +18,9 @@ vi.mock('node:child_process', async (importOriginal) => {
   return { ...real, spawn: counted(real.spawn as (...a: unknown[]) => ChildProcess), spawnSync: counted(real.spawnSync as (...a: unknown[]) => unknown) };
 });
 
+// Each test starts several real programs, next to other test files that do the same.
+vi.setConfig({ testTimeout: 60_000 });
+
 /** Each test has its own stand-in, so tests that do not look at `spawned` run side by side. */
 const test = it.extend<{ s: StandIn }>({
   // eslint-disable-next-line no-empty-pattern -- Vitest reads the fixtures it needs from this pattern

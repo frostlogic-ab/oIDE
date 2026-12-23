@@ -375,6 +375,19 @@ describe('extension status', () => {
     expect(within(section).queryByText('Indexing')).toBeNull();
   });
 
+  it('an action that needs a setting opens the settings at the extension and says which one', async () => {
+    statuses = [status({ projectId: undefined, state: 'ok', text: 'Ready', actions: [{ command: 'uiSample.connect', title: 'Connect' }] })];
+    await open();
+    render(<ExtensionSettingsSection />);
+    const real = invoke.getMockImplementation()!;
+    invoke.mockImplementation(async (command, input) => (command === 'extensions.runStatusAction' ? { openSettings: true, message: 'Fill in uiSample.project' } : real(command, input)));
+    act(() => useRouter.setState({ route: { screen: 'wall', params: {} }, back: [], forward: [] }));
+    fireEvent.click(screen.getByRole('button', { name: 'Connect' }));
+    await waitFor(() => expect(useRouter.getState().route).toEqual({ screen: 'settings', params: { section: 'ext', extension: NAME } }));
+    expect(useUi.getState().toasts.at(-1)).toMatchObject({ message: 'Fill in uiSample.project', level: 'info' });
+    invoke.mockImplementation(real);
+  });
+
   it('Settings opens at the extension the route names', async () => {
     const scrolled: string[] = [];
     Element.prototype.scrollIntoView = function (this: Element) {

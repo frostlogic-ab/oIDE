@@ -4,10 +4,24 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, wr
 import os from 'node:os';
 import path from 'node:path';
 import type { CommandHandler, ConfirmOptions, ExtensionContext, ProjectFilesChange, ProjectInfo, SettingValue, StatusUpdate } from '@oide/extension-api';
+import { afterAll } from 'vitest';
 import { programCommand } from '../dist/spannercg.js';
 
 export const WIN = process.platform === 'win32';
 export const PINNED = '0.1.19';
+
+/** Folders that could not be deleted right after their test. */
+const leftOver = new Set<string>();
+afterAll(() => {
+  for (const dir of leftOver) {
+    try {
+      rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+    } catch {
+      // It is in the temp folder.
+    }
+  }
+  leftOver.clear();
+});
 
 /** What the stand-in npm does: `ok` writes a working CLI, `hang` stops halfway, `broken` writes one that does not start, `E…` fails with that npm code. */
 export type NpmMode = 'ok' | 'hang' | 'broken' | `E${string}`;
@@ -99,7 +113,12 @@ export class StandIn {
   }
 
   dispose(): void {
-    rmSync(this.dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+    try {
+      rmSync(this.dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+    } catch {
+      // On a busy Windows a program that was just ended can hold its folder a little longer. That is no failure of the test.
+      leftOver.add(this.dir);
+    }
   }
 }
 
@@ -122,7 +141,7 @@ export function standInContext(storagePath: string, answer: (q: ConfirmOptions) 
     subscriptions: [],
     commands: { register: (id: string, fn: CommandHandler) => (commands.set(id, fn), { dispose: nothing }) },
     // Like oIDE: the declared default while nothing is stored, and null once it was cleared.
-    settings: { get: async (key: string) => (settings.has(key) ? settings.get(key) : 'spannercg'), set: async (key: string, value: SettingValue) => void settings.set(key, value) },
+    settings: { get: async (key: string) => (settings.has(key) ? settings.get(key) : key === 'spannercg.path' ? 'spannercg' : undefined), set: async (key: string, value: SettingValue) => void settings.set(key, value) },
     ui: { confirm: async (q: ConfirmOptions) => (questions.push(q), answer(q)), openExternal: async (url: string) => void opened.push(url) },
     projects: { list: async () => [...projects], onChange: () => ({ dispose: nothing }), onFilesChanged: (fn: (change: ProjectFilesChange) => void) => (fileListeners.add(fn), { dispose: () => void fileListeners.delete(fn) }) },
     menus: {

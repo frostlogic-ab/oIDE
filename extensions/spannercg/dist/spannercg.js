@@ -1,5 +1,5 @@
 // spannercg CLI helpers: what marks a project as indexed, how big its index is, what holds it open, how a program is found
-// and started, and its error text.
+// and started, and its error text without secrets.
 import { statSync } from 'node:fs';
 import { readdir, readFile } from 'node:fs/promises';
 import net from 'node:net';
@@ -174,15 +174,54 @@ export function programCommand(bin, args, platform = process.platform, env = pro
   return { file: bin, args: [...args], verbatim: false };
 }
 
+/** What takes the place of a secret or an account name. */
+const HIDDEN = '[hidden]';
+
 /**
- * spannercg's own error text: stderr, else the end of stdout, trimmed to a toast.
+ * A program's output without what could sign someone in, and without account names. For everything that is shown or logged: the
+ * Google libraries inside spannercg, and gcloud, may quote a request or name the account.
+ * @param {string} text
+ */
+export function redact(text) {
+  return (
+    text
+      // Colour codes first: one in the middle would hide a token from the patterns below.
+      .replace(/\u001b\[[0-9;?]*[A-Za-z]/g, '')
+      .replace(/-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)/g, HIDDEN)
+      // The address of a sign-in page carries a one-time code or state; one of a repo or proxy, a password.
+      .replace(/https?:\/\/(?:accounts\.google\.com|oauth2\.googleapis\.com|localhost:\d+\/\?)[^\s"']*/gi, HIDDEN)
+      .replace(/(\b[a-z][a-z0-9+.-]*:\/\/)[^\s/@]+@/gi, `$1${HIDDEN}@`)
+      .replace(/\b(Bearer|Basic)\s+[\w.~+/=-]{8,}/gi, `$1 ${HIDDEN}`)
+      .replace(/\bya29\.[\w.-]+|\b1\/\/[\w-]{10,}|\b4\/0[\w-]{10,}|\beyJ[\w-]+\.[\w-]+(?:\.[\w-]*)?|\bAIza[\w-]{20,}|\bGOCSPX-[\w-]+/g, HIDDEN)
+      .replace(/((?:access|refresh|id|auth|bearer)[_-]?token|client[_-]?secret|private[_-]?key(?:[_-]?id)?|password|code[_-]?verifier|assertion)(["']?\s*[:=]\s*["']?)[^\s"',&}]+/gi, `$1$2${HIDDEN}`)
+      // Not a package with its version, such as spannercg@0.1.19.
+      .replace(/[\w.+%-]+@(?:[\w-]+\.)+[a-z]{2,}\b/gi, '[account]')
+  );
+}
+
+/** Something the person has to know: a status with a readable line, and what they can do. */
+export class Problem extends Error {
+  /**
+   * @param {import('@oide/extension-api').StatusUpdate['state']} state @param {string} text @param {string} detail
+   * @param {import('@oide/extension-api').StatusAction} action
+   */
+  constructor(state, text, detail, action) {
+    super(text);
+    this.state = state;
+    this.detail = detail;
+    this.action = action;
+  }
+}
+
+/**
+ * spannercg's own error text: stderr, else the end of stdout, trimmed to a toast, without secrets and account names (`redact`).
  * @param {string} stderr
  * @param {string} stdout
  * @param {string} fallback
  */
 export function errorText(stderr, stdout, fallback) {
-  // Without ANSI colour codes, and without the lines that only draw the rail beside its output.
-  const clean = (/** @type {string} */ s) => s.replace(/\u001b\[[0-9;]*m/g, '').replace(/^[ \t]*[|│][ \t]*$\r?\n?/gm, '').trim();
-  const text = clean(stderr) || clean(stdout).split('\n').slice(-3).join('\n') || fallback;
+  // Without the lines that only draw the rail beside its output.
+  const clean = (/** @type {string} */ s) => redact(s).replace(/^[ \t]*[|│][ \t]*$\r?\n?/gm, '').trim();
+  const text = clean(stderr) || clean(stdout).split('\n').slice(-3).join('\n') || redact(fallback);
   return text.split('\n').map((l) => l.trim()).filter(Boolean).slice(-4).join(' ').slice(0, 500);
 }
