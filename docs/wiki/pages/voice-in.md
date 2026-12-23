@@ -47,6 +47,7 @@ otherwise), and the window that owns it closes its microphone:
   starts while the wake word is still being transcribed is kept. An utterance after it with no words (a cough, noise)
   goes back to waiting for the wake word.
   A push takes over the wake session on the same microphone stream and gives it back when it ends.
+  At launch it starts once both the settings and the model's status (`voice.status`) are known, whichever comes last.
 
 **A press while the last request is being transcribed** starts the next one (the shortcut and the global `toggle`): the
 wait can be long when the engine has stopped after 5 idle minutes and must load its model again. The controller
@@ -365,7 +366,8 @@ Event `voice.event`: `state` (idle, spotting, listening, transcribing), `partial
   `<size>-tokens.txt`, it also runs the real engine on the fixture and checks that it
   reports each offered language's code back (skipped otherwise: tests never download).
 - `renderer/src/lib/voice/voiceIn.test.ts`: push-to-talk start and stop, tap, Esc, the global toggle, and the wake
-  word off never opening the microphone between pushes (on: one stream for both); a press while the last
+  word off never opening the microphone between pushes (on: one stream for both), and its start at launch whichever of
+  settings and `voice.status` comes first; a press while the last
   request is transcribed; a microphone that never opens, opens
   late, or is let go of, cancelled or tapped before it opens; a disconnect, and its single reopen for the wake word.
   `microphone.test.ts`: the ended track and the suspended context, on fake browser audio. `voiceIn.keyboard.test.ts` (jsdom)
