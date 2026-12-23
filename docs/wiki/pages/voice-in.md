@@ -13,7 +13,7 @@ Related: [orchestrator](orchestrator.md), [telemetry](telemetry.md#voice-eventsv
 
 | Piece | Where | What it does |
 | --- | --- | --- |
-| Microphone | `renderer/src/lib/voice/microphone.ts` | `openMicrophone({ deviceId? })`: `getUserMedia` (audio only), an `AudioContext` at 16 kHz and a `ScriptProcessorNode`; **one stream out** of 16 kHz mono chunks (`onAudio`), a `level`, `close()` that stops every track. The cloud realtime card sends the same stream to its provider. |
+| Microphone | `renderer/src/lib/voice/microphone.ts` | `openMicrophone({ deviceId? })`: `getUserMedia` (audio only), an `AudioContext` at 16 kHz and a `ScriptProcessorNode`; **one stream out** of 16 kHz mono chunks (`onAudio`), a `level`, `onEnded` (the device went away), `close()` that stops every track; a suspended `AudioContext` is resumed. The cloud realtime card sends the same stream to its provider. |
 | Controller | `renderer/src/lib/voice/voiceIn.ts` | `VoiceInController`: push-to-talk keys, the global shortcut's `toggle`, Esc, the wake word's session, the model prompt; `useVoiceIn` is the view state (state, partial, level, model). `voiceIn.push(down)` for keys, `voiceIn.hold(down)` for the orchestrator button. |
 | Pill | `renderer/src/components/orchestrator/VoicePill.tsx` | The line at the bottom of the window: what was heard so far, the model download offer and its progress, "Listening for “Hey oIDE”" while the wake word keeps the microphone open. It also drives the top bar button's listening look and level ring (`useOrchestrator.setVoice`). |
 | Voice service | `main/voice/voice-in.ts` | `VoiceInService`: sessions, the voice activity detector, partials, the final decode, `startOnPartial`, the wake word match; sends each utterance **once**. |
@@ -55,6 +55,24 @@ as before. A cloud voice reports no `transcribing`, so there a press during the 
 
 Esc drops what a push or toggle heard (`voice.close { cancel: true }`). An utterance is at most 28 s (Whisper hears
 30 s). Whisper's noise tags (`[BLANK_AUDIO]`, `(music)`) are removed; an empty result sends nothing.
+
+### When the microphone is slow, hangs or goes away
+
+The controller (`voiceIn.ts`) never waits for a microphone without an end, and says why it is not listening:
+
+| What happens | What the pill says | The microphone |
+| --- | --- | --- |
+| It does not open within 8 s (`MIC_OPEN_MS`) | "The microphone did not open. Check that it is connected, or pick another in Settings › Orchestrator." | A stream that comes later is closed, never used. The next press asks again. |
+| A held key is let go before it opened | "The microphone was still opening. Hold the key until you see Listening." | Closed as soon as it opens, unless another session (the wake word) uses it. |
+| Esc, or a second tap, before it opened | nothing | The same. |
+| A tap before it opened | nothing: it keeps waiting, then listens | Stays open for the tap. |
+| It goes away (the track's `ended` event) | "The microphone was disconnected." | The session ends and what was heard is dropped, since it may be half a request. The next press opens a new stream. |
+
+With the wake word on, a disconnect reopens the microphone on its own once, and not again within a minute
+(`MIC_REOPEN_MS`), so a failing device is never retried in a loop. When that one try fails, the wake word stays off until
+the next push ends or its settings change. The message of the session that ended stays in the pill until Dismiss or the
+next press, also when the wake word's session comes back. The 8 s include the system's permission prompt: allowing it later than
+that needs one more press.
 
 **Partial transcripts**: while the person speaks, the utterance so far is decoded about every 800 ms of new speech
 (skipped while a decode runs) and shown in the pill. **`startOnPartial`** ("start working before I finish
@@ -223,8 +241,10 @@ Event `voice.event`: `state` (idle, spotting, listening, transcribing), `partial
   `<size>-tokens.txt`, it also runs the real engine on the fixture and checks that it
   reports each offered language's code back (skipped otherwise: tests never download).
 - `renderer/src/lib/voice/voiceIn.test.ts`: push-to-talk start and stop, tap, Esc, the global toggle, and the wake
-  word off never opening the microphone between pushes (on: one stream for both), a press while the last request is
-  transcribed. `voiceIn.keyboard.test.ts` (jsdom)
+  word off never opening the microphone between pushes (on: one stream for both); a press while the last
+  request is transcribed; a microphone that never opens, opens
+  late, or is let go of, cancelled or tapped before it opens; a disconnect, and its single reopen for the wake word.
+  `microphone.test.ts`: the ended track and the suspended context, on fake browser audio. `voiceIn.keyboard.test.ts` (jsdom)
   drives the same keys with real `KeyboardEvent`s: their key and modifier fields are prototype getters, so the
   controller copies them one by one; spreading the event drops them (the shortcut threw on every key).
 - `languages.eval.test.ts`: what counts as cut short (always run), and the check of real recordings
@@ -298,3 +318,10 @@ Run before a release that touches voice, on Windows and on macOS, from a package
     nothing. "Hey oIDE", a pause of a few seconds, then "open the board" sends it too. Note the CPU use while people talk nearby.
 13. Hold the orchestrator button in the top bar: same as holding the shortcut; its circle grows with the level.
 14. Pick another microphone (`microphoneId`) and unplug it: the pill says no microphone was found.
+15. Unplug the microphone (or turn a Bluetooth headset off) while holding the shortcut: the pill says "The microphone was
+    disconnected."; the next press listens on the microphone that is left.
+16. The same with the wake word on and nothing held: the message shows, and after Dismiss the pill says "Listening for
+    “Hey oIDE”" again (default microphone). Plug it in again, then press: it listens.
+17. A slow microphone (a Bluetooth headset that has to switch profile): hold the shortcut for about half a second and
+    let go before "Listening…" shows. The pill says the microphone was still opening, and the system's microphone mark
+    goes away. A quick tap instead starts listening once it is open.

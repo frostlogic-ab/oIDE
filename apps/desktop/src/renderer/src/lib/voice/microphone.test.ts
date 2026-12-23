@@ -1,0 +1,100 @@
+import { describe, expect, it, vi } from 'vitest';
+import { openMicrophone } from './microphone';
+
+/** The microphone stream (wiki voice-in.md) on fake browser audio: a stream that ends, and a suspended context. */
+
+class FakeTrack extends EventTarget {
+  readyState: 'live' | 'ended' = 'live';
+  /** Like a real track: `stop()` ends it with no `ended` event. */
+  stop = vi.fn(() => void (this.readyState = 'ended'));
+  unplug() {
+    this.readyState = 'ended';
+    this.dispatchEvent(new Event('ended'));
+  }
+}
+
+class FakeContext extends EventTarget {
+  sampleRate = 16_000;
+  destination = {};
+  proc = { onaudioprocess: null as ((e: unknown) => void) | null, connect: vi.fn(), disconnect: vi.fn() };
+  resume = vi.fn(async () => this.become('running'));
+  close = vi.fn(async () => this.become('closed'));
+  constructor(public state: string) {
+    super();
+  }
+  become(state: string) {
+    this.state = state;
+    this.dispatchEvent(new Event('statechange'));
+  }
+  createMediaStreamSource = () => ({ connect: vi.fn(), disconnect: vi.fn() });
+  createScriptProcessor = () => this.proc;
+}
+
+async function open(o: { state?: string; track?: FakeTrack } = {}) {
+  const track = o.track ?? new FakeTrack();
+  const ctx = new FakeContext(o.state ?? 'running');
+  const mic = await openMicrophone(
+    {},
+    { getUserMedia: async () => ({ getTracks: () => [track] }) as unknown as MediaStream, createAudioContext: () => ctx as unknown as AudioContext },
+  );
+  return { mic, track, ctx };
+}
+
+describe('openMicrophone: the stream ends', () => {
+  it('tells its listeners once when the track ends on its own', async () => {
+    const { mic, track } = await open();
+    const ended = vi.fn();
+    const gone = vi.fn();
+    mic.onEnded(ended);
+    mic.onEnded(gone)();
+    track.unplug();
+    track.unplug();
+    expect(ended).toHaveBeenCalledTimes(1);
+    expect(gone).not.toHaveBeenCalled();
+  });
+
+  it('tells a listener at once when the track had already ended', async () => {
+    const track = new FakeTrack();
+    track.readyState = 'ended';
+    const { mic } = await open({ track });
+    const ended = vi.fn();
+    mic.onEnded(ended);
+    expect(ended).toHaveBeenCalledTimes(1);
+  });
+
+  it('close() stops the track and is not an end', async () => {
+    const { mic, track, ctx } = await open();
+    const ended = vi.fn();
+    mic.onEnded(ended);
+    mic.close();
+    track.unplug();
+    expect(track.stop).toHaveBeenCalledTimes(1);
+    expect(ctx.close).toHaveBeenCalledTimes(1);
+    expect(ended).not.toHaveBeenCalled();
+  });
+});
+
+describe('openMicrophone: a suspended audio context', () => {
+  it('is resumed when it starts suspended; a running one is left alone', async () => {
+    expect((await open({ state: 'suspended' })).ctx.resume).toHaveBeenCalledTimes(1);
+    expect((await open()).ctx.resume).not.toHaveBeenCalled();
+  });
+
+  it('is resumed when it is suspended while the microphone is open, and not after close()', async () => {
+    const { mic, ctx } = await open();
+    ctx.become('suspended');
+    expect(ctx.resume).toHaveBeenCalledTimes(1);
+    expect(ctx.state).toBe('running');
+    mic.close();
+    ctx.become('suspended');
+    expect(ctx.resume).toHaveBeenCalledTimes(1);
+  });
+
+  it('a resume that fails is not repeated and does not throw', async () => {
+    const { ctx } = await open();
+    ctx.resume.mockRejectedValue(new Error('no'));
+    ctx.become('suspended');
+    await Promise.resolve();
+    expect(ctx.resume).toHaveBeenCalledTimes(1);
+  });
+});
