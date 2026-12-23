@@ -1,12 +1,28 @@
-import { isOrchestratorInterrupt } from '@oide/protocol';
-import { secretKeys } from '@oide/store';
+import { z } from 'zod';
+import { Id, isOrchestratorInterrupt } from '@oide/protocol';
+import { secretKeys, type ThreadPosition } from '@oide/store';
 import type { MainContext } from '../context.js';
 import { IpcError, type IpcRouter } from '../ipc/router.js';
 import type { Services } from '../services/index.js';
 import { ORCHESTRATOR_PLAN_COMMANDS, registerOrchestratorPlanHandlers } from './orchestrator-plans.js';
 
 /** The `orchestrator.*` commands (ADR 0059, wiki orchestrator.md), in registry order. */
-export const ORCHESTRATOR_COMMANDS = ['orchestrator.start', 'orchestrator.stop', 'orchestrator.send', 'orchestrator.status', 'orchestrator.setRealtimeKey', 'orchestrator.confirmAnswer', 'orchestrator.drive', 'orchestrator.interrupt', ...ORCHESTRATOR_PLAN_COMMANDS] as const;
+export const ORCHESTRATOR_COMMANDS = ['orchestrator.start', 'orchestrator.stop', 'orchestrator.send', 'orchestrator.status', 'orchestrator.thread', 'orchestrator.setRealtimeKey', 'orchestrator.confirmAnswer', 'orchestrator.drive', 'orchestrator.interrupt', ...ORCHESTRATOR_PLAN_COMMANDS] as const;
+
+/** What an `orchestrator.thread` cursor holds: per agent with events left, the seq they come before. */
+const ThreadCursor = z.array(z.tuple([Id, z.number().int().min(0)]));
+
+function encodeCursor(next: ReadonlyArray<Required<ThreadPosition>>): string {
+  return Buffer.from(JSON.stringify(next.map((p) => [p.agentId, p.beforeSeq]))).toString('base64url');
+}
+
+function decodeCursor(cursor: string): ThreadPosition[] {
+  try {
+    return ThreadCursor.parse(JSON.parse(Buffer.from(cursor, 'base64url').toString('utf8'))).map(([agentId, beforeSeq]) => ({ agentId, beforeSeq }));
+  } catch {
+    throw new IpcError('That is not a cursor of the orchestrator thread.', 'invalid_input');
+  }
+}
 
 /**
  * The orchestrator's commands (ADR 0059), on main's `OrchestratorService`. In web mode each answers `unavailable`
@@ -27,6 +43,14 @@ export function registerOrchestratorHandlers(router: IpcRouter, s: Services, _ct
     return { ok: true as const };
   });
   router.register('orchestrator.status', () => service().status());
+  // The panel's history. A cursor only ever reads orchestrator agents; one deleted since is left out.
+  router.register('orchestrator.thread', ({ before, limit }) => {
+    service();
+    const ids = s.store.agents.idsOfKind('orchestrator');
+    const from: ThreadPosition[] = before === undefined ? ids.map((agentId) => ({ agentId })) : decodeCursor(before).filter((p) => ids.includes(p.agentId));
+    const { events, next } = s.store.events.thread(from, limit);
+    return { events, ...(next.length ? { next: encodeCursor(next) } : {}) };
+  });
   // Its plans (the panel's stepper): orchestrator-plans.ts.
   registerOrchestratorPlanHandlers(router, s);
   // Esc twice or its Stop button: stop speaking at once and end the running turn (voice out, ADR 0061).

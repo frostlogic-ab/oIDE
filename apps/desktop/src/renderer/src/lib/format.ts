@@ -35,6 +35,15 @@ export function formatResetTime(ts: number, now = Date.now()): string {
   return soon ? time : `${d.toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' })}, ${time}`;
 }
 
+/** "Today", "Yesterday", "Monday, 21 December" (with the year when it is another one): a day in a long thread. */
+export function formatDay(ts: number, now = Date.now()): string {
+  const d = new Date(ts);
+  const today = new Date(now);
+  if (d.toDateString() === today.toDateString()) return 'Today';
+  if (d.toDateString() === new Date(today.getFullYear(), today.getMonth(), today.getDate() - 1).toDateString()) return 'Yesterday';
+  return d.toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long', ...(d.getFullYear() === today.getFullYear() ? {} : { year: 'numeric' }) });
+}
+
 /** "in 45 min", "in 2 h 10 min", "in 3 d 4 h": how long until a plan window resets. */
 export function formatResetIn(ts: number, now = Date.now()): string {
   const m = Math.max(0, Math.ceil((ts - now) / 60_000));
