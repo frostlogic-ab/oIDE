@@ -1,0 +1,35 @@
+{
+  "artboards": [
+    {
+      "file": "Full.dc.html",
+      "x": 0,
+      "y": 0,
+      "w": 1440,
+      "h": 20297,
+      "title": "Home: the whole page",
+      "expand": "fill",
+      "is_interactive": true
+    }
+  ],
+  "annotations": [
+    {
+      "id": "heading",
+      "x": 0,
+      "y": -300,
+      "w": 240,
+      "maxW": 1910,
+      "text": "oIDE website",
+      "kind": "title1"
+    },
+    {
+      "id": "split",
+      "x": 1520,
+      "y": 0,
+      "w": 340,
+      "text": "One page, one artboard: Full.dc.html holds the whole home page. It is about 20,000 px tall. The page used to be cut into four parts because an artboard could be 8000 px tall at most, so a canvas with that limit may clip it. Opening the file itself shows all of it.\n\nThe page follows the Developer Cowork loop: Plan, Direct, Review. The board in Plan is a drawing, not a screenshot.\n\nThere is no separate phone artboard. Narrow the window to see the page on a phone.\n\nTweaks: Theme (Dark or Light) and which system the Download button names."
+    }
+  ],
+  "launch": {
+    "view": "canvas"
+  }
+}

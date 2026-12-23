@@ -91,7 +91,6 @@
 .hero h1{margin-top:28px}
 .hero h1 span{white-space:nowrap}
 .hero h1 .punch{display:block;color:var(--accent)}
-.hero-row{display:flex;flex-wrap:wrap;align-items:flex-end;justify-content:space-between;gap:32px 56px;margin-top:38px}
 .lede{flex:1 1 440px;max-width:39em;font-size:clamp(16.5px,1.45vw,19px);line-height:1.55;color:var(--fg-2)}
 .lede b{color:var(--fg);font-weight:600}
 .cta{display:flex;flex-direction:column;gap:13px}

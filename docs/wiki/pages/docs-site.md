@@ -5,8 +5,10 @@ extension author guide, the security model and the FAQ. VitePress 2 in `docs/sit
 deployed by `.github/workflows/docs.yml` ([packaging](packaging.md)). Commands: `pnpm docs:dev`,
 `pnpm docs:build`, `pnpm docs:preview`.
 Source design: the "oIDE Website" artifact (`.oide/artifacts/oide-website/`), since version 27 a
-single page, `Full.dc.html` (since version 33 with a second stylesheet, `hero.css`, for the hero film).
-Version 36 is copied to [raw/design/website-2026-12-08/](../raw/design/website-2026-12-08/), version 29 to
+single page, `Full.dc.html` (since version 33 with a second stylesheet, `hero.css`, for the film; since version 42 with a third,
+`voice.css`, for the voice hero). The page follows version 42, except the header and footer links, which are still from version 36.
+Version 42 is copied to [raw/design/website-2026-12-23/](../raw/design/website-2026-12-23/), version 36 to
+[raw/design/website-2026-12-08/](../raw/design/website-2026-12-08/), version 29 to
 [raw/design/website-2026-12-02/](../raw/design/website-2026-12-02/), version 28 to
 [raw/design/website-2026-12-01/](../raw/design/website-2026-12-01/). The copy before that, split into parts (Main, Direct, Features and More top to bottom; Phone is Main at
 390 px), is in [raw/design/website-2026-11-27/](../raw/design/website-2026-11-27/). The first version
@@ -24,9 +26,10 @@ carry the name. Keep new copy in that frame.
 | `docs/site/index.md` | Only frontmatter: `layout: landing`, title and description. The copy lives in `Landing.vue`. |
 | `.vitepress/theme/index.ts` | Extends the default theme, swaps in `Layout.vue`, imports the self-hosted fonts and `custom.css`. |
 | `.vitepress/theme/Layout.vue` | `layout: landing` gets `Landing.vue`; every other page gets `DefaultTheme.Layout`, with the brand lockup in its `nav-bar-title-after` slot (`siteTitle: false` in `config.ts`). |
-| `.vitepress/theme/Landing.vue` | The home page from the design: nav, hero (the label, headline, lede, download split button and Product Hunt badge, then the 10-second film stage and its four chapters and clock), Plan (artifacts), Direct (the wall, focus view), Review (source control, with no intro of its own), Autopilot (the line, the board on Autopilot, the gate, three facts), Extend (marketplace, custom tools), Teams, How it works, Compare, Download (with the Docker card), Open source, FAQ, close, footer. |
+| `.vitepress/theme/Landing.vue` | The home page from the design: nav, hero (`#voice`: the label, headline, lede, download split button and Product Hunt badge beside the voice circle and its captions, then three facts), tour (`#tour`: the 10-second film stage with its four chapters and clock), Plan (artifacts), Direct (the wall, focus view), Review (source control, with no intro of its own), Autopilot (the line, the board on Autopilot, the gate, three facts), Extend (marketplace, custom tools), Teams, How it works, Compare, Download (with the Docker card), Open source, FAQ, close, footer. |
 | `.vitepress/theme/site.css` | The design's `site.css`, loaded as `<style scoped>` by `Landing.vue` so its generic class names (`.link`, `.btn`, `.wrap`) cannot reach VitePress's own components. |
-| `.vitepress/theme/hero.css` | The design's `hero.css`: the hero film (stage, scenes, keyframes `k1`…) and its chapters. Every selector is prefixed with `.hx` and the file is loaded as a second `<style scoped>`, so its generic names (`.spin`, `.st`, `.cp`, `.msg`, `.toast`) reach neither the rest of the home page (`.mock-rows .st`) nor the docs. |
+| `.vitepress/theme/hero.css` | The design's `hero.css`: the tour film (stage, scenes, keyframes `k1`…) and its chapters. Every selector is prefixed with `.hx` and the file is loaded as a second `<style scoped>`, so its generic names (`.spin`, `.st`, `.cp`, `.msg`, `.toast`) reach neither the rest of the home page (`.mock-rows .st`) nor the docs. |
+| `.vitepress/theme/voice.css` | The design's `voice.css`: the voice hero (dark tokens, grid, circle, captions, keyframes), plus the site's Pause button. Loaded as a third `<style scoped>`. |
 | `.vitepress/theme/custom.css` | Global: VitePress variables restyled to the design's tokens for doc pages, Archivo headings, the home page's light tokens and the `on-dark` / `on-light` switch. |
 | `docs/site/public/shots/` | The design's screenshots (wall, tiles, spawn, focus, source control, review, marketplace, add custom, artifacts, models, status bar). |
 
@@ -74,12 +77,24 @@ carry the name. Keep new copy in that frame.
   OpenAI in the legal line); presets stay Claude Code only. Two compare rows (three CLIs side by
   side; a board that starts agents and verifies their work) and two Autopilot FAQ entries were added.
   Since artifact version 36 the Autopilot and Download section labels
-  read just "Autopilot" and "Download" (no "1.0"); the hero label is handled with the film hero. Extend is now plain and Teams
+  read just "Autopilot" and "Download" (no "1.0"). Extend is now plain and Teams
   `alt`. The Teams compare row keeps the site's "each teammate's Claude plan" wording.
-- **The film hero** (artifact versions 33 to 36). The hero is `<section class="hero hx">`: the label
-  "Developer Cowork · open source" (no "1.0" since v36), the headline "Plan it with an agent. Watch
-  the board ship it.", the lede, and the same download split button, Star on GitHub, "Free, MIT
-  licensed" line and self-hosted Product Hunt badge as before (same `track` events and places).
+- **The voice hero** (artifact version 42). The first section is `<section class="hero voice" id="voice">`:
+  the headline "Orchestrate with voice" and the download call to action (same `track` events and
+  places as before) beside `.voice-fig`, the app's [orchestrator](orchestrator.md) circle drawn large. One 16-second loop
+  goes through its four looks (Ready, Listening, Thinking, Speaking), and the caption under the circle changes with
+  it. Three facts follow (hold a key, say "cancel", speech stays on the computer by default); keep them true to
+  the app. The hero is a dark stage in both themes: `.site .voice` sets its own dark tokens, and
+  `voice.css` overrides the `on-dark` / `on-light` switch of `custom.css` so light mode shows the dark
+  Product Hunt badge too. The circle and captions pause together (`.voice-fig.is-paused`) while they are out of view,
+  in a hidden tab, or after the Pause/Play `<button>` (`.voice-pp`, not in the design; WCAG 2.2.2). The button sits
+  beside `.voice-fig`, not in it, because assistive technology ignores controls inside `role="img"`. Under
+  `prefers-reduced-motion: reduce` the circle rests on the Ready look and the button is hidden.
+  The hero's download menu opens rightwards at every width: with no system detected the button is narrower than
+  the menu, so check menu changes with an Android user agent too.
+- **The tour film** (artifact versions 33 to 36; the hero until version 42 moved it down). The film is in
+  `<section class="sec alt hx" id="tour">`, right below the hero: the label "From design to merge", the
+  heading "Plan it with an agent. Watch the board ship it." and a paragraph.
   Below it the `.hx-stage.v-film` stage plays a 10-second loop in a 1120:630 app window: a design
   agent drafts the Invite teammates wireframe (scene A), the design becomes six stories on a board,
   and Autopilot takes each card through its agent, the checks, a reviewer agent, a PR and a merge
@@ -88,8 +103,8 @@ carry the name. Keep new copy in that frame.
   inline stroke icon) under the clock's "10-second tour" caption does the same for keyboard and touch
   (WCAG 2.2.2); it is not in the design, which only had "hover to pause". The film also pauses
   (`.hx-stage.is-paused`) while an `IntersectionObserver` sees the stage out of view or
-  `document.hidden` is true, and resumes on its own unless the visitor pressed Pause. The pause rule
-  is `!important` because the keyframe rules' `animation` shorthands reset the play state, which had
+  `document.hidden` is true, and resumes on its own unless the visitor pressed Pause
+  (`usePausable` in `Landing.vue`, shared with the voice circle). The pause rule is `!important` because the keyframe rules' `animation` shorthands reset the play state, which had
   left hover pausing only the clock and a few spinners. Hover pauses only under `(hover: hover)`:
   a tap leaves `:hover` stuck on touch screens, which kept the film paused after Play. Everything inside the stage is sized in
   `--u` = 1/1120 of the stage width (`cqw`, `container-type: inline-size`), so it scales down to
@@ -151,7 +166,8 @@ carry the name. Keep new copy in that frame.
   | `section` | `place` (nav, footer), `section` (plan, direct, autopilot, extend, team, how, compare, download) | in-page anchors |
   | `copy-command` | `place` (team, card, download), `command` (docker, checksum), `os` | Copy buttons |
   | `theme-toggle` | `to` (dark, light) | the theme switch |
-  | `hero-film` | `action` (pause, play) | the hero film's Pause/Play button (not hover, scrolling or a hidden tab) |
+  | `hero-film` | `action` (pause, play) | the tour film's Pause/Play button (not hover, scrolling or a hidden tab); the name is from when the film was the hero |
+  | `hero-voice` | `action` (pause, play) | the voice circle's Pause/Play button (not scrolling or a hidden tab) |
 
   In Umami: Events shows the counts; open an event to break it down by a property (for example
   `download` by `os`, or by `place` to see which button converts). Docs pages (the default VitePress

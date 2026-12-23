@@ -1,6 +1,8 @@
 <script setup lang="ts">
-// The oIDE home page, built from the "oIDE Website" design artifact (Full.dc.html, version 36; the hero film is in ./hero.css). Used by index.md through `layout: landing` (see ./index.ts). Every other page keeps the
-// default VitePress theme, restyled in ./custom.css.
+// The oIDE home page, built from the "oIDE Website" design artifact (Full.dc.html, version 42; the
+// header and footer links are still from version 36). The hero is in ./voice.css, the tour film in ./hero.css.
+// Used by index.md through `layout: landing` (see ./index.ts). Every other page keeps the default VitePress
+// theme, restyled in ./custom.css.
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import { useData, withBase } from 'vitepress';
 
@@ -61,7 +63,7 @@ const dlHref = computed(() => (os.value ? installer.value[os.value] : '#download
 // does nothing.
 type SiteEvent =
   | 'download' | 'download-menu' | 'download-platform' | 'product-hunt' | 'discord' | 'github'
-  | 'docs' | 'section' | 'copy-command' | 'theme-toggle' | 'hero-film';
+  | 'docs' | 'section' | 'copy-command' | 'theme-toggle' | 'hero-film' | 'hero-voice';
 type Place =
   | 'nav' | 'hero' | 'close' | 'card' | 'card-alt' | 'team' | 'download' | 'community'
   | 'compare' | 'faq' | 'footer';
@@ -127,38 +129,42 @@ onBeforeUnmount(() => {
   document.removeEventListener('keydown', onKey);
 });
 
-// The hero film. Hovering the stage pauses it (hero.css); the Pause/Play button does the same for
-// keyboard and touch (WCAG 2.2.2). The film also rests while the stage is scrolled out of view or
-// the tab is hidden, so its ~110 keyframe animations cost nothing there; it resumes on its own
-// unless the visitor pressed Pause.
-const stage = ref<HTMLElement | null>(null);
-const paused = ref(false);
-const offscreen = ref(false);
+// The two animations: the hero's voice circle (voice.css) and the tour film (hero.css). Each has a
+// Pause/Play button for keyboard and touch (WCAG 2.2.2), and also rests while it is scrolled out of
+// view or the tab is hidden, so its keyframe animations cost nothing there. It resumes on its own
+// unless the visitor pressed Pause. Hovering the film pauses it too (hero.css).
 const tabHidden = ref(false);
-const filmStopped = computed(() => paused.value || offscreen.value || tabHidden.value);
-function toggleFilm() {
-  paused.value = !paused.value;
-  track('hero-film', { action: paused.value ? 'pause' : 'play' });
-}
-let stageObserver: IntersectionObserver | null = null;
 function onVisibility() {
   tabHidden.value = document.hidden;
 }
 onMounted(() => {
   onVisibility();
   document.addEventListener('visibilitychange', onVisibility);
-  if (stage.value && 'IntersectionObserver' in window) {
-    stageObserver = new IntersectionObserver(([entry]) => {
-      offscreen.value = !entry.isIntersecting;
-    });
-    stageObserver.observe(stage.value);
+});
+onBeforeUnmount(() => document.removeEventListener('visibilitychange', onVisibility));
+
+function usePausable(event: 'hero-film' | 'hero-voice') {
+  const el = ref<HTMLElement | null>(null);
+  const paused = ref(false);
+  const offscreen = ref(false);
+  const stopped = computed(() => paused.value || offscreen.value || tabHidden.value);
+  function toggle() {
+    paused.value = !paused.value;
+    track(event, { action: paused.value ? 'pause' : 'play' });
   }
-});
-onBeforeUnmount(() => {
-  document.removeEventListener('visibilitychange', onVisibility);
-  stageObserver?.disconnect();
-  stageObserver = null;
-});
+  let observer: IntersectionObserver | null = null;
+  onMounted(() => {
+    if (!el.value || !('IntersectionObserver' in window)) return;
+    observer = new IntersectionObserver((entries) => {
+      offscreen.value = !entries[entries.length - 1].isIntersecting;
+    });
+    observer.observe(el.value);
+  });
+  onBeforeUnmount(() => observer?.disconnect());
+  return { el, paused, stopped, toggle };
+}
+const { el: voiceFig, paused: voicePaused, stopped: voiceStopped, toggle: toggleVoice } = usePausable('hero-voice');
+const { el: stage, paused, stopped: filmStopped, toggle: toggleFilm } = usePausable('hero-film');
 
 const platforms = [
   { os: 'mac' as Os, label: 'macOS', note: 'Apple silicon · Intel' },
@@ -404,13 +410,13 @@ const img = (name: string) => withBase(`/shots/${name}`);
     </header>
 
     <main id="top">
-      <!-- HERO: the whole flow, played in the app window (hero.css). The stage is a dark app window in both themes. -->
-      <section class="hero hx">
-        <div class="wrap">
-          <span class="label go"><i></i>Developer Cowork · open source</span>
-          <h1><span>Plan it with an agent.</span> <span class="punch">Watch the board ship it.</span></h1>
-          <div class="hero-row">
-            <p class="lede">Shape a design with an agent you can steer. Agents break it into stories with a spec and acceptance criteria for each, then Autopilot codes, checks, reviews and merges them card by card, <b>on the Claude Code, Codex or Antigravity plan you already have</b>.</p>
+      <!-- HERO: the orchestrator, as the app draws it (voice.css). A dark stage in both themes. -->
+      <section class="hero voice" id="voice">
+        <div class="wrap voice-grid">
+          <div class="voice-copy">
+            <span class="label go"><i></i>Developer Cowork · open source</span>
+            <h1><span>Orchestrate</span> <span class="punch">with voice</span></h1>
+            <p class="lede">oIDE is one workspace for you and your coding agents. Say what you want built: the orchestrator hands the work to the right agents, opens the right screen and tells you when something needs you, <b>on the Claude Code, Codex or Antigravity plan you already have</b>.</p>
             <div class="cta">
               <div class="cta-btns">
                 <div class="dl">
@@ -434,8 +440,43 @@ const img = (name: string) => withBase(`/shots/${name}`);
               </div>
             </div>
           </div>
+          <div class="voice-side">
+            <div ref="voiceFig" class="voice-fig" :class="{ 'is-paused': voiceStopped }" role="img" aria-label="The orchestrator: a circle of three thin rings of blue light turning in 3D. It opens into one circle while it listens to you, spins faster while it thinks, and ripples outward while it speaks.">
+              <div class="orb">
+                <span class="orb-glow"></span>
+                <span class="orb-look is-ready"><span class="orb-in"><span class="orb-ring"><i></i></span><span class="orb-ring"><i></i></span><span class="orb-ring"><i></i></span></span></span>
+                <span class="orb-look is-listen"><span class="orb-in"><span class="orb-ring"><i></i></span><span class="orb-ring"><i></i></span><span class="orb-ring"><i></i></span></span></span>
+                <span class="orb-look is-think"><span class="orb-in"><span class="orb-ring"><i></i></span><span class="orb-ring"><i></i></span><span class="orb-ring"><i></i></span></span></span>
+                <span class="orb-look is-speak"><span class="orb-in"><span class="orb-ring"><i></i></span><span class="orb-ring"><i></i></span><span class="orb-ring"><i></i></span></span></span>
+              </div>
+              <div class="voice-say">
+                <span class="is-ready"><b>Ready</b>Hold Ctrl+Space and talk.</span>
+                <span class="is-listen"><b>Listening</b>“Plan team invites, then show me the cards.”</span>
+                <span class="is-think"><b>Thinking</b>Handing the design to its agent</span>
+                <span class="is-speak"><b>Speaking</b>“Six cards are ready. Should I approve them?”</span>
+              </div>
+            </div>
+            <button type="button" class="voice-pp" :aria-label="voicePaused ? 'Play the circle animation' : 'Pause the circle animation'" @click="toggleVoice"><svg v-if="voicePaused" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 5.5v13l11-6.5z"></path></svg><svg v-else viewBox="0 0 24 24" aria-hidden="true"><path d="M8.5 5.5v13M15.5 5.5v13"></path></svg>{{ voicePaused ? 'Play' : 'Pause' }}</button>
+          </div>
         </div>
+        <div class="wrap">
+          <ul class="facts">
+            <li><b>Hold a key and talk</b><span>Press Ctrl+Space in the desktop app, or turn on “Hey oIDE” and skip the key.</span></li>
+            <li><b>Say “cancel” to stop it</b><span>Merges, approvals and deletes count down before they run.</span></li>
+            <li><b>Your voice stays with you</b><span>Speech runs on your computer by default. In that mode, no audio is stored or sent.</span></li>
+          </ul>
+        </div>
+      </section>
 
+      <!-- TOUR: the whole flow, played in the app window (hero.css). The stage is a dark app window in both themes. -->
+      <section class="sec alt hx" id="tour">
+        <div class="wrap">
+          <div class="sec-head">
+            <span class="label"><i></i>From design to merge</span>
+            <h2><span class="s">Plan it with an agent.</span> <span class="s">Watch the board ship it.</span></h2>
+            <p>Shape a design with an agent you can steer. Agents break it into stories with a spec and acceptance criteria for each, then Autopilot codes, checks, reviews and merges them card by card.</p>
+          </div>
+        </div>
         <div ref="stage" class="hx-stage v-film" :class="{ 'is-paused': filmStopped }">
           <div class="stg" role="img" aria-label="A ten-second animation of oIDE. You ask a design agent for a team invites screen, it draws the wireframe, and you pin a comment that changes the role field to a select. The design moves to a board, where agents split it into six stories, each with a spec and four acceptance criteria. You approve them and switch on Autopilot. Each card gets its own agent, passes the checks and a reviewer agent, opens a pull request and is merged, until the board reads: Board complete, 6 of 6 stories shipped.">
             <div class="win"><div class="scn">
@@ -951,3 +992,4 @@ const img = (name: string) => withBase(`/shots/${name}`);
 
 <style scoped src="./site.css"></style>
 <style scoped src="./hero.css"></style>
+<style scoped src="./voice.css"></style>
