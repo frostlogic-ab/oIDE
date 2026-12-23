@@ -35,7 +35,10 @@ Code: `apps/desktop/src/renderer/src/screens/Artifacts/`.
   (IntersectionObserver) and falls back to the design's stylised kind blocks for version-0 cards, a
   running or failed retrieval, a broken import, while the first snapshot is being taken, or when
   main has none (the snapshot failed or timed out, dev:web). Then the title,
-  "Kind · project" and a third line. Normally the use line: "Being written by an agent" (green),
+  "<type badge> · project" and a third line. The **type badge** (`ArtifactKindBadge.tsx`, keyed by `kindTabOf`) is the
+  kit's `Badge` with an icon and a label, the same size for all five: Design (`frame`, pink), Doc (`file`, neutral),
+  Research (`research`, accent), Whiteboard (`whiteboard`, violet), Board (`board`, brown); none is a status colour
+  ([design-system](design-system.md#colour)). It is on the second line, so the title keeps its width. Normally the use line: "Being written by an agent" (green),
   "Written by an agent · 1h ago", "Read by 2 agents", "Not used by agents". While a retrieval runs:
   a running-green dot that pulses (`motion-safe:animate-pulse`, still under prefers-reduced-motion)
   and "Retrieving with an agent"; after a failed one: a red alert icon and "Retrieval failed" (no
@@ -1313,8 +1316,8 @@ own (`Research/ResearchRecord.tsx`; `isResearch(meta)`, `kindTabOf`, `kindLabelO
 
 - **Grid**: the kind filter's **Research** tab lists the records only; **Docs** leaves them out; **All** shows
   both. Search and the project scope work as before (a search for "research" finds the records too). Each record's
-  card has a **Research** badge in place of the kind on its second line, so the title keeps its width
-  (`ResearchBadge`: the `research` stroke icon, accent text on the card, 7:1).
+  card has the **Research** type badge on its second line, where a plain doc's reads "Doc" (`ArtifactKindBadge`: the
+  `research` stroke icon, accent text on the card, 7:1).
 - **Details pane**: the kind reads "Research record". A **Question** section shows what was asked, cut at 300
   characters (the whole in its `title`), and, when the artifact in `research.from` is still in the library,
   "Started from <title>" as a link that opens it (in its own folder).
@@ -1340,7 +1343,7 @@ own (`Research/ResearchRecord.tsx`; `isResearch(meta)`, `kindTabOf`, `kindLabelO
 Tests: `model.test.ts` › "research records" (the filter, counts, labels, the cut question), `Artifacts.test.tsx` ›
 "Research records" (the badge and filter; the question and Started from, and none when that artifact is gone; the
 meta line, the strip's two states and Answer with the Agent panel hidden and open, the first row's height;
-the badge and strip contrast from the tokens), `AgentPanel.test.tsx` › "A research record" (the research empty state
+every type's badge: icon, label, colour, one shape; the badge and strip contrast from `tokens.css`), `AgentPanel.test.tsx` › "A research record" (the research empty state
 and placeholder, no Agent CLI, Antigravity, Codex or Bypass on a record; the usual ones on a plain doc) and "Answer on
 a research record's strip goes to the question" (each focus target, each thing it leaves, a second click, once only,
 the transcript's scroll).
@@ -1485,7 +1488,7 @@ manages them from right-click menus (below).
     several, [Selecting several](#selecting-several)); a double-click or Enter opens it. Then the artifacts placed directly in the
     current folder (`artifactsIn`; one placed in a folder that is gone is at the root).
   - **Search** looks through every folder: no tiles, every match, and each card's second line ends with its folder
-    path (`Design · oide · Clients › Acme`, `folderLabel`). Kind and project filters apply inside the current folder.
+    path (the Design badge, then `· oide · Clients › Acme`, `folderLabel`). Kind and project filters apply inside the current folder.
   - **New folder** creates "New folder" in the current folder (main numbers a taken name: "New folder 2", …), clears
     the search and puts the tile in inline rename (`Folder name` field, focused and selected): Enter saves
     (`artifacts.folderRename`), Esc cancels (the folder keeps the name it was made with), leaving the field saves a

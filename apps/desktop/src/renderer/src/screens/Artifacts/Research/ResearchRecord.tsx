@@ -1,9 +1,7 @@
 /**
  * A research record's own marks in the Artifacts screen (screen-artifacts.md › Research records, ADR 0056): a record is
- * stored as a doc, so these set it apart from the docs.
+ * stored as a doc, so these set it apart from the docs (its grid card's badge is `ArtifactKindBadge`'s).
  *
- * - `ResearchBadge`: the grid card's "Research" badge, in place of the kind on its second line so the title keeps its
- *   width (an inline stroke icon, accent text on the card: over 4.5:1).
  * - `ResearchQuestion`: the details pane's question (cut at 300 characters, the whole in its `title`) and, when the
  *   artifact the research was started on still exists, "Started from <title>" as a link that opens it.
  * - `ResearchStrip`: the open view's strip under the header, from the record's live conversations: "Researching…"
@@ -11,20 +9,12 @@
  *   Answer goes to the question (`goToQuestion`): the Agent panel shows that conversation, focus where the answer goes.
  *   It sits under the header's first row, so it never changes that row's height.
  */
-import { Badge, Button } from '@oide/ui';
+import { Button } from '@oide/ui';
 import type { ResearchInfo } from '@oide/protocol';
 import { useArtifactFeedback } from '../feedbackStore';
 import { researchQuestionShown, researchStripState } from '../model';
 import { ArtifactHeaderStrip } from '../ArtifactHeader';
 import { useArtifactAgent } from '../AgentPanel';
-
-export function ResearchBadge() {
-  return (
-    <Badge tone="accent" icon="research" className="shrink-0 align-middle">
-      Research
-    </Badge>
-  );
-}
 
 export function ResearchQuestion({ research, from, onOpenFrom }: { research: ResearchInfo; from?: { id: string; title: string } | undefined; onOpenFrom: (id: string) => void }) {
   return (
