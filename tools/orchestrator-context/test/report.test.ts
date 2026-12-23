@@ -53,6 +53,7 @@ describe('tools/orchestrator-context/report.mjs', () => {
     add('new', 'orchestrator', 2_000, EVENTS);
     // Newer, but not an orchestrator.
     add('builder', undefined, 3_000, [{ type: 'user-text', text: 'Walrus' }, usage('m1', 0, 9_999), end]);
+    sql.prepare("INSERT INTO event_summaries (agent_id, from_seq, to_seq, from_ts, to_ts, count, data) VALUES ('old', 0, 0, 1, 1, 1, '{}')").run();
     sql.close();
   });
 
@@ -77,6 +78,11 @@ describe('tools/orchestrator-context/report.mjs', () => {
     expect(report).toMatchObject({ context: { start: 42_300, end: 44_700, peak: 44_700 }, turns: { person: 1, notice: 1, other: 0 }, quietNoticeTurns: 1, unreadableEvents: 0, olderEventsRemoved: false });
     expect(report.growth).toMatchObject({ estimate: true, total: 2_400, notices: { count: 1 } });
     for (const s of SECRETS) expect(r.stdout, s).not.toContain(s);
+  });
+
+  it('says what the retention removed, only for an agent it removed events of', () => {
+    expect(run('--db', db, '--agent', 'old').stdout).toContain('The 30-day retention removed old events (of an orchestrator only bookkeeping, such as usage)');
+    expect(run('--db', db).stdout).not.toContain('retention');
   });
 
   it('--agent picks another one; without a database, an agent or --db it says why and fails', () => {

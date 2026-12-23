@@ -109,7 +109,7 @@ describe('orchestrator handlers', () => {
         if (!r.ok) throw new Error(r.error.code);
         return r.value as OrchestratorThreadPage;
       };
-      return { say, page, web };
+      return { store, say, page, web };
     }
     const texts = (p: OrchestratorThreadPage) => p.events.map((e) => (e.type === 'assistant-text' ? e.text : e.type));
     const NEWEST_FIRST = ['o2@80', 'o2@70', 'o2@60', 'o1@60', 'o2@50', 'o1@40', 'o1@28', 'o1@30', 'o1@20', 'o1@10'];
@@ -136,6 +136,22 @@ describe('orchestrator handlers', () => {
       say('o2', 100);
       say('o1', 101);
       expect(texts(await page(100, first.next))).toEqual(NEWEST_FIRST.slice(2));
+    });
+
+    it('still pages back to the first message once the start-up retention has run', async () => {
+      const { store, page } = threads();
+      // Every event is from 1970: far older than 30 days.
+      store.events.appendDraft('o2', { type: 'stderr', text: 'warning' }, undefined, 85);
+      store.events.compactOlderThan(30);
+      expect(store.events.list('other')).toEqual([]);
+      const seen: string[] = [];
+      let before: string | undefined;
+      do {
+        const p = await page(3, before);
+        seen.push(...texts(p));
+        before = p.next;
+      } while (before !== undefined);
+      expect(seen).toEqual(NEWEST_FIRST);
     });
 
     it('reads orchestrator agents only, whatever the cursor names, and refuses one that is not a cursor', async () => {
