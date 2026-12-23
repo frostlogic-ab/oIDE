@@ -34,6 +34,7 @@ import { settingsAnchorId } from '../../stores/router';
 import { toast } from '../../stores/ui';
 import { chooseMicrophone, microphoneName, realMicrophones, type ListedMicrophone } from '../../lib/voice/chooseMicrophone';
 import { listMicrophones } from '../../lib/voice/microphone';
+import { useShortcutStatus } from '../../lib/voice/shortcutStatus';
 import { useVoiceSetup } from '../../lib/voice/voiceSetup';
 import { VoiceSetupHost } from '../../components/orchestrator/VoiceSetupLine';
 import { VoicePicker } from '../Artifacts/VoicePicker';
@@ -511,8 +512,25 @@ function RealtimeNameRow({ title, field, value, desc }: { title: string; field: 
 function PushToTalkRow({ value }: { value: string }) {
   const mac = keymap.mac;
   const [recording, setRecording] = useState<{ combo?: string } | null>(null);
+  const status = useShortcutStatus((s) => s.status);
+  // A result for the shortcut before this one says nothing about it.
+  const state = status?.combo === value ? status.state : undefined;
+  const onlyInside = state === 'taken' || state === 'unusable';
   return (
-    <Row title="Push to talk" desc="In oIDE, hold it to talk and let go to send, or tap it to start and again to stop. From another app, each press starts or stops listening.">
+    <Row
+      title="Push to talk"
+      desc={
+        <>
+          In oIDE, hold it to talk and let go to send, or tap it to start and again to stop.{!onlyInside && ' From another app, each press starts or stops listening.'}
+          <span role="status" className={cn('block text-warn', onlyInside && 'mt-1')}>
+            {state === 'taken' &&
+              `${comboLabel(value, mac)} is used by another app, so push to talk works only inside oIDE. Choose another shortcut, or free it in that app: oIDE tries again each time you leave oIDE.`}
+            {state === 'unusable' &&
+              `${comboLabel(value, mac)} can’t be used from other apps, so push to talk works only inside oIDE. To talk from other apps, choose ${mac ? '⌘, Ctrl or ⌥' : 'Ctrl or Alt'} with a letter, a digit, Space or a function key.`}
+          </span>
+        </>
+      }
+    >
       {({ titleId }) =>
         recording ? (
           <ComboRecorder

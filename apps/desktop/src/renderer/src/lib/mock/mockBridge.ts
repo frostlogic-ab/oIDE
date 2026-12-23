@@ -37,7 +37,7 @@ import { libraryHandlers, mockTriage, seedLibrarySettings } from './library';
 import { createScmHandlers } from './scm';
 import { mockSubscriptionUsage, mockUsageStats } from './usage';
 import { seedAgents, seedArchived, seedArtifactConversations, seedLiveArtifactConversations, seedProjects, seedVideoEvents, seedVideoSessions, wallHandlers, wallMockMode } from './wall';
-import { MOCK_ORCHESTRATOR_ID, orchestratorMockPlans, orchestratorMockState, orchestratorMockStatus, seedOrchestrator } from './orchestrator';
+import { MOCK_ORCHESTRATOR_ID, orchestratorMockPlans, orchestratorMockState, orchestratorMockStatus, seedOrchestrator, shortcutMockStatus } from './orchestrator';
 import { voiceSetupMock } from './voiceSetup';
 
 type Listener = (payload: unknown) => void;
@@ -323,6 +323,11 @@ export function createMockBridge(opts: MockBridgeOptions = {}): OideBridge & { e
     'voiceSetup.start': () => voiceSetup.start(settings.orchestrator.sttModel),
     'voiceSetup.cancel': () => voiceSetup.status(settings.orchestrator.sttModel),
     'voiceSetup.dismiss': ({ what }) => voiceSetup.dismiss(settings.orchestrator.sttModel, what),
+    'voice.status': () => ({
+      available: true,
+      model: voiceSetup.status(settings.orchestrator.sttModel).stt,
+      ...shortcutMockStatus(typeof location !== 'undefined' ? location.search : '', settings.orchestrator.pushToTalk),
+    }),
     'voice.downloadModel': () => ({ available: true, model: voiceSetup.download(settings.orchestrator.sttModel, 'stt').stt }),
     'voice.removeModel': () => ({ available: true, model: voiceSetup.remove(settings.orchestrator.sttModel, 'stt').stt }),
     'voiceOut.downloadModel': () => ({ available: true, speaking: false, model: voiceSetup.download(settings.orchestrator.sttModel, 'tts').tts }),
