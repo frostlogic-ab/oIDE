@@ -87,7 +87,7 @@ describe('VoicePill', () => {
 describe('VoicePillHost', () => {
   /** The pill as App mounts it, on a bridge that answers what `voice.*` needs. */
   async function host(orchestrator: Partial<OrchestratorSettings>) {
-    installFallbackBridge();
+    installFallbackBridge({ oide: undefined });
     useSettings.setState({ settings: { orchestrator: { ...DEFAULT_ORCHESTRATOR_SETTINGS, ...orchestrator } } as never });
     render(<VoicePillHost />);
     await act(() => vi.advanceTimersByTimeAsync(0));
