@@ -250,6 +250,126 @@ Tests: `orchestrator-live-state.test.ts` (each change, off and on again, the cut
 `orchestrator.test.ts` (before the person's words, once; nothing sent for a change alone; a failed send),
 `components/orchestrator/transcript.test.ts` (hidden in the panel).
 
+## What fills its context (`tools/orchestrator-context/report.mjs`)
+
+The orchestrator is one conversation resumed for days, and each model call reads all of it again. A dev script reports
+what is in it, so a change that should make it smaller can show a before and an after:
+
+```
+node tools/orchestrator-context/report.mjs --db "<userData>/oide.db" [--agent <id>] [--json]
+```
+
+- `<userData>` is `%APPDATA%\oIDE` on Windows, `~/Library/Application Support/oIDE` on macOS and `~/.config/oIDE` on
+  Linux. Without `--agent` it takes the newest orchestrator. The database is opened **read-only**, so oIDE may be running.
+- The output holds numbers, tool names and names of oIDE's own commands only: never message text, a title or a tool's
+  input. A command oIDE does not have is `unknown`.
+- The counting is `contextReport(events)` in `packages/agent-core/src/context-report.ts`, a pure function over the stored
+  `AgentEvent`s of the lead thread. A model call's usage counts once per `messageId`; the context is what the call
+  read (input, cache read and cache written).
+- **Growth per source is an estimate.** The tokens added between two calls are measured, then shared over what came in
+  between by text length. Thinking is stored without its text, so its tokens land on whatever came in beside it, and an
+  image in a tool's answer weighs less than it costs.
+- **Who started a turn:** the messages no call had read yet. Any words from the person make it theirs, else a notice makes
+  it a notice turn; `other` is oIDE's hello or the CLI's own turn (a background task's report).
+- **A full cache rewrite** is a call that read less than half of the context before it from the cache and wrote more than
+  half of its own: the cache had gone cold. The first call and the one after a compaction do not count.
+- Events older than 30 days are removed ([storage](storage.md)); the script says so when the start is not the first call.
+
+**Baseline** (the script's output on a real session, Claude Code 2.1.354, before any change to make it smaller):
+
+From 2026-12-21T22:56:19.250Z to 2026-12-23T12:40:25.181Z
+
+| Measure | Value |
+| --- | --- |
+| Context at the start | 42,345 |
+| Context at the end | 284,624 |
+| Context at its peak | 284,624 |
+| Model calls | 446 |
+| Tokens read from the cache | 76,148,530 |
+| Tokens written to the cache | 594,293 |
+| Input tokens outside the cache | 892 |
+| Output tokens | 43,836 |
+| Messages in (person / notice / other) | 342 (79 / 262 / 1) |
+| Turns started (person / notice / other) | 339 (78 / 258 / 3) |
+| Notice turns that ended in the quiet reply | 172 (67%) |
+| Compactions | 0 |
+| Full cache rewrites | 3 (310,207 tokens) |
+
+Growth per source: 242,279 tokens. Growth per source is an estimate: the tokens added between two calls are measured, then shared over what came in between by text length.
+
+| Source | Count | Tokens (estimate) | Share |
+| --- | --- | --- | --- |
+| The person's words | 79 | 4,024 | 2% |
+| Notices | 262 | 98,697 | 41% |
+| Replies | 348 | 15,072 | 6% |
+| Thinking | 167 | 0 | 0% |
+| oIDE's other lines | 1 | 0 | 0% |
+| Tool `mcp__oide__oide_invoke` | 37 | 39,855 | 16% |
+| Tool `mcp__oide__oide_commands` | 9 | 20,024 | 8% |
+| Tool `mcp__oide__agent_read` | 12 | 11,463 | 5% |
+| Tool `mcp__oide__agents_list` | 1 | 9,142 | 4% |
+| Tool `ToolSearch` | 16 | 8,371 | 3% |
+| Tool `Bash` | 3 | 8,029 | 3% |
+| Tool `mcp__oide__project_status` | 4 | 5,539 | 2% |
+| Tool `mcp__oide__board_read` | 3 | 5,423 | 2% |
+| Tool `mcp__oide__artifacts_read` | 1 | 5,208 | 2% |
+| Tool `mcp__oide__oide_guide` | 7 | 4,124 | 2% |
+| Tool `mcp__oide__agent_send` | 8 | 2,650 | 1% |
+| Tool `mcp__oide__ui_open` | 7 | 1,423 | 1% |
+| Tool `mcp__oide__prompts_list` | 2 | 1,406 | 1% |
+| Tool `mcp__oide__say` | 5 | 545 | 0% |
+| Tool `mcp__oide__prompt_answer` | 1 | 519 | 0% |
+| Tool `mcp__oide__artifact_agent_start` | 1 | 407 | 0% |
+| Tool `mcp__oide__board_update` | 1 | 360 | 0% |
+
+Commands run with `oide_invoke` (already counted in its row above, also an estimate):
+
+| Command | Calls | Tokens (estimate) | Share |
+| --- | --- | --- | --- |
+| `artifacts.boardApply` | 3 | 9,431 | 4% |
+| `artifacts.planBoard` | 12 | 8,439 | 3% |
+| `extensions.installed` | 1 | 4,383 | 2% |
+| `artifacts.startResearch` | 3 | 4,122 | 2% |
+| `autopilot.status` | 8 | 4,088 | 2% |
+| `settings.get` | 1 | 3,308 | 1% |
+| `extensions.index` | 1 | 2,087 | 1% |
+| `agents.spawn` | 2 | 1,660 | 1% |
+| `extensions.setEnabled` | 1 | 1,242 | 1% |
+| `autopilot.setEnabled` | 2 | 753 | 0% |
+| `agents.setMode` | 1 | 159 | 0% |
+| `artifacts.boardApprovals` | 1 | 105 | 0% |
+| `voice.status` | 1 | 78 | 0% |
+
+Largest single steps (the tokens are measured, the source is the largest share by the estimate):
+
+| Call | Tokens | Mostly |
+| --- | --- | --- |
+| 379 | 9,142 | tool:mcp__oide__agents_list (100%) |
+| 119 | 6,972 | command:artifacts.boardApply (99%) |
+| 45 | 6,508 | tool:mcp__oide__oide_commands (77%) |
+| 131 | 6,470 | command:extensions.installed (68%) |
+| 118 | 6,052 | tool:Bash (100%) |
+| 69 | 5,208 | tool:mcp__oide__artifacts_read (100%) |
+| 38 | 4,597 | tool:mcp__oide__oide_commands (67%) |
+| 44 | 3,456 | tool:mcp__oide__oide_commands (96%) |
+| 396 | 3,386 | command:settings.get (98%) |
+| 206 | 2,584 | tool:mcp__oide__oide_guide (100%) |
+
+Full cache rewrites (the cache was cold, so one call wrote the context again):
+
+| Call | Tokens written | Minutes since the call before |
+| --- | --- | --- |
+| 31 | 55,592 | 1,048 |
+| 36 | 56,594 | 117 |
+| 266 | 198,021 | 508 |
+
+What it says: notices are the largest source and most of their turns end in the quiet reply; `oide_invoke`,
+`oide_commands` and `agent_read` follow, a few large answers at a time; and each cold cache writes the whole context
+again.
+
+Tests: `context-report.test.ts` in agent-core, `tools/orchestrator-context/test/report.test.ts` (none of the text in the
+output, on a database the test makes).
+
 ## Showing the person something (`ui_open`)
 
 "Show me the design", "open that card", "go to the Wall": the orchestrator moves the window for the person with its
@@ -1007,6 +1127,7 @@ typing when off starts it, action lines link, Stop and Esc twice), `components/o
 
 ### Telemetry
 
-`orchestrator_started`, `orchestrator_turn`, `orchestrator_invoke` (the registered command name only),
+`orchestrator_started`, `orchestrator_turn`, `orchestrator_notice_turn` (quiet or told), both with a bucket of how full
+its context is, `orchestrator_invoke` (the registered command name only),
 `orchestrator_confirmation` and `orchestrator_notice` (events per notice, whether Needs you was in it, how it was delivered); see [telemetry](telemetry.md#orchestrator-eventsorchestratorts). Never transcript text,
 replies, command input or the key.
