@@ -27,7 +27,8 @@ import type { RealtimeLink } from './realtime/realtime-voice.js';
  * sent anywhere; the text goes to the window (`voice.event`) and the orchestrator only.
  *
  * - `push` (the shortcut is held): one utterance until it is let go; pauses inside it do not end it.
- * - `toggle` (tapped): the utterance ends at a pause (or the next tap), then the session closes.
+ * - `toggle` (tapped): the utterance ends at a pause (or the next tap), then the session closes. How long that pause is
+ *   comes from Settings › Orchestrator › Pause before sending (`tapPauseMs`).
  * - `wake` (wake word on): the microphone stays open; each stretch of speech is checked for "Hey oIDE" and dropped
  *   unless it starts with it. After the wake word it listens until a pause, sends, and goes back to waiting. When the
  *   wake word was all that was said before the pause, it listens up to `WAKE_LISTEN_MS` for the request.
@@ -44,7 +45,7 @@ import type { RealtimeLink } from './realtime/realtime-voice.js';
  * available, the session carries on with local speech-to-text, starting with the audio the provider never got.
  */
 
-/** Quiet that ends a `toggle` or `wake` utterance. */
+/** Quiet that ends a `wake` utterance, or one streamed to a cloud voice. A `toggle` heard here uses `tapPauseMs`. */
 export const PAUSE_MS = 900;
 /** Quiet after which `startOnPartial` checks whether the request is already complete. */
 export const EARLY_QUIET_MS = 300;
@@ -362,8 +363,9 @@ export class VoiceInService {
     if (s.samples >= ms(VOICE_UTTERANCE_MAX_MS)) return void this.finish(s, false);
     const quiet = s.vad.silenceMs;
     if (quiet === 0) s.earlyChecked = false;
-    if (s.trigger !== 'push' && quiet >= PAUSE_MS) return void this.finish(s, false);
-    if (this.d.settings().startOnPartial && quiet >= EARLY_QUIET_MS && !s.earlyChecked) {
+    const o = this.d.settings();
+    if (s.trigger !== 'push' && quiet >= (s.trigger === 'toggle' ? o.tapPauseMs : PAUSE_MS)) return void this.finish(s, false);
+    if (o.startOnPartial && quiet >= EARLY_QUIET_MS && !s.earlyChecked) {
       s.earlyChecked = true;
       return void this.partial(s, true);
     }
