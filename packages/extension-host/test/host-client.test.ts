@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { afterAll, afterEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 import { ExtensionHostClient, nodeFork, type HostExtension, type HostServices, type HostStateChange } from '../src/host-client.js';
 import { loadManifest } from '../src/manifest.js';
 import { createHostServices } from '../src/services.js';
@@ -343,5 +343,25 @@ describe('ctx.projects and storagePath', () => {
     expect(c.state(ext.name)).toBe('running');
     await waitFor(() => activations() === 2);
     expect(await c.runCommand('sample.echo')).toMatchObject({ args: [] });
+  });
+
+  it('passes on which Docker the person uses, and nothing outside the short list', () => {
+    vi.stubEnv('DOCKER_CONTEXT', 'rootless');
+    vi.stubEnv('DOCKER_AUTH_CONFIG', 'secret');
+    vi.stubEnv('GOOGLE_APPLICATION_CREDENTIALS', '/key.json');
+    try {
+      let env: Record<string, string> = {};
+      const c = new ExtensionHostClient({
+        services: services().s,
+        fork: (_, o) => ((env = o.env), { postMessage: () => undefined, onMessage: () => undefined, onExit: (cb) => cb(0), kill: () => undefined }),
+      });
+      c.setExtensions([ext]);
+      void c.activate('onStartup');
+      expect(env).toMatchObject({ DOCKER_CONTEXT: 'rootless', OIDE_EXTENSION_HOST: '1' });
+      expect(Object.keys(env)).not.toEqual(expect.arrayContaining(['DOCKER_AUTH_CONFIG']));
+      expect(Object.keys(env)).not.toEqual(expect.arrayContaining(['GOOGLE_APPLICATION_CREDENTIALS']));
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 });

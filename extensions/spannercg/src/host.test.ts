@@ -57,11 +57,11 @@ function fakeCtx(spannercgPath: string) {
 const missing = () => path.join(os.tmpdir(), 'no-such-spannercg-binary-oide', WIN ? 'spannercg.cmd' : 'spannercg');
 
 describe('spannercg host: Set up spannercg', () => {
-  it('registers the project-menu command and the install buttons', () => {
+  it('registers the project-menu command and the buttons of the install and of Spanner Omni', () => {
     // A path to nothing: activation then starts no process and asks nothing.
     const { ctx, commands } = fakeCtx(missing());
     activate(ctx);
-    expect([...commands.keys()]).toEqual(['spannercg.setupProject', 'spannercg.install', 'spannercg.openNodejs']);
+    expect([...commands.keys()]).toEqual(['spannercg.setupProject', 'spannercg.omniUse', 'spannercg.omniCheck', 'spannercg.omniRemove', 'spannercg.omniLicence', 'spannercg.omniGetDocker', 'spannercg.install', 'spannercg.openNodejs']);
     for (const d of ctx.subscriptions) d.dispose();
   });
 

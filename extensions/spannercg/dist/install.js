@@ -1,12 +1,12 @@
 // Installs the spannercg CLI after asking (ADR 0065, section 1): a pinned private copy in the extension's own
 // folder, made by the person's own npm from the lockfile in ./cli. Nothing is downloaded or started for the
 // install before the person accepts, and a CLI the person installed is used as it is, never changed.
-import { execFile, spawnSync } from 'node:child_process';
 import { statSync } from 'node:fs';
 import { chmod, copyFile, mkdir, mkdtemp, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { errorText, findOnPath, programCommand } from './spannercg.js';
+import { createRunner } from './run.js';
+import { errorText, findOnPath } from './spannercg.js';
 
 /** The package.json and package-lock.json the install is made from; npm checks every download against the lockfile. */
 export const CLI_FILES = fileURLToPath(new URL('./cli/', import.meta.url));
@@ -22,7 +22,6 @@ const NODEJS_URL = 'https://nodejs.org/';
 // `http` makes npm print each failed download: without a network, npm 11 otherwise only says "Exit handler never called!".
 export const NPM_CI_ARGS = Object.freeze(['ci', '--ignore-scripts', '--engine-strict', '--no-audit', '--no-fund', '--no-update-notifier', '--fetch-retry-mintimeout=2000', '--fetch-retry-maxtimeout=10000', '--loglevel=http']);
 
-const CHECK_TIMEOUT_MS = 60_000;
 const INSTALL_TIMEOUT_MS = 20 * 60_000;
 const OFFLINE = /^(ENOTFOUND|EAI_AGAIN|ECONNREFUSED|ECONNRESET|ENETUNREACH|EHOSTUNREACH|ENETDOWN|ETIMEDOUT|EIDLETIMEOUT|ERR_SOCKET_TIMEOUT|FETCH_ERROR)$/;
 const DEFAULT_PATH_SETTING = 'spannercg';
@@ -36,7 +35,7 @@ const DEFAULT_PATH_SETTING = 'spannercg';
  *   | { kind: 'own-broken', reason: string }
  *   | { kind: 'none' }} Found What `look` found: a CLI of the person, oIDE's own copy, or nothing.
  * @typedef {{ asked?: string, accepted?: boolean }} State The version the person was last asked about, and the answer.
- * @typedef {{ ok: boolean, stdout: string, stderr: string, message: string, code: string | undefined }} RunResult
+ * @typedef {{ program: string, status: StatusUpdate }} ReadyCli A CLI that works, and the status that says so.
  */
 
 /** A failure with one readable line, and more about it. */
@@ -97,7 +96,8 @@ function launcher(platform) {
 
 /**
  * @param {ExtensionContext} ctx
- * @param {{ env?: Record<string, string | undefined>, cliFiles?: string }} [opts] for tests
+ * @param {{ onReady?: (cli: ReadyCli) => void, env?: Record<string, string | undefined>, cliFiles?: string }} [opts] `onReady`: a look or an
+ *   install ended with a CLI that agents can start. The others are for tests.
  */
 export function createInstaller(ctx, opts = {}) {
   const env = opts.env ?? process.env;
@@ -108,9 +108,13 @@ export function createInstaller(ctx, opts = {}) {
   const root = path.join(storagePath, 'cli');
   const stateFile = path.join(storagePath, 'install.json');
   const launch = launcher(platform);
-  /** @type {Set<import('node:child_process').ChildProcess>} */
-  const children = new Set();
+  const runner = createRunner(storagePath, env);
+  const { run } = runner;
   let disposed = false;
+  /** The program of the last look, when it works. @type {string | undefined} */
+  let usable;
+  /** @type {StatusUpdate | undefined} */
+  let shown;
   /** @type {Promise<void> | undefined} */
   let busy;
 
@@ -133,39 +137,8 @@ export function createInstaller(ctx, opts = {}) {
   async function show(status) {
     if (disposed) return;
     // A person's path or npm's output can be long; a status that is too long is refused.
-    await ctx.status.set({ ...status, text: status.text.slice(0, 200), ...(status.detail ? { detail: status.detail.slice(0, 2000) } : {}) });
-  }
-
-  /**
-   * @param {string} program
-   * @param {readonly string[]} args fixed
-   * @param {{ cwd?: string, timeout?: number }} [o]
-   * @returns {Promise<RunResult>}
-   */
-  function run(program, args, { cwd = storagePath, timeout = CHECK_TIMEOUT_MS } = {}) {
-    const failed = (/** @type {unknown} */ e) => {
-      const err = /** @type {NodeJS.ErrnoException} */ (e);
-      return { ok: false, stdout: '', stderr: '', message: err.message, code: typeof err.code === 'string' ? err.code : undefined };
-    };
-    return new Promise((resolve) => {
-      if (disposed) return resolve(failed(new Error('stopped')));
-      try {
-        const cmd = programCommand(program, args, platform, env);
-        const child = execFile(
-          cmd.file,
-          cmd.args,
-          { cwd, timeout, windowsHide: true, windowsVerbatimArguments: cmd.verbatim, maxBuffer: 16 * 1024 * 1024, env: { ...env, CI: '1', SPANNERCG_NO_UPDATE_CHECK: '1' } },
-          (err, stdout, stderr) => {
-            children.delete(child);
-            const out = { stdout: String(stdout), stderr: String(stderr) };
-            resolve(err ? { ...failed(err), ...out, ...(err.killed ? { message: 'It took too long and was stopped.' } : {}) } : { ok: true, ...out, message: '', code: undefined });
-          },
-        );
-        children.add(child);
-      } catch (err) {
-        resolve(failed(err));
-      }
-    });
+    shown = { ...status, text: status.text.slice(0, 200), ...(status.detail ? { detail: status.detail.slice(0, 2000) } : {}) };
+    await ctx.status.set(shown);
   }
 
   /** `<program> --version`. @param {string} program */
@@ -244,6 +217,7 @@ export function createInstaller(ctx, opts = {}) {
 
   /** @param {Found} found @param {string} pinned @param {State} state */
   async function report(found, pinned, state) {
+    usable = found.kind === 'person' || found.kind === 'own' ? found.program : undefined;
     switch (found.kind) {
       case 'person':
         return show({ state: 'ok', text: `Using your own spannercg${found.version ? ` ${found.version}` : ''}`, detail: `${found.program}\noIDE does not change or update it.` });
@@ -416,6 +390,7 @@ export function createInstaller(ctx, opts = {}) {
       })
       .finally(() => {
         busy = undefined;
+        if (usable && shown && !disposed) opts.onReady?.({ program: usable, status: shown });
       });
     return busy;
   }
@@ -432,18 +407,14 @@ export function createInstaller(ctx, opts = {}) {
     /** The extension stops: end a running npm, whose unfinished folder the next start removes. */
     dispose() {
       disposed = true;
-      for (const child of children) {
-        // npm on Windows is a grandchild (cmd.exe starts node.exe), which kill() would leave running.
-        if (platform === 'win32' && child.pid) spawnSync(path.join(env['SystemRoot'] ?? 'C:\\Windows', 'System32', 'taskkill.exe'), ['/pid', String(child.pid), '/t', '/f'], { windowsHide: true, stdio: 'ignore', timeout: 1500 });
-        else child.kill();
-      }
+      runner.dispose();
     },
   };
 }
 
-/** Register the buttons and look for the CLI, without making the activation wait for an answer. @param {ExtensionContext} ctx */
-export function startInstaller(ctx) {
-  const installer = createInstaller(ctx);
+/** Register the buttons and look for the CLI, without making the activation wait for an answer. @param {ExtensionContext} ctx @param {(cli: ReadyCli) => void} [onReady] */
+export function startInstaller(ctx, onReady) {
+  const installer = createInstaller(ctx, onReady ? { onReady } : {});
   ctx.subscriptions.push(
     installer,
     // A button answers at once; what happens next shows as the status.
