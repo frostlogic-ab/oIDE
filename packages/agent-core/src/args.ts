@@ -1244,10 +1244,10 @@ const OIDE_SELF_ASKING_TOOLS = ['mcp__oide__agents_start', 'mcp__oide__prompts_l
 /**
  * The orchestrator's everyday oIDE tools (bare names, shared by the three CLIs' launches), pre-allowed for
  * `kind: 'orchestrator'` only: each does nothing its pre-allowed `oide_invoke` cannot do without a countdown, so a
- * prompt would add no protection. `board_update` and `artifacts_write` are left out on purpose: they can delete
+ * prompt would add no protection (`work_follow` only changes what oIDE tells it). `board_update` and `artifacts_write` are left out on purpose: they can delete
  * content with no countdown, so they still ask. `thread_search` and `thread_read` only read its own thread.
  */
-export const ORCHESTRATOR_EVERYDAY_TOOLS: readonly string[] = [UI_OPEN_TOOL, SET_PRESENTATION_TOOL, ORCHESTRATOR_AGENT_TOOLS.read, ORCHESTRATOR_AGENT_TOOLS.send, ORCHESTRATOR_AGENT_TOOLS.start, 'artifacts_create', ORCHESTRATOR_THREAD_TOOLS.search, ORCHESTRATOR_THREAD_TOOLS.read];
+export const ORCHESTRATOR_EVERYDAY_TOOLS: readonly string[] = [UI_OPEN_TOOL, SET_PRESENTATION_TOOL, ORCHESTRATOR_AGENT_TOOLS.read, ORCHESTRATOR_AGENT_TOOLS.send, ORCHESTRATOR_AGENT_TOOLS.start, ORCHESTRATOR_AGENT_TOOLS.follow, 'artifacts_create', ORCHESTRATOR_THREAD_TOOLS.search, ORCHESTRATOR_THREAD_TOOLS.read];
 
 /**
  * Files that configure the agent itself (SEC-12): oIDE's `.oide/` (permissions, setup, extensions),

@@ -16,7 +16,7 @@ afterEach(async () => {
 
 const handlers: AgentToolHandlers = { onPermissionRequest: () => {}, onPermissionResolved: () => {}, onReview: () => {} };
 const textOf = (r: unknown) => (r as { content: Array<{ text: string }> }).content[0]!.text;
-const TOOLS = ['artifact_agent_start', 'agent_send', 'agent_read'];
+const TOOLS = ['artifact_agent_start', 'agent_send', 'agent_read', 'work_follow'];
 
 async function connect(url: string, secret: string) {
   const client = new Client({ name: 'test', version: '1' });
@@ -39,6 +39,10 @@ async function setup(view?: Partial<OrchestratorAgentView>) {
     read: (c, input) => {
       calls.push({ tool: 'read', from: c.agentId, input });
       return { agentId: input.agentId, title: 'Login design', status: 'has-question', kind: 'artifact', artifactId: 'a1', messages: [{ from: 'agent', text: 'Add pricing?' }], ...view };
+    },
+    follow: (c, input) => {
+      calls.push({ tool: 'follow', from: c.agentId, input });
+      return { following: input.on ? [{ boardId: 'b1', title: 'Backlog' }] : [] };
     },
   };
   const server = new OideMcpServer({ appDataDir: mkdtempSync(join(tmpdir(), 'oide-orch-')), orchestratorAgents: backend });
@@ -96,6 +100,7 @@ describe('the orchestrator agent tools (ADR 0059)', () => {
         startArtifactAgent: () => Promise.reject(new Error('This artifact already has 3 conversations. End "Sort the cards" first.')),
         send: () => ({ agentId: 'x', title: 'x', delivered: 'now' }),
         read: () => ({ agentId: 'x', title: 'x', status: 'idle', kind: 'other', messages: [] }),
+        follow: () => ({ following: [] }),
       },
     });
     servers.push(server);
@@ -128,6 +133,34 @@ describe('the orchestrator agent tools (ADR 0059)', () => {
     expect(out.messages.at(-1)!.text.endsWith('END19')).toBe(true);
     for (const m of out.messages) expect(m.text.length).toBeLessThanOrEqual(ORCHESTRATOR_AGENT_LIMITS.message + 60);
     expect(out.omitted).toMatch(/earlier messages left out/);
+  });
+});
+
+describe('work_follow', () => {
+  it('hands main one id and the switch, and answers what is followed now', async () => {
+    const { orch, calls } = await setup();
+    const on = await orch.callTool({ name: 'work_follow', arguments: { boardId: ' b1 ', on: true } });
+    expect(JSON.parse(textOf(on))).toEqual({ ok: true, following: [{ boardId: 'b1', title: 'Backlog' }] });
+    const off = await orch.callTool({ name: 'work_follow', arguments: { agentId: 'a1', on: false } });
+    expect(JSON.parse(textOf(off))).toEqual({ ok: true, following: [] });
+    expect(calls).toEqual([
+      { tool: 'follow', from: 'orch', input: { boardId: 'b1', on: true } },
+      { tool: 'follow', from: 'orch', input: { agentId: 'a1', on: false } },
+    ]);
+  });
+
+  it('refuses both ids, none, and a call without `on`, before main sees them; another agent is refused', async () => {
+    const { orch, builder, calls } = await setup();
+    for (const args of [{ agentId: 'a1', boardId: 'b1', on: true }, { on: true }]) {
+      const r = await orch.callTool({ name: 'work_follow', arguments: args });
+      expect(r.isError).toBe(true);
+      expect(textOf(r)).toContain('Give exactly one of agentId and boardId.');
+    }
+    expect((await orch.callTool({ name: 'work_follow', arguments: { agentId: 'a1' } })).isError).toBe(true);
+    const other = await builder.callTool({ name: 'work_follow', arguments: { boardId: 'b1', on: true } });
+    expect(other.isError).toBe(true);
+    expect(textOf(other)).toMatch(/only for oIDE's orchestrator/);
+    expect(calls).toEqual([]);
   });
 });
 
