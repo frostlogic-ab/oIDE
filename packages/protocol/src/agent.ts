@@ -276,7 +276,8 @@ export const AgentSpec = z.object({
   /**
    * `extensions` is the exact list: an empty one means no extension at all. It still only narrows (an
    * extension that is off for the project stays off), and custom MCP servers are not extensions. Set by
-   * main only, for an agent Autopilot starts; refused from Spawn, agents and extensions.
+   * Spawn when every offered extension is unticked (a schedule keeps it), and by main for an agent
+   * Autopilot starts; refused for every other agent oIDE or an agent starts.
    */
   extensionsOnly: z.literal(true).optional(),
   attempts: z.number().int().min(1).max(6).default(1),

@@ -253,6 +253,19 @@ describe('ScheduleService', () => {
     expect(o.spawned).toHaveLength(1);
   });
 
+  it('a schedule saved with no extensions starts its agent with none; one saved without the flag starts as before', async () => {
+    const o = await started(setup());
+    await o.svc.save({ spec: specOf({ extensions: [], extensionsOnly: true }), rule: { kind: 'daily', time: '02:00' } });
+    await o.svc.save({ spec: specOf({ extensions: [] }), rule: { kind: 'daily', time: '03:00' } });
+    await o.clock.advance(61 * MIN);
+    expect(o.spawned).toHaveLength(1);
+    expect(o.spawned[0]).toMatchObject({ extensions: [], extensionsOnly: true });
+    await o.clock.advance(HOUR);
+    expect(o.spawned).toHaveLength(2);
+    expect(o.spawned[1]).toMatchObject({ extensions: [] });
+    expect(o.spawned[1]).not.toHaveProperty('extensionsOnly');
+  });
+
   it('oIDE closed at 02:00: nothing starts at the next launch, and the schedule shows Missed', async () => {
     const first = setup();
     const s = await first.svc.save({ spec: specOf(), rule: { kind: 'daily', time: '02:00' } });

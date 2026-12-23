@@ -58,6 +58,7 @@ export const ScheduleSpec = AgentSpec.pick({
   accountId: true,
   techniques: true,
   extensions: true,
+  extensionsOnly: true,
 }).refine((s) => s.mode !== 'bypassPermissions', {
   message: 'A schedule never runs in Bypass. Pick another mode.',
   path: ['mode'],

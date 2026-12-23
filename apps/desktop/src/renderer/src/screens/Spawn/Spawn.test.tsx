@@ -142,6 +142,29 @@ describe('Spawn', () => {
       expect((await box('Team tools')).checked).toBe(false);
       expect((await box('Other tools')).checked).toBe(false);
     });
+
+    it('with every extension unticked, Spawn asks for an agent with none', async () => {
+      render(<SpawnScreen />);
+      fireEvent.click(await box('Team tools'));
+      fireEvent.change(screen.getByLabelText('Goal'), { target: { value: 'Fix the flaky test' } });
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: /Spawn agent/ }));
+      });
+      expect(spawnCall()).toMatchObject({ extensions: [], extensionsOnly: true });
+    });
+
+    it('with every extension unticked, Save as schedule… saves a spec with none', async () => {
+      render(<SpawnScreen />);
+      fireEvent.click(await box('Team tools'));
+      fireEvent.change(screen.getByLabelText('Goal'), { target: { value: 'Bump the dependencies.' } });
+      fireEvent.click(screen.getByRole('radio', { name: /^Auto/ }));
+      fireEvent.click(screen.getByRole('button', { name: 'Save as schedule…' }));
+      await act(async () => {
+        fireEvent.click(within(screen.getByRole('dialog', { name: 'Save as schedule' })).getByRole('button', { name: 'Save schedule' }));
+      });
+      const call = invoke.mock.calls.find((c) => c[0] === 'schedules.save')?.[1] as { spec: Record<string, unknown> };
+      expect(call.spec).toMatchObject({ extensions: [], extensionsOnly: true });
+    });
   });
 
   it('shows no account picker with a single Claude Code account', () => {

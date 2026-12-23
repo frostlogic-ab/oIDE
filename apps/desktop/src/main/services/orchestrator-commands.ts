@@ -11,6 +11,7 @@ import {
   listOrchestratorCommands,
   orchestratorLeftOut,
   parseCommandDocs,
+  patchesNotificationsPause,
   type CommandListing,
   type CommandName,
   type IpcResult,
@@ -37,7 +38,8 @@ import type { OrchestratorDriveService } from './orchestrator-drive.js';
  *   changed there) also waits for the countdown, checked on the board as it is now (`boardApplyApproval`).
  * - In a turn the person's words did not start, that batch and `artifacts.boardApprove` are refused, before any
  *   countdown and also with Bypass all permissions on, as `cards_approve` is (ADR 0037). So are `notifications.pause`
- *   and `notifications.resume` (`PERSON_ONLY_PAUSE`): text from an agent or a card must not hide prompts that wait.
+ *   and `notifications.resume` (`PERSON_ONLY_PAUSE`), and a `settings.update` whose patch sets or resets the same
+ *   setting (`patchesNotificationsPause`; the whole patch): text from an agent or a card must not hide prompts that wait.
  * - Telemetry `orchestrator_invoke`: the registered command name and whether it succeeded, never its input or output.
  */
 export interface OrchestratorCommandsDeps {
@@ -139,7 +141,8 @@ export class OrchestratorCommandsService implements OrchestratorCommandsBackend 
     if (leftOutHere) return this.refused(command, leftOutHere);
     // Only the person's own turn approves work or pauses notifications: refused before the window moves or a countdown shows.
     const fromPerson = this.d.turnFromPerson();
-    if (!fromPerson && PERSON_ONLY_PAUSE.has(command)) return this.done(command, { ok: false, error: { ...NOT_ASKED_PAUSE_REFUSAL } });
+    const pauses = PERSON_ONLY_PAUSE.has(command) || (command === 'settings.update' && patchesNotificationsPause(parsed.data));
+    if (!fromPerson && pauses) return this.done(command, { ok: false, error: { ...NOT_ASKED_PAUSE_REFUSAL } });
     if (!fromPerson && (command === 'artifacts.boardApprove' || (await this.approvesWork(command, parsed.data)))) return this.notAsked(command);
     // Drive mode: the window goes where the person would run it (and a pause refuses it) before any countdown.
     const plan = drive ? drivePlanFor(command, parsed.data) : undefined;
