@@ -14,7 +14,7 @@ export const ORCHESTRATOR_GUIDE_ONLY = `${guide} and ${status} are only for oIDE
 export const ORCHESTRATOR_GUIDE_TOOL_DEFS = [
   {
     name: guide,
-    description: `Only for oIDE's orchestrator. What oIDE can do and when to use it. With no argument: the feature index (each feature's id and one line) and the worked examples' id. With feature (an id from the index, or "examples"): that feature file in full: what it is best for, when not to use it, what it needs and produces, what it feeds and is fed by, its cost, and the commands and tools that drive it. With search (e.g. "verification gate reviewer"): the best matching sections of the feature map and of oIDE's user guide, to answer the person's "how does … work?" in plain words. Use it to compose the lightest workflow for a task; the examples are examples, not scripts. Read-only.`,
+    description: `What oIDE can do and when to use it. With no argument: the feature index (each feature's id and one line). With feature: that feature's file in full: what it is best for, when not to use it, what it needs, produces, feeds and costs, and the commands and tools that drive it; "examples" gives worked examples, which are not scripts. With search: the best matching sections of the feature map and of oIDE's user guide, to answer the person's "how does … work?" in plain words. Read-only.`,
     inputSchema: {
       type: 'object',
       properties: {
@@ -26,7 +26,7 @@ export const ORCHESTRATOR_GUIDE_TOOL_DEFS = [
   },
   {
     name: status,
-    description: `Only for oIDE's orchestrator. Where the person is, read live now (never from memory): the project's artifacts by kind and folder, its boards with card counts per role and the designs each was planned from, git (repo, remote, gh signed in), each Autopilot readiness station's state per board (the readiness panel's own), whether Autopilot is on, the Autopilot line over the last 7 days when it ran (runs, merged, median lead time, the stage with the most time, send-backs by step, live agents per stage), and the live agents and those that need the person. Give projectId, or artifactId for the project that artifact belongs to; with neither, the projects open in oIDE, and the only one in full. Call it before you propose a plan, and build on what it shows. Read-only.`,
+    description: `Where a project is, read live now: its artifacts by kind and folder, its boards with card counts per role and the designs each was planned from, git (repo, remote, gh signed in), each Autopilot readiness station's state per board, whether Autopilot is on, the Autopilot line over the last 7 days when it ran (runs, merged, median lead time, the stage with the most time, send-backs by step, live agents per stage), and the live agents and those that need the person. With no id: the projects open in oIDE, and the only one in full. Read-only.`,
     inputSchema: {
       type: 'object',
       properties: {
