@@ -70,7 +70,10 @@ that needs one more press.
 (skipped while a decode runs) and shown in the pill. **`startOnPartial`** ("start working before I finish
 talking"): at the first 300 ms of quiet, the utterance is decoded once more; when the text reads as a complete
 request (`isClearlyComplete`: three or more words, ends a sentence, does not end on "and", "the", "um"…) it is sent
-at once, before the 900 ms pause, and that utterance is not sent again.
+at once, before the 900 ms pause, and that utterance is not sent again. When the person speaks again while that
+check is decoded, its text is only the start of the request: it is shown as a partial and not sent, and the request
+goes on with all its audio until the next short quiet, the pause or the key let go. Quiet during the decode does not
+count as speech.
 
 **Approvals**: while a session is open, `ConfirmationService.setVoiceSession(true)` lets approval countdowns show
 with no window; every partial goes to `ConfirmationService.hear`, so "cancel" stops a countdown before the utterance
@@ -223,7 +226,7 @@ Event `voice.event`: `state` (idle, spotting, listening, transcribing), `partial
 
 - `main/voice/voice-in.test.ts` replays WAV fixtures (`main/voice/fixtures/`, speech made with the Windows speech
   synthesizer, padded with 0.5 s of quiet before and 1.5 s after) 100 ms at a time: transcribed and sent once (push),
-  toggle ends at the pause, cancel, `startOnPartial` early and not, the wake word with and without it, the language each decode asks for (English, another one, a change between two
+  toggle ends at the pause, cancel, `startOnPartial` early and not (also with speech, or only quiet, during its decode), the wake word with and without it, the language each decode asks for (English, another one, a change between two
   utterances, "Hey oIDE, …" in one breath), a bare "Hey oIDE" matched before its pause (then a request, nothing for 8 s,
   noise, a cloud voice, another language), refusals.
   With `OIDE_STT_MODEL_DIR` pointing at a folder with `<size>-encoder.int8.onnx`, `<size>-decoder.int8.onnx` and
