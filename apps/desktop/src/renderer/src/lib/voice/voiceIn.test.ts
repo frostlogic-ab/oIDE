@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { DEFAULT_ORCHESTRATOR_SETTINGS, type OrchestratorSettings, type VoiceEvent, type VoiceModelStatus } from '@oide/protocol';
+import { DEFAULT_ORCHESTRATOR_SETTINGS, VOICE_PRESS_LINES, type OrchestratorSettings, type VoiceEvent, type VoiceModelStatus } from '@oide/protocol';
 import type { ListedMicrophone } from './chooseMicrophone';
 import type { MicrophoneStream } from './microphone';
 import { MIC_DISCONNECTED, MIC_NOT_OPENED, MIC_OPEN_MS, MIC_REOPEN_MS, MIC_STILL_OPENING, TAP_MS, useVoiceIn, VOICE_NOT_SET_UP, VoiceInController } from './voiceIn';
@@ -121,7 +121,7 @@ function setup(o: { settings?: Partial<OrchestratorSettings>; installed?: boolea
   };
 }
 
-beforeEach(() => useVoiceIn.setState({ state: 'idle', partial: '', last: null, level: 0, model: null, needsModel: false, declined: false, waiting: false, error: null, micNotice: null }));
+beforeEach(() => useVoiceIn.setState({ state: 'idle', opening: false, partial: '', last: null, level: 0, model: null, needsModel: false, declined: false, waiting: false, error: null, micNotice: null }));
 afterEach(() => vi.useRealTimers());
 
 describe('VoiceInController: keys pressed in an iframe (main sends them)', () => {
@@ -327,7 +327,7 @@ describe('VoiceInController: push-to-talk', () => {
     await h.flush();
     h.emit({ kind: 'waiting', sessionId: 'v1' });
     expect(useVoiceIn.getState().waiting).toBe(true);
-    h.emit({ kind: 'final', text: 'Create a design for this brief.', sent: true });
+    h.emit({ kind: 'final', sessionId: 'v1', text: 'Create a design for this brief.', sent: true });
     expect(useVoiceIn.getState()).toMatchObject({ waiting: false, last: { text: 'Create a design for this brief.', sent: true } });
   });
 
@@ -382,7 +382,7 @@ describe('VoiceInController: a press while the last request is being transcribed
     h.emit({ kind: 'state', sessionId: 'v1', state: 'idle' });
     h.emit({ kind: 'closed', sessionId: 'v1', reason: 'replaced' });
     h.emit({ kind: 'closed', sessionId: 'v1', reason: 'ended' });
-    h.emit({ kind: 'final', text: 'Open the board.', sent: true });
+    h.emit({ kind: 'final', sessionId: 'v1', text: 'Open the board.', sent: true });
   }
 
   it.each(['the shortcut', "the global shortcut's toggle"])('%s opens a new session that listens; the earlier one is not cancelled', async (by) => {
@@ -425,7 +425,7 @@ describe('VoiceInController: a press while the last request is being transcribed
     expect(h.sent('voice.audio').at(-1)!.input).toMatchObject({ sessionId: 'v2' });
     // Its own events still end it.
     h.emit({ kind: 'state', sessionId: 'v2', state: 'transcribing' });
-    h.emit({ kind: 'final', text: 'Create a design.', sent: true });
+    h.emit({ kind: 'final', sessionId: 'v2', text: 'Create a design.', sent: true });
     expect(view()).toMatchObject({ partial: '', last: { text: 'Create a design.', sent: true } });
     h.emit({ kind: 'state', sessionId: 'v2', state: 'idle' });
     h.emit({ kind: 'closed', sessionId: 'v2', reason: 'ended' });
@@ -603,7 +603,8 @@ describe('VoiceInController: a microphone that is slow, hangs or goes away', () 
     await h.flush();
     expect(h.open.size).toBe(0);
     expect(h.sent('voice.close')).toEqual([{ command: 'voice.close', input: { sessionId: 'v1', cancel: true } }]);
-    expect(error()).toBeNull();
+    // It never listened, so it says so.
+    expect(error()).toBe(MIC_STILL_OPENING);
   });
 
   it('a quick tap before it opened still starts listening', async () => {
@@ -694,6 +695,205 @@ describe('VoiceInController: a microphone that is slow, hangs or goes away', () 
     expect(h.openMicrophone).toHaveBeenCalledTimes(2);
     expect(error()).toMatch(/^No microphone was found/);
     expect(h.open.size).toBe(0);
+  });
+});
+
+describe('VoiceInController: what came of each press', () => {
+  const ESC = { type: 'keydown', key: 'Escape', ctrlKey: false, altKey: false, shiftKey: false, metaKey: false };
+  const view = () => useVoiceIn.getState();
+  const presses = (h: ReturnType<typeof setup>) => h.sent('voice.pressed').map((x) => Object.values(x.input as object).join(' '));
+  async function connected(o: Parameters<typeof setup>[0] = {}) {
+    const h = setup(o);
+    h.c.connect();
+    await h.flush();
+    return h;
+  }
+  const named = (name: string, message: string) => Object.assign(new Error(message), { name });
+
+  it('shows that the microphone opens from the press until it listens, and reports it once', async () => {
+    const h = await connected();
+    h.hang();
+    h.c.push(true);
+    expect(view().opening).toBe(true);
+    await h.flush();
+    expect(view().opening).toBe(true);
+    expect(presses(h)).toEqual([]);
+    await h.answer();
+    expect(view()).toMatchObject({ opening: false, state: 'listening' });
+    h.advance(1000);
+    h.c.push(false);
+    await h.flush();
+    expect(presses(h)).toEqual(['key listening']);
+  });
+
+  it('names how it was pressed; the press that ends a tapped session is one of its own', async () => {
+    const h = await connected();
+    h.c.hold(true);
+    await h.flush();
+    h.c.hold(false);
+    h.emit({ kind: 'toggle' });
+    await h.flush();
+    h.emit({ kind: 'toggle' });
+    await h.flush();
+    expect(presses(h)).toEqual(['button listening', 'global listening', 'global ended']);
+    expect(view().error).toBeNull();
+  });
+
+  it.each([
+    [named('NotAllowedError', 'Permission denied'), 'mic-blocked'],
+    [named('NotFoundError', 'Requested device not found'), 'no-mic'],
+    [named('OverconstrainedError', ''), 'no-mic'],
+    [named('NotReadableError', 'Could not start audio source'), 'mic-not-opened'],
+  ] as const)('%s: %s, with its own line', async (err, outcome) => {
+    const h = await connected();
+    h.openMicrophone.mockRejectedValueOnce(err);
+    h.emit({ kind: 'toggle' });
+    await h.flush();
+    expect(presses(h)).toEqual([`global ${outcome}`]);
+    expect(view()).toMatchObject({ opening: false, error: VOICE_PRESS_LINES[outcome] });
+  });
+
+  it('a microphone that never opens', async () => {
+    vi.useFakeTimers();
+    const h = await connected();
+    h.hang();
+    h.c.push(true);
+    await vi.advanceTimersByTimeAsync(MIC_OPEN_MS);
+    h.advance(MIC_OPEN_MS);
+    h.c.push(false);
+    expect(presses(h)).toEqual(['key mic-not-opened']);
+    expect(view()).toMatchObject({ opening: false, error: MIC_NOT_OPENED });
+  });
+
+  it('main refuses the session: failed, with what main said, or a line when it said nothing', async () => {
+    const h = await connected();
+    for (const [message, line] of [
+      ['[internal] EACCES: permission denied', 'EACCES: permission denied'],
+      ['[internal] ', VOICE_PRESS_LINES.failed],
+    ] as const) {
+      h.invoke.mockImplementationOnce(async () => Promise.reject(new Error(message)));
+      h.c.push(true);
+      await h.flush();
+      h.c.push(false);
+      expect(view()).toMatchObject({ opening: false, error: line });
+    }
+    expect(presses(h)).toEqual(['key failed', 'key failed']);
+  });
+
+  it('no speech model: the offer, then after Not now the line; before its status is known, a line too', async () => {
+    const h = await connected({ installed: false });
+    h.emit({ kind: 'toggle' });
+    expect(view()).toMatchObject({ needsModel: true, error: null });
+    h.c.dismissModelPrompt();
+    h.emit({ kind: 'toggle' });
+    expect(view()).toMatchObject({ needsModel: false, error: VOICE_NOT_SET_UP });
+    expect(presses(h)).toEqual(['global needs-model', 'global not-set-up']);
+
+    useVoiceIn.setState({ declined: false, model: null });
+    h.invoke.mockImplementationOnce(async () => Promise.reject(new Error('[needs_model] Download the speech model first.')));
+    h.emit({ kind: 'toggle' });
+    await h.flush();
+    expect(view()).toMatchObject({ needsModel: false, error: VOICE_PRESS_LINES['needs-model'] });
+    expect(presses(h)).toHaveLength(3);
+  });
+
+  it('let go, given up on (Esc, a second tap) or unplugged before it listened: one outcome each', async () => {
+    const h = await connected();
+    h.hang();
+    h.c.push(true);
+    h.advance(TAP_MS + 200);
+    h.c.push(false);
+    expect(view()).toMatchObject({ opening: false, error: MIC_STILL_OPENING });
+    h.c.push(true);
+    h.c.onKey(ESC);
+    h.c.push(false);
+    expect(view()).toMatchObject({ opening: false, error: null });
+    h.emit({ kind: 'toggle' });
+    h.emit({ kind: 'toggle' });
+    expect(view()).toMatchObject({ opening: false, error: null });
+    await h.answer();
+    expect(presses(h)).toEqual(['key released-early', 'key cancelled', 'global cancelled', 'global ended']);
+
+    h.invoke.mockImplementationOnce(() => new Promise(() => undefined)); // voice.open
+    h.c.push(true);
+    await h.flush();
+    await h.unplug();
+    expect(view()).toMatchObject({ opening: false, error: MIC_DISCONNECTED });
+    expect(presses(h).at(-1)).toBe('key failed');
+    expect(presses(h)).toHaveLength(5);
+  });
+
+  it('the orchestrator is off: the button says so, and turning it on clears the line', async () => {
+    const h = await connected({ settings: { enabled: false } });
+    h.c.hold(true);
+    h.c.hold(false);
+    expect(presses(h)).toEqual(['button off']);
+    expect(view().error).toBe(VOICE_PRESS_LINES.off);
+    h.setSettings({ enabled: true });
+    await h.c.syncWake();
+    expect(view().error).toBeNull();
+  });
+
+  it('the wake word is not a press', async () => {
+    const h = await connected({ settings: { wakeWord: true } });
+    await h.c.syncWake();
+    expect(h.sent('voice.open')).toHaveLength(1);
+    expect(presses(h)).toEqual([]);
+    expect(view().opening).toBe(false);
+  });
+});
+
+describe('VoiceInController: what main says after the key was let go', () => {
+  const view = () => useVoiceIn.getState();
+  async function letGo() {
+    const h = setup();
+    h.c.connect();
+    await h.flush();
+    h.c.push(true);
+    await h.flush();
+    h.advance(1000);
+    h.c.push(false);
+    await h.flush();
+    return h;
+  }
+
+  it('a failed transcription shows its error', async () => {
+    const h = await letGo();
+    h.emit({ kind: 'error', sessionId: 'v1', message: 'The speech engine stopped.' });
+    expect(view().error).toBe('The speech engine stopped.');
+  });
+
+  it('nothing heard shows so', async () => {
+    const h = await letGo();
+    h.emit({ kind: 'final', sessionId: 'v1', text: '', sent: false });
+    expect(view().last).toEqual({ text: '', sent: false });
+  });
+
+  it("another window's session shows neither, also while this one listens", async () => {
+    const h = await letGo();
+    const others = () => {
+      h.emit({ kind: 'error', sessionId: 'v9', message: 'Not yours.' });
+      h.emit({ kind: 'final', sessionId: 'v9', text: '', sent: false });
+      h.emit({ kind: 'waiting', sessionId: 'v9' });
+      expect(view()).toMatchObject({ error: null, last: null, waiting: false });
+    };
+    others();
+    h.c.push(true);
+    await h.flush();
+    others();
+  });
+
+  it('a request kept for the speech model still waits when a later press hears nothing', async () => {
+    const h = await letGo();
+    h.emit({ kind: 'waiting', sessionId: 'v1' });
+    h.c.push(true);
+    await h.flush();
+    h.advance(1000);
+    h.c.push(false);
+    h.emit({ kind: 'final', sessionId: 'v2', text: '', sent: false });
+    expect(view().waiting).toBe(true);
+    h.emit({ kind: 'error', sessionId: 'v1', message: 'The speech model did not download.' });
+    expect(view()).toMatchObject({ waiting: false, error: 'The speech model did not download.' });
   });
 });
 
@@ -944,7 +1144,7 @@ describe('VoiceInController: which microphone', () => {
     for (const [name, line] of [
       ['OverconstrainedError', 'No microphone was found.'],
       ['NotAllowedError', 'oIDE may not use the microphone. Allow it in your system settings, then try again.'],
-      ['AbortError', 'The microphone did not open (AbortError). Try again.'],
+      ['AbortError', MIC_NOT_OPENED],
     ] as const) {
       h.openMicrophone.mockRejectedValueOnce(Object.assign(new Error(''), { name }));
       await down(h);

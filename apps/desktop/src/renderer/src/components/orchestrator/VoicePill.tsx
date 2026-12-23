@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Button } from '@oide/ui';
-import { formatModelSize, type OrchestratorSettings } from '@oide/protocol';
+import { formatModelSize, VOICE_PRESS_LINES, type OrchestratorSettings } from '@oide/protocol';
 import { oide } from '../../lib/bridge';
 import { comboLabel } from '../../lib/keymap';
 import { useSettings } from '../../stores/settings';
@@ -12,8 +12,9 @@ import { useVoiceSetup } from '../../lib/voice/voiceSetup';
 
 /**
  * Voice in (ADR 0060, wiki voice-in.md): the line at the bottom of the window while the person talks to the
- * orchestrator. It shows what was heard so far, offers the speech model download the first time (its size stated),
- * the download's progress, which microphone listens while the chosen one is not connected, and a small "listening for Hey oIDE" mark while the wake word keeps the microphone open.
+ * orchestrator. It shows that the microphone opens, what was heard so far or why it does not listen, offers the speech
+ * model download the first time (its size stated), the download's progress, which microphone listens while the chosen
+ * one is not connected, and a small "listening for Hey oIDE" mark while the wake word keeps the microphone open.
  */
 
 function MicIcon({ className = '' }: { className?: string }) {
@@ -51,7 +52,9 @@ export interface VoicePillProps {
 /** The pill itself (what it shows comes from `useVoiceIn`). */
 export function VoicePill({ view, shortcut, onDownload, onCancelDownload, onDismiss, onDismissError, setup = false }: VoicePillProps) {
   const { model } = view;
-  if (model?.download && view.waiting) {
+  // What came of the last press shows before a download's progress.
+  const press = view.opening || view.state === 'listening' || !!view.error;
+  if (model?.download && view.waiting && !press) {
     const pct = model.download.total ? Math.floor((model.download.received / model.download.total) * 100) : 0;
     return (
       <div role="status" aria-live="polite" aria-label="Voice" className={`${SHELL} border-accent`}>
@@ -60,7 +63,7 @@ export function VoicePill({ view, shortcut, onDownload, onCancelDownload, onDism
       </div>
     );
   }
-  if (model?.download && !setup) {
+  if (model?.download && !setup && !press) {
     const pct = model.download.total ? Math.floor((model.download.received / model.download.total) * 100) : 0;
     return (
       <div role="status" aria-label="Speech model download" className={`${SHELL} border-line-2`}>
@@ -103,6 +106,15 @@ export function VoicePill({ view, shortcut, onDownload, onCancelDownload, onDism
         <Button variant="secondary" onClick={onDismissError}>
           Dismiss
         </Button>
+      </div>
+    );
+  }
+  if (view.opening) {
+    return (
+      <div role="status" aria-live="polite" aria-label="Voice" className={`${SHELL} border-line-2`}>
+        <MicIcon className="shrink-0 text-ink-3" />
+        <span className="min-w-0 truncate text-ink-3">Opening the microphone…</span>
+        <span className="shrink-0 text-[11.5px] text-ink-4">Esc cancels · {shortcut}</span>
       </div>
     );
   }
@@ -237,8 +249,9 @@ export function VoicePillHost() {
     return () => clearTimeout(t);
   }, [view.last]);
 
-  if (!orchestrator?.enabled) return null;
-  if (view.last && view.state !== 'listening' && view.state !== 'transcribing' && !view.needsModel && !view.waiting && !view.model?.download && !view.error) {
+  // Off, or settings not loaded: only a press of the orchestrator button that could not listen says so.
+  if (!orchestrator?.enabled && view.error !== VOICE_PRESS_LINES.off && view.error !== VOICE_PRESS_LINES.failed) return null;
+  if (view.last && !view.opening && view.state !== 'listening' && view.state !== 'transcribing' && !view.needsModel && !view.waiting && !view.error) {
     return (
       <div role="status" aria-live="polite" aria-label="Voice" className={`${SHELL} border-line-2`}>
         <MicIcon className="text-ink-3" />
@@ -253,7 +266,7 @@ export function VoicePillHost() {
     <VoicePill
       view={view}
       setup={setup}
-      shortcut={comboLabel(orchestrator.pushToTalk, isMac)}
+      shortcut={comboLabel(orchestrator?.pushToTalk ?? 'Ctrl+Space', isMac)}
       onDownload={() => void voiceIn?.downloadModel().catch((err: unknown) => useVoiceIn.setState({ error: String((err as Error).message) }))}
       onCancelDownload={() => void voiceIn?.cancelDownload()}
       onDismiss={() => voiceIn?.dismissModelPrompt()}

@@ -86,7 +86,7 @@ describe('VoiceInService', () => {
     await service.close(sessionId);
     expect(send).toHaveBeenCalledTimes(1);
     expect(send).toHaveBeenCalledWith('Create a design for this brief.');
-    expect(finals(events)).toEqual([{ kind: 'final', text: 'Create a design for this brief.', sent: true }]);
+    expect(finals(events)).toEqual([{ kind: 'final', sessionId, text: 'Create a design for this brief.', sent: true }]);
     // The final decode got the fixture's whole utterance, sample for sample (after the 16-bit round trip of
     // `voice.audio`), not a slice of it or a garbled copy: what the real engine would hear.
     const last = seen[seen.length - 1]!;
@@ -511,7 +511,7 @@ describe('VoiceInService', () => {
       await stream(service, sessionId, request);
       await vi.waitFor(() => expect(lastState(events)).toBe('spotting'));
       expect(send.mock.calls).toEqual([['Create a design for this brief.']]);
-      expect(finals(events)).toEqual([{ kind: 'final', text: 'Create a design for this brief.', sent: true }]);
+      expect(finals(events)).toEqual([{ kind: 'final', sessionId, text: 'Create a design for this brief.', sent: true }]);
       expect(track).toHaveBeenCalledTimes(1);
     });
 
@@ -759,7 +759,7 @@ describe('VoiceInService', () => {
           if (trigger === 'push') await service.close(sessionId);
           answer(false);
           await settle();
-          expect(errors(events)).toEqual([{ kind: 'error', message: expect.stringContaining('local voice needs the speech model') }]);
+          expect(errors(events)).toEqual([{ kind: 'error', sessionId: expect.any(String), message: expect.stringContaining('local voice needs the speech model') }]);
           expect(events.filter((e) => e.kind === 'closed')).toEqual([{ kind: 'closed', sessionId, reason: 'ended' }]);
           expect(send).not.toHaveBeenCalled();
           expect(decoded).toEqual([]);
@@ -883,7 +883,7 @@ describe('VoiceInService', () => {
     finish();
     await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(1));
     expect(send).toHaveBeenCalledWith('Create a design for this brief.');
-    expect(finals(events)).toEqual([{ kind: 'final', text: 'Create a design for this brief.', sent: true }]);
+    expect(finals(events)).toEqual([{ kind: 'final', sessionId, text: 'Create a design for this brief.', sent: true }]);
     expect(seen.length).toBe(1);
   });
 
@@ -916,6 +916,44 @@ describe('VoiceInService', () => {
     expect(missing.deps.transcriber).not.toHaveBeenCalled();
   });
 
+  describe('a push or a tap with no speech in it', () => {
+    it.each(['push', 'toggle'] as const)('%s let go: says once that nothing was heard, before the session closes', async (trigger) => {
+      const { service, events, send } = setup();
+      const { sessionId } = await service.open(trigger);
+      await stream(service, sessionId, quiet(1000));
+      await service.close(sessionId);
+      expect(finals(events)).toEqual([{ kind: 'final', sessionId, text: '', sent: false }]);
+      expect(events.findIndex((e) => e.kind === 'final')).toBeLessThan(events.findIndex((e) => e.kind === 'closed'));
+      expect(send).not.toHaveBeenCalled();
+    });
+
+    it('a tap that runs out of time says so too; Esc and the wake word say nothing', async () => {
+      const { service, events } = setup();
+      const tap = await service.open('toggle');
+      await stream(service, tap.sessionId, quiet(TOGGLE_LISTEN_MS + 500), 500);
+      expect(finals(events)).toEqual([{ kind: 'final', sessionId: tap.sessionId, text: '', sent: false }]);
+      const esc = await service.open('push');
+      await service.close(esc.sessionId, true);
+      const wake = await service.open('wake');
+      await service.close(wake.sessionId);
+      expect(finals(events)).toHaveLength(1);
+    });
+
+    it.each([
+      ['let go', false, 1],
+      ['Esc', true, 0],
+    ] as const)('with a cloud voice, %s', async (_name, cancel, said) => {
+      const { service, events, deps } = setup();
+      let link: RealtimeLink | undefined;
+      deps.realtime = { provider: () => 'openai-realtime', open: (_id, l) => (link = l), ask: () => undefined, audio: () => undefined, close: () => link!.ended() };
+      const { sessionId } = await service.open('push');
+      await stream(service, sessionId, quiet(500));
+      await service.close(sessionId, cancel);
+      expect(finals(events)).toHaveLength(said);
+      expect(events).toContainEqual({ kind: 'closed', sessionId, reason: 'ended' });
+    });
+  });
+
   it('a failed send is reported, not retried', async () => {
     const { service, events, send } = setup();
     send.mockRejectedValueOnce(new Error('Add a project first'));
@@ -923,7 +961,7 @@ describe('VoiceInService', () => {
     await stream(service, sessionId, wav('create-a-design.wav'));
     await service.close(sessionId);
     expect(send).toHaveBeenCalledTimes(1);
-    expect(events).toContainEqual({ kind: 'error', message: 'Add a project first' });
+    expect(events).toContainEqual({ kind: 'error', sessionId, message: 'Add a project first' });
   });
 });
 

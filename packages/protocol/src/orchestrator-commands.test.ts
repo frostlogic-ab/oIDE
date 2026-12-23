@@ -144,6 +144,13 @@ describe('ORCHESTRATOR_LEFT_OUT', () => {
     }
   });
 
+  it('leaves out what the window reports about itself, a press of push-to-talk included', () => {
+    for (const n of ['telemetry.track', 'app.reportError', 'voice.pressed']) {
+      expect(orchestratorLeftOut(n), n).toMatch(/nothing for you to report/);
+      expect(orchestratorCommandNames(), n).not.toContain(n);
+    }
+  });
+
   it("keeps the person's own answers and sign-in theirs", () => {
     for (const n of ['orchestrator.confirmAnswer', 'cli.openSignIn', 'accounts.openSignIn', 'dialog.pickFolder']) expect(orchestratorLeftOut(n), n).toBeTruthy();
     for (const n of ['settings.update', 'artifacts.boardApply', 'git.mergeLocal', 'toString', 'constructor']) expect(orchestratorLeftOut(n), n).toBeUndefined();
