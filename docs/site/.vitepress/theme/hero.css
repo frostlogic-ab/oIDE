@@ -1,13 +1,14 @@
-/* Home page hero: the 10-second "plan it, ship it" film, from the "oIDE Website" design (hero.css,
-   design version 36; raw copy in docs/wiki/raw/design/website-2026-12-08/). Scoped to Landing.vue.
-   Every selector sits under .hx (the hero section) so the generic class names below (.spin, .st,
+/* The tour (#tour, right below the hero): the 10-second "plan it, ship it" film, from the "oIDE
+   Website" design (hero.css, design version 42, unchanged since 36; raw copy in
+   docs/wiki/raw/design/website-2026-12-23/). Scoped to Landing.vue.
+   Every selector sits under .hx (the tour section) so the generic class names below (.spin, .st,
    .cp, .msg, .toast ...) never reach the rest of the home page (.mock-rows .st) or the docs pages.
-   The only edits to the design file: that .hx prefix, the self-hosted mono font name in .stg, and
-   the reduced-motion block at the end. Variant: film. The hero plays the whole flow in the app window. */
+   The only edits to the design file: that .hx prefix, the self-hosted mono font name in .stg, the
+   pause rules and button, the reduced-motion block at the end, and no .hero-row and h1 rules (the
+   film is no longer the hero). Variant: film. The section plays the whole flow in the app window. */
 
 .hx{padding-bottom:clamp(56px,7vw,104px)}
-.hx .hero-row{margin-top:32px}
-@media (max-width:640px){.hx h1 span{white-space:normal}.hx .hx-stage{padding-inline:8px}}
+@media (max-width:640px){.hx .hx-stage{padding-inline:8px}}
 .hx .hx-stage{position:relative;max-width:1240px;margin:clamp(36px,4.6vw,60px) auto 0;padding-inline:16px;container-type:inline-size}
 @media (min-width:760px){.hx .hx-stage{padding-inline:32px}}
 /* Hovering the stage, the Pause button (Landing.vue) and the stage being off-screen or in a hidden

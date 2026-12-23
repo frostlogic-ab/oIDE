@@ -1,0 +1,63 @@
+/* The hero, Orchestrate with voice: the app's orchestrator circle (OrchestratorOrb.tsx), drawn large.
+   One 16s loop goes through its four looks; always on a dark stage, in both themes. */
+.site .voice{--bg:#0A0C0F;--fg:#E8EAED;--fg-2:#B1B8C2;--fg-3:#838C99;--line:#20252D;--line-strong:#343B46;--panel:#0F1216;--raise:#161A20;--accent:#7AA2F7;--accent-ink:#0A0C0F;--go:#7FC8A9;color-scheme:dark;
+  --orb:clamp(360px,min(41vw,62vh),580px);color:var(--fg);overflow:hidden;border-bottom:1px solid var(--line);
+  background:radial-gradient(60% 70% at 72% 46%,rgba(122,162,247,.13),transparent 72%),var(--bg)}
+.voice-grid{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:48px 40px;align-items:center}
+.voice-copy{display:flex;flex-direction:column;gap:20px;min-width:0}
+.hero.voice{padding-block:clamp(36px,4vw,60px) clamp(48px,5vw,76px)}
+.site .voice h1{margin:4px 0 0;font-size:clamp(42px,4.9vw,68px)}
+.voice .lede{flex:none;font-size:clamp(16.5px,1.3vw,18px)}
+.voice .cta{margin-top:8px}
+.voice .facts{margin-top:clamp(44px,5vw,72px)}
+.site.light .voice .ph-badge .on-light{display:none}
+.site.light .voice .ph-badge .on-dark{display:inline-block}
+.voice-fig{display:flex;flex-direction:column;align-items:center;gap:calc(var(--orb)*.13);min-width:0;padding-top:calc(var(--orb)*.08)}
+.orb{position:relative;width:var(--orb);height:var(--orb);pointer-events:none}
+.orb *{position:absolute;inset:0;display:block}
+.orb-glow{border-radius:50%;background:radial-gradient(closest-side,rgba(122,162,247,.26),transparent)}
+.orb-look{opacity:0}
+.orb-look.is-ready{opacity:1}
+.orb-ring{perspective:calc(var(--orb)*3)}
+.orb-ring:nth-child(1){--c:#7AA2F7;rotate:0deg}
+.orb-ring:nth-child(2){--c:#95B5F9;rotate:60deg}
+.orb-ring:nth-child(3){--c:#AFC7FA;rotate:120deg}
+.orb-ring i{border-radius:50%;border:calc(var(--orb)*.0105) solid var(--c);
+  box-shadow:0 0 calc(var(--orb)*.012) rgba(122,162,247,.9),0 0 calc(var(--orb)*.05) rgba(122,162,247,.55),0 0 calc(var(--orb)*.13) rgba(122,162,247,.28),inset 0 0 calc(var(--orb)*.012) rgba(122,162,247,.8),inset 0 0 calc(var(--orb)*.05) rgba(122,162,247,.38)}
+.is-ready i{transform:rotateX(50deg)}
+.is-think i{transform:rotateX(72deg)}
+.is-ready .orb-in{animation:orch-breathe 5s ease-in-out infinite}
+.is-ready .orb-ring,.is-think .orb-ring{animation:orch-spin linear infinite}
+.is-ready i,.is-think i{animation:orch-tilt ease-in-out infinite alternate}
+.is-ready .orb-ring:nth-child(1){animation-duration:11s}.is-ready .orb-ring:nth-child(1) i{animation-duration:4.3s}
+.is-ready .orb-ring:nth-child(2){animation-duration:14s;animation-direction:reverse}.is-ready .orb-ring:nth-child(2) i{animation-duration:5.9s;animation-delay:-1.97s}
+.is-ready .orb-ring:nth-child(3){animation-duration:17s}.is-ready .orb-ring:nth-child(3) i{animation-duration:7.1s;animation-delay:-4.73s}
+.is-think .orb-ring:nth-child(1){animation-duration:2.2s}.is-think .orb-ring:nth-child(1) i{animation-duration:.86s}
+.is-think .orb-ring:nth-child(2){animation-duration:2.8s;animation-direction:reverse}.is-think .orb-ring:nth-child(2) i{animation-duration:1.18s;animation-delay:-.39s}
+.is-think .orb-ring:nth-child(3){animation-duration:3.4s}.is-think .orb-ring:nth-child(3) i{animation-duration:1.42s;animation-delay:-.95s}
+.is-listen .orb-in{animation:orb-level 4s ease-in-out infinite}
+.is-speak .orb-in{animation:orb-voice 3.2s ease-in-out infinite}
+.is-speak i{animation:orch-ripple 1.8s linear infinite}
+.is-speak .orb-ring:nth-child(2) i{animation-delay:-.6s}
+.is-speak .orb-ring:nth-child(3) i{animation-delay:-1.2s}
+@keyframes orch-breathe{0%,100%{transform:scale(.96);opacity:.8}50%{transform:scale(1.04);opacity:1}}
+@keyframes orch-spin{to{transform:rotate(360deg)}}
+@keyframes orch-tilt{from{transform:rotateX(28deg)}to{transform:rotateX(74deg)}}
+@keyframes orch-ripple{0%{transform:scale(.25);opacity:0}25%,55%{opacity:1}100%{transform:scale(1.2);opacity:0}}
+@keyframes orb-level{0%,100%{transform:scale(.8)}8%{transform:scale(.95)}15%{transform:scale(.86)}24%{transform:scale(1.02)}33%{transform:scale(.9)}42%{transform:scale(.98)}52%{transform:scale(.82)}61%{transform:scale(1)}70%{transform:scale(.88)}80%{transform:scale(1.03)}90%{transform:scale(.87)}}
+@keyframes orb-voice{0%,100%{transform:scale(.82);opacity:.6}12%{transform:scale(.96);opacity:1}25%{transform:scale(.87);opacity:.8}40%{transform:scale(1);opacity:1}55%{transform:scale(.86);opacity:.75}72%{transform:scale(.97);opacity:1}86%{transform:scale(.84);opacity:.65}}
+.voice-say{display:grid;justify-items:center;text-align:center}
+.voice-say span{grid-area:1/1;display:flex;flex-direction:column;align-items:center;gap:12px;opacity:0;font-size:clamp(17px,1.5vw,20px);line-height:1.4;color:var(--fg);max-width:30em;text-wrap:balance}
+.voice-say .is-ready{opacity:1}
+.voice-say b{display:inline-flex;align-items:center;gap:9px;font:500 12px/1 var(--f-mono);letter-spacing:.1em;text-transform:uppercase;color:var(--accent)}
+.voice-say b::before{content:"";width:7px;height:7px;border-radius:50%;background:currentColor}
+.voice-say .is-ready b{color:var(--go)}
+@media (max-width:920px){.site .voice{--orb:min(74vw,480px);background:radial-gradient(90% 46% at 50% 66%,rgba(122,162,247,.14),transparent 72%),var(--bg)}.voice-grid{grid-template-columns:minmax(0,1fr)}}
+@keyframes look-ready{0.00%{opacity:1;visibility:visible}23.44%{opacity:1;visibility:visible}26.56%{opacity:0;visibility:hidden}98.44%{opacity:0;visibility:hidden}100.00%{opacity:1;visibility:visible}}
+.orb-look.is-ready,.voice-say .is-ready{animation:look-ready 16s linear infinite}
+@keyframes look-listen{0.00%{opacity:0;visibility:hidden}23.44%{opacity:0;visibility:hidden}26.56%{opacity:1;visibility:visible}51.56%{opacity:1;visibility:visible}54.69%{opacity:0;visibility:hidden}100.00%{opacity:0;visibility:hidden}}
+.orb-look.is-listen,.voice-say .is-listen{animation:look-listen 16s linear infinite}
+@keyframes look-think{0.00%{opacity:0;visibility:hidden}51.56%{opacity:0;visibility:hidden}54.69%{opacity:1;visibility:visible}70.31%{opacity:1;visibility:visible}73.44%{opacity:0;visibility:hidden}100.00%{opacity:0;visibility:hidden}}
+.orb-look.is-think,.voice-say .is-think{animation:look-think 16s linear infinite}
+@keyframes look-speak{0.00%{opacity:0;visibility:hidden}70.31%{opacity:0;visibility:hidden}73.44%{opacity:1;visibility:visible}98.44%{opacity:1;visibility:visible}100.00%{opacity:0;visibility:hidden}}
+.orb-look.is-speak,.voice-say .is-speak{animation:look-speak 16s linear infinite}
