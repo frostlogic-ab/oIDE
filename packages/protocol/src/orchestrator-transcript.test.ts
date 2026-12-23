@@ -13,12 +13,13 @@ const call = (id: string, name: string, input: unknown, result?: unknown, isErro
 ];
 
 describe('orchestrator transcript entries', () => {
-  it('leaves out its quiet reply and its thread look-ups', () => {
+  it('leaves out its quiet reply, its thread look-ups and the topics it notes', () => {
     expect(
       transcriptLines([
         ev('assistant-text', { text: ` ${ORCHESTRATOR_QUIET_REPLY}. ` }),
         ...call('a', 'mcp__oide__thread_search', { words: 'x' }, { lines: [] }),
         ...call('b', 'mcp__oide__thread_read', { ref: 'o:1' }, { lines: [] }),
+        ...call('c', 'mcp__oide__topic_set', { title: 'Checkout page' }, { ok: true, topic: { id: 't1', title: 'Checkout page' } }),
       ]),
     ).toEqual([]);
   });

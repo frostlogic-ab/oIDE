@@ -15,6 +15,7 @@ import {
   type ThreadReadInput,
   type ThreadSearchAnswer,
   type ThreadSearchInput,
+  type TopicPart,
   type TranscriptEntry,
 } from '@oide/protocol';
 import { IpcError } from '../ipc/router.js';
@@ -44,6 +45,8 @@ export interface OrchestratorThreadDeps {
   events(agentId: string, opts: { beforeSeq?: number; afterSeq?: number; limit: number }): AgentEvent[];
   /** True while the running turn answers the person's words. */
   turnFromPerson(): boolean;
+  /** The parts of the thread that belong to a topic, oldest first; undefined for an unknown one (`OrchestratorTopicsService`). */
+  topicParts?(id: string): TopicPart[] | undefined;
   track?(props: TelemetryEventProps<'orchestrator_thread'>): void;
   /** Events one search reads at most (tests pass fewer). */
   maxEvents?: number;
@@ -72,29 +75,33 @@ export class OrchestratorThreadService implements OrchestratorThreadBackend {
     const last = input.last ?? THREAD_LIMITS.last.default;
     const from = input.from === undefined ? undefined : threadTime(input.from, 'from');
     const to = input.to === undefined ? undefined : threadTime(input.to, 'to');
+    // One orchestrator lives at a time, so the newest agent's lines are the newest lines.
+    const parts: TopicPart[] | undefined = input.topic === undefined ? this.d.agents().map((agentId) => ({ agentId, from: 0 })) : this.d.topicParts?.(input.topic);
+    if (!parts) throw new IpcError(`No topic ${input.topic} is kept. Search without topic.`, 'not_found');
     const budget: Budget = { left: this.d.maxEvents ?? THREAD_LIMITS.events, stopped: false };
     const running = await this.runningTurn(ctx.agentId);
     const lines: ThreadLine[] = [];
     let backTo: number | undefined;
 
-    // One orchestrator lives at a time, so the newest agent's lines are the newest lines.
-    search: for (const agentId of this.d.agents().reverse()) {
-      const newest = this.d.events(agentId, { limit: 1 })[0];
-      if (!newest || (from !== undefined && newest.ts < from)) continue;
-      let before = to !== undefined && newest.ts > to ? this.firstAfter(agentId, to, newest.seq) : undefined;
+    search: for (const part of parts.toReversed()) {
+      const { agentId } = part;
+      const end = part.to === undefined ? undefined : part.to + 1;
+      const newest = this.d.events(agentId, { ...(end === undefined ? {} : { beforeSeq: end }), limit: 1 })[0];
+      if (!newest || newest.seq < part.from || (from !== undefined && newest.ts < from)) continue;
+      let before = to !== undefined && newest.ts > to ? this.firstAfter(agentId, to, newest.seq) : end;
       if (agentId === ctx.agentId && running !== undefined) before = Math.min(before ?? running, running);
       for await (const page of this.pagesBack(agentId, before, budget)) {
         for (const e of page.entries) {
-          if ((from !== undefined && e.line.at < from) || (to !== undefined && e.line.at > to)) continue;
+          if (e.seq < part.from || (from !== undefined && e.line.at < from) || (to !== undefined && e.line.at > to)) continue;
           const text = transcriptLineText(e.line);
           const lower = text.toLowerCase();
           if (!words.every((w) => lower.includes(w))) continue;
-          lines.push(lineOf(agentId, e, excerpt(text, Math.min(...words.map((w) => lower.indexOf(w))))));
+          lines.push(threadLineOf(agentId, e, excerpt(text, Math.min(...words.map((w) => lower.indexOf(w))))));
           if (lines.length >= last) break search;
         }
         backTo = page.from;
-        if (from !== undefined && page.from < from) {
-          // Everything asked for in this agent was read, whatever is left before it.
+        if (page.fromSeq <= part.from || (from !== undefined && page.from < from)) {
+          // Everything asked for in this part was read, whatever is left before it.
           budget.stopped = false;
           break;
         }
@@ -144,7 +151,7 @@ export class OrchestratorThreadService implements OrchestratorThreadBackend {
    * An agent's lines page by page, newest first, before event `before`. Each page is read together with the pages next to
    * it: names come from what an action's agent read earlier, its outcome from the result that followed.
    */
-  private async *pagesBack(agentId: string, before: number | undefined, budget: Budget): AsyncGenerator<{ entries: TranscriptEntry[]; from: number }> {
+  private async *pagesBack(agentId: string, before: number | undefined, budget: Budget): AsyncGenerator<{ entries: TranscriptEntry[]; from: number; fromSeq: number }> {
     let newer: AgentEvent[] = [];
     let page = this.readBack(agentId, before, budget);
     while (page.length) {
@@ -152,7 +159,7 @@ export class OrchestratorThreadService implements OrchestratorThreadBackend {
       const lastSeq = page[page.length - 1]!.seq;
       const older = this.readBack(agentId, first.seq, budget);
       const entries = transcriptEntries([...older, ...page, ...newer]).filter((e) => e.seq >= first.seq && e.seq <= lastSeq);
-      yield { entries: entries.reverse(), from: first.ts };
+      yield { entries: entries.reverse(), from: first.ts, fromSeq: first.seq };
       newer = page;
       page = older;
       await breathe();
@@ -239,7 +246,7 @@ export class OrchestratorThreadService implements OrchestratorThreadBackend {
       const text = transcriptLineText(e.line);
       const shown = text.length > left ? `${text.slice(0, left - 1)}…` : text;
       left -= shown.length;
-      return lineOf(agentId, e, { text: shown, cut: shown !== text });
+      return threadLineOf(agentId, e, { text: shown, cut: shown !== text });
     };
     const lines = [line(target)];
     let low = at;
@@ -260,7 +267,8 @@ export class OrchestratorThreadService implements OrchestratorThreadBackend {
   }
 }
 
-function lineOf(agentId: string, e: TranscriptEntry, shown: { text: string; cut: boolean }): ThreadLine {
+/** A line as the tools answer it; `shown` when only a part of its text is given. */
+export function threadLineOf(agentId: string, e: TranscriptEntry, shown: { text: string; cut: boolean } = { text: transcriptLineText(e.line), cut: false }): ThreadLine {
   return { ref: threadRef(agentId, e.seq), at: localTime(e.line.at), who: e.line.kind, text: shown.text, ...(shown.cut ? { cut: true } : {}) };
 }
 

@@ -1,6 +1,6 @@
 import { existsSync, lstatSync, realpathSync, statSync } from 'node:fs';
 import { delimiter, isAbsolute, posix, relative, resolve, win32 } from 'node:path';
-import { DEFAULT_ORCHESTRATOR_SETTINGS, ORCHESTRATOR_AGENT_TOOLS, ORCHESTRATOR_LOOKUP_AGENT, ORCHESTRATOR_RESULT_TOOL, ORCHESTRATOR_THREAD_TOOLS, SET_PRESENTATION_TOOL, UI_OPEN_TOOL, WISH_KEEP_TOOL, type OrchestratorSubagents, GATES_TECHNIQUE_ID, GATES_TECHNIQUE_TEXT, isValidPermissionRule, orchestratorContract, RESEARCH_HANDOFF_TOOL, VIDEO_EXPORT_FINISH_TOOL, VIDEO_EXPORT_PATHS } from '@oide/protocol';
+import { DEFAULT_ORCHESTRATOR_SETTINGS, ORCHESTRATOR_AGENT_TOOLS, ORCHESTRATOR_LOOKUP_AGENT, ORCHESTRATOR_RESULT_TOOL, ORCHESTRATOR_THREAD_TOOLS, SET_PRESENTATION_TOOL, TOPIC_SET_TOOL, UI_OPEN_TOOL, WISH_KEEP_TOOL, type OrchestratorSubagents, GATES_TECHNIQUE_ID, GATES_TECHNIQUE_TEXT, isValidPermissionRule, orchestratorContract, RESEARCH_HANDOFF_TOOL, VIDEO_EXPORT_FINISH_TOOL, VIDEO_EXPORT_PATHS } from '@oide/protocol';
 import type { AgentProvider, AgentSpec, CliInfo, CustomModel, Effort, MessageAttachment, ModelSlot, ModelStrategy, PermissionMode, Settings, SubagentTier, Technique } from '@oide/protocol';
 import { describeContext, textMessage, type ArtifactResolver, type DesignRulesRef, type StreamJsonUserMessage } from './messages.js';
 
@@ -1247,9 +1247,9 @@ const OIDE_SELF_ASKING_TOOLS = ['mcp__oide__agents_start', 'mcp__oide__prompts_l
  * prompt would add no protection (`work_follow` only changes what oIDE tells it). `board_update` and `artifacts_write` are left out on purpose: they can delete
  * content with no countdown, so they still ask. `thread_search` and `thread_read` only read its own thread, and
  * `result_read` a part of an answer it already got. `wish_keep` only writes its own list of the person's
- * wishes, in the person's turn only.
+ * wishes, in the person's turn only, and `topic_set` only its own list of topics.
  */
-export const ORCHESTRATOR_EVERYDAY_TOOLS: readonly string[] = [UI_OPEN_TOOL, SET_PRESENTATION_TOOL, ORCHESTRATOR_AGENT_TOOLS.read, ORCHESTRATOR_AGENT_TOOLS.send, ORCHESTRATOR_AGENT_TOOLS.start, ORCHESTRATOR_AGENT_TOOLS.follow, 'artifacts_create', ORCHESTRATOR_THREAD_TOOLS.search, ORCHESTRATOR_THREAD_TOOLS.read, ORCHESTRATOR_RESULT_TOOL, WISH_KEEP_TOOL];
+export const ORCHESTRATOR_EVERYDAY_TOOLS: readonly string[] = [UI_OPEN_TOOL, SET_PRESENTATION_TOOL, ORCHESTRATOR_AGENT_TOOLS.read, ORCHESTRATOR_AGENT_TOOLS.send, ORCHESTRATOR_AGENT_TOOLS.start, ORCHESTRATOR_AGENT_TOOLS.follow, 'artifacts_create', ORCHESTRATOR_THREAD_TOOLS.search, ORCHESTRATOR_THREAD_TOOLS.read, ORCHESTRATOR_RESULT_TOOL, WISH_KEEP_TOOL, TOPIC_SET_TOOL];
 
 /**
  * Files that configure the agent itself (SEC-12): oIDE's `.oide/` (permissions, setup, extensions),
