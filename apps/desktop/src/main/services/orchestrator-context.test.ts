@@ -29,6 +29,15 @@ describe('decideRenewal', () => {
     ['a base above 100,000 that grew', { used: 145_000, start: 120_000 }, {}, { renew: 'large' }],
     ['a start size oIDE does not know', { used: 274_600, start: undefined }, {}, { renew: 'large' }],
     ['nothing read yet: a new session before its first message', { used: 0, start: undefined, activeAt: ago(1_440) }, {}, 'keep'],
+    // Another topic.
+    ['a new topic, 30,000 above the start when its turn ended: at once', { used: 60_000, topicUsed: 60_000, personAt: ago(0), activeAt: ago(0) }, {}, { renew: 'topic' }],
+    ['a new topic, just below that', { used: 59_999, topicUsed: 59_999 }, {}, { at: NOW + 50 * MIN }],
+    ['a new topic that began below it and grew since', { used: 90_000, topicUsed: 40_000 }, {}, { at: NOW + 50 * MIN }],
+    ['no new topic, or its turn still runs', { used: 60_000 }, {}, { at: NOW + 50 * MIN }],
+    ['a new topic above 100,000: topic', { used: 110_000, topicUsed: 110_000, personAt: ago(0) }, {}, { renew: 'topic' }],
+    ['a new topic above 150,000: large', { used: 150_001, topicUsed: 150_001 }, {}, { renew: 'large' }],
+    ['a new topic, renewed 9 minutes ago', { used: 60_000, topicUsed: 60_000 }, { renewedAt: ago(9) }, { at: NOW + MIN }],
+    ['a new topic, failed just now', { used: 60_000, topicUsed: 60_000 }, { failedAt: [ago(0)] }, { at: NOW + 5 * MIN }],
     // Never twice within 10 minutes, except above 150,000.
     ['renewed 9 minutes ago', { used: 110_000 }, { renewedAt: ago(9) }, { at: NOW + MIN }],
     ['renewed 10 minutes ago', { used: 110_000 }, { renewedAt: ago(10) }, { renew: 'large' }],
@@ -43,7 +52,8 @@ describe('decideRenewal', () => {
     expect(decide(facts, history)).toEqual(expected);
   });
 
-  it.each<RenewalHold>(['not-idle', 'turn', 'words', 'prompt', 'countdown', 'drive', 'background', 'talking'])('never while: %s, large or cold', (hold) => {
+  it.each<RenewalHold>(['not-idle', 'turn', 'words', 'prompt', 'countdown', 'drive', 'background', 'talking'])('never while: %s, large, cold or a new topic', (hold) => {
+    expect(decide({ used: 60_000, topicUsed: 60_000, holds: [hold] })).toBe('keep');
     expect(decide({ used: 274_600, holds: [hold] })).toBe('keep');
     expect(decide({ used: 60_000, activeAt: ago(600), holds: [hold] })).toBe('keep');
   });
@@ -107,6 +117,17 @@ describe('OrchestratorContext, with a fake clock', () => {
     await t.minutes(0.1);
     expect(t.at).toEqual([60]);
     expect(t.tracked).toEqual([{ reason: 'cold', used: 50_000, ok: true }]);
+  });
+
+  it('a new topic: renewed once its turn has ended, not before', async () => {
+    const t = setup();
+    t.set({ used: 70_000, holds: ['turn'] });
+    await t.minutes(5);
+    expect(t.at).toEqual([]);
+    t.set({ holds: [], topicUsed: 70_000 });
+    await t.minutes(0.1);
+    expect(t.at).toEqual([5]);
+    expect(t.tracked).toEqual([{ reason: 'topic', used: 70_000, ok: true }]);
   });
 
   it('a hold that ends without a word is seen within a minute', async () => {

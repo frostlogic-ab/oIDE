@@ -2,7 +2,7 @@ import type { OrchestratorRenewalReason } from '@oide/protocol';
 
 /**
  * When the orchestrator gets a fresh session (ADR 0066, wiki orchestrator.md › Renewing the session): its context is
- * large, or its cache is probably cold. `decideRenewal` is the pure policy; `OrchestratorContext` asks it on every
+ * large, its cache is probably cold, or the person began another topic. `decideRenewal` is the pure policy; `OrchestratorContext` asks it on every
  * change and by timer, runs the renewal and remembers how the last ones went. The person sees none of it.
  */
 export const RENEWAL = {
@@ -16,6 +16,8 @@ export const RENEWAL = {
   coldMs: 60 * 60_000,
   /** What a renewal must be able to drop: a session never grew less than this past its start size. */
   grownTokens: 20_000,
+  /** The person began another topic: renewed when that turn ended this far above the start, as most of it is about something else. */
+  topicTokens: 30_000,
   /** Between two renewals (not above `hugeTokens`). */
   gapMs: 10 * 60_000,
   /** After one that was refused or failed. */
@@ -51,6 +53,8 @@ export interface RenewalFacts {
   activeAt: number;
   /** When the person last said something, or got the reply to it; undefined: not since oIDE started. */
   personAt?: number | undefined;
+  /** The context when the turn that began a new topic had ended; undefined: none began in this session, or its turn still runs. */
+  topicUsed?: number | undefined;
   holds: readonly RenewalHold[];
 }
 
@@ -68,7 +72,9 @@ export function decideRenewal(f: RenewalFacts, h: RenewalHistory, now: number): 
   if (f.holds.length || !(f.used - (f.start ?? 0) >= RENEWAL.grownTokens)) return 'keep';
   const huge = f.used > RENEWAL.hugeTokens;
   const large = f.used > RENEWAL.largeTokens;
-  const due = huge ? now : large ? (f.personAt === undefined ? now : f.personAt + RENEWAL.quietMs) : f.activeAt + RENEWAL.coldMs;
+  // Later growth is about the new topic itself: only what the topic's first turn ended with counts.
+  const topic = f.topicUsed !== undefined && f.topicUsed - (f.start ?? 0) >= RENEWAL.topicTokens;
+  const due = huge || topic ? now : large ? (f.personAt === undefined ? now : f.personAt + RENEWAL.quietMs) : f.activeAt + RENEWAL.coldMs;
   const failed = recentFailures(h, now);
   const at = Math.max(
     due,
@@ -76,7 +82,7 @@ export function decideRenewal(f: RenewalFacts, h: RenewalHistory, now: number): 
     failed.length ? failed.at(-1)! + RENEWAL.retryMs : 0,
     failed.length >= RENEWAL.failures ? failed.at(-RENEWAL.failures)! + RENEWAL.failureWindowMs : 0,
   );
-  return at > now ? { at } : { renew: large ? 'large' : 'cold' };
+  return at > now ? { at } : { renew: topic && !huge ? 'topic' : large ? 'large' : 'cold' };
 }
 
 function recentFailures(h: RenewalHistory, now: number): number[] {

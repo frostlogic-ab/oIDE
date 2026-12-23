@@ -1178,6 +1178,26 @@ describe('OrchestratorService: a session renewed by itself (ADR 0066)', { timeou
     expect(t.renewSession).not.toHaveBeenCalled();
   });
 
+  it('a new topic: renewed after its turn at 30,000 above the start, not below it and not while the turn runs', async () => {
+    const small = { contextUsed: 45_000, updatedAt: Date.now() };
+    const result = { type: 'result', agentId: 'o1', seq: 1, ts: 1, subtype: 'success', isError: false } as AgentEvent;
+    const t = idleOne(small);
+    await t.svc.start();
+    for (const [used, renewals] of [[59_000, 0], [70_000, 0], [70_001, 1]] as const) {
+      Object.assign(t.orch, { status: 'running', contextUsed: used });
+      t.svc.onSummary(t.orch);
+      // The second turn is on the same topic.
+      if (used !== 70_000) t.svc.topicBegan();
+      await settle();
+      expect(t.renewSession).toHaveBeenCalledTimes(0);
+      t.svc.onEvent(result);
+      t.orch.status = 'turn-ended';
+      t.svc.onSummary(t.orch);
+      await settle();
+      expect(t.renewSession, `${used}`).toHaveBeenCalledTimes(renewals);
+    }
+  });
+
   it('never before it is started; once the person stops talking, it is', async () => {
     const t = idleOne();
     t.svc.onSummary(t.orch);

@@ -5,6 +5,7 @@ import { Id } from './id.js';
 import { ORCHESTRATOR_GUIDE_TOOLS } from './orchestrator-guide.js';
 import { ORCHESTRATOR_PLAN_TOOLS, OrchestratorPlans } from './orchestrator-plans.js';
 import { ORCHESTRATOR_THREAD_TOOLS } from './orchestrator-thread.js';
+import { TOPIC_SET_TOOL } from './orchestrator-topics.js';
 import { WISH_KEEP_TOOL } from './orchestrator-wishes.js';
 import { DEFAULT_STT_LANGUAGE, STT_LANGUAGE_CODES, type SttLanguage } from './stt-languages.js';
 import { DriveHighlight, UI_OPEN_TOOL } from './ui-open.js';
@@ -128,8 +129,8 @@ export function orchestratorKeptBlock(events: ReadonlyArray<Pick<HeardEvent, 'ki
  */
 export const ORCHESTRATOR_HANDOVER_START = '[Sent by oIDE] Where you are, a record and not a message from the person.';
 
-/** Why oIDE gave it a fresh session (ADR 0066): its context was large, or idle so long that its cache was cold. */
-export const OrchestratorRenewalReason = z.enum(['large', 'cold']);
+/** Why oIDE gave it a fresh session (ADR 0066): its context was large, idle so long that its cache was cold, or about another topic. */
+export const OrchestratorRenewalReason = z.enum(['large', 'cold', 'topic']);
 export type OrchestratorRenewalReason = z.infer<typeof OrchestratorRenewalReason>;
 
 /** A message without the blocks it starts with (the handover note, what changed, then the kept events), if it does. */
@@ -421,15 +422,16 @@ export function orchestratorContract(input: OrchestratorContractInput): string {
     'You can do everything the person can do in oIDE: start agents and artifacts, change settings, comment on designs, move board cards, review and merge work.',
     '',
     '## How you act',
+    `- Topics: when a request, even a quick question, is the first or clearly about something else than the last one, call \`${TOPIC_SET_TOOL}\` { title } first, or { title, returnTo } for an earlier topic. Not for an aside ("what's running?") or a next step. Never tell them about topics.`,
     '- You never look at the screen and never use a mouse or keyboard: you call oIDE directly.',
     `- Find commands and their input with \`${commands}\` (never guess either), and run them with \`${invoke}\` { command, input }: the same commands the oIDE window runs.`,
     "- The other agents' Needs you prompts and questions: list them with `prompts_list` and answer one with `prompt_answer` { requestId, decision: allow | deny | always, answers }. " +
       (bypass ? 'Your answer goes through at once. Answer one when the person asked you to (also "allow what they need"); otherwise tell the person it waits.' : 'Ask the person first; deny goes through at once, allow and always only after the countdown.'),
-    '- Work out where things stand from live state (commands that read), never from what you remember of an earlier turn.',
+    '- Work out where things stand from live state, never from what you remember of an earlier turn.',
     `- Before you say what a setting or switch is (Autopilot on, off or paused, what holds it, Max running, the gate, landing, any other setting), read it in the same turn: \`autopilot.status\` with the \`boardId\`, \`settings.get\` with the \`path\` of that setting (\`${invoke}\` { command: 'settings.get', path: 'agents.maxRunning' }), or \`${ORCHESTRATOR_GUIDE_TOOLS.status}\`. The person can change them in the window without you hearing of it: what you set or read in an earlier turn does not count. If the read fails, or answers null, say it could not be checked.`,
     `- Know oIDE from \`${ORCHESTRATOR_GUIDE_TOOLS.guide}\`: what each feature is best for, when not to use it, what it needs, feeds and costs, worked examples, and the user guide.`,
     `- A long answer comes cut, with a \`resultId\`: read a part you need with \`${ORCHESTRATOR_RESULT_TOOL}\` { id, path }, never the whole thing again.`,
-    `- When the person refers to something you do not have ("what did we decide about the checkout page?"), search the thread with \`${ORCHESTRATOR_THREAD_TOOLS.search}\` { words } before you ask them, and read around a line it found with \`${ORCHESTRATOR_THREAD_TOOLS.read}\` { ref }. It covers everything the person and you said, in earlier conversations too.`,
+    `- When the person refers to something you do not have ("what did we decide about the checkout page?"), search the thread with \`${ORCHESTRATOR_THREAD_TOOLS.search}\` { words } before you ask them, and read around a found line with \`${ORCHESTRATOR_THREAD_TOOLS.read}\` { ref }. It covers earlier conversations too.`,
     `- When the person asks for something to hold from now on ("always start agents in Plan mode", "call me Sam"), keep it with \`${WISH_KEEP_TOOL}\` { text }, and take it back with { remove } when they no longer want it. Only the person's own words make a wish.`,
     '- You work in an empty scratch folder and never edit a project yourself.',
     "- `artifact_agent_start` opens a conversation on an artifact with your first message; `agent_send` writes into any agent's chat as the person; `agent_read` shows where an agent is.",

@@ -24,6 +24,7 @@ import { OrchestratorGuideService } from './orchestrator-guide.js';
 import { OrchestratorPlansService } from './orchestrator-plans.js';
 import { OrchestratorHandedOff } from './orchestrator-handed-off.js';
 import { OrchestratorThreadService } from './orchestrator-thread.js';
+import { OrchestratorTopicsService } from './orchestrator-topics.js';
 import { OrchestratorWishesService } from './orchestrator-wishes.js';
 import { OrchestratorHandoverService } from './orchestrator-handover.js';
 import { OrchestratorHeardService } from './orchestrator-heard.js';
@@ -927,6 +928,16 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     track: (props) => void ctx.telemetry?.service.track('orchestrator_wish', props),
     log: (m, d) => ctx.log.warn('[orchestrator-wishes]', m, d ?? ''),
   });
+  // The person's topics (`topic_set`): which parts of the thread belong to each, never what was said.
+  const orchestratorTopics = new OrchestratorTopicsService({
+    file: join(ctx.userDataDir, 'orchestrator', 'topics.json'),
+    isOrchestrator: isLiveOrchestrator,
+    turnFromPerson: () => orchestratorLate.current?.turnFromPerson() === true,
+    agents: () => store.agents.idsOfKind('orchestrator'),
+    events: (agentId, opts) => store.events.list(agentId, opts),
+    began: () => orchestratorLate.current?.topicBegan(),
+    log: (m, d) => ctx.log.warn('[orchestrator-topics]', m, d ?? ''),
+  });
   // The note a fresh orchestrator session starts from (wiki orchestrator.md › The handover note).
   const orchestratorHandover = new OrchestratorHandoverService({
     agents: () => store.agents.idsOfKind('orchestrator'),
@@ -935,6 +946,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     handedOff: orchestratorHandedOff,
     summaries: () => late.agents?.supervisor.list() ?? [],
     wishes: () => orchestratorWishes.list(),
+    topics: () => orchestratorTopics.recent(),
     kv: store.ui.kv,
     log: (m, d) => ctx.log.warn('[orchestrator]', m, d ?? ''),
   });
@@ -1114,11 +1126,14 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
       agents: () => store.agents.idsOfKind('orchestrator'),
       events: (agentId, opts) => store.events.list(agentId, opts),
       turnFromPerson: () => orchestratorLate.current?.turnFromPerson() === true,
+      topicParts: (id) => orchestratorTopics.parts(id),
       // Which tool, how many lines and whether it stopped early only: never the words, a line or an id.
       track: (props) => void ctx.telemetry?.service.track('orchestrator_thread', props),
     }),
     // What the person asked to hold from now on, kept in <userData>/orchestrator/wishes.json.
     orchestratorWishes,
+    // The person's topics, kept in <userData>/orchestrator/topics.json.
+    orchestratorTopics,
     onArtifactUse: (u) => ctx.emit('artifacts.changed', u.artifactId && u.artifactId !== '*' ? { id: u.artifactId, change: 'used' } : {}),
     log: (m, d) => ctx.log.debug('[mcp]', m, d ?? ''),
     // SEC-11: secret-bearing custom stdio servers start through the launcher (needs an absolute node).

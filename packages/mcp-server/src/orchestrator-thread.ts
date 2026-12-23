@@ -1,4 +1,4 @@
-import { ORCHESTRATOR_THREAD_TOOLS, THREAD_LIMITS } from '@oide/protocol';
+import { ORCHESTRATOR_THREAD_TOOLS, THREAD_LIMITS, TOPIC_SET_TOOL } from '@oide/protocol';
 
 /**
  * The orchestrator's thread tools (ADR 0059, wiki orchestrator.md › Looking up the thread): `thread_search` finds earlier
@@ -21,6 +21,7 @@ export const ORCHESTRATOR_THREAD_TOOL_DEFS = [
         words: { type: 'string', description: 'Words that all occur in the line, in any order ("checkout page").' },
         from: { type: 'string', description: 'Only lines from this day or time on (2026-12-16, or 2026-12-16T14:00; local time).' },
         to: { type: 'string', description: 'Only lines up to this day (included) or time.' },
+        topic: { type: 'string', description: `Only lines of this topic (an id from ${TOPIC_SET_TOOL}, "t3").` },
         last: { type: 'integer', minimum: 1, maximum: THREAD_LIMITS.last.max, description: `How many lines at most (default ${THREAD_LIMITS.last.default}).` },
       },
       required: ['words'],

@@ -36,6 +36,7 @@ beforeAll(async () => {
     orchestratorPlans: { isOrchestrator: orch, update: never, listForOrchestrator: never },
     orchestratorThread: { isOrchestrator: orch, search: never, read: never },
     orchestratorWishes: { isOrchestrator: orch, keep: never },
+    orchestratorTopics: { isOrchestrator: orch, set: never },
   });
   await server.start();
   const handlers: AgentToolHandlers = { onPermissionRequest: () => undefined, onPermissionResolved: () => undefined, onReview: () => undefined };

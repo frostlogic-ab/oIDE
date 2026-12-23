@@ -2,6 +2,7 @@ import { HEARD_NOTICE_LIMITS, type AgentStatus } from './agent.js';
 import { ORCHESTRATOR_CHANGES_END, ORCHESTRATOR_HANDOVER_START } from './orchestrator.js';
 import { ORCHESTRATOR_PLAN_TOOLS, type OrchestratorPlan } from './orchestrator-plans.js';
 import { ORCHESTRATOR_THREAD_TOOLS } from './orchestrator-thread.js';
+import { TOPIC_SET_TOOL, type OrchestratorTopic } from './orchestrator-topics.js';
 import { transcriptLineText, type TranscriptLine } from './orchestrator-transcript.js';
 import { WISH_KEEP_TOOL, WISH_LIMITS, type OrchestratorWish } from './orchestrator-wishes.js';
 
@@ -25,6 +26,9 @@ export const HANDOVER_LIMITS = {
   thread: 3_000,
   plan: 1_000,
   work: 800,
+  /** Other recent topics, one line each: how many at most, and the characters of all of them. */
+  topics: 8,
+  topicsText: 1_200,
   /** A quoted title or step name, and a line that says what the orchestrator did. */
   title: 140,
   action: 300,
@@ -45,8 +49,15 @@ export interface HandoverWork {
 }
 
 export interface OrchestratorHandoverInput {
-  /** The thread's last lines as the panel shows them, oldest first. */
+  /**
+   * The thread's last lines as the panel shows them, oldest first: with a `topic` those of that topic, and the thread's
+   * last reply whatever its topic.
+   */
   lines: readonly TranscriptLine[];
+  /** The topic the person is on; without any topic the note is about the whole thread. */
+  topic?: Pick<OrchestratorTopic, 'id' | 'title'>;
+  /** The other topics, last used first. */
+  topics?: ReadonlyArray<Pick<OrchestratorTopic, 'id' | 'title' | 'usedAt'>>;
   /** The active plan, when it has steps left. */
   plan?: Pick<OrchestratorPlan, 'id' | 'title' | 'steps' | 'current'>;
   /** Handed-off work that still runs, the most important first. */
@@ -61,30 +72,35 @@ const INTRO = [
   `Read live state before you act or say how things stand. Find anything older with \`${ORCHESTRATOR_THREAD_TOOLS.search}\`.`,
 ].join(' ');
 const THREAD_HEAD = 'The last lines of the thread, oldest first (local time, each on one line):';
+const topicHead = (t: Pick<OrchestratorTopic, 'id' | 'title'>) => `The last lines about the current topic ${quoted(t.title, HANDOVER_LIMITS.title)} (id ${t.id}), and your last reply, oldest first (local time, each on one line):`;
+const TOPICS_HEAD = `Earlier topics, last used first (go back to one with \`${TOPIC_SET_TOOL}\` { title, returnTo: its id }):`;
 const WORK_HEAD = 'Work you handed off or follow that has not ended (as it was when this was written, `agent_read` says how it is now):';
 const WISHES_HEAD = `Standing wishes: what the person asked to hold from now on. These still hold, follow them (\`${WISH_KEEP_TOOL}\` changes them):`;
 
 export function orchestratorHandover(input: OrchestratorHandoverInput): string {
   const wishes = wishesSection(input.wishes);
   const { plan } = input;
+  const head = input.topic ? topicHead(input.topic) : THREAD_HEAD;
   const replyAt = input.lines.findLastIndex((l) => l.kind === 'reply');
   const reply = replyAt < 0 ? undefined : threadLine(input.lines[replyAt]!, HANDOVER_LIMITS.reply);
 
-  // What always fits is counted first; the rest of the plan and the work go before the thread's older lines.
+  // What always fits is counted first; the rest of the plan, the work and the topics go before the thread's older lines.
   let left = HANDOVER_LIMITS.text - sizeOf([`${ORCHESTRATOR_HANDOVER_START} ${INTRO}`, ...wishes]) - ORCHESTRATOR_CHANGES_END.length;
-  if (input.lines.length) left -= sizeOf([THREAD_HEAD, ...(reply ? [reply] : [])]);
+  if (input.lines.length) left -= sizeOf([head, ...(reply ? [reply] : [])]);
   const workLeast = input.work.length ? WORK_HEAD.length + 1 + MORE : 0;
   const planned = plan ? planSection(plan, Math.min(HANDOVER_LIMITS.plan, left - workLeast)) : [];
   left -= sizeOf(planned);
   const work = input.work.length ? workSection(input.work, Math.min(HANDOVER_LIMITS.work, left)) : [];
   left -= sizeOf(work);
-  const thread = threadSection(input.lines, replyAt, reply, left);
+  const topics = topicsSection(input.topics ?? [], Math.min(HANDOVER_LIMITS.topicsText, left));
+  left -= sizeOf(topics);
+  const thread = threadSection(head, input.lines, replyAt, reply, left);
 
-  return [`${ORCHESTRATOR_HANDOVER_START} ${INTRO}`, ...thread, ...planned, ...work, ...wishes].join('\n') + ORCHESTRATOR_CHANGES_END;
+  return [`${ORCHESTRATOR_HANDOVER_START} ${INTRO}`, ...thread, ...topics, ...planned, ...work, ...wishes].join('\n') + ORCHESTRATOR_CHANGES_END;
 }
 
 /** The newest lines that fit in `room` (the last reply is counted already): the oldest go first. */
-function threadSection(lines: readonly TranscriptLine[], replyAt: number, reply: string | undefined, room: number): string[] {
+function threadSection(head: string, lines: readonly TranscriptLine[], replyAt: number, reply: string | undefined, room: number): string[] {
   if (!lines.length) return [];
   const shown: string[] = [];
   let left = room;
@@ -115,7 +131,20 @@ function threadSection(lines: readonly TranscriptLine[], replyAt: number, reply:
   }
   // Newer lines took all the room before it was reached.
   if (reply && replyAt <= i) shown.unshift(reply);
-  return [THREAD_HEAD, ...shown];
+  return [head, ...shown];
+}
+
+/** Topics that do not fit are left out: the orchestrator finds what was said in them with `thread_search`. */
+function topicsSection(topics: NonNullable<OrchestratorHandoverInput['topics']>, room: number): string[] {
+  const out = [TOPICS_HEAD];
+  let left = room - TOPICS_HEAD.length - 1;
+  for (const t of topics.slice(0, HANDOVER_LIMITS.topics)) {
+    const line = `- ${localMinute(t.usedAt)} ${t.id}: ${quoted(t.title, HANDOVER_LIMITS.title)}`;
+    if (line.length + 1 > left) break;
+    left -= line.length + 1;
+    out.push(line);
+  }
+  return out.length > 1 ? out : [];
 }
 
 function lineText(line: TranscriptLine): string {

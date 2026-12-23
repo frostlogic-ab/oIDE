@@ -60,7 +60,7 @@ import type { OrchestratorLiveState, ToldChanges } from './orchestrator-live-sta
  *   stop the speech as well as the turn.
  * - Bypass all permissions (`bypassApprovals`): the supervisor allows its own prompts and the countdowns are skipped, both
  *   read live. A change (`settingsChanged`) also restarts its CLI on its session once idle, for its mode and contract.
- * - When its context is large or its cache cold, its session is renewed between two turns (ADR 0066,
+ * - When its context is large, its cache cold or the topic new, its session is renewed between two turns (ADR 0066,
  *   orchestrator-context.ts). What comes meanwhile waits here, and the next message starts with the handover note. The
  *   person sees nothing: the same agent, the same thread, `idle` throughout.
  */
@@ -192,6 +192,9 @@ export class OrchestratorService {
   private readonly context: OrchestratorContext;
   private activeAt: number | undefined;
   private personAt: number | undefined;
+  /** The running turn began a new topic (`topicBegan`); how full its context was when that turn ended. */
+  private newTopic = false;
+  private topicUsed: number | undefined;
   /** The person holds push-to-talk or is mid-sentence (voice in). */
   private talking = false;
 
@@ -309,6 +312,11 @@ export class OrchestratorService {
     } else this.dropHeldWords();
   }
 
+  /** The running turn began a new topic (OrchestratorTopicsService): its session may be renewed once it ended. */
+  topicBegan(): void {
+    this.newTopic = true;
+  }
+
   /** The person started or stopped talking (voice in): its session is not renewed meanwhile. */
   setTalking(on: boolean): void {
     if (on === this.talking) return;
@@ -355,6 +363,8 @@ export class OrchestratorService {
       this.d.emit({ kind: 'reply', text: e.text.slice(0, ORCHESTRATOR_SEND_MAX), speak: this.speaks() });
     } else if (e.type === 'result' && !e.localCommand) {
       const t = this.turn;
+      if (this.newTopic) this.topicUsed = this.current()?.contextUsed;
+      this.newTopic = false;
       // It is the person's move now.
       if (t) this.personAt = this.now();
       if (t) this.d.track?.('orchestrator_turn', { source: t.source, tools: countBucket(t.tools), ...(t.waited ? { waited: true } : {}), ...(t.nudged ? { nudged: true } : {}), ...this.contextProp() });
@@ -459,6 +469,8 @@ export class OrchestratorService {
     if (agentId !== this.agentId) return;
     this.agentId = undefined;
     this.lastStatus = undefined;
+    this.newTopic = false;
+    this.topicUsed = undefined;
     this.d.clearResults?.();
     this.clearRestart();
     this.publish();
@@ -482,7 +494,7 @@ export class OrchestratorService {
   private renewalFacts(): RenewalFacts | undefined {
     const a = this.current();
     if (!a || !this.d.supervisor.renewSession) return undefined;
-    return { used: a.contextUsed, start: a.contextBaseline, activeAt: this.activeAt ?? a.updatedAt, personAt: this.personAt, holds: this.renewalHolds(a) };
+    return { used: a.contextUsed, start: a.contextBaseline, activeAt: this.activeAt ?? a.updatedAt, personAt: this.personAt, topicUsed: this.topicUsed, holds: this.renewalHolds(a) };
   }
 
   private renewalHolds(a: AgentSummary): RenewalHold[] {
@@ -507,6 +519,7 @@ export class OrchestratorService {
 
   /** Its context starts empty: the next message carries the note, and it was told nothing of the live state yet. */
   private onRenewed(agentId: string): void {
+    this.topicUsed = undefined;
     this.d.clearResults?.();
     this.d.handover?.renewed(agentId);
     this.d.liveState?.started()(agentId);

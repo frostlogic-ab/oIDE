@@ -13,6 +13,7 @@ import {
   type AgentStatus,
   type AgentSummary,
   type OrchestratorPlans,
+  type OrchestratorTopic,
   type PlanStepState,
 } from '@oide/protocol';
 import { openStore, type Store } from '@oide/store';
@@ -151,6 +152,37 @@ describe('OrchestratorHandoverService', () => {
     expect(note.endsWith(ORCHESTRATOR_CHANGES_END)).toBe(true);
     expect(note).not.toContain('The last lines of the thread');
     expect(note.length).toBeLessThan(1_000);
+  });
+
+  it("gives the current topic's lines, the thread's last reply whatever its topic, and the other topics in a line", () => {
+    const topic = (id: string, title: string, parts: OrchestratorTopic['parts']) => ({ id, title, usedAt: 1, parts });
+    let topics: { current?: OrchestratorTopic; others: OrchestratorTopic[] } = { others: [] };
+    const t = setup({ topics: () => topics, pageSize: 2 });
+    const a = t.person('old', 'Checkout: one page.').seq;
+    const aEnd = t.reply('old', 'Shall I design it?').seq;
+    t.person('now', 'Why is CI red?');
+    t.reply('now', 'A flaky test. Shall I fix it?');
+    const back = t.person('now', 'Back to the checkout.').seq;
+    topics = {
+      current: topic('t1', 'Checkout page', [{ agentId: 'old', from: a, to: aEnd }, { agentId: 'now', from: back }]),
+      others: [topic('t2', 'CI on main', [])],
+    };
+    const lines = t.svc.note().split('\n').map((l) => l.replace(/^- \S+ /, ''));
+    // The turn that went back has no reply yet: the last one is of the other topic, in its place.
+    expect(lines.slice(2, 8)).toEqual([
+      'Person (already handled): Checkout: one page.',
+      'You: Shall I design it?',
+      'You: A flaky test. Shall I fix it?',
+      'Person (already handled): Back to the checkout.',
+      expect.stringMatching(/^Earlier topics/),
+      't2: "CI on main"',
+    ]);
+    t.reply('now', 'One page, then.');
+    const next = t.svc.note();
+    expect(next).toContain('You: One page, then.');
+    expect(next).not.toContain('flaky');
+    topics = { others: [] };
+    expect(t.svc.note()).toContain('Why is CI red?');
   });
 
   it('goes back over pages and into an earlier agent until it has the last six messages', () => {

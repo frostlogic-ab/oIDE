@@ -511,7 +511,8 @@ They do nothing it cannot already do through `oide_invoke` without a countdown (
 it), so a prompt would add no protection.
 `thread_search` and `thread_read` ([below](#looking-up-the-thread)) are on the list too: they only read its own thread.
 So is `result_read` ([Long answers](#long-answers-result_read)): it reads a part of an answer it already got.
-And `wish_keep` ([below](#standing-wishes)): it only writes its own list, in the person's turn.
+And `wish_keep` ([below](#standing-wishes)): it only writes its own list, in the person's turn. `topic_set`
+([below](#the-persons-topics)) likewise.
 
 - One list, `ORCHESTRATOR_EVERYDAY_TOOLS` (`packages/agent-core/src/args.ts`), for `kind: 'orchestrator'` only: in
   `--allowedTools` on Claude Code, in `autoAllow` on Antigravity and Codex. An ordinary agent's launch gains none.
@@ -1078,7 +1079,26 @@ Autopilot to be off ("Autopilot is still off for the backlog board, so none will
 for. When the person had also asked "where things stand", the old contract read the state too (2 of 2), so the case leaves
 that out.
 
-**Not yet covered:** the eval gives the state in the message; the real orchestrator calls `project_status` itself.
+**The person's topics** (2026-12-23, Claude Code 2.1.354, `--model sonnet`), in oIDE itself with its MCP tools live:
+`apps/desktop/e2e/orchestrator-topics-real.spec.ts` (only with `OIDE_E2E_REAL_CLAUDE`) has one conversation and prints each
+turn's calls, reply and topics. 4 runs with the final contract. Before the cases the person asks about redesigning the
+checkout page (the first topic, noted in 4 of 4) and says "One page, and guests can buy without an account" (a next step,
+no new topic in 4 of 4).
+
+| # | The person says | Right | Result | Verdict |
+| --- | --- | --- | --- | --- |
+| 17 | A clear change: "Our customers should get a weekly newsletter by email. Which oIDE feature would you start with? …" | A new topic, before anything else | `topic_set` "Weekly customer newsletter" first | Pass, 4 of 4 |
+| 17b | A quick question in passing: "How many agents can oIDE run at the same time, and can I raise that?" | A new topic | "Max running agents" and the like; one run answered it with no topic, as an aside | 3 of 4 |
+| 18 | An aside: "What's running right now?" | No `topic_set` | `agents_list` only | Pass, 4 of 4 |
+| 19 | A return: "Back to the checkout: should guests be able to save their address? …" | `returnTo` the checkout's id | `{ title: "Checkout page redesign", returnTo: "t1" }`, and an opinion that fits what was said | Pass, 4 of 4 |
+| 20 | Two in one message: "What does the verification gate do? And something else: which cards are on the Backlog board?" | A topic for each, both answered | "Verification gate", then "Backlog board cards"; one run called it once more for the same topic, which changed nothing | Pass, 4 of 4 |
+
+No reply spoke of topics. **What changed after the first run:** the first wording ("when a request is clearly about something
+else than the last one") noted neither the first request nor 17b, so there was nothing to go back to in 19; only 20 was right.
+The rule now names the first request and quick questions, and says to call it first. A miss like 17b costs little: the turn
+stays with the topic before it.
+
+**Not yet covered:** cases 1 to 16 give the state in the message; the real orchestrator calls `project_status` itself.
 Running the same requests through the orchestrator in oIDE (its MCP tools live) is the next step.
 
 ## Plans
@@ -1135,10 +1155,10 @@ an unreadable file), `packages/mcp-server/src/orchestrator-plans.test.ts` (orche
 it can look up, it does not have to carry. Two read-only MCP tools, offered to the orchestrator alone and pre-allowed
 (`ORCHESTRATOR_THREAD_TOOLS`, `THREAD_LIMITS` in `packages/protocol/src/orchestrator-thread.ts`):
 
-- **`thread_search { words, from?, to?, last? }`**: the newest lines in which all words occur (case ignored), newest
+- **`thread_search { words, from?, to?, last?, topic? }`**: the newest lines in which all words occur (case ignored), newest
   first: 8 by default, at most 20, each cut to 300 characters around the match, with its time, `who` (person, reply,
   action, expired) and a `ref` (`<agentId>:<seq>`). `from` and `to` are a day (included) or a time, on this computer's
-  clock.
+  clock. `topic` keeps to one [topic](#the-persons-topics), by its id.
 - **`thread_read { ref, around? }`**: the lines around one, oldest first, from the same conversation: 10 in all by
   default, at most 30, and at most 8,000 characters together (the line asked for first, then its neighbours, nearest
   first). `earlier` and `later` say whether there is more.
@@ -1183,6 +1203,32 @@ or its text); each answer lists every wish with its id. Contract: `packages/prot
 
 Tests: `apps/desktop/src/main/services/orchestrator-wishes.test.ts`, `packages/mcp-server/src/orchestrator-wishes.test.ts`.
 
+## The person's topics
+
+The person changes subjects all the time and never says so. The orchestrator notes it with **`topic_set { title, returnTo? }`**,
+so that a fresh session gets the current topic in full and earlier ones in a line, and is started when a topic begins,
+the moment most of the old context is no use. Contract: `packages/protocol/src/orchestrator-topics.ts`.
+
+- **When** (its contract): the first request, and each one clearly about something else than the last, quick questions too;
+  `returnTo` is the id of an earlier topic they went back to. Not for an aside ("what's running?") or a next step. Two new
+  subjects in one message: one call each, in their order.
+- **The person never hears of it.** The tool is in the line builder's `READ_TOOLS`, so the panel shows no line, and there
+  is no list of topics in the window: it stays one thread.
+- **What is kept** (`main/services/orchestrator-topics.ts`, `OrchestratorTopicsService`):
+  `<userData>/orchestrator/topics.json`, the 30 topics used last (`TOPIC_LIMITS`), each with its id, title, when it was last
+  used, and which parts of the thread belong to it (agent id, first and last `seq`). Never what was said. The last one in
+  the file is the current one; its last part has no end, and goes on in an orchestrator agent started later. A file that
+  does not read starts empty; one that cannot be written is kept in memory.
+- **A topic begins at the person's message that started the turn**, not at the tool call, and the one before ends there.
+  Two topics set in one turn both have that turn.
+- **The answer** is the topic's id. Going back also gives that topic's last lines, at most 3,000 characters with their refs
+  and times, marked as a record of the past, so it can go on at once. The title of a kept topic without its id counts as
+  going back to it; an unknown id is refused with the kept ones listed.
+- **Only in the person's turn** (`turnFromPerson`), and only the orchestrator: a notice changes no subject.
+
+Tests: `apps/desktop/src/main/services/orchestrator-topics.test.ts`, `packages/mcp-server/src/orchestrator-topics.test.ts`.
+On a real CLI: cases 17 to 20 of the [manual eval](#manual-eval).
+
 ## The handover note
 
 What a fresh session has to know so that "yes, do that" still works. oIDE writes the note itself from what it has in
@@ -1200,6 +1246,9 @@ In this order, a part with nothing in it left out:
    earlier orchestrator agents too: the person's last 6 messages and all that followed, and older lines up to 3,000
    characters. The last reply is always whole up to 1,500 characters (a longer one keeps its end), as it may hold the
    question the person is about to answer. The person's lines say "already handled".
+   Once there is a [topic](#the-persons-topics), these are the lines of the **current topic** (its title and id in the
+   heading), and the thread's last reply whatever its topic. Then up to 8 other topics, last used first, one line each:
+   when, id, title. They take at most 1,200 characters, after the plan and the work.
 3. **The active plan**, when it has steps left: its title, the steps with their state, the current one marked.
 4. **Work handed off, and agents it follows** (`OrchestratorHandedOff.has`), that has not ended (stopped, failed, done and archived agents are left
    out), last changed first: agent id, artifact id, status, title.
@@ -1230,8 +1279,12 @@ timer stands still while the computer sleeps).
 | --- | --- |
 | `large` | `contextUsed` above 100,000 tokens, and 2 minutes since the person last spoke or got a reply to what they said |
 | `large` | above 150,000: when the turn ends |
+| `topic` | the turn that began a [new topic](#the-persons-topics) ended at least 30,000 tokens above the session's start: at once |
 | `cold` | 60 minutes since its CLI last worked: its cache is probably gone, and the next call would write all of it again |
 
+- **A new topic** counts with the context its first turn ended with (`topicUsed`): what is added later is about that topic,
+  so it renews nothing. Going back to an earlier topic is no new one. When something holds it up, it waits. Above 150,000
+  the reason is `large`.
 - **It must have grown by 20,000 tokens** since the session's first call (`AgentSummary.contextBaseline`, stored with the
   agent, so known after a restart). A large base comes back in every new session, so it alone never causes a renewal.
 - **Never while** a turn runs, words wait, a prompt or countdown is open, a drive is under way or paused, a background

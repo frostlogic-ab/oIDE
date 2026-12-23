@@ -322,6 +322,7 @@ describe('telemetry helpers', () => {
     const props = { reason: 'large', before: contextBucket(274_600), ok: true };
     expect(validateTelemetryEvent('orchestrator_session_renewed', props)?.props).toEqual({ reason: 'large', before: '250k+', ok: true });
     expect(validateTelemetryEvent('orchestrator_session_renewed', { ...props, reason: 'cold', ok: false })).not.toBeNull();
+    expect(validateTelemetryEvent('orchestrator_session_renewed', { ...props, reason: 'topic' })).not.toBeNull();
     expect(validateTelemetryEvent('orchestrator_session_renewed', { ...props, before: 274_600 })).toBeNull();
     expect(validateTelemetryEvent('orchestrator_session_renewed', { ...props, reason: 'the login page' })).toBeNull();
     // Main sends it: a window cannot.
