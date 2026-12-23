@@ -192,6 +192,8 @@ and project, in memory only.
   name in Settings › Extensions; one icon per project row in the Projects sidebar (the most urgent of `error`,
   `attention`, `working`; nothing for `ok`; a click opens Settings › Extensions); and one toast when a status
   turns to `error` or its error text changes, with the first action. The toast goes when the error is over.
+  In a line, the text keeps at least 60% of the width (280 px in a narrow one): buttons that do not fit beside it go
+  together to a row below, and wrap there.
 - An error from before any window was open is marked `unseen`, so the first window shows its toast.
 - Telemetry: `builtin_extension_status` ([telemetry](telemetry.md)).
 

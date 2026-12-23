@@ -200,6 +200,10 @@ class Window {
     const box = this.page.getByRole('group', { name: 'Enabled for' }).getByRole('checkbox', { name: 'shop' });
     await expect(box).not.toBeChecked();
     await this.shot('1-marketplace');
+    // The pane scrolls here, and its button keeps its height.
+    const details = this.page.getByRole('complementary', { name: 'Extension details' });
+    expect(await details.evaluate((el) => el.scrollHeight > el.clientHeight)).toBe(true);
+    expect((await details.getByRole('button', { name: 'Built in' }).boundingBox())!.height).toBe(36);
     // Ticked only once main has turned it on, which check() does not wait for.
     await box.click();
     await expect(box).toBeChecked();
@@ -261,6 +265,11 @@ test('accepted: from off to an index that follows the code, and removed again', 
   await expect(w.project).toContainText('Indexing…');
   await expect(w.project.getByRole('button', { name: 'Cancel: shop' })).toBeVisible();
   await w.shot('3-indexing');
+  // One short button stays beside the text.
+  const cancel = (await w.project.getByRole('button', { name: 'Cancel: shop' }).boundingBox())!;
+  const indexing = (await w.project.getByText('Indexing…').first().boundingBox())!;
+  expect(cancel.x).toBeGreaterThanOrEqual(indexing.x + indexing.width);
+  expect(cancel.y).toBeLessThan(indexing.y + indexing.height);
   pc.off('hold-index');
   await expect(w.project).toContainText(/Indexed .*\d/, { timeout: 30_000 });
   await expect(w.project).toContainText('4 files, 5 symbols.');
@@ -278,6 +287,18 @@ test('accepted: from off to an index that follows the code, and removed again', 
   await expect(w.overall).toContainText('Local Spanner Omni is running', { timeout: 30_000 });
   await expect(w.project).toContainText(/In the database as "shop-\w{10}"/, { timeout: 30_000 });
   await w.shot('6-running');
+  // Three buttons do not squeeze the text, and stay inside the line.
+  await expect(w.overall.getByRole('button')).toHaveText(['Connect to Cloud Spanner', 'Remove local Spanner Omni', 'Read the licence']);
+  const line = (await w.overall.boundingBox())!;
+  const text = (await w.overall.getByText('Local Spanner Omni is running', { exact: true }).boundingBox())!;
+  expect(text.width).toBeGreaterThanOrEqual(line.width / 2);
+  for (const button of await w.overall.getByRole('button').all()) {
+    const box = (await button.boundingBox())!;
+    expect(box.x).toBeGreaterThanOrEqual(line.x);
+    expect(box.y).toBeGreaterThanOrEqual(line.y);
+    expect(box.x + box.width).toBeLessThanOrEqual(line.x + line.width);
+    expect(box.y + box.height).toBeLessThanOrEqual(line.y + line.height);
+  }
   const [repoId, ...more] = Object.keys(pc.published());
   expect(more).toEqual([]);
   expect(pc.calls('docker create')).toEqual([expect.stringContaining('-p 127.0.0.1:')]);

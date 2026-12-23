@@ -435,11 +435,12 @@ function Detail({ item, busy, projects, answers, onRetryAnswers, onInstall, onUp
           ? 'Installed from git'
           : `${item.publisher} · open source`;
 
+  // shrink-0: the pane is a scrolling flex column, which would squash a button before it scrolls.
   const mainButton = (() => {
-    if (item.state === 'builtin') return <Button size={36} disabled className="w-full">Built in</Button>;
-    if (custom) return <Button size={36} className="w-full" onClick={onRemove} disabled={busy}>Remove</Button>;
-    if (ext) return <Button size={36} className="w-full" onClick={onRemove} disabled={busy}>Uninstall</Button>;
-    return <Button size={36} variant="primary" className="w-full" onClick={onInstall} disabled={busy}>Install</Button>;
+    if (item.state === 'builtin') return <Button size={36} disabled className="w-full shrink-0">Built in</Button>;
+    if (custom) return <Button size={36} className="w-full shrink-0" onClick={onRemove} disabled={busy}>Remove</Button>;
+    if (ext) return <Button size={36} className="w-full shrink-0" onClick={onRemove} disabled={busy}>Uninstall</Button>;
+    return <Button size={36} variant="primary" className="w-full shrink-0" onClick={onInstall} disabled={busy}>Install</Button>;
   })();
 
   return (
