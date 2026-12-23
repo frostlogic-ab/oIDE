@@ -18,7 +18,7 @@ Related: [orchestrator](orchestrator.md), [telemetry](telemetry.md#voice-eventsv
 | Controller | `renderer/src/lib/voice/voiceIn.ts` | `VoiceInController`: push-to-talk keys, the global shortcut's `toggle`, Esc, the wake word's session, the model prompt; `useVoiceIn` is the view state (state, partial, level, model). `voiceIn.push(down)` for keys, `voiceIn.hold(down)` for the orchestrator button. |
 | Pill | `renderer/src/components/orchestrator/VoicePill.tsx` | The line at the bottom of the window: "Opening the microphone…", what was heard so far, why a press does not listen, the model download offer and its progress, "Listening for “Hey oIDE”" while the wake word keeps the microphone open. It also drives the top bar button's listening look and level ring (`useOrchestrator.setVoice`). |
 | Voice service | `main/voice/voice-in.ts` | `VoiceInService`: sessions, the voice activity detector, partials, the final decode, `startOnPartial`, the wake word match; sends each utterance **once**. |
-| Activity detector | `main/voice/vad.ts` | `EnergyVad`: 30 ms frames, an adaptive noise floor; speech after 90 ms of loud frames, a pause after 900 ms of quiet. Speech starting in a listening session (or "Hey oIDE" heard) calls `speechStarted`: [voice out](voice-out.md)'s barge-in. |
+| Activity detector | `main/voice/vad.ts` | `EnergyVad`: 30 ms frames, an adaptive noise floor; speech after 90 ms of loud frames, how long it has been quiet since (a pause is 900 ms, or the person's choice after a tap: [pause before sending](#pause-before-sending)). Speech starting in a listening session (or "Hey oIDE" heard) calls `speechStarted`: [voice out](voice-out.md)'s barge-in. |
 | Engine | `main/voice/sherpa.ts`, `stt-worker.ts`, `stt-engine.ts` | Whisper through `sherpa-onnx-node` in its own utility process (`out/main/stt-worker.js`), one model loaded, stopped after 5 idle minutes. |
 | Models | `main/voice/stt-models.ts`, `STT_MODELS` in `packages/protocol/src/voice-in.ts` | Downloads into `<userData>/voice/stt/<model>/` from a pinned Hugging Face revision; each file checked against its SHA-256 and size (`.part` until then). |
 | Global shortcut | `main/voice/push-to-talk-shortcut.ts` | Registered only while no oIDE window has focus and the orchestrator is on; each press is a tap. Another app may hold it ([below](#from-another-app)); `renderer/src/lib/voice/shortcutStatus.ts` shows that. |
@@ -34,7 +34,7 @@ otherwise), and the window that owns it closes its microphone:
 
 - **`push`**: the shortcut is held. One utterance until it is let go (`voice.close`); pauses inside it do not end it.
 - **`toggle`**: the shortcut was tapped (released within 300 ms, `TAP_MS`; the renderer turns the held session into a
-  toggle with `voice.tap`). It ends at a pause (900 ms) or at the next press, then main closes the session
+  toggle with `voice.tap`). It ends at a pause (900 ms unless changed: [pause before sending](#pause-before-sending)) or at the next press, then main closes the session
   (`voice.event { closed }`) and the microphone closes. A tap that hears no speech for 8 s (`TOGGLE_LISTEN_MS`,
   counted from the tap) ends the same way, so a stray press of the global shortcut in another app (Ctrl+Space is
   many editors' completion key) never leaves the microphone open to send what is said minutes later.
@@ -47,6 +47,7 @@ otherwise), and the window that owns it closes its microphone:
   starts while the wake word is still being transcribed is kept. An utterance after it with no words (a cough, noise)
   goes back to waiting for the wake word.
   A push takes over the wake session on the same microphone stream and gives it back when it ends.
+  At launch it starts once both the settings and the model's status (`voice.status`) are known, whichever comes last.
 
 **A press while the last request is being transcribed** starts the next one (the shortcut and the global `toggle`): the
 wait can be long when the engine has stopped after 5 idle minutes and must load its model again. The controller
@@ -198,10 +199,27 @@ that needs one more press.
 (skipped while a decode runs) and shown in the pill. **`startOnPartial`** ("start working before I finish
 talking"): at the first 300 ms of quiet, the utterance is decoded once more; when the text reads as a complete
 request (`isClearlyComplete`: three or more words, ends a sentence, does not end on "and", "the", "um"…) it is sent
-at once, before the 900 ms pause, and that utterance is not sent again. When the person speaks again while that
+at once, before the pause (900 ms, or `tapPauseMs` after a tap), and that utterance is not sent again. When the person speaks again while that
 check is decoded, its text is only the start of the request: it is shown as a partial and not sent, and the request
 goes on with all its audio until the next short quiet, the pause or the key let go. Quiet during the decode does not
 count as speech.
+
+### Pause before sending
+
+Settings › Orchestrator › Listening › **Pause before sending** (`tapPauseMs`, whole ms from 900 to 10,000, default 900) is
+how long the person can be quiet after a tap before the request goes out. `listen()` reads it for `toggle` sessions: a
+tap in oIDE and a press from another app alike.
+
+- It counts the quiet since the last speech; speaking again starts the count over, and all of it is one message.
+- The next press sends at once; Esc drops it.
+- `startOnPartial` can send a complete sentence sooner; the row says so while that switch is on.
+- An utterance still ends at 28 s in all, pauses included (`VOICE_UTTERANCE_MAX_MS`), so a long request can go out before
+  a long pause is over.
+- It is read as audio arrives, so a change needs no restart.
+- Not changed by it: a held key (sends on release), a request after the wake word (900 ms, `PAUSE_MS`), a tap with no
+  speech (8 s).
+- A cloud voice does not use it, and the row is hidden: the provider decides when a turn ends. When a cloud voice is not
+  available and a tap carries on with local voice, the saved value applies.
 
 **Approvals**: while a session is open, `ConfirmationService.setVoiceSession(true)` lets approval countdowns show
 with no window; every partial goes to `ConfirmationService.hear`, so "cancel" stops a countdown before the utterance
@@ -358,14 +376,15 @@ Event `voice.event`: `state` (idle, spotting, listening, transcribing), `partial
 
 - `main/voice/voice-in.test.ts` replays WAV fixtures (`main/voice/fixtures/`, speech made with the Windows speech
   synthesizer, padded with 0.5 s of quiet before and 1.5 s after) 100 ms at a time: transcribed and sent once (push),
-  toggle ends at the pause, cancel, `startOnPartial` early and not (also with speech, or only quiet, during its decode), the wake word with and without it, the language each decode asks for (English, another one, a change between two
+  toggle ends at the pause, `tapPauseMs` (a pause inside it, a press and Esc during it, the default, what it leaves alone), cancel, `startOnPartial` early and not (also with speech, or only quiet, during its decode), the wake word with and without it, the language each decode asks for (English, another one, a change between two
   utterances, "Hey oIDE, …" in one breath), a bare "Hey oIDE" matched before its pause (then a request, nothing for 8 s,
   noise, a cloud voice, another language), refusals.
   With `OIDE_STT_MODEL_DIR` pointing at a folder with `<size>-encoder.int8.onnx`, `<size>-decoder.int8.onnx` and
   `<size>-tokens.txt`, it also runs the real engine on the fixture and checks that it
   reports each offered language's code back (skipped otherwise: tests never download).
 - `renderer/src/lib/voice/voiceIn.test.ts`: push-to-talk start and stop, tap, Esc, the global toggle, and the wake
-  word off never opening the microphone between pushes (on: one stream for both); a press while the last
+  word off never opening the microphone between pushes (on: one stream for both), and its start at launch whichever of
+  settings and `voice.status` comes first; a press while the last
   request is transcribed; a microphone that never opens, opens
   late, or is let go of, cancelled or tapped before it opens; a disconnect, and its single reopen for the wake word.
   `microphone.test.ts`: the ended track and the suspended context, on fake browser audio. `voiceIn.keyboard.test.ts` (jsdom)
@@ -449,6 +468,7 @@ Run before a release that touches voice, on Windows and on macOS, from a package
 7. Hold Ctrl+Space, say "Create a design for this brief", let go: the partial text shows while speaking; the request
    reaches the orchestrator's panel within about a second of letting go (whisper-base). Note the time per model.
 8. Tap Ctrl+Space, speak, stop: it sends after the pause and the microphone closes. Tap, then tap again: it sends.
+   With Pause before sending at 5 seconds, stop for 4 seconds in the middle: it is one message, sent 5 seconds after the last word.
 9. Esc while holding: nothing is sent.
 10. `startOnPartial` on: a full sentence is sent before the pause ends; "Create a design for the…" then a pause waits.
 11. With another app focused, press Ctrl+Space (a tap) and speak: it sends; oIDE's window does not need focus.

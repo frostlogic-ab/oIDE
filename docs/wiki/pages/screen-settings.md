@@ -132,7 +132,9 @@ setting looks like it belongs to the neighbouring project.
   one is tested as it is saved; [voice in](voice-in.md#from-another-app)),
   Wake word, Microphone (`enumerateDevices` audio inputs; saves `microphoneId` with its name, `microphoneLabel`; System default
   clears both; one that is away shows as its name with "(not connected)" and the row says which one listens until then, not while
-  the list loads or the ids are hidden; [voice in](voice-in.md#which-microphone)), Spoken
+  the list loads or the ids are hidden; [voice in](voice-in.md#which-microphone)), Pause before sending
+  (`tapPauseMs`, local mode only: 0.9, 2, 3, 5 or 10 seconds; its description says that a complete sentence can go sooner while
+  Start working before I finish talking is on; [voice in](voice-in.md#pause-before-sending)), Spoken
   language (`sttLanguage`, local mode only; `STT_LANGUAGES`, English first and the default, no Russian and no automatic
   choice; [voice in](voice-in.md#the-spoken-language)), Speech model (local mode only; `STT_MODELS` labels and download sizes), Start working before I finish talking (`startOnPartial`).
 - **Speaking:** Speak replies (its description says the status bar bell pauses the voice); in local mode the video export voice picker with its samples and pace (`voice`).
