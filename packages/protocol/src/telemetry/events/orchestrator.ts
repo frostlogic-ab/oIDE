@@ -87,8 +87,8 @@ export const ORCHESTRATOR_EVENTS = {
   orchestrator_panel: def({
     from: 'renderer',
     question:
-      "Do people use the orchestrator's top bar button: open its panel, pin it as a sidebar, stop a turn from it, follow an action line or a plan step to what it touched, or hold it to talk? One per action; never the transcript, the request or what the line links to.",
-    props: z.object({ action: z.enum(['open', 'pin', 'unpin', 'stop', 'link', 'push-to-talk', 'plan-step']) }),
+      "Do people use the orchestrator's top bar button: open its panel, pin it as a sidebar, stop a turn from it, follow an action line or a plan step to what it touched, hold it to talk, or scroll back to older messages (at most once per opening)? One per action; never the transcript, the request or what the line links to.",
+    props: z.object({ action: z.enum(['open', 'pin', 'unpin', 'stop', 'link', 'push-to-talk', 'plan-step', 'older']) }),
   }),
   orchestrator_voice_mode: def({
     from: 'main',

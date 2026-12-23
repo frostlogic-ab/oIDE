@@ -48,8 +48,8 @@ const invoke = vi.fn(async (command: string, input?: unknown): Promise<unknown> 
   switch (command) {
     case 'orchestrator.status':
       return status('idle');
-    case 'agents.events':
-      return [];
+    case 'orchestrator.thread':
+      return { events: [] };
     case 'voiceSetup.status':
       return setup;
     case 'voiceSetup.start':

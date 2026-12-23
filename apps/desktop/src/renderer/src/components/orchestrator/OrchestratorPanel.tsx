@@ -6,6 +6,8 @@
  * - The transcript: the person's lines, its replies, and each oIDE action as one short line linking to what it touched
  *   (routed as `ui_open` routes, `openUiRequest`). The person's words main holds while a turn runs (`status.waiting`)
  *   follow as their lines marked "waiting: read when the current step ends", until they went out.
+ * - One continuous thread over every orchestrator agent (`thread.ts`): scrolling up loads older lines and keeps the
+ *   place, small separators name the days, and nothing marks a new session.
  * - Its own permission prompt or question, while one waits: answered here only (it has no tile), with no Always (it
  *   belongs to no project) and no Allow / Deny keys (beside the Wall they answer the focused tile).
  * - A text box: the first message starts it when it is off (main's `orchestrator.send`).
@@ -15,26 +17,29 @@
  * - While notifications are paused: one line that its voice is paused and until when. Text only; the status bar bell resumes.
  * - Voice setup: once it is on with local voice and a model missing, the one offer to download both (`VoiceSetupLine`).
  */
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import { Fragment, memo, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { Button, Icon, IconButton, SegmentedControl, Spinner, cn } from '@oide/ui';
 import { ESC_TWICE_MS, type OrchestratorPresentation, type OrchestratorState, type UiOpenRequest } from '@oide/protocol';
-import { formatResetTime } from '../../lib/format';
+import { formatDay, formatResetTime } from '../../lib/format';
 import { useSnoozedUntil } from '../../lib/snooze';
 import { voiceOut } from '../../lib/voice/voiceOut';
-import { conversationArtifact, useAgentHistory, useAgents } from '../../stores/agents';
+import { conversationArtifact, useAgents } from '../../stores/agents';
 import { orchestratorAgentId, orchestratorBusy, useOrchestrator } from '../../stores/orchestrator';
 import { navigate } from '../../stores/router';
 import { useSettings } from '../../stores/settings';
 import { openUiRequest } from '../../lib/uiOpen';
 import { trackOrchestratorPanel } from '../../lib/telemetry';
-import { transcriptLines, type TranscriptLine } from './transcript';
+import { useOrchestratorThread } from './thread';
+import type { TranscriptLine } from './transcript';
 import { PlanStepper } from './PlanStepper';
 import { VoiceSetupHost } from './VoiceSetupLine';
 import { PermissionPrompt } from '../../screens/Focus/components/PermissionPrompt';
+import { useNow } from '../../screens/Wall/actions';
 import { useRealtimeVoice } from '../../lib/voice/realtimeVoice';
 
-/** Events of its transcript loaded when the panel opens (newest). */
-const HISTORY_LIMIT = 300;
+/** Pixels from the top of the transcript at which older lines load, and from its end that still count as the end. */
+const NEAR_TOP = 240;
+const NEAR_END = 40;
 
 const STATE_LABEL: Record<OrchestratorState, string> = {
   off: 'Off',
@@ -66,12 +71,11 @@ export function OrchestratorPanel({ variant }: { variant: 'popover' | 'sidebar' 
   const status = useOrchestrator((s) => s.status);
   const next = useOrchestrator((s) => s.nextPresentation);
   const agentId = useAgents((s) => orchestratorAgentId(status, s.byId, s.order));
-  useAgentHistory(agentId, HISTORY_LIMIT);
-  const events = useAgents((s) => (agentId ? (s.events[agentId] ?? EMPTY) : EMPTY));
+  const { lines, loading, more, failed, older } = useOrchestratorThread();
   const pending = useAgents((s) => (agentId ? s.byId[agentId]?.pendingPermission : undefined));
-  const lines = useMemo(() => transcriptLines(events), [events]);
   const bypass = useSettings((s) => s.settings?.orchestrator.bypassApprovals ?? false);
   const pausedUntil = useSnoozedUntil();
+  const today = dayStart(useNow());
   const busy = orchestratorBusy(status);
   const waiting = status?.waiting ?? EMPTY;
   const state = status?.state ?? 'off';
@@ -87,11 +91,44 @@ export function OrchestratorPanel({ variant }: { variant: 'popover' | 'sidebar' 
     if (variant === 'popover') inputRef.current?.focus();
   }, [variant]);
 
-  // Follow the newest line.
+  // Follow the newest line while the person is at the end, and take them there when they said something. Otherwise keep
+  // their place: what was the first line stays where it was on the screen when older ones land above it.
+  const atEnd = useRef(true);
+  const said = useRef<{ key?: string; waiting: number }>({ waiting: 0 });
+  const first = useRef<{ line: HTMLElement; top: number } | null>(null);
   useLayoutEffect(() => {
     const el = listRef.current;
-    if (el) el.scrollTop = el.scrollHeight;
-  }, [lines.length, waiting.length, pending?.requestId]);
+    if (!el) return;
+    const last = lines.at(-1);
+    const spoke = (last?.kind === 'person' && last.key !== said.current.key) || waiting.length > said.current.waiting;
+    said.current = { key: last?.key, waiting: waiting.length };
+    if (atEnd.current || spoke) {
+      el.scrollTop = el.scrollHeight;
+      atEnd.current = true;
+    } else if (first.current?.line.isConnected) {
+      const moved = first.current.line.offsetTop - first.current.top;
+      if (moved) el.scrollTop += moved;
+    }
+    const line = el.querySelector<HTMLElement>('[data-line]');
+    first.current = line && { line, top: line.offsetTop };
+    // Too few lines to scroll up through (a tall sidebar): there would be no way to the older ones.
+    if (more && !loading && !failed && el.clientHeight > 0 && el.scrollHeight - el.clientHeight <= NEAR_TOP) void older();
+  });
+
+  const trackedOlder = useRef(false);
+  const loadOlder = () => {
+    const el = listRef.current;
+    if (!el || el.scrollTop > NEAR_TOP || !more || loading || failed) return;
+    if (!trackedOlder.current) trackOrchestratorPanel('older');
+    trackedOlder.current = true;
+    void older();
+  };
+  const onScroll = () => {
+    const el = listRef.current;
+    if (!el) return;
+    atEnd.current = el.scrollHeight - el.scrollTop - el.clientHeight <= NEAR_END;
+    if (!atEnd.current) loadOlder();
+  };
 
   const send = async () => {
     if (sending || !draft.trim()) return;
@@ -169,15 +206,35 @@ export function OrchestratorPanel({ variant }: { variant: 'popover' | 'sidebar' 
 
       <PlanStepper />
 
-      <ol ref={listRef} aria-label="Orchestrator transcript" className="flex-1 min-h-0 overflow-y-auto px-3 py-3 flex flex-col gap-2.5">
-        {lines.length === 0 && waiting.length === 0 ? (
+      {/* No scroll anchoring of the browser's own: the effect above keeps the place. */}
+      <ol
+        ref={listRef}
+        aria-label="Orchestrator transcript"
+        onScroll={onScroll}
+        className="relative flex-1 min-h-0 overflow-y-auto [overflow-anchor:none] px-3 py-3 flex flex-col gap-2.5"
+      >
+        {failed ? (
+          <li className="flex items-center justify-center gap-1.5 text-[12px] text-ink-3">
+            Could not load earlier messages.
+            <button type="button" onClick={() => void older()} className="text-link hover:underline">
+              Try again
+            </button>
+          </li>
+        ) : (
+          loading && (
+            <li className="flex items-center justify-center gap-2 text-[12px] text-ink-3">
+              <Spinner size={12} label="" aria-hidden /> Loading earlier messages…
+            </li>
+          )
+        )}
+        {lines.length === 0 && waiting.length === 0 && !loading && !failed ? (
           <li className="m-auto max-w-[300px] text-center text-[12.5px] text-ink-3 leading-normal">
             {state === 'off'
               ? 'Ask for something, such as "Create a design for this brief". Your first message starts the orchestrator.'
               : 'Ask for something, such as "Create a design for this brief".'}
           </li>
         ) : (
-          lines.map((l) => <Line key={l.key} line={l} />)
+          <Lines lines={lines} today={today} />
         )}
         {waiting.map((text, i) => (
           <li key={`waiting-${i}`} data-waiting="" className="self-end max-w-[85%] flex flex-col items-end gap-1">
@@ -247,25 +304,44 @@ export function OrchestratorPanel({ variant }: { variant: 'popover' | 'sidebar' 
   );
 }
 
-function Line({ line }: { line: TranscriptLine }) {
+const dayStart = (ts: number) => new Date(ts).setHours(0, 0, 0, 0);
+
+/** The lines, with a separator where a day begins; a thread of today alone has none. `today`: when today began. */
+const Lines = memo(function Lines({ lines, today }: { lines: TranscriptLine[]; today: number }) {
+  return lines.map((l, i) => {
+    const newDay = dayStart(l.at) !== (i > 0 ? dayStart(lines[i - 1]!.at) : today);
+    return (
+      <Fragment key={l.key}>
+        {newDay && (
+          <li data-day="" className="self-center pt-1 text-[11px] text-ink-3">
+            {formatDay(l.at, today)}
+          </li>
+        )}
+        <Line line={l} />
+      </Fragment>
+    );
+  });
+});
+
+const Line = memo(function Line({ line }: { line: TranscriptLine }) {
   switch (line.kind) {
     case 'person':
       return (
-        <li className="self-end max-w-[85%] rounded-[10px] rounded-br-sm bg-selected px-3 py-2 text-[13px] text-ink whitespace-pre-wrap break-words">
+        <li data-line="" className="self-end max-w-[85%] rounded-[10px] rounded-br-sm bg-selected px-3 py-2 text-[13px] text-ink whitespace-pre-wrap break-words">
           <span className="sr-only">You: </span>
           {line.text}
         </li>
       );
     case 'reply':
       return (
-        <li className="self-start max-w-[92%] text-[13px] text-ink-2 leading-normal whitespace-pre-wrap break-words">
+        <li data-line="" className="self-start max-w-[92%] text-[13px] text-ink-2 leading-normal whitespace-pre-wrap break-words">
           <span className="sr-only">Orchestrator: </span>
           {line.text}
         </li>
       );
     case 'expired':
       return (
-        <li className="flex items-start gap-1.5 text-[12px] text-warn">
+        <li data-line="" className="flex items-start gap-1.5 text-[12px] text-warn">
           <Icon name="alert-circle" size={12} className="mt-[3px] shrink-0" />
           <span className="min-w-0 break-words">{line.text}</span>
         </li>
@@ -286,7 +362,7 @@ function Line({ line }: { line: TranscriptLine }) {
         </>
       );
       return (
-        <li className={cn('flex items-center gap-1.5 text-[12px]', line.state === 'failed' ? 'text-bad' : 'text-ink-3')}>
+        <li data-line="" className={cn('flex items-center gap-1.5 text-[12px]', line.state === 'failed' ? 'text-bad' : 'text-ink-3')}>
           {line.state === 'pending' ? (
             <span aria-hidden="true" className="size-3 flex items-center justify-center">
               <span className="size-1.5 rounded-full bg-ink-3 motion-safe:animate-orch-pulse" />
@@ -305,4 +381,4 @@ function Line({ line }: { line: TranscriptLine }) {
       );
     }
   }
-}
+});
