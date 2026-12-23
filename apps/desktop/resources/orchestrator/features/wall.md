@@ -33,7 +33,8 @@ Fed by every way an agent starts: Spawn, `agents_start`, board cards, Autopilot,
 Agents that work take a slot of Settings › Agents › Max running (default 3, one limit for the whole computer across every account and CLI); the rest show as Queued, "Waiting for a free slot", and start in order as slots free. Agents with a question, waiting on a job, ready for review or whose turn ended hold no slot, so replying to them works at the cap. Changing Max running takes effect at once. A tile Paused by plan limit shows the reset time; oIDE never retries on its own, the person resumes.
 
 ## How to drive it
-- `agents_list` or `agents.list`: every live agent with status, project, branch, pending prompt and review.
+- `agents_list`: the live agents that need the person first, then the working ones, with status, project, branch, pending prompt and review. Idle ones are only counted: `all: true` lists them, `projectId` every agent of one project.
+- `agents.list`: every live agent in one short line each (status, project, what it waits for).
 - `project_status`: live state of a project when deciding what to do next.
 - `agent_read`: one agent's status and last messages.
 - `prompts_list` and `prompt_answer`: work through Needs you; an allow runs after the person's countdown, never approving the orchestrator itself. `agents.answerPermission` is the window's own path.

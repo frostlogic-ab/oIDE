@@ -185,7 +185,7 @@ describe('the limit in the MCP server (orchestrator only)', () => {
     const server = new OideMcpServer({
       appDataDir: mkdtempSync(join(tmpdir(), 'oide-mcp-limit-')),
       log: (...a) => void logged.push(a),
-      agents: { canStart: () => true, list: () => agents } as never,
+      agents: { canStart: () => true, list: () => ({ agents }) } as never,
       orchestratorCommands: { isOrchestrator, list: () => ({ areas: [], note: '' }), invoke: async () => ({ ok: true, value: agents }) },
     });
     servers.push(server);
