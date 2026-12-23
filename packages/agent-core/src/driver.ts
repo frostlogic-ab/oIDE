@@ -33,6 +33,12 @@ export interface AgentHandle {
    * when the CLI refuses or cannot. Absent: this CLI has no way to stop one command.
    */
   stopBackgroundCommand?(cmd: BackgroundCommandInfo): Promise<'sent' | 'ended'>;
+  /**
+   * Whether a process just started came up: true once the CLI answered a request (or is still running after a wait),
+   * false when it exited. Claude Code only, which reports its session (init) no earlier than its first turn; Codex and
+   * Antigravity report theirs when it starts. Only for a process that runs no turn.
+   */
+  cameUp?(): Promise<boolean>;
   dispose(): Promise<void>;
   /** Extras beyond the brief's interface. */
   readonly pid: number | undefined;
@@ -74,6 +80,9 @@ export interface DriverStartOptions {
   /** agy's Stop on a background command (ADR 0054): how processes are listed and ended (tests replace them). */
   processTree?: { list?: ListProcesses; killer?: Killer; graceMs?: number };
 }
+
+/** How long `cameUp` waits for the CLI's first answer before it takes a running process as good. */
+const CAME_UP_WAIT_MS = 15_000;
 
 export class ControlError extends Error {
   override name = 'ControlError';
@@ -364,6 +373,13 @@ class CliAgentHandle implements AgentHandle {
 
   async setMode(mode: PermissionMode): Promise<void> {
     await this.control('set_permission_mode', { mode });
+  }
+
+  /** An interrupt with no turn to end: the CLI answers it as soon as it reads stdin (0.4 s, checked on 2.1.354). */
+  async cameUp(): Promise<boolean> {
+    // No answer is no failure (a CLI slow to start): `interrupt()` would end the process then.
+    await this.control('interrupt', {}, CAME_UP_WAIT_MS).catch(() => undefined);
+    return this.isAlive;
   }
 
   /**

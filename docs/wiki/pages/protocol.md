@@ -16,7 +16,7 @@ stay optional (for example `AgentSpecInput`).
 | File | Main exports |
 | --- | --- |
 | `agent.ts` | `Id`, `PermissionMode` (+ `PERMISSION_MODE_LABELS`), `Effort`, `WorkIn`, `ModelSlot`, `ModelStrategy` (`single` / `subagent-model` / `routed`), `ContextChip`, `AgentSpec` (everything Spawn collects), `AgentStatus` (+ `NEEDS_YOU`), `SubagentTier/Status/Info`, `TokenUsage`, `PermissionRequest/Answer`, `CheckResult`, `ReviewSubmission`, `TodoItem`, `DiffStat`, `AgentSummary` (the tile state; also persisted per agent; `mergeConflict` while resolving conflicts oIDE sent), `UserMessage` (incl. `merge-conflicts`, `ci-failure` and `check-failure`, built in main only: `agents.send` refuses them; delivered as a `user-text` with `origin: 'oide'`), `AgentVerification` (`AgentSummary.verification`, the verification gate, ADR 0036), `CheckFailureMessage` |
-| `events.ts` | `AgentEvent`: discriminated union on `type` with `agentId`, monotonic `seq`, `ts`, optional `parentToolUseId`. Variants include init, user/assistant text, thinking, partial (never stored), tool-use/result, auto-denied, usage, result, status, permission request/resolved, todos, subagent, review-submitted, rate-limit, plan-usage, mode-changed, compact, subagent-task, background-tasks, stderr, exit, error, unknown. `AgentEventDraft` = event without `seq/ts/agentId` |
+| `events.ts` | `AgentEvent`: discriminated union on `type` with `agentId`, monotonic `seq`, `ts`, optional `parentToolUseId`. Variants include init, user/assistant text, thinking, partial (never stored), tool-use/result, auto-denied, usage, result, status, permission request/resolved, todos, subagent, review-submitted, rate-limit, plan-usage, mode-changed, session-renewed, compact, subagent-task, background-tasks, stderr, exit, error, unknown. `AgentEventDraft` = event without `seq/ts/agentId` |
 | `project.ts` | `Project`, `SyncState`, `WorktreeInfo`, `CommitInfo`, `OverlapWarning`, `MergePrediction` (`git.predictMerge`; `git.askToResolve` sends the conflicts to the agent), `FileDiff`, `ReviewComment`, `FileNode` |
 | `settings.ts` | `Technique`, `FocusPreset`, `CustomModel`, `Settings` (claude, models, agents, techniques, permissions, ui), `.oide/` files `ProjectConfig` / `ProjectPermissions` / `ProjectTechniques` / `ProjectExtensions` (each with `version: 1`), `CliInfo`, `TESTED_CLI_RANGE`, `contextWindowFor()`, `MODEL_FAMILIES`, `KNOWN_MODEL_VERSIONS`, `resolveModel()` |
 | `artifacts.ts` | `ArtifactKind`, `ArtifactMeta` (`artifact.json`), `ArtifactVersion`, `ArtifactUse`; interfaces `ArtifactContent`, `ArtifactsBackend` (what the MCP server calls), `ArtifactSource` (future sync) |
@@ -104,6 +104,11 @@ Fields added after the first cut (all optional or defaulted):
   `AgentPurpose` gains `research` (no Max running slot, one of its record's conversations); `ArtifactMeta.research`
   (lenient `ResearchInfo`); `ArtifactCreatedFrom` and `BoardPlanSource` gain `research`; IPC `artifacts.startResearch`
   (strict; never Bypass) → `{ meta, agent }`; telemetry `research_started` and `research_handoff`. See [research](research.md).
+- Renewed sessions (2026-12-23): event `session-renewed { sessionId, previousSessionId }`, stored where the orchestrator
+  went on in a new CLI session (`Supervisor.renewSession`): its context starts empty from there. Focus and the panel show
+  nothing for it. `AgentSummary.freshSession` (only `true`): `sessionId` is such a Claude Code session that has taken no
+  message yet, so it is started with `--session-id` again, never `--resume`; cleared by its first turn's `init`. See
+  [agent-supervisor](agent-supervisor.md#a-new-session-behind-the-same-agent).
 - Exact extension list (2026-12-22): `AgentSpec.extensionsOnly` (optional, only `true`). Without it, an empty
   `extensions` means every extension on for the project; with it, `extensions` is the exact list and an empty one means
   none. It only narrows (an extension off for the project stays off) and never touches custom MCP servers. Set by Spawn

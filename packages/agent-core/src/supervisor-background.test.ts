@@ -95,3 +95,21 @@ describe('Supervisor: stopping a Codex background command (real recording)', () 
     expect(turns.filter((t) => JSON.stringify(t).includes('[Sent by oIDE] The user stopped')).length).toBe(1);
   });
 });
+
+describe('Supervisor.renewSession on Codex (replayed real recording)', () => {
+  it('opens a new thread without the old goal; the next message is its first turn', async () => {
+    const h = await harness('basic');
+    const [a] = await h.sup.spawn(spec({ kind: 'orchestrator', title: 'Orchestrator', workIn: 'artifact-folder', mode: 'default', goal: 'The first request.' }));
+    const id = a!.id;
+    const results = () => h.events.filter((e) => e.type === 'result').length;
+    await waitFor(() => results() === 1, 15_000, 'first turn done');
+    expect(await h.sup.renewSession(id)).toMatchObject({ renewed: true });
+    expect(h.sup.get(id)).toMatchObject({ status: 'turn-ended', contextUsed: 0 });
+    expect(h.events.filter((e) => e.type === 'session-renewed')).toHaveLength(1);
+    // The replayer starts its log anew with each process: only the new one's messages.
+    expect(h.sent().map((m) => m.method)).toEqual(['initialize', 'initialized', 'thread/start']);
+    h.sup.send(id, { kind: 'text', text: 'Go on.' });
+    await waitFor(() => results() === 2, 15_000, 'the reply');
+    expect(h.sent().filter((m) => m.method === 'turn/start').map((m) => (m.params!.input as Array<{ text: string }>)[0]!.text)).toEqual(['Go on.']);
+  });
+});

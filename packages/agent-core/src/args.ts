@@ -28,6 +28,11 @@ export interface LaunchContext {
   /** New agents: passed as `--session-id`. With `resume: true`, passed as `--resume`. */
   sessionId: string;
   resume?: boolean;
+  /**
+   * A new session of an agent that worked before (`Supervisor.renewSession`): nothing is sent first. The next message
+   * opens it, never the agent's goal, which it had long ago.
+   */
+  renewed?: boolean;
   /** The agent's worktree (or project folder). */
   cwd: string;
   branch?: string;
@@ -127,7 +132,7 @@ export interface LaunchPlan {
   command: string;
   args: string[];
   env: Record<string, string>;
-  /** First stream-json user message; null on resume. */
+  /** First stream-json user message; null on resume and in a renewed session. */
   firstMessage: StreamJsonUserMessage | null;
   /** The `--mcp-config` path, when one was passed. */
   mcpConfig?: string;
@@ -1557,7 +1562,7 @@ export function buildLaunch(spec: AgentSpec, ctx: LaunchContext): LaunchPlan {
 
   // First message: goal, then first-message techniques in Settings order, then context chips
   let firstMessage: StreamJsonUserMessage | null = null;
-  if (!ctx.resume) {
+  if (!ctx.resume && !ctx.renewed) {
     const parts = [spec.goal.trim(), ...picked.filter((t) => t.placement === 'first-message').map((t) => t.text.trim())];
     const context = describeContext(spec.context, ctx.resolveArtifact);
     if (context) parts.push(context);
