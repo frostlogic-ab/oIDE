@@ -16,7 +16,7 @@ import { redactSecretReads } from '../reliability/redact.js';
 import { confirmNative, safeDialogText } from '../security/confirm.js';
 import { AgentsService } from './agents.js';
 import { OrchestratorService } from './orchestrator.js';
-import { createVoiceIn, createVoiceOut, VoiceSetupService, type VoiceInSetup, type VoiceOutSetup } from '../voice/index.js';
+import { createVoiceIn, createVoiceOut, PushToTalkOutcomes, VoiceSetupService, type VoiceInSetup, type VoiceOutSetup } from '../voice/index.js';
 import { OrchestratorAgentsService } from './orchestrator-agents.js';
 import { OrchestratorCommandsService } from './orchestrator-commands.js';
 import { OrchestratorDriveService } from './orchestrator-drive.js';
@@ -184,6 +184,8 @@ export interface Services {
   drive: OrchestratorDriveService;
   /** Voice in (ADR 0060): on-device speech-to-text in front of the orchestrator. */
   voice: VoiceInSetup;
+  /** What came of each press of push-to-talk: the log line, and the notification for a press in another app. */
+  voicePresses: PushToTalkOutcomes;
   /** Voice out (ADR 0061): the orchestrator speaks with Kokoro in its voice helper process. */
   voiceOut: VoiceOutSetup;
   /** Voice setup: one offer that downloads both on-device models (wiki voice-in.md › Setting up voice). */
@@ -1731,6 +1733,20 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     trackFallback: (props) => void ctx.telemetry?.service.track('orchestrator_realtime_fallback', props),
   });
   realtimeVoice.current = voice.realtime;
+  const voicePresses = new PushToTalkOutcomes({
+    // The window used last is the one with focus, if any has it.
+    focused: () => ctx.getWindow()?.isFocused() ?? false,
+    // Straight to the platform: it answers the person's own key press, so a pause of notifications does not hold it.
+    notify: (title, body) =>
+      platform.notify(title, body, () => {
+        const w = ctx.getWindow();
+        if (!w || w.isDestroyed()) return;
+        if (w.isMinimized()) w.restore();
+        w.focus();
+      }),
+    track: (props) => void ctx.telemetry?.service.track('voice_press', props),
+    log: (m) => ctx.log.info?.('[voice]', m),
+  });
   // A pause of notifications starts (or gets a new end): what is being said stops at once; the running turn goes on.
   // Compared by its end time: a pause that ran out changes no setting, so "was paused" would go stale.
   let pausedUntil = notificationsPausedUntil(settings.get().agents.notifications);
@@ -2920,6 +2936,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     confirmations,
     drive,
     voice,
+    voicePresses,
     voiceOut,
     voiceSetup,
     cleanup: cleanupScheduler,
