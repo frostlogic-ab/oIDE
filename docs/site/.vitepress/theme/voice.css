@@ -3,7 +3,8 @@
    docs/wiki/raw/design/website-2026-12-23/). Scoped to Landing.vue. One 16s loop goes through the
    circle's four looks and their captions; always on a dark stage, in both themes.
    Edits to the design file: the Product Hunt badge rule is keyed on <html class="dark"> instead of
-   .site.light, and the last block (the Pause button and the paused state) is the site's own. */
+   .site.light, and the last block (the Pause button, the paused state and
+   the side the download menu opens to) is the site's own. */
 .site .voice{--bg:#0A0C0F;--fg:#E8EAED;--fg-2:#B1B8C2;--fg-3:#838C99;--line:#20252D;--line-strong:#343B46;--panel:#0F1216;--raise:#161A20;--accent:#7AA2F7;--accent-ink:#0A0C0F;--go:#7FC8A9;color-scheme:dark;
   --orb:clamp(360px,min(41vw,62vh),580px);color:var(--fg);overflow:hidden;border-bottom:1px solid var(--line);
   background:radial-gradient(60% 70% at 72% 46%,rgba(122,162,247,.13),transparent 72%),var(--bg)}
@@ -72,6 +73,9 @@ html:not(.dark) .site .voice .ph-badge .on-dark{display:block!important}
    beats the `animation` shorthands above, which would reset the play state. The button sits outside
    .voice-fig, because assistive technology ignores controls inside role="img". Under reduced motion
    site.css stops every animation, which leaves the still Ready look and its caption. */
+/* The call to action is in the left column at every width, so the download menu opens rightwards. Right-aligned
+   it would be cut off at the page edge when no system is detected, as the button is then narrower than the menu. */
+.voice .dl-menu{left:0;right:auto}
 .voice-side{display:flex;flex-direction:column;align-items:center;gap:22px;min-width:0}
 .voice-side .voice-fig{align-self:stretch}
 .voice-fig.is-paused *{animation-play-state:paused!important}

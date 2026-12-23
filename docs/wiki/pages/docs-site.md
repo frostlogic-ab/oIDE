@@ -90,6 +90,8 @@ carry the name. Keep new copy in that frame.
   in a hidden tab, or after the Pause/Play `<button>` (`.voice-pp`, not in the design; WCAG 2.2.2). The button sits
   beside `.voice-fig`, not in it, because assistive technology ignores controls inside `role="img"`. Under
   `prefers-reduced-motion: reduce` the circle rests on the Ready look and the button is hidden.
+  The hero's download menu opens rightwards at every width: with no system detected the button is narrower than
+  the menu, so check menu changes with an Android user agent too.
 - **The tour film** (artifact versions 33 to 36; the hero until version 42 moved it down). The film is in
   `<section class="sec alt hx" id="tour">`, right below the hero: the label "From design to merge", the
   heading "Plan it with an agent. Watch the board ship it." and a paragraph.
