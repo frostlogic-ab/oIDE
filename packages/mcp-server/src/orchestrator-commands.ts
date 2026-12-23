@@ -11,9 +11,6 @@ const { commands, invoke } = ORCHESTRATOR_TOOLS;
 /** Told to any agent but the orchestrator that calls one of these tools. */
 export const ORCHESTRATOR_COMMANDS_ONLY = `${commands} and ${invoke} are only for oIDE's orchestrator.`;
 
-/** Longest `oide_invoke` answer in characters; a longer output comes back cut, saying so. */
-export const OIDE_INVOKE_OUTPUT_MAX = 100_000;
-
 export const ORCHESTRATOR_COMMAND_TOOL_DEFS = [
   {
     name: commands,
@@ -44,15 +41,10 @@ export const ORCHESTRATOR_COMMAND_TOOL_DEFS = [
 
 /**
  * The text `oide_invoke` answers. Success: the command's output as JSON (what the window gets; the orchestrator's
- * transcript reads it to name what an action touched), cut at `max` characters with a note. Failure: `{ ok: false,
- * error: { code, message } }`, marked as an error.
+ * transcript reads it to name what an action touched); server.ts cuts a long one (result-limit.ts). Failure:
+ * `{ ok: false, error: { code, message } }`, marked as an error.
  */
-export function formatInvokeResult(result: IpcResult<unknown>, max = OIDE_INVOKE_OUTPUT_MAX): { text: string; isError: boolean } {
+export function formatInvokeResult(result: IpcResult<unknown>): { text: string; isError: boolean } {
   if (!result.ok) return { text: JSON.stringify({ ok: false, error: { code: result.error.code ?? 'internal', message: result.error.message } }), isError: true };
-  const text = JSON.stringify(result.value ?? null) ?? 'null';
-  if (text.length <= max) return { text, isError: false };
-  return {
-    text: JSON.stringify({ truncated: true, characters: text.length, note: `The output is ${text.length} characters; only the first ${max} are shown. Ask for less (a limit, a filter, one id).`, start: text.slice(0, max) }),
-    isError: false,
-  };
+  return { text: JSON.stringify(result.value ?? null) ?? 'null', isError: false };
 }

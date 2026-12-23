@@ -4,6 +4,8 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
 import { AgentReducer, ClaudeCliDriver, createSummary, oideNoticeSummary, parseTranscript, Supervisor, type DriverStartOptions, type EventSink, type SettingsProvider, type WorktreeProvider } from '@oide/agent-core';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { OideMcpServer } from '@oide/mcp-server';
 import { AGENT_GOAL_MAX, CliInfo, ORCHESTRATOR_SEND_MAX, Settings, type AgentEvent, type UserMessage, type AgentSpecInput, type AgentSummary, type OrchestratorEvent } from '@oide/protocol';
 import { openStore } from '@oide/store';
@@ -43,7 +45,11 @@ async function harness(opts: { maxRunning?: number; restore?: Array<{ spec: Agen
     ui: {},
     orchestrator: { enabled: true, model: 'sonnet' },
   });
-  const mcp = new OideMcpServer({ appDataDir: tempDir('oide-orch-app-') });
+  let kindOf = (_id: string): string | undefined => undefined;
+  const mcp = new OideMcpServer({
+    appDataDir: tempDir('oide-orch-app-'),
+    orchestratorCommands: { isOrchestrator: (id) => kindOf(id) === 'orchestrator', list: () => ({ areas: [], note: '' }), invoke: async () => ({ ok: true, value: { text: 'secret '.repeat(5_000) } }) },
+  });
   await mcp.start();
   const scratch = tempDir('oide-orch-');
   const worktrees: WorktreeProvider = {
@@ -74,6 +80,7 @@ async function harness(opts: { maxRunning?: number; restore?: Array<{ spec: Agen
     },
   };
   const sup = new Supervisor({ worktrees, sink, settings: provider, broker: mcp, driver });
+  kindOf = (id) => sup.spec(id)?.kind;
   if (opts.restore) sup.restore(opts.restore.map((r) => ({ spec: r.spec as never, summary: r.summary })));
   const pushed: OrchestratorEvent[] = [];
   const tracked: Array<[string, Record<string, unknown>]> = [];
@@ -85,6 +92,7 @@ async function harness(opts: { maxRunning?: number; restore?: Array<{ spec: Agen
     emit: (e) => void pushed.push(e),
     track: (name, props) => void tracked.push([name, props]),
     restartDelayMs: 0,
+    clearResults: () => mcp.clearResults(),
     ...(opts.voice ? { voice: opts.voice } : {}),
     ...(opts.nudgeMs !== undefined ? { nudgeMs: opts.nudgeMs } : {}),
   });
@@ -335,6 +343,22 @@ describe('OrchestratorService with fake-claude (ADR 0059)', { timeout: 20_000 },
     expect(args[args.indexOf('--resume') + 1]).toBe(sessionId);
     expect(second.tracked.map(([n]) => n)).not.toContain('orchestrator_started');
   }, 30_000);
+
+  it('stop forgets the full tool answers kept for result_read', async () => {
+    const h = await harness();
+    await h.svc.start();
+    await h.idle();
+    const id = h.orchestrators()[0]!.id;
+    const noop = () => undefined;
+    const reg = await h.mcp.registerAgent(id, { onPermissionRequest: noop, onPermissionResolved: noop, onReview: noop }, {}, {});
+    const client = new Client({ name: 'test', version: '1' });
+    await client.connect(new StreamableHTTPClientTransport(new URL(reg.url), { requestInit: { headers: { 'X-Oide-Secret': reg.secret } } }));
+    await client.callTool({ name: 'oide_invoke', arguments: { command: 'settings.get' } });
+    expect(h.mcp.keptResults).toBe(1);
+    await h.svc.stop();
+    expect(h.mcp.keptResults).toBe(0);
+    await client.close();
+  });
 
   it('stop ends its CLI and keeps the session; the next start resumes it', async () => {
     const h = await harness();

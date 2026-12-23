@@ -46,6 +46,7 @@ const READ_TOOLS: ReadonlySet<string> = new Set([
   'agent_read',
   'prompts_list',
   'peers',
+  'result_read',
 ]);
 
 /** A command whose last word reads only (`artifacts.list`, `agents.events`, `orchestrator.status`). */

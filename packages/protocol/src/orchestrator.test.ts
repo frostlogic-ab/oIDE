@@ -136,6 +136,10 @@ describe('orchestratorContract', () => {
     expect(contract).toContain('`oide_invoke`');
   });
 
+  it('reads a part of a cut answer with result_read', () => {
+    expect(contract).toMatch(/`result_read` \{ id, path \}, never the whole thing again/);
+  });
+
   it('honours the per-request mode, with the default from settings', () => {
     expect(contract).toContain('"in the background"');
     expect(contract).toContain('"show me"');

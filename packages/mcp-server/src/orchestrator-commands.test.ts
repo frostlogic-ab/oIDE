@@ -88,9 +88,7 @@ describe('oide_commands and oide_invoke (orchestrator only)', () => {
     expect(failing.invokes).toEqual([{ command: 'settings.update', input: { patch: 'x' } }]);
   });
 
-  it('cuts a very long output, saying so', () => {
-    const out = formatInvokeResult({ ok: true, value: 'x'.repeat(50) }, 20);
-    expect(JSON.parse(out.text)).toMatchObject({ truncated: true, characters: 52, start: `"${'x'.repeat(19)}` });
+  it('an output of nothing reads null', () => {
     expect(formatInvokeResult({ ok: true, value: undefined }).text).toBe('null');
   });
 });

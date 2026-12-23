@@ -111,6 +111,8 @@ export interface OrchestratorDeps {
   liveState?: Pick<OrchestratorLiveState, 'started' | 'changes'>;
   /** Voice out: speaks turn replies, the earcon for a voice request, and stops speaking on "stop" or Esc twice. */
   voice?: Pick<VoiceOutService, 'reply' | 'ack' | 'stop' | 'prewarm'> & Partial<Pick<VoiceOutService, 'turnStarted'>>;
+  /** Forget the full tool answers kept for `result_read` (`OideMcpServer.clearResults`): one may hold a secret. */
+  clearResults?(): void;
   /** Wait before starting an exited CLI again (default 2 s; tests pass 0). */
   restartDelayMs?: number;
   /** How long a turn runs, with the person's words waiting, before its one nudge (default `ORCHESTRATOR_TURN_NUDGE_MS`). */
@@ -208,7 +210,11 @@ export class OrchestratorService {
     if (this.agentId) this.dropNudge(this.agentId);
     this.d.confirmations?.cancelAll();
     const a = this.current();
-    if (a && !ENDED.has(a.status)) await this.d.supervisor.stop(a.id);
+    try {
+      if (a && !ENDED.has(a.status)) await this.d.supervisor.stop(a.id);
+    } finally {
+      this.d.clearResults?.();
+    }
     this.publish();
     return this.status();
   }
@@ -266,6 +272,8 @@ export class OrchestratorService {
   onSummary(s: AgentSummary): void {
     if (s.kind !== 'orchestrator' || s.id !== this.current()?.id) return;
     this.lastStatus = s.status;
+    // Stopped here or in Focus, or its CLI ended.
+    if (ENDED.has(s.status)) this.d.clearResults?.();
     if (s.status !== 'running') this.turnOver = false;
     if (!this.working(s)) this.d.drive?.turnEnded();
     this.flush();
@@ -383,6 +391,7 @@ export class OrchestratorService {
     if (agentId !== this.agentId) return;
     this.agentId = undefined;
     this.lastStatus = undefined;
+    this.d.clearResults?.();
     this.clearRestart();
     this.publish();
   }

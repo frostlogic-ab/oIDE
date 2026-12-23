@@ -1352,7 +1352,7 @@ describe('orchestrator launch: its lookup subagent (wiki orchestrator.md › A d
     expect(agents['oide-lookup']!.model).toBe('haiku');
     // Reads only: no edit tool, no shell, no web, no tool that acts in oIDE.
     expect(agents['oide-lookup']!.tools).toEqual(ORCHESTRATOR_LOOKUP_TOOLS);
-    for (const t of ORCHESTRATOR_LOOKUP_TOOLS) expect(t).toMatch(/^(Read|Grep|Glob|mcp__oide__(board_read|artifacts_list|artifacts_read|agents_list|agent_read|project_status|oide_guide))$/);
+    for (const t of ORCHESTRATOR_LOOKUP_TOOLS) expect(t).toMatch(/^(Read|Grep|Glob|mcp__oide__(board_read|artifacts_list|artifacts_read|agents_list|agent_read|project_status|oide_guide|result_read))$/);
     const prompt = flagValue(p.args, '--append-system-prompt')!;
     expect(prompt).toMatch(/^You are oIDE's orchestrator/);
     expect(prompt).toContain('subagent_type "oide-lookup" and run_in_background: true');
@@ -1370,12 +1370,12 @@ describe('orchestrator launch: its lookup subagent (wiki orchestrator.md › A d
 });
 
 describe('orchestrator launch: its everyday oIDE tools are pre-allowed (wiki orchestrator.md › Tools that do not ask)', () => {
-  const EVERYDAY = ['ui_open', 'set_presentation', 'agent_read', 'agent_send', 'artifact_agent_start', 'artifacts_create'].map((t) => `mcp__oide__${t}`);
+  const EVERYDAY = ['ui_open', 'set_presentation', 'agent_read', 'agent_send', 'artifact_agent_start', 'artifacts_create', 'result_read'].map((t) => `mcp__oide__${t}`);
   const orch = (patch: Partial<LaunchContext> = {}) =>
     buildLaunch(spec({ kind: 'orchestrator', title: 'Orchestrator', workIn: 'artifact-folder' }), ctx({ cwd: '/app/orchestrator/agt-1', branch: undefined, baseRef: undefined, ...patch }));
   const rules = (p: ReturnType<typeof buildLaunch>, flag: string) => (flagValue(p.args, flag) ?? '').split(',');
 
-  it('pre-allows the six for the orchestrator, and none of them for an ordinary agent', () => {
+  it('pre-allows them for the orchestrator, and none of them for an ordinary agent', () => {
     expect(rules(orch(), '--allowedTools')).toEqual(expect.arrayContaining(EVERYDAY));
     const ordinary = rules(buildLaunch(spec(), ctx()), '--allowedTools');
     expect(ordinary).toContain('mcp__oide__submit_for_review');

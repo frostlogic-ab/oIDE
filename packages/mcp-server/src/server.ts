@@ -5,7 +5,7 @@ import type { AddressInfo } from 'node:net';
 import { isAbsolute, join } from 'node:path';
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
-import { CallToolRequestSchema, ListResourcesRequestSchema, ListToolsRequestSchema, ReadResourceRequestSchema } from '@modelcontextprotocol/sdk/types.js';
+import { CallToolRequestSchema, ListResourcesRequestSchema, ListToolsRequestSchema, ReadResourceRequestSchema, type CallToolRequest } from '@modelcontextprotocol/sdk/types.js';
 import { AGENT_START_LIMITS, AgentArtifactFileInput, answeredQuestionInput, ASK_USER_QUESTION_TOOL, cleanAgentTitle, ARTIFACT_FOLDER_LIMITS, ARTIFACT_LIMITS, ArtifactKind, ArtifactPath, boardForAgent, BoardOps, resolveRoles, type BoardCardMove, type KanbanBoard, CARD_IMAGE_LIMITS, cardImageMime, cardImageProblem, cardImageRefs, EVIDENCE_LIMITS, isSafeArtifactPath, loopbackPageUrl, publicPageUrl, WEB_CAPTURE_LIMITS, normalizeVerdict, PEER_MESSAGE_LIMITS, PermissionAnswer, PROPOSE_CARD_LIMITS, ProposeCardInput, RESEARCH_HANDOFF_LIMITS, RESEARCH_HANDOFF_TOOL, ResearchDocType, ResearchHandoffTo, REVIEW_LIMITS, ReviewVerdictInput, TRIAGE_CARD_NOTE_MAX, TriageCardInput, OideCommandsInput, OideInvokeInput, ORCHESTRATOR_PROMPT_TOOLS, PROMPT_OUTCOME_LINES, PromptAnswerInput, CARDS_APPROVE_MAX, CARDS_APPROVE_TOOL, CardsApproveInput, SET_PRESENTATION_TOOL, SetPresentationInput, UI_OPEN_TARGETS, UI_OPEN_TOOL, UI_SCREENS, UI_SETTINGS_ANCHORS, UI_SETTINGS_SECTIONS, UiAutopilotTab, UiLineEdge, UiOpenInput, LINE_NODES, USAGE_RANGES, VIDEO_EXPORT_FINISH_TOOL, VIDEO_EXPORT_LIMITS, VideoExportFinish, type ArtifactMeta, type ArtifactUse, type CheckResult, type PermissionRequest, type PermissionResolvedReason, PROPOSED_TRIAGE_NO_VERDICT, SAY_MAX, SAY_TOOL, SayInput, OideGuideInput, ProjectStatusInput, PlansListInput, PlanUpdateInput } from '@oide/protocol';
 import { z } from 'zod';
 import { AGENT_SECRET_ENV, LAUNCHER_FILE, LAUNCHER_SOURCE, expandKnownPlaceholders, expandPlaceholders, placeholders } from './launcher.js';
@@ -16,6 +16,7 @@ import { AgentReadInput, AgentSendInput, ArtifactAgentStartInput, AGENT_READ_LAS
 import { formatInvokeResult, ORCHESTRATOR_COMMAND_TOOL_DEFS, ORCHESTRATOR_COMMANDS_ONLY } from './orchestrator-commands.js';
 import { ORCHESTRATOR_GUIDE_ONLY, ORCHESTRATOR_GUIDE_TOOL_DEFS } from './orchestrator-guide.js';
 import { ORCHESTRATOR_PLAN_TOOL_DEFS, ORCHESTRATOR_PLANS_ONLY } from './orchestrator-plans.js';
+import { idsIn, limitResult, ORCHESTRATOR_RESULT_ONLY, readResult, RESULT_TOOL_DEF, ResultReadInput, ResultStore } from './result-limit.js';
 import type { AcpMcpServer, AgentArtifactFolder, AgentToolHandlers, ArtifactContext, CaptureBackend, McpServerEntry, OideMcpServerOptions, ProposeCardResult, RegisteredAgent, RegisterOptions, ResearchHandoffRequest, ReviewsBackend, StartAgentRequest } from './types.js';
 
 /**
@@ -916,6 +917,8 @@ export class OideMcpServer {
   private readonly notes = new Map<string, string>();
   /** Hand-overs each research agent asked the person for (`research_handoff`), capped at RESEARCH_HANDOFF_LIMITS.perAgent. */
   private readonly handoffs = new Map<string, number>();
+  /** The orchestrator's newest cut answers in full, for `result_read` (result-limit.ts). In memory only, never logged. */
+  private readonly results = new ResultStore();
 
   constructor(private readonly opts: OideMcpServerOptions) {}
 
@@ -1031,12 +1034,23 @@ export class OideMcpServer {
     this.proposals.delete(agentId);
     this.seen.delete(agentId);
     this.notes.delete(agentId);
+    this.results.clear(agentId);
     if (entry) await rm(entry.mcpConfigPath, { force: true }).catch(() => undefined);
     // The whole per-agent folder (<app-data>/agents/<id>/) goes with the agent. The id is ours, but
     // never let one that looks like a path reach rm.
     if (/^[A-Za-z0-9._-]+$/.test(agentId) && agentId !== '.' && agentId !== '..') {
       await rm(join(this.opts.appDataDir, 'agents', agentId), { recursive: true, force: true }).catch(() => undefined);
     }
+  }
+
+  /** How many full answers wait for `result_read`. */
+  get keptResults(): number {
+    return this.results.size;
+  }
+
+  /** The orchestrator stopped: forget every full answer kept for it (one may hold a secret). */
+  clearResults(): void {
+    this.results.clear();
   }
 
   /** Pending prompts, optionally for one agent. */
@@ -1074,6 +1088,7 @@ export class OideMcpServer {
   /** Deny every pending prompt (app quit) and stop listening. */
   async close(): Promise<void> {
     this.closing = true;
+    this.results.clear();
     for (const id of [...this.pending.keys()]) this.settle(id, { behavior: 'deny', message: 'oIDE is shutting down' }, 'quit');
     const http = this.http;
     delete this.http;
@@ -1255,9 +1270,11 @@ export class OideMcpServer {
             ...(this.orchestratorGuideFor(agent) ? ORCHESTRATOR_GUIDE_TOOL_DEFS : []),
             // Only for the orchestrator (ADR 0059): the plan it proposed for a task, kept across restarts.
             ...(this.orchestratorPlansFor(agent) ? ORCHESTRATOR_PLAN_TOOL_DEFS : []),
+            // Only for the orchestrator: the rest of an answer that was cut (result-limit.ts).
+            ...(this.limitsResults(agent) ? [RESULT_TOOL_DEF] : []),
           ],
     }));
-    server.setRequestHandler(CallToolRequestSchema, async (req, extra) => {
+    server.setRequestHandler(CallToolRequestSchema, this.limited(agent, gone, async (req, extra) => {
       const signal = gone ? AbortSignal.any([gone, extra.signal]) : extra.signal;
       const args = req.params.arguments ?? {};
       const meta = (req.params._meta ?? {}) as Record<string, unknown>;
@@ -1355,6 +1372,8 @@ export class OideMcpServer {
             return await this.orchestratorPlanTool(agent, req.params.name, args);
           case SAY_TOOL:
             return await this.sayTool(agent, args);
+          case RESULT_TOOL_DEF.name:
+            return this.resultRead(agent, args);
           case 'artifact_retrieval_add_files':
           case 'artifact_retrieval_finish':
             if (!backend?.retrievalAddFiles || !backend.retrievalFinish) return text('Artifact retrieval is not available', true);
@@ -1365,7 +1384,7 @@ export class OideMcpServer {
       } catch (err) {
         return text(`Error: ${(err as Error).message}`, true);
       }
-    });
+    }));
     if (backend) {
       server.setRequestHandler(ListResourcesRequestSchema, async () => {
         const list = await backend.list(this.ctx(agent), {});
@@ -2224,6 +2243,34 @@ export class OideMcpServer {
     const r = PlansListInput.safeParse(args);
     if (!r.success) return invalid(r.error);
     return text(JSON.stringify(await backend.listForOrchestrator(ctx)));
+  }
+
+  /** Answers to this agent are cut to `ORCHESTRATOR_RESULT_MAX`: the orchestrator, whichever of its backends says so. */
+  private limitsResults(agent: AgentEntry): boolean {
+    return this.isOrchestrator(agent) || this.orchestratorAgentsFor(agent) || this.orchestratorCommandsFor(agent) || this.orchestratorGuideFor(agent) || this.orchestratorPlansFor(agent);
+  }
+
+  /**
+   * Every tool answer passes here: the orchestrator's stay in its conversation for good, so a long one is cut and kept
+   * whole for `result_read`. Not `permission_prompt`: its answer goes to the CLI, which runs the input it holds.
+   */
+  private limited<E extends { signal: AbortSignal }>(agent: AgentEntry, gone: AbortSignal | undefined, run: (req: CallToolRequest, extra: E) => Promise<ToolResult>): (req: CallToolRequest, extra: E) => Promise<ToolResult> {
+    return async (req, extra) => {
+      const out = await run(req, extra);
+      if (req.params.name === 'permission_prompt' || req.params.name === RESULT_TOOL_DEF.name || !this.limitsResults(agent)) return out;
+      // A call its CLI dropped (it was stopped) reaches nobody: nothing of it is kept.
+      const dropped = () => this.closing || gone?.aborted === true || extra.signal.aborted;
+      return limitResult(out, (full) => (dropped() ? undefined : this.results.keep(agent.agentId, full)), { wanted: idsIn(req.params.arguments) });
+    };
+  }
+
+  /** `result_read`: a part of one of its own cut answers, orchestrator only. */
+  private resultRead(agent: AgentEntry, args: unknown): ToolResult {
+    if (!this.limitsResults(agent)) return text(ORCHESTRATOR_RESULT_ONLY, true);
+    const r = ResultReadInput.safeParse(args);
+    if (!r.success) return text(`Invalid input: ${r.error.issues.map((i) => `${i.path.join('.') || 'input'}: ${i.message}`).join('; ')}`, true);
+    const out = readResult(this.results.get(agent.agentId, r.data.id), r.data);
+    return text(out.text, out.isError);
   }
 
   /** `artifact_agent_start`, `agent_send`, `agent_read`: input checked here, every rule again in main. */

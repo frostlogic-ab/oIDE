@@ -6,6 +6,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { ORCHESTRATOR_AGENT_LIMITS } from '@oide/protocol';
 import { formatAgentRead } from './orchestrator-agents.js';
+import { ORCHESTRATOR_RESULT_MAX } from './result-limit.js';
 import { OideMcpServer } from './server.js';
 import type { AgentToolHandlers, OrchestratorAgentsBackend, OrchestratorAgentView } from './types.js';
 
@@ -128,6 +129,8 @@ describe('the orchestrator agent tools (ADR 0059)', () => {
     expect(out.messages.at(-1)!.text.endsWith('END19')).toBe(true);
     for (const m of out.messages) expect(m.text.length).toBeLessThanOrEqual(ORCHESTRATOR_AGENT_LIMITS.message + 60);
     expect(out.omitted).toMatch(/earlier messages left out/);
+    // Within the limit of every answer to the orchestrator, so the general cut never drops the newest message.
+    expect(raw.length).toBeLessThanOrEqual(ORCHESTRATOR_RESULT_MAX);
   });
 });
 
