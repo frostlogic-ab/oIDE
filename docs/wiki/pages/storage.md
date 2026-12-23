@@ -53,10 +53,13 @@ already is; the live path uses it for every event but `stderr`), `appendDraft(ag
 (for `agents.events`), `raw(agentId, seq)`, `nextSeq`, `count`. `partial` deltas are never stored.
 Reads of events never select the `raw` column (only `raw()` does).
 `compactOlderThan(days=30, now)` turns each agent's older events into one `event_summaries` row and
-deletes them; seq stays monotonic across compaction. Archived agents (Wall › Archived) are compacted,
-not deleted: only bookkeeping events (`usage`, `context-usage`, `background-tasks`, `plan-usage`,
+deletes them; seq stays monotonic across compaction. Archived agents (Wall › Archived) and orchestrator
+agents (`spec.kind`), archived or not, are compacted, not deleted: only bookkeeping events (`usage`, `context-usage`, `background-tasks`, `plan-usage`,
 `stderr`, `unknown`) go into a summary row; the rest stay without their raw JSON, tool output cut to
-4,000 characters, so Focus can still show the transcript read-only.
+4,000 characters, so Focus can still show the transcript read-only and the orchestrator's panel stays
+[one continuous thread](orchestrator.md#one-continuous-thread). A row whose spec is not JSON has no kind and is
+handled like any agent on the Wall. Until 2026-12-23 an orchestrator that was not archived lost its old events
+like the others; those do not come back.
 
 The hot statements (event and usage inserts, the summary UPDATE, `agents.get`, subagent upserts,
 event pages) go through `cachedStatement(db, sql)` (`db.ts`): compiled once per database and reused,

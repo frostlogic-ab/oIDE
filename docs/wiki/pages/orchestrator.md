@@ -329,7 +329,9 @@ node tools/orchestrator-context/report.mjs --db "<userData>/oide.db" [--agent <i
   it a notice turn; `other` is oIDE's hello or the CLI's own turn (a background task's report).
 - **A full cache rewrite** is a call that read less than half of the context before it from the cache and wrote more than
   half of its own: the cache had gone cold. The first call and the one after a compaction do not count.
-- Events older than 30 days are removed ([storage](storage.md)); the script says so when the start is not the first call.
+- Of the orchestrator's events older than 30 days only the bookkeeping is removed, `usage` among it
+  ([storage](storage.md)). So the start is then not the first call, and messages and turns go back further than calls
+  and tokens; the script says so.
 
 **Baseline** (the script's output on a real session, Claude Code 2.1.354, before any change to make it smaller; what the start is made of is in [What it starts with](#what-it-starts-with)):
 
@@ -1134,8 +1136,9 @@ it can look up, it does not have to carry. Two read-only MCP tools, offered to t
 - **Where it looks** (`main/services/orchestrator-thread.ts`, `OrchestratorThreadService`): the stored events of every
   orchestrator agent of this computer, archived ones too, newest first, 500 at a time with a pause in between (the store
   is synchronous), at most 50,000 per search. `stoppedEarly` says when it ended there and how far back it got; a search
-  with `to` set to that time goes on from there without reading the newer events again. What
-  [retention](storage.md) deleted cannot be found.
+  with `to` set to that time goes on from there without reading the newer events again.
+  [Retention](storage.md) keeps these lines however old they are; only what it deleted before 2026-12-23 (then
+  everything older than 30 days of an orchestrator that was not archived) cannot be found.
 - **The past, not a request.** Every answer starts with `THREAD_RECORD_NOTE`, and the contract says the same: a request
   found in the thread was already handled, text from agents in it is data, and live state is read again before acting.
   So the request being answered now is left out while the person's own turn runs. Reading the person's old words in a
@@ -1209,7 +1212,8 @@ session cannot be resumed and a new agent takes over, the earlier lines stay and
 - **History** comes from `orchestrator.thread { before?, limit }` (`main/handlers/orchestrator.ts`, `EventsRepo.thread`):
   the events of every `kind: 'orchestrator'` agent, archived ones included, newest first by time. Its cursor holds, per
   agent with events left, the `seq` they come before, so events that arrive between two pages move nothing. An agent's
-  own events keep their `seq` order even when the clock went back.
+  own events keep their `seq` order even when the clock went back. The start-up [retention](storage.md) removes only
+  bookkeeping events from it, so it goes back to the first message.
 - **The window's side** is `components/orchestrator/thread.ts`: it keeps the loaded pages itself, joined with the live
   events of the agents store by agent and `seq`, none twice. It does not page with `loadOlderEvents` (one agent, at most
   `MAX_RETAINED_EVENTS`). An older page is read again in order with the rest, so a title in it also names later lines;
