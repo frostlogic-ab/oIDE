@@ -7,6 +7,7 @@ first window has loaded, tried again each time focus leaves oIDE (no timer), and
 apps, and one toast per shortcut says it is taken.
 
 The toast stays until closed: a refusal happens as the person leaves for the other app, so a timed one would be missed.
-New telemetry event: `voice_shortcut { state }`. Found by reading the code; a real app holding the shortcut was not tried.
+New telemetry event: `voice_shortcut { state }`. Checked once in the
+built app on Windows, with a second process holding the shortcut (focus changes were simulated).
 
 Pages: [voice-in](../pages/voice-in.md), [screen-settings](../pages/screen-settings.md), [telemetry](../pages/telemetry.md).
