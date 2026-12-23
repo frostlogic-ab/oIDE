@@ -660,7 +660,9 @@ command without one).
   answer `{ paused: true, until, untilText }` or `{ paused: false }`. No countdown: a pause is harmless and undone with
   one click (`settings.update` keeps its own). Only in a turn the person's words started, Bypass or not: otherwise
   `{ code: 'not-asked' }` with its own message (`NOT_ASKED_PAUSE_REFUSAL`), so text from an agent or a card cannot hide
-  prompts that wait. The contract has one rule for them (60 minutes when the person gives no length; after `say`
+  prompts that wait. A `settings.update` whose patch names `snoozedUntil`, or resets it from above (`agents: null`,
+  `agents: { notifications: null }`), is refused the same way in such a turn (`patchesNotificationsPause`): the whole
+  patch, before the window moves or a countdown shows. The contract has one rule for them (60 minutes when the person gives no length; after `say`
   answers `paused`, go on in text). The reply to a pause is only shown, as the pause has begun; the reply to a resume is
   spoken. No event of their own: `orchestrator_invoke` already records the command name and whether it worked.
 - **Left out** (`ORCHESTRATOR_LEFT_OUT`, each refused `forbidden` with what to do instead): the native pickers that
