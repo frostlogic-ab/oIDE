@@ -61,6 +61,8 @@ ctx.commands.register('spanner.setup', async ({ projectId, projectPath, projectN
 - Handlers time out after 15 seconds, like every command.
 - The result becomes a toast: a string, or `{ message, url }` (the `url` adds an Open link, https only).
   A thrown error toasts its message.
+- `{ openSettings: true }` opens your extension's part of **Settings › Extensions** instead, where the
+  project's [status](/extensions/api#ctx-status) is.
 
 ### Items that depend on the project
 
@@ -88,6 +90,7 @@ await ctx.menus.setProjectState(projectId, 'ready');
   adds no confirmation.
 - **The state only decides what the menu shows.** It can change between opening the menu and clicking, so your
   command handler must still check for itself.
+- A command with `when` is not in the command bar, because it needs a project.
 - This needs extension API `1.1.0`: declare `"engine": "^1.1.0"`.
 
 ## Settings

@@ -1,5 +1,5 @@
 // A stand-in `docker` and `spannercg` that share one state file. No test starts a container or reaches the network.
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import type { ConfirmOptions, SettingValue } from '@oide/extension-api';
 import { configFile, createOmni, IMAGE, LABEL_KEY, LABEL_VALUE, NAME } from '../dist/omni.js';
@@ -28,7 +28,7 @@ export interface World {
 }
 
 const SHARED = `
-import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 const [file, log] = process.argv.slice(2, 4);
 const args = process.argv.slice(4);
@@ -98,10 +98,22 @@ if (args[0] === 'repos') {
   console.log(existsSync(file + '.repos') ? readFileSync(file + '.repos', 'utf8') : '[]');
 } else if (args[0] === '--version') {
   console.log('0.1.19');
-} else if (args[0] === 'index') {
+} else if (['index', 'sync', 'drop-repo', 'uninit'].includes(args[0])) {
+  // Work on a project: with the folder, which the other commands do not depend on.
+  appendFileSync(file + '.jobs', path.basename(process.cwd()) + ': ' + args.join(' ') + '\\n');
+  const published = () => (existsSync(file + '.repos') ? JSON.parse(readFileSync(file + '.repos', 'utf8')) : []);
+  const save = (repos) => writeFileSync(file + '.repos', JSON.stringify(repos));
+  while (existsSync(file + '.hold')) pause(20);
+  if (existsSync(file + '.fail')) fail('[ERR] Failed to ' + args[0] + ': boom');
   const repoId = process.env.SPANNERCG_REGISTRY_REPO_ID;
-  if (!args.includes('--no-local-state')) mkdirSync('.spannercg');
-  if (repoId) writeFileSync(file + '.repos', JSON.stringify([{ repoId }]));
+  if (args[0] === 'drop-repo') save(published().filter((r) => r.repoId !== args[1]));
+  else if (args[0] === 'uninit') { if (args.includes('--force')) rmSync('.spannercg', { recursive: true }); }
+  else {
+    if (args[0] === 'index' && repoId && published().some((r) => r.repoId === repoId)) fail('[ERR] "' + repoId + '" already has remote codebase knowledge (built from 07696f1db947).');
+    if (!args.includes('--no-local-state')) mkdirSync('.spannercg', { recursive: true });
+    if (repoId && args[0] === 'index') save([...published(), { repoId }]);
+    if (repoId && args[0] === 'sync') console.log('*  Remote codebase knowledge: updated 1 file (3 unchanged) in 1ms');
+  }
 } else if (args[0] === 'setup') {
   const endpoint = args[args.indexOf('--endpoint') + 1];
   if (!reachable(endpoint)) { console.log('x  Could not connect to local Spanner Omni'); process.exit(1); }
@@ -162,6 +174,29 @@ export class Computer {
   runs(name: 'docker' | 'spannercg'): string[] {
     const log = path.join(this.s.dir, `${name}.log`);
     return existsSync(log) ? readFileSync(log, 'utf8').trim().split('\n') : [];
+  }
+
+  /** The spannercg commands that worked on a project so far, as "<folder>: <arguments>". */
+  jobs(): string[] {
+    const log = `${this.file}.jobs`;
+    return existsSync(log) ? readFileSync(log, 'utf8').trim().split('\n') : [];
+  }
+
+  /** The ids of the projects in the database. */
+  published(): string[] {
+    const file = `${this.file}.repos`;
+    return existsSync(file) ? (JSON.parse(readFileSync(file, 'utf8')) as { repoId: string }[]).map((r) => r.repoId) : [];
+  }
+
+  /** Someone else publishes these. */
+  publish(...repoIds: string[]): void {
+    writeFileSync(`${this.file}.repos`, JSON.stringify(repoIds.map((repoId) => ({ repoId }))));
+  }
+
+  /** The next jobs `hold` until this is turned off, or `fail`. */
+  jobsDo(what: 'hold' | 'fail', on: boolean): void {
+    if (on) writeFileSync(`${this.file}.${what}`, '');
+    else rmSync(`${this.file}.${what}`, { force: true });
   }
 
   /** The Docker commands that change something, by their first words. */

@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "generatedAt": "2026-12-22T23:11:54.453Z",
+  "generatedAt": "2026-12-23T09:56:09.712Z",
   "extensions": [
     {
       "name": "@oide/ext-browser-preview",
@@ -95,7 +95,7 @@
       "name": "@oide/ext-spannercg",
       "displayName": "spannercg",
       "publisher": "oide",
-      "description": "Gives agents SpannerCG: a shared code graph served from Google Cloud Spanner (or local Spanner Omni) that answers how code works with verbatim source, call paths and blast radius. Uses your spannercg CLI, or installs one for oIDE after asking.",
+      "description": "Gives agents SpannerCG: a shared code graph served from Google Cloud Spanner (or local Spanner Omni) that answers how code works with verbatim source, call paths and blast radius. Uses your spannercg CLI, or installs one for oIDE after asking, and can run a local Spanner Omni in your Docker.",
       "categories": [
         "agent-tools"
       ],
@@ -106,8 +106,8 @@
         {
           "version": "1.0.0",
           "tarball": "oide-builtin:@oide/ext-spannercg@1.0.0",
-          "integrity": "sha512-cHkECKoWlVVZvLUGsxs5fjSqPCQ3eqlIhhj/6wAt0/y2viFCrkHPXeUtKfxjx/WJGNK3X/aaNJP+sWSrUQa26w==",
-          "engine": "^1.0.0",
+          "integrity": "sha512-j2GC1bJf/d1grX0L/3AxOiFFm/w6J5SwZ+2al3U+BvaesXq+HcJLKDeQ8Qq5zPoblLwReSSvq2SmAHefo374bg==",
+          "engine": "^1.1.0",
           "tools": [
             {
               "name": "spannercg_explore",
@@ -159,6 +159,7 @@
             "network": [
               "spanner.googleapis.com",
               "oauth2.googleapis.com",
+              "us-docker.pkg.dev",
               "localhost"
             ],
             "spawn": true

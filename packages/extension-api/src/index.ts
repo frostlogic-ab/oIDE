@@ -17,6 +17,10 @@ export interface Disposable {
   dispose(): void;
 }
 
+/**
+ * What a handler returns becomes a toast: a string, or `{ message, url }`. From a project's menu, `{ openSettings: true }` opens this
+ * extension's part of Settings › Extensions instead.
+ */
 export type CommandHandler = (...args: unknown[]) => unknown | Promise<unknown>;
 
 export interface CommandsApi {

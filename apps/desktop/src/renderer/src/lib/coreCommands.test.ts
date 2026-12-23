@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { OideBridge } from '@oide/protocol';
+import { ExtensionManifest, InstalledExtension, type OideBridge } from '@oide/protocol';
 import { installFallbackBridge } from './bridge';
 import { commands } from './commands';
-import { registerCoreCommands } from './coreCommands';
+import { registerCoreCommands, registerExtensionCommands } from './coreCommands';
 import { settings as fxSettings } from './mock/fixtures';
 import { useWall } from '../screens/Wall/wallState';
 import { useRenameRequest } from '../screens/Focus/actions';
@@ -30,6 +30,33 @@ beforeEach(() => {
   invoke.mockClear();
 });
 afterEach(() => off());
+
+describe('Extension commands', () => {
+  it("are in the command bar, except those on a project's menu for some states only", () => {
+    const manifest = ExtensionManifest.parse({
+      name: '@acme/spanner',
+      version: '1.0.0',
+      oide: {
+        engine: '^1.1.0',
+        displayName: 'Spanner',
+        contributes: {
+          commands: [
+            { id: 'spanner.docs', title: 'Open the docs' },
+            { id: 'spanner.setup', title: 'Set up spanner' },
+            { id: 'spanner.sync', title: 'Sync spanner' },
+          ],
+          menus: [
+            { command: 'spanner.setup', context: 'project' },
+            { command: 'spanner.sync', context: 'project', when: ['ready'] },
+          ],
+        },
+      },
+    });
+    registerExtensionCommands([InstalledExtension.parse({ id: 'spanner', name: '@acme/spanner', version: '1.0.0', displayName: 'Spanner', source: 'folder', path: '/x', enabledGlobally: true, manifest })]);
+    expect(['spanner.docs', 'spanner.setup', 'spanner.sync'].map((id) => commands.get(id) !== undefined)).toEqual([true, true, false]);
+    registerExtensionCommands([]);
+  });
+});
 
 describe('Rename agent', () => {
   const focusRoute = () => useRouter.setState({ route: { screen: 'focus', params: { agentId: 'a-1' } }, back: [], forward: [] });

@@ -13,7 +13,7 @@
     "@oide/extension-host": "workspace:*"
   },
   "oide": {
-    "engine": "^1.0.0",
+    "engine": "^1.1.0",
     "displayName": "spannercg",
     "publisher": "oide",
     "categories": ["agent-tools"],
@@ -39,8 +39,22 @@
       }
     },
     "contributes": {
-      "commands": [{ "id": "spannercg.setupProject", "title": "Set up spannercg" }],
-      "menus": [{ "command": "spannercg.setupProject", "context": "project" }],
+      "commands": [
+        { "id": "spannercg.setupProject", "title": "Set up spannercg" },
+        { "id": "spannercg.cancelIndex", "title": "Cancel spannercg job" },
+        { "id": "spannercg.syncProject", "title": "Sync spannercg now" },
+        { "id": "spannercg.rebuildProject", "title": "Rebuild spannercg index…" },
+        { "id": "spannercg.projectStatus", "title": "spannercg status" },
+        { "id": "spannercg.removeProject", "title": "Remove spannercg index…" }
+      ],
+      "menus": [
+        { "command": "spannercg.setupProject", "context": "project", "when": ["none", "failed"] },
+        { "command": "spannercg.cancelIndex", "context": "project", "when": ["busy"] },
+        { "command": "spannercg.syncProject", "context": "project", "when": ["ready"] },
+        { "command": "spannercg.rebuildProject", "context": "project", "when": ["ready"] },
+        { "command": "spannercg.projectStatus", "context": "project", "when": ["busy", "ready", "failed", "shared"] },
+        { "command": "spannercg.removeProject", "context": "project", "when": ["ready"], "danger": true }
+      ],
       "settings": {
         "spannercg.path": { "type": "string", "default": "spannercg", "description": "Path to the spannercg program; agents start its MCP server with it. Leave it empty to use the one on PATH or the copy oIDE installs" },
         "spannercg.autoSync": { "type": "boolean", "default": true, "description": "Keep the index of each project up to date: oIDE runs spannercg sync after files change in the project's main checkout, and once when it starts" }

@@ -40,9 +40,10 @@ export interface ScreenParams {
   marketplace: { extension?: string };
   /**
    * `anchor`: a block of the section to scroll to and focus (`settingsAnchorId`), with `projectId` for a
-   * project's own block (Settings › Projects, Permissions' project picker). Consumed on arrival.
+   * project's own block (Settings › Projects, Permissions' project picker). `extension`: the same for one extension's
+   * block of Settings › Extensions, by package name. Consumed on arrival.
    */
-  settings: { section?: string; anchor?: SettingsAnchor; projectId?: string };
+  settings: { section?: string; anchor?: SettingsAnchor; projectId?: string; extension?: string };
   /** Usage stats (status bar › Tokens today); `range` defaults to 7 days. */
   usage: { range?: UsageRange };
   /** A full-screen extension panel (`contributes.panels` with `location: "screen"`). */
@@ -61,6 +62,9 @@ const PER_PROJECT_ANCHORS: ReadonlySet<SettingsAnchor> = new Set(['project', 'ch
 export function settingsAnchorId(anchor: SettingsAnchor, projectId?: string): string {
   return projectId && PER_PROJECT_ANCHORS.has(anchor) ? `settings-${anchor}-${projectId}` : `settings-${anchor}`;
 }
+
+/** The DOM id of an extension's block in Settings › Extensions. */
+export const extensionSettingsId = (extension: string): string => `settings-ext-${extension}`;
 
 export type Route = { [K in ScreenId]: { screen: K; params: ScreenParams[K] } }[ScreenId];
 

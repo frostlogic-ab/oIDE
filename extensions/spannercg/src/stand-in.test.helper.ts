@@ -109,6 +109,9 @@ export function standInContext(storagePath: string, answer: (q: ConfirmOptions) 
   const statuses: StatusUpdate[] = [];
   const projects: ProjectInfo[] = [];
   const projectStatus = new Map<string, StatusUpdate>();
+  /** What the menu of each project goes by, and every change of it. */
+  const projectState = new Map<string, string>();
+  const stateChanges: string[] = [];
   const questions: ConfirmOptions[] = [];
   const opened: string[] = [];
   const commands = new Map<string, CommandHandler>();
@@ -122,11 +125,17 @@ export function standInContext(storagePath: string, answer: (q: ConfirmOptions) 
     settings: { get: async (key: string) => (settings.has(key) ? settings.get(key) : 'spannercg'), set: async (key: string, value: SettingValue) => void settings.set(key, value) },
     ui: { confirm: async (q: ConfirmOptions) => (questions.push(q), answer(q)), openExternal: async (url: string) => void opened.push(url) },
     projects: { list: async () => [...projects], onChange: () => ({ dispose: nothing }), onFilesChanged: (fn: (change: ProjectFilesChange) => void) => (fileListeners.add(fn), { dispose: () => void fileListeners.delete(fn) }) },
+    menus: {
+      setProjectState: async (projectId: string, state: string) => {
+        if ((projectState.get(projectId) ?? 'none') !== state) stateChanges.push(`${projectId} ${state}`);
+        projectState.set(projectId, state);
+      },
+    },
     status: {
       set: async (s: StatusUpdate) => void (s.projectId === undefined ? statuses.push(s) : projectStatus.set(s.projectId, s)),
       clear: async (projectId?: string) => void (projectId !== undefined && projectStatus.delete(projectId)),
     },
     log: { debug: nothing, info: nothing, warn: nothing, error: nothing },
   } as unknown as ExtensionContext;
-  return { ctx, settings, statuses, projects, projectStatus, questions, opened, commands, filesChanged: (change: ProjectFilesChange) => fileListeners.forEach((fn) => fn(change)), status: () => statuses.at(-1) };
+  return { ctx, settings, statuses, projects, projectStatus, projectState, stateChanges, questions, opened, commands, filesChanged: (change: ProjectFilesChange) => fileListeners.forEach((fn) => fn(change)), status: () => statuses.at(-1) };
 }

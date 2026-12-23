@@ -242,6 +242,11 @@ export function deployResultText(title: string, result: unknown): { text: string
   return { text: `${title}: done` };
 }
 
+/** A command's result can open the extension's part of Settings › Extensions instead of a toast: `{ openSettings: true }`. */
+export function opensSettings(result: unknown): boolean {
+  return !!result && typeof result === 'object' && (result as { openSettings?: unknown }).openSettings === true;
+}
+
 // ------------------------------------------------------------------------- panel bridge
 
 /** Messages whose `type` starts with `oide:` are between the app and a frame; they never reach host code. */

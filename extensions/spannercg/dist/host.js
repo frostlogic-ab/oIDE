@@ -1,11 +1,10 @@
 // Host code for the spannercg extension: installs the CLI after asking (install.js), runs a local Spanner Omni for the
-// person who wants one (omni.js), indexes the projects and keeps the indexes up to date (projects.js, sync.js), and "Set
-// up spannercg" on a project's right-click menu, which starts whichever of these is missing.
+// person who wants one (omni.js), indexes the projects and keeps the indexes up to date (projects.js, sync.js), and a project's
+// right-click menu: "Set up spannercg", which starts whichever of these is missing, and what menu.js offers after that.
 import { startInstaller } from './install.js';
+import { startMenu, WHERE } from './menu.js';
 import { startOmni } from './omni.js';
 import { SET_UP, startProjects } from './projects.js';
-
-const WHERE = 'Its status is in Settings › Extensions › spannercg and beside the project in the Projects sidebar.';
 
 /**
  * The `spannercg.setupProject` handler. Takes `{ projectId }` from the project menu and answers at once; what happens
@@ -18,14 +17,18 @@ export function setupProjectHandler(projects, startMissing) {
   return async (arg) => {
     const { projectId } = /** @type {{ projectId?: unknown }} */ (arg ?? {});
     if (typeof projectId !== 'string') throw new Error('Choose Set up spannercg on a project.');
-    const { project, look } = await projects.state(projectId);
+    const { project, look, local, reads } = await projects.state(projectId);
     if (look === 'untrusted') return { message: `Trust ${project.name} to index it. Nothing was started.` };
     if (look === 'queued') return { message: `${project.name} is already being indexed. ${WHERE}` };
     if (look === 'indexed') {
       // The index alone is not enough: without the CLI agents cannot use it.
-      return startMissing()
-        ? { message: `${project.name} is already indexed. Setting up what else spannercg needs. ${WHERE}` }
-        : { message: `${project.name} is already indexed; nothing was changed. New agents in this project get spannercg's tools.` };
+      if (startMissing()) return { message: `${project.name} is already indexed. Setting up what else spannercg needs. ${WHERE}` };
+      // spannercg.json names a graph, but the database does not give it: an index on this computer does not need it.
+      if (!local && !reads) {
+        void projects.request(projectId);
+        return { message: `Setting up spannercg in ${project.name}. ${WHERE}` };
+      }
+      return { message: `${project.name} is already indexed; nothing was changed. New agents in this project get spannercg's tools.` };
     }
     void projects.request(projectId);
     startMissing();
@@ -78,6 +81,7 @@ export function activate(ctx) {
     return true;
   };
   ctx.subscriptions.push(ctx.commands.register(SET_UP, setupProjectHandler(projects, startMissing)));
+  startMenu(ctx, projects);
 }
 
 export function deactivate() {}

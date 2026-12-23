@@ -1,6 +1,9 @@
-// spannercg CLI helpers: what marks a project as indexed, how a program is found and started, and its error text.
+// spannercg CLI helpers: what marks a project as indexed, how big its index is, what holds it open, how a program is found
+// and started, and its error text.
 import { statSync } from 'node:fs';
-import { readFile } from 'node:fs/promises';
+import { readdir, readFile } from 'node:fs/promises';
+import net from 'node:net';
+import os from 'node:os';
 import path from 'node:path';
 
 /**
@@ -23,6 +26,82 @@ export async function committedRepoId(projectPath) {
 /** Whether the project has a local index folder. @param {string} projectPath */
 export function hasLocalIndex(projectPath) {
   return statSync(path.join(projectPath, '.spannercg'), { throwIfNoEntry: false })?.isDirectory() === true;
+}
+
+/**
+ * How many files and symbols the project's local index holds, counted as spannercg does. Read from its SQLite file: no command
+ * of 0.1.19 prints them for one project.
+ * @param {string} projectPath
+ * @returns {Promise<{ files: number, symbols: number } | undefined>} undefined: it cannot be read
+ */
+export async function indexSize(projectPath) {
+  const file = path.join(projectPath, '.spannercg', 'spannercg.db');
+  if (!statSync(file, { throwIfNoEntry: false })?.isFile()) return undefined;
+  try {
+    const { DatabaseSync } = await import('node:sqlite');
+    const db = new DatabaseSync(file, { readOnly: true });
+    try {
+      const count = (/** @type {string} */ table) => Number(db.prepare(`SELECT count(*) AS n FROM ${table}`).get()?.['n']);
+      return { files: count('files'), symbols: count('nodes') };
+    } finally {
+      db.close();
+    }
+  } catch {
+    // Being written, or another version's.
+    return undefined;
+  }
+}
+
+/** The process id that a spannercg background process gives itself when something connects to it. @param {string} socketPath @returns {Promise<number | undefined>} */
+function daemonAt(socketPath) {
+  return new Promise((resolve) => {
+    const socket = net.connect(socketPath);
+    let said = '';
+    /** @param {number} [pid] */
+    const end = (pid) => {
+      socket.destroy();
+      resolve(pid);
+    };
+    socket.setTimeout(3000, () => end());
+    socket.on('error', () => end()).on('close', () => end());
+    socket.setEncoding('utf8').on('data', (/** @type {string} */ chunk) => {
+      said += chunk;
+      if (!said.includes('\n') && said.length < 4096) return;
+      try {
+        const hello = JSON.parse(said.split('\n')[0] ?? '');
+        end(typeof hello.spannercg === 'string' ? hello.pid : undefined);
+      } catch {
+        end();
+      }
+    });
+  });
+}
+
+/**
+ * End spannercg's background process for this project, if there is one. It keeps the index open: Windows then refuses to rebuild or
+ * delete it, and elsewhere agents would go on with the old one (ADR 0065, section 5). Agents' servers answer by themselves after that.
+ * @param {string} projectPath
+ * @param {Record<string, string | undefined>} [env]
+ */
+export async function stopDaemon(projectPath, env = process.env) {
+  const same = (/** @type {string} */ p) => (process.platform === 'win32' ? path.resolve(p).toLowerCase() : path.resolve(p));
+  const notes = path.join(env[process.platform === 'win32' ? 'USERPROFILE' : 'HOME'] || os.homedir(), '.spannercg', 'daemons');
+  for (const name of await readdir(notes).catch(() => [])) {
+    try {
+      const { root, pid, socketPath } = JSON.parse(await readFile(path.join(notes, name), 'utf8'));
+      if (typeof root !== 'string' || typeof socketPath !== 'string' || same(root) !== same(projectPath)) continue;
+      // The note can be old, and its process id another program's by now.
+      if (!Number.isInteger(pid) || (await daemonAt(socketPath)) !== pid) continue;
+      process.kill(pid);
+      // Until the system says that it is gone.
+      for (let left = 50; left; left--) {
+        await new Promise((r) => setTimeout(r, 100));
+        process.kill(pid, 0);
+      }
+    } catch {
+      // Gone, or not a note.
+    }
+  }
 }
 
 /**
@@ -80,7 +159,7 @@ export function findOnPath(bin, env = process.env, platform = process.platform) 
  * The program and arguments to start. A Windows `.cmd`/`.bat` shim (what `npm i -g` installs) only runs
  * through cmd.exe; it gets the fixed arguments and the quoted shim path, never shell syntax from anywhere else.
  * @param {string} bin the resolved program
- * @param {readonly string[]} args fixed arguments, without spaces or characters cmd.exe reads
+ * @param {readonly string[]} args without spaces or characters cmd.exe reads: with one, a shim is not started
  * @param {NodeJS.Platform} [platform]
  * @param {Record<string, string | undefined>} [env]
  * @returns {{ file: string, args: string[], verbatim: boolean }}
@@ -88,6 +167,8 @@ export function findOnPath(bin, env = process.env, platform = process.platform) 
 export function programCommand(bin, args, platform = process.platform, env = process.env) {
   if (platform === 'win32' && /\.(cmd|bat)$/i.test(bin)) {
     if (/["%^&|<>\r\n]/.test(bin)) throw new Error(`The program's path has characters cmd.exe cannot run safely: ${bin}`);
+    const unsafe = args.find((a) => !/^[\w./:@=,{}+-]+$/.test(a));
+    if (unsafe !== undefined) throw new Error(`cmd.exe cannot pass this argument safely: ${JSON.stringify(unsafe)}`);
     return { file: env['ComSpec'] || 'cmd.exe', args: ['/d', '/s', '/c', `""${bin}" ${args.join(' ')}"`], verbatim: true };
   }
   return { file: bin, args: [...args], verbatim: false };

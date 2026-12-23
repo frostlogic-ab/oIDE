@@ -34,11 +34,20 @@ describe('spannercg extension', () => {
     expect(l.manifest.oide.capabilities.network).toContain('spanner.googleapis.com');
   });
 
-  it('puts "Set up spannercg" on the project right-click menu, activated by that command', () => {
+  it("puts on the project right-click menu what fits the project's state", () => {
     const l = loadManifest(root);
-    expect(l.manifest.oide.contributes.commands).toEqual([{ id: 'spannercg.setupProject', title: 'Set up spannercg' }]);
-    expect(l.manifest.oide.contributes.menus).toEqual([{ command: 'spannercg.setupProject', context: 'project' }]);
-    expect(l.activation).toEqual(['onStartup', 'onCommand:spannercg.setupProject']);
+    const { commands, menus } = l.manifest.oide.contributes;
+    const items = (state: string) =>
+      menus.filter((m) => m.context === 'project' && (!m.when || m.when.includes(state))).map((m) => commands.find((c) => c.id === m.command)?.title);
+    expect(items('none')).toEqual(['Set up spannercg']);
+    expect(items('busy')).toEqual(['Cancel spannercg job', 'spannercg status']);
+    expect(items('ready')).toEqual(['Sync spannercg now', 'Rebuild spannercg index…', 'spannercg status', 'Remove spannercg index…']);
+    expect(items('failed')).toEqual(['Set up spannercg', 'spannercg status']);
+    expect(items('shared')).toEqual(['spannercg status']);
+    // No other state, and red only where something is deleted.
+    expect(new Set(menus.flatMap((m) => m.when))).toEqual(new Set(['none', 'busy', 'ready', 'failed', 'shared']));
+    expect(menus.filter((m) => m.danger).map((m) => m.command)).toEqual(['spannercg.removeProject']);
+    expect(l.activation).toEqual(['onStartup', ...commands.map((c) => `onCommand:${c.id}`)]);
   });
 
   // `--no-watch`: oIDE's own sync is the one thing that keeps the index up to date (ADR 0065, third amendment).

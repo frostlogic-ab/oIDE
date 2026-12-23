@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { Project, SyncState } from '@oide/protocol';
 import { Button, Dialog, TextField, type ContextMenuEntry } from '@oide/ui';
-import { deployResultText, type ProjectMenuCommandRef } from '../../../extensions/model';
+import { deployResultText, opensSettings, type ProjectMenuCommandRef } from '../../../extensions/model';
 import { ipcErrorMessage, oide } from '../../../lib/bridge';
 import { useAgents } from '../../../stores/agents';
 import { useProjects } from '../../../stores/projects';
@@ -142,10 +142,11 @@ export function projectMenuItems(
   ];
 }
 
-/** Run an extension's project-menu command in its host code; main supplies the project's path. Toasts the result. */
+/** Run an extension's project-menu command in its host code; main supplies the project's path. Toasts the result, or opens the extension's settings. */
 async function runProjectCommand(project: Project, c: ProjectMenuCommandRef): Promise<void> {
   try {
     const result = await oide.invoke('extensions.runProjectCommand', { commandId: c.commandId, projectId: project.id });
+    if (opensSettings(result)) return navigate('settings', { section: 'ext', extension: c.extension });
     const { text, url } = deployResultText(c.title, result);
     toast(
       text,
