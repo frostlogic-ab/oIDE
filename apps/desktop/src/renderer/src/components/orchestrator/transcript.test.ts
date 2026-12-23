@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { ORCHESTRATOR_HELLO, ORCHESTRATOR_RESTART_NOTE, orchestratorChangesBlock, orchestratorHandover, orchestratorKeptBlock, type AgentEvent } from '@oide/protocol';
+import { cutAnswer, idsIn, ORCHESTRATOR_RESULT_MAX } from '../../../../../../../packages/mcp-server/src/result-limit';
 import { newTranscript, readInto, transcriptLines } from './transcript';
 
 let seq = 0;
@@ -172,6 +173,21 @@ describe('orchestrator transcript', () => {
       ['Changed', 'Settings', undefined, undefined, 'failed'],
       ['Merged', "an agent's work", undefined, { to: 'agent', agentId: 'ag1' }, 'done'],
     ]);
+  });
+
+  it('a cut artifacts.boardApply answer still names the moved card, also on a board too large for every id', () => {
+    for (const cards of [60, 900]) {
+      const board = {
+        meta: { id: 'b1', title: 'Backlog' },
+        board: { cards: Array.from({ length: cards }, (_, i) => ({ id: `c_${i}`, title: i === cards - 1 ? 'Fix header' : `Card number ${i}`, body: 'x'.repeat(900) })) },
+        results: [{}],
+      };
+      const input = { command: 'artifacts.boardApply', input: { id: 'b1', ops: [{ op: 'move_card', cardId: `c_${cards - 1}`, column: 'Approved' }] } };
+      const cut = cutAnswer(JSON.stringify(board), 'res_1', ORCHESTRATOR_RESULT_MAX, idsIn(input));
+      expect(cut.length).toBeLessThanOrEqual(ORCHESTRATOR_RESULT_MAX);
+      const lines = transcriptLines([...call('m', 'mcp__oide__oide_invoke', input, cut), ...call('r', 'mcp__oide__result_read', { id: 'res_1', path: 'board.cards[3]' }, { id: 'res_1', value: {} })]);
+      expect(lines.map((l) => l.kind === 'action' && [l.verb, l.name, l.rest, l.state])).toEqual([['Moved', 'Fix header', 'to Approved', 'done']]);
+    }
   });
 
   it('short answers still name the cards and agents', () => {

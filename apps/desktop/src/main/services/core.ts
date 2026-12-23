@@ -1760,6 +1760,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     realtimeKeys: () => ({ 'openai-realtime': secrets.has(secretKeys.realtimeVoice('openai-realtime')), 'gemini-live': secrets.has(secretKeys.realtimeVoice('gemini-live')) }),
     drive,
     voice: voiceOut.service,
+    clearResults: () => mcp.clearResults(),
   });
   orchestratorLate.current = orchestrator;
   // Bypass all permissions takes effect at once, also on what already waits and on its running session.

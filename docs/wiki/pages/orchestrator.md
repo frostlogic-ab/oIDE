@@ -104,7 +104,7 @@ rule is there):
 **Subagents where the CLI has them.** On Claude Code its launch carries one `--agents` definition
 (`orchestratorAgents()` in `packages/agent-core/src/args.ts`): `oide-lookup`, read-only (`ORCHESTRATOR_LOOKUP_TOOLS`:
 Read, Grep, Glob and oIDE's read tools board_read, artifacts_list, artifacts_read, agents_list, agent_read,
-project_status, oide_guide) on `haiku`; the contract tells it to start it with `run_in_background: true` and end its
+project_status, oide_guide, result_read) on `haiku`; the contract tells it to start it with `run_in_background: true` and end its
 turn; on a Claude Code CLI without `--agents` the contract names no subagent (`orchestratorPrompt(settings, subagents)`
 takes what the launch really gave). On Antigravity the contract names `invoke_subagent` (already background). Codex has no subagents: its contract
 says so, and lookups go to oIDE agents. (`orchestratorPrompt` picks the lines from Settings › Orchestrator › CLI.)
@@ -506,8 +506,9 @@ Tests: `packages/mcp-server/src/ui-open.test.ts` (listed and accepted for the or
 oIDE tools: `ui_open`, `set_presentation`, `agent_read`, `agent_send`, `artifact_agent_start`, `work_follow` and `artifacts_create`.
 They do nothing it cannot already do through `oide_invoke` without a countdown (`work_follow` only changes what oIDE tells
 it), so a prompt would add no protection.
-`thread_search` and `thread_read` ([below](#looking-up-the-thread)) are on the list too: they only read its own thread. So is
-`wish_keep` ([below](#standing-wishes)): it only writes its own list, in the person's turn.
+`thread_search` and `thread_read` ([below](#looking-up-the-thread)) are on the list too: they only read its own thread.
+So is `result_read` ([Long answers](#long-answers-result_read)): it reads a part of an answer it already got.
+And `wish_keep` ([below](#standing-wishes)): it only writes its own list, in the person's turn.
 
 - One list, `ORCHESTRATOR_EVERYDAY_TOOLS` (`packages/agent-core/src/args.ts`), for `kind: 'orchestrator'` only: in
   `--allowedTools` on Claude Code, in `autoAllow` on Antigravity and Codex. An ordinary agent's launch gains none.
@@ -877,7 +878,7 @@ command without one).
   input) runs only after the countdown; cancelled answers `{ code: 'cancelled' }`, no window or voice session
   `{ code: 'denied-no-ui' }`, and nothing ran. Main's own native confirmations (custom models, auto-merge, a CLI path,
   extensions turned on) still show after the countdown: the person clicks those as always. The tool answers the
-  command's output as JSON (cut at 100 000 characters, saying so) or `{ ok: false, error: { code, message } }` as an
+  command's output as JSON (a long one is cut: [Long answers](#long-answers-result_read)) or `{ ok: false, error: { code, message } }` as an
   error. Pre-allowed in every CLI (`OIDE_SELF_ASKING_TOOLS`): it asks the person itself through the countdown.
 - **Short answers** (`ORCHESTRATOR_SHORT_ANSWERS`, `packages/protocol/src/orchestrator-short-answers.ts`): the commands
   with the largest, least used outputs answer the orchestrator in short, after drive mode's highlight has read the whole
@@ -938,6 +939,14 @@ no approval and no pause of notifications in a turn the person did not start, By
 left-out and non-orchestrator refusals), `apps/desktop/src/main/ipc/confirm-coverage.test.ts` (confirmation coverage),
 `packages/protocol/src/orchestrator-short-answers.test.ts` (each short answer's fields, and at most a fifth of 80 cards,
 40 agents or 30 extensions), `packages/mcp-server/src/orchestrator-commands.test.ts` and `transcript.test.ts`.
+
+## Long answers (`result_read`)
+
+What a tool answers stays in the conversation, so no oIDE tool answers the orchestrator more than 12 000 characters. A
+longer answer is cut in its own shape, ids, titles and outcomes last, with a `resultId`; `result_read { id, path }` reads
+the part it needs, and the contract tells it never to fetch the whole thing again. The whole answers live in main's memory
+only (the newest 20, at most 5 MB) and are forgotten when it stops: `OrchestratorService` calls `clearResults` in `stop`, when
+its agent stops any other way, when it goes on in a new CLI session, and when it is archived or removed. How the cut works: [the MCP server](mcp-server.md#large-answers-to-the-orchestrator).
 
 ## The feature map and project status
 
@@ -1238,7 +1247,7 @@ Running counts (`onWall` in `stores/agents.ts`). It is reached only here and in 
   lines by `packages/protocol/src/orchestrator-transcript.ts`, shared with [the thread tools](#looking-up-the-thread)): the person's lines (voice or typed; oIDE's hello and restart note are left
   out), its replies (not the quiet reply `NOTHING_TO_SAY`), and each oIDE action as a short line ("Created design *Landing page*", "Moved *Fix header* to
   Approved", "Opened *the Wall*", "Started agent *Fix it*", "Wrote to *Design chat*"). Reads (`board_read`,
-  `oide_commands`, `artifacts.list`, `agent_read`, …) and the CLI's own tools make no line. Names come from ids and
+  `oide_commands`, `artifacts.list`, `agent_read`, `result_read`, …) and the CLI's own tools make no line. Names come from ids and
   titles seen earlier in the same transcript. A line links to what it touched and routes as `ui_open` does
   (`openUiRequest`); a refused or failed call says "Could not:" and has no link. A call whose permission prompt expired
   unanswered shows "The permission request expired before it was answered: Open Landing page" in place of its line, so it
