@@ -83,6 +83,17 @@ describe('VoicePill', () => {
     act(() => useVoiceIn.setState({ state: 'idle', waiting: true }));
     expect(screen.getByRole('status').textContent).toContain('Heard you.');
   });
+
+  it('the download offer keeps its icon at full size beside the long text', () => {
+    useVoiceIn.setState({ ...IDLE, model: { ...MODEL, installed: false }, needsModel: true });
+    render(<Pill />);
+    const offer = screen.getByRole('dialog', { name: 'Download the speech model' });
+    const icon = offer.querySelector('svg')!;
+    expect(icon.getAttribute('width')).toBe('14');
+    expect(icon.classList.contains('shrink-0')).toBe(true);
+    expect(offer.textContent).toContain('Voice needs the on-device speech model Whisper base');
+    expect(screen.getAllByRole('button').map((b) => b.textContent)).toEqual(['Not now', 'Download']);
+  });
 });
 
 const NOTICE = "USB microphone isn't connected. Listening with Headset instead.";

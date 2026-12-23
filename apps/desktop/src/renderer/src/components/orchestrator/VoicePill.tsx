@@ -19,7 +19,7 @@ import { useVoiceSetup } from '../../lib/voice/voiceSetup';
 
 function MicIcon({ className = '' }: { className?: string }) {
   return (
-    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" className={className}>
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" className={`shrink-0 ${className}`}>
       <rect x="9" y="3" width="6" height="11" rx="3" />
       <path d="M5 11a7 7 0 0 0 14 0" />
       <path d="M12 18v3" />
@@ -101,7 +101,7 @@ export function VoicePill({ view, shortcut, onDownload, onCancelDownload, onDism
   if (view.error) {
     return (
       <div role="alert" className={`${SHELL} border-bad-line`}>
-        <MicIcon className="shrink-0 text-bad" />
+        <MicIcon className="text-bad" />
         <span className="min-w-0">{view.error}</span>
         <Button variant="secondary" onClick={onDismissError}>
           Dismiss
@@ -112,7 +112,7 @@ export function VoicePill({ view, shortcut, onDownload, onCancelDownload, onDism
   if (view.opening) {
     return (
       <div role="status" aria-live="polite" aria-label="Voice" className={`${SHELL} border-line-2`}>
-        <MicIcon className="shrink-0 text-ink-3" />
+        <MicIcon className="text-ink-3" />
         <span className="min-w-0 truncate text-ink-3">Opening the microphone…</span>
         <span className="shrink-0 text-[11.5px] text-ink-4">Esc cancels · {shortcut}</span>
       </div>
