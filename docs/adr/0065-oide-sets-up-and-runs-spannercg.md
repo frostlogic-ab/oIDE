@@ -201,3 +201,12 @@ gets its environment from the manifest, which cannot hold a port that is chosen 
   The memory limit is 8 GB, as recorded.
 - "A project needs it" is read as: the extension is on somewhere. oIDE refuses a Docker that is set to another computer.
 - Removing it also deletes `config.json` while that still holds oIDE's connection.
+
+## Second amendment (2026-12-23): projects are indexed without a question
+- oIDE runs `index` by itself in every trusted project where the extension is on and that has no index. It publishes by itself only
+  to a Spanner Omni on this computer: its own, or one the person connected at a loopback address. An SSH tunnel looks the
+  same, and oIDE cannot tell. Into any other database nothing goes by itself.
+- **Set up spannercg** also offers Spanner Omni when no database is connected, with the licence question of section 2. After a no the
+  project gets a local index.
+- The repo id is at most 27 characters, because upstream cuts the database name after 30 (`defaultSpannerDatabaseId`, 0.1.19).
+- `drop-repo` runs only for an id that oIDE chose, when `index` refuses because an earlier run had published more than oIDE saw.

@@ -30,6 +30,55 @@ async function running(pc: Computer, opts?: Parameters<Computer['start']>[1]) {
   return c;
 }
 
+describe.concurrent('local Spanner Omni: what projects are indexed into', () => {
+  const last = async (pc: Computer, answer = true) => {
+    const seen: unknown[] = [];
+    const c = await pc.start(() => answer, { onDatabase: (d) => seen.push(d) });
+    return { ...c, seen };
+  };
+
+  it('none, then a local one, and nothing while it is down', { timeout: TIMEOUT }, on({}, async (pc) => {
+    const c = await last(pc);
+    expect(c.seen).toEqual([undefined, 'none']);
+    await c.omni.use();
+    expect(c.seen.slice(2)).toEqual([undefined, 'local']);
+    pc.docker('stop', NAME);
+    await vi.waitFor(() => expect(c.status()?.text).toBe('Local Spanner Omni was stopped'), { timeout: 10_000 });
+    await vi.waitFor(() => expect(c.seen.at(-1)).toBeUndefined());
+  }));
+
+  it('none when it never worked, so that projects do not wait for it', { timeout: TIMEOUT }, on({ up: false }, async (pc) => {
+    const c = await last(pc);
+    await c.omni.use();
+    expect(c.status()?.text).toBe('Docker is not running');
+    expect(c.seen.at(-1)).toBe('none');
+  }));
+
+  it('still the local one when the person does not remove it after all', { timeout: TIMEOUT }, on({}, async (pc) => {
+    let yes = true;
+    const seen: unknown[] = [];
+    const c = await pc.start(() => yes, { onDatabase: (d) => seen.push(d) });
+    await c.omni.use();
+    yes = false;
+    await c.omni.remove();
+    expect(seen.at(-1)).toBe('local');
+  }));
+
+  it.each([
+    ["the person's own on this computer", { backend: 'omni', endpoint: 'localhost:15000' }, ['localhost:15000'], 'local'],
+    ["the person's own on this computer, not running", { backend: 'omni', endpoint: 'localhost:15000' }, [], undefined],
+    ['one on another computer', { backend: 'omni', endpoint: 'db.example.com:15000' }, ['db.example.com:15000'], 'shared'],
+    ['Cloud Spanner', { instance: 'team' }, ['team'], 'shared'],
+    ['Cloud Spanner, not reachable', { instance: 'team' }, [], 'shared'],
+  ])('%s', { timeout: TIMEOUT }, async (_, config, reachable, expected) => {
+    await on({ reachable }, async (pc) => {
+      pc.connect(config as Record<string, string>);
+      const c = await last(pc);
+      expect(c.seen.at(-1)).toBe(expected);
+    })();
+  });
+});
+
 describe.concurrent('local Spanner Omni: setup', () => {
   it('offers it, and after a yes goes from nothing to a running database that spannercg uses', { timeout: TIMEOUT }, on({}, async (pc) => {
     const c = await pc.start();

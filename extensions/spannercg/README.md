@@ -7,7 +7,7 @@ you cloned and repos you never did.
 
 The extension does not bundle spannercg. It uses the `spannercg` program you installed or, when there is
 none, asks once and installs a private copy (below). It starts that program as an MCP server for every agent in a project where the extension is on, and adds
-**Set up spannercg** to that project's right-click menu (below). It ships turned off
+**Set up spannercg** to that project's right-click menu (below). It indexes those projects by itself (below). It ships turned off
 (`oide.defaultEnabled: false`); turn it on in Marketplace, globally or for one project.
 
 What oIDE decided about installing and running it, and why, is in
@@ -84,7 +84,7 @@ Without a terminal, `spannercg connect` with no arguments does nothing and still
 
 When the CLI is there and this computer has no connection, the status in Settings › Extensions offers **Use local Spanner
 Omni**. It needs [Docker](https://docs.docker.com/get-started/get-docker/), which oIDE does not install. **A connection you
-made yourself is used as it is**; oIDE then starts no Docker and changes nothing, also when the database cannot be reached.
+made yourself is used as it is**; oIDE then starts no Docker and does not change the connection, also when the database cannot be reached.
 
 oIDE first asks. The question names the licence and its address, says that Spanner Omni may not be used in production or
 for commercial purposes, and gives the download (about 463 MB), disk (about 1.2 GB plus indexes) and memory (up to 8 GB).
@@ -137,24 +137,47 @@ own Docker: `e2e/spannercg-omni-real.spec.ts`.
   - **Windows:** `index` and `uninit` fail while an agent's server is open, and for up to five minutes after, because a
     background process keeps the index open.
 
+## Projects are indexed by themselves
+
+Once the CLI is there and the question of a database is settled (none, or one that runs), oIDE indexes every trusted project
+where the extension is on and that has no index: one project at a time, also a project that is added, trusted or turned on
+later. Host code: `dist/projects.js`. It runs in the project's main checkout, never in an agent's worktree.
+
+| spannercg's connection | What oIDE does by itself |
+| --- | --- |
+| None | `spannercg index`: a local index in `.spannercg/`. Nothing leaves the project. |
+| Spanner Omni on this computer, oIDE's or your own (`localhost`) | The same, and it publishes the project there as `<name>-<10 characters>`, through `SPANNERCG_REGISTRY_REPO_ID`. An index that oIDE made before there was a database is published too, with `index --no-local-state`. |
+| Cloud Spanner, or Spanner Omni on another computer | Nothing. The project's status offers **Index on this computer**, which publishes nothing. |
+
+- **An index that is already there is left alone:** a `.spannercg/` folder, or a `spannercg.json` with a `repoId`. If the connected
+  database does not have the `repoId`, the status says so and offers **Index again**. For a `.spannercg/` that oIDE did not make
+  there is no way to tell which database it was published to, so oIDE says only that it did not make it.
+- **Untrusted project:** "Trust this project to index it". Nothing runs in it.
+- **Status** of each project, in Settings › Extensions and as an icon in the Projects sidebar: waiting, indexing (**Cancel**),
+  indexed with the time, or failed with spannercg's own words (**Retry**). oIDE does not retry by itself, except when the setup
+  is ready anew, for example after a restart.
+- **Cancel** ends spannercg and everything it started, and deletes the unfinished `.spannercg/` that this run made. The
+  project is not indexed by itself after that; choose **Index now**.
+- **Cut short** (oIDE quit, the extension turned off, the project removed): the job ends, and is done again next time.
+  `projects.json` in the extension's data folder keeps which indexes were finished.
+- **After a publish that was cut short** spannercg refuses for up to 90 seconds; oIDE waits. If the project had arrived in the
+  database after all, oIDE first drops that entry, only under an id it chose itself, never one from `spannercg.json`.
+- **Files:** `.spannercg/` is added to `.git/info/exclude`, so git does not show it. If spannercg leaves a new
+  `spannercg.json`, the status says so; oIDE never commits it.
+- **Windows:** `index` cannot rebuild `.spannercg/` while an agent's server has it open. The status then shows that error; end
+  the agents of the project, wait five minutes, and choose Retry.
+
 ## Set up spannercg (project right-click menu)
 
-Where the extension is on (globally, or for that one project), right-click a project in the
-Projects sidebar › **Set up spannercg** to prepare it without a terminal. The command
-(`spannercg.setupProject`, host code in `dist/host.js` and `dist/spannercg.js`) runs
-`spannercg index` in the project's main checkout:
+Where the extension is on, right-click a project in the Projects sidebar › **Set up spannercg** (`spannercg.setupProject`,
+`dist/host.js`). It starts whatever is missing and answers at once; the rest shows as the project's status:
 
-- It uses the program in `spannercg.path` (default `spannercg` from PATH; oIDE's own copy after an install) with the fixed argument
-  `index`, through `execFile`: no shell, and nothing from the project in the arguments. On Windows an
-  npm `spannercg.cmd` shim runs through `cmd.exe /d /s /c` with only its quoted path and `index`.
-- spannercg not installed: it says so and points to **Install** in Settings › Extensions.
-- Already set up (a `.spannercg/` folder, or a committed `spannercg.json` with a `repoId`): it says
-  so and changes nothing. `spannercg.json` holding only `census` exclude patterns does not count.
-- Done: it names what was written (`.spannercg/`, and `spannercg.json` if spannercg changed it),
-  notes a local-only index when the machine is not connected (`spannercg connect`), and reminds you
-  that new agents in the project get the tools. A failure shows spannercg's own error text.
-- Indexing a large project takes longer than oIDE waits for a command (15 s): after 10 s the menu
-  answers "Setting up spannercg…", the run carries on, and its outcome goes to the extension log.
+1. No CLI: the install, which asks first.
+2. No database: **Use local Spanner Omni**, which asks about the licence first. After Cancel, or without Docker, the project still
+   gets its local index.
+3. No index: the project joins the queue above.
+
+An indexed project is left as it is, and in an untrusted one nothing starts.
 
 ## What agents get
 
@@ -184,7 +207,7 @@ from an allow-list, so `GOOGLE_APPLICATION_CREDENTIALS` is not passed to the ser
 
 Tools, as Claude Code names them `mcp__spannercg__<tool>`. Upstream marks **every** tool read-only
 (`readOnlyHint: true`, `destructiveHint: false`): they only query the published graph, and indexing is
-always a CLI command a person runs. So every tool is labelled `read` here and none asks first; the
+a CLI command that oIDE or a person runs, never an agent. So every tool is labelled `read` here and none asks first; the
 server has no tool that writes or runs DDL or DML.
 
 | Tool | Risk | What it does |
@@ -213,7 +236,7 @@ question>"`, `spannercg query <name>`, `spannercg node`, `spannercg callers`, `s
 ## Settings and capabilities
 
 - `spannercg.path` (default `spannercg`, found on PATH; the install sets it to oIDE's own copy): path to the spannercg program. oIDE
-  commands that run the CLI (Set up spannercg) use it, and agents start the MCP server with it (the
+  runs the CLI from it, and agents start the MCP server with it (the
   manifest's `"command": "${setting:spannercg.path}"`), so set it in Settings › Extensions when the
   CLI is not on PATH (a program name or an absolute path; oIDE asks you to confirm a new program);
   new agents pick up the change.
