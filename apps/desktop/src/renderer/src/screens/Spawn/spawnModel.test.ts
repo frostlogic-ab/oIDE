@@ -180,6 +180,23 @@ describe('defaultExtensions', () => {
     expect(defaultExtensions(list, on, { a: false, b: true, gone: true })).toEqual({ a: false, b: true });
     expect(defaultExtensions(list, on, { b: true })).toEqual({ a: true, b: true });
   });
+
+  it('every offered one unticked is an exact, empty list', () => {
+    const res = buildSpec(form({ extensions: { a: false, b: false } }), { allowBypass: false });
+    expect(res.ok && res.spec).toMatchObject({ extensions: [], extensionsOnly: true });
+  });
+
+  it('none offered, or the list not known, leaves the project to decide', () => {
+    const res = buildSpec(form({ extensions: {} }), { allowBypass: false });
+    expect(res.ok && res.spec.extensions).toEqual([]);
+    expect(res.ok && res.spec).not.toHaveProperty('extensionsOnly');
+  });
+
+  it('one ticked is that id alone', () => {
+    const res = buildSpec(form({ extensions: { a: true, b: false } }), { allowBypass: false });
+    expect(res.ok && res.spec.extensions).toEqual(['a']);
+    expect(res.ok && res.spec).not.toHaveProperty('extensionsOnly');
+  });
 });
 
 describe('accounts', () => {
