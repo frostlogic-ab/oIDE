@@ -292,6 +292,13 @@ function describeAction(tool: string, input: unknown, result: unknown, titles: M
       const agentId = str(i?.agentId);
       return { kind: 'action', verb: 'Wrote to', name: (agentId && titles.get(agentId)) ?? 'an agent', ...(agentId ? { open: { to: 'agent', agentId } } : {}) };
     }
+    case 'work_follow': {
+      const agentId = str(i?.agentId);
+      const boardId = str(i?.boardId);
+      const id = agentId ?? boardId;
+      const open: UiOpenRequest | undefined = agentId ? { to: 'agent', agentId } : boardId ? { to: 'artifact', artifactId: boardId } : undefined;
+      return { kind: 'action', verb: i?.on === false ? 'Stopped following' : 'Followed', name: (id && titles.get(id)) ?? (agentId ? 'an agent' : 'a board'), ...(open ? { open } : {}) };
+    }
     default: {
       const agentId = str(obj(result)?.agentId) ?? str(i?.agentId);
       return { kind: 'action', verb: 'Used', name: tool.replace(/_/g, ' '), ...(agentId ? { open: { to: 'agent', agentId } } : {}) };
@@ -299,7 +306,7 @@ function describeAction(tool: string, input: unknown, result: unknown, titles: M
   }
 }
 
-const ASKED_VERBS: Record<string, string> = { Made: 'Make', Ran: 'Run', Wrote: 'Write', Moved: 'Move', Merged: 'Merge', Used: 'Use', Changed: 'Change', Created: 'Create', Approved: 'Approve', Deleted: 'Delete', Noted: 'Note', Forgot: 'Forget' };
+const ASKED_VERBS: Record<string, string> = { Made: 'Make', Ran: 'Run', Wrote: 'Write', Moved: 'Move', Merged: 'Merge', Used: 'Use', Changed: 'Change', Created: 'Create', Approved: 'Approve', Deleted: 'Delete', Stopped: 'Stop', Noted: 'Note', Forgot: 'Forget' };
 
 /** An action line's verb for a step that was asked but not done: "Opened" → "Open", "Created design" → "Create design". */
 function askedVerb(verb: string): string {

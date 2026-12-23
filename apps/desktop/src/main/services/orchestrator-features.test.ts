@@ -30,7 +30,7 @@ beforeAll(async () => {
     artifacts: { readBoard: never, updateBoard: never } as unknown as ArtifactsBackend,
     agents: { canStart: () => true } as unknown as AgentsBackend,
     orchestrator: { isOrchestrator: orch, uiOpen: () => ({ ok: true }), listPrompts: () => [], answerPrompt: never, approveCards: never, say: never },
-    orchestratorAgents: { isOrchestrator: orch, startArtifactAgent: never, send: never, read: never },
+    orchestratorAgents: { isOrchestrator: orch, startArtifactAgent: never, send: never, read: never, follow: never },
     orchestratorCommands: { isOrchestrator: orch, list: () => ({ areas: [], note: '' }), invoke: never },
     orchestratorGuide: { isOrchestrator: orch, guide: () => ({}), projectStatus: never },
     orchestratorPlans: { isOrchestrator: orch, update: never, listForOrchestrator: never },
@@ -71,7 +71,13 @@ describe('the feature map is current', () => {
   });
 
   it('the orchestrator has the tools the files may name', () => {
-    for (const t of ['oide_guide', 'project_status', 'oide_commands', 'oide_invoke', 'ui_open', 'artifact_agent_start', 'agent_send', 'agent_read', 'board_read', 'board_update', 'cards_approve', 'agents_start']) expect(orchestratorTools, t).toContain(t);
+    for (const t of ['oide_guide', 'project_status', 'oide_commands', 'oide_invoke', 'ui_open', 'artifact_agent_start', 'agent_send', 'agent_read', 'work_follow', 'board_read', 'board_update', 'cards_approve', 'agents_start']) expect(orchestratorTools, t).toContain(t);
+  });
+
+  it("the orchestrator's own file names work_follow", () => {
+    const { meta, body } = parseFeatureFile(sources.features['orchestrator.md']!);
+    expect(meta.tools).toContain('work_follow');
+    expect(body).toContain('`work_follow`');
   });
 
   it('approves cards with cards_approve, never with artifacts.boardApprove (it needs a hash the orchestrator does not have)', () => {

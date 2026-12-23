@@ -35,7 +35,7 @@ const MIN_CUT = 80;
 /** Room kept for the line that counts what is not listed. */
 const MORE = 60;
 
-/** One agent the orchestrator handed work to. */
+/** One agent the orchestrator handed work to, or follows. */
 export interface HandoverWork {
   agentId: string;
   /** The artifact it works on, if it is an artifact's agent. */
@@ -61,7 +61,7 @@ const INTRO = [
   `Read live state before you act or say how things stand. Find anything older with \`${ORCHESTRATOR_THREAD_TOOLS.search}\`.`,
 ].join(' ');
 const THREAD_HEAD = 'The last lines of the thread, oldest first (local time, each on one line):';
-const WORK_HEAD = 'Work you handed off that has not ended (as it was when this was written, `agent_read` says how it is now):';
+const WORK_HEAD = 'Work you handed off or follow that has not ended (as it was when this was written, `agent_read` says how it is now):';
 const WISHES_HEAD = `Standing wishes: what the person asked to hold from now on. These still hold, follow them (\`${WISH_KEEP_TOOL}\` changes them):`;
 
 export function orchestratorHandover(input: OrchestratorHandoverInput): string {

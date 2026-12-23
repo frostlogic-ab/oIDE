@@ -51,8 +51,8 @@ export const ORCHESTRATOR_EVENTS = {
   orchestrator_agent_tool: def({
     from: 'main',
     question:
-      'Does the orchestrator start artifact agents, write to agents as the person and read them back, to which kind of agent, and how often is it refused (the conversation cap, an unknown or ended agent)? One per call. Never the text, an id or a title.',
-    props: z.object({ tool: OrchestratorAgentTool, outcome: z.enum(['ok', 'busy', 'refused']), target: z.enum(['artifact', 'branch', 'other']).optional() }),
+      'Does the orchestrator start artifact agents, write to agents as the person and read them back, and do people have it follow work it did not start, for which kind of agent or a board, and how often is it refused (the conversation cap, an unknown or ended agent, too many followed)? One per call. Never the text, an id or a title.',
+    props: z.object({ tool: OrchestratorAgentTool, outcome: z.enum(['ok', 'busy', 'refused']), target: z.enum(['artifact', 'branch', 'other', 'board']).optional() }),
   }),
   orchestrator_confirmation: def({
     from: 'main',

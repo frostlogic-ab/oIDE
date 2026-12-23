@@ -32,7 +32,7 @@ export interface OrchestratorHandoverDeps {
   /** `store.events.list`: a page of one agent's events, oldest first. */
   events(agentId: string, opts: { beforeSeq?: number; limit: number }): AgentEvent[];
   plans(): OrchestratorPlans;
-  /** The work the orchestrator handed off (`OrchestratorHandedOff`), and every agent oIDE has. */
+  /** The work the orchestrator handed off or follows (`OrchestratorHandedOff`), and every agent oIDE has. */
   handedOff: { has(agentId: string): boolean };
   summaries(): readonly AgentSummary[];
   wishes(): readonly OrchestratorWish[];
