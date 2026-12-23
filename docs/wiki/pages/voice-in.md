@@ -15,12 +15,14 @@ Related: [orchestrator](orchestrator.md), [telemetry](telemetry.md#voice-eventsv
 | --- | --- | --- |
 | Microphone | `renderer/src/lib/voice/microphone.ts` | `openMicrophone({ deviceId? })`: `getUserMedia` (audio only), an `AudioContext` at 16 kHz and a `ScriptProcessorNode`; **one stream out** of 16 kHz mono chunks (`onAudio`), a `level`, `onEnded` (the device went away), `close()` that stops every track; a suspended `AudioContext` is resumed. The cloud realtime card sends the same stream to its provider. |
 | Controller | `renderer/src/lib/voice/voiceIn.ts` | `VoiceInController`: push-to-talk keys, the global shortcut's `toggle`, Esc, the wake word's session, the model prompt; `useVoiceIn` is the view state (state, partial, level, model). `voiceIn.push(down)` for keys, `voiceIn.hold(down)` for the orchestrator button. |
-| Pill | `renderer/src/components/orchestrator/VoicePill.tsx` | The line at the bottom of the window: what was heard so far, the model download offer and its progress, "Listening for “Hey oIDE”" while the wake word keeps the microphone open. It also drives the top bar button's listening look and level ring (`useOrchestrator.setVoice`). |
+| Pill | `renderer/src/components/orchestrator/VoicePill.tsx` | The line at the bottom of the window: "Opening the microphone…", what was heard so far, why a press does not listen, the model download offer and its progress, "Listening for “Hey oIDE”" while the wake word keeps the microphone open. It also drives the top bar button's listening look and level ring (`useOrchestrator.setVoice`). |
 | Voice service | `main/voice/voice-in.ts` | `VoiceInService`: sessions, the voice activity detector, partials, the final decode, `startOnPartial`, the wake word match; sends each utterance **once**. |
 | Activity detector | `main/voice/vad.ts` | `EnergyVad`: 30 ms frames, an adaptive noise floor; speech after 90 ms of loud frames, a pause after 900 ms of quiet. Speech starting in a listening session (or "Hey oIDE" heard) calls `speechStarted`: [voice out](voice-out.md)'s barge-in. |
 | Engine | `main/voice/sherpa.ts`, `stt-worker.ts`, `stt-engine.ts` | Whisper through `sherpa-onnx-node` in its own utility process (`out/main/stt-worker.js`), one model loaded, stopped after 5 idle minutes. |
 | Models | `main/voice/stt-models.ts`, `STT_MODELS` in `packages/protocol/src/voice-in.ts` | Downloads into `<userData>/voice/stt/<model>/` from a pinned Hugging Face revision; each file checked against its SHA-256 and size (`.part` until then). |
 | Global shortcut | `main/voice/push-to-talk-shortcut.ts` | Registered only while no oIDE window has focus and the orchestrator is on; each press is a tap. |
+| Outcomes | `main/voice/push-to-talk-outcome.ts` | `PushToTalkOutcomes`: one log line and one telemetry event per press, and the desktop notification for a press in another app ([below](#what-came-of-a-press)). |
+| Keys in an iframe | `main/voice/push-to-talk-frame.ts` | `PushToTalkFrame`, one per window: the shortcut and Esc while a design preview or an extension panel has the focus ([below](#focus-in-a-preview-or-a-panel)). |
 
 ## Sessions
 
@@ -56,6 +58,54 @@ as before. A cloud voice reports no `transcribing`, so there a press during the 
 Esc drops what a push or toggle heard (`voice.close { cancel: true }`). An utterance is at most 28 s (Whisper hears
 30 s). Whisper's noise tags (`[BLANK_AUDIO]`, `(music)`) are removed; an empty result sends nothing.
 
+### Focus in a preview or a panel
+
+A design preview and an extension panel are sandboxed iframes: keys pressed there go to the iframe and never reach the
+window's own listener, and the global shortcut is off because the window has focus. So main looks at each window's keys
+first (`before-input-event`) and acts only when `webContents.focusedFrame` is a child frame; with the focus in the page
+the window handles its keys itself, so one press never counts twice. It tells that window only: `voice.event`
+`press`, `release` and `cancel` (Esc), which go through the same `push()` and `cancel()` as the keys, so hold and tap
+are the same. The release is sent when the key or a modifier goes up, wherever the focus is by then, or when the window
+loses focus. The iframe itself is never asked: its content is untrusted and must not be able to open the microphone.
+
+**The key-down is not blocked, on purpose.** After a prevented key-down Chromium drops the key-ups that follow, before
+`before-input-event` sees them (checked on Electron 45), so the release would never come and the microphone would stay
+open. The iframe therefore still sees the shortcut go down (it sees every key typed in it anyway). The shortcut's key-up
+is blocked, because Space going up clicks the iframe's focused button. No other key is blocked.
+
+Combos are matched by one implementation, `packages/protocol/src/key-combo.ts`, which the renderer's `lib/keymap.ts`
+re-exports.
+
+### What came of a press
+
+Every press has one outcome (`VoicePressOutcome`), reported once by the window (`voice.pressed`). From the press until
+main has opened the session the pill shows "Opening the microphone…"; then it shows Listening, or the line of the
+reason. The lines are one table, `VOICE_PRESS_LINES` in `packages/protocol/src/voice-in.ts`, so the pill and the
+notification say the same.
+
+| Outcome | When | On screen |
+| --- | --- | --- |
+| `listening` | the session is open | "Listening…" |
+| `ended` | the press ended the tapped session that was listening | nothing more |
+| `cancelled` | Esc, a second tap or a session that took over, before it listened | nothing |
+| `off` | the orchestrator is off (its button can still be held) | its line |
+| `needs-model` | no speech model yet | the download offer; its line while the model's status is not known |
+| `not-set-up` | no speech model, after Not now | its line |
+| `mic-blocked`, `no-mic`, `mic-not-opened` | the system refuses it, there is none, or it did not open in time (or another program holds it) | its line |
+| `released-early` | a held key was let go before it listened | its line |
+| `no-window` | the global shortcut with no oIDE window open; main finds this one itself | the notification |
+| `failed` | anything else, settings that are not loaded and a microphone unplugged before it listened included | the error itself, or its line |
+
+- **Log**: main writes one info line per press to `main.log`, for example
+  `[voice] push to talk: pressed by global shortcut, mic-blocked` (key, button or global shortcut). Never what was
+  said, an error's text or the microphone's name: `voice.pressed` takes the enums only.
+- **Desktop notification** ("oIDE is not listening" and the line): only for a reason in this table, after a press of the
+  global shortcut, while no oIDE window has focus. It answers the person's own key press, so a pause of notifications
+  does not hold it. A click brings the window forward.
+- **After the key is let go**: the controller keeps the ids of its sessions, because main's `error` and `final` can
+  come after the release. A failed transcription then shows its error, and a push or a tap with no speech in it shows
+  "Nothing was heard." (an empty `final`; not for Esc or the wake word). Another window's are ignored.
+
 ### When the microphone is slow, hangs or goes away
 
 The controller (`voiceIn.ts`) never waits for a microphone without an end, and says why it is not listening:
@@ -63,7 +113,7 @@ The controller (`voiceIn.ts`) never waits for a microphone without an end, and s
 | What happens | What the pill says | The microphone |
 | --- | --- | --- |
 | It does not open within 8 s (`MIC_OPEN_MS`) | "The microphone did not open. Check that it is connected, or pick another in Settings › Orchestrator." | A stream that comes later is closed, never used. The next press asks again. |
-| A held key is let go before it opened | "The microphone was still opening. Hold the key until you see Listening." | Closed as soon as it opens, unless another session (the wake word) uses it. |
+| A held key is let go before it listens | "The microphone was still opening. Hold the key until you see Listening." | Closed as soon as it opens, unless another session (the wake word) uses it. |
 | Esc, or a second tap, before it opened | nothing | The same. |
 | A tap before it opened | nothing: it keeps waiting, then listens | Stays open for the tap. |
 | It goes away (the track's `ended` event) | "The microphone was disconnected." | The session ends and what was heard is dropped, since it may be half a request. The next press opens a new stream. |
@@ -226,9 +276,11 @@ Turning the orchestrator on is the only setup step (`main/voice/voice-setup.ts`,
 | `voice.audio` | `{ sessionId, pcm }` (base64 16-bit 16 kHz mono, at most 1 s) → ok |
 | `voice.tap` | `{ sessionId }` → ok (a held session becomes a toggle) |
 | `voice.close` | `{ sessionId, cancel }` → ok |
+| `voice.pressed` | `{ source: key \| button \| global, outcome }` → ok: the window reports one press ([What came of a press](#what-came-of-a-press)); the orchestrator is refused it |
 
-Event `voice.event`: `state` (idle, spotting, listening, transcribing), `partial`, `final { text, sent }`,
-`speech { speaking }`, `model { status }`, `waiting { sessionId }` (kept for the speech model), `closed { sessionId, reason: ended | replaced }`, `toggle`, `error`.
+Event `voice.event`: `state` (idle, spotting, listening, transcribing), `partial`, `final { sessionId?, text, sent }` (no id: a cloud voice's turn),
+`speech { speaking }`, `model { status }`, `waiting { sessionId }` (kept for the speech model), `closed { sessionId, reason: ended | replaced }`, `toggle`,
+`press` / `release` / `cancel` (keys pressed in an iframe, to that window only), `error { sessionId, message }`.
 
 ## Tests
 
@@ -247,6 +299,12 @@ Event `voice.event`: `state` (idle, spotting, listening, transcribing), `partial
   `microphone.test.ts`: the ended track and the suspended context, on fake browser audio. `voiceIn.keyboard.test.ts` (jsdom)
   drives the same keys with real `KeyboardEvent`s: their key and modifier fields are prototype getters, so the
   controller copies them one by one; spreading the event drops them (the shortcut threw on every key).
+- `main/voice/push-to-talk-frame.test.ts`: what each key does with the focus in an iframe and in the page. In the built
+  app, `apps/desktop/e2e/push-to-talk-frame.spec.ts` holds, taps, cancels and loses the window's focus in a design preview
+  and in an extension panel (keys through `sendInputEvent`: Playwright's own keyboard skips `before-input-event`).
+- What came of a press: `main/voice/push-to-talk-outcome.test.ts` (the log line, when it notifies),
+  `test/integration/push-to-talk.test.ts` (the same through the real services, with notifications paused),
+  `voiceIn.test.ts` (each outcome once, and events after the release) and `VoicePill.test.tsx` (what shows).
 - `languages.eval.test.ts`: what counts as cut short (always run), and the check of real recordings
   ([Checking a language](#checking-a-language); skipped without its two variables).
 - `stt-engine.test.ts`: the language goes with each request and another one does not load the model again; a language's token limit goes with it, and none is sent for a language without one; a helper crash fails what was pending and the next request starts a new helper and reloads
@@ -314,14 +372,18 @@ Run before a release that touches voice, on Windows and on macOS, from a package
 9. Esc while holding: nothing is sent.
 10. `startOnPartial` on: a full sentence is sent before the pause ends; "Create a design for the…" then a pause waits.
 11. With another app focused, press Ctrl+Space (a tap) and speak: it sends; oIDE's window does not need focus.
+    Then block the microphone for oIDE in the system settings and press again: one desktop notification says why, also
+    with notifications paused, and `main.log` has one `[voice]` line for each press.
 12. Wake word on: "Hey oIDE, open the board" sends "open the board"; ordinary talk without it sends nothing and shows
     nothing. "Hey oIDE", a pause of a few seconds, then "open the board" sends it too. Note the CPU use while people talk nearby.
 13. Hold the orchestrator button in the top bar: same as holding the shortcut; its circle grows with the level.
-14. Pick another microphone (`microphoneId`) and unplug it: the pill says no microphone was found.
-15. Unplug the microphone (or turn a Bluetooth headset off) while holding the shortcut: the pill says "The microphone was
+14. Click inside a design's preview, then in an extension panel (Browser preview): hold, tap and Esc work as in 7 to 9,
+    and holding while switching to another app ends the hold.
+15. Pick another microphone (`microphoneId`) and unplug it: the pill says no microphone was found.
+16. Unplug the microphone (or turn a Bluetooth headset off) while holding the shortcut: the pill says "The microphone was
     disconnected."; the next press listens on the microphone that is left.
-16. The same with the wake word on and nothing held: the message shows, and after Dismiss the pill says "Listening for
+17. The same with the wake word on and nothing held: the message shows, and after Dismiss the pill says "Listening for
     “Hey oIDE”" again (default microphone). Plug it in again, then press: it listens.
-17. A slow microphone (a Bluetooth headset that has to switch profile): hold the shortcut for about half a second and
+18. A slow microphone (a Bluetooth headset that has to switch profile): hold the shortcut for about half a second and
     let go before "Listening…" shows. The pill says the microphone was still opening, and the system's microphone mark
     goes away. A quick tap instead starts listening once it is open.

@@ -114,6 +114,67 @@ function setup(o: { settings?: Partial<OrchestratorSettings>; installed?: boolea
 beforeEach(() => useVoiceIn.setState({ state: 'idle', opening: false, partial: '', last: null, level: 0, model: null, needsModel: false, declined: false, waiting: false, error: null }));
 afterEach(() => vi.useRealTimers());
 
+describe('VoiceInController: keys pressed in an iframe (main sends them)', () => {
+  it('held: press opens one push session, release sends it', async () => {
+    const h = setup();
+    h.c.connect();
+    await h.flush();
+    h.emit({ kind: 'press' });
+    await h.flush();
+    expect(h.sent('voice.open')).toEqual([{ command: 'voice.open', input: { trigger: 'push' } }]);
+    h.advance(TAP_MS + 500);
+    h.emit({ kind: 'release' });
+    // The key-up may also reach the page, when the focus moved there during the hold.
+    h.c.push(false);
+    await h.flush();
+    expect(h.sent('voice.close')).toEqual([{ command: 'voice.close', input: { sessionId: 'v1', cancel: false } }]);
+    expect(h.sent('voice.open')).toHaveLength(1);
+    expect(h.open.size).toBe(0);
+  });
+
+  it('tapped: keeps listening until the next press', async () => {
+    const h = setup();
+    h.c.connect();
+    await h.flush();
+    h.emit({ kind: 'press' });
+    await h.flush();
+    h.advance(100);
+    h.emit({ kind: 'release' });
+    await h.flush();
+    expect(h.sent('voice.tap')).toHaveLength(1);
+    expect(h.open.size).toBe(1);
+    h.emit({ kind: 'press' });
+    h.emit({ kind: 'release' });
+    await h.flush();
+    expect(h.sent('voice.close')).toEqual([{ command: 'voice.close', input: { sessionId: 'v1', cancel: false } }]);
+    expect(h.sent('voice.open')).toHaveLength(1);
+  });
+
+  it('cancel (Esc) drops what was heard, and does nothing with no session', async () => {
+    const h = setup();
+    h.c.connect();
+    await h.flush();
+    h.emit({ kind: 'cancel' });
+    await h.flush();
+    expect(h.sent('voice.close')).toHaveLength(0);
+    h.emit({ kind: 'press' });
+    await h.flush();
+    h.emit({ kind: 'cancel' });
+    h.emit({ kind: 'release' });
+    await h.flush();
+    expect(h.sent('voice.close')).toEqual([{ command: 'voice.close', input: { sessionId: 'v1', cancel: true } }]);
+  });
+
+  it('press does nothing with the orchestrator off', async () => {
+    const h = setup({ settings: { enabled: false } });
+    h.c.connect();
+    await h.flush();
+    h.emit({ kind: 'press' });
+    await h.flush();
+    expect(h.openMicrophone).not.toHaveBeenCalled();
+  });
+});
+
 describe('VoiceInController: push-to-talk', () => {
   it('held: opens the microphone and a push session, streams audio, and stops when let go', async () => {
     const h = setup();

@@ -171,6 +171,13 @@ export const VoiceEvent = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('closed'), sessionId: SessionId, reason: z.enum(['ended', 'replaced']) }),
   /** The push-to-talk shortcut was pressed while no oIDE window had focus (a global shortcut gives no key-up: a tap). */
   z.object({ kind: z.literal('toggle') }),
+  /**
+   * The push-to-talk shortcut went down, or up, or Esc was pressed, while an iframe of this window (a design preview,
+   * an extension panel) had the keyboard focus: the window itself never sees those keys, so main tells it.
+   */
+  z.object({ kind: z.literal('press') }),
+  z.object({ kind: z.literal('release') }),
+  z.object({ kind: z.literal('cancel') }),
   /** The session, or its utterance, failed; it can come after the key was let go. Only the session's window shows it. */
   z.object({ kind: z.literal('error'), sessionId: SessionId, message: z.string().max(500) }),
 ]);
