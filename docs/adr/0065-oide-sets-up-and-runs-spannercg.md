@@ -240,3 +240,21 @@ oIDE runs `spannercg sync` for every index.
   it in `~/.spannercg/daemons/` and first connects to it: the process has to answer with that process id. Agents' servers go on without
   it (tried with 0.1.19 on Windows 11).
 - The number of files and symbols is counted in `.spannercg/spannercg.db`, because no command prints them for one project.
+
+## Fifth amendment (2026-12-23): Cloud Spanner from oIDE
+Section 2 said that oIDE never runs `connect`, and the second amendment that nothing goes to Cloud Spanner. Both now happen, when the person asks.
+
+- **`connect` runs on a click**, and a question comes first when it replaces another connection, also one the person made. The old
+  database stays, and oIDE stops its own container while nothing uses it. From Cloud Spanner back to local `setup` runs after a question too.
+- **oIDE writes `config.json` itself in one case.** `connect` 0.1.19 stops at "No active Google Cloud credentials" when `gcloud auth list` names no
+  account. On Windows it never does: `connect` starts `gcloud` with `execFile`, which does not find `gcloud.cmd`
+  (`cloud/connect-gcloud-cmd-with-account.txt`). When `repos`, tied to the instance by the environment, can read it (which is all that `connect` checks
+  after that), oIDE saves what `connect` would have saved. Rejected: a `gcloud.exe` of our own on the PATH, and patching the CLI.
+- **Publishing needs a yes per project and instance.** A project that is published already is only read, never indexed or synced. That is one
+  with a `repoId` in its `spannercg.json`, or one whose git remote gives a name that `repos` has. `repos --json` gives no remote (0.1.19), so names are
+  all there is to compare.
+- **The id on a shared instance comes from the git remote**, not from oIDE's project id, so a second computer recognises it. Section 4 rejects
+  the origin as an id because two clones on one computer would share one; here the second one reads, which is wanted.
+- **Never `--store-source`:** `SPANNERCG_STORE_SOURCE=0` on every run there, because a repo's `spannercg.json` can turn it on.
+- **Never `drop-repo` there.** A graph under an id that oIDE began to publish counts as published, and `sync` brings it up to date.
+- **Still unverified:** a real instance. Everything after the credentials check comes from upstream's code at 0.1.19 and from stand-ins.

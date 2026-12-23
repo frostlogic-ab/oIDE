@@ -368,6 +368,23 @@ describe('Cloud Spanner: read or publish', () => {
     await vi.waitFor(() => expect(o.of(p)?.state).toBe('ok'), soon);
   });
 
+  it('without a connection the local index is synced all the same, and Cloud Spanner gets it later', { timeout: TIMEOUT }, async () => {
+    const pc = connected(['billing']);
+    const [p] = pc.projects as [ProjectInfo];
+    const o = pc.oide();
+    await vi.waitFor(() => expect(commands(o.of(p))).toContain(PUBLISH), soon);
+    await o.press(PUBLISH, p);
+    await vi.waitFor(() => expect(o.of(p)?.detail).toContain('In the database as'), soon);
+    pc.changeGoogle({ online: false });
+    await o.press(SYNC, p);
+    await vi.waitFor(() => expect(o.of(p)?.text).toBe('Up to date on this computer; Cloud Spanner cannot be reached'), soon);
+    expect(pc.work().at(-1)).toMatchObject({ args: 'sync', repoId: '', into: '' });
+    pc.changeGoogle({ online: true });
+    await o.press(SYNC, p);
+    await vi.waitFor(() => expect(pc.work().at(-1)).toMatchObject({ args: 'sync', into: ADDRESS }), soon);
+    await vi.waitFor(() => expect(o.of(p)?.state).toBe('ok'), soon);
+  });
+
   it('a sync with an expired sign-in keeps the local index and offers to sign in', { timeout: TIMEOUT }, async () => {
     const pc = connected(['billing']);
     const [p] = pc.projects as [ProjectInfo];
@@ -379,8 +396,10 @@ describe('Cloud Spanner: read or publish', () => {
     await o.press(SYNC, p);
     await vi.waitFor(() => expect(o.of(p)).toMatchObject({ state: 'error', detail: expect.stringMatching(/Sign in to Google Cloud[\s\S]*still has the older graph/) }), soon);
     expect(commands(o.of(p))).toEqual([SIGN_IN, SYNC]);
+    // The index on this computer got the change all the same.
+    expect(pc.work().at(-1)).toMatchObject({ args: 'sync', into: '' });
     await o.press(SIGN_IN, p);
-    await vi.waitFor(() => expect(cloudWork(pc).filter((j) => j.args === 'sync')).toHaveLength(2), soon);
+    await vi.waitFor(() => expect(cloudWork(pc).filter((j) => j.args === 'sync')).toHaveLength(1), soon);
     await vi.waitFor(() => expect(o.of(p)?.state).toBe('ok'), soon);
   });
 

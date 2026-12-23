@@ -1,0 +1,22 @@
+spannercg: 0.1.19 (npm @google-cloud/spannercg)
+node: v24.11.1
+os: Windows 11 Enterprise 10.0.26300 x64
+date: 2026-12-23
+note: PATH has a gcloud.cmd, as Google's installer makes on Windows, that prints one active account (person@example.com) for every command.
+  A throwaway home folder without any Google sign-in. `connect` starts gcloud with execFile('gcloud', …), which ends in ENOENT for a .cmd
+stdin: not a terminal
+
+$ spannercg connect --project example-project --instance example-instance
+exit code: 1
+--- output
+┌  Connect this machine to your team’s remote codebase knowledge
+│
+◇
+│
+■  No active Google Cloud credentials. Run both:
+│    gcloud auth login
+│    gcloud auth application-default login
+│  then re-run `spannercg setup`.
+
+--- files written
+(none)

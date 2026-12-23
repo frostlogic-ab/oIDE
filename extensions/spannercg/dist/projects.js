@@ -979,8 +979,9 @@ export function createProjects(ctx, opts = {}) {
       /** Why Cloud Spanner did not get it, when waiting does not help. */
       let problem = '';
       if (to) {
-        const now = (setup === use ? published : undefined) ?? (await readPublished(use));
-        if (setup === use) published = now;
+        // Read anew for Cloud Spanner: `sync` stops with an error when it cannot be reached, and may not get to the local index then.
+        const now = (setup === use && !to.cloud ? published : undefined) ?? (await readPublished(use));
+        if (setup === use && (now || !to.cloud)) published = now;
         unread = !now;
         // Only what the database has already: a sync by itself never publishes a new project.
         known = now?.has(to.repoId) === true;
