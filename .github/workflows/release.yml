@@ -410,13 +410,26 @@ jobs:
           done
           rm -rf "$GNUPGHOME"
 
+      # One file per `gh` call, five at a time, each tried at most three times: GitHub's upload endpoint
+      # sometimes stalls on one file (v1.12.0: HTTP 408 after five minutes), which must not fail the release.
+      # --clobber replaces what an earlier try or run left. Three tries of 4 minutes fit the job's 20 minutes.
       - name: Upload version-free copies, checksums and signatures to the draft release
         shell: bash
         run: |
+          upload() {
+            local try
+            for try in 1 2 3; do
+              if timeout 240 gh release upload "$TAG" "$1" --clobber --repo "$GITHUB_REPOSITORY"; then return 0; fi
+              if [[ "$try" -lt 3 ]]; then echo "::warning::Uploading $(basename "$1") failed (try $try of 3)."; sleep $((try * 10)); fi
+            done
+            echo "::error::Could not upload $(basename "$1") after 3 tries."
+            return 1
+          }
+          export -f upload
           files=(upload/SHA256SUMS)
           while IFS= read -r f; do [[ -n "$f" ]] && files+=("$f"); done < stable-names.txt
           for f in upload/*.asc; do [[ -f "$f" ]] && files+=("$f"); done
-          gh release upload "$TAG" "${files[@]}" --clobber --repo "$GITHUB_REPOSITORY"
+          printf '%s\0' "${files[@]}" | xargs -0 -P 5 -I{} bash -c 'upload "$1"' _ {}
 
       # electron-updater reads these latest*.yml files from the published release and downloads the
       # files they name; a missing platform feed or a wrong asset would break updates for that platform.

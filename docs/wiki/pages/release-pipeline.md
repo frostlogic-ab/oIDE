@@ -50,7 +50,8 @@ auto-update: [packaging](packaging.md).
    - **finalize** uploads a version-free copy of every installer (`oIDE-<os>-<x64|arm64>.<ext>`,
      e.g. `oIDE-mac-arm64.dmg`, `oIDE-linux-x64.deb`) so the site's download buttons can link to
      `/releases/latest/download/<name>`, adds `SHA256SUMS` over both names (and detached GPG
-     signatures when `GPG_PRIVATE_KEY` is set), checks the update feed with
+     signatures when `GPG_PRIVATE_KEY` is set; each file is tried up to three times, because GitHub's upload endpoint
+     sometimes stalls, as it did for v1.12.0 with an HTTP 408), checks the update feed with
      `tools/release-feed/verify-feed.mjs` (every platform's `latest*.yml` is attached, has the
      release's version, names only attached files of the right size, and offers the Windows x64/arm64
      installers, both macOS zips and both AppImages), then **publishes** the release: marked *latest*
