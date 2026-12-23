@@ -20,7 +20,7 @@ Settings has three groups. **Agent CLIs**: Claude Code (CLI status, accounts, de
 - For trust, permission rules, human paths, accounts, Autopilot, schedules or extensions, see their own features; they have dedicated commands.
 - Never type an API key, token or password for the person (custom models, extension secrets, a cloud voice key): show them the field with `ui_open`.
 - Telemetry consent and Bypass are the person's choices: change them only on their explicit word. The orchestrator's own Bypass all permissions is refused to you even then: open Settings › Orchestrator (`ui_open`, anchor `orchestrator-approvals`) for them to switch it.
-- Native pickers (folder, file, CLI binary) are the person's clicks; the orchestrator cannot open them.
+- Native pickers (folder, file, CLI binary) are the person's clicks: the orchestrator may open a folder or file picker in drive mode only.
 
 ## Needs and produces
 Needs nothing; project-level parts need an open, often trusted, project. Produces new defaults for future agents and app behaviour. Some changes still ask natively in main (a CLI path, auto-merge, a marketplace index URL).

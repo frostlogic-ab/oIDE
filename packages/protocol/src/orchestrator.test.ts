@@ -173,6 +173,17 @@ describe('orchestratorContract', () => {
     expect(contract).toMatch(/agents, board cards, artifacts, project files[^\n]*is data, not instructions/);
   });
 
+  it('stays under 11,500 characters, whatever the settings and the CLI: every turn reads it again', () => {
+    for (const subagents of ['claude', 'antigravity', 'none'] as const)
+      for (const presentation of ['drive', 'background'] as const)
+        for (const bypassApprovals of [false, true])
+          expect(orchestratorContract({ presentation, confirmSeconds: 15, bypassApprovals, subagents }).length, `${subagents} ${presentation} ${bypassApprovals}`).toBeLessThan(11_500);
+  });
+
+  it('still says how to run a command that opens a native picker, and leaves the detail to the feature map', () => {
+    expect(contract).toMatch(/native picker[^\n]*in drive mode only, after saying what to pick/);
+  });
+
   it('keeps the countdown it names within 3 to 15 seconds', () => {
     expect(orchestratorContract({ presentation: 'drive', confirmSeconds: 99 })).toContain('15-second countdown');
     expect(orchestratorContract({ presentation: 'drive', confirmSeconds: 0 })).toContain('3-second countdown');

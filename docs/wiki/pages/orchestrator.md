@@ -151,6 +151,11 @@ The card ("Offline mode for the notes app", Proposed) was written by the board's
 orchestrator never wrote to the board. Seen on the way: the second reply began with a stray "Need projectId." (its own
 note on the `artifacts.startResearch` input) before the spoken sentence.
 
+Run again on 2026-12-23, Claude Code 2.1.354, with the short tool list and the tighter contract
+([What it starts with](#what-it-starts-with)): **passed** (30 s in all; no prompts). The three turns took 6.9 s, 7.2 s and
+2.7 s with the same hand-offs (`artifact_agent_start`; `oide_invoke artifacts.startResearch`; `board_read` and
+`project_status`), and the board's agent wrote the card.
+
 ## What the orchestrator hears (`main/services/orchestrator-heard.ts`)
 
 The person is not watching the screen, and an agent cannot subscribe to events, so main tells the orchestrator what
@@ -311,7 +316,7 @@ node tools/orchestrator-context/report.mjs --db "<userData>/oide.db" [--agent <i
   half of its own: the cache had gone cold. The first call and the one after a compaction do not count.
 - Events older than 30 days are removed ([storage](storage.md)); the script says so when the start is not the first call.
 
-**Baseline** (the script's output on a real session, Claude Code 2.1.354, before any change to make it smaller):
+**Baseline** (the script's output on a real session, Claude Code 2.1.354, before any change to make it smaller; what the start is made of is in [What it starts with](#what-it-starts-with)):
 
 From 2026-12-21T22:56:19.250Z to 2026-12-23T12:40:25.181Z
 
@@ -405,6 +410,47 @@ again.
 
 Tests: `context-report.test.ts` in agent-core, `tools/orchestrator-context/test/report.test.ts` (none of the text in the
 output, on a database the test makes).
+
+## What it starts with
+
+Every turn reads the start again, so its launch gives it a short list of built-in tools and a tight contract. Measured
+with the CLI's own `/context` right after the hello turn of a fresh session (Claude Code 2.1.354, `sonnet`,
+2026-12-23, on one person's CLI with its own skills, agents and connectors):
+
+| Category of `/context` | Before | After |
+| --- | --- | --- |
+| System prompt (the CLI's own, with the contract) | 6,868 | 6,616 |
+| System tools (the CLI's built-in tools) | 18,664 | 7,302 |
+| Custom agents (`oide-lookup` and the person's own agents) | 2,897 | 2,897 |
+| Skills (the person's own) | 9,916 | 9,916 |
+| Messages (the hello turn and what the CLI adds around it) | 4,984 | 3,924 |
+| **In the context** | **43,329** | **30,655** |
+| Deferred, not in the context: MCP tools, oIDE's included | 12,033 | 11,807 |
+| Deferred, not in the context: built-in tools | 19,293 | none |
+
+29% less. "Before" is main at `2a354e8a5`; a second run gave 43,356. "After" includes the
+[thread tools](#looking-up-the-thread), which main gained in between (two contract lines, two deferred tools). oIDE's
+tools are deferred: only their names are in the context until tool search loads one, so their shorter descriptions
+save tokens when a tool is loaded, not at the start.
+
+- **Built-in tools** (`ORCHESTRATOR_TOOLS_BUILTIN` in `packages/agent-core/src/args.ts`, passed as `--tools`): Read, Grep,
+  Glob, ToolSearch, Agent, AskUserQuestion and Skill. Nothing that edits, runs commands or browses; oIDE's MCP tools are
+  not affected by the flag. Read opens an answer the CLI saved to a file, which is all it used Bash for. Grep and Glob are
+  there for `oide-lookup`: a subagent gets no built-in tool the main thread lacks
+  (as measured on [a planner](cli-integration.md#a-planners-subagents)). A CLI without `--tools` gets no list and no warning.
+- **The person's own skills and agents stay on.** In the run above skills add 9,916 tokens; custom agents add 2,897,
+  oIDE's own lookup agent included. They depend on what the person installed. There was no memory file in that run; one
+  the person has (`~/.claude/CLAUDE.md`) would show as a category of its own.
+- **The contract says each rule once** and a test keeps it under 11,500 characters for every setting and CLI
+  (`orchestrator.test.ts`). Rare detail is in the feature files `oide_guide` serves: native pickers in `orchestrator.md`,
+  the stages, edges and runs `ui_open` takes in `autopilot-line.md`.
+- **Codex and Antigravity** have no `--tools`: only the shorter contract and tool descriptions apply to them.
+
+**Manual check** on the person's own CLI: `apps/desktop/e2e/orchestrator-context-real.spec.ts` (only with
+`OIDE_E2E_REAL_CLAUDE`, like the [dispatch check](#a-dispatcher-not-a-worker)). It prints the categories above, then checks
+what the list must keep. Run on 2026-12-23, Claude Code 2.1.354: **passed**. In Manual mode the orchestrator found
+`board_update` through tool search and its permission prompt reached oIDE; `oide-lookup` ran in the background, used
+Glob, Grep and Read (each asked) and its report came back.
 
 ## Showing the person something (`ui_open`)
 
