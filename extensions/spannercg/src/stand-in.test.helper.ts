@@ -4,10 +4,24 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, wr
 import os from 'node:os';
 import path from 'node:path';
 import type { CommandHandler, ConfirmOptions, ExtensionContext, ProjectFilesChange, ProjectInfo, SettingValue, StatusUpdate } from '@oide/extension-api';
+import { afterAll } from 'vitest';
 import { programCommand } from '../dist/spannercg.js';
 
 export const WIN = process.platform === 'win32';
 export const PINNED = '0.1.19';
+
+/** Folders that could not be deleted right after their test. */
+const leftOver = new Set<string>();
+afterAll(() => {
+  for (const dir of leftOver) {
+    try {
+      rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+    } catch {
+      // It is in the temp folder.
+    }
+  }
+  leftOver.clear();
+});
 
 /** What the stand-in npm does: `ok` writes a working CLI, `hang` stops halfway, `broken` writes one that does not start, `E…` fails with that npm code. */
 export type NpmMode = 'ok' | 'hang' | 'broken' | `E${string}`;
@@ -99,7 +113,12 @@ export class StandIn {
   }
 
   dispose(): void {
-    rmSync(this.dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+    try {
+      rmSync(this.dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+    } catch {
+      // On a busy Windows a program that was just ended can hold its folder a little longer. That is no failure of the test.
+      leftOver.add(this.dir);
+    }
   }
 }
 

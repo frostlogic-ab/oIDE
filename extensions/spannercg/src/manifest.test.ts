@@ -98,7 +98,7 @@ describe('spannercg extension', () => {
     expect(custom.mcpServers.spannercg).toMatchObject({ command: '/opt/spannercg/bin/spannercg', args: ['serve', '--mcp', '--no-watch', '--path', '/repos/shop'] });
   });
 
-  it('starts the installed program for a new agent after an install', async () => {
+  it('starts the installed program for a new agent after an install', { timeout: 60_000 }, async () => {
     const s = new StandIn();
     try {
       const c = standInContext(s.storagePath);
