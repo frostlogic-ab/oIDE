@@ -262,7 +262,8 @@ describe('spannercg host: the project menu', () => {
     await vi.waitFor(() => expect(pc.jobs()).toEqual(['shop: index', `shop: drop-repo ${id} --yes`, 'shop: index']), soon);
     await o.becomes(p!, 'ready');
     expect(pc.published()).toEqual([id]);
-    expect(o.projectStatus.get(p!.id)).toMatchObject({ state: 'ok', detail: expect.stringContaining(`In the database as "${id}"`) });
+    // The menu's state is set a moment before the status is shown.
+    await vi.waitFor(() => expect(o.projectStatus.get(p!.id)).toMatchObject({ state: 'ok', detail: expect.stringContaining(`In the database as "${id}"`) }), soon);
   });
 
   it('a sync or rebuild that fails leaves the project ready; Sync now works without automatic sync', { timeout: 60_000 }, async () => {
