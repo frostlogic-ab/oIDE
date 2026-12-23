@@ -174,6 +174,106 @@ describe('VoiceInService', () => {
     expect(send).toHaveBeenCalledTimes(1);
   });
 
+  describe('Pause before sending (tapPauseMs)', () => {
+    const audio = wav('create-a-design.wav');
+    const speech = audio.subarray(0, audio.length - VOICE_SAMPLE_RATE * 1.5);
+    /** A tap in oIDE is a push that turns out to be a tap; a press from another app opens a toggle session. */
+    const openers = {
+      'a tap': async (service: VoiceInService) => {
+        const { sessionId } = await service.open('push');
+        await service.tap(sessionId);
+        return sessionId;
+      },
+      'a press from another app': async (service: VoiceInService) => (await service.open('toggle')).sessionId,
+    };
+    const settle = () => new Promise((r) => setTimeout(r, 20));
+
+    describe.each(Object.entries(openers))('%s', (_name, start) => {
+      it('5 s: a 4 s pause is part of the message, sent once 5 s after the last speech', async () => {
+        const seen: Float32Array[] = [];
+        const { service, send, events } = setup({ settings: { tapPauseMs: 5000 }, transcriber: scripted('Create a design for this brief.', seen) });
+        const sessionId = await start(service);
+        await stream(service, sessionId, speech);
+        await stream(service, sessionId, quiet(4000));
+        await stream(service, sessionId, speech);
+        // Speaking again started the count over: well past 5 s of quiet in all, but not in one stretch.
+        await stream(service, sessionId, quiet(4500));
+        await settle();
+        expect(send).not.toHaveBeenCalled();
+        await stream(service, sessionId, quiet(700));
+        await vi.waitFor(() => expect(events).toContainEqual({ kind: 'closed', sessionId, reason: 'ended' }));
+        expect(send).toHaveBeenCalledTimes(1);
+        // Both stretches were in the one message.
+        const loud = (a: Float32Array) => a.filter((x) => Math.abs(x) > 0.05).length;
+        expect(loud(seen.at(-1)!)).toBeGreaterThan(1.9 * loud(speech));
+      });
+
+      it('pressing again during the wait sends at once; Esc sends nothing', async () => {
+        for (const cancel of [false, true]) {
+          const { service, send } = setup({ settings: { tapPauseMs: 5000 } });
+          const sessionId = await start(service);
+          await stream(service, sessionId, speech);
+          await stream(service, sessionId, quiet(2000));
+          expect(send).not.toHaveBeenCalled();
+          await service.close(sessionId, cancel);
+          await stream(service, sessionId, quiet(6000));
+          await settle();
+          expect(send).toHaveBeenCalledTimes(cancel ? 0 : 1);
+        }
+      });
+
+      it('by default it sends after 900 ms', async () => {
+        const { service, send } = setup();
+        const sessionId = await start(service);
+        await stream(service, sessionId, speech);
+        await stream(service, sessionId, quiet(700));
+        await settle();
+        expect(send).not.toHaveBeenCalled();
+        await stream(service, sessionId, quiet(400));
+        await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(1));
+      });
+    });
+
+    it('a change applies to the next request', async () => {
+      const settings: Partial<OrchestratorSettings> = {};
+      const { service, send } = setup({ settings });
+      const first = await service.open('toggle');
+      await stream(service, first.sessionId, speech);
+      await stream(service, first.sessionId, quiet(1100));
+      await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(1));
+      settings.tapPauseMs = 3000;
+      const second = await service.open('toggle');
+      await stream(service, second.sessionId, speech);
+      await stream(service, second.sessionId, quiet(2500));
+      await settle();
+      expect(send).toHaveBeenCalledTimes(1);
+      await stream(service, second.sessionId, quiet(700));
+      await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(2));
+    });
+
+    it('a tap with no speech still ends after 8 s, a held key still sends on release, the wake word still after 900 ms', async () => {
+      const settings = { tapPauseMs: 10_000, wakeWord: true };
+      const silent = setup({ settings });
+      const tap = await silent.service.open('toggle');
+      await stream(silent.service, tap.sessionId, quiet(TOGGLE_LISTEN_MS + 200));
+      expect(silent.events).toContainEqual({ kind: 'closed', sessionId: tap.sessionId, reason: 'ended' });
+
+      const held = setup({ settings });
+      const push = await held.service.open('push');
+      await stream(held.service, push.sessionId, speech);
+      await stream(held.service, push.sessionId, quiet(11_000));
+      expect(held.send).not.toHaveBeenCalled();
+      await held.service.close(push.sessionId);
+      expect(held.send).toHaveBeenCalledTimes(1);
+
+      // The fixture ends with 1.5 s of quiet.
+      const wake = setup({ settings, transcriber: scripted('Hey oIDE, open the board.') });
+      const { sessionId } = await wake.service.open('wake');
+      await stream(wake.service, sessionId, wav('hey-oide-open-the-board.wav'));
+      await vi.waitFor(() => expect(wake.send).toHaveBeenCalledWith('open the board.'));
+    });
+  });
+
   it('cancel drops what was heard', async () => {
     const { service, send, track } = setup();
     const { sessionId } = await service.open('push');
@@ -852,7 +952,7 @@ describe('VoiceInService', () => {
     const { sessionId } = await service.open('push');
     await stream(service, sessionId, quiet(TOGGLE_LISTEN_MS + 1000));
     expect(events).not.toContainEqual(expect.objectContaining({ kind: 'closed' }));
-    service.tap(sessionId);
+    await service.tap(sessionId);
     await stream(service, sessionId, quiet(TOGGLE_LISTEN_MS - 500));
     expect(events).not.toContainEqual(expect.objectContaining({ kind: 'closed' }));
     await stream(service, sessionId, quiet(1000));

@@ -114,9 +114,11 @@ describe('VoicePill: a long message', () => {
     const text = screen.getByRole('status').textContent!;
     expect(text).toContain('word199');
     expect(text).not.toContain('word0 ');
+    // The line is cut at its start, not at the words just said.
+    expect(screen.getByText(/word199/).closest('[dir="rtl"]')).toBeTruthy();
     expect(screen.getByRole('timer', { name: 'Time spoken' }).textContent).toBe('10:05');
     expect(lastWords('Open the board.')).toBe('Open the board.');
-    expect(lastWords(words)).toMatch(/^…word\d+ .*word199$/);
+    expect(lastWords(words)).toMatch(/^word\d+ .*word199$/);
     expect(spokenTime(31)).toBe('0:31');
   });
 

@@ -90,6 +90,12 @@ export const ORCHESTRATOR_ACTIVITY_MAX = 200;
 export const ORCHESTRATOR_CONFIRM_SECONDS = { min: 3, max: 15, default: 5 } as const;
 
 /**
+ * How long the person may be quiet after tapping to talk before the request is sent (ms): Settings › Orchestrator ›
+ * Pause before sending. A held key and a request after the wake word do not use it.
+ */
+export const ORCHESTRATOR_TAP_PAUSE_MS = { min: 900, max: 10_000, default: 900 } as const;
+
+/**
  * How the orchestrator hears and speaks. `local` (default): on-device speech-to-text and Kokoro (ADR 0052).
  * `openai-realtime` / `gemini-live`: the one direct call to a vendor's model API oIDE makes (ADR 0059), opt-in,
  * on the person's own API key, voice only.
@@ -219,6 +225,8 @@ export const OrchestratorSettings = z
     bypassApprovals: z.boolean().default(false),
     /** "Start working before I finish talking": send a clearly complete request before the pause ends. */
     startOnPartial: z.boolean().default(false),
+    /** "Pause before sending": the quiet that sends a tapped request (local voice), whole ms from 900 to 10,000. */
+    tapPauseMs: z.number().int().min(ORCHESTRATOR_TAP_PAUSE_MS.min).max(ORCHESTRATOR_TAP_PAUSE_MS.max).default(ORCHESTRATOR_TAP_PAUSE_MS.default),
     voiceMode: OrchestratorVoiceMode.default('local'),
     /** The cloud realtime model (cloud voice modes only); unset = the provider's default. */
     realtimeModel: RealtimeName.optional(),

@@ -50,13 +50,14 @@ function Notices({ notices }: { notices: readonly VoiceNotice[] }) {
   ));
 }
 
-const LAST_WORDS = 80;
+/** More than one line of the pill holds, so its start is cut there (`dir="rtl"` puts the "…" in front). */
+const LAST_WORDS = 200;
 /** The end of a long text, from a whole word on: what was just said, not how it began. */
 export function lastWords(text: string): string {
   if (text.length <= LAST_WORDS) return text;
   const end = text.slice(-LAST_WORDS);
   const space = end.indexOf(' ');
-  return `…${space < 0 ? end : end.slice(space + 1)}`;
+  return space < 0 ? end : end.slice(space + 1);
 }
 
 /** "12:05" */
@@ -158,7 +159,9 @@ export function VoicePill({ view, shortcut, onDownload, onCancelDownload, onDism
         <span className="min-w-0">
           <MicNotice text={view.micNotice} />
           <Notices notices={view.notices} />
-          <span className={`block truncate ${view.partial ? 'text-ink' : 'text-ink-3'}`}>{text}</span>
+          <span dir="rtl" className={`block truncate text-left ${view.partial ? 'text-ink' : 'text-ink-3'}`}>
+            <bdi dir="ltr">{text}</bdi>
+          </span>
         </span>
         {view.spoken > 0 && (
           <span role="timer" aria-live="off" aria-label="Time spoken" className="shrink-0 font-mono text-[11.5px] text-ink-3">

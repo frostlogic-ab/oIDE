@@ -31,8 +31,9 @@ import type { RealtimeLink } from './realtime/realtime-voice.js';
  * sent anywhere; the text goes to the window (`voice.event`) and the orchestrator only.
  *
  * - `push` (the shortcut is held): one utterance until it is let go; pauses inside it do not end it.
- * - `toggle` (tapped): the utterance ends at a pause (or the next tap), then the session closes. With `tapSend: 'press'`
- *   (`handsFree`) only the next tap ends it, or 2 minutes without speech.
+ * - `toggle` (tapped): the utterance ends at a pause (or the next tap), then the session closes. How long that pause is
+ *   comes from Settings › Orchestrator › Pause before sending (`tapPauseMs`).
+ *   With `tapSend: 'press'` (`handsFree`) only the next tap ends it, or 2 minutes without speech.
  * - A push or a tap longer than Whisper hears at once is cut into pieces (`cut`), at a quiet moment when there is one.
  *   Pieces are transcribed in order while the person goes on talking and joined into one message (`Message`) at the end,
  *   after 15 minutes at the latest. The state stays `listening` all along.
@@ -54,7 +55,7 @@ import type { RealtimeLink } from './realtime/realtime-voice.js';
  * so with that setting its audio is kept here (`undecided`) until the press turns out to be a hold or a tap.
  */
 
-/** Quiet that ends a `toggle` or `wake` utterance. */
+/** Quiet that ends a `wake` utterance, or one streamed to a cloud voice. A `toggle` heard here uses `tapPauseMs`. */
 export const PAUSE_MS = 900;
 /** Quiet after which `startOnPartial` checks whether the request is already complete. */
 export const EARLY_QUIET_MS = 300;
@@ -543,8 +544,9 @@ export class VoiceInService {
       if (s.handsFree && quiet >= VOICE_DICTATION_QUIET_MS) return this.stopListening(s, 'quiet');
     }
     if (quiet === 0) s.earlyChecked = false;
-    if (s.trigger !== 'push' && !s.handsFree && quiet >= PAUSE_MS) return void this.finish(s, false);
-    if (!s.handsFree && this.d.settings().startOnPartial && quiet >= EARLY_QUIET_MS && !s.earlyChecked) {
+    const o = this.d.settings();
+    if (s.trigger !== 'push' && !s.handsFree && quiet >= (s.trigger === 'toggle' ? o.tapPauseMs : PAUSE_MS)) return void this.finish(s, false);
+    if (!s.handsFree && o.startOnPartial && quiet >= EARLY_QUIET_MS && !s.earlyChecked) {
       s.earlyChecked = true;
       return void this.partial(s, true);
     }

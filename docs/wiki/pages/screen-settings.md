@@ -130,7 +130,9 @@ setting looks like it belongs to the neighbouring project.
 - **Listening:** Push to talk (the Keyboard shortcuts recorder, `ComboRecorder.tsx`, saved portable as "Mod+Shift+K"; a
   `text-warn` line says when another app holds the shortcut, and when it cannot be used from other apps, until that is fixed; a new
   one is tested as it is saved; [voice in](voice-in.md#from-another-app)), When I tap to talk, send (`tapSend`: When I pause, the
-  default, or When I press again; [voice in](voice-in.md#hands-free-dictation)),
+  default, or When I press again; [voice in](voice-in.md#hands-free-dictation)), Pause before sending
+  (`tapPauseMs`, local mode with When I pause only: 0.9, 2, 3, 5 or 10 seconds; its description says that a complete sentence can go sooner while
+  Start working before I finish talking is on; [voice in](voice-in.md#pause-before-sending)),
   Wake word, Microphone (`enumerateDevices` audio inputs; saves `microphoneId` with its name, `microphoneLabel`; System default
   clears both; one that is away shows as its name with "(not connected)" and the row says which one listens until then, not while
   the list loads or the ids are hidden; [voice in](voice-in.md#which-microphone)), Spoken

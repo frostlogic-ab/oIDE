@@ -212,6 +212,7 @@ export const TELEMETRY_SETTING_KEYS = [
   'orchestrator.sttModel',
   'orchestrator.sttLanguage',
   'orchestrator.startOnPartial',
+  'orchestrator.tapPauseMs',
   'orchestrator.speakReplies',
   'orchestrator.voice',
   'orchestrator.confirmSeconds',
