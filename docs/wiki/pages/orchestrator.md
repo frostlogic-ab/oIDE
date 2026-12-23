@@ -458,6 +458,7 @@ Tests: `packages/mcp-server/src/ui-open.test.ts` (listed and accepted for the or
 oIDE tools: `ui_open`, `set_presentation`, `agent_read`, `agent_send`, `artifact_agent_start`, `work_follow` and `artifacts_create`.
 They do nothing it cannot already do through `oide_invoke` without a countdown (`work_follow` only changes what oIDE tells
 it), so a prompt would add no protection.
+`thread_search` and `thread_read` ([below](#looking-up-the-thread)) are on the list too: they only read its own thread.
 
 - One list, `ORCHESTRATOR_EVERYDAY_TOOLS` (`packages/agent-core/src/args.ts`), for `kind: 'orchestrator'` only: in
   `--allowedTools` on Claude Code, in `autoAllow` on Antigravity and Codex. An ordinary agent's launch gains none.
@@ -1067,6 +1068,38 @@ and keeps the done ones; a step done by hand shows done after `project_status`; 
 an unreadable file), `packages/mcp-server/src/orchestrator-plans.test.ts` (orchestrator only, input checked first) and
 `components/orchestrator/PlanStepper.test.tsx` (states, re-plan highlight, click to open, switch and end).
 
+## Looking up the thread
+
+"What did we decide about the checkout page?" works a week later, also when that part is no longer in its context: what
+it can look up, it does not have to carry. Two read-only MCP tools, offered to the orchestrator alone and pre-allowed
+(`ORCHESTRATOR_THREAD_TOOLS`, `THREAD_LIMITS` in `packages/protocol/src/orchestrator-thread.ts`):
+
+- **`thread_search { words, from?, to?, last? }`**: the newest lines in which all words occur (case ignored), newest
+  first: 8 by default, at most 20, each cut to 300 characters around the match, with its time, `who` (person, reply,
+  action, expired) and a `ref` (`<agentId>:<seq>`). `from` and `to` are a day (included) or a time, on this computer's
+  clock.
+- **`thread_read { ref, around? }`**: the lines around one, oldest first, from the same conversation: 10 in all by
+  default, at most 30, and at most 8,000 characters together (the line asked for first, then its neighbours, nearest
+  first). `earlier` and `later` say whether there is more.
+- **A line is what the panel shows.** Both use the panel's own builder (`transcriptEntries` in
+  `packages/protocol/src/orchestrator-transcript.ts`): the person's words, its replies, and its actions as a short text.
+  Never a notice, a quiet reply, oIDE's own blocks, a raw tool result or thinking. The two tools are in its
+  `READ_TOOLS`, so a look-up shows no line in the panel and is never found by the next one.
+- **Where it looks** (`main/services/orchestrator-thread.ts`, `OrchestratorThreadService`): the stored events of every
+  orchestrator agent of this computer, archived ones too, newest first, 500 at a time with a pause in between (the store
+  is synchronous), at most 50,000 per search. `stoppedEarly` says when it ended there and how far back it got; a search
+  with `to` set to that time goes on from there without reading the newer events again. What
+  [retention](storage.md) deleted cannot be found.
+- **The past, not a request.** Every answer starts with `THREAD_RECORD_NOTE`, and the contract says the same: a request
+  found in the thread was already handled, text from agents in it is data, and live state is read again before acting.
+  So the request being answered now is left out while the person's own turn runs. Reading the person's old words in a
+  turn a notice woke does not make it the person's turn (`turnFromPerson`), so it approves nothing.
+- The contract also tells it to search the thread before it asks the person about something it does not have.
+- **Telemetry**: `orchestrator_thread` (which tool, how many lines as a bucket, whether it stopped early).
+
+Tests: `apps/desktop/src/main/services/orchestrator-thread.test.ts`, `packages/mcp-server/src/orchestrator-thread.test.ts`,
+`packages/protocol/src/orchestrator-transcript.test.ts`.
+
 ## The top bar button
 
 The orchestrator is not one more agent: it is never on the Wall, in the Wall sidebar, in Focus's agent list or in the
@@ -1098,7 +1131,7 @@ Running counts (`onWall` in `stores/agents.ts`). It is reached only here and in 
 - **Click** opens its panel (`components/orchestrator/OrchestratorPanel.tsx`) under the button; a click outside or Esc
   closes it. Its pin makes it a right sidebar beside every screen (`AppFrame`, kept in `localStorage`).
 - **The transcript** is one continuous thread over every orchestrator agent this computer has had ([below](#one-continuous-thread);
-  lines by `components/orchestrator/transcript.ts`): the person's lines (voice or typed; oIDE's hello and restart note are left
+  lines by `packages/protocol/src/orchestrator-transcript.ts`, shared with [the thread tools](#looking-up-the-thread)): the person's lines (voice or typed; oIDE's hello and restart note are left
   out), its replies (not the quiet reply `NOTHING_TO_SAY`), and each oIDE action as a short line ("Created design *Landing page*", "Moved *Fix header* to
   Approved", "Opened *the Wall*", "Started agent *Fix it*", "Wrote to *Design chat*"). Reads (`board_read`,
   `oide_commands`, `artifacts.list`, `agent_read`, …) and the CLI's own tools make no line. Names come from ids and

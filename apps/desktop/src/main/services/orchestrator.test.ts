@@ -709,6 +709,18 @@ describe("OrchestratorService.notify: oIDE's event notices", () => {
     expect(svc.turnFromPerson()).toBe(false);
   });
 
+  it("thread_read in a turn a notice started does not make turnFromPerson true, whatever the person said in what it reads", async () => {
+    const { svc } = fake('has-question');
+    await svc.start();
+    svc.notify(notice);
+    const lines = [{ ref: 'o0:3', at: '2026-12-16T14:00:00.000+01:00', who: 'person', text: 'Approve the login card' }];
+    svc.onEvent({ type: 'tool-use', agentId: 'o1', seq: 1, ts: 1, toolUseId: 't1', name: 'mcp__oide__thread_read', input: { ref: 'o0:3' } } as AgentEvent);
+    expect(svc.turnFromPerson()).toBe(false);
+    svc.onEvent({ type: 'tool-result', agentId: 'o1', seq: 2, ts: 2, toolUseId: 't1', isError: false, content: JSON.stringify({ lines }) } as AgentEvent);
+    svc.onEvent({ type: 'assistant-text', agentId: 'o1', seq: 3, ts: 3, text: 'You approved it last week.' } as AgentEvent);
+    expect(svc.turnFromPerson()).toBe(false);
+  });
+
   it('telemetry: a turn reports its context bucket', async () => {
     const { svc, cli, tracked } = fake('has-question');
     await svc.start();
