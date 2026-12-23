@@ -111,18 +111,16 @@
 
 /* Features */
 .feat{margin-top:clamp(68px,9vw,128px)}
+.wrap>.feat:first-child{margin-top:0}
 .feat-head{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,6fr);gap:18px 64px;align-items:start}
 .feat-head .label{grid-column:1/-1}
 .feat-body{display:flex;flex-direction:column;gap:18px;min-width:0}
 .feat-body p{color:var(--fg-2);font-size:16.5px;max-width:60ch}
 .feat.split{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:40px 72px;align-items:center}
-.feat.split.rev{grid-template-columns:minmax(0,7fr) minmax(0,5fr)}
-.feat.split.rev .feat-copy{order:2}
 .feat-copy{display:flex;flex-direction:column;gap:18px;min-width:0}
 .feat-copy p{color:var(--fg-2);font-size:16.5px}
 @media (max-width:920px){
-  .feat-head,.feat.split,.feat.split.rev{grid-template-columns:minmax(0,1fr)}
-  .feat.split.rev .feat-copy{order:0}
+  .feat-head,.feat.split{grid-template-columns:minmax(0,1fr)}
 }
 .ticks{display:flex;flex-direction:column;gap:12px;margin-top:6px}
 .ticks li{position:relative;padding-left:20px;font-size:15px;line-height:1.5;color:var(--fg-2)}
@@ -147,10 +145,7 @@
 .tile span{font-size:14.5px;color:var(--fg-2);line-height:1.5}
 @media (max-width:820px){.tiles{grid-template-columns:minmax(0,1fr);max-width:440px}}
 
-.usage{display:flex;flex-direction:column;gap:12px;margin-top:14px;padding-top:22px;border-top:1px solid var(--line)}
-.usage .shot{border-radius:7px;box-shadow:none;max-width:504px}
-
-/* Board drawing: drawn in CSS in the app's dark palette, so it looks the same in both themes */
+/* Drawings (boards, the gate, accounts): drawn in CSS in the app's dark palette, so they look the same in both themes */
 .mock{--m-panel:#14181D;--m-line:#232932;--m-fg:#E8EAED;--m-fg2:#A9B1BC;--m-fg3:#7A8390;container-type:inline-size;color:var(--m-fg);font:13px/1.4 var(--f-body)}
 .shot.mock{border:1px dashed color-mix(in srgb,var(--hold) 60%,transparent);box-shadow:none}
 .mock-bar{display:flex;align-items:center;gap:10px;padding:15px 18px;border-bottom:1px solid var(--m-line);background:var(--m-panel)}
@@ -181,7 +176,6 @@
   .mock-rows .do{grid-column:2;display:flex;gap:12px;margin-top:2px}
   .mock-rows .act{padding:0 10px}
 }
-.usage span{font-size:13.5px;color:var(--fg-3)}
 
 /* How it works */
 .flow{display:grid;grid-template-columns:minmax(0,.85fr) 104px minmax(0,1.15fr) 104px minmax(0,2.5fr);align-items:stretch;margin-top:clamp(46px,5.8vw,76px)}
@@ -325,8 +319,6 @@
 .doors b{font:700 21px/1.2 var(--f-display);font-stretch:106%;letter-spacing:-.01em}
 .doors span{font-size:15px;color:var(--fg-2)}
 .doors code{margin-top:10px;font:13px var(--f-mono);color:var(--accent)}
-/* The loop reuses the doors, with a numbered step above each title */
-.doors .step{margin-bottom:6px;font:500 11.5px/1 var(--f-mono);font-style:normal;letter-spacing:.1em;text-transform:uppercase;color:var(--accent)}
 .doors.four{grid-template-columns:repeat(4,minmax(0,1fr));gap:0 40px}
 @media (max-width:1000px){.doors.four{grid-template-columns:repeat(2,minmax(0,1fr));gap:24px 32px}}
 @media (max-width:820px){.doors,.doors.four{grid-template-columns:minmax(0,1fr);gap:24px}}
