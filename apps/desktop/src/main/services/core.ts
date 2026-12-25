@@ -2017,6 +2017,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
       const p = projects.require(projectId);
       return (await settings.forProject(p.path, { trusted: p.trusted })).techniques.filter((t) => t.enabledByDefault).map((t) => t.id);
     },
+    codeIndexReady: (projectId, allowed) => extensions.codeIndexReady(projectId, allowed),
     spawn: (spec) => agents.spawn(spec, { autopilot: true }),
     // Cards that touch different files first (autopilot.md): what a live agent changed in its worktree.
     changedFiles: async (a) => (a.worktreePath && a.baseRef && existsSync(a.worktreePath) ? gitChangedFiles(a.worktreePath, a.baseRef) : []),

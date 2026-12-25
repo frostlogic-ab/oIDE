@@ -14,6 +14,7 @@ import {
   boardDesignLinkActions,
   cardApprovalContent,
   cardContentHash,
+  CODE_INDEX_LINE,
   goalForCard,
   newDesignLinks,
   cardsBlockedBy,
@@ -731,5 +732,23 @@ describe('kanban boards: designs linked to cards (kanban-boards.md › Designs)'
     expect(auto).toContain('This card links the design artifact design-1: read it with artifacts_read and build to match it.');
     expect(auto).not.toContain('Login screen');
     expect(goalForCard(b, card, ids)).not.toContain('This card links');
+  });
+
+  it('asks for the code index only when told to, and still does when the card is long enough to be cut off', () => {
+    const { board, run } = setup();
+    const ids = { boardId: 'art-b', boardTitle: 'Backlog' };
+    const { board: b, cardId } = add(board, run);
+    const goal = (body: string, codeIndex?: boolean) => {
+      const next = run(b, [{ op: 'update_card', cardId, body }]).board;
+      return goalForCard(next, next.cards[0]!, ids, { approvedOnly: true, ...(codeIndex === undefined ? {} : { codeIndex }) });
+    };
+    expect(CODE_INDEX_LINE).toBe('Before you search or read code for this card, call `spannercg_explore` with the names and files the card mentions.');
+    expect(goal('Short')).not.toContain('spannercg');
+    expect(goal('Short', false)).not.toContain('spannercg');
+    for (const body of ['Short', 'x'.repeat(61_000)]) {
+      const text = goal(body, true);
+      expect(text.includes('[…the card is longer: read it with board_read]')).toBe(body.length > 60_000);
+      expect(text.slice(text.lastIndexOf('\n---\n'))).toContain(`\n${CODE_INDEX_LINE}\n`);
+    }
   });
 });

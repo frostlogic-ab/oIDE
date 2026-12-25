@@ -29,7 +29,7 @@ export interface AcpLaunch {
    */
   modeFallbacks?: string[];
   /**
-   * The oIDE contract and system-prompt techniques, sent as `_meta.antigravity.systemPrompt.append`
+   * What built-in extensions say, the oIDE contract and system-prompt techniques, sent as `_meta.antigravity.systemPrompt.append`
    * in `session/new` (agy advertises `_meta.antigravity.systemPrompt.append`; verified to apply).
    */
   systemPromptAppend: string;
@@ -208,9 +208,9 @@ export function buildAntigravityLaunch(spec: AgentSpec, ctx: LaunchContext & { a
     : spec.artifactId
     ? artifactContract({ agentName, agentId: ctx.agentId, cwd: ctx.cwd, artifactId: spec.artifactId, routed: false, agentTool: false, startAgents, ...(ctx.capturePages ? { capturePages: true } : {}), ...artifactRefOpts(ctx, spec.artifactId) })
     : oideContract({ agentName, agentId: ctx.agentId, cwd: ctx.cwd, ...(ctx.branch ? { branch: ctx.branch } : {}), ...(ctx.baseRef ? { baseRef: ctx.baseRef } : {}), routed: false, startAgents, ...(spec.autoTitle ? { autoTitle: true } : {}), ...(ctx.capturePages ? { capturePages: true } : {}), ...(ctx.linkedDesigns?.length ? { linkedDesigns: ctx.linkedDesigns } : {}), ...(gateChecks?.length ? { gateChecks } : {}), ...(ctx.prDraft === false ? { prDraft: false } : {}) });
-  // What built-in extensions say about their MCP servers (a reviewer and the orchestrator get no extension server).
+  // What built-in extensions say about their MCP servers (a reviewer and the orchestrator get no extension server); first, as in args.ts.
   const extText = reviewer || spec.kind === 'orchestrator' ? [] : (ctx.extensionInstructions ?? []).map((i) => i.text);
-  const systemPromptAppend = [agyContract(contract), ...picked.filter((t) => t.placement === 'system-prompt').map((t) => t.text.trim()), ...extText].filter(Boolean).join('\n\n');
+  const systemPromptAppend = [...extText, agyContract(contract), ...picked.filter((t) => t.placement === 'system-prompt').map((t) => t.text.trim())].filter(Boolean).join('\n\n');
 
   // Tools answered without a prompt. Project and Settings "Always" rules are matched by the supervisor.
   const ext = reviewer ? [] : (ctx.extensionTools ?? []);

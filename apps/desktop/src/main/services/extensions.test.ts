@@ -445,7 +445,9 @@ describe('agentConfig: the project an agent’s MCP servers serve, with the buil
       return service.agentConfig(spec, `agt-${++n}`);
     };
     const path = (id: string) => projects.get(id)!.path;
-    return { dir, store, service, agent, path };
+    /** The state spannercg's host code gave the project (`setProjectState`; stored as there). */
+    const state = (projectId: string, value: string) => store.ui.kv.set(`ext-project-states:${SPANNERCG}`, { [projectId]: value });
+    return { dir, store, service, agent, path, state };
   }
   const args = (cfg: Awaited<ReturnType<ExtensionsService['agentConfig']>>) => {
     const s = cfg.servers.spannercg;
@@ -472,8 +474,9 @@ describe('agentConfig: the project an agent’s MCP servers serve, with the buil
   });
 
   it('puts the instructions in the system prompt on every agent CLI where spannercg is on, and nowhere else', async () => {
-    const { dir, store, service, agent } = await setup();
+    const { dir, store, service, agent, state } = await setup();
     await service.registry.setEnabled(SPANNERCG, true, 'p1');
+    state('p1', 'ready');
     const prompts = async (projectId: string) => {
       const extensionInstructions = (await agent(projectId)).instructions;
       const spec = (provider: string, model: string) => AgentSpec.parse({ provider, projectId, title: 'T', goal: 'G', mode: 'default', strategy: { kind: 'single', lead: { model } } });
@@ -487,6 +490,36 @@ describe('agentConfig: the project an agent’s MCP servers serve, with the buil
     };
     for (const p of await prompts('p1')) expect(p).toContain(SAYS);
     for (const p of await prompts('p2')) expect(p).not.toContain(SAYS);
+  });
+
+  it.each([['ready', true], ['shared', true], ['busy', false], ['failed', false], ['none', false]])('a project that is %s: the paragraph and the Autopilot line are there: %s', async (value, there) => {
+    const { service, agent, state } = await setup();
+    await service.registry.setEnabled(SPANNERCG, true);
+    if (value !== 'none') state('p1', value);
+    const cfg = await agent('p1');
+    // The server itself is there either way.
+    expect(cfg.servers.spannercg).toBeDefined();
+    expect(cfg.instructions.map((i) => i.server)).toEqual(there ? ['spannercg'] : []);
+    expect(await service.codeIndexReady('p1')).toBe(there);
+    // Another project's state says nothing about this one.
+    expect(await service.codeIndexReady('p2')).toBe(false);
+  });
+
+  it('no Autopilot line when spannercg is off for the project, when its extension list leaves it out, or when spannercg_explore is turned off', async () => {
+    const { service, agent, state } = await setup();
+    state('p1', 'ready');
+    expect(await service.codeIndexReady('p1')).toBe(false);
+    await service.registry.setEnabled(SPANNERCG, true, 'p1');
+    expect(await service.codeIndexReady('p1')).toBe(true);
+    expect(await service.codeIndexReady('p1', [SPANNERCG])).toBe(true);
+    expect(await service.codeIndexReady('p1', ['@oide/ext-git'])).toBe(false);
+    expect(await service.codeIndexReady('p1', [])).toBe(false);
+    await service.setToolEnabled(SPANNERCG, 'spannercg_search', false);
+    expect(await service.codeIndexReady('p1')).toBe(true);
+    await service.setToolEnabled(SPANNERCG, 'spannercg_explore', false);
+    expect(await service.codeIndexReady('p1')).toBe(false);
+    // The paragraph asks for the same tool, so it goes too.
+    expect((await agent('p1')).instructions).toEqual([]);
   });
 
   it('ignores the instructions of a folder extension, with a warning, but gives it the project path', async () => {
