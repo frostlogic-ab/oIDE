@@ -66,6 +66,24 @@ describe('registerAgent for ACP agents', () => {
     expect(out.map((s) => s.name)).toEqual(['oide', 'db']);
   });
 
+  it('acpServers leaves alwaysLoad out: it is an option of the Claude Code CLI only', async () => {
+    const s = { command: 'x', args: ['serve'], env: { A: '1' } };
+    expect(acpServers({ s: { ...s, alwaysLoad: true } }, {})).toEqual([{ name: 's', command: 'x', args: ['serve'], env: [{ name: 'A', value: '1' }] }]);
+    expect(acpServers({ s: { ...s, alwaysLoad: true } }, {})).toEqual(acpServers({ s }, {}));
+    // Also through registerAgent, for a server started directly and one started through the launcher.
+    const server = new OideMcpServer({ appDataDir: mkdtempSync(join(tmpdir(), 'oide-mcp-acp-')), nodeBinary: process.execPath });
+    servers.push(server);
+    await server.start();
+    const reg = await server.registerAgent(
+      'agent-1',
+      { onPermissionRequest: () => undefined, onPermissionResolved: () => undefined, onReview: () => undefined },
+      { s: { ...s, alwaysLoad: true }, launched: { command: 'db', args: ['${TOKEN}'], alwaysLoad: true } },
+      { secretEnv: { TOKEN: 't' } },
+    );
+    expect(reg.acpServers.map((x) => x.name)).toEqual(['oide', 's', 'launched']);
+    expect(JSON.stringify(reg.acpServers)).not.toContain('alwaysLoad');
+  });
+
   it('acpServers fills placeholders from the env and keeps unknown ones empty', () => {
     expect(acpServers({ s: { command: 'x', args: ['${A}', '${B:-dflt}', '${C}'] } }, { A: 'a' })).toEqual([{ name: 's', command: 'x', args: ['a', 'dflt', ''], env: [] }]);
   });

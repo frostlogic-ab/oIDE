@@ -21,7 +21,7 @@ export interface AgentToolHandlers {
 
 export type McpServerEntry =
   | { type: 'http' | 'sse'; url: string; headers?: Record<string, string>; /** The CLI's limit for one tool call, in ms. */ timeout?: number }
-  | { type?: 'stdio'; command: string; args?: string[]; env?: Record<string, string> };
+  | { type?: 'stdio'; command: string; args?: string[]; env?: Record<string, string>; /** Claude Code loads the tools from the start instead of deferring them. */ alwaysLoad?: true };
 
 /**
  * An MCP server as an Agent Client Protocol client hands it to the agent in `session/new` (ADR 0030):

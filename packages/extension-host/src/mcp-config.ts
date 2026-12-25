@@ -11,7 +11,7 @@ import { effectiveMcpCommand, PROJECT_PATH_PLACEHOLDER, type LoadedExtension, ty
  */
 
 export type McpServerJson =
-  | { type: 'stdio'; command: string; args: string[]; env?: Record<string, string>; cwd?: string }
+  | { type: 'stdio'; command: string; args: string[]; env?: Record<string, string>; cwd?: string; /** The CLI loads the tools from the start instead of deferring them. */ alwaysLoad?: true }
   | { type: 'http'; url: string; headers?: Record<string, string> };
 
 export interface AgentMcpConfig {
@@ -146,6 +146,9 @@ export function buildMcpConfig(input: BuildMcpConfigInput): AgentMcpConfig {
       const command = fixed === 'node' && input.nodeCommand ? input.nodeCommand : fixed;
       const json: McpServerJson = { type: 'stdio', command, args: s.args.map(fill), cwd: s.cwd };
       if (Object.keys(s.env).length) json.env = Object.fromEntries(Object.entries(s.env).map(([k, v]) => [k, fill(v)]));
+      // A loaded tool takes up context in every agent, so only extensions that ship with oIDE may ask for it.
+      if (s.alwaysLoad && record.source === 'builtin') json.alwaysLoad = true;
+      else if (s.alwaysLoad) out.warnings.push(`${record.name}: alwaysLoad of MCP server "${name}" is ignored: only built-in extensions can load their tools from the start`);
       out.mcpServers[name] = json;
       // This text steers agents, so only extensions that ship with oIDE may add it.
       if (s.instructions && record.source === 'builtin') out.instructions.push({ server: name, text: s.instructions });

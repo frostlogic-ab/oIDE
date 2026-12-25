@@ -577,7 +577,7 @@ export class ExtensionsService {
     this.proxy.setAgentServers(agentId, proxied);
     const servers: Record<string, McpServerEntry> = {};
     for (const [name, s] of Object.entries(cfg.mcpServers)) {
-      servers[name] = s.type === 'stdio' ? { type: 'stdio', command: s.command, args: s.args, ...(s.env ? { env: s.env } : {}) } : { type: 'http', url: s.url, ...(s.headers ? { headers: s.headers } : {}) };
+      servers[name] = s.type === 'stdio' ? { type: 'stdio', command: s.command, args: s.args, ...(s.env ? { env: s.env } : {}), ...(s.alwaysLoad ? { alwaysLoad: true } : {}) } : { type: 'http', url: s.url, ...(s.headers ? { headers: s.headers } : {}) };
     }
     const tools: ExtensionToolRef[] = [];
     for (const { record, loaded } of extensions) {

@@ -491,6 +491,21 @@ mcp__probe__db_schema  mcp__probe__plain_tool  mcp__probe__with_space_plus
   check `buildLaunch` normalizes `ExtensionToolRef` server and tool names the same way.
 - Server names were not tested with special characters: manifests and custom servers only allow `[A-Za-z0-9_-]`.
 
+## Tools loaded from the start (`alwaysLoad`)
+
+Measured 2026-12-25, CLI 2.1.354, Windows 11. `"alwaysLoad": true` on a server in the `--mcp-config` file keeps its tools
+out of tool search ([documented](https://code.claude.com/docs/en/mcp#exempt-a-server-from-deferral) for every server type).
+oIDE sets it on `spannercg` only.
+
+- **By hand, `claude -p --model sonnet`**, one run each with the same spannercg server and a prompt that names
+  `spannercg_explore`: without the option the first call was `ToolSearch select:mcp__spannercg__…`; with it, the first call
+  was `spannercg_explore`. The first request was 38,036 tokens without and 38,894 with: about 860 more for two tools.
+- **Agents started by oIDE** (`e2e/spannercg-worktree-real.spec.ts`, sonnet, both worktree cases): the `mcp.json` entry had
+  `alwaysLoad: true`, and the calls were `spannercg_explore`, `Read`, `Edit`, with no `ToolSearch`. The spec now checks that.
+  Its goal names the tool, so this shows that the tool is there, not that agents choose it more often.
+- The `init` event lists the tools the same way with and without the option, so it does not show which are deferred.
+- A server that never answers holds up the start for 30 s, with or without the option (one run each).
+
 ## Windows `.cmd` shims and multi-line arguments
 
 `cmd.exe` ends the command line at a newline, so a multi-line `--append-system-prompt` passed through
