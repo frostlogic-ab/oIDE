@@ -10,6 +10,23 @@ Conventional Commit titles of merged pull requests, in the release pull request 
 `main`. Do not add entries by hand; give your pull request a good title instead. The pipeline is
 described in [docs/wiki/pages/release-pipeline.md](docs/wiki/pages/release-pipeline.md).
 
+## [1.13.0](https://github.com/frostlogic-ab/oIDE/compare/v1.12.0...v1.13.0) (2026-12-25)
+
+
+### Added
+
+* **site:** five nav links, new footer links and a header that fits small screens ([b3e968b](https://github.com/frostlogic-ab/oIDE/commit/b3e968b97dabd67cda83723d7e8079347d1a4412))
+* **site:** make "Orchestrate with voice" the hero and move the film to #tour ([d66b341](https://github.com/frostlogic-ab/oIDE/commit/d66b341624c5ac33c443cb5c4967155910b0d696))
+* **site:** remove the Developer Cowork section and seven feature blocks ([0668216](https://github.com/frostlogic-ab/oIDE/commit/06682169a8c8f97d86e846d74730e794b72c3252))
+* **spannercg:** ask agents to start with SpannerCG, at the top of the system prompt ([c3c1408](https://github.com/frostlogic-ab/oIDE/commit/c3c14089f85f8c77f437aa62bfa9fea6396066be))
+* **spannercg:** load its tools from the start instead of deferring them ([220ad28](https://github.com/frostlogic-ab/oIDE/commit/220ad288a746d8c26ea07644e77345397e230747))
+
+
+### Fixed
+
+* **site:** open the hero download menu rightwards so it is never clipped ([1828d6b](https://github.com/frostlogic-ab/oIDE/commit/1828d6b3e8f7d33b0db82ddb1d3e365036da69bd))
+* **spannercg:** no error or cloud offer for people who use it only locally ([2501d8c](https://github.com/frostlogic-ab/oIDE/commit/2501d8cf2103840c9332c30b8f646acaeba35c39))
+
 ## [1.12.0](https://github.com/frostlogic-ab/oIDE/compare/v1.11.0...v1.12.0) (2026-12-23)
 
 
