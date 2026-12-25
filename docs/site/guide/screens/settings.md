@@ -109,8 +109,8 @@ An extension that works in the background shows its status under its name: what 
 what failed, and buttons for what to do next. There is one line for the extension and one per project. An
 extension that stopped after an error has a **Restart** button.
 
-With [SpannerCG](/guide/spannercg) turned on, its line shows the install and the database, with **Install**, **Use local Spanner
-Omni** and **Connect to Cloud Spanner**. Each project's line shows "Indexing…", "Up to date" with the last sync, the number of files and
+With [SpannerCG](/guide/spannercg) turned on, its line shows the install and the database, with **Install** and **Use local Spanner
+Omni**, and **Connect to Cloud Spanner** once you filled in a Cloud Spanner setting. Each project's line shows "Indexing…", "Up to date" with the last sync, the number of files and
 symbols, or what failed, with **Cancel** or **Retry**. `spannercg.autoSync` turns the automatic updates off.
 
 **Marketplace index URL**, empty by default: the Marketplace then lists only the extensions built into

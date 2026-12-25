@@ -23,6 +23,7 @@ export const LOCAL_ONLY = 'local';
  * @property {string} [at] When that was.
  * @property {number} fails Failures in a row.
  * @property {number} unreached Runs in a row that brought the local index up to date, but did not reach the database.
+ * @property {string} [refused] Why the database did not take the last run, when it was there; the local index is right.
  * @property {{ since: number, why: string, at: number }} [error] Why the index is out of date, until a sync works. `at`: the last try.
  */
 
@@ -127,7 +128,7 @@ export function createSchedule(onDue) {
       return {
         /** @param {string} into */
         done(into) {
-          Object.assign(e, { into, at: new Date().toISOString(), fails: 0, unreached: 0, error: undefined });
+          Object.assign(e, { into, at: new Date().toISOString(), fails: 0, unreached: 0, refused: undefined, error: undefined });
           planned();
         },
         /** @param {string} why @param {number} last when the index was last known to be right */
@@ -138,9 +139,9 @@ export function createSchedule(onDue) {
           e.error = { since: e.error?.since ?? since ?? last, why, at: Date.now() };
           retry(e, e.fails++);
         },
-        /** The local index is right, but the database could not be reached. */
-        unreached() {
-          Object.assign(e, { into: LOCAL_ONLY, at: new Date().toISOString(), fails: 0, error: undefined });
+        /** The local index is right, but the database could not be reached, or did not take it. @param {string} [refused] why it did not */
+        unreached(refused) {
+          Object.assign(e, { into: LOCAL_ONLY, at: new Date().toISOString(), fails: 0, refused, error: undefined });
           // A change meanwhile has its own, shorter wait.
           if (!planned()) retry(e, e.unreached);
           e.unreached++;

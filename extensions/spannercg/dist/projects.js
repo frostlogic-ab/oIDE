@@ -42,6 +42,8 @@ const NO_CLI = 'There is no spannercg that starts. Settings › Extensions › s
 /** What oIDE passes to `drop-repo`. */
 const REPO_ID = /^[A-Za-z0-9][\w./-]{0,199}$/;
 const ACTIVE = /Another indexing run is active/i;
+/** A value that a retry does not make smaller, such as spannercg 0.1.19's `push_dirty_deleted`: `sync` only ever adds to it, `index` starts it anew. */
+const TOO_LARGE = /exceeds the maximum size limit/i;
 const ALREADY = /already has remote codebase knowledge/i;
 
 /**
@@ -461,14 +463,20 @@ export function createProjects(ctx, opts = {}) {
           };
         }
         const inDatabase = to && to.repoId && published?.has(to.repoId) ? to.repoId : undefined;
+        // Agents of this project read the local index, which is right: a note, not an error.
+        const refused = local && sync?.into === LOCAL_ONLY ? sync.refused : undefined;
+        const tooLarge = refused !== undefined && TOO_LARGE.test(refused);
         const lines = [
+          refused
+            ? `Agents in this project have the newest index. Only the copy in the database on this computer, for questions from other projects, is older: ${refused}\n${tooLarge ? 'Rebuild the index to update that copy too.' : 'oIDE tries again by itself.'}`
+            : '',
           entry?.at ? '' : `oIDE did not make this index${auto && local ? ', but keeps it up to date.' : ' and leaves it as it is.'}`,
           look.kind === 'unpublished' ? 'It is not in the database: publishing it was cancelled.' : (to?.cloud || entry?.repoId) && inDatabase ? `In the database as "${inDatabase}".` : '',
           ...(await facts(project, entry, syncedAt)),
           json ? 'spannercg wrote a new spannercg.json in the main checkout. oIDE does not commit it: that is up to you.' : '',
         ];
         // The database has an older index than the project's folder, and is not there to get the new one.
-        if (auto && sync?.into === LOCAL_ONLY && (sync.unreached || (!setup && (entry?.repoId ?? (await committedRepoId(project.path)))))) {
+        if (auto && sync?.into === LOCAL_ONLY && ((sync.unreached && !sync.refused) || (!setup && (entry?.repoId ?? (await committedRepoId(project.path)))))) {
           return {
             state: 'attention',
             text: `Up to date on this computer; ${to?.cloud ? 'Cloud Spanner cannot be reached' : 'the database is not running'}`,
@@ -491,7 +499,7 @@ export function createProjects(ctx, opts = {}) {
           state: 'ok',
           text: `${upToDate ? `Up to date, last sync ${when(upToDate)}` : at ? `Indexed ${when(at)}` : 'Indexed'}${json ? '; spannercg.json is new' : ''}`,
           detail: lines.filter(Boolean).join('\n') || "New agents in this project get spannercg's answers.",
-          ...(look.kind === 'unpublished' ? { actions: [index('Index again')] } : !local && setup ? { actions: [index('Index on this computer')] } : (await canPublish(project)) ? { actions: [PUBLISH_ACTION] } : {}),
+          ...(refused ? { actions: [tooLarge ? { command: REBUILD, title: 'Rebuild index…' } : { command: SYNC, title: 'Retry' }] } : look.kind === 'unpublished' ? { actions: [index('Index again')] } : !local && setup ? { actions: [index('Index on this computer')] } : (await canPublish(project)) ? { actions: [PUBLISH_ACTION] } : {}),
         };
       }
     }
@@ -1049,12 +1057,14 @@ export function createProjects(ctx, opts = {}) {
       // Exit code 0 also when the database did not get it (ADR 0065, section 5).
       const refused = known && /^.*Could not update the remote.*$/m.exec(said)?.[0];
       if (refused && !(to?.cloud ? isOffline(refused) : /ECONNREFUSED|Could not connect|unreachable/i.test(refused))) problem = errorText(refused, '', '');
-      if (problem) {
-        const p = to?.cloud && explain(problem, to.cloud.target, 'publish');
+      if (problem && to?.cloud) {
+        const p = explain(problem, to.cloud.target, 'publish');
         throw new Error(p ? `${p.text}. ${p.detail}\n${problem}` : problem);
       }
+      // The run itself worked, so the index that agents read is right (`statusOf`).
+      if (problem) ctx.log.warn(`the local database did not take a sync: ${problem}`);
       if (known && !refused && !/Remote codebase knowledge(:| is already)/.test(said)) throw new Error('spannercg finished, but did not say that the database is up to date.');
-      if (refused || unread) run.unreached();
+      if (refused || unread) run.unreached(problem || undefined);
       else run.done(to && known ? to.address : LOCAL_ONLY);
       const trouble = troubles.get(project.id);
       if (trouble) trouble.over = true;

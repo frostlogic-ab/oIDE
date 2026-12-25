@@ -259,3 +259,11 @@ Section 2 said that oIDE never runs `connect`, and the second amendment that not
 - **Never `drop-repo` there.** A graph under an id that oIDE began to publish counts as published, and `sync` brings it up to date. That claim ends
   once the list of repos lacks the id, because a teammate's oIDE uses the same one.
 - **Still unverified:** a real instance. Everything after the credentials check comes from upstream's code at 0.1.19 and from stand-ins.
+
+## Sixth amendment (2026-12-25): local use without errors or offers about another database
+- **A copy that a database on this computer refuses is not an error.** `sync` ends with exit code 0 and "your local copy is fine", and the
+  project's agents read that local index. The status stays "Up to date" and its detail says why the copy is older. Before, it said "Out of date".
+- **Why it happened:** 0.1.19 adds to `push_dirty_deleted` on syncs, never clears it, and copies it into a column of 2,621,440 characters. Only
+  `index` starts it anew, so the status offers a rebuild. Rejected: clearing it in spannercg's own file (its format is upstream's), and
+  rebuilding without a question.
+- **Connect to Cloud Spanner is offered only once a cloud setting is filled in.** That tells enough, so there is no "local only" setting.

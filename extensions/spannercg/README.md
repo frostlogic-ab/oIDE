@@ -95,6 +95,9 @@ oIDE runs `spannercg sync` in the main checkout of every trusted project that ha
 - **The database is not running:** the local index is synced all the same. The status says that the database is not running, and it
   gets the changes once it is back. For your own Spanner Omni on this computer oIDE looks every 30 seconds whether its port answers; when
   oIDE's own could not start, its status says why.
+- **The database on this computer does not take the changes:** the project stays "Up to date", because its agents read the local index. The
+  detail says why the copy is older, with **Retry**. When a value is too large for the database, a retry never helps (spannercg 0.1.19 keeps a list,
+  `push_dirty_deleted`, that only `index` starts anew), so the button is **Rebuild index…**.
 - **Turn it off** with `spannercg.autoSync` in Settings › Extensions. Nothing then updates the index, because oIDE starts the agents'
   server with `--no-watch`.
 
@@ -177,7 +180,8 @@ with upstream's guide, [Onboard repos as the platform team](https://github.com/c
 1. Fill in `spannercg.cloudProject` and `spannercg.cloudInstance` in Settings › Extensions, and `spannercg.registryDatabase` only when your
    team does not use `codegraph-registry`. oIDE checks their format before any program starts; a value with a space, a quote or
    another character that a shell reads is refused.
-2. Choose **Connect to Cloud Spanner** in the status. With empty settings it opens them and says which ones to fill in. It needs the
+2. Choose **Connect to Cloud Spanner** in the status. It appears within seconds once one of the first two is filled in; while both are
+   empty, oIDE says nothing about Cloud Spanner. When one is missing it opens the settings and says which. It needs the
    [Google Cloud CLI](https://cloud.google.com/sdk/docs/install) (`gcloud`), which oIDE does not install.
 3. oIDE runs `spannercg connect --project … --instance … --registry-db …`. When the Google sign-in is missing or has expired, it asks, and
    then starts `gcloud auth application-default login`, which signs you in through your browser. **Cancel** ends that.
@@ -358,7 +362,8 @@ appear.
 - `spannercg.autoSync` (on by default): keep the indexes up to date. oIDE reads it before each sync; turned on again, the next
   change in a project brings in everything that was missed.
 - `spannercg.cloudProject`, `spannercg.cloudInstance` and `spannercg.registryDatabase` (all empty by default): the Cloud Spanner that
-  **Connect to Cloud Spanner** uses. Changing them changes nothing until you choose that button.
+  **Connect to Cloud Spanner** uses. The button is shown only once the project or
+  the instance is filled in. Changing them changes nothing until you choose it.
 - Capabilities: `spawn` (the `spannercg` program, `node` and `npm` for the install, `docker` for Spanner Omni, `gcloud` for the Google
   sign-in, and `git`), network
   `spanner.googleapis.com` and `oauth2.googleapis.com` (Cloud Spanner and Google sign-in tokens), `us-docker.pkg.dev` (the

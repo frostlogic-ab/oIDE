@@ -287,8 +287,8 @@ test('accepted: from off to an index that follows the code, and removed again', 
   await expect(w.overall).toContainText('Local Spanner Omni is running', { timeout: 30_000 });
   await expect(w.project).toContainText(/In the database as "shop-\w{10}"/, { timeout: 30_000 });
   await w.shot('6-running');
-  // Three buttons do not squeeze the text, and stay inside the line.
-  await expect(w.overall.getByRole('button')).toHaveText(['Connect to Cloud Spanner', 'Remove local Spanner Omni', 'Read the licence']);
+  // The buttons do not squeeze the text, and stay inside the line.
+  await expect(w.overall.getByRole('button')).toHaveText(['Remove local Spanner Omni', 'Read the licence']);
   const line = (await w.overall.boundingBox())!;
   const text = (await w.overall.getByText('Local Spanner Omni is running', { exact: true }).boundingBox())!;
   expect(text.width).toBeGreaterThanOrEqual(line.width / 2);

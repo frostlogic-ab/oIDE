@@ -327,6 +327,8 @@ test declines every question and checks that no install and no download ran; a t
 What a person sees and which role each error needs: `extensions/spannercg/README.md`.
 
 - **Settings** go through `targetFrom` (Google's own formats) before a program starts; a refused or empty one answers `{ openSettings, message }`.
+- **Not named, not mentioned:** `show` in `omni.js` leaves out **Connect to Cloud Spanner** while both `spannercg.cloudProject` and
+  `spannercg.cloudInstance` are empty, and looks at them every 5 s to put it back, since host code is not told of a changed setting.
 - **`connect`** runs `spannercg connect` with separate arguments, then `repos --json` tied to the same instance by the environment. That gives the
   exact reason of a failure (`explain`), and shows that the sign-in works where `connect` does not see one: it starts `gcloud` with
   `execFile`, which finds no `.cmd` on Windows, and it does not know an application-default sign-in alone (0.1.19,
@@ -420,7 +422,11 @@ database is down. [ADR 0065](../../adr/0065-oide-sets-up-and-runs-spannercg.md),
 - **Database down:** the local index is synced with the CLI alone, and `into` remembers that the database lacks it. The person's own
   Spanner Omni on a loopback address, down when oIDE looked, is noticed by `lookAgain` in `omni.js`: a connect to its port every 30 s, and
   only when that answers the CLI is asked (less often while it answers and still does not work). A sync that says
-  "Could not update the remote codebase knowledge" (exit code 0) counts the same when it could not connect, else as a failure.
+  "Could not update the remote codebase knowledge" (exit code 0) counts the same when it could not connect.
+- **Copy refused** by a database on this computer for another reason: `refused` in `sync.js`, with the waits of a database that is down. The local
+  index is right, so the status stays `ok`, with the reason and **Retry**. For "exceeds the maximum size limit" the button is **Rebuild index…**: 0.1.19 never
+  clears `push_dirty_deleted` in `project_metadata` and copies it along, so from 2,621,440 characters on every copy fails until `index` makes the file
+  anew. Cloud Spanner refusing a sync is still an error.
 - **Failures** wait 1, 5, then 30 min each; file changes do not shorten that, also not one that became due while the failing sync ran. Tries by itself do not show "Syncing…", because each new
   turn to `error` would be a new toast. Retry is the command `spannercg.syncProject`.
 - **`spannercg.autoSync`** is read at every look, since host code is not told of a changed setting; turned on again, the next change syncs.
