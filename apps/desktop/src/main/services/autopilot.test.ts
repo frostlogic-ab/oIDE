@@ -1,10 +1,11 @@
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   applyBoardOps,
   cardContentHash,
+  CODE_INDEX_LINE,
   defaultBoard,
   type AccountUsage,
   type AgentSpec,
@@ -20,9 +21,14 @@ import {
 import { AUTOPILOT_KV_KEY, AutopilotService, orderQueue, waitsForPerson, type AutopilotConfirmInfo, type AutopilotDeps, type AutopilotTimers } from './autopilot.js';
 import { DISPATCH_WAITS_KV_KEY } from './dispatch-waits.js';
 import type { GhWorkflowRun, RunJob } from '@oide/git';
+import { openStore, type SecretStore } from '@oide/store';
+import type { MainContext } from '../context.js';
 import { BaseChecksService, type BaseChecksGit, type MainFailing } from './base-checks.js';
+import { ExtensionsService } from './extensions.js';
 import type { MainCiFailure } from './main-ci.js';
 import { MAIN_FIX_GOAL, MainFixService } from './main-fix.js';
+import type { Platform } from './platform.js';
+import type { ProjectsService } from './projects.js';
 
 const STRATEGY = { kind: 'single', lead: { model: 'opus' } } as const;
 const T0 = new Date(2026, 11, 1, 10, 0, 0).getTime();
@@ -409,6 +415,74 @@ describe("The extensions Autopilot's builders may use (agents.autopilot.extensio
     await ready(h, 'First');
     expect(h.spawned).toHaveLength(1);
     expect(h.spawned[0]).toMatchObject({ provider, extensions: ['ext-docs'], extensionsOnly: true });
+  });
+});
+
+describe("The code index line in the goal (autopilot.md › The start)", () => {
+  /** Main's answer (ExtensionsService.codeIndexReady; its rules are tested in extensions.test.ts), and what it was asked. */
+  const withIndex = (h: ReturnType<typeof harness>, answer: () => Promise<boolean>) => {
+    const asked: unknown[] = [];
+    h.deps.codeIndexReady = (projectId, extensions) => {
+      asked.push([projectId, extensions]);
+      return answer();
+    };
+    return asked;
+  };
+
+  const SPANNERCG = '@oide/ext-spannercg';
+  const closers: Array<() => unknown> = [];
+  afterEach(async () => {
+    for (const c of closers.splice(0).reverse()) await c();
+  });
+
+  /** The real ExtensionsService with the repo's own spannercg on for p1, whose project has this state. */
+  async function realIndex(state?: string) {
+    const dir = mkdtempSync(join(tmpdir(), 'oide-autopilot-index-'));
+    closers.push(() => rmSync(dir, { recursive: true, force: true }));
+    const store = openStore(':memory:');
+    closers.push(() => store.close());
+    const service = new ExtensionsService({
+      ctx: { userDataDir: dir, emit() {}, log: { debug() {}, info() {}, warn() {}, error() {} } } as unknown as MainContext,
+      store,
+      secrets: {} as SecretStore,
+      platform: { builtinExtensionDirs: [resolve(import.meta.dirname, '../../../../../extensions')] } as unknown as Platform,
+      projects: { get: (id: string) => (id === 'p1' ? { id, name: 'shop', path: dir, trusted: true } : undefined), list: () => [], onListChanged: () => undefined } as unknown as ProjectsService,
+      agents: { list: () => [], send: () => undefined },
+      readArtifact: async () => Promise.reject(new Error('not used')),
+    });
+    closers.push(() => service.dispose());
+    await service.start();
+    await service.registry.setEnabled(SPANNERCG, true, 'p1');
+    if (state) store.ui.kv.set(`ext-project-states:${SPANNERCG}`, { p1: state });
+    return service;
+  }
+
+  it.each([['ready', undefined, true], ['shared', undefined, true], ['ready', [SPANNERCG], true], ['ready', ['ext-docs'], false], [undefined, undefined, false]] as const)('spannercg on, project state %s, Autopilot extension list %j: %s', async (state, list, there) => {
+    const service = await realIndex(state);
+    const h = harness();
+    if (list) allowExtensions(h, [...list]);
+    h.deps.codeIndexReady = (projectId, extensions) => service.codeIndexReady(projectId, extensions);
+    await ready(h, 'First');
+    expect(h.spawned).toHaveLength(1);
+    expect(h.spawned[0]!.goal.includes(CODE_INDEX_LINE)).toBe(there);
+  });
+
+  it("is absent when main says no, and Autopilot's own extension list is what main is asked about", async () => {
+    const h = harness();
+    allowExtensions(h, ['ext-docs']);
+    const asked = withIndex(h, async () => false);
+    await ready(h, 'First');
+    expect(h.spawned).toHaveLength(1);
+    expect(h.spawned[0]!.goal).not.toContain('spannercg');
+    expect(asked).toEqual([['p1', ['ext-docs']]]);
+  });
+
+  it('a failed look starts the agent without the line', async () => {
+    const h = harness();
+    withIndex(h, () => Promise.reject(new Error('no registry')));
+    await ready(h, 'First');
+    expect(h.spawned).toHaveLength(1);
+    expect(h.spawned[0]!.goal).not.toContain('spannercg');
   });
 });
 

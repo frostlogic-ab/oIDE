@@ -60,6 +60,11 @@ export function hostSecretAdapter(s: SecretStore): HostSecretStore {
 /** Carries a main checkout path that itself contains `${…}` to an extension's MCP server (`computeConfig`). */
 const PROJECT_PATH_ENV = 'OIDE_PROJECT_PATH';
 
+/** The built-in code index: its extension, its MCP server and the tool oIDE asks agents to start with. */
+const CODE_INDEX = { extension: '@oide/ext-spannercg', server: 'spannercg', tool: 'spannercg_explore' } as const;
+/** The project states it sets (`contributes.menus[].when`) in which agents can query the project. */
+const CODE_INDEX_READY: ReadonlySet<string | undefined> = new Set(['ready', 'shared']);
+
 export interface AgentExtensionConfig {
   servers: Record<string, McpServerEntry>;
   tools: ExtensionToolRef[];
@@ -590,8 +595,24 @@ export class ExtensionsService {
       for (const t of s.tools) tools.push({ server: s.name, tool: t.name, risk: t.risk, enabled: t.enabled });
     }
     for (const w of cfg.warnings) this.o.ctx.log.warn('[mcp config]', w);
+    // SpannerCG's text says the index is ready and to start with its explore tool: only where both are true.
+    const codeIndex = enabled.some((e) => this.canExplore(e, spec.projectId));
+    const instructions = cfg.instructions.filter((i) => i.server !== CODE_INDEX.server || codeIndex);
     const env = project && viaEnv ? { ...cfg.env, [PROJECT_PATH_ENV]: project.path } : cfg.env;
-    return { servers, tools, env, instructions: cfg.instructions, warnings: cfg.warnings };
+    return { servers, tools, env, instructions, warnings: cfg.warnings };
+  }
+
+  /** `e` is SpannerCG, its explore tool is not turned off, and the project's index can be queried now (not while it is `busy`). */
+  private canExplore(e: InstalledExtension, projectId: string): boolean {
+    return e.name === CODE_INDEX.extension && !e.disabledTools.includes(mcpToolName(CODE_INDEX.server, CODE_INDEX.tool)) && CODE_INDEX_READY.has(this.statesOf(e.name)[projectId]);
+  }
+
+  /**
+   * Whether an agent of the project gets `spannercg_explore` and can query the project with it. `allowed`: the only
+   * extension ids the agent may use (Autopilot's own list), undefined for every one that is on.
+   */
+  async codeIndexReady(projectId: string, allowed?: readonly string[]): Promise<boolean> {
+    return (await this.registry.enabledFor(projectId)).some((e) => (!allowed || allowed.includes(e.id)) && this.canExplore(e, projectId));
   }
 
   // ---------------------------------------------------------------- extension UI contributions

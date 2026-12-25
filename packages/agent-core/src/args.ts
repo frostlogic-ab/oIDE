@@ -1454,7 +1454,8 @@ export function buildLaunch(spec: AgentSpec, ctx: LaunchContext): LaunchPlan {
     else warnings.push('This CLI has no --permission-prompt-tool; prompts cannot reach oIDE');
   }
 
-  // System prompt: oIDE contract, then system-prompt techniques in Settings order
+  // System prompt: what built-in extensions say about their servers, the oIDE contract, then system-prompt techniques in
+  // Settings order. The extensions' text goes first: at the end, after oIDE's steps, agents rarely acted on it.
   // A reviewer gets no techniques: its contract is the whole of its instructions.
   // Gate checks only for an ordinary agent (an artifact agent works in no worktree of its own).
   const gateChecks = reviewer || planner || spec.artifactId ? undefined : ctx.gateChecks;
@@ -1478,6 +1479,7 @@ export function buildLaunch(spec: AgentSpec, ctx: LaunchContext): LaunchPlan {
       : triage
         ? [boardTriageContract({ agentName, agentId: ctx.agentId, cwd: ctx.cwd, artifactId: spec.artifactId!, ...(ctx.projectPath ? { projectPath: ctx.projectPath } : {}) })]
       : [
+    ...(ctx.extensionInstructions ?? []).map((i) => i.text),
     videoExport
       ? videoExportContract({ agentName, agentId: ctx.agentId, cwd: ctx.cwd, artifactId: spec.artifactId!, routed })
       : research
@@ -1486,7 +1488,6 @@ export function buildLaunch(spec: AgentSpec, ctx: LaunchContext): LaunchPlan {
       ? artifactContract({ agentName, agentId: ctx.agentId, cwd: ctx.cwd, artifactId: spec.artifactId, routed, startAgents, ...(ctx.capturePages ? { capturePages: true } : {}), ...artifactRefOpts(ctx, spec.artifactId, !!projectRead), ...(projectRead ? { projectPath: ctx.projectPath!, ...(ctx.projectName ? { projectName: ctx.projectName } : {}) } : {}) })
       : oideContract({ agentName, agentId: ctx.agentId, cwd: ctx.cwd, ...(ctx.branch ? { branch: ctx.branch } : {}), ...(ctx.baseRef ? { baseRef: ctx.baseRef } : {}), routed, startAgents, ...(spec.autoTitle ? { autoTitle: true } : {}), ...(ctx.capturePages ? { capturePages: true } : {}), ...(ctx.linkedDesigns?.length ? { linkedDesigns: ctx.linkedDesigns } : {}), ...(gateChecks?.length ? { gateChecks } : {}), ...(ctx.prDraft === false ? { prDraft: false } : {}) }),
     ...picked.filter((t) => t.placement === 'system-prompt').map((t) => t.text.trim()),
-    ...(ctx.extensionInstructions ?? []).map((i) => i.text),
   ];
   const appendSystemPrompt = systemParts.filter(Boolean).join('\n\n');
   args.push('--append-system-prompt', appendSystemPrompt);

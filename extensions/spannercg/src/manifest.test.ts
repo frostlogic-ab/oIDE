@@ -57,12 +57,14 @@ describe('spannercg extension', () => {
     expect(s).toMatchObject({ command: 'spannercg', commandSetting: 'spannercg.path', args: ['serve', '--mcp', '--no-watch', '--path', '${project.path}'], env: {} });
   });
 
-  it('tells agents that the index shows the main checkout, not their edits', () => {
+  it('tells agents to start with spannercg_explore, and that the index shows the main checkout, not their edits', () => {
     const text = loadManifest(root).mcpServers.spannercg?.instructions ?? '';
-    expect(text).toMatch(/shows the project's main checkout/);
-    expect(text).toMatch(/neither your edits/);
-    expect(text).toMatch(/paths it returns are relative/);
-    expect(text).toMatch(/Read a file in your own folder before you edit it/);
+    expect(text).toMatch(/^\*\*Finding code in this project: start with spannercg\*\*\n\n/);
+    expect(text).toMatch(/Before your first grep, find, ls, cat or file read for code, call `spannercg_explore`/);
+    expect(text).toMatch(/shows the project's main checkout, not your edits or your branch's commits/);
+    expect(text).toMatch(/paths are relative to the project's root/);
+    expect(text).toMatch(/Read the file in your own working folder only right before you edit it/);
+    expect(text).toMatch(/no project is loaded, call `spannercg_list_repos`/);
   });
 
   it('declares every upstream tool, each read-only', () => {

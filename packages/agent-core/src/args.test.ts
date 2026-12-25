@@ -267,10 +267,16 @@ describe('buildLaunch', () => {
     expect(flagValue(untrusted.args, '--disallowedTools')).toMatch(/WebFetch/);
   });
 
-  it('adds what built-in extensions say about their servers after the contract, never for a reviewer', () => {
+  it('puts what built-in extensions say about their servers before the contract and the techniques, never for a reviewer or the orchestrator', () => {
     const extensionInstructions = [{ server: 'index', text: 'THE INDEX SHOWS THE MAIN CHECKOUT' }];
-    const plain = flagValue(buildLaunch(spec(), ctx()).args, '--append-system-prompt')!;
-    expect(flagValue(buildLaunch(spec(), ctx({ extensionInstructions })).args, '--append-system-prompt')).toBe(`${plain}\n\nTHE INDEX SHOWS THE MAIN CHECKOUT`);
+    const techniques = [{ id: 't1', name: 'a', description: '', text: 'SYS-TECHNIQUE', placement: 'system-prompt' as const, builtIn: false, enabledByDefault: false, scope: 'global' as const }];
+    const builder = spec({ techniques: ['t1'] });
+    const plain = flagValue(buildLaunch(builder, ctx({ techniques })).args, '--append-system-prompt')!;
+    expect(plain).toMatch(/^You are running inside oIDE[^]*SYS-TECHNIQUE$/);
+    expect(flagValue(buildLaunch(builder, ctx({ techniques, extensionInstructions })).args, '--append-system-prompt')).toBe(`THE INDEX SHOWS THE MAIN CHECKOUT\n\n${plain}`);
+    const orchestrator = buildLaunch(spec({ kind: 'orchestrator', title: 'Orchestrator', workIn: 'artifact-folder' }), ctx({ branch: undefined, baseRef: undefined, extensionInstructions }));
+    expect(orchestrator.appendSystemPrompt).toMatch(/^You are oIDE's orchestrator/);
+    expect(orchestrator.appendSystemPrompt).not.toContain('THE INDEX');
     const features = { ...cli.features, tools: true, 'setting-sources': true, 'strict-mcp-config': true };
     const review = buildLaunch(spec({ reviewOf: 'agt-b', mode: 'default' }), ctx({ cli: CliInfo.parse({ ...cli, features }), extensionInstructions }));
     expect(review.appendSystemPrompt).not.toContain('THE INDEX');
