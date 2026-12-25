@@ -9,7 +9,7 @@ import { StandIn, standInContext } from './stand-in.test.helper.js';
 /** What the next `index` runs do: `hang` starts a child and never ends; `silent` says it worked but publishes nothing, `no-index` leaves no index; after `unconfirmed` the database cannot be read. */
 export type IndexMode = 'ok' | 'no-index' | 'unconfirmed' | 'hang' | 'fail' | 'publish-fail' | 'silent' | 'json' | 'active-once' | SyncMode;
 /** What the next `sync` runs do: fail, hold until `release()`, or bring only the local index up to date because the database is down or refuses. */
-export type SyncMode = 'sync-fail' | 'sync-hold' | 'sync-unreached' | 'sync-refused';
+export type SyncMode = 'sync-fail' | 'sync-hold' | 'sync-unreached' | 'sync-refused' | 'sync-too-large';
 /** oIDE's own Spanner Omni, which spannercg is connected to until the test says otherwise. */
 export const LOCAL = { kind: 'local', endpoint: 'localhost:15010', registryDatabase: 'codegraph-registry' } as const;
 
@@ -50,7 +50,7 @@ if (args[0] === 'sync') {
   if (how === 'sync-fail') fail('[ERR] Failed to sync: database is locked');
   writeFileSync('.spannercg/spannercg.db', code);
   if (env) {
-    const why = how === 'sync-unreached' ? 'Could not connect to local Spanner Omni (omni @ ' + target + ') (ECONNREFUSED).' : how === 'sync-refused' ? 'PERMISSION_DENIED' : undefined;
+    const why = how === 'sync-unreached' ? 'Could not connect to local Spanner Omni (omni @ ' + target + ') (ECONNREFUSED).' : how === 'sync-refused' ? 'PERMISSION_DENIED' : how === 'sync-too-large' ? '9 FAILED_PRECONDITION: New value exceeds the maximum size limit for this column in this database: project_metadata.value, size: 2645081, limit: 2621440.' : undefined;
     if (!why) writeFileSync(at('graph.json'), JSON.stringify({ target, repoId: env, code }));
     console.log(why ? '!  Could not update the remote codebase knowledge (your local copy is fine): ' + why : '*  Remote codebase knowledge: updated 1 file (3 unchanged) in 1ms');
   }

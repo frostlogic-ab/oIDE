@@ -2,7 +2,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import type { ProjectInfo } from '@oide/extension-api';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { repoIdFor, SYNC } from '../dist/projects.js';
+import { REBUILD, repoIdFor, SYNC } from '../dist/projects.js';
 import { matters, MAX_WAIT_MS, QUIET_MS, RETRY_MS } from '../dist/sync.js';
 import { LOCAL, Projects } from './projects-stand-in.test.helper.js';
 
@@ -441,7 +441,7 @@ describe('spannercg sync: the database', () => {
     expect(o.status(p)?.state).toBe('ok');
   });
 
-  it('takes a database that spannercg cannot reach for one to wait for, and any other refusal for a failure', { timeout: TIMEOUT }, async () => {
+  it('takes a database that spannercg cannot reach for one to wait for, and any other refusal for a note: the index that agents read is right', { timeout: TIMEOUT }, async () => {
     const p = pc.project('refused');
     const o = start([p]);
     await o.projects.ready({ program: pc.program, database: LOCAL });
@@ -455,10 +455,37 @@ describe('spannercg sync: the database', () => {
     vi.advanceTimersByTime(RETRY_MS[0]! - 1);
     await settled(o, 1);
     vi.advanceTimersByTime(1);
-    await until(() => expect(o.status(p)).toMatchObject({ state: 'error', detail: expect.stringContaining('PERMISSION_DENIED') }));
+    await until(() => expect(o.status(p)).toMatchObject({ state: 'ok', text: expect.stringMatching(/^Up to date, last sync/), detail: expect.stringContaining('PERMISSION_DENIED'), actions: [{ command: SYNC, title: 'Retry' }] }));
     pc.mode('ok');
-    vi.advanceTimersByTime(RETRY_MS[0]!);
+    vi.advanceTimersByTime(RETRY_MS[1]!);
     await synced(o, 3);
-    expect(o.status(p)?.state).toBe('ok');
+    expect(o.status(p)).toMatchObject({ state: 'ok', detail: expect.not.stringContaining('PERMISSION_DENIED') });
+    expect(o.status(p)?.actions).toBeUndefined();
+  });
+
+  it('a value too large for the local database is no error, is not tried in a loop, and a rebuild is offered', { timeout: TIMEOUT }, async () => {
+    const p = pc.project('large');
+    const o = start([p]);
+    await o.projects.ready({ program: pc.program, database: LOCAL });
+    await until(() => expect(o.status(p)?.detail).toContain('In the database as'));
+    const states: string[] = [];
+    const set = o.ctx.status.set.bind(o.ctx.status);
+    o.ctx.status.set = async (s) => (states.push(s.state), set(s));
+    pc.mode('sync-too-large');
+    code(p, 'newName');
+    change(o, p);
+    vi.advanceTimersByTime(QUIET_MS);
+    await synced(o, 1);
+    expect(readFileSync(db(p), 'utf8')).toBe('newName');
+    expect(o.status(p)).toMatchObject({ state: 'ok', text: expect.stringMatching(/^Up to date, last sync/), detail: expect.stringContaining('exceeds the maximum size limit'), actions: [{ command: REBUILD, title: 'Rebuild index…' }] });
+    await settled(o, 1);
+    // A change of the code is still synced without a long wait.
+    code(p, 'newerName');
+    change(o, p);
+    vi.advanceTimersByTime(QUIET_MS);
+    await synced(o, 2);
+    expect(readFileSync(db(p), 'utf8')).toBe('newerName');
+    expect(states).not.toContain('error');
+    expect(states).not.toContain('attention');
   });
 });

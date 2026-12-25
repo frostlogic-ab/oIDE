@@ -89,11 +89,13 @@ oIDE does not create an instance, because it costs money. Your platform team doe
 
 1. In Settings › Extensions fill in `spannercg.cloudProject` and `spannercg.cloudInstance`. Leave
    `spannercg.registryDatabase` empty unless your team uses another name.
-2. Choose **Connect to Cloud Spanner**. If you are not signed in to Google, oIDE asks, and Google's own sign-in opens in your browser.
+2. Choose **Connect to Cloud Spanner**, which appears in the status once one of these is filled in. If you are not signed in to Google, oIDE asks, and Google's own sign-in opens in your browser.
    oIDE never sees your Google password or tokens.
 
 **Connecting uploads nothing.** Projects that your team published can be used at once. For any other project,
 **Publish to Cloud Spanner** in its status asks first and says what is uploaded (see [Privacy](/guide/privacy#spannercg)).
+
+If you leave these settings empty, oIDE never mentions or checks Cloud Spanner: everything stays on this computer.
 
 You can change between local and Cloud at any time; oIDE asks first and keeps the old database.
 
@@ -120,6 +122,7 @@ Projects sidebar shows an icon: a spinner while it works, amber when it needs yo
 | Trust this project to index it | Trust the project in Settings › Projects |
 | Indexing failed | Read SpannerCG's own words below it, then **Retry** |
 | Out of date since … | Agents keep the older index. oIDE tries again by itself; **Retry** does it now |
+| Up to date, with a note that the copy in the database is older | Nothing: agents in this project have the newest index. For questions from other projects, choose **Rebuild index…** or **Retry** there |
 | Docker is not running | Start Docker, then **Retry** |
 | Local Spanner Omni was stopped | **Start again**. Your indexes are kept. |
 

@@ -50,7 +50,9 @@ describe('Cloud Spanner: the settings', () => {
     const pc = computer();
     const o = pc.oide(undefined, {});
     await text(o, NONE);
-    expect(o.status()?.actions).toEqual(expect.arrayContaining([{ command: USE, title: 'Use local Spanner Omni' }, { command: CONNECT, title: 'Connect to Cloud Spanner' }]));
+    // Not offered before one of the settings is filled in.
+    expect(o.status()?.actions).toEqual(expect.arrayContaining([{ command: USE, title: 'Use local Spanner Omni' }]));
+    expect(commands(o.status())).not.toContain(CONNECT);
     expect(await o.press(CONNECT)).toEqual({ openSettings: true, message: expect.stringMatching(/Fill in spannercg\.cloudProject and spannercg\.cloudInstance/) });
     o.settings.set('spannercg.cloudProject', 'acme-prod');
     expect((await o.press(CONNECT))?.message).toMatch(/Fill in spannercg\.cloudInstance below/);

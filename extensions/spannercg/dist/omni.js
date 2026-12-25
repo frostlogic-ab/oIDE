@@ -74,6 +74,8 @@ const LICENCE_ACTION = Object.freeze({ command: READ_LICENCE, title: 'Read the l
 const USE_ACTION = Object.freeze({ command: USE, title: 'Use local Spanner Omni' });
 const CHECK_ACTION = Object.freeze({ command: CHECK, title: 'Check again' });
 const CONNECT_ACTION = Object.freeze({ command: CONNECT, title: 'Connect to Cloud Spanner' });
+/** How often to look whether the cloud settings were filled in, while Connect to Cloud Spanner is left out: host code is not told of a changed setting. */
+const SETTINGS_LOOK_MS = 5_000;
 /** Names of projects in a status, before "and … more". */
 const MAX_NAMES = 10;
 
@@ -150,7 +152,7 @@ function freePort(port) {
 
 /**
  * @param {ExtensionContext} ctx
- * @param {{ onDatabase?: (db: Database | undefined) => void, env?: Record<string, string | undefined>, port?: number, pollMs?: number, readyTimeoutMs?: number, restartWaitsMs?: readonly number[], lookAgainMs?: number }} [opts]
+ * @param {{ onDatabase?: (db: Database | undefined) => void, env?: Record<string, string | undefined>, port?: number, pollMs?: number, readyTimeoutMs?: number, restartWaitsMs?: readonly number[], lookAgainMs?: number, settingsLookMs?: number }} [opts]
  *   `onDatabase`: what there is to index into, undefined while that is not settled or the database is down. The others are for tests.
  */
 export function createOmni(ctx, opts = {}) {
@@ -176,6 +178,10 @@ export function createOmni(ctx, opts = {}) {
   let lookingAgain;
   /** Looks in a row that found its port open and the database still not working. */
   let vainLooks = 0;
+  /** The status shown last, by number: an older one that is still being put together is dropped. */
+  let shown = 0;
+  /** Until the next look at the cloud settings. @type {ReturnType<typeof setTimeout> | undefined} */
+  let lookingAtSettings;
   /** What there is to index into, told to `onDatabase` when a step ends. @type {Database | undefined} */
   let database;
   /** The projects that the connected database does not have. @type {string[]} */
@@ -215,6 +221,15 @@ export function createOmni(ctx, opts = {}) {
   /** The one status of the extension: this module's part first, then what the install said; a failed install goes first. @param {StatusUpdate} status */
   async function show(status) {
     if (stopping.signal.aborted) return;
+    clearTimeout(lookingAtSettings);
+    const mine = ++shown;
+    // Who never named a Cloud Spanner is not asked about one.
+    if (status.actions?.includes(CONNECT_ACTION) && !(await cloud.isNamed().catch(() => false))) {
+      if (stopping.signal.aborted || mine !== shown) return;
+      offerCloudLater(status);
+      status = { ...status, actions: status.actions.filter((a) => a !== CONNECT_ACTION) };
+    }
+    if (stopping.signal.aborted || mine !== shown) return;
     const install = cli?.status;
     // "Retry" alone would not say what it retries.
     const installActions = (install?.actions ?? []).map((a) => (a.title === 'Retry' ? { ...a, title: 'Retry the install' } : a));
@@ -226,6 +241,18 @@ export function createOmni(ctx, opts = {}) {
     const own = status.actions ?? [];
     const actions = [...own.filter((a) => a !== LICENCE_ACTION), ...(status.state === 'working' ? [] : installActions), ...own.filter((a) => a === LICENCE_ACTION)].slice(0, 3);
     await ctx.status.set({ ...status, text: status.text.slice(0, 200), detail: both(status, install), ...(actions.length ? { actions } : {}) });
+  }
+
+  /** Show a status again, with Connect to Cloud Spanner, once the settings name one. @param {StatusUpdate} status */
+  function offerCloudLater(status) {
+    clearTimeout(lookingAtSettings);
+    const mine = shown;
+    lookingAtSettings = setTimeout(async () => {
+      const named = await cloud.isNamed().catch(() => false);
+      if (stopping.signal.aborted || mine !== shown) return;
+      if (named && !busy) void show(status).catch((err) => ctx.log.debug('no status:', err));
+      else offerCloudLater(status);
+    }, opts.settingsLookMs ?? SETTINGS_LOOK_MS);
   }
 
   /** @param {string} text @param {string} detail @param {number} [progress] */
@@ -586,7 +613,7 @@ export function createOmni(ctx, opts = {}) {
     return show({
       state: 'ok',
       text: 'spannercg is ready; no database is connected',
-      detail: "Each project can have an index of its own without one. A database adds questions across projects. Spanner Omni is one that runs on this computer; its licence allows only non-production and non-commercial use. Cloud Spanner is your team's, on Google Cloud; connecting to it publishes nothing.",
+      detail: "Each project can have an index of its own without one. A database adds questions across projects. Spanner Omni is one that runs on this computer; its licence allows only non-production and non-commercial use.",
       actions: [USE_ACTION, CONNECT_ACTION, LICENCE_ACTION],
     });
   }
@@ -948,6 +975,7 @@ export function createOmni(ctx, opts = {}) {
     dispose() {
       stopping.abort();
       clearTimeout(lookingAgain);
+      clearTimeout(lookingAtSettings);
       const program = findOnPath('docker', env);
       if (started && program) {
         const cmd = programCommand(program, [...STOP_ARGS, started], process.platform, env);

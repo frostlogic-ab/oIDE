@@ -153,13 +153,13 @@ describe.concurrent('local Spanner Omni: what projects are indexed into', () => 
 describe.concurrent('local Spanner Omni: setup', () => {
   it('offers it, and after a yes goes from nothing to a running database that spannercg uses', { timeout: TIMEOUT }, on({}, async (pc) => {
     const c = await pc.start();
-    expect(c.status()).toMatchObject({ state: 'ok', text: 'spannercg is ready; no database is connected', actions: [{ command: USE, title: 'Use local Spanner Omni' }, { command: CONNECT, title: 'Connect to Cloud Spanner' }, { command: READ_LICENCE, title: 'Read the licence' }] });
+    expect(c.status()).toMatchObject({ state: 'ok', text: 'spannercg is ready; no database is connected', actions: [{ command: USE, title: 'Use local Spanner Omni' }, { command: READ_LICENCE, title: 'Read the licence' }] });
     expect(c.questions).toEqual([]);
     expect(pc.runs('docker')).toEqual([]);
 
     await c.omni.use();
     expect(c.status()).toMatchObject({ state: 'ok', text: 'Local Spanner Omni is running' });
-    expect(titles(c)).toEqual(['Connect to Cloud Spanner', 'Remove local Spanner Omni', 'Read the licence']);
+    expect(titles(c)).toEqual(['Remove local Spanner Omni', 'Read the licence']);
     expect(pc.changes()).toEqual(['pull', 'network create', 'volume create', 'create', 'start']);
     const { container: made, volume, network } = pc.world();
     expect(made).toMatchObject({ labels: OURS, image: IMAGE, hostIp: '127.0.0.1', running: true });
@@ -260,7 +260,7 @@ describe.concurrent('local Spanner Omni: consent', () => {
     await c.omni.use();
     expect(pc.changes()).toEqual([]);
     expect(existsSync(pc.config)).toBe(false);
-    expect(titles(c)).toEqual(['Use local Spanner Omni', 'Connect to Cloud Spanner', 'Read the licence']);
+    expect(titles(c)).toEqual(['Use local Spanner Omni', 'Read the licence']);
   }));
 
   it('remembers which licence version was accepted and when, and asks again when it or the image changed', { timeout: TIMEOUT }, on({}, async (pc) => {
@@ -301,7 +301,8 @@ describe.concurrent('local Spanner Omni: what is not oIDE\'s', () => {
     for (const config of [{ backend: 'omni', endpoint: 'localhost:15000' }, { project: 'p', instance: 'team' }] as Array<Record<string, string>>) {
       const before = pc.connect(config);
       const c = await pc.start();
-      expect(c.status()).toMatchObject({ state: 'ok', text: 'spannercg is connected to a database', actions: [{ command: CONNECT }] });
+      expect(c.status()).toMatchObject({ state: 'ok', text: 'spannercg is connected to a database' });
+      expect(titles(c)).toEqual([]);
       await c.omni.use();
       expect(c.questions).toEqual([]);
       expect(readFileSync(pc.config, 'utf8')).toBe(before);
@@ -310,10 +311,19 @@ describe.concurrent('local Spanner Omni: what is not oIDE\'s', () => {
     expect(pc.runs('spannercg').every((r) => r === 'repos --json')).toBe(true);
   }));
 
+  it('says nothing about Cloud Spanner until its settings are filled in, and offers it soon after that', { timeout: TIMEOUT }, on({ reachable: ['localhost:15000'] }, async (pc) => {
+    pc.connect({ backend: 'omni', endpoint: 'localhost:15000' });
+    const c = await pc.start(undefined, { settingsLookMs: 10 });
+    await new Promise((r) => setTimeout(r, 100));
+    expect(JSON.stringify(c.statuses)).not.toMatch(/cloud/i);
+    c.settings.set('spannercg.cloudInstance', 'team-graph');
+    await vi.waitFor(() => expect(c.status()).toMatchObject({ state: 'ok', actions: [{ command: CONNECT, title: 'Connect to Cloud Spanner' }] }));
+  }));
+
   it('does not replace a connection that cannot be reached, or a config it cannot read', { timeout: TIMEOUT }, on({}, async (pc) => {
     pc.connect({ backend: 'omni', endpoint: 'localhost:15000' });
     const c = await pc.start();
-    expect(c.status()).toMatchObject({ state: 'attention', text: "spannercg's database cannot be reached", actions: [{ command: CHECK, title: 'Check again' }, { command: CONNECT }] });
+    expect(c.status()).toMatchObject({ state: 'attention', text: "spannercg's database cannot be reached", actions: [{ command: CHECK, title: 'Check again' }] });
     writeFileSync(pc.config, '{ not json');
     await c.omni.use();
     expect(c.status()?.state).toBe('attention');
@@ -478,7 +488,7 @@ describe.concurrent('local Spanner Omni: failures', () => {
     const installer = createInstaller(ctx, { env: pc.s.env, onReady: (cli) => (checked = omni.cliReady(cli)) });
     await installer.install();
     await checked;
-    expect(status()).toMatchObject({ state: 'error', text: 'No connection to the npm registry', actions: [{ command: INSTALL, title: 'Retry the install' }, { command: CONNECT }] });
+    expect(status()).toMatchObject({ state: 'error', text: 'No connection to the npm registry', actions: [{ command: INSTALL, title: 'Retry the install' }] });
     expect(status()?.detail).toContain('spannercg is connected to a database');
     pc.s.npm('ok');
     const seen = statuses.length;
@@ -495,7 +505,7 @@ describe.concurrent('local Spanner Omni: failures', () => {
     // One error, so one toast.
     expect(new Set(c.statuses.slice(shown).map((s) => `${s.state} ${s.text}`))).toEqual(new Set(['error No connection to the npm registry']));
     expect(c.status()?.detail).toContain('Local Spanner Omni is running');
-    expect(titles(c)).toEqual(['Retry the install', 'Connect to Cloud Spanner', 'Remove local Spanner Omni']);
+    expect(titles(c)).toEqual(['Retry the install', 'Remove local Spanner Omni', 'Read the licence']);
     await c.omni.use();
     expect(c.status()).toMatchObject({ state: 'ok', text: 'Local Spanner Omni is running' });
   }));
@@ -524,7 +534,7 @@ describe.concurrent('local Spanner Omni: remove', () => {
     const w = pc.world();
     expect([w.container, w.volume, w.network, w.images]).toEqual([undefined, undefined, undefined, []]);
     expect(existsSync(pc.config)).toBe(false);
-    expect(titles(c)).toEqual(['Use local Spanner Omni', 'Connect to Cloud Spanner', 'Read the licence']);
+    expect(titles(c)).toEqual(['Use local Spanner Omni', 'Read the licence']);
     // From nothing again, so it asks again.
     await c.omni.use();
     expect(c.questions).toHaveLength(4);

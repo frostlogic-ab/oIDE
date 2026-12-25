@@ -244,6 +244,11 @@ export function createCloud(ctx, { env, runner, configFile, working }) {
   }
 
   return {
+    /** Whether the person wants a Cloud Spanner at all: they filled in which one. */
+    async isNamed() {
+      const values = await Promise.all([SETTINGS.project, SETTINGS.instance].map((key) => ctx.settings.get(key)));
+      return values.some(Boolean);
+    },
     /** What the settings name now. */
     async target() {
       const [project, instance, registryDatabase] = await Promise.all([SETTINGS.project, SETTINGS.instance, SETTINGS.registryDatabase].map((key) => ctx.settings.get(key)));
