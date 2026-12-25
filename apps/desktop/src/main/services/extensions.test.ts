@@ -492,6 +492,24 @@ describe('agentConfig: the project an agent’s MCP servers serve, with the buil
     for (const p of await prompts('p2')) expect(p).not.toContain(SAYS);
   });
 
+  it('loads the tools of spannercg from the start, and of no other extension or custom server', async () => {
+    const { dir, store, service, agent } = await setup();
+    const folder = join(dir, 'other-ext');
+    mkdirSync(folder);
+    const server = { command: 'tool', alwaysLoad: true, tools: {} };
+    writeFileSync(join(folder, 'package.json'), JSON.stringify({ name: '@acme/other', version: '1.0.0', oide: { engine: '^1.0.0', displayName: 'Other', mcpServers: { other: server } } }));
+    const rec = await service.addFromFolder(folder, false);
+    await service.registry.setEnabled(rec.id, true, 'p1');
+    for (const e of service.registry.list()) if (e.source === 'builtin') await service.registry.setEnabled(e.id, true, 'p1');
+    const custom = { route: 'command', tools: [], projects: [], allProjects: true, savedTo: 'my-settings', reviewed: false };
+    store.customServers.upsert(CustomServer.parse({ ...custom, id: 'c1', name: 'metrics', transport: { kind: 'stdio', command: 'node', args: ['metrics.js'], envKeys: [] } }));
+    store.customServers.upsert(CustomServer.parse({ ...custom, id: 'c2', name: 'docs', transport: { kind: 'http', url: 'https://docs.example.invalid/mcp', auth: 'none' } }));
+    const cfg = await agent('p1');
+    expect(Object.keys(cfg.servers)).toEqual(expect.arrayContaining(['spannercg', 'other', 'metrics', 'docs']));
+    expect(Object.entries(cfg.servers).filter(([, s]) => 'alwaysLoad' in s)).toEqual([['spannercg', expect.objectContaining({ alwaysLoad: true })]]);
+    expect(cfg.warnings).toEqual([expect.stringMatching(/@acme\/other: alwaysLoad of MCP server "other" is ignored/)]);
+  });
+
   it.each([['ready', true], ['shared', true], ['busy', false], ['failed', false], ['none', false]])('a project that is %s: the paragraph and the Autopilot line are there: %s', async (value, there) => {
     const { service, agent, state } = await setup();
     await service.registry.setEnabled(SPANNERCG, true);

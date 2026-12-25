@@ -11,6 +11,11 @@ export const ManifestMcpServer = z.object({
   env: z.record(z.string(), z.string()).default({}),
   /** Built-ins only: added to the system prompt of every agent that gets this server. Ignored for other sources. */
   instructions: z.string().trim().min(1).max(2000).optional(),
+  /**
+   * Built-ins only: Claude Code agents get this server's tools from the start, not deferred behind `ToolSearch`.
+   * Ignored for other sources: a loaded tool takes up context in every agent.
+   */
+  alwaysLoad: z.boolean().optional(),
   tools: z.record(z.string(), z.object({ risk: ToolRisk, description: z.string().optional() })).default({}),
 });
 

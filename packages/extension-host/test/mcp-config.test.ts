@@ -193,6 +193,22 @@ describe('buildMcpConfig', () => {
       expect(cfg('builtin', { args: ['${project.path}'] }).instructions).toEqual([]);
       expect(buildMcpConfig({ projectId: 'p1', extensions: [], customServers: [] }).instructions).toEqual([]);
     });
+
+    it('sets alwaysLoad on a built-in server that asks for it, and ignores it for any other source with a warning', () => {
+      const cfg = (source: InstalledExtension['source'], server: Record<string, unknown> = { alwaysLoad: true }) =>
+        buildMcpConfig({ projectId: 'p1', extensions: [withServer(server, { source })], customServers: [custom({ transport: { kind: 'stdio', command: 'node', args: [], envKeys: [] } })] });
+      const builtin = cfg('builtin');
+      expect(builtin.mcpServers['index']).toMatchObject({ alwaysLoad: true });
+      expect(Object.values(builtin.mcpServers).filter((s) => 'alwaysLoad' in s)).toHaveLength(1);
+      expect(builtin.warnings).toEqual([]);
+      for (const server of [{}, { alwaysLoad: false }]) expect(cfg('builtin', server).mcpServers['index']).not.toHaveProperty('alwaysLoad');
+      for (const source of ['folder', 'git', 'marketplace'] as const) {
+        const other = cfg(source);
+        expect(other.mcpServers['index']).toMatchObject({ command: 'tool' });
+        expect(other.mcpServers['index']).not.toHaveProperty('alwaysLoad');
+        expect(other.warnings).toEqual([expect.stringMatching(/alwaysLoad of MCP server "index" is ignored: only built-in/)]);
+      }
+    });
   });
 
   it('leaves .mcp.json servers to the CLI but still sets their lists and env, and skips them when untrusted', () => {

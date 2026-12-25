@@ -57,6 +57,7 @@ A map from server name to a stdio server. The name must use only letters, digits
 | `args` | string[] | `[]` | Arguments. Path-like arguments are resolved inside the package; script files (`.js`, `.mjs`, `.cjs`, `.py`, `.sh`) must exist. An argument may be `${project.path}`; see below. |
 | `env` | object | `{}` | Extra environment variables (plain values; not for secrets). A value may be `${project.path}`; see below. |
 | `instructions` | string | | Built-ins only: up to 2000 characters added to the system prompt of every agent that gets the server. For other extensions it is ignored, with a warning in oIDE's log, because this text steers agents. |
+| `alwaysLoad` | boolean | `false` | Built-ins only: Claude Code agents get the server's tools from the start, instead of finding them through tool search. For other extensions it is ignored, with a warning in oIDE's log, because a loaded tool takes up context in every agent. |
 | `tools` | object | `{}` | Map from tool name to `{ "risk": "read" \| "ask", "description"?: string }`. List every tool the server offers. |
 
 The server starts in the agent's working folder, usually its own git worktree. When it needs the project itself, for

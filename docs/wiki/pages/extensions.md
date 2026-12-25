@@ -41,6 +41,7 @@ Args and env values are fixed, except one placeholder: `${project.path}` (`PROJE
 of the agent's project, for a server that serves a project rather than the agent's worktree. It must be the whole
 argument or value; `parseManifest` refuses it inside a longer one or in `command`, and refuses any other `${project.…}`
 name. A server may also have `instructions` (at most 2000 characters): text for the system prompt of the agents that get it.
+With `alwaysLoad: true` Claude Code agents get its tools from the start, not deferred behind `ToolSearch`. Both are for built-ins only.
 
 Setting such a value from Settings › Extensions (`ExtensionsService.setSetting`) asks natively
 with the exact program first, like the CLI path (SEC-07); the first-run dialog for an unreviewed
@@ -114,6 +115,10 @@ the URL, before it clones.
   way. The state is also `busy` while a routine sync waits or runs: an agent started at that moment gets neither this text nor
   [Autopilot's line](autopilot.md#the-start), and does not get them later in the same launch. `ExtensionsService.codeIndexReady`
   answers the same question for Autopilot.
+- `alwaysLoad` of a built-in server goes into the agent's `mcp.json`, also when the server starts through oIDE's launcher
+  ([what the CLI does with it](cli-integration.md#tools-loaded-from-the-start-alwaysload)). For any other source it is
+  ignored with a warning: a loaded tool takes up context in every agent. Only spannercg asks for it. `acpServers` leaves it
+  out, so Antigravity and Codex get the same servers as before.
 - A `${setting:<key>}` command runs `effectiveMcpCommand`: the stored value, else the resolved
   default; with neither, or with a stored relative path, the server is left out with a warning.
   `resolveAgentMcpConfig` reads only stored values through `settingsGet` (`ExtensionsService.agentConfig`

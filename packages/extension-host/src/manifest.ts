@@ -34,6 +34,8 @@ export interface ResolvedMcpServer {
   env: Record<string, string>;
   /** Text for the agent's system prompt; used for built-ins only (`buildMcpConfig`). */
   instructions?: string;
+  /** Load the tools from the start; used for built-ins only (`buildMcpConfig`). */
+  alwaysLoad?: boolean;
   cwd: string;
   tools: Record<string, { risk: ToolRisk; description?: string | undefined }>;
 }
@@ -265,6 +267,7 @@ export function resolveManifest(root: string, manifest: ExtensionManifest, requi
       args: resolveArgs(s.args, `mcp server ${name} args`),
       env: s.env,
       ...(s.instructions ? { instructions: s.instructions } : {}),
+      ...(s.alwaysLoad ? { alwaysLoad: true } : {}),
       cwd: root,
       tools: s.tools,
     };

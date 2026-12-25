@@ -201,6 +201,8 @@ for (const c of [
       ),
     );
 
+    // `alwaysLoad` on the server: the tool is there from the start, so nothing loads it first.
+    expect(tools.slice(0, tools.indexOf(explore!)).filter((e) => e.name === 'ToolSearch')).toEqual([]);
     expect(answer).toContain('export function chargeCard');
     expect(answer).toContain('src/charge.ts');
     expect(readFileSync(join(worktree, 'src', 'charge.ts'), 'utf8')).toMatch(/Math\.round|toFixed/);

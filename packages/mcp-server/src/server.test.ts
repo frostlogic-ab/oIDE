@@ -261,6 +261,30 @@ describe('OideMcpServer', () => {
     expect(await run(reg.env)).not.toBe(0);
   });
 
+  it('keeps alwaysLoad in mcp.json, also on a server started through the launcher, and adds it to no other', async () => {
+    const appDataDir = mkdtempSync(join(tmpdir(), 'oide-mcp-'));
+    const server = new OideMcpServer({ appDataDir, nodeBinary: process.execPath });
+    servers.push(server);
+    await server.start();
+    const reg = await server.registerAgent(
+      'agent-1',
+      recorder().handlers,
+      {
+        index: { type: 'stdio', command: 'index', alwaysLoad: true },
+        launched: { type: 'stdio', command: 'db', args: ['${TOKEN}'], alwaysLoad: true },
+        plain: { type: 'stdio', command: 'plain' },
+        plainLaunched: { type: 'stdio', command: 'db', args: ['${TOKEN}'] },
+        web: { type: 'http', url: 'http://127.0.0.1:9/mcp' },
+      },
+      { secretEnv: { TOKEN: 'tok-9' } },
+    );
+    const written = JSON.parse(readFileSync(reg.mcpConfigPath, 'utf8')).mcpServers as Record<string, { command?: string; alwaysLoad?: boolean }>;
+    expect(written.launched!.command).toBe(process.execPath);
+    expect(written.plainLaunched!.command).toBe(process.execPath);
+    expect(Object.keys(written).sort()).toEqual(['index', 'launched', 'oide', 'plain', 'plainLaunched', 'web']);
+    expect(Object.entries(written).filter(([, s]) => 'alwaysLoad' in s).map(([name, s]) => [name, s.alwaysLoad])).toEqual([['index', true], ['launched', true]]);
+  });
+
   it('pending prompts deny on shutdown', async () => {
     const { server, reg, rec } = await setup();
     const client = await connect(reg.url, reg.secret);

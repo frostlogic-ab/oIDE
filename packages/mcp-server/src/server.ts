@@ -1028,7 +1028,7 @@ export class OideMcpServer {
         const realEnv: Record<string, string> = {};
         for (const [k, v] of Object.entries(entry.env ?? {})) realEnv[k] = expand(v);
         this.launches.set(nonce, { agentId, server: name, spec: { command: entry.command, args: (entry.args ?? []).map(expand), env: realEnv }, expiresAt: Date.now() + LAUNCH_TTL_MS });
-        servers[name] = { type: 'stdio', command: this.opts.nodeBinary, args: [this.launcherPath, `${this.url}/launch/${agentId}`, nonce] };
+        servers[name] = { type: 'stdio', command: this.opts.nodeBinary, args: [this.launcherPath, `${this.url}/launch/${agentId}`, nonce], ...(entry.alwaysLoad ? { alwaysLoad: true } : {}) };
         launched.add(name);
         for (const v of used) consumed.add(v);
       } else servers[name] = entry;

@@ -70,7 +70,7 @@ export interface ProjectInfo {
 
 export type McpServerEntry =
   | { type: 'http' | 'sse'; url: string; headers?: Record<string, string> }
-  | { type?: 'stdio'; command: string; args?: string[]; env?: Record<string, string> };
+  | { type?: 'stdio'; command: string; args?: string[]; env?: Record<string, string>; /** Claude Code loads the tools from the start instead of deferring them. */ alwaysLoad?: true };
 
 /** An MCP server in ACP `session/new` form (structurally the same as packages/mcp-server's). */
 export type AcpMcpServer =
