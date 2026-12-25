@@ -1458,6 +1458,9 @@ export const CRITERIA_LINE = 'The acceptance criteria above are how this work wi
 export const FOUND_ON_THE_WAY_LINE =
   "If you find a problem this card did not cause (a flaky test, a bug elsewhere, a slow suite), do not fix it in this branch: file it with oIDE's propose_card tool (title, why, evidence) and carry on. Fix it here only when this card cannot pass without it, and then propose the card as well.";
 
+/** The brief's line for an agent that has SpannerCG's code index of the project (extensions.md › SpannerCG). */
+export const CODE_INDEX_LINE = 'Before you search or read code for this card, call `spannercg_explore` with the names and files the card mentions.';
+
 /**
  * The card a goal written by `goalForCard` names (its `board_read {"id","cardId"}` line), or undefined.
  * Main uses it only to word an agent's prompt before the agent is linked to its card (the link is made
@@ -1502,12 +1505,14 @@ export function boardHasWorkRoles(board: KanbanBoard): boolean {
  * or whiteboard the board's project may see, not deleted), with their titles. Each gets a line telling
  * the agent to read it and build to match it; with `approvedOnly` the design is named by id only (its
  * title is not part of what the person approved). The caller also adds each as a context chip.
+ *
+ * `codeIndex`: the agent has `spannercg_explore` and the project can be queried, so ask for it first (Autopilot).
  */
 export function goalForCard(
   board: KanbanBoard,
   card: BoardCard,
   ids: { boardId: string; boardTitle: string },
-  opts: { approvedOnly?: boolean; designs?: ReadonlyArray<{ id: string; title: string }> } = {},
+  opts: { approvedOnly?: boolean; designs?: ReadonlyArray<{ id: string; title: string }>; codeIndex?: boolean } = {},
 ): string {
   const approvedOnly = opts.approvedOnly === true;
   const images = cardImageRefs(card.body).length;
@@ -1533,6 +1538,7 @@ export function goalForCard(
   const where = approvedOnly ? `an oIDE kanban board (board id ${ids.boardId}, card id ${card.id}); a person approved this card for work` : `the oIDE kanban board "${ids.boardTitle}" (board id ${ids.boardId}, card id ${card.id})`;
   const steps = [
     `This task is a ticket on ${where}. Read the card in full with oIDE's board_read tool {"id":"${ids.boardId}","cardId":"${card.id}"}.`,
+    ...(opts.codeIndex ? [CODE_INDEX_LINE] : []),
     // Screenshots pasted into the description (kanban-boards.md › Images) reach the agent only through board_read.
     ...(images ? [`The description shows ${images === 1 ? 'an image' : `${images} images`} (images/…): board_read returns ${images === 1 ? 'it' : 'them'} so you can look at ${images === 1 ? 'it' : 'them'}.`] : []),
     // Linked designs (kanban-boards.md › Designs): the agent reads each one and builds to match it.

@@ -227,6 +227,14 @@ agent could change without voiding the approval. It ends, like every card goal, 
 approval), not into this branch, unless the card cannot pass without it. The tool needs no prompt, so an
 unattended builder files it and carries on.
 
+The goal also asks for the code index (`CODE_INDEX_LINE`): "Before you search or read code for this card, call
+`spannercg_explore` with the names and files the card mentions." It is one of the steps after the `---`, so it stays when a long
+card is cut off. `startNext` adds it only when `ExtensionsService.codeIndexReady` (`AutopilotDeps.codeIndexReady`) says the agent
+can use it: SpannerCG is on for the project, [Autopilot's extension list](#the-extensions-a-start-may-use) does not leave it out,
+`spannercg_explore` is not turned off, and the project's spannercg state is `ready` or `shared`. While a routine sync waits or
+runs the state is `busy`, so an agent started at that moment gets neither the line nor SpannerCG's paragraph in its system prompt
+([extensions](extensions.md)). A failed look starts the agent without the line.
+
 An Autopilot agent is an ordinary agent otherwise: it asks the person for permissions and questions
 (Autopilot answers nothing), goes through the gate when it submits, and cannot start agents
 (`agents_start` is not offered: `AgentStarterService.canStart` and the launch contract check
@@ -1084,6 +1092,7 @@ unlisted project as before, a deleted preset or custom model, the fixer, and tri
 `screens/Settings/ProjectAutopilotModels.test.tsx`.
 The extensions a start may use (`autopilot.test.ts`): an unlisted project as before, a list, an empty list, Codex and
 Antigravity, the fixer; the block in `screens/Settings/ProjectAutopilotExtensions.test.tsx`.
+The code index line (`autopilot.test.ts` with the real `ExtensionsService`; its rules in `extensions.test.ts`; the cut-off card in `board.test.ts`).
 Account pool: `packages/protocol/src/autopilot-pool.test.ts` (settings defaults and validation, the effective
 pool, round robin and its wrap-around, least usage and its tie-breaks, the pool's one hold and earliest retry). The pool in `autopilot.test.ts`: round robin over two Claude Code
 accounts (A then B, `accountId` absent for `default`), alternating with the pace, the cursor

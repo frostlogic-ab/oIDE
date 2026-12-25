@@ -120,11 +120,14 @@ describe('buildAntigravityLaunch', () => {
     expect(plan.askRules).toContain('mcp_db_drop');
   });
 
-  it('adds what built-in extensions say about their servers after the contract, never for a reviewer', () => {
+  it('puts what built-in extensions say about their servers before the contract and the techniques, never for a reviewer', () => {
     const cwd = dir();
-    const ctx = { ...base(cwd), extensionInstructions: [{ server: 'index', text: 'THE INDEX SHOWS THE MAIN CHECKOUT' }] };
-    const plain = buildAntigravityLaunch(spec(), base(cwd)).acp.systemPromptAppend;
-    expect(buildAntigravityLaunch(spec(), ctx).acp.systemPromptAppend).toBe(`${plain}\n\nTHE INDEX SHOWS THE MAIN CHECKOUT`);
+    const techniques = [{ id: 't1', name: 'a', description: '', text: 'SYS-TECHNIQUE', placement: 'system-prompt' as const, builtIn: false, enabledByDefault: false, scope: 'global' as const }];
+    const ctx = { ...base(cwd), techniques, extensionInstructions: [{ server: 'index', text: 'THE INDEX SHOWS THE MAIN CHECKOUT' }] };
+    const builder = spec({ techniques: ['t1'] });
+    const plain = buildAntigravityLaunch(builder, { ...base(cwd), techniques }).acp.systemPromptAppend;
+    expect(plain).toMatch(/^You are running inside oIDE[^]*SYS-TECHNIQUE$/);
+    expect(buildAntigravityLaunch(builder, ctx).acp.systemPromptAppend).toBe(`THE INDEX SHOWS THE MAIN CHECKOUT\n\n${plain}`);
     expect(buildAntigravityLaunch(spec({ reviewOf: 'agt-b', mode: 'default' }), ctx).acp.systemPromptAppend).not.toContain('THE INDEX');
   });
 

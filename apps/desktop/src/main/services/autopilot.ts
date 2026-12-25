@@ -208,6 +208,12 @@ export interface AutopilotDeps {
   /** What Spawn starts with for this project and CLI: the default mode and model strategy. */
   defaults(projectId: string, provider: AgentProvider): Promise<{ mode: PermissionMode; strategy: ModelStrategy }>;
   defaultTechniques(projectId: string): Promise<string[]>;
+  /**
+   * An agent of the project gets SpannerCG's `spannercg_explore` and the project's index can be queried
+   * (ExtensionsService.codeIndexReady): its goal then asks for it. `extensions`: Autopilot's own list for the project,
+   * undefined for every extension that is on. Omitted: never.
+   */
+  codeIndexReady?(projectId: string, extensions: readonly string[] | undefined): Promise<boolean>;
   spawn(spec: AgentSpecInput): Promise<AgentSummary[]>;
   /**
    * Autopilot triage (ADR 0057; ArtifactAgentService): start a board's triage conversation for a round of approved
@@ -1418,11 +1424,16 @@ export class AutopilotService {
     if (!this.d.project(projectId)?.trusted) return false;
     const plan = await this.startPlan(projectId, member);
     const techniques = await this.d.defaultTechniques(projectId);
+    // A failed look never stops the start: the goal only goes without the line.
+    const codeIndex = await Promise.resolve(this.d.codeIndexReady?.(projectId, autopilotExtensionsFor(this.d.settings(), projectId)) ?? false).catch((err: unknown) => {
+      this.d.log?.('autopilot: could not tell whether the project has a code index', err);
+      return false;
+    });
     const isFix = ev.fixer === card.id && !!this.d.mainFix;
     // Linked designs (kanban-boards.md › Designs): the ones still there and visible to the project, as
     // the brief's lines and as context chips (the agent is told each one's entry file).
     const designs = buildableDesigns(card, projectId, (id) => this.d.metaOf(id), (id) => this.d.project(id)?.trusted === true);
-    const cardGoal = goalForCard(board, card, { boardId: meta.id, boardTitle: meta.title }, { approvedOnly: true, designs });
+    const cardGoal = goalForCard(board, card, { boardId: meta.id, boardTitle: meta.title }, { approvedOnly: true, designs, codeIndex });
     // The fixer's goal: its card (what oIDE wrote), and how to fix main without undoing other people's work.
     const goal = isFix ? `${cardGoal.replace('a person approved this card for work', "the person's setting Fix main on its own approved this card")}\n\n${MAIN_FIX_GOAL}` : cardGoal;
     // Pause, the switch and trust are checked again after the awaits: Pause stops starts at once.

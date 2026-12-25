@@ -317,9 +317,11 @@ folder or above it, and an agent's worktree has no `.spannercg/`. So this extens
 variable for it. **All agents of a project share its one index**, with or without a git remote. A project with neither
 `.spannercg/` nor a `spannercg.json` with a `repoId` in its main checkout answers "No SpannerCG project is loaded".
 
-The index shows the main checkout, never an agent's own edits or its branch's commits. The extension says so in each
-agent's system prompt (the manifest's `instructions`): use spannercg to find your way around, and read a file in your own
-folder before you edit it. The tools return paths relative to the project, so they fit the agent's worktree.
+The index shows the main checkout, never an agent's own edits or its branch's commits. The extension says so at the
+top of each agent's system prompt (the manifest's `instructions`): call `spannercg_explore` before the first search or read, and
+read a file in your own folder right before you edit it. An agent gets this text only when the project's index is ready (state
+`ready` or `shared`) and `spannercg_explore` is on, so not while a sync waits or runs. Autopilot also asks for it in the goal of
+each agent it starts from a card, under the same conditions. The tools return paths relative to the project, so they fit the agent's worktree.
 
 The first server of a project starts a background process that all its servers share. By itself it would also watch the
 project and update the local index, but never publish. oIDE's sync does both, so `--no-watch` turns that off (ADR 0065, third amendment).
