@@ -61,9 +61,8 @@ function headline(v: AgentVerification): { text: string; className: string } {
  * does not apply to this agent (untrusted project, project-folder agent, artifact agent, both steps
  * off), with the action that fixes it; it renders nothing when the gate applies but has not run yet.
  */
-export function VerificationSection({ agent }: { agent: AgentSummary }) {
+export function VerificationSection({ agent, changed }: { agent: AgentSummary; /** `useChangedSinceVerified`. */ changed: boolean }) {
   const v = agent.verification;
-  const changed = useChangedSinceVerified(agent);
   const changedRef = useRef<HTMLSpanElement>(null);
   const project = useProjects((s) => s.list.find((p) => p.id === agent.projectId));
   const steps = useSettings((s) => s.settings?.agents.verification);
@@ -148,7 +147,7 @@ function GateOff({ why }: { why: GateNotApplying }) {
  * Whether the worktree changed since the agent was Verified (`verification.changed`): asked when a
  * Verified state shows, and again when the diff or the Verified state changes.
  */
-function useChangedSinceVerified(agent: AgentSummary): boolean {
+export function useChangedSinceVerified(agent: AgentSummary): boolean {
   // Keyed by the Verified state it answers for: a newer one never shows the previous answer.
   const [changed, setChanged] = useState<{ key: string; changed: boolean } | null>(null);
   const v = agent.verification;

@@ -14,7 +14,7 @@ guide: [worktrees-and-review.md, screens/review.md]
 
 ## What it is
 Each trusted project has one choice in Settings › Projects › How work lands, kept on this computer only:
-- Manual (default): nothing lands without a click. From Review the person opens a pull request through `gh`, or merges the worktree into main locally (`git merge --no-ff`; a predicted conflict is sent back to the agent to resolve).
+- Manual (default): nothing lands without a click. From Review the person opens a pull request through `gh`, or merges the worktree into main locally (`git merge --no-ff`; the dialog warns when the work is not Verified; a predicted conflict is sent back to the agent to resolve).
 - Pull request: once work is Verified and unchanged since, oIDE opens the pull request itself, or pushes to the open one. Optionally it asks GitHub to auto-merge verified pull requests, only when the base branch requires a check or review, and turns that off again if unverified commits reach the branch.
 - Merge into main: no pull request. Oldest first, oIDE merges main into the Verified work, runs the project's checks on that merged tree, and merges into main (and pushes, if chosen) only if they pass. It never force-pushes or rebases, can check several Verified changes together, and each merge offers Revert this merge.
 
