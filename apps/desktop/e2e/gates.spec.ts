@@ -214,7 +214,7 @@ test('M3: Review lists the agent commit and its uncommitted change', async () =>
     .getByRole('list', { name: 'Files' });
   await expect(files).toContainText('committed.txt');
   await expect(files).toContainText('pending.txt');
-  await expect(page.getByRole('button', { name: /Merge worktree into .* locally/ })).toBeVisible();
+  await expect(page.getByRole('button', { name: /^Merge into / })).toBeVisible();
 });
 
 test('M2: six agents across three projects; beyond Max running 3 they queue on the Wall', async () => {

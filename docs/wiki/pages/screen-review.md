@@ -29,8 +29,8 @@ Design: [../raw/design/Review.dc.html](../raw/design/Review.dc.html). Route `rev
   outcome (a failed gate's Verification headline reads "Gate failed · needs a person"; the merge
   confirmation lists the paths too),
   and Checks the agent ran (from `AgentSummary.review`, the `submit_for_review` payload), Your
-  feedback list (click → jump to file/line), Send feedback to agent, Open pull request, Merge
-  worktree into main locally. Under the agent's checks sits **Checks oIDE ran** (below).
+  feedback list (click → jump to file/line), Send feedback to agent, then Open pull request and Merge
+  into main, the one that lands the work first ([The main button](#the-main-button)). Under the agent's checks sits **Checks oIDE ran** (below).
 
 ## The card
 
@@ -81,6 +81,28 @@ worktree copy, original = that content with the patch reverse-applied (`reverseA
 fails, both sides are rebuilt from the hunks with blank padding so line numbers still match
 (`sidesFromHunks`), and a note says only changed parts are shown. Unchanged regions are folded.
 
+## The main button
+
+The large button is the way the work lands; the other way is the smaller secondary button under it (2026-12-27).
+
+| Work | Main button | Secondary |
+|---|---|---|
+| Pull request or Manual, pull requests possible (or not known yet) | Open pull request | Merge into `<target>` |
+| Merge into main | Merge into `<target>` | Open pull request |
+| No pull request possible (`git.prAvailable` false), any mode | Merge into `<target>` | Open pull request, disabled, with main's reason and its fix under it |
+| An open or draft pull request, any mode, with or without `gh` | Push to pull request #n, or View pull request #n | Merge into `<target>` |
+
+- The mode is Settings › Projects › How work lands (`landingModeOf`). So there is never a disabled main button while
+  another way to land works. View of a closed pull request needs no `gh`, so it stays enabled.
+- The merge status line ("Behind main by 2 commits") stays right above Merge, wherever Merge is.
+- The landing note sits under the main button. While oIDE lands the work itself (`useLandsWithoutClick`: Verified and
+  taken by the merge queue or landing as a pull request, or still in the gate with nothing else in the way) it adds
+  "No click needed: Merge into main does it now." Work that failed, needs a person, conflicts or waits behind a hold
+  does not get it. In Pull request mode without `gh` the note is left out: it would not be true.
+- Merge opens the same question first in every case ([Merge conflicts](#merge-conflicts)).
+
+Tests: `SummaryPanel.test.tsx`, a case for each mode.
+
 ## Decisions
 
 - Send feedback → `review.sendFeedback { agentId }` (main bundles unsent comments into one
@@ -97,7 +119,7 @@ fails, both sides are rebuilt from the hunks with blank padding so line numbers 
   The Wall tile's Open PR takes the same path. Both buttons stay `loading` (spinner, disabled,
   `aria-busy`; "Opening…" / "Opening PR…") until `shell.openExternal` resolves, so the slow push,
   `gh pr create` and browser hand-off cannot start a second PR. With an existing PR it reads "View pull request #n". When `git.prAvailable`
-  answers `available: false` it is disabled with the reason (default: install gh and `gh auth login`).
+  answers `available: false` it is secondary and disabled, with the reason and its fix ([The main button](#the-main-button)).
   Since 2026-11-29 `git.openPr` first commits the worktree's uncommitted files on the agent's behalf
   (as Merge locally and Push to PR do), so the PR holds the whole change Review showed; it used to
   push commits only. Not in the project folder, and refused (`conflict`, "still working") while the

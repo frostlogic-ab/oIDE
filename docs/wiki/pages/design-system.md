@@ -288,7 +288,7 @@ Each points at a spot that is easy to miss or to misread, the first time it matt
 | `source-control.worktrees` | a worktree row's Review and ··· | an agent worktree | one worktree per agent; the ··· menu opens or removes it |
 | `review.feedback` | Review › Send feedback | Review | click a line to comment; send them all; the agent revises |
 | `review.changed-since-verified` | Review › "Changed since verified" | the worktree moved on after Verified | it counts as not verified until checked again |
-| `review.merge-locally` | Review › Merge worktree locally | worktree agents | merge without a PR; conflicts are checked first |
+| `review.merge-locally` | Review › Merge into main | worktree agents | merge without a PR; conflicts are checked first |
 | `review.checks` | Review › Checks oIDE ran (heading) | a check oIDE ran has a result | oIDE ran the project's checks itself: real exit codes, not the agent's report |
 | `review.verdict` | Review › Independent review › Pass / Fail | a reviewer verdict (0.7 s) | a separate read-only agent reviewed it; send its findings back or dismiss them |
 | `review.criteria` | Review › the verdict's criteria checklist | the verdict has criteria (1 s) | each line is from the card; not met = the reviewer found no evidence |

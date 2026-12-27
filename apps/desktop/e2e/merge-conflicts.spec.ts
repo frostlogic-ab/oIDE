@@ -92,7 +92,7 @@ test('a predicted conflict goes back to the agent, which resolves it; then the m
   const head = git('rev-parse', 'HEAD');
 
   await openReview(page, agent!.id, 'Conflicting work');
-  await page.getByRole('button', { name: /Merge worktree into main locally/ }).click();
+  await page.getByRole('button', { name: 'Merge into main', exact: true }).click();
   const dialog = page.getByRole('dialog');
   await expect(dialog).toContainText('Merging will conflict in 1 file: committed.txt.');
   await expect(dialog.getByRole('button', { name: 'Merge anyway' })).toBeVisible();
@@ -114,7 +114,7 @@ test('a predicted conflict goes back to the agent, which resolves it; then the m
   expect(git('rev-parse', 'HEAD')).toBe(head);
 
   // The user clicks Merge again: the dialog now predicts a clean merge.
-  await page.getByRole('button', { name: /Merge worktree into main locally/ }).click();
+  await page.getByRole('button', { name: 'Merge into main', exact: true }).click();
   await expect(dialog).toContainText('It merges cleanly.');
   await expect(dialog).toContainText(`main @ ${head.slice(0, 7)}`);
   await expect(dialog.getByRole('button', { name: /to resolve/ })).toHaveCount(0);

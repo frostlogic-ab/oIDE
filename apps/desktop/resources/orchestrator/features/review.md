@@ -13,7 +13,7 @@ guide: [screens/review.md, worktrees-and-review.md]
 # The Review screen
 
 ## What it is
-Review shows one agent's changes against its base: changed files with totals on the left, the diff in the middle (unified or split, Viewed per file), and a summary column on the right with the card the work came from (a link, and its acceptance criteria), the agent's own summary and the checks it says it ran, the checks oIDE ran, the verification steps, evidence screenshots with captions, the person's feedback list, and the finish actions (Open pull request, Merge worktree into main locally). The person clicks a line to comment; comments collect until Send feedback to agent sends them as one message, and the agent revises and submits again.
+Review shows one agent's changes against its base: changed files with totals on the left, the diff in the middle (unified or split, Viewed per file), and a summary column on the right with the card the work came from (a link, and its acceptance criteria), the agent's own summary and the checks it says it ran, the checks oIDE ran, the verification steps, evidence screenshots with captions, the person's feedback list, and the finish actions (Open pull request and Merge into main; the main button is the one that matches how the project lands work). The person clicks a line to comment; comments collect until Send feedback to agent sends them as one message, and the agent revises and submits again.
 
 Request a review starts an independent, read-only reviewer agent on the branch; its verdict (pass or fail, findings by severity) appears here. It never merges or approves anything. For a card that links designs, Compare with design renders the linked design next to the change.
 

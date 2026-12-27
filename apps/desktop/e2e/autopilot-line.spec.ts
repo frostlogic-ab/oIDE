@@ -88,7 +88,7 @@ test('an approved card goes board → Wall → Review → board with Autopilot o
   await expect(summary.getByRole('heading', { name: CARD, level: 1 })).toBeVisible();
   const verification = summary.getByRole('group', { name: 'Verification' });
   await expect(verification.getByTestId('verification')).toContainText('Verified');
-  await summary.getByRole('button', { name: /Merge worktree into main locally/ }).click();
+  await summary.getByRole('button', { name: 'Merge into main', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: 'Merge into main?' });
   await expect(dialog.getByRole('button', { name: 'Merge', exact: true })).toBeEnabled({ timeout: 20_000 });
   await dialog.getByRole('button', { name: 'Merge', exact: true }).click();
