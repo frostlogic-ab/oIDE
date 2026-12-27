@@ -6,7 +6,7 @@ import { defineConfig } from 'vite';
 /**
  * The web server (ADR 0025, src/server): plain Node, written to out/server/. Like the Electron main
  * build, workspace packages (`@oide/*`, TypeScript source) are bundled and only the native runtime
- * deps (node-pty, @parcel/watcher) stay external. `electron` and `electron-updater` are external too:
+ * deps (node-pty, @parcel/watcher, sherpa-onnx-node) stay external. `electron` and `electron-updater` are external too:
  * nothing on the server's path imports them, except confirm.ts's guarded dynamic import, which the
  * server replaces with its own confirmation (and which fails safe when the package is missing).
  * The renderer (out/renderer) and the React preview runtime come from the desktop build.
@@ -36,6 +36,9 @@ export default defineConfig({
         index: resolve(root, 'src/server/index.ts'),
         // Extension host code runs in a child process per extension (out/server/host-process.js).
         'host-process': resolve(root, '../../packages/extension-host/src/host-process.ts'),
+        // On-device speech to text and the voice run in child processes too (out/server/stt-worker.js, tts-worker.js).
+        'stt-worker': resolve(root, 'src/main/voice/stt-worker.ts'),
+        'tts-worker': resolve(root, 'src/main/voice/tts-worker.ts'),
       },
       external: isExternal,
       output: { format: 'es', entryFileNames: '[name].js', chunkFileNames: 'chunks/[name]-[hash].js' },

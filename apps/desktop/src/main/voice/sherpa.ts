@@ -40,9 +40,29 @@ interface SherpaModule {
   OfflineRecognizer: { createAsync(config: unknown): Promise<OfflineRecognizer> };
 }
 
+/**
+ * The engine's Node module. Where it cannot load (no prebuild for the platform, a missing system library) this throws
+ * one line with the reason: the module's own error only lists the paths it tried, so its prebuild is asked for it.
+ */
+export function loadSherpa(req: (id: string) => unknown = createRequire(import.meta.url)): unknown {
+  try {
+    return req('sherpa-onnx-node');
+  } catch (err) {
+    const platform = `${process.platform === 'win32' ? 'win' : process.platform}-${process.arch}`;
+    let reason = err;
+    try {
+      req(`sherpa-onnx-${platform}`);
+    } catch (e) {
+      reason = e;
+    }
+    const line = String((reason as Error)?.message ?? reason).split('\n')[0]!.trim();
+    throw new Error(`The speech engine (sherpa-onnx) does not load on ${platform}: ${line}`, { cause: err });
+  }
+}
+
 /** Load a Whisper model; `threads` CPU threads per decode (2 keeps the rest of the computer responsive). */
 export async function loadWhisper(paths: SttModelPaths, threads = 2): Promise<WhisperTranscriber> {
-  const sherpa = createRequire(import.meta.url)('sherpa-onnx-node') as SherpaModule;
+  const sherpa = loadSherpa() as SherpaModule;
   const recognizer = await sherpa.OfflineRecognizer.createAsync({
     featConfig: { sampleRate: VOICE_SAMPLE_RATE, featureDim: 80 },
     modelConfig: {

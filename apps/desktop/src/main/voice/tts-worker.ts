@@ -1,7 +1,8 @@
 /**
- * Entry of oIDE's voice helper process (Electron `utilityProcess`, bundled as `out/main/tts-worker.js`; voice out,
- * ADR 0061). It loads Kokoro once and turns the orchestrator's lines into audio for main's voice-out service. Audio
- * goes back to main in memory only; nothing is written but the derived lexicon next to the model.
+ * Entry of oIDE's voice helper process (Electron `utilityProcess`, bundled as `out/main/tts-worker.js`; a plain Node
+ * child process in web mode, `out/server/tts-worker.js`; voice out, ADR 0061). It loads Kokoro once and turns the
+ * orchestrator's lines into audio for main's voice-out service. Audio goes back to main in memory only; nothing is
+ * written but the derived lexicon next to the model.
  */
 import type { LexiconAccent } from './kokoro-text.js';
 import { loadKokoro, type KokoroPaths, type Synthesizer } from './kokoro.js';
