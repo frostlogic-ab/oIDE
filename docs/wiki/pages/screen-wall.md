@@ -261,7 +261,8 @@ this filter" + Show all.
 - Activity box 108px border-box (= the canvas's 92px content-box + padding, five 1.6-leading lines);
   the prompt, question, review, queued and error boxes are 92px border-box, as drawn.
 - Queued tiles are not dimmed; only the body box is (`opacity-80`); the "Queued" label is `ink-3`.
-- Header stays one row at 1100px.
+- The Tiles header is one row while it fits. The title and the search box give way first; without room for them (windows up
+  to about 1440px with the sidebar and the aside open), the search and Spawn agent take a second row, so nothing is cut off.
 - With no project open, the header "Spawn agent" is hidden (Spawn needs a project) and the empty
   state offers only "Open project"; the Artifacts aside lists only artifacts of open projects.
 - Plan meters show only from the CLI's `rate_limit_event` utilization (status bar, see [desktop-shell](desktop-shell.md), ADR 0007).

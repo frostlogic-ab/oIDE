@@ -261,12 +261,12 @@ export default function WallScreen() {
     <>
       {!line && <ProjectSidebar />}
       <main className={cn('flex-1 min-w-[360px] flex flex-col box-border', line ? 'overflow-hidden' : 'overflow-y-auto gap-3.5 px-5 py-[18px]')} aria-label="Agents">
-        {/* One row down to the 1100px window minimum. */}
-        <div className={cn('flex items-center gap-3 flex-nowrap min-w-0 min-h-8', line && 'shrink-0 px-5 py-3')}>
-          <h1 className="m-0 min-w-0 truncate text-[18px] font-semibold tracking-[-0.01em]">{title}</h1>
+        {/* One row while it fits: the title and the search box give way first, then the search and Spawn go to a second row. */}
+        <div className={cn('flex flex-wrap items-center min-w-0 min-h-8 shrink-0', line ? 'gap-3 px-5 py-3' : 'gap-2')}>
+          <h1 className="m-0 min-w-0 basis-0 grow max-w-max truncate text-[18px] font-semibold tracking-[-0.01em]">{title}</h1>
           {!noProjects && (
             <div ref={viewRef} className="shrink-0 flex">
-              <SegmentedControl label="Show agents" options={viewOptions} value={view} onChange={pickView} size={28} className="shrink-0" />
+              <SegmentedControl label="Show agents" options={viewOptions} value={view} onChange={pickView} size={26} className="shrink-0" />
             </div>
           )}
           {line && !noProjects && <ProjectPicker />}
@@ -291,47 +291,48 @@ export default function WallScreen() {
               </FilterChip>
             ))}
           </div>
-          <div className="flex-1" />
-          {searchShown && (
-            <div className="relative w-[220px] shrink min-w-[120px]">
-              <TextField
-                ref={searchRef}
-                label="Search agents"
-                hideLabel
-                type="search"
-                size={28}
-                placeholder="Search agents"
-                value={query}
-                onChange={(e) => {
-                  userTyped.current = true;
-                  useWall.getState().setQuery(e.target.value);
-                }}
-                onKeyDown={onSearchKey}
-                className="w-full pr-7 [&::-webkit-search-cancel-button]:hidden"
-                autoComplete="off"
-                spellCheck={false}
-              />
-              {query && (
-                <button
-                  type="button"
-                  aria-label="Clear search text"
-                  onClick={() => {
-                    useWall.getState().setQuery('');
-                    searchRef.current?.focus();
+          <div className="grow flex items-center justify-end gap-2">
+            {searchShown && (
+              <div className="relative w-[120px] grow max-w-[220px]">
+                <TextField
+                  ref={searchRef}
+                  label="Search agents"
+                  hideLabel
+                  type="search"
+                  size={28}
+                  placeholder="Search agents"
+                  value={query}
+                  onChange={(e) => {
+                    userTyped.current = true;
+                    useWall.getState().setQuery(e.target.value);
                   }}
-                  className="absolute right-1 top-1/2 -translate-y-1/2 w-6 h-6 inline-flex items-center justify-center rounded-sm border-0 bg-transparent text-ink-3 hover:text-ink hover:bg-raised"
-                >
-                  <Icon name="close" size={12} />
-                </button>
-              )}
-            </div>
-          )}
-          {/* Spawn needs a project: with none open, the empty state offers the New project options instead. */}
-          {!noProjects && (
-            <Button variant="primary" size={32} icon="plus" className="text-[13px]! px-3.5! rounded-md! shrink-0" onClick={() => navigate('spawn', scope === 'all' ? {} : { projectId: scope })}>
-              {line ? 'Spawn agents' : 'Spawn agent'}
-            </Button>
-          )}
+                  onKeyDown={onSearchKey}
+                  className="w-full pr-7 [&::-webkit-search-cancel-button]:hidden"
+                  autoComplete="off"
+                  spellCheck={false}
+                />
+                {query && (
+                  <button
+                    type="button"
+                    aria-label="Clear search text"
+                    onClick={() => {
+                      useWall.getState().setQuery('');
+                      searchRef.current?.focus();
+                    }}
+                    className="absolute right-1 top-1/2 -translate-y-1/2 w-6 h-6 inline-flex items-center justify-center rounded-sm border-0 bg-transparent text-ink-3 hover:text-ink hover:bg-raised"
+                  >
+                    <Icon name="close" size={12} />
+                  </button>
+                )}
+              </div>
+            )}
+            {/* Spawn needs a project: with none open, the empty state offers the New project options instead. */}
+            {!noProjects && (
+              <Button variant="primary" size={32} icon="plus" className="text-[13px]! px-3! rounded-md! shrink-0" onClick={() => navigate('spawn', scope === 'all' ? {} : { projectId: scope })}>
+                {line ? 'Spawn agents' : 'Spawn agent'}
+              </Button>
+            )}
+          </div>
         </div>
 
         {line ? (
