@@ -50,7 +50,7 @@ function headline(v: AgentVerification): { text: string; className: string } {
     case 'base-failing':
       return { text: mainFailsLabel(v), className: 'text-ink-2' };
     case 'checks-missing':
-      return { text: checksMissingLabel(v.missing), className: 'text-warn' };
+      return { text: checksMissingLabel(v.missing, v.firstAccept), className: 'text-warn' };
   }
 }
 
