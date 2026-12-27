@@ -296,7 +296,7 @@ describe('AskCard: ready', () => {
   });
 
   it('offers no Merge where the project lands work another way, and says how it lands', async () => {
-    landing('pr_auto');
+    landing('pull_request');
     open(ready({}));
     expect(await main().findByRole('button', { name: 'Open PR' })).toBeTruthy();
     expect(main().queryByRole('button', { name: 'Merge' })).toBeNull();
