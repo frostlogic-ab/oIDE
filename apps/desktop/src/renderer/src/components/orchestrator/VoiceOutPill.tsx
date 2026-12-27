@@ -49,7 +49,7 @@ export function VoiceOutPill({ view, onStop, onDownload, onCancelDownload, onDis
   if (model?.download && !setup) {
     const pct = model.download.total ? Math.floor((model.download.received / model.download.total) * 100) : 0;
     return (
-      <div role="status" aria-label="Voice model download" className={`${OFFER} border-line-2`}>
+      <div role="status" aria-label="Voice model download" data-orchestrator-ui="" className={`${OFFER} border-line-2`}>
         <SpeakerIcon className="text-ink-3" />
         <span className="min-w-0 truncate">
           Downloading the {model.label} ({formatModelSize(model.bytes)}): {pct}%
@@ -65,7 +65,7 @@ export function VoiceOutPill({ view, onStop, onDownload, onCancelDownload, onDis
   }
   if (view.needsModel && model && !model.installed) {
     return (
-      <div role="dialog" aria-label="Download the voice model" className={`${OFFER} border-line-2`}>
+      <div role="dialog" aria-label="Download the voice model" data-orchestrator-ui="" className={`${OFFER} border-line-2`}>
         <SpeakerIcon className="text-ink-3" />
         <span className="min-w-0">
           To speak its replies, the orchestrator needs the {model.label} ({formatModelSize(model.bytes)}, downloaded once from Hugging Face).{' '}
@@ -85,7 +85,7 @@ export function VoiceOutPill({ view, onStop, onDownload, onCancelDownload, onDis
   }
   if (view.error) {
     return (
-      <div role="alert" className={`${OFFER} border-bad-line`}>
+      <div role="alert" data-orchestrator-ui="" className={`${OFFER} border-bad-line`}>
         <SpeakerIcon className="text-bad" />
         <span className="min-w-0 truncate" title={view.error}>
           {view.error}
@@ -98,7 +98,7 @@ export function VoiceOutPill({ view, onStop, onDownload, onCancelDownload, onDis
   }
   if (view.blocked) {
     return (
-      <div role="alert" aria-label="Sound is blocked" className={`${OFFER} border-warn-line`}>
+      <div role="alert" aria-label="Sound is blocked" data-orchestrator-ui="" className={`${OFFER} border-warn-line`}>
         <SpeakerIcon className="shrink-0 text-warn" />
         <span className="min-w-0">Your browser blocked the orchestrator&rsquo;s voice. Click or press a key on this page to turn sound on for its next reply.</span>
         <div className="flex shrink-0 items-center gap-1.5">
@@ -114,7 +114,7 @@ export function VoiceOutPill({ view, onStop, onDownload, onCancelDownload, onDis
   }
   if (view.speaking) {
     return (
-      <div role="status" aria-label="The orchestrator is speaking" className={`${SHELL} bottom-[38px] border-accent py-1`}>
+      <div role="status" aria-label="The orchestrator is speaking" data-orchestrator-ui="" className={`${SHELL} bottom-[38px] border-accent py-1`}>
         <SpeakerIcon className="text-accent motion-safe:animate-pulse" />
         <span className="text-ink-2">Speaking</span>
         <span className="shrink-0 text-[11.5px] text-ink-4">Esc twice stops</span>
