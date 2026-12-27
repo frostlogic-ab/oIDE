@@ -335,7 +335,7 @@ non-error goes first. `notify` carries an optional `kind` (`needs-permission`, `
 `agent-error`, `has-question`, `turn-ended`) and `requestId`: one toast per agent and kind, and `retireStaleToasts` (subscribed to the
 agents store) removes a needs-permission toast as soon as that prompt resolves, and a ready-for-review,
 has-question or turn-ended toast when the agent works again. Needs-permission, has-question and turn-ended toasts are not shown for the
-agent already on screen (Focus). The region is `aria-live="polite"`; errors are `role="alert"`.
+agent already on screen (its Focus, or its tile when Agents shows the tiles; a row on the Line does not show the request). The region is `aria-live="polite"`; errors are `role="alert"`.
 
 ### Screens and the frame
 

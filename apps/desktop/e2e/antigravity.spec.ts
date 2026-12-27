@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, test } from '@playwright/test';
-import { AGY_REPLAY, FAKE_CLAUDE, launchApp, type LaunchedApp } from './app';
+import { AGY_REPLAY, FAKE_CLAUDE, launchApp, openTiles, type LaunchedApp } from './app';
 
 /**
  * Antigravity in the real app (ADR 0030): Settings grouped by agent CLI, Settings › Antigravity finding
@@ -73,7 +73,7 @@ test('an Antigravity agent asks on its Wall tile, and the answer goes back to ag
     strategy: { kind: 'single', lead: { model: 'default' } },
   })) as Array<{ id: string; provider?: string }>;
   expect(agent!.provider).toBe('antigravity');
-  await page.getByRole('navigation', { name: 'Primary' }).getByRole('button', { name: 'Agents' }).click();
+  await openTiles(page);
   const prompt = page.getByRole('group', { name: 'Permission: Run git log --oneline -1' });
   await expect(prompt).toBeVisible({ timeout: 30_000 });
   await shot('wall-antigravity-permission');

@@ -2,7 +2,7 @@
  * The Wall: Mission Control main screen (docs/wiki/raw/design/Main.dc.html).
  * Page: docs/wiki/pages/screen-wall.md.
  *
- * Line / Tiles / Archived (N) switch the view. Tiles: Projects sidebar (scope switcher) · filter chips · one tile per agent ·
+ * Line / Tiles / Archived (N) switch the view; it opens on the Line, or on Tiles when that was picked last. Tiles: Projects sidebar (scope switcher) · filter chips · one tile per agent ·
  * (work that lands in a repository: artifact agents live in their artifact's Agent panel, `onWall`) ·
  * search box · Artifacts / Marketplace teasers. Archived shows finished, merged and discarded agents as a list.
  * Line (./line/LineView.tsx, ADR 0067): one row per agent in five columns, with a project picker in the bar.
@@ -17,7 +17,7 @@ import { useShallow } from 'zustand/react/shallow';
 import type { AgentSummary, Scope } from '@oide/protocol';
 import { Button, EmptyState, FilterChip, Icon, Menu, SegmentedControl, TextField, cn } from '@oide/ui';
 import { lineOrder } from '../../lib/line';
-import { trackWallSearch, trackWallView } from '../../lib/telemetry';
+import { trackWallSearch } from '../../lib/telemetry';
 import { useKeymapScope } from '../../lib/useKeymap';
 import { nextNeedsYou, onWall, stepAgent, useAgents } from '../../stores/agents';
 import { useArchive } from '../../stores/archive';
@@ -40,6 +40,7 @@ import { LineSentence } from './line/LineSentence';
 import { LineView } from './line/LineView';
 import { useLineHistory } from './line/useLineHistory';
 import { allowedFromTile, filterCounts, inWallView, matchesFilter, queryWords } from './logic';
+import { pickView } from './startView';
 import { useWall, type WallFilter, type WallView } from './wallState';
 
 /** Wait this long after the last keystroke before counting a search as used. */
@@ -112,7 +113,6 @@ export default function WallScreen() {
   const hasLanded = landed.some((a) => scope === 'all' || a.projectId === scope);
   const landedShown = landed.some((a) => inWallView(a, { scope, words, projects }));
   const searchRef = useRef<HTMLInputElement>(null);
-  const filterRef = useRef<HTMLDivElement>(null);
   const viewRef = useRef<HTMLDivElement>(null);
   const keys = {
     next: useShortcutLabel('agent.next'),
@@ -225,10 +225,6 @@ export default function WallScreen() {
       focusTile(ids[0]);
     }
   };
-  const pickView = (v: WallView) => {
-    if (v !== view) trackWallView(v === 'active' ? 'tiles' : v);
-    useWall.getState().setView(v);
-  };
   const viewOptions: Array<{ value: WallView; label: string }> = [
     { value: 'line', label: 'Line' },
     { value: 'active', label: 'Tiles' },
@@ -292,7 +288,7 @@ export default function WallScreen() {
               autoComplete="off"
             />
           )}
-          <div ref={filterRef} role="group" aria-label="Filter" className={cn('flex gap-1.5 flex-wrap shrink-0', (counts.all === 0 || view !== 'active') && 'hidden')}>
+          <div role="group" aria-label="Filter" className={cn('flex gap-1.5 flex-wrap shrink-0', (counts.all === 0 || view !== 'active') && 'hidden')}>
             {FILTERS.map((f) => (
               <FilterChip key={f.id} selected={filter === f.id} tone={f.tone} onClick={() => useWall.getState().setFilter(f.id)}>
                 {f.label} · {counts[f.id]}
@@ -406,13 +402,13 @@ export default function WallScreen() {
       </main>
       {!line && <ArtifactsAside />}
       <CompactDialog />
-      <OnceTip id="wall.keyboard" anchorRef={filterRef} when={view === 'active' && counts.all >= 2} placement="bottom" width={300} title="Triage from the keyboard">
+      <OnceTip id="wall.keyboard" anchorRef={viewRef} when={!archived && counts.all >= 2} placement="bottom" width={300} title="Triage from the keyboard">
         {keys.next} / {keys.prev} move between agents, {keys.needs} jumps to the next one that needs you, {keys.allow} / {keys.deny}{' '}
         allow or deny its request, Enter opens it. Press {keys.help} for every shortcut.
       </OnceTip>
       <OnceTip id="wall.archived" anchorRef={viewRef} when={!archived && (archivedCount ?? 0) > 0} placement="bottom" title="Finished agents move here">
-        Agents you merge, discard or archive leave the Wall for Archived, with their transcript, branch and changes.
-        Unarchive one to put it back on the Wall.
+        Agents you merge, discard or archive go to Archived, with their transcript, branch and changes. Unarchive one to
+        put it back with the others.
       </OnceTip>
     </>
   );

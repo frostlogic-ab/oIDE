@@ -114,11 +114,13 @@ describe('toasts', () => {
 });
 
 describe('needs-permission toasts only when the prompt is not on screen', () => {
-  it('promptOnScreen: the Wall in scope and the agent’s own Focus show the prompt already', async () => {
+  it('promptOnScreen: the tiles in scope and the agent’s own Focus show the prompt already', async () => {
     const { promptOnScreen } = await import('./ui');
-    expect(promptOnScreen('a1', { route: { screen: 'wall', params: {} }, scope: 'all', projectId: 'p1' })).toBe(true);
-    expect(promptOnScreen('a1', { route: { screen: 'wall', params: {} }, scope: 'p1', projectId: 'p1' })).toBe(true);
-    expect(promptOnScreen('a1', { route: { screen: 'wall', params: {} }, scope: 'p2', projectId: 'p1' })).toBe(false);
+    expect(promptOnScreen('a1', { route: { screen: 'wall', params: {} }, tiles: true, scope: 'all', projectId: 'p1' })).toBe(true);
+    expect(promptOnScreen('a1', { route: { screen: 'wall', params: {} }, tiles: true, scope: 'p1', projectId: 'p1' })).toBe(true);
+    expect(promptOnScreen('a1', { route: { screen: 'wall', params: {} }, tiles: true, scope: 'p2', projectId: 'p1' })).toBe(false);
+    // The line and Archived.
+    expect(promptOnScreen('a1', { route: { screen: 'wall', params: {} }, tiles: false, scope: 'all', projectId: 'p1' })).toBe(false);
     expect(promptOnScreen('a1', { route: { screen: 'focus', params: { agentId: 'a1' } }, scope: 'all' })).toBe(true);
     expect(promptOnScreen('a1', { route: { screen: 'focus', params: { agentId: 'a2' } }, scope: 'all' })).toBe(false);
     expect(promptOnScreen('a1', { route: { screen: 'review', params: { agentId: 'a1' } }, scope: 'all' })).toBe(false);
@@ -159,7 +161,7 @@ describe('ready-for-review toasts of artifact agents', () => {
 describe('needs-you toasts of artifact agents (not on the Wall)', () => {
   it('promptOnScreen: only the open view of its artifact shows the prompt, never the Wall', async () => {
     const { promptOnScreen } = await import('./ui');
-    expect(promptOnScreen('a1', { route: { screen: 'wall', params: {} }, scope: 'all', projectId: 'p1', artifactId: 'art-1' })).toBe(false);
+    expect(promptOnScreen('a1', { route: { screen: 'wall', params: {} }, tiles: true, scope: 'all', projectId: 'p1', artifactId: 'art-1' })).toBe(false);
     expect(promptOnScreen('a1', { route: { screen: 'artifacts', params: { artifactId: 'art-1' } }, scope: 'all', artifactId: 'art-1' })).toBe(true);
     expect(promptOnScreen('a1', { route: { screen: 'artifacts', params: { artifactId: 'art-2' } }, scope: 'all', artifactId: 'art-1' })).toBe(false);
   });

@@ -4,7 +4,7 @@ import { rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
-import { FAKE_CLAUDE, launchApp, type LaunchedApp } from './app';
+import { FAKE_CLAUDE, launchApp, openTiles, type LaunchedApp } from './app';
 
 /**
  * SpannerCG from "off" to an index that stays current, and away again, only through oIDE's window (docs/wiki/pages/extensions.md, ADR 0065).
@@ -216,7 +216,7 @@ class Window {
 
   /** Right-click the project in the Projects sidebar. */
   async openMenu() {
-    await this.go('Agents');
+    await openTiles(this.page);
     await this.page.getByRole('complementary', { name: 'Projects' }).getByRole('button', { name: /^shop/ }).click({ button: 'right' });
     const menu = this.page.getByRole('menu');
     await expect(menu).toBeVisible();
@@ -400,7 +400,7 @@ test('failing: an index that could not be published says why, and Retry finishes
   await w.shot('failed');
 
   // The Projects sidebar says it too, and leads there.
-  await w.go('Agents');
+  await openTiles(w.page);
   await w.page.getByRole('complementary', { name: 'Projects' }).getByRole('button', { name: 'spannercg: Indexing failed' }).click();
   expect(pc.published()).toEqual({});
   pc.off('database-down');

@@ -47,7 +47,9 @@ describe('shortcutGroups', () => {
 
   it('filters by name, key and group', () => {
     const actions = (q: string) => shortcutGroups(km, 'wall', q).flatMap((g) => g.rows.map((r) => r.action));
-    expect(actions('next agent')).toEqual(['agent.next']);
+    // Both by their group, Agents.
+    expect(actions('next agent')).toEqual(['agent.next', 'agent.nextNeedsYou']);
+    expect(actions('next change')).toEqual(['review.nextHunk']);
     expect(actions('ctrl k')).toContain('commandBar.open');
     expect(actions('ctrl k')).not.toContain('agent.next');
     expect(actions('review')).toEqual(expect.arrayContaining(['review.nextFile', 'review.prevHunk']));
@@ -66,7 +68,7 @@ describe('ShortcutsOverlay', () => {
     expect(screen.queryByRole('dialog')).toBeNull();
     open();
     const dialog = screen.getByRole('dialog', { name: 'Keyboard shortcuts' });
-    expect(headings(dialog).slice(0, 2)).toEqual(['Wall', 'Everywhere']);
+    expect(headings(dialog).slice(0, 2)).toEqual(['Agents', 'Everywhere']);
     expect(within(dialog).getByText('Next agent')).toBeTruthy();
     expect(within(dialog).getByText('Search agents')).toBeTruthy();
     // Prefixes of the action names are dropped inside their group.

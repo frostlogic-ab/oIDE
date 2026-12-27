@@ -49,7 +49,7 @@ export const ACTION_LABELS: Readonly<Record<string, string>> = {
   'nav.back': 'Go back',
   'nav.forward': 'Go forward',
   'app.newWindow': 'Open a new window',
-  'wall.search': 'Wall: search agents',
+  'wall.search': 'Search agents',
   'board.search': 'Board: search cards',
   'shortcuts.show': 'Show keyboard shortcuts',
   'files.search': 'Files: search in files',

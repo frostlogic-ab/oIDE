@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { ExtensionManifest, InstalledExtension, type OideBridge } from '@oide/protocol';
+import { ExtensionManifest, InstalledExtension, type OideBridge, type Settings } from '@oide/protocol';
 import { installFallbackBridge } from './bridge';
 import { commands } from './commands';
 import { registerCoreCommands, registerExtensionCommands } from './coreCommands';
@@ -14,8 +14,9 @@ import { flushAfterCommandBar, useUi } from '../stores/ui';
 
 const invoke = vi.fn(async (command: string, input: unknown): Promise<unknown> => {
   if (command !== 'settings.update') return null;
-  const patch = (input as { patch: { agents: { notifications: { snoozedUntil: number } } } }).patch;
+  const { patch } = input as { patch: { agents?: { notifications: { snoozedUntil: number } }; ui?: Partial<Settings['ui']> } };
   const cur = useSettings.getState().settings!;
+  if (!patch.agents) return { ...cur, ui: { ...cur.ui, ...patch.ui } };
   return { ...cur, agents: { ...cur.agents, notifications: { ...cur.agents.notifications, ...patch.agents.notifications } } };
 });
 installFallbackBridge({ invoke: invoke as unknown as OideBridge['invoke'], on: () => () => {}, platform: 'win32' });
@@ -24,7 +25,7 @@ let off: () => void;
 beforeEach(() => {
   off = registerCoreCommands();
   useSettings.setState({ settings: structuredClone(fxSettings) });
-  useWall.setState({ view: 'archived', searchFocusPending: false });
+  useWall.setState({ view: 'archived', lastLive: 'line', searchFocusPending: false });
   useRouter.setState({ route: { screen: 'files', params: {} }, back: [], forward: [] });
   useShortcutsOverlay.setState({ open: false });
   invoke.mockClear();
@@ -82,11 +83,24 @@ describe('Rename agent', () => {
 });
 
 describe('core commands for search, shortcuts and Do not disturb', () => {
-  it('"Search agents" goes to the Active Wall and asks for the search box', async () => {
+  it('"Search agents" goes to the live view and asks for the search box', async () => {
     expect(commands.get('oide.wall.search')?.title).toBe('Search agents');
     await commands.run('oide.wall.search');
     expect(useRouter.getState().route.screen).toBe('wall');
-    expect(useWall.getState()).toMatchObject({ view: 'active', searchFocusPending: true });
+    expect(useWall.getState()).toMatchObject({ view: 'line', searchFocusPending: true });
+  });
+
+  it('one command switches between the line and the tiles, and its title says to which', async () => {
+    useWall.setState({ view: 'line' });
+    const c = commands.get('oide.wall.switchView')!;
+    expect(c.title).toBe('Show agents as tiles');
+    await commands.run(c.id);
+    expect(useRouter.getState().route.screen).toBe('wall');
+    expect(useWall.getState().view).toBe('active');
+    expect(c.title).toBe('Show agents on the line');
+    await commands.run(c.id);
+    expect(useWall.getState().view).toBe('line');
+    expect(invoke.mock.calls.filter(([name]) => name === 'settings.update').map(([, i]) => i)).toEqual([{ patch: { ui: { agentsView: 'tiles' } } }, { patch: { ui: { agentsView: 'line' } } }]);
   });
 
   it('"Keyboard shortcuts" opens the overlay', async () => {

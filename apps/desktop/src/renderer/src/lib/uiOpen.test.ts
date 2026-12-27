@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { UI_SCREENS, type UiOpenRequest, type UiSettingsAnchor, type UiSettingsSection } from '@oide/protocol';
 import type { SectionId } from '../screens/Settings';
+import { useWall } from '../screens/Wall/wallState';
 import type { SettingsAnchor } from '../stores/router';
 
 const listeners = new Map<string, (payload: unknown) => void>();
@@ -93,8 +94,10 @@ describe("the orchestrator's ui_open in the window (ADR 0059)", () => {
   it("routes main's ui.open events until disconnected", () => {
     const off = connectUiOpenRequests();
     const request: UiOpenRequest = { to: 'screen', screen: 'wall' };
+    useWall.setState({ view: 'archived', lastLive: 'line' });
     listeners.get('ui.open')!(request);
     expect(useRouter.getState().route.screen).toBe('wall');
+    expect(useWall.getState().view).toBe('line');
     off();
     expect(listeners.has('ui.open')).toBe(false);
   });

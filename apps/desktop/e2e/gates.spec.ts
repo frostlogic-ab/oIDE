@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, delimiter, join } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
-import { FAKE_CLAUDE, launchApp, type LaunchedApp } from './app';
+import { FAKE_CLAUDE, launchApp, openTiles, type LaunchedApp } from './app';
 
 /**
  * Milestone gates, the UI-visible part (the full flows run in plain Node in test/gates/*). Real
@@ -142,7 +142,7 @@ test('M6: a doc artifact written by an agent appears in Artifacts with "Agents u
   })) as Agent[];
 
   // Creating an artifact asks first: the user allows it on the Wall tile.
-  await rail(page).getByRole('button', { name: 'Agents' }).click();
+  await openTiles(page);
   const tile = page.locator(`article[data-agent-id="${agent!.id}"]`);
   const prompt = tile.getByRole('group', { name: /^Permission:/ });
   await expect(prompt).toBeVisible({ timeout: 30_000 });
@@ -202,7 +202,7 @@ test('M3: Review lists the agent commit and its uncommitted change', async () =>
   })) as Agent[];
   await settle(page, agent!.id, 'ready-for-review');
 
-  await rail(page).getByRole('button', { name: 'Agents' }).click();
+  await openTiles(page);
   await page
     .locator(`article[data-agent-id="${agent!.id}"]`)
     .getByRole('heading', { name: 'E2E committer' })
@@ -246,7 +246,7 @@ test('M2: six agents across three projects; beyond Max running 3 they queue on t
   }
   // Spawned over IPC (not from the Spawn screen): main publishes every summary, queued ones too,
   // so all six tiles appear without a reload.
-  await rail(page).getByRole('button', { name: 'Agents' }).click();
+  await openTiles(page);
   const tiles = page.locator('article[data-agent-id]');
   await expect(tiles).toHaveCount(6);
   await expect(page.locator('article[data-agent-id][data-status="running"]')).toHaveCount(3, {

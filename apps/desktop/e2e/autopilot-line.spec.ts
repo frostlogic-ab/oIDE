@@ -1,7 +1,7 @@
 import { rm } from 'node:fs/promises';
 import { expect, test } from '@playwright/test';
-import type { LaunchedApp } from './app';
-import { CARD, column, gitIn, invoker, launchLineApp, makeLineRepo, openBoard, primaryNav, setupLine, type Agent } from './autopilot-setup';
+import { openTiles, type LaunchedApp } from './app';
+import { CARD, column, gitIn, invoker, launchLineApp, makeLineRepo, openBoard, setupLine, type Agent } from './autopilot-setup';
 
 /**
  * The Autopilot line's happy path, as a person sees it (ADR 0039, ADR 0036, ADR 0037): real Electron
@@ -59,7 +59,7 @@ test('an approved card goes board → Wall → Review → board with Autopilot o
   expect(agent.title).toBe(CARD);
 
   // 4. The Wall: the tile says who started it, then the gate's Verified (the check failed once, the agent fixed it).
-  await primaryNav(page).getByRole('button', { name: 'Agents', exact: true }).click();
+  await openTiles(page);
   const tile = page.locator(`article[data-agent-id="${agent.id}"]`);
   await expect(tile).toBeVisible();
   await expect(tile.getByTestId('autopilot-badge')).toHaveText('Started by Autopilot');

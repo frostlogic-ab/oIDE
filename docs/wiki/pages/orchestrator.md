@@ -518,7 +518,7 @@ Glob, Grep and Read (each asked) and its report came back.
 ## Showing the person something (`ui_open`)
 
 "Show me the design", "open that card", "go to the Wall": the orchestrator moves the window for the person with its
-MCP tool `ui_open` (`UI_OPEN_TOOL`; schemas in `packages/protocol/src/ui-open.ts`). Its contract names it in drive mode.
+MCP tool `ui_open` (`UI_OPEN_TOOL`; `wall` is the Agents screen on the person's own view, the Line or Tiles, never Archived; schemas in `packages/protocol/src/ui-open.ts`). Its contract names it in drive mode.
 
 - **Input** (`UiOpenInput`, strict per target; each also takes `mode?: 'drive' | 'background'`, the request's "show me"): `{ target: 'screen', id }` (a screen that needs no id, `UI_SCREENS`:
   wall, spawn, source-control, autopilot, files, artifacts, marketplace, settings, usage), `{ target: 'artifact', id }`,

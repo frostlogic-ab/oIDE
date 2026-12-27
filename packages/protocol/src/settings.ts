@@ -638,6 +638,8 @@ export const Settings = z.object({
     panelWidths: PanelWidths.default({}),
     /** The legend under the Files tree was closed (its ×): it stays hidden and the tree takes the room. */
     filesLegendHidden: z.boolean().default(false),
+    /** The view the Agents screen opens on: the last one picked of the line and the tiles. Archived is never kept. */
+    agentsView: z.enum(['line', 'tiles']).default('line'),
     /** Teaching tips already shown once (`TIP_IDS`); each tip appears at most once, ever. */
     tipsSeen: TipsSeen.default([]),
   }),
