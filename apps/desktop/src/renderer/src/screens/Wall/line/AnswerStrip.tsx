@@ -43,9 +43,9 @@ export function AnswerStrip({ scope, query }: { scope: Scope; query: string }) {
   const shown = all ? groups : groups.slice(0, MAX_CARDS);
   const listId = useId();
   const list = useRef<HTMLOListElement>(null);
-  // The cards that were left out can still be past the edge of the row.
+  // The cards that were left out can still be past the edge of the row: from its start, as many of them show as fit.
   useLayoutEffect(() => {
-    if (all) list.current?.children[MAX_CARDS]?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+    if (all) list.current?.children[MAX_CARDS]?.scrollIntoView?.({ block: 'nearest', inline: 'start' });
   }, [all]);
   // As it was on the card when Merge was clicked: what becomes ready meanwhile does not join.
   const [confirm, setConfirm] = useState<MergeGroup | null>(null);
