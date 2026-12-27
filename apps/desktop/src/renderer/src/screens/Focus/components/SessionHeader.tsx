@@ -88,11 +88,11 @@ function ModeMenu({ current, modes, shortcut, onSetMode }: { current: Permission
       portal
       label={`Permission mode: ${MODE_LABEL[current]}`}
       triggerTitle={`Change mode (${shortcut} cycles)`}
-      className="shrink-0"
-      triggerClassName="!h-auto !px-0 !border-0 !bg-transparent !text-ink-3 !text-[12px] hover:!text-ink hover:underline !gap-0.5"
+      className="min-w-0"
+      triggerClassName="max-w-full !h-auto !px-0 !border-0 !bg-transparent !text-ink-3 !text-[12px] hover:!text-ink hover:underline !gap-0.5"
       trigger={
         <>
-          {MODE_LABEL[current]}
+          <span className="truncate">{MODE_LABEL[current]}</span>
           <Icon name="chevron-down" size={12} />
         </>
       }
@@ -240,7 +240,7 @@ function HeaderFrame({ agent, onRename, status, needs, children }: { agent: Agen
           </Button>
         )}
       </div>
-      <div className="flex items-center gap-3 @max-[700px]:gap-2 min-w-0 pb-1.5">{children}</div>
+      <div className="flex items-center gap-3 @max-[900px]:gap-2 @max-[700px]:gap-1.5 min-w-0 pb-1.5">{children}</div>
       <StepTracker agent={agent} />
     </div>
   );
@@ -250,7 +250,7 @@ function HeaderFrame({ agent, onRename, status, needs, children }: { agent: Agen
 function LineStatus({ place, time }: { place: LinePlace; time?: string }) {
   const text = time ? `${place.text} · ${time}` : place.text;
   return (
-    <span className="min-w-0 flex items-center gap-1.5 text-[12px]" style={{ color: MARK_COLOR[place.mark] }} title={text}>
+    <span className="shrink-0 max-w-[60%] flex items-center gap-1.5 text-[12px]" style={{ color: MARK_COLOR[place.mark] }} title={text}>
       <span aria-hidden="true" className="w-1.5 h-1.5 rounded-full shrink-0 bg-current" />
       <span className="truncate">{text}</span>
     </span>
@@ -265,15 +265,18 @@ export function LeadHeader({ agent, project, now, warnAt, dangerAt, modeShortcut
     return <ArchivedHeader agent={agent} project={project} worktree={worktree} needs={needs} onUnarchive={onUnarchive} onDelete={onDelete} onRename={onRename} onRunAgain={onRunAgain} onCopyTranscript={onCopyTranscript} onWorktreeAction={onWorktreeAction} />;
   }
   const place = lineMarkOf(agent);
+  const cliMenu = agent.provider === 'antigravity' || agent.provider === 'codex' ? agent.provider : undefined;
   return (
     <HeaderFrame agent={agent} onRename={onRename} needs={needs} status={place && <LineStatus place={place} time={statusTime(agent, place.mark, now)} />}>
-      <span className={cn(META, 'flex-1')}>
-        <span className="shrink-0">{project}</span>
+      <span className={cn(META, 'shrink-[99]')}>
+        <span className="shrink-0 @max-[700px]:shrink truncate" title={project}>
+          {project}
+        </span>
         {worktree && (
           <>
             {SEP}
-            <span className="font-mono truncate min-w-[3ch]" title={`worktree ${worktree}`}>
-              <span className="@max-[700px]:hidden">worktree </span>
+            <span className="font-mono truncate min-w-[3ch] shrink-[99]" title={`worktree ${worktree}`}>
+              <span className="@max-[900px]:hidden">worktree </span>
               {worktree}
             </span>
           </>
@@ -300,25 +303,28 @@ export function LeadHeader({ agent, project, now, warnAt, dangerAt, modeShortcut
             </span>
           </span>
         )}
-        {SEP}
-        <ModeMenu current={agent.mode} modes={modes} shortcut={modeShortcut} onSetMode={onSetMode} />
-        {/* Antigravity and Codex agents (ADR 0030, 0040): the CLI and a menu of its models (from the next turn), at every width. */}
-        {agent.provider === 'antigravity' || agent.provider === 'codex' ? (
-          <>
-            {SEP}
-            <CliModelMenu agent={agent} provider={agent.provider} />
-          </>
-        ) : (
+        {!cliMenu && (
           <span className="contents @max-[700px]:hidden">
             {SEP}
             <span className="shrink-0">{modelFamily(agent.model)}</span>
           </span>
         )}
         {/* Its status is next to the title. An agent that is not on the line (a reviewer) has it here. */}
-        <span className={place ? 'contents @max-[700px]:hidden' : 'contents'}>
+        <span className={place ? 'contents @max-[900px]:hidden' : 'contents'}>
           {SEP}
           <span className="shrink-0">{place ? `created ${formatDuration(now - agent.createdAt)} ago` : runningText(agent, now)}</span>
         </span>
+      </span>
+      {/* Outside the meta text, which is cut when the actions need the room: a menu never is. */}
+      <span className="mr-auto flex items-center gap-2 min-w-0 text-[12px] text-ink-3 whitespace-nowrap">
+        <ModeMenu current={agent.mode} modes={modes} shortcut={modeShortcut} onSetMode={onSetMode} />
+        {/* Antigravity and Codex agents (ADR 0030, 0040): the CLI and a menu of its models (from the next turn), at every width. */}
+        {cliMenu && (
+          <>
+            {SEP}
+            <CliModelMenu agent={agent} provider={cliMenu} />
+          </>
+        )}
       </span>
       <ContextRingButton
         variant="header"
@@ -516,12 +522,12 @@ function CliModelMenu({ agent, provider }: { agent: AgentSummary; provider: 'ant
   const name = provider === 'codex' ? 'Codex' : 'Antigravity';
   const label = useModelLabel(agent);
   return (
-    <label className="shrink-0 inline-flex items-center gap-1">
-      <span>{name} ·</span>
+    <label className="min-w-0 inline-flex items-center gap-1">
+      <span className="@max-[700px]:hidden">{name} ·</span>
       <select
         aria-label={`${name} model`}
         title={provider === 'codex' ? 'Model, from the next turn' : 'Model and thinking level, from the next turn'}
-        className="bg-transparent border-0 text-ink-3 text-[12px] p-0 outline-none hover:text-ink focus-visible:text-ink cursor-pointer max-w-[220px]"
+        className="bg-transparent border-0 text-ink-3 text-[12px] p-0 outline-none hover:text-ink focus-visible:text-ink cursor-pointer min-w-0 max-w-[220px]"
         value={agent.model}
         onChange={(e) => {
           const model = e.target.value;

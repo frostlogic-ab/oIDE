@@ -30,7 +30,8 @@ Route: `focus { agentId, subagentId?, commandId? }` (`commandId`: a [background 
 | `components/AgentList.tsx` | [The agent list](#the-agent-list): the agents on the line as one-line rows (shared `components/LineRow.tsx` and `StatusMark.tsx`), grouped by what needs you and by step; the open agent shows its lead + subagent tree, then its [background commands](#background-commands) |
 | `components/BackgroundCommand.tsx` | One background command's view (`BackgroundCommandView`: command, folder, started at, timeout countdown, status, exit code, output tail, Stop) and the shared `StopCommandDialog` |
 | `lib/background.ts` (renderer, shared with the Wall) | Background command helpers: label, status colour and text, elapsed / timeout left, running vs finished split, tool use id → command id |
-| `components/SessionHeader.tsx` | Lead header (project, worktree, "started by <agent>" for an agent another agent started (`AgentSummary.startedBy`, ADR 0027; hidden below 700px), mode menu (any mode at any time, e.g. Plan → Manual → Auto or Bypass; portalled `Menu` so the clipping meta line does not cut it; a streaming transcript does not close it; Bypass offered to project-folder agents too (ADR 0043); Allow Bypass and Auto follow the agent's own CLI, ADR 0030), model (for Antigravity agents "Antigravity ·" and a menu of agy's models, switched live with `agents.setModel`), running time, context ring → compact, Raw terminal, Pause/Resume, Run again (error / stopped), Archive, More actions, Stop; the title is renamable: pencil or double-click, see [Header extras](#header-extras)) and subagent header (breadcrumb, model/effort/route/status/tokens, own context ring, Stop subagent) |
+| `components/StepTracker.tsx` | The line's five steps under the title, see [Step, status and the next that needs you](#step-status-and-the-next-that-needs-you) |
+| `components/SessionHeader.tsx` | Lead header ([status, step and Next that needs you](#step-status-and-the-next-that-needs-you); project, worktree, "started by <agent>" for an agent another agent started (`AgentSummary.startedBy`, ADR 0027; hidden below 700px), mode menu (any mode at any time, e.g. Plan → Manual → Auto or Bypass; portalled `Menu` so the clipping meta line does not cut it; a streaming transcript does not close it; Bypass offered to project-folder agents too (ADR 0043); Allow Bypass and Auto follow the agent's own CLI, ADR 0030), model (for Antigravity agents "Antigravity ·" and a menu of agy's models, switched live with `agents.setModel`), when it was created, context ring → compact, Raw terminal, Pause/Resume, Run again (error / stopped), Archive, More actions, Stop; the title is renamable: pencil or double-click, see [Header extras](#header-extras)) and subagent header (breadcrumb, model/effort/route/status/tokens, own context ring, Stop subagent) |
 | `components/PermissionPrompt.tsx` | Pinned prompt; Y / Always in &lt;project&gt; / D answer the exact `requestId` once (`answerPermission`); an `agents_start` prompt (ADR 0027) reads "wants to start a new agent" with labelled rows (title, mode, starts from, model, card; `startAgentPrompt` in `model/focus.ts`, the title one clean line) and the whole goal in a scrollable box (never cut), never with Always. A plan (`ExitPlanMode`) is a plan approval, not a tool to allow: "This agent has a plan ready: approve it to start implementing", the whole plan as markdown in a scrollable box, then **Start, edit automatically** (Y; `implementIn: 'acceptEdits'`), **Start, ask before edits** (`implementIn: 'default'`) and **Keep planning** (D; denies with `KEEP_PLANNING_MESSAGE`, the agent stays in plan mode and waits for feedback in the composer). Answers are built by `permissionAnswer` in `model/focus.ts` (shared with the Wall). An `AskUserQuestion` gets `QuestionPrompt.tsx` instead: each question with its header, options (radio, or checkboxes for a multi-select) and an "Other" text field; Send answer(s) (enabled once every question has one) returns them as `updatedInput.answers` (`model/questions.ts`), Skip denies with `SKIPPED_QUESTIONS` (a note to carry on); no Allow/Always and no Y / D keys |
 | `components/Composer.tsx` | Enter or Ctrl/Cmd+Enter sends (the Send button's title names the platform's keys, `modEnterLabel()` in `lib/bridge.ts`), Shift+Enter newline, Shift+Tab switches mode (as in the CLI); `/` menu (shared `components/SlashMenu.tsx`); pasted screenshots, dropped files and Attach file (paperclip) as removable chips (shared `components/Attachments.tsx`); Attach artifact picker (shared `components/ArtifactPicker.tsx`, `artifacts.list`): ticks several at once, each a removable chip (the chips wrap and scroll past two lines), all sent as one `artifact` message with `artifactIds` in the order picked, up to `MESSAGE_ARTIFACT_LIMIT`; the agent's own artifact is never offered; disabled while queued. Unsent text is a per-agent draft (`composerDrafts.ts`, module-level, in memory only): switching agents or leaving Focus keeps it and coming back restores it; a successful `agents.send` removes the sent text and keeps only what was typed after it while the send was in flight (`afterSent`, so Enter can't send it twice; a composer mounted again for that agent meanwhile is told through `onDraftChange`), a failed one keeps it, and removing or archiving the agent drops it. The picked artifacts and attachments are still cleared on agent change and after a send |
 | `components/AutoBlockedBanner.tsx` (shared with the artifact Agent panel) | While `summary.autoBlocked` is set ([agent-supervisor › What Auto mode blocked](agent-supervisor.md)) and no permission prompt is pending: a warn-bordered note above the composer, "Auto mode blocked &lt;summary&gt;." (the permission prompt's text for the call, else the tool; "It blocked N more actions before that." when `count` > 1). **Retry and ask me**: `agents.setMode` `default` (Manual, never Bypass, so Autopilot, planners and other no-Bypass agents keep their rule) then one `agents.send` text message asking the agent to retry that exact action (`autoBlockRetryMessage`); in Manual the CLI sends it to `mcp__oide__permission_prompt`, so the usual `PermissionPrompt` asks; the header's mode menu shows Manual and the person can set Auto back. **Dismiss**: hides it for that block (`agentId:toolUseId:at`, in memory, shared by Focus and the panel); the reducer clears `autoBlocked` on the person's next message or a mode change, and a new block shows it again. Never on an archived agent. Telemetry `auto_block_answered { action, surface }` |
@@ -126,7 +127,8 @@ cards did.
   into "Stopping at next tool call…" too, and the item shows that, disabled, once sent); Copy name (surface `subagent`). A
   command's row: `commandMenuItems`: Open command; Stop command… while it runs (asks first); Copy command (surface
   `background_command`).
-- **Keys**: J and K walk the groups from top to bottom and wrap; N takes the next under Needs you. The open row scrolls into
+- **Keys**: J and K walk the groups from top to bottom and wrap; N takes the next under Needs you, [the same kind of need
+  first](#step-status-and-the-next-that-needs-you). The open row scrolls into
   view, and the keyboard focus goes along when it was on a row.
 - **An agent that changes group keeps its row**: the list is one flat `<ul>` with the headings in it, keyed by agent, so
   React moves the row with its focus, open menu and tree. The list is outside `FocusBody`, so it keeps its scroll position
@@ -160,6 +162,30 @@ Commands the agent left running (`AgentSummary.backgroundCommands`, ADR 0054: Cl
   under it (`RowContext.commandByToolUse` / `onOpenCommand`, keyed only on the launch ids so a new output tail
   does not re-render rows).
 - The Wall tile keeps its background count; nothing else on the Wall changes.
+
+## Step, status and the next that needs you
+
+Added 2026-12-27 (design: the Focus header of the oIDE Design). The header has three rows: title, status and **Next that
+needs you**; what the agent is and its actions; its step on the line. They never wrap.
+
+- **Step** (`StepTracker`): Queued, Working, Checking, Ready to merge, Landed, an ordered list from `lineMarkOf`
+  ([screen-wall › The line](screen-wall.md#the-line)). A done step is green with a check and reads "(done)"; the current one
+  is bold in its status colour with `aria-current="step"`; a later one is grey and reads "(not reached yet)". Work that was
+  sent back is in Working again, so Checking is not done. Not shown for an agent that is not on the line (a reviewer, an
+  artifact's agent, an archived one that did not merge) or for a video export, which has nothing to merge.
+- **Status** next to the title: the text of `lineMarkOf`, the same as the row's in the list, and how long it has lasted only
+  where the summary records it (`statusTime` in `lib/lineStatus.ts`, shared with the row's tooltip). An archived agent has
+  its badge there; an agent that is not on the line keeps its status in the second row.
+- **Next that needs you · 4** (with the key from the keymap) counts the *other* agents under Needs you; hidden when there
+  are none. The button and N go to the next one with the same kind of need (its mark: permission, question, stopped, …),
+  else to the next with any need, in the order of the list and wrapping (`nextNeedOfKind` in `stores/agents.ts`). Focus
+  remembers what the open agent needed, so after answering a question N goes on to the next question. While two agents of
+  a kind stay unanswered, N goes back and forth between them; J and the list reach the others. The button keeps the
+  keyboard focus from agent to agent. The app-wide command (`oide.nextNeedsYou`) still goes by order alone. Telemetry:
+  `focus_next_needs_you { via, same_kind }`.
+- **Narrow** (session width under 700px, as at a 1100px window): only the current step keeps its text, the button reads
+  "Next · 4" (its accessible name stays whole) and the actions are icons. The mode and model menus are outside the meta
+  text that gets cut, so they stay in reach.
 
 ## Header extras
 
