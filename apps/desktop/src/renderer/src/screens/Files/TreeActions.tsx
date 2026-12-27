@@ -5,7 +5,7 @@
  * does the work (`files.create`, `files.rename`, `files.copy`, `files.delete`, `files.discardChanges`).
  */
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
-import { Button, Dialog, type ContextMenuEntry } from '@oide/ui';
+import { Button, Dialog, isTouch, type ContextMenuEntry } from '@oide/ui';
 import type { FileChange } from '@oide/protocol';
 import { ipcErrorMessage, isMac, oide } from '../../lib/bridge';
 import { toast } from '../../stores/ui';
@@ -13,8 +13,11 @@ import { changesUnder, useChanges } from './changesStore';
 import { joinPath, useFiles, type TreeRow } from './filesStore';
 import { baseName, isUnder, parentDir, stemLength, validateName } from './treeOps';
 import { isImeComposing } from '../../lib/ime';
+import { useTouch } from '../../lib/phone';
 
-const mod = (key: string) => (isMac() ? `⌘${key}` : `Ctrl+${key}`);
+/** Shortcut hints of the menu; a finger has no keys. */
+const hintKey = (key: string) => (isTouch() ? undefined : key);
+const mod = (key: string) => hintKey(isMac() ? `⌘${key}` : `Ctrl+${key}`);
 
 /** "Reveal in Finder" / "Reveal in File Explorer" / "Open containing folder" (also the Review file menu). */
 export const revealLabel = () => (isMac() ? 'Reveal in Finder' : oide.platform === 'win32' ? 'Reveal in File Explorer' : 'Open containing folder');
@@ -120,8 +123,8 @@ export function useTreeActions(projectId: string, root: string): TreeActions {
     if (r) {
       items.push(
         { id: 'sep-3', separator: true },
-        { id: 'rename', label: 'Rename…', icon: 'pencil', hint: 'F2', onSelect: () => rename(r) },
-        { id: 'delete', label: 'Delete', icon: 'trash', hint: isMac() ? '⌘⌫' : 'Del', danger: true, onSelect: () => setConfirming(r) },
+        { id: 'rename', label: 'Rename…', icon: 'pencil', hint: hintKey('F2'), onSelect: () => rename(r) },
+        { id: 'delete', label: 'Delete', icon: 'trash', hint: hintKey(isMac() ? '⌘⌫' : 'Del'), danger: true, onSelect: () => setConfirming(r) },
       );
       if (changed.length) items.push({ id: 'sep-4', separator: true }, discard);
     }
@@ -257,9 +260,11 @@ export function DeleteDialog({ root, row, onClose, onDeleted }: { root: string; 
 /**
  * The inline name field of a New file / New folder / Rename row. Enter commits, Esc cancels, leaving
  * the field commits a valid changed name (else cancels). Problems show under the field as you type.
+ * By touch it has Save and Cancel, and leaving it does neither: closing the on-screen keyboard leaves it too.
  */
 export function NameInput({ row, root, onDone }: { row: TreeRow; root: string; /** The field closed from the keyboard: focus goes back to the tree. */ onDone: () => void }) {
   const s = useFiles();
+  const touch = useTouch();
   const edit = s.edit;
   const renaming = edit?.mode === 'rename';
   const dir = edit ? (edit.mode === 'create' ? edit.dir : parentDir(edit.path)) : '';
@@ -314,9 +319,15 @@ export function NameInput({ row, root, onDone }: { row: TreeRow; root: string; /
     }
   };
 
+  const cancel = () => {
+    done.current = true;
+    s.cancelEdit();
+    onDone();
+  };
+
   const label = renaming ? `Rename ${initial}` : kind === 'dir' ? 'New folder name' : 'New file name';
   return (
-    <span className="relative flex-1 min-w-0 ml-1.5 flex">
+    <span className="relative flex-1 min-w-0 ml-1.5 flex touch:items-center touch:gap-1">
       <input
         ref={input}
         aria-label={label}
@@ -324,6 +335,9 @@ export function NameInput({ row, root, onDone }: { row: TreeRow; root: string; /
         aria-describedby={problem ? msgId : undefined}
         spellCheck={false}
         autoComplete="off"
+        autoCapitalize="off"
+        autoCorrect="off"
+        enterKeyHint="done"
         value={value}
         onChange={(e) => setValue(e.target.value)}
         onClick={(e) => e.stopPropagation()}
@@ -335,16 +349,27 @@ export function NameInput({ row, root, onDone }: { row: TreeRow; root: string; /
             void commit(true);
           } else if (e.key === 'Escape') {
             e.preventDefault();
-            done.current = true;
-            s.cancelEdit();
-            onDone();
+            cancel();
           }
         }}
-        onBlur={() => void commit(false)}
-        className={`w-full min-w-0 h-[18px] px-1 -ml-1 rounded-none border bg-ground text-ink text-[13px] font-[inherit] outline-none ${problem ? 'border-bad' : 'border-accent'}`}
+        onBlur={() => {
+          if (!touch) void commit(false);
+        }}
+        className={`w-full min-w-0 h-[18px] touch:h-10 touch:ml-0 touch:px-2 touch:rounded-sm px-1 -ml-1 rounded-none border bg-ground text-ink text-[13px] font-[inherit] outline-none ${problem ? 'border-bad' : 'border-accent'}`}
       />
+      {touch && (
+        // The buttons take no focus: the keyboard stays open while a refused name is corrected.
+        <span className="flex shrink-0" onMouseDown={(e) => e.preventDefault()} onClick={(e) => e.stopPropagation()}>
+          <Button size={28} variant="primary" className="touch:px-2.5" disabled={!value.trim() || !!problem} onClick={() => void commit(true)}>
+            Save
+          </Button>
+          <Button size={28} variant="ghost" className="touch:px-2" onClick={cancel}>
+            Cancel
+          </Button>
+        </span>
+      )}
       {problem && (
-        <span id={msgId} role="alert" className="absolute left-[-4px] right-0 top-[19px] z-10 px-1.5 py-1 border border-bad bg-bad-bg text-ink text-[11.5px] leading-[1.35] whitespace-normal">
+        <span id={msgId} role="alert" className="absolute left-[-4px] right-0 top-[19px] touch:left-0 touch:top-full z-10 px-1.5 py-1 border border-bad bg-bad-bg text-ink text-[11.5px] leading-[1.35] whitespace-normal">
           {problem}
         </span>
       )}

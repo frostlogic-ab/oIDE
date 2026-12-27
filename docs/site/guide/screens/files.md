@@ -9,6 +9,10 @@ worktree. Files an agent is changing carry a coloured dot per agent (green runni
 on you, blue ready for review, grey turn ended or waiting on a job), and their folders open on first load. Full keyboard
 navigation (arrows, Home/End, Enter).
 
+On a phone you see the tree or the search first. Tap a file to open it, and **‹ Files** to go back. **···** on the row you tapped
+last, or a long press on any row, has rename, delete, copy, paste and discard. The clock button beside the tabs opens the file's
+history and problems.
+
 ## Editor
 
 Monaco, loaded when you open a file. Tabs show a dot when unsaved; Ctrl/Cmd+S saves. Files over 5 MB

@@ -3,8 +3,9 @@ import { Button, Checkbox, Dialog, Icon } from '@oide/ui';
 import type { ContentFileResult, ContentMatch, ReplaceFileResult, SearchOptions } from '@oide/protocol';
 import { invokeOr, ipcErrorMessage, oide } from '../../lib/bridge';
 import { useAgents } from '../../stores/agents';
+import { usePhone } from '../../lib/phone';
 import { joinPath } from './filesStore';
-import { lineDiffs, type Seg } from './searchModel';
+import { aroundChanges, lineDiffs, type Seg } from './searchModel';
 import { resultKey } from './searchStore';
 
 export interface ReplaceItem {
@@ -37,6 +38,9 @@ export function ReplaceDialog({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
   const agents = useAgents((s) => s.byId);
+  // Lines wrap there, and only what is around a change shows.
+  const phone = usePhone();
+  const line = (segs: Seg[]) => (phone ? aroundChanges(segs, 24) : segs);
 
   useEffect(() => {
     let cancelled = false;
@@ -103,19 +107,19 @@ export function ReplaceDialog({
         </>
       }
     >
-      <ul aria-label="Files to change" className="list-none m-0 px-5 py-4 flex flex-col gap-2.5 max-h-[52vh] overflow-auto">
+      <ul aria-label="Files to change" className="list-none m-0 px-5 py-4 phone:px-3 phone:py-3 flex flex-col gap-2.5 max-h-[52vh] phone:max-h-none overflow-auto">
         {items.map((i) => {
           const key = resultKey(i.file);
           const who = (editing[key] ?? []).map((id) => agents[id]?.title ?? 'An agent');
           return (
             <li key={key} className="rounded-lg border border-line-2 bg-panel overflow-hidden">
-              <div className="flex items-center gap-2 px-3 py-2 border-b border-line-2">
+              <div className="flex items-center phone:flex-wrap gap-2 phone:gap-y-0 px-3 py-2 phone:py-1 border-b border-line-2">
                 <Checkbox
                   checked={Boolean(checked[key])}
                   onChange={(v) => setChecked((c) => ({ ...c, [key]: v }))}
-                  label={<span className="font-mono text-[12px] text-ink">{i.file.path}</span>}
+                  label={<span className="font-mono text-[12px] text-ink phone:wrap-anywhere">{i.file.path}</span>}
                 />
-                <span className="flex-1" />
+                <span className="flex-1 phone:hidden" />
                 <span className="text-[11.5px] text-ink-3 whitespace-nowrap">
                   {rootLabel(i.file.root)} · {i.matches.length} {i.matches.length === 1 ? 'match' : 'matches'}
                 </span>
@@ -131,8 +135,8 @@ export function ReplaceDialog({
               <div className="font-mono text-[12px] leading-5 py-1.5" aria-label={`Changes in ${i.file.path}`}>
                 {diffs.get(key)!.map((d) => (
                   <div key={d.line}>
-                    <DiffRow kind="del" line={d.line} segs={d.old} />
-                    <DiffRow kind="add" line={d.line} segs={d.next} />
+                    <DiffRow kind="del" line={d.line} segs={line(d.old)} />
+                    <DiffRow kind="add" line={d.line} segs={line(d.next)} />
                   </div>
                 ))}
               </div>
@@ -148,12 +152,12 @@ function DiffRow({ kind, line, segs }: { kind: 'add' | 'del'; line: number; segs
   const del = kind === 'del';
   return (
     <div data-kind={kind} className={`flex min-w-0 ${del ? 'bg-bad-bg' : 'bg-ok-bg'}`}>
-      <span className="w-12 shrink-0 text-right pr-3 text-ink-3 select-none">{line}</span>
+      <span className="w-12 phone:w-9 phone:pr-2 shrink-0 text-right pr-3 text-ink-3 select-none">{line}</span>
       <span aria-hidden="true" className={`w-4 shrink-0 select-none ${del ? 'text-bad' : 'text-ok'}`}>
         {del ? '−' : '+'}
       </span>
       <span className="sr-only">{del ? 'Before: ' : 'After: '}</span>
-      <span className="flex-1 min-w-0 whitespace-pre overflow-hidden text-ellipsis pr-3 text-ink-2">
+      <span className="flex-1 min-w-0 whitespace-pre phone:whitespace-pre-wrap phone:wrap-anywhere overflow-hidden text-ellipsis pr-3 text-ink-2">
         {segs.map((s, i) =>
           s.hit && del ? (
             <span key={i} className="rounded-[2px] bg-bad-line text-bad-bright">
