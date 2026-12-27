@@ -16,7 +16,7 @@ import { redactSecretReads } from '../reliability/redact.js';
 import { confirmNative, safeDialogText } from '../security/confirm.js';
 import { AgentsService } from './agents.js';
 import { OrchestratorService } from './orchestrator.js';
-import { createVoiceIn, createVoiceOut, PushToTalkOutcomes, VoiceSetupService, type VoiceInSetup, type VoiceOutSetup } from '../voice/index.js';
+import { createVoiceIn, createVoiceOut, PushToTalkOutcomes, voiceAvailability, VoiceSetupService, type VoiceAvailability, type VoiceInSetup, type VoiceOutSetup } from '../voice/index.js';
 import { OrchestratorAgentsService } from './orchestrator-agents.js';
 import { OrchestratorCommandsService } from './orchestrator-commands.js';
 import { DriveWindow } from './drive-window.js';
@@ -190,6 +190,8 @@ export interface Services {
   confirmations: ConfirmationService;
   /** Drive or background: the orchestrator's drive and the person's Pause, Go on and Stop. */
   drive: OrchestratorDriveService;
+  /** Which parts of voice run here: web mode only speaks. */
+  voiceAvailable: VoiceAvailability;
   /** Voice in (ADR 0060): on-device speech-to-text in front of the orchestrator. */
   voice: VoiceInSetup;
   /** What came of each press of push-to-talk: the log line, and the notification for a press in another app. */
@@ -1723,17 +1725,25 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
   const voiceSetupLate: { current?: VoiceSetupService } = {};
   // Voice out (ADR 0061): the orchestrator's `say` lines and turn replies, spoken with Kokoro in the voice helper; the
   // audio goes to the window the person used last.
+  const voiceAvailable = voiceAvailability(platform.web === true);
   const voiceOut = createVoiceOut({
     userDataDir: ctx.userDataDir,
-    settings: () => settings.get().orchestrator,
+    settings: () => {
+      const o = settings.get().orchestrator;
+      // The cloud realtime voice belongs to voice in: without it, a cloud mode in the settings must not silence replies.
+      return voiceAvailable.in ? o : { ...o, voiceMode: 'local' };
+    },
     ...(platform.forkTts ? { forkTts: platform.forkTts } : {}),
-    available: !platform.web,
+    available: voiceAvailable.out,
     paused,
     ...(platform.fetch ? { fetch: platform.fetch } : {}),
     emit: (e) => {
-      (ctx.emitActive ?? ctx.emit)('voiceOut.event', e);
+      // Web mode: every tab hears a stop (the one that plays may no longer be the one used last) and the model's state.
+      const everyTab = !!ctx.activeTab && (e.kind === 'stop' || e.kind === 'model');
+      (everyTab ? ctx.emit : (ctx.emitActive ?? ctx.emit))('voiceOut.event', e);
       if (e.kind === 'model') voiceSetupLate.current?.modelChanged();
     },
+    ...(ctx.activeTab ? { activeTab: ctx.activeTab } : {}),
     // Where a line came from, how it ended and a latency bucket; how speech was stopped: never text or audio.
     trackLine: (props) => void ctx.telemetry?.service.track('voice_out_line', props),
     trackStop: (props) => void ctx.telemetry?.service.track('voice_out_stopped', props),
@@ -1787,7 +1797,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     settings: () => settings.get().orchestrator,
     ...(platform.forkStt ? { forkStt: platform.forkStt } : {}),
     ...(platform.scriptedStt ? { scriptedStt: platform.scriptedStt } : {}),
-    available: !platform.web,
+    available: voiceAvailable.in,
     ...(platform.fetch ? { fetch: platform.fetch } : {}),
     send: (text) => orchestrator.send(text, 'voice'),
     emit: (e) => {
@@ -1844,7 +1854,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
   // Voice setup: turning the orchestrator on offers both models at once; Set up downloads them one after the other.
   const voiceSetup = new VoiceSetupService({
     settings: () => settings.get().orchestrator,
-    available: !platform.web,
+    available: voiceAvailable.setup,
     stt: voice.models,
     tts: voiceOut.models,
     emit: (e) => ctx.emit('voiceSetup.event', e),
@@ -3024,6 +3034,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     orchestratorHandover,
     confirmations,
     drive,
+    voiceAvailable,
     voice,
     voicePresses,
     voiceOut,

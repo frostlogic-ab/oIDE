@@ -1,12 +1,13 @@
 import { describe, expect, it, vi } from 'vitest';
 import { DEFAULT_ORCHESTRATOR_SETTINGS, notificationsPausedUntil, pcm16ToFloat, Settings, type OrchestratorSettings, type VoiceOutEvent } from '@oide/protocol';
 import type { KokoroPaths, Synthesizer } from './kokoro.js';
-import { VOICE_FAILED_MESSAGE, VoiceOutService, type VoiceOutDeps } from './voice-out.js';
+import type { BrowserTab } from '../context.js';
+import { TAB_GRACE_MS, VOICE_FAILED_MESSAGE, VoiceOutService, type VoiceOutDeps } from './voice-out.js';
 
 const PATHS: KokoroPaths = { model: 'm', voices: 'v', tokens: 't', lexicons: { us: 'us', gb: 'gb' }, dir: 'd' };
 
 /** A scripted Kokoro: each sentence becomes one sample per character (its text is kept to check the order). */
-function harness(opts: { settings?: Partial<OrchestratorSettings>; installed?: boolean; delays?: Record<string, number>; relay?: (text: string) => boolean; downloading?: () => Promise<void> | undefined; isInstalled?: () => boolean; fails?: (text: string) => boolean; silent?: boolean; paused?: () => boolean } = {}) {
+function harness(opts: { settings?: Partial<OrchestratorSettings>; installed?: boolean; delays?: Record<string, number>; relay?: (text: string) => boolean; downloading?: () => Promise<void> | undefined; isInstalled?: () => boolean; fails?: (text: string) => boolean; silent?: boolean; paused?: () => boolean; activeTab?: VoiceOutDeps['activeTab']; now?: () => number } = {}) {
   let settings: OrchestratorSettings = { ...DEFAULT_ORCHESTRATOR_SETTINGS, enabled: true, ...opts.settings };
   const events: VoiceOutEvent[] = [];
   const spoken: Array<{ text: string; speaker: number; speed: number }> = [];
@@ -40,6 +41,8 @@ function harness(opts: { settings?: Partial<OrchestratorSettings>; installed?: b
     emit: (e) => events.push(e),
     ...(opts.relay ? { relay: opts.relay } : {}),
     ...(opts.paused ? { paused: opts.paused } : {}),
+    ...(opts.activeTab ? { activeTab: opts.activeTab } : {}),
+    ...(opts.now ? { now: opts.now } : {}),
     trackLine: (p) => lines.push(p),
     trackStop: (p) => stops.push(p.by),
     log: (message, detail) => logs.push([message, detail]),
@@ -449,5 +452,133 @@ describe('VoiceOutService', () => {
       await h.settle();
       expect(h.spoken).toEqual([]);
     });
+  });
+});
+
+describe('VoiceOutService in web mode: each line plays in one browser tab', () => {
+  function tab(id: string) {
+    const got: VoiceOutEvent[] = [];
+    const gone = new Set<() => void>();
+    const t: BrowserTab = {
+      id,
+      emit: (_event, payload) => got.push(payload as VoiceOutEvent) > 0,
+      onGone: (fn) => {
+        gone.add(fn);
+        return () => void gone.delete(fn);
+      },
+    };
+    return { t, lines: () => got.map((e) => (e.kind === 'audio' || e.kind === 'end' ? `${e.id} ${e.kind}` : e.kind)), close: () => [...gone].forEach((fn) => fn()) };
+  }
+  const outcomes = (h: ReturnType<typeof harness>) => h.lines.map((l) => l.outcome);
+
+  it('sends a whole line to the tab used last, also when another one is used meanwhile', async () => {
+    const [a, b] = [tab('a'), tab('b')];
+    let active = a;
+    const h = harness({ activeTab: () => active.t, delays: { 'Two.': -1 } });
+    await h.service.say('One. Two.');
+    await vi.waitFor(() => expect(h.spoken).toHaveLength(2));
+    active = b;
+    h.release('Two.');
+    await h.settle();
+    expect(a.lines()).toEqual(['s1 audio', 's1 audio']);
+    expect(b.lines()).toEqual([]);
+    // A stop goes out through `emit` (every tab), not to the tab used last.
+    expect(h.service.stop('button')).toBe(true);
+    expect(h.events).toEqual([{ kind: 'stop', reason: 'button' }]);
+  });
+
+  it('a line for another tab waits until the one before it has played, so two tabs never speak at once', async () => {
+    const [a, b] = [tab('a'), tab('b')];
+    let active = a;
+    const h = harness({ activeTab: () => active.t });
+    await h.service.say('One.');
+    await h.settle();
+    active = b;
+    await h.service.say('Two.');
+    await vi.waitFor(() => expect(h.spoken).toHaveLength(2));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(b.lines()).toEqual([]);
+    h.service.played('s1');
+    await h.settle();
+    expect(b.lines()).toEqual(['s2 audio']);
+    expect(a.lines()).toEqual(['s1 audio']);
+  });
+
+  it('a stop also drops a line that waits for the other tab', async () => {
+    const [a, b] = [tab('a'), tab('b')];
+    let active = a;
+    const h = harness({ activeTab: () => active.t });
+    await h.service.say('One.');
+    await h.settle();
+    active = b;
+    await h.service.say('Two.');
+    await vi.waitFor(() => expect(h.spoken).toHaveLength(2));
+    h.service.stop('paused');
+    await h.settle();
+    expect(b.lines()).toEqual([]);
+    expect(h.service.speaking).toBe(false);
+  });
+
+  it('closing the tab during a reply ends that line, and the next one is spoken in the tab that is left', async () => {
+    const [a, b] = [tab('a'), tab('b')];
+    let active = a;
+    const h = harness({ activeTab: () => active.t, delays: { 'Two.': -1 } });
+    await h.service.reply('One. Two.');
+    await h.service.say('Next.');
+    await vi.waitFor(() => expect(h.spoken).toHaveLength(2));
+    active = b;
+    a.close();
+    h.release('Two.');
+    await h.settle();
+    expect(a.lines()).toEqual(['s1 audio']);
+    // Not the rest of the reply: the next line, whole.
+    expect(b.lines()).toEqual(['s2 audio']);
+    expect(outcomes(h)).toEqual(['stopped']);
+    h.service.played('s2');
+    expect(h.service.speaking).toBe(false);
+    expect(h.errors()).toEqual([]);
+  });
+
+  it('closing the tab while its last audio plays frees a line that waits', async () => {
+    const [a, b] = [tab('a'), tab('b')];
+    let active = a;
+    const h = harness({ activeTab: () => active.t });
+    await h.service.say('One.');
+    await h.settle();
+    active = b;
+    await h.service.say('Two.');
+    await vi.waitFor(() => expect(h.spoken).toHaveLength(2));
+    a.close();
+    await h.settle();
+    expect(b.lines()).toEqual(['s2 audio']);
+  });
+
+  it('a tab that never reports back holds the next line only until its audio must be over', async () => {
+    const [a, b] = [tab('a'), tab('b')];
+    let active = a;
+    let now = 1_000;
+    const h = harness({ activeTab: () => active.t, now: () => now });
+    await h.service.say('One.');
+    await h.settle();
+    active = b;
+    now += TAB_GRACE_MS + 1_000;
+    await h.service.say('Two.');
+    await h.settle();
+    expect(b.lines()).toEqual(['s2 audio']);
+    expect(outcomes(h)).toEqual(['stopped']);
+  });
+
+  it('with no tab open nothing is made, and nothing is said later', async () => {
+    const a = tab('a');
+    let active: BrowserTab | null = null;
+    const h = harness({ activeTab: () => active });
+    await h.service.say('Into the void.');
+    await h.settle();
+    expect(h.spoken).toEqual([]);
+    expect(h.service.speaking).toBe(false);
+    active = a.t;
+    await h.service.say('Hello.');
+    await h.settle();
+    expect(a.lines()).toEqual(['s2 audio']);
   });
 });

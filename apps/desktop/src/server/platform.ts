@@ -51,7 +51,7 @@ export function webPlatform(o: { config: WebConfig; broker: WebDialogBroker; emi
     },
     forkHost: nodeFork({ onStderr: (c) => log.debug('[extension host]', c.trimEnd()) }),
     hostEntry: config.hostEntry,
-    // Voice is still off in the browser (`web`); a crash of the native engine must never stop the server and its agents.
+    // Only the voice helper runs for now (`voiceAvailability`); a crash of the native engine must never stop the server and its agents.
     forkStt: nodeSttHelper(config.sttEntry),
     forkTts: nodeTtsHelper(config.ttsEntry),
     builtinExtensionDirs: [config.extensionsDir],
