@@ -74,6 +74,7 @@ async function start(): Promise<void> {
     userDataDir: config.userDataDir,
     emit,
     emitActive,
+    activeTab: (prefer) => web?.activeTab(prefer) ?? null,
     agentEvents: createAgentEventBatcher(emit),
     roots,
     getWindow: () => null,

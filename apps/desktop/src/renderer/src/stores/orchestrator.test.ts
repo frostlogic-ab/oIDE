@@ -1,13 +1,19 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { WebConnectionState } from '../lib/web/bridge';
 import type { AgentSummary, OideBridge, OrchestratorEvent, OrchestratorStatus } from '@oide/protocol';
 
 /** Web mode's event stream comes back after a drop. */
 const resumed = new Set<() => void>();
+const connection = new Set<(s: WebConnectionState) => void>();
 vi.mock('../lib/web/bridge', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../lib/web/bridge')>()),
   onWebResumed: (fn: () => void) => {
     resumed.add(fn);
     return () => resumed.delete(fn);
+  },
+  onWebConnectionChange: (fn: (s: WebConnectionState) => void) => {
+    connection.add(fn);
+    return () => connection.delete(fn);
   },
 }));
 
@@ -61,6 +67,14 @@ describe("connectOrchestrator after web mode's event stream was down", () => {
     expect(useAgents.getState().byId.o1?.pendingPermission?.requestId).toBe('r1');
     off();
     expect(resumed.size).toBe(0);
+  });
+
+  it('a drive of this tab is over as soon as the stream drops: main ended it and can no longer say so', () => {
+    push({ kind: 'drive', state: 'driving' });
+    connection.forEach((fn) => fn('live'));
+    expect(useOrchestrator.getState()).toMatchObject({ drive: 'driving', drove: true });
+    connection.forEach((fn) => fn('interrupted'));
+    expect(useOrchestrator.getState()).toMatchObject({ drive: 'off', drove: false });
   });
 
   it('a countdown still running stays; one whose end was missed goes once its time is over', async () => {

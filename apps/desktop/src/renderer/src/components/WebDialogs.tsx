@@ -36,7 +36,12 @@ export function WebDialogs() {
   }, [current]);
 
   if (!current) return null;
-  return current.kind === 'confirm' ? <ConfirmDialog key={current.id} request={current} answer={answer} /> : <PickerDialog key={current.id} request={current} answer={answer} />;
+  // Marked: answering one is not the person taking the window over from a drive (lib/drive.ts).
+  return (
+    <div data-server-dialog="" className="contents">
+      {current.kind === 'confirm' ? <ConfirmDialog key={current.id} request={current} answer={answer} /> : <PickerDialog key={current.id} request={current} answer={answer} />}
+    </div>
+  );
 }
 
 interface DialogBodyProps {
