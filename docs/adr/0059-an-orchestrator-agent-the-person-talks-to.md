@@ -175,3 +175,17 @@ voice only, approvals decided in oIDE.
   an agent's environment.
 - **The fallback's line** is said by the browser with a voice of the person's own system, as in the desktop window. A
   browser with none stays silent; the message on screen says the same.
+
+## Amendment 2026-12-27: the person's input no longer stops the request
+
+Decision 5 let the person's own input pause a drive: every change was refused, and the orchestrator asked whether to go on.
+One click to look at something stopped a request several times over. Now:
+
+- **The window is the person's at once, and the request goes on in the background**, as when a driven browser tab closes. A
+  command that was waiting for the window runs instead of being refused, an approval of cards too.
+- **Nothing is approved more easily.** Countdowns, native confirmations and the person's-own-turn rule apply as before.
+- **Only native file and folder dialogs are refused meanwhile**: a picker, or an export that asks where to save. One would open over what the person does; the orchestrator is told why.
+- **The window moves again only when the person wants it to**: they press Show me again in the banner, or make a new request.
+  A later turn of the same request does not move it.
+- **To stop it**, the person presses Stop or Esc twice, or says "stop". Looking around is no longer a way to stop it: the
+  accepted cost is that a step may run just after a click that was meant to hold it back.

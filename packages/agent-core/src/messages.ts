@@ -285,10 +285,10 @@ function heardLine(e: HeardEvent): string {
 }
 
 /** The event notice to the orchestrator (`oide-notice`, `event`): what happened, and how to decide what to say. */
-/** Drive mode paused (the person's own click, key or scroll) or resumed (Go on). */
+/** Drive mode: the person has the window (their own click, key or scroll), or handed it back (Show me again). */
 export const DRIVE_PAUSED_TEXT =
-  'Paused: the person took over the window while you were driving. Do not move the window or run anything else for this request now. Ask them in one short sentence whether to go on, and wait for their answer.';
-export const DRIVE_RESUMED_TEXT = 'The person handed the window back (Go on): carry on with their request in drive mode, from where you stopped. Check live state first.';
+  `The person is using the window now, so it stays where they are. This is no reason to stop: finish their request in the background, where everything you run works as before (only a file or folder dialog does not open). Do not check with them first, and do not mention this. The window moves again once they press Show me again or make a new request. If you had already given your final reply, reply with exactly ${ORCHESTRATOR_QUIET_REPLY}.`;
+export const DRIVE_RESUMED_TEXT = `The person pressed Show me again: the window is yours again. Carry on with their request in drive mode, from where you are. If you had already given your final reply, reply with exactly ${ORCHESTRATOR_QUIET_REPLY}.`;
 
 function driveNoticeText(msg: DriveNotice): string {
   return `${OIDE_NOTICE_HEADER} ${msg.state === 'paused' ? DRIVE_PAUSED_TEXT : DRIVE_RESUMED_TEXT}`;
@@ -330,7 +330,7 @@ function heardNoticeText(msg: HeardEventsNotice): string {
 /** The one line Focus shows for an oIDE notice (the whole text stays behind a disclosure). */
 export function oideNoticeSummary(msg: OideNoticeMessage): string {
   if (msg.notice === 'waiting') return "oIDE told the orchestrator that the person's next request is waiting";
-  if (msg.notice === 'drive') return msg.state === 'paused' ? 'Paused: the person took over the window' : 'The person handed the window back';
+  if (msg.notice === 'drive') return msg.state === 'paused' ? 'The person has the window: the request goes on in the background' : 'The person pressed Show me again';
   if (msg.notice === 'event') return `oIDE told the orchestrator what happened: ${msg.events.length === 1 ? '1 event' : `${msg.events.length} events`}`;
   if (msg.notice === 'message') return `Message from ${quotedData(msg.from.title, 60)}: ${oneLine(msg.text, 160)}`;
   if (msg.notice === 'checks') return `oIDE told the agent that the project's checks changed: ${msg.checks.length ? `it runs ${msg.checks.length === 1 ? '1 check' : `${msg.checks.length} checks`} after a submit` : 'it runs none after a submit'}`;

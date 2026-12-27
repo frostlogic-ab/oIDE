@@ -228,7 +228,7 @@ export function OrchestratorSection({ settings }: { settings: Settings }) {
         title="By default"
         desc={
           <>
-            Drive takes over the window so you can watch each step; your own clicks pause it. Background works without moving the window. You can also say &ldquo;in the background&rdquo; or
+            Drive takes over the window so you can watch each step; once you click or type, the window is yours and it goes on in the background. Background works without moving the window. You can also say &ldquo;in the background&rdquo; or
             &ldquo;show me&rdquo; in a request.
           </>
         }
