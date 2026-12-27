@@ -844,7 +844,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     paused,
     hasWindow: () => ctx.hasWindow(),
     // The outcome and what it was for only: never the prompt, the label or an id.
-    track: (props) => void ctx.telemetry?.service.track('orchestrator_confirmation', props),
+    track: (props) => void ctx.telemetry?.service.track('orchestrator_confirmation', { ...props, via: 'countdown' }),
   });
   // Drive or background (ADR 0059): drive mode routes the window before each orchestrator command and pulses what
   // changed; after the person's own input it goes on in the background. The orchestrator service is made later (its notices and Stop).
@@ -1095,6 +1095,19 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
       turnFromPerson: () => orchestratorLate.current?.turnFromPerson() === true,
       dispatch: (request) => (ctx.invoke ? ctx.invoke(request) : Promise.resolve({ ok: false as const, error: { code: 'unavailable', message: 'oIDE is still starting. Try again in a moment.' } })),
       bypass: () => settings.get().orchestrator.bypassApprovals,
+      // With no window a dialog could wait unseen: the countdown then decides, as it always did.
+      opensOwnDialog: async (command, input) => (await ctx.opensOwnDialog?.(command, input)) === true && ctx.hasWindow(),
+      // The countdown's line would have been spoken: so is this one, but not while Bypass skips countdowns.
+      asksInDialog: (label) => {
+        if (!settings.get().orchestrator.bypassApprovals) void voiceOut.service.say(`${label}? Answer in the dialog.`).catch(() => undefined);
+      },
+      dialogOpened: () => {
+        const closed = orchestratorLate.current?.dialogOpened();
+        return (ok) => {
+          closed?.();
+          void ctx.telemetry?.service.track('orchestrator_confirmation', { outcome: ok ? 'allowed' : 'cancelled', for: 'command', via: 'dialog' });
+        };
+      },
       confirm: (label, signal) => confirmations.confirm({ for: 'command', label, ...(signal ? { signal } : {}) }),
       nameOf: (target, id) => {
         if (target === 'artifact') return artifacts.metaOf(id).title;

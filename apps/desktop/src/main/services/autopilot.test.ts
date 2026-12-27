@@ -23,6 +23,7 @@ import { DISPATCH_WAITS_KV_KEY } from './dispatch-waits.js';
 import type { GhWorkflowRun, RunJob } from '@oide/git';
 import { openStore, type SecretStore } from '@oide/store';
 import type { MainContext } from '../context.js';
+import { watchConfirms } from '../security/confirm.js';
 import { BaseChecksService, type BaseChecksGit, type MainFailing } from './base-checks.js';
 import { ExtensionsService } from './extensions.js';
 import type { MainCiFailure } from './main-ci.js';
@@ -1030,15 +1031,25 @@ describe('AutopilotService (ADR 0039)', () => {
     expect(declined.confirms).toEqual(['Backlog/Approved/acceptEdits']);
 
     const h = harness();
+    // `setEnabledAsks` says beforehand whether the question comes (the orchestrator then shows no countdown).
+    expect([await h.svc.setEnabledAsks('board-1', true), await h.svc.setEnabledAsks('board-1', false)]).toEqual([true, false]);
+    expect(h.confirms).toHaveLength(0);
     await h.svc.setEnabled('board-1', true);
+    expect(await h.svc.setEnabledAsks('board-1', true)).toBe(false);
     await h.svc.setEnabled('board-1', false);
+    expect(await h.svc.setEnabledAsks('board-1', true)).toBe(false);
     await h.svc.setEnabled('board-1', true);
     expect(h.confirms).toHaveLength(1);
     expect(h.events.filter((e) => e.name === 'autopilot_toggled').map((e) => e.props)).toEqual([{ enabled: true }, { enabled: false }, { enabled: true }]);
+    // Confirmed meanwhile, but this call showed no countdown because it was certain to ask: it asks.
+    await h.svc.setEnabled('board-1', false);
+    await watchConfirms(() => () => undefined, () => h.svc.setEnabled('board-1', true), true);
+    expect(h.confirms).toHaveLength(2);
 
     const noQueue = harness();
     noQueue.edit([{ op: 'set_roles', queue: null }]);
     await expect(noQueue.svc.setEnabled('board-1', true)).rejects.toThrow(/queue column/);
+    await expect(noQueue.svc.setEnabledAsks('board-1', true)).rejects.toThrow(/queue column/);
   });
 
   it('the switch is local state: kept across a restart, nothing read from the board', async () => {

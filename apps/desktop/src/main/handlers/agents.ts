@@ -8,6 +8,16 @@ import { readAgentImage, READ_TOOLS, readToolPath } from '../services/read-image
 
 const OK = { ok: true as const };
 
+/** The agent `agents.deletePermanently` is about, live or stored; no title when nobody knows the id. */
+function deletable(s: Services, agentId: string) {
+  const live = s.agents.supervisor.get(agentId);
+  const rec = live ? undefined : s.store.agents.get(agentId);
+  return { live, rec, title: live?.title ?? rec?.summary?.title ?? rec?.title };
+}
+
+/** `agents.deletePermanently` opens its dialog for this call: always, for an agent it knows. */
+export const deleteAsks = (s: Services, { agentId }: { agentId: string }): boolean => !!deletable(s, agentId).title;
+
 /** agents.* */
 export function registerAgentHandlers(router: IpcRouter, s: Services, ctx: MainContext): void {
   const a = s.agents;
@@ -108,9 +118,7 @@ export function registerAgentHandlers(router: IpcRouter, s: Services, ctx: MainC
   router.register('agents.getArchived', ({ agentId }) => a.getArchived(agentId));
   // A renderer-side confirm proves nothing: main asks natively, Cancel is the default.
   router.register('agents.deletePermanently', async ({ agentId }) => {
-    const live = a.supervisor.get(agentId);
-    const rec = live ? undefined : s.store.agents.get(agentId);
-    const title = live?.title ?? rec?.summary?.title ?? rec?.title;
+    const { live, rec, title } = deletable(s, agentId);
     if (!title) throw new IpcError(`Unknown agent ${agentId}`, 'not_found');
     // An artifact's conversation (Agent panel › History) has no worktree or commits: say what it loses.
     const conversation = Boolean(live?.artifactId ?? rec?.summary?.artifactId);

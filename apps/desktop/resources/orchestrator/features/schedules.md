@@ -33,7 +33,7 @@ Each run is a full agent run on the person's plan and takes a Max running slot (
 
 ## How to drive it
 - `schedules.list`: every schedule, its next time, last run and any hold.
-- `schedules.save`: create (no id) or update one; goes through the countdown and, the first time, a native dialog for the person.
+- `schedules.save`: create (no id) or update one; goes through the countdown or, the first time one is switched on, a native dialog for the person instead.
 - `schedules.setEnabled`: switch one on (next time counts from now) or off; countdown.
 - `schedules.runNow`: start its agent now, through the same checks; the next time does not move.
 - `schedules.delete`: remove one; countdown.

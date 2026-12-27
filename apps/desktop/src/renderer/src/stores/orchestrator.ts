@@ -270,10 +270,10 @@ export function orchestratorBusy(status: OrchestratorStatus | null): boolean {
   return !!status && BUSY.has(status.state);
 }
 
-/** What the button shows: a countdown or prompt first, then voice, then the turn. */
+/** What the button shows: a countdown, a waiting dialog or a prompt first, then voice, then the turn. */
 export function orchestratorLook(s: Pick<OrchestratorState, 'status' | 'voice' | 'confirms' | 'drove'> & { drive?: OrchestratorDriveState }): OrchestratorLook {
   const state = s.status?.state ?? 'off';
-  if (s.confirms.length || state === 'needs-you') return 'confirm';
+  if (s.confirms.length || s.status?.dialog || state === 'needs-you') return 'confirm';
   if (s.voice) return s.voice;
   switch (state) {
     case 'off':

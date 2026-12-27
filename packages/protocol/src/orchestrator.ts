@@ -589,6 +589,8 @@ export const OrchestratorStatus = z.object({
    * Absent when none waits.
    */
   waiting: z.array(z.string().max(ORCHESTRATOR_SEND_MAX)).max(ORCHESTRATOR_WAITING_MAX).optional(),
+  /** A native dialog of a command it ran waits for the person's answer: its panel says so. Absent when none does. */
+  dialog: z.literal(true).optional(),
 });
 export type OrchestratorStatus = z.infer<typeof OrchestratorStatus>;
 
@@ -614,6 +616,10 @@ export type OrchestratorConfirmOutcome = z.infer<typeof OrchestratorConfirmOutco
 /** An approval countdown's end for telemetry: `skipped` = none ran, because Bypass all permissions is on (never counted as allowed). */
 export const OrchestratorConfirmationResult = z.enum([...OrchestratorConfirmOutcome.options, 'skipped']);
 export type OrchestratorConfirmationResult = z.infer<typeof OrchestratorConfirmationResult>;
+
+/** Where the person was asked before a step of the orchestrator: oIDE's countdown, or the command's own native dialog. */
+export const OrchestratorConfirmVia = z.enum(['countdown', 'dialog']);
+export type OrchestratorConfirmVia = z.infer<typeof OrchestratorConfirmVia>;
 
 /** What an approval countdown is for: a CLI permission prompt, or a command in `CONFIRM_COMMANDS` (orchestrator-approvals.ts). */
 export const OrchestratorConfirmFor = z.enum(['permission', 'command']);

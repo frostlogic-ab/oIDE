@@ -1,8 +1,9 @@
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { landingModeOf, type NotificationsPauseState, type ProjectCheck } from '@oide/protocol';
+import { pathKey } from '@oide/git';
 import { openStore } from '@oide/store';
 import type { MainContext } from '../context.js';
 import { IpcError, IpcRouter, ORCHESTRATOR_SENDER } from '../ipc/router.js';
@@ -30,6 +31,26 @@ function setup() {
   };
   return { call, saved, pausedUntil: () => store.settings.get().agents.notifications.snoozedUntil };
 }
+
+describe('a CLI path picked in dialog.pickCli', () => {
+  afterEach(() => setConfirmOverride(null));
+
+  it('skips its confirmation once: a second CLI with the same path in the same patch asks', async () => {
+    const asked: string[] = [];
+    setConfirmOverride((o) => {
+      asked.push(o.title);
+      return true;
+    });
+    const store = openStore(':memory:');
+    const pickedCli = new Set([pathKey(resolve('/opt/x'))]);
+    const router = new IpcRouter();
+    registerSettingsHandlers(router, { store, pickedCli, secrets: { get: () => undefined, keys: () => [] } } as unknown as Services, { log: { debug() {}, warn() {}, error() {} } } as unknown as MainContext);
+    const r = await router.dispatch({ command: 'settings.update', input: { patch: { claude: { cliPath: '/opt/x' }, codex: { cliPath: '/opt/x' } } } }, meta);
+    expect(r.ok).toBe(true);
+    expect(asked).toEqual(['Use this Codex CLI?']);
+    expect(pickedCli.size).toBe(0);
+  });
+});
 
 describe('notifications.pause and notifications.resume', () => {
   beforeEach(() => void vi.useFakeTimers({ now: at(14), toFake: ['Date'] }));
