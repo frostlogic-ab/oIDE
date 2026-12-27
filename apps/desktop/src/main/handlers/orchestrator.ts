@@ -33,13 +33,17 @@ export function registerOrchestratorHandlers(router: IpcRouter, s: Services, _ct
   // The person's Start again, or the switch in Settings: also one its plan limit stopped goes on.
   router.register('orchestrator.start', () => s.orchestrator.start({ byPerson: true }));
   router.register('orchestrator.stop', () => s.orchestrator.stop());
-  router.register('orchestrator.send', async ({ text, source }, { tab }) => {
+  router.register('orchestrator.send', async ({ text, source }, { tab, senderId }) => {
     // "stop" (Esc twice, the panel's Stop): the cloud realtime voice stops talking and closes too.
     if (isOrchestratorInterrupt(text)) s.voice?.realtime.closeAll();
-    await s.orchestrator.send(text, source, tab);
+    await s.orchestrator.send(text, source, tab, senderId);
     return { ok: true as const };
   });
-  router.register('orchestrator.status', () => s.orchestrator.status());
+  router.register('orchestrator.status', () => {
+    // A window asks when it opens and when its connection is back: words a stop gave back while none was there go to it.
+    s.orchestrator.returnWords();
+    return s.orchestrator.status();
+  });
   // The panel's history. A cursor only ever reads orchestrator agents; one deleted since is left out.
   router.register('orchestrator.thread', ({ before, limit }) => {
     const ids = s.store.agents.idsOfKind('orchestrator');

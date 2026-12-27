@@ -9,7 +9,7 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 import { OideMcpServer } from '@oide/mcp-server';
 import { AGENT_GOAL_MAX, CliInfo, ORCHESTRATOR_SEND_MAX, orchestratorKeptBlock, Settings, type AgentEvent, type UserMessage, type AgentSpecInput, type AgentSummary, type OrchestratorEvent } from '@oide/protocol';
 import { openStore } from '@oide/store';
-import { ORCHESTRATOR_HELLO, ORCHESTRATOR_RESTART_NOTE, OrchestratorService, toolLine, type OrchestratorDeps } from './orchestrator.js';
+import { ORCHESTRATOR_HELLO, ORCHESTRATOR_RESTART_NOTE, OrchestratorService, toolLine, type AskedIn, type OrchestratorDeps } from './orchestrator.js';
 import { RENEWAL } from './orchestrator-context.js';
 import { OrchestratorHandedOff } from './orchestrator-handed-off.js';
 import { OrchestratorHandoverService } from './orchestrator-handover.js';
@@ -283,6 +283,102 @@ describe('OrchestratorService with fake-claude (ADR 0059)', { timeout: 20_000 },
     await h.idle();
     expect(h.mcp.pendingRequests(orch.id)).toEqual([]);
     expect(h.userTexts(orch.id)).toEqual(['[fake-scenario:permission] Run the tests.']);
+  });
+
+  describe('a stop gives the words that waited back', () => {
+    /** Each window's own `returned` events, by the tab (web mode) or the sender (desktop) it stands for. */
+    const windows = () => {
+      const got: Record<string, string[][]> = {};
+      const open = { now: true };
+      const known = new Map<string, { emit: () => boolean }>();
+      const windowFor = ({ tab, sender }: AskedIn) => {
+        if (!open.now) return null;
+        // Spoken on the desktop: the window used last, 1 here.
+        const id = tab ?? `window-${sender ?? 1}`;
+        if (!known.has(id)) known.set(id, { emit: ((_: string, e: OrchestratorEvent) => (e.kind === 'returned' && (got[id] ??= []).push(e.texts), true)) as () => boolean });
+        return known.get(id)!;
+      };
+      return { got, open, deps: { windowFor } as Partial<OrchestratorDeps> };
+    };
+    const busy = async (w: ReturnType<typeof windows>, opts: Parameters<typeof harness>[0] = {}) => {
+      const h = await harness({ ...opts, deps: { ...w.deps, ...opts.deps } });
+      await h.svc.send('[fake-scenario:permission] Run the tests.', 'text', undefined, 1);
+      const orch = h.orchestrators()[0]!;
+      await h.statusOf(orch.id, 'needs-permission');
+      return { ...h, id: orch.id };
+    };
+    const RUN = '[fake-scenario:permission] Run the tests.';
+
+    it.each(['button', 'esc'] as const)('Stop (%s): whole, in order, typed and spoken alike; nothing that was read, and nothing goes out', async (by) => {
+      const w = windows();
+      const h = await busy(w);
+      const long = `${'The board shows every card. '.repeat(900)}End.`;
+      await h.svc.send('No, only the unit tests.', 'text', undefined, 1);
+      await h.svc.send(long, 'voice');
+      await h.svc.send('Then open the board.', 'text', undefined, 1);
+      await h.svc.interruptTurn(by);
+      await h.idle();
+      expect(w.got).toEqual({ 'window-1': [['No, only the unit tests.', long, 'Then open the board.']] });
+      expect(h.svc.status().waiting).toBeUndefined();
+      // Stopped again: they came back once.
+      await h.svc.interruptTurn(by);
+      expect(w.got['window-1']).toHaveLength(1);
+      expect(h.userTexts(h.id)).toEqual([RUN]);
+      expect(h.tracked.filter(([n]) => n === 'orchestrator_words_returned').map(([, p]) => p)).toEqual([{ count: '2-5' }]);
+    });
+
+    it('a spoken "stop" too, to the browser tab each came from', async () => {
+      const w = windows();
+      const h = await busy(w);
+      await h.svc.send('Only the unit tests.', 'text', 'tab-a');
+      await h.svc.send('And the lint.', 'voice', 'tab-b');
+      await h.svc.send('Stop.', 'voice', 'tab-b');
+      await h.idle();
+      expect(w.got).toEqual({ 'tab-a': [['Only the unit tests.']], 'tab-b': [['And the lint.']] });
+      expect(h.userTexts(h.id)).toEqual([RUN]);
+    });
+
+    it('a turn stopped with nothing waiting gives nothing back', async () => {
+      const w = windows();
+      const h = await busy(w);
+      await h.svc.interruptTurn('button');
+      expect(w.got).toEqual({});
+      expect(h.tracked.some(([n]) => n === 'orchestrator_words_returned')).toBe(false);
+    });
+
+    it('switched off: they come back, and the next start does not send them', async () => {
+      const w = windows();
+      const h = await busy(w);
+      await h.svc.send('Only the unit tests.', 'text', undefined, 1);
+      await h.svc.stop();
+      expect(w.got).toEqual({ 'window-1': [['Only the unit tests.']] });
+      await h.svc.start();
+      await h.idle();
+      expect(h.userTexts(h.id).join()).not.toContain('Only the unit tests.');
+    });
+
+    it('with no window open they wait for the next one that asks for the status', async () => {
+      const w = windows();
+      const h = await busy(w);
+      await h.svc.send('Only the unit tests.', 'voice');
+      w.open.now = false;
+      await h.svc.interruptTurn('esc');
+      h.svc.returnWords();
+      expect(w.got).toEqual({});
+      w.open.now = true;
+      h.svc.returnWords();
+      h.svc.returnWords();
+      expect(w.got).toEqual({ 'window-1': [['Only the unit tests.']] });
+    });
+
+    it('a typed message that could not start it stays in the text box only: it is not held here as well', async () => {
+      const w = windows();
+      const h = await harness({ deps: { ...w.deps, homeProject: () => undefined } });
+      await expect(h.svc.send('Tidy the board.', 'text', undefined, 1)).rejects.toThrow('Add a project first');
+      expect(h.svc.status().waiting).toBeUndefined();
+      await h.svc.stop();
+      expect(w.got).toEqual({});
+    });
   });
 
   /** Voice out (ADR 0061), recorded: what main asks it to speak, ack and stop. */
@@ -1484,7 +1580,7 @@ describe('OrchestratorService: a session renewed by itself (ADR 0066)', { timeou
   const NOTICE = { kind: 'oide-notice' as const, notice: 'event' as const, events: [{ kind: 'finished' as const, at: 1, agent: { agentId: 'a', title: 'Design' } }] };
 
   /** The service on the fake CLI, with the real note, from the events the supervisor stored. */
-  async function setup() {
+  async function setup(deps: Partial<OrchestratorDeps> = {}) {
     const store = openStore(':memory:');
     const stored: AgentEvent[] = [];
     const ready = vi.fn();
@@ -1498,7 +1594,7 @@ describe('OrchestratorService: a session renewed by itself (ADR 0066)', { timeou
       kv: store.ui.kv,
     });
     const liveState = new OrchestratorLiveState({ kv: store.ui.kv, settings: () => store.settings.get(), autopilot: () => ({ paused: false, boards: [] }), board: () => undefined, projectName: () => undefined });
-    const h = await harness({ deps: { handover, liveState, ready } });
+    const h = await harness({ deps: { handover, liveState, ready, ...deps } });
     h.sup.on('event', (e) => void stored.push(e));
     const renewals = () => h.events.filter((e) => e.type === 'session-renewed').length;
     /** One turn that ends above 150,000 tokens, and the renewal after it. */
@@ -1576,8 +1672,9 @@ describe('OrchestratorService: a session renewed by itself (ADR 0066)', { timeou
     expect(t.svc.status().waiting).toBeUndefined();
   });
 
-  it('"stop" during the renewal drops the words that wait', async () => {
-    const t = await setup();
+  it('"stop" during the renewal gives the words that wait back, and sends none', async () => {
+    const back: string[][] = [];
+    const t = await setup({ windowFor: () => ({ emit: ((_: string, e: OrchestratorEvent) => (e.kind === 'returned' && back.push(e.texts), true)) as () => boolean }) });
     await t.svc.start();
     await t.idle();
     let once = false;
@@ -1590,6 +1687,7 @@ describe('OrchestratorService: a session renewed by itself (ADR 0066)', { timeou
     const id = await t.renewed();
     await new Promise((r) => setTimeout(r, 300));
     expect(t.userTexts(id)).toHaveLength(2);
+    expect(back).toEqual([['Merge it.']]);
   });
 
   it("a notice right after a renewal carries the note, its turn is not the person's, and the next message has none", async () => {
