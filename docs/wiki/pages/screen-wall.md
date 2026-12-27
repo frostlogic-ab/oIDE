@@ -290,7 +290,7 @@ last whatever their size: their card clears nothing, so it never takes the place
 
 | Card | Agents | Button |
 |---|---|---|
-| "3 want `pnpm install`" | The same request: same project, same tool, same input. One request is a card too | Allow, Allow for both, Allow for all 3 |
+| "3 want `pnpm install`" | The same request: same project, same tool, same input. One request is a card too | Allow and Deny; Allow for both and Deny for both; Allow for all 3 and Deny for all 3 |
 | "2 have a question" | The question mark (has a question, or Auto mode blocked an action; never a turn that just ended), and prompts `allowedFromTile` refuses: questions, plans, starting an agent. With a plan or a start among them: "2 wait for your answer" | Answer: the first one in Focus |
 | "1 stopped with an error" | Status `error` without `resumeBlocked`; not the ones paused or stopped by hand | Resume, for each of them |
 | "2 waited for the plan limit" | Status `rate-limited` without `resumeBlocked`, whose `rateLimitResetAt` has passed | Resume, for each of them |
@@ -305,18 +305,23 @@ last whatever their size: their card clears nothing, so it never takes the place
   same input, and sends one `agents.answerPermission` per agent with its own request id: allow once, never a rule. Who
   joined later is not answered. One failure does not stop the rest; the toast says how many got it and names the others
   with the reason.
-- **What is allowed is there in full**: a long command wraps, gets a wider card, and has "Show all" beside Allow while part of it is out of
+- **Deny** (`denyAll`) is the same with a refusal: the same checks, one answer per agent on the card with its own request id, the same
+  toast ("pnpm install denied for 3 agents"). The agents carry on without it. Only permission cards have it: a plan, a
+  question or a request to start an agent is refused where it can be read, in Focus. While either answer is under way both buttons do nothing.
+- **Names**: the accessible names of both say what they answer ("Deny for both: pnpm install", with the project when two cards ask the
+  same), cut when it is long; the card's title, with all of it, is their description.
+- **What is allowed is there in full**: a long command wraps, gets a wider card, and has "Show all" beside Deny while part of it is out of
   view. A tool without words of its own (an MCP tool) shows its whole input, not the summary.
 - **Plan limits** ([constraints](constraints.md), rule 6): nothing resumes without the click. The shared 30 s clock (`useNow`) only
   changes the card once the time has passed. Resume asks `canResume` again for each agent on the card, so one that hit its limit again
   meanwhile is left alone. Each of the others starts a new turn, or waits for a slot under Max running ([agent-supervisor](agent-supervisor.md)).
   The reducer drops `rateLimitResetAt` once a turn runs, so a later limit without a time never shows an old one that has passed.
-- **Moving cards**: a pointer click within 500 ms after the cards changed does nothing, so a double click never allows the
+- **Moving cards**: a pointer click within 500 ms after the cards changed does nothing, so a double click never allows or denies the
   card that slid under the pointer. After a keyboard answer the focus goes to the strip, on no button.
 - **Light**: hovering or focusing a card lights up its agents (`point` with their ids), and a lit chip lights up the cards of its agents.
   Answered agents stay highlighted for 6 s (`flash`, which leaves the focus and the search alone). Focusing a card clears the selected row, so
   Y and D answer nothing there.
-- **No Undo** on Allow or Resume: the CLI already has the answer ([ADR 0067](../../adr/0067-the-line-is-a-view-of-the-agents.md)).
+- **No Undo** on Allow, Deny or Resume: the CLI already has the answer ([ADR 0067](../../adr/0067-the-line-is-a-view-of-the-agents.md)).
 - Two projects with the same request: two cards, each naming its project. The next line never says what waits behind an agent;
   oIDE cannot count that for every agent.
   With merge cards for two projects, each names its project too.
@@ -405,7 +410,9 @@ known is not shown: a read that fails takes only its own numbers away.
 
 No projects: "Start a project" with Open folder, Clone repository and New repository (each opens
 the [New project](new-project.md) dialog on that tab). Projects but no agents: "No agents yet" with
-Spawn agent and New project. A filter with no match: "No agents match
+Spawn agent and New project. While no CLI can run an agent, both have the notice of
+[screen-spawn](screen-spawn.md#when-the-chosen-cli-cannot-run) above them (`NoCliNotice`): a CLI that only needs a sign-in
+is named first, else Claude Code. It waits until every CLI answered. A filter with no match: "No agents match
 this filter" + Show all.
 
 ## Decisions
@@ -478,7 +485,7 @@ right-click menu (Open and Stop subagent while it runs, no Stop once it is done,
 Copy name, never the tile's menu as well); artifact agents get no tile, count nowhere and are skipped by J / K / N, while a worktree agent an
 artifact agent started stays). `screens/Wall/line/LineView.test.tsx` covers the Line view: a change to one of 60 agents renders its row only, columns, counts, search, scope, the Projects sidebar (adding and selecting a project, clicking an agent), rows,
 tooltip, menu, keys, the dialog Y opens for a cut-off request, notices, empty states, landed rows, usual times and the bar's sentence. `River.test.tsx` covers the picture's name, the chips, light, pin and Esc; `riverPath.test.ts` the shapes. `asks.test.ts` covers which requests are the same, the order and the limit of the cards;
-`AnswerStrip.test.tsx` each kind of card, the confirm before a merge, projects that land another way (`lib/mergeAgent.test.ts`: each reason not to merge, the order, skipped branches and the toast), `allowAll` (skipped, late and failing agents), the double click, the light and the empty texts. `screens/Wall/line/useLineHistory.test.ts`
+`AnswerStrip.test.tsx` each kind of card, the confirm before a merge, projects that land another way (`lib/mergeAgent.test.ts`: each reason not to merge, the order, skipped branches and the toast), `allowAll` and `denyAll` (skipped, late and failing agents), the names of Allow and Deny, no Deny on plans and questions, the double click, the light and the empty texts. `screens/Wall/line/useLineHistory.test.ts`
 covers what is read and when (today's merges, pages, scope, live archive, midnight, no repeated read) and the numbers.
 
 ## Archived agents
