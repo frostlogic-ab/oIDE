@@ -188,7 +188,7 @@ export interface Services {
   orchestratorHandover: OrchestratorHandoverService;
   /** Voice approvals: the countdowns in front of the orchestrator's risky steps (the pill's Cancel and Now). */
   confirmations: ConfirmationService;
-  /** Drive or background: the orchestrator's drive and the person's Pause, Go on and Stop. */
+  /** Drive or background: the orchestrator's drive and the person's take-over, Show me again and Stop. */
   drive: OrchestratorDriveService;
   /** Which parts of voice run here. */
   voiceAvailable: VoiceAvailability;
@@ -847,7 +847,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     track: (props) => void ctx.telemetry?.service.track('orchestrator_confirmation', props),
   });
   // Drive or background (ADR 0059): drive mode routes the window before each orchestrator command and pulses what
-  // changed; the person's own input pauses it. The orchestrator service is made later (its notices and Stop).
+  // changed; after the person's own input it goes on in the background. The orchestrator service is made later (its notices and Stop).
   const orchestratorLate: { current?: OrchestratorService } = {};
   const driveWindow = new DriveWindow(ctx);
   const drive = new OrchestratorDriveService({
@@ -1043,7 +1043,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
               const run = autopilotRuns(store, { range, startedBy: 'any' }).runs.find((r) => r.agentId === id);
               return run ? { projectId: run.projectId, startedBy: run.startedBy } : undefined;
             },
-            // Background mode, or the person has the window (drive paused): the window stays.
+            // Background mode, or the person has the window: it stays.
             refuse: () => drive.open(drive.modeFor(input.mode)),
             show: (request) => driveWindow.show(request),
             // The target kind and outcome only: never an id.

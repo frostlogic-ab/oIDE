@@ -15,7 +15,7 @@ import { PreviewDrafts } from './artifact-preview.js';
 import type { Services } from './index.js';
 import { ConfirmationService } from './orchestrator-approvals.js';
 import { bundledCommandDocs, NOT_ASKED_INVOKE_REFUSAL, NOT_ASKED_PAUSE_REFUSAL, OrchestratorCommandsService } from './orchestrator-commands.js';
-import { DRIVE_PAUSED_REFUSAL, OrchestratorDriveService } from './orchestrator-drive.js';
+import { OrchestratorDriveService, PICKER_WINDOW_TAKEN_REFUSAL, WINDOW_TAKEN_UI_OPEN_REASON } from './orchestrator-drive.js';
 
 const dirs: string[] = [];
 const tempDir = (prefix: string) => {
@@ -720,35 +720,93 @@ describe('drive or background', () => {
     expect(t.tracked.at(-1)).toEqual({ command: 'artifacts.boardApply', ok: true, mode: 'drive' });
   });
 
-  it("the person's input pauses the drive: the orchestrator is told at once, and its next change is refused", async () => {
+  /** The column a card is in, by name. */
+  async function columnOf(t: ReturnType<typeof setup>, boardId: string, cardId: string) {
+    const { board } = await t.artifacts.readBoard(boardId);
+    return board.columns.find((c) => c.id === board.cards.find((k) => k.id === cardId)?.column)?.name;
+  }
+
+  it("the person's input takes the window: the orchestrator is told at once, and the request goes on without moving it", async () => {
     const t = setup({ presentation: 'drive' });
     const { board, cardId, second } = await boardWithCard(t);
-    await t.svc.invoke(ORCH, { command: 'artifacts.boardApply', input: { id: board.id, ops: [{ op: 'update_card', cardId, title: 'Fix the header' }] } });
+    const edit = (title: string, mode?: OrchestratorPresentation) => t.svc.invoke(ORCH, { command: 'artifacts.boardApply', input: { id: board.id, ops: [{ op: 'update_card', cardId, title }] }, ...(mode ? { mode } : {}) });
+    await edit('Fix the header');
     // The window's own click while it drives (orchestrator.drive { action: 'pause' }).
     expect(t.drive!.pause()).toBe(true);
     expect(t.notices).toEqual([{ kind: 'oide-notice', notice: 'drive', state: 'paused' }]);
     expect(t.driveEvents.at(-1)).toEqual({ kind: 'drive', state: 'paused' });
-    const routes = t.routes.length;
-    const refused = await t.svc.invoke(ORCH, { command: 'artifacts.boardApply', input: { id: board.id, ops: [{ op: 'move_card', cardId, column: second }] } });
-    expect(refused).toEqual({ ok: false, error: { ...DRIVE_PAUSED_REFUSAL } });
-    expect(t.routes).toHaveLength(routes);
-    const card = (await t.artifacts.readBoard(board.id)).board.cards.find((c) => c.id === cardId)!;
-    expect((await t.artifacts.readBoard(board.id)).board.columns.find((c) => c.id === card.column)?.name).not.toBe(second);
-    // Reading still works while paused.
-    expect((await t.svc.invoke(ORCH, { command: 'artifacts.list', input: {} })).ok).toBe(true);
-    // Go on hands the window back: the orchestrator is told, and the move runs.
+    const [routes, events] = [t.routes.length, t.driveEvents.length];
+    expect((await t.svc.invoke(ORCH, { command: 'artifacts.boardApply', input: { id: board.id, ops: [{ op: 'move_card', cardId, column: second }] } })).ok).toBe(true);
+    expect(await columnOf(t, board.id, cardId)).toBe(second);
+    expect(t.tracked.at(-1)).toEqual({ command: 'artifacts.boardApply', ok: true, mode: 'background' });
+    // Nor when the orchestrator asks for drive itself, on the call, for the request or with ui_open.
+    t.drive!.setPresentation('drive');
+    expect((await edit('Fix it', 'drive')).ok).toBe(true);
+    expect(t.drive!.open(t.drive!.modeFor('drive'))).toBe(WINDOW_TAKEN_UI_OPEN_REASON);
+    expect([t.routes.length, t.driveEvents.length]).toEqual([routes, events]);
+    // Show me again hands the window back: the orchestrator is told, and the next change drives, whatever it was set to.
+    t.drive!.setPresentation('background');
     expect(t.drive!.resume()).toBe(true);
     expect(t.notices.at(-1)).toEqual({ kind: 'oide-notice', notice: 'drive', state: 'resumed' });
-    expect((await t.svc.invoke(ORCH, { command: 'artifacts.boardApply', input: { id: board.id, ops: [{ op: 'move_card', cardId, column: second }] } })).ok).toBe(true);
+    expect((await edit('Fix the footer')).ok).toBe(true);
+    expect(t.routes).toHaveLength(routes + 1);
   });
 
-  it('a pause while the window rests on the route refuses the command before it runs', async () => {
+  it('a click while a command waits for the window does not make it fail: it runs in the background, with no pulse', async () => {
     const t = setup({ presentation: 'drive' });
     const { board, cardId, second } = await boardWithCard(t);
     // The person clicks while the window rests on the board, before the move.
     const run = t.svc.invoke(ORCH, { command: 'artifacts.boardApply', input: { id: board.id, ops: [{ op: 'move_card', cardId, column: second }] } });
+    await expect.poll(() => t.routes.length).toBe(1);
+    expect(t.drive!.pause()).toBe(true);
+    expect((await run).ok).toBe(true);
+    expect(await columnOf(t, board.id, cardId)).toBe(second);
+    expect(t.driveEvents).toEqual([{ kind: 'drive', state: 'driving' }, { kind: 'drive', state: 'paused' }]);
+  });
+
+  it('the window stays theirs in a later turn of the same request, until the next request', async () => {
+    const t = setup({ presentation: 'drive' });
+    await t.drive!.before('drive', { to: 'screen', screen: 'wall' });
     t.drive!.pause();
-    expect(await run).toEqual({ ok: false, error: { ...DRIVE_PAUSED_REFUSAL } });
+    // The turn ends: the banner goes, and a notice wakes a later turn.
+    t.drive!.turnEnded();
+    expect(t.drive!.state).toBe('off');
+    expect(t.drive!.modeFor('drive')).toBe('background');
+    expect(t.drive!.resume()).toBe(false);
+    t.drive!.newRequest();
+    expect(t.drive!.modeFor()).toBe('drive');
+  });
+
+  it('a countdown still asks while the person has the window', async () => {
+    const t = setup({ presentation: 'drive' });
+    await t.drive!.before('drive', { to: 'screen', screen: 'wall' });
+    t.drive!.pause();
+    const change = () => t.svc.invoke(ORCH, { command: 'settings.update', input: { patch: { agents: { verification: { maxRounds: 2 } } } } });
+    const cancelled = change();
+    await t.answer('cancel');
+    expect(await cancelled).toMatchObject({ ok: false, error: { code: 'cancelled' } });
+    const allowed = change();
+    await t.answer('now');
+    expect((await allowed).ok).toBe(true);
+    expect(t.routes).toEqual([{ to: 'screen', screen: 'wall' }]);
+  });
+
+  it('a native picker does not open while the person has the window, also when they took it during its countdown', async () => {
+    const t = setup({ presentation: 'drive' });
+    const pick = (command: string) => t.svc.invoke(ORCH, { command, input: {} });
+    const refused = { ok: false, error: { ...PICKER_WINDOW_TAKEN_REFUSAL } };
+    const run = pick('dialog.pickFolder');
+    await expect.poll(() => t.pills.length).toBe(1);
+    expect(t.drive!.pause()).toBe(true);
+    await t.answer('now');
+    expect(await run).toEqual(refused);
+    // From now on it is told why before any countdown.
+    expect(await pick('dialog.pickFile')).toEqual(refused);
+    expect(await pick('projects.open')).toEqual(refused);
+    expect(t.pills).toEqual([]);
+    expect(t.dispatched).toEqual([]);
+    // What is never shown to the person stays refused with its own reason.
+    expect(await pick('dialog.pickCli')).toMatchObject({ ok: false, error: { code: 'forbidden' } });
   });
 
   it('drive mode: send back at most 2 routes to the Autopilot line on the send-back edge, then pulses its row', async () => {
@@ -797,7 +855,7 @@ describe('drive or background', () => {
     expect((await setting).ok).toBe(true);
     expect(t.routes).toEqual([]);
     expect(t.driveEvents).toEqual([]);
-    // A pause has nothing to pause.
+    // There is no drive to take the window from.
     expect(t.drive!.pause()).toBe(false);
     expect(t.notices).toEqual([]);
   });

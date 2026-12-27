@@ -532,7 +532,7 @@ MCP tool `ui_open` (`UI_OPEN_TOOL`; `wall` is the Agents screen on the person's 
 - **Main checks every id** (`main/services/ui-open.ts`): a known artifact, a card on its board, a live agent (not the
   orchestrator itself), an open project for a per-project block, a block in its own section
   (`UI_SETTINGS_ANCHOR_SECTION`; the section follows the block when only the block is named). In background mode (the
-  call's `mode`, else the request's, else the default) or while the person has the window (a paused drive) it refuses
+  call's `mode`, else the request's, else the default) or while the person has the window it refuses
   with a reason and the window stays. Then it brings the window the user used last forward and sends it `ui.open`
   (`UiOpenRequest`; drive mode also sends `{ to: 'review', agentId }`).
 - **The window routes** (`renderer/src/lib/uiOpen.ts`) with `stores/router.ts`, as a click would (a history step): the
@@ -594,23 +594,30 @@ results arrive as transcript lines and spoken one-liners.
   ms (1800 / 1100 / 500). `driveHighlightAfter` names a card only the output knows (`add_card`).
 - **`cards_approve`** ([Approving cards](#approving-cards-cards_approve)) drives the same way with its own `mode`: before
   the countdown the board opens on the card, or on the first of several to approve; once approved, that card pulses.
-  While the person has the window it is refused with the same message and approves nothing. With nothing to approve the
+  When the person takes the window, before the call or while it rests on the board, the countdown still shows and the
+  approval goes on without moving anything. With nothing to approve the
   window stays, and background mode never moves it.
 - **The window** (`lib/drive.ts`): `pulseHighlight` finds `[data-card-id]`, `[data-pin-id]`, a Settings block id,
   `[data-settings-section]` or `[data-setting]` and gives it `data-drive-pulse` (an accent ring, pulsing only with motion allowed;
   `styles/app.css`), following the element if the screen draws it again (a moved card in its new column).
 - **The banner** (`components/orchestrator/DriveBanner.tsx`, in `AppFrame`'s content area): on `drive { state }`
-  events, "The orchestrator is driving · Stop" or "Paused: you took over · Go on · Stop". The button's look is
-  **driving** or **paused** from the same state.
+  events, "The orchestrator is driving · Stop" (`driving`) or "You have the window. It goes on in the background. · Show
+  me again · Stop" (`paused`). The button's look is **driving**, then **thinking**, as in the background.
 - **The person's input wins.** While the banner shows, `watchPersonInput` listens on the document (capture) for the
   person's own (trusted) pointer down, wheel or key press outside the orchestrator's UI (`[data-orchestrator-ui]`: its
-  button, panel, countdown pill, banner) and sends `orchestrator.drive { action: 'pause' }`. Main pauses, tells the
-  orchestrator at once (`DriveNotice` `oide-notice`, "Paused: the person took over the window … ask whether to go on")
-  and refuses every drive-mode `oide_invoke` that is not a read, and `ui_open`, with `{ code: 'paused' }`
-  (`DRIVE_PAUSED_REFUSAL`), also when the pause came while the window rested on the route. The person's next request
-  ends the pause; **Go on** (`resume`) hands the window back and tells the orchestrator to carry on; **Stop** or **Esc
-  twice** (within 800 ms; `stop`) ends the drive and the running turn (`OrchestratorService.interruptTurn`).
-  `orchestrator.drive` is left out for the orchestrator itself.
+  button, panel, countdown pill, banner) and sends `orchestrator.drive { action: 'pause' }`. The window is theirs from then
+  on (`personHasWindow`), and **the request goes on in the background**:
+  - `modeFor` answers `background` whatever the call, the request or the settings say. A command that waited for the
+    window runs too, without its pulse. Countdowns and native confirmations still ask.
+  - The window stops at once: a pulse under way ends, and a `ui.open` already on its way is dropped (`lib/uiOpen.ts`).
+  - The orchestrator is told (`DriveNotice` `oide-notice`, `DRIVE_PAUSED_TEXT`): finish in the background, without checking
+    with the person. `ui_open` answers `WINDOW_TAKEN_UI_OPEN_REASON`.
+  - Only a native picker is refused (`{ code: 'window-taken' }`, `PICKER_WINDOW_TAKEN_REFUSAL`), also when the person took the
+    window during its countdown: it would open over what they do.
+  - It lasts until **Show me again** (`resume`: the rest of the request drives, and the orchestrator is told) or the person's
+    next request. The banner goes when the turn ends, but a later turn of the same request does not move the window either.
+  - **Stop** or **Esc twice** (within 800 ms; `stop`) ends the drive and the running turn
+    (`OrchestratorService.interruptTurn`). `orchestrator.drive` is left out for the orchestrator itself.
 - **Native pickers** (`DRIVE_DIALOG_COMMANDS`): in drive mode a picker the orchestrator cannot answer through a command
   (`dialog.pickFolder`, `dialog.pickFile`, `dialog.pickArtifactFiles`, `projects.open` and `extensions.addFromFolder`
   without a path) is opened for the person, after the countdown ("Open a folder picker for you"), with the window
@@ -621,26 +628,26 @@ results arrive as transcript lines and spoken one-liners.
   tab's id, it waits with the words (`Pending.tab`) and becomes the drive's when their turn starts (`requestStarted`). A
   request with no tab (voice), or whose tab closed before the drive began, drives the tab used last. Only the driven tab
   gets `ui.open`, `drive` and `highlight`, so no other tab moves, shows the banner or watches its person's input, and
-  main ignores `orchestrator.drive` from any other tab (`InvokeMeta.tab`). A pause keeps the tab; the end of the drive lets
-  it go. A tab cannot be brought to the front: one in the background routes there, and nothing says it was focused.
+  main ignores `orchestrator.drive` from any other tab (`InvokeMeta.tab`). The tab stays held while the person has
+  the window; the end of the drive lets it go. A tab cannot be brought to the front: one in the background routes there, and nothing says it was focused.
   - **The driven tab disconnects** (closed, reloaded, connection lost): the drive ends. The rest of the request runs in the
-    background, `ui_open` says why (`DRIVEN_TAB_GONE_REASON`), and no other tab is taken over. If the drive was paused,
-    drive-mode changes stay refused instead. The person's next request drives the tab it is asked in. The tab itself drops
+    background, `ui_open` says why (`DRIVEN_TAB_GONE_REASON`), and no other tab is taken over. The person's next request drives the tab it is asked in. The tab itself drops
     its banner as soon as its stream does (`onWebConnectionChange` in `stores/orchestrator.ts`).
   - **Pickers** show as the server's folder and file dialogs (`components/WebDialogs.tsx`), in every tab like all of them.
-    Input in one (`[data-server-dialog]`), Esc included, does not pause the drive, as with a native picker.
-- **Background** never routes or highlights: no `ui.open`, no `drive` event, and a pause has nothing to pause.
+    Input in one (`[data-server-dialog]`), Esc included, does not take the window, as with a native picker.
+- **Background** never routes or highlights: no `ui.open`, no `drive` event, and there is no drive to take the window from.
 - Telemetry: `orchestrator_drive` (pause, resume, stop) and `orchestrator_invoke`'s `mode`.
 
 Tests: `apps/desktop/src/main/services/orchestrator-commands.test.ts` › drive or background (through the real router: a
-drive-mode card move routes to the board on the card and pulses it; the person's input pauses, the orchestrator gets the
-notice and the next move is refused, Go on resumes; a pause during the rest; background never routes; the call's and
+drive-mode card move routes to the board on the card and pulses it; after the person's input the
+orchestrator gets the notice and the next move runs without moving the window, Show me again drives; a click during the rest;
+a later turn; countdowns and pickers while the person has the window; background never routes; the call's and
 the request's mode win over the default; Stop; pickers), `packages/protocol/src/orchestrator-drive.test.ts` (the route
-map), `components/orchestrator/DriveBanner.test.tsx` (banner, input pauses but not the orchestrator's own UI, Esc twice,
+map), `components/orchestrator/DriveBanner.test.tsx` (banner, input takes the window but not the orchestrator's own UI, Esc twice,
 the pulse), `packages/mcp-server/src/ui-open.test.ts` (`set_presentation`, `mode`) and
 `apps/desktop/e2e/orchestrator-drive.spec.ts` (the window on the Wall goes to the board, the banner shows, the moved
 card pulses; the fake CLI's `oide-invoke` scenario). `apps/desktop/src/server/drive-tabs.test.ts` drives real event
-streams of the web server: two tabs, input from each, the driven tab closed while driving and while paused, a reconnect,
+streams of the web server: two tabs, input from each, the driven tab closed while driving and after a click, a reconnect,
 background. In `pnpm dev:web`, `?orchestrator=working&drive=driving|paused`
 shows the banner.
 
@@ -811,7 +818,7 @@ what the person asks at once. The switch is in Settings › Orchestrator › App
   (`SettingsProvider.orchestratorBypass`, read at every prompt), after the deny rules. Its CLI is never launched or switched
   to Bypass (`Supervisor.setMode` refuses it); `modeFor` gives `default`, so Auto mode blocks nothing before oIDE sees it.
 - **Still the person's**: AskUserQuestion, edits of protected paths (`requestTargetsProtectedPath`), sign-in, native pickers
-  and main's native confirmations. Deny rules still deny; Stop, Esc twice and the drive pause still work. Other agents'
+  and main's native confirmations. Deny rules still deny; Stop, Esc twice and taking the window from a drive still work. Other agents'
   prompts and modes are untouched.
 - **It cannot change it itself**: `settings.update` with `orchestrator.bypassApprovals` in its patch is refused as a whole
   (`ORCHESTRATOR_LEFT_OUT_WHEN`), whatever the value and the current setting.
@@ -1351,7 +1358,7 @@ timer stands still while the computer sleeps).
   the reason is `large`.
 - **It must have grown by 20,000 tokens** since the session's first call (`AgentSummary.contextBaseline`, stored with the
   agent, so known after a restart). A large base comes back in every new session, so it alone never causes a renewal.
-- **Never while** a turn runs, words wait, a prompt or countdown is open, a drive is under way or paused, a background
+- **Never while** a turn runs, words wait, a prompt or countdown is open, a drive is under way, a background
   subagent or command runs, or the person is talking (`setTalking`: a voice session that listens or transcribes, not one
   that waits for the wake word). Nor when it is off, paused, in error or held by a plan limit.
 - **Never twice within 10 minutes**, except above 150,000. One that is refused or fails is tried again after 5 minutes, at
@@ -1383,8 +1390,8 @@ Running counts (`onWall` in `stores/agents.ts`). It is reached only here and in 
   (an amber badge: a `confirm` countdown runs, or its own permission prompt waits), **listening** (the rings open into
   one circle that grows with the microphone level) and **speaking** (the rings ripple outward and follow its voice) from the voice cards
   (`setVoice`), then the turn: **thinking** (the rings twist faster while starting or working), **driving** (a green ring
-  around the circle once a `ui.open` arrived during the turn), **paused** (a dashed ring, the circle still: drive mode,
-  the person took the window), **idle** (the rings turn slowly, with a gentle breath), **off** (dim and still) and
+  around the circle once a `ui.open` arrived during the turn), **paused** (a dashed ring, the circle still: its
+  agent was paused in Focus), **idle** (the rings turn slowly, with a gentle breath), **off** (dim and still) and
   **error** (a red badge, still).
 - **The circle** (`components/orchestrator/OrchestratorOrb.tsx`: `look`, `level`, `size`) is three thin rings in
   `var(--color-accent)`, each turning in 3D at its own speed. It is on every screen all day, so it moves only by CSS
@@ -1476,7 +1483,7 @@ typing when off starts it, action lines link, Stop and Esc twice), `components/o
   ([Every command](#every-command-oide_commands-and-oide_invoke)).
 - **Composes workflows** from a feature map and the user docs (`oide_guide`), from live state (`project_status`),
   never fixed playbooks ([The feature map and project status](#the-feature-map-and-project-status)).
-- **Drive or background**: drive routes the window and highlights each change (the person's own input pauses it);
+- **Drive or background**: drive routes the window and highlights each change (after the person's own input it goes on in the background);
   background leaves the window alone. Default in settings; per request "show me" / "in the background", `mode` on a
   call or `set_presentation` ([Drive or background](#drive-or-background)).
 - **Trust**: text from agents, cards, artifacts and files can steer it. Accepted risk; the only guards beyond the
@@ -1501,7 +1508,7 @@ On a server ([web-mode](web-mode.md), ADR 0059 and ADR 0025, amendments 2026-12-
 - **It listens** through the browser's microphone, over HTTPS or on localhost ([voice in › Web mode](voice-in.md#web-mode)); a
   spoken request drives the tab it was spoken in. Where main reports voice unavailable (`voiceSetup.status`,
   `useVoiceAvailable`) the button has no push to talk, in its tooltip either, and holding it is a click.
-- **Drive mode** drives one tab, the one the person asked in, with the same banner, pause, Go on and Stop
+- **Drive mode** drives one tab, the one the person asked in, with the same banner, Show me again and Stop
   ([Drive or background](#drive-or-background)).
 
 Tests: `apps/desktop/e2e/web-orchestrator.spec.ts` and `web-voice.spec.ts`, in a real browser on the built web server

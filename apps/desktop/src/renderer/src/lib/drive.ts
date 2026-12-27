@@ -5,10 +5,10 @@ import { settingsAnchorId } from '../stores/router';
  * Drive mode in the window (ADR 0059, wiki orchestrator.md › Drive or background): main routes the window before each
  * orchestrator command (`ui.open`) and then asks for what changed to pulse (`highlight`). This file finds that element
  * and pulses it, and watches for the person's own input while the orchestrator drives: a click, a key press or a
- * scroll pauses the drive (the person's input wins); Esc twice stops it.
+ * scroll takes the window (the request goes on in the background); Esc twice stops the drive.
  */
 
-/** Inside these the person talks to or answers the orchestrator: no pause (its button, panel, countdown pill, banner). */
+/** Inside these the person talks to or answers the orchestrator: no take-over (its button, panel, countdown pill, banner). */
 export const ORCHESTRATOR_UI = '[data-orchestrator-ui]';
 
 /** Web mode's folder, file and confirmation dialogs: native windows on the desktop, so input there is no take-over either. */
@@ -43,9 +43,10 @@ export function driveSelector(h: DriveHighlight): string | undefined {
 /**
  * Pulse what `h` names for `ms` (looking for it up to 1.5 s while its screen draws). Resolves true when it was found;
  * nothing happens when it is not on screen. The screen may draw the element again while it pulses (a moved card
- * renders in its new column), so the pulse follows whichever element matches until `ms` is over.
+ * renders in its new column), so the pulse follows whichever element matches until `ms` is over, or until `wanted` says
+ * no (the person took the window: nothing may scroll it any more).
  */
-export function pulseHighlight(h: DriveHighlight, ms: number, root: ParentNode = document): Promise<boolean> {
+export function pulseHighlight(h: DriveHighlight, ms: number, root: ParentNode = document, wanted: () => boolean = () => true): Promise<boolean> {
   const selector = driveSelector(h);
   if (!selector) return Promise.resolve(false);
   const started = Date.now();
@@ -53,6 +54,10 @@ export function pulseHighlight(h: DriveHighlight, ms: number, root: ParentNode =
     let found: number | undefined;
     const marked = new Set<HTMLElement>();
     const look = () => {
+      if (!wanted()) {
+        for (const m of marked) m.removeAttribute('data-drive-pulse');
+        return resolve(found !== undefined);
+      }
       const now = Date.now();
       const el = root.querySelector<HTMLElement>(selector);
       if (el && !marked.has(el)) {

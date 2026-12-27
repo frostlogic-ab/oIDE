@@ -2117,7 +2117,7 @@ export type HeardEventsNotice = z.infer<typeof HeardEventsNotice>;
 
 /**
  * `drive` (to the orchestrator, wiki orchestrator.md › Drive or background): the person took the window over while it
- * drove (`paused`), or handed it back with Go on (`resumed`).
+ * drove (`paused`: the request goes on in the background), or handed it back with Show me again (`resumed`).
  */
 export const DriveNotice = z.object({
   kind: z.literal('oide-notice'),

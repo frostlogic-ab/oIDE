@@ -19,6 +19,7 @@ const { connectUiOpenRequests, openUiRequest } = await import('./uiOpen');
 const { useRouter } = await import('../stores/router');
 const { useArtifactFeedback } = await import('../screens/Artifacts/feedbackStore');
 const { useScope } = await import('../stores/scope');
+const { useOrchestrator } = await import('../stores/orchestrator');
 const { driveSelector } = await import('./drive');
 
 /** The protocol's lists of Settings sections and blocks are the Settings screen's own (a compile-time check). */
@@ -98,6 +99,11 @@ describe("the orchestrator's ui_open in the window (ADR 0059)", () => {
     listeners.get('ui.open')!(request);
     expect(useRouter.getState().route.screen).toBe('wall');
     expect(useWall.getState().view).toBe('line');
+    // One on its way when the person took the window from a drive stays unopened.
+    useOrchestrator.setState({ drive: 'paused' });
+    listeners.get('ui.open')!({ to: 'screen', screen: 'usage' });
+    expect(useRouter.getState().route.screen).toBe('wall');
+    useOrchestrator.setState({ drive: 'off' });
     off();
     expect(listeners.has('ui.open')).toBe(false);
   });

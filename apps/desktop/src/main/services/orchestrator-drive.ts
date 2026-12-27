@@ -12,14 +12,14 @@ import {
 /**
  * Drive or background (ADR 0059, wiki orchestrator.md › Drive or background). In drive mode, before each
  * `oide_invoke` or `ui_open` the window goes where the person would act (`drivePlanFor`), rests there for the drive
- * speed, and after the command ran what changed pulses. The person's input wins: their own click, key or scroll in the
- * window (`orchestrator.drive { action: 'pause' }`) pauses the drive, the orchestrator is told so at once, and every
- * drive-mode call that would change something is refused until the person answers (their next request) or presses
- * Go on. Stop (or Esc twice) ends the drive and the running turn. Background mode never moves the window.
+ * speed, and after the command ran what changed pulses. The person's input wins: after their own click, key or scroll in
+ * the window (`orchestrator.drive { action: 'pause' }`) the window is theirs. It stops moving at once, the orchestrator is
+ * told, and the request goes on in the background, a command that waited for the window included, until they press Show
+ * me again (`resume`) or make their next request. Only a native picker is refused meanwhile: it would open over what
+ * they do. Stop (or Esc twice) ends the drive and the running turn. Background mode never moves the window.
  *
  * In web mode one browser tab is driven for the whole drive (`hold`, drive-window.ts). When it disconnects the drive
- * ends, and the rest of the person's request runs in the background; a drive that was paused stays refused instead.
- * Each request drives the tab it was asked in.
+ * ends, and the rest of the person's request runs in the background. Each request drives the tab it was asked in.
  *
  * The mode of a call: its own `mode` ("show me" / "in the background"), else the request's (`set_presentation`, until
  * the person's next request), else Settings › Orchestrator › `presentation`.
@@ -41,7 +41,7 @@ export interface DriveDeps {
   release?(): void;
   /** Web mode: whether a command from this tab is from the driven one. */
   isDriven?(tab: string | undefined): boolean;
-  /** Tell the orchestrator (mid-turn, or wake it): paused or resumed. */
+  /** Tell the orchestrator (mid-turn): the person has the window (`paused`), or handed it back (`resumed`). */
   notify(msg: DriveNotice): void;
   /** End the orchestrator's running turn (Stop, Esc twice). */
   interrupt(): Promise<void>;
@@ -50,11 +50,16 @@ export interface DriveDeps {
   track?(props: { action: 'pause' | 'resume' | 'stop' }): void;
 }
 
-/** What a drive-mode call is told while the person has the window. */
-export const DRIVE_PAUSED_REFUSAL = {
-  code: 'paused',
-  message: 'Paused: the person took over the window, so it did not run. Ask them in one short sentence whether to go on, and wait for their answer.',
+/** What a native picker is told while the person has the window: the one thing that does not go on in the background. */
+export const PICKER_WINDOW_TAKEN_REFUSAL = {
+  code: 'window-taken',
+  message:
+    'The picker did not open: the person is using the window, and it would open over what they do. Do the rest of their request, then say what they need to pick. It can open once they press Show me again or make a new request.',
 } as const;
+
+/** What `ui_open` answers while the person has the window. */
+export const WINDOW_TAKEN_UI_OPEN_REASON =
+  'The person is using the window, so it stays where they are until they press Show me again or make a new request. Finish their request in the background, without showing anything.';
 
 /** What `ui_open` answers in background mode. */
 export const BACKGROUND_UI_OPEN_REASON = 'You work in the background for this request, so the window stays where the person is. Pass mode "drive" when they asked to see it.';
@@ -67,8 +72,10 @@ const defaultSleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms))
 export class OrchestratorDriveService {
   private requestMode: OrchestratorPresentation | undefined;
   private current: OrchestratorDriveState = 'off';
-  /** The driven tab disconnected during this request, and what the drive was then. */
-  private gone: 'driving' | 'paused' | undefined;
+  /** The person took the window during this request. Outlasts the banner: a later turn of the request does not move it either. */
+  private taken = false;
+  /** The driven tab disconnected during this request. */
+  private gone = false;
   /** Web mode: the tab the running request was asked in. */
   private asked: string | undefined;
 
@@ -78,9 +85,14 @@ export class OrchestratorDriveService {
     return this.current;
   }
 
-  /** The mode of one call: its own, else the request's, else the default. */
+  /** The person clicked, typed or scrolled while it drove, and has the window until Show me again or their next request. */
+  get personHasWindow(): boolean {
+    return this.taken;
+  }
+
+  /** The mode of one call: its own, else the request's, else the default. Background while the person has the window. */
   modeFor(call?: OrchestratorPresentation): OrchestratorPresentation {
-    if (this.gone === 'driving') return 'background';
+    if (this.taken || this.gone) return 'background';
     return call ?? this.requestMode ?? this.d.settings().presentation;
   }
 
@@ -91,40 +103,37 @@ export class OrchestratorDriveService {
   }
 
   /**
-   * The person's next request: the default mode again, and a pause ends (they answered). It may wait for the running
-   * turn, which stays in the background if its tab is gone.
+   * The person's next request: the default mode again, and the window is no longer theirs alone. It may wait for the
+   * running turn, which stays in the background if its tab is gone.
    */
   newRequest(): void {
     this.requestMode = undefined;
-    if (this.gone) this.gone = 'driving';
-    if (this.current === 'paused') this.set('off');
+    this.handBack();
   }
 
   /** A request goes to the orchestrator now: its drive goes to the tab it was asked in (web mode). */
   requestStarted(tab: string | undefined): void {
-    this.gone = undefined;
+    this.gone = false;
+    // Taken from the turn before, while this request waited: it does not carry over.
+    this.handBack();
     this.asked = tab;
   }
 
-  /** The orchestrator's turn ended: the drive banner goes. A pause stays until the person answers. */
+  /** The orchestrator's turn ended: the banner goes, as nothing goes on. The window stays the person's if they took it. */
   turnEnded(): void {
-    if (this.current === 'driving') this.set('off');
+    this.set('off');
   }
 
   /**
-   * Before a call in `mode`: refused (the reason) while the person has the window, unless it only reads. In drive
-   * mode with a route, the window moves there and rests for the drive speed; a pause during the rest refuses it too.
+   * Before a call in `mode`: in drive mode with a route, the window moves there and rests for the drive speed. The call
+   * always runs after it, also when the person took the window meanwhile: then as in background.
    */
-  async before(mode: OrchestratorPresentation, route: UiOpenRequest | undefined, opts: { read?: boolean } = {}): Promise<typeof DRIVE_PAUSED_REFUSAL | undefined> {
-    // Also when the driven tab went after this call's mode was read: no other tab takes over.
-    if (mode !== 'drive' || this.gone === 'driving') return undefined;
-    if (this.paused) return opts.read ? undefined : DRIVE_PAUSED_REFUSAL;
-    if (!route) return undefined;
+  async before(mode: OrchestratorPresentation, route: UiOpenRequest | undefined): Promise<void> {
+    // Also when the person took the window, or the driven tab went, after this call's mode was read.
+    if (mode !== 'drive' || !route || this.taken || this.gone) return;
     this.start();
     // No window: nothing to watch; the command still runs as in background.
-    if (!this.d.show(route)) return undefined;
-    await this.wait(this.pace().route);
-    return this.paused ? DRIVE_PAUSED_REFUSAL : undefined;
+    if (this.d.show(route)) await this.wait(this.pace().route);
   }
 
   /** After a drive-mode command changed something: it pulses, and the drive waits so the person can follow. */
@@ -137,36 +146,39 @@ export class OrchestratorDriveService {
 
   /**
    * A native picker in drive mode (`DRIVE_DIALOG_COMMANDS`): the window comes forward so the person sees it and picks.
-   * Refused while paused.
+   * Refused while the person has the window.
    */
-  dialog(): typeof DRIVE_PAUSED_REFUSAL | undefined {
-    if (this.paused) return DRIVE_PAUSED_REFUSAL;
+  dialog(): typeof PICKER_WINDOW_TAKEN_REFUSAL | undefined {
+    if (this.taken) return PICKER_WINDOW_TAKEN_REFUSAL;
     this.start();
     this.d.focus();
     return undefined;
   }
 
-  /** `ui_open` in `mode`: the reason it is refused (background, or paused), else the window moves. */
+  /** `ui_open` in `mode`: the reason the window stays (its tab is gone, the person has it, or background), else it moves. */
   open(mode: OrchestratorPresentation): string | undefined {
-    if (this.gone === 'driving') return DRIVEN_TAB_GONE_REASON;
+    if (this.gone) return DRIVEN_TAB_GONE_REASON;
+    if (this.taken) return WINDOW_TAKEN_UI_OPEN_REASON;
     if (mode === 'background') return BACKGROUND_UI_OPEN_REASON;
-    if (this.paused) return DRIVE_PAUSED_REFUSAL.message;
     this.start();
     return undefined;
   }
 
-  /** The person's own click, key or scroll while it drives: paused, and the orchestrator is told at once. `tab`: who sent it, in web mode. */
+  /** The person's own click, key or scroll while it drives: the window is theirs, and the orchestrator is told at once. `tab`: who sent it, in web mode. */
   pause(tab?: string): boolean {
     if (this.current !== 'driving' || !this.fromDriven(tab)) return false;
+    this.taken = true;
     this.set('paused');
     this.d.track?.({ action: 'pause' });
     this.d.notify({ kind: 'oide-notice', notice: 'drive', state: 'paused' });
     return true;
   }
 
-  /** Go on: the person hands the window back; the orchestrator carries on. */
+  /** Show me again: the person hands the window back, and the rest of the request drives, whatever mode it was in. */
   resume(tab?: string): boolean {
     if (this.current !== 'paused' || !this.fromDriven(tab)) return false;
+    this.taken = false;
+    this.requestMode = 'drive';
     this.set('driving');
     this.d.track?.({ action: 'resume' });
     this.d.notify({ kind: 'oide-notice', notice: 'drive', state: 'resumed' });
@@ -183,9 +195,9 @@ export class OrchestratorDriveService {
     await this.d.interrupt();
   }
 
-  /** The person has the window: paused, also when the paused tab closed since. */
-  private get paused(): boolean {
-    return this.current === 'paused' || this.gone === 'paused';
+  private handBack(): void {
+    this.taken = false;
+    if (this.current === 'paused') this.set('off');
   }
 
   private fromDriven(tab: string | undefined): boolean {
@@ -202,7 +214,7 @@ export class OrchestratorDriveService {
 
   private tabGone(): void {
     if (this.current === 'off') return;
-    this.gone = this.current;
+    this.gone = true;
     this.set('off');
   }
 

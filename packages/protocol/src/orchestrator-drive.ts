@@ -23,7 +23,7 @@ const READ_COMMAND = /\.(list|get|status|read|search|events|find|preview|summary
 /** Reads that drive mode still shows: the screen with the same numbers the orchestrator reads. */
 const SHOWN_READS: ReadonlySet<string> = new Set(['autopilot.runs']);
 
-/** True for a command that only reads: drive mode does not refuse it while paused, and routes only for `SHOWN_READS`. */
+/** True for a command that only reads: drive mode routes only for `SHOWN_READS`. */
 export function isReadCommand(command: string): boolean {
   return READ_COMMAND.test(command) || SHOWN_READS.has(command);
 }

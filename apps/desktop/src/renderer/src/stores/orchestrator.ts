@@ -63,7 +63,7 @@ interface OrchestratorState {
   /** The stepper's Switch plan and End plan. */
   switchPlan(id: string): Promise<void>;
   endPlan(id: string): Promise<void>;
-  /** Drive mode (main's `drive` events): the banner, and the button's driving or paused look. */
+  /** Drive mode (main's `drive` events): the banner, and the button's driving look. */
   drive: OrchestratorDriveState;
   setStatus(status: OrchestratorStatus): void;
   apply(e: OrchestratorEvent): void;
@@ -76,7 +76,7 @@ interface OrchestratorState {
   /** The button held down (push-to-talk) or let go. */
   setPushToTalk(down: boolean): void;
   setNextPresentation(p: OrchestratorPresentation | null): void;
-  /** The person's controls over a drive: their own input pauses it, Go on resumes, Stop (or Esc twice) ends it. */
+  /** The person's controls over a drive: their own input takes the window, Show me again hands it back, Stop (or Esc twice) ends it. */
   driveAction(action: 'pause' | 'resume' | 'stop'): Promise<void>;
   /** The person's typed words. Starts the orchestrator when it is off (main's `orchestrator.send`). */
   send(text: string): Promise<boolean>;
@@ -138,7 +138,8 @@ export const useOrchestrator = create<OrchestratorState>()((set, get) => ({
         get().openPanel();
         return;
       case 'highlight':
-        void pulseHighlight(e.highlight, e.ms);
+        // Stops at once when the person takes the window: a late pulse would scroll it.
+        void pulseHighlight(e.highlight, e.ms, document, () => get().drive !== 'paused');
         return;
       default:
         // Replies and activity lines come from its transcript (the agent's own events).
@@ -177,7 +178,7 @@ export const useOrchestrator = create<OrchestratorState>()((set, get) => ({
   },
   setNextPresentation: (p) => set({ nextPresentation: p }),
   driveAction: async (action) => {
-    // A pause is only the person's input while it drives; Go on only while paused.
+    // `pause` is only the person's input while it drives; Show me again only while they have the window.
     const drive = get().drive;
     if ((action === 'pause' && drive !== 'driving') || (action === 'resume' && drive !== 'paused')) return;
     if (action === 'pause') set({ drive: 'paused' });
@@ -234,7 +235,6 @@ export function orchestratorLook(s: Pick<OrchestratorState, 'status' | 'voice' |
   const state = s.status?.state ?? 'off';
   if (s.confirms.length || state === 'needs-you') return 'confirm';
   if (s.voice) return s.voice;
-  if (s.drive === 'paused' && state !== 'off' && state !== 'error') return 'paused';
   switch (state) {
     case 'off':
       return 'off';
@@ -244,7 +244,8 @@ export function orchestratorLook(s: Pick<OrchestratorState, 'status' | 'voice' |
       return 'paused';
     case 'starting':
     case 'working':
-      return s.drove ? 'driving' : 'thinking';
+      // The person has the window: it goes on in the background.
+      return s.drove && s.drive !== 'paused' ? 'driving' : 'thinking';
     default:
       return 'idle';
   }

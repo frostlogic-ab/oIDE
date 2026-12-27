@@ -66,7 +66,7 @@ export const ORCHESTRATOR_LEFT_OUT: Readonly<Record<string, string>> = {
   'orchestrator.send': 'That is how the person talks to you. Answer them in this conversation.',
   'orchestrator.thread': "It is the whole history of your panel and would fill your context. Work from this conversation, plans_list and live state.",
   'orchestrator.setRealtimeKey': 'The person types their own API key in Settings › Orchestrator; never handle a key.',
-  'orchestrator.drive': "Pause, Go on and Stop of a drive are the person's alone.",
+  'orchestrator.drive': "Taking the window, Show me again and Stop of a drive are the person's alone.",
 };
 
 /**

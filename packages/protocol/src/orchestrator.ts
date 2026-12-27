@@ -211,14 +211,16 @@ export type SetPresentationInput = z.infer<typeof SetPresentationInput>;
 
 /**
  * Drive mode as the window shows it: `driving` (the banner "The orchestrator is driving · Stop"), `paused` (the person
- * took the window over: Go on, Stop) or `off` (no drive: background mode, or no request under way).
+ * has the window and the request goes on in the background: Show me again, Stop) or `off` (no drive: background mode, or
+ * no request under way).
  */
 export const OrchestratorDriveState = z.enum(['off', 'driving', 'paused']);
 export type OrchestratorDriveState = z.infer<typeof OrchestratorDriveState>;
 
 /**
  * `orchestrator.drive`: the person's controls over a drive. `pause`: their own click, key or scroll in the window (the
- * person's input wins); `resume`: Go on; `stop`: Stop, or Esc twice (the drive ends and the running turn is stopped).
+ * window is theirs, the request goes on in the background); `resume`: Show me again; `stop`: Stop, or Esc
+ * twice (the drive ends and the running turn is stopped).
  */
 export const OrchestratorDriveInput = z.object({ action: z.enum(['pause', 'resume', 'stop']) }).strict();
 export type OrchestratorDriveInput = z.infer<typeof OrchestratorDriveInput>;
@@ -467,7 +469,7 @@ export function orchestratorContract(input: OrchestratorContractInput): string {
     '## Drive or background',
     `- By default you work in ${input.presentation} mode.`,
     `- Drive: oIDE moves the window to where the person would act before each \`${invoke}\`, and pulses what changed, so they can watch. \`${UI_OPEN_TOOL}\` opens a screen, an artifact, a card, an agent, a Settings block or the Autopilot line.`,
-    "- When the person clicks, types or scrolls in the window while you drive, oIDE pauses you (\"paused: the person took over\"). Then ask in one short sentence whether to go on, and wait for the answer.",
+    '- Once the person clicks, types or scrolls while you drive, the window is theirs until Show me again or their next request. Finish in the background, without checking with them.',
     '- A command that opens a native picker (a folder or file to choose): run it in drive mode only, after saying what to pick.',
     '- Background: the window does not move and nothing is highlighted; the person keeps using it.',
     `- Honour the mode the person asks for in a request: "in the background" means background for that request, "show me" means drive for that request. Pass \`mode\` on each \`${invoke}\` and \`${UI_OPEN_TOOL}\` call of that request, or call \`${SET_PRESENTATION_TOOL}\` { mode } once at its start. The next request goes back to ${input.presentation} unless they ask for ${other} again.`,
@@ -556,7 +558,7 @@ export const OrchestratorSetRealtimeKeyInput = z
   .strict();
 export type OrchestratorSetRealtimeKeyInput = z.infer<typeof OrchestratorSetRealtimeKeyInput>;
 
-/** The orchestrator's state, for the top bar button. `paused`: drive mode, the person took the window. */
+/** The orchestrator's state, for the top bar button. `paused`: its agent was paused (in Focus). */
 export const OrchestratorState = z.enum(['off', 'starting', 'idle', 'working', 'paused', 'needs-you', 'error']);
 export type OrchestratorState = z.infer<typeof OrchestratorState>;
 
