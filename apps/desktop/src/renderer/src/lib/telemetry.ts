@@ -490,7 +490,7 @@ export function trackLineChipPinned(chip: ChipMark): void {
 }
 
 /** An answer card on the line was clicked: its kind and how many agents it stood for (bucketed). Never the command. */
-export function trackLineAnswered(card: 'permission' | 'question' | 'stopped' | 'merge' | 'review', agents: number): void {
+export function trackLineAnswered(card: 'permission' | 'question' | 'stopped' | 'limit' | 'merge' | 'review', agents: number): void {
   if (!usageOn()) return;
   send({ type: 'event', name: 'wall_line_answered', props: { card, agents: countBucket(agents) } });
 }

@@ -183,7 +183,7 @@ Injected interfaces (`ports.ts`):
   and sends `agent_setup { ms (bucket), how, outcome }` ([telemetry](telemetry.md)).
 - The first launch uses `--session-id <uuid>` (generated at spawn, shown on the tile at once). Every later
   launch of the same agent uses `--resume <sessionId>` (stop → resume, crash → resume, mode fallback, restart).
-- Rate limit: status `rate-limited` with `rateLimitResetAt`; the supervisor never retries by itself.
+- Rate limit: status `rate-limited` with `rateLimitResetAt` (only while it is `rate-limited`, and only a time the CLI gave); the supervisor never retries by itself.
 - Crash: non-zero exit → `error` with `exitCode` and the last stderr line; Resume respawns with `--resume`.
 - Pause: interrupt the turn, status `paused`, hold messages; resume flushes them (or respawns if needed).
 - Restore: live statuses become `stopped` (their process is gone) with `summary.interrupted`
