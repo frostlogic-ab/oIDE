@@ -95,7 +95,7 @@ test('archive from a tile and from Focus → Wall › Archived → search → un
 
   await row.getByRole('button', { name: `Unarchive ${idle.title}` }).click();
   await expect(row).toHaveCount(0);
-  await page.getByRole('radio', { name: /^Active/ }).click();
+  await page.getByRole('radio', { name: 'Tiles' }).click();
   await expect(tile).toBeVisible();
   expect(((await invoke('agents.listArchived', {})) as { total: number }).total).toBe(1);
 });

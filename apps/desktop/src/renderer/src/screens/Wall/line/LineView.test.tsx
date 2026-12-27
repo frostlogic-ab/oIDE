@@ -1,0 +1,302 @@
+// @vitest-environment jsdom
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { AgentSummary, OideBridge, PermissionRequest } from '@oide/protocol';
+import { installFallbackBridge } from '../../../lib/bridge';
+import { keymap } from '../../../lib/keymap';
+import { LINE_MARKS, lineMarkOf, lineOrder, type LineStep } from '../../../lib/line';
+import { projects, settings } from '../../../lib/mock/fixtures';
+import { lineAgents } from '../../../lib/mock/wall';
+import { trackContextMenuOpened, trackWallView } from '../../../lib/telemetry';
+import { isNeedsYou, useAgents } from '../../../stores/agents';
+import { useProjects } from '../../../stores/projects';
+import { useRouter } from '../../../stores/router';
+import { useScope } from '../../../stores/scope';
+import { useSettings } from '../../../stores/settings';
+import WallScreen from '../index';
+import { useWall } from '../wallState';
+
+vi.mock('../../../lib/telemetry', async (orig) => ({ ...(await orig<typeof import('../../../lib/telemetry')>()), trackContextMenuOpened: vi.fn(), trackWallView: vi.fn() }));
+
+const invoke = vi.fn(async (command: string, input?: unknown): Promise<unknown> => {
+  if (command === 'agents.answerPermission') return { ok: true };
+  if (command === 'scope.set') return (input as { scope: string }).scope;
+  throw new Error(`[not_implemented] ${command}`);
+});
+installFallbackBridge({ invoke: invoke as unknown as OideBridge['invoke'], on: () => () => {}, platform: 'win32' });
+
+const sample = lineAgents();
+const byTitle = (title: string): AgentSummary => useAgents.getState().order.map((id) => useAgents.getState().byId[id]!).find((a) => a.title === title)!;
+
+function seed(agents: AgentSummary[] = sample) {
+  useAgents.setState({ byId: Object.fromEntries(agents.map((a) => [a.id, structuredClone(a)])), order: agents.map((a) => a.id), events: {}, loaded: true, loadError: null, loading: false });
+}
+const update = (title: string, patch: Partial<AgentSummary>) => act(() => useAgents.getState().applySummary({ ...byTitle(title), ...patch }));
+
+const column = (name: string) => screen.getByRole('region', { name });
+const rowsIn = (name: string) => within(column(name)).queryAllByRole('button');
+const titles = (name: string) => rowsIn(name).map((r) => r.textContent);
+const count = (name: string) => within(column(name)).getByTestId('line-count').textContent;
+const row = (title: string) => screen.getByRole('button', { name: new RegExp(`^${title}: `) });
+const focusedTitle = () => document.activeElement?.textContent;
+const tip = (el: HTMLElement) => document.getElementById(el.getAttribute('aria-describedby')!)!;
+const press = (key: string) => act(() => void fireEvent.keyDown(document.activeElement ?? document.body, { key }));
+const search = (text: string) => fireEvent.change(screen.getByRole('searchbox', { name: 'Search agents' }), { target: { value: text } });
+const answers = () => invoke.mock.calls.filter(([c]) => c === 'agents.answerPermission').map(([, i]) => i);
+
+let detach: () => void;
+beforeEach(() => {
+  vi.clearAllMocks();
+  seed();
+  useProjects.setState({ list: projects, loaded: true });
+  useSettings.setState({ settings });
+  useScope.setState({ scope: 'all' });
+  useWall.setState({ view: 'line', lastLive: 'line', filter: 'all', query: '', searchFocusPending: false, focusedId: null, highlighted: {}, compactFor: null });
+  useRouter.setState({ route: { screen: 'wall', params: {} }, back: [], forward: [] });
+  detach = keymap.attach(window);
+});
+afterEach(() => {
+  cleanup();
+  detach();
+});
+
+describe('The line: columns', () => {
+  const HEADING: Record<Exclude<LineStep, 'landed'>, string> = { queued: 'Queued', working: 'Working', checking: 'Checking', ready: 'Ready to merge' };
+
+  it('the mock wall has about 30 agents with every mark', () => {
+    expect(sample.length).toBeGreaterThanOrEqual(28);
+    expect(new Set(sample.map((a) => lineMarkOf(a)?.mark))).toEqual(new Set(LINE_MARKS.filter((m) => m !== 'landed')));
+  });
+
+  it('puts every agent in the column of its step, and the count says how many', () => {
+    render(<WallScreen />);
+    expect(screen.getByRole('heading', { level: 1, name: 'The line' })).toBeTruthy();
+    for (const [step, name] of Object.entries(HEADING)) {
+      const expected = sample.filter((a) => lineMarkOf(a)?.step === step);
+      expect(new Set(titles(name)), name).toEqual(new Set(expected.map((a) => a.title)));
+      expect(count(name), name).toBe(`${expected.length} agents`);
+    }
+    expect(titles('Working').slice(0, 5)).toEqual(['Address autocomplete', 'Partition the events table', 'Order summary panel', 'Coupon field', 'Shortcut for new card']);
+  });
+
+  it('Landed today is only its heading for now', () => {
+    render(<WallScreen />);
+    expect(column('Landed today').textContent).toBe('Landed today');
+  });
+
+  it('an agent that moves on changes column and counts, and its row keeps the focus', () => {
+    render(<WallScreen />);
+    act(() => row('Retry a stalled upload').focus());
+    const checking = rowsIn('Checking').length;
+    update('Retry a stalled upload', { status: 'ready-for-review', verification: { state: 'checking', round: 0, maxRounds: 3, checks: 'running', reviewer: 'off', startedAt: 1 } });
+    expect(titles('Working')).not.toContain('Retry a stalled upload');
+    expect(titles('Checking')).toContain('Retry a stalled upload');
+    expect(count('Checking')).toBe(`${checking + 1} agents`);
+    expect(focusedTitle()).toBe('Retry a stalled upload');
+  });
+
+  it('does not draw the Projects sidebar, the Artifacts aside or the filter chips, and ignores the chip picked in Tiles', () => {
+    useWall.setState({ filter: 'review' });
+    render(<WallScreen />);
+    expect(screen.queryByRole('complementary')).toBeNull();
+    expect(screen.getByRole('group', { name: 'Filter' }).className).toContain('hidden');
+    expect(titles('Queued')).toHaveLength(4);
+  });
+});
+
+describe('The line: bar', () => {
+  it('Line, Tiles, Archived: the switch changes the view and Tiles stays the default', () => {
+    expect(useWall.getInitialState().view).toBe('active');
+    render(<WallScreen />);
+    const views = within(screen.getByRole('radiogroup', { name: 'Show agents' })).getAllByRole('radio');
+    expect(views.map((v) => v.textContent)).toEqual(['Line', 'Tiles', expect.stringMatching(/^Archived/)]);
+    fireEvent.click(views[1]!);
+    expect(document.querySelectorAll('article[data-agent-id]')).toHaveLength(sample.length);
+    expect(screen.getByRole('complementary', { name: 'Projects' })).toBeTruthy();
+    expect(trackWallView).toHaveBeenCalledExactlyOnceWith('tiles');
+  });
+
+  it('leaving Archived goes back to the live view it was opened from', () => {
+    useWall.getState().setView('archived');
+    useWall.getState().showLive();
+    expect(useWall.getState().view).toBe('line');
+  });
+
+  it('search narrows the rows and the counts, and says so when nothing matches', () => {
+    render(<WallScreen />);
+    search('tests');
+    expect(titles('Queued')).toEqual(['Checkout end-to-end tests']);
+    expect(count('Queued')).toBe('1 agent');
+    expect(titles('Working')).toEqual([]);
+    expect(count('Working')).toBe('0 agents');
+    search('zzz');
+    expect(screen.getByRole('status').textContent).toContain('No agents match “zzz”');
+    fireEvent.click(screen.getByRole('button', { name: 'Clear search' }));
+    expect(titles('Queued')).toHaveLength(4);
+  });
+
+  it('the project picker scopes the line through the shared scope', async () => {
+    render(<WallScreen />);
+    fireEvent.click(screen.getByRole('button', { name: 'Project: All projects' }));
+    fireEvent.click(screen.getByRole('menuitemradio', { name: 'billing-api' }));
+    await waitFor(() => expect(invoke).toHaveBeenCalledWith('scope.set', { scope: 'billing-api' }));
+    const mine = sample.filter((a) => a.projectId === 'billing-api');
+    const shown = ['Queued', 'Working', 'Checking', 'Ready to merge'].flatMap(titles);
+    expect(new Set(shown)).toEqual(new Set(mine.map((a) => a.title)));
+    fireEvent.click(screen.getByRole('button', { name: 'Project: billing-api' }));
+    fireEvent.click(screen.getByRole('menuitemradio', { name: 'All projects' }));
+    expect(useScope.getState().scope).toBe('all');
+  });
+
+  it('Spawn agents opens Spawn on the project in scope', () => {
+    useScope.setState({ scope: 'oide' });
+    render(<WallScreen />);
+    fireEvent.click(screen.getByRole('button', { name: 'Spawn agents' }));
+    expect(useRouter.getState().route).toMatchObject({ screen: 'spawn', params: { projectId: 'oide' } });
+  });
+});
+
+describe('The line: rows', () => {
+  it('a row is a button named by its title and status, and a click opens Focus', () => {
+    render(<WallScreen />);
+    const r = screen.getByRole('button', { name: 'Coupon field: Has a question' });
+    expect(r.tagName).toBe('BUTTON');
+    fireEvent.click(r);
+    expect(useRouter.getState().route).toMatchObject({ screen: 'focus', params: { agentId: byTitle('Coupon field').id } });
+  });
+
+  it('the tooltip shows on hover and on keyboard focus: title, status with its time, what it does now', () => {
+    render(<WallScreen />);
+    const asking = row('Partition the events table');
+    expect(tip(asking).className).toContain('hidden');
+    act(() => asking.focus());
+    expect(tip(asking).className).not.toContain('hidden');
+    expect(tip(asking).textContent).toBe('Partition the events table Needs permission · 13m Wants to run: pnpm db:migrate --env test Click to open in Focus');
+    const running = row('Apple Pay button');
+    fireEvent.pointerEnter(running);
+    expect(tip(running).className).not.toContain('hidden');
+    // Its summary has no time for when it started running, so none is shown.
+    expect(tip(running).textContent).toBe('Apple Pay button Running Editing WalletButton.tsx Click to open in Focus');
+  });
+
+  it("a right-click opens the tile's menu", () => {
+    render(<WallScreen />);
+    fireEvent.contextMenu(row('Apple Pay button'));
+    const menu = screen.getByRole('menu', { name: 'Actions for Apple Pay button' });
+    expect(within(menu).getAllByRole('menuitem').map((i) => i.textContent)).toEqual(expect.arrayContaining(['Open in Focus', 'Pause', 'Stop', 'Compact…', 'Copy branch name']));
+    expect(trackContextMenuOpened).toHaveBeenCalledExactlyOnceWith('wall_line', 'pointer');
+  });
+
+  it('newly spawned agents keep the Line open, light up and take the focus', async () => {
+    render(<WallScreen />);
+    act(() => useWall.getState().highlight([byTitle('Tag and publish').id]));
+    expect(useWall.getState().view).toBe('line');
+    expect(row('Tag and publish').dataset.highlighted).toBe('true');
+    await waitFor(() => expect(focusedTitle()).toBe('Tag and publish'));
+  });
+});
+
+describe('The line: keys', () => {
+  it('J and K walk the columns left to right and wrap', () => {
+    render(<WallScreen />);
+    const order = lineOrder(sample).map((a) => a.title);
+    const walked = order.map(() => (press('j'), focusedTitle()));
+    expect(walked).toEqual(order);
+    press('j');
+    expect(focusedTitle()).toBe(order[0]);
+    press('k');
+    expect(focusedTitle()).toBe(order.at(-1));
+  });
+
+  it('N goes to the next agent that needs you, past the ones that do not', async () => {
+    render(<WallScreen />);
+    const needs = lineOrder(sample).filter(isNeedsYou).map((a) => a.title);
+    expect(needs.length).toBeGreaterThan(4);
+    for (const title of [...needs, needs[0]]) {
+      press('n');
+      await waitFor(() => expect(focusedTitle()).toBe(title));
+    }
+  });
+
+  it('/ goes to the search box, Enter there to the first match, Esc clears the selection', () => {
+    render(<WallScreen />);
+    press('/');
+    expect(document.activeElement).toBe(screen.getByRole('searchbox', { name: 'Search agents' }));
+    search('Order');
+    fireEvent.keyDown(document.activeElement!, { key: 'Enter' });
+    expect(focusedTitle()).toBe('Order summary panel');
+    press('Escape');
+    expect(useWall.getState().focusedId).toBeNull();
+    expect(document.activeElement).toBe(document.body);
+  });
+
+  it("Y and D answer the focused row's own request with its exact id", () => {
+    render(<WallScreen />);
+    press('y');
+    expect(answers()).toEqual([]);
+    act(() => row('Coupon field').focus());
+    press('y');
+    expect(answers()).toEqual([]);
+    act(() => row('Order summary panel').focus());
+    press('y');
+    act(() => row('Address autocomplete').focus());
+    press('d');
+    expect(answers()).toMatchObject([
+      { agentId: byTitle('Order summary panel').id, answer: { requestId: 'perm-Order summary panel', behavior: 'allow' } },
+      { agentId: byTitle('Address autocomplete').id, answer: { requestId: 'perm-Address autocomplete', behavior: 'deny' } },
+    ]);
+  });
+
+  it.each(['mcp__oide__agents_start', 'ExitPlanMode', 'AskUserQuestion'])('Y does not answer %s, which must be read in full; D still does', (toolName) => {
+    const request: PermissionRequest = { ...byTitle('Order summary panel').pendingPermission!, toolName, input: {} };
+    update('Order summary panel', { pendingPermission: request });
+    render(<WallScreen />);
+    act(() => row('Order summary panel').focus());
+    press('y');
+    expect(answers()).toEqual([]);
+    press('d');
+    expect(answers()).toHaveLength(1);
+  });
+
+  it('Y does not answer a focused row that a search has hidden', () => {
+    render(<WallScreen />);
+    act(() => row('Order summary panel').focus());
+    search('Coupon');
+    act(() => (document.activeElement as HTMLElement | null)?.blur());
+    press('y');
+    expect(answers()).toEqual([]);
+  });
+});
+
+describe('The line: notices and empty states', () => {
+  it('shows both banners, and a banner’s agent button goes to its row', async () => {
+    seed(lineAgents(true));
+    // The Tiles chip that hides the banners there does not hide them here.
+    useWall.setState({ filter: 'running' });
+    render(<WallScreen />);
+    const alarm = screen.getByTestId('line-alarm');
+    expect(screen.getByTestId('checks-list-held')).toBeTruthy();
+    fireEvent.click(within(alarm).getByRole('button', { name: 'Error states' }));
+    await waitFor(() => expect(document.activeElement).toBe(row('Error states')));
+  });
+
+  it('shows the load error with Retry, never an empty line', () => {
+    seed([]);
+    useAgents.setState({ loadError: 'The bridge is gone' });
+    render(<WallScreen />);
+    expect(screen.getByRole('alert').textContent).toContain("Couldn't load your agents from oIDE.");
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeTruthy();
+    expect(screen.queryByText('No agents yet')).toBeNull();
+  });
+
+  it('no agents, and no projects', () => {
+    seed([]);
+    const { unmount } = render(<WallScreen />);
+    expect(screen.getByText('No agents yet')).toBeTruthy();
+    unmount();
+    useProjects.setState({ list: [], loaded: true });
+    render(<WallScreen />);
+    expect(screen.getByText('Start a project')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Spawn agents' })).toBeNull();
+  });
+});

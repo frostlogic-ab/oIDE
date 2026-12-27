@@ -4,8 +4,11 @@
  * The default fixtures (./fixtures.ts) are the six agents drawn on the canvas. Add `?wall=<mode>`
  * to the dev:web URL to see the other tile states and the empty states:
  *   ?wall=states       + queued, rate-limited, error, paused, waiting on a job, Bypass-mode, Gate failed + Needs a person and checks-to-accept tiles
+ *   ?wall=line         the Line view with about 30 agents in every state (the design's sample work)
+ *   ?wall=line-held    the same, with agents held for a line alarm and for a changed checks list (both banners)
  *   ?wall=empty        projects but no agents
  *   ?wall=no-projects  nothing open yet
+ * `&view=line` opens the Line view with any of them.
  * `agents.spawn` creates queued agents that start (up to Settings › Agents › Max running) and
  * stream a few activity lines; `projects.open` answers null (no folder picker in a browser).
  * Every value goes through the protocol schemas.
@@ -17,11 +20,17 @@ const now = Date.now();
 const ago = (m: number) => now - m * MIN;
 const tokens = (input: number) => ({ input, output: Math.round(input / 6), cacheRead: 0, cacheCreation: 0 });
 
-export type WallMockMode = 'design' | 'states' | 'empty' | 'no-projects';
+export type WallMockMode = 'design' | 'states' | 'line' | 'line-held' | 'empty' | 'no-projects';
 
 export function wallMockMode(search = typeof location !== 'undefined' ? location.search : ''): WallMockMode {
   const v = new URLSearchParams(search).get('wall');
-  return v === 'states' || v === 'empty' || v === 'no-projects' ? v : 'design';
+  return v === 'states' || v === 'line' || v === 'line-held' || v === 'empty' || v === 'no-projects' ? v : 'design';
+}
+
+/** True when the dev URL asks for the Line view: `?wall=line`, `?wall=line-held` or `&view=line`. */
+export function opensOnLine(search = typeof location !== 'undefined' ? location.search : ''): boolean {
+  const mode = wallMockMode(search);
+  return mode === 'line' || mode === 'line-held' || new URLSearchParams(search).get('view') === 'line';
 }
 
 /** Extra tiles for `?wall=states`: every state the Wall can draw beyond the canvas six. */
@@ -169,8 +178,93 @@ export const stateAgents: AgentSummary[] = [
   },
 ].map((a) => AgentSummary.parse({ ...a, contextWindow: 200_000, usage: tokens(a.contextUsed), updatedAt: now }));
 
+type LineSample = Partial<AgentSummary> & Pick<AgentSummary, 'title' | 'status'>;
+
+/** A submit whose verification gate is at `state`. */
+const submitted = (title: string, submittedAgo: number, state: NonNullable<AgentSummary['verification']>['state'], gate: Partial<NonNullable<AgentSummary['verification']>> = {}): LineSample => ({
+  title,
+  status: 'ready-for-review',
+  activity: ['Submitted for review'],
+  review: { agentId: '', summary: title, checks: [], evidence: [], submittedAt: ago(submittedAgo) },
+  verification: { state, round: 0, maxRounds: 3, checks: 'passed', reviewer: 'pass', startedAt: ago(submittedAgo), ...(state === 'checking' || state === 'reviewing' || state === 'fixing' ? {} : { finishedAt: ago(Math.max(1, submittedAgo - 5)) }), ...gate },
+});
+const asks = (title: string, askedAgo: number, command: string): LineSample => ({
+  title,
+  status: 'needs-permission',
+  pendingPermission: { requestId: `perm-${title}`, agentId: '', toolName: 'Bash', input: { command }, summary: `Run ${command}`, createdAt: ago(askedAgo) },
+});
+const runs = (title: string, now: string): LineSample => ({ title, status: 'running', activity: [now] });
+
+/** `?wall=line`: the design's sample work, in every state an agent on the line can have (landed work is archived). */
+const LINE_SAMPLES: LineSample[] = [
+  { title: 'Tag and publish', status: 'queued' },
+  { title: 'Checkout end-to-end tests', status: 'queued' },
+  { title: 'Dual-write switch', status: 'queued' },
+  { title: 'Proofread every page', status: 'queued' },
+  asks('Address autocomplete', 2, 'pnpm install'),
+  asks('Partition the events table', 13, 'pnpm db:migrate --env test'),
+  asks('Order summary panel', 7, 'pnpm install'),
+  { title: 'Coupon field', status: 'has-question', activity: ['Read CouponField.tsx'], lastMessage: 'Show it open or folded?' },
+  { title: 'Shortcut for new card', status: 'turn-ended', activity: ['Edit keymap.ts +12 −3'], lastMessage: 'The shortcut works now.' },
+  { title: 'Idempotency keys', status: 'error', activity: ['Bash pnpm test'], error: 'The process exited', exitCode: 1 },
+  { title: 'Speed up the CI pipeline', status: 'paused', activity: ['Read ci.yml'] },
+  { title: 'Replay from the dashboard', status: 'stopped', activity: ['Edit replay.ts +40 −2'], interrupted: { at: ago(9), reason: 'restart' } },
+  { ...submitted('Pause landing on red main', 20, 'fixing', { checks: 'failed', fixing: 'checks', round: 1 }), status: 'running', activity: ['Fixing 1 failed check'] },
+  submitted('Update the pool settings', 40, 'failed', { checks: 'failed' }),
+  { title: 'Rewrite the slow report', status: 'rate-limited', activity: ['Comparing query plans'], rateLimitResetAt: now + 61 * MIN },
+  { title: 'Set up the emulator in CI', status: 'waiting-on-job', activity: ['Bash docker buildx build --push'], jobWaitSince: ago(4) },
+  { title: 'Load Monaco later', status: 'starting' },
+  runs('Retry a stalled upload', 'Editing release-upload.mjs'),
+  runs('Sign the macOS build', 'Reading notarize.ts'),
+  runs('Show Codex weekly usage', 'Editing CodexUsage.tsx'),
+  runs('Apple Pay button', 'Editing WalletButton.tsx'),
+  runs('Replace the UUID helper', 'Editing ids.ts'),
+  runs('Backup and restore script', 'Editing restore.sh'),
+  runs('Announce card moves to screen readers', 'Testing with NVDA'),
+  submitted('Keep drafts on restart', 8, 'checking', { checks: 'running', reviewer: 'pending' }),
+  submitted('Quieter update prompt', 6, 'reviewing', { reviewer: 'running' }),
+  submitted('Drop unused extensions', 14, 'base-failing', { checks: 'failed' }),
+  submitted('Focus ring on lanes', 11, 'checks-missing', { checks: 'skipped', missing: 'not-run' }),
+  submitted('Local-only status fix', 24, 'verified'),
+  submitted('Flaky Spanner test', 31, 'verified'),
+  submitted('Protect the release folder', 18, 'needs-person'),
+  { title: 'Fix 38 broken links', status: 'ready-for-review', activity: ['Submitted for review'], review: { agentId: '', summary: 'Fixed the links.', checks: [], evidence: [], submittedAt: ago(16) } },
+];
+
+const SHARED_FAILURE = { id: 'line-1', agents: 2, files: ['src/checkout/total.test.ts'] };
+/** `?wall=line-held` adds these: two agents held for one line alarm, one for a checks list nobody accepted. */
+const HELD_SAMPLES: LineSample[] = [
+  submitted('Card field validation', 12, 'failed', { checks: 'failed', line: SHARED_FAILURE }),
+  submitted('Error states', 10, 'failed', { checks: 'failed', line: SHARED_FAILURE }),
+  submitted('Search for the docs site', 5, 'checks-missing', { checks: 'skipped', missing: 'not-accepted' }),
+];
+
+export function lineAgents(held = false): AgentSummary[] {
+  const projects = ['oide', 'billing-api', 'docs-site'];
+  return [...LINE_SAMPLES, ...(held ? HELD_SAMPLES : [])].map((sample, i) => {
+    const id = `line-${i}`;
+    const projectId = projects[i % projects.length]!;
+    return AgentSummary.parse({
+      id,
+      projectId,
+      mode: 'auto',
+      model: 'claude-opus-5-6',
+      branch: `${projectId}/${slug(sample.title)}`,
+      worktreePath: `/mock/worktrees/${id}`,
+      contextUsed: 20_000 + i * 3_000,
+      contextWindow: 200_000,
+      createdAt: ago(200 - i * 4),
+      updatedAt: now,
+      ...sample,
+      ...(sample.pendingPermission && { pendingPermission: { ...sample.pendingPermission, agentId: id } }),
+      ...(sample.review && { review: { ...sample.review, agentId: id } }),
+    });
+  });
+}
+
 export function seedAgents(base: AgentSummary[], mode: WallMockMode): AgentSummary[] {
   if (mode === 'empty' || mode === 'no-projects') return [];
+  if (mode === 'line' || mode === 'line-held') return lineAgents(mode === 'line-held');
   return mode === 'states' ? [...base, ...stateAgents] : base;
 }
 

@@ -117,6 +117,42 @@ describe('Tooltip portal', () => {
     spy.mockRestore();
   });
 
+  const box = (top: number, bottom: number) => ({ left: 10, right: 110, top, bottom, width: 100, height: bottom - top, x: 10, y: top, toJSON: () => ({}) });
+
+  it('goes above the trigger when there is no room below it', () => {
+    const { getByRole } = render(createElement(Tooltip, { content: 'Hello', portal: true, placement: 'bottom-start', children: createElement('button', null, 'x') }));
+    const tip = document.body.querySelector<HTMLElement>('[role="tooltip"]')!;
+    const vh = window.innerHeight;
+    vi.spyOn(getByRole('button').parentElement!, 'getBoundingClientRect').mockReturnValue(box(vh - 40, vh - 14));
+    const size = vi.spyOn(tip, 'getBoundingClientRect').mockReturnValue(box(vh - 8, vh + 72));
+    fireEvent.focus(getByRole('button'));
+    expect(tip.style.top).toBe(`${vh - 46}px`);
+    expect(tip.style.transform).toBe('translateY(-100%)');
+    // With room below, it stays below.
+    size.mockReturnValue(box(100, 180));
+    fireEvent.blur(getByRole('button'));
+    fireEvent.focus(getByRole('button'));
+    expect(tip.style.top).toBe(`${vh - 8}px`);
+    expect(tip.style.transform).toMatch(/^translateY\(0(px)?\)$/);
+  });
+
+  it('follows the scroll with which keyboard focus brings its trigger into view, and closes on a later one', () => {
+    const clock = vi.spyOn(performance, 'now').mockReturnValue(1000);
+    const { getByRole, getByTestId } = render(
+      createElement('div', { 'data-testid': 'box' }, createElement(Tooltip, { content: 'Hello', portal: true, children: createElement('button', null, 'x') })),
+    );
+    const tip = document.body.querySelector<HTMLElement>('[role="tooltip"]')!;
+    fireEvent.focus(getByRole('button'));
+    vi.spyOn(getByRole('button').parentElement!, 'getBoundingClientRect').mockReturnValue(box(300, 326));
+    fireEvent.scroll(getByTestId('box'));
+    expect(tip.className).not.toContain('hidden');
+    expect(tip.style.top).toBe('294px');
+    clock.mockReturnValue(2000);
+    fireEvent.scroll(getByTestId('box'));
+    expect(tip.className).toContain('hidden');
+    clock.mockRestore();
+  });
+
   it('disabled: no bubble and no description, on the same trigger element', () => {
     const view = (disabled: boolean) => createElement(Tooltip, { content: 'Hello', portal: true, disabled, children: createElement('button', null, 'x') });
     const { getByRole, rerender } = render(view(false));

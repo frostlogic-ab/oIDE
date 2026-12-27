@@ -6,17 +6,24 @@ import { create } from 'zustand';
  * Agent data itself lives in stores/agents; this store never copies it.
  */
 export type WallFilter = 'all' | 'needs' | 'running' | 'review';
-/** Active: the tile grid. Archived: finished, merged, discarded and hand-archived agents (a list). */
-export type WallView = 'active' | 'archived';
+/**
+ * Line: five columns of one-line agents, by the step their work is in (ADR 0067). Active ("Tiles" on screen): the tile
+ * grid. Archived: finished, merged, discarded and hand-archived agents (a list).
+ */
+export type WallView = 'line' | 'active' | 'archived';
+/** The views that show live agents. */
+export type LiveView = Exclude<WallView, 'archived'>;
 
 export const HIGHLIGHT_MS = 6000;
 
 interface WallState {
   view: WallView;
+  /** The live view shown before Archived: what `showLive` goes back to. */
+  lastLive: LiveView;
   /** Search text of the Archived view. */
   archiveQuery: string;
   filter: WallFilter;
-  /** Search text of the tile grid (title, branch, project, latest activity); empty = no search. */
+  /** Search text of the Line and the tiles (title, branch, project, latest activity); empty = no search. */
   query: string;
   /** Set by the "Search agents" command: the Wall focuses its search box once it shows. */
   searchFocusPending: boolean;
@@ -24,6 +31,8 @@ interface WallState {
   highlighted: Record<string, true>;
   compactFor: string | null;
   setView(view: WallView): void;
+  /** Leave Archived for the live view the person last used; the Line and Tiles stay as they are. */
+  showLive(): void;
   setArchiveQuery(query: string): void;
   setFilter(filter: WallFilter): void;
   setQuery(query: string): void;
@@ -38,8 +47,12 @@ interface WallState {
 
 let highlightTimer: ReturnType<typeof setTimeout> | undefined;
 
-export const useWall = create<WallState>()((set) => ({
+/** The live view to be in: the one on screen, or from Archived the one before it. */
+const liveView = (s: Pick<WallState, 'view' | 'lastLive'>): LiveView => (s.view === 'archived' ? s.lastLive : s.view);
+
+export const useWall = create<WallState>()((set, get) => ({
   view: 'active',
+  lastLive: 'active',
   archiveQuery: '',
   filter: 'all',
   query: '',
@@ -47,7 +60,8 @@ export const useWall = create<WallState>()((set) => ({
   focusedId: null,
   highlighted: {},
   compactFor: null,
-  setView: (view) => set((s) => (s.view === view ? s : { view, focusedId: null })),
+  setView: (view) => set((s) => (s.view === view ? s : { view, lastLive: liveView(s), focusedId: null })),
+  showLive: () => get().setView(liveView(get())),
   setArchiveQuery: (archiveQuery) => set({ archiveQuery }),
   setFilter: (filter) => set({ filter }),
   setQuery: (query) => set({ query }),
@@ -55,7 +69,7 @@ export const useWall = create<WallState>()((set) => ({
   setFocused: (focusedId) => set((s) => (s.focusedId === focusedId ? s : { focusedId })),
   highlight: (ids) => {
     if (highlightTimer) clearTimeout(highlightTimer);
-    set({ highlighted: Object.fromEntries(ids.map((id) => [id, true as const])), focusedId: ids[0] ?? null, filter: 'all', query: '', view: 'active' });
+    set((s) => ({ highlighted: Object.fromEntries(ids.map((id) => [id, true as const])), focusedId: ids[0] ?? null, filter: 'all', query: '', view: liveView(s) }));
     highlightTimer = setTimeout(() => set({ highlighted: {} }), HIGHLIGHT_MS);
   },
   clearHighlight: () => set({ highlighted: {} }),
