@@ -79,7 +79,29 @@ export function autopilotStatusText(on: AutopilotBoardStatus[], groups: Autopilo
 }
 
 const BAR_BTN = 'h-[22px] px-2 border-0 rounded-[5px] bg-transparent text-[11.5px] hover:bg-selected focus-visible:bg-selected';
-const LINK = 'shrink-0 bg-transparent border-0 p-0 text-link hover:text-link-hover hover:underline cursor-pointer text-[12px] whitespace-nowrap disabled:opacity-70 disabled:no-underline disabled:cursor-default';
+const LINK = 'shrink-0 bg-transparent border-0 p-0 text-link hover:text-link-hover hover:underline cursor-pointer text-[12px] whitespace-nowrap touch:min-h-11 disabled:opacity-70 disabled:no-underline disabled:cursor-default';
+
+/** What the Autopilot line says, for the status bar and the phone's Status sheet; nothing to show while `on` is empty. */
+export function useAutopilotLine() {
+  const boards = useAutopilot((s) => s.boards);
+  const paused = useAutopilot((s) => s.paused);
+  const projects = useProjects((s) => s.list);
+  const usageCeiling = useSettings((s) => s.settings?.agents.autopilot.usageCeiling);
+  const on = enabledBoards(boards);
+  const groups = autopilotGroups(on, projects, paused);
+  const held = groups.filter((g) => g.held.length);
+  const needsYou = held.length > 0 || on.some((b) => b.longWait);
+  return {
+    on,
+    groups,
+    held,
+    paused,
+    text: autopilotStatusText(on, groups, paused, usageCeiling),
+    needsYou,
+    amber: paused || needsYou,
+    toggle: () => void useAutopilot.getState().setPaused(!paused).catch(() => undefined),
+  };
+}
 
 /**
  * Autopilot in the status bar (ADR 0039), only while a board has it on. The line names the board, the number
@@ -89,14 +111,10 @@ const LINK = 'shrink-0 bg-transparent border-0 p-0 text-link hover:text-link-hov
  * truncates (full in its tooltip) while the popover trigger's chevron and Pause stay whole.
  */
 export function AutopilotStatus() {
-  const boards = useAutopilot((s) => s.boards);
-  const paused = useAutopilot((s) => s.paused);
-  const projects = useProjects((s) => s.list);
-  const usageCeiling = useSettings((s) => s.settings?.agents.autopilot.usageCeiling);
+  const { on, groups, held, text, paused, amber, toggle } = useAutopilotLine();
   const pauseRef = useRef<HTMLButtonElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
-  const on = enabledBoards(boards);
   const close = (refocus = true) => {
     setOpen(false);
     if (refocus) triggerRef.current?.focus();
@@ -106,14 +124,10 @@ export function AutopilotStatus() {
     if (!on.length && open) setOpen(false);
   }, [on.length, open]);
   if (!on.length) return null;
-  const groups = autopilotGroups(on, projects, paused);
-  const held = groups.filter((g) => g.held.length);
-  const text = autopilotStatusText(on, groups, paused, usageCeiling);
   const one = held.length === 1 ? held[0]!.held[0]! : undefined;
   const title = one
     ? `${AUTOPILOT_HOLD_TIPS.main_failing({ ...(one.mainFailing ? { mainFailing: one.mainFailing } : {}), ...(one.mainUnknown ? { mainUnknown: one.mainUnknown } : {}) }).join(' ')} Click for every board.`
     : `Autopilot is on for ${plural(on.length, 'board')}${paused ? ' and paused' : ''}. Click for every board.`;
-  const toggle = () => void useAutopilot.getState().setPaused(!paused).catch(() => undefined);
   return (
     <div role="group" aria-label="Autopilot" className="h-[22px] flex items-center gap-1 min-w-0 shrink">
       {/* The line truncates first on a narrow bar; the tooltip (hover and keyboard focus) has it in full. */}
@@ -141,7 +155,7 @@ export function AutopilotStatus() {
               setOpen(true);
             }
           }}
-          className={`${BAR_BTN} px-1 flex items-center gap-1 min-w-0 ${paused || held.length || on.some((b) => b.longWait) ? 'text-warn' : 'text-ink-2 hover:text-ink'}`}
+          className={`${BAR_BTN} px-1 flex items-center gap-1 min-w-0 ${amber ? 'text-warn' : 'text-ink-2 hover:text-ink'}`}
           data-testid="autopilot-status"
         >
           {/* A long wait ends with its reason: more room, so that shows too. */}
@@ -158,6 +172,86 @@ export function AutopilotStatus() {
         Pause stops every Autopilot start at once. Agents already running keep going.
       </OnceTip>
     </div>
+  );
+}
+
+/** The boards with Autopilot on by project: a held project's hold (Check main again, Open fixer), then a row per board that opens it. */
+export function AutopilotBoards({ groups, paused, act }: { groups: AutopilotProjectGroup[]; paused: boolean; act: (fn: () => void) => () => void }) {
+  const checkingMain = useAutopilot((s) => s.checkingMain);
+  const usageCeiling = useSettings((s) => s.settings?.agents.autopilot.usageCeiling);
+  const triage = useSettings((s) => s.settings?.agents.autopilot.triage !== false);
+  const headingId = useId();
+  return (
+    <>
+      {groups.map((g) => {
+        const sectionId = `${headingId}-${g.key || 'none'}`;
+        const first = g.held[0];
+        const checking = g.boards.some((b) => checkingMain[b.boardId]);
+        const fixer = g.held.find((b) => b.mainFix?.agentId)?.mainFix?.agentId;
+        return (
+          <section key={g.key} aria-labelledby={sectionId} className="py-1 border-b border-line last:border-b-0">
+            <h3 id={sectionId} className="m-0 px-3 pt-1.5 pb-1 text-[11px] font-medium uppercase tracking-wide text-ink-3 truncate">
+              {g.name}
+            </h3>
+            {first && (
+              <div className="mx-2 mb-1 px-2 py-1.5 rounded-md bg-selected" data-testid="autopilot-hold">
+                <p className="m-0 text-warn whitespace-normal">{holdText(g, true)}</p>
+                <div className="flex items-center gap-3 mt-1">
+                  <button
+                    type="button"
+                    data-ap-item
+                    className={LINK}
+                    onClick={() => void useAutopilot.getState().checkMain(first.boardId)}
+                    disabled={checking}
+                    aria-busy={checking}
+                    aria-label={checking ? `Checking main of ${g.name}…` : `Check main of ${g.name} again`}
+                    title="Fetch main, run the failing check on it now, and start again if it passes"
+                  >
+                    {checking ? 'Checking main…' : 'Check main again'}
+                  </button>
+                  {fixer && (
+                    <button type="button" data-ap-item className={LINK} onClick={act(() => navigate('focus', { agentId: fixer }))} aria-label={`Open the agent fixing main of ${g.name}`}>
+                      Open fixer
+                    </button>
+                  )}
+                </div>
+                <p className="m-0 mt-1 text-[11.5px] text-ink-3 whitespace-normal">
+                  {AUTOPILOT_HOLD_TIPS.main_failing({ ...(first.mainFailing ? { mainFailing: first.mainFailing } : {}), ...(first.mainUnknown ? { mainUnknown: first.mainUnknown } : {}) }).join(' ')}
+                </p>
+              </div>
+            )}
+            <ul className="m-0 p-0 list-none">
+              {g.boards.map((b) => {
+                const line = autopilotLineFromStatus(b, { paused, triage, ...(usageCeiling !== undefined ? { usageCeiling } : {}) });
+                const long = boardLongWaitText(b, usageCeiling);
+                const name = b.title ?? 'Untitled board';
+                return (
+                  <li key={b.boardId}>
+                    <button
+                      type="button"
+                      data-ap-item
+                      onClick={act(() => navigate('artifacts', { artifactId: b.boardId, open: true }))}
+                      className="w-full flex flex-col items-start gap-0.5 px-3 py-1.5 touch:min-h-11 touch:justify-center border-0 bg-transparent text-left hover:bg-selected focus-visible:bg-selected focus-visible:outline-none"
+                      aria-label={`${name}: ${line}. ${long ? `${long}. ` : ''}${b.running} running, ${b.eligible} queued. Open the board`}
+                      data-testid="autopilot-board"
+                    >
+                      <span className="w-full flex items-center gap-2 min-w-0">
+                        <span className="flex-1 min-w-0 truncate text-ink">{name}</span>
+                        <span className="shrink-0 text-[11.5px] text-ink-3">
+                          {b.running} running · {b.eligible} queued
+                        </span>
+                      </span>
+                      <span className={`w-full truncate phone:whitespace-normal text-[11.5px] ${!paused && holds(b) ? 'text-warn' : 'text-ink-3'}`}>{line}</span>
+                      {long && <span className="w-full text-[11.5px] text-warn whitespace-normal">{long}</span>}
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          </section>
+        );
+      })}
+    </>
   );
 }
 
@@ -179,9 +273,6 @@ function AutopilotPopover({
   paused: boolean;
   onClose: (refocus?: boolean) => void;
 }) {
-  const checkingMain = useAutopilot((s) => s.checkingMain);
-  const usageCeiling = useSettings((s) => s.settings?.agents.autopilot.usageCeiling);
-  const triage = useSettings((s) => s.settings?.agents.autopilot.triage !== false);
   const ref = useRef<HTMLDivElement>(null);
   const headingId = useId();
   const [pos, setPos] = useState<CSSProperties>(() => {
@@ -249,74 +340,7 @@ function AutopilotPopover({
           {paused ? 'Resume all boards' : 'Pause all boards'}
         </button>
       </div>
-      {groups.map((g) => {
-        const sectionId = `${headingId}-${g.key || 'none'}`;
-        const first = g.held[0];
-        const checking = g.boards.some((b) => checkingMain[b.boardId]);
-        const fixer = g.held.find((b) => b.mainFix?.agentId)?.mainFix?.agentId;
-        return (
-          <section key={g.key} aria-labelledby={sectionId} className="py-1 border-b border-line last:border-b-0">
-            <h3 id={sectionId} className="m-0 px-3 pt-1.5 pb-1 text-[11px] font-medium uppercase tracking-wide text-ink-3 truncate">
-              {g.name}
-            </h3>
-            {first && (
-              <div className="mx-2 mb-1 px-2 py-1.5 rounded-md bg-selected" data-testid="autopilot-hold">
-                <p className="m-0 text-warn whitespace-normal">{holdText(g, true)}</p>
-                <div className="flex items-center gap-3 mt-1">
-                  <button
-                    type="button"
-                    data-ap-item
-                    className={LINK}
-                    onClick={() => void useAutopilot.getState().checkMain(first.boardId)}
-                    disabled={checking}
-                    aria-busy={checking}
-                    aria-label={checking ? `Checking main of ${g.name}…` : `Check main of ${g.name} again`}
-                    title="Fetch main, run the failing check on it now, and start again if it passes"
-                  >
-                    {checking ? 'Checking main…' : 'Check main again'}
-                  </button>
-                  {fixer && (
-                    <button type="button" data-ap-item className={LINK} onClick={act(() => navigate('focus', { agentId: fixer }))} aria-label={`Open the agent fixing main of ${g.name}`}>
-                      Open fixer
-                    </button>
-                  )}
-                </div>
-                <p className="m-0 mt-1 text-[11.5px] text-ink-3 whitespace-normal">
-                  {AUTOPILOT_HOLD_TIPS.main_failing({ ...(first.mainFailing ? { mainFailing: first.mainFailing } : {}), ...(first.mainUnknown ? { mainUnknown: first.mainUnknown } : {}) }).join(' ')}
-                </p>
-              </div>
-            )}
-            <ul className="m-0 p-0 list-none">
-              {g.boards.map((b) => {
-                const line = autopilotLineFromStatus(b, { paused, triage, ...(usageCeiling !== undefined ? { usageCeiling } : {}) });
-                const long = boardLongWaitText(b, usageCeiling);
-                const name = b.title ?? 'Untitled board';
-                return (
-                  <li key={b.boardId}>
-                    <button
-                      type="button"
-                      data-ap-item
-                      onClick={act(() => navigate('artifacts', { artifactId: b.boardId, open: true }))}
-                      className="w-full flex flex-col items-start gap-0.5 px-3 py-1.5 border-0 bg-transparent text-left hover:bg-selected focus-visible:bg-selected focus-visible:outline-none"
-                      aria-label={`${name}: ${line}. ${long ? `${long}. ` : ''}${b.running} running, ${b.eligible} queued. Open the board`}
-                      data-testid="autopilot-board"
-                    >
-                      <span className="w-full flex items-center gap-2 min-w-0">
-                        <span className="flex-1 min-w-0 truncate text-ink">{name}</span>
-                        <span className="shrink-0 text-[11.5px] text-ink-3">
-                          {b.running} running · {b.eligible} queued
-                        </span>
-                      </span>
-                      <span className={`w-full truncate text-[11.5px] ${!paused && holds(b) ? 'text-warn' : 'text-ink-3'}`}>{line}</span>
-                      {long && <span className="w-full text-[11.5px] text-warn whitespace-normal">{long}</span>}
-                    </button>
-                  </li>
-                );
-              })}
-            </ul>
-          </section>
-        );
-      })}
+      <AutopilotBoards groups={groups} paused={paused} act={act} />
     </div>,
     document.body,
   );

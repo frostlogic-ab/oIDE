@@ -23,6 +23,7 @@ import { Fragment, memo, useEffect, useLayoutEffect, useRef, type KeyboardEvent 
 import { Button, Icon, IconButton, SegmentedControl, Spinner, cn } from '@oide/ui';
 import { actionVerbText, ESC_TWICE_MS, type OrchestratorPresentation, type OrchestratorState, type UiOpenRequest } from '@oide/protocol';
 import { formatDay, formatResetTime } from '../../lib/format';
+import { usePhone } from '../../lib/phone';
 import { useSnoozedUntil } from '../../lib/snooze';
 import { useVoiceOutAvailable, voiceOut } from '../../lib/voice/voiceOut';
 import { conversationArtifact, useAgents } from '../../stores/agents';
@@ -80,6 +81,7 @@ export function OrchestratorPanel({ variant }: { variant: 'popover' | 'sidebar' 
   const pending = useAgents((s) => (agentId ? s.byId[agentId]?.pendingPermission : undefined));
   const bypass = useSettings((s) => s.settings?.orchestrator.bypassApprovals ?? false);
   const pausedUntil = useSnoozedUntil();
+  const phone = usePhone();
   const speaks = useVoiceOutAvailable();
   const today = dayStart(useNow());
   const busy = orchestratorBusy(status);
@@ -279,7 +281,7 @@ export function OrchestratorPanel({ variant }: { variant: 'popover' | 'sidebar' 
             }}
           />
         )}
-        {pausedUntil && speaks && <p className="text-[11.5px] text-ink-3 text-balance">Voice paused until {formatResetTime(pausedUntil)}. Resume from the bell in the status bar.</p>}
+        {pausedUntil && speaks && <p className="text-[11.5px] text-ink-3 text-balance">Voice paused until {formatResetTime(pausedUntil)}. {phone ? 'Resume in More › Status.' : 'Resume from the bell in the status bar.'}</p>}
         <div className="flex items-center gap-2">
           <SegmentedControl
             label="Next request"

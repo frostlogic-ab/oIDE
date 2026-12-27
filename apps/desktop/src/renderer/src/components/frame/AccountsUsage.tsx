@@ -18,7 +18,7 @@ function Bar({ pct, warn, width = 'w-10' }: { pct: number; warn: boolean; width?
   );
 }
 
-function ago(ts: number, now: number): string {
+export function ago(ts: number, now: number): string {
   const m = Math.max(0, Math.round((now - ts) / 60_000));
   if (m < 1) return 'just now';
   if (m < 60) return `${m} min ago`;
@@ -168,7 +168,7 @@ export function AccountsUsage({ accounts, now = Date.now() }: { accounts: Accoun
         )}
       </button>
       {open && (
-        <div role="dialog" aria-label="Plan usage per account" className="absolute bottom-[28px] right-0 z-50 w-[320px] p-2 rounded-[10px] border border-line-3 bg-panel shadow-lg text-[12px] text-ink-2 whitespace-normal">
+        <div role="dialog" aria-label="Plan usage per account" className="absolute bottom-[28px] right-0 z-50 w-[320px] max-w-[calc(100vw-16px)] p-2 rounded-[10px] border border-line-3 bg-panel shadow-lg text-[12px] text-ink-2 whitespace-normal">
           <ul className="list-none m-0 p-0 flex flex-col gap-1">
             {accounts.map((a) => {
               const live = orderedWindows(a.windows, now);

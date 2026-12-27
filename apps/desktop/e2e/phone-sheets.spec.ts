@@ -1,6 +1,6 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { primaryNav } from './autopilot-setup';
-import { expectInReach, phoneShot } from './phone';
+import { expectInReach, goToScreen, phoneShot } from './phone';
 import { launchWebApp, type LaunchedWebApp } from './web-app';
 
 /**
@@ -23,7 +23,7 @@ async function launch(phone: boolean): Promise<LaunchedWebApp> {
 }
 
 async function goToMarketplace(page: Page): Promise<void> {
-  await primaryNav(page).getByRole('button', { name: 'Extension marketplace', exact: true }).click();
+  await goToScreen(page, 'Marketplace');
   await expect(opener(page)).toBeVisible();
 }
 

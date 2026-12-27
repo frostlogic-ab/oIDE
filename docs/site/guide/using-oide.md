@@ -1,6 +1,8 @@
 # Using oIDE
 
-oIDE is one window with a left rail of screens, a 44px header and a status bar. The core loop:
+oIDE is one window with a left rail of screens, a 44px header and a status bar. On a phone ([web mode](run-on-a-server.md)) the
+rail is a bar at the bottom: **More** has the other screens, and **More > Status** has what the status bar shows, with the buttons to
+pause Autopilot, landing and notifications. A dot on More says that something there needs you. The core loop:
 
 1. **Spawn** an agent (or several attempts) with a goal.
 2. Agents work in their own git worktrees. The **Wall** shows every agent and surfaces what needs

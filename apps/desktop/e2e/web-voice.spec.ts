@@ -3,6 +3,7 @@ import { join, resolve } from 'node:path';
 import { expect, test, type BrowserContext, type Page } from '@playwright/test';
 import { realtimeFallbackMessage, VOICE_PRESS_LINES, VOICE_PRESS_LINES_WEB } from '@oide/protocol';
 import { invoker, makeLineRepo, primaryNav } from './autopilot-setup';
+import { goToScreen } from './phone';
 import { launchWebApp, PHONE, type LaunchedWebApp } from './web-app';
 
 /**
@@ -266,13 +267,12 @@ test.describe('on a phone (390 × 844, touch)', () => {
   test('the microphone button is in view on every screen, big enough for a finger', async () => {
     const page = await openPhone();
     await shot(page, 'phone-ready');
-    const rail = primaryNav(page);
     for (const width of [390, 360]) {
       await page.setViewportSize({ width, height: 844 });
-      for (const name of ['Agents', 'Focus', 'Files', 'Source control', 'Settings', 'Autopilot', 'Artifacts', 'Extension marketplace']) {
+      for (const name of ['Agents', 'Focus', 'Files', 'Source control', 'Settings', 'Autopilot', 'Artifacts', 'Marketplace']) {
         if (name === 'Focus') await page.getByRole('button', { name: /^Phone helper: / }).tap();
-        else await rail.getByRole('button', { name, exact: true }).tap();
-        await expect(page.locator(`[data-screen="${{ Agents: 'wall', 'Extension marketplace': 'marketplace' }[name] ?? name.toLowerCase().replace(' ', '-')}"]`)).toBeVisible();
+        else await goToScreen(page, name);
+        await expect(page.locator(`[data-screen="${name === 'Agents' ? 'wall' : name.toLowerCase().replace(' ', '-')}"]`)).toBeVisible();
         const at = `${name} at ${width}`;
         const box = (await mic(page).boundingBox())!;
         expect(box.width, at).toBeGreaterThanOrEqual(44);
