@@ -5,7 +5,7 @@
  * something is missing), and from Columns and properties.
  *
  * It reads existing IPC only and adds no switch: every action opens the place a person already changes it
- * (Settings, Columns and properties, the card), with two exceptions. Accept for the project's checks asks
+ * (Settings, Columns and properties, the card, a CLI's own sign-in in a terminal), with two exceptions. Accept for the project's checks asks
  * main (main confirms in a native dialog). Accounts' Choose… opens the account pool picker inline (which
  * CLIs and Claude Code accounts Autopilot starts on, Spawn's default, round robin or least usage), the same
  * component as Settings › Agents › Autopilot, saving to the same local settings, so the choice is made where
@@ -18,7 +18,7 @@
  */
 import { useCallback, useEffect, useId, useMemo, useState, type ReactNode } from 'react';
 import { create } from 'zustand';
-import { landingModeOf, type ArtifactMeta, type KanbanBoard } from '@oide/protocol';
+import { landingModeOf, type AgentProvider, type ArtifactMeta, type KanbanBoard } from '@oide/protocol';
 import { AutopilotPoolPicker } from '../../../components/AutopilotPoolPicker';
 import { Icon, IconButton, cn } from '@oide/ui';
 import { ResizableAside } from '../../../components/ResizableAside';
@@ -28,10 +28,11 @@ import { PANELS } from '../../../lib/panels';
 import { useReadyWorktrees } from '../../../lib/readyWorktrees';
 import { trackReadinessAction } from '../../../lib/telemetry';
 import { useProjects } from '../../../stores/projects';
-import { useRouter, type SettingsAnchor } from '../../../stores/router';
+import { navigate, useRouter, type SettingsAnchor } from '../../../stores/router';
 import { useSettings } from '../../../stores/settings';
+import { useTerminals } from '../../../stores/terminals';
 import { toast } from '../../../stores/ui';
-import { readinessStations, readyCount, type AutoMergeGuard, type ChecksInfo, type HumanPathsInfo, type MainCiInfo, type PrAvailable, type ReadinessAction, type Station, type StationState } from './readiness';
+import { readinessStations, readyCount, type AutoMergeGuard, type ChecksInfo, type HumanPathsInfo, type MainCiInfo, type PrAvailable, type ReadinessAction, type Station, type StationAction, type StationState } from './readiness';
 
 /** Which board's readiness panel is open. Kept outside the board view so a trip to Settings and Back finds it open. */
 export const useReadinessPanel = create<{ boardId: string | null; open(boardId: string): void; close(): void }>()((set) => ({
@@ -60,7 +61,7 @@ export function useReadiness(meta: Pick<ArtifactMeta, 'projectId'>, board: Kanba
   const landingOn = !!projectId && !!settings && landingModeOf(settings, projectId) === 'pull_request';
   const mergeOn = !!projectId && settings?.agents.landing.autoMerge[projectId]?.on === true;
   const globalPaths = settings?.permissions.humanPaths;
-  const { usage, codex, antigravity, now } = usePoolInfo();
+  const pool = usePoolInfo();
   const readyWorktrees = useReadyWorktrees(trusted ? projectId : undefined);
 
   const [tick, setTick] = useState(0);
@@ -109,8 +110,8 @@ export function useReadiness(meta: Pick<ArtifactMeta, 'projectId'>, board: Kanba
   }, [projectId, trusted, tick]);
 
   const stations = useMemo(
-    () => (board ? readinessStations({ board, project, settings, projectId, checks, humanPaths, pr, guard, mainCi, pool: { usage, codex, antigravity, now }, readyWorktrees }) : []),
-    [board, project, settings, projectId, checks, humanPaths, pr, guard, mainCi, usage, codex, antigravity, now, readyWorktrees],
+    () => (board ? readinessStations({ board, project, settings, projectId, checks, humanPaths, pr, guard, mainCi, pool, readyWorktrees }) : []),
+    [board, project, settings, projectId, checks, humanPaths, pr, guard, mainCi, pool, readyWorktrees],
   );
   return { stations, refresh };
 }
@@ -150,13 +151,14 @@ export function readinessLabel(stations: readonly Station[]): string | undefined
   return `Ready: ${ready} of ${total}`;
 }
 
-const STATE_LABEL: Record<StationState, string> = { ready: 'Ready', off: 'Off', missing: 'Missing', waiting: 'Waiting', loading: 'Reading' };
+const STATE_LABEL: Record<StationState, string> = { ready: 'Ready', off: 'Off', missing: 'Missing', waiting: 'Waiting', loading: 'Reading', unknown: 'Not known yet' };
 const STATE_STYLE: Record<StationState, { icon: 'check' | 'warning' | 'minimize' | 'more'; className: string }> = {
   ready: { icon: 'check', className: 'text-ok' },
   off: { icon: 'minimize', className: 'text-ink-3' },
   missing: { icon: 'warning', className: 'text-warn' },
   waiting: { icon: 'more', className: 'text-ink-3' },
   loading: { icon: 'more', className: 'text-ink-4' },
+  unknown: { icon: 'more', className: 'text-ink-3' },
 };
 
 const SETTINGS_FOR: Partial<Record<ReadinessAction['kind'], { section: string; anchor: SettingsAnchor; withProject?: boolean }>> = {
@@ -170,18 +172,23 @@ const SETTINGS_FOR: Partial<Record<ReadinessAction['kind'], { section: string; a
   'human-paths': { section: 'perms', anchor: 'human-paths', withProject: true },
 };
 
-/**
- * Opens Settings on a block. The board's route is first marked to reopen its viewer, so Back (Alt+Left)
- * returns to this board with the panel still open (the panel's open state lives in `useReadinessPanel`).
- */
-export function openSettingsFor(boardId: string, projectId: string | undefined, kind: ReadinessAction['kind']): boolean {
-  const target = SETTINGS_FOR[kind];
-  if (!target) return false;
+/** Each agent CLI's own Settings section (how to install it, its path, its sign-in). */
+const CLI_SECTION: Record<AgentProvider, string> = { claude: 'cli', codex: 'codex', antigravity: 'antigravity' };
+
+/** Marks the board's route to reopen its viewer, so Back (Alt+Left) from Settings returns to this board with the panel open. */
+function returnToBoard(boardId: string): void {
   const router = useRouter.getState();
   // The route already says so when the board was opened as a step (router.ts); not when it came with `replace`.
   const r = router.route;
   if (r.screen === 'artifacts' && !(r.params.open && r.params.artifactId === boardId)) router.replace('artifacts', { artifactId: boardId, open: true });
-  router.navigate('settings', { section: target.section, anchor: target.anchor, ...(target.withProject && projectId ? { projectId } : {}) });
+}
+
+/** Opens Settings on a block; Back returns to this board with the panel still open (its open state lives in `useReadinessPanel`). */
+export function openSettingsFor(boardId: string, projectId: string | undefined, kind: ReadinessAction['kind']): boolean {
+  const target = SETTINGS_FOR[kind];
+  if (!target) return false;
+  returnToBoard(boardId);
+  navigate('settings', { section: target.section, anchor: target.anchor, ...(target.withProject && projectId ? { projectId } : {}) });
   return true;
 }
 
@@ -212,6 +219,12 @@ export function ReadinessPanel({
     if (a.kind === 'roles') return onOpenRoles();
     if (a.kind === 'card') return onOpenCard(a.cardId);
     if (a.kind === 'accounts') return setPoolOpen((o) => !o);
+    // The CLI's own sign-in, in the sign-in dialog's terminal (hard rule 2).
+    if (a.kind === 'sign-in') return void useTerminals.getState().openSignIn(a.account, a.label, a.provider === 'claude' ? undefined : a.provider);
+    if (a.kind === 'cli') {
+      returnToBoard(meta.id);
+      return navigate('settings', { section: CLI_SECTION[a.provider] });
+    }
     if (a.kind === 'accept-checks') {
       if (!meta.projectId) return;
       setBusy(true);
@@ -248,6 +261,7 @@ export function ReadinessPanel({
         <ol className="list-none m-0 p-0 flex flex-col" aria-label="Stations">
           {stations.map((s, i) => {
             const st = STATE_STYLE[s.state];
+            const actions = [s.action, s.also].filter((a): a is StationAction => !!a);
             return (
               <li key={s.id} className="flex gap-2.5 py-2.5 border-b border-line-6 last:border-b-0" data-station={s.id} data-state={s.state}>
                 <span className={cn('mt-[2px] shrink-0', st.className)} aria-hidden>
@@ -264,18 +278,23 @@ export function ReadinessPanel({
                   <span className="text-[12px] text-ink-2 leading-[1.45] break-words">{withCode(s.text)}</span>
                   {s.detail && <span className="text-[12px] text-ink-3 leading-[1.45]">{s.detail}</span>}
                   {s.hint && <span className="text-[12px] text-ink-3 leading-[1.45]">{s.hint}</span>}
-                  {s.action && (
-                    <button
-                      type="button"
-                      disabled={busy && s.action.do.kind === 'accept-checks'}
-                      onClick={() => void run(s, s.action!.do)}
-                      {...(s.action.do.kind === 'accounts' ? { 'aria-expanded': poolOpen, 'aria-controls': `${headingId}-pool` } : {})}
-                      className="self-start mt-0.5 bg-transparent border-0 p-0 text-link hover:text-link-hover hover:underline cursor-pointer text-[12px] disabled:opacity-50"
-                    >
-                      {s.action.do.kind === 'accounts' && poolOpen ? 'Done' : s.action.label}
-                    </button>
+                  {actions.length > 0 && (
+                    <span className="flex flex-wrap items-center gap-x-3 gap-y-1 mt-0.5">
+                      {actions.map((a) => (
+                        <button
+                          key={a.do.kind}
+                          type="button"
+                          disabled={busy && a.do.kind === 'accept-checks'}
+                          onClick={() => void run(s, a.do)}
+                          {...(a.do.kind === 'accounts' ? { 'aria-expanded': poolOpen, 'aria-controls': `${headingId}-pool` } : {})}
+                          className="bg-transparent border-0 p-0 text-link hover:text-link-hover hover:underline cursor-pointer text-[12px] text-left disabled:opacity-50"
+                        >
+                          {a.do.kind === 'accounts' && poolOpen ? 'Done' : a.label}
+                        </button>
+                      ))}
+                    </span>
                   )}
-                  {s.action?.do.kind === 'accounts' && poolOpen && settings && (
+                  {actions.some((a) => a.do.kind === 'accounts') && poolOpen && settings && (
                     <div id={`${headingId}-pool`} className="mt-1.5 p-3 rounded-lg border border-line bg-card flex flex-col gap-3">
                       <AutopilotPoolPicker settings={settings} info={poolInfo} />
                       <button

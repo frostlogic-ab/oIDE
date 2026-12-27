@@ -2,7 +2,7 @@
 import { useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { AgentSummary, applyBoardOps, type AutopilotBoardStatus, ArtifactMeta, cardContentHash, cardImagePath, defaultBoard, parseBoard, serializeBoard, Settings, TIP_IDS, type BoardOp, type CommandOutput, type KanbanBoard, type OideBridge, type TipId } from '@oide/protocol';
+import { AgentSummary, applyBoardOps, type AutopilotBoardStatus, ArtifactMeta, cardContentHash, cardImagePath, CliInfo, defaultBoard, parseBoard, serializeBoard, Settings, TIP_IDS, type BoardOp, type CommandOutput, type KanbanBoard, type OideBridge, type TipId } from '@oide/protocol';
 import { installFallbackBridge } from '../../../lib/bridge';
 import { settings as fxSettings } from '../../../lib/mock/fixtures';
 import { useSettings } from '../../../stores/settings';
@@ -12,9 +12,11 @@ import { useUi } from '../../../stores/ui';
 import { useAutopilot } from '../../../stores/autopilot';
 import { useAccounts } from '../../../stores/accounts';
 import { useAgy } from '../../../stores/agy';
+import { useCli } from '../../../stores/cli';
 import { useCodex } from '../../../stores/codex';
 import { useProjects } from '../../../stores/projects';
 import { useRouter } from '../../../stores/router';
+import { SIGN_IN_GROUP, useTerminals } from '../../../stores/terminals';
 import { BoardViewer } from './BoardViewer';
 import { BoardView } from './BoardView';
 import { useArtifactFeedback } from '../feedbackStore';
@@ -210,10 +212,11 @@ beforeEach(() => {
   closedNext = undefined;
   stopCalls.length = 0;
   settingsPatches.length = 0;
-  // Main answered: no Codex, no Antigravity, no usage yet (the Accounts station reads one sign-in).
+  // Main answered: Claude Code signed in, no Codex, no Antigravity (the Accounts station reads one sign-in).
+  useCli.setState({ info: CliInfo.parse({ found: true, inTestedRange: true, signedIn: 'yes' }), detected: true, checking: false });
   useCodex.setState({ info: null, detected: true });
   useAgy.setState({ info: null, detected: true });
-  useAccounts.setState({ usage: [] });
+  useAccounts.setState({ usage: [{ accountId: 'default', label: 'Default', signedIn: 'yes', windows: [], tokensToday: 0 }] });
   planCalls.length = 0;
   triageCalls.length = 0;
   triageRefusal = null;
@@ -1476,7 +1479,7 @@ describe('Autopilot readiness (autopilot.md › Setup)', () => {
   it('Accounts: Choose… opens the pool picker inline; two accounts and Least usage save the pool, and the last member stays', async () => {
     const s = Settings.parse({ ...fxSettings, accounts: { defaultLabel: 'Default', list: [{ id: 'acc-work01', label: 'Work' }, { id: 'acc-home01', label: 'Personal' }], spawnDefault: 'acc-work01' } });
     useSettings.setState({ settings: s });
-    useAccounts.setState({ usage: [{ accountId: 'acc-home01', label: 'Personal', signedIn: 'yes', windows: [{ window: 'five_hour', status: 'allowed', utilization: 0.3, seenAt: now }], tokensToday: 0 }] });
+    useAccounts.setState({ usage: [{ accountId: 'acc-work01', label: 'Work', signedIn: 'yes', windows: [], tokensToday: 0 }, { accountId: 'acc-home01', label: 'Personal', signedIn: 'yes', windows: [{ window: 'five_hour', status: 'allowed', utilization: 0.3, seenAt: now }], tokensToday: 0 }] });
     trusted();
     act(() => useReadinessPanel.getState().open('art-b'));
     render(<Harness />);
@@ -1517,6 +1520,32 @@ describe('Autopilot readiness (autopilot.md › Setup)', () => {
     // Edit in Settings opens Settings › Agents › Autopilot.
     fireEvent.click(within(station('accounts')).getByRole('button', { name: 'Edit in Settings' }));
     expect(useRouter.getState().route).toEqual({ screen: 'settings', params: { section: 'agents', anchor: 'autopilot' } });
+  });
+
+  it('Accounts: signed out offers Sign in (the sign-in terminal); no CLI leads to its settings; the count follows', async () => {
+    useSettings.setState({ settings: Settings.parse(fxSettings) });
+    trusted();
+    act(() => useReadinessPanel.getState().open('art-b'));
+    render(<Harness />);
+    await waitFor(() => expect(station('accounts').getAttribute('data-state')).toBe('ready'));
+    const count = () => Number(/^Ready: (\d+) of 11$/.exec(screen.getByTestId('readiness-link').textContent ?? '')?.[1]);
+    const before = count();
+
+    act(() => useAccounts.setState({ usage: [{ accountId: 'default', label: 'Default', signedIn: 'no', windows: [], tokensToday: 0 }] }));
+    expect(station('accounts').getAttribute('data-state')).toBe('missing');
+    expect(count()).toBe(before - 1);
+    fireEvent.click(within(station('accounts')).getByRole('button', { name: 'Sign in' }));
+    const { groups, sessions } = useTerminals.getState();
+    expect(sessions[groups[SIGN_IN_GROUP]!.active!]).toMatchObject({ kind: 'signin', account: 'default', title: 'Default' });
+    act(() => useTerminals.getState().closeWhere((t) => t.group === SIGN_IN_GROUP));
+
+    act(() => useCli.setState({ info: CliInfo.parse({ found: false }) }));
+    expect(station('accounts').textContent).toContain('The Claude Code CLI is not found');
+    fireEvent.click(within(station('accounts')).getByRole('button', { name: 'Install…' }));
+    expect(useRouter.getState().route).toEqual({ screen: 'settings', params: { section: 'cli' } });
+    // Back returns to the board, the panel still open.
+    expect(useRouter.getState().back.at(-1)).toMatchObject({ screen: 'artifacts', params: { artifactId: 'art-b', open: true } });
+    expect(useReadinessPanel.getState().boardId).toBe('art-b');
   });
 
   it('Accounts: a pool whose accounts were removed reads Missing and says why', async () => {

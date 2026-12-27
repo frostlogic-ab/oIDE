@@ -14,6 +14,7 @@ export {
   type ReadinessAction,
   type ReadinessInput,
   type Station,
+  type StationAction,
   type StationId,
   type StationState,
 } from '@oide/protocol';
