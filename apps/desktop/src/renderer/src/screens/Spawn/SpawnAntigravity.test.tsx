@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { AgentSummary, type AgentSpec, type CliInfo, type OideBridge } from '@oide/protocol';
 import { installFallbackBridge } from '../../lib/bridge';
 import { keymap } from '../../lib/keymap';
@@ -11,6 +11,7 @@ import { useProjects } from '../../stores/projects';
 import { useRouter } from '../../stores/router';
 import { useScope } from '../../stores/scope';
 import { useSettings } from '../../stores/settings';
+import { useSpawnDock } from '../../stores/spawnDock';
 import { useWall } from '../Wall/wallState';
 import SpawnScreen from './index';
 import { buildSpec, defaultModeFor, initialForm, startModeFor } from './spawnModel';
@@ -161,5 +162,27 @@ describe('spawnModel for Antigravity', () => {
   it('ignores a removed Claude Code account for an Antigravity agent', () => {
     const r = buildSpec({ ...base(), account: 'acc-gone01' }, { allowBypass: false, accounts: { defaultLabel: 'Default', list: [] } });
     expect(r.ok && r.spec.accountId).toBe(undefined);
+  });
+});
+
+describe('Spawn › Antigravity on a phone', () => {
+  it('minimizing and opening again keeps the CLI, its model, the mode and the text', () => {
+    vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener: () => {}, removeEventListener: () => {} }));
+    onTestFinished(() => {
+      vi.unstubAllGlobals();
+      useSpawnDock.setState({ docked: null });
+    });
+    render(<SpawnScreen />);
+    fireEvent.click(screen.getByRole('radio', { name: 'Antigravity' }));
+    fireEvent.change(screen.getByLabelText('Antigravity model'), { target: { value: 'gemini-4-hydrogen-high' } });
+    fireEvent.click(screen.getByRole('radio', { name: /^Plan/ }));
+    fireEvent.change(screen.getByLabelText('Goal'), { target: { value: 'Fix the login test.' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Minimize' }));
+    expect(screen.queryByRole('dialog', { name: 'Spawn an agent' })).toBeNull();
+    act(() => useSpawnDock.getState().docked!.restore());
+    expect(screen.getByRole('radio', { name: 'Antigravity' }).getAttribute('aria-checked')).toBe('true');
+    expect((screen.getByLabelText('Antigravity model') as HTMLSelectElement).value).toBe('gemini-4-hydrogen-high');
+    expect(screen.getByRole('radio', { name: /^Plan/ }).getAttribute('aria-checked')).toBe('true');
+    expect((screen.getByLabelText('Goal') as HTMLTextAreaElement).value).toBe('Fix the login test.');
   });
 });
