@@ -35,6 +35,7 @@ import {
   type UserMessage,
 } from '@oide/protocol';
 import { IpcError } from '../ipc/router.js';
+import type { BrowserTab } from '../context.js';
 import type { VoiceOutService } from '../voice/voice-out.js';
 import { heardWhileCounting, type ConfirmationService } from './orchestrator-approvals.js';
 import { OrchestratorContext, type RenewalFacts, type RenewalHold, type RenewalLimits } from './orchestrator-context.js';
@@ -51,7 +52,8 @@ import type { OrchestratorLiveState, ToldChanges } from './orchestrator-live-sta
  *   same session with `--resume`) or starts one; two starts at once start one.
  * - `send(text, source)` hands the person's words to it as their message. While a turn runs, the words wait here and
  *   go out together as the next turn (not mid-turn, where the CLI could fold them into the running one); a bare
- *   "stop" or "cancel" ends the running turn instead. The status lists them (`waiting`) so its panel shows them.
+ *   "stop" or "cancel" ends the running turn instead. The status lists them (`waiting`) so its panel shows them. Words
+ *   a stop drops go back to the text box of the window they came from (`giveBack`).
  * - A dispatcher, not a worker (wiki orchestrator.md › A dispatcher, not a worker): a turn that ended while only its
  *   background subagents run counts as idle (the agent's status stays `running` until they report), so the person's
  *   words go out at once. A turn still running `ORCHESTRATOR_TURN_NUDGE_MS` after it began, with words waiting, gets one
@@ -131,9 +133,11 @@ export interface OrchestratorDeps {
   cliFound?(provider: AgentProvider): boolean;
   /** Push `orchestrator.event` to the window. */
   emit(e: OrchestratorEvent): void;
+  /** The window or browser tab words go back to when a stop drops them (`windowFor`); null while none is open. */
+  windowFor?(from: AskedIn): Pick<BrowserTab, 'emit'> | null;
   /** Whether a cloud realtime key is stored, per provider (the cloud realtime card stores them). */
   realtimeKeys?(): Record<OrchestratorRealtimeProvider, boolean>;
-  track?(name: 'orchestrator_started' | 'orchestrator_turned_on' | 'orchestrator_turn' | 'orchestrator_notice_turn' | 'orchestrator_session_renewed' | 'orchestrator_agent_changed', props: Record<string, unknown>): void;
+  track?(name: 'orchestrator_started' | 'orchestrator_turned_on' | 'orchestrator_words_returned' | 'orchestrator_turn' | 'orchestrator_notice_turn' | 'orchestrator_session_renewed' | 'orchestrator_agent_changed', props: Record<string, unknown>): void;
   log?(message: string, detail?: unknown): void;
   /**
    * Voice approvals: a cancel word in the person's words cancels a running countdown here, with no model turn, and a
@@ -166,11 +170,19 @@ export interface OrchestratorDeps {
 /** A waiting request as its panel shows it (`OrchestratorStatus.waiting`): a longer one ends in "…" there only. */
 const shownText = (text: string) => (text.length > ORCHESTRATOR_SEND_MAX ? `${text.slice(0, ORCHESTRATOR_SEND_MAX - 1)}…` : text);
 
-interface Pending {
+/** Where the person asked something. */
+export interface AskedIn {
+  /** Web mode: the browser tab, which drive mode moves for it. */
+  tab?: string | undefined;
+  /** Desktop: the window it was typed in (`InvokeMeta.senderId`). */
+  sender?: number | undefined;
+}
+
+interface Pending extends AskedIn {
   text: string;
   source: OrchestratorSource;
-  /** Web mode: the browser tab it was asked in, which drive mode moves for it. */
-  tab?: string | undefined;
+  /** It is the first message of its agent, which a stop does not drop: the next start sends it. */
+  first?: boolean;
 }
 
 export class OrchestratorService {
@@ -237,6 +249,8 @@ export class OrchestratorService {
   private failedWith: string | undefined;
   /** The person's words its CLI was sent but has not shown yet: a launch that failed holds them, and a new agent gets them. */
   private undelivered: Pending[] = [];
+  /** Words a stop dropped while no window was open to take them back. */
+  private returning: Pending[] = [];
 
   /** Native dialogs of its commands that wait for the person now. */
   private dialogs = 0;
@@ -301,11 +315,17 @@ export class OrchestratorService {
     return this.status();
   }
 
-  /** Stop its CLI (the session stays resumable; the next start resumes it). Words still waiting are dropped. */
+  /** Stop its CLI (the session stays resumable; the next start resumes it). Words still waiting go back to the text box. */
   async stop(): Promise<OrchestratorStatus> {
+    const a = this.current();
+    // Being started again after an error (`reviving`), it still reads `error`: stopped too.
+    const stopping = a !== undefined && (this.reviving || !ENDED.has(a.status));
+    // Stopping it also drops what the supervisor still holds for it; one that already ended keeps that for its next start.
+    const dropped = [...(stopping ? this.undelivered.filter((p) => !p.first) : []), ...this.pending];
     this.on = false;
     this.pending = [];
     this.undelivered = [];
+    this.giveBack(dropped);
     this.turn = undefined;
     this.noticeTurn = undefined;
     this.turnOver = false;
@@ -313,10 +333,8 @@ export class OrchestratorService {
     this.clearNudge();
     if (this.agentId) this.dropNudge(this.agentId);
     this.d.confirmations?.cancelAll();
-    const a = this.current();
     try {
-      // Being started again after an error (`reviving`), it still reads `error`: stopped too.
-      if (a && (this.reviving || !ENDED.has(a.status))) await this.d.supervisor.stop(a.id);
+      if (stopping) await this.d.supervisor.stop(a.id);
     } finally {
       this.d.clearResults?.();
     }
@@ -327,9 +345,10 @@ export class OrchestratorService {
   /**
    * One request from the person (a final voice transcript or the chat box), as their message. Starts it when it is
    * off. While a turn runs, the words wait for the next turn; a bare "stop" or "cancel" ends the turn instead.
-   * A typed one also turns the switch in Settings on. `tab`: the browser tab it came from (web mode).
+   * A typed one also turns the switch in Settings on. `tab`: the browser tab it came from (web mode); `sender`: the
+   * window it was typed in (desktop).
    */
-  async send(text: string, source: OrchestratorSource, tab?: string): Promise<void> {
+  async send(text: string, source: OrchestratorSource, tab?: string, sender?: number): Promise<void> {
     // Never cut: a long dictation can be longer than `ORCHESTRATOR_SEND_MAX`, what one `orchestrator.send` carries.
     const words = text.trim();
     if (!words) return;
@@ -351,12 +370,19 @@ export class OrchestratorService {
     // can come in after the person turned it off.
     const turnOn = source === 'text' && !this.d.settings().orchestrator.enabled;
     this.d.drive?.newRequest();
-    this.pending.push({ text: words, source, tab });
+    const request: Pending = { text: words, source, tab, sender };
+    this.pending.push(request);
     if (this.turn && a && this.working(a)) this.turn.waited = true;
     // Heard: a short earcon before the model answers.
     if (source === 'voice') this.d.voice?.ack();
     if (!a || !this.on || ENDED.has(a.status)) {
-      await this.start();
+      try {
+        await this.start();
+      } catch (err) {
+        // The text box keeps what it could not send: held here too, the words would come twice.
+        if (source === 'text') this.pending = this.pending.filter((p) => p !== request);
+        throw err;
+      }
       if (turnOn) this.turnOn();
       return;
     }
@@ -368,7 +394,7 @@ export class OrchestratorService {
 
   /**
    * Esc twice (or its Stop button): stop speaking at once and end the running turn (pause, then resume: back to
-   * idle); the words that waited are dropped. Never starts an orchestrator that is off.
+   * idle); the words that waited go back to the text box (`giveBack`). Never starts an orchestrator that is off.
    */
   async interruptTurn(by: 'esc' | 'button'): Promise<void> {
     this.d.voice?.stop(by);
@@ -632,11 +658,40 @@ export class OrchestratorService {
     this.d.ready?.();
   }
 
-  /** "stop" or Esc while its session is renewed: no turn to end, but the words that wait go no further. */
+  /**
+   * "stop" or Esc with no turn to end (its session is renewed, a new agent takes over, its CLI starts again): the words
+   * that wait go no further, and back to the text box.
+   */
   private dropHeldWords(): void {
-    if (!this.context.renewing || !this.pending.length) return;
+    if (!this.pending.length) return;
+    const dropped = this.pending;
     this.pending = [];
+    this.giveBack(dropped);
     this.publish();
+  }
+
+  /** Words a stop dropped before the orchestrator read them go back to the window each came from. Nothing sends them again. */
+  private giveBack(words: Pending[]): void {
+    if (!words.length) return;
+    this.d.track?.('orchestrator_words_returned', { count: countBucket(words.length) });
+    this.returning.push(...words);
+    this.returnWords();
+  }
+
+  /** Hand over what a stop gave back; with no window open they wait for the next one that asks for the status. */
+  returnWords(): void {
+    const words = this.returning;
+    this.returning = [];
+    // By the window they reach, so that words from a closed one, or spoken ones, keep their place among the others.
+    const byWindow = new Map<Pick<BrowserTab, 'emit'>, Pending[]>();
+    for (const p of words) {
+      const window = this.d.windowFor?.({ tab: p.tab, sender: p.sender });
+      if (window) byWindow.set(window, [...(byWindow.get(window) ?? []), p]);
+      else this.returning.push(p);
+    }
+    for (const [window, own] of byWindow) {
+      if (!window.emit('orchestrator.event', { kind: 'returned', texts: own.map((p) => p.text) })) this.returning.push(...own);
+    }
   }
 
   /** The orchestrator agent: the one it started or resumed, else the newest left from an earlier run. */
@@ -814,9 +869,12 @@ export class OrchestratorService {
     this.newTopic = false;
     this.topicUsed = undefined;
     this.activeAt = undefined;
-    // Turned off meanwhile: the words are dropped, and the new one stays down too.
-    if (this.on) this.pending.unshift(...undelivered);
-    else await this.end(id);
+    // Turned off meanwhile: the words go back to the text box, and the new one stays down too.
+    if (this.on) this.pending.unshift(...undelivered.map((p) => ({ ...p, first: false })));
+    else {
+      this.giveBack(undelivered);
+      await this.end(id);
+    }
     void this.end(from.id);
   }
 
@@ -836,7 +894,7 @@ export class OrchestratorService {
     const o = settings.orchestrator;
     // Its first message is what the person said (if anything waits), so the first turn answers them.
     const first = opts.replaces ? [] : this.takePending();
-    this.undelivered = first;
+    this.undelivered = first.map((p) => ({ ...p, first: true }));
     const goal = first.length ? first.map((p) => p.text).join('\n\n') : ORCHESTRATOR_HELLO;
     const provider = o.provider;
     // A new conversation starts from the state now: only later changes are told.
@@ -1001,9 +1059,12 @@ export class OrchestratorService {
     }
   }
 
-  /** "stop" / "cancel": end the running turn and go back to idle; nothing that waited goes out. */
+  /** "stop" / "cancel": end the running turn and go back to idle; what waited goes back to the text box, not out. */
   private async interrupt(agentId: string): Promise<void> {
+    // Not `undelivered`: the supervisor has those, and they still go out.
+    const dropped = this.pending;
     this.pending = [];
+    this.giveBack(dropped);
     this.undelivered = [];
     this.turn = undefined;
     this.noticeTurn = undefined;
