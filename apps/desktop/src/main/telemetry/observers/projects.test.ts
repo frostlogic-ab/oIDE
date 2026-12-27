@@ -40,6 +40,7 @@ describe('projects', () => {
   it('project_add_failed gives the method and a known reason only', () => {
     const { o, events } = make();
     o.commandFailed('projects.open', { code: 'not_a_repo', reason: 'not_a_repo' });
+    o.commandFailed('projects.open', { code: 'git_missing', reason: 'git_missing' });
     o.commandFailed('projects.clone', { code: 'clone_failed', reason: 'auth' });
     o.commandFailed('projects.clone', { code: 'invalid_input', issues: [{ path: 'url', code: 'custom' }] });
     o.commandFailed('projects.create', { code: 'unavailable', reason: 'no_identity' });
@@ -47,6 +48,7 @@ describe('projects', () => {
     o.commandFailed('projects.create', { code: 'internal', reason: 'C:\\ACME\\x' });
     expect(events).toEqual([
       { name: 'project_add_failed', props: { method: 'open', reason: 'not_a_repo' } },
+      { name: 'project_add_failed', props: { method: 'open', reason: 'git_missing' } },
       { name: 'project_add_failed', props: { method: 'clone', reason: 'auth' } },
       { name: 'project_add_failed', props: { method: 'clone', reason: 'other' } },
       { name: 'project_add_failed', props: { method: 'create', reason: 'no_identity' } },

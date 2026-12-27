@@ -1,7 +1,9 @@
-import { existsSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdtempSync, mkdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { delimiter, dirname, join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { findExecutable, pathKey } from '@oide/git';
 import { openStore } from '@oide/store';
 import type { MainContext } from '../context.js';
 import { AllowedRoots } from '../security/roots.js';
@@ -10,10 +12,11 @@ import { ProjectsService } from './projects.js';
 
 const dirs: string[] = [];
 afterEach(() => {
+  vi.unstubAllEnvs();
   for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
 });
 
-function setup(platform: Partial<Platform> = {}) {
+function setup(platform: Partial<Platform> = {}, gitDirs: string[] = []) {
   const parent = mkdtempSync(join(tmpdir(), 'oide-projects-'));
   dirs.push(parent);
   const folder = join(parent, 'acme');
@@ -25,10 +28,10 @@ function setup(platform: Partial<Platform> = {}) {
   roots.add(folder, 'project');
   const emit = vi.fn();
   const ctx = { roots, emit, log: { warn: vi.fn(), debug: vi.fn(), info: vi.fn(), error: vi.fn() } } as unknown as MainContext;
-  const svc = new ProjectsService({ ctx, store, platform: platform as Platform });
+  const svc = new ProjectsService({ ctx, store, platform: platform as Platform, picked: new Set([pathKey(parent)]), gitDirs });
   const removed = vi.fn();
   svc.onRemoved(removed);
-  return { svc, store, project, folder, roots, emit, removed };
+  return { svc, store, project, parent, folder, roots, emit, removed };
 }
 
 describe('ProjectsService.remove / delete', () => {
@@ -70,5 +73,49 @@ describe('ProjectsService.remove / delete', () => {
     const home = store.projects.open((await import('node:os')).homedir(), { name: 'home' });
     await expect(svc.delete(home.id, 'home')).rejects.toMatchObject({ code: 'forbidden_path' });
     expect(store.projects.get(home.id)).toBeDefined();
+  });
+});
+
+describe('ProjectsService without git', () => {
+  const git = findExecutable('git')!;
+  const noGit = () => vi.stubEnv('PATH', tmpdir());
+  const missing = { code: 'git_missing', reason: 'git_missing' };
+
+  it('says git is not installed for a plain folder and for a repository, and makes nothing', async () => {
+    const { svc, parent, folder } = setup();
+    noGit();
+    await expect(svc.open(folder)).rejects.toMatchObject(missing);
+    await expect(svc.initFolder(folder)).rejects.toMatchObject(missing);
+    expect(existsSync(join(folder, '.git'))).toBe(false);
+    await expect(svc.create(parent, 'fresh')).rejects.toMatchObject(missing);
+    await expect(svc.clone('https://example.invalid/a/b.git', parent, 'fresh')).rejects.toMatchObject(missing);
+    expect(existsSync(join(parent, 'fresh'))).toBe(false);
+
+    execFileSync(git, ['init', '-q'], { cwd: folder });
+    await expect(svc.open(folder)).rejects.toMatchObject(missing);
+    await expect(svc.initFolder(folder)).rejects.toMatchObject(missing);
+  });
+
+  it('opens the folder once git is on PATH, in the same run', async () => {
+    const { svc, project, folder } = setup();
+    execFileSync(git, ['init', '-q'], { cwd: folder });
+    const path = process.env.PATH!;
+    noGit();
+    await expect(svc.open(folder)).rejects.toMatchObject(missing);
+    vi.stubEnv('PATH', path);
+    expect(realpathSync((await svc.open(folder))!.path)).toBe(realpathSync(project.path));
+  });
+
+  it("finds a git installed where the installer puts it, though this process's PATH does not say so", async () => {
+    const { svc, folder } = setup({}, [dirname(git)]);
+    noGit();
+    await expect(svc.open(folder)).rejects.toMatchObject({ code: 'not_a_repo' });
+    // oIDE's agents and terminals find it too.
+    expect(process.env.PATH!.split(delimiter)[0]).toBe(dirname(git));
+  });
+
+  it('with git, a plain folder is still not_a_repo', async () => {
+    const { svc, folder } = setup();
+    await expect(svc.open(folder)).rejects.toMatchObject({ code: 'not_a_repo' });
   });
 });
