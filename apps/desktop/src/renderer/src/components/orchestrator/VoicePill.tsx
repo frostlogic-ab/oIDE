@@ -232,6 +232,12 @@ export function VoicePillHost() {
       if (web) void voiceIn?.syncWake();
     };
     window.addEventListener('focus', onFocus);
+    // Web mode: the tab is being closed or left. The browser may still send its `blur` after this, which must not count as
+    // letting go of the key and send half a request.
+    const onPageHide = () => {
+      if (web) voiceIn?.disconnected();
+    };
+    window.addEventListener('pagehide', onPageHide);
     // The cloud realtime voice's speech, barge-in and fallback toast (main holds the connection).
     const offRealtime = connectRealtimeVoice({
       bridge: oide,
@@ -263,6 +269,7 @@ export function VoicePillHost() {
       window.removeEventListener('keyup', onKey, true);
       window.removeEventListener('blur', onBlur);
       window.removeEventListener('focus', onFocus);
+      window.removeEventListener('pagehide', onPageHide);
       offConnection();
       off();
       offRealtime();

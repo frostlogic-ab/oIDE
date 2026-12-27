@@ -337,7 +337,7 @@ export class VoiceInController {
   }
 
   /**
-   * Web mode: the event stream dropped. The server ends this tab's sessions and sends nothing more of them, so they end
+   * Web mode: the event stream dropped, or the tab is being closed. The server ends this tab's sessions and sends nothing more of them, so they end
    * here too. Its cancel is sent as well: the server may notice the lost stream later than this tab.
    */
   disconnected(): void {
