@@ -57,6 +57,13 @@ interface OrchestratorState {
   drove: boolean;
   /** Drive or background for the next request only; null keeps Settings › Orchestrator's default. */
   nextPresentation: OrchestratorPresentation | null;
+  /**
+   * What the person has typed and not sent, for the panel under the button and the pinned sidebar alike: the panel is
+   * mounted only while it shows. In this window's memory only; never write it to storage, logs or telemetry.
+   */
+  draft: string;
+  /** The draft is on its way to main: a panel opened again meanwhile must not send it twice. */
+  sendingDraft: boolean;
   /** Its kept plans and the active one (the panel's stepper; wiki orchestrator.md › Plans). Null until loaded. */
   plans: OrchestratorPlans | null;
   loadPlans(): Promise<void>;
@@ -80,6 +87,9 @@ interface OrchestratorState {
   driveAction(action: 'pause' | 'resume' | 'stop'): Promise<void>;
   /** The person's typed words. Starts the orchestrator when it is off (main's `orchestrator.send`). */
   send(text: string): Promise<boolean>;
+  setDraft(draft: string): void;
+  /** Send the draft. Only words that were sent leave it: a failed send keeps it, and so does what was typed meanwhile. */
+  sendDraft(): Promise<void>;
   /** Start again, after it stopped (`OrchestratorStopNotice`). */
   startAgain(): Promise<void>;
   /** Stop speaking and interrupt the running turn: its Stop button (`button`) or Esc twice (`esc`). */
@@ -95,6 +105,8 @@ export const useOrchestrator = create<OrchestratorState>()((set, get) => ({
   confirms: [],
   drove: false,
   nextPresentation: null,
+  draft: '',
+  sendingDraft: false,
   plans: null,
   loadPlans: async () => {
     try {
@@ -206,6 +218,15 @@ export const useOrchestrator = create<OrchestratorState>()((set, get) => ({
       toast(`Could not reach the orchestrator: ${ipcErrorMessage(err)}`, 'error');
       return false;
     }
+  },
+  setDraft: (draft) => set({ draft }),
+  sendDraft: async () => {
+    const sent = get().draft;
+    if (get().sendingDraft || !sent.trim()) return;
+    set({ sendingDraft: true });
+    const ok = await get().send(sent);
+    const now = get().draft;
+    set({ sendingDraft: false, ...(ok && now.startsWith(sent) ? { draft: now.slice(sent.length) } : {}) });
   },
   startAgain: async () => {
     trackOrchestratorPanel('start-again');

@@ -1487,6 +1487,11 @@ Running counts (`onWall` in `stores/agents.ts`). It is reached only here and in 
   setup offer waits until it is gone (both would push the text box out of the panel).
 - **The text box** sends with `orchestrator.send { source: 'text' }`; when it is off or stopped, the message starts it (its
   placeholder says so).
+- **A half-written message** stays when the panel closes, is pinned or unpinned, and on every screen: the draft is in
+  `stores/orchestrator.ts` (`draft`), shared by the popover and the sidebar. Opened again, the box shows the start of the
+  text with the cursor at its end. Only a message that was sent leaves it (`sendDraft`): a failed send keeps it, words
+  typed after it while it was on its way stay, and a panel opened again meanwhile cannot send it twice. It is in the
+  window's memory only (a reload or restart drops it), never in settings, logs or telemetry.
 - **Stop** (and Esc twice within a second, `ESC_TWICE_MS`, in the panel or anywhere in the window) sends
   `orchestrator.interrupt` while a turn runs or it speaks: [voice out](voice-out.md#stopping) stops speaking and main
   ends the turn. It never starts an orchestrator that is off.
@@ -1519,9 +1524,10 @@ session cannot be resumed and a new agent takes over, the earlier lines stay and
 - The orchestrator itself is refused `orchestrator.thread` (`ORCHESTRATOR_LEFT_OUT`): it would fill its context.
 
 Tests: `components/frame/OrchestratorButton.test.tsx` (in the header on every screen, each look, the voice's level never over listening, click and hold, in web mode with and without voice, a press on the pill, pin,
+a half-written message kept over a click outside, pinning and screens and never stored or logged,
 typing when off starts it, action lines link, Stop and Esc twice), `components/orchestrator/OrchestratorOrb.test.tsx`
 (scale by level while listening and speaking, what moves in each look, still shapes), `test/orchestrator-keyframes.test.ts`, `components/orchestrator/OrchestratorPanel.test.tsx`
-(waiting words, a failed step's reason and link, its own prompts, Bypass on, voice paused, the thread: opening past hidden events, scrolling up, days, a new agent, events missed while web mode's stream was down), `stores/orchestrator.test.ts` (what is loaded again then), `lib/boot.test.ts` (the prompt's toast and Open),
+(waiting words, the draft over a send that works, fails or is under way, a failed step's reason and link, its own prompts, Bypass on, voice paused, the thread: opening past hidden events, scrolling up, days, a new agent, events missed while web mode's stream was down), `stores/orchestrator.test.ts` (what is loaded again then), `lib/boot.test.ts` (the prompt's toast and Open),
 `components/orchestrator/transcript.test.ts`, `packages/protocol/src/orchestrator-transcript.test.ts` (failed steps: wording, reason, link), and
 `screens/Wall/Wall.test.tsx` (the orchestrator is not listed nor counted under Running). Telemetry:
 `orchestrator_panel`. In `pnpm dev:web`, `?orchestrator=idle|working|confirm|stopped|limit|signed-out` seeds its agent and a thread over several days and two agents
