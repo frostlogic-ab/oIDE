@@ -319,11 +319,12 @@ describe('AnswerStrip: finished work', () => {
     await waitFor(() => expect(cards()).toEqual(['1 branch is readyLands 1 in main.Merge']));
   });
 
-  it.each(['merge_main', 'pull_request'] as const)('a project that lands by %s gets no Merge button', async (mode) => {
+  it.each(['merge_main', 'pull_request'] as const)('a project that lands by %s gets no card: oIDE lands it', async (mode) => {
     landing(mode);
-    seed(ready('A'), ready('B'));
+    const pr = mode === 'pull_request' ? { pr: { number: 1, url: 'https://example.com/1', state: 'open' as const } } : {};
+    seed(ready('A', pr), ready('B', pr));
     await show();
-    expect(cards()).toEqual(['2 are ready for reviewA and B.Review']);
+    expect(cards()).toEqual(['Nothing waits for you. The line runs on its own.']);
     expect(sent('git.predictMerge')).toEqual([]);
   });
 

@@ -1,5 +1,6 @@
 /**
  * Which finished work can merge from the line (`canMergeFromLine` in lib/mergeAgent.ts) and which only Review can take.
+ * What oIDE lands on its own (`landsItself`) is in neither: it waits for nobody.
  * Asks git only about work the summary and the settings do not already rule out.
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -7,6 +8,7 @@ import { useShallow } from 'zustand/react/shallow';
 import type { AgentSummary } from '@oide/protocol';
 import { oide } from '../../../lib/bridge';
 import { canMergeFromLine, changesConfigFiles, storedFacts, summaryBlock } from '../../../lib/mergeAgent';
+import { useLandsItself } from '../../../lib/useLandsItself';
 import { useMergePredictions } from '../../../stores/mergePrediction';
 import { useSettings } from '../../../stores/settings';
 import { useGit } from '../../SourceControl/gitStore';
@@ -21,6 +23,7 @@ export function useReadyWork(agents: readonly AgentSummary[]): ReadyWork & { che
   // Read again when Source control sees a pull request.
   const git = useGit((s) => s.byProject);
   const known = useMemo(() => agents.map((agent) => ({ agent, facts: settings && git ? storedFacts(agent) : undefined })), [agents, settings, git]);
+  const landsItself = useLandsItself();
   const asked = known.filter(({ agent, facts }) => facts && !summaryBlock(agent, facts)).map(({ agent }) => agent);
   const predictions = usePredictions(asked);
   const configFiles = useConfigFiles(asked, predictions);
@@ -34,6 +37,7 @@ export function useReadyWork(agents: readonly AgentSummary[]): ReadyWork & { che
         checking = true;
         continue;
       }
+      if (landsItself(agent)) continue;
       const entry = predictions[agent.id];
       const prediction = entry?.prediction;
       const config = configFiles[agent.id];
@@ -47,7 +51,7 @@ export function useReadyWork(agents: readonly AgentSummary[]): ReadyWork & { che
       } else review.push(agent);
     }
     return { merge: [...merge.values()], review, checking };
-  }, [known, predictions, configFiles]);
+  }, [known, predictions, configFiles, landsItself]);
 }
 
 /** The agents' merge predictions, asked now and after each change in their projects. */

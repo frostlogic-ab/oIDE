@@ -17,6 +17,8 @@ The Wall is oIDE's main screen: one tile per agent across every open project, a 
 
 The switch next to the title has three views: Tiles (the default), Line and Archived. The Line shows each agent as one short row in five columns by step: Queued, Working, Checking, Ready to merge, Landed today. It fits about thirty agents and shows where work piles up; a row's tooltip says what the agent does or asks, and a click opens Focus. It also lists what merged today, how long each step usually takes (last 7 days) and how long finished work has waited. The river above the columns is as thick as the work in each step; hovering a status chip on it (running, failing checks, need permission, questions, stopped, plan limit, in checks, in review) lights up its agents, a click keeps them lit, Esc lets go.
 
+Verified work in a project that lands on its own (Pull request or Merge into main) does not count as waiting for the person on the Line; its row says "lands on its own".
+
 It is where the person sees the whole fleet at once and works the Needs you queue. Turn ended (it submitted nothing and asked nothing) is not in Needs you, nor is Waiting on a job (its turn ended, a command it started still runs in the background). It is the best answer to "what is going on" and "what needs me".
 
 ## When not to use it
