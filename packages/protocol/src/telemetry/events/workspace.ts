@@ -72,8 +72,8 @@ export const WORKSPACE_EVENTS = {
   }),
   wall_line_answered: def({
     from: 'renderer',
-    question: 'Do people answer several agents at once with the cards under the Line, for which kind of wait, and how many agents does one click cover?',
-    props: z.object({ card: z.enum(['permission', 'question', 'stopped']), agents: CountBucket }),
+    question: 'Do people answer several agents at once with the cards under the Line, for which kind of wait (finished work they merge there or open in Review included), and how many agents does one click cover?',
+    props: z.object({ card: z.enum(['permission', 'question', 'stopped', 'merge', 'review']), agents: CountBucket }),
   }),
   notifications_snoozed: def({
     from: 'renderer',

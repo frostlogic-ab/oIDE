@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState } from 'react';
 import { Button, Icon, agentStatusMeta } from '@oide/ui';
 import { baseConflictHeldLine, designMismatch, designVerdictLine, followUpLine, landingModeOf, needsPerson, prFixHeldLine, resolutionLine, reviewedByLine, unmetCriteria, type AgentSummary, type LandingMode, type CheckResult, type CommandOutput, type HumanPathMatch, type ReviewComment, type ReviewDesignVerdict, type WorktreeInfo } from '@oide/protocol';
 import { ipcErrorMessage, oide } from '../../lib/bridge';
+import { mergeAgent, mergedToast } from '../../lib/mergeAgent';
 import { targetName, useMergePrediction, useMergePredictions } from '../../stores/mergePrediction';
 import { navigate, useRouter } from '../../stores/router';
 import { isVerifying, useAgents } from '../../stores/agents';
@@ -227,33 +228,27 @@ export function SummaryPanel({ agent, worktree, comments, prAvailable, prReason,
 
   const doMerge = async () => {
     setMerge({ step: 'busy', conflicts: [] });
-    try {
-      const res = await oide.invoke('git.mergeLocal', { agentId: agent.id });
-      if (res.ok) {
-        setMerge(null);
-        const stash = res.autoStash;
-        // The merge only landed in the local checkout: offer the push to its upstream from the same toast.
-        const main = useGit.getState().byProject[agent.projectId]?.sync;
-        const projectId = agent.projectId;
-        const push = main?.upstream && main.branch === target ? { label: `Push ${target}`, run: () => void runSync(projectId, 'Push') } : undefined;
-        toast(`Merged ${branch} into ${target}.${stash ? ` ${stash.note}` : ''}`, stash && !stash.restored ? 'warning' : 'success', push ? { action: push } : {});
-        void useGit.getState().load(agent.projectId);
-        // Main archives the agent once its branch is fully merged; then there is nothing left to review
-        // here: go back to Source control (the toast stays). Not when the user already left this review,
-        // and not when the agent is still live (not fully merged): Review stays. If the archive event
-        // lands after this reply, Review shows the agent as merged and archived instead.
-        const at = useRouter.getState().route;
-        const archived = !useAgents.getState().byId[agent.id];
-        if (archived && at.screen === 'review' && at.params.agentId === agent.id) navigate('source-control');
-      } else {
-        setMerge({ step: 'conflicts', conflicts: res.conflicts, from: 'merge' });
-        // The merge saw conflicts the prediction did not (or could not): ask main again.
-        void useMergePredictions.getState().load(agent.id, { refresh: true });
-      }
-    } catch (err) {
-      setMerge(null);
-      toast(`Merge failed: ${ipcErrorMessage(err)}`, 'error');
+    const outcome = await mergeAgent(agent.id);
+    if (outcome.status === 'conflicts') {
+      setMerge({ step: 'conflicts', conflicts: outcome.files, from: 'merge' });
+      // The merge saw conflicts the prediction did not (or could not): ask main again.
+      void useMergePredictions.getState().load(agent.id, { refresh: true });
+      return;
     }
+    setMerge(null);
+    if (outcome.status === 'failed') {
+      toast(`Merge failed: ${outcome.why}`, 'error');
+      return;
+    }
+    mergedToast({ projectId: agent.projectId, target }, `Merged ${branch} into ${target}`, outcome.autoStash ? [outcome.autoStash] : []);
+    void useGit.getState().load(agent.projectId);
+    // Main archives the agent once its branch is fully merged; then there is nothing left to review
+    // here: go back to Source control (the toast stays). Not when the user already left this review,
+    // and not when the agent is still live (not fully merged): Review stays. If the archive event
+    // lands after this reply, Review shows the agent as merged and archived instead.
+    const at = useRouter.getState().route;
+    const archived = !useAgents.getState().byId[agent.id];
+    if (archived && at.screen === 'review' && at.params.agentId === agent.id) navigate('source-control');
   };
 
   const handConflicts = (files: string[]) => {

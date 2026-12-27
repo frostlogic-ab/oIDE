@@ -285,7 +285,7 @@ export function createMockBridge(opts: MockBridgeOptions = {}): OideBridge & { e
   };
   const handlers: { [K in CommandName]?: (input: CommandInput<K>) => CommandOutput<K> | Promise<CommandOutput<K>> } = {
     // Source control, Review, Files (git.*, review.*, files.*): see ./scm.ts. Later keys override.
-    ...createScmHandlers({ agents, emit, fallbackDiffs: { ...fx.diffs, ...focusDiffs }, artifacts: fx.artifacts }),
+    ...createScmHandlers({ agents, emit, fallbackDiffs: { ...fx.diffs, ...focusDiffs }, archived, artifacts: fx.artifacts }),
     'app.info': () => ({ version: '0.1.0-mock', platform: 'browser', userData: '/mock/userData' }),
     // `?telemetry=prompt`: the first-run telemetry question opens (dev screenshots of a tall center dialog).
     'telemetry.status': () => ({ available: true, usageAnalytics: false, errorReports: false, showPrompt: telemetryPrompt }),

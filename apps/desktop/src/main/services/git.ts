@@ -1004,8 +1004,9 @@ export class GitService {
   /**
    * The Merge button: merge the agent's branch into the main checkout (`--no-ff`), with auto-stash; cleanup
    * follows Settings. Local landing never comes here: it lands with no checkout (`landCommit`).
+   * `unread`: merging from the line, where nobody read the work (`unreadCommit`).
    */
-  async mergeLocal(agentId: string, opts: { autoStash?: false } = {}): Promise<{ ok: boolean; conflicts: string[]; sha?: string; autoStash?: { files: string[]; restored: boolean; note: string } }> {
+  async mergeLocal(agentId: string, opts: { autoStash?: false; unread?: boolean } = {}): Promise<{ ok: boolean; conflicts: string[]; sha?: string; autoStash?: { files: string[]; restored: boolean; note: string } }> {
     const a = this.agent(agentId);
     const p = this.project(a.projectId);
     if (!a.branch || !a.worktreePath || samePath(a.worktreePath, p.path)) throw new IpcError('This agent works in the project folder; there is no branch to merge.', 'conflict');
@@ -1014,14 +1015,36 @@ export class GitService {
     // changes are committed first, on the agent's behalf (Oide-Agent trailer). Not under a working
     // agent: the commit would race its own git commands and catch half-written files.
     const worktree = a.worktreePath;
+    let ref = branch;
     if (existsSync(worktree)) {
       // After any Push to PR still committing or merging in the same worktree.
       await this.serialPush(a.id, async () => {
         await this.refuseWhileWorking(a, worktree, 'Merge');
-        await this.commitPending(a, worktree, 'uncommitted work', 'merging');
+        const commit = () => this.commitPending(a, worktree, 'uncommitted work', 'merging');
+        if (opts.unread) ref = await this.unreadCommit(a, p, { branch, worktree }, commit);
+        else await commit();
       });
-    }
-    return this.mergeIntoMainCheckout(a, p, branch, { branch, worktree }, opts);
+    } else if (opts.unread) throw new IpcError('Its worktree is gone, so oIDE cannot check that it is still the verified work', 'conflict');
+    return this.mergeIntoMainCheckout(a, p, ref, { branch, worktree }, opts);
+  }
+
+  /**
+   * The commit to merge for work nobody read, or an error that says why not. The window decided on the agent's summary,
+   * which does not know of an edit made by hand since the gate; here the worktree is compared with what was Verified, and
+   * the paths are git's own full list of that commit (Review's diff leaves some out). What cannot be checked is refused.
+   */
+  private async unreadCommit(a: AgentSummary, p: Project, { branch, worktree }: { branch: string; worktree: string }, commit: () => Promise<unknown>): Promise<string> {
+    const verified = await this.landing?.verified(a.id).catch(() => undefined);
+    if (!verified) throw new IpcError('It changed since it was verified', 'conflict');
+    if (await this.landing!.needsPerson(a.id).catch(() => true)) throw new IpcError('It needs a person', 'conflict');
+    await commit();
+    const git = new Git({ cwd: worktree });
+    const [sha, tip] = await Promise.all([git.revParse('HEAD'), git.revParse(`refs/heads/${branch}`)]);
+    if (!sha || sha !== tip || (await this.treeOf(worktree, sha)) !== verified) throw new IpcError('It changed since it was verified', 'conflict');
+    // Both sides of a rename; against where the branch left main, as the merge sees it.
+    const paths = (await new Git({ cwd: p.path }).out(['diff', '--no-ext-diff', '--no-renames', '--name-only', '-z', '--end-of-options', `HEAD...${sha}`], { env: { GIT_OPTIONAL_LOCKS: '0' } })).split('\0');
+    if (paths.some((path) => sensitivePathReason(path))) throw new IpcError('It changes files that configure agents, git or MCP, so merge it in Review', 'conflict');
+    return sha;
   }
 
   /** `git merge --no-ff <ref>` into the main checkout, then archive the agent when its branch is fully in. */

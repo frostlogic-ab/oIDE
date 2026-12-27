@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type FocusEvent, type MouseEvent, type RefObject } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import type { AgentSummary, Scope } from '@oide/protocol';
-import { Button, cn } from '@oide/ui';
+import { Button, cn, type ButtonVariant } from '@oide/ui';
 import { lineMarkOf, sortStep } from '../../../lib/line';
+import { mergeFromLine, useLineMerges } from '../../../lib/mergeAgent';
 import { trackLineAnswered } from '../../../lib/telemetry';
 import { useAgents } from '../../../stores/agents';
 import { projectName, useProjects } from '../../../stores/projects';
@@ -11,7 +12,9 @@ import { toast } from '../../../stores/ui';
 import { allowAll, resumeAgent } from '../actions';
 import { inWallView, queryWords } from '../logic';
 import { rowLight, useWall } from '../wallState';
-import { allowedToast, askGroups, askText, countWaiting, names, type AskGroup } from './asks';
+import { allowedToast, askGroups, askText, countWaiting, names, type AskGroup, type MergeGroup } from './asks';
+import { MergeReadyDialog } from './MergeReadyDialog';
+import { useReadyWork } from './useReadyWork';
 
 /** A pointer click this soon (ms) after the cards moved was meant for the card that was there before: a double click, for one. */
 const SETTLE_MS = 500;
@@ -27,7 +30,10 @@ export function AnswerStrip({ scope, query }: { scope: Scope; query: string }) {
   // Agents at work change all the time; the cards need only the ones that wait.
   const waiting = useAgents(useShallow((s) => sortStep('working', inView(s)).filter((a) => WAITS.has(lineMarkOf(a)!.mark))));
   const others = useAgents((s) => (s.loaded ? countWaiting(inView(s)) : undefined));
-  const groups = useMemo(() => askGroups(waiting), [waiting]);
+  const ready = useReadyWork(useAgents(useShallow((s) => sortStep('ready', inView(s)))));
+  const groups = useMemo(() => askGroups(waiting, ready), [waiting, ready]);
+  // As it was on the card when Merge was clicked: what becomes ready meanwhile does not join.
+  const [confirm, setConfirm] = useState<MergeGroup | null>(null);
 
   const strip = useRef<HTMLElement>(null);
   useToastLift(strip);
@@ -38,7 +44,7 @@ export function AnswerStrip({ scope, query }: { scope: Scope; query: string }) {
   }, [order]);
   const settled = useCallback(() => performance.now() - moved.current.at >= SETTLE_MS, []);
 
-  // Two projects can ask the same: then each card names its own.
+  // Two projects can ask the same, or both have branches to merge: then each card names its own.
   const titles = groups.map((g) => cardTitle(g));
   return (
     <section
@@ -59,12 +65,24 @@ export function AnswerStrip({ scope, query }: { scope: Scope; query: string }) {
             group={group}
             project={titles.filter((t) => t === titles[i]).length > 1 ? projectName(projects, group.agents[0]!.projectId) : undefined}
             settled={settled}
+            onMerge={setConfirm}
           />
         ))}
         {groups.length === 0 && others !== undefined && (
-          <li className="flex-1 flex items-center min-h-[104px] px-3.5 border-l border-line text-[13px] text-ink-3">{emptyText(others, words.length > 0)}</li>
+          <li className="flex-1 flex items-center min-h-[104px] px-3.5 border-l border-line text-[13px] text-ink-3">{ready.checking ? 'Checking what can merge…' : emptyText(others, words.length > 0)}</li>
         )}
       </ol>
+      {confirm && (
+        <MergeReadyDialog
+          group={confirm}
+          onClose={() => setConfirm(null)}
+          onMerge={() => {
+            setConfirm(null);
+            trackLineAnswered('merge', confirm.agents.length);
+            void mergeFromLine(confirm, confirm.agents);
+          }}
+        />
+      )}
     </section>
   );
 }
@@ -72,6 +90,7 @@ export function AnswerStrip({ scope, query }: { scope: Scope; query: string }) {
 const WAITS: ReadonlySet<string> = new Set(['permission', 'question', 'stopped']);
 
 const cardTitle = (group: AskGroup): string => {
+  if (group.kind === 'merge') return 'merge';
   const { title, target } = askText(group);
   return `${title.replace(/^\d+ wants?/, '')} ${target ?? ''}`;
 };
@@ -86,13 +105,19 @@ interface CardProps {
   /** Named when another card asks the same for another project. */
   project?: string;
   settled(): boolean;
+  /** Asks before the branches of a merge card merge. */
+  onMerge(group: MergeGroup): void;
 }
 
+const BUTTON: Record<AskGroup['kind'], ButtonVariant> = { permission: 'warn', question: 'warn', stopped: 'secondary', merge: 'review', review: 'review-outline' };
+
 /** One answer. Hovering or focusing the card lights up its agents. */
-function Card({ group, project, settled }: CardProps) {
+function Card({ group, project, settled, onMerge }: CardProps) {
   const { title, target, next, button } = askText(group);
   const titleId = useId();
-  const [busy, setBusy] = useState(false);
+  const [answering, setBusy] = useState(false);
+  const merging = useLineMerges((s) => group.kind === 'merge' && !!s.running[group.projectId]);
+  const busy = answering || merging;
   const [whole, setWhole] = useState(false);
   const ref = useRef<HTMLLIElement>(null);
   const titleRef = useRef<HTMLHeadingElement>(null);
@@ -111,7 +136,9 @@ function Card({ group, project, settled }: CardProps) {
 
   const onClick = async (e: MouseEvent) => {
     if (busy || (e.detail > 0 && !settled())) return;
+    if (group.kind === 'merge') return onMerge(group);
     trackLineAnswered(group.kind, group.agents.length);
+    if (group.kind === 'review') return navigate('review', { agentId: group.agents[0]!.id });
     if (group.kind === 'question') return navigate('focus', { agentId: group.agents[0]!.id });
     setBusy(true);
     await (group.kind === 'permission' ? allow(group) : resume(group.agents));
@@ -150,10 +177,10 @@ function Card({ group, project, settled }: CardProps) {
           </>
         )}
       </h3>
-      <p className="m-0 min-h-8 text-[12px] leading-4 text-ink-3 break-words">{project ? `${next.replace(/\.$/, '')} in ${project}.` : next}</p>
+      <p className="m-0 min-h-8 text-[12px] leading-4 text-ink-3 break-words">{project ? `${next.replace(/\.$/, '')} ${group.kind === 'merge' ? 'of' : 'in'} ${project}.` : next}</p>
       <div className="mt-auto flex flex-wrap gap-1.5">
-        <Button variant={group.kind === 'stopped' ? 'secondary' : 'warn'} aria-describedby={titleId} aria-disabled={busy || undefined} className={cn(busy && 'opacity-50')} onClick={(e) => void onClick(e)}>
-          {button}
+        <Button variant={BUTTON[group.kind]} aria-describedby={titleId} aria-disabled={busy || undefined} className={cn(busy && 'opacity-50')} onClick={(e) => void onClick(e)}>
+          {merging ? 'Merging…' : button}
         </Button>
         {/* What is allowed is never cut off silently: its end can be the part that matters. */}
         {(cutOff || whole) && (
