@@ -28,8 +28,8 @@ export { VoiceInService } from './voice-in.js';
 export { PushToTalkOutcomes } from './push-to-talk-outcome.js';
 export { SttModelStore } from './stt-models.js';
 export { RealtimeVoiceService } from './realtime/realtime-voice.js';
-export { utilityProcessSttHelper, type ForkSttHelper } from './stt-engine.js';
-export { utilityProcessTtsHelper, type ForkTtsHelper } from './tts-engine.js';
+export { nodeSttHelper, utilityProcessSttHelper, type ForkSttHelper } from './stt-engine.js';
+export { nodeTtsHelper, utilityProcessTtsHelper, type ForkTtsHelper } from './tts-engine.js';
 export { VoiceOutService } from './voice-out.js';
 export { VoiceSetupService } from './voice-setup.js';
 
@@ -52,7 +52,7 @@ export interface VoiceInSetup {
 export interface VoiceInSetupDeps {
   userDataDir: string;
   settings(): OrchestratorSettings;
-  /** Starts the speech helper (`utilityProcess`); none: the engine loads in this process (plain Node). */
+  /** Starts the speech helper process; none: the engine loads in this process (tests). */
   forkStt?: ForkSttHelper;
   /**
    * E2E only (`Platform.scriptedStt`): every utterance with speech in it transcribes to this text, the model counts as
@@ -168,7 +168,7 @@ export interface VoiceOutSetup {
 export interface VoiceOutSetupDeps {
   userDataDir: string;
   settings(): OrchestratorSettings;
-  /** Starts the voice helper (`utilityProcess`); none: Kokoro loads in this process (plain Node). */
+  /** Starts the voice helper process; none: Kokoro loads in this process (tests). */
   forkTts?: ForkTtsHelper;
   available: boolean;
   /** Notifications are paused (Do not disturb): nothing is said aloud. */

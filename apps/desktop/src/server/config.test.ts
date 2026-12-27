@@ -35,6 +35,7 @@ describe('readWebConfig', () => {
     expect(c.rendererDir).toBe(join(dir, 'out', 'renderer'));
     expect(c.runtimeFile).toBe(join(dir, 'out', 'artifact-runtime', 'react-runtime.js'));
     expect(c.hostEntry).toBe(join(serverDir, 'host-process.js'));
+    expect([c.sttEntry, c.ttsEntry]).toEqual([join(serverDir, 'stt-worker.js'), join(serverDir, 'tts-worker.js')]);
     expect(c.extensionsDir).toBe(join(dir, 'extensions'));
     expect(c.bundledIndexPath).toBe(join(dir, 'tools', 'marketplace-index', 'bundled', 'index.json'));
     expect(c.languageServerDirs).toEqual([join(dir, 'node_modules')]);

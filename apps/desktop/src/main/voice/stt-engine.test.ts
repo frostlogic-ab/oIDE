@@ -1,6 +1,8 @@
+import { spawn } from 'node:child_process';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { sttLanguageOrEnglish, sttMaxTokensPerSecond, type SttLanguageInfo } from '@oide/protocol';
-import { SttEngine, type SttHelper, type SttReply, type SttRequest } from './stt-engine.js';
+import { isRunning, WORKER_EXEC_ARGV, workerSource } from './node-helper.testing.js';
+import { nodeSttHelper, SttEngine, type SttHelper, type SttReply, type SttRequest } from './stt-engine.js';
 
 /**
  * Main's side of the speech helper process (ADR 0060): what the voice service relies on to recover when the native
@@ -163,5 +165,80 @@ describe('SttEngine', () => {
     await expect(loading).rejects.toThrow(/stopped/);
     await expect(engine.transcriber(PATHS)).rejects.toThrow(/quitting/);
     expect(fork).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('nodeSttHelper (the web server: stt-worker.ts in a real Node child process, a fake engine in it)', () => {
+  const fork = nodeSttHelper(workerSource('stt-worker'), { execArgv: WORKER_EXEC_ARGV });
+  interface Heard {
+    pid: number;
+    env: string[];
+    type: string;
+    bytes: string;
+  }
+
+  it('gets the samples across intact, and none of the server’s environment', async () => {
+    vi.stubEnv('OIDE_TEST_SECRET', 'x');
+    const engine = new SttEngine({ fork });
+    try {
+      const t = await engine.transcriber(PATHS);
+      for (const length of [3, 16_001, 448_000]) {
+        const samples = Float32Array.from({ length }, (_, i) => Math.sin(i));
+        const heard = JSON.parse(await t.transcribe(samples, 'en')) as Heard;
+        expect(heard.type).toBe('Float32Array');
+        expect(heard.bytes === Buffer.from(samples.buffer).toString('base64')).toBe(true);
+        expect(heard.pid).not.toBe(process.pid);
+        expect(heard.env).not.toContain('OIDE_TEST_SECRET');
+      }
+    } finally {
+      engine.dispose();
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it('a helper that crashes fails only its request; the next one starts another, and dispose leaves none running', async () => {
+    const log = vi.fn();
+    const engine = new SttEngine({ fork, log });
+    try {
+      const t = await engine.transcriber(PATHS);
+      const first = JSON.parse(await t.transcribe(new Float32Array(2), 'en')) as Heard;
+      // One sample: the fake engine kills its process.
+      await expect(t.transcribe(new Float32Array(1), 'en')).rejects.toThrow(/speech helper exited/);
+      expect(log).toHaveBeenCalledTimes(1);
+      const second = JSON.parse(await t.transcribe(new Float32Array(2), 'en')) as Heard;
+      expect(second.pid).not.toBe(first.pid);
+      engine.dispose();
+      await vi.waitFor(() => expect([first.pid, second.pid].filter(isRunning)).toEqual([]), 10_000);
+    } finally {
+      engine.dispose();
+    }
+  });
+
+  it('a helper that cannot start fails its request, not the server', async () => {
+    const engine = new SttEngine({ fork: nodeSttHelper('/no/such/folder/stt-worker.js') });
+    await expect(engine.transcriber(PATHS)).rejects.toThrow(/speech helper exited \(/);
+    engine.dispose();
+  });
+
+  it('ends with a server that was killed before it could stop its helper', async () => {
+    const script = `
+      const { forkNodeHelper } = await import(process.argv[1]);
+      const helper = forkNodeHelper(process.argv[2], { execArgv: process.argv.slice(3) });
+      helper.onMessage((m) => (m.id === 2 ? console.log(JSON.parse(m.text).pid) : helper.postMessage({ id: 2, type: 'transcribe', samples: new Float32Array(2) })));
+      helper.postMessage({ id: 1, type: 'load', paths: ${JSON.stringify(PATHS)} });`;
+    const server = spawn(process.execPath, [...WORKER_EXEC_ARGV, '--input-type=module', '-e', script, '--', new URL('./node-helper.ts', import.meta.url).href, workerSource('stt-worker'), ...WORKER_EXEC_ARGV], {
+      stdio: ['ignore', 'pipe', 'inherit'],
+    });
+    try {
+      const helper = Number(await new Promise<string>((resolve, reject) => {
+        server.stdout.once('data', (d: Buffer) => resolve(d.toString()));
+        server.once('exit', (code) => reject(new Error(`the stand-in server exited (${code})`)));
+      }));
+      expect(isRunning(helper)).toBe(true);
+      server.kill('SIGKILL');
+      await vi.waitFor(() => expect(isRunning(helper)).toBe(false), 10_000);
+    } finally {
+      server.kill('SIGKILL');
+    }
   });
 });
