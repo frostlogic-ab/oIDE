@@ -8,6 +8,7 @@ import { isPlanApproval, permissionAnswer, permissionCopy, planOf, type Permissi
 import { ASK_ACTIONS, ASK_FRAME, ASK_TITLE } from './askFrame';
 import { Markdown } from './Markdown';
 import { QuestionPrompt } from './QuestionPrompt';
+import { useSidePanelsContext } from './SidePanels';
 
 export type { PermissionChoice };
 
@@ -90,7 +91,11 @@ function ToolPermissionPrompt({ agentId, request, projectName, subagentName, onV
     );
   };
   const answer = (choice: PermissionChoice, moveFocus?: boolean) => answerOnce(() => answerPermission(agentId, request, choice).then(() => true), moveFocus);
-  const byKey = (choice: PermissionChoice) => answer(choice, ref.current?.contains(document.activeElement));
+  const panels = useSidePanelsContext();
+  const byKey = (choice: PermissionChoice) => {
+    // What is allowed is what was shown: no answer by key while the agent list or the Inspector lies over the prompt.
+    if (!panels?.covers()) answer(choice, ref.current?.contains(document.activeElement));
+  };
 
   useKeymapScope(
     'focus-permission',

@@ -311,6 +311,26 @@ describe('AnswerStrip: nothing to answer', () => {
   });
 });
 
+describe('AnswerStrip: where it sits', () => {
+  it('lifts the toasts only while it is at the bottom, not when a narrow window has it above the columns', () => {
+    const height = vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(136);
+    const top = vi.spyOn(HTMLElement.prototype, 'offsetTop', 'get').mockImplementation(function (this: HTMLElement) {
+      return this.dataset.testid === 'answer-strip' ? stripTop : 300;
+    });
+    let stripTop = 700;
+    const lift = () => document.documentElement.style.getPropertyValue('--toast-lift');
+    seed(asks('A'));
+    const wide = render(<WallScreen />);
+    expect(lift()).toBe('136px');
+    wide.unmount();
+    stripTop = 200;
+    render(<WallScreen />);
+    expect(lift()).toBe('0px');
+    height.mockRestore();
+    top.mockRestore();
+  });
+});
+
 describe('AnswerStrip: light', () => {
   it('focus or hover on a card lights up its agents and dims the others', async () => {
     seed(asks('A'), asks('B'), agent('Q', { status: 'has-question' }), agent('Busy'));

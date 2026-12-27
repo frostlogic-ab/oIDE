@@ -31,7 +31,7 @@ export function LandedColumn({ scope, query }: { scope: Scope; query: string }) 
 function LandedRow({ agent, now }: { agent: AgentSummary; now: number }) {
   const light = useWall((s) => rowLight(s, agent.id, 'landed'));
   return (
-    <li>
+    <li className="break-inside-avoid">
       <Tooltip
         portal
         placement="bottom-start"

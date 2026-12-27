@@ -73,7 +73,7 @@ export function River({ scope, query }: { scope: Scope; query: string }) {
   }, [pinEmpty]);
 
   return (
-    <div className="relative shrink-0 h-28" data-testid="river">
+    <div className="relative shrink-0 h-28 @max-[705px]/wall:h-[84px]" data-testid="river">
       <svg
         role="img"
         aria-label={`Agents in each step: ${known.map((step) => `${COLUMNS[step].title} ${steps[step]}`).join(', ')}`}
@@ -111,13 +111,13 @@ function StepNumbers({ step, count, live }: { step: LineStep; count: number | un
   const working = step === 'working';
   const parts = lineParts(step).filter((p) => live[p.mark] > 0);
   return (
-    <div className={cn('@container relative min-w-0 basis-0 flex flex-col items-center', working ? 'grow-3 pt-3.5 gap-[7px]' : 'grow justify-center')}>
+    <div className={cn('@container relative min-w-0 basis-0 flex flex-col items-center', working ? 'grow-3 pt-3.5 gap-[7px] @max-[705px]/wall:pt-3 @max-[705px]/wall:gap-1' : 'grow justify-center')}>
       {/* The picture's name has the counts, in words. */}
-      <span aria-hidden="true" data-testid={`count-${step}`} className="text-[18px] font-semibold tracking-[-0.01em] tabular-nums">
+      <span aria-hidden="true" data-testid={`count-${step}`} className="text-[18px] font-semibold tracking-[-0.01em] tabular-nums @max-[705px]/wall:text-[14px]">
         {count}
       </span>
       {parts.length > 0 && (
-        <div role="group" aria-label={`${COLUMNS[step].title}, by status`} className={cn('flex gap-[5px]', !working && 'absolute bottom-3')}>
+        <div role="group" aria-label={`${COLUMNS[step].title}, by status`} className={cn('flex gap-[5px] @max-[705px]/wall:gap-[3px]', !working && 'absolute bottom-3 @max-[705px]/wall:hidden')}>
           {parts.map((part) => (
             <Chip key={part.mark} part={part} count={live[part.mark]} step={step} />
           ))}
@@ -129,7 +129,8 @@ function StepNumbers({ step, count, live }: { step: LineStep; count: number | un
 
 /**
  * Hover or focus lights up the chip's agents, a click keeps them lit. The widths at which its label gets shorter leave room
- * for every chip of the step with a two-digit count.
+ * for every chip of the step with a two-digit count. Narrow, a chip is its mark and number: Checking's have no mark, so they
+ * go, and Running's gives way when the five would not fit.
  */
 function Chip({ part, count, step }: { part: LinePart; count: number; step: LineStep }) {
   const { mark } = part;
@@ -156,7 +157,8 @@ function Chip({ part, count, step }: { part: LinePart; count: number; step: Line
       }}
       className={cn(
         'h-[22px] inline-flex items-center gap-[5px] border rounded-full text-[11px] text-ink-2 whitespace-nowrap hover:border-line-hover hover:bg-ground hover:text-ink',
-        working ? 'px-2 @max-[610px]:px-[7px]' : 'px-[5px]',
+        working ? 'px-2 @max-[610px]:px-[7px] @max-[705px]/wall:h-5 @max-[705px]/wall:px-[5px] @max-[705px]/wall:gap-[3px]' : 'px-[5px]',
+        mark === 'running' && '@max-[240px]:hidden',
         pinned ? 'border-line-hover bg-ground text-ink' : cn('border-transparent', working ? 'bg-ground/82' : 'bg-transparent'),
       )}
     >

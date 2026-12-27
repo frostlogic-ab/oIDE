@@ -206,7 +206,8 @@ view draws it; the tiles above do not use it.
 ### The Line view
 
 `screens/Wall/line/` ([ADR 0067](../../adr/0067-the-line-is-a-view-of-the-agents.md)). About thirty agents fit without
-scrolling. The page never scrolls; each column scrolls inside itself.
+scrolling. The page does not scroll; each column scrolls inside itself. In a narrow or zoomed window it is the other way
+round, see [below](#the-line-in-narrow-and-zoomed-windows).
 
 - **Bar** (`Wall/index.tsx`, shared with the other views): "The line", the view switch, a project picker (all or one, the
   shared scope the sidebar sets in Tiles), Search agents, Spawn agents. No Projects sidebar, Artifacts aside or filter
@@ -294,7 +295,8 @@ then requests, questions, errors, and last finished work for Review.
   or an error that cannot be resumed it says how many agents wait in another way, and with a search that none of those found waits.
 - A new request or question also shows its toast on the Line (`promptOnScreen` in `stores/ui.ts`): a row has only a mark, and a
   card says how many ask, not who. On Tiles there is none, since the tile shows the request.
-- Toasts sit above the strip while it shows (`--toast-lift`, read by `components/frame/Toasts.tsx`).
+- Toasts sit above the strip while it is at the bottom (`--toast-lift`, read by `components/frame/Toasts.tsx`).
+- A card that is partly out of view scrolls into view when the keyboard reaches it, never on a click.
 - A click sends `wall_line_answered` ([telemetry](telemetry.md#workspace-eventsworkspacets)); each answer is a `permission_answered` as well.
 
 #### Merging from the line
@@ -395,6 +397,22 @@ rate-limited, error, paused, waiting-on-a-job and Bypass tiles; `?wall=line` for
 every state, what landed today and the runs behind the usual times, `?wall=line-held` for it with both banners; `?wall=empty` and `?wall=no-projects` for the empty
 states (`lib/mock/wall.ts`). `agents.spawn` in the mock creates queued agents that start under
 Max running and stream activity.
+
+### The line in narrow and zoomed windows
+
+Added 2026-12-27 (design: the 760px layout of the oIDE Design). At 200% zoom a 1100px window has room for 550px. When the
+screen is at most 704px wide (a 760px window less the rail; `@max-[705px]/wall`, a container query on the box around the
+Line's `<main>`), the page scrolls as a whole and stacks:
+
+- The bar wraps, its sentence last on a line of its own; notices show in full.
+- The river is 84px high. A chip is its mark and number. Checking's chips have no mark, so they go; Running's goes when
+  Working is under 240px wide (a window of about 610px).
+- The answer cards come next, a row of 210px cards that scrolls sideways.
+- The columns stack below, each with its heading and help on one line and its rows in two text columns.
+
+The cards stay after the columns in the DOM and move with CSS `order`; `reading-flow: flex-visual` on the Line makes Tab
+follow the screen. The strip has a box around it for that: Chromium's Tab passes by a `reading-flow` item with
+`tabindex="-1"` and everything in it.
 
 ## Tests
 

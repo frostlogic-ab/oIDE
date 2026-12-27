@@ -20,6 +20,8 @@ export interface TerminalTabsProps {
   /** Open one shell by itself the first time the group is shown empty (Focus). */
   autoStart?: boolean;
   visible: boolean;
+  /** False: a terminal that comes into view leaves the keyboard where it is (Focus's Inspector over the session). */
+  autoFocus?: boolean;
   /** Files: hides the panel (sessions keep running). */
   onHide?: () => void;
 }
@@ -29,7 +31,7 @@ export interface TerminalTabsProps {
  * script run from Files › Run), a button for a new shell, and a close button per tab that kills its
  * process. Only the active tab's xterm is in the DOM; the others keep running.
  */
-export function TerminalTabs({ group, label, newCwd, newContext, autoStart, visible, onHide }: TerminalTabsProps) {
+export function TerminalTabs({ group, label, newCwd, newContext, autoStart, visible, autoFocus = true, onHide }: TerminalTabsProps) {
   const g = useTerminals((s) => s.groups[group]);
   const sessions = useTerminals((s) => s.sessions);
   const { openShell, close, setActive } = useTerminals.getState();
@@ -136,7 +138,7 @@ export function TerminalTabs({ group, label, newCwd, newContext, autoStart, visi
               </div>
             }
           >
-            <TerminalView key={active.key} session={active} visible={visible} label={`${active.title} terminal, in ${active.cwd}`} />
+            <TerminalView key={active.key} session={active} visible={visible} autoFocus={autoFocus} label={`${active.title} terminal, in ${active.cwd}`} />
           </Suspense>
         ) : (
           <EmptyState

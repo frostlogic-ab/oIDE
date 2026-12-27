@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { AGENT_PROVIDER_LABELS, providerOf, type AgentEvent, type AgentSummary, type ArtifactMeta, type ArtifactUse, type AutopilotMark, type BackgroundCommandInfo, type FileDiff } from '@oide/protocol';
-import { Button, ContextMeter, EmptyState, Icon, Spinner, Tabs, contextFraction, contextPercent, modelFamily, subagentStatusMeta, tabPanelProps } from '@oide/ui';
+import { Button, ContextMeter, EmptyState, Icon, Kbd, Spinner, Tabs, cn, contextFraction, contextPercent, modelFamily, subagentStatusMeta, tabPanelProps } from '@oide/ui';
 import { invokeOr, ipcErrorMessage, oide } from '../../../lib/bridge';
 import { formatDuration, formatTokens } from '../../../lib/format';
 import { projectName, useProjects } from '../../../stores/projects';
@@ -15,6 +15,7 @@ import { InspectorPanelFrames, useInspectorPanels } from '../../../extensions/In
 import { useProjectExtensions } from '../../../extensions/useProjectExtensions';
 import { useModelLabel } from '../modelLabel';
 import { PlanWithComments } from './PlanComments';
+import { ClosePanelButton, PANEL_ID } from './SidePanels';
 import { ResizableAside } from '../../../components/ResizableAside';
 import { PANELS } from '../../../lib/panels';
 import { OnceTip } from '../../../components/OnceTip';
@@ -39,17 +40,26 @@ export interface InspectorProps {
   commandStops?: Readonly<Record<string, CommandStopState>>;
   onOpenCommand?(id: string): void;
   onStopCommand?(id: string): void;
+  /** Opened over the session, where a narrow window has no room for it (SidePanels.tsx). */
+  over?: boolean;
 }
 
 const ID = 'focus-insp';
 
-export function Inspector({ agent, events, subEvents, tab, onTab, now, stopRequested, onOpenSubagent, onStopSubagent, commandStops, onOpenCommand, onStopCommand }: InspectorProps) {
+export function Inspector({ agent, events, subEvents, tab, onTab, now, stopRequested, onOpenSubagent, onStopSubagent, commandStops, onOpenCommand, onStopCommand, over = false }: InspectorProps) {
   const [termMounted, setTermMounted] = useState(tab === 'term');
   useEffect(() => {
     if (tab === 'term') setTermMounted(true);
   }, [tab]);
 
   const tabsRef = useRef<HTMLDivElement>(null);
+  // Over the session a shell must not hold the keyboard: it gets Esc and Tab, so this is the way out to the tabs.
+  const leaveTerminal = (e: KeyboardEvent) => {
+    if (e.key !== 'F6' || e.ctrlKey || e.altKey || e.metaKey || e.shiftKey) return;
+    e.preventDefault();
+    e.stopPropagation();
+    tabsRef.current?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')?.focus();
+  };
   const extTabs = useInspectorPanels(agent, onTab, ID);
   const isExt = tab.startsWith('ext:');
   const subsCount = agent.subagents.length + agent.backgroundCommands.length;
@@ -67,7 +77,24 @@ export function Inspector({ agent, events, subEvents, tab, onTab, now, stopReque
   return (
     // A size container: at its default 340px and below the five tabs tighten their padding, and near the 300px
     // minimum their text too, so they stay on one row with "Subagents 99" and "Terminal" is never clipped.
-    <ResizableAside panel={PANELS.focusInspector} aria-label="Inspector" className="@container flex flex-col bg-panel border-l border-line box-border min-h-0">
+    <ResizableAside
+      panel={PANELS.focusInspector}
+      id={PANEL_ID.inspector}
+      aria-label="Inspector"
+      className={cn(
+        '@container flex flex-col bg-panel border-l border-line box-border min-h-0 @max-[1045px]/focus:absolute @max-[1045px]/focus:inset-y-0 @max-[1045px]/focus:right-0 @max-[1045px]/focus:z-30 @max-[1045px]/focus:max-w-full @max-[1045px]/focus:shadow-dialog',
+        !over && '@max-[1045px]/focus:hidden',
+      )}
+      handleClassName="@max-[1045px]/focus:hidden"
+    >
+      <div className="hidden @max-[1045px]/focus:flex items-center justify-end gap-2 px-2 pt-2">
+        {tab === 'term' && (
+          <span className="flex items-center gap-1.5 text-[11.5px] text-ink-3">
+            <Kbd>F6</Kbd> leaves the terminal
+          </span>
+        )}
+        <ClosePanelButton label="Close the inspector" className="@max-[1045px]/focus:flex" />
+      </div>
       <div ref={tabsRef} className="px-2 @max-[339px]:px-1 pt-2 border-b border-line">
         <Tabs
           tabs={tabs}
@@ -105,10 +132,10 @@ export function Inspector({ agent, events, subEvents, tab, onTab, now, stopReque
         {tab === 'artifacts' && <ArtifactsPanel agent={agent} events={events} />}
       </div>
       {termMounted && (
-        <div {...tabPanelProps(ID, 'term')} hidden={tab !== 'term'} className="flex-1 min-h-0 flex flex-col" style={tab !== 'term' ? { display: 'none' } : undefined}>
+        <div {...tabPanelProps(ID, 'term')} onKeyDownCapture={over ? leaveTerminal : undefined} hidden={tab !== 'term'} className="flex-1 min-h-0 flex flex-col" style={tab !== 'term' ? { display: 'none' } : undefined}>
           {agent.worktreePath ? (
             // Several shells per agent, in its worktree (xterm loads with the first one shown).
-            <TerminalTabs key={agent.id} group={`agent:${agent.id}`} label="Terminals in the agent's worktree" newCwd={agent.worktreePath} autoStart visible={tab === 'term'} />
+            <TerminalTabs key={agent.id} group={`agent:${agent.id}`} label="Terminals in the agent's worktree" newCwd={agent.worktreePath} autoStart autoFocus={!over} visible={tab === 'term'} />
           ) : (
             <EmptyState icon="terminal" title="No worktree yet" description="The terminal opens in the agent's worktree once it has one." className="flex-1" />
           )}

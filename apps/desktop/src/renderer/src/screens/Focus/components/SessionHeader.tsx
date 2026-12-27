@@ -19,6 +19,7 @@ import { MODE_LABEL, type ModeChoice, isSubagentActive, modelEffort, routeLabel,
 import { budgetTip, startedByAutopilotTip, startedByScheduleTip } from '../../../lib/badgeTips';
 // The status sets the header and the agent's right-click menu share.
 import { PAUSABLE, RERUNNABLE, RESUMABLE, STOPPABLE } from '../../../lib/agentMenu';
+import { AgentListButton, InspectorButton } from './SidePanels';
 import { StepTracker } from './StepTracker';
 
 const SEP = (
@@ -28,12 +29,15 @@ const SEP = (
 );
 
 /**
- * The header's rows never wrap, down to the 1100px window minimum (main is a size container, see
- * index.tsx): below 700px of session width the title and meta truncate, secondary meta drops,
- * and Raw terminal / Pause / "Context" / "Own context" keep only their icon (the words stay as
- * the accessible name).
+ * The header's rows do not wrap (main is a size container, see index.tsx): below 700px of session width the title and
+ * meta truncate, secondary meta drops, and Raw terminal / Pause / "Context" / "Own context" keep only their icon (the
+ * words stay as the accessible name). Where the session is the only column (`NARROW_ROW`), the buttons are a row of their
+ * own and the title gets the full width under them.
  */
-const ROW = 'flex items-center gap-3 @max-[700px]:gap-2 px-5 py-3 border-b border-line min-w-0';
+export const HEADER_ROW = 'flex items-center gap-3 @max-[700px]:gap-2 px-5 py-3 border-b border-line min-w-0';
+/** `reading-flow`: Tab follows the order on screen. */
+export const NARROW_ROW = '@max-[705px]/focus:flex-wrap @max-[705px]/focus:[reading-flow:flex-visual]';
+export const NARROW_TITLE = '@max-[705px]/focus:order-last @max-[705px]/focus:basis-full';
 const NARROW_LABEL = '@max-[700px]:sr-only';
 /** Meta line: one line; items keep their size except the one marked to shrink. */
 const META = 'flex items-center gap-2 text-[12px] text-ink-3 whitespace-nowrap overflow-hidden min-w-0 py-0.5 -my-0.5 px-0.5 -mx-0.5';
@@ -175,7 +179,11 @@ function AgentTitle({ agent, onRename }: { agent: AgentSummary; onRename?(title:
   }
   return (
     <>
-      <h1 className="m-0 min-w-0 text-[17px] font-semibold tracking-[-0.01em] truncate" title={agent.title} onDoubleClick={start}>
+      <h1
+        className="m-0 min-w-0 text-[17px] font-semibold tracking-[-0.01em] truncate @max-[705px]/focus:whitespace-normal @max-[705px]/focus:line-clamp-2 @max-[705px]/focus:max-w-[calc(100%-32px)]"
+        title={agent.title}
+        onDoubleClick={start}
+      >
         {agent.title}
       </h1>
       {onRename && <IconButton ref={pencil} icon="pencil" iconSize={14} size={28} aria-label="Rename agent" title="Rename agent" onClick={start} className="shrink-0 !w-6 !h-6" />}
@@ -227,8 +235,9 @@ function StartedBy({ id }: { id: string }) {
 function HeaderFrame({ agent, onRename, status, needs, children }: { agent: AgentSummary; onRename?(title: string): void; status: ReactNode; needs?: NeedsYouNext; children: ReactNode }) {
   return (
     <div className="flex flex-col gap-1.5 px-5 pt-3 pb-1 border-b border-line min-w-0">
-      <div className="flex items-center gap-2 min-w-0 h-[30px]">
-        <div className="flex-1 min-w-0 flex items-center gap-2">
+      <div className={cn('flex items-center gap-2 min-w-0 h-[30px] @max-[705px]/focus:h-auto', NARROW_ROW)}>
+        <AgentListButton />
+        <div className={cn('flex-1 min-w-0 flex items-center gap-2 @max-[705px]/focus:flex-wrap @max-[705px]/focus:gap-y-0.5', NARROW_TITLE)}>
           <AgentTitle agent={agent} onRename={onRename} />
           {status}
         </div>
@@ -239,6 +248,7 @@ function HeaderFrame({ agent, onRename, status, needs, children }: { agent: Agen
             </span>
           </Button>
         )}
+        <InspectorButton />
       </div>
       <div className="flex items-center gap-3 @max-[900px]:gap-2 @max-[700px]:gap-1.5 min-w-0 pb-1.5">{children}</div>
       <StepTracker agent={agent} />
@@ -455,8 +465,9 @@ export function SubagentHeader({ agent, sub, now, onLead, onStop, stopRequested 
   const used = contextFraction(sub.contextUsed ?? 0, subWindow);
   const active = isSubagentActive(sub);
   return (
-    <div className={ROW}>
-      <div className="flex flex-col gap-[3px] flex-1 min-w-0">
+    <div className={cn(HEADER_ROW, NARROW_ROW)}>
+      <AgentListButton />
+      <div className={cn('flex flex-col gap-[3px] flex-1 min-w-0', NARROW_TITLE)}>
         <nav aria-label="Breadcrumb" className="flex items-center gap-1.5 text-[12px] text-ink-3 min-w-0 whitespace-nowrap">
           <button type="button" onClick={onLead} className="min-w-0 truncate border-0 bg-transparent p-0 text-link text-[12px] text-left hover:text-link-hover" title={agent.title}>
             {agent.title}
@@ -506,6 +517,7 @@ export function SubagentHeader({ agent, sub, now, onLead, onStop, stopRequested 
         </Tooltip>
       )}
       {sub.status === 'done' && <Icon name="check" size={16} className="text-ok" title="Done" />}
+      <InspectorButton />
     </div>
   );
 }
