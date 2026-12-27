@@ -4,6 +4,16 @@ import { clock, make, useObserverClock } from './testing.js';
 useObserverClock();
 
 describe('settings and extensions', () => {
+  it('project_setup_saved: set or cleared, never the command or the project', () => {
+    const t = make(true);
+    t.o.command('settings.saveProjectSetup', { projectId: 'p1', setup: 'npm ci --token secret' }, { ok: true });
+    t.o.command('settings.saveProjectSetup', { projectId: 'p1', setup: null }, { ok: true });
+    expect(t.events).toEqual([
+      { name: 'project_setup_saved', props: { action: 'set' } },
+      { name: 'project_setup_saved', props: { action: 'cleared' } },
+    ]);
+  });
+
   it('extension_installed: official marketplace ids only, never folder, git or a custom index', () => {
     const ext = (source: string, name = 'oide-browser-preview') => ({
       id: 'x',

@@ -1096,6 +1096,13 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
       dispatch: (request) => (ctx.invoke ? ctx.invoke(request) : Promise.resolve({ ok: false as const, error: { code: 'unavailable', message: 'oIDE is still starting. Try again in a moment.' } })),
       bypass: () => settings.get().orchestrator.bypassApprovals,
       confirm: (label, signal) => confirmations.confirm({ for: 'command', label, ...(signal ? { signal } : {}) }),
+      nameOf: (target, id) => {
+        if (target === 'artifact') return artifacts.metaOf(id).title;
+        if (target === 'project') return store.projects.get(id)?.name;
+        // An archived agent has left the supervisor; its row keeps the title.
+        const archived = () => store.agents.get(id);
+        return late.agents?.supervisor.get(id)?.title ?? archived()?.summary?.title ?? archived()?.title;
+      },
       handedOff: (id) => orchestratorHandedOff.add(id),
       // The registered command name and the outcome only: never the input or output.
       track: (props) => void ctx.telemetry?.service.track('orchestrator_invoke', props),

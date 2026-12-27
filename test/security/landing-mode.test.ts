@@ -59,7 +59,7 @@ describe('How work lands is local, Manual by default, and guarded in main', () =
     expect((await h.call('landing.status', undefined)).projects).toEqual([]);
   });
 
-  it('"Merge into main" asks once in main, says it merges and pushes with no pull request; Cancel leaves Manual', async () => {
+  it('"Merge into main" asks once in main, says it merges and pushes with no pull request, then asks about the checks; Cancel leaves Manual', async () => {
     const { h, p } = await setup();
     // Plain Node, no override: the dialog answers Cancel.
     expect(await h.fails('settings.update', { patch: { agents: { landing: { mode: { [p.id]: 'merge_main' }, localMerge: { [p.id]: { push: true } } } } } })).toBe('forbidden');
@@ -70,17 +70,20 @@ describe('How work lands is local, Manual by default, and guarded in main', () =
     await h.call('settings.update', { patch: { agents: { landing: { mode: { [p.id]: 'merge_main' }, localMerge: { [p.id]: { push: true } } } } } });
     expect(mode(h, p.id)).toBe('merge_main');
     expect(h.services.store.settings.get().agents.landing.localMerge[p.id]).toEqual({ on: false, push: true });
-    // One dialog covers merge and push.
-    expect(seen).toHaveLength(1);
+    // One dialog covers merge and push; the checks nobody accepted yet are a separate yes, with every command.
+    const both = [expect.stringMatching(/^Merge Verified work into main/), 'Run these checks on agents’ work?'];
+    expect(seen.map((o) => o.title)).toEqual(both);
+    expect(seen[1]!.detail).toContain('node -e "0"');
+    expect((await h.call('checks.forProject', { projectId: p.id }))!.accepted).toBe(true);
     expect(seen[0]!.message).toMatch(/merge Verified work into main and push it, with no pull request/);
-    // Back to Manual and on again: asked once per project.
+    // Back to Manual and on again: asked once per project, and the checks are accepted by now.
     await h.call('settings.update', { patch: { agents: { landing: { mode: { [p.id]: 'manual' } } } } });
     await h.call('settings.update', { patch: { agents: { landing: { mode: { [p.id]: 'merge_main' } } } } });
-    expect(seen).toHaveLength(1);
+    expect(seen.map((o) => o.title)).toEqual(both);
     // "And push" turned on again later asks every time.
     await h.call('settings.update', { patch: { agents: { landing: { localMerge: { [p.id]: { push: false } } } } } });
     await h.call('settings.update', { patch: { agents: { landing: { localMerge: { [p.id]: { push: true } } } } } });
-    expect(seen.map((o) => o.title)).toEqual([expect.stringMatching(/^Merge Verified work into main/), expect.stringMatching(/^Also push main/)]);
+    expect(seen.map((o) => o.title)).toEqual([...both, expect.stringMatching(/^Also push main/)]);
     // The two modes can never both be on: Pull request replaces it.
     await h.call('settings.update', { patch: { agents: { landing: { mode: { [p.id]: 'pull_request' } } } } });
     expect(mode(h, p.id)).toBe('pull_request');

@@ -592,7 +592,8 @@ results arrive as transcript lines and spoken one-liners.
   the card; a design comment (`artifacts.setPins`) opens the design; another artifact write opens it; `settings.update`
   whose patch touches only settings the Autopilot inspector shows opens that stage of the line and pulses the row
   ([The Autopilot line](#the-autopilot-line)), any other patch opens the section of its first key
-  (`SETTINGS_KEY_SECTION`), the project, permission, technique and model writes theirs; review and merge commands (`review.*`, `git.mergeLocal`, `git.push`, `git.openPr`, …) open Review on that
+  (`SETTINGS_KEY_SECTION`), the project, permission, technique and model writes theirs; `checks.accept` and
+  `checks.save` that project's Checks block in Settings › Projects, before the question; review and merge commands (`review.*`, `git.mergeLocal`, `git.push`, `git.openPr`, …) open Review on that
   branch; agent commands open Focus (a new or archived one: the Wall); `autopilot.runs` the Autopilot screen on the same
   range, project and starter, `autopilot.setEnabled` its Approved stage, `autopilot.pause` Dispatch, any other
   `autopilot.*` the screen. Other reads (`isReadCommand`) and unknown commands do not move the window.
@@ -757,11 +758,11 @@ Freefall pattern; ADR 0059 decision 8). Contract: `packages/protocol/src/orchest
   approving cards (`artifacts.boardApprove`, and an `artifacts.boardApply` batch that would approve one: the person's
   path approves a card it adds into the queue column, or moves there with a matching `seen` hash, and keeps an
   approved card's approval through an edit, ADR 0037; main simulates the batch on the board as it is,
-  `boardApplyApproval`, and the pill reads "Approve a card for work" or "Change a card approved for work"; both are
+  `boardApplyApproval`, and the pill reads "Approve a card for work on the board Backlog" or "Change a card approved for work on the board Backlog"; both are
   refused with no countdown in a turn the person did not start, [below](#every-command-oide_commands-and-oide_invoke)), merging, pushing, reverting a landing, discarding changes, a project's permission rules, trusting a
   project (`projects.trust` with `trusted: true`: it turns on the repository's `.oide/setup`, allow rules and project
   MCP servers; untrusting runs at once), the other writes to a project's `.oide/` files (`settings.saveProjectConfig`,
-  its paths that always need a person; `settings.saveProjectDesignRules`; `settings.saveTechnique` with a project),
+  its paths that always need a person; `settings.saveProjectSetup`, its worktree setup command; `settings.saveProjectDesignRules`; `settings.saveTechnique` with a project),
   removing an account, settings, every write to a project file (`files.write`, `create`, `rename`, `copy`, `writeImage`: the pill
   names the file, and a path that always needs a person, ADR 0035, reads "Change a protected file: .oide/…";
   `isProtectedPath`), running code (`terminal.runScript`, `terminal.write`, `checks.run`, `lsp.install`, extension
@@ -770,9 +771,21 @@ Freefall pattern; ADR 0059 decision 8). Contract: `packages/protocol/src/orchest
   stopping a terminal, updates). A test checks
   every name is registered, and the confirmation-coverage test fails when a handler that opens a native confirmation
   is not listed.
+- **The line says exactly what will happen** (`confirmationFor(command, input, nameOf)`). A rule's `about` names the
+  agent, artifact (a board is one) or project the call is for, and the input key with its id; main looks its title up
+  when the countdown starts (`OrchestratorCommandsDeps.nameOf`; an archived agent's too): "Merge Fix login into main",
+  "Delete Landing page", "Delete the project oide". Titles are free text: made one line without control or invisible
+  characters and cut at 80 (`plainText`). An unknown id keeps the rule's general `label` ("Merge work"), which is also
+  what `oide_commands` lists. `settings.update` names each setting and its new value
+  (`packages/protocol/src/settings-change-text.ts`, with the Autopilot line's own labels): "Change Max running to 5",
+  "Turn on Reviewer", "Reset Max running to default", "Change How work lands in oide to merge into main", "Change 3
+  settings: Max running: 5, …" ("and 4 more" past 300 characters). A text value shows only for a setting listed there
+  with `text`; any other (extra CLI flags, custom models, allow rules, a key it does not know) may hold a secret and
+  shows its name, or how many entries, alone. **A new setting** gets its name in that list.
 - **The pill** `renderer/src/components/orchestrator/ApprovalPill.tsx` (`ApprovalPillHost`, mounted once in `App.tsx`):
   under the top bar, warn border, the line, a ring counting down from `seconds` (a `progressbar` with the seconds
-  left), Cancel (Esc) and Now. It shows the newest countdown; main decides when one ends.
+  left), Cancel (Esc) and Now. The line wraps and is never cut: 120 characters take two lines, a longer one or a narrow
+  window more. It shows the newest countdown; main decides when one ends.
 
 Tests: `apps/desktop/src/main/services/orchestrator-approvals.test.ts` (an allow goes ahead only after the countdown;
 Cancel or a spoken "stop" denies; Now at once; no window denies; deny goes straight through; gone; questions),
@@ -1020,7 +1033,13 @@ command without one).
 - **How work lands**: the orchestrator changes it itself with `settings.update` on `agents.landing.mode.<projectId>`:
   `manual`, `pull_request` (a trusted project) or `merge_main` (a trusted project with declared checks; nothing lands
   until the person has accepted them). The countdown runs as for any setting, and the first `merge_main` in a project
-  still asks in main's native dialog, Bypass or not. The switches from before (`openPr: 'verified'`,
+  still asks in main's native dialog, Bypass or not. When the checks are not accepted on this computer, the next question
+  follows at once, once the mode is saved: "Run these checks on agents' work?" with every command
+  (`askChecksForMergeMain` in `main/handlers/settings.ts`; the dialog and the accept are `askToAcceptChecks` in
+  `main/handlers/checks.ts`, shared with `checks.accept`). It is a separate yes. Declined, or the list changed while it was
+  open: nothing is accepted, the mode stays, and the answer of `settings.update` has `say` beside the settings ("Nothing
+  lands yet in …"), which the orchestrator tells the person. `say` is one of the fields a cut answer always keeps
+  ([Large answers](mcp-server.md#large-answers-to-the-orchestrator)). Settings asks the same two questions. The switches from before (`openPr: 'verified'`,
   `localMerge.<projectId>.on: true`) stay refused; the refusal (`confirmLanding` in `main/handlers/settings.ts`) names
   the key and the value to send instead, so it does not send the person to Settings. Its feature file,
   `landing-and-merge.md`, says the same, and a test keeps its key and values equal to `LandingMode`.

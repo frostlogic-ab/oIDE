@@ -4,6 +4,7 @@ import { applyBoardOps, cardContentHash, resolveRoles, type BoardOp, type Kanban
 import { BUILTIN_HUMAN_PATHS, isPackageJson, matchHumanPath, type HumanPathRule } from './human-paths.js';
 import { Id } from './id.js';
 import { ORCHESTRATOR_CANCEL_WORDS, OrchestratorPresentation } from './orchestrator.js';
+import { CONFIRM_NAME_MAX, plainText, settingsChangeLine } from './settings-change-text.js';
 
 /**
  * Voice approvals (ADR 0059 decision 8, wiki orchestrator.md › Voice approvals): the orchestrator answers the
@@ -189,14 +190,32 @@ export type OrchestratorConfirmAction = z.infer<typeof OrchestratorConfirmAction
 export const OrchestratorConfirmAnswerInput = z.object({ id: z.string().min(1).max(64), action: OrchestratorConfirmAction }).strict();
 export type OrchestratorConfirmAnswerInput = z.infer<typeof OrchestratorConfirmAnswerInput>;
 
+/** What a command is about, when oIDE can look up its title: an agent, an artifact (a board is one) or a project. */
+export type ConfirmTarget = 'agent' | 'artifact' | 'project';
+/** The current title of a target (main looks it up when the countdown starts); undefined for an unknown id. */
+export type ConfirmNameOf = (target: ConfirmTarget, id: string) => string | undefined;
+
 /** One risky IPC command: the pill's line, and (when only some input is risky) which input. */
 export interface ConfirmRule {
-  /** What goes ahead, in a few words ("Delete an artifact"). */
+  /** What goes ahead, in a few words ("Delete an artifact"): the line when nothing better is known. */
   label: string;
+  /** Which target the call is about, the input key that holds its id, and the line with its title. */
+  about?: { target: ConfirmTarget; key: string; line: (name: string, input: Record<string, unknown>) => string };
   /** Only this input needs the countdown; absent: every call. */
   when?: (input: Record<string, unknown>) => boolean;
   /** The pill's line for this input when it says more than `label` (the file a write changes). */
-  describe?: (input: Record<string, unknown>) => string;
+  describe?: (input: Record<string, unknown>, nameOf: ConfirmNameOf) => string | undefined;
+}
+
+type AboutLine = NonNullable<ConfirmRule['about']>['line'];
+const agent = (line: AboutLine): Pick<ConfirmRule, 'about'> => ({ about: { target: 'agent', key: 'agentId', line } });
+const artifact = (line: AboutLine, key = 'id'): Pick<ConfirmRule, 'about'> => ({ about: { target: 'artifact', key, line } });
+const project = (line: AboutLine): Pick<ConfirmRule, 'about'> => ({ about: { target: 'project', key: 'projectId', line } });
+
+/** A title the person or an agent wrote, safe and short enough for the pill's line; undefined when nothing is left. */
+function titleFor(nameOf: ConfirmNameOf | undefined, target: ConfirmTarget, id: unknown): string | undefined {
+  if (typeof id !== 'string' || !id) return undefined;
+  return plainText(nameOf?.(target, id) ?? '', CONFIRM_NAME_MAX) || undefined;
 }
 
 const BUILTIN_RULES: readonly HumanPathRule[] = BUILTIN_HUMAN_PATHS.map((pattern) => ({ pattern, source: 'built-in' }));
@@ -227,43 +246,52 @@ const boardOps = (i: Record<string, unknown>): Array<Record<string, unknown>> =>
  */
 export const CONFIRM_COMMANDS: Readonly<Record<string, ConfirmRule>> = {
   // Deleting artifacts, folders and cards (and other board deletes).
-  'artifacts.delete': { label: 'Delete an artifact' },
+  'artifacts.delete': { label: 'Delete an artifact', ...artifact((n) => `Delete ${n}`) },
   'artifacts.folderDelete': { label: 'Delete a folder of artifacts' },
-  'artifacts.move': { label: 'Move an artifact between the repository and Personal' },
+  'artifacts.move': { label: 'Move an artifact between the repository and Personal', ...artifact((n, i) => `Move ${n} to ${i.location === 'repo' ? 'the repository' : 'Personal'}`) },
   // A batch that approves a card (moves or adds it into the queue) is checked on the board itself: `boardApplyApproval`.
   'artifacts.boardApply': {
     label: 'Delete from a board',
+    ...artifact((n) => `Delete from the board ${n}`),
     when: (i) => boardOps(i).some((o) => BOARD_DELETES.has(String(o.op)) || (o.op === 'update_property' && 'type' in o)),
   },
-  'artifacts.writeFiles': { label: 'Delete files of an artifact', when: (i) => Array.isArray(i.deletes) && i.deletes.length > 0 },
+  'artifacts.writeFiles': { label: 'Delete files of an artifact', ...artifact((n) => `Delete files of ${n}`), when: (i) => Array.isArray(i.deletes) && i.deletes.length > 0 },
   // Agents: archive, remove a worktree, delete, stop what the window asks about, compact, start in Bypass.
-  'agents.archive': { label: 'Archive an agent' },
-  'agents.remove': { label: 'Remove an agent and its worktree' },
-  'agents.deletePermanently': { label: 'Delete an archived agent for good' },
-  'agents.stopForCard': { label: 'Stop the agents working on a card' },
-  'agents.stopBackgroundCommand': { label: "Stop an agent's background command" },
-  'agents.compact': { label: "Compact an agent's session" },
-  'agents.spawn': { label: 'Start an agent in Bypass mode', when: (i) => i.mode === 'bypassPermissions' },
-  'agents.setMode': { label: 'Switch an agent to Bypass mode', when: (i) => i.mode === 'bypassPermissions' },
+  'agents.archive': { label: 'Archive an agent', ...agent((n) => `Archive ${n}`) },
+  'agents.remove': { label: 'Remove an agent and its worktree', ...agent((n, i) => `Remove ${n}${i.deleteWorktree === true ? ' and its worktree' : ''}`) },
+  'agents.deletePermanently': { label: 'Delete an archived agent for good', ...agent((n) => `Delete ${n} for good`) },
+  'agents.stopForCard': { label: 'Stop the agents working on a card', ...agent((n) => `Stop ${n}`) },
+  'agents.stopBackgroundCommand': { label: "Stop an agent's background command", ...agent((n) => `Stop a background command of ${n}`) },
+  'agents.compact': { label: "Compact an agent's session", ...agent((n) => `Compact the session of ${n}`) },
+  'agents.spawn': {
+    label: 'Start an agent in Bypass mode',
+    when: (i) => i.mode === 'bypassPermissions',
+    describe: (i) => {
+      const title = typeof i.title === 'string' ? plainText(i.title, CONFIRM_NAME_MAX) : '';
+      return title ? `Start ${title} in Bypass mode` : undefined;
+    },
+  },
+  'agents.setMode': { label: 'Switch an agent to Bypass mode', ...agent((n) => `Switch ${n} to Bypass mode`), when: (i) => i.mode === 'bypassPermissions' },
   'agents.answerPermission': {
     label: "Allow an agent's permission prompt",
+    ...agent((n) => `Allow the permission prompt of ${n}`),
     when: (i) => !!i.answer && typeof i.answer === 'object' && (i.answer as Record<string, unknown>).behavior === 'allow',
   },
   // Approving, merging, landing and pushing work.
-  'artifacts.boardApprove': { label: 'Approve a card for work' },
-  'git.mergeLocal': { label: 'Merge work' },
-  'git.openPr': { label: 'Push and open a pull request' },
-  'git.push': { label: 'Push a branch' },
-  'git.pullDiverged': { label: 'Pull and push main', when: (i) => i.push === true },
-  'git.pushToPr': { label: 'Push to a pull request' },
-  'landing.retry': { label: 'Try a refused push to main again' },
+  'artifacts.boardApprove': { label: 'Approve a card for work', ...artifact((n) => onBoard('Approve a card for work', n)) },
+  'git.mergeLocal': { label: 'Merge work', ...agent((n) => `Merge ${n} into main`) },
+  'git.openPr': { label: 'Push and open a pull request', ...agent((n) => `Push ${n} and open a pull request`) },
+  'git.push': { label: 'Push a branch', ...project((n) => `Push the current branch of ${n}`) },
+  'git.pullDiverged': { label: 'Pull and push main', ...project((n) => `Pull and push main in ${n}`), when: (i) => i.push === true },
+  'git.pushToPr': { label: 'Push to a pull request', ...agent((n) => `Push ${n} to its pull request`) },
+  'landing.retry': { label: 'Try a refused push to main again', ...project((n) => `Try the refused push to main again in ${n}`) },
   'landing.revert': { label: 'Revert landed work' },
-  'checks.accept': { label: "Accept a project's checks" },
-  'checks.save': { label: "Change a project's checks" },
+  'checks.accept': { label: "Accept a project's checks", ...project((n) => `Accept the checks of ${n}`) },
+  'checks.save': { label: "Change a project's checks", ...project((n) => `Change the checks of ${n}`) },
   // Worktrees, files and changes.
-  'git.discard': { label: 'Revert changes on a branch' },
-  'git.pruneOrphans': { label: 'Remove orphaned worktrees' },
-  'git.leftoverRemove': { label: 'Delete leftover branches or folders' },
+  'git.discard': { label: 'Revert changes on a branch', ...project((n) => `Revert uncommitted changes in ${n}`) },
+  'git.pruneOrphans': { label: 'Remove orphaned worktrees', ...project((n) => `Remove orphaned worktrees of ${n}`) },
+  'git.leftoverRemove': { label: 'Delete leftover branches or folders', ...project((n) => `Delete leftover branches or folders of ${n}`) },
   'files.delete': { label: 'Delete a file' },
   'files.discardChanges': { label: 'Discard changes to a file' },
   'files.replace': { label: 'Replace text across files' },
@@ -276,32 +304,33 @@ export const CONFIRM_COMMANDS: Readonly<Record<string, ConfirmRule>> = {
   'files.writeImage': { label: 'Write an image in a project', describe: (i) => (i.overwrite === true ? `Replace the image ${String(i.path ?? '')}` : fileLine(i.path)) },
   // Running code: a script, the checks, a language server's installer, an extension's command or deploy action.
   'terminal.runScript': { label: 'Run a script in a terminal' },
-  'checks.run': { label: "Run a project's checks" },
+  'checks.run': { label: "Run a project's checks", ...agent((n) => `Run the checks on ${n}`) },
   'verification.rerunLine': { label: "Run held agents' checks again" },
   'lsp.install': { label: 'Install a language server' },
   'extensions.runCommand': { label: 'Run an extension command' },
-  'extensions.runDeployTarget': { label: "Run an extension's deploy action" },
-  'extensions.runProjectCommand': { label: 'Run an extension command on a project' },
-  'extensions.runStatusAction': { label: "Run an action of an extension's status" },
+  'extensions.runDeployTarget': { label: "Run an extension's deploy action", ...agent((n) => `Run an extension's deploy action on ${n}`) },
+  'extensions.runProjectCommand': { label: 'Run an extension command on a project', ...project((n) => `Run an extension command on ${n}`) },
+  'extensions.runStatusAction': { label: "Run an action of an extension's status", ...project((n) => `Run an action of an extension's status on ${n}`) },
   // Projects, accounts, settings, schedules, extensions, updates, terminals.
-  'projects.remove': { label: 'Remove a project from oIDE' },
+  'projects.remove': { label: 'Remove a project from oIDE', ...project((n) => `Remove ${n} from oIDE`) },
   // Trust turns on the repository's `.oide/setup`, its permission allow rules and its project MCP servers.
-  'projects.trust': { label: 'Trust a project: its setup, allow rules and MCP servers will run', when: (i) => i.trusted === true },
-  'projects.delete': { label: 'Delete a project' },
+  'projects.trust': { label: 'Trust a project: its setup, allow rules and MCP servers will run', ...project((n) => `Trust ${n}: its setup, allow rules and MCP servers will run`), when: (i) => i.trusted === true },
+  'projects.delete': { label: 'Delete a project', ...project((n) => `Delete the project ${n}`) },
   'accounts.remove': { label: 'Remove an account' },
-  'settings.update': { label: 'Change settings' },
-  'settings.saveProjectPermissions': { label: "Change a project's permission rules" },
+  'settings.update': { label: 'Change settings', describe: (i, nameOf) => settingsChangeLine(i.patch, CONFIRM_LABEL_MAX, (id) => titleFor(nameOf, 'project', id)) },
+  'settings.saveProjectPermissions': { label: "Change a project's permission rules", ...project((n) => `Change the permission rules of ${n}`) },
   // The other writes to a project's `.oide/` files (paths that always need a person, ADR 0035).
-  'settings.saveProjectConfig': { label: "Change a project's paths that always need a person" },
-  'settings.saveProjectDesignRules': { label: "Change a project's design rules" },
-  'settings.saveTechnique': { label: "Change a project's technique", when: (i) => typeof i.projectId === 'string' && i.projectId.length > 0 },
+  'settings.saveProjectConfig': { label: "Change a project's paths that always need a person", ...project((n) => `Change the paths that always need a person in ${n}`) },
+  'settings.saveProjectSetup': { label: "Change a project's worktree setup command", ...project((n, i) => `${i.setup === null ? 'Remove' : 'Change'} the worktree setup command of ${n}`) },
+  'settings.saveProjectDesignRules': { label: "Change a project's design rules", ...project((n) => `Change the design rules of ${n}`) },
+  'settings.saveTechnique': { label: "Change a project's technique", ...project((n) => `Change a technique of ${n}`), when: (i) => typeof i.projectId === 'string' && i.projectId.length > 0 },
   'settings.saveCustomModel': { label: 'Save a custom model' },
   'settings.deleteCustomModel': { label: 'Remove a custom model' },
-  'settings.deleteTechnique': { label: 'Delete a technique' },
-  'autopilot.setEnabled': { label: 'Switch Autopilot on for a board', when: (i) => i.enabled === true },
+  'settings.deleteTechnique': { label: 'Delete a technique', ...project((n) => `Delete a technique of ${n}`) },
+  'autopilot.setEnabled': { label: 'Switch Autopilot on for a board', ...artifact((n) => `Switch Autopilot on for ${n}`, 'boardId'), when: (i) => i.enabled === true },
   // The person's path only (no MCP tool reaches it): through the orchestrator, only after the person's countdown.
-  'autopilot.triageAgain': { label: "Run a board's triage again" },
-  'artifacts.triageProposed': { label: "Triage a board's proposed cards" },
+  'autopilot.triageAgain': { label: "Run a board's triage again", ...artifact((n) => `Run the triage of ${n} again`, 'boardId') },
+  'artifacts.triageProposed': { label: "Triage a board's proposed cards", ...artifact((n) => `Triage the proposed cards of ${n}`) },
   'schedules.save': { label: 'Switch a schedule on', when: (i) => i.enabled === true },
   'schedules.setEnabled': { label: 'Switch a schedule on', when: (i) => i.enabled === true },
   'schedules.delete': { label: 'Delete a schedule' },
@@ -311,7 +340,7 @@ export const CONFIRM_COMMANDS: Readonly<Record<string, ConfirmRule>> = {
   'custom.remove': { label: 'Remove a custom server' },
   'extensions.install': { label: 'Install an extension' },
   'extensions.addFromGit': { label: 'Download an extension from git' },
-  'extensions.setEnabled': { label: 'Turn on an extension', when: (i) => i.enabled === true },
+  'extensions.setEnabled': { label: 'Turn on an extension', ...project((n) => `Turn on an extension for ${n}`), when: (i) => i.enabled === true },
   'extensions.update': { label: 'Update an extension' },
   'extensions.uninstall': { label: 'Uninstall an extension' },
   // A text setting can name the program an extension's MCP server runs for every new agent (`${setting:<key>}`),
@@ -326,6 +355,17 @@ export const CONFIRM_COMMANDS: Readonly<Record<string, ConfirmRule>> = {
   'terminal.write': { label: 'Type into a terminal' },
   'terminal.kill': { label: 'Stop a terminal' },
 };
+
+/** A board step's line with the board's title: "Approve a card for work on the board Backlog". */
+function onBoard(line: string, name: string): string {
+  return `${line} on the board ${name}`;
+}
+
+/** The same for a batch `boardApplyApproval` found to approve work, with the board's title when it is known. */
+export function boardApprovalLine(line: string, boardId: string, nameOf?: ConfirmNameOf): string {
+  const name = titleFor(nameOf, 'artifact', boardId);
+  return name ? onBoard(line, name) : line;
+}
 
 /** The pill's line for an orchestrator's `artifacts.boardApply` batch that approves work (`boardApplyApproval`). */
 export const BOARD_APPLY_APPROVES = 'Approve a card for work';
@@ -367,13 +407,17 @@ export function boardApplyApproval(board: KanbanBoard, input: { ops: readonly Bo
   return changed ? BOARD_APPLY_CHANGES_APPROVED : undefined;
 }
 
-/** The pill's line when `command` with `input` needs a countdown; undefined when it runs at once. */
-export function confirmationFor(command: string, input: unknown): string | undefined {
+/**
+ * The pill's line when `command` with `input` needs a countdown; undefined when it runs at once. `nameOf` gives the
+ * title of the agent, artifact or project it is about; without it, or for an unknown id, the line is the rule's label.
+ */
+export function confirmationFor(command: string, input: unknown, nameOf: ConfirmNameOf = () => undefined): string | undefined {
   const rule = Object.hasOwn(CONFIRM_COMMANDS, command) ? CONFIRM_COMMANDS[command] : undefined;
   if (!rule) return undefined;
   const i = input && typeof input === 'object' ? (input as Record<string, unknown>) : {};
   if (rule.when && !rule.when(i)) return undefined;
-  return clip(rule.describe?.(i) ?? rule.label, CONFIRM_LABEL_MAX);
+  const title = rule.about && titleFor(nameOf, rule.about.target, i[rule.about.key]);
+  return plainText((title && rule.about?.line(title, i)) || rule.describe?.(i, nameOf) || rule.label, CONFIRM_LABEL_MAX);
 }
 
 function clip(s: string, max: number): string {

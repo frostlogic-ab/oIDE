@@ -21,6 +21,10 @@ export const settings: ObserverSection = {
         ctx.emit('pool_saved', { pick: saved.pick, size: countBucket(Array.isArray(saved.pool) ? saved.pool.length : 0) });
       }
     },
+    // The setup command: set or cleared, never the command.
+    'settings.saveProjectSetup': (ctx, { input }) => {
+      ctx.emit('project_setup_saved', { action: (input as { setup: string | null }).setup === null ? 'cleared' : 'set' });
+    },
     'extensions.install': (ctx, { output }) => {
       // Official marketplace ids only: never a folder, git or custom-index extension's name.
       const ext = output as InstalledExtension;
