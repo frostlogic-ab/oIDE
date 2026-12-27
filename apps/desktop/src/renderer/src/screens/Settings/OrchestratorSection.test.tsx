@@ -137,6 +137,18 @@ describe('Settings › Orchestrator', () => {
     await waitFor(() => expect(hint('Effort')).toBe('Only Claude Code takes this. Codex uses its own effort.'));
   });
 
+  it('the hint of the switch never claims that the button in the top bar is hidden', async () => {
+    await open();
+    const toggle = screen.getByRole('switch', { name: 'Orchestrator' });
+    const hint = () => document.getElementById(toggle.getAttribute('aria-describedby')!)!.textContent;
+    expect(hint()).toBe('Off. Turn it on here, or type to it: its button is in the top bar.');
+    expect(hint()).not.toMatch(/show/);
+    // A typed message turned it on in main: the switch follows.
+    act(() => seed({ enabled: true }));
+    expect(toggle.getAttribute('aria-checked')).toBe('true');
+    expect(hint()).toMatch(/^On: it is ready in the top bar\./);
+  });
+
   it('each control saves its own key', async () => {
     await open();
     expect(screen.getByText('The orchestrator does not count toward Max running, but the agents it starts do.')).toBeTruthy();
@@ -677,6 +689,16 @@ describe('Settings › Orchestrator › voice setup', () => {
     expect(screen.getByRole('button', { name: `Download the Whisper base (${formatModelSize(STT_MODELS['whisper-base'].bytes)})` }).textContent).toBe(`Download (${formatModelSize(STT_MODELS['whisper-base'].bytes)})`);
     fireEvent.click(screen.getByRole('button', { name: `Download the ${KOKORO_MODEL.label} (${formatModelSize(KOKORO_MODEL.bytes)})` }));
     await waitFor(() => expect(calls('voiceOut.downloadModel')).toEqual([{ source: 'settings' }]));
+  });
+
+  it('off: a setup that ended does not say that voice is ready', async () => {
+    seed({ enabled: false });
+    await open();
+    await waitFor(() => expect(useVoiceSetup.getState().status).not.toBeNull());
+    act(() => useVoiceSetup.setState({ status: { ...setupStatus(), offer: false, ready: true } }));
+    expect(screen.queryByText(/Voice is ready/)).toBeNull();
+    act(() => seed({ enabled: true }));
+    expect(screen.getByText(/Voice is ready/)).toBeTruthy();
   });
 
   it('Downloaded with Remove under Listening and Speaking; Remove frees the space', async () => {

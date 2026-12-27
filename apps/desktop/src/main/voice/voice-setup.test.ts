@@ -122,7 +122,7 @@ function setup(o: { settings?: Partial<OrchestratorSettings>; fetch: typeof fetc
   });
   late.setup = service;
   const statuses = () => events.map((e) => e.status);
-  return { service, dir, stt, tts, events, statuses, tracked, prewarm, check, announce, log };
+  return { service, settings, dir, stt, tts, events, statuses, tracked, prewarm, check, announce, log };
 }
 
 const last = (s: VoiceSetupStatus[]) => s[s.length - 1]!;
@@ -241,6 +241,14 @@ describe('VoiceSetupService', () => {
     const s = await service.status();
     expect(s.error).toBeUndefined();
     expect(s.ready).toBe(true);
+  });
+
+  it('the orchestrator turned off while it downloads: voice is not said to be ready aloud', async () => {
+    const { service, settings, check, announce } = setup({ fetch: hub(smallModels()).fetch });
+    check.mockImplementation(async () => void (settings.enabled = false));
+    await service.start();
+    expect(check).toHaveBeenCalledTimes(1);
+    expect(announce).not.toHaveBeenCalled();
   });
 
   it('a voice that loads but cannot speak: its own error, never "Voice is ready"; the engine text is only logged', async () => {
