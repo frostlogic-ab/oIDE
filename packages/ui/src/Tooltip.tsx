@@ -226,7 +226,7 @@ function PortalTooltip({ id, content, placement, className, anchorClassName, dis
       {typeof document !== 'undefined' &&
         !disabled &&
         createPortal(
-          <span ref={bubble} id={id} role="tooltip" style={style ?? undefined} className={cn('fixed z-50', BUBBLE, !style && 'hidden', className)}>
+          <span ref={bubble} id={id} role="tooltip" data-open={style ? '' : undefined} style={style ?? undefined} className={cn('fixed z-50', BUBBLE, !style && 'hidden', className)}>
             {content}
           </span>,
           document.body,

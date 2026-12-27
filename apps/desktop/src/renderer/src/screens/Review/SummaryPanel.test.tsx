@@ -531,10 +531,10 @@ describe('SummaryPanel: how the work lands (Settings › Projects › How work l
     const s = useSettings.getState().settings!;
     act(() => {
       useSettings.setState({ settings: { ...s, agents: { ...s.agents, landing: { ...s.agents.landing, mode: { [agent.projectId]: 'merge_main' } } } } });
-      useLanding.setState({ status: { paused: false, projects: [{ projectId: agent.projectId, push: false, queued: [agent.id, 'other'], holding: 'main_dirty', holdingSince: 1, holdingDetail: { files: ['.oide/config.json'] } }] } });
+      useLanding.setState({ status: { paused: false, projects: [{ projectId: agent.projectId, push: false, queued: [agent.id, 'other'], holding: 'main_dirty', holdingSince: 1, holdingDetail: { operation: 'merge', files: ['.oide/config.json'] } }] } });
     });
     render(<SummaryPanel agent={agent} comments={[]} onSendFeedback={async () => {}} onJump={() => {}} />);
-    expect(screen.getByTestId('landing-note').textContent).toBe('Landing holds: main has local changes in .oide/config.json · 2 waiting Show changes');
+    expect(screen.getByTestId('landing-note').textContent).toBe('Landing holds: a merge is unfinished in the project folder, with conflicts in .oide/config.json: finish or abort it · 2 waiting Show changes');
     fireEvent.click(within(screen.getByTestId('landing-note')).getByRole('button', { name: 'Show changes' }));
     expect(useRouter.getState().route.screen).toBe('source-control');
     act(() => useLanding.setState({ status: { paused: false, projects: [] } }));

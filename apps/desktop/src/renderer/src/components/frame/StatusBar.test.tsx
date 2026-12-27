@@ -277,9 +277,13 @@ describe('StatusBar', () => {
     expect(fullLine!.textContent).toBe(`Landing: checking ${title} with main merged in (since ${formatResetTime(since)}) · 1 waiting`);
     expect(shortLine!.textContent).toBe(`Landing: checking (since ${formatResetTime(since)}) · 1 waiting`);
     cleanup();
-    useLanding.setState({ status: { paused: false, projects: [{ projectId: 'p1', push: false, queued: [a!, b!], holding: 'main_dirty' }] } });
+    useLanding.setState({ status: { paused: false, projects: [{ projectId: 'p1', push: false, queued: [a!, b!], holding: 'main_dirty', holdingDetail: { operation: 'merge', files: ['a.ts'] } }] } });
     render(<StatusBar />);
-    expect(screen.getByTestId('landing-status').textContent).toBe('Landing · 2 waiting · main has local changes');
+    expect(screen.getByTestId('landing-status').textContent).toBe('Landing · 2 waiting · a merge is unfinished in the project folder, with conflicts in a.ts: finish or abort it');
+    cleanup();
+    useLanding.setState({ status: { paused: false, projects: [{ projectId: 'p1', push: false, queued: [a!, b!], holding: 'main_not_base', holdingDetail: { branch: 'develop' } }] } });
+    render(<StatusBar />);
+    expect(screen.getByTestId('landing-status').textContent).toBe('Landing · 2 waiting · the branch develop does not exist on this computer');
   });
 
   it('Checks shows only while a gate batch runs: how many together, and how many runs wait (ADR 0050)', () => {

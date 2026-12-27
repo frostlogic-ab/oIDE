@@ -73,6 +73,7 @@ import {
   baseConflictHeldLine,
   forgeAutoMergeOn,
   landingModeOf,
+  localLandingHoldDetailText,
   parseIssueUrl,
   sameRepo,
   sensitivePathReason,
@@ -291,7 +292,7 @@ export type AutoOpenOutcome = 'opened' | 'pushed' | 'failed' | 'skipped';
  * Local landing: the target Verified work lands on (`landingTarget`): its commit and short ref name, or why the
  * project's queue holds.
  */
-export type LocalMainCheck = { ok: true; head: string; ref: string } | { ok: false; hold: LocalLandingHold; detail?: LocalLandingHoldDetail };
+export type LocalMainCheck = { ok: true; head: string; ref: string } | { ok: false; hold: Exclude<LocalLandingHold, 'paused'>; detail?: LocalLandingHoldDetail };
 /** Why a checkout of the landing target did not follow a landing (`followCheckout`). */
 export type CheckoutFollow = { followed: true } | { followed: false; behind: number; why: FollowRefusal };
 /**
@@ -2864,13 +2865,16 @@ export class GitService {
   /**
    * Local landing: what Verified work lands on (ADR 0038 amendment 2026-12-10), never the project folder's state.
    * With push: `<remote>/<base>` as last fetched (`branch.<base>.remote`, else `origin`); no remote, or no such
-   * remote-tracking branch, holds (`no_upstream`). Without: the local `refs/heads/<base>`, held only while a merge,
-   * rebase, revert or cherry-pick is in progress in the checkout where `<base>` is checked out (`main_dirty`).
+   * remote-tracking branch, holds (`no_upstream`). Without: the local `refs/heads/<base>`, held when it does not exist
+   * (`main_not_base`, naming it) and while a merge, rebase, revert or cherry-pick is in progress in the checkout where
+   * `<base>` is checked out (`main_dirty`, naming the operation, its conflicted files and that checkout when it is not
+   * the project folder).
    * `head` is the target's commit and `ref` its short name (`origin/main`, `main`), as landed notices name it.
    */
   async landingTarget(projectId: string, base: string, push: boolean): Promise<LocalMainCheck> {
     const p = this.project(projectId);
-    if (!isSafeRef(base)) return { ok: false, hold: 'main_not_base' };
+    const missing: LocalMainCheck = { ok: false, hold: 'main_not_base', detail: { branch: base.slice(0, 250) } };
+    if (!isSafeRef(base)) return missing;
     const git = new Git({ cwd: p.path, env: { GIT_OPTIONAL_LOCKS: '0' } });
     if (push) {
       const remote = await landingRemote(git, base);
@@ -2879,11 +2883,18 @@ export class GitService {
       return ref && sha ? { ok: true, head: sha, ref } : { ok: false, hold: 'no_upstream' };
     }
     const sha = await git.revParse(`refs/heads/${base}`);
-    if (!sha) return { ok: false, hold: 'main_not_base' };
+    if (!sha) return missing;
     const co = await checkoutOf(git, base).catch(() => undefined);
-    if (co && (await operationInProgress(git.at(co)))) {
+    const operation = co && (await operationInProgress(git.at(co)));
+    if (co && operation) {
       const files = [...new Set((await git.at(co).out(['diff', '--name-only', '--diff-filter=U', '-z']).catch(() => '')).split('\0').filter(Boolean).map((f) => f.slice(0, 1000)))];
-      return { ok: false, hold: 'main_dirty', detail: files.length ? { files: files.slice(0, LOCAL_LANDING_HOLD_FILES), ...(files.length > LOCAL_LANDING_HOLD_FILES ? { more: files.length - LOCAL_LANDING_HOLD_FILES } : {}) } : {} };
+      const detail: LocalLandingHoldDetail = {
+        operation,
+        ...(samePath(co, p.path) ? {} : { folder: co }),
+        ...(files.length ? { files: files.slice(0, LOCAL_LANDING_HOLD_FILES) } : {}),
+        ...(files.length > LOCAL_LANDING_HOLD_FILES ? { more: files.length - LOCAL_LANDING_HOLD_FILES } : {}),
+      };
+      return { ok: false, hold: 'main_dirty', detail };
     }
     return { ok: true, head: sha, ref: base };
   }
@@ -3218,7 +3229,7 @@ export class GitService {
     if (!/^[0-9a-f]{40,64}$/.test(sha)) throw new IpcError('Not a commit id.', 'invalid');
     for (let i = 0; i < 3; i++) {
       const t = await this.landingTarget(p.id, base, push);
-      if (!t.ok) throw new IpcError(`oIDE cannot revert it now: ${t.hold === 'no_upstream' ? `${base} has no remote to push to` : `a merge or rebase is in progress where ${base} is checked out`}.`, 'conflict');
+      if (!t.ok) throw new IpcError(`oIDE cannot revert it now: ${t.hold === 'no_upstream' ? `${base} has no remote to push to` : localLandingHoldDetailText(t.hold, t.detail)}.`, 'conflict');
       if (!(await git.test(['merge-base', '--is-ancestor', '--end-of-options', sha, t.head]))) throw new IpcError(`That merge is no longer on ${t.ref}.`, 'conflict');
       const r = await revertTree(git, sha, t.head);
       if ('conflicts' in r) throw new IpcError(`Reverting the merge conflicts with later commits (${r.conflicts.slice(0, 5).join(', ')}). Nothing was changed.`, 'conflict');
