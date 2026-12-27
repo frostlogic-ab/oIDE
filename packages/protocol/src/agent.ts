@@ -2149,13 +2149,20 @@ export const WaitingNotice = z.object({
 });
 export type WaitingNotice = z.infer<typeof WaitingNotice>;
 
+/** The person clicked Resume on an agent its plan limit had stopped: it goes on with its task. Never sent on its own (hard rule 6). */
+export const ResumeNotice = z.object({
+  kind: z.literal('oide-notice'),
+  notice: z.literal('resume'),
+});
+export type ResumeNotice = z.infer<typeof ResumeNotice>;
+
 /**
  * Short notes oIDE delivers itself (Focus shows each as one small oIDE line): an overlap heads-up, a landed
  * notice, a changed checks list, a peer's note or (to the orchestrator) what happened, its drive paused or resumed, and
- * that the person's next request waits.
+ * that the person's next request waits, or that the person resumed it after a plan limit.
  * Built in main only: `agents.send` refuses them.
  */
-export const OideNoticeMessage = z.discriminatedUnion('notice', [OverlapNoticeMessage, LandedNoticeMessage, ChecksNoticeMessage, PeerMessageNotice, HeardEventsNotice, DriveNotice, WaitingNotice]);
+export const OideNoticeMessage = z.discriminatedUnion('notice', [OverlapNoticeMessage, LandedNoticeMessage, ChecksNoticeMessage, PeerMessageNotice, HeardEventsNotice, DriveNotice, WaitingNotice, ResumeNotice]);
 export type OideNoticeMessage = z.infer<typeof OideNoticeMessage>;
 
 /** At most this many artifacts ride on one `artifact` message (Focus and the artifact agent chat). */

@@ -1,15 +1,17 @@
 import { useMemo } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import type { Scope } from '@oide/protocol';
+import { useLandsItself } from '../../../lib/useLandsItself';
 import { agentsInScope, useAgents } from '../../../stores/agents';
 import { useNow } from '../actions';
 import { lineSentence, readyWait, usualTimes } from './lineTimes';
 import { useLineHistory, useLineHistoryLoader, useLineRuns } from './useLineHistory';
 
-/** The oldest wait in Ready to merge, over the whole scope: a search does not change it. */
+/** The oldest wait for the person in Ready to merge, over the whole scope: a search does not change it. */
 export function useReadyWait(scope: Scope): { ready: number; waitMs: number | undefined } {
   const runs = useLineRuns(scope);
-  const { count, since } = useAgents(useShallow((s) => readyWait(agentsInScope(s.byId, s.order, scope), runs)));
+  const landsItself = useLandsItself();
+  const { count, since } = useAgents(useShallow((s) => readyWait(agentsInScope(s.byId, s.order, scope), runs, landsItself)));
   const now = useNow();
   return { ready: count, waitMs: since === undefined ? undefined : Math.max(0, now - since) };
 }

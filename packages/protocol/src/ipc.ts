@@ -1198,6 +1198,9 @@ export const Commands = {
    * move (ADR 0037 amendment 2026-12-07); unset means a person. `triage` (ADR 0057): Autopilot triage of the
    * approval: when it last edited the card or decided, its verdict (unset while pending), its note (plain text,
    * from the agent) and the board version that shows the card as the person approved it.
+   * `approvedVersion` (with `approvedHash`, the `cardContentHash` of the card in it): a board version that shows
+   * the card as the person approved it, so the panel can show what changed since. Missing on older records. Show
+   * that version's text only when the card in it hashes to `approvedHash`.
    */
   'artifacts.boardApprovals': cmd(
     z.object({ id: Id }),
@@ -1208,6 +1211,8 @@ export const Commands = {
           at: z.number(),
           state: z.enum(['approved', 'changed']),
           by: z.enum(['person', 'setting']).optional(),
+          approvedVersion: z.number().int().nonnegative().optional(),
+          approvedHash: ContentHash.optional(),
           triage: z.object({ at: z.number(), verdict: z.enum(['ready', 'needs_person']).optional(), note: z.string().max(500).optional(), approvedVersion: z.number().int().nonnegative() }).optional(),
         }),
       ),

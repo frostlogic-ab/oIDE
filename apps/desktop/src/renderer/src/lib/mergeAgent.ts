@@ -4,7 +4,7 @@
  * `mergeAgent`, so what a merge does, its auto-stash note and the offer to push are the same in both.
  */
 import { create } from 'zustand';
-import { needsPerson, landingModeOf, type AgentSummary, type CommandOutput, type LandingMode, type MergePrediction } from '@oide/protocol';
+import { needsPerson, landingModeOf, type AgentSummary, type CommandOutput, type LandingMode, type LocalLandingProjectStatus, type MergePrediction } from '@oide/protocol';
 import { runSync } from '../screens/SourceControl/actions';
 import { useGit } from '../screens/SourceControl/gitStore';
 import { reasonsText } from '../screens/Wall/line/asks';
@@ -89,6 +89,52 @@ export function summaryBlock(agent: AgentSummary, { landing, openPr }: LineMerge
   // Its pull requests or its merge queue land the work: a merge here would race them.
   if (landing !== 'manual') return 'lands-another-way';
   return undefined;
+}
+
+/** What `landsItself` needs besides the agent's summary. */
+export interface OwnLandingFacts {
+  landing: LandingMode;
+  trusted: boolean;
+  /** Its project's merge queue as main last told it; undefined while main has not. */
+  queue?: LocalLandingProjectStatus | undefined;
+  /** False: no pull request can be opened (no `gh`, or no remote). */
+  prAvailable?: boolean | undefined;
+  /** `prOverdueAt` has passed. */
+  prOverdue: boolean;
+  /** Its worktree has work its pull request lacks, as far as source control knows. */
+  unpushed?: boolean | undefined;
+}
+
+/** Longer than it takes to push a branch and open its pull request. */
+export const PR_OPENS_WITHIN_MS = 2 * 60_000;
+
+/** Main opens (or pushes to) the pull request once, right when the work is Verified: after this it did not, and will not. */
+export const prOverdueAt = (agent: AgentSummary): number => (agent.verification?.finishedAt ?? 0) + PR_OPENS_WITHIN_MS;
+
+/**
+ * Whether oIDE lands this finished work without the person: it is Verified, and its project's merge queue or pull
+ * requests take it. No when the queue holds or passed it over (then it is not in the queue), it conflicts, or its pull
+ * request is missing or stuck: that waits for the person.
+ */
+export function landsItself(agent: AgentSummary, { landing, trusted, queue, ...pr }: OwnLandingFacts): boolean {
+  if (landing === 'manual' || !trusted) return false;
+  const block = summaryBlock(agent, { landing });
+  if (block !== 'lands-another-way' && block !== 'open-pr') return false;
+  if (agent.mergeConflict || agent.baseConflict || agent.prFixHeld) return false;
+  if (landing === 'pull_request') return landsByPr(agent, pr);
+  if (!queue) return true;
+  return !queue.holding && (queue.current?.agentId === agent.id || queue.batch?.includes(agent.id) === true || queue.queued.includes(agent.id));
+}
+
+/** Its pull request is about to be opened, or is open and nothing on the forge or in the worktree holds it up. */
+function landsByPr({ pr, prFix }: AgentSummary, { prAvailable, prOverdue, unpushed }: Pick<OwnLandingFacts, 'prAvailable' | 'prOverdue' | 'unpushed'>): boolean {
+  if (prAvailable === false) return false;
+  if (!pr) return !prOverdue;
+  // One a person closed is not opened again, and only a person makes a draft ready.
+  if (pr.state !== 'open') return false;
+  // Fixed by the agent; oIDE pushes it.
+  if (prFix) return true;
+  return pr.checks?.state !== 'failure' && pr.mergeable !== 'conflicting' && !(unpushed && prOverdue);
 }
 
 export function lineMergeBlock(agent: AgentSummary, facts: LineMergeFacts): LineMergeBlock | undefined {

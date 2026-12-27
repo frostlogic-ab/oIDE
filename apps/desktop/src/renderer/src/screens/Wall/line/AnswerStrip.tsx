@@ -5,14 +5,15 @@ import { Button, cn, type ButtonVariant } from '@oide/ui';
 import { lineMarkOf, sortStep } from '../../../lib/line';
 import { mergeFromLine, useLineMerges } from '../../../lib/mergeAgent';
 import { trackLineAnswered } from '../../../lib/telemetry';
+import { useLandsItself, useOwnLandingLoader } from '../../../lib/useLandsItself';
 import { useAgents } from '../../../stores/agents';
 import { projectName, useProjects } from '../../../stores/projects';
 import { navigate } from '../../../stores/router';
 import { toast } from '../../../stores/ui';
-import { allowAll, resumeAgent } from '../actions';
+import { allowAll, resumeAgent, useNow } from '../actions';
 import { inWallView, queryWords } from '../logic';
 import { rowLight, useWall } from '../wallState';
-import { allowedToast, askGroups, askText, countWaiting, names, type AskGroup, type MergeGroup } from './asks';
+import { allowedToast, askGroups, askText, canResume, countWaiting, names, type AskGroup, type MergeGroup } from './asks';
 import { MergeReadyDialog } from './MergeReadyDialog';
 import { useReadyWork } from './useReadyWork';
 
@@ -29,9 +30,13 @@ export function AnswerStrip({ scope, query }: { scope: Scope; query: string }) {
   const inView = (s: Pick<ReturnType<typeof useAgents.getState>, 'byId' | 'order'>) => s.order.map((id) => s.byId[id]).filter((a) => inWallView(a, { scope, words, projects }));
   // Agents at work change all the time; the cards need only the ones that wait.
   const waiting = useAgents(useShallow((s) => sortStep('working', inView(s)).filter((a) => WAITS.has(lineMarkOf(a)!.mark))));
-  const others = useAgents((s) => (s.loaded ? countWaiting(inView(s)) : undefined));
+  useOwnLandingLoader();
+  const landsItself = useLandsItself();
+  const others = useAgents((s) => (s.loaded ? countWaiting(inView(s), landsItself) : undefined));
   const ready = useReadyWork(useAgents(useShallow((s) => sortStep('ready', inView(s)))));
-  const groups = useMemo(() => askGroups(waiting, ready), [waiting, ready]);
+  // A plan limit resets without an event: the clock turns its card into one with Resume. It never resumes by itself.
+  const now = useNow();
+  const groups = useMemo(() => askGroups(waiting, ready, now), [waiting, ready, now]);
   // As it was on the card when Merge was clicked: what becomes ready meanwhile does not join.
   const [confirm, setConfirm] = useState<MergeGroup | null>(null);
 
@@ -91,10 +96,12 @@ export function AnswerStrip({ scope, query }: { scope: Scope; query: string }) {
   );
 }
 
-const WAITS: ReadonlySet<string> = new Set(['permission', 'question', 'stopped']);
+const WAITS: ReadonlySet<string> = new Set(['permission', 'question', 'stopped', 'limit']);
 
 const cardTitle = (group: AskGroup): string => {
   if (group.kind === 'merge') return 'merge';
+  // Of any project, and told apart by their reset times.
+  if (group.kind === 'limit') return group.key;
   const { title, target } = askText(group);
   return `${title.replace(/^\d+ wants?/, '')} ${target ?? ''}`;
 };
@@ -113,7 +120,7 @@ interface CardProps {
   onMerge(group: MergeGroup): void;
 }
 
-const BUTTON: Record<AskGroup['kind'], ButtonVariant> = { permission: 'warn', question: 'warn', stopped: 'secondary', merge: 'review', review: 'review-outline' };
+const BUTTON: Record<AskGroup['kind'], ButtonVariant> = { permission: 'warn', question: 'warn', stopped: 'secondary', limit: 'secondary', merge: 'review', review: 'review-outline' };
 
 /** One answer. Hovering or focusing the card lights up its agents. */
 function Card({ group, project, settled, onMerge }: CardProps) {
@@ -143,7 +150,7 @@ function Card({ group, project, settled, onMerge }: CardProps) {
     if (group.kind === 'merge') return onMerge(group);
     trackLineAnswered(group.kind, group.agents.length);
     if (group.kind === 'review') return navigate('review', { agentId: group.agents[0]!.id });
-    if (group.kind === 'question') return navigate('focus', { agentId: group.agents[0]!.id });
+    if (group.kind === 'question' || (group.kind === 'limit' && !group.canResume)) return navigate('focus', { agentId: group.agents[0]!.id });
     setBusy(true);
     await (group.kind === 'permission' ? allow(group) : resume(group.agents));
     setBusy(false);
@@ -210,7 +217,8 @@ async function allow(group: Extract<AskGroup, { kind: 'permission' }>): Promise<
 
 async function resume(agents: readonly AgentSummary[]): Promise<void> {
   const { byId } = useAgents.getState();
-  const still = agents.filter((a) => byId[a.id]?.status === 'error' && !byId[a.id]!.resumeBlocked);
+  // As they are now: one that hit its limit again waits for the new reset.
+  const still = agents.filter((a) => byId[a.id] && canResume(byId[a.id]!, Date.now()));
   // `resumeAgent` says itself why one could not be resumed.
   const ok = await Promise.all(still.map((a) => resumeAgent(a.id)));
   const resumed = still.filter((_, i) => ok[i]);

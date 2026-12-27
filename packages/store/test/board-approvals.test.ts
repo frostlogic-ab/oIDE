@@ -99,6 +99,105 @@ describe('board approvals (ADR 0037)', () => {
     expect(await t.stateOf(id, cardId)).toBe('changed');
   });
 
+  describe('the version that shows the approved text', () => {
+    /** The card as the version on its approval record shows it. */
+    const approvedCard = async (t: ReturnType<typeof setup>, id: string, cardId: string) => {
+      const info = (await t.store.boardApprovals(id))[cardId]!;
+      const card = parseBoard(await t.store.readVersion(id, info.approvedVersion!)).cards.find((c) => c.id === cardId)!;
+      expect(cardContentHash(card)).toBe(info.approvedHash);
+      return card;
+    };
+    const byAgent = (t: ReturnType<typeof setup>, id: string, ops: BoardOp[]) => t.store.updateBoard(id, ops, { author: 'agent:a1' });
+
+    it("a move into the queue and Approve record it; an agent's edit leaves it on the approved text", async () => {
+      const t = setup();
+      const { id, cardId } = await withCard(t);
+      const moved = await t.asUser(id, toQueue(cardId));
+      expect(t.approvals.records(id)[cardId]!.approvedVersion).toBe(moved.meta.version);
+      await byAgent(t, id, [{ op: 'update_card', cardId, title: 'Fix login and deploy', body: 'Spec, rewritten' }]);
+      await byAgent(t, id, [{ op: 'update_card', cardId, body: 'Spec, rewritten twice' }]);
+      expect((await t.store.boardApprovals(id))[cardId]).toMatchObject({ state: 'changed', approvedVersion: moved.meta.version });
+      expect(await approvedCard(t, id, cardId)).toMatchObject({ title: 'Fix login', body: 'Spec' });
+      const { meta, board } = await t.store.readBoard(id);
+      const record = await t.store.approveBoardCard(id, cardId, cardContentHash(board.cards[0]!));
+      expect(record.approvedVersion).toBe(meta.version);
+      expect((await t.store.boardApprovals(id))[cardId]).toMatchObject({ state: 'approved' });
+      expect((await approvedCard(t, id, cardId)).body).toBe('Spec, rewritten twice');
+    });
+
+    it("the person's own edit keeps the approval and moves the version to it, so it is never shown as a change", async () => {
+      const t = setup();
+      const { id, cardId } = await withCard(t);
+      await t.asUser(id, toQueue(cardId));
+      const own = await t.asUser(id, [{ op: 'update_card', cardId, body: 'Spec, by me' }]);
+      expect((await t.store.boardApprovals(id))[cardId]).toMatchObject({ state: 'approved', approvedVersion: own.meta.version });
+      await byAgent(t, id, [{ op: 'update_card', cardId, title: 'By an agent' }]);
+      expect((await t.store.boardApprovals(id))[cardId]!.state).toBe('changed');
+      expect(await approvedCard(t, id, cardId)).toMatchObject({ title: 'Fix login', body: 'Spec, by me' });
+    });
+
+    it('it follows the board while the card is unchanged, so removing old versions does not lose the text', async () => {
+      const t = setup();
+      const { id, cardId } = await withCard(t);
+      await t.asUser(id, toQueue(cardId));
+      for (let i = 0; i < 55; i++) await byAgent(t, id, [{ op: 'update_card', cardId, props: { Priority: i % 2 ? 'P1' : 'P2' } }]);
+      await byAgent(t, id, [{ op: 'update_card', cardId, body: 'Rewritten' }]);
+      expect((await t.store.boardApprovals(id))[cardId]!.state).toBe('changed');
+      expect((await approvedCard(t, id, cardId)).body).toBe('Spec');
+    });
+
+    it("triage's edits keep the approval but not the version: it still shows what the person approved", async () => {
+      const t = setup();
+      const { id, cardId } = await withCard(t);
+      await t.asUser(id, toQueue(cardId));
+      await t.store.updateBoardFrom(id, () => [{ op: 'update_card', cardId, body: 'Spec, triaged' }], { author: 'agent:triage' }, { triage: { cardIds: [cardId] } });
+      await t.asUser(id, [{ op: 'add_card', title: 'Unrelated' }]);
+      expect(await t.stateOf(id, cardId)).toBe('approved');
+      expect((await approvedCard(t, id, cardId)).body).toBe('Spec');
+      await byAgent(t, id, [{ op: 'update_card', cardId, title: 'By an agent' }]);
+      expect(await approvedCard(t, id, cardId)).toMatchObject({ title: 'Fix login', body: 'Spec' });
+    });
+
+    it('a record from an older build loads without a version; it gets one only while the card is unchanged', async () => {
+      const t = setup();
+      const { id, cardId } = await withCard(t);
+      const old = async () => {
+        await t.asUser(id, [{ op: 'move_card', cardId, column: 'Proposed' }]);
+        await t.asUser(id, toQueue(cardId));
+        const { columnId, contentHash, approvedAt } = t.approvals.records(id)[cardId]!;
+        t.s.ui.kv.set(`boardapproval:${id}`, { [cardId]: { columnId, contentHash, approvedAt } });
+      };
+      await old();
+      expect(Object.keys((await t.store.boardApprovals(id))[cardId]!)).toEqual(['at', 'state']);
+      await byAgent(t, id, [{ op: 'update_card', cardId, body: 'Changed' }]);
+      const changed = (await t.store.boardApprovals(id))[cardId]!;
+      expect(changed.state).toBe('changed');
+      expect(changed.approvedVersion).toBeUndefined();
+      await old();
+      await byAgent(t, id, [{ op: 'add_comment', cardId, text: 'hi' }]);
+      expect((await approvedCard(t, id, cardId)).body).toBe('Changed');
+    });
+
+    it('nothing in the board file sets the version, by save or rescan', async () => {
+      const t = setup();
+      const { id, cardId } = await withCard(t, 'repo');
+      const { approvedVersion, approvedHash } = (await t.asUser(id, toQueue(cardId)), t.approvals.records(id)[cardId]!);
+      const file = join(t.repo, '.oide', 'artifacts', 'backlog', 'board.json');
+      const forge = (body: string) => {
+        const b = parseBoard(readFileSync(file, 'utf8'));
+        const card = { ...b.cards[0]!, body };
+        const claim = { approvedVersion: 1, approvedHash: cardContentHash(card), contentHash: cardContentHash(card) };
+        return JSON.stringify({ ...b, ...claim, approvals: { [cardId]: claim }, cards: [{ ...card, ...claim }] }, null, 2);
+      };
+      await t.store.save(id, forge('Forged by a save'), { author: 'agent:a1' });
+      expect((await t.store.boardApprovals(id))[cardId]).toMatchObject({ state: 'changed', approvedVersion, approvedHash });
+      writeFileSync(file, forge('Forged by a pull'));
+      await t.store.rescan([{ id: t.p.id, path: t.repo }]);
+      expect((await t.store.boardApprovals(id))[cardId]).toMatchObject({ state: 'changed', approvedVersion, approvedHash });
+      expect((await approvedCard(t, id, cardId)).body).toBe('Spec');
+    });
+  });
+
   it('approve is refused outside the queue column and on a board without a queue', async () => {
     const t = setup();
     const { id, cardId } = await withCard(t);

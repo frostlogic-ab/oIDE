@@ -1,18 +1,19 @@
 import { memo, useLayoutEffect, useRef, type ReactNode } from 'react';
 import type { AgentSummary } from '@oide/protocol';
 import { Icon, Tooltip, cn, useContextMenu } from '@oide/ui';
+import { useAgentLandsItself } from '../lib/useLandsItself';
 import { agentMenuItems, agentMenuLabel, type AgentMenuSurface } from '../lib/agentMenu';
 import { placeOf, type LineMark, type LinePlace } from '../lib/line';
-import { statusTime } from '../lib/lineStatus';
+import { limitReset, statusTime } from '../lib/lineStatus';
 import { trackContextMenuOpened } from '../lib/telemetry';
-import { useNow } from '../screens/Wall/actions';
+import { useIsPast, useNow } from '../screens/Wall/actions';
 import { useArchiveAgent } from '../screens/Wall/components/VideoTakes';
 import { latestActivity, permissionView } from '../screens/Wall/logic';
 import { ROW_LIGHT, type RowLight } from './rowLight';
 import { StatusMark } from './StatusMark';
 
 /** Marks that ask for a look: their titles are the brightest. */
-const BRIGHT: ReadonlySet<LineMark> = new Set<LineMark>(['permission', 'question', 'stopped', 'failing']);
+const BRIGHT: ReadonlySet<LineMark> = new Set<LineMark>(['permission', 'question', 'stopped', 'limit', 'failing']);
 
 /**
  * The agent whose row had DOM focus as it was removed, until the end of that render. On the line, an agent that moves to
@@ -47,10 +48,12 @@ export interface LineRowProps {
  * right-click, or the Menu key / Shift+F10, opens the agent's menu.
  */
 export const LineRow = memo(function LineRow({ agent, surface, onOpen, onFocus, id, current, focused, highlighted, light, subagents = 0, tipHint, children }: LineRowProps) {
-  const place = placeOf(agent);
+  const at = placeOf(agent);
+  const place = useAgentLandsItself(agent) ? { ...at, text: `${at.text}, lands on its own` } : at;
   const ref = useRef<HTMLButtonElement>(null);
   const menu = useContextMenu({ onOpen: (via) => trackContextMenuOpened(surface, via) });
   const { archive, dialog } = useArchiveAgent(agent);
+  const limit = limitReset(agent, useIsPast(agent.rateLimitResetAt));
   const subs = subagents ? `${subagents} ${subagents === 1 ? 'subagent' : 'subagents'} at work` : '';
 
   useLayoutEffect(() => {
@@ -76,7 +79,7 @@ export const LineRow = memo(function LineRow({ agent, surface, onOpen, onFocus, 
           data-highlighted={highlighted || undefined}
           data-light={light}
           aria-current={current || undefined}
-          aria-label={`${agent.title}: ${place.text}${subs && `, ${subs}`}`}
+          aria-label={`${agent.title}: ${place.text}${limit ? `, ${limit}` : ''}${subs && `, ${subs}`}`}
           onClick={() => onOpen(agent.id)}
           onFocus={() => onFocus?.(agent.id)}
           {...menu.bind()}

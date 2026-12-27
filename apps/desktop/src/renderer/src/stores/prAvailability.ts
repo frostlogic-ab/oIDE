@@ -18,7 +18,7 @@ export const usePrAvailabilityStore = create<{ byProject: Record<string, PrAvail
 const inflight = new Map<string, Promise<void>>();
 
 /** Ask main unless the answer is already yes. Calls during a question share it. */
-function ask(projectId: string): Promise<void> {
+export function askPrAvailable(projectId: string): Promise<void> {
   const known = usePrAvailabilityStore.getState().byProject[projectId];
   if (known?.available) return Promise.resolve();
   const running = inflight.get(projectId);
@@ -34,7 +34,7 @@ function ask(projectId: string): Promise<void> {
 
 /** Ask again for every project whose answer was no. */
 export function recheckPrAvailability(): void {
-  for (const [id, r] of Object.entries(usePrAvailabilityStore.getState().byProject)) if (!r.available) void ask(id);
+  for (const [id, r] of Object.entries(usePrAvailabilityStore.getState().byProject)) if (!r.available) void askPrAvailable(id);
 }
 
 /** What main said for the project, once a tile asked (undefined until then): the agent menu hides Open pull request on false. */
@@ -42,14 +42,14 @@ export const knownPrAvailable = (projectId: string): boolean | undefined => useP
 
 /** True until main says no. */
 export function usePrAvailable(projectId: string): boolean {
-  useEffect(() => void ask(projectId), [projectId]);
+  useEffect(() => void askPrAvailable(projectId), [projectId]);
   return usePrAvailabilityStore((s) => s.byProject[projectId]?.available ?? true);
 }
 
 /** Session-long, so the agent menu is right on screens without a tile too. */
 export function connectPrAvailability(): () => void {
   const off = oide.on('git.changed', ({ projectId }) => {
-    if (knownPrAvailable(projectId) === false) void ask(projectId);
+    if (knownPrAvailable(projectId) === false) void askPrAvailable(projectId);
   });
   window.addEventListener('focus', recheckPrAvailability);
   return () => {
