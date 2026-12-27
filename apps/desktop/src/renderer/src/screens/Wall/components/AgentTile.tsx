@@ -21,6 +21,16 @@ import { stopSubagent } from '../../Focus/actions';
 
 export const tileDomId = (agentId: string) => `wall-tile-${agentId}`;
 
+/** Move DOM focus (and the selection) to an agent's tile, or its row on the line. */
+export function focusTile(agentId: string): void {
+  useWall.getState().setFocused(agentId);
+  const el = document.getElementById(tileDomId(agentId));
+  if (el) {
+    el.focus({ preventScroll: true });
+    el.scrollIntoView?.({ block: 'nearest' });
+  }
+}
+
 const INTERACTIVE = 'button, a, input, textarea, select, label, summary, [role="button"]';
 
 /**

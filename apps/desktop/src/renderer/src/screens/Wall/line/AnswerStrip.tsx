@@ -1,19 +1,20 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type FocusEvent, type MouseEvent, type RefObject } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import type { AgentSummary, Scope } from '@oide/protocol';
-import { Button, cn, type ButtonVariant } from '@oide/ui';
+import { Button, cn, type ButtonProps, type ButtonVariant } from '@oide/ui';
 import { lineMarkOf, sortStep } from '../../../lib/line';
 import { mergeFromLine, useLineMerges } from '../../../lib/mergeAgent';
-import { trackLineAnswered } from '../../../lib/telemetry';
+import { trackLineAnswered, trackLineRestShown } from '../../../lib/telemetry';
 import { useLandsItself, useOwnLandingLoader } from '../../../lib/useLandsItself';
 import { useAgents } from '../../../stores/agents';
 import { projectName, useProjects } from '../../../stores/projects';
 import { navigate } from '../../../stores/router';
 import { toast } from '../../../stores/ui';
 import { allowAll, denyAll, resumeAgent, useNow } from '../actions';
+import { focusTile } from '../components/AgentTile';
 import { inWallView, queryWords } from '../logic';
 import { rowLight, useWall } from '../wallState';
-import { answeredToast, askGroups, askText, canResume, countWaiting, names, type AskGroup, type MergeGroup } from './asks';
+import { answeredToast, askGroups, askText, canResume, MAX_CARDS, names, waitingAgents, waitText, type AskGroup, type MergeGroup } from './asks';
 import { MergeReadyDialog } from './MergeReadyDialog';
 import { useReadyWork, useTellRows } from './useReadyWork';
 
@@ -22,7 +23,8 @@ export const SETTLE_MS = 500;
 
 /**
  * "What clears the most": what waits for an answer, one card per answer. It follows the scope and the search, as the
- * columns do, so it never answers an agent that is not on screen.
+ * columns do, so it never answers an agent that is not on screen. What it does not show, it says: how many more cards
+ * there are, and what the agents wait for that no card can answer.
  */
 export function AnswerStrip({ scope, query }: { scope: Scope; query: string }) {
   const projects = useProjects((s) => s.list);
@@ -32,18 +34,26 @@ export function AnswerStrip({ scope, query }: { scope: Scope; query: string }) {
   const waiting = useAgents(useShallow((s) => sortStep('working', inView(s)).filter((a) => WAITS.has(lineMarkOf(a)!.mark))));
   useOwnLandingLoader();
   const landsItself = useLandsItself();
-  const others = useAgents((s) => (s.loaded ? countWaiting(inView(s), landsItself) : undefined));
+  const others = useAgents(useShallow((s) => (s.loaded ? waitingAgents(inView(s), landsItself) : undefined)));
   const ready = useReadyWork(useAgents(useShallow((s) => sortStep('ready', inView(s)))));
   useTellRows(ready.review);
   // A plan limit resets without an event: the clock turns its card into one with Resume. It never resumes by itself.
   const now = useNow();
   const groups = useMemo(() => askGroups(waiting, ready, now), [waiting, ready, now]);
+  const [all, setAll] = useState(false);
+  const shown = all ? groups : groups.slice(0, MAX_CARDS);
+  const listId = useId();
+  const list = useRef<HTMLOListElement>(null);
+  // The cards that were left out can still be past the edge of the row: from its start, as many of them show as fit.
+  useLayoutEffect(() => {
+    if (all) list.current?.children[MAX_CARDS]?.scrollIntoView?.({ block: 'nearest', inline: 'start' });
+  }, [all]);
   // As it was on the card when Merge was clicked: what becomes ready meanwhile does not join.
   const [confirm, setConfirm] = useState<MergeGroup | null>(null);
 
   const strip = useRef<HTMLElement>(null);
   useToastLift(strip);
-  const order = groups.map((g) => g.key).join('\n\n');
+  const order = shown.map((g) => g.key).join('\n\n');
   const moved = useRef({ order, at: -Infinity });
   useLayoutEffect(() => {
     if (moved.current.order !== order) moved.current = { order, at: performance.now() };
@@ -61,14 +71,14 @@ export function AnswerStrip({ scope, query }: { scope: Scope; query: string }) {
         tabIndex={-1}
         aria-label="What clears the most"
         data-testid="answer-strip"
-        className="grid grid-cols-[128px_minmax(0,1fr)] bg-panel border-t border-line outline-none @max-[705px]/wall:block @max-[705px]/wall:border-b"
+        className="grid grid-cols-[128px_minmax(0,1fr)_auto] bg-panel border-t border-line outline-none @max-[705px]/wall:block @max-[705px]/wall:border-b"
       >
         <h2 className="m-0 pt-[17px] pl-5 text-[11px] leading-[1.5] font-semibold tracking-[0.08em] uppercase text-ink-3 @max-[705px]/wall:pt-4 @max-[705px]/wall:pb-2.5 @max-[705px]/wall:pl-4">
           What clears
           <br className="@max-[705px]/wall:hidden" /> the most
         </h2>
-        <ol className="list-none m-0 p-0 min-w-0 flex overflow-x-auto @max-[705px]/wall:gap-2 @max-[705px]/wall:px-4 @max-[705px]/wall:pb-4">
-          {groups.map((group, i) => (
+        <ol ref={list} id={listId} className="list-none m-0 p-0 min-w-0 flex overflow-x-auto @max-[705px]/wall:gap-2 @max-[705px]/wall:px-4 @max-[705px]/wall:pb-4">
+          {shown.map((group, i) => (
             <Card
               key={group.key}
               group={group}
@@ -78,9 +88,38 @@ export function AnswerStrip({ scope, query }: { scope: Scope; query: string }) {
             />
           ))}
           {groups.length === 0 && others !== undefined && (
-            <li className="flex-1 flex items-center min-h-[104px] px-3.5 border-l border-line text-[13px] text-ink-3 @max-[705px]/wall:min-h-0 @max-[705px]/wall:px-0 @max-[705px]/wall:border-l-0">{ready.checking ? 'Checking what can merge…' : emptyText(others, words.length > 0)}</li>
+            <li className="flex-1 flex flex-wrap items-center content-center gap-x-3 gap-y-2 min-h-[104px] px-3.5 border-l border-line text-[13px] text-ink-3 @max-[705px]/wall:min-h-0 @max-[705px]/wall:px-0 @max-[705px]/wall:border-l-0">
+              {ready.checking ? 'Checking what can merge…' : emptyText(others, words.length > 0)}
+              {!ready.checking && others.length > 0 && (
+                <StripButton
+                  onClick={() => {
+                    trackLineRestShown('rows', others.length);
+                    focusTile(others[0]!.id);
+                  }}
+                >
+                  Show them
+                </StripButton>
+              )}
+            </li>
           )}
         </ol>
+        {/* Beside the row of cards, not in it: there it could be past the edge itself. */}
+        {groups.length > MAX_CARDS && (
+          <div className="flex items-center px-3.5 border-l border-line @max-[705px]/wall:px-4 @max-[705px]/wall:pb-4 @max-[705px]/wall:border-l-0">
+            <StripButton
+              aria-expanded={all}
+              aria-controls={listId}
+              onClick={(e) => {
+                // The second click of a double click would hide them again.
+                if (e.detail > 1) return;
+                if (!all) trackLineRestShown('cards', groups.length - MAX_CARDS);
+                setAll(!all);
+              }}
+            >
+              {all ? 'Show fewer' : `and ${groups.length - MAX_CARDS} more`}
+            </StripButton>
+          </div>
+        )}
         {confirm && (
           <MergeReadyDialog
             group={confirm}
@@ -107,9 +146,29 @@ const cardTitle = (group: AskGroup): string => {
   return `${title.replace(/^\d+ wants?/, '')} ${target ?? ''}`;
 };
 
-function emptyText(waiting: number, searching: boolean): string {
-  if (waiting) return `No request or question to answer. ${waiting} ${waiting === 1 ? 'agent waits' : 'agents wait'} for you in another way.`;
+function emptyText(waiting: readonly AgentSummary[], searching: boolean): string {
+  if (waiting.length) return `No request or question to answer. ${waitText(waiting)}.`;
   return searching ? 'None of the agents you searched for waits for you.' : 'Nothing waits for you. The line runs on its own.';
+}
+
+/**
+ * When what has the focus goes away (an answered card, with its button), the keyboard stays in the strip, but on no
+ * button: a second Enter must not allow the next card.
+ */
+function useFocusStaysInStrip(ref: RefObject<HTMLElement | null>): void {
+  useLayoutEffect(() => {
+    const el = ref.current;
+    return () => {
+      if (el?.contains(document.activeElement)) el.closest('section')?.focus({ preventScroll: true });
+    };
+  }, [ref]);
+}
+
+/** A button of the strip itself, not of a card. */
+function StripButton(props: Pick<ButtonProps, 'onClick' | 'children' | 'aria-expanded' | 'aria-controls'>) {
+  const ref = useRef<HTMLButtonElement>(null);
+  useFocusStaysInStrip(ref);
+  return <Button ref={ref} variant="secondary" {...props} />;
 }
 
 interface CardProps {
@@ -139,14 +198,7 @@ function Card({ group, project, settled, onMerge }: CardProps) {
   const light = useCardLight(group.agents);
   const lit = useWall((s) => group.agents.some((a) => rowLight(s, a.id, lineMarkOf(a)!.mark) === 'lit'));
 
-  // An answered card goes away with its button. The keyboard then stays in the strip, but on no button: a second Enter
-  // must not allow the next card.
-  useLayoutEffect(() => {
-    const el = ref.current;
-    return () => {
-      if (el?.contains(document.activeElement)) el.closest('section')?.focus({ preventScroll: true });
-    };
-  }, []);
+  useFocusStaysInStrip(ref);
 
   const ignored = (e: MouseEvent): boolean => busy || (e.detail > 0 && !settled());
 

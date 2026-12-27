@@ -85,6 +85,11 @@ export const WORKSPACE_EVENTS = {
       answer: z.enum(['allow', 'deny']).optional(),
     }),
   }),
+  wall_line_rest_shown: def({
+    from: 'renderer',
+    question: 'Do more answers wait than the cards under the Line show, or agents that no card can answer, and do people then go and look at them?',
+    props: z.object({ what: z.enum(['cards', 'rows']), count: CountBucket }),
+  }),
   notifications_snoozed: def({
     from: 'renderer',
     question: 'Do people use Do not disturb for agent notifications, and for how long?',
