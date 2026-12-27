@@ -641,6 +641,8 @@ export const OrchestratorEvent = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('drive'), state: OrchestratorDriveState }),
   /** Open its panel: the desktop notification of its own permission prompt was clicked. Only to the window used last. */
   z.object({ kind: z.literal('open-panel') }),
+  /** The person's typed message turned the switch in Settings on: the panel says so once. */
+  z.object({ kind: z.literal('turned-on') }),
   /** Pulse what a drive-mode command changed, for `ms`. */
   z.object({ kind: z.literal('highlight'), highlight: DriveHighlight, ms: z.number().int().min(0).max(10_000) }),
 ]);
