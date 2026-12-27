@@ -301,9 +301,12 @@ columns do, and subscribes to the counts only.
 ### What clears the most
 
 `line/AnswerStrip.tsx`, along the lower edge: what waits for an answer, one card per answer. `line/asks.ts` (pure) makes
-the groups from the agents the columns show (scope and search), the largest first, at most five; of one size merges,
+the groups from the agents the columns show (scope and search), the largest first; of one size merges,
 then requests, questions, errors, plan limits that have reset, and finished work for Review. Plan limits that have not reset come
 last whatever their size: their card clears nothing, so it never takes the place of one that does.
+
+The strip shows five cards (`MAX_CARDS`). When there are more it ends with **"and 2 more"**, a button that shows them all and then reads "Show
+fewer". It sits beside the row of cards, not in it, so a row that scrolls sideways never hides it. The second click of a double click does nothing.
 
 | Card | Agents | Button |
 |---|---|---|
@@ -349,12 +352,16 @@ last whatever their size: their card clears nothing, so it never takes the place
   oIDE cannot count that for every agent.
   With merge cards for two projects, each names its project too.
 - **Nothing to answer**: "Nothing waits for you. The line runs on its own." Only when that is so: with a failed gate
-  or an error that cannot be resumed it says how many agents wait in another way, and with a search that none of those found waits.
+  or an error that cannot be resumed it says what the agents wait for ("No request or question to answer. 2 failed their checks, 1 was not
+  checked.", `waitText` in `asks.ts`), and with a search that none of those found waits. The reasons are in the order of the rows
+  (`waitingAgents`), and **Show them** selects the first of those rows, focuses it and scrolls to it (`focusTile`, as J, K and N do).
+- **Keyboard**: "and N more" and "Show them" are ordinary buttons in the tab order after the cards. When one of them goes away while it has the focus, the
+  focus goes to the strip, as after an answer.
 - A new request or question also shows its toast on the Line (`promptOnScreen` in `stores/ui.ts`): a row has only a mark, and a
   card names at most three of those who ask. On Tiles there is none, since the tile shows the request.
 - Toasts sit above the strip while it is at the bottom (`--toast-lift`, read by `components/frame/Toasts.tsx`).
 - A card that is partly out of view scrolls into view when the keyboard reaches it, never on a click.
-- A click sends `wall_line_answered` ([telemetry](telemetry.md#workspace-eventsworkspacets)); each answer is a `permission_answered` as well.
+- A click sends `wall_line_answered` ([telemetry](telemetry.md#workspace-eventsworkspacets)); each answer is a `permission_answered` as well. "and N more" and Show them send `wall_line_rest_shown`.
 
 #### Merging from the line
 
@@ -386,7 +393,7 @@ In a project whose How work lands is Pull request or Merge into main, Verified w
 
 - Its row stays in Finished and is counted there. Its tooltip and accessible name say "Verified, lands on its own", also in
   [Focus's agent list](screen-focus.md#the-agent-list).
-- It is on no card, not in "N agents wait for you in another way", and not in the time finished work has waited for you.
+- It is on no card, not among the agents the strip says wait for you, and not in the time finished work has waited for you.
 - What still waits for the person in such a project: work that is not Verified or needs a person; in the project folder, or pushed
   to another branch; with conflicts; and any work in a project that is not trusted.
 - Merge into main: also all work while the queue holds (Pause too), and work the queue is not going to land now
@@ -507,8 +514,8 @@ Enter / Esc; the tile's right-click menu (status-dependent items, Stop, Archive 
 right-click menu (Open and Stop subagent while it runs, no Stop once it is done, `agents.stopSubagent` with the agent and subagent ids,
 Copy name, never the tile's menu as well); artifact agents get no tile, count nowhere and are skipped by J / K / N, while a worktree agent an
 artifact agent started stays). `screens/Wall/line/LineView.test.tsx` covers the Line view: a change to one of 60 agents renders its row only, columns, counts, search, scope, the Projects sidebar (adding and selecting a project, clicking an agent), rows,
-tooltip, menu, keys, the dialog Y opens for a cut-off request, notices, empty states, landed rows, usual times and the bar's sentence. `River.test.tsx` covers the picture's name, the chips, light, pin and Esc; `riverPath.test.ts` the shapes. `asks.test.ts` covers which requests are the same, the order and the limit of the cards, who they name and the error's first line;
-`AnswerStrip.test.tsx` each kind of card, the confirm before a merge, projects that land another way (`lib/mergeAgent.test.ts`: each reason not to merge, the order, skipped branches and the toast), `allowAll` and `denyAll` (skipped, late and failing agents), the names of Allow and Deny, the agents' names and the error, no Deny on plans and questions, the double click, the light and the empty texts. `screens/Wall/line/useLineHistory.test.ts`
+tooltip, menu, keys, the dialog Y opens for a cut-off request, notices, empty states, landed rows, usual times and the bar's sentence. `River.test.tsx` covers the picture's name, the chips, light, pin and Esc; `riverPath.test.ts` the shapes. `asks.test.ts` covers which requests are the same, the order of the cards, who they name, the error's first line, and what the agents wait for that no card can answer;
+`AnswerStrip.test.tsx` each kind of card, the confirm before a merge, projects that land another way (`lib/mergeAgent.test.ts`: each reason not to merge, the order, skipped branches and the toast), `allowAll` and `denyAll` (skipped, late and failing agents), the names of Allow and Deny, the agents' names and the error, no Deny on plans and questions, the double click, the light, the empty texts, "and N more" and Show them (also by keyboard). `screens/Wall/line/useLineHistory.test.ts`
 covers what is read and when (today's merges, pages, scope, live archive, midnight, no repeated read) and the numbers.
 
 ## Archived agents

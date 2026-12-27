@@ -525,6 +525,12 @@ export function trackLineAnswered(card: 'permission' | 'question' | 'stopped' | 
   send({ type: 'event', name: 'wall_line_answered', props: { card, agents: countBucket(agents), ...(answer && { answer }) } });
 }
 
+/** On the line, "and N more" (`cards`) or "Show them" (`rows`) was clicked, and how many of them there were (bucketed). */
+export function trackLineRestShown(what: 'cards' | 'rows', count: number): void {
+  if (!usageOn()) return;
+  send({ type: 'event', name: 'wall_line_rest_shown', props: { what, count: countBucket(count) } });
+}
+
 /** The orchestrator's top bar button (ADR 0059): its panel opened, pinned or unpinned, Stop, an action line followed (`fix-link`: a failed one), held to talk, or scrolled back to older messages. */
 export function trackOrchestratorPanel(action: 'open' | 'pin' | 'unpin' | 'stop' | 'link' | 'fix-link' | 'push-to-talk' | 'plan-step' | 'older' | 'start-again'): void {
   if (!usageOn()) return;

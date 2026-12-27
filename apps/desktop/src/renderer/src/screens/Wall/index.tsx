@@ -27,7 +27,7 @@ import { navigate } from '../../stores/router';
 import { useScope } from '../../stores/scope';
 import { toast } from '../../stores/ui';
 import { answerPermission } from './actions';
-import { AgentTile, tileDomId } from './components/AgentTile';
+import { AgentTile, focusTile, tileDomId } from './components/AgentTile';
 import { ArchivedList } from './components/ArchivedList';
 import { ArtifactsAside } from './components/ArtifactsAside';
 import { CompactDialog } from './components/CompactDialog';
@@ -56,16 +56,6 @@ const FILTERS: Array<{ id: WallFilter; label: string; tone?: 'warn' }> = [
   { id: 'running', label: 'Running' },
   { id: 'review', label: 'Review' },
 ];
-
-/** Move DOM focus (and the selection) to an agent's tile, or its row on the line. */
-export function focusTile(agentId: string): void {
-  useWall.getState().setFocused(agentId);
-  const el = document.getElementById(tileDomId(agentId));
-  if (el) {
-    el.focus({ preventScroll: true });
-    el.scrollIntoView?.({ block: 'nearest' });
-  }
-}
 
 /** The agents a view shows, in the order J and K walk them. The line has no filter chips: its columns sort by step. */
 function shownAgents(agents: Pick<ReturnType<typeof useAgents.getState>, 'byId' | 'order'>, what: { line: boolean; filter: WallFilter } & Parameters<typeof inWallView>[1]): AgentSummary[] {

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { AgentSummary, PermissionRequest } from '@oide/protocol';
 import { formatResetTime } from '../../../lib/format';
 import { lineAgents } from '../../../lib/mock/wall';
-import { answeredToast, askGroups, askText, canResume, countWaiting, MAX_CARDS, requestKey, type AskGroup } from './asks';
+import { answeredToast, askGroups, askText, canResume, MAX_CARDS, requestKey, waitingAgents, waitText, type AskGroup } from './asks';
 
 const base = lineAgents()[0]!;
 let made = 0;
@@ -94,7 +94,7 @@ describe('askGroups: the cards', () => {
     const autoBlocked: AgentSummary['autoBlocked'] = { count: 1, last: { toolUseId: 't', tool: 'Bash', summary: 'x', at: 1 } };
     const ended = [agent({ status: 'turn-ended' }), agent({ status: 'turn-ended' })];
     expect(askGroups(ended)).toEqual([]);
-    expect(countWaiting(ended)).toBe(0);
+    expect(waitingAgents(ended)).toEqual([]);
     const [group, ...rest] = askGroups([...ended, agent({ id: 'blocked', status: 'turn-ended', autoBlocked })]);
     expect(rest).toEqual([]);
     expect([group!.kind, group!.agents.map((a) => a.id)]).toEqual(['question', ['blocked']]);
@@ -107,18 +107,54 @@ describe('askGroups: the cards', () => {
     expect(askGroups(agents).map((g) => askText(g).target ?? g.kind)).toEqual(['pnpm install', 'one', 'two', 'question', 'stopped']);
   });
 
-  it('shows at most five, and drops the smallest', () => {
+  it('leaves none out, however many there are', () => {
     const single = Array.from({ length: 6 }, (_, i) => asks({ command: `cmd ${i}` }));
-    const groups = askGroups([...single, install(), install(), agent({ status: 'error' })]);
-    expect(groups).toHaveLength(MAX_CARDS);
-    expect(MAX_CARDS).toBe(5);
-    expect(groups[0]!.agents).toHaveLength(2);
+    expect(sizes([...single, install(), install(), agent({ status: 'error' })])).toEqual([2, 1, 1, 1, 1, 1, 1, 1]);
+  });
+});
+
+describe('waitingAgents and waitText: what no card can answer', () => {
+  type Gate = NonNullable<AgentSummary['verification']>;
+  const gate = (state: Gate['state'], patch: Partial<Gate> = {}) =>
+    agent({ status: 'ready-for-review', verification: { state, round: 0, maxRounds: 3, checks: 'passed', reviewer: 'pass', startedAt: 1, finishedAt: 2, ...patch } });
+  const failed = () => gate('failed', { checks: 'failed' });
+  const review = () => agent({ status: 'ready-for-review' });
+  const lost = (status: 'error' | 'rate-limited') => agent({ status, resumeBlocked: 'gone' });
+
+  it('nothing waits: no cards and no agents', () => {
+    const agents = [agent({}), agent({ status: 'queued' })];
+    expect(askGroups(agents)).toEqual([]);
+    expect(waitingAgents(agents)).toEqual([]);
+    expect(waitText([])).toBe('');
   });
 
-  it('nothing waits: no cards; countWaiting also counts what no card can answer', () => {
-    expect(askGroups([agent({}), agent({ status: 'queued' })])).toEqual([]);
-    expect(countWaiting([agent({}), agent({ status: 'queued' })])).toBe(0);
-    expect(countWaiting([agent({ status: 'ready-for-review' }), agent({ status: 'error', resumeBlocked: 'gone' }), agent({})])).toBe(2);
+  it('in the order of their rows, without the work oIDE lands on its own', () => {
+    const [toReview, lands, unchecked, toFix, stuck] = [review(), gate('verified'), gate('checks-missing'), failed(), lost('error')];
+    const agents = [toReview, lands, agent({}), unchecked, toFix, stuck];
+    expect(waitingAgents(agents, (a) => a === lands)).toEqual([stuck, toFix, unchecked, toReview]);
+    expect(waitingAgents(agents)).toContain(lands);
+  });
+
+  it('says how many wait for what, each reason once', () => {
+    expect(waitText([review(), review(), failed()])).toBe('2 wait for your review, 1 failed its checks');
+    expect(waitText([failed(), review(), failed()])).toBe('2 failed their checks, 1 waits for your review');
+  });
+
+  it.each<[string, () => AgentSummary]>([
+    ['1 failed its checks', failed],
+    ['1 could not be verified', () => gate('failed', { reviewer: 'no_verdict' })],
+    ['1 was not checked', () => gate('checks-missing', { checks: 'skipped', missing: 'not-run' })],
+    ['1 waits for you to accept the checks', () => gate('checks-missing', { checks: 'skipped', missing: 'not-accepted' })],
+    ['1 stopped with an error and cannot be resumed', () => lost('error')],
+    ['1 hit the plan limit and cannot be resumed', () => lost('rate-limited')],
+    ['1 is over its budget', () => agent({ status: 'paused', budget: { tokens: 2, workingMs: 1, maxTokens: 1, maxMs: 1, budgets: 1, over: { kind: 'tokens', at: 1 } } })],
+    ['1 wants permission', () => agent({ status: 'needs-permission', pendingPermission: undefined })],
+    ['1 waits for your review', () => gate('needs-person')],
+  ])('%s', (said, make) => {
+    const a = make();
+    expect(askGroups([a])).toEqual([]);
+    expect(waitingAgents([a])).toEqual([a]);
+    expect(waitText([a])).toBe(said);
   });
 });
 
@@ -153,7 +189,7 @@ describe('askGroups: plan limits', () => {
     const waits = [limited('A', NOW + MIN), limited('B', NOW + MIN), limited('C', NOW + MIN)];
     const single = Array.from({ length: MAX_CARDS }, (_, i) => asks({ command: `cmd ${i}` }));
     expect(askGroups([...waits, ...single.slice(1)], undefined, NOW).map((g) => g.kind)).toEqual(['permission', 'permission', 'permission', 'permission', 'limit']);
-    expect(askGroups([...waits, ...single], undefined, NOW).every((g) => g.kind === 'permission')).toBe(true);
+    expect(askGroups([...waits, ...single], undefined, NOW).slice(0, MAX_CARDS).every((g) => g.kind === 'permission')).toBe(true);
   });
 
   it('canResume: errors, and plan limits known to have reset', () => {
