@@ -38,8 +38,8 @@ export const BOARD_EVENTS = {
   board_card_approved: def({
     from: 'main',
     question:
-      'Do people approve kanban cards for agents to pick up (ADR 0037), by moving them into the queue column or with the Approve button (after a change, or on a card already there), and how many at once?',
-    props: z.object({ via: z.enum(['move', 'button']), cards: CountBucket }),
+      'Do people approve kanban cards for agents to pick up (ADR 0037), by moving them into the queue column or with Approve (after a change, or on a card already there: the button in the open card, the menu of the card, or the list beside the Autopilot line, one event per card), and how many at once?',
+    props: z.object({ via: z.enum(['move', 'button', 'menu', 'list']), cards: CountBucket }),
   }),
   board_card_images_added: def({
     from: 'main',

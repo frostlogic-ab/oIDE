@@ -10,7 +10,7 @@ import { BOARD_COLORS, acceptanceCriteria, boardPlanColumn, blockersOf, type Aut
 import { Button, Dialog, Icon, Menu, Select, StatusDot, Tooltip, cn, useContextMenu, type ContextMenuBinding, type MenuItem } from '@oide/ui';
 import { plural } from '../../../lib/format';
 import { isImeComposing } from '../../../lib/ime';
-import { cardChips, cardStyle, chipStyle, COLOR_LABEL, dropIndex, laneStyle, triageStateOf, type CardApproval } from './boardModel';
+import { cardChips, cardStyle, cardsToApprove, chipStyle, COLOR_LABEL, dropIndex, laneStyle, triageStateOf, type CardApproval } from './boardModel';
 import { OnceTip } from '../../../components/OnceTip';
 import { trackBoardColumnCollapsed, trackContextMenuOpened } from '../../../lib/telemetry';
 import { DeleteCardDialog } from './DeleteCardDialog';
@@ -48,6 +48,8 @@ export interface BoardViewProps {
   /** Start triage under the plan column (kanban-boards.md › Triage proposed cards); absent: no button. */
   planTriage?: PlanTriage | undefined;
   onOpenCard: (id: string) => void;
+  /** Approve in the menu of a queue card without a valid approval (ADR 0037); absent: not offered. */
+  onApprove?: ((cardId: string) => Promise<boolean>) | undefined;
   apply: (ops: BoardOp[]) => Promise<BoardOpResult[] | null>;
   /** Says something to screen readers (a card moved). */
   announce: (message: string) => void;
@@ -76,8 +78,9 @@ function triageLetsStart(approvals: Record<string, CardApproval> | null, cardId:
   return t !== 'pending' && t !== 'needs_person';
 }
 
-export function BoardView({ boardId, board, cards, searching, pendingIds, selectedCardId, agents, approvals = null, nextCardId, nextStarts = false, nextHolding, triageOn = false, planTriage, onOpenCard, apply, announce }: BoardViewProps) {
+export function BoardView({ boardId, board, cards, searching, pendingIds, selectedCardId, agents, approvals = null, nextCardId, nextStarts = false, nextHolding, triageOn = false, planTriage, onOpenCard, onApprove, apply, announce }: BoardViewProps) {
   const queue = resolveRoles(board).queue;
+  const toApprove = new Set(cardsToApprove(board, approvals).map((c) => c.id));
   const planColumnId = planTriage ? boardPlanColumn(board)?.id : undefined;
   const [drag, setDrag] = useState<Drag>(null);
   /** Where a dragged card would land: column and index among the other cards. */
@@ -285,6 +288,7 @@ export function BoardView({ boardId, board, cards, searching, pendingIds, select
                             open: () => onOpenCard(card.id),
                             move: (column, index) => void move(card, column, index, true),
                             remove: () => setDeleting(card),
+                            ...(onApprove && toApprove.has(card.id) ? { approve: () => void onApprove(card.id).then((ok) => ok && announce(`Approved ${card.title}.`)) } : {}),
                           })}
                         />
                       </li>
@@ -426,10 +430,11 @@ function cardMenu(
   index: number,
   count: number,
   searching: boolean,
-  act: { open: () => void; move: (column: string, index?: number) => void; remove: () => void },
+  act: { open: () => void; move: (column: string, index?: number) => void; remove: () => void; /** Only for a queue card without a valid approval. */ approve?: () => void },
 ): MenuItem[] {
   return [
     { id: 'open', label: 'Open', onSelect: act.open },
+    ...(act.approve ? [{ id: 'approve', label: 'Approve', icon: 'check' as const, onSelect: act.approve }] : []),
     ...(index > 0 && !searching ? [{ id: 'up', label: 'Move up', hint: 'Alt+↑', onSelect: () => act.move(card.column, index - 1) }] : []),
     ...(index < count - 1 && !searching ? [{ id: 'down', label: 'Move down', hint: 'Alt+↓', onSelect: () => act.move(card.column, index + 1) }] : []),
     ...board.columns.filter((c) => c.id !== card.column).map((c) => ({ id: `to-${c.id}`, label: `Move to ${c.name}`, onSelect: () => act.move(c.id) })),

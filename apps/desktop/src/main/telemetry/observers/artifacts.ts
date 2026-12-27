@@ -150,8 +150,10 @@ export const artifacts: ObserverSection = {
       if (i.via !== 'drag' && i.via !== 'menu') return;
       ctx.emit('artifact_folder_moved', { via: i.via, to: typeof i.parentId === 'string' ? 'folder' : 'root' });
     },
-    'artifacts.boardApprove': (ctx) => {
-      ctx.emit('board_card_approved', { via: 'button', cards: '1' });
+    'artifacts.boardApprove': (ctx, { input }) => {
+      // Where the person approved it (a call without `via` counts as the button).
+      const { via } = input as { via?: unknown };
+      ctx.emit('board_card_approved', { via: via === 'menu' || via === 'list' ? via : 'button', cards: '1' });
     },
   },
   failures: {

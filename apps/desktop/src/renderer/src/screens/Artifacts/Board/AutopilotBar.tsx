@@ -202,6 +202,8 @@ export function AutopilotBar({
   onOpenSettings,
   readiness,
   onOpenReadiness,
+  toApprove = 0,
+  onApproveCards,
 }: {
   meta: ArtifactMeta;
   board: KanbanBoard | null;
@@ -209,6 +211,9 @@ export function AutopilotBar({
   /** The readiness stations (boards of a project): the "Ready: 7 of 9" link. */
   readiness?: readonly Station[];
   onOpenReadiness?: (from: 'header' | 'switch') => void;
+  /** Queue cards without a person's valid approval: "Approve 3 cards…" beside the line opens their list. */
+  toApprove?: number;
+  onApproveCards?: () => void;
 }) {
   const status = useAutopilot((s) => s.boards[meta.id]);
   const paused = useAutopilot((s) => s.paused);
@@ -301,6 +306,11 @@ export function AutopilotBar({
             {line}
           </span>
         </Tooltip>
+      )}
+      {line && toApprove > 0 && onApproveCards && (
+        <button type="button" className={LINK} onClick={onApproveCards} title="Read the cards in the queue that are not approved, and approve the ones you tick" data-testid="approve-cards">
+          Approve {plural(toApprove, 'card')}…
+        </button>
       )}
       {line && triageAgent && (
         // The line's status region stays as it is; this link opens the triage conversation it talks about.
