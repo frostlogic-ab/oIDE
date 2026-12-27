@@ -105,8 +105,13 @@ export const APP_EVENTS = {
   }),
   cli_install_help_used: def({
     from: 'renderer',
-    question: "When an agent CLI is missing, do people use the install help in Settings (copy the command, open the vendor's page), and for which CLI?",
+    question: "When an agent CLI is missing, do people use the install help in Settings or in the notice on Spawn and Agents (copy the command, open the vendor's page), and for which CLI?",
     props: z.object({ provider: AgentProvider, action: z.enum(['copy_command', 'open_page']) }),
+  }),
+  cli_notice_used: def({
+    from: 'renderer',
+    question: 'When the chosen CLI is missing or signed out, does the notice on Spawn or the empty Agents screen lead people to the fix, and how often does it stop a Spawn?',
+    props: z.object({ provider: AgentProvider, problem: z.enum(['missing', 'signed_out']), where: z.enum(['spawn', 'agents']), action: z.enum(['sign_in', 'set_path', 'check_again', 'spawn_stopped']) }),
   }),
   cli_unknown_event: def({
     from: 'main',

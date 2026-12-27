@@ -78,7 +78,8 @@ An untested version, a used-up quota and a reached limit still show first. Main 
 `providers.cliChanged`) when an agent or the CLI reports, so the state changes without a reload. Unknown is not a
 problem: it shows no warn chip, and nothing that starts agents (Spawn, Autopilot's governor, the reviewer) holds on
 it; they hold only on `no`. Codex usually answers at launch (`codex login status`); Antigravity, like Claude Code,
-only once an agent runs.
+only once an agent runs. Opening a sign-in sets `no` back to `unknown` (`CliService.signInStarted` for the CLI's own,
+`accounts.signInStarted` per account), as [Spawn](screen-spawn.md#when-the-chosen-cli-cannot-run) starts nothing on `no`.
 
 Numbers come only from the CLI's `rate_limit_event` ([ADR 0007](../../adr/0007-plan-usage-meters-from-rate-limit-events.md)).
 Each event names one window (`rateLimitType`) but carries every window the CLI knows in

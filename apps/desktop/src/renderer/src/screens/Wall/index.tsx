@@ -37,6 +37,7 @@ import { LineAlarmBanners } from './components/LineAlarms';
 import { ProjectSidebar, openProject } from './components/ProjectSidebar';
 import { openNewProject } from '../../stores/newProject';
 import { tipShowsAll } from '../../components/LineRow';
+import { NoCliNotice } from '../../components/CliNotReady';
 import { OnceTip } from '../../components/OnceTip';
 import { useShortcutLabel } from '../../lib/useKeymap';
 import { LineSentence } from './line/LineSentence';
@@ -248,6 +249,9 @@ export default function WallScreen() {
           </Button>
         </div>
       )}
+
+      {/* Nothing here yet and no CLI can run an agent: say so before a task is written. */}
+      {!archived && !loadError && counts.all === 0 && !hasLanded && <NoCliNotice />}
 
       {/* One alarm for the line: agents held because they failed in the same test files (verification.md). */}
       {(line || (!archived && (filter === 'all' || filter === 'needs'))) && <LineAlarmBanners scope={scope} />}

@@ -403,7 +403,9 @@ known is not shown: a read that fails takes only its own numbers away.
 
 No projects: "Start a project" with Open folder, Clone repository and New repository (each opens
 the [New project](new-project.md) dialog on that tab). Projects but no agents: "No agents yet" with
-Spawn agent and New project. A filter with no match: "No agents match
+Spawn agent and New project. While no CLI can run an agent, both have the notice of
+[screen-spawn](screen-spawn.md#when-the-chosen-cli-cannot-run) above them (`NoCliNotice`): a CLI that only needs a sign-in
+is named first, else Claude Code. It waits until every CLI answered. A filter with no match: "No agents match
 this filter" + Show all.
 
 ## Decisions
