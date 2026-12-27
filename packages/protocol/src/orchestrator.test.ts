@@ -393,6 +393,7 @@ describe('orchestrator telemetry', () => {
     expect(validateTelemetryEvent('orchestrator_confirmation', { outcome: 'denied-no-ui', for: 'permission' }, 'main')?.props).toEqual({ outcome: 'denied-no-ui', for: 'permission' });
     expect(validateTelemetryEvent('orchestrator_started', { provider: 'claude', voice_mode: 'local', presentation: 'drive', bypass_approvals: true }, 'main')?.props).toMatchObject({ bypass_approvals: true });
     expect(validateTelemetryEvent('orchestrator_confirmation', { outcome: 'skipped', for: 'command' }, 'main')?.props).toEqual({ outcome: 'skipped', for: 'command' });
+    expect(validateTelemetryEvent('orchestrator_confirmation', { outcome: 'cancelled', for: 'command', via: 'dialog' }, 'main')?.props).toEqual({ outcome: 'cancelled', for: 'command', via: 'dialog' });
     expect(validateTelemetryEvent('orchestrator_turn', { source: 'voice', tools: '1' }, 'renderer')).toBeNull();
   });
 });

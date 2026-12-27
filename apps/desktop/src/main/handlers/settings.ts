@@ -1,12 +1,13 @@
 import { resolve } from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import { isAllowedModelEnvKey, isAllowedModelEnvEntry, MODEL_ENV_ALLOW_LIST } from '@oide/agent-core';
 import { pathKey, samePath } from '@oide/git';
-import { BUILTIN_HUMAN_PATHS, CustomModel, humanPathPatternProblem, LandingMode, landingModeOf, marketplaceIndexUrlProblem, notificationsPausedUntil, type NotificationsPauseState, providerOf, snoozeEnd, type Settings, type Technique } from '@oide/protocol';
+import { BUILTIN_HUMAN_PATHS, CustomModel, humanPathPatternProblem, LandingMode, landingModeOf, marketplaceIndexUrlProblem, notificationsPausedUntil, type NotificationsPauseState, providerOf, settingsPatchLeaves, snoozeEnd, type Settings, type Technique } from '@oide/protocol';
 import { BUILTIN_PRESETS, BUILTIN_TECHNIQUES, readOideFile } from '@oide/store';
 import { ZodError } from 'zod';
 import type { MainContext } from '../context.js';
 import { IpcError, type IpcRouter } from '../ipc/router.js';
-import { confirmNative, dialogOrigin, safeDialogText } from '../security/confirm.js';
+import { confirmNative, dialogOrigin, safeDialogText, type ConfirmOptions } from '../security/confirm.js';
 import { boundModelKey, deleteModelKey, hasBoundKey, modelBinding, storeModelKey } from '../security/model-keys.js';
 import type { Services } from '../services/index.js';
 import { usageStats } from '../services/usage-stats.js';
@@ -68,6 +69,20 @@ function localTimeText(ts: number, now: number): string {
   const time = d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
   const today = d.toDateString() === new Date(now).toDateString();
   return today ? time : `${d.toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' })}, ${time}`;
+}
+
+/** The project whose setup command can be saved, and the one it has; throws why it cannot. */
+async function writableSetup(s: Services, projectId: string) {
+  const p = s.projects.require(projectId);
+  if (!p.trusted) throw new IpcError('Trust this project before setting its setup command', 'forbidden');
+  const cur = await readOideFile(p.path, 'config');
+  if (cur.errors.length && cur.exists) throw new IpcError(`Fix .oide/config.json first: ${cur.errors.join('; ')}`, 'conflict');
+  return { p, current: cur.value.setup };
+}
+
+/** `settings.saveProjectSetup` opens its dialog for this command: a new one. Throws when it cannot be saved. */
+export async function setupAsks(s: Services, { projectId, setup }: { projectId: string; setup: string | null }): Promise<boolean> {
+  return setup !== null && setup !== (await writableSetup(s, projectId)).current;
 }
 
 /** settings.*, notifications.* and usage.summary */
@@ -205,14 +220,7 @@ export function registerSettingsHandlers(router: IpcRouter, s: Services, ctx: Ma
   });
   // The setup command runs in every new worktree with the person's rights: a new one is confirmed here, shown whole.
   router.register('settings.saveProjectSetup', async ({ projectId, setup }) => {
-    const writable = async () => {
-      const p = project(projectId);
-      if (!p.trusted) throw new IpcError('Trust this project before setting its setup command', 'forbidden');
-      const cur = await readOideFile(p.path, 'config');
-      if (cur.errors.length && cur.exists) throw new IpcError(`Fix .oide/config.json first: ${cur.errors.join('; ')}`, 'conflict');
-      return { p, current: cur.value.setup };
-    };
-    const { p, current } = await writable();
+    const { p, current } = await writableSetup(s, projectId);
     if ((setup ?? undefined) === current) return OK;
     if (setup !== null) {
       const ok = await confirmNative(ctx, {
@@ -224,7 +232,7 @@ export function registerSettingsHandlers(router: IpcRouter, s: Services, ctx: Ma
       });
       if (!ok) throw new IpcError('The setup command was not saved.', 'forbidden');
       // The dialog can stay open a while: the trust or the file may have changed meanwhile.
-      await writable();
+      await writableSetup(s, projectId);
     }
     await svc.saveProjectConfig(p.path, { setup: setup ?? undefined });
     return OK;
@@ -302,10 +310,43 @@ export function registerSettingsHandlers(router: IpcRouter, s: Services, ctx: Ma
  * (`safeDialogText`), so a crafted value cannot add lines or push the origin out of view.
  */
 export async function confirmExecSettings(s: Services, ctx: MainContext, patch: Record<string, unknown>): Promise<() => void> {
-  const confirmed = await confirmAutoMerge(s, ctx, patch.agents);
-  const landing = await confirmLanding(s, ctx, patch.agents);
-  await confirmCustomModels(s, ctx, patch.models);
-  await confirmMarketplaceIndex(s, ctx, patch.marketplace);
+  const plan = await execSettingsPlan(s, patch);
+  for (const key of plan.picked) s.pickedCli.delete(key);
+  for (const q of plan.questions) if (!(await confirmNative(ctx, q.ask))) throw new IpcError(q.refused, 'forbidden');
+  // Recorded only once the patch was saved: a refused or invalid save asks again next time.
+  return () => {
+    for (const key of plan.confirmed) s.store.ui.kv.set(key, Date.now());
+    // Which mode people choose per project; never the project.
+    for (const mode of plan.modes) void ctx.telemetry?.service.track('landing_mode_changed', { mode });
+  };
+}
+
+/** One native confirmation a settings patch needs. */
+interface SettingsQuestion {
+  ask: ConfirmOptions;
+  /** The error when the person says no. */
+  refused: string;
+  /** The settings (paths of `settingsPatchLeaves`) whose new value this dialog tells the person. */
+  covers: string[];
+}
+
+interface SettingsPlan {
+  questions: SettingsQuestion[];
+  /** Keys of the one-time confirmations, kept once the patch is saved. */
+  confirmed: string[];
+  /** Landing modes that change (telemetry). */
+  modes: LandingMode[];
+  /** CLI paths picked in `dialog.pickCli`, used up by this patch. */
+  picked: string[];
+}
+
+/** Everything `confirmExecSettings` asks for a patch, in order. Throws for a patch that is refused; changes nothing. */
+async function execSettingsPlan(s: Services, patch: Record<string, unknown>): Promise<SettingsPlan> {
+  const plan: SettingsPlan = { questions: [], confirmed: [], modes: [], picked: [] };
+  planAutoMerge(s, patch.agents, plan);
+  await planLanding(s, patch.agents, plan);
+  planCustomModels(s, patch.models, plan);
+  planMarketplaceIndex(s, patch.marketplace, plan);
   const all = s.store.settings.get();
   // The same two settings exist for each agent CLI (ADR 0030, ADR 0040): Claude Code, Antigravity, then Codex.
   for (const [key, label] of [['claude', 'Claude Code'], ['antigravity', 'Antigravity'], ['codex', 'Codex']] as const) {
@@ -314,36 +355,54 @@ export async function confirmExecSettings(s: Services, ctx: MainContext, patch: 
     const cur = all[key];
     const c = section as { cliPath?: unknown; extraFlags?: unknown };
     if (typeof c.cliPath === 'string' && c.cliPath.trim() && c.cliPath !== cur.cliPath) {
-      const picked = s.pickedCli.delete(pathKey(resolve(c.cliPath)));
-      const ok =
-        picked ||
-        (await confirmNative(ctx, {
-          title: `Use this ${label} CLI?`,
-          message: `oIDE will run this program as the ${label} CLI for every ${label} agent.`,
-          detail: `${safeDialogText(c.cliPath)}\n\nOnly continue if you typed or chose this path yourself.`,
-          confirmLabel: 'Use this CLI',
-          danger: true,
-        }));
-      if (!ok) throw new IpcError('The CLI path was not changed.', 'forbidden');
+      const picked = pathKey(resolve(c.cliPath));
+      if (s.pickedCli.has(picked)) plan.picked.push(picked);
+      else
+        plan.questions.push({
+          ask: {
+            title: `Use this ${label} CLI?`,
+            message: `oIDE will run this program as the ${label} CLI for every ${label} agent.`,
+            detail: `${safeDialogText(c.cliPath)}\n\nOnly continue if you typed or chose this path yourself.`,
+            confirmLabel: 'Use this CLI',
+            danger: true,
+          },
+          refused: 'The CLI path was not changed.',
+          covers: [`${key}.cliPath`],
+        });
     }
     if (typeof c.extraFlags === 'string' && c.extraFlags.trim() && c.extraFlags.trim() !== cur.extraFlags.trim()) {
-      const ok = await confirmNative(ctx, {
-        title: 'Pass these flags to every agent?',
-        message: `oIDE will add these extra flags to every ${label} agent it starts.`,
-        detail: `${safeDialogText(c.extraFlags)}\n\nFlags that would change oIDE's own settings, MCP servers, permissions or directories are ignored.`,
-        confirmLabel: 'Use these flags',
-        danger: true,
+      plan.questions.push({
+        ask: {
+          title: 'Pass these flags to every agent?',
+          message: `oIDE will add these extra flags to every ${label} agent it starts.`,
+          detail: `${safeDialogText(c.extraFlags)}\n\nFlags that would change oIDE's own settings, MCP servers, permissions or directories are ignored.`,
+          confirmLabel: 'Use these flags',
+          danger: true,
+        },
+        refused: 'The extra CLI flags were not changed.',
+        covers: [`${key}.extraFlags`],
       });
-      if (!ok) throw new IpcError('The extra CLI flags were not changed.', 'forbidden');
     }
   }
-  // Recorded only once the patch was saved: a refused or invalid save asks again next time.
-  return () => {
-    for (const id of confirmed) s.store.ui.kv.set(AUTOMERGE_CONFIRMED_KEY(id), Date.now());
-    for (const id of landing.confirmed) s.store.ui.kv.set(LOCALMERGE_CONFIRMED_KEY(id), Date.now());
-    // Which mode people choose per project; never the project.
-    for (const mode of landing.changed) void ctx.telemetry?.service.track('landing_mode_changed', { mode });
-  };
+  return plan;
+}
+
+/**
+ * `settings.update` asks about this whole patch in its own dialogs: at least one opens, and every value the patch changes
+ * is told in one of them. One change no dialog names (another setting in the same patch, "Merge into main" in a project
+ * where it was confirmed before) makes it false. Throws for a patch that is refused.
+ */
+export async function settingsUpdateAsks(s: Services, { patch }: { patch: Record<string, unknown> }): Promise<boolean> {
+  const { questions } = await execSettingsPlan(s, patch);
+  if (!questions.length) return false;
+  const told = new Set(questions.flatMap((q) => q.covers));
+  const now = new Map(settingsPatchLeaves(s.store.settings.get()).map((l) => [l.path, l.value]));
+  return settingsPatchLeaves(patch).every((l) => told.has(l.path) || (now.has(l.path) && isDeepStrictEqual(l.value, now.get(l.path))));
+}
+
+/** `settings.saveCustomModel` opens its dialog for this model: a new one, or a changed endpoint, provider or env. */
+export async function customModelAsks(s: Services, { model }: { model: CustomModel }): Promise<boolean> {
+  return (await execSettingsPlan(s, { models: { custom: [model] } })).questions.length > 0;
 }
 
 /** Set once a person confirmed "Merge into main" for a project (main writes it, never the renderer). */
@@ -362,11 +421,10 @@ const oldLandingSwitch = (key: string, mode: LandingMode) =>
  * "Merge into main" also needs the project's declared checks, and the first time it is chosen for a
  * project a native confirmation in main says that oIDE merges Verified work into main (and pushes it) with
  * no pull request; when its checks are not accepted yet, `askChecksForMergeMain` asks that right after the save. "And push" turning on later asks every time. Manual, or turning push off, needs nothing.
- * Returns the projects confirmed and the modes that change (for telemetry), both used once the patch is saved.
+ * Adds the projects confirmed and the modes that change (for telemetry), both used once the patch is saved.
  */
-async function confirmLanding(s: Services, ctx: MainContext, agents: unknown): Promise<{ confirmed: string[]; changed: LandingMode[] }> {
-  const out = { confirmed: [] as string[], changed: [] as LandingMode[] };
-  if (!isObj(agents) || !isObj(agents.landing)) return out;
+async function planLanding(s: Services, agents: unknown, plan: SettingsPlan): Promise<void> {
+  if (!isObj(agents) || !isObj(agents.landing)) return;
   const landing = agents.landing;
   if (landing.openPr === 'verified') throw new IpcError(oldLandingSwitch('agents.landing.openPr', 'pull_request'), 'invalid_input');
   if (landing.localMerge !== undefined && landing.localMerge !== null && !isObj(landing.localMerge)) throw new IpcError('Invalid settings: agents.landing.localMerge', 'invalid_input');
@@ -394,7 +452,7 @@ async function confirmLanding(s: Services, ctx: MainContext, agents: unknown): P
   const coveredPush = new Set<string>();
   for (const [projectId, mode] of Object.entries(nextModes)) {
     if (mode === landingModeOf(current, projectId)) continue;
-    out.changed.push(mode);
+    plan.modes.push(mode);
     if (mode === 'manual') continue;
     const p = s.projects.get(projectId);
     if (!p?.trusted) throw new IpcError('How work lands can only be set for a trusted project.', 'forbidden');
@@ -405,33 +463,37 @@ async function confirmLanding(s: Services, ctx: MainContext, agents: unknown): P
     const push = isObj(pv) && typeof pv.push === 'boolean' ? pv.push : current.agents.landing.localMerge[projectId]?.push === true;
     if (s.store.ui.kv.get(LOCALMERGE_CONFIRMED_KEY(projectId))) continue;
     const name = safeDialogText(p.name);
-    const ok = await confirmNative(ctx, {
-      title: push ? `Merge Verified work into main in ${name} and push it?` : `Merge Verified work into main in ${name}?`,
-      message: push
-        ? 'oIDE will merge Verified work into main and push it, with no pull request: oldest first, once all of these are true:'
-        : 'oIDE will merge Verified work into main, with no pull request: oldest first, once all of these are true:',
-      detail: [
-        '• The work passed the verification gate, and the project’s checks passed again with main merged in (several changes may be checked together, on the tree main ends at).',
-        '• The work touches no path that always needs a person, and its card is not in Won’t do.',
-        ...(checks.accepted ? [] : ['• You accepted the project’s checks on this computer. oIDE asks you that next, with every command.']),
-        '',
-        ...(push
-          ? [
-              'Main moves on its upstream only as a fast-forward, never a force-push. The merge is built with git, not in your project folder: nothing you change, commit or check out there holds it or is ever pushed.',
-              'Your project folder follows when git can fast-forward it without touching your changes; otherwise it is left exactly as it is.',
-            ]
-          : [
-              'Main moves only as a fast-forward, where main is checked out (usually your project folder); git never overwrites your changes there.',
-              'An uncommitted change to a file the work changes holds that work until you commit or discard it. A merge, rebase, revert or cherry-pick in progress where main is checked out holds all landing until it ends.',
-            ]),
-        '',
-        'It never rebases or resets. Each merge’s notice offers Revert this merge (a revert commit). Pause it from the status bar at any time. On this computer only.',
-      ].join('\n'),
-      confirmLabel: push ? 'Merge and push' : 'Merge into main',
-      danger: true,
+    plan.questions.push({
+      ask: {
+        title: push ? `Merge Verified work into main in ${name} and push it?` : `Merge Verified work into main in ${name}?`,
+        message: push
+          ? 'oIDE will merge Verified work into main and push it, with no pull request: oldest first, once all of these are true:'
+          : 'oIDE will merge Verified work into main, with no pull request: oldest first, once all of these are true:',
+        detail: [
+          '• The work passed the verification gate, and the project’s checks passed again with main merged in (several changes may be checked together, on the tree main ends at).',
+          '• The work touches no path that always needs a person, and its card is not in Won’t do.',
+          ...(checks.accepted ? [] : ['• You accepted the project’s checks on this computer. oIDE asks you that next, with every command.']),
+          '',
+          ...(push
+            ? [
+                'Main moves on its upstream only as a fast-forward, never a force-push. The merge is built with git, not in your project folder: nothing you change, commit or check out there holds it or is ever pushed.',
+                'Your project folder follows when git can fast-forward it without touching your changes; otherwise it is left exactly as it is.',
+              ]
+            : [
+                'Main moves only as a fast-forward, where main is checked out (usually your project folder); git never overwrites your changes there.',
+                'An uncommitted change to a file the work changes holds that work until you commit or discard it. A merge, rebase, revert or cherry-pick in progress where main is checked out holds all landing until it ends.',
+              ]),
+          '',
+          'It never rebases or resets. Each merge’s notice offers Revert this merge (a revert commit). Pause it from the status bar at any time. On this computer only.',
+        ].join('\n'),
+        confirmLabel: push ? 'Merge and push' : 'Merge into main',
+        danger: true,
+      },
+      refused: 'How work lands was not changed.',
+      // It says whether oIDE pushes too, so it covers both values.
+      covers: [`agents.landing.mode.${projectId}`, `agents.landing.localMerge.${projectId}.push`],
     });
-    if (!ok) throw new IpcError('How work lands was not changed.', 'forbidden');
-    out.confirmed.push(projectId);
+    plan.confirmed.push(LOCALMERGE_CONFIRMED_KEY(projectId));
     if (push) coveredPush.add(projectId);
   }
   for (const [projectId, v] of Object.entries(pushPatch)) {
@@ -440,16 +502,18 @@ async function confirmLanding(s: Services, ctx: MainContext, agents: unknown): P
     if ((nextModes[projectId] ?? landingModeOf(current, projectId)) !== 'merge_main') continue;
     const p = s.projects.get(projectId);
     if (!p?.trusted) throw new IpcError('How work lands can only be set for a trusted project.', 'forbidden');
-    const ok = await confirmNative(ctx, {
-      title: `Also push main in ${safeDialogText(p.name)} after each merge?`,
-      message: 'After each merge, oIDE pushes the merge to main on its upstream with your own git sign-in.',
-      detail: 'Only as a fast-forward of the upstream’s main, never a force-push, and never from your project folder, so nothing of yours there is published. If the upstream moved, its new main is merged into the work and checked again first. A push the remote refuses for another reason lands nothing and stops the queue until the upstream’s main moves, you turn push off, or you resume landing.',
-      confirmLabel: 'Push after each merge',
-      danger: true,
+    plan.questions.push({
+      ask: {
+        title: `Also push main in ${safeDialogText(p.name)} after each merge?`,
+        message: 'After each merge, oIDE pushes the merge to main on its upstream with your own git sign-in.',
+        detail: 'Only as a fast-forward of the upstream’s main, never a force-push, and never from your project folder, so nothing of yours there is published. If the upstream moved, its new main is merged into the work and checked again first. A push the remote refuses for another reason lands nothing and stops the queue until the upstream’s main moves, you turn push off, or you resume landing.',
+        confirmLabel: 'Push after each merge',
+        danger: true,
+      },
+      refused: '“And push” was not turned on.',
+      covers: [`agents.landing.localMerge.${projectId}.push`],
     });
-    if (!ok) throw new IpcError('“And push” was not turned on.', 'forbidden');
   }
-  return out;
 }
 
 /**
@@ -489,10 +553,9 @@ export const AUTOMERGE_CONFIRMED_KEY = (projectId: string) => `automerge-confirm
  * without required checks" goes on, a native confirmation in main says exactly what will happen.
  * Turning things off needs nothing.
  */
-async function confirmAutoMerge(s: Services, ctx: MainContext, agents: unknown): Promise<string[]> {
-  const confirmed: string[] = [];
+function planAutoMerge(s: Services, agents: unknown, plan: SettingsPlan): void {
   // `null` resets it to the default (off everywhere): nothing to confirm.
-  if (!isObj(agents) || !isObj(agents.landing) || agents.landing.autoMerge === undefined || agents.landing.autoMerge === null) return confirmed;
+  if (!isObj(agents) || !isObj(agents.landing) || agents.landing.autoMerge === undefined || agents.landing.autoMerge === null) return;
   const patch = agents.landing.autoMerge;
   if (!isObj(patch)) throw new IpcError('Invalid settings: agents.landing.autoMerge', 'invalid_input');
   const current = s.store.settings.get().agents.landing.autoMerge;
@@ -506,35 +569,40 @@ async function confirmAutoMerge(s: Services, ctx: MainContext, agents: unknown):
     if (!p?.trusted) throw new IpcError('Auto-merge can only be turned on for a trusted project.', 'forbidden');
     const name = safeDialogText(p.name);
     if (turnsOn && !s.store.ui.kv.get(AUTOMERGE_CONFIRMED_KEY(projectId))) {
-      const ok = await confirmNative(ctx, {
-        title: `Ask GitHub to merge verified pull requests in ${name}?`,
-        message: 'oIDE will ask GitHub to merge a pull request once all of these are true, and GitHub does the merge when its own required checks and reviews pass.',
-        detail: [
-          '• oIDE opened the pull request for the agent, and it is not a draft.',
-          '• The agent’s work passed the verification gate, and the pull request’s latest commit is exactly that verified work.',
-          '• The work touches no path that always needs a person.',
-          '• The base branch requires checks or reviews (unless you turn on “Merge even without required checks”).',
-          '',
-          'oIDE never merges by itself. A new unverified commit turns auto-merge off again. You can turn it off for any pull request in Review.',
-        ].join('\n'),
-        confirmLabel: 'Turn on',
-        danger: true,
+      plan.questions.push({
+        ask: {
+          title: `Ask GitHub to merge verified pull requests in ${name}?`,
+          message: 'oIDE will ask GitHub to merge a pull request once all of these are true, and GitHub does the merge when its own required checks and reviews pass.',
+          detail: [
+            '• oIDE opened the pull request for the agent, and it is not a draft.',
+            '• The agent’s work passed the verification gate, and the pull request’s latest commit is exactly that verified work.',
+            '• The work touches no path that always needs a person.',
+            '• The base branch requires checks or reviews (unless you turn on “Merge even without required checks”).',
+            '',
+            'oIDE never merges by itself. A new unverified commit turns auto-merge off again. You can turn it off for any pull request in Review.',
+          ].join('\n'),
+          confirmLabel: 'Turn on',
+          danger: true,
+        },
+        refused: 'Auto-merge was not turned on.',
+        covers: [`agents.landing.autoMerge.${projectId}.on`],
       });
-      if (!ok) throw new IpcError('Auto-merge was not turned on.', 'forbidden');
-      confirmed.push(projectId);
+      plan.confirmed.push(AUTOMERGE_CONFIRMED_KEY(projectId));
     }
     if (unguarded) {
-      const ok = await confirmNative(ctx, {
-        title: `Merge even without required checks in ${name}?`,
-        message: 'When the base branch requires no check and no review, GitHub merges a pull request the moment oIDE asks.',
-        detail: 'Verified work would then land on the base branch without CI or a person looking at it. Only for repositories where you are the only one working.',
-        confirmLabel: 'Merge without required checks',
-        danger: true,
+      plan.questions.push({
+        ask: {
+          title: `Merge even without required checks in ${name}?`,
+          message: 'When the base branch requires no check and no review, GitHub merges a pull request the moment oIDE asks.',
+          detail: 'Verified work would then land on the base branch without CI or a person looking at it. Only for repositories where you are the only one working.',
+          confirmLabel: 'Merge without required checks',
+          danger: true,
+        },
+        refused: '“Merge even without required checks” was not turned on.',
+        covers: [`agents.landing.autoMerge.${projectId}.withoutRequiredChecks`],
       });
-      if (!ok) throw new IpcError('“Merge even without required checks” was not turned on.', 'forbidden');
     }
   }
-  return confirmed;
 }
 
 /**
@@ -543,21 +611,24 @@ async function confirmAutoMerge(s: Services, ctx: MainContext, agents: unknown):
  * native confirmation in main that shows its origin in full; it must be https with no credentials.
  * Clearing it needs none.
  */
-async function confirmMarketplaceIndex(s: Services, ctx: MainContext, marketplace: unknown): Promise<void> {
+function planMarketplaceIndex(s: Services, marketplace: unknown, plan: SettingsPlan): void {
   if (!isObj(marketplace) || typeof marketplace.indexUrl !== 'string') return;
   const url = marketplace.indexUrl.trim();
   if (marketplace.indexUrl !== url) throw new IpcError('The marketplace index URL may not start or end with spaces.', 'invalid_input');
   if (!url || url === s.store.settings.get().marketplace.indexUrl) return;
   const problem = marketplaceIndexUrlProblem(url);
   if (problem) throw new IpcError(problem, 'invalid_input');
-  const ok = await confirmNative(ctx, {
-    title: 'Use this marketplace index?',
-    message: 'oIDE will download the list of extensions offered in the Marketplace from this address, instead of using only the list built into the app.',
-    detail: `Origin: ${dialogOrigin(url) ?? '(not a valid URL)'}\nURL: ${safeDialogText(url)}\n\nWhoever controls this address decides which extensions you are offered. Only continue if you trust it.`,
-    confirmLabel: 'Use this index',
-    danger: true,
+  plan.questions.push({
+    ask: {
+      title: 'Use this marketplace index?',
+      message: 'oIDE will download the list of extensions offered in the Marketplace from this address, instead of using only the list built into the app.',
+      detail: `Origin: ${dialogOrigin(url) ?? '(not a valid URL)'}\nURL: ${safeDialogText(url)}\n\nWhoever controls this address decides which extensions you are offered. Only continue if you trust it.`,
+      confirmLabel: 'Use this index',
+      danger: true,
+    },
+    refused: 'The marketplace index URL was not changed.',
+    covers: ['marketplace.indexUrl'],
   });
-  if (!ok) throw new IpcError('The marketplace index URL was not changed.', 'forbidden');
 }
 
 /** Env names whose values a confirmation shows as the name only. */
@@ -605,7 +676,7 @@ export function describeCustomModel(m: ModelLike): string {
   ].join('\n');
 }
 
-async function confirmCustomModels(s: Services, ctx: MainContext, models: unknown): Promise<void> {
+function planCustomModels(s: Services, models: unknown, plan: SettingsPlan): void {
   if (!isObj(models) || !Array.isArray(models.custom)) return;
   const next: CustomModel[] = [];
   for (const raw of models.custom) {
@@ -638,12 +709,18 @@ async function confirmCustomModels(s: Services, ctx: MainContext, models: unknow
     return !prev || prev.provider !== m.provider || (prev.baseUrl ?? '') !== (m.baseUrl ?? '') || envJson(prev.extraEnv) !== envJson(m.extraEnv);
   });
   if (!changed.length) return;
-  const ok = await confirmNative(ctx, {
-    title: 'Use this model endpoint?',
-    message: `Agents that use ${changed.length === 1 ? 'this model' : 'these models'} will send your code and prompts to the endpoint below, with these environment variables.`,
-    detail: `${changed.map(describeCustomModel).join('\n\n')}\n\nOnly continue if you entered these values yourself.`,
-    confirmLabel: 'Use this model',
-    danger: true,
+  // The list is saved as a whole: a model it drops, or renames beside the ones shown, is not in the dialog.
+  const kept = next.filter((m) => !changed.includes(m));
+  const onlyShown = [...cur.keys()].every((id) => next.some((m) => m.id === id)) && kept.every((m) => isDeepStrictEqual(m, cur.get(m.id)));
+  plan.questions.push({
+    ask: {
+      title: 'Use this model endpoint?',
+      message: `Agents that use ${changed.length === 1 ? 'this model' : 'these models'} will send your code and prompts to the endpoint below, with these environment variables.`,
+      detail: `${changed.map(describeCustomModel).join('\n\n')}\n\nOnly continue if you entered these values yourself.`,
+      confirmLabel: 'Use this model',
+      danger: true,
+    },
+    refused: 'The custom model was not changed.',
+    covers: onlyShown ? ['models.custom'] : [],
   });
-  if (!ok) throw new IpcError('The custom model was not changed.', 'forbidden');
 }

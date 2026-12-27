@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import type { MainContext } from '../context.js';
 
 /**
@@ -100,8 +101,31 @@ export function setConfirmOverride(fn: ConfirmFn | null): void {
   override = fn;
 }
 
-export async function confirmNative(ctx: MainContext, unsafeOpts: ConfirmOptions): Promise<boolean> {
-  const opts = sanitize(unsafeOpts);
+/** Told when a confirmation opens; the function it returns is told the answer. */
+export type ConfirmWatch = () => (ok: boolean) => void;
+
+const watching = new AsyncLocalStorage<ConfirmWatch>();
+
+/**
+ * Runs `run` and tells `watch` of every confirmation it opens, however deep in the services: the orchestrator's
+ * `oide_invoke` shows that a dialog waits, and reports a no as refused. It changes no answer.
+ */
+export function watchConfirms<T>(watch: ConfirmWatch, run: () => Promise<T>): Promise<T> {
+  return watching.run(watch, run);
+}
+
+export async function confirmNative(ctx: MainContext, opts: ConfirmOptions): Promise<boolean> {
+  const answered = watching.getStore()?.();
+  let ok = false;
+  try {
+    ok = await ask(ctx, sanitize(opts));
+    return ok;
+  } finally {
+    answered?.(ok);
+  }
+}
+
+async function ask(ctx: MainContext, opts: ConfirmOptions): Promise<boolean> {
   if (override) return override(opts);
   // Plain Node (unit tests, the web server before it sets its override): no dialog to show, so Cancel.
   // Checked before the import: outside Electron, `electron` resolves to its npm package, whose

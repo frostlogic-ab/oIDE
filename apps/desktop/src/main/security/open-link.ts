@@ -26,6 +26,11 @@ export function isOpenableLink(raw: string): boolean {
   return (url.protocol === 'https:' || url.protocol === 'http:') && !url.username && !url.password;
 }
 
+/** `openLink` asks before it opens this URL: it can be opened, and is not on the allow-list. */
+export function openLinkAsks(url: string): boolean {
+  return isOpenableLink(url) && !isAllowedExternalUrl(url);
+}
+
 export function openLinkPrompt(url: string): ConfirmOptions {
   const site = dialogOrigin(url) ?? safeDialogText(url);
   return {
@@ -38,7 +43,7 @@ export function openLinkPrompt(url: string): ConfirmOptions {
 
 export async function openLink(url: string, deps: OpenLinkDeps): Promise<{ opened: boolean; asked: boolean }> {
   if (!isOpenableLink(url)) throw new IpcError('Only http and https links can be opened', 'forbidden');
-  if (isAllowedExternalUrl(url)) {
+  if (!openLinkAsks(url)) {
     await deps.open(url);
     return { opened: true, asked: false };
   }

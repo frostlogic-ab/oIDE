@@ -218,9 +218,32 @@ export class ScheduleService {
       );
   }
 
+  /** The person said yes to the first schedule switched on, on this machine. */
+  private get confirmed(): boolean {
+    return this.d.kv.get(SCHEDULES_CONFIRMED_KEY, z.boolean()) === true;
+  }
+
+  private isTrusted(projectId: string): boolean {
+    return this.d.project(projectId)?.trusted === true;
+  }
+
+  /** `save` opens its question for this input (the first schedule switched on). */
+  saveAsks(raw: z.input<typeof ScheduleSaveInput>): boolean {
+    const input = ScheduleSaveInput.safeParse(raw).data;
+    if (!input?.enabled || this.confirmed || input.spec.mode === 'bypassPermissions' || !this.isTrusted(input.spec.projectId)) return false;
+    const old = input.id ? this.d.repo.get(input.id) : undefined;
+    return input.id ? old !== undefined && !old.enabled : this.d.repo.count() < SCHEDULES_MAX;
+  }
+
+  /** `setEnabled` opens its question for this schedule. */
+  setEnabledAsks(id: string, enabled: boolean): boolean {
+    const s = this.d.repo.get(id);
+    return !!s && enabled && !s.enabled && !this.confirmed && s.spec.mode !== 'bypassPermissions' && this.isTrusted(s.spec.projectId);
+  }
+
   /** The first schedule switched on, on this machine: the person says yes once. */
   private async confirmOnce(s: Pick<Schedule, 'spec' | 'rule'> & Partial<Schedule>): Promise<void> {
-    if (this.d.kv.get(SCHEDULES_CONFIRMED_KEY, z.boolean()) === true) return;
+    if (this.confirmed) return;
     const ok = await this.d.confirmFirst({
       mode: s.spec.mode,
       label: scheduleLabel(s.spec.goal),
