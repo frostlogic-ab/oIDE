@@ -6,7 +6,7 @@ import { useAgents } from '../stores/agents';
 import { useSettings } from '../stores/settings';
 import { useUi } from '../stores/ui';
 import { installFallbackBridge } from './bridge';
-import { canMergeFromLine, landsItself, lineMergeBlock, mergeAgent, mergeFromLine, PR_OPENS_WITHIN_MS, prOverdueAt, useLineMerges, type LineMergeBlock, type LineMergeFacts, type OwnLandingFacts } from './mergeAgent';
+import { BLOCKED, canMergeFromLine, landsItself, LINE_MERGE_BLOCKS, lineMergeBlock, mergeAgent, mergeFromLine, PR_OPENS_WITHIN_MS, prOverdueAt, useLineMerges, type LineMergeBlock, type LineMergeFacts, type OwnLandingFacts } from './mergeAgent';
 import { settings } from './mock/fixtures';
 import { lineAgents } from './mock/wall';
 
@@ -29,7 +29,8 @@ describe('canMergeFromLine', () => {
     ['no gate result', 'not-verified', { verification: undefined }],
     ['a gate still checking', 'not-verified', { verification: { ...verified.verification!, state: 'checking' } }],
     ['an agent at work again', 'not-verified', { status: 'running' }],
-    ['guarded paths', 'needs-person', { needsPerson: guarded }],
+    ['guarded paths', 'guarded-files', { needsPerson: guarded }],
+    ['an action Auto mode blocked', 'needs-person', { autoBlocked: { count: 1, last: { toolUseId: 't', tool: 'Bash', summary: 'x', at: 1 } } }],
     ['a gate that ends with a person', 'needs-person', { verification: { ...verified.verification!, state: 'needs-person' } }],
     ['the project folder', 'project-folder', { workIn: 'project-folder' }],
     ['no branch', 'project-folder', { branch: undefined }],
@@ -46,7 +47,7 @@ describe('canMergeFromLine', () => {
     ['a detached main checkout', 'no-target', {}, { prediction: clean({ target: { sha: 'c0ffee1' } }) }],
     ['no commits of its own', 'nothing-committed', {}, { prediction: clean({ ahead: 0 }) }],
     ['files that configure agents, git or MCP', 'config-files', {}, { configFiles: true }],
-    ['files not read yet', 'config-files', {}, { configFiles: undefined }],
+    ['files not read', 'files-unread', {}, { configFiles: undefined }],
   ];
   it('a mark other than ready does not change the reason: what blocks finished work is not that it is unverified', () => {
     const failing = { pr: { number: 1, url: 'https://example.com/1', state: 'open' as const, checks: { state: 'failure' as const, total: 1, completed: 1, failed: 1 } } };
@@ -59,6 +60,12 @@ describe('canMergeFromLine', () => {
   it.each(NO)('says no to %s', (_, block, patch, more) => {
     expect(lineMergeBlock(agent('A', patch), facts(more))).toBe(block);
     expect(canMergeFromLine(agent('A', patch), facts(more))).toBe(false);
+  });
+
+  it('every reason has a text of its own, and a case above', () => {
+    for (const block of LINE_MERGE_BLOCKS) expect(BLOCKED[block], block).toMatch(/^\S.*[^.\s]$/);
+    expect(new Set(Object.values(BLOCKED)).size).toBe(LINE_MERGE_BLOCKS.length);
+    expect(new Set(NO.map(([, block]) => block))).toEqual(new Set(LINE_MERGE_BLOCKS));
   });
 });
 
@@ -201,7 +208,7 @@ describe('mergeFromLine', () => {
     git = { 'git.predictMerge B': clean({ status: 'conflicts', files: ['src/total.ts'] }) };
     await merge('A', 'B', 'C');
     expect(merges()).toEqual(['git.mergeLocal A', 'git.mergeLocal C']);
-    expect(toasts()).toMatchObject([{ message: '2 branches merged into main. B: It would conflict in src/total.ts.', level: 'warning' }]);
+    expect(toasts()).toMatchObject([{ message: '2 branches merged into main. B: would conflict in src/total.ts.', level: 'warning' }]);
   });
 
   it('goes on after an error, and says why', async () => {
@@ -221,7 +228,7 @@ describe('mergeFromLine', () => {
     };
     await merge('A', 'B', 'C', 'Gone');
     expect(merges()).toEqual(['git.mergeLocal A']);
-    expect(toasts()[0]!.message).toBe('1 branch merged into main. B: It is not verified now. C: It changes files that configure agents, git or MCP, so merge it in Review. Gone: It is not there any more.');
+    expect(toasts()[0]!.message).toBe('1 branch merged into main. B: not verified by oIDE. C: changes in files that configure agents, git or MCP. Gone: It is not there any more.');
   });
 
   it('merges nothing when the project folder is on another branch than the person confirmed, or lands another way now', async () => {

@@ -256,7 +256,8 @@ round, see [below](#the-line-in-narrow-and-zoomed-windows).
 - **Work the gate handed to you** (failed, unchecked) has the gate's reason in the row's name and tooltip, and the tooltip says
   "Next step: Review".
 - **Tooltip**, on hover and keyboard focus: the title, the status with its time, what the agent asks or its latest
-  activity line, and "Click to open in Focus". A time shows only where the summary records when the status began:
+  activity line, and "Click to open in Focus". On the Line, finished work on the review card also says why it cannot merge there
+  ("Cannot merge from the Line: would cause merge conflicts", [the reasons](#merging-from-the-line)); Focus's list, which has the same row, does not. A time shows only where the summary records when the status began:
   `pendingPermission.createdAt`, `jobWaitSince`, the gate's start (checking) or end (failed, unchecked, ready), `review.submittedAt`
   without a gate, the budget hit, the interruption; a plan limit shows when it resets, or did ("resets 4:00 PM", then "reset 4:00 PM"; `limitReset`), and nothing when the
   CLI gave no time. Running has none.
@@ -313,7 +314,7 @@ last whatever their size: their card clears nothing, so it never takes the place
 | "2 waited for the plan limit" | Status `rate-limited` without `resumeBlocked`, whose `rateLimitResetAt` has passed | Resume, for each of them |
 | "2 wait for the plan limit" | The same before the reset, a card per reset time ("Resets 4:00 PM."), and one for those without a time ("When it resets is not known.") | Open: the first one in Focus. Never Resume |
 | "3 branches are ready" | Finished work of one project that can merge from here ([below](#merging-from-the-line)) | Merge, Merge all 3: a confirm first |
-| "2 are ready for review" | All other finished work that waits for the person ([not what oIDE lands](#work-oide-lands-on-its-own)), of every project | Review: opens the first one |
+| "2 are ready for review" | All other finished work that waits for the person ([not what oIDE lands](#work-oide-lands-on-its-own)), of every project, with [why it cannot merge from here](#merging-from-the-line) | Review: opens the first one |
 
 - **The same input** (`requestKey`) is every field with its exact value. Left out is only what does not change what runs:
   the agent's own description of a shell command (`description`, agy's `toolSummary`), and a `cwd` that is the agent's own
@@ -328,6 +329,8 @@ last whatever their size: their card clears nothing, so it never takes the place
 - **Who it is about**: the cards with Allow or Resume, and the one that waits for a plan limit, name their agents ("Coupon field, Keys and 2 more
   carry on.": up to three titles, of more agents the first two). Each title shown is a button that opens that agent in Focus and answers
   nothing; it is one line, cut with an ellipsis, with the whole title in its tooltip. The question and review cards name theirs as text.
+- **Why it needs Review**: the review card has a line per reason ("Fix login: changes in files that always need a person."). Work with the same reason
+  shares its line, with a count ("Coupon field and Keys (2): not verified by oIDE."; of more than three, the first two titles). Many lines scroll inside the card.
 - **What went wrong** (`sharedError` in `asks.ts`): the card of agents that stopped with an error shows the first line of `summary.error` that is not
   empty; with several agents only when that line is the same for all. The text comes from a CLI or a tool, so it is untrusted: shown as text,
   without terminal colours, control, bidi or zero-width characters (`plainText` in `@oide/protocol`), at most 200 characters and two lines. Focus shows all of it.
@@ -365,6 +368,10 @@ last whatever their size: their card clears nothing, so it never takes the place
   queue); `git.predictMerge` says clean, into a branch; and no changed file configures agents, git or MCP (`FileDiff.sensitive`, whose
   warning only Review shows). What is not known counts as no. `line/useReadyWork.ts` asks git only about work the summary and the
   settings do not rule out, and again on `git.changed`; until the first answer the strip says "Checking what can merge…".
+- **Why it cannot** (`lineMergeBlock`, the first reason that applies): `LINE_MERGE_BLOCKS` lists every reason and `BLOCKED` beside it has its
+  text, one map for the review card, the row's tooltip and the toast. The texts read the same after one title or several.
+  `useReadyWork` keeps the reason with each piece of work; the strip hands them to the rows (`useNotMerging`), so git is asked once.
+  Changed files that could not be read have their own reason, and are not called files that configure agents.
 - **The confirm** (`line/MergeReadyDialog.tsx`) lists the titles, the branches and the target as they were on the card, and warns about
   uncommitted changes in the main checkout. Nothing merges before its button.
 - **One after another**, oldest first (`mergeFromLine`). Right before each merge everything above is asked again with a fresh
@@ -508,7 +515,7 @@ right-click menu (Open and Stop subagent while it runs, no Stop once it is done,
 Copy name, never the tile's menu as well); artifact agents get no tile, count nowhere and are skipped by J / K / N, while a worktree agent an
 artifact agent started stays). `screens/Wall/line/LineView.test.tsx` covers the Line view: a change to one of 60 agents renders its row only, columns, counts, search, scope, the Projects sidebar (adding and selecting a project, clicking an agent), rows,
 tooltip, menu, keys, the dialog Y opens for a cut-off request, notices, empty states, landed rows, usual times and the bar's sentence. `River.test.tsx` covers the picture's name, the chips, light, pin and Esc; `riverPath.test.ts` the shapes. `asks.test.ts` covers which requests are the same, the order and the limit of the cards, who they name and the error's first line;
-`AnswerStrip.test.tsx` each kind of card, the confirm before a merge, projects that land another way (`lib/mergeAgent.test.ts`: each reason not to merge, the order, skipped branches and the toast), `allowAll` and `denyAll` (skipped, late and failing agents), the names of Allow and Deny, the agents' names and the error, no Deny on plans and questions, the double click, the light and the empty texts. `screens/Wall/line/useLineHistory.test.ts`
+`AnswerStrip.test.tsx` each kind of card, the confirm before a merge, projects that land another way (`lib/mergeAgent.test.ts`: each reason not to merge and its text, the order, skipped branches and the toast), the reasons on the review card and in the tooltip, `allowAll` and `denyAll` (skipped, late and failing agents), the names of Allow and Deny, the agents' names and the error, no Deny on plans and questions, the double click, the light and the empty texts. `screens/Wall/line/useLineHistory.test.ts`
 covers what is read and when (today's merges, pages, scope, live archive, midnight, no repeated read) and the numbers.
 
 ## Archived agents
