@@ -1,6 +1,7 @@
 # ADR 0067: The line is a view of the Agents screen
 
-- Status: accepted; the default view since 2026-12-27 (see [Amendment](#amendment-2026-12-27-the-line-is-the-default))
+- Status: accepted; the default view since 2026-12-27 (see [Amendment](#amendment-2026-12-27-the-line-is-the-default)),
+  with the Projects sidebar (see [Amendment](#amendment-2026-12-27-the-projects-sidebar-is-on-the-line))
 - Date: 2026-12-27
 - Departs from: the build brief and the Mission Control canvas, whose Agents screen is a wall of tiles
 
@@ -20,8 +21,8 @@ What differs from the Mission Control wall:
   `lib/line.ts` decides the step, the mark and the order. Each column scrolls inside itself; the page does not.
 - **A row, not a card.** 26px: a status mark and the title. The rest (status, since when, what the agent does or asks) is
   in the tooltip, on hover and on keyboard focus. Replying, reviewing and the context ring are one click away, in Focus.
-- **No sidebar, no Artifacts aside, no filter chips.** A project picker in the bar sets the same shared scope. The
-  columns sort by step, so the chip picked in Tiles does not apply.
+- **No Artifacts aside, no filter chips.** A project picker in the bar sets the shared scope. The columns sort by step,
+  so the chip picked in Tiles does not apply. (First without the Projects sidebar too; the amendment brought it back.)
 - **Y and D still answer** the focused row's own request, which its tooltip shows. They follow `allowedFromTile`: what
   must be read in full (starting an agent, a plan, a question) is allowed only in Focus. A focused row that a search or
   another project hides is never answered.
@@ -51,3 +52,18 @@ The river, the answer cards, merging and what landed are there, so Agents opens 
 - The kept view decides only what a window opens on. A pick in one window does not move another.
 - A new request or question shows its toast on the line, as on other screens: a row has only a mark, and an answer card
   says how many ask, not who. On Tiles the tile shows the request itself, so there is still no toast.
+
+## Amendment 2026-12-27: the Projects sidebar is on the line
+Agents opens on the line, so its first screen had no list of projects and no way to add one: the picker in the bar only
+selects. The Projects sidebar is now beside every view of Agents, the same one with the same width.
+
+- The sidebar and the picker set one shared scope, so they always agree. The picker stays for now, although it repeats the
+  sidebar.
+- A click on an agent in the sidebar selects its row. A reviewer has no row, so its builder's is selected. What a search,
+  the scope or a filter chip hides is shown first, on Tiles too.
+- The line's box keeps the 360px that the main area has on Tiles. In a small or zoomed window the sidebar shrinks from its
+  own width to 200px first, and the line stacks when its box is at most 704px wide.
+- **1100px at 200% zoom** leaves 494px beside the rail, less than 200px and 360px together. Tiles is cut off at the right
+  there. The line is not: it goes below 360px and takes the 294px that are left, stacked, with its status chips closed up.
+- Cost: the line is 248px narrower. At 1100 × 700 the five columns are still side by side, but the bar takes two rows, so
+  the columns are about 60px shorter, and with both banners up only a row or so of each column shows before it scrolls.

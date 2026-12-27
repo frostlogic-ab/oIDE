@@ -30,7 +30,7 @@ export function openProject(): void {
 /**
  * Projects + sessions tree (Main.dc.html left aside, 248px). "All projects" and each project
  * header are the shared project scope switcher (they scope the Wall, Files and Source control).
- * Clicking an agent selects its tile.
+ * Clicking an agent selects its tile, or its row on the line.
  */
 export function ProjectSidebar() {
   const projects = useProjects((s) => s.list);
@@ -182,7 +182,7 @@ function PullButton({ project }: { project: Project }) {
 }
 
 /**
- * One agent under its project. Click selects its tile; a right-click, or the Menu key / Shift+F10, opens the
+ * One agent under its project. Click selects its tile or row; a right-click, or the Menu key / Shift+F10, opens the
  * agent's menu (`agentMenuItems`, the tile's). Subscribes to a few fields only; the menu reads the whole agent.
  */
 const SidebarAgent = memo(function SidebarAgent({ agentId }: { agentId: string }) {
@@ -196,16 +196,20 @@ const SidebarAgent = memo(function SidebarAgent({ agentId }: { agentId: string }
   const { archive, dialog: archiveDialog } = useArchiveAgent({ id: agentId, title, purpose, videoExport });
   const agent = menu.open ? useAgents.getState().byId[agentId] : undefined;
   const select = () => {
-    const el = document.getElementById(tileDomId(agentId));
+    // A reviewer has no row on the line: the builder it reviews stands for it (lib/line.ts).
+    const builder = useWall.getState().view === 'line' ? useAgents.getState().byId[agentId]?.reviewOf : undefined;
+    const target = builder ?? agentId;
+    const el = document.getElementById(tileDomId(target));
     if (el) {
       el.focus();
       el.scrollIntoView?.({ block: 'nearest' });
     } else {
-      // Hidden by the filter or the scope: show everything, then select it.
+      // Hidden by the filter, the search or the scope: show everything, then select it.
       useWall.getState().setFilter('all');
+      useWall.getState().setQuery('');
       void useScope.getState().setScope('all');
-      useWall.getState().setFocused(agentId);
-      requestAnimationFrame(() => document.getElementById(tileDomId(agentId))?.focus());
+      useWall.getState().setFocused(target);
+      requestAnimationFrame(() => document.getElementById(tileDomId(target))?.focus());
     }
   };
   return (

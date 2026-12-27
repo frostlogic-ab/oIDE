@@ -2,10 +2,11 @@
  * The Wall: Mission Control main screen (docs/wiki/raw/design/Main.dc.html).
  * Page: docs/wiki/pages/screen-wall.md.
  *
- * Line / Tiles / Archived (N) switch the view; it opens on the Line, or on Tiles when that was picked last. Tiles: Projects sidebar (scope switcher) · filter chips · one tile per agent ·
+ * Line / Tiles / Archived (N) switch the view; it opens on the Line, or on Tiles when that was picked last. The Projects
+ * sidebar (scope switcher, New project) is beside every view. Tiles: filter chips · one tile per agent ·
  * (work that lands in a repository: artifact agents live in their artifact's Agent panel, `onWall`) ·
  * search box · Artifacts / Marketplace teasers. Archived shows finished, merged and discarded agents as a list.
- * Line (./line/LineView.tsx, ADR 0067): one row per agent in five columns, with a project picker in the bar.
+ * Line (./line/LineView.tsx, ADR 0067): one row per agent in five columns, with a project picker in the bar as well.
  * Keys, on tiles and rows alike: J / K move between agents, N jumps to the next one that needs you, / searches, Enter
  * opens Focus, Y / D answer the focused agent's permission prompt, Esc unpins a status chip of the line, then clears the selection.
  *
@@ -262,7 +263,7 @@ export default function WallScreen() {
 
   return (
     <>
-      {!line && <ProjectSidebar />}
+      <ProjectSidebar />
       <AgentsMain line={line}>
         {/* One row while it fits: the title and the search box give way first, then the search and Spawn go to a second row. */}
         <div className={cn('flex flex-wrap items-center min-w-0 min-h-8 shrink-0', line ? 'gap-3 px-5 py-3 @max-[705px]/wall:px-4' : 'gap-2')}>
@@ -417,10 +418,13 @@ export default function WallScreen() {
 /**
  * The main area. Around the line it is a size container (`@container/wall`, see line/LineView.tsx): in a narrow or zoomed
  * window the whole page scrolls. One tree for every view, so the view switch keeps the keyboard focus.
+ *
+ * It keeps the 360px of Tiles (`MAIN_MIN_WIDTH`), so the Projects sidebar shrinks first. Where even the sidebar's 200px
+ * minimum leaves less (1100px at 200% zoom), the line takes what is left instead of being cut off at the right.
  */
 function AgentsMain({ line, children }: { line: boolean; children: ReactNode }) {
   return (
-    <div className={line ? '@container/wall flex-1 min-w-0 flex' : 'contents'}>
+    <div className={line ? '@container/wall flex-1 min-w-[min(360px,calc(100%-200px))] flex' : 'contents'}>
       <main
         className={cn('flex-1 flex flex-col box-border', line ? 'min-w-0 overflow-hidden @max-[705px]/wall:overflow-y-auto' : 'min-w-[360px] overflow-y-auto gap-3.5 px-5 py-[18px]')}
         aria-label="Agents"
@@ -438,7 +442,7 @@ function TileSlot({ agentId }: { agentId: string }) {
   return <AgentTile agentId={agentId} projectName={name} />;
 }
 
-/** The line's project switch: the scope the sidebar sets in Tiles, so Files and Source control follow it too. */
+/** The project switch in the line's bar: the same shared scope as the Projects sidebar, so the two always agree, and Files and Source control follow. */
 function ProjectPicker() {
   const projects = useProjects((s) => s.list);
   const scope = useScope((s) => s.scope);

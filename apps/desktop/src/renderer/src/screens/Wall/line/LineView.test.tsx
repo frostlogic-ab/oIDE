@@ -9,6 +9,7 @@ import { projects, settings } from '../../../lib/mock/fixtures';
 import { lineAgents, lineLanded, lineRuns } from '../../../lib/mock/wall';
 import { trackContextMenuOpened, trackWallView } from '../../../lib/telemetry';
 import { isNeedsYou, useAgents } from '../../../stores/agents';
+import { useNewProject } from '../../../stores/newProject';
 import { useProjects } from '../../../stores/projects';
 import { useRouter } from '../../../stores/router';
 import { useScope } from '../../../stores/scope';
@@ -102,10 +103,10 @@ describe('The line: columns', () => {
     expect(focusedTitle()).toBe('Retry a stalled upload');
   });
 
-  it('does not draw the Projects sidebar, the Artifacts aside or the filter chips, and ignores the chip picked in Tiles', () => {
+  it('draws the Projects sidebar, but no Artifacts aside and no filter chips, and ignores the chip picked in Tiles', () => {
     useWall.setState({ filter: 'review' });
     render(<WallScreen />);
-    expect(screen.queryByRole('complementary')).toBeNull();
+    expect(screen.getAllByRole('complementary').map((a) => a.getAttribute('aria-label'))).toEqual(['Projects']);
     expect(screen.getByRole('group', { name: 'Filter' }).className).toContain('hidden');
     expect(titles('Queued')).toHaveLength(4);
   });
@@ -160,6 +161,93 @@ describe('The line: bar', () => {
     render(<WallScreen />);
     fireEvent.click(screen.getByRole('button', { name: 'Spawn agents' }));
     expect(useRouter.getState().route).toMatchObject({ screen: 'spawn', params: { projectId: 'oide' } });
+  });
+});
+
+describe('The line: Projects sidebar', () => {
+  const sidebar = () => within(screen.getByRole('complementary', { name: 'Projects' }));
+  const project = (name: string) => within(sidebar().getByRole('group', { name })).getByTitle(`Show only ${name}`);
+  const shown = () => ['Queued', 'Working', 'Checking', 'Ready to merge'].flatMap(titles);
+  const pressed = (el: HTMLElement) => el.getAttribute('aria-pressed') === 'true';
+
+  it('+ opens the New project dialog, and the added project appears without leaving the line', () => {
+    useNewProject.setState({ open: false });
+    render(<WallScreen />);
+    fireEvent.click(sidebar().getByRole('button', { name: 'New project' }));
+    expect(useNewProject.getState()).toMatchObject({ open: true, tab: 'open' });
+    act(() => useProjects.setState({ list: [...projects, { ...projects[0]!, id: 'new-app', name: 'new-app' }] }));
+    expect(project('new-app')).toBeTruthy();
+    expect(useWall.getState().view).toBe('line');
+  });
+
+  it('a project narrows the river, the columns, what landed and the cards; again, or All projects, shows everything', async () => {
+    past.landed = lineLanded();
+    render(<WallScreen />);
+    await act(async () => {});
+    const cards = () => within(screen.getByRole('region', { name: 'What clears the most' })).getAllByRole('listitem').length;
+    const all = { rows: shown(), landed: titles('Landed today'), cards: cards() };
+    const { id, name } = projects.find((p) => p.name === 'billing-api')!;
+    fireEvent.click(project(name));
+    await waitFor(() => expect(invoke).toHaveBeenCalledWith('scope.set', { scope: id }));
+    const mine = sample.filter((a) => a.projectId === id && lineMarkOf(a));
+    expect(new Set(shown())).toEqual(new Set(mine.map((a) => a.title)));
+    expect(count('Working')).toBe(String(mine.filter((a) => lineMarkOf(a)?.step === 'working').length));
+    expect(titles('Landed today')).toEqual(lineLanded().filter((a) => a.projectId === id).map((a) => a.title));
+    expect(cards()).toBeLessThan(all.cards);
+    fireEvent.click(project(name));
+    expect({ rows: shown(), landed: titles('Landed today'), cards: cards() }).toEqual(all);
+    fireEvent.click(project(name));
+    fireEvent.click(sidebar().getByRole('button', { name: /^All projects/ }));
+    expect({ rows: shown(), landed: titles('Landed today'), cards: cards() }).toEqual(all);
+  });
+
+  it('the selected project matches the picker in the bar both ways, and stays over the views', async () => {
+    render(<WallScreen />);
+    fireEvent.click(project('billing-api'));
+    expect(pressed(project('billing-api'))).toBe(true);
+    fireEvent.click(screen.getByRole('button', { name: 'Project: billing-api' }));
+    fireEvent.click(screen.getByRole('menuitemradio', { name: 'oide' }));
+    await act(async () => {});
+    expect([pressed(project('billing-api')), pressed(project('oide'))]).toEqual([false, true]);
+    const aside = screen.getByRole('complementary', { name: 'Projects' });
+    for (const view of [/^Tiles/, /^Archived/, /^Line/]) {
+      fireEvent.click(screen.getByRole('radio', { name: view }));
+      await act(async () => {});
+      // The same element: it is not drawn anew, so its scroll position and focus stay.
+      expect(screen.getByRole('complementary', { name: 'Projects' })).toBe(aside);
+      expect(pressed(project('oide'))).toBe(true);
+    }
+    expect(screen.getByRole('button', { name: 'Project: oide' })).toBeTruthy();
+  });
+
+  it('an agent selects and focuses its row and scrolls it into view', () => {
+    const scrolled = vi.fn();
+    Element.prototype.scrollIntoView = function (this: Element) { scrolled(this); };
+    render(<WallScreen />);
+    fireEvent.click(sidebar().getByRole('button', { name: 'Apple Pay button' }));
+    expect(document.activeElement).toBe(row('Apple Pay button'));
+    expect(row('Apple Pay button').dataset.focused).toBe('true');
+    expect(scrolled).toHaveBeenCalledExactlyOnceWith(row('Apple Pay button'));
+    expect(useRouter.getState().route.screen).toBe('wall');
+    delete (Element.prototype as Partial<Element>).scrollIntoView;
+  });
+
+  it('an agent that a search or another project hides is shown, then selected', async () => {
+    render(<WallScreen />);
+    const other = projects.find((p) => p.id !== byTitle('Apple Pay button').projectId)!;
+    fireEvent.click(project(other.name));
+    search('zzz');
+    fireEvent.click(sidebar().getByRole('button', { name: 'Apple Pay button' }));
+    await waitFor(() => expect(document.activeElement).toBe(row('Apple Pay button')));
+    expect(useScope.getState().scope).toBe('all');
+  });
+
+  it("a reviewer, which has no row, selects its builder's", () => {
+    const builder = byTitle('Apple Pay button');
+    seed([...sample, { ...structuredClone(builder), id: 'reviewer', title: 'Review: Apple Pay', reviewOf: builder.id }]);
+    render(<WallScreen />);
+    fireEvent.click(sidebar().getByRole('button', { name: 'Review: Apple Pay' }));
+    expect(document.activeElement).toBe(row('Apple Pay button'));
   });
 });
 
@@ -432,5 +520,6 @@ describe('The line: notices and empty states', () => {
     render(<WallScreen />);
     expect(screen.getByText('Start a project')).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Spawn agents' })).toBeNull();
+    expect(within(screen.getByRole('complementary', { name: 'Projects' })).getByRole('button', { name: 'New project' })).toBeTruthy();
   });
 });
