@@ -96,9 +96,17 @@ orchestrator, shared by every tab: everyone sees the same conversation and the s
 can press **Cancel** or **Now**. Keep a tab open while it works: with none, a step that needs a countdown is
 refused. It starts again with the server and goes on with the same conversation.
 
+It can speak its replies. In **Settings > Orchestrator > Speaking**, download the voice model (about 155 MB)
+and leave **Speak replies** on. The model is stored and runs on the server, which sends the audio to your
+browser. The tab you used last plays it. To stop it, press **Stop** or Esc twice; the bell in the status bar
+pauses it for a while.
+
+Browsers block sound until you click or press a key on the page. If a reply comes before that, oIDE says so:
+read that reply in the orchestrator's panel, click anywhere, and the next one is spoken.
+
 ## Not available in web mode
 
-- Talking to the orchestrator by voice. Type to it instead.
+- Talking to the orchestrator with your microphone. Type to it instead; it can speak its replies.
 - The orchestrator's banner while it drives. Your own clicks do not pause it; press **Stop** in its panel.
 - Desktop notifications.
 - Reveal in file manager and Open logs folder.

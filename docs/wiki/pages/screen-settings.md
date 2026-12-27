@@ -113,8 +113,9 @@ setting looks like it belongs to the neighbouring project.
 `UI_SETTINGS_SECTIONS`). Every control saves its own `orchestrator.*` key of `OrchestratorSettings` on change
 ([orchestrator](orchestrator.md), [ADR 0059](../../adr/0059-an-orchestrator-agent-the-person-talks-to.md)):
 
-- **In web mode** (main reports voice unavailable) one line, "Voice is not available in the browser yet", stands in for
-  Voice mode, Listening and Speaking.
+- **In web mode** (main cannot listen) one line, "Talking to the orchestrator is not available in the browser yet", stands
+  in for Voice mode and Listening. Speaking stays: it says that the voice model is stored and runs on the server, which
+  sends the audio to the browser, and has "Voice model on the server" with Download and Remove.
 - **Orchestrator** switch (`enabled`): saves, then `orchestrator.start` or `orchestrator.stop`. Under it: "The orchestrator
   does not count toward Max running, but the agents it starts do."
 - **Agent:** CLI (Claude Code, Codex, Antigravity; changing it also sets that CLI's default model: Sonnet, or Codex's /

@@ -371,6 +371,39 @@ describe('web server: browser tabs', () => {
     expect(send.active('four')).toBe(false);
   });
 
+  it('hands out the tab used last as one object that says when it is gone, for what stays with one tab', async () => {
+    await start();
+    const a = await connect(`&tab=${TAB_A}`);
+    const b = await connect(`&tab=${TAB_B}`);
+    await used(TAB_A);
+    const held = web!.activeTab()!;
+    expect(held.id).toBe(TAB_A);
+    expect(web!.activeTab()).toBe(held);
+    const gone: string[] = [];
+    held.onGone(() => gone.push('closed'));
+    held.onGone(() => gone.push('unsubscribed'))();
+
+    // Another tab is used: what was held still reaches the first one, and only that one.
+    await used(TAB_B);
+    expect(web!.activeTab()).not.toBe(held);
+    expect(held.emit('web.openUrl', { url: 'https://example.com/held' })).toBe(true);
+    await expect.poll(() => names(a)).toEqual(['held']);
+    expect(gone).toEqual([]);
+
+    await a.close();
+    await expect.poll(() => gone).toEqual(['closed']);
+    expect(held.emit('web.openUrl', { url: 'https://example.com/late' })).toBe(false);
+    held.onGone(() => gone.push('already'));
+    expect(gone).toEqual(['closed', 'already']);
+    // The same page back on a new stream is a new tab.
+    const again = await connect(`&tab=${TAB_A}`);
+    await used(TAB_A);
+    expect(web!.activeTab()).not.toBe(held);
+    await again.close();
+    await b.close();
+    expect(web!.activeTab()).toBeNull();
+  });
+
   it('a tab that reconnects with the same id keeps its place', async () => {
     await start();
     const send = emitters();

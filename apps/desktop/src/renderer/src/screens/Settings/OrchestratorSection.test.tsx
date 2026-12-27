@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { KOKORO_MODEL, STT_MODELS, Settings, formatModelSize, type OideBridge, type OrchestratorStatus, type UiSettingsSection, type VoiceSetupStatus } from '@oide/protocol';
 import { useShortcutStatus } from '../../lib/voice/shortcutStatus';
+import { useVoiceOut } from '../../lib/voice/voiceOut';
 import { useVoiceSetup } from '../../lib/voice/voiceSetup';
 import { installFallbackBridge } from '../../lib/bridge';
 import { useOrchestrator } from '../../stores/orchestrator';
@@ -31,6 +32,9 @@ let keys: OrchestratorStatus['realtimeKeys'];
 let have: { stt: Set<string>; tts: boolean };
 /** What main reports: false in web mode. */
 let voiceAvailable = true;
+/** The window is a browser tab of the web server. */
+let web = false;
+vi.mock('../../lib/web/bridge', async (original) => ({ ...(await original<typeof import('../../lib/web/bridge')>()), isWebMode: () => web }));
 function setupStatus(): VoiceSetupStatus {
   const id = current.orchestrator.sttModel;
   const sttIn = have.stt.has(id);
@@ -103,6 +107,8 @@ beforeEach(() => {
   keys = { 'openai-realtime': false, 'gemini-live': false };
   have = { stt: new Set(), tts: false };
   voiceAvailable = true;
+  web = false;
+  useVoiceOut.setState({ available: null });
   useVoiceSetup.setState({ status: null });
   useShortcutStatus.setState({ status: null });
   useOrchestrator.setState({ status: null });
@@ -436,10 +442,10 @@ describe('Settings › Orchestrator', () => {
     expect(useOrchestrator.getState().status?.state).toBe('off');
   });
 
-  it('web mode: with voice reported unavailable, one line stands in for the voice controls; the rest stays', async () => {
+  it('web mode: one line stands in for talking to it; Speaking stays, with the voice model on the server', async () => {
     const VOICE = ['Voice mode', 'Listening', 'Speaking'];
     const headings = () => screen.getAllByRole('heading').map((h) => h.textContent);
-    const line = /Voice is not available in the browser yet/;
+    const line = /Talking to the orchestrator is not available in the browser yet/;
     // The desktop: every control, no line.
     const desktop = await open();
     await waitFor(() => expect(useVoiceSetup.getState().status?.available).toBe(true));
@@ -449,12 +455,24 @@ describe('Settings › Orchestrator', () => {
 
     voiceAvailable = false;
     useVoiceSetup.setState({ status: null });
-    seed({ enabled: true });
+    web = true;
+    useVoiceOut.setState({ available: true });
+    seed({ enabled: true, voiceMode: 'gemini-live' });
     await open();
     expect(await screen.findAllByText(line)).toHaveLength(1);
-    for (const h of VOICE) expect(headings()).not.toContain(h);
+    for (const h of ['Voice mode', 'Listening']) expect(headings()).not.toContain(h);
     expect(screen.queryByRole('radiogroup', { name: 'Voice mode' })).toBeNull();
-    for (const name of ['Wake word', 'Speak replies']) expect(screen.queryByRole('switch', { name }), name).toBeNull();
+    expect(screen.queryByRole('switch', { name: 'Wake word' })).toBeNull();
+    // Speaking: the switch, the voice, and the server's model with its download; a cloud mode in the settings changes nothing.
+    expect(headings()).toContain('Speaking');
+    expect(screen.getByText(/The voice model is stored and runs on the server\. The server sends its audio to your browser/)).toBeTruthy();
+    expect(screen.getByRole('switch', { name: 'Speak replies' })).toBeTruthy();
+    expect(screen.getByRole('radiogroup', { name: 'Voice' })).toBeTruthy();
+    expect(screen.getByText('Voice model on the server')).toBeTruthy();
+    expect(screen.queryByText(/on this computer/)).toBeNull();
+    expect(screen.queryByText(/Speech model/)).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: /^Download the Kokoro/ }));
+    await waitFor(() => expect(calls('voiceOut.downloadModel')).toEqual([{ source: 'settings' }]));
     expect(screen.queryByRole('group', { name: 'Set up voice' })).toBeNull();
     expect(screen.queryByText(/by voice/)).toBeNull();
     expect(headings()).toEqual(expect.arrayContaining(['Agent', 'How it works', 'Approvals', 'Events']));

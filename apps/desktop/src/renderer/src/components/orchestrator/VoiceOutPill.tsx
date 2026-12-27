@@ -2,7 +2,8 @@ import { useEffect } from 'react';
 import { Button } from '@oide/ui';
 import { formatModelSize } from '@oide/protocol';
 import { oide } from '../../lib/bridge';
-import { connectVoiceOut, useVoiceOut, voiceOut, webAudioOut, type VoiceOutView } from '../../lib/voice/voiceOut';
+import { browserAudioOut, connectVoiceOut, useVoiceOut, voiceOut, webAudioOut, type VoiceOutView } from '../../lib/voice/voiceOut';
+import { isWebMode, onWebConnectionChange } from '../../lib/web/bridge';
 import { useRealtimeVoice } from '../../lib/voice/realtimeVoice';
 import { orchestratorBusy, useOrchestrator } from '../../stores/orchestrator';
 import { useVoiceSetup } from '../../lib/voice/voiceSetup';
@@ -10,7 +11,8 @@ import { useVoiceSetup } from '../../lib/voice/voiceSetup';
 /**
  * Voice out (ADR 0061, wiki voice-out.md): connects the window's player (lib/voice/voiceOut.ts) and shows a line at
  * the bottom of the window while the orchestrator speaks (Stop, and the Esc twice hint), the Kokoro model download the
- * first time a line could not be spoken (its size stated), the download's progress, and a voice error.
+ * first time a line could not be spoken (its size stated), the download's progress, and a voice error. In web mode also
+ * that the browser blocks sound, and how to turn it on.
  */
 
 function SpeakerIcon({ className = '' }: { className?: string }) {
@@ -34,11 +36,15 @@ export interface VoiceOutPillProps {
   onCancelDownload(): void;
   onDismiss(): void;
   onDismissError(): void;
+  onShowReply(): void;
+  onDismissBlocked(): void;
+  /** Web mode: the voice runs on the server, and the browser may block its sound. */
+  web?: boolean;
   /** Voice setup runs: its own line (panel, Settings) shows the progress, so this pill does not repeat it. */
   setup?: boolean;
 }
 
-export function VoiceOutPill({ view, onStop, onDownload, onCancelDownload, onDismiss, onDismissError, setup = false }: VoiceOutPillProps) {
+export function VoiceOutPill({ view, onStop, onDownload, onCancelDownload, onDismiss, onDismissError, onShowReply, onDismissBlocked, web = false, setup = false }: VoiceOutPillProps) {
   const { model } = view;
   if (model?.download && !setup) {
     const pct = model.download.total ? Math.floor((model.download.received / model.download.total) * 100) : 0;
@@ -62,8 +68,8 @@ export function VoiceOutPill({ view, onStop, onDownload, onCancelDownload, onDis
       <div role="dialog" aria-label="Download the voice model" className={`${OFFER} border-line-2`}>
         <SpeakerIcon className="text-ink-3" />
         <span className="min-w-0">
-          To speak its replies, the orchestrator needs the {model.label} ({formatModelSize(model.bytes)}, downloaded once from Hugging Face). It speaks on this
-          computer; nothing is sent.
+          To speak its replies, the orchestrator needs the {model.label} ({formatModelSize(model.bytes)}, downloaded once from Hugging Face).{' '}
+          {web ? 'It is stored and runs on the server, which sends the audio to your browser.' : 'It speaks on this computer; nothing is sent.'}
           {model.error ? <span className="block text-bad">{model.error}</span> : null}
         </span>
         <div className="flex shrink-0 items-center gap-1.5">
@@ -90,6 +96,22 @@ export function VoiceOutPill({ view, onStop, onDownload, onCancelDownload, onDis
       </div>
     );
   }
+  if (view.blocked) {
+    return (
+      <div role="alert" aria-label="Sound is blocked" className={`${OFFER} border-warn-line`}>
+        <SpeakerIcon className="shrink-0 text-warn" />
+        <span className="min-w-0">Your browser blocked the orchestrator&rsquo;s voice. Click or press a key on this page to turn sound on for its next reply.</span>
+        <div className="flex shrink-0 items-center gap-1.5">
+          <Button variant="secondary" onClick={onDismissBlocked}>
+            Dismiss
+          </Button>
+          <Button variant="primary" onClick={onShowReply}>
+            Read the reply
+          </Button>
+        </div>
+      </div>
+    );
+  }
   if (view.speaking) {
     return (
       <div role="status" aria-label="The orchestrator is speaking" className={`${SHELL} bottom-[38px] border-accent py-1`}>
@@ -105,38 +127,47 @@ export function VoiceOutPill({ view, onStop, onDownload, onCancelDownload, onDis
   return null;
 }
 
-/** Mounted once (App, desktop only): the window's voice out, and its pill. */
+/** Mounted once (App): the window's voice out, and its pill. */
 export function VoiceOutHost() {
   const view = useVoiceOut();
   const setup = useVoiceSetup((s) => !!s.status?.download);
 
-  useEffect(
-    () =>
-      connectVoiceOut({
-        bridge: oide,
-        audio: webAudioOut(),
-        // Esc twice counts while a turn runs, and while the cloud realtime voice is connected (wiki realtime-voice.md).
-        busy: () => orchestratorBusy(useOrchestrator.getState().status) || useRealtimeVoice.getState().active,
-        // The orchestrator button's speaking look (listening wins: the person is talking).
-        setSpeaking: (speaking) => {
-          const o = useOrchestrator.getState();
-          if (speaking && o.voice !== 'listening') o.setVoice('speaking');
-          else if (!speaking && o.voice === 'speaking') o.setVoice(null);
-        },
-        // Only while it already shows speaking: a level never replaces the listening look.
-        setLevel: (level) => {
-          const o = useOrchestrator.getState();
-          if (o.voice === 'speaking') o.setVoice('speaking', level);
-        },
-        now: () => performance.now(),
-      }),
-    [],
-  );
+  useEffect(() => {
+    const browser = isWebMode() ? browserAudioOut() : undefined;
+    const disconnect = connectVoiceOut({
+      bridge: oide,
+      audio: browser ?? webAudioOut(),
+      // Esc twice counts while a turn runs, and while the cloud realtime voice is connected (wiki realtime-voice.md).
+      busy: () => orchestratorBusy(useOrchestrator.getState().status) || useRealtimeVoice.getState().active,
+      // The orchestrator button's speaking look (listening wins: the person is talking).
+      setSpeaking: (speaking) => {
+        const o = useOrchestrator.getState();
+        if (speaking && o.voice !== 'listening') o.setVoice('speaking');
+        else if (!speaking && o.voice === 'speaking') o.setVoice(null);
+      },
+      // Only while it already shows speaking: a level never replaces the listening look.
+      setLevel: (level) => {
+        const o = useOrchestrator.getState();
+        if (o.voice === 'speaking') o.setVoice('speaking', level);
+      },
+      now: () => performance.now(),
+    });
+    // The server ended this tab's line when its stream dropped, and a stop could not reach it here.
+    const offConnection = onWebConnectionChange((s) => {
+      if (s === 'interrupted' || s === 'offline') voiceOut?.silence();
+    });
+    return () => {
+      offConnection();
+      disconnect();
+      browser?.dispose();
+    };
+  }, []);
 
   return (
     <VoiceOutPill
       view={view}
       setup={setup}
+      web={isWebMode()}
       onStop={() => {
         voiceOut?.silence();
         void oide.invoke('voiceOut.stop', undefined).catch(() => undefined);
@@ -145,6 +176,11 @@ export function VoiceOutHost() {
       onCancelDownload={() => void voiceOut?.cancelDownload()}
       onDismiss={() => voiceOut?.dismissModelPrompt()}
       onDismissError={() => useVoiceOut.setState({ error: null })}
+      onShowReply={() => {
+        useVoiceOut.setState({ blocked: false });
+        useOrchestrator.getState().openPanel();
+      }}
+      onDismissBlocked={() => useVoiceOut.setState({ blocked: false })}
     />
   );
 }

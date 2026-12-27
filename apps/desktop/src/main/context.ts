@@ -8,6 +8,19 @@ import type { TelemetryObservers } from './telemetry/observers.js';
 import type { TelemetryService } from './telemetry/service.js';
 
 /**
+ * One connected browser tab (web server), for what must stay with one tab, such as a line being spoken. The same object
+ * for as long as the tab's event stream is open; a tab that reconnects is a new one.
+ */
+export interface BrowserTab {
+  /** The page's own random id (`x-oide-tab`), when it sent a valid one. */
+  readonly id: string | undefined;
+  /** Validated event to this tab only; false when it is gone. */
+  emit: Emit;
+  /** Runs `fn` once, when the tab closes or its stream drops (at once when it already has). Returns the unsubscribe. */
+  onGone(fn: () => void): () => void;
+}
+
+/**
  * Everything a service or handler may need from the shell. Created once in src/main/index.ts and
  * passed to `createServices(ctx)` and `registerAllHandlers(router, services, ctx)`.
  */
@@ -25,6 +38,8 @@ export interface MainContext {
    * browser tab used last; false when none is. Absent in plain-Node tests.
    */
   emitActive?: Emit;
+  /** Web server only: the connected browser tab used last (the one `emitActive` reaches), or null when none is. */
+  activeTab?(): BrowserTab | null;
   /** Push normalized agent events here; they leave as one `agents.batch` per ~16 ms. */
   agentEvents: FrameBatcher<AgentEvent>;
   /** Folders renderer paths may point into. Register projects/worktrees/artifact stores here. */

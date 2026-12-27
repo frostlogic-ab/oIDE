@@ -5,7 +5,8 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { extname, isAbsolute, relative, resolve } from 'node:path';
 import { IPC_EVENT_CHANNEL, type WebDialogRequest } from '@oide/protocol';
 import type { ArtifactStore } from '@oide/store';
-import type { EventTarget } from '../main/ipc/emit.js';
+import type { BrowserTab } from '../main/context.js';
+import { createEmitter, type EventTarget } from '../main/ipc/emit.js';
 import type { IpcRouter, Logger } from '../main/ipc/router.js';
 import { buildCsp } from '../main/security/csp.js';
 import { artifactIdOfUrl, NET_PATH, NET_SOURCE, PICKER_PATH, PICKER_SOURCE, REACT_RUNTIME_PATH, resolveArtifactRequest, type PreviewDrafts } from '../main/services/artifact-preview.js';
@@ -65,6 +66,8 @@ export interface WebServer {
   targets(): EventTarget[];
   /** The connected tab the person used last, or null when none is connected. */
   activeTarget(): EventTarget | null;
+  /** The same tab, for what stays with it (`MainContext.activeTab`): one object per open stream. */
+  activeTab(): BrowserTab | null;
   clientCount(): number;
   token: string;
   /** Close every event stream (shutdown). */
@@ -234,6 +237,8 @@ export function createWebServer(o: WebServerOptions): WebServer {
   const framePrefix = `/_frame/${frameKey}/`;
   /** Every open event stream, oldest first, with its tab's id (undefined: the page sent none, or a malformed one). */
   const clients = new Map<ServerResponse, string | undefined>();
+  /** The open streams as tabs, and what runs when one ends. */
+  const tabs = new Map<ServerResponse, { tab: BrowserTab; gone: Set<() => void> }>();
   /** Tab id → when it was last used (a counter), least recently used first. Kept while a tab is away. */
   const tabUses = new Map<string, number>();
   let useCount = 0;
@@ -257,6 +262,29 @@ export function createWebServer(o: WebServerOptions): WebServer {
       writeEvent(res, message);
     },
   });
+
+  const openTab = (res: ServerResponse, id: string | undefined) => {
+    const gone = new Set<() => void>();
+    const only = target(res);
+    tabs.set(res, {
+      gone,
+      tab: {
+        id,
+        emit: createEmitter(() => [only], o.log),
+        onGone: (fn) => {
+          if (tabs.has(res)) gone.add(fn);
+          else fn();
+          return () => void gone.delete(fn);
+        },
+      },
+    });
+  };
+
+  const closeTab = (res: ServerResponse) => {
+    const gone = tabs.get(res)?.gone ?? [];
+    tabs.delete(res);
+    for (const fn of gone) fn();
+  };
 
   const tabUsed = (id: string) => {
     tabUses.delete(id);
@@ -303,7 +331,9 @@ export function createWebServer(o: WebServerOptions): WebServer {
     res.write('retry: 2000\n\n');
     // The ids of the dialogs still open: a tab drops any it shows that closed while it was away.
     writeEvent(res, { instance, dialogs: o.openDialogs().map((d) => d.id) }, 'hello');
-    clients.set(res, tabId(url.searchParams.get('tab')));
+    const id = tabId(url.searchParams.get('tab'));
+    clients.set(res, id);
+    openTab(res, id);
     for (const d of o.openDialogs()) writeEvent(res, { event: 'web.dialog', payload: d });
     const beat = setInterval(() => {
       if (!res.destroyed) res.write(': ping\n\n');
@@ -312,6 +342,7 @@ export function createWebServer(o: WebServerOptions): WebServer {
     const done = () => {
       clearInterval(beat);
       clients.delete(res);
+      closeTab(res);
     };
     req.on('close', done);
     res.on('close', done);
@@ -413,6 +444,10 @@ export function createWebServer(o: WebServerOptions): WebServer {
     activeTarget: () => {
       const res = activeClient();
       return res && target(res);
+    },
+    activeTab: () => {
+      const res = activeClient();
+      return (res && tabs.get(res)?.tab) ?? null;
     },
     clientCount: () => clients.size,
     closeClients: () => {
