@@ -544,7 +544,7 @@ export class AgentReducer {
         s.status = 'rate-limited';
         s.error = e.message;
         if (e.resetAt !== undefined) s.rateLimitResetAt = e.resetAt;
-        else if (s.planUsage?.resetsAt) s.rateLimitResetAt = s.planUsage.resetsAt;
+        else if (s.planUsage?.resetsAt && s.planUsage.resetsAt > e.ts) s.rateLimitResetAt = s.planUsage.resetsAt;
         break;
       case 'plan-usage':
         s.planUsage = {
@@ -621,6 +621,10 @@ export class AgentReducer {
       case 'unknown':
         break;
     }
+
+    // The reset time belongs to one wait, which ends when a turn runs again (not while it is queued, starting or paused): a
+    // later limit without a time must not show it.
+    if (s.status === 'running') delete s.rateLimitResetAt;
 
     // The last command it waited on ended (or its process did): the CLI wakes the agent next, or nothing does.
     if (s.status === 'waiting-on-job' && !this.jobLive(s)) s.status = 'turn-ended';

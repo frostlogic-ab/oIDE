@@ -69,6 +69,8 @@ export interface ObserverState {
   readonly prUrls: Set<string>;
   /** PR state per agent, so a merge is reported once. */
   readonly prState: Map<string, string>;
+  /** What the verification gate last said per agent, for `agent_merged`. */
+  readonly gates: Map<string, 'verified' | 'not_verified' | 'none'>;
   /** CI checks state per agent (pending/success/failure), so a finished run is reported once. */
   readonly prChecks: Map<string, string>;
   /** Archive reason per agent, so each archive is reported once. */
@@ -100,6 +102,7 @@ export function createObserverState(): ObserverState {
     errorCodeSeen: new Map(),
     prUrls: new Set(),
     prState: new Map(),
+    gates: new Map(),
     prChecks: new Map(),
     archived: new Map(),
     modes: new Map(),

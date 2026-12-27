@@ -398,6 +398,18 @@ describe('AgentReducer', () => {
     expect(s.rateLimitResetAt).toBe(1234);
   });
 
+  it('rate limit: a later limit without a time never shows the reset time of an earlier one', () => {
+    const first = [ev({ type: 'rate-limit', message: 'limit', resetAt: 1234 }), ev({ type: 'status', status: 'running' })];
+    expect(run(first).s.rateLimitResetAt).toBeUndefined();
+    const again = run([...first, ev({ type: 'result', subtype: 'success', isError: true, apiErrorStatus: 429 }), ev({ type: 'rate-limit', message: 'limit' })]).s;
+    expect(again.status).toBe('rate-limited');
+    expect(again.rateLimitResetAt).toBeUndefined();
+    // Resume can wait in the queue, relaunch, or be paused before a turn runs: the wait is not over.
+    for (const st of ['queued', 'starting', 'paused', 'stopped'] as const) expect(run([first[0]!, ev({ type: 'status', status: st })]).s.rateLimitResetAt).toBe(1234);
+    // Nor that of a plan window that has reset already.
+    expect(run([ev({ type: 'plan-usage', status: 'allowed', resetsAt: 1 }), ev({ type: 'rate-limit', message: 'limit' })]).s.rateLimitResetAt).toBeUndefined();
+  });
+
   it('crash: non-zero exit → error with exit code and stderr', () => {
     const { s } = run([ev({ type: 'status', status: 'running' }), ev({ type: 'stderr', text: 'Error: boom' }), ev({ type: 'exit', code: 3, signal: null })]);
     expect(s.status).toBe('error');

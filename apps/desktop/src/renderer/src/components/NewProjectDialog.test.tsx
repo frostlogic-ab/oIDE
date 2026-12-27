@@ -135,6 +135,68 @@ describe('New project dialog', () => {
     await waitFor(() => expect(useNewProject.getState().open).toBe(false));
   });
 
+  it('open folder without git: says git is not installed, never offers Initialize, and Try again opens the same folder', async () => {
+    const path = `${PARENT}/repo`;
+    let installed = false;
+    handlers['dialog.pickFolder'] = () => path;
+    handlers['shell.openExternal'] = () => ({ ok: true });
+    handlers['projects.open'] = () => {
+      if (!installed) throw new Error('[git_missing] oIDE needs git');
+      return project('repo');
+    };
+    show('open');
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Choose folder…' }));
+    expect(await screen.findByText('oIDE needs git, and it is not installed on this computer.')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Initialize git' })).toBeNull();
+    expect(screen.queryByText(/is not a git repository/)).toBeNull();
+    fireEvent.click(button('Download git'));
+    expect(calls('shell.openExternal')).toEqual([{ url: 'https://git-scm.com/downloads' }]);
+
+    // Still not installed: the same answer.
+    fireEvent.click(button('Try again'));
+    await waitFor(() => expect(calls('projects.open')).toHaveLength(2));
+    await waitFor(() => expect(button('Try again').disabled).toBe(false));
+    expect(useNewProject.getState().open).toBe(true);
+
+    installed = true;
+    fireEvent.click(button('Try again'));
+    await waitFor(() => expect(useNewProject.getState().open).toBe(false));
+    expect(calls('projects.open')).toEqual([{ path }, { path }, { path }]);
+    expect(calls('dialog.pickFolder')).toHaveLength(1);
+  });
+
+  it('open folder: after git was installed, Try again on a plain folder offers Initialize git', async () => {
+    const path = `${PARENT}/plain`;
+    let code = 'git_missing';
+    handlers['dialog.pickFolder'] = () => path;
+    handlers['projects.open'] = () => {
+      throw new Error(`[${code}] no`);
+    };
+    show('open');
+    fireEvent.click(await screen.findByRole('button', { name: 'Choose folder…' }));
+    await screen.findByRole('button', { name: 'Try again' });
+    code = 'not_a_repo';
+    fireEvent.click(button('Try again'));
+    expect(await screen.findByRole('button', { name: 'Initialize git' })).toBeTruthy();
+    expect(screen.queryByText(/it is not installed/)).toBeNull();
+  });
+
+  it.each([
+    ['clone', 'Repository', 'octo/repo', 'Clone'],
+    ['create', 'Name', 'fresh', 'Create repository'],
+  ] as const)('%s without git says so too', async (tab, label, value, submit) => {
+    localStorage.setItem('oide.newProject.parent', PARENT);
+    handlers[`projects.${tab}`] = () => {
+      throw new Error('[git_missing] oIDE needs git');
+    };
+    show(tab);
+    fireEvent.change(await screen.findByLabelText(label), { target: { value } });
+    fireEvent.click(button(submit));
+    expect(await screen.findByText('oIDE needs git, and it is not installed on this computer.')).toBeTruthy();
+    expect(button('Download git')).toBeTruthy();
+  });
+
   it('new repository: ".git" is refused; a valid name calls projects.create with a README', async () => {
     localStorage.setItem('oide.newProject.parent', PARENT);
     handlers['projects.create'] = () => project('fresh');

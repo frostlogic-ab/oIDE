@@ -1396,7 +1396,7 @@ export class AgentsService {
     if (a.status === 'paused') void this.supervisor.resume(a.id).catch((err: unknown) => this.o.ctx.log.warn('resume after budget failed', a.id, err));
   }
 
-  /** Resume a stopped, paused, crashed or interrupted agent (`--resume`). `byPerson` as for `send`. */
+  /** Resume a stopped, paused, crashed or interrupted agent (`--resume`). `byPerson` as for `send`; one its plan limit stopped goes on only with it. */
   async resume(agentId: string, opts: { byPerson?: boolean } = {}): Promise<void> {
     const a = this.require(agentId);
     // Held over its budget, whatever its status (an error at the turn that went over, a restart).
@@ -1407,7 +1407,7 @@ export class AgentsService {
     }
     this.supervisor.setStoppedFor(agentId, undefined);
     try {
-      await this.supervisor.resume(agentId);
+      await this.supervisor.resume(agentId, opts);
     } catch (err) {
       if (err instanceof LaunchError) throw new IpcError(err.message, 'conflict');
       throw err;

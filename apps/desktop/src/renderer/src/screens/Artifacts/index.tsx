@@ -42,6 +42,7 @@ import { ProjectPrompt, RetrievalCardLine, RetrievalStatus, useRetrieval } from 
 import { Viewer, type CompareSide, type ViewerMode } from './Viewer';
 import { BoardViewer } from './Board/BoardViewer';
 import { ResearchDialog } from './Research/ResearchDialog';
+import { useNewArtifact } from './newArtifactStore';
 import { openResearch, useResearchDialog } from './Research/researchStore';
 import { DesignCardsSection } from './DesignCards';
 import { DROP_OVER, FolderBreadcrumb, FolderTile } from './FolderTiles';
@@ -592,6 +593,40 @@ export default function ArtifactsScreen() {
     <ResearchDialog {...researchRequest} onClose={() => useResearchDialog.getState().close()} onStarted={(meta, agent) => startedWithAgent(meta, agent)} />
   );
 
+  /** What New board… or Create a board… made (newArtifactStore.ts): opened, once the list has it (as startedWithAgent). */
+  const openCreated = async (meta: ArtifactMeta) => {
+    setDialog(null);
+    setKind('all');
+    setQuery('');
+    if (meta.projectId && scope !== 'all' && scope !== meta.projectId) void setScope(meta.projectId);
+    await reloadList();
+    openViewer(meta.id);
+  };
+  /** New artifact: this screen's own (button, menu, a drop), or asked for by the Command bar with a kind (over an open Viewer too). */
+  const newRequest = useNewArtifact((s) => s.request);
+  const newArtifactDialog = (
+    <NewArtifactDialog
+      open={dialog === 'new' || newRequest !== null}
+      onClose={() => {
+        setDialog(null);
+        setDropped(null);
+        useNewArtifact.getState().close();
+      }}
+      projects={projects}
+      defaultProjectId={newRequest ? newRequest.projectId : scope === 'all' ? undefined : scope}
+      defaultKind={newRequest?.kind}
+      onCreated={(meta, agent) => {
+        setDropped(null);
+        useNewArtifact.getState().close();
+        placeNew(meta);
+        if (agent !== undefined) void startedWithAgent(meta, agent);
+        else if (newRequest) void openCreated(meta);
+        else created(meta);
+      }}
+      initialDrop={dropped}
+    />
+  );
+
   // Right-click menus (screen-artifacts.md › Folders › Context menus). Opening a card's selects it first.
   const cardMenu = useContextMenu<ArtifactMeta>({
     onOpen: (via, a) => {
@@ -833,7 +868,7 @@ export default function ArtifactsScreen() {
     if ('error' in r) return toast(r.error, 'error');
     setDropped(r);
     setDialog('new');
-  }, dialog !== null);
+  }, dialog !== null || newRequest !== null);
   /** A card's or tile's drag: the whole selection when it is one of several selected. */
   const dragOf = (key: ItemKey, title: string) => (inMulti(key) ? drag.source(itemsOf(chosen), `${chosen.length} items`) : drag.source(itemsOf([key]), title));
   // The folder shown takes a drop too (a drag that opened it by hovering lands here); not while searching.
@@ -878,6 +913,7 @@ export default function ArtifactsScreen() {
         />
         {actionDialogs}
         {researchDialog}
+        {newRequest && newArtifactDialog}
       </>
     );
   }
@@ -905,6 +941,7 @@ export default function ArtifactsScreen() {
         />
         {actionDialogs}
         {researchDialog}
+        {newRequest && newArtifactDialog}
       </>
     );
   }
@@ -1191,23 +1228,7 @@ export default function ArtifactsScreen() {
           }}
         />
       )}
-
-      <NewArtifactDialog
-        open={dialog === 'new'}
-        onClose={() => {
-          setDialog(null);
-          setDropped(null);
-        }}
-        projects={projects}
-        defaultProjectId={scope === 'all' ? undefined : scope}
-        onCreated={(meta, agent) => {
-          setDropped(null);
-          placeNew(meta);
-          if (agent !== undefined) void startedWithAgent(meta, agent);
-          else created(meta);
-        }}
-        initialDrop={dropped}
-      />
+      {newArtifactDialog}
     </>
   );
 }

@@ -188,7 +188,7 @@ view draws it; the tiles above do not use it.
 |---|---|---|---|
 | `queued` | Queued | queued | Queued |
 | `starting`, `running`, `waiting-on-job` | Working | running | Starting, Running, Waiting on a job |
-| `rate-limited` | Working | running | Paused by plan limit |
+| `rate-limited` | Working | limit | Waits for the plan limit |
 | `needs-permission` | Working | permission | Needs permission |
 | `has-question`, `turn-ended` | Working | question | Has a question, Turn ended |
 | `turn-ended` or `waiting-on-job` after Auto mode blocked an action | Working | question | Auto mode blocked an action |
@@ -210,9 +210,9 @@ view draws it; the tiles above do not use it.
   result. The text never says that checks passed when they did not run.
 - `lineMarkOf(agent)` gives step, mark and text; `lineStepOf(agent)` the step. A reviewer has no step because the
   builder it reviews stands for it. Project-folder agents have one, which Autopilot's `lineNodeOf` does not give them.
-- `lineParts(step)`: the status chips. Working: running, failing checks, need permission, questions, stopped.
+- `lineParts(step)`: the status chips. Working: running, failing checks, need permission, questions, stopped, plan limit.
   Checking: in checks, in review.
-- `sortStep(step, agents)`: Working goes permission, question, stopped, failing, running, oldest first in each; the
+- `sortStep(step, agents)`: Working goes permission, question, stopped, limit, failing, running, oldest first in each; the
   other steps go oldest first, Landed newest first.
 - `lineOrder(agents)`: what J and K walk on the line, the columns left to right and each from top to bottom, without
   Landed.
@@ -236,14 +236,15 @@ round, see [below](#the-line-in-narrow-and-zoomed-windows).
   has its heading, a line of help and its rows (after scope and search); [the river](#the-river) above has the counts. Working flows in three
   text columns. Landed today (`LandedColumn.tsx`) has grey rows, newest first, that open the archived session in Focus;
   it is only its heading until that is read. When everything has landed the columns stay, instead of "No agents yet".
-- **Rows** (`components/LineRow.tsx`, shared with Focus's agent list): a 26px `<button>` with the 16px `StatusMark` and the title, named "*title*: *status*". Click
+- **Rows** (`components/LineRow.tsx`, shared with Focus's agent list): a 26px `<button>` with the 16px `StatusMark` and the title, named "*title*: *status*" (a plan limit with its reset time). Click
   or Enter opens Focus. A right-click, the Menu key or Shift+F10 opens the tile's menu (surface `wall_line`). A row keeps
   the focus when its agent moves to another column.
 - **Tooltip**, on hover and keyboard focus: the title, the status with its time, what the agent asks or its latest
   activity line, and "Click to open in Focus". A time shows only where the summary records when the status began:
   `pendingPermission.createdAt`, `jobWaitSince`, the gate's start (checking) or end (failed, ready), `review.submittedAt`
-  without a gate, the budget hit, the interruption; a plan limit shows when it resets. Running has none.
-- **Marks** (`components/StatusMark.tsx`): 16px with an icon for permission, question, stopped, failing and ready; a 10px dot for
+  without a gate, the budget hit, the interruption; a plan limit shows when it resets, or did ("resets 4:00 PM", then "reset 4:00 PM"; `limitReset`), and nothing when the
+  CLI gave no time. Running has none.
+- **Marks** (`components/StatusMark.tsx`): 16px with an icon for permission, question, stopped, plan limit (an amber ring with a pause sign: it stands still until the person resumes it), failing and ready; a 10px dot for
   queued (dashed), running (filled green), checks and review (green ring) and landed (grey).
 - **Keys**: the ones in the table above. Esc first unpins a status chip, then clears the selection. J and K walk `lineOrder`; N takes the next agent that needs you in that order.
   Y and D answer only the focused row's own request (Y first [shows all of it](#nothing-is-allowed-unseen) when the tooltip does not), follow `allowedFromTile`, and do nothing while a search or the scope
@@ -260,13 +261,14 @@ columns do, and subscribes to the counts only.
   of the 1000 × 112 box, at its thickest from 36 agents on. Green (Working, Checking) to blue (Ready) to grey (Landed),
   from the `river-*` tokens ([design-system › Colour](design-system.md#colour)).
 - **Layers inside Working**, rising from the lower edge, each on top of the one before: everything stuck (failing, waiting
-  for the person, stopped), then waiting for the person and stopped (hatched amber), then stopped (red). A layer's height
+  for the person, stopped), then waiting for the person, plan limits and stopped (hatched amber), then stopped (red). A layer's height
   is its share of the body.
 - **Counts**: one per step on the river, the only place they show. The picture has `role="img"` and reads them all: "Agents
   in each step: Queued 4, Working 20, …". Landed has no number, there or in the name, until what landed is read.
 - **Status chips** from `lineParts`, under the counts of Working and Checking; a status without agents has none. When the
   column gets narrow, Working's labels first shorten ("failing", "permission") and then leave the mark and the number;
-  Checking's shorten ("checks", "review"). The full words stay in the name and the `title`.
+  Checking's shorten ("checks", "review"). The plan limit's chip is a sixth in Working, so while it is there the others give way
+  at larger widths (`ROOM` in `River.tsx`). The full words stay in the name and the `title`.
 - **Light**: hovering or focusing a chip lights up its rows and dims all others to 28%, landed ones too. Dimmed rows still
   take clicks and focus; the one with keyboard focus shows at full strength. A click pins the chip (`aria-pressed`), a
   second click or Esc unpins it, and the pin goes away with its last agent, or when a search or scope hides them all. It
@@ -281,13 +283,16 @@ columns do, and subscribes to the counts only.
 
 `line/AnswerStrip.tsx`, along the lower edge: what waits for an answer, one card per answer. `line/asks.ts` (pure) makes
 the groups from the agents the columns show (scope and search), the largest first, at most five; of one size merges,
-then requests, questions, errors, and last finished work for Review.
+then requests, questions, errors, plan limits that have reset, and finished work for Review. Plan limits that have not reset come
+last whatever their size: their card clears nothing, so it never takes the place of one that does.
 
 | Card | Agents | Button |
 |---|---|---|
 | "3 want `pnpm install`" | The same request: same project, same tool, same input. One request is a card too | Allow, Allow for both, Allow for all 3 |
 | "2 have a question" | The question mark, and prompts `allowedFromTile` refuses: questions, plans, starting an agent. With a plan or a start among them: "2 wait for your answer" | Answer: the first one in Focus |
 | "1 stopped with an error" | Status `error` without `resumeBlocked`; not the ones paused or stopped by hand | Resume, for each of them |
+| "2 waited for the plan limit" | Status `rate-limited` without `resumeBlocked`, whose `rateLimitResetAt` has passed | Resume, for each of them |
+| "2 wait for the plan limit" | The same before the reset, a card per reset time ("Resets 4:00 PM."), and one for those without a time ("When it resets is not known.") | Open: the first one in Focus. Never Resume |
 | "3 branches are ready" | Finished work of one project that can merge from here ([below](#merging-from-the-line)) | Merge, Merge all 3: a confirm first |
 | "2 are ready for review" | All other finished work, of every project | Review: opens the first one |
 
@@ -300,6 +305,10 @@ then requests, questions, errors, and last finished work for Review.
   with the reason.
 - **What is allowed is there in full**: a long command wraps, gets a wider card, and has "Show all" beside Allow while part of it is out of
   view. A tool without words of its own (an MCP tool) shows its whole input, not the summary.
+- **Plan limits** ([constraints](constraints.md), rule 6): nothing resumes without the click. The shared 30 s clock (`useNow`) only
+  changes the card once the time has passed. Resume asks `canResume` again for each agent on the card, so one that hit its limit again
+  meanwhile is left alone. Each of the others starts a new turn, or waits for a slot under Max running ([agent-supervisor](agent-supervisor.md)).
+  The reducer drops `rateLimitResetAt` once a turn runs, so a later limit without a time never shows an old one that has passed.
 - **Moving cards**: a pointer click within 500 ms after the cards changed does nothing, so a double click never allows the
   card that slid under the pointer. After a keyboard answer the focus goes to the strip, on no button.
 - **Light**: hovering or focusing a card lights up its agents (`point` with their ids), and a lit chip lights up the cards of its agents.

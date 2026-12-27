@@ -115,7 +115,8 @@ test('a predicted conflict goes back to the agent, which resolves it; then the m
 
   // The user clicks Merge again: the dialog now predicts a clean merge.
   await page.getByRole('button', { name: /Merge worktree into main locally/ }).click();
-  await expect(dialog).toContainText(`merges cleanly into main @ ${head.slice(0, 7)}`);
+  await expect(dialog).toContainText('It merges cleanly.');
+  await expect(dialog).toContainText(`main @ ${head.slice(0, 7)}`);
   await expect(dialog.getByRole('button', { name: /to resolve/ })).toHaveCount(0);
   await expect(dialog.getByRole('button', { name: 'Merge', exact: true })).toBeVisible();
   await expect(page.getByRole('status', { name: /Merge status: Up to date with main/ })).toBeVisible();

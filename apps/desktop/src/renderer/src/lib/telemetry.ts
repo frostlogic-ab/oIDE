@@ -361,6 +361,12 @@ export function trackLineSetting(node: LineSettingPart, setting: LineSettingKey)
   send({ type: 'event', name: 'autopilot_line_setting_changed', props: { node, setting } });
 }
 
+/** New artifact opened with Board chosen, from the Command bar's New board… or the Autopilot screen's Create a board…. */
+export function trackNewBoardOpened(from: 'command_bar' | 'autopilot'): void {
+  if (!usageOn()) return;
+  send({ type: 'event', name: 'new_board_opened', props: { from } });
+}
+
 /** A setting change compared before and after on the Autopilot line: the stage it shapes and whether both sides had enough runs. Never the setting or its values. */
 export function trackLineCompared(stage: LineNode, enough: boolean): void {
   if (!usageOn()) return;
@@ -490,7 +496,7 @@ export function trackLineChipPinned(chip: ChipMark): void {
 }
 
 /** An answer card on the line was clicked: its kind and how many agents it stood for (bucketed). Never the command. */
-export function trackLineAnswered(card: 'permission' | 'question' | 'stopped' | 'merge' | 'review', agents: number): void {
+export function trackLineAnswered(card: 'permission' | 'question' | 'stopped' | 'limit' | 'merge' | 'review', agents: number): void {
   if (!usageOn()) return;
   send({ type: 'event', name: 'wall_line_answered', props: { card, agents: countBucket(agents) } });
 }

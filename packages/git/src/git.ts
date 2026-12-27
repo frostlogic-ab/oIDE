@@ -1,5 +1,5 @@
 import { execFile, spawn } from 'node:child_process';
-import { mkdtempSync } from 'node:fs';
+import { existsSync, mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { resolveTool } from './bin.js';
@@ -73,6 +73,22 @@ export class GitError extends Error {
     super(message);
     this.name = 'GitError';
   }
+}
+
+/** git itself could not be started: it is not installed, or not where oIDE looks (PATH). */
+export class GitNotFoundError extends GitError {
+  constructor(gitBinary: string, args: readonly string[], stderr = '', stdout = '') {
+    super(`git not found (${gitBinary}). Install git and make sure it is on PATH.`, args, null, stderr, stdout);
+    this.name = 'GitNotFoundError';
+  }
+}
+
+/** macOS without the developer tools: `/usr/bin/git` exists and starts, but only says this and exits 1. */
+const MAC_GIT_PLACEHOLDER = /^(?:xcode-select: (?:note|error): no developer tools were found|xcrun: error: invalid active developer path)/i;
+
+/** ENOENT from a spawn: git is missing, or the folder it should run in is. */
+function startError(gitBinary: string, cwd: string, args: readonly string[], stderr: string, stdout: string): GitError {
+  return existsSync(cwd) ? new GitNotFoundError(gitBinary, args, stderr, stdout) : new GitError(`Folder not found: ${cwd}`, args, null, stderr, stdout);
 }
 
 const MAX_BUFFER = 256 * 1024 * 1024;
@@ -268,12 +284,16 @@ export class Git {
           const errText = String(stderr ?? '');
           if (err) {
             const e = err as NodeJS.ErrnoException & { code?: unknown; killed?: boolean; signal?: string };
+            if (typeof e.code === 'number' && MAC_GIT_PLACEHOLDER.test(errText)) {
+              reject(new GitNotFoundError(this.gitBinary, args, errText, out));
+              return;
+            }
             if (typeof e.code === 'number' && ok.includes(e.code)) {
               resolve({ stdout: out, stderr: errText, exitCode: e.code });
               return;
             }
             if (e.code === 'ENOENT') {
-              reject(new GitError(`git not found (${this.gitBinary}). Install git and make sure it is on PATH.`, args, null, errText, out));
+              reject(startError(this.gitBinary, cwd, args, errText, out));
               return;
             }
             const timedOut = !!e.killed && e.signal === 'SIGTERM';
@@ -341,7 +361,7 @@ export class Git {
       });
       child.on('error', (err: NodeJS.ErrnoException) => {
         opts.signal?.removeEventListener('abort', kill);
-        reject(err.code === 'ENOENT' ? new GitError(`git not found (${this.gitBinary}). Install git and make sure it is on PATH.`, args, null, stderr, '') : err);
+        reject(err.code === 'ENOENT' ? startError(this.gitBinary, cwd, args, stderr, '') : err);
       });
       child.on('close', (code) => {
         opts.signal?.removeEventListener('abort', kill);
@@ -370,8 +390,14 @@ export class Git {
     }
   }
 
+  /** Whether `cwd` is in a repository. Throws `GitNotFoundError` when there is no git to ask. */
   async isRepo(): Promise<boolean> {
-    return this.test(['rev-parse', '--git-dir']);
+    try {
+      return (await this.run(['rev-parse', '--git-dir'], { okExitCodes: [0, 1, 128] })).exitCode === 0;
+    } catch (err) {
+      if (err instanceof GitNotFoundError) throw err;
+      return false;
+    }
   }
 
   /** Top-level folder of the checkout `cwd` is in. */

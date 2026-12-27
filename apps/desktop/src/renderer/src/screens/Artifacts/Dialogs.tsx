@@ -160,6 +160,8 @@ export interface NewArtifactDialogProps {
   onClose: () => void;
   projects: Project[];
   defaultProjectId?: string;
+  /** The kind a new artifact starts on; Doc when unset. */
+  defaultKind?: ArtifactKind;
   /**
    * The new artifact. `agent` is set when it started from a reference (Start from): the design's agent,
    * or `null` when it could not start (a toast said why). Either way the screen opens it on the Agent panel.
@@ -172,7 +174,7 @@ export interface NewArtifactDialogProps {
   initialDrop?: DroppedFiles | null;
 }
 
-export function NewArtifactDialog({ open, onClose, projects, defaultProjectId, onCreated, initialDrop }: NewArtifactDialogProps) {
+export function NewArtifactDialog({ open, onClose, projects, defaultProjectId, defaultKind = 'doc', onCreated, initialDrop }: NewArtifactDialogProps) {
   const [from, setFrom] = useState<StartFrom>('blank');
   const [url, setUrl] = useState('');
   const [urlTouched, setUrlTouched] = useState(false);
@@ -181,7 +183,7 @@ export function NewArtifactDialog({ open, onClose, projects, defaultProjectId, o
   const [title, setTitle] = useState('');
   /** Link and Files: '' detects the kind. */
   const [kind, setKind] = useState<ArtifactKind | ''>('');
-  const [blankKind, setBlankKind] = useState<ArtifactKind>('doc');
+  const [blankKind, setBlankKind] = useState<ArtifactKind>(defaultKind);
   const [chosen, setChosen] = useState<Chosen>(NOTHING);
   const [problems, setProblems] = useState<string[]>([]);
   const [entry, setEntry] = useState('');
@@ -228,9 +230,9 @@ export function NewArtifactDialog({ open, onClose, projects, defaultProjectId, o
     } else if (initialDrop) {
       setChosen((c) => withFiles(c, initialDrop.files, initialDrop.images));
       setProblems(initialDrop.problems);
-    }
+    } else setBlankKind(defaultKind);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- `atts.add` is stable; this runs once per opening (or new drop).
-  }, [open, defaultProjectId, initialDrop]);
+  }, [open, defaultProjectId, defaultKind, initialDrop]);
 
   useEffect(() => {
     if (!focusFirst.current) return;
@@ -245,7 +247,7 @@ export function NewArtifactDialog({ open, onClose, projects, defaultProjectId, o
     setCameFromTouched(false);
     setTitle('');
     setKind('');
-    setBlankKind('doc');
+    setBlankKind(defaultKind);
     setChosen(NOTHING);
     setProblems([]);
     setEntry('');
@@ -286,7 +288,7 @@ export function NewArtifactDialog({ open, onClose, projects, defaultProjectId, o
     !cameFrom &&
     !title &&
     !kind &&
-    blankKind === 'doc' &&
+    blankKind === defaultKind &&
     !chosen.folder &&
     !chosen.files.length &&
     !chosen.images.length &&

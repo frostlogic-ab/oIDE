@@ -18,7 +18,10 @@ security (trust and bypass rules; `security.md` once written), [architecture.md]
 - Env: the user's environment unchanged (their credential helper, SSH agent, config) plus
   `GIT_TERMINAL_PROMPT=0`, `GCM_INTERACTIVE=never`, empty `GIT_ASKPASS`/`SSH_ASKPASS`, and English
   messages. git never waits for a human.
-- Failures reject with `GitError { args, exitCode, stderr, stdout, timedOut }`.
+- Failures reject with `GitError { args, exitCode, stderr, stdout, timedOut }`. No git at all (it could not be
+  started, or macOS's placeholder `/usr/bin/git` answered) is its subclass `GitNotFoundError`; `isRepo()` throws
+  that one and is false for every other failure. `adoptInstalledGit()` (`bin.ts`) finds a git installed since
+  oIDE started ([new-project](new-project.md#without-git)).
 - Functions accept `Repo = string | Git`.
 - `stream(args, { onStdout, signal, okExitCodes, cwd, env })` spawns the same hardened git (same
   binary, env, config overrides and diff flags) and streams stdout without a size cap; aborting the

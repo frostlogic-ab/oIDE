@@ -28,6 +28,7 @@ import { ProjectKeepBoth } from '../Settings/ProjectKeepBoth';
 import { ProjectLanding } from '../Settings/ProjectLanding';
 import { ProjectReadyWorktrees } from '../Settings/ProjectReadyWorktrees';
 import { CompactRows, Row, savePatch } from '../Settings/ui';
+import { CreateBoard } from './CreateBoard';
 
 /** The stages with a project part. */
 export type ProjectPart = Extract<LineNode, 'approved' | 'setup' | 'build' | 'checks' | 'needs_you' | 'landing'>;
@@ -124,9 +125,10 @@ interface QueueBoard {
   board: KanbanBoard;
 }
 
-/** The project's boards that have a queue column (`artifacts.list`, then each board read); again when an artifact changes. */
-function useQueueBoards(projectId: string): { boards: QueueBoard[] | undefined; error?: string } {
-  const [state, setState] = useState<{ boards: QueueBoard[] | undefined; error?: string }>({ boards: undefined });
+/** The project's boards that have a queue column (`artifacts.list`, then each board read), and whether it has no board at all; again when an artifact changes. */
+type QueueBoards = { boards: QueueBoard[] | undefined; none?: boolean; error?: string };
+function useQueueBoards(projectId: string): QueueBoards {
+  const [state, setState] = useState<QueueBoards>({ boards: undefined });
   const [tick, setTick] = useState(0);
   useEffect(() => oide.on('artifacts.changed', () => setTick((t) => t + 1)), []);
   useEffect(() => {
@@ -146,7 +148,7 @@ function useQueueBoards(projectId: string): { boards: QueueBoard[] | undefined; 
             }
           }),
         );
-        if (live) setState({ boards: read.filter((b): b is QueueBoard => !!b) });
+        if (live) setState({ boards: read.filter((b): b is QueueBoard => !!b), none: metas.length === 0 });
       } catch (err) {
         if (live) setState({ boards: [], error: ipcErrorMessage(err) });
       }
@@ -159,12 +161,13 @@ function useQueueBoards(projectId: string): { boards: QueueBoard[] | undefined; 
 }
 
 function ApprovedPart({ project, on }: PartProps) {
-  const { boards, error } = useQueueBoards(project.id);
+  const { boards, none, error } = useQueueBoards(project.id);
   useEffect(() => {
     void useAutopilot.getState().refresh();
   }, [project.id]);
   if (error) return <p className="m-0 text-[12.5px] text-bad">Couldn’t list the boards: {error}</p>;
   if (!boards) return <p className={NOTE}>Reading the boards…</p>;
+  if (none) return <CreateBoard projectId={project.id} />;
   if (boards.length === 0)
     return (
       <div className="flex flex-col items-start gap-2">
