@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { AGENT_GOAL_MAX, AgentProvider, AgentSpec, BackgroundCommandInfo, BackgroundStopResult, AgentStatus, AgentSummary, ContextChip, Effort, GitRef, Id, MESSAGE_ARTIFACT_LIMIT, MessageAttachments, ModelSlot, ModelStrategy, PermissionAnswer, PermissionMode, ReadImage, UserMessage } from './agent.js';
+import { AGENT_GOAL_MAX, AgentProvider, AgentSpec, BackgroundCommandInfo, BackgroundStopResult, AgentStatus, AgentSummary, ContextChip, Effort, GitRef, Id, LineRerunSkip, MESSAGE_ARTIFACT_LIMIT, MessageAttachments, ModelSlot, ModelStrategy, PermissionAnswer, PermissionMode, ReadImage, UserMessage } from './agent.js';
 import { ARTIFACT_EXPORT_LIMITS, ArtifactCreatedFrom, ArtifactExportFormat, ArtifactExportMime, ArtifactExportScale, ArtifactFile, ArtifactFileContent, ArtifactHost, ArtifactHostScope, ArtifactKind, ArtifactMeta, ArtifactPath, ArtifactRepoState, ArtifactUse, ArtifactVersion, ARTIFACT_LIMITS, DesignRules, DesignRulesInfo, DesignRulesOptions, DesignRulesSource, IMPORT_NEEDS_CONTENT } from './artifacts.js';
 // Point and comment pins (kept per artifact in ui_state): its own line, so the list above merges cleanly.
 import { ArtifactPins } from './artifacts.js';
@@ -634,6 +634,15 @@ export const Commands = {
   'checks.changed': cmd(z.object({ agentId: Id }), z.object({ changed: z.boolean() })),
   /** The verification gate (ADR 0036): whether the worktree changed since the agent was Verified ("Changed since verified"). */
   'verification.changed': cmd(z.object({ agentId: Id }), z.object({ changed: z.boolean() })),
+  /**
+   * "Run their checks again" on the banner of a line alarm (several agents failed the same tests): starts the gate
+   * again for every agent held for the alarm `lineId` (`AgentVerification.line.id`). Main finds the agents;
+   * `skipped` names the ones it could not start, and why.
+   */
+  'verification.rerunLine': cmd(
+    z.object({ lineId: z.string().min(1).max(60) }),
+    z.object({ started: z.array(Id), skipped: z.array(z.object({ agentId: Id, reason: LineRerunSkip })) }),
+  ),
   /** The review comments on an agent's diff. */
   'review.comments': cmd(z.object({ agentId: Id }), z.array(ReviewComment)),
   /** Adds a review comment on a file (and line) of an agent's diff. */

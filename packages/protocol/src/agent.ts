@@ -1392,6 +1392,18 @@ export function gateProducedByLine(p: GateProducedBy): string {
 }
 
 /**
+ * Why "Run their checks again" on a line alarm (`verification.rerunLine`) did not start an agent's gate:
+ * - `limit`: its account is at its plan limit;
+ * - `busy`: it is not idle, or its gate already runs;
+ * - `conflict`: its branch conflicts with main;
+ * - `pr_fix`: a fix for its pull request is on its way;
+ * - `budget`: its card is over its budget;
+ * - `gate_off`: the gate does not apply to it any more (turned off in Settings, project not trusted).
+ */
+export const LineRerunSkip = z.enum(['limit', 'busy', 'conflict', 'pr_fix', 'budget', 'gate_off']);
+export type LineRerunSkip = z.infer<typeof LineRerunSkip>;
+
+/**
  * Why a failed gate was not the branch's fault, so it comes back on its own when main moves:
  * - `no-change`: every check-failure round was answered with no change to the worktree (the builder
  *   found nothing of its own to fix);
@@ -1492,10 +1504,11 @@ export const AgentVerification = z.object({
    */
   retry: z.object({ attempt: z.number().int().min(1).max(10), at: z.number() }).optional(),
   /**
-   * `failed` only: held for the line alarm. Two or more agents' gate runs failed in the same test files
+   * On `failed`: held for the line alarm. Two or more agents' gate runs failed in the same test files
    * within an hour, so the problem is likely in main or the machine, not in this agent's work: one
    * "The line has a problem" under Needs you (grouped by `id`) instead of a send-back to each builder.
-   * `files`: the failing test files they share (relative to the worktree).
+   * `files`: the failing test files they share (relative to the worktree). Also on the `checking` that "Run
+   * their checks again" starts (`verification.rerunLine`), until those checks pass or fail.
    */
   line: z
     .object({

@@ -306,6 +306,14 @@ export function lineOf(a: Pick<AgentSummary, 'status' | 'verification'>): string
 }
 
 /**
+ * The line alarm this agent was held for while its checks run again ("Run their checks again"): it stays on the
+ * alarm's banner until they pass, and does not count under Needs you meanwhile.
+ */
+export function lineRerunOf(a: Pick<AgentSummary, 'verification'>): string | undefined {
+  return a.verification?.state === 'checking' ? a.verification.line?.id : undefined;
+}
+
+/**
  * The project whose changed checks list holds this agent's work (`checks-missing`, or a check run that
  * waits, not accepted on this computer): its agents count once under Needs you, like a line alarm. Accepting the list in Review runs
  * every held gate again.
@@ -330,7 +338,8 @@ export function firstOfLine(a: Pick<AgentSummary, 'status' | 'verification' | 'c
 
 /**
  * Line alarms (wiki verification.md › Overloaded machine): agents the gate held because two or more of
- * them failed in the same test files within an hour. One entry per alarm, its agents in `agents` order.
+ * them failed in the same test files within an hour, or whose checks run again after that (`rerunning`). One
+ * entry per alarm, its agents in `agents` order.
  */
 export interface LineAlarmView {
   id: string;
@@ -338,12 +347,15 @@ export interface LineAlarmView {
   /** The count main gave (agents that failed in these files, some maybe already sent back). */
   count: number;
   files: string[];
+  /** The ids of its agents whose checks run again now. */
+  rerunning: string[];
 }
 
 export function lineAlarms(agents: readonly AgentSummary[]): LineAlarmView[] {
   const byId = new Map<string, LineAlarmView>();
   for (const a of agents) {
-    if (!isGateFailed(a)) continue;
+    const rerun = lineRerunOf(a) !== undefined;
+    if (!isGateFailed(a) && !rerun) continue;
     const line = a.verification?.line;
     if (!line) continue;
     const cur = byId.get(line.id);
@@ -351,7 +363,8 @@ export function lineAlarms(agents: readonly AgentSummary[]): LineAlarmView[] {
       cur.agents.push(a);
       cur.count = Math.max(cur.count, line.agents);
       for (const f of line.files) if (!cur.files.includes(f)) cur.files.push(f);
-    } else byId.set(line.id, { id: line.id, agents: [a], count: line.agents, files: [...line.files] });
+      if (rerun) cur.rerunning.push(a.id);
+    } else byId.set(line.id, { id: line.id, agents: [a], count: line.agents, files: [...line.files], rerunning: rerun ? [a.id] : [] });
   }
   return [...byId.values()];
 }

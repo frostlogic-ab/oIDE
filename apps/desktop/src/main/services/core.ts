@@ -2568,12 +2568,13 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
       },
     },
     // Flow (Usage › Flow): local only, never in the telemetry event above. A re-verify of changed work, or
-    // gate failed work brought back when main moved, is not a submission: neither counts towards first-pass yield.
+    // gate failed work brought back when main moved or by "Run their checks again", is not a submission: none counts
+    // towards first-pass yield.
     // A gate that went on from `base-failing` ends the submit's own gate (that submit never counted), so it does.
     onEnded: (id, end) => {
       // With what produced it, so Usage › Flow can split yield by oIDE version and by checks list.
       // A gate that went on from `base-failing` ends the submit's own gate (that submit never counted), so it does.
-      if ((end.trigger !== 'changed' && end.trigger !== 'main_moved') || end.afterBase) {
+      if ((end.trigger !== 'changed' && end.trigger !== 'main_moved' && end.trigger !== 'line_rerun') || end.afterBase) {
         agents.noteFlow(id, end.outcome === 'failed' ? 'gate_failed' : end.outcome === 'needs_person' ? 'gate_needs_person' : 'gate_verified', {
           value: end.rounds,
           ...(end.producedBy ? { oideVersion: end.producedBy.oide, ...(end.producedBy.checksList ? { checksList: end.producedBy.checksList.hash.slice(0, FLOW_CHECKS_HASH_LENGTH) } : {}) } : {}),
