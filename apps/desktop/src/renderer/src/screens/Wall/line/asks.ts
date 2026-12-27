@@ -4,6 +4,7 @@
  * and each is still answered on its own (`allowAll` in ../actions.ts). Pure.
  */
 import { ASK_USER_QUESTION_TOOL, type AgentSummary, type PermissionRequest } from '@oide/protocol';
+import { formatResetTime } from '../../../lib/format';
 import { lineMarkOf, sortStep } from '../../../lib/line';
 import { isNeedsYou } from '../../../stores/agents';
 import { allowedFromTile, permissionView } from '../logic';
@@ -22,10 +23,21 @@ export type AskGroup =
   /** Answered in Focus: questions, and what must be read there in full (a plan, starting an agent). */
   | { kind: 'question'; key: string; agents: AgentSummary[] }
   | { kind: 'stopped'; key: string; agents: AgentSummary[] }
+  | LimitGroup
   /** Finished work of one project that can merge from here into `target`, oldest first. */
   | MergeGroup
   /** Finished work that cannot. */
   | { kind: 'review'; key: string; agents: AgentSummary[] };
+
+/** Agents the plan limit holds: all whose limit has reset (`canResume`), or those that wait for the same reset. */
+export interface LimitGroup {
+  kind: 'limit';
+  key: string;
+  agents: AgentSummary[];
+  canResume: boolean;
+  /** When it resets; undefined when the CLI did not say. */
+  resetAt?: number;
+}
 
 export interface MergeGroup {
   kind: 'merge';
@@ -77,19 +89,47 @@ export interface ReadyWork {
   review: readonly AgentSummary[];
 }
 
+/** Whether Resume on a card may resume this agent: it stopped with an error, or its plan limit is known to have reset (hard rule 6). */
+export function canResume(a: AgentSummary, now: number): boolean {
+  if (a.resumeBlocked) return false;
+  return a.status === 'error' || (a.status === 'rate-limited' && a.rateLimitResetAt !== undefined && a.rateLimitResetAt <= now);
+}
+
+/** One card for all that can go on, then one per reset time, the soonest first, and last those without a known time. */
+function limitGroups(agents: readonly AgentSummary[], now: number): LimitGroup[] {
+  const groups = new Map<string, LimitGroup>();
+  for (const agent of agents) {
+    const resetAt = agent.rateLimitResetAt;
+    const over = canResume(agent, now);
+    // By the minute, as the card shows it.
+    const key = `limit:${over ? 'over' : resetAt === undefined ? 'unknown' : Math.floor(resetAt / 60_000)}`;
+    const group = groups.get(key) ?? { kind: 'limit', key, agents: [], canResume: over, ...(over ? {} : { resetAt }) };
+    group.agents.push(agent);
+    groups.set(key, group);
+  }
+  const at = (g: LimitGroup): number => (g.canResume ? 0 : (g.resetAt ?? Infinity));
+  return [...groups.values()].sort((x, y) => (at(x) < at(y) ? -1 : 1));
+}
+
+/** A card that only says how long to wait: it clears nothing, so it never takes the place of one that does. */
+const onlyWaits = (group: AskGroup): number => (group.kind === 'limit' && !group.canResume ? 1 : 0);
+
 /**
  * The cards for these agents and this finished work, the largest first, at most `MAX_CARDS`. Of the same size: merges,
- * then requests, questions, errors, and last what only opens Review.
+ * then requests, questions, errors, plan limits that have reset, and what only opens Review. Last, whatever their size,
+ * plan limits that have not.
  */
-export function askGroups(agents: readonly AgentSummary[], ready: ReadyWork = { merge: [], review: [] }): AskGroup[] {
+export function askGroups(agents: readonly AgentSummary[], ready: ReadyWork = { merge: [], review: [] }, now: number = Date.now()): AskGroup[] {
   const requests = new Map<string, Extract<AskGroup, { kind: 'permission' }>>();
   const questions: AgentSummary[] = [];
   const stopped: AgentSummary[] = [];
+  const limited: AgentSummary[] = [];
   for (const agent of sortStep('working', agents)) {
     const mark = lineMarkOf(agent)?.mark;
     const request = agent.pendingPermission;
     if (mark === 'question') questions.push(agent);
     else if (mark === 'stopped' && agent.status === 'error' && !agent.resumeBlocked) stopped.push(agent);
+    else if (mark === 'limit' && !agent.resumeBlocked) limited.push(agent);
     else if (mark === 'permission' && request && !allowedFromTile(request)) questions.push(agent);
     else if (mark === 'permission' && request) {
       const key = requestKey(agent, request);
@@ -102,8 +142,9 @@ export function askGroups(agents: readonly AgentSummary[], ready: ReadyWork = { 
   const groups: AskGroup[] = [...ready.merge, ...requests.values()];
   if (questions.length) groups.push({ kind: 'question', key: 'question', agents: questions });
   if (stopped.length) groups.push({ kind: 'stopped', key: 'stopped', agents: stopped });
+  groups.push(...limitGroups(limited, now));
   if (ready.review.length) groups.push({ kind: 'review', key: 'review', agents: [...ready.review] });
-  return groups.sort((x, y) => y.agents.length - x.agents.length).slice(0, MAX_CARDS);
+  return groups.sort((x, y) => onlyWaits(x) - onlyWaits(y) || y.agents.length - x.agents.length).slice(0, MAX_CARDS);
 }
 
 /** How many agents wait for the person in any way, also those no card can answer (a failed gate, for one). Not the work oIDE lands on its own (`landsItself`). */
@@ -156,6 +197,12 @@ export function askText(group: AskGroup): AskText {
     }
     case 'stopped':
       return { title: `${n} stopped with an error`, next: carryOn(n), button: 'Resume' };
+    case 'limit': {
+      const who = names(group.agents);
+      if (group.canResume) return { title: `${n} waited for the plan limit`, next: `It has reset. ${who} ${n === 1 ? 'carries' : 'carry'} on.`, button: 'Resume' };
+      const when = group.resetAt === undefined ? 'When it resets is not known.' : `Resets ${formatResetTime(group.resetAt)}.`;
+      return { title: `${n} ${n === 1 ? 'waits' : 'wait'} for the plan limit`, next: `${when} ${who}.`, button: 'Open' };
+    }
     case 'merge':
       return { title: `${n} ${n === 1 ? 'branch is' : 'branches are'} ready`, next: `Lands ${n} in ${group.target}.`, button: mergeLabel(n) };
     case 'review':

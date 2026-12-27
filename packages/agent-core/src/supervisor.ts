@@ -1704,10 +1704,16 @@ export class Supervisor {
     void this.pump();
   }
 
-  /** Resume a paused agent, or respawn a stopped / crashed / restored one with `--resume <sessionId>`. */
-  async resume(agentId: string): Promise<void> {
+  /**
+   * Resume a paused agent, or respawn a stopped / crashed / restored one with `--resume <sessionId>`.
+   * `byPerson`: the person clicked Resume. Only then does an agent its plan limit stopped go on: that takes a new turn,
+   * so it gets a message, like any other under Max running. oIDE itself never does that (hard rule 6).
+   */
+  async resume(agentId: string, opts: { byPerson?: boolean } = {}): Promise<void> {
     const rec = this.require(agentId);
     const status = rec.reducer.summary.status;
+    // A message that already waits for it (a second click, one the person wrote) starts the turn below.
+    if (opts.byPerson && status === 'rate-limited' && !rec.held.length && !rec.waking && !rec.handle?.hasHeld?.()) return this.send(agentId, { kind: 'oide-notice', notice: 'resume' });
     if (status === 'paused' && rec.idleStatus === 'queued') {
       if (this.startUnqueued(rec, rec.started)) return;
       this.emitDraft(rec, { type: 'status', status: 'queued' });

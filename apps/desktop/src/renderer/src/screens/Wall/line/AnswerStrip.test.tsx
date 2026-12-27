@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { validateTelemetryEvent, type AgentSummary, type LandingMode, type OideBridge } from '@oide/protocol';
 import { installFallbackBridge } from '../../../lib/bridge';
 import { keymap } from '../../../lib/keymap';
+import { formatResetTime } from '../../../lib/format';
 import { projects, settings } from '../../../lib/mock/fixtures';
 import { lineAgents } from '../../../lib/mock/wall';
 import { trackLineAnswered } from '../../../lib/telemetry';
@@ -245,6 +246,57 @@ describe('AnswerStrip: questions and errors', () => {
   });
 });
 
+describe('AnswerStrip: plan limits', () => {
+  const MIN = 60_000;
+  const limited = (title: string, resetAt?: number, patch: Partial<AgentSummary> = {}) => agent(title, { status: 'rate-limited', rateLimitResetAt: resetAt, ...patch });
+  const rows = () => [...document.querySelectorAll('section[data-step=working] li button')].map((r) => r.getAttribute('aria-label'));
+  afterEach(() => vi.useRealTimers());
+
+  it('before the reset it only says when, on the row, the chip and the card; the clock turns it into Resume and resumes nothing', async () => {
+    vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
+    const at = Date.now() + 10 * MIN;
+    seed(limited('Keys', at), limited('Report', at), agent('Busy'));
+    render(<WallScreen />);
+    const time = formatResetTime(at);
+    expect(rows()).toEqual([`Keys: Waits for the plan limit, resets ${time}`, `Report: Waits for the plan limit, resets ${time}`, 'Busy: Running']);
+    expect([...document.querySelectorAll('section[data-step=working] [data-mark]')].map((m) => (m as HTMLElement).dataset.mark)).toEqual(['limit', 'limit', 'running']);
+    expect(screen.getByRole('button', { name: '2 plan limit' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: '1 running' })).toBeTruthy();
+    expect(cards()).toEqual([`2 wait for the plan limitResets ${time}. Keys and Report.Open`]);
+    expect(within(strip()).queryByRole('button', { name: 'Resume' })).toBeNull();
+
+    act(() => void vi.advanceTimersByTime(11 * MIN));
+    expect(cards()).toEqual(['2 waited for the plan limitIt has reset. Keys and Report carry on.Resume']);
+    expect(rows()[0]).toBe(`Keys: Waits for the plan limit, reset ${time}`);
+    expect(sent('agents.resume')).toEqual([]);
+
+    await click('Resume');
+    expect(sent('agents.resume')).toEqual([{ agentId: 'id-Keys' }, { agentId: 'id-Report' }]);
+    expect(toasts()).toMatchObject([{ message: '2 agents resumed', level: 'success' }]);
+    expect(trackLineAnswered).toHaveBeenCalledExactlyOnceWith('limit', 2);
+  });
+
+  it('Resume leaves alone who still waits, whose reset is not known, and who cannot be resumed', async () => {
+    const past = Date.now() - MIN;
+    seed(limited('Over', past), limited('Later', Date.now() + 60 * MIN), limited('Unknown'), limited('Gone', past, { resumeBlocked: 'Its worktree was deleted.' }), agent('Failed', { status: 'error' }));
+    render(<WallScreen />);
+    const card = strip().querySelector<HTMLElement>('[data-card=limit]')!;
+    expect(card.textContent).toBe('1 waited for the plan limitIt has reset. Over carries on.Resume');
+    await act(async () => void fireEvent.click(within(card).getByRole('button', { name: 'Resume' })));
+    expect(sent('agents.resume')).toEqual([{ agentId: 'id-Over' }]);
+  });
+
+  it('without a known reset time it says so and opens the agent', async () => {
+    seed(limited('Keys'));
+    render(<WallScreen />);
+    expect(rows()).toEqual(['Keys: Waits for the plan limit']);
+    expect(cards()).toEqual(['1 waits for the plan limitWhen it resets is not known. Keys.Open']);
+    await click('Open');
+    expect(useRouter.getState().route).toMatchObject({ screen: 'focus', params: { agentId: 'id-Keys' } });
+    expect(sent('agents.resume')).toEqual([]);
+  });
+});
+
 describe('AnswerStrip: finished work', () => {
   it('merges nothing before the person confirms, then the ones that were listed, oldest first', async () => {
     seed(ready('Newest', { createdAt: 9e12 }), ready('A'), ready('B'));
@@ -369,7 +421,7 @@ describe('AnswerStrip: light', () => {
   });
 });
 
-it.each(['permission', 'merge', 'review'])('the usage event takes the kind of card (%s) and a count bucket, nothing else', (card) => {
+it.each(['permission', 'limit', 'merge', 'review'])('the usage event takes the kind of card (%s) and a count bucket, nothing else', (card) => {
   const event = { card, agents: '2-5' };
   expect(validateTelemetryEvent('wall_line_answered', event, 'renderer')).toEqual({ name: 'wall_line_answered', props: event });
   expect(validateTelemetryEvent('wall_line_answered', { card: 'pnpm install', agents: '1' }, 'renderer')).toBeNull();

@@ -207,6 +207,7 @@ export function oideNoticeText(msg: OideNoticeMessage, tool: OideToolName = clau
   if (msg.notice === 'event') return heardNoticeText(msg);
   if (msg.notice === 'drive') return driveNoticeText(msg);
   if (msg.notice === 'waiting') return `${OIDE_NOTICE_HEADER} ${WAITING_NOTICE_TEXT}`;
+  if (msg.notice === 'resume') return `${OIDE_NOTICE_HEADER} Your plan limit stopped you in the middle of your work. The user resumed you: carry on with your task where you left off.`;
   return msg.notice === 'landed' ? landedNoticeText(msg) : overlapNoticeText(msg, tool);
 }
 
@@ -330,6 +331,7 @@ function heardNoticeText(msg: HeardEventsNotice): string {
 /** The one line Focus shows for an oIDE notice (the whole text stays behind a disclosure). */
 export function oideNoticeSummary(msg: OideNoticeMessage): string {
   if (msg.notice === 'waiting') return "oIDE told the orchestrator that the person's next request is waiting";
+  if (msg.notice === 'resume') return 'Resumed after its plan limit: oIDE told the agent to carry on';
   if (msg.notice === 'drive') return msg.state === 'paused' ? 'The person has the window: the request goes on in the background' : 'The person pressed Show me again';
   if (msg.notice === 'event') return `oIDE told the orchestrator what happened: ${msg.events.length === 1 ? '1 event' : `${msg.events.length} events`}`;
   if (msg.notice === 'message') return `Message from ${quotedData(msg.from.title, 60)}: ${oneLine(msg.text, 160)}`;

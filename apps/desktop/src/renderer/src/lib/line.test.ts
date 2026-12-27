@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { AgentStatus, AgentSummary, AgentVerification, ArchiveReason, lineNodeOf, type LineNode } from '@oide/protocol';
 import { LINE_MARKS, LINE_STEPS, lineGroups, lineMarkOf, lineOrder, lineParts, lineStepOf, sortStep, type LineMark, type LineStep } from './line';
+import { formatResetTime } from './format';
+import { statusTime } from './lineStatus';
 import { isNeedsYou } from '../stores/agents';
 
 type GateState = AgentVerification['state'];
@@ -33,7 +35,7 @@ const BY_STATUS: Record<AgentStatus, [LineStep, LineMark, string]> = {
   starting: ['working', 'running', 'Starting'],
   running: ['working', 'running', 'Running'],
   'waiting-on-job': ['working', 'running', 'Waiting on a job'],
-  'rate-limited': ['working', 'running', 'Paused by plan limit'],
+  'rate-limited': ['working', 'limit', 'Waits for the plan limit'],
   'needs-permission': ['working', 'permission', 'Needs permission'],
   'has-question': ['working', 'question', 'Has a question'],
   'turn-ended': ['working', 'question', 'Turn ended'],
@@ -110,6 +112,14 @@ describe('lineMarkOf', () => {
   });
 });
 
+it('a plan limit says when it resets, or did, and no time when the CLI gave none', () => {
+  const at = 1_800_000_000_000;
+  const limited = agent({ status: 'rate-limited', rateLimitResetAt: at });
+  expect(statusTime(limited, 'limit', at - 1)).toBe(`resets ${formatResetTime(at)}`);
+  expect(statusTime(limited, 'limit', at)).toBe(`reset ${formatResetTime(at)}`);
+  expect(statusTime(agent({ status: 'rate-limited' }), 'limit', at)).toBeUndefined();
+});
+
 describe('who is on the line', () => {
   it('leaves out reviewers, artifact agents and the orchestrator', () => {
     for (const status of AgentStatus.options) {
@@ -159,8 +169,9 @@ describe('lineParts', () => {
       ['permission', 'need permission'],
       ['question', 'questions'],
       ['stopped', 'stopped'],
+      ['limit', 'plan limit'],
     ]);
-    expect(chips('working', 1).map((c) => c[1])).toEqual(['running', 'failing checks', 'needs permission', 'question', 'stopped']);
+    expect(chips('working', 1).map((c) => c[1])).toEqual(['running', 'failing checks', 'needs permission', 'question', 'stopped', 'plan limit']);
     expect(chips('checking', 2)).toEqual([
       ['checks', 'in checks'],
       ['review', 'in review'],
@@ -233,7 +244,7 @@ describe('order', () => {
     ];
     const groups = lineGroups(more).map((g) => [g.group, ids(g.agents)]);
     expect(groups).toEqual([
-      ['needs', ['permission-old', 'permission-new', 'question', 'stopped', 'gate-failed', 'limited', 'checks-missing']],
+      ['needs', ['permission-old', 'permission-new', 'question', 'stopped', 'limited', 'gate-failed', 'checks-missing']],
       ['ready', ['ready-old', 'ready-new']],
       ['working', ['ended', 'paused', 'failing', 'running-old', 'running-new']],
       ['checking', ['checks-old', 'review', 'checks-new']],

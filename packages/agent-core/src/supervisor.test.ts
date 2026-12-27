@@ -1114,6 +1114,71 @@ describe('Supervisor with fake-claude and the oIDE MCP server', () => {
     expect(h.events.filter((e) => e.agentId === b!.id).length).toBe(count);
   });
 
+  describe('Resume after a plan limit', () => {
+    const limited = async (extraFlags: string, maxRunning?: number) => {
+      const h = await harness({ extraFlags, ...(maxRunning ? { maxRunning } : {}) });
+      const [a] = await h.sup.spawn(spec());
+      await status(h, a!.id, 'rate-limited');
+      await waitFor(() => h.events.some((e) => e.agentId === a!.id && e.type === 'result'), 5000, 'limit result');
+      return { h, id: a!.id };
+    };
+    const notes = (h: Harness, id: string) => h.events.filter((e) => e.agentId === id && e.type === 'user-text' && e.origin === 'oide').map((e) => (e as { text: string }).text);
+    const results = (h: Harness, id: string) => h.events.filter((e) => e.agentId === id && e.type === 'result').length;
+
+    it('process alive: the person’s Resume runs one new turn, also on a double click', async () => {
+      const { h, id } = await limited('--fake-scenario rate-limit,basic');
+      expect(h.get(id).rateLimitResetAt).toBeGreaterThan(Date.now());
+      await Promise.all([h.sup.resume(id, { byPerson: true }), h.sup.resume(id, { byPerson: true })]);
+      const done = await status(h, id, 'turn-ended');
+      expect(done.rateLimitResetAt).toBeUndefined();
+      expect(notes(h, id)).toEqual([expect.stringContaining('carry on with your task where you left off')]);
+      expect(results(h, id)).toBe(2);
+    });
+
+    it('process gone after a restart: Resume relaunches the session and runs a new turn', async () => {
+      const { h, id } = await limited('--fake-scenario rate-limit');
+      const h2 = await harness({ extraFlags: '--fake-scenario basic' });
+      const [restored] = h2.sup.restore([{ spec: h.sup.spec(id)!, summary: structuredClone(h.get(id)), lastSeq: 500 }]);
+      expect(restored!.status).toBe('rate-limited');
+      await h2.sup.resume(id, { byPerson: true });
+      const done = await status(h2, id, 'turn-ended');
+      expect(done.lastMessage).toBe(`Resumed session ${done.sessionId}.`);
+      expect(notes(h2, id)).toHaveLength(1);
+      expect(results(h2, id)).toBe(1);
+    });
+
+    it('waits for a free slot under Max running, and keeps the reset time until its turn runs', async () => {
+      const { h, id } = await limited('--fake-scenario rate-limit,basic', 1);
+      h.settings.claude.extraFlags = '--fake-scenario permission';
+      const [busy] = await h.sup.spawn(spec({ title: 'Busy' }));
+      const asks = await status(h, busy!.id, 'needs-permission');
+      await h.sup.resume(id, { byPerson: true });
+      await status(h, id, 'queued');
+      expect(h.get(id).rateLimitResetAt).toBeDefined();
+      expect(notes(h, id)).toEqual([]);
+      await h.sup.answerPermission(busy!.id, { requestId: asks.pendingPermission!.requestId, behavior: 'allow', always: false });
+      await status(h, id, 'turn-ended');
+      expect(notes(h, id)).toHaveLength(1);
+    });
+
+    it('a resume that is not the person’s never starts a turn, alive or not, and keeps the reset time', async () => {
+      const { h, id } = await limited('--fake-scenario rate-limit,basic');
+      await h.sup.resume(id);
+      const h2 = await harness({ extraFlags: '--fake-scenario basic' });
+      h2.sup.restore([{ spec: h.sup.spec(id)!, summary: structuredClone(h.get(id)), lastSeq: 500 }]);
+      await h2.sup.resume(id);
+      await waitFor(() => h2.events.some((e) => e.type === 'status' && e.status === 'rate-limited'), 10_000, 'relaunched');
+      await new Promise((res) => setTimeout(res, 300));
+      for (const x of [h, h2]) {
+        expect(x.get(id).status).toBe('rate-limited');
+        expect(x.get(id).rateLimitResetAt).toBe(h.get(id).rateLimitResetAt);
+        expect(notes(x, id)).toEqual([]);
+      }
+      expect(results(h, id)).toBe(1);
+      expect(results(h2, id)).toBe(0);
+    });
+  });
+
   it('routed subagents: tracker, tiers, permission attributed to the subagent, token share', async () => {
     const h = await harness({ extraFlags: '--fake-scenario subagents' });
     const [a] = await h.sup.spawn(

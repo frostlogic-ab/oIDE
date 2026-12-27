@@ -69,6 +69,15 @@ describe('AgentsService: notices of an agent that waits on a job (ADR 0064)', ()
   });
 });
 
+it('AgentsService.resume says who resumes: only the person’s click may start an agent its plan limit stopped', async () => {
+  const resume = vi.fn(async () => undefined);
+  const supervisor = { get: () => ({ id: 'a1', status: 'rate-limited' }), setStoppedFor: () => undefined, resume };
+  const call = (opts?: { byPerson?: boolean }) => AgentsService.prototype.resume.call({ supervisor, require: () => supervisor.get() } as never, 'a1', opts);
+  await call({ byPerson: true });
+  await call();
+  expect(resume.mock.calls).toEqual([['a1', { byPerson: true }], ['a1', {}]]);
+});
+
 describe('quietGateEnd (the "ready for review" notice after the gate)', () => {
   it('a merge-only re-verify, on a submit or on its own, says nothing; a failure or a feature change speaks', () => {
     expect(quietGateEnd({ outcome: 'verified', mergeOnly: true })).toBe(true);
