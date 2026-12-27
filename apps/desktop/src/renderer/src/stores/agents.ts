@@ -381,6 +381,17 @@ export function nextNeedsYou(agents: AgentSummary[], currentId?: string): AgentS
   return needs.find((a) => agents.indexOf(a) > idx) ?? needs[0];
 }
 
+/**
+ * Focus's N and "Next that needs you": the next *other* agent that needs the user with the same `kind` of need, else the
+ * next one with any need; both after `currentId` in the order of `agents`, wrapping. `kind` is passed in, not read from
+ * the open agent: once it is answered it needs nothing, and the next question is still the one to go to.
+ */
+export function nextNeedOfKind<K>(agents: AgentSummary[], currentId: string | undefined, kind: K | undefined, kindOf: (a: AgentSummary) => K): AgentSummary | undefined {
+  const at = agents.findIndex((a) => a.id === currentId);
+  const others = [...agents.slice(at + 1), ...agents.slice(0, Math.max(at, 0))].filter(isNeedsYou);
+  return (kind === undefined ? undefined : others.find((a) => kindOf(a) === kind)) ?? others[0];
+}
+
 /** Agent after/before `currentId` in `agents`, wrapping, for J/K. */
 export function stepAgent(agents: AgentSummary[], currentId: string | undefined, dir: 1 | -1): AgentSummary | undefined {
   if (!agents.length) return undefined;

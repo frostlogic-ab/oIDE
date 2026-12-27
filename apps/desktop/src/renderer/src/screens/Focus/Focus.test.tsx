@@ -754,6 +754,32 @@ describe('Focus agent list: the line by group', () => {
     }
   });
 
+  it('N and the header button go on to the same kind of need first, also after the open one was answered', () => {
+    seed([
+      at('run', 1, {}),
+      at('ask-1', 2, { status: 'has-question' }),
+      at('ask-2', 3, { status: 'has-question' }),
+      at('allow', 4, { status: 'needs-permission' }),
+    ]);
+    open('ask-1');
+    render(<FocusScreen />);
+    const next = () => screen.queryByRole('button', { name: /^Next that needs you/ });
+    expect(next()!.textContent).toBe('Next that needs you · 2N');
+    update('ask-1', { status: 'running' });
+    act(() => next()!.focus());
+    fireEvent.click(next()!);
+    expect(openId()).toBe('ask-2');
+    // The button of the header that came for it has the keyboard focus, so Enter goes on.
+    expect(document.activeElement).toBe(next());
+    expect(next()!.textContent).toBe('Next that needs you · 1N');
+    update('ask-2', { status: 'running' });
+    fireEvent.keyDown(window, { key: 'n' });
+    expect(openId()).toBe('allow');
+    expect(next()).toBeNull();
+    fireEvent.keyDown(window, { key: 'n' });
+    expect(openId()).toBe('allow');
+  });
+
   it('an agent that changes group keeps the keyboard focus on its row, and in its tree', () => {
     render(<FocusScreen />);
     act(() => row('run-new').focus());
