@@ -1,7 +1,7 @@
 import { rm } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
-import { VOICE_PRESS_LINES } from '@oide/protocol';
+import { realtimeFallbackMessage, VOICE_PRESS_LINES } from '@oide/protocol';
 import { invoker, makeLineRepo, primaryNav } from './autopilot-setup';
 import { launchWebApp, type LaunchedWebApp } from './web-app';
 
@@ -159,7 +159,33 @@ test('on a plain HTTP address a press says that the microphone needs HTTPS, and 
   await expect(plain.getByText(/this computer/)).toHaveCount(0);
   await plain.getByRole('switch', { name: 'Wake word' }).scrollIntoViewIfNeeded();
   await shot(plain, 'settings');
+
+  // A cloud voice's key would cross the network in the clear.
+  await plain.getByRole('radio', { name: /OpenAI Realtime/ }).click();
+  await expect(plain.getByLabel('OpenAI Realtime API key')).toBeVisible();
+  await expect(plain.getByRole('note').filter({ hasText: 'plain HTTP' })).toBeVisible();
+  await expect(plain.getByText(/keychain/)).toHaveCount(0);
+  await plain.getByRole('note').filter({ hasText: 'plain HTTP' }).scrollIntoViewIfNeeded();
+  await shot(plain, 'key-plain-http');
   await plain.close();
+});
+
+test('a cloud voice without a key: the tab that asked says so, and the request still goes out', async () => {
+  const { page } = ctx;
+  const before = await asked(page);
+  const other = await openTab();
+  await invoke('settings.update', { patch: { orchestrator: { voiceMode: 'gemini-live' } } });
+  const line = realtimeFallbackMessage('gemini-live', 'missing-key').toast;
+  await button(page).hover();
+  await page.mouse.down();
+  await expect(page.getByText(line)).toBeVisible();
+  await expect(pill(page)).toContainText(SAYS, { timeout: 20_000 });
+  await shot(page, 'cloud-missing-key');
+  await page.mouse.up();
+  await expect.poll(() => asked(page), { timeout: 30_000 }).toBe(before + 1);
+  await expect(other.getByText(line)).toHaveCount(0);
+  await other.close();
+  await invoke('settings.update', { patch: { orchestrator: { voiceMode: 'local' } } });
 });
 
 test('no page logged an error', () => {

@@ -216,11 +216,7 @@ export function VoicePillHost() {
   const isMac = web ? keymap.mac : oide.platform === 'darwin';
 
   useEffect(() => {
-    const settings = (): OrchestratorSettings | null => {
-      const o = useSettings.getState().settings?.orchestrator ?? null;
-      // The server has no cloud realtime voice: a cloud mode in the settings counts as local there.
-      return o && web ? { ...o, voiceMode: 'local' } : o;
-    };
+    const settings = (): OrchestratorSettings | null => useSettings.getState().settings?.orchestrator ?? null;
     const off = connectVoiceIn({ bridge: oide, settings, isMac, web, now: () => performance.now() });
     // Web mode: a session lives as long as this tab's event stream.
     const offConnection = onWebConnectionChange((s) => {
@@ -241,6 +237,7 @@ export function VoicePillHost() {
     // The cloud realtime voice's speech, barge-in and fallback toast (main holds the connection).
     const offRealtime = connectRealtimeVoice({
       bridge: oide,
+      web,
       toast: (message) => toast(message, 'warning'),
       speaking: (on) => {
         const o = useOrchestrator.getState();

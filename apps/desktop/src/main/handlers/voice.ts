@@ -22,7 +22,7 @@ async function removing<T>(run: () => Promise<T>): Promise<T> {
 /**
  * Voice in (ADR 0060), voice out (ADR 0061) and voice setup. A part that does not run here (`Services.voiceAvailable`)
  * answers `unavailable`, except its status, which says so. In web mode the microphone is the browser's, and a voice session
- * belongs to the tab that opened it.
+ * belongs to the tab that opened it. A cloud voice is heard in the tab, or the desktop window, that opened the session.
  */
 export function registerVoiceHandlers(router: IpcRouter, s: Services, ctx: MainContext): void {
   const need = (part: keyof VoiceAvailability) => {
@@ -56,7 +56,11 @@ export function registerVoiceHandlers(router: IpcRouter, s: Services, ctx: MainC
     await removing(() => v.models.remove(s.store.settings.get().orchestrator.sttModel));
     return v.status();
   });
-  router.register('voice.open', ({ trigger }, meta) => listener().service.open(trigger, tabOf(meta)));
+  router.register('voice.open', ({ trigger }, meta) => {
+    const { service } = listener();
+    const tab = tabOf(meta);
+    return service.open(trigger, tab, tab ?? ctx.windowOf?.(meta.senderId) ?? undefined);
+  });
   router.register('voice.audio', ({ sessionId, pcm }) => {
     listener().service.audio(sessionId, pcm);
     return { ok: true as const };

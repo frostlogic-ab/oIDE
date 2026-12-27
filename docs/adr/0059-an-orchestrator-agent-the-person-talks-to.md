@@ -65,7 +65,7 @@ a vendor's model API, which hard rule 4 and the rule for other CLIs forbid.
     the computer and are billed to the person's key, and has its own key, stored with Electron `safeStorage`
     (`orchestrator.setRealtimeKey`), never in settings, never logged, never in an agent's environment, and never a
     CLI's credentials (hard rule 3 holds; the credentials test still runs). Its instructions are
-    `realtimeVoiceInstructions(...)`.
+    `realtimeVoiceInstructions(...)`. On a web server too since 2026-12-27 (see the amendment).
 11. **Desktop first.** In web mode (ADR 0025) every `orchestrator.*` command answers `unavailable` for now. Until
     the orchestrator service card lands, they answer `unavailable` on the desktop too (`main/handlers/orchestrator.ts`).
 12. **Contract.** `packages/protocol/src/orchestrator.ts` holds `OrchestratorSettings` (strict: an extra key, an API
@@ -155,3 +155,23 @@ server as on the desktop, and it starts with the server when the setting is on.
   Orchestrator says so in one line. Drive mode holds one tab per drive,
   the one the person asked in: only it moves, shows the banner and can pause. When it disconnects the drive ends, and the
   rest of the request runs in the background.
+
+## Amendment 2026-12-27: the cloud realtime voice in web mode
+
+Decision 10's voice now works on a web server ([ADR 0025](0025-web-mode.md)) as on the desktop. The server holds the
+connection to the provider; the browser only talks to the server. Nothing else of Decision 10 changes: opt-in, one tool,
+voice only, approvals decided in oIDE.
+
+- **One window hears it.** `realtime.event` goes to the browser tab, or the desktop window, that holds the voice session, and
+  to it alone. A session in another one takes the open connection over: the first falls silent, and the rest of an answer
+  meant for it is dropped.
+- **It closes with that window or tab.** An open connection is billed, and nobody would hear the answer. A dropped event
+  stream counts as gone, so a short network failure cuts the answer; the orchestrator's reply is still in its panel.
+- **The key belongs to the server.** It is kept as the server keeps every secret: encrypted in the profile, with the key file
+  beside it (ADR 0025), not in a keychain. Everyone who can sign in to the server talks on it. Settings says both.
+- **The key crosses the network once**, from the page to the server when it is saved. Over plain HTTP on an address that is
+  not localhost, Settings warns before that. It does not refuse: the network may be the person's own.
+- **The key rules hold**: `RealtimeVoiceService` is the only reader, and the key is never logged, returned to a page or put in
+  an agent's environment.
+- **The fallback's line** is said by the browser with a voice of the person's own system, as in the desktop window. A
+  browser with none stays silent; the message on screen says the same.

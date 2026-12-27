@@ -74,22 +74,22 @@ describe('PushToTalkOutcomes', () => {
 });
 
 describe('voice.pressed', () => {
-  function router(web: boolean) {
+  function router() {
     const t = setup();
     const r = new IpcRouter({ validateOutput: true });
-    registerVoiceHandlers(r, { voiceAvailable: voiceAvailability(web), voicePresses: t.presses } as unknown as Services, {} as MainContext);
+    registerVoiceHandlers(r, { voiceAvailable: voiceAvailability(), voicePresses: t.presses } as unknown as Services, {} as MainContext);
     return { ...t, send: (input: unknown) => r.dispatch({ command: 'voice.pressed', input }, 'test' as never) };
   }
 
   it('takes a press from the window', async () => {
-    const t = router(false);
+    const t = router();
     expect(await t.send({ source: 'global', outcome: 'no-mic' })).toMatchObject({ ok: true });
     expect(t.log).toHaveBeenCalledTimes(1);
     expect(t.notify).toHaveBeenCalledTimes(1);
   });
 
   it('refuses anything but the enums, so no text can reach the log', async () => {
-    const t = router(false);
+    const t = router();
     for (const input of [
       { source: 'key', outcome: 'failed', message: 'what was said' },
       { source: 'key', outcome: 'USB microphone' },
@@ -103,7 +103,7 @@ describe('voice.pressed', () => {
   });
 
   it('takes one in web mode too, also when the page may not use the microphone', async () => {
-    const t = router(true);
+    const t = router();
     expect(await t.send({ source: 'key', outcome: 'mic-needs-https' })).toMatchObject({ ok: true });
     expect(t.log.mock.calls).toEqual([['push to talk: pressed by key, mic-needs-https']]);
     expect(t.notify).not.toHaveBeenCalled();
