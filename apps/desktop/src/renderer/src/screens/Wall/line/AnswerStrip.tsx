@@ -16,7 +16,7 @@ import { inWallView, queryWords } from '../logic';
 import { rowLight, useWall } from '../wallState';
 import { answeredToast, askGroups, askText, canResume, MAX_CARDS, names, waitingAgents, waitText, type AskGroup, type MergeGroup } from './asks';
 import { MergeReadyDialog } from './MergeReadyDialog';
-import { useReadyWork } from './useReadyWork';
+import { useReadyWork, useTellRows } from './useReadyWork';
 
 /** A pointer click this soon (ms) after the cards moved was meant for the card that was there before: a double click, for one. */
 export const SETTLE_MS = 500;
@@ -36,6 +36,7 @@ export function AnswerStrip({ scope, query }: { scope: Scope; query: string }) {
   const landsItself = useLandsItself();
   const others = useAgents(useShallow((s) => (s.loaded ? waitingAgents(inView(s), landsItself) : undefined)));
   const ready = useReadyWork(useAgents(useShallow((s) => sortStep('ready', inView(s)))));
+  useTellRows(ready.review);
   // A plan limit resets without an event: the clock turns its card into one with Resume. It never resumes by itself.
   const now = useNow();
   const groups = useMemo(() => askGroups(waiting, ready, now), [waiting, ready, now]);
@@ -265,7 +266,8 @@ function Card({ group, project, settled, onMerge }: CardProps) {
           {error}
         </p>
       )}
-      <p className="m-0 min-h-8 text-[12px] leading-4 text-ink-3 [overflow-wrap:anywhere]">
+      {/* Review: a line per reason. Many of them scroll, so the strip does not grow over the columns. */}
+      <p className={cn('m-0 min-h-8 text-[12px] leading-4 text-ink-3 [overflow-wrap:anywhere]', group.kind === 'review' && 'max-h-24 overflow-y-auto whitespace-pre-line')}>
         {nextParts.map((part) =>
           typeof part === 'string' ? (
             part

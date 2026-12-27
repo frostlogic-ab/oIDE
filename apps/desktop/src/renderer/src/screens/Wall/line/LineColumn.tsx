@@ -13,6 +13,7 @@ import { rowLight, useWall } from '../wallState';
 import { useReadyWait } from './LineSentence';
 import { usualText, usualTimes, type TimedStep } from './lineTimes';
 import { useLineRuns } from './useLineHistory';
+import { useNotMerging } from './useReadyWork';
 
 /** The help lines say only what is known: how long a step usually takes replaces them once runs say so. */
 export const COLUMNS: Record<LineStep, { title: string; help?: string }> = {
@@ -86,6 +87,7 @@ const ColumnRow = memo(function ColumnRow({ agentId }: { agentId: string }) {
   const agent = useAgent(agentId);
   const focused = useWall((s) => s.focusedId === agentId);
   const highlighted = useWall((s) => s.highlighted[agentId] === true);
+  const notMerging = useNotMerging((s) => s.why[agentId]);
   const mark = agent && lineMarkOf(agent)?.mark;
   const light = useWall((s) => mark && rowLight(s, agentId, mark));
   if (!agent || !mark) return null;
@@ -98,6 +100,7 @@ const ColumnRow = memo(function ColumnRow({ agentId }: { agentId: string }) {
       highlighted={highlighted}
       // An agent that just got its answer stays bright while the pointer is on the next card.
       light={highlighted && light === 'dimmed' ? undefined : light}
+      notMerging={notMerging}
       tipHint="Click to open in Focus"
       onOpen={openInFocus}
       onFocus={useWall.getState().setFocused}
