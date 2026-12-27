@@ -272,7 +272,10 @@ export function createMockBridge(opts: MockBridgeOptions = {}): OideBridge & { e
   const updateAgent = (id: string, patch: Partial<AgentSummary>) => {
     const a = agents.get(id);
     if (!a) throw new Error(`[not_found] No agent ${id}`);
-    const next = { ...a, ...patch, updatedAt: Date.now() };
+    const next: AgentSummary = { ...a, ...patch, updatedAt: Date.now() };
+    // As the reducer does.
+    if (next.status !== 'running') delete next.runningSince;
+    else if (a.status !== 'running') next.runningSince = Date.now();
     agents.set(id, next);
     emit('agents.summary', next);
     return next;

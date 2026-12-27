@@ -334,8 +334,9 @@ export function timeline(agentStart: number, subs: readonly SubagentInfo[], now 
 
 /** Header meta "running 19m" / "needs permission · 19m" / "paused". */
 export function runningText(a: AgentSummary, now = Date.now()): string {
+  if (a.status === 'running') return a.runningSince === undefined ? 'running' : `running ${formatDuration(now - a.runningSince)}`;
   const d = formatDuration(now - a.createdAt);
-  if (a.status === 'running' || a.status === 'starting' || a.status === 'needs-permission') return `running ${d}`;
+  if (a.status === 'starting' || a.status === 'needs-permission') return `running ${d}`;
   if (a.status === 'waiting-on-job') return `waiting on a job · ${d}`;
   return `${a.status.replace(/-/g, ' ')} · ${d}`;
 }
