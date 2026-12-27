@@ -1,7 +1,7 @@
 import { Button, Icon, IconButton, cn } from '@oide/ui';
 import { formatModelSize, VOICE_PRESS_LINES, type VoiceSetupStatus } from '@oide/protocol';
 import { comboLabel, keymap } from '../../lib/keymap';
-import { useTouchDevice } from '../../lib/touch';
+import { useTouch } from '../../lib/phone';
 import { microphoneNeedsHttps } from '../../lib/voice/microphone';
 import { useVoiceSetup } from '../../lib/voice/voiceSetup';
 import { isWebMode } from '../../lib/web/bridge';
@@ -147,7 +147,7 @@ export function VoiceSetupLine({
 export function VoiceSetupHost({ offer, className }: { offer: boolean; className?: string }) {
   const status = useVoiceSetup((s) => s.status);
   const pushToTalk = useSettings((s) => s.settings?.orchestrator.pushToTalk ?? 'Ctrl+Space');
-  const touch = useTouchDevice();
+  const touch = useTouch();
   if (!status) return null;
   const v = useVoiceSetup.getState();
   const web = isWebMode();

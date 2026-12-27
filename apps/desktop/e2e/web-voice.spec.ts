@@ -3,7 +3,7 @@ import { join, resolve } from 'node:path';
 import { expect, test, type BrowserContext, type Page } from '@playwright/test';
 import { realtimeFallbackMessage, VOICE_PRESS_LINES, VOICE_PRESS_LINES_WEB } from '@oide/protocol';
 import { invoker, makeLineRepo, primaryNav } from './autopilot-setup';
-import { launchWebApp, type LaunchedWebApp } from './web-app';
+import { launchWebApp, PHONE, type LaunchedWebApp } from './web-app';
 
 /**
  * Talking to the orchestrator in web mode (wiki web-mode.md › The microphone), in a real browser on the built web server.
@@ -225,7 +225,7 @@ test.describe('on a phone (390 × 844, touch)', () => {
   const micOf = (page: Page, what: keyof Mic) => page.evaluate((w) => (window as unknown as { mic: Mic }).mic[w]() ?? 0, what);
 
   test.beforeAll(async () => {
-    phone = await ctx.page.context().browser()!.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, hasTouch: true, isMobile: true });
+    phone = await ctx.page.context().browser()!.newContext(PHONE);
     await phone.addInitScript(() => {
       // Plain HTTP: there is nothing to watch.
       if (!navigator.mediaDevices) return;

@@ -173,7 +173,7 @@ export function OrchestratorPanel({ variant }: { variant: 'popover' | 'sidebar' 
       className={cn(
         'flex flex-col min-h-0 bg-panel text-ink',
         variant === 'popover'
-          ? 'absolute right-0 top-[calc(100%+8px)] z-50 w-[400px] max-w-[calc(100vw-16px)] h-[min(560px,calc(100vh-110px))] rounded-[10px] border border-line-3 shadow-dialog'
+          ? 'absolute right-0 top-[calc(100%+8px)] z-50 w-[400px] phone:max-w-[calc(100vw-16px)] h-[min(560px,calc(100vh-110px))] rounded-[10px] border border-line-3 shadow-dialog'
           : 'w-[380px] shrink-0 border-l border-line',
       )}
     >

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Button } from '@oide/ui';
+import { Button, isTouch } from '@oide/ui';
 import { formatModelSize, VOICE_NOTICE_LINES, VOICE_PRESS_LINES, type OrchestratorSettings, type VoiceNotice } from '@oide/protocol';
 import { oide } from '../../lib/bridge';
 import { comboLabel, keymap } from '../../lib/keymap';
@@ -10,7 +10,7 @@ import { connectVoiceIn, useVoiceIn, voiceIn, type VoiceInView } from '../../lib
 import { connectRealtimeVoice } from '../../lib/voice/realtimeVoice';
 import { toast } from '../../stores/ui';
 import { useVoiceSetup } from '../../lib/voice/voiceSetup';
-import { isTouchDevice, useTouchDevice } from '../../lib/touch';
+import { useTouch } from '../../lib/phone';
 import { navigate } from '../../stores/router';
 import { MicIcon } from './MicButton';
 
@@ -25,13 +25,10 @@ import { MicIcon } from './MicButton';
 /** `w-max`: placed from the middle, it would otherwise get at most half of a phone's width. */
 const SHELL = 'fixed left-1/2 -translate-x-1/2 bottom-[38px] z-50 flex items-center gap-3 w-max max-w-[min(640px,calc(100vw-32px))] rounded-[10px] border bg-card px-3 py-1.5 shadow-lg text-[13px] text-ink';
 
-/** The pill's buttons: a finger needs 44 px. */
-const TAP = 'shrink-0 pointer-coarse:min-h-11';
-
 /** A long line beside buttons: in a narrow window the buttons go under it. */
-const WRAPS = 'max-[700px]:flex-wrap';
-const LONG = 'min-w-0 max-[700px]:grow max-[700px]:basis-[calc(100%-26px)]';
-const BUTTONS = 'flex shrink-0 items-center gap-1.5 max-[700px]:ml-auto';
+const WRAPS = 'phone:flex-wrap';
+const LONG = 'min-w-0 phone:grow phone:basis-[calc(100%-26px)]';
+const BUTTONS = 'flex shrink-0 items-center gap-1.5 phone:ml-auto';
 
 /** The lines whose reason is fixed in Settings › Orchestrator. */
 const FIXED_IN_SETTINGS: readonly string[] = [VOICE_PRESS_LINES.off, VOICE_PRESS_LINES['needs-model'], VOICE_PRESS_LINES['not-set-up']];
@@ -124,7 +121,7 @@ export function VoicePill({ view, shortcut, onDownload, onCancelDownload, onDism
         <div className="h-1 w-24 shrink-0 overflow-hidden rounded-full bg-line-3" aria-hidden="true">
           <div className="h-full bg-accent" style={{ width: `${pct}%` }} />
         </div>
-        <Button variant="secondary" className={TAP} onClick={onCancelDownload}>
+        <Button variant="secondary" className="shrink-0" onClick={onCancelDownload}>
           Cancel
         </Button>
       </div>
@@ -139,10 +136,10 @@ export function VoicePill({ view, shortcut, onDownload, onCancelDownload, onDism
           {web ? 'What you say is turned into text on that server and is not stored.' : 'What you say never leaves this computer.'}
         </span>
         <div className={BUTTONS}>
-          <Button variant="secondary" className={TAP} onClick={onDismiss}>
+          <Button variant="secondary" className="shrink-0" onClick={onDismiss}>
             Not now
           </Button>
-          <Button variant="primary" className={TAP} onClick={onDownload}>
+          <Button variant="primary" className="shrink-0" onClick={onDownload}>
             Download
           </Button>
         </div>
@@ -156,11 +153,11 @@ export function VoicePill({ view, shortcut, onDownload, onCancelDownload, onDism
         <span className={LONG}>{view.error}</span>
         <div className={BUTTONS}>
           {FIXED_IN_SETTINGS.includes(view.error) && (
-            <Button variant="primary" className={TAP} onClick={onSettings}>
+            <Button variant="primary" className="shrink-0" onClick={onSettings}>
               Open Settings
             </Button>
           )}
-          <Button variant="secondary" className={TAP} onClick={onDismissError}>
+          <Button variant="secondary" className="shrink-0" onClick={onDismissError}>
             Dismiss
           </Button>
         </div>
@@ -175,7 +172,7 @@ export function VoicePill({ view, shortcut, onDownload, onCancelDownload, onDism
           <span className="min-w-0 truncate text-ink-3">Opening the microphone…</span>
           {!touch && <span className="shrink-0 text-[11.5px] text-ink-4">Esc cancels · {shortcut}</span>}
         </div>
-        <Button variant="secondary" className={TAP} onClick={onCancel}>
+        <Button variant="secondary" className="shrink-0" onClick={onCancel}>
           Cancel
         </Button>
       </div>
@@ -212,11 +209,11 @@ export function VoicePill({ view, shortcut, onDownload, onCancelDownload, onDism
         {view.pressed && (
           <div className="flex shrink-0 items-center gap-1.5">
             {view.state === 'listening' && (
-              <Button variant="primary" className={TAP} onClick={onSend}>
+              <Button variant="primary" className="shrink-0" onClick={onSend}>
                 Send
               </Button>
             )}
-            <Button variant="secondary" className={TAP} onClick={onCancel}>
+            <Button variant="secondary" className="shrink-0" onClick={onCancel}>
               Cancel
             </Button>
           </div>
@@ -260,7 +257,7 @@ export function VoicePillHost() {
   const setup = useVoiceSetup((s) => !!s.status?.download);
   const orchestrator = useSettings((s) => s.settings?.orchestrator ?? null);
   const web = isWebMode();
-  const touch = useTouchDevice();
+  const touch = useTouch();
   // In web mode the browser's system, not the server's (main.tsx).
   const isMac = web ? keymap.mac : oide.platform === 'darwin';
 
@@ -286,7 +283,7 @@ export function VoicePillHost() {
     // A phone: another app came in front, or the screen was locked. A page in the background must not go on listening.
     const onVisibility = () => {
       if (document.visibilityState !== 'hidden') void voiceIn?.comeBack();
-      else if (isTouchDevice()) voiceIn?.leave();
+      else if (isTouch()) voiceIn?.leave();
     };
     document.addEventListener('visibilitychange', onVisibility);
     // The cloud realtime voice's speech, barge-in and fallback toast (main holds the connection).

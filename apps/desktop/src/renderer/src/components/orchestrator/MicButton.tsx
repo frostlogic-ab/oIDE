@@ -32,7 +32,7 @@ export function MicButton({ className }: { className?: string }) {
       data-orchestrator-ui=""
       data-mic={listening ? 'listening' : opening ? 'opening' : 'ready'}
       onClick={() => voiceIn?.tap()}
-      className={cn('group shrink-0 inline-flex items-center justify-center size-8 pointer-coarse:size-11 select-none touch-manipulation', className)}
+      className={cn('group shrink-0 inline-flex items-center justify-center size-8 touch:size-11 select-none touch-manipulation', className)}
     >
       <span
         className={cn(

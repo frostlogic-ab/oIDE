@@ -67,7 +67,7 @@ was let go. A request after the wake word is at most 28 s (Whisper hears 30 s); 
 ### The microphone button
 
 "Talk to the orchestrator" (`MicButton`), for a phone, which has no shortcut: left of the orchestrator's button in the top
-bar on touch devices (`(pointer: coarse)`, `lib/touch.ts`), on every screen, and in the orchestrator panel's message row
+bar on touch devices (`useTouch`, [phone](phone.md)), on every screen, and in the orchestrator panel's message row
 everywhere. It is not there where voice is not available (`useVoiceAvailable`). For a finger it is 44 × 44 px.
 
 - **One press listens** (`VoiceInController.tap`, a `toggle` session, source `button`). A pause sends it, or with "When I press
