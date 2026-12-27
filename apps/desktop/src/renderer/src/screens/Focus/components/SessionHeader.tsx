@@ -37,7 +37,7 @@ const ROW = 'flex items-center gap-3 @max-[700px]:gap-2 px-5 py-3 border-b borde
 const NARROW_LABEL = '@max-[700px]:sr-only';
 /** Meta line: one line; items keep their size except the one marked to shrink. */
 const META = 'flex items-center gap-2 text-[12px] text-ink-3 whitespace-nowrap overflow-hidden min-w-0 py-0.5 -my-0.5 px-0.5 -mx-0.5';
-const ACTION = '!h-[30px] !rounded-[7px] shrink-0';
+const ACTION = '!h-[30px] !rounded-[7px] @max-[700px]:!px-2 shrink-0';
 
 /** The other agents that need the person, for "Next that needs you". */
 export interface NeedsYouNext {
@@ -268,8 +268,8 @@ export function LeadHeader({ agent, project, now, warnAt, dangerAt, modeShortcut
   const cliMenu = agent.provider === 'antigravity' || agent.provider === 'codex' ? agent.provider : undefined;
   return (
     <HeaderFrame agent={agent} onRename={onRename} needs={needs} status={place && <LineStatus place={place} time={statusTime(agent, place.mark, now)} />}>
-      <span className={cn(META, 'shrink-[99]')}>
-        <span className="shrink-0 @max-[700px]:shrink truncate" title={project}>
+      <span className={cn(META, 'shrink-[9999]')}>
+        <span className="shrink-0 @max-[700px]:shrink min-w-[3ch] truncate" title={project}>
           {project}
         </span>
         {worktree && (
