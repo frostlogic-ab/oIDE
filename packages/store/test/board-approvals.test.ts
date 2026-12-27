@@ -257,6 +257,24 @@ describe('board approvals (ADR 0037)', () => {
     expect(await t.stateOf(id, cardId)).toBe('approved');
   });
 
+  it('a list approved card by card (Approve cards): only the ones asked for, and never one that changed since it was shown', async () => {
+    const t = setup();
+    const meta = await t.store.create({ title: 'Backlog', kind: 'board' });
+    const byAgent = (ops: BoardOp[]) => t.store.updateBoard(meta.id, ops, { author: 'agent:a1' }, { approve: { seen: {} } });
+    // An agent puts three cards in the queue: none is approved.
+    const ids = (await byAgent(['A', 'B', 'C'].map((title) => ({ op: 'add_card' as const, title, column: 'Approved' })))).results.map((r) => r.cardId!);
+    const [a, b, c] = ids as [string, string, string];
+    expect(await t.store.boardApprovals(meta.id)).toEqual({});
+    const shown = await t.seenAll(meta.id);
+    await byAgent([{ op: 'update_card', cardId: b, body: 'Also push to main' }]);
+    await t.store.approveBoardCard(meta.id, a, shown[a]!);
+    await expect(t.store.approveBoardCard(meta.id, b, shown[b]!)).rejects.toMatchObject({ code: 'conflict' });
+    expect([await t.stateOf(meta.id, a), await t.stateOf(meta.id, b), await t.stateOf(meta.id, c)]).toEqual(['approved', 'none', 'none']);
+    // The agent cannot finish it: neither its edit back nor its move in the queue approves the refused card.
+    await byAgent([{ op: 'update_card', cardId: b, body: '' }, { op: 'move_card', cardId: b, column: 'Approved', index: 0 }]);
+    expect(Object.keys(await t.store.boardApprovals(meta.id))).toEqual([a]);
+  });
+
   it('a board.json with approved-like fields approves nothing, by save, restore or rescan', async () => {
     const t = setup();
     const { id, cardId } = await withCard(t, 'repo');

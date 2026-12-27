@@ -10,10 +10,10 @@ import { useAgents } from '../../../stores/agents';
 import { projectName, useProjects } from '../../../stores/projects';
 import { navigate } from '../../../stores/router';
 import { toast } from '../../../stores/ui';
-import { allowAll, resumeAgent, useNow } from '../actions';
+import { allowAll, denyAll, resumeAgent, useNow } from '../actions';
 import { inWallView, queryWords } from '../logic';
 import { rowLight, useWall } from '../wallState';
-import { allowedToast, askGroups, askText, canResume, countWaiting, names, type AskGroup, type MergeGroup } from './asks';
+import { answeredToast, askGroups, askText, canResume, countWaiting, names, type AskGroup, type MergeGroup } from './asks';
 import { MergeReadyDialog } from './MergeReadyDialog';
 import { useReadyWork } from './useReadyWork';
 
@@ -124,7 +124,7 @@ const BUTTON: Record<AskGroup['kind'], ButtonVariant> = { permission: 'warn', qu
 
 /** One answer. Hovering or focusing the card lights up its agents. */
 function Card({ group, project, settled, onMerge }: CardProps) {
-  const { title, target, next, button } = askText(group);
+  const { title, target, next, button, deny, about } = askText(group);
   const titleId = useId();
   const [answering, setBusy] = useState(false);
   const merging = useLineMerges((s) => group.kind === 'merge' && !!s.running[group.projectId]);
@@ -145,16 +145,29 @@ function Card({ group, project, settled, onMerge }: CardProps) {
     };
   }, []);
 
+  const ignored = (e: MouseEvent): boolean => busy || (e.detail > 0 && !settled());
+
   const onClick = async (e: MouseEvent) => {
-    if (busy || (e.detail > 0 && !settled())) return;
+    if (ignored(e)) return;
     if (group.kind === 'merge') return onMerge(group);
+    if (group.kind === 'permission') return onAnswer(group, 'allow');
     trackLineAnswered(group.kind, group.agents.length);
     if (group.kind === 'review') return navigate('review', { agentId: group.agents[0]!.id });
     if (group.kind === 'question' || (group.kind === 'limit' && !group.canResume)) return navigate('focus', { agentId: group.agents[0]!.id });
     setBusy(true);
-    await (group.kind === 'permission' ? allow(group) : resume(group.agents));
+    await resume(group.agents);
     setBusy(false);
   };
+
+  const onAnswer = async (asked: PermissionGroup, choice: 'allow' | 'deny') => {
+    trackLineAnswered('permission', asked.agents.length, choice);
+    setBusy(true);
+    await answer(asked, choice);
+    setBusy(false);
+  };
+
+  // Several cards can have an Allow and a Deny: the name says of what. The whole of it is the description.
+  const nameOf = (label: string): string | undefined => about && `${label}: ${about}${project ? ` in ${project}` : ''}`;
 
   return (
     <li
@@ -194,9 +207,14 @@ function Card({ group, project, settled, onMerge }: CardProps) {
       </h3>
       <p className="m-0 min-h-8 text-[12px] leading-4 text-ink-3 break-words">{project ? `${next.replace(/\.$/, '')} ${group.kind === 'merge' ? 'of' : 'in'} ${project}.` : next}</p>
       <div className="mt-auto flex flex-wrap gap-1.5">
-        <Button variant={BUTTON[group.kind]} aria-describedby={titleId} aria-disabled={busy || undefined} className={cn(busy && 'opacity-50')} onClick={(e) => void onClick(e)}>
+        <Button variant={BUTTON[group.kind]} aria-label={nameOf(button)} aria-describedby={titleId} aria-disabled={busy || undefined} className={cn(busy && 'opacity-50')} onClick={(e) => void onClick(e)}>
           {merging ? 'Merging…' : button}
         </Button>
+        {group.kind === 'permission' && deny && (
+          <Button variant="warn-outline" aria-label={nameOf(deny)} aria-describedby={titleId} aria-disabled={busy || undefined} className={cn(busy && 'opacity-50')} onClick={(e) => void (ignored(e) || onAnswer(group, 'deny'))}>
+            {deny}
+          </Button>
+        )}
         {/* What is allowed is never cut off silently: its end can be the part that matters. */}
         {(cutOff || whole) && (
           <Button variant="ghost" aria-expanded={whole} aria-describedby={titleId} onClick={() => setWhole(!whole)}>
@@ -208,10 +226,12 @@ function Card({ group, project, settled, onMerge }: CardProps) {
   );
 }
 
-async function allow(group: Extract<AskGroup, { kind: 'permission' }>): Promise<void> {
-  const result = await allowAll(group.asked);
-  if (result.allowed.length) useWall.getState().flash(result.allowed);
-  const { message, level } = allowedToast(group.asked[0]!.request, result);
+type PermissionGroup = Extract<AskGroup, { kind: 'permission' }>;
+
+async function answer(group: PermissionGroup, choice: 'allow' | 'deny'): Promise<void> {
+  const result = await (choice === 'allow' ? allowAll : denyAll)(group.asked);
+  if (result.answered.length) useWall.getState().flash(result.answered);
+  const { message, level } = answeredToast(group.asked[0]!.request, choice, result);
   toast(message, level);
 }
 

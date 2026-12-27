@@ -49,6 +49,29 @@ control) and the form-level line (`errors.form`: "Attachments are not saved with
 run is one agent in a new worktree…", "Could not spawn: …") are `role="alert"`; the form-level line is scrolled
 into view and focus stays on the button that was pressed.
 
+## When the chosen CLI cannot run
+
+While the chosen CLI is known to be missing or signed out, a notice stands at the top of the dialog, before anything is
+pressed: `components/CliNotReady.tsx`, shared with the empty Agents screen ([screen-wall](screen-wall.md#empty-states)).
+What counts as a problem is in `lib/cliReady.ts`.
+
+- **"Claude Code is not installed"** (or Codex, Antigravity): the install steps of Settings (`CliInstallHelp`), **Set
+  path** and **Check again**. Set path docks the draft as Minimize does, then opens that CLI's Settings section. oIDE also
+  looks for the CLI again when the window gets the focus back, so an install in a terminal is found on return.
+- **"You are signed out of Claude Code"**: **Sign in** opens the sign-in dialog over Spawn, for the chosen account.
+- The sign-in that counts is the chosen account's. A custom lead model uses no Claude sign-in, so only a missing CLI
+  stops it.
+- Unknown is not a problem: before detection answered, or with a sign-in nobody confirmed, there is no notice.
+- Spawn agent stays enabled. It and Ctrl/Cmd+Enter move the focus to the notice instead of starting an agent that would
+  fail. Ctrl/Cmd+Enter does nothing while the sign-in dialog is open. Save as schedule… is not stopped: it runs later.
+- The notice reads the CLI stores, so it goes away by itself, and the draft is untouched. Focus that was on it moves to
+  the goal.
+- Claude Code does not say whether it is signed in; only an agent's `init` does. So opening its sign-in sets a known
+  "signed out" back to unknown in main (`CliService.signInStarted`, `accounts.signInStarted`). Without that the notice
+  would stop every Spawn for good. Closing the dialog without signing in therefore also hides the notice, until an agent
+  reports again.
+- Telemetry: `cli_notice_used`. In dev:web, `?clis=missing` and `?clis=signed-out` show it.
+
 ## Save as schedule
 
 **Save as schedule…** (a secondary button next to Spawn) checks the form as Spawn would (`buildSpec`),
@@ -137,7 +160,8 @@ Bypass refusals, required fields, custom model, preset matching, versions, summa
 `screens/Spawn/Spawn.test.tsx` (jsdom: context chips from params, 3 routed attempts → `agents.spawn` →
 Wall with highlighted tiles, Ctrl+Enter, empty goal, Bypass with the project folder, Allow Bypass off,
 Custom focus on slot change, first-error focus: goal, Mode on Save as schedule with Bypass, goal before
-mode, the attachments alert scrolled into view).
+mode, the attachments alert scrolled into view, the notice of a CLI that cannot run: focus, Check again, Set path, Sign in,
+another CLI or account). `main/handlers/sign-in.test.ts`: opening the sign-in clears an old "signed out".
 
 `SpawnAntigravity.test.tsx` (jsdom): no Agent CLI picker while only Claude Code is found; an Antigravity spawn
 sends `provider`, the picked agy slug as a single strategy, no account or custom model; the project folder is

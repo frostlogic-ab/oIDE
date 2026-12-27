@@ -15,7 +15,7 @@ import { useRouter } from '../../../stores/router';
 import { useScope } from '../../../stores/scope';
 import { useSettings } from '../../../stores/settings';
 import { useUi } from '../../../stores/ui';
-import { allowAll } from '../actions';
+import { allowAll, denyAll } from '../actions';
 import WallScreen from '../index';
 import { useWall } from '../wallState';
 import { useGit } from '../../SourceControl/gitStore';
@@ -72,8 +72,11 @@ const seen = (): AskedRequest[] => askGroups(Object.values(useAgents.getState().
 const sent = (command: string) => invoke.mock.calls.filter(([c]) => c === command).map(([, i]) => i);
 const answers = () => sent('agents.answerPermission');
 const once = (title: string) => ({ agentId: `id-${title}`, answer: { requestId: `r-${title}`, behavior: 'allow', always: false } });
+const denied = (title: string) => ({ agentId: `id-${title}`, answer: { requestId: `r-${title}`, behavior: 'deny', message: 'Denied by user' } });
 const strip = () => screen.getByRole('region', { name: 'What clears the most' });
-const button = (name: string) => within(strip()).getByRole('button', { name });
+/** By its visible label: the names of Allow and Deny also say what they answer. */
+const labelled = (label: string) => ({ name: (name: string) => name === label || name.startsWith(`${label}: `) });
+const button = (label: string) => within(strip()).getByRole('button', labelled(label));
 const cards = () => within(strip()).getAllByRole('listitem').map((li) => li.textContent);
 const light = (value: 'lit' | 'dimmed') => [...document.querySelectorAll(`[data-light=${value}]`)].map((r) => r.textContent);
 const toasts = () => useUi.getState().toasts;
@@ -106,7 +109,7 @@ afterEach(() => {
 describe('allowAll', () => {
   it('answers each agent once, with its own request id, as allow once', async () => {
     seed(asks('A'), asks('B'), asks('C'));
-    expect(await allowAll(seen())).toEqual({ allowed: ['id-A', 'id-B', 'id-C'], missed: [] });
+    expect(await allowAll(seen())).toEqual({ answered: ['id-A', 'id-B', 'id-C'], missed: [] });
     expect(answers()).toEqual([once('A'), once('B'), once('C')]);
   });
 
@@ -117,7 +120,7 @@ describe('allowAll', () => {
     seed(asks('Same'), agent('Answered'), { ...b, pendingPermission: { ...b.pendingPermission!, requestId: 'r-2' } }, asks('Changed', 'rm -rf /'));
     const result = await allowAll(drawn);
     expect(answers()).toEqual([once('Same')]);
-    expect(result.allowed).toEqual(['id-Same']);
+    expect(result.answered).toEqual(['id-Same']);
     expect(result.missed.map((m) => m.title)).toEqual(['Answered', 'Next request', 'Changed', 'an agent that is gone']);
     expect(result.missed.every((m) => !m.failed)).toBe(true);
   });
@@ -139,11 +142,38 @@ describe('allowAll', () => {
   });
 });
 
+describe('denyAll', () => {
+  it('denies each agent once, with its own request id', async () => {
+    seed(asks('A'), asks('B'), asks('C'));
+    expect(await denyAll(seen())).toEqual({ answered: ['id-A', 'id-B', 'id-C'], missed: [] });
+    expect(answers()).toEqual([denied('A'), denied('B'), denied('C')]);
+  });
+
+  it('skips a request that was answered, replaced or changed since, and who joined after the card was drawn', async () => {
+    seed(asks('Same'), asks('Answered'), asks('Next request'), asks('Changed'));
+    const drawn = seen();
+    const b = asks('Next request');
+    seed(asks('Same'), agent('Answered'), { ...b, pendingPermission: { ...b.pendingPermission!, requestId: 'r-2' } }, asks('Changed', 'pnpm test'), asks('Late'));
+    const result = await denyAll(drawn);
+    expect(answers()).toEqual([denied('Same')]);
+    expect(result.answered).toEqual(['id-Same']);
+    expect(result.missed.map((m) => m.title)).toEqual(['Answered', 'Next request', 'Changed']);
+  });
+
+  it('never denies what must be read in Focus', async () => {
+    const plan = asks('Plan');
+    plan.pendingPermission!.toolName = 'ExitPlanMode';
+    seed(plan);
+    await denyAll([{ agentId: plan.id, request: plan.pendingPermission! }]);
+    expect(answers()).toEqual([]);
+  });
+});
+
 describe('AnswerStrip: requests', () => {
   it('one click allows all of them, says so without an Undo, and leaves them highlighted', async () => {
     seed(asks('A'), asks('B'), asks('C'), agent('Busy'));
     render(<WallScreen />);
-    expect(cards()).toEqual(['3 want pnpm install3 agents carry on.Allow for all 3']);
+    expect(cards()).toEqual(['3 want pnpm install3 agents carry on.Allow for all 3Deny for all 3']);
     await click('Allow for all 3');
     expect(answers()).toEqual([once('A'), once('B'), once('C')]);
     expect(toasts()).toMatchObject([{ message: 'pnpm install allowed for 3 agents', level: 'success' }]);
@@ -151,7 +181,7 @@ describe('AnswerStrip: requests', () => {
     expect(Object.keys(useWall.getState().highlighted)).toEqual(['id-A', 'id-B', 'id-C']);
     // The highlight takes neither the selection nor the focus.
     expect(useWall.getState().focusedId).toBeNull();
-    expect(trackLineAnswered).toHaveBeenCalledExactlyOnceWith('permission', 3);
+    expect(trackLineAnswered).toHaveBeenCalledExactlyOnceWith('permission', 3, 'allow');
   });
 
   it('one that fails leaves the others answered, and the toast names it', async () => {
@@ -172,6 +202,43 @@ describe('AnswerStrip: requests', () => {
     expect(answers()).toHaveLength(2);
   });
 
+  it('Deny for all denies the agents on the card and nobody else, and says so', async () => {
+    seed(asks('A'), asks('B'), asks('C'), asks('Other', 'pnpm db:migrate'), agent('Busy'));
+    render(<WallScreen />);
+    await click('Deny for all 3');
+    expect(answers()).toEqual([denied('A'), denied('B'), denied('C')]);
+    expect(toasts()).toMatchObject([{ message: 'pnpm install denied for 3 agents', level: 'success' }]);
+    expect(Object.keys(useWall.getState().highlighted)).toEqual(['id-A', 'id-B', 'id-C']);
+    expect(trackLineAnswered).toHaveBeenCalledExactlyOnceWith('permission', 3, 'deny');
+  });
+
+  it('Allow and Deny are in the tab order, named and described by what they answer', () => {
+    seed(asks('A'));
+    render(<WallScreen />);
+    for (const label of ['Allow', 'Deny']) {
+      const b = within(strip()).getByRole('button', { name: `${label}: pnpm install`, description: '1 wants pnpm install' });
+      expect([b.tagName, b.tabIndex, (b as HTMLButtonElement).disabled]).toEqual(['BUTTON', 0, false]);
+    }
+  });
+
+  it('while one answer is under way the other button does nothing', async () => {
+    seed(asks('A'));
+    render(<WallScreen />);
+    act(() => void fireEvent.click(button('Deny')));
+    await click('Allow');
+    expect(answers()).toEqual([denied('A')]);
+  });
+
+  it('a double click does not deny the card that moves under the pointer', async () => {
+    seed(asks('A'), asks('B'), asks('C', 'pnpm db:migrate'));
+    render(<WallScreen />);
+    await click('Deny for both', { detail: 1 });
+    apply(agent('A'));
+    apply(agent('B'));
+    await click('Deny', { detail: 2 });
+    expect(answers()).toEqual([denied('A'), denied('B')]);
+  });
+
   it('a double click does not allow the card that moves under the pointer', async () => {
     seed(asks('A'), asks('B'), asks('C', 'pnpm db:migrate'));
     render(<WallScreen />);
@@ -189,7 +256,7 @@ describe('AnswerStrip: requests', () => {
   it('after a keyboard answer the focus stays in the strip, on no button', async () => {
     seed(asks('A'), asks('B', 'pnpm db:migrate'));
     render(<WallScreen />);
-    const first = within(strip()).getAllByRole('button', { name: 'Allow' })[0]!;
+    const first = within(strip()).getAllByRole('button', labelled('Allow'))[0]!;
     act(() => first.focus());
     await act(async () => void fireEvent.click(first));
     apply(agent('A'));
@@ -199,7 +266,13 @@ describe('AnswerStrip: requests', () => {
   it('the same request of two projects is two cards, each with its project', () => {
     seed(asks('A'), asks('B', undefined, { projectId: 'billing-api' }));
     render(<WallScreen />);
-    expect(cards()).toEqual(['1 wants pnpm install1 agent carries on in oide.Allow', '1 wants pnpm install1 agent carries on in billing-api.Allow']);
+    expect(cards()).toEqual(['1 wants pnpm install1 agent carries on in oide.AllowDeny', '1 wants pnpm install1 agent carries on in billing-api.AllowDeny']);
+    expect(within(strip()).getAllByRole('button').map((b) => b.getAttribute('aria-label'))).toEqual([
+      'Allow: pnpm install in oide',
+      'Deny: pnpm install in oide',
+      'Allow: pnpm install in billing-api',
+      'Deny: pnpm install in billing-api',
+    ]);
   });
 
   it('a long command is there in full, and Show all opens it when part of it is out of view', () => {
@@ -231,6 +304,14 @@ describe('AnswerStrip: questions and errors', () => {
     expect(useRouter.getState().route).toMatchObject({ screen: 'focus', params: { agentId: 'id-Coupon field' } });
     expect(answers()).toEqual([]);
     expect(trackLineAnswered).toHaveBeenCalledExactlyOnceWith('question', 2);
+  });
+
+  it.each(['ExitPlanMode', 'AskUserQuestion', 'mcp__oide__agents_start'])('a card for %s has only Answer: no Allow and no Deny', (toolName) => {
+    const a = asks('A');
+    a.pendingPermission!.toolName = toolName;
+    seed(a);
+    render(<WallScreen />);
+    expect(within(strip()).getAllByRole('button').map((b) => b.textContent)).toEqual(['Answer']);
   });
 
   it('Resume resumes each one, says so without an Undo, and says which could not', async () => {
@@ -425,4 +506,7 @@ it.each(['permission', 'limit', 'merge', 'review'])('the usage event takes the k
   const event = { card, agents: '2-5' };
   expect(validateTelemetryEvent('wall_line_answered', event, 'renderer')).toEqual({ name: 'wall_line_answered', props: event });
   expect(validateTelemetryEvent('wall_line_answered', { card: 'pnpm install', agents: '1' }, 'renderer')).toBeNull();
+  const refused = { card: 'permission', agents: '1', answer: 'deny' };
+  expect(validateTelemetryEvent('wall_line_answered', refused, 'renderer')).toEqual({ name: 'wall_line_answered', props: refused });
+  expect(validateTelemetryEvent('wall_line_answered', { ...refused, answer: 'pnpm install' }, 'renderer')).toBeNull();
 });

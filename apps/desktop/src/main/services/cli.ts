@@ -66,6 +66,18 @@ export class CliService {
   }
 
   /**
+   * The person opened Claude Code's own sign-in: an agent's earlier "not signed in" is no longer known to hold, and
+   * `claude` does not say itself whether it is signed in. `unknown` until an agent reports again (Spawn does not start
+   * an agent while it is `no`, so it could never clear by itself).
+   */
+  signInStarted(): void {
+    if (this.signedIn !== 'no') return;
+    this.signedIn = 'unknown';
+    this.info = { ...this.info, signedIn: 'unknown' };
+    this.o.emit('cli.changed', this.info);
+  }
+
+  /**
    * An agent started with the bare alias `family` reported the model the CLI ran. Every turn starts with an `init`,
    * so only another id or CLI version is stored and sent. All accounts share one CLI: the last report wins.
    */
