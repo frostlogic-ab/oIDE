@@ -11,6 +11,8 @@ interface LandingState {
   apply(status: LocalLandingStatus): void;
   refresh(): Promise<void>;
   setPaused(paused: boolean): Promise<void>;
+  /** Try again after a refused push: this project's queue only. */
+  retry(projectId: string): Promise<void>;
 }
 
 export const useLanding = create<LandingState>()((set, get) => ({
@@ -21,6 +23,7 @@ export const useLanding = create<LandingState>()((set, get) => ({
     if (out) get().apply(out);
   },
   setPaused: async (paused) => get().apply(await oide.invoke('landing.pause', { paused })),
+  retry: async (projectId) => get().apply(await oide.invoke('landing.retry', { projectId })),
 }));
 
 /** "Landing: being checked with main and 2 others", while the agent is in a landing batch (ADR 0038, Batches). */

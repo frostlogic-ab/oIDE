@@ -61,7 +61,7 @@ describe('Settings › Projects › How work lands', () => {
     view.rerender(<ProjectLanding project={p} settings={withMode(s, p.id, 'merge_main', { localMerge: { [p.id]: { on: false, push: true } } })} />);
     expect(screen.queryByRole('switch', { name: 'Ask the forge to merge verified pull requests' })).toBeNull();
     expect(screen.getByRole('switch', { name: 'And push main' }).getAttribute('aria-checked')).toBe('true');
-    await waitFor(() => expect(screen.getByText('The queue is holding: the remote refused the push: choose Pull request, or resume landing once it accepts pushes.')).toBeTruthy());
+    await waitFor(() => expect(screen.getByText('The queue is holding: the remote refused the push: choose Pull request, or try again once it accepts pushes.')).toBeTruthy());
   });
 
   it('Merge into main: how many Verified changes are checked together, 4 unless chosen, saved for this project only', async () => {
