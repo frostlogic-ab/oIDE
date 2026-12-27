@@ -25,7 +25,8 @@ import { canArchive, worksInProjectFolder } from '../Wall/logic';
 import { pushToPullRequest } from '../Wall/actions';
 import { MeasuredChecks } from './MeasuredChecks';
 import { CriteriaChecklist } from './CriteriaChecklist';
-import { VerificationSection } from './VerificationSection';
+import { VerificationSection, useChangedSinceVerified } from './VerificationSection';
+import { useProjectChecks } from './ProjectChecks';
 import { KeptBothNote } from './KeptBothNote';
 import { EvidenceBlock } from './EvidenceBlock';
 import { AUTO_MERGE_BY_OIDE, OPENED_BY_OIDE, openPrPage } from '../../components/PrLink';
@@ -165,6 +166,10 @@ export function SummaryPanel({ agent, worktree, comments, prAvailable, prReason,
   const who = agent.title.length > 28 ? `${agent.title.slice(0, 27)}…` : agent.title;
   // No worktree: the work is already in the checkout. Commit, Push and Archive, never Merge or Open PR.
   const inProjectFolder = worksInProjectFolder(agent);
+  // For the Merge dialog: Verified or not, and whether the project has checks at all.
+  const changedSinceVerified = useChangedSinceVerified(agent);
+  const { info: checksInfo } = useProjectChecks(inProjectFolder ? undefined : agent.projectId);
+  const projectChecks = !checksInfo ? undefined : !checksInfo.trusted ? 'untrusted' : (checksInfo.declared ?? checksInfo.checks.length > 0) ? 'declared' : 'none';
 
   const openMerge = () => {
     setMerge({ step: 'confirm', conflicts: [] });
@@ -321,7 +326,7 @@ export function SummaryPanel({ agent, worktree, comments, prAvailable, prReason,
 
       <KeptBothNote agent={agent} />
 
-      <VerificationSection agent={agent} />
+      <VerificationSection agent={agent} changed={changedSinceVerified} />
 
       <MeasuredChecks agent={agent} />
 
@@ -416,6 +421,7 @@ export function SummaryPanel({ agent, worktree, comments, prAvailable, prReason,
         resolving={Boolean(agent.mergeConflict)}
         sensitiveFiles={sensitiveFiles}
         needsPerson={needsPerson(agent) ? agent.needsPerson : undefined}
+        gate={{ verification: agent.verification, checksRun: agent.checksRun, projectChecks, changedSinceVerified }}
         onClose={() => setMerge(null)}
         onMerge={() => void doMerge()}
         onAsk={(from) => void askToResolve(from)}

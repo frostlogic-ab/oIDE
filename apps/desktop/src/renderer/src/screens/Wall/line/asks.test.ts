@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import type { AgentSummary, PermissionRequest } from '@oide/protocol';
+import { formatResetTime } from '../../../lib/format';
 import { lineAgents } from '../../../lib/mock/wall';
-import { allowedToast, askGroups, askText, countWaiting, MAX_CARDS, requestKey } from './asks';
+import { allowedToast, askGroups, askText, canResume, countWaiting, MAX_CARDS, requestKey } from './asks';
 
 const base = lineAgents()[0]!;
 let made = 0;
@@ -100,6 +101,47 @@ describe('askGroups: the cards', () => {
     expect(askGroups([agent({}), agent({ status: 'queued' })])).toEqual([]);
     expect(countWaiting([agent({}), agent({ status: 'queued' })])).toBe(0);
     expect(countWaiting([agent({ status: 'ready-for-review' }), agent({ status: 'error', resumeBlocked: 'gone' }), agent({})])).toBe(2);
+  });
+});
+
+describe('askGroups: plan limits', () => {
+  const NOW = 1_800_000_000_000;
+  const MIN = 60_000;
+  const limited = (title: string, resetAt?: number, patch: Partial<AgentSummary> = {}) => agent({ title, status: 'rate-limited', rateLimitResetAt: resetAt, ...patch });
+  const cards = (agents: AgentSummary[], now = NOW) =>
+    askGroups(agents, undefined, now).map((g) => {
+      const { title, next, button } = askText(g);
+      return [title, next, button];
+    });
+
+  it('offers Resume only once the reset time has passed', () => {
+    const agents = [limited('A', NOW), limited('B', NOW)];
+    expect(cards(agents, NOW - 1)).toEqual([['2 wait for the plan limit', `Resets ${formatResetTime(NOW)}. A and B.`, 'Open']]);
+    expect(cards(agents, NOW)).toEqual([['2 waited for the plan limit', 'It has reset. A and B carry on.', 'Resume']]);
+    expect(cards(agents.slice(0, 1))).toEqual([['1 waited for the plan limit', 'It has reset. A carries on.', 'Resume']]);
+  });
+
+  it('never offers Resume without a known reset time, and says so', () => {
+    expect(cards([limited('A')])).toEqual([['1 waits for the plan limit', 'When it resets is not known. A.', 'Open']]);
+  });
+
+  it('one card for all that can go on, one per reset time, and none for an agent that cannot be resumed', () => {
+    const agents = [limited('Unknown'), limited('Late', NOW + 90 * MIN), limited('Soon', NOW + 5 * MIN), limited('Soon too', NOW + 5 * MIN + 1), limited('Over', NOW - MIN), limited('Long over', NOW - 90 * MIN), limited('Gone', NOW - MIN, { resumeBlocked: 'Its worktree was deleted.' })];
+    const groups = askGroups(agents, undefined, NOW).map((g) => [g.kind === 'limit' && g.canResume, g.agents.map((a) => a.title)]);
+    expect(groups).toEqual([[true, ['Over', 'Long over']], [false, ['Soon', 'Soon too']], [false, ['Late']], [false, ['Unknown']]]);
+  });
+
+  it('a card that can only wait never takes the place of one that clears something', () => {
+    const waits = [limited('A', NOW + MIN), limited('B', NOW + MIN), limited('C', NOW + MIN)];
+    const single = Array.from({ length: MAX_CARDS }, (_, i) => asks({ command: `cmd ${i}` }));
+    expect(askGroups([...waits, ...single.slice(1)], undefined, NOW).map((g) => g.kind)).toEqual(['permission', 'permission', 'permission', 'permission', 'limit']);
+    expect(askGroups([...waits, ...single], undefined, NOW).every((g) => g.kind === 'permission')).toBe(true);
+  });
+
+  it('canResume: errors, and plan limits known to have reset', () => {
+    expect(canResume(agent({ status: 'error' }), NOW)).toBe(true);
+    expect(canResume(limited('A', NOW), NOW)).toBe(true);
+    for (const a of [limited('A', NOW + 1), limited('A'), limited('A', NOW, { resumeBlocked: 'gone' }), agent({ rateLimitResetAt: NOW - 1 }), agent({ status: 'paused' })]) expect(canResume(a, NOW)).toBe(false);
   });
 });
 

@@ -7,6 +7,7 @@ const ICONS: Partial<Record<LineMark, { icon: IconName; size: number; className:
   permission: { icon: 'terminal', size: 11, className: 'border-warn bg-warn text-on-accent' },
   question: { icon: 'comment', size: 11, className: 'border-warn bg-warn text-on-accent' },
   stopped: { icon: 'close', size: 11, className: 'border-bad bg-bad text-on-accent' },
+  limit: { icon: 'pause', size: 10, className: 'border-warn text-warn' },
   failing: { icon: 'refresh', size: 10, className: 'border-bad text-bad' },
   ready: { icon: 'check', size: 12, className: 'border-review bg-review text-on-accent' },
 };

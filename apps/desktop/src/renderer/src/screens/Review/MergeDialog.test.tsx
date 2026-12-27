@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import type { MergePrediction } from '@oide/protocol';
+import type { AgentVerification, ChecksRun, MergePrediction } from '@oide/protocol';
 import { useAgents } from '../../stores/agents';
 import { fileList, freshnessText, useMergePredictions } from '../../stores/mergePrediction';
 import { setupMockApp } from '../SourceControl/testing';
@@ -33,8 +33,17 @@ const prediction = (p: Partial<MergePrediction>): MergePrediction => ({
   ...p,
 });
 
-async function openDialog(agentId: string) {
+const verification = (v: Partial<AgentVerification>): AgentVerification => ({ state: 'verified', round: 0, maxRounds: 3, checks: 'passed', reviewer: 'off', startedAt: 1, ...v });
+
+/** The gate's word on an agent of the mock (its project declares checks). */
+function setVerification(agentId: string, v: AgentVerification | undefined) {
+  const { [agentId]: a } = useAgents.getState().byId;
+  useAgents.getState().applySummary({ ...a!, verification: v });
+}
+
+async function openDialog(agentId: string, v: AgentVerification | undefined = verification({})) {
   const { invoke, real } = await setupMockApp({ screen: 'review', params: { agentId } });
+  setVerification(agentId, v);
   render(<ReviewScreen />);
   fireEvent.click(await screen.findByRole('button', { name: /Merge worktree into .* locally/ }));
   return { invoke, real, dialog: await screen.findByRole('dialog') };
@@ -64,9 +73,10 @@ describe('merge dialog', () => {
     expect(useRouter.getState().route).toMatchObject({ screen: 'review', params: { agentId: 'a-webhook' } });
   });
 
-  it('predicted clean: says so with the target commit; Merge is the action', async () => {
+  it('predicted clean: says so in plain words, with the git command and target commit as a detail; Merge is the action', async () => {
     const { dialog } = await openDialog('a-webhook');
-    await waitFor(() => expect(dialog.textContent).toMatch(/merges cleanly into main @ c0ffee1/));
+    await waitFor(() => expect(dialog.textContent).toContain('Puts this work into main on this computer. It merges cleanly.'));
+    expect(dialog.textContent).toMatch(/Runs git merge --no-ff \S+ in the main checkout, on main @ c0ffee1\./);
     expect(within(dialog).getByRole('button', { name: 'Merge' })).toBeTruthy();
     expect(within(dialog).queryByRole('button', { name: /to resolve/ })).toBeNull();
     // The panel shows how the branch stands.
@@ -111,6 +121,7 @@ describe('merge dialog', () => {
 
   it('when git cannot predict, it says why and Merge stays the action; uncommitted main files are listed', async () => {
     const { invoke, real } = await setupMockApp({ screen: 'review', params: { agentId: 'a-webhook' } });
+    setVerification('a-webhook', verification({}));
     invoke.mockImplementation(((command: string, input: unknown) =>
       command === 'git.predictMerge'
         ? Promise.resolve(prediction({ status: 'unknown', reason: 'oIDE could not predict conflicts: unknown option (git 2.38 or newer is needed).', mainDirty: ['README.md'] }))
@@ -119,7 +130,7 @@ describe('merge dialog', () => {
     fireEvent.click(await screen.findByRole('button', { name: /Merge worktree into .* locally/ }));
     const dialog = await screen.findByRole('dialog');
     await waitFor(() => expect(dialog.textContent).toMatch(/git 2\.38 or newer is needed/));
-    expect(dialog.textContent).toMatch(/It stops on conflicts and leaves main as it was/);
+    expect(dialog.textContent).toMatch(/If it conflicts, the merge stops and main stays as it was/);
     expect(within(dialog).getByRole('note', { name: 'Uncommitted changes in the main checkout' }).textContent).toMatch(/1 file \(README\.md\).*set aside \(stashed\) for the merge and put back/);
     expect(within(dialog).getByRole('button', { name: 'Merge' })).toBeTruthy();
   });
@@ -157,7 +168,7 @@ describe('merge freshness text', () => {
 });
 
 describe('merge confirmation: paths that always need a person (ADR 0035)', () => {
-  const base = { agentTitle: 'Rerun failing tests', branch: 'oide/rerun', target: 'main', predicting: false, resolving: false, sensitiveFiles: [], onClose() {}, onMerge() {}, onAsk() {}, onHandOff() {} };
+  const base = { agentTitle: 'Rerun failing tests', branch: 'oide/rerun', target: 'main', predicting: false, resolving: false, sensitiveFiles: [], gate: {}, onClose() {}, onMerge() {}, onAsk() {}, onHandOff() {} };
   it('names the guarded paths whatever the gate said', () => {
     const needsPerson = { count: 2, sample: [{ path: '.oide/checks.json', pattern: '.oide/**', source: 'built-in' as const }], submittedAt: 1 };
     render(<MergeDialog {...base} state={{ step: 'confirm', conflicts: [] }} needsPerson={needsPerson} />);
@@ -168,5 +179,111 @@ describe('merge confirmation: paths that always need a person (ADR 0035)', () =>
   it('says nothing when the work touches none', () => {
     render(<MergeDialog {...base} state={{ step: 'confirm', conflicts: [] }} />);
     expect(screen.queryByTestId('merge-needs-person')).toBeNull();
+  });
+});
+
+describe('merge confirmation: work that is not Verified', () => {
+  const base = { agentTitle: 'Rerun failing tests', branch: 'oide/rerun', target: 'main', predicting: false, resolving: false, sensitiveFiles: [], prediction: prediction({}), onClose() {}, onMerge() {}, onAsk() {}, onHandOff() {} };
+  const confirm = { step: 'confirm' as const, conflicts: [] };
+  const run = (state: ChecksRun['state'], ...statuses: Array<ChecksRun['checks'][number]['status']>) => ({ state, checks: statuses.map((status, i) => ({ id: `c${i}`, name: `Check ${i}`, status })) });
+  const warning = () => screen.queryByRole('note', { name: 'Not verified' });
+  const mergeButton = () => screen.getByRole('button', { name: /^Merge/ }).textContent;
+
+  it.each<[string, Partial<AgentVerification>, string]>([
+    ['checks failed', { state: 'failed', checks: 'failed' }, 'Its checks failed'],
+    ['the line has a problem', { state: 'failed', checks: 'failed', line: { id: 'l', agents: 2, files: [] } }, 'Its checks failed'],
+    ['only the review failed', { state: 'failed', checks: 'passed', reviewer: 'fail' }, 'Gate failed'],
+    ['checking', { state: 'checking', checks: 'running' }, 'Its checks are still running'],
+    ['checks retry later', { state: 'checking', checks: 'pending', retry: { attempt: 1, at: 1 } }, 'Checks retry later'],
+    ['checks missing', { state: 'checks-missing', checks: 'skipped', missing: 'not-run' }, 'Its checks did not run'],
+    ['in review', { state: 'reviewing', reviewer: 'running' }, 'In review'],
+    ['fixing', { state: 'fixing', checks: 'failed', fixing: 'checks' }, 'Fixing checks'],
+    ['needs a person', { state: 'needs-person' }, 'Checked, needs a person'],
+    ['main fails too', { state: 'base-failing', checks: 'base-failing' }, 'Main fails this check too'],
+  ])('%s: warns with the state, and the button reads Merge anyway', (_, v, text) => {
+    render(<MergeDialog {...base} state={confirm} gate={{ verification: verification(v), projectChecks: 'declared' }} />);
+    expect(warning()?.textContent).toBe(`${text}. You can still merge it, but it may break main.`);
+    expect(mergeButton()).toBe('Merge anyway');
+  });
+
+  it.each([
+    ['nothing ran', undefined, 'Its checks did not run'],
+    ['a cancelled run', run('cancelled', 'passed', 'cancelled'), 'Its checks did not run'],
+    ['a run under way', run('running', 'passed', 'running'), 'Its checks are still running'],
+    ['a failed run', run('done', 'passed', 'timed-out'), 'Its checks failed'],
+    ['a passed run', run('done', 'passed', 'flaky'), 'Its checks passed, but it is not Verified'],
+  ])('the gate never looked at it, %s: warns from the run of its checks', (_, checksRun, text) => {
+    render(<MergeDialog {...base} state={confirm} gate={{ checksRun, projectChecks: 'declared' }} />);
+    expect(warning()?.textContent).toContain(`${text}.`);
+    expect(mergeButton()).toBe('Merge anyway');
+  });
+
+  it('Verified: no warning, and the button reads Merge', () => {
+    render(<MergeDialog {...base} state={confirm} gate={{ verification: verification({}), projectChecks: 'declared' }} />);
+    expect(warning()).toBeNull();
+    expect(screen.queryByRole('note', { name: 'Checks' })).toBeNull();
+    expect(mergeButton()).toBe('Merge');
+  });
+
+  it('changed since it was Verified: warns, it no longer is', () => {
+    render(<MergeDialog {...base} state={confirm} gate={{ verification: verification({}), projectChecks: 'declared', changedSinceVerified: true }} />);
+    expect(warning()?.textContent).toContain('It changed after it was verified.');
+    expect(mergeButton()).toBe('Merge anyway');
+  });
+
+  it.each([
+    ['none', 'This project has no checks.'],
+    ['untrusted', 'oIDE runs no checks here: this project is not trusted.'],
+  ] as const)('project checks %s: a neutral note, not a warning, and the button reads Merge', (projectChecks, text) => {
+    render(<MergeDialog {...base} state={confirm} gate={{ projectChecks }} />);
+    expect(screen.getByRole('note', { name: 'Checks' }).textContent).toBe(text);
+    expect(warning()).toBeNull();
+    expect(mergeButton()).toBe('Merge');
+  });
+
+  it('claims nothing while neither is known', () => {
+    render(<MergeDialog {...base} state={confirm} gate={{}} />);
+    expect(screen.queryByRole('note')).toBeNull();
+    expect(mergeButton()).toBe('Merge');
+  });
+
+  it('leaves the conflict flow as it is: predicted conflicts and a stopped merge show no such warning', () => {
+    const gate = { verification: verification({ state: 'failed', checks: 'failed' }), projectChecks: 'declared' as const };
+    const { rerender } = render(<MergeDialog {...base} state={confirm} prediction={prediction({ status: 'conflicts', files: ['a.ts'] })} gate={gate} />);
+    expect(warning()).toBeNull();
+    expect(screen.getAllByRole('button').map((b) => b.textContent).slice(-3)).toEqual(['Cancel', 'Merge anyway', 'Ask agent to resolve']);
+    rerender(<MergeDialog {...base} state={{ step: 'conflicts', conflicts: ['a.ts'], from: 'merge' }} gate={gate} />);
+    expect(warning()).toBeNull();
+    expect(screen.getByRole('dialog').textContent).not.toMatch(/git merge --no-ff/);
+  });
+
+  it('Review hands it the gate, the project and the merge still goes through', async () => {
+    const { dialog, invoke } = await openDialog('a-webhook', verification({ state: 'failed', checks: 'failed' }));
+    await waitFor(() => expect(dialog.textContent).toMatch(/merges cleanly/));
+    expect(within(dialog).getByRole('note', { name: 'Not verified' }).textContent).toContain('Its checks failed.');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Merge anyway' }));
+    await waitFor(() => expect(invoke).toHaveBeenCalledWith('git.mergeLocal', { agentId: 'a-webhook' }));
+  });
+
+  it('Review reads whether the project has checks, and whether the work changed since Verified', async () => {
+    const { invoke, real } = await setupMockApp({ screen: 'review', params: { agentId: 'a-webhook' } });
+    setVerification('a-webhook', verification({}));
+    let declared = true;
+    invoke.mockImplementation((async (command: string, input: unknown) => {
+      if (command === 'verification.changed') return { changed: true };
+      const out = await real(command as never, input as never);
+      return command === 'checks.forProject' && !declared ? { ...(out as object), checks: [], declared: false } : out;
+    }) as never);
+    const open = async () => {
+      render(<ReviewScreen />);
+      fireEvent.click(await screen.findByRole('button', { name: /Merge worktree into .* locally/ }));
+      return screen.findByRole('dialog');
+    };
+    const changed = await open();
+    await waitFor(() => expect(within(changed).getByRole('note', { name: 'Not verified' }).textContent).toContain('It changed after it was verified.'));
+    cleanup();
+    declared = false;
+    const none = await open();
+    await waitFor(() => expect(within(none).getByRole('note', { name: 'Checks' }).textContent).toBe('This project has no checks.'));
   });
 });
