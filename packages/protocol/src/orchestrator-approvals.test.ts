@@ -86,6 +86,7 @@ describe('CONFIRM_COMMANDS', () => {
     expect(confirmationFor('projects.trust', { projectId: 'p', trusted: false })).toBeUndefined();
     expect(confirmationFor('settings.saveProjectConfig', { projectId: 'p', humanPaths: [] })).toBe("Change a project's paths that always need a person");
     expect(confirmationFor('settings.saveProjectPermissions', { projectId: 'p', allow: [], ask: [], deny: [] })).toBeTruthy();
+    for (const setup of ['npm ci', null]) expect(confirmationFor('settings.saveProjectSetup', { projectId: 'p', setup })).toBe("Change a project's worktree setup command");
     expect(confirmationFor('settings.saveProjectDesignRules', { projectId: 'p', rules: null })).toBeTruthy();
     expect(confirmationFor('settings.saveTechnique', { technique: {}, projectId: 'p' })).toBe("Change a project's technique");
     expect(confirmationFor('settings.saveTechnique', { technique: {} })).toBeUndefined();

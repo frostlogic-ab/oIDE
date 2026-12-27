@@ -40,7 +40,7 @@ const NEEDS_TRUST: ReadonlySet<ProjectPart> = new Set<ProjectPart>(['approved', 
 const NOTE = 'm-0 text-[12.5px] text-ink-3 leading-normal';
 const LINK = 'p-0 bg-transparent border-0 font-[inherit] text-[12.5px] text-link hover:text-link-hover hover:underline cursor-pointer';
 
-const openProjectSettings = (projectId: string, anchor: 'project' | 'checks') => navigate('settings', { section: 'projects', anchor, projectId });
+const openProjectSettings = (projectId: string, anchor: 'project' | 'checks' | 'setup') => navigate('settings', { section: 'projects', anchor, projectId });
 
 /** The part of a stage for the project in scope, or the ask to pick one. */
 export function ProjectSettings({ part, projectId }: { part: ProjectPart; projectId: string | undefined }) {
@@ -277,6 +277,9 @@ function SetupPart({ project, settings, on }: PartProps) {
       ) : (
         <p className={NOTE}>The setup shows here once the project declares checks (.oide/checks.json).</p>
       )}
+      <Button size={28} variant="secondary" className="self-start" onClick={() => openProjectSettings(project.id, 'setup')}>
+        {info?.setup?.kind === 'declared' ? 'Change setup command…' : 'Set a setup command…'}
+      </Button>
     </>
   );
 }

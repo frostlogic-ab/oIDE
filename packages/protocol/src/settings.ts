@@ -849,6 +849,14 @@ export const ProjectCheck = z.object({
 });
 export type ProjectCheck =z.infer<typeof ProjectCheck>;
 
+/** The setup command as Settings › Projects saves it (`.oide/config.json` › `setup`): one line, as long as a check's at most. */
+export const ProjectSetupCommand = z
+  .string()
+  .trim()
+  .min(1)
+  .max(PROJECT_CHECK_LIMITS.maxCommand)
+  .refine((c) => !/[\r\n\0]/.test(c), 'one line');
+
 /**
  * How a fresh worktree of a trusted project gets its dependencies (wiki git-worktrees.md › Setup), as
  * `checks.forProject` reports it for the Autopilot readiness panel: the project's `.oide/setup`; else the

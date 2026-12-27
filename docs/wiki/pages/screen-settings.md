@@ -56,7 +56,7 @@ shows as an amber banner at the top of every section, and per project under Proj
 
 **Opening on a block.** The route `settings { section, anchor?, projectId? }` scrolls to and focuses one
 block once it is drawn, then drops the anchor (Autopilot readiness' actions, [autopilot › Setup](autopilot.md#setup-readiness)):
-`project-<id>`, `checks-<id>`, `landing-<id>` (How work lands), `keep-both-<id>`, `leftovers-<id>` (Projects, each opens its project's panel), `verify`, `autopilot` (Agents),
+`project-<id>`, `checks-<id>`, `setup-<id>` (Setup command), `landing-<id>` (How work lands), `keep-both-<id>`, `leftovers-<id>` (Projects, each opens its project's panel), `verify`, `autopilot` (Agents),
 `human-paths` (Permissions, with `projectId` picking the project in "Rules for"). `settingsAnchorId` in
 `stores/router.ts` makes the DOM ids.
 
@@ -74,9 +74,9 @@ setting looks like it belongs to the neighbouring project.
   auto-merge", "Merge into main", or "Manual · auto-merge on" for a forge switch still on from before; `landingLabel`)
   and amber warnings ("Can't read a settings file", "Can't read checks", "Checks to accept", "checks.json has
   errors", "Can't read branch rules", "Landing on hold"). Clicking a chip opens the panel and scrolls to and
-  focuses its block. With unsaved check edits the header shows **Unsaved changes** and the panel will not
+  focuses its block. With unsaved edits of the checks or the setup command the header shows **Unsaved changes** and the panel will not
   close (a toast says to save or discard first); Collapse all leaves it open too.
-- **Body**, collapsed by default: groups **Checks** (the editor, then Check submitted work together), **Autopilot** (trusted projects only: **Model Autopilot's agents start
+- **Body**, collapsed by default: groups **Checks** (the editor, then Check submitted work together), **Setup command** ([below](#setup-command)), **Autopilot** (trusted projects only: **Model Autopilot's agents start
   with**, `agents.autopilot.models[projectId]`, `ProjectAutopilotModels.tsx`, also on the Autopilot screen's Build stage. Claude
   Code: Project's default with the preset's name, each preset, or One model with model and effort; Codex and Antigravity: From
   Settings or a listed model, shown when the CLI is found or a model is saved. A deleted preset or model, or one the CLI no
@@ -105,8 +105,17 @@ setting looks like it belongs to the neighbouring project.
   (`EXAMPLE_CHECK`: Tests, `npm test`). A project that has checks, or a `checks.json` with errors, gets the same list from
   **Suggest from scripts** instead. An untrusted project suggests nothing and says to trust it first. Add and Add all send
   `checks_suggestion_added` ([telemetry](telemetry.md)).
+- <a id="setup-command"></a>**Setup command** (`ProjectSetupCommandField.tsx`): what oIDE runs once in each new worktree, for example
+  `npm install`, saved as `setup` in the project's `.oide/config.json`; every other key of the file stays as it is. It reads
+  `checks.forProject` › `setup`. Without a command it names the lockfile install oIDE runs instead, with **Use this command**,
+  which only fills the field; with no lockfile, or the lockfile install turned off, it says that new worktrees start without
+  dependencies. Save (or Enter) calls `settings.saveProjectSetup`: main shows the whole command in a native dialog first, and
+  cancelling writes nothing and keeps the text ([security](security.md#setup-command)). **Clear** removes the key without a
+  question. A command with several lines, written by hand, is shown but changed in the file. An untrusted project shows why
+  instead of a field. The readiness panel's Checks station and the Autopilot screen's Setup stage open it (`setup` anchor).
+  Telemetry `project_setup_saved` ([telemetry](telemetry.md)).
 - **Opens expanded** when it is the only project, or when Settings is opened on one of its blocks
-  (`project`, `checks`, `auto-merge`, `local-merge`, `keep-both`, `leftovers` anchors: the readiness checklist, Review's
+  (`project`, `checks`, `setup`, `auto-merge`, `local-merge`, `keep-both`, `leftovers` anchors: the readiness checklist, Review's
   "Declare checks"); Settings waits for the panel to open before it scrolls (it skips blocks inside `[hidden]`).
 - **Remembered**: which panels a person opened or closed is local UI state in localStorage
   (`oide.settings.projectPanels`, `{ [projectId]: boolean }`), not a setting; it survives reopening Settings

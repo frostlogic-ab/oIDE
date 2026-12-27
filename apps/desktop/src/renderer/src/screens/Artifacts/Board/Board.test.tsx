@@ -1818,7 +1818,8 @@ describe('Autopilot readiness (autopilot.md › Setup)', () => {
     await screen.findByTestId('readiness-panel');
     await waitFor(() => expect(station('checks').getAttribute('data-state')).toBe('missing'));
     expect(station('checks').textContent).toContain('No setup: checks run in worktrees without dependencies, so they may fail on main for no reason.');
-    expect(within(station('checks')).getByRole('button', { name: 'Open project checks…' })).toBeTruthy();
+    fireEvent.click(within(station('checks')).getByRole('button', { name: 'Set a setup command…' }));
+    expect(useRouter.getState().route).toEqual({ screen: 'settings', params: { section: 'projects', anchor: 'setup', projectId: 'oide' } });
 
     // With the lockfile install the station is ready, and the command reads in the code font.
     checksInfo = { ...checksInfo, setup: { kind: 'lockfile', lockfile: 'pnpm-lock.yaml', command: 'pnpm install --frozen-lockfile' } };

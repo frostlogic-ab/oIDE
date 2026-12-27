@@ -26,7 +26,7 @@ import { AgentEvent } from './events.js';
 import { CustomServer, ExtensionProjectState, ExtensionSettingField, ExtensionSettingValue, ExtensionStatus, ExtensionUpdate, InstalledExtension, MarketplaceEntry } from './extensions.js';
 import { CloneProgress, CloneUrl, FolderName, GithubRepo } from './newProject.js';
 import { AgentLeftovers, BranchList, BranchSource, CommitInfo, FileChanges, FileDiff, FileNode, MergePrediction, OpenFileRequest, OverlapWarning, Project, ReviewComment, SyncState, WorktreeInfo } from './project.js';
-import { CliInfo, CustomModel, FocusPreset, NotificationsPauseInput, NotificationsPauseState, ProjectCheck, ProjectSetupInfo, Settings, SetupTypical, Technique } from './settings.js';
+import { CliInfo, CustomModel, FocusPreset, NotificationsPauseInput, NotificationsPauseState, ProjectCheck, ProjectSetupCommand, ProjectSetupInfo, Settings, SetupTypical, Technique } from './settings.js';
 import { HUMAN_PATHS_LIMITS, HumanPathPattern } from './human-paths.js';
 import { AccountId, AccountKey, AccountLabel, AccountUsage, ClaudeAccount } from './accounts.js';
 import { UpdateInstallTrigger, UpdateStatus, WhatsNew, WhatsNewClose } from './updates.js';
@@ -885,6 +885,11 @@ export const Commands = {
   ),
   /** Save fields of `<project>/.oide/config.json` (trusted projects only). Only `humanPaths` for now. */
   'settings.saveProjectConfig': cmd(z.object({ projectId: Id, humanPaths: z.array(HumanPathPattern).max(HUMAN_PATHS_LIMITS.patterns) }), Ok),
+  /**
+   * Settings › Projects › Setup command: save (or with `null` clear) `setup` in `<project>/.oide/config.json`. Trusted
+   * projects only; a new command is confirmed in a native dialog in main. `checks.forProject` › `setup` reads it.
+   */
+  'settings.saveProjectSetup': cmd(z.object({ projectId: Id, setup: ProjectSetupCommand.nullable() }), Ok),
   /** Settings › Projects › Design rules: the project's default for its designs (`.oide/config.json` › `designRules`). */
   'settings.projectDesignRules': cmd(z.object({ projectId: Id }), z.object({ rules: DesignRulesSource.optional(), label: z.string().optional(), problem: z.string().optional(), trusted: z.boolean() })),
   /** Save (or with `null` clear) the project's default design rules. Trusted projects only; a project file must sit inside it. */
