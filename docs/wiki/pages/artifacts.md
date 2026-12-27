@@ -332,9 +332,12 @@ retrieval first), `import` (pasted content or one picked file), `uses`, `readVer
   handler's or the store's reason ([telemetry](telemetry.md)).
 - `cancelRetrieval { id }` (`conflict` when none runs), `files { id, version? }`, `readFile { id, path,
   version? }`, `writeFiles { id, files, deletes, entry?, note?, baseVersion? }`.
-- `importFiles { filePaths | folderPath, entry?, url?, title?, kind?, projectId?, location }`: every path
+- `importFiles { filePaths | folderPath, uploads?, entry?, url?, title?, kind?, projectId?, location }`: every path
   must have been picked (`dialog.pickArtifactFiles`, `dialog.pickFile`) or dropped in this session
-  (`forbidden_path`).
+  (`forbidden_path`). `uploads: { name, dataBase64 }[]` (web mode: files of the device the browser runs on) go alone or
+  beside `filePaths`, never with a folder. A name is a plain, safe file name, used once; a file is at most 10 MB, all of them
+  32 MB, so one call stays under the web server's 48 MB. Main writes them to a private temporary folder, imports them
+  through the same checks as picked files, and always removes the folder (`withUploads`, `handlers/artifacts.ts`).
 - `dialog.pickArtifactFiles { folder }` (`handlers/dialog.ts`): the native multi-select open dialog (any
   type) or a folder picker; each picked path is registered in `Services.picked`. The preload drop channel
   also registers every dropped local file or folder (not only attachable ones), never a network share.

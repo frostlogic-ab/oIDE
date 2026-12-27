@@ -49,6 +49,9 @@ vi.mock('@excalidraw/excalidraw', async () => {
   };
 });
 
+const web = vi.hoisted(() => ({ on: false }));
+vi.mock('../../lib/web/bridge', async (importOriginal) => ({ ...(await importOriginal<typeof import('../../lib/web/bridge')>()), isWebMode: () => web.on }));
+
 const now = Date.now();
 const projects = ['oide', 'billing-api'].map((id) => Project.parse({ id, name: id, path: `/code/${id}`, trusted: true, createdAt: now }));
 
@@ -344,6 +347,64 @@ async function drawSketch() {
   await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Sketch' })).toBeNull());
   await screen.findByRole('button', { name: 'Remove sketch.png' });
 }
+
+describe('NewArtifactDialog › files from this device (web mode)', () => {
+  beforeEach(() => void (web.on = true));
+  afterEach(() => void (web.on = false));
+  const open = () => {
+    const onCreated = vi.fn();
+    render(<NewArtifactDialog open onClose={() => {}} projects={projects} onCreated={onCreated} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Files' }));
+    return { onCreated, input: screen.getByLabelText('Files from this device') as HTMLInputElement };
+  };
+  const choose = (input: HTMLInputElement, files: File[]) => fireEvent.change(input, { target: { files } });
+  const submit = () => screen.getByRole('button', { name: 'Import' }) as HTMLButtonElement;
+  const sized = (name: string, size: number) => Object.defineProperty(new File(['x'], name), 'size', { value: size });
+
+  it('sends them by name and content, beside the server picker', async () => {
+    const meta = ArtifactMeta.parse({ id: 'new', slug: 'new', title: 'Ideas', kind: 'doc', location: 'app-data', version: 1, entry: 'doc.md', createdAt: now, updatedAt: now });
+    invoke.mockImplementation(async (command: string) => (command === 'dialog.pickArtifactFiles' ? ['/srv/site.css'] : meta));
+    const { onCreated, input } = open();
+    expect(submit().disabled).toBe(true);
+    choose(input, [new File(['# Ideas'], 'ideas.md'), new File(['png'], 'shot.png')]);
+    await screen.findByText('ideas.md');
+    fireEvent.click(screen.getByRole('button', { name: 'Files on the server…' }));
+    await screen.findByText('site.css');
+    fireEvent.click(screen.getByRole('button', { name: 'Remove shot.png' }));
+    fireEvent.click(submit());
+    await waitFor(() => expect(onCreated).toHaveBeenCalledWith(meta));
+    expect(invoke).toHaveBeenCalledWith('artifacts.importFiles', { filePaths: ['/srv/site.css'], uploads: [{ name: 'ideas.md', dataBase64: btoa('# Ideas') }], location: 'app-data' });
+  });
+
+  it('says why a file is not taken, and shows why main refuses one', async () => {
+    const { input } = open();
+    choose(input, [sized('huge.md', 10 * 1024 * 1024 + 1), new File(['x'], 'artifact.json'), new File(['a'], 'notes.bin'), new File(['b'], 'Notes.bin')]);
+    await screen.findByText('notes.bin');
+    expect(screen.getAllByRole('alert').map((a) => a.textContent)).toEqual([
+      'huge.md: files can be at most 10 MB (this one is 10.0 MB).',
+      'artifact.json: not a name a file can have in an artifact. Rename it first.',
+      'Notes.bin: a file with this name is already chosen.',
+    ]);
+    invoke.mockRejectedValue(new Error('[invalid_input] None of the files can open as an artifact.'));
+    fireEvent.click(submit());
+    await waitFor(() => expect(screen.getAllByRole('alert').at(-1)!.textContent).toBe('None of the files can open as an artifact.'));
+  });
+
+  it('refuses more than 32 MB together', async () => {
+    const { input } = open();
+    choose(input, ['a', 'b', 'c', 'd'].map((n) => sized(`${n}.png`, 9 * 1024 * 1024)));
+    expect((await screen.findByRole('alert')).textContent).toBe('d.png: files from this device can be at most 32 MB together.');
+    expect(screen.getByText('3 files')).toBeTruthy();
+  });
+
+  it('the desktop app has no such input', () => {
+    web.on = false;
+    render(<NewArtifactDialog open onClose={() => {}} projects={projects} onCreated={() => {}} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Files' }));
+    expect(screen.queryByLabelText('Files from this device')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Choose files…' })).toBeTruthy();
+  });
+});
 
 describe('NewArtifactDialog › Start from (designs)', () => {
   it('shows Start from (Describe it, Add image and Sketch) only when the kind is Design', () => {

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { AgentSummary, type AgentSpec, type CliInfo, type OideBridge } from '@oide/protocol';
 import { installFallbackBridge } from '../../lib/bridge';
 import { keymap } from '../../lib/keymap';
@@ -13,6 +13,7 @@ import { useProjects } from '../../stores/projects';
 import { useRouter } from '../../stores/router';
 import { useScope } from '../../stores/scope';
 import { useSettings } from '../../stores/settings';
+import { useSpawnDock } from '../../stores/spawnDock';
 import { useWall } from '../Wall/wallState';
 import SpawnScreen from './index';
 import { buildSpec, codexOffered, initialForm, initialProvider, modesFor } from './spawnModel';
@@ -129,5 +130,27 @@ describe('Spawn › Agent CLI › Codex', () => {
     const bypass = buildSpec({ ...form, mode: 'bypassPermissions' }, { allowBypass: true, agyAllowBypass: true });
     expect(bypass.ok === false && bypass.errors.mode).toMatch(/Settings › Codex/);
     expect(buildSpec({ ...form, mode: 'bypassPermissions' }, { allowBypass: false, codexAllowBypass: true }).ok).toBe(true);
+  });
+});
+
+describe('Spawn › Codex on a phone', () => {
+  it('minimizing and opening again keeps the CLI, its model, the mode and the text', () => {
+    vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener: () => {}, removeEventListener: () => {} }));
+    onTestFinished(() => {
+      vi.unstubAllGlobals();
+      useSpawnDock.setState({ docked: null });
+    });
+    render(<SpawnScreen />);
+    fireEvent.click(screen.getByRole('radio', { name: 'Codex' }));
+    fireEvent.change(screen.getByLabelText('Codex model'), { target: { value: 'gpt-6-luna' } });
+    fireEvent.click(screen.getByRole('radio', { name: /^Plan/ }));
+    fireEvent.change(screen.getByLabelText('Goal'), { target: { value: 'Fix the login test.' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Minimize' }));
+    expect(screen.queryByRole('dialog', { name: 'Spawn an agent' })).toBeNull();
+    act(() => useSpawnDock.getState().docked!.restore());
+    expect(screen.getByRole('radio', { name: 'Codex' }).getAttribute('aria-checked')).toBe('true');
+    expect((screen.getByLabelText('Codex model') as HTMLSelectElement).value).toBe('gpt-6-luna');
+    expect(screen.getByRole('radio', { name: /^Plan/ }).getAttribute('aria-checked')).toBe('true');
+    expect((screen.getByLabelText('Goal') as HTMLTextAreaElement).value).toBe('Fix the login test.');
   });
 });
