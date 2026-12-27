@@ -617,13 +617,15 @@ results arrive as transcript lines and spoken one-liners.
   brought forward; the contract tells it to say what to pick first. Never the CLI picker (a picked CLI skips its
   confirmation) or attachments. In the background they stay left out.
 - **In a browser** ([web mode](#web-mode)) one tab is driven for the whole drive (`DriveWindow`, `main/services/drive-window.ts`,
-  on `ctx.activeTab`): the tab used last when the drive starts, and asking the orchestrator counts as a use. Only that tab
+  on `ctx.activeTab`): the tab the request was asked in, whoever uses another tab meanwhile. `orchestrator.send` carries the
+  tab's id, it waits with the words (`Pending.tab`) and becomes the drive's when their turn starts (`requestStarted`). A
+  request with no tab (voice), or whose tab closed before the drive began, drives the tab used last. Only the driven tab
   gets `ui.open`, `drive` and `highlight`, so no other tab moves, shows the banner or watches its person's input, and
   main ignores `orchestrator.drive` from any other tab (`InvokeMeta.tab`). A pause keeps the tab; the end of the drive lets
   it go. A tab cannot be brought to the front: one in the background routes there, and nothing says it was focused.
   - **The driven tab disconnects** (closed, reloaded, connection lost): the drive ends. The rest of the request runs in the
     background, `ui_open` says why (`DRIVEN_TAB_GONE_REASON`), and no other tab is taken over. If the drive was paused,
-    drive-mode changes stay refused instead. The person's next request drives the tab used last then. The tab itself drops
+    drive-mode changes stay refused instead. The person's next request drives the tab it is asked in. The tab itself drops
     its banner as soon as its stream does (`onWebConnectionChange` in `stores/orchestrator.ts`).
   - **Pickers** show as the server's folder and file dialogs (`components/WebDialogs.tsx`), in every tab like all of them.
     Input in one (`[data-server-dialog]`), Esc included, does not pause the drive, as with a native picker.

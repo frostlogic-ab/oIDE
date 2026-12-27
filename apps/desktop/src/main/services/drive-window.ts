@@ -13,10 +13,13 @@ export class DriveWindow {
 
   constructor(private readonly ctx: Pick<MainContext, 'emit' | 'emitActive' | 'activeTab' | 'getWindow' | 'hasWindow'>) {}
 
-  /** Hold the tab used last unless one is held. True when one was taken now; `onGone`: it disconnected. */
-  hold(onGone: () => void): boolean {
+  /**
+   * Hold the tab `asked` (else the one used last) unless one is held. True when one was taken now; `onGone`: it
+   * disconnected.
+   */
+  hold(onGone: () => void, asked?: string): boolean {
     if (this.held) return false;
-    const tab = this.ctx.activeTab?.();
+    const tab = this.ctx.activeTab?.(asked);
     if (!tab) return false;
     this.held = tab;
     this.unwatch = tab.onGone(() => {

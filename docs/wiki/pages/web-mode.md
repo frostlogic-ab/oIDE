@@ -124,7 +124,7 @@ off in the browser** (every `voice.*` and `voiceOut.*` command answers `unavaila
   most recently used one still connected takes over, and a tab that reconnects with the same id keeps its place. A
   missing or malformed id (not 8 to 64 of `A-Z a-z 0-9 _ -`) only means the tab ranks after the used ones.
   `ctx.emit` reaches every tab; `ctx.emitActive` (events for one window) reaches only that tab and returns false when
-  none is connected. `ctx.activeTab()` gives that tab to keep (`BrowserTab`: its id, its own `emit`, `onGone`), one object per
+  none is connected. `ctx.activeTab(prefer?)` gives that tab, or the one with the id `prefer` while connected, to keep (`BrowserTab`: its id, its own `emit`, `onGone`), one object per
   open stream, for what must stay in one tab: the orchestrator's [drive](orchestrator.md#drive-or-background). Each command
   carries its tab's id too (`x-oide-tab` on `/_oide/invoke`, `InvokeMeta.tab`), and `orchestrator.send` counts as a use of
   the tab. A tab that connects again while its old stream still looks open ends the old one. `ctx.hasWindow()` is true while a tab is connected; `ctx.getWindow()` is always null here.

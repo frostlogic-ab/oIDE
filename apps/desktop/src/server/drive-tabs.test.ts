@@ -54,7 +54,7 @@ beforeEach(async () => {
   const driveWindow = new DriveWindow({
     emit: createEmitter(() => web.targets()),
     emitActive: createEmitter(() => [web.activeTarget()].filter((t) => t !== null)),
-    activeTab: () => web.activeTab(),
+    activeTab: (prefer) => web.activeTab(prefer),
     getWindow: () => null,
     hasWindow: () => web.activeTarget() !== null,
   });
@@ -63,14 +63,20 @@ beforeEach(async () => {
     show: (r) => driveWindow.show(r),
     focus: () => driveWindow.focus(),
     emit: (e) => driveWindow.emit(e),
-    hold: (onGone) => driveWindow.hold(onGone),
+    hold: (onGone, asked) => driveWindow.hold(onGone, asked),
     release: () => driveWindow.release(),
     isDriven: (tab) => driveWindow.isDriven(tab),
     notify: (m) => void notices.push(m),
     interrupt: async () => void interrupted++,
     sleep: async () => resting(),
   });
-  const orchestrator = { send: async () => drive.newRequest() };
+  // As OrchestratorService does when no turn runs: the request starts at once.
+  const orchestrator = {
+    send: async (_text: string, _source: string, tab?: string) => {
+      drive.newRequest();
+      drive.requestStarted(tab);
+    },
+  };
   registerOrchestratorHandlers(router, { drive, orchestrator } as unknown as Services, {} as MainContext);
   await new Promise<void>((ok) => web.server.listen(0, '127.0.0.1', ok));
   base = `http://127.0.0.1:${(web.server.address() as AddressInfo).port}`;
@@ -144,22 +150,58 @@ describe('drive mode with two browser tabs', () => {
     await expect.poll(() => a.got).toEqual(['driving', 'open artifact', 'highlight', 'open screen', 'highlight', 'off']);
     expect(b.got).toEqual([]);
 
-    // The next drive goes to the tab used last by then.
-    drive.newRequest();
+    // The next request drives the tab it was asked in.
+    await b.ask();
     await command(BOARD);
     await expect.poll(() => b.got).toEqual(['driving', 'open artifact', 'highlight']);
     expect(a.got).toHaveLength(6);
   });
 
-  it('drives the tab the person asked in, also when the other one reported its use later', async () => {
+  it('drives the tab the person asked in, also when the other one is used before the ask or while the model thinks', async () => {
     const a = await openTab(A);
     const b = await openTab(B);
-    await a.use();
     await b.use();
     expect((await a.ask()).status).toBe(200);
+    await b.use();
     await command(BOARD);
     await expect.poll(() => a.got).toEqual(['driving', 'open artifact', 'highlight']);
     expect(b.got).toEqual([]);
+    // A later turn of the same request (a notice woke it) stays with that tab too.
+    drive.turnEnded();
+    await b.use();
+    await command(WALL);
+    await expect.poll(() => a.got.slice(3)).toEqual(['off', 'driving', 'open screen', 'highlight']);
+    expect(b.got).toEqual([]);
+  });
+
+  it('a request with no tab (spoken), or whose tab closed before the drive, drives the tab used last', async () => {
+    const a = await openTab(A);
+    const b = await openTab(B);
+    await a.ask();
+    await a.close();
+    await command(BOARD);
+    await expect.poll(() => b.got).toEqual(['driving', 'open artifact', 'highlight']);
+    drive.turnEnded();
+    drive.newRequest();
+    drive.requestStarted(undefined);
+    await command(WALL);
+    await expect.poll(() => b.got.slice(3)).toEqual(['off', 'driving', 'open screen', 'highlight']);
+  });
+
+  it("another person's request that waits for the turn does not hand them the closed tab's drive", async () => {
+    const a = await openTab(A);
+    const b = await openTab(B);
+    await a.ask();
+    await command(BOARD);
+    await a.close();
+    // B asks while A's turn still runs: only waiting so far.
+    drive.newRequest();
+    expect(await command(WALL)).toBeUndefined();
+    expect(b.got).toEqual([]);
+    drive.turnEnded();
+    drive.requestStarted(B);
+    await command(WALL);
+    await expect.poll(() => b.got).toEqual(['driving', 'open screen', 'highlight']);
   });
 
   it("the other tab's input neither pauses, resumes nor stops the drive; the driven tab's does", async () => {
@@ -206,7 +248,7 @@ describe('drive mode with two browser tabs', () => {
     expect(await drive.before('drive', WALL)).toBeUndefined();
     expect(b.got).toEqual([]);
 
-    drive.newRequest();
+    await b.ask();
     await command(BOARD);
     await expect.poll(() => b.got).toEqual(['driving', 'open artifact', 'highlight']);
   });
@@ -220,7 +262,7 @@ describe('drive mode with two browser tabs', () => {
     await a.close();
     expect(drive.state).toBe('off');
     expect(await command(WALL)).toEqual(DRIVE_PAUSED_REFUSAL);
-    drive.newRequest();
+    await b.ask();
     expect(await command(WALL)).toBeUndefined();
     await expect.poll(() => b.got).toEqual(['driving', 'open screen', 'highlight']);
   });

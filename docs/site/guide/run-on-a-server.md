@@ -98,7 +98,7 @@ refused. It starts again with the server and goes on with the same conversation.
 
 When it drives, it moves only the tab you asked in. A click, key press or scroll in that tab pauses it; press
 **Go on** or **Stop** in the banner. Other tabs stay where they are. If you close the driven tab, the rest of
-the request runs in the background, and your next request drives the tab you use then.
+the request runs in the background, and your next request drives the tab you ask it in.
 
 ## Not available in web mode
 

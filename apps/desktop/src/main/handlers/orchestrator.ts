@@ -32,10 +32,10 @@ function decodeCursor(cursor: string): ThreadPosition[] {
 export function registerOrchestratorHandlers(router: IpcRouter, s: Services, _ctx: MainContext): void {
   router.register('orchestrator.start', () => s.orchestrator.start());
   router.register('orchestrator.stop', () => s.orchestrator.stop());
-  router.register('orchestrator.send', async ({ text, source }) => {
+  router.register('orchestrator.send', async ({ text, source }, { tab }) => {
     // "stop" (Esc twice, the panel's Stop): the cloud realtime voice stops talking and closes too.
     if (isOrchestratorInterrupt(text)) s.voice?.realtime.closeAll();
-    await s.orchestrator.send(text, source);
+    await s.orchestrator.send(text, source, tab);
     return { ok: true as const };
   });
   router.register('orchestrator.status', () => s.orchestrator.status());

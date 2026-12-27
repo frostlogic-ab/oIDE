@@ -19,7 +19,7 @@ import {
  *
  * In web mode one browser tab is driven for the whole drive (`hold`, drive-window.ts). When it disconnects the drive
  * ends, and the rest of the person's request runs in the background; a drive that was paused stays refused instead.
- * Their next request drives the tab they use then.
+ * Each request drives the tab it was asked in.
  *
  * The mode of a call: its own `mode` ("show me" / "in the background"), else the request's (`set_presentation`, until
  * the person's next request), else Settings › Orchestrator › `presentation`.
@@ -32,8 +32,11 @@ export interface DriveDeps {
   focus(): void;
   /** `orchestrator.event` to the window (web mode: the held tab only): the drive state and highlights. */
   emit(e: OrchestratorEvent): void;
-  /** Web mode: hold the tab used last for this drive, if none is held yet. True when one was taken now; `onGone`: it disconnected. */
-  hold?(onGone: () => void): boolean;
+  /**
+   * Web mode: hold the tab the request was asked in (`asked`; the one used last when it is gone or unknown) for this
+   * drive, if none is held yet. True when one was taken now; `onGone`: it disconnected.
+   */
+  hold?(onGone: () => void, asked: string | undefined): boolean;
   /** Web mode: the drive is over, let the tab go. */
   release?(): void;
   /** Web mode: whether a command from this tab is from the driven one. */
@@ -66,6 +69,8 @@ export class OrchestratorDriveService {
   private current: OrchestratorDriveState = 'off';
   /** The driven tab disconnected during this request, and what the drive was then. */
   private gone: 'driving' | 'paused' | undefined;
+  /** Web mode: the tab the running request was asked in. */
+  private asked: string | undefined;
 
   constructor(private readonly d: DriveDeps) {}
 
@@ -85,11 +90,20 @@ export class OrchestratorDriveService {
     if (mode === 'background' && this.current === 'driving') this.set('off');
   }
 
-  /** The person's next request: the default mode again, and a pause ends (they answered). */
+  /**
+   * The person's next request: the default mode again, and a pause ends (they answered). It may wait for the running
+   * turn, which stays in the background if its tab is gone.
+   */
   newRequest(): void {
     this.requestMode = undefined;
-    this.gone = undefined;
+    if (this.gone) this.gone = 'driving';
     if (this.current === 'paused') this.set('off');
+  }
+
+  /** A request goes to the orchestrator now: its drive goes to the tab it was asked in (web mode). */
+  requestStarted(tab: string | undefined): void {
+    this.gone = undefined;
+    this.asked = tab;
   }
 
   /** The orchestrator's turn ended: the drive banner goes. A pause stays until the person answers. */
@@ -180,7 +194,7 @@ export class OrchestratorDriveService {
 
   private start(): void {
     if (this.gone) return;
-    const taken = this.d.hold?.(() => this.tabGone()) ?? false;
+    const taken = this.d.hold?.(() => this.tabGone(), this.asked) ?? false;
     // A tab taken while already driving (none was connected before): it has not heard of the drive yet.
     if (taken && this.current === 'driving') this.d.emit({ kind: 'drive', state: 'driving' });
     this.set('driving');

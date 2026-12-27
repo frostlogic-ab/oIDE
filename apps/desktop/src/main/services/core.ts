@@ -859,7 +859,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     },
     focus: () => driveWindow.focus(),
     emit: (e) => driveWindow.emit(e),
-    hold: (onGone) => driveWindow.hold(onGone),
+    hold: (onGone, asked) => driveWindow.hold(onGone, asked),
     release: () => driveWindow.release(),
     isDriven: (tab) => driveWindow.isDriven(tab),
     notify: (msg) => void orchestratorLate.current?.notify(msg),

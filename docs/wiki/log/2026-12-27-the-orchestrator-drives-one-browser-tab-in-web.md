@@ -5,8 +5,8 @@
   banner and pulses, and `orchestrator.drive` from any other tab is ignored. Desktop windows behave as before.
 - The driven tab disconnecting ends the drive. The rest of the request runs in the background rather than taking over
   somebody else's tab; after a pause it stays refused until the person's next request.
-- Found on the way: tabs report input at most every 5 seconds, so with two people at work the drive could go to the tab of
-  the one who had not asked. Sending the orchestrator words now counts as using that tab.
+- The driven tab is the one the request was asked in, not the one used last when the model first drives: with two people
+  at work, the other one's click meanwhile would have moved their tab instead.
 - Input in the server's folder, file and confirmation dialogs does not pause a drive: they stand in for native windows.
 
 Checked in Chromium against the built server with the fake CLI: two tabs, pause, Go on, Esc twice, a folder picker, the

@@ -34,8 +34,11 @@ export interface MainContext {
    * browser tab used last; false when none is. Absent in plain-Node tests.
    */
   emitActive?: Emit;
-  /** Web server only: the connected browser tab used last (one object per open event stream), or null when none is. */
-  activeTab?(): BrowserTab | null;
+  /**
+   * Web server only: the tab with the id `prefer` while it is connected, else the connected browser tab used last (one
+   * object per open event stream), or null when none is.
+   */
+  activeTab?(prefer?: string): BrowserTab | null;
   /** Push normalized agent events here; they leave as one `agents.batch` per ~16 ms. */
   agentEvents: FrameBatcher<AgentEvent>;
   /** Folders renderer paths may point into. Register projects/worktrees/artifact stores here. */

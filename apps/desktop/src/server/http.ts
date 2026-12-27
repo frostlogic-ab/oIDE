@@ -66,8 +66,11 @@ export interface WebServer {
   targets(): EventTarget[];
   /** The connected tab the person used last, or null when none is connected. */
   activeTarget(): EventTarget | null;
-  /** That tab, to keep sending to it alone until it disconnects (MainContext.activeTab): one object per open stream. */
-  activeTab(): BrowserTab | null;
+  /**
+   * That tab, or the one with the id `prefer` while it is connected, to keep sending to it alone until it disconnects
+   * (MainContext.activeTab): one object per open stream.
+   */
+  activeTab(prefer?: string): BrowserTab | null;
   clientCount(): number;
   token: string;
   /** Close every event stream (shutdown). */
@@ -291,8 +294,9 @@ export function createWebServer(o: WebServerOptions): WebServer {
     for (const fn of told ?? []) fn();
   };
 
-  const activeTab = (): BrowserTab | null => {
-    const res = activeClient();
+  const activeTab = (prefer?: string): BrowserTab | null => {
+    const preferred = prefer ? [...clients].find(([c, id]) => id === prefer && !c.destroyed && !c.writableEnded)?.[0] : undefined;
+    const res = preferred ?? activeClient();
     if (!res) return null;
     const known = tabs.get(res);
     if (known) return known.tab;
@@ -371,7 +375,7 @@ export function createWebServer(o: WebServerOptions): WebServer {
       return json(res, status, { ok: false, error: { message: status === 413 ? 'Request too large' : 'Malformed request', code: 'bad_request' } });
     }
     const tab = tabId(req.headers['x-oide-tab']);
-    // Asking the orchestrator is a use: a tab reports input only every few seconds, and its drive goes to who asked.
+    // Asking the orchestrator is a use: a tab reports its input only every few seconds.
     if (tab && (request as { command?: unknown } | null)?.command === 'orchestrator.send') tabUsed(tab);
     const result = await o.router.dispatch(request, { senderId: 1, frameUrl: 'oide-web:', ...(tab ? { tab } : {}) });
     const command = request && typeof request === 'object' ? (request as { command?: unknown }).command : undefined;
