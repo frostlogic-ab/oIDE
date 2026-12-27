@@ -17,6 +17,9 @@ import type { KvRepo } from './repos/misc.js';
  *   voiding the approval (`afterTriage`, called by main only for that agent's batches), and records a
  *   verdict on it (`setTriage`). `triage.approvedVersion` keeps the board version that shows the card as
  *   the person approved it, so the screen can show what triage changed.
+ * - `approvedVersion` and `approvedHash` say where the text the person approved can still be read, so the
+ *   screen can show what changed since. Main sets them, never the board file. The hash is checked against
+ *   that version when it is shown: a repo board's snapshots arrive by `git pull` too.
  */
 export const TRIAGE_VERDICTS = ['ready', 'needs_person'] as const;
 export type TriageVerdict = (typeof TRIAGE_VERDICTS)[number];
@@ -40,6 +43,10 @@ export const BoardApprovalRecord = z.object({
   /** sha256 of `cardApprovalContent(card)` when it was approved. */
   contentHash: z.string().regex(/^[0-9a-f]{64}$/),
   approvedAt: z.number(),
+  /** A board version that shows the card as the person approved it. Missing on records from older builds. */
+  approvedVersion: z.number().int().nonnegative().optional(),
+  /** sha256 of the card in that version. Differs from `contentHash` once triage edited the card. */
+  approvedHash: z.string().regex(/^[0-9a-f]{64}$/).optional(),
   /** Autopilot triage of this approval (ADR 0057). A fresh approval has none. */
   triage: BoardTriageRecord.optional(),
 });
@@ -47,6 +54,14 @@ export type BoardApprovalRecord = z.infer<typeof BoardApprovalRecord>;
 const Records = z.record(z.string().max(64), BoardApprovalRecord);
 
 export type BoardApprovalState = 'approved' | 'changed' | 'none';
+/** What the window gets about a queue card's approval (`artifacts.boardApprovals`). */
+export interface BoardApprovalInfo {
+  at: number;
+  state: 'approved' | 'changed';
+  approvedVersion?: number;
+  approvedHash?: string;
+  triage?: BoardTriageRecord;
+}
 /** Where triage stands on an approved card: no verdict yet, or its verdict. */
 export type BoardTriageState = 'pending' | TriageVerdict;
 
@@ -89,13 +104,15 @@ export class BoardApprovals {
     return r.contentHash === cardContentHash(card) ? 'approved' : 'changed';
   }
 
-  /** The cards in the queue that have a record: when it was approved, and whether it still holds. */
-  states(boardId: string, board: KanbanBoard): Record<string, { at: number; state: 'approved' | 'changed' }> {
+  /** The cards in the queue that have a record: when it was approved, whether it still holds, and where the approved text is. */
+  states(boardId: string, board: KanbanBoard): Record<string, BoardApprovalInfo> {
     const records = this.records(boardId);
-    const out: Record<string, { at: number; state: 'approved' | 'changed' }> = {};
+    const out: Record<string, BoardApprovalInfo> = {};
     for (const card of board.cards) {
       const state = this.stateOf(boardId, board, card, records);
-      if (state !== 'none') out[card.id] = { at: records[card.id]!.approvedAt, state };
+      if (state === 'none') continue;
+      const { approvedAt: at, approvedVersion, approvedHash } = records[card.id]!;
+      out[card.id] = { at, state, ...(approvedVersion !== undefined && approvedHash ? { approvedVersion, approvedHash } : {}) };
     }
     return out;
   }
@@ -122,16 +139,17 @@ export class BoardApprovals {
 
   /**
    * Record that a person approved `cardId` as it is now. Main calls this only in the user's path;
-   * refused unless the card is in the board's queue column.
+   * refused unless the card is in the board's queue column. `version` is the version of `board`.
    */
-  approve(boardId: string, board: KanbanBoard, cardId: string): BoardApprovalRecord {
+  approve(boardId: string, board: KanbanBoard, cardId: string, version?: number): BoardApprovalRecord {
     const card = board.cards.find((c) => c.id === cardId);
     if (!card) throw new Error(`No card with id ${cardId}.`);
     const queue = resolveRoles(board).queue;
     if (!queue) throw new Error('This board has no queue column: choose one in Board settings > Columns.');
     if (card.column !== queue) throw new Error('Only a card in the queue column can be approved.');
     const records = this.records(boardId);
-    const record: BoardApprovalRecord = { columnId: queue, contentHash: cardContentHash(card), approvedAt: this.now() };
+    const hash = cardContentHash(card);
+    const record: BoardApprovalRecord = { columnId: queue, contentHash: hash, approvedAt: this.now(), ...(version !== undefined ? { approvedVersion: version, approvedHash: hash } : {}) };
     records[cardId] = record;
     this.write(boardId, records);
     return record;
@@ -150,8 +168,11 @@ export class BoardApprovals {
    * After any change of the board (by anyone, through any path): drop the records of cards that are
    * gone, that are not in the column they were approved in, whose column is no longer the queue, or
    * that left that column during this change (`moves`), even if they came back.
+   *
+   * `version` is the version this change made. While a card still reads as the person approved it, its
+   * `approvedVersion` follows, so the approved text is not lost when old versions are removed (ADR 0051).
    */
-  prune(boardId: string, board: KanbanBoard, moves: readonly BoardCardMove[] = []): void {
+  prune(boardId: string, board: KanbanBoard, moves: readonly BoardCardMove[] = [], version?: number): void {
     const records = this.records(boardId);
     const ids = Object.keys(records);
     if (!ids.length) return;
@@ -164,7 +185,14 @@ export class BoardApprovals {
       if (!card || card.column !== r.columnId || r.columnId !== queue || left) {
         delete records[id];
         changed = true;
+        continue;
       }
+      if (version === undefined || r.approvedVersion === version) continue;
+      // A record from an older build has no `approvedHash`: without triage, `contentHash` is what the person approved.
+      const approvedHash = r.approvedHash ?? (r.triage ? undefined : r.contentHash);
+      if (approvedHash !== cardContentHash(card)) continue;
+      records[id] = { ...r, approvedVersion: version, approvedHash };
+      changed = true;
     }
     if (changed) this.write(boardId, records);
   }
@@ -179,10 +207,10 @@ export class BoardApprovals {
    *    it) matches the card before the batch: a card an agent or a pull changed after the user last
    *    saw it is moved but not approved.
    * Returns the approved card ids. A kept approval keeps its triage verdict; when the batch edited that
-   * card, `version` (the board version this batch made) becomes its `triage.approvedVersion`: the person
-   * approved their own edit, so what triage changed is measured from there.
+   * card, `version` (the board version this batch made) becomes its `approvedVersion` and its
+   * `triage.approvedVersion`: the person approved their own edit, so what changed is measured from there.
    */
-  afterUserApply(boardId: string, before: KanbanBoard, board: KanbanBoard, moves: readonly BoardCardMove[], seen: Readonly<Record<string, string>> = {}, version?: number): string[] {
+  afterUserApply(boardId: string, before: KanbanBoard, board: KanbanBoard, moves: readonly BoardCardMove[], seen: Readonly<Record<string, string>>, version: number): string[] {
     const queue = resolveRoles(board).queue;
     const prior = this.records(boardId);
     const kept = this.keptThrough(boardId, before, board, moves, prior, Object.keys(prior));
@@ -199,10 +227,13 @@ export class BoardApprovals {
     for (const id of kept) {
       const r = prior[id]!;
       const hash = cardContentHash(board.cards.find((c) => c.id === id)!);
-      const triage = r.triage && version !== undefined && hash !== r.contentHash ? { ...r.triage, approvedVersion: version } : r.triage;
-      records[id] = { ...r, contentHash: hash, ...(triage ? { triage } : {}) };
+      if (hash === r.contentHash) continue;
+      records[id] = { ...r, contentHash: hash, approvedVersion: version, approvedHash: hash, ...(r.triage ? { triage: { ...r.triage, approvedVersion: version } } : {}) };
     }
-    for (const id of entered) records[id] = { columnId: queue, contentHash: cardContentHash(board.cards.find((c) => c.id === id)!), approvedAt: at };
+    for (const id of entered) {
+      const hash = cardContentHash(board.cards.find((c) => c.id === id)!);
+      records[id] = { columnId: queue, contentHash: hash, approvedAt: at, approvedVersion: version, approvedHash: hash };
+    }
     this.write(boardId, records);
     return entered;
   }
