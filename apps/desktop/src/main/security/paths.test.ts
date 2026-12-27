@@ -168,6 +168,9 @@ describe('isAllowedExternalUrl', () => {
     expect(isAllowedExternalUrl('https://discord.gg/someoneelse')).toBe(false);
     expect(isAllowedExternalUrl('https://discord.gg/CNJC7vt9K5/x')).toBe(false);
     expect(isAllowedExternalUrl('https://evil.discord.gg/CNJC7vt9K5')).toBe(false);
+    // git's download page only.
+    expect(isAllowedExternalUrl('https://git-scm.com/downloads')).toBe(true);
+    expect(isAllowedExternalUrl('https://git-scm.com/book')).toBe(false);
     // Open in Figma (ADR 0047): www.figma.com exactly, not its subdomains or look-alikes.
     expect(isAllowedExternalUrl('https://www.figma.com/design/AbCdEf0123456789/Site?node-id=1-2')).toBe(true);
     expect(isAllowedExternalUrl('https://evil.www.figma.com/design/x')).toBe(false);

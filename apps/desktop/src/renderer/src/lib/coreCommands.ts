@@ -18,6 +18,7 @@ import { openNewWindow } from './windows';
 import { useSettings } from '../stores/settings';
 import { useShortcutsOverlay } from '../stores/shortcutsOverlay';
 import { resumeNotifications, snoozeNotifications, snoozedUntilOf } from './snooze';
+import { openNewBoard } from '../screens/Artifacts/newArtifactStore';
 import { openResearch } from '../screens/Artifacts/Research/researchStore';
 
 /** The agent on screen in Focus (its lead view; a subagent's view has no title to edit). */
@@ -176,7 +177,14 @@ export function registerCoreCommands(): () => void {
         afterCommandBarCloses(() => openResearch({ source: 'command_bar', projectId: scope === 'all' ? undefined : scope }));
       },
     },
-    { id: 'oide.go.artifacts', title: 'Go to Artifacts', group: 'Go to', keywords: ['designs', 'docs', 'whiteboards'], run: () => navigate('artifacts', {}) },
+    {
+      id: 'oide.newBoard',
+      title: 'New board…',
+      group: 'Artifacts',
+      keywords: ['board', 'kanban', 'cards', 'tickets', 'backlog', 'create', 'autopilot'],
+      run: () => afterCommandBarCloses(() => openNewBoard('command_bar')),
+    },
+    { id: 'oide.go.artifacts', title: 'Go to Artifacts', group: 'Go to', keywords: ['designs', 'docs', 'whiteboards', 'boards', 'kanban'], run: () => navigate('artifacts', {}) },
     { id: 'oide.go.files', title: 'Go to Files', group: 'Go to', keywords: ['editor', 'tree'], run: () => navigate('files', {}) },
     {
       id: 'oide.files.open',
