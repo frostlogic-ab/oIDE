@@ -6,11 +6,13 @@
  *   its own copy, joined by agent and `seq`: the store drops an archived agent and caps each agent's events.
  * - Opening loads until `OPENING_LINES` lines show, and scrolling up until there is at least one more line, so a stretch
  *   of hidden notices never looks like the start.
+ * - When web mode's event stream comes back after a drop, the events missed meanwhile are read from main (`catchUp`).
  * - Closing the panel lets it all go; the next opening starts at the newest page again.
  */
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import type { AgentEvent } from '@oide/protocol';
 import { oide } from '../../lib/bridge';
+import { onWebResumed } from '../../lib/web/bridge';
 import { useAgents } from '../../stores/agents';
 import { orchestratorAgentId, useOrchestrator } from '../../stores/orchestrator';
 import { newTranscript, readInto, type Transcript, type TranscriptLine } from './transcript';
@@ -54,6 +56,8 @@ export class OrchestratorThread {
   /** Counts connections: a page asked for before a disconnect is dropped. */
   private connection = 0;
   private filling = false;
+  /** The newest event of each agent before the oldest gap not read yet. */
+  private gapAfter: Map<string, number> | undefined;
 
   constructor() {
     this.takeLive();
@@ -68,7 +72,7 @@ export class OrchestratorThread {
 
   /** Follow the live events and load the newest pages. Returns the disconnect. */
   connect(): () => void {
-    const offs = [useAgents.subscribe(() => this.takeLive()), useOrchestrator.subscribe(() => this.takeLive())];
+    const offs = [useAgents.subscribe(() => this.takeLive()), useOrchestrator.subscribe(() => this.takeLive()), onWebResumed(() => void this.catchUp())];
     this.takeLive();
     void this.fill(OPENING_LINES);
     return () => {
@@ -81,6 +85,27 @@ export class OrchestratorThread {
   /** Load older events until there is at least one more line, or nothing is left. */
   older(): Promise<void> {
     return this.fill(this.view.lines.length + 1);
+  }
+
+  /** Read what the live events left out while the event stream was down: the newest pages, back to what it had then. */
+  async catchUp(): Promise<void> {
+    // Nothing loaded yet: the first page is on its way, or failed with the connection.
+    if (!this.byAgent.size && this.view.more) return this.fill(OPENING_LINES);
+    // Live events go on meanwhile, so what it has now is remembered, also for the next try when this one fails.
+    const known = (this.gapAfter ??= new Map([...this.newestOf].map(([id, p]) => [id, p.e.seq])));
+    const connection = this.connection;
+    let before: string | undefined;
+    try {
+      do {
+        const page = await oide.invoke('orchestrator.thread', { ...(before === undefined ? {} : { before }), limit: THREAD_PAGE });
+        if (connection !== this.connection) return;
+        this.add(page.events);
+        before = page.events.some((e) => e.seq <= (known.get(e.agentId) ?? -1)) ? undefined : page.next;
+      } while (before !== undefined);
+      if (this.gapAfter === known) this.gapAfter = undefined;
+    } catch (err) {
+      console.warn('[oide] orchestrator.thread failed after a reconnect', err);
+    }
   }
 
   private async fill(lines: number): Promise<void> {

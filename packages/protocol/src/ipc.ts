@@ -1724,8 +1724,8 @@ export const Commands = {
   'web.dialogAnswer': cmd(z.object({ id: z.string().min(8).max(64), answer: WebDialogAnswer }), Ok),
   /** Folders and files of one server folder (inside the browse root), for the browser's picker. */
   'web.browse': cmd(z.object({ path: z.string().max(4096).optional() }), WebBrowseResult),
-  // The orchestrator (ADR 0059, wiki orchestrator.md): the one agent per computer the person talks to. Each answers
-  // `unavailable` in web mode (desktop first), and everywhere until the orchestrator service lands (main/handlers/orchestrator.ts).
+  // The orchestrator (ADR 0059, wiki orchestrator.md): the one agent per computer the person talks to. The same in
+  // web mode: one per server, shared by every browser tab (main/handlers/orchestrator.ts).
   /** Start the orchestrator's session (Settings › Orchestrator on). Takes no Max running slot. */
   'orchestrator.start': cmd(Void, OrchestratorStatus),
   /** Stop its session; a pending approval countdown is denied. */

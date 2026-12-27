@@ -29,13 +29,15 @@ let current: Settings;
 let keys: OrchestratorStatus['realtimeKeys'];
 /** Which models are on this computer (voice setup): speech models by id, and the Kokoro voice. */
 let have: { stt: Set<string>; tts: boolean };
+/** What main reports: false in web mode. */
+let voiceAvailable = true;
 function setupStatus(): VoiceSetupStatus {
   const id = current.orchestrator.sttModel;
   const sttIn = have.stt.has(id);
   const local = current.orchestrator.voiceMode === 'local';
   return {
-    available: true,
-    offer: local && (!sttIn || !have.tts),
+    available: voiceAvailable,
+    offer: voiceAvailable && local && (!sttIn || !have.tts),
     stt: { model: id, label: STT_MODELS[id].label, bytes: STT_MODELS[id].bytes, installed: sttIn },
     tts: { model: 'kokoro-v1', label: KOKORO_MODEL.label, bytes: KOKORO_MODEL.bytes, installed: have.tts },
     bytes: (sttIn ? 0 : STT_MODELS[id].bytes) + (have.tts ? 0 : KOKORO_MODEL.bytes),
@@ -100,6 +102,7 @@ beforeEach(() => {
   invoke.mockClear();
   keys = { 'openai-realtime': false, 'gemini-live': false };
   have = { stt: new Set(), tts: false };
+  voiceAvailable = true;
   useVoiceSetup.setState({ status: null });
   useShortcutStatus.setState({ status: null });
   useOrchestrator.setState({ status: null });
@@ -431,6 +434,32 @@ describe('Settings › Orchestrator', () => {
     await waitFor(() => expect(calls('orchestrator.stop')).toHaveLength(1));
     expect(patches().at(-1)).toEqual({ enabled: false });
     expect(useOrchestrator.getState().status?.state).toBe('off');
+  });
+
+  it('web mode: with voice reported unavailable, one line stands in for the voice controls; the rest stays', async () => {
+    const VOICE = ['Voice mode', 'Listening', 'Speaking'];
+    const headings = () => screen.getAllByRole('heading').map((h) => h.textContent);
+    const line = /Voice is not available in the browser yet/;
+    // The desktop: every control, no line.
+    const desktop = await open();
+    await waitFor(() => expect(useVoiceSetup.getState().status?.available).toBe(true));
+    expect(headings()).toEqual(expect.arrayContaining(VOICE));
+    expect(screen.queryByText(line)).toBeNull();
+    desktop.unmount();
+
+    voiceAvailable = false;
+    useVoiceSetup.setState({ status: null });
+    seed({ enabled: true });
+    await open();
+    expect(await screen.findAllByText(line)).toHaveLength(1);
+    for (const h of VOICE) expect(headings()).not.toContain(h);
+    expect(screen.queryByRole('radiogroup', { name: 'Voice mode' })).toBeNull();
+    for (const name of ['Wake word', 'Speak replies']) expect(screen.queryByRole('switch', { name }), name).toBeNull();
+    expect(screen.queryByRole('group', { name: 'Set up voice' })).toBeNull();
+    expect(screen.queryByText(/by voice/)).toBeNull();
+    expect(headings()).toEqual(expect.arrayContaining(['Agent', 'How it works', 'Approvals', 'Events']));
+    fireEvent.click(screen.getByRole('switch', { name: 'Orchestrator' }));
+    await waitFor(() => expect(calls('orchestrator.stop')).toHaveLength(1));
   });
 
   it('a cloud mode without a key shows the key field and switches only once the key is saved', async () => {

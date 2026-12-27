@@ -104,8 +104,9 @@ speaking, so a barge-in or Stop still silences it. It is tracked once, as `faile
 | `orchestrator.interrupt` | `{ by: 'esc' \| 'button' }` → ok: stop speaking and interrupt the running turn (never starts it) |
 | `voiceOut.event` (push, to the window used last) | `audio { id, pcm, sampleRate, last }` per sentence, `end { id }` (the line failed after its first sentence: no more audio), `stop { reason }`, `ack`, `model { status }`, `needs-model { status }`, `error { message }` |
 
-Web mode: `voiceOut.status` says `available: false`; every other `voiceOut.*` and `orchestrator.interrupt` answers
-`unavailable`. The server can already run the voice helper ([web mode](web-mode.md#speech-and-voice-helpers)).
+Web mode: `voiceOut.status` says `available: false`; every other `voiceOut.*` answers `unavailable`. The server can
+already run the voice helper ([web mode](web-mode.md#speech-and-voice-helpers)). `orchestrator.interrupt` ends the
+running turn there too ([orchestrator](orchestrator.md#web-mode)).
 
 ## Tests
 

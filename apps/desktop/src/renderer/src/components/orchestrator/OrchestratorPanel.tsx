@@ -14,7 +14,7 @@
  * - Stop interrupts the running turn, as does Esc twice.
  * - Show me / In the background: drive or background for the next request only.
  * - "Bypass on" in the header while Settings › Orchestrator › Bypass all permissions is on (ADR 0063); it opens that setting.
- * - While notifications are paused: one line that its voice is paused and until when. Text only; the status bar bell resumes.
+ * - While notifications are paused (and voice is available): one line that its voice is paused and until when. Text only; the status bar bell resumes.
  * - Voice setup: once it is on with local voice and a model missing, the one offer to download both (`VoiceSetupLine`).
  */
 import { Fragment, memo, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
@@ -35,6 +35,7 @@ import { PlanStepper } from './PlanStepper';
 import { VoiceSetupHost } from './VoiceSetupLine';
 import { PermissionPrompt } from '../../screens/Focus/components/PermissionPrompt';
 import { useNow } from '../../screens/Wall/actions';
+import { useVoiceAvailable } from '../../lib/voice/voiceSetup';
 import { useRealtimeVoice } from '../../lib/voice/realtimeVoice';
 
 /** Pixels from the top of the transcript at which older lines load, and from its end that still count as the end. */
@@ -75,6 +76,7 @@ export function OrchestratorPanel({ variant }: { variant: 'popover' | 'sidebar' 
   const pending = useAgents((s) => (agentId ? s.byId[agentId]?.pendingPermission : undefined));
   const bypass = useSettings((s) => s.settings?.orchestrator.bypassApprovals ?? false);
   const pausedUntil = useSnoozedUntil();
+  const voiceAvailable = useVoiceAvailable();
   const today = dayStart(useNow());
   const busy = orchestratorBusy(status);
   const waiting = status?.waiting ?? EMPTY;
@@ -262,7 +264,7 @@ export function OrchestratorPanel({ variant }: { variant: 'popover' | 'sidebar' 
       <div className="shrink-0 border-t border-line p-3 flex flex-col gap-2">
         {/* Turned on (or started by the first message): the one voice setup offer (not while a prompt waits: it needs the room), its progress and "Voice is ready". */}
         <VoiceSetupHost offer={state !== 'off' && !pending} />
-        {pausedUntil && <p className="text-[11.5px] text-ink-3 text-balance">Voice paused until {formatResetTime(pausedUntil)}. Resume from the bell in the status bar.</p>}
+        {pausedUntil && voiceAvailable && <p className="text-[11.5px] text-ink-3 text-balance">Voice paused until {formatResetTime(pausedUntil)}. Resume from the bell in the status bar.</p>}
         <div className="flex items-center gap-2">
           <SegmentedControl
             label="Next request"
