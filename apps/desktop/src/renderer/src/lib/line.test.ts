@@ -44,8 +44,8 @@ const BY_STATUS: Record<AgentStatus, [LineStep, LineMark, string]> = {
   error: ['working', 'stopped', 'Error'],
   stopped: ['working', 'stopped', 'Stopped'],
   paused: ['working', 'stopped', 'Paused'],
-  'ready-for-review': ['ready', 'ready', 'Ready for review'],
-  done: ['ready', 'ready', 'Ready for review'],
+  'ready-for-review': ['ready', 'unverified', 'Ready for review, not checked'],
+  done: ['ready', 'unverified', 'Ready for review, not checked'],
 };
 
 /** Every gate state on submitted work. A new state fails the test below until it has a row. */
@@ -57,7 +57,7 @@ const BY_GATE: Record<GateState, [LineStep, LineMark, string]> = {
   fixing: ['working', 'failing', 'Fixing checks'],
   failed: ['working', 'failed', 'Gate failed'],
   verified: ['ready', 'ready', 'Verified'],
-  'needs-person': ['ready', 'ready', 'Needs a person'],
+  'needs-person': ['ready', 'person', 'Needs a person'],
 };
 
 const row = (a: AgentSummary) => {
@@ -113,7 +113,7 @@ describe('lineMarkOf', () => {
   });
 
   it('never claims that checks passed when there is no gate result, or when they did not run', () => {
-    const claims = /pass|verified|checked/i;
+    const claims = /pass|verified|(?<!not )checked/i;
     expect(lineMarkOf(agent({ status: 'ready-for-review' }))!.text).not.toMatch(claims);
     expect(lineMarkOf(agent({ status: 'done' }))!.text).not.toMatch(claims);
     expect(lineMarkOf(agent({ status: 'ready-for-review', needsPerson: guarded }))!.text).toBe('Needs a person');
@@ -128,10 +128,58 @@ describe('lineMarkOf', () => {
 
     const autoBlocked: AgentSummary['autoBlocked'] = { count: 1, last: { toolUseId: 't', tool: 'Bash', summary: 'x', at: 1 } };
     for (const status of ['turn-ended', 'waiting-on-job'] as const) expect(row(agent({ status, autoBlocked }))).toEqual(['working', 'question', 'Auto mode blocked an action']);
-    expect(row(agent({ status: 'ready-for-review', autoBlocked }))).toEqual(['ready', 'ready', 'Auto mode blocked an action']);
+    expect(row(agent({ status: 'ready-for-review', autoBlocked }))).toEqual(['ready', 'person', 'Auto mode blocked an action']);
 
     const checksRun: AgentSummary['checksRun'] = { state: 'queued', trigger: 'submit', startedAt: 1, checks: [], waiting: 'accept' };
     expect(row(agent({ status: 'ready-for-review', verification: gate('checking'), checksRun }))).toEqual(['checking', 'unchecked', 'Checks list changed: accept it']);
+  });
+});
+
+describe('finished work', () => {
+  const OPEN = { number: 1, url: 'https://example.com/1', state: 'open' as const, baseBranch: 'main' };
+  const checks = (state: 'pending' | 'success' | 'failure', failed = 0) => ({ state, total: 3, completed: 2, failed });
+  const failing = { pr: { ...OPEN, checks: checks('failure', 1) } };
+  const baseConflict: AgentSummary['baseConflict'] = { target: 'origin/main', targetSha: 'c0ffee1', files: [], binary: [], submodules: [], at: 1 };
+  const mergeConflict: AgentSummary['mergeConflict'] = { target: 'main', targetSha: 'c0ffee1', files: [], sentAt: 1 };
+  const prFix = (kind: 'ci' | 'conflicts') => ({ kind, pr: 1, headSha: 'c0ffee1', sentAt: 60_000, attempt: 1, submitted: true });
+  const done = (patch: Partial<AgentSummary>) => agent({ status: 'ready-for-review', verification: gate('verified'), ...patch });
+
+  it.each<[string, Partial<AgentSummary>, LineMark, string]>([
+    ['Verified', {}, 'ready', 'Verified'],
+    ['an open pull request with nothing in its way', { pr: { ...OPEN, mergeable: 'mergeable', checks: checks('success') } }, 'ready', 'Verified'],
+    ['CI still running', { pr: { ...OPEN, checks: checks('pending') } }, 'ready', 'Verified'],
+    ['CI fails', failing, 'ci', 'CI fails'],
+    ['CI fails on a draft', { pr: { ...failing.pr, state: 'draft' } }, 'ci', 'CI fails'],
+    ['one check failed, others still run', { pr: { ...OPEN, checks: checks('pending', 1) } }, 'ci', 'CI fails'],
+    ['CI had no runner', { pr: { ...OPEN, checks: { ...checks('failure', 1), notRun: [{ name: 'Unit', reason: 'no-runner' }] } } }, 'ci', 'CI did not run'],
+    ['a closed pull request that failed', { pr: { ...failing.pr, state: 'closed', mergeable: 'conflicting' } }, 'ready', 'Verified'],
+    ['a base conflict', { baseConflict }, 'conflicts', 'Conflicts with main'],
+    ['a merge conflict', { mergeConflict, baseConflict }, 'conflicts', 'Resolving merge conflicts'],
+    ['a pull request that conflicts', { pr: { ...OPEN, mergeable: 'conflicting' } }, 'conflicts', 'Conflicts with main'],
+    ['conflicts and failing CI', { ...failing, baseConflict }, 'conflicts', 'Conflicts with main, CI fails'],
+    ['a CI fix under way', { ...failing, prFix: prFix('ci') }, 'fixing', 'CI fails, fixing CI'],
+    ['a conflict fix under way', { pr: OPEN, prFix: prFix('conflicts') }, 'fixing', 'Fixing PR conflicts'],
+    ['a CI fix, and conflicts of the branch itself', { prFix: prFix('ci'), baseConflict }, 'conflicts', 'Conflicts with main, fixing CI'],
+    ['no gate, CI fails', { ...failing, verification: undefined }, 'ci', 'CI fails'],
+    ['needs a person, CI fails', { ...failing, needsPerson: guarded }, 'ci', 'CI fails, needs a person'],
+    ['needs a person', { needsPerson: guarded }, 'person', 'Needs a person'],
+    ['no gate result', { verification: undefined }, 'unverified', 'Ready for review, not checked'],
+    ['no gate, but the person had it reviewed', { verification: undefined, reviewVerdict: {} as AgentSummary['reviewVerdict'] }, 'person', 'Ready for review'],
+  ])('%s', (_, patch, mark, text) => {
+    const { reviewVerdict, ...rest } = patch;
+    expect(row({ ...done(rest), ...(reviewVerdict && { reviewVerdict }) })).toEqual(['ready', mark, text]);
+  });
+
+  it('a gate that is not done with the work still decides', () => {
+    expect(row(done({ ...failing, baseConflict, verification: gate('checking') }))).toEqual(BY_GATE.checking);
+    expect(row(done({ ...failing, baseConflict, verification: gate('failed') }))).toEqual(BY_GATE.failed);
+  });
+
+  it('gives a time only where the summary has one for that status', () => {
+    const v = gate('verified', { finishedAt: 1 });
+    expect(statusTime(done({ verification: v }), 'ready', 120_001)).toBe('2m');
+    expect(statusTime(done({ verification: v, ...failing }), 'ci', 120_001)).toBeUndefined();
+    expect(statusTime(done({ verification: v, prFix: prFix('ci') }), 'fixing', 120_000)).toBe('1m');
   });
 });
 
@@ -202,10 +250,17 @@ describe('lineParts', () => {
       ['checks', 'in checks'],
       ['review', 'in review'],
     ]);
-    for (const step of ['queued', 'ready', 'landed'] as const) expect(lineParts(step)).toEqual([]);
+    expect(chips('ready', 1)).toEqual([
+      ['ci', 'CI fails'],
+      ['conflicts', 'has conflicts'],
+      ['fixing', 'being fixed'],
+      ['person', 'needs your review'],
+      ['unverified', 'not checked'],
+    ]);
+    for (const step of ['queued', 'landed'] as const) expect(lineParts(step)).toEqual([]);
   });
 
-  it('counts every agent of Working and Checking under exactly one chip', () => {
+  it('counts every agent of Working and Checking under exactly one chip, and all marks but the blocked ones come from a status or a gate', () => {
     const all = [...AgentStatus.options.map((status) => agent({ status })), ...GATE_STATES.map((s) => agent({ status: 'done', verification: gate(s) }))];
     const places = all.map((a) => lineMarkOf(a)!);
     for (const step of ['working', 'checking'] as const) {
@@ -213,7 +268,7 @@ describe('lineParts', () => {
       expect(new Set(marks).size).toBe(marks.length);
       for (const p of places) if (p.step === step) expect(marks).toContain(p.mark);
     }
-    expect(new Set(places.map((p) => p.mark))).toEqual(new Set(LINE_MARKS.filter((m) => m !== 'landed')));
+    expect(new Set(places.map((p) => p.mark))).toEqual(new Set(LINE_MARKS.filter((m) => !['landed', 'ci', 'conflicts', 'fixing'].includes(m))));
   });
 });
 

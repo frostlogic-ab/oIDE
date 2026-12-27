@@ -70,7 +70,7 @@ test('Agents opens on the line: two agents that ask the same are allowed with on
   await expect(toasts.getByText(/needs permission/)).toHaveCount(0);
 
   // Both ran the command and submitted their work.
-  for (const title of ['Coupon field', 'Order summary']) await expect(column('Ready to merge').getByRole('button', { name: `${title}: Ready for review` })).toBeVisible({ timeout: 30_000 });
+  for (const title of ['Coupon field', 'Order summary']) await expect(column('Finished').getByRole('button', { name: `${title}: Ready for review` })).toBeVisible({ timeout: 30_000 });
   const agents = (await invoke('agents.list', undefined)) as Array<{ title: string; status: string; review?: { checks: Array<{ name: string; status: string }> } }>;
   for (const title of ['Coupon field', 'Order summary']) {
     const agent = agents.find((a) => a.title === title)!;
@@ -79,11 +79,11 @@ test('Agents opens on the line: two agents that ask the same are allowed with on
   }
 
   // Focus and back.
-  await column('Ready to merge').getByRole('button', { name: /^Coupon field:/ }).click();
+  await column('Finished').getByRole('button', { name: /^Coupon field:/ }).click();
   await expect(page.getByRole('heading', { name: 'Coupon field' }).first()).toBeVisible();
-  await expect(column('Ready to merge')).toHaveCount(0);
+  await expect(column('Finished')).toHaveCount(0);
   await page.getByRole('button', { name: /^The line/ }).click();
-  await expect(column('Ready to merge').getByRole('button', { name: /^Order summary:/ })).toBeVisible();
+  await expect(column('Finished').getByRole('button', { name: /^Order summary:/ })).toBeVisible();
   await expect(view(page, 'Line')).toBeChecked();
 });
 

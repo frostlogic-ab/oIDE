@@ -21,17 +21,17 @@ const archived = (reason: string) => ({ status: 'done', archived: { at: 5, reaso
 
 describe('StepTracker', () => {
   it.each([
-    ['queued', { status: 'queued' }, ['> Queued', ...later('Working', 'Checking', 'Ready to merge', 'Landed')]],
-    ['working', { status: 'running' }, [...done('Queued'), '> Working', ...later('Checking', 'Ready to merge', 'Landed')]],
-    ['checking', { status: 'ready-for-review', verification: gate('checking') }, [...done('Queued', 'Working'), '> Checking', ...later('Ready to merge', 'Landed')]],
-    ['ready to merge', { status: 'ready-for-review', verification: gate('verified') }, [...done('Queued', 'Working', 'Checking'), '> Ready to merge', ...later('Landed')]],
-    ['landed (archived)', archived('merged'), [...done('Queued', 'Working', 'Checking', 'Ready to merge'), '> Landed']],
+    ['queued', { status: 'queued' }, ['> Queued', ...later('Working', 'Checking', 'Finished', 'Landed')]],
+    ['working', { status: 'running' }, [...done('Queued'), '> Working', ...later('Checking', 'Finished', 'Landed')]],
+    ['checking', { status: 'ready-for-review', verification: gate('checking') }, [...done('Queued', 'Working'), '> Checking', ...later('Finished', 'Landed')]],
+    ['ready to merge', { status: 'ready-for-review', verification: gate('verified') }, [...done('Queued', 'Working', 'Checking'), '> Finished', ...later('Landed')]],
+    ['landed (archived)', archived('merged'), [...done('Queued', 'Working', 'Checking', 'Finished'), '> Landed']],
   ])('%s', (_name, over, expected) => {
     expect(steps(over)).toEqual(expected);
   });
 
   it('work sent back by failed checks is in Working again, and Checking is not done', () => {
-    const working = [...done('Queued'), '> Working', ...later('Checking', 'Ready to merge', 'Landed')];
+    const working = [...done('Queued'), '> Working', ...later('Checking', 'Finished', 'Landed')];
     expect(steps({ status: 'running', verification: gate('fixing') })).toEqual(working);
     expect(steps({ status: 'ready-for-review', verification: gate('failed') })).toEqual(working);
     expect(screen.getByText('Working').closest('li')!.style.borderColor).toBe('var(--color-bad)');

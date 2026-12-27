@@ -17,6 +17,11 @@ export const MARK_COLOR: Record<LineMark, string> = {
   unchecked: 'var(--color-warn)',
   checks: 'var(--color-ok)',
   review: 'var(--color-ok)',
+  ci: 'var(--color-bad)',
+  conflicts: 'var(--color-warn)',
+  fixing: 'var(--color-warn)',
+  person: 'var(--color-review)',
+  unverified: 'var(--color-review)',
   ready: 'var(--color-review)',
   landed: 'var(--color-ink-3)',
 };
@@ -50,6 +55,10 @@ function statusSince(agent: AgentSummary, mark: LineMark): number | undefined {
       return gate?.finishedAt ?? gate?.startedAt;
     case 'checks':
       return gate?.state === 'checking' ? gate.startedAt : gate?.finishedAt;
+    case 'fixing':
+      return agent.prFix?.sentAt;
+    case 'person':
+    case 'unverified':
     case 'ready':
       return gate ? gate.finishedAt : agent.review?.submittedAt;
     default:
