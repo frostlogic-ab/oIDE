@@ -11,7 +11,7 @@ import { cn } from './cn.js';
 /**
  * Form fields from the canvas (`.inp`): 34px, radius 8, `line-3` border, card or chrome fill,
  * accent border on focus. Every field has a real <label> (visible, or visually hidden with
- * `hideLabel`).
+ * `hideLabel`). On touch they are 44px high, and tokens.css gives every field 16px text.
  */
 
 type FieldSize = 28 | 34 | 36;
@@ -25,7 +25,7 @@ const SIZE: Record<FieldSize, string> = {
 
 export function fieldClass(size: FieldSize = 34, surface: Surface = 'card', invalid = false, className?: string): string {
   return cn(
-    'border text-ink placeholder:text-ink-3 outline-none min-w-0 box-border',
+    'border text-ink placeholder:text-ink-3 outline-none min-w-0 box-border touch:min-h-11',
     'focus:border-accent focus-visible:outline-none disabled:opacity-50',
     invalid ? 'border-bad-line' : 'border-line-3',
     surface === 'card' ? 'bg-card' : 'bg-chrome',
@@ -124,7 +124,7 @@ export const TextArea = forwardRef<HTMLTextAreaElement, TextAreaProps>(function 
         className={cn(
           'px-3 py-2.5 rounded-lg border text-ink text-[14px] leading-[1.5] outline-none placeholder:text-ink-3',
           resizable ? 'resize-y' : 'resize-none',
-          'focus:border-accent focus-visible:outline-none',
+          'focus:border-accent focus-visible:outline-none touch:min-h-11',
           error ? 'border-bad-line' : 'border-line-3',
           surface === 'card' ? 'bg-card' : 'bg-chrome',
           mono && 'font-mono text-[12.5px]',

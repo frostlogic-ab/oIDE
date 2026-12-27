@@ -18,8 +18,9 @@ export interface DialogProps {
   /** 440 (confirm), 560, 720 (Spawn), in px; or a CSS length (Sketch: "90vw"). */
   width?: number | string;
   /**
-   * `center` for confirms, `top` (64px from top) for large forms like Spawn. Both cap the height at the
-   * window and scroll the body, so popovers inside must portal out (`Menu portal`) or they are clipped.
+   * `center` for confirms, `top` (64px from top) for large forms like Spawn. Both cap the height at the visible
+   * window (without the keyboard) and scroll the body, so popovers inside must portal out (`Menu portal`) or they
+   * are clipped. On a phone both take the full width, 8px from the edges.
    */
   position?: 'center' | 'top';
   /** Show the close (×) button in the header. Default true for `top`, false for `center`. */
@@ -107,7 +108,7 @@ export function Dialog({
   return (
     <div
       className={cn(
-        'fixed inset-0 z-50 flex justify-center p-4 box-border bg-scrim',
+        'fixed inset-x-0 top-(--app-top) h-(--app-height) z-50 flex justify-center p-4 phone:p-2 box-border bg-scrim',
         position === 'center' ? 'items-center' : 'items-start pt-16',
       )}
       onMouseDown={(e) => {
@@ -124,8 +125,8 @@ export function Dialog({
         tabIndex={-1}
         onKeyDown={onKeyDown}
         className={cn(
-          'flex flex-col max-w-full max-h-[calc(100vh-32px)] bg-card border border-line-3 shadow-dialog box-border outline-none',
-          position === 'center' ? 'gap-3.5 p-5 rounded-2xl' : 'rounded-3xl overflow-hidden',
+          'flex flex-col max-w-full max-h-full phone:w-full! bg-card border border-line-3 shadow-dialog box-border outline-none',
+          position === 'center' ? 'gap-3.5 p-5 phone:p-4 rounded-2xl' : 'rounded-3xl overflow-hidden',
           className,
         )}
         style={{ width }}
@@ -139,19 +140,19 @@ export function Dialog({
                   {title}
                 </h2>
                 {description && (
-                  <span id={descId} className="text-[12.5px] text-ink-3 wrap-anywhere">
+                  <span id={descId} className="text-[12.5px] text-ink-3 wrap-anywhere phone:max-h-[calc(var(--app-height)*0.25)] phone:overflow-y-auto">
                     {description}
                   </span>
                 )}
               </div>
               {headerActions}
-              {close && <IconButton icon="close" aria-label="Close" size={32} onClick={onClose} />}
+              {close && <IconButton icon="close" aria-label="Close" size={32} onClick={onClose} className="touch:-mr-2.5" />}
             </div>
             {/* The body takes what the header and footer leave of the capped height and scrolls, so a tall
                 dialog on a short window keeps its footer actions on screen. It bleeds into the dialog's
                 padding (-mx-5 px-5, -my-2 py-2) so focus rings and small overhangs are not clipped. */}
             {Children.toArray(children).length > 0 && (
-              <div className="flex flex-col gap-3.5 min-h-0 min-w-0 -mx-5 px-5 -my-2 py-2 overflow-y-auto overflow-x-hidden">
+              <div className="flex flex-col gap-3.5 min-h-0 min-w-0 -mx-5 px-5 phone:-mx-4 phone:px-4 -my-2 py-2 overflow-y-auto overflow-x-hidden">
                 {children}
               </div>
             )}
@@ -159,21 +160,21 @@ export function Dialog({
           </>
         ) : (
           <>
-            <div className="flex items-center gap-2.5 px-5 py-4 border-b border-line">
+            <div className="flex items-center gap-2.5 px-5 py-4 phone:py-2.5 border-b border-line shrink-0">
               {icon}
               <h2 id={titleId} className="m-0 text-[16px] font-semibold flex-1">
                 {title}
               </h2>
               {headerActions}
-              {close && <IconButton icon="close" aria-label="Close" size={32} onClick={onClose} />}
+              {close && <IconButton icon="close" aria-label="Close" size={32} onClick={onClose} className="touch:-mr-2.5" />}
             </div>
             {description && (
-              <p id={descId} className="m-0 px-5 pt-3 text-[12.5px] text-ink-3 wrap-anywhere">
+              <p id={descId} className="m-0 px-5 pt-3 text-[12.5px] text-ink-3 wrap-anywhere shrink-0 phone:max-h-[calc(var(--app-height)*0.25)] phone:overflow-y-auto">
                 {description}
               </p>
             )}
             <div className="flex-1 min-h-0 min-w-0 overflow-y-auto overflow-x-hidden">{children}</div>
-            {footer && <div className="flex flex-wrap justify-end gap-2 px-5 py-4 border-t border-line">{footer}</div>}
+            {footer && <div className="flex flex-wrap justify-end gap-2 px-5 py-4 phone:py-2.5 border-t border-line shrink-0">{footer}</div>}
           </>
         )}
       </div>
