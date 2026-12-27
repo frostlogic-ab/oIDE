@@ -2,13 +2,13 @@
  * Dev mock for the Wall and Spawn (docs/wiki/raw/design/Main.dc.html, Spawn.dc.html).
  *
  * The default fixtures (./fixtures.ts) are the six agents drawn on the canvas. Add `?wall=<mode>`
- * to the dev:web URL to see the other tile states and the empty states:
+ * to the dev:web URL to see other states:
  *   ?wall=states       + queued, rate-limited, error, paused, waiting on a job, Bypass-mode, Gate failed + Needs a person and checks-to-accept tiles
  *   ?wall=line         the Line view with about 30 agents in every state (the design's sample work)
  *   ?wall=line-held    the same, with agents held for a line alarm and for a changed checks list (both banners)
  *   ?wall=empty        projects but no agents
  *   ?wall=no-projects  nothing open yet
- * `&view=line` opens the Line view with any of them.
+ * The Agents screen opens on the Line, and with `states` on Tiles; `&view=tiles` or `&view=line` says which.
  * `agents.spawn` creates queued agents that start (up to Settings › Agents › Max running) and
  * stream a few activity lines; `projects.open` answers null (no folder picker in a browser).
  * Every value goes through the protocol schemas.
@@ -27,10 +27,11 @@ export function wallMockMode(search = typeof location !== 'undefined' ? location
   return v === 'states' || v === 'line' || v === 'line-held' || v === 'empty' || v === 'no-projects' ? v : 'design';
 }
 
-/** True when the dev URL asks for the Line view: `?wall=line`, `?wall=line-held` or `&view=line`. */
-export function opensOnLine(search = typeof location !== 'undefined' ? location.search : ''): boolean {
-  const mode = wallMockMode(search);
-  return mode === 'line' || mode === 'line-held' || new URLSearchParams(search).get('view') === 'line';
+/** The view the dev URL opens on: `&view=line` or `&view=tiles`, else Tiles for the tile states and the Line for the rest. */
+export function mockAgentsView(search = typeof location !== 'undefined' ? location.search : ''): Settings['ui']['agentsView'] {
+  const view = new URLSearchParams(search).get('view');
+  if (view === 'line' || view === 'tiles') return view;
+  return wallMockMode(search) === 'states' ? 'tiles' : 'line';
 }
 
 /** Extra tiles for `?wall=states`: every state the Wall can draw beyond the canvas six. */

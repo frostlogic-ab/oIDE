@@ -10,7 +10,7 @@
  * What else it reports, only while the matching switch is on (main checks again):
  * - web vitals per screen visit (FCP, LCP and TTFB of the first screen; CLS and INP of every visit);
  * - a perf summary every 30 minutes: sampled IPC round trips (p50 / p95), long tasks, JS heap bucket,
- *   and Wall render time with the number of agents on it;
+ *   and render time of the Agents screen: which view (Line or tiles) and the number of agents on it;
  * - built-in command bar commands (never extension commands);
  * - a status chip pinned on the line's river (which kind of status);
  * - clicks on the Wall's promo card (which promo only);
@@ -46,7 +46,8 @@ import {
   type TipId,
   type UsageRange,
 } from '@oide/protocol';
-import { useAgents } from '../stores/agents';
+import { useWall } from '../screens/Wall/wallState';
+import { onWall, useAgents } from '../stores/agents';
 import { useRouter, type Route } from '../stores/router';
 import { useSettings } from '../stores/settings';
 import { oide, setInvokeTimer } from './bridge';
@@ -71,8 +72,8 @@ export const IPC_SAMPLE_EVERY = 10;
 const MAX_SAMPLES = 2000;
 let ipcCounter = 0;
 const ipcSamples: number[] = [];
-const wallSamples: number[] = [];
-let wallAgentsMax = 0;
+/** The two views draw very different things, so their render times are never mixed. */
+const wallSamples: Record<'line' | 'tiles', { ms: number[]; agentsMax: number }> = { line: { ms: [], agentsMax: 0 }, tiles: { ms: [], agentsMax: 0 } };
 let longTasks = 0;
 
 /** Timer for every `oide.invoke` (lib/bridge.ts; telemetry commands are excluded there). */
@@ -87,10 +88,16 @@ export function percentile(sorted: readonly number[], p: number): number | undef
   return sorted[i];
 }
 
+/** One opening of the Agents screen: how long until it was drawn, and how many agents it had. */
+export function recordWallRender(view: 'line' | 'tiles', ms: number, agents: number): void {
+  const s = wallSamples[view];
+  if (s.ms.length < MAX_SAMPLES) s.ms.push(ms);
+  s.agentsMax = Math.max(s.agentsMax, agents);
+}
+
 /** The perf summary for the last window, then reset (exported for tests). */
 export function takePerfSummary(windowMin: number): Record<string, number | string> {
   const ipc = [...ipcSamples].sort((a, b) => a - b);
-  const wall = [...wallSamples].sort((a, b) => a - b);
   const out: Record<string, number | string> = {
     window_min: Math.max(1, Math.min(1440, Math.round(windowMin))),
     ipc_samples: Math.min(ipc.length, 10_000),
@@ -102,14 +109,20 @@ export function takePerfSummary(windowMin: number): Record<string, number | stri
   if (p95 !== undefined) out.ipc_p95_ms = Math.round(p95);
   const heap = (performance as unknown as { memory?: { usedJSHeapSize?: number } }).memory?.usedJSHeapSize;
   if (typeof heap === 'number') out.memory = memoryBucket(heap);
-  const w50 = percentile(wall, 50);
+  // The view that was opened most in this window.
+  const view = wallSamples.tiles.ms.length > wallSamples.line.ms.length ? 'tiles' : 'line';
+  const wall = wallSamples[view];
+  const w50 = percentile(wall.ms.sort((a, b) => a - b), 50);
   if (w50 !== undefined) {
     out.wall_render_ms = Math.round(w50);
-    out.wall_agents = countBucket(wallAgentsMax);
+    out.wall_agents = countBucket(wall.agentsMax);
+    out.wall_view = view;
   }
   ipcSamples.length = 0;
-  wallSamples.length = 0;
-  wallAgentsMax = 0;
+  for (const s of Object.values(wallSamples)) {
+    s.ms.length = 0;
+    s.agentsMax = 0;
+  }
   longTasks = 0;
   return out;
 }
@@ -635,11 +648,13 @@ export function connectTelemetry(
     send({ type: 'pageview', ...s });
     if (s.screen === 'wall') {
       const t0 = performance.now();
-      const n = useAgents.getState().order.length;
+      const { byId, order } = useAgents.getState();
+      const n = order.filter((id) => byId[id] && onWall(byId[id])).length;
       requestAnimationFrame(() =>
         requestAnimationFrame(() => {
-          if (wallSamples.length < MAX_SAMPLES) wallSamples.push(performance.now() - t0);
-          wallAgentsMax = Math.max(wallAgentsMax, n);
+          const { view } = useWall.getState();
+          // Archived draws none of them.
+          if (view !== 'archived') recordWallRender(view === 'line' ? 'line' : 'tiles', performance.now() - t0, n);
         }),
       );
     }

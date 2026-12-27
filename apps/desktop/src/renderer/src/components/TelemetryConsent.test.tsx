@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
-import { Settings, type OideBridge, type TelemetryStatus } from '@oide/protocol';
+import { countBucket, Settings, TELEMETRY_EVENTS, type OideBridge, type TelemetryStatus } from '@oide/protocol';
 import { installFallbackBridge } from '../lib/bridge';
-import { percentile, takePerfSummary, recordIpc, IPC_SAMPLE_EVERY, trackCommand } from '../lib/telemetry';
+import { percentile, takePerfSummary, recordIpc, recordWallRender, IPC_SAMPLE_EVERY, trackCommand } from '../lib/telemetry';
 import { useSettings } from '../stores/settings';
 import { CONSENT_DELAY_MS, TelemetryConsent } from './TelemetryConsent';
 
@@ -117,6 +117,16 @@ describe('renderer telemetry helpers', () => {
     expect(s.ipc_samples).toBe(100);
     expect(typeof s.ipc_p50_ms).toBe('number');
     expect(takePerfSummary(30).ipc_samples).toBe(0);
+  });
+
+  it('the perf summary never mixes the render times of the Line and the tiles', () => {
+    takePerfSummary(1);
+    recordWallRender('tiles', 400, 90);
+    for (const ms of [30, 10, 20]) recordWallRender('line', ms, 60);
+    const s = takePerfSummary(30);
+    expect(s).toMatchObject({ wall_view: 'line', wall_render_ms: 20, wall_agents: countBucket(60) });
+    expect(TELEMETRY_EVENTS.perf_summary.props.safeParse(s).success).toBe(true);
+    expect(takePerfSummary(30)).not.toHaveProperty('wall_view');
   });
 
   it('reports only built-in commands, only when usage analytics is on', () => {

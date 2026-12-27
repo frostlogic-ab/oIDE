@@ -1,5 +1,6 @@
 import type { UiOpenRequest } from '@oide/protocol';
 import { openArtifactAgent } from '../screens/Artifacts/openArtifactAgent';
+import { useWall } from '../screens/Wall/wallState';
 import { navigate, type ScreenId } from '../stores/router';
 import { useScope } from '../stores/scope';
 import { oide } from './bridge';
@@ -14,6 +15,8 @@ import { oide } from './bridge';
 export function openUiRequest(r: UiOpenRequest): void {
   switch (r.to) {
     case 'screen':
+      // "Show me the agents" never means the archived ones, like the "Go to Agents" command.
+      if (r.screen === 'wall') useWall.getState().showLive();
       // Every `UiScreen` takes no params, or only optional ones.
       (navigate as (screen: ScreenId, params: Record<string, never>) => void)(r.screen, {});
       return;

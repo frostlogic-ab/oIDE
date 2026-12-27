@@ -4,7 +4,7 @@ import { rm } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
-import { FAKE_CLAUDE, launchApp, type LaunchedApp } from './app';
+import { FAKE_CLAUDE, launchApp, openTiles, type LaunchedApp } from './app';
 
 /**
  * Crash isolation, end to end: an agent waits on a permission prompt, the renderer process is
@@ -63,9 +63,9 @@ test('Settings › Diagnostics reports checks without raw paths, and an error bo
 test('killing the renderer never kills agents; the window reloads and rehydrates', async () => {
   const { page, app } = ctx;
   const invoke = invokeIn(page);
-  await page.getByRole('navigation', { name: 'Primary' }).getByRole('button', { name: 'Agents', exact: true }).click();
   await invoke('settings.update', { patch: { claude: { extraFlags: '--fake-scenario review' } } });
   const project = (await invoke('projects.open', { path: repo })) as { id: string };
+  await openTiles(page);
   const [agent] = (await invoke('agents.spawn', {
     projectId: project.id,
     title: 'Crash survivor',

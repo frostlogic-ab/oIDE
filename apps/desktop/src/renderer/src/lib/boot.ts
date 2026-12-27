@@ -20,6 +20,8 @@ import { connectCommands, registerCoreCommands } from './coreCommands';
 import { connectExtensions } from '../extensions/store';
 import { connectKeybindings } from './keybindings';
 import { connectTelemetry } from './telemetry';
+import { connectStartView } from '../screens/Wall/startView';
+import { useWall } from '../screens/Wall/wallState';
 import { connectOpenFiles } from '../screens/Files/filesStore';
 import { connectArtifactOpenRequests, openArtifactAgent } from '../screens/Artifacts/openArtifactAgent';
 import { connectVideoTakeToasts } from '../screens/Artifacts/exportDesign';
@@ -84,6 +86,7 @@ export function agentPromptOnScreen(agentId: string): boolean {
     route: useRouter.getState().route as ToastView['route'],
     scope: useScope.getState().scope,
     projectId: a?.projectId,
+    tiles: useWall.getState().view === 'active',
     ...(artifactId ? { artifactId } : {}),
     ...(a?.kind === 'orchestrator' ? { orchestratorPanel: useOrchestrator.getState().panel !== 'closed' } : {}),
   });
@@ -127,6 +130,7 @@ export function startStores(): () => void {
     connectProjects(),
     connectScope(),
     connectSettings(),
+    connectStartView(),
     connectCli(),
     connectAgy(),
     connectCodex(),

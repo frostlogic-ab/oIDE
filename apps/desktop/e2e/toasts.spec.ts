@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, test } from '@playwright/test';
-import { FAKE_CLAUDE, launchApp, type LaunchedApp } from './app';
+import { FAKE_CLAUDE, launchApp, openTiles, type LaunchedApp } from './app';
 
 /**
  * Conformance M2 and M3 in the real app: the needs-permission toast sits bottom-left (never over an
@@ -66,7 +66,7 @@ test('needs-permission toast: bottom-left above the status bar, removed when the
   expect(box.x).toBeLessThan(viewport.width / 2);
   expect(box.y + box.height).toBeLessThanOrEqual(status.y);
 
-  await rail.getByRole('button', { name: 'Agents' }).click();
+  await openTiles(page);
   await page.getByRole('group', { name: 'Permission: Run npm test' }).getByRole('button', { name: /Allow once/ }).click();
   await expect(toasts.getByText(/Toast check needs permission/)).toHaveCount(0, { timeout: 10_000 });
 });

@@ -2,7 +2,7 @@ import { mkdtempSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { _electron as electron, type ElectronApplication, type Page } from '@playwright/test';
+import { _electron as electron, expect, type ElectronApplication, type Page } from '@playwright/test';
 
 const appDir = resolve(import.meta.dirname, '..');
 
@@ -71,4 +71,15 @@ export async function launchApp(extraEnv: Record<string, string> = {}, opts: { u
       await rm(userData, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 });
     },
   };
+}
+
+/**
+ * Agents, on Tiles: for what only a tile shows (its prompt, badges and buttons, the Projects sidebar). Agents opens on the
+ * Line. Needs an open project: without one there is no switch. The app keeps the choice, also over a reload.
+ */
+export async function openTiles(page: Page): Promise<void> {
+  await page.getByRole('navigation', { name: 'Primary' }).getByRole('button', { name: 'Agents' }).click();
+  const tiles = page.getByRole('radiogroup', { name: 'Show agents' }).getByRole('radio', { name: 'Tiles' });
+  await tiles.click();
+  await expect(tiles).toBeChecked();
 }

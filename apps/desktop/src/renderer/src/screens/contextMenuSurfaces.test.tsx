@@ -8,6 +8,7 @@ import FilesScreen from './Files/index';
 import ReviewScreen from './Review/index';
 import { ProjectSidebar } from './Wall/components/ProjectSidebar';
 import WallScreen from './Wall/index';
+import { useWall } from './Wall/wallState';
 
 // Each right-click menu reports its own surface (`useContextMenu`'s onOpen → context_menu_opened).
 vi.mock('../lib/telemetry', async (orig) => ({ ...(await orig<typeof import('../lib/telemetry')>()), trackContextMenuOpened: vi.fn() }));
@@ -18,7 +19,10 @@ const tracked = vi.mocked(trackContextMenuOpened);
 const menu = () => screen.getByRole('menu');
 const closeMenu = () => fireEvent.keyDown(within(menu()).getAllByRole('menuitem')[0]!, { key: 'Escape' });
 
-beforeEach(() => tracked.mockClear());
+beforeEach(() => {
+  tracked.mockClear();
+  useWall.setState({ view: 'active' });
+});
 afterEach(cleanup);
 
 describe('right-click menu surfaces', () => {

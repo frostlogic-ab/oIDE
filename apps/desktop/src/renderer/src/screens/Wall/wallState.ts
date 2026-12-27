@@ -23,7 +23,7 @@ export const HIGHLIGHT_MS = 6000;
 
 interface WallState {
   view: WallView;
-  /** The live view shown before Archived: what `showLive` goes back to. */
+  /** The live view shown before Archived: what `showLive` goes back to. `startView.ts` sets the first one. */
   lastLive: LiveView;
   /** Search text of the Archived view. */
   archiveQuery: string;
@@ -65,7 +65,7 @@ interface WallState {
 let highlightTimer: ReturnType<typeof setTimeout> | undefined;
 
 /** The live view to be in: the one on screen, or from Archived the one before it. */
-const liveView = (s: Pick<WallState, 'view' | 'lastLive'>): LiveView => (s.view === 'archived' ? s.lastLive : s.view);
+export const liveView = (s: Pick<WallState, 'view' | 'lastLive'>): LiveView => (s.view === 'archived' ? s.lastLive : s.view);
 
 /** Highlight these agents, and no others, for HIGHLIGHT_MS. */
 function highlightFor(ids: string[]): Pick<WallState, 'highlighted'> {
@@ -75,8 +75,8 @@ function highlightFor(ids: string[]): Pick<WallState, 'highlighted'> {
 }
 
 export const useWall = create<WallState>()((set, get) => ({
-  view: 'active',
-  lastLive: 'active',
+  view: 'line',
+  lastLive: 'line',
   archiveQuery: '',
   filter: 'all',
   query: '',

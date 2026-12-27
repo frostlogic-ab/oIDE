@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AgentSummary, LineRun, OideBridge, PermissionRequest } from '@oide/protocol';
 import { installFallbackBridge } from '../../../lib/bridge';
 import { keymap } from '../../../lib/keymap';
-import { LINE_MARKS, lineMarkOf, lineOrder, type LineStep } from '../../../lib/line';
+import { LINE_MARKS, lineMarkOf, lineOrder, placeOf, type LineStep } from '../../../lib/line';
 import { projects, settings } from '../../../lib/mock/fixtures';
 import { lineAgents, lineLanded, lineRuns } from '../../../lib/mock/wall';
 import { trackContextMenuOpened, trackWallView } from '../../../lib/telemetry';
@@ -17,6 +17,12 @@ import WallScreen from '../index';
 import { useWall } from '../wallState';
 
 vi.mock('../../../lib/telemetry', async (orig) => ({ ...(await orig<typeof import('../../../lib/telemetry')>()), trackContextMenuOpened: vi.fn(), trackWallView: vi.fn() }));
+
+// A row asks for its place each time it renders, and nothing else on the line does.
+vi.mock('../../../lib/line', async (orig) => {
+  const line = await orig<typeof import('../../../lib/line')>();
+  return { ...line, placeOf: vi.fn(line.placeOf) };
+});
 
 /** What main answers about the past; undefined: the read fails. */
 let past: { landed?: AgentSummary[]; runs?: LineRun[] } = {};
@@ -106,8 +112,8 @@ describe('The line: columns', () => {
 });
 
 describe('The line: bar', () => {
-  it('Line, Tiles, Archived: the switch changes the view and Tiles stays the default', () => {
-    expect(useWall.getInitialState().view).toBe('active');
+  it('Line, Tiles, Archived: the switch changes the view and Line is the default', () => {
+    expect(useWall.getInitialState()).toMatchObject({ view: 'line', lastLive: 'line' });
     render(<WallScreen />);
     const views = within(screen.getByRole('radiogroup', { name: 'Show agents' })).getAllByRole('radio');
     expect(views.map((v) => v.textContent)).toEqual(['Line', 'Tiles', expect.stringMatching(/^Archived/)]);
@@ -284,6 +290,43 @@ describe('The line: rows', () => {
     expect(useWall.getState().view).toBe('line');
     expect(row('Tag and publish').dataset.highlighted).toBe('true');
     await waitFor(() => expect(focusedTitle()).toBe('Tag and publish'));
+  });
+});
+
+describe('The line: what a change renders', () => {
+  /** About 60 agents, in every state. */
+  const sixty = [...sample, ...sample.map((a) => ({ ...a, id: `${a.id}-2`, title: `${a.title} again`, createdAt: a.createdAt + 1 }))].slice(0, 60);
+  /** The agents whose rows rendered since the last call. */
+  const rendered = () => {
+    const ids = vi.mocked(placeOf).mock.calls.map(([a]) => a.title);
+    vi.mocked(placeOf).mockClear();
+    return [...new Set(ids)];
+  };
+
+  it('a change to one of 60 agents renders its row and no other', async () => {
+    seed(sixty);
+    render(<WallScreen />);
+    await act(async () => {});
+    expect(rendered()).toHaveLength(60);
+    update('Apple Pay button', { activity: ['Edit WalletButton.tsx'] });
+    expect(rendered()).toEqual(['Apple Pay button']);
+    // It asks: the counts, the river, the cards and its place in the column change with it.
+    update('Apple Pay button', { status: 'needs-permission', pendingPermission: { ...byTitle('Order summary panel').pendingPermission!, requestId: 'new' } });
+    expect(rendered()).toEqual(['Apple Pay button']);
+    // It moves to another column.
+    update('Apple Pay button', { status: 'ready-for-review', pendingPermission: undefined });
+    expect(rendered()).toEqual(['Apple Pay button']);
+  });
+
+  it('a transcript line, and moving the selection, render no other rows', async () => {
+    seed(sixty);
+    render(<WallScreen />);
+    await act(async () => {});
+    rendered();
+    act(() => useAgents.getState().applyBatch([{ agentId: byTitle('Apple Pay button').id, seq: 1, ts: 1, type: 'text', text: 'Hi' } as never]));
+    expect(rendered()).toEqual([]);
+    act(() => row('Apple Pay button').focus());
+    expect(rendered()).toEqual(['Apple Pay button']);
   });
 });
 

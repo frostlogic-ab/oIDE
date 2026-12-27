@@ -10,7 +10,7 @@ export type ShortcutGroupId = 'global' | 'wall' | 'focus' | 'files' | 'review' |
 
 export const SHORTCUT_GROUP_TITLES: Readonly<Record<ShortcutGroupId, string>> = {
   global: 'Everywhere',
-  wall: 'Wall',
+  wall: 'Agents',
   focus: 'Focus',
   files: 'Files',
   review: 'Review',
@@ -58,7 +58,7 @@ export function actionLabel(action: string): string {
 
 /** Name inside its group: "Files: search in files" → "Search in files". */
 function shortLabel(action: string): string {
-  const label = actionLabel(action).replace(/^(Files|Review|Wall): /, '');
+  const label = actionLabel(action).replace(/^(Files|Review): /, '');
   return label.charAt(0).toUpperCase() + label.slice(1);
 }
 

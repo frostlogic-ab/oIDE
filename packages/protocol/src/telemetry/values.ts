@@ -81,6 +81,7 @@ export const BUILTIN_COMMAND_IDS = [
   'oide.agent.runAgain',
   'oide.agent.copyTranscript',
   'oide.wall.search',
+  'oide.wall.switchView',
   'oide.notifications.snooze',
   'oide.shortcuts',
 ] as const;

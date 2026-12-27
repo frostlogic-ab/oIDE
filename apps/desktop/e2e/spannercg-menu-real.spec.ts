@@ -4,7 +4,7 @@ import { rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { expect, test } from '@playwright/test';
-import { launchApp, type LaunchedApp } from './app';
+import { launchApp, openTiles, type LaunchedApp } from './app';
 
 /**
  * The manual check of spannercg's project menu (wiki extensions.md), with an installed spannercg: it runs only when the variable
@@ -73,6 +73,7 @@ process.exit(r.status ?? 1);
   const invoke: Invoke = (command, input) => page.evaluate(([c, i]) => (window as unknown as { oide: { invoke: Invoke } }).oide.invoke(c as string, i), [command, input] as const);
   const project = (await invoke('projects.open', { path: repo })) as { id: string };
 
+  await openTiles(page);
   const menu = page.getByRole('menu');
   const openMenu = async () => {
     await page.getByRole('complementary', { name: 'Projects' }).getByRole('button', { name: /^shop/ }).click({ button: 'right' });

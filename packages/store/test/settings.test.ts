@@ -141,6 +141,17 @@ describe('SettingsService', () => {
     expect(new SettingsService({ db }).get().ui.panelWidths).toEqual({});
   });
 
+  it('ui.agentsView: older settings load and open on the line, and a pick of the tiles is there after a restart', () => {
+    const db = openDatabase(':memory:');
+    new KvRepo(db, 'settings').set('global', { ui: { accent: '#7FC8A9' } });
+    const svc = new SettingsService({ db });
+    expect(svc.loadErrors).toEqual([]);
+    expect(svc.get().ui).toMatchObject({ accent: '#7FC8A9', agentsView: 'line' });
+    svc.update({ ui: { agentsView: 'tiles' } });
+    expect(new SettingsService({ db }).get().ui).toMatchObject({ accent: '#7FC8A9', agentsView: 'tiles' });
+    expect(() => svc.update({ ui: { agentsView: 'archived' } })).toThrow();
+  });
+
   it('a stale stored sidebar width is dropped on load without resetting the rest of ui', () => {
     const db = openDatabase(':memory:');
     new KvRepo(db, 'settings').set('global', { ui: { accent: '#7FC8A9', crashReports: true, panelWidths: { 'wall.projects': 5, 'focus.inspector': 400, ['__proto__']: 300 } } });
