@@ -14,6 +14,7 @@ import {
   type GateProducedBy,
   type ChecksRun,
   type GateMainRetry,
+  type LineRerunSkip,
   type ReviewVerdict,
   type Settings,
   type UserMessage,
@@ -120,8 +121,11 @@ const ENV_WHY: Record<'cancelled' | 'batch-unanswered' | NonNullable<ChecksRun['
   setup: 'could not start: installing the dependencies again first (the lockfile changed) failed',
 };
 
-/** What started a gate: a submit, a change to Verified work, or a restart in the middle of checks. */
-export type GateTrigger = 'submit' | 'changed' | 'restart' | 'main_moved';
+/**
+ * What started a gate: a submit, a change to Verified work, a restart in the middle of checks, main moving, or a
+ * person's "Run their checks again" on a line alarm.
+ */
+export type GateTrigger = 'submit' | 'changed' | 'restart' | 'main_moved' | 'line_rerun';
 
 /** Quiet time after the last change to Verified work before it is checked again. */
 export const REVERIFY_DELAY_MS = 30_000;
@@ -230,6 +234,8 @@ interface Gate {
   retryTimer?: ReturnType<typeof setTimeout>;
   /** While a retry waits: the look at the CPU that runs it early once the machine is quiet. */
   quietPoll?: ReturnType<typeof setInterval>;
+  /** `line_rerun`: the alarm that held this work, kept on `checking` until its checks pass (the banner stays, busy). */
+  heldFor?: NonNullable<AgentVerification['line']>;
   /** Started on changed work whose declared checks had not run (`checks-missing`). */
   afterMissing?: boolean;
   /** The fingerprint the work was last Verified on, before this gate: a merge-only change since is quiet. */
@@ -516,6 +522,7 @@ const AUTO_NOTE: Record<NonNullable<Gate['auto']>, string> = {
   changed: 'The work changed after it was verified, so oIDE checks it again.',
   restart: 'oIDE quit while it was checking this work, so it runs the checks again.',
   main_moved: 'Main moved, so oIDE checks this work again.',
+  line_rerun: 'The same tests failed in several agents. You asked oIDE to run the checks again.',
 };
 /** The reason while a gate started from `base-failing` runs. */
 const AFTER_BASE_NOTE = 'The work changed while main failed its checks, so oIDE checks it again.';
@@ -772,6 +779,7 @@ export class VerificationService {
     delete g.keepReview;
     delete g.afterBase;
     delete g.keepNote;
+    delete g.heldFor;
     this.clearRetry(g);
     // New work: its earlier failure no longer counts towards a line alarm (its next run says again).
     this.line.forget(agentId);
@@ -881,7 +889,7 @@ export class VerificationService {
         continue;
       }
       if (v.state === 'checking' && !this.gates.has(a.id) && (SETTLED.has(a.status) || taken) && !a.mergeConflict && this.applies(a.id)) {
-        const g: Gate = { agentId: a.id, phase: 'turn-ended', round: v.round, maxRounds: this.settings.maxRounds, startedAt: v.startedAt, token: 0, sawWorking: false, checks: 'pending', reviewer: 'off', ...(retry ? { auto: 'main_moved', ...retry } : { auto: 'restart', ...(this.verifiedSince(a.id, undefined) ? { since: this.verifiedSince(a.id, undefined)! } : {}) }) };
+        const g: Gate = { agentId: a.id, phase: 'turn-ended', round: v.round, maxRounds: this.settings.maxRounds, startedAt: v.startedAt, token: 0, sawWorking: false, checks: 'pending', reviewer: 'off', ...(retry ? { auto: 'main_moved', ...retry } : { ...(v.line ? { auto: 'line_rerun', heldFor: v.line } : { auto: 'restart' }), ...(this.verifiedSince(a.id, undefined) ? { since: this.verifiedSince(a.id, undefined)! } : {}) }) };
         // The answer to a check-failure send-back: what was sent still decides an answer with no change.
         if (taken && v.sent) {
           g.fixing = 'checks';
@@ -1187,9 +1195,49 @@ export class VerificationService {
     }
   }
 
+  /**
+   * "Run their checks again" on a line alarm's banner: the gate starts again at step 1, on the same worktree, for every
+   * agent held for alarm `lineId` (`verification.line.id`) that may start, and for no other. Same rules as re-verify on
+   * its own, and nothing runs on work over its card's budget; the ones that may not start come back with the reason.
+   * An agent whose gate already runs again is no longer held, so a second click does nothing to it.
+   */
+  rerunLine(lineId: string): { started: string[]; skipped: Array<{ agentId: string; reason: LineRerunSkip }> } {
+    const started: string[] = [];
+    const skipped: Array<{ agentId: string; reason: LineRerunSkip }> = [];
+    if (this.closed) return { started, skipped };
+    const held = this.o.agents.list().filter((a) => !a.archived && !this.gates.has(a.id) && a.verification?.state === 'failed' && a.verification.line?.id === lineId);
+    // An alarm is one project's (`LineAlarms.note`).
+    if (held[0]) this.line.renew(lineId, held[0].projectId, held.map((a) => ({ agentId: a.id, files: a.verification!.line!.files })), this.now);
+    for (const a of held) {
+      const reason = budgetHeld(a) ? 'budget' : this.whyNotRestart(a);
+      if (reason) {
+        skipped.push({ agentId: a.id, reason });
+        continue;
+      }
+      this.unschedule(a.id);
+      const g: Gate = { agentId: a.id, phase: 'turn-ended', round: 0, maxRounds: this.settings.maxRounds, startedAt: this.now, token: 0, sawWorking: false, checks: 'pending', reviewer: 'off', auto: 'line_rerun', heldFor: a.verification!.line! };
+      this.gates.set(a.id, g);
+      started.push(a.id);
+      // Said at once, before the pass publishes anything of its own (as `noteSubmitted` does).
+      this.publish(g, 'checking', { reviewer: this.settings.reviewer ? 'pending' : 'off' });
+      this.maybeStart(this.o.agents.get(a.id) ?? a);
+    }
+    this.o.log?.debug('line alarm: running the held checks again', { started: started.length, skipped: skipped.length });
+    return { started, skipped };
+  }
+
   /** Idle, settled, nothing else of oIDE's on it, the gate applies, its account not rate-limited. */
   private mayRestart(a: AgentSummary): boolean {
-    return !this.gates.has(a.id) && SETTLED.has(a.status) && !a.mergeConflict && !a.prFix && this.applies(a.id) && !this.o.accountLimited?.(a.id);
+    return !this.whyNotRestart(a);
+  }
+
+  /** Why oIDE may not start the gate again on this agent now; undefined when it may. */
+  private whyNotRestart(a: AgentSummary): Exclude<LineRerunSkip, 'budget'> | undefined {
+    if (a.status === 'rate-limited' || this.o.accountLimited?.(a.id)) return 'limit';
+    if (this.gates.has(a.id) || !SETTLED.has(a.status)) return 'busy';
+    if (a.mergeConflict) return 'conflict';
+    if (a.prFix) return 'pr_fix';
+    return this.applies(a.id) ? undefined : 'gate_off';
   }
 
   /** Run the gate again on work left in `checks-missing`, on the same worktree. */
@@ -1231,6 +1279,8 @@ export class VerificationService {
       ...(g.producedBy ? { producedBy: g.producedBy } : {}),
       // A retry after main moved carries the failure it checks again, so a restart does not lose it.
       ...(g.auto === 'main_moved' && g.earlier && (state === 'checking' || state === 'reviewing') ? { mainRetry: { cause: g.earlier.cause, checks: g.earlier.checks, ...(g.mainSha ? { mainSha: g.mainSha } : {}) } } : {}),
+      // The held work whose checks run again stays on its alarm's banner until they pass or say otherwise.
+      ...(g.heldFor && state === 'checking' ? { line: g.heldFor } : {}),
       startedAt: g.startedAt,
       ...extra,
     };
@@ -1384,6 +1434,7 @@ export class VerificationService {
       if (run.fingerprint) g.checkedOn = run.fingerprint.slice(0, 100);
       // Passing now: an earlier failure of this agent no longer counts towards a line alarm.
       this.line.forget(id);
+      delete g.heldFor;
     }
     if (skippedWhy) g.reason = `Checks skipped: ${skippedWhy}`;
     if (!v.reviewer) return this.finishPass(g, token);

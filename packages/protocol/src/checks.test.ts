@@ -193,6 +193,14 @@ describe('checks.* IPC commands', () => {
     expect(Commands['checks.save'].input.safeParse({ projectId: 'p1', checks: many }).success).toBe(false);
   });
 
+  it('verification.rerunLine takes an alarm id only', () => {
+    const { input, output } = Commands['verification.rerunLine'];
+    expect(input.safeParse({ lineId: 'line-abc-1' }).success).toBe(true);
+    for (const bad of [{}, { lineId: '' }, { lineId: 'x'.repeat(61) }]) expect(input.safeParse(bad).success).toBe(false);
+    expect(output.safeParse({ started: ['a1'], skipped: [{ agentId: 'a2', reason: 'limit' }] }).success).toBe(true);
+    expect(output.safeParse({ started: [], skipped: [{ agentId: 'a2', reason: 'other' }] }).success).toBe(false);
+  });
+
   it('checks.run, cancel and changed take an agent id; checks.output also a plain-word check id', () => {
     for (const name of ['checks.run', 'checks.cancel', 'checks.changed'] as const) {
       expect(Commands[name].input.safeParse({ agentId: 'agt-1' }).success, name).toBe(true);

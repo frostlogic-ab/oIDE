@@ -414,14 +414,33 @@ reason "The line has a problem: same failures in N agents (files). oIDE did not 
 agent; look at main or the machine first." Agents that join later get the same `id`, and the count goes
 up on all of them.
 
-- The Wall shows **one** banner per alarm above the tiles (All and Needs you): "The line has a problem:
-  same failures in N agents", the shared files, and each held agent (a button that focuses its tile).
+- The Wall shows **one** banner per alarm above the tiles (All and Needs you): "The same tests fail in N
+  agents", the shared files, each held agent (a button that focuses its tile) and **Run their checks again**.
   Their tiles say "Line problem" instead of "Gate failed"; Needs you and the app icon badge count the
   alarm once.
 - One in-app warning and one desktop notification when the alarm is raised, none per agent after that.
 - The first agent's failure, before anyone else failed the same way, was already sent back as usual.
 - Failures without test files (lint, typecheck) and `environment` failures never feed the alarm. In
-  memory only: a restart forgets it.
+  memory only: a restart forgets it (the held agents keep `verification.line`).
+
+**Run their checks again** (`verification.rerunLine { lineId }` → `{ started, skipped }`,
+`VerificationService.rerunLine`) starts the gate itself again, at step 1 on the same worktree, for the work held
+for that alarm. Main moving also brings held work back, but does not help when the machine was the cause;
+`checks.run` is only shown and gives no verdict.
+
+- Main finds the agents by `verification.line.id` (state `failed`), never from the window's list. It starts
+  the ones that may start by the rules of re-verify on its own (`whyNotRestart`), unless their card is over its budget.
+- The others stay held and come back in `skipped` with a reason, which the banner shows after their title: `limit` (its
+  account is at its plan limit, hard rule 6), `busy` (not idle), `conflict`, `pr_fix`, `budget` or `gate_off`.
+- While the checks run, the `checking` state keeps `line`, so the banner stays with its button busy, in every
+  window and after a restart. These agents count under Running, not Needs you. A second click finds nothing
+  held, so each agent starts once.
+- Passed: `line` goes, the reviewer runs if it is on, and the agent is Verified. The same tests fail again: held
+  for the same alarm, with no second notice and nothing sent to the agent. The rerun counts the held failures from now
+  (`LineAlarms.renew`), so this holds after the hour or a restart too. Once the others passed, one that still
+  fails alone is sent back as usual.
+- Trigger `line_rerun`: not a submission, so not in the [flow numbers](#flow-numbers). Its card gets "Checked
+  again on request · Verified" when it ends Verified.
 
 ### Result and fingerprint
 
@@ -438,7 +457,7 @@ up on all of them.
 
 `checks.forProject { projectId }` → `{ checks, trusted, accepted, hash, exists, errors }`,
 `checks.accept { projectId, hash }`, `checks.save { projectId, checks }`, `checks.run { agentId }`,
-`checks.cancel { agentId }`, `checks.output { agentId, checkId }`, `checks.setupOutput { agentId }` (the
+`verification.rerunLine { lineId }`, `checks.cancel { agentId }`, `checks.output { agentId, checkId }`, `checks.setupOutput { agentId }` (the
 [setup before the checks](#dependencies-before-checks)), `checks.changed { agentId }`.
 
 ### Out of scope (later gate cards)
@@ -1520,6 +1539,7 @@ only:
 | `fingerprint` | `verified`, `base-failing` and `checks-missing` |
 | `base` | `{ sha, failing }`: the merge-base the failed checks ran on and the names of those that fail there too (`base-failing`, or a send-back where some did) |
 | `mainRetry` | on `failed` (and `base-failing`), only when the failure was not the branch's: `cause` (`no-change`, `environment`, `line`, `base-failing`), the failed check ids, `mainSha` (the head it was last tried on) and `again` (a plan limit or a restart stopped the retry: try the same head again); on a retry's `checking` / `reviewing`, the failure it checks again ([comes back when main moves](#gate-failed-work-comes-back-when-main-moves)) |
+| `line` | held for a [line alarm](#overloaded-machine-capacity-before-a-run-retries-and-the-line-alarm): `{ id, agents, files }`; on `failed`, and on the `checking` of Run their checks again |
 | `producedBy` | what produced the verdict: oIDE version, checks list, reviewer CLI ([below](#what-produced-the-verdict-producedby)) |
 | `startedAt`, `finishedAt` | times |
 
@@ -1784,8 +1804,8 @@ before a person looks, and the verdict carries a `design` section.
 ### Telemetry
 
 `verification_gate { outcome: verified | failed | cancelled | needs_person | base_failing, rounds, checks: none | passed | failed,
-reviewer: off | pass | fail | no_verdict, trigger: submit | changed | restart | main_moved, review_kept, base_failing }` once per
-gate that ends (`trigger`: what started it, `main_moved` for gate failed work that came back; `review_kept`: only main was merged in cleanly and the
+reviewer: off | pass | fail | no_verdict, trigger: submit | changed | restart | main_moved | line_rerun, review_kept, base_failing }` once per
+gate that ends (`trigger`: what started it, `main_moved` for gate failed work that came back, `line_rerun` for Run their checks again; `review_kept`: only main was merged in cleanly and the
 reviewer's earlier pass was kept; `base_failing`: a failed check failed on main too), and the setting keys
 `agents.verification.reviewer`, `agents.verification.maxRounds`, `agents.verification.rerunFailedChecks`,
 `agents.verification.rerunOnlyFailed` and `agents.verification.reviewWhileChecking` ([telemetry](telemetry.md)). `review_agent_run.parallel`: the review started
@@ -1800,7 +1820,7 @@ titles, check names, commands, output, findings or paths. `page_captured { outco
 
 Every gate that ends Verified, needs-person or handed over also writes a local `gate_verified` /
 `gate_needs_person` / `gate_failed` flow event with its exact round count (`VerificationOptions.onEnded`); a cancelled gate
-writes none, nor does a re-verify of changed Verified work (`trigger: changed`, not a submission) or gate failed work brought back when main moved (`trigger: main_moved`). The Usage screen's Flow section turns them into first-pass yield and fix rounds
+writes none, nor does a re-verify of changed Verified work (`trigger: changed`, not a submission) or gate failed work brought back when main moved (`trigger: main_moved`) or by a person (`line_rerun`). The Usage screen's Flow section turns them into first-pass yield and fix rounds
 ([screen-usage](screen-usage.md#flow)). A checks run with flaky checks writes `checks_flaky` (`value`: how
 many; `ChecksServiceOptions.onFlaky`), shown as flaky checks per week. Each round on failures not caused
 by the branch writes `not_branch` (`VerificationOptions.onNotBranch`): a gate that ended `base-failing`
