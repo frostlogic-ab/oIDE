@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { BOARD_CHANGED_LEAD as CHANGED_LEAD, BOARD_LIMITS, BOARD_MAIN_MOVED_LEAD as MAIN_MOVED_LEAD, BOARD_MERGED_IN_LEAD as MERGED_IN_LEAD, gateBatchCardLine, gateBatchKey, gateBatchResult, gateLineVerified, isGateBatchCardLine, latestGateComment, BOARD_OIDE_AUTHOR, BOARD_OIDE_AUTHOR_NAME, gateProducedByLine, needsPersonPathsText, resolveRoles, type AgentSummary, type AgentVerification, type ArtifactMeta, type BoardCard, type BoardOp, type BoardOpContext, type ChecksRunCheck, type KanbanBoard } from '@oide/protocol';
+import { BOARD_CHANGED_LEAD as CHANGED_LEAD, BOARD_LIMITS, BOARD_LINE_RERUN_LEAD as LINE_RERUN_LEAD, BOARD_MAIN_MOVED_LEAD as MAIN_MOVED_LEAD, BOARD_MERGED_IN_LEAD as MERGED_IN_LEAD, gateBatchCardLine, gateBatchKey, gateBatchResult, gateLineVerified, isGateBatchCardLine, latestGateComment, BOARD_OIDE_AUTHOR, BOARD_OIDE_AUTHOR_NAME, gateProducedByLine, needsPersonPathsText, resolveRoles, type AgentSummary, type AgentVerification, type ArtifactMeta, type BoardCard, type BoardOp, type BoardOpContext, type ChecksRunCheck, type KanbanBoard } from '@oide/protocol';
 
 /**
  * Cards follow their agents (kanban-boards.md › Cards follow their agents). When an agent linked to a
@@ -226,16 +226,20 @@ export function reverifiedLine(s: Pick<AgentSummary, 'verification' | 'checksRun
   return outcome ? `${CHANGED_LEAD} · ${outcome}` : undefined;
 }
 
+/** What started a gate that had no submit (`GateTrigger`), and how its card line starts. */
+type RecheckTrigger = 'changed' | 'main_moved' | 'line_rerun';
+const RECHECK_LEAD: Record<RecheckTrigger, string> = { changed: CHANGED_LEAD, main_moved: MAIN_MOVED_LEAD, line_rerun: LINE_RERUN_LEAD };
+
 /**
  * The line for a re-verify on its own that the card needs only when its pinned gate state is not Verified
  * (it said Gate failed or Checks did not run, and the work is Verified now): "Checked again after main
  * moved · Verified · checks 4/4". Undefined when the gate did not end Verified.
  */
-export function reverifiedIfStale(s: Pick<AgentSummary, 'verification' | 'checksRun' | 'needsPerson'>, trigger: 'changed' | 'main_moved'): string | undefined {
+export function reverifiedIfStale(s: Pick<AgentSummary, 'verification' | 'checksRun' | 'needsPerson'>, trigger: RecheckTrigger): string | undefined {
   const v = s.verification;
   if (v?.state !== 'verified' && v?.state !== 'needs-person') return undefined;
   const outcome = gateLine(s);
-  return outcome ? `${trigger === 'main_moved' ? MAIN_MOVED_LEAD : CHANGED_LEAD} · ${outcome}` : undefined;
+  return outcome ? `${RECHECK_LEAD[trigger]} · ${outcome}` : undefined;
 }
 
 /** "Merged", with the pull request number or the short merge commit when there is one. */
@@ -597,9 +601,9 @@ export class BoardFollowService {
     const s = this.deps.agent(agentId);
     if (!s) return;
     this.observe(s);
-    // A gate oIDE ran on its own (no submit): changed Verified work, or gate failed work after main moved.
+    // A gate with no submit: changed Verified work, or gate failed work after main moved or a person ran it again.
     const trigger = end?.again ? 'changed' : this.deps.gateTrigger?.(agentId);
-    if (end && end.outcome !== 'skipped' && (trigger === 'changed' || trigger === 'main_moved')) this.reverified(s, trigger);
+    if (end && end.outcome !== 'skipped' && (trigger === 'changed' || trigger === 'main_moved' || trigger === 'line_rerun')) this.reverified(s, trigger);
   }
 
   /**
@@ -607,7 +611,7 @@ export class BoardFollowService {
    * or a changed outcome (`reverifiedLine`, changed work only: a failed retry after main moved already
    * says Gate failed); else, when the card's pinned state is not Verified, the outcome that replaces it.
    */
-  private reverified(s: AgentSummary, trigger: 'changed' | 'main_moved'): void {
+  private reverified(s: AgentSummary, trigger: RecheckTrigger): void {
     if (!this.byAgent.has(s.id)) return;
     const rec = this.record(s.id) ?? {};
     const at = s.verification?.finishedAt;

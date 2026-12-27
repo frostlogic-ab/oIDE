@@ -2,6 +2,7 @@
  * The orchestrator panel's transcript (ADR 0059, wiki orchestrator.md › The top bar button), read from its agent's own
  * events: the person's lines (voice or typed), its replies, and each oIDE action it took as one short line
  * ("Created design *Landing page*", "Moved *Fix header* to Approved") with what it touched, opened as `ui_open` would.
+ * A step that failed reads "Could not move *Fix header* to Approved", with why and where to fix it.
  *
  * Only oIDE's MCP tools make action lines, and only those that change or show something (reads such as `board_read`,
  * `oide_commands` or `artifacts.list` are left out). Lines oIDE wrote itself (its hello, the restart note, what changed
@@ -18,6 +19,7 @@ import { CARDS_APPROVE_TOOL, CardsApproveAnswer } from './orchestrator-approvals
 import { ORCHESTRATOR_THREAD_TOOLS } from './orchestrator-thread.js';
 import { TOPIC_SET_TOOL } from './orchestrator-topics.js';
 import { WISH_KEEP_TOOL } from './orchestrator-wishes.js';
+import { settingsPlaceOf } from './orchestrator-drive.js';
 import { isOrchestratorQuietReply, ORCHESTRATOR_HELLO, ORCHESTRATOR_RESTART_NOTE, ORCHESTRATOR_RESULT_TOOL, withoutOrchestratorChanges } from './orchestrator.js';
 import { autopilotRequestOf, UiOpenInput, type UiOpenRequest } from './ui-open.js';
 
@@ -37,13 +39,20 @@ export type TranscriptLine =
       name?: string;
       /** After the name ("to Approved"). */
       rest?: string;
-      /** Where a click goes (routed like `ui_open`); none for a line with nothing to show. */
+      /** Where a click goes (routed like `ui_open`); none for a line with nothing to show. On a failed line: where to fix it (`failedOpen`). */
       open?: UiOpenRequest;
+      /** A failed line's reason, from the error in its result: one line of plain text, at most `ACTION_REASON_MAX`. */
+      reason?: string;
       state: 'pending' | 'done' | 'failed';
     };
 
 type ActionLine = Extract<TranscriptLine, { kind: 'action' }>;
-type Described = Omit<ActionLine, 'key' | 'at' | 'state'> | null;
+/** The verb of an action line: its first word is one `askedVerb` can turn into what was asked. */
+type ActionVerb = keyof typeof ASKED_VERBS | `${keyof typeof ASKED_VERBS} ${string}`;
+type Described = (Omit<ActionLine, 'key' | 'at' | 'state' | 'reason' | 'verb'> & { verb: ActionVerb }) | null;
+
+/** Longest `reason` of a failed line. */
+export const ACTION_REASON_MAX = 300;
 
 /** oIDE's MCP tools that only read: no line. */
 const READ_TOOLS: ReadonlySet<string> = new Set([
@@ -311,12 +320,94 @@ function describeAction(tool: string, input: unknown, result: unknown, titles: M
   }
 }
 
-const ASKED_VERBS: Record<string, string> = { Made: 'Make', Ran: 'Run', Wrote: 'Write', Moved: 'Move', Merged: 'Merge', Used: 'Use', Changed: 'Change', Created: 'Create', Approved: 'Approve', Deleted: 'Delete', Stopped: 'Stop', Noted: 'Note', Forgot: 'Forget' };
+/** The first word of every action line's verb, and what was asked for. The type of `Described` keeps it complete. */
+const ASKED_VERBS = {
+  Added: 'Add',
+  // Only of cards that already were approved: such a line never fails.
+  Already: 'Already',
+  Approved: 'Approve',
+  Changed: 'Change',
+  Commented: 'Comment',
+  Created: 'Create',
+  Deleted: 'Delete',
+  Followed: 'Follow',
+  Forgot: 'Forget',
+  Made: 'Make',
+  Merged: 'Merge',
+  Moved: 'Move',
+  Noted: 'Note',
+  Opened: 'Open',
+  Paused: 'Pause',
+  Ran: 'Run',
+  Resumed: 'Resume',
+  Started: 'Start',
+  Stopped: 'Stop',
+  Used: 'Use',
+  Wrote: 'Write',
+} as const;
 
 /** An action line's verb for a step that was asked but not done: "Opened" → "Open", "Created design" → "Create design". */
 function askedVerb(verb: string): string {
   const [first = '', ...rest] = verb.split(' ');
-  return [ASKED_VERBS[first] ?? first.replace(/ed$/, ''), ...rest].join(' ');
+  const asked = Object.hasOwn(ASKED_VERBS, first) ? ASKED_VERBS[first as keyof typeof ASKED_VERBS] : first;
+  return [asked, ...rest].join(' ');
+}
+
+/** The verb as the line reads: "Changed", or "Could not change" when the step failed. */
+export function actionVerbText(line: Pick<ActionLine, 'verb' | 'state'>): string {
+  if (line.state !== 'failed') return line.verb;
+  const asked = askedVerb(line.verb);
+  return `Could not ${asked.charAt(0).toLowerCase()}${asked.slice(1)}`;
+}
+
+/** Tools whose `artifact` link is a board. */
+const BOARD_TOOLS: ReadonlySet<string> = new Set(['board_update', 'work_follow', CARDS_APPROVE_TOOL]);
+const BOARD_COMMANDS: ReadonlySet<string> = new Set(['artifacts.boardApply', 'artifacts.boardApprove']);
+
+/**
+ * Where a failed step can be fixed: the setting, project, board or agent it was about, or undefined when there is no such
+ * place. A refused settings change opens the block of Settings that holds it (How work lands of that project), not the
+ * Autopilot line. A `ui_open` that failed keeps only a board or agent the transcript has named: any other id may be one
+ * oIDE does not know.
+ */
+function failedOpen(tool: string, input: unknown, open: UiOpenRequest | undefined, titles: ReadonlyMap<string, string>): UiOpenRequest | undefined {
+  const i = obj(input);
+  const command = tool === 'oide_invoke' ? str(i?.command) : undefined;
+  if (command) {
+    const place = settingsPlaceOf(command, i?.input);
+    if (place) return place;
+  }
+  switch (open?.to) {
+    case 'settings':
+      return open;
+    case 'agent':
+      return tool !== 'ui_open' || titles.has(open.agentId) ? open : undefined;
+    case 'artifact':
+      if (tool === 'ui_open') return open.cardId && titles.has(open.cardId) ? open : undefined;
+      return BOARD_TOOLS.has(tool) || (command && BOARD_COMMANDS.has(command)) ? open : undefined;
+    default:
+      return undefined;
+  }
+}
+
+// Terminal colours, then every other control character and the marks that reorder text.
+// eslint-disable-next-line no-control-regex
+const NOT_PLAIN = /\u001b\[[0-9;?]*[ -/]*[@-~]|[\u0000-\u001f\u007f-\u009f\u200e\u200f\u2028-\u202e\u2066-\u2069]/g;
+
+/** An error's words as one line of plain text, cut at `ACTION_REASON_MAX`. */
+function plainReason(text: string): string | undefined {
+  // Far more than is shown: a whole log in an error is not read to its end.
+  const line = text.slice(0, ACTION_REASON_MAX * 20).replace(NOT_PLAIN, ' ').replace(/<\/?tool_use_error>/g, ' ').replace(/\s+/g, ' ').trim();
+  if (!line) return undefined;
+  return line.length <= ACTION_REASON_MAX ? line : `${line.slice(0, ACTION_REASON_MAX - 1).trimEnd()}…`;
+}
+
+/** Why a step failed: the message in oIDE's own error answers, or the text itself when it is not JSON. */
+function reasonOf(content: string, result: unknown): string | undefined {
+  if (result === undefined) return plainReason(content);
+  const r = obj(result);
+  const text = str(result) ?? str(obj(r?.error)?.message) ?? str(r?.error) ?? str(r?.reason) ?? str(r?.message) ?? str(r?.say);
+  return text && plainReason(text);
 }
 
 /** A transcript read so far: `readInto` goes on where it stopped, so new events cost only themselves. */
@@ -400,8 +491,10 @@ export function readInto(t: Transcript, events: readonly AgentEvent[]): void {
           out.splice(call.at, 1, { ...(out[call.at] as ActionLine), state: failed ? 'failed' : 'done' });
           break;
         }
-        const { open, ...rest } = line;
-        out.splice(call.at, 1, { ...rest, ...(open && !failed ? { open } : {}), key: own(`t${e.toolUseId}`), at: out[call.at]!.at, state: failed ? 'failed' : 'done' });
+        const { open: touched, ...rest } = line;
+        const open = failed ? failedOpen(call.tool, call.input, touched, titles) : touched;
+        const reason = failed ? reasonOf(e.content, result) : undefined;
+        out.splice(call.at, 1, { ...rest, ...(open ? { open } : {}), ...(reason ? { reason } : {}), key: own(`t${e.toolUseId}`), at: out[call.at]!.at, state: failed ? 'failed' : 'done' });
         break;
       }
       case 'permission-request':
@@ -428,8 +521,8 @@ export function readInto(t: Transcript, events: readonly AgentEvent[]): void {
   }
 }
 
-/** A line as plain text, as the panel shows it ("Could not: Moved Fix header to Approved"). */
+/** A line as plain text, as the panel shows it ("Could not move Fix header to Approved"), without a failed line's reason. */
 export function transcriptLineText(line: TranscriptLine): string {
   if (line.kind !== 'action') return line.text;
-  return `${line.state === 'failed' ? 'Could not: ' : ''}${[line.verb, line.name, line.rest].filter(Boolean).join(' ')}${line.state === 'pending' ? '…' : ''}`;
+  return `${[actionVerbText(line), line.name, line.rest].filter(Boolean).join(' ')}${line.state === 'pending' ? '…' : ''}`;
 }

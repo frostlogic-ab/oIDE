@@ -178,5 +178,7 @@ export function checksHandlers({ agents, updateAgent, getProjects }: ChecksMockD
     'checks.changed': () => ({ changed: false }),
     // The verification gate (ADR 0036): nothing in the mock changes a Verified worktree either.
     'verification.changed': () => ({ changed: false }),
+    // No mock agent is held for a line alarm.
+    'verification.rerunLine': () => ({ started: [], skipped: [] }),
   };
 }

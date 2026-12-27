@@ -67,6 +67,22 @@ export class LineAlarms {
   }
 
   /**
+   * The checks of the work held for alarm `id` run again: its failures (`files`, of its agents) count from now, also
+   * after the hour or a restart. So one that fails the same way joins the same alarm instead of looking like the only
+   * one, and is held again rather than sent back. Each stops counting as usual (`forget`), once it passes.
+   */
+  renew(id: string, projectId: string, held: ReadonlyArray<{ agentId: string; files: readonly string[] }>, now: number): void {
+    this.prune(now);
+    for (const h of held) {
+      const cur = this.failures.find((f) => f.agentId === h.agentId);
+      if (cur) cur.at = now;
+      else if (h.files.length) this.failures.push({ agentId: h.agentId, projectId, files: h.files.slice(0, FILES_MAX), at: now });
+      else continue;
+      this.alarmOf.set(h.agentId, id);
+    }
+  }
+
+  /**
    * The agent no longer fails this way: it submitted new work, its checks passed, or it was archived or
    * removed. Its earlier failure no longer counts.
    */

@@ -158,12 +158,46 @@ describe('Wall tiles', () => {
     });
     const banners = screen.getAllByTestId('line-alarm');
     expect(banners).toHaveLength(1);
-    expect(within(banners[0]!).getByText('The line has a problem: same failures in 3 agents.')).toBeTruthy();
+    expect(within(banners[0]!).getByText('The same tests fail in 3 agents.')).toBeTruthy();
     expect(within(banners[0]!).getByText('src/a.test.ts')).toBeTruthy();
     for (const id of ids) {
       const title = useAgents.getState().byId[id]!.title;
       expect(within(banners[0]!).getByRole('button', { name: title })).toBeTruthy();
       expect(within(tile(id)).getByText('Line problem')).toBeTruthy();
+    }
+  });
+
+  it('"Run their checks again" asks main by the alarm id once, is busy while they run, and names who could not start', async () => {
+    const real = invoke.getMockImplementation()!;
+    let answer!: (v: unknown) => void;
+    invoke.mockImplementation(async (command, input) => (command === 'verification.rerunLine' ? new Promise((r) => { answer = r; }) : real(command, input)));
+    try {
+      const held: AgentVerification = { state: 'failed', round: 0, maxRounds: 3, checks: 'failed', reviewer: 'off', startedAt: 1, line: { id: 'L1', agents: 2, files: ['src/a.test.ts'] } };
+      const put = (id: string, verification: AgentVerification) => act(() => useAgents.getState().applySummary({ ...useAgents.getState().byId[id]!, status: 'ready-for-review', verification }));
+      render(<WallScreen />);
+      put('a-webhook', held);
+      put('a-docs', held);
+      const banner = () => screen.getByTestId('line-alarm');
+      const button = () => within(banner()).getByRole('button', { name: /their checks/ }) as HTMLButtonElement;
+      fireEvent.click(button());
+      fireEvent.click(button());
+      expect(invoke.mock.calls.filter(([c]) => c === 'verification.rerunLine')).toEqual([['verification.rerunLine', { lineId: 'L1' }]]);
+      expect(button().disabled).toBe(true);
+      // Main started one; the other's account is at its limit. The banner stays, busy, while the first one runs.
+      put('a-webhook', { ...held, state: 'checking', checks: 'running' });
+      await act(async () => answer({ started: ['a-webhook'], skipped: [{ agentId: 'a-docs', reason: 'limit' }] }));
+      expect(button().disabled).toBe(true);
+      const title = (id: string) => useAgents.getState().byId[id]!.title;
+      expect(within(banner()).getByTestId('line-alarm-skipped').textContent).toBe(`Not started:${title('a-docs')}: its account is at its plan limit`);
+      // Verified: it leaves the banner, and the button works again for the one still held.
+      put('a-webhook', { ...held, state: 'verified', checks: 'passed', line: undefined });
+      expect(within(banner()).queryByRole('button', { name: title('a-webhook') })).toBeNull();
+      expect(within(banner()).getByRole('button', { name: title('a-docs') })).toBeTruthy();
+      expect(button().disabled).toBe(false);
+      put('a-docs', { ...held, state: 'verified', checks: 'passed', line: undefined });
+      expect(screen.queryByTestId('line-alarm')).toBeNull();
+    } finally {
+      invoke.mockImplementation(real);
     }
   });
 

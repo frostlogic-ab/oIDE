@@ -75,5 +75,7 @@ export function registerChecksHandlers(router: IpcRouter, s: Services, ctx: Main
   });
   router.register('checks.output', ({ agentId, checkId }) => c.output(agentId, checkId));
   router.register('checks.setupOutput', ({ agentId }) => c.setupOutput(agentId));
+  // A line alarm's banner: the gate itself runs again (`checks.run` is only shown, it gives no verdict).
+  router.register('verification.rerunLine', ({ lineId }) => s.verification.rerunLine(lineId));
   router.register('checks.changed', async ({ agentId }) => ({ changed: await c.changed(agentId) }));
 }
