@@ -22,7 +22,7 @@ under `/workspace`.
 | `oide` | `docker/Dockerfile` (Node 24 slim + git, ripgrep, the Claude Code CLI) | The oIDE web server on 8317, inside the compose network only. Runs as `node` (uid 1000). |
 
 Volumes: `oide-home` (`/home/node`: Claude Code sign-in, git and ssh config, oIDE's profile in
-`~/.oide-web`) and `oide-workspace` (`/workspace`, your projects).
+`~/.oide-web`, the speech and voice models included: `~/.oide-web/voice`) and `oide-workspace` (`/workspace`, your projects).
 
 ### Settings (`.env` next to `docker-compose.yml`)
 
@@ -84,6 +84,25 @@ server: set `OIDE_WEB_CHROMIUM_SANDBOX=off` (the Docker image's default; the des
 locked down by its CSP, the dead proxy and the request rules above), or allow user namespaces for that
 Chromium (an AppArmor profile with `userns`, or Chrome's own `chrome-sandbox` set-uid helper).
 
+## Speech and voice helpers
+
+Whisper ([voice in](voice-in.md)) and Kokoro ([voice out](voice-out.md)) run on the server as they do on the desktop:
+each in its own helper process, so a crash of the native engine never stops the server and its agents. **Voice is still
+off in the browser** (every `voice.*` and `voiceOut.*` command answers `unavailable`), so nothing starts them yet.
+
+- `server/platform.ts` sets `forkStt` and `forkTts` to `nodeSttHelper` / `nodeTtsHelper`: `child_process.fork`
+  (`main/voice/node-helper.ts`) of `out/server/stt-worker.js` and `tts-worker.js`, the same worker sources as on the
+  desktop. The `advanced` serialization carries audio as a `Float32Array`. A helper gets only `SystemRoot` and
+  `LD_LIBRARY_PATH` of the server's environment, and its output is dropped (the engine names words it cannot say).
+- A helper that exits, crashes (a signal) or cannot start fails the request it had; the next request starts another.
+- Stopping the server ends them (`services.dispose()`); if the server is killed, they exit when their channel closes.
+- The Docker image installs `sherpa-onnx-node` at the lockfile's version, and npm adds the prebuild for the image's
+  architecture (`sherpa-onnx-linux-x64` or `sherpa-onnx-linux-arm64`; none for others). The prebuild brings ONNX
+  Runtime; it needs glibc and `libstdc++`, which the slim Debian image has, so nothing is added with apt.
+- Where the engine cannot load, only voice fails, with one line that says why (`loadSherpa`): *The speech engine
+  (sherpa-onnx) does not load on linux-x64: Cannot find module 'sherpa-onnx-linux-x64'*.
+- The models download into `<userData>/voice`, in the `oide-home` volume.
+
 ## How it works
 
 - `apps/desktop/src/server/index.ts`: opens the store, builds `MainContext`, creates the core services
@@ -111,7 +130,8 @@ Chromium (an AppArmor profile with `userns`, or Chrome's own `chrome-sandbox` se
   `setConfirmOverride` routes every `confirmNative` (already sanitized, SEC-31) through it.
 - `server/platform.ts`: pickers and trust via the broker; `openExternal` sends `web.openUrl` (the tab
   opens it); `trashItem` moves into `<userData>/trash`; extension host code runs under
-  `child_process.fork` (`nodeFork`, `out/server/host-process.js`); `cipher.ts` keeps secrets with
+  `child_process.fork` (`nodeFork`, `out/server/host-process.js`), and so do the
+  [speech and voice helpers](#speech-and-voice-helpers); `cipher.ts` keeps secrets with
   AES-256-GCM and a 0600 key file.
 - Renderer: `main.tsx` calls `installWebBridge()` first; with the marker it sets `window.oide` to the
   web bridge and `App` renders `components/WebDialogs.tsx` (confirmations, and a server folder/file
@@ -138,9 +158,9 @@ server's.
 
 ## Not in web mode
 
-Desktop notifications, links opened by the server itself (`web.openUrl` opens in every tab and popup
+Voice (its [helpers](#speech-and-voice-helpers) are ready on the server, the browser part is not built), desktop notifications, links opened by the server itself (`web.openUrl` opens in every tab and popup
 blockers usually stop it; links you click work), Reveal in file manager and Open logs folder, dropping files from your computer
 onto a prompt (use Attach file, which picks on the server), grid thumbnails of designs, auto-update
-(rebuild the image), telemetry and crash reports (nothing is started, asked or sent), the orchestrator's voice and
+(rebuild the image), telemetry and crash reports (nothing is started, asked or sent), the orchestrator's
 drive banner, and loopback dev
 servers in the Browser preview extension (they would be the browser's localhost, not the server's).

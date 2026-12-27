@@ -1,7 +1,8 @@
 /**
- * Entry of oIDE's speech helper process (Electron `utilityProcess`, bundled as `out/main/stt-worker.js`; ADR 0060).
- * It loads the Whisper model once and turns audio into text for main's voice service. Audio arrives as samples in
- * memory and is never written anywhere; text goes back to main only.
+ * Entry of oIDE's speech helper process (Electron `utilityProcess`, bundled as `out/main/stt-worker.js`; a plain Node
+ * child process in web mode, `out/server/stt-worker.js`; ADR 0060). It loads the Whisper model once and turns audio
+ * into text for main's voice service. Audio arrives as samples in memory and is never written anywhere; text goes back
+ * to main only.
  */
 import { sttLanguageOrEnglish } from '@oide/protocol';
 import { loadWhisper, type SttModelPaths, type Transcriber } from './sherpa.js';

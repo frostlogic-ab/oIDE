@@ -19,7 +19,7 @@ Related: [orchestrator](orchestrator.md), [telemetry](telemetry.md#voice-eventsv
 | Pill | `renderer/src/components/orchestrator/VoicePill.tsx` | The line at the bottom of the window: "Opening the microphone…", what was heard so far, why a press does not listen, the model download offer and its progress, "Listening for “Hey oIDE”" while the wake word keeps the microphone open. It also drives the top bar button's listening look and level ring (`useOrchestrator.setVoice`). |
 | Voice service | `main/voice/voice-in.ts` | `VoiceInService`: sessions, the voice activity detector, partials, the pieces of a long message ([below](#long-messages)), `startOnPartial`, the wake word match; sends each utterance **once**. |
 | Activity detector | `main/voice/vad.ts` | `EnergyVad`: 30 ms frames, an adaptive noise floor; speech after 90 ms of loud frames, how long it has been quiet since (a pause is 900 ms, or the person's choice after a tap: [pause before sending](#pause-before-sending)). Speech starting in a listening session (or "Hey oIDE" heard) calls `speechStarted`: [voice out](voice-out.md)'s barge-in. |
-| Engine | `main/voice/sherpa.ts`, `stt-worker.ts`, `stt-engine.ts` | Whisper through `sherpa-onnx-node` in its own utility process (`out/main/stt-worker.js`), one model loaded, stopped after 5 idle minutes. |
+| Engine | `main/voice/sherpa.ts`, `stt-worker.ts`, `stt-engine.ts` | Whisper through `sherpa-onnx-node` in its own utility process (`out/main/stt-worker.js`), one model loaded, stopped after 5 idle minutes. On the web server it is a Node child process instead ([web mode](web-mode.md#speech-and-voice-helpers)). |
 | Models | `main/voice/stt-models.ts`, `STT_MODELS` in `packages/protocol/src/voice-in.ts` | Downloads into `<userData>/voice/stt/<model>/` from a pinned Hugging Face revision; each file checked against its SHA-256 and size (`.part` until then). |
 | Global shortcut | `main/voice/push-to-talk-shortcut.ts` | Registered only while no oIDE window has focus and the orchestrator is on; each press is a tap. Another app may hold it ([below](#from-another-app)); `renderer/src/lib/voice/shortcutStatus.ts` shows that. |
 | Outcomes | `main/voice/push-to-talk-outcome.ts` | `PushToTalkOutcomes`: one log line and one telemetry event per press, and the desktop notification for a press in another app ([below](#what-came-of-a-press)). |
@@ -396,7 +396,8 @@ Turning the orchestrator on is the only setup step (`main/voice/voice-setup.ts`,
 - **Audio** stays in main's memory until it is transcribed, at most about 28 s of it at a time, and is dropped then (longer only
   while the speech model still downloads); it is never written, logged or sent.
   The engine process gets samples and returns text. Telemetry has no text and no audio.
-- **Web mode**: every `voice.*` command answers `unavailable`; `voice.status` says `available: false`.
+- **Web mode**: every `voice.*` command answers `unavailable`; `voice.status` says `available: false`. The server can
+  already run the speech helper ([web mode](web-mode.md#speech-and-voice-helpers)).
 
 ## IPC (`packages/protocol/src/ipc.ts`, `voice-in.ts`)
 
@@ -454,7 +455,9 @@ Event `voice.event`: `state` (idle, spotting, listening, transcribing), `partial
 - `languages.eval.test.ts`: what counts as cut short (always run), and the check of real recordings
   ([Checking a language](#checking-a-language); skipped without its two variables).
 - `stt-engine.test.ts`: the language goes with each request and another one does not load the model again; a language's token limit goes with it, and none is sent for a language without one; a helper crash fails what was pending and the next request starts a new helper and reloads
-  the model; the idle stop; nothing after dispose.
+  the model; the idle stop; nothing after dispose. `nodeSttHelper`: the real `stt-worker.ts` in a real Node process with a
+  fake engine (`fixtures/fake-sherpa.mjs`, no model): samples arrive byte for byte, a killed helper fails only its request,
+  none is left after dispose or after its server was killed. `sherpa.test.ts`: the message when the engine cannot load.
 - The always-run fixture test checks the engine gets the fixture's speech sample for sample (the transcriber is
   scripted there); the real Whisper run on the fixture needs `OIDE_STT_MODEL_DIR`, since tests never download a model.
 - `chooseMicrophone.test.ts`: the order of the choice, shared names, hidden ids, the stand-in's name, one fallback, nothing
