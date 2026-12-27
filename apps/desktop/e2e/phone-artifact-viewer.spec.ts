@@ -28,10 +28,10 @@ What changed in this release, for the people who use it.
 
 ## Table
 
-| Setting | Default | What it does when it is on | Since version |
-| --- | --- | --- | --- |
-| \`agents.maxRunning\` | 3 | Limits how many agents work at once | 1.0.0 |
-| \`artifacts.keepVersions\` | 50 | Keeps the newest versions of an artifact | 1.9.0 |
+| Setting | Default | What it does when it is on | Since version | Who can change it |
+| --- | --- | --- | --- | --- |
+| \`agents.maxRunning\` | 3 | Limits how many agents work at once | 1.0.0 | Administrators |
+| \`artifacts.keepVersions\` | 50 | Keeps the newest versions of an artifact | 1.9.0 | Administrators |
 
 ## Code
 
@@ -74,8 +74,8 @@ async function open(title: string): Promise<void> {
   await expect(view(title)).toBeVisible();
 }
 
-/** The room a screen has: the window without the app's own bars. */
-const room = async () => (await page.locator('[data-screen]').boundingBox())!.width;
+/** The window's width: on a phone nothing lies beside a screen. */
+const room = async () => page.viewportSize()!.width;
 
 /** Notices cover part of the pictures. */
 async function clearToasts(): Promise<void> {
@@ -243,6 +243,8 @@ test('the agent is one tap away: a message, its permission, and what was typed i
   await part(/^Agent/).tap();
   await expect(box()).toHaveValue('Then tell me');
   await atBothSizes('Release notes', 'agent-permission', agentPanel());
+  // The keyboard opens for a field; the bottom bar makes room for it.
+  await box().tap();
   for (const size of [KEYBOARD, PHONE]) {
     await page.setViewportSize(size);
     await expectTappable(allow);
@@ -291,7 +293,7 @@ test('a design opens at the full width, its files are a sheet, and versions are 
   await open('Pricing page');
   await expect(part(/^Design$/)).toBeChecked();
   const frame = page.locator('main iframe').first();
-  await expect.poll(() => frame.contentFrame().locator('body').evaluate(() => window.innerWidth)).toBe(Math.round(await room()));
+  await expect.poll(() => frame.contentFrame().locator('body').evaluate(() => window.innerWidth)).toBe(await room());
   await expect(frame.contentFrame().getByRole('heading', { name: 'Plans and pricing' })).toBeVisible();
   await atBothSizes('Pricing page', 'design', frame);
 
