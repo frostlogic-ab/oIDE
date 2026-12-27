@@ -11,7 +11,22 @@ Data meaning: [git-worktrees](git-worktrees.md). Frame and stores: [desktop-shel
 - Main column: "All projects" (or the project name) with "N projects · M agent worktrees", the
   one-line explainer, then one card per project in scope.
 - Right column (`SidePanel.tsx`, `aria-label="Needs you"`): Ready to review, Heads-up, the shared-scope note.
-  On a phone it is a [sheet](phone.md#side-panels-are-sheets) that **Needs you** in the main column opens.
+
+## On a phone
+
+Under 700px wide ([phone](phone.md)); at 1280px nothing differs.
+
+- **One scrolling column** (`index.tsx`, `data-scroll="source-control"`): the right column's content first, Ready to review on
+  top, then the projects. Not a sheet: Review is what a person comes for, so it is not behind a button. The two are keyed and
+  change places in the DOM too, so reading and tab order follow the picture and turning the phone mounts neither again. The
+  shared-scope note is hidden.
+- **Worktree row**: it wraps instead of being a grid. Name and status; branch and base; changes and PR; Review and ···. What
+  fits shares a line: a long name pushes the status below it. Names, branches and paths wrap and are never cut.
+- **Card header and "Your changes"** wrap; the branch chip shows the whole branch name.
+- **Dialogs**: the file and branch lists do not scroll by themselves, the dialog's body does, with title and buttons in view
+  above the keyboard. In Switch branch a branch's note ("in a worktree") is under its name.
+- By touch (`isTouch()`), Switch branch puts the focus on Cancel, not in the filter: the keyboard would cover the list. The
+  Commit dialog still starts in its message, which has to be typed.
 
 ## Project card (`ProjectCard.tsx`)
 
@@ -47,13 +62,15 @@ Status column collapses needs-permission / has-question / error / rate-limited i
 `useGit` keeps `ProjectGit` per project (`sync`, `worktrees`, `log`, `overlaps`, `prAvailable`,
 `error`, `loadedAt`), loaded with five parallel calls (not-implemented answers become empty state;
 other errors show in the card). `useGitData(projectIds)` loads them and reloads a project on
-`git.changed { projectId }`. Review and Files reuse the same store (`findWorktree`, `useProjectGit`).
+`git.changed { projectId }`. A load asked for while one runs makes one more follow: the running one may have read git before the
+change (a commit). Review and Files reuse the same store (`findWorktree`, `useProjectGit`).
 
 ## Tests
 
 `BranchDialog.test.tsx`: the chip opens Switch branch; local, remote and new branches call `git.switchBranch`; a failed switch keeps the dialog open with git's reason.
 `SourceControl.test.tsx`: cards per project from the mock bridge, sync label/action, heads-up and
 unpushed notices, scope switching filters cards and calls `scope.set`; the loading state; label helpers.
+`phone-source-control.spec.ts` ([testing](testing.md)): all of it at 390 and 360px by tapping, on two projects with an agent each.
 `CommitDialog.test.tsx`: Cancel / Esc / scrim do nothing while `git.commit` is pending and the dialog
 closes once it resolves; a failed commit keeps it open with the error; the message survives reopening.
 
@@ -62,7 +79,7 @@ closes once it resolves; a failed commit keeps it open with the error; the messa
 - The overlap card names the agents by their full titles (the canvas uses short names).
 - A Spinner shows while a project first loads, with "Loading agent worktrees…" and "Loading commits…" (and
   "loading agent worktrees…" in the header count) instead of 0 / "No commits yet"; errors appear as a red line inside the card.
-- Worktree rows are a fixed grid so they never wrap: below 1280px the status / diff / PR columns
+- Worktree rows are a fixed grid so they never wrap (but [on a phone](#on-a-phone)): below 1280px the status / diff / PR columns
   narrow (100 / 118 / 84px) and the name and branch meta truncate (full text in `title`).
 - "Open pull request" is hidden or disabled with a reason when the project has no git remote (`git.prAvailable`).
 

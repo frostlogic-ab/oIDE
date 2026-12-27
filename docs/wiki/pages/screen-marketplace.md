@@ -9,7 +9,7 @@ flow, Add custom services, loopback proxy) are on [marketplace.md](marketplace.m
 
 | File | What |
 | --- | --- |
-| `index.tsx` | Screen: categories aside, list, detail aside, consent dialog (install / update), remove confirm |
+| `index.tsx` | Screen: categories aside, list, detail aside (on a phone a [sheet](phone.md#side-panels-are-sheets) that a tap on an extension opens), consent dialog (install / update), remove confirm |
 | `AddCustomDialog.tsx` | The Add custom dialog (four routes plus an Edit mode for an existing custom server); `Capabilities` block |
 | `parts.tsx` | `CheckButton` (the design's 18px checkbox), `RiskPill`, `ToolRows` (editable tool list), `Monogram`, `SaveFields` (Name / Save it in / Turn on for), `ModalShell` (accessible 720px dialog) |
 | `model.ts` | Pure helpers: `buildItems` (index + installed + custom → one `ListItem`), `filterItems` (category or `'all'`, search, sort), `matchesQuery`, `matchesElsewhere` (matches a category-scoped search hides), `riskFromHints`, `monogram`/`tintFor`, `qualifiedToolName`, `splitCommandLine`, `parsePastedJson` |

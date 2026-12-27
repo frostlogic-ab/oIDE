@@ -9,9 +9,12 @@ import { SyncState } from '@oide/protocol';
 import { DivergedDialog, openDiverged } from './DivergedDialog';
 import { useGit } from './gitStore';
 import { baseLabel, commitAuthor, divergedCopy, isDiverged, isDivergedPullError, isPushRejectedError, prView, statusView, syncView } from './model';
-import { setupMockApp } from './testing';
+import { setupMockApp, stubPhone } from './testing';
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
 
 describe('Source control screen', () => {
   it('shows one card per project, and scope switching filters them', async () => {
@@ -128,6 +131,42 @@ describe('Source control screen', () => {
   });
 });
 
+describe('Source control on a phone', () => {
+  const follows = (a: Element, b: Element) => Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
+
+  it('has what needs you before the projects, without a button that opens it; a wide window has it after', async () => {
+    stubPhone();
+    await setupMockApp({ screen: 'source-control', params: {} });
+    render(<SourceControlScreen />);
+    await screen.findByText('Two worktrees change the same file');
+    const side = screen.getByRole('complementary', { name: 'Needs you' });
+    expect(follows(side, screen.getByRole('main'))).toBe(true);
+    expect(within(side).getAllByRole('heading')[0]!.textContent).toBe('Ready to review');
+    expect(screen.queryByRole('button', { name: 'Needs you' })).toBeNull();
+
+    cleanup();
+    vi.unstubAllGlobals();
+    render(<SourceControlScreen />);
+    expect(follows(screen.getByRole('main'), screen.getByRole('complementary', { name: 'Needs you' }))).toBe(true);
+  });
+
+  it('opens Review from "Ready to review" and from a worktree', async () => {
+    stubPhone();
+    await setupMockApp({ screen: 'source-control', params: {} });
+    render(<SourceControlScreen />);
+    const side = screen.getByRole('complementary', { name: 'Needs you' });
+    const ready = within(side).getAllByRole('link').find((l) => l.getAttribute('href')!.startsWith('#review/'))!;
+    fireEvent.click(ready);
+    const agentId = ready.getAttribute('href')!.replace('#review/', '');
+    expect(useRouter.getState().route).toMatchObject({ screen: 'review', params: { agentId } });
+
+    act(() => useRouter.setState({ route: { screen: 'source-control', params: {} } }));
+    const inRow = (await within(screen.getByRole('main')).findAllByRole('link', { name: /^Review / }))[0]!;
+    fireEvent.click(inRow);
+    expect(useRouter.getState().route).toMatchObject({ screen: 'review', params: { agentId: inRow.getAttribute('href')!.replace('#review/', '') } });
+  });
+});
+
 describe('Source control worktree row menu', () => {
   it('right-clicking a row opens Review, Focus, copy, folder and git actions; Copy branch name copies it', async () => {
     const writeText = vi.fn(() => Promise.resolve());
@@ -234,6 +273,26 @@ describe('Source control while git state loads (m2)', () => {
     );
     const counts = screen.getAllByText(/\bfiles?\b/, { selector: 'span.font-mono' }).map((e) => e.textContent?.replace(/\s+/g, ' ').trim());
     expect(counts).toEqual(['0 files', '1 file · +2']);
+  });
+});
+
+describe('Source control git state', () => {
+  it('a change during a load is read by one more load: the state from before it does not stay', async () => {
+    const { invoke, real } = await setupMockApp();
+    const answers: Array<(dirtyFiles: string[]) => void> = [];
+    invoke.mockImplementation((async (name: string, input: unknown) =>
+      name === 'git.sync'
+        ? new Promise((resolve) => answers.push((dirtyFiles) => resolve(SyncState.parse({ branch: 'main', ahead: 0, behind: 0, dirtyFiles }))))
+        : (real as (n: string, i: unknown) => Promise<unknown>)(name, input)) as never);
+    const before = useGit.getState().load('oide');
+    // A commit ends while that load has read git already: it, and the change event after it, ask again.
+    const after = Promise.all([useGit.getState().load('oide'), useGit.getState().load('oide')]);
+    answers[0]!(['committed.txt']);
+    await waitFor(() => expect(answers).toHaveLength(2));
+    answers[1]!([]);
+    await Promise.all([before, after]);
+    expect(useGit.getState().byProject.oide!.sync!.dirtyFiles).toEqual([]);
+    expect(answers).toHaveLength(2);
   });
 });
 

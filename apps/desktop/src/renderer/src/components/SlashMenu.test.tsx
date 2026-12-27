@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { insertText, type SlashItem } from '../lib/slash';
 import { MOCK_SLASH_COMMANDS } from '../lib/mock/focus';
+import { stubMedia } from '../lib/mediaTestHelper';
 import { SlashMenu, useSlashMenu } from './SlashMenu';
 
 const scrolled: Element[] = [];
@@ -15,6 +16,8 @@ beforeAll(() => {
 afterEach(() => {
   cleanup();
   scrolled.length = 0;
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
 });
 
 function Harness({ commands, onPicked }: { commands: readonly string[]; onPicked?: (item: SlashItem) => void }) {
@@ -133,5 +136,26 @@ describe('SlashMenu', () => {
     expect(activeOption()).toBe(options()[2]);
     fireEvent.mouseDown(options()[1]!);
     expect(input.value).toBe('/context ');
+  });
+});
+
+describe('SlashMenu by touch', () => {
+  it('has 44px rows and no key hints, stays under the top of the session, and a tap picks', () => {
+    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+      return (this.classList.contains('shadow-dialog') ? { top: -60, bottom: 250 } : { top: 44, bottom: 400 }) as DOMRect;
+    });
+    stubMedia({ phone: true, touch: true });
+    const onPicked = vi.fn();
+    const input = setup(['compact', 'review'], onPicked);
+    fireEvent.change(input, { target: { value: '/' } });
+    const popup = screen.getByRole('listbox', { name: 'Commands' }).parentElement!;
+    expect(popup.style.maxHeight).toBe('198px'); // 250 - 44 - 8
+    for (const o of options()) expect(o.className).toContain('touch:h-11');
+    expect(screen.getByText('Esc close').parentElement!.className).toContain('touch:hidden');
+    // What a browser sends for a tap.
+    const row = options().find((o) => o.textContent!.includes('review'))!;
+    fireEvent.mouseDown(row);
+    expect(onPicked).toHaveBeenCalledWith(expect.objectContaining({ name: 'review' }));
+    expect(input.value).toBe('/review ');
   });
 });

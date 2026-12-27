@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { Button, Dialog, Icon, Spinner, TextField, cn } from '@oide/ui';
+import { Button, Dialog, Icon, Spinner, TextField, cn, isTouch } from '@oide/ui';
 import { GitRef, type BranchList, type BranchSource } from '@oide/protocol';
 import { ipcErrorMessage, oide } from '../../lib/bridge';
 import { toast } from '../../stores/ui';
@@ -76,6 +76,7 @@ export function BranchDialog({
   const [busy, setBusy] = useState<string>();
   const [error, setError] = useState<string>();
   const inputRef = useRef<HTMLInputElement>(null);
+  const cancelRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
     if (!open) return;
@@ -142,9 +143,10 @@ export function BranchDialog({
             : 'Agents in worktrees keep their own branches.'}
         </>
       }
-      initialFocus={inputRef}
+      // By touch a focused field opens the keyboard over the list, which is what most people came for.
+      initialFocus={isTouch() ? cancelRef : inputRef}
       footer={
-        <Button variant="secondary" size={32} disabled={!!busy} onClick={close}>
+        <Button ref={cancelRef} variant="secondary" size={32} disabled={!!busy} onClick={close}>
           Cancel
         </Button>
       }
@@ -165,7 +167,7 @@ export function BranchDialog({
           }
         }}
       />
-      <div className="flex flex-col gap-3 max-h-[360px] overflow-auto -mx-2 px-2">
+      <div className="flex flex-col gap-3 max-h-[360px] overflow-auto -mx-2 px-2 phone:max-h-none phone:overflow-visible">
         {!list && !loadError && (
           <div className="flex items-center gap-2 text-[12px] text-ink-3">
             <Spinner size={12} label="Loading branches" /> Loading branches…
@@ -255,15 +257,15 @@ function BranchButton({
       title={title}
       aria-current={ariaCurrent ? 'true' : undefined}
       className={cn(
-        'w-full flex items-center gap-2 px-2 py-1.5 rounded-md border-0 bg-transparent text-left text-[12.5px] text-ink cursor-pointer',
+        'w-full flex items-center gap-2 px-2 py-1.5 rounded-md border-0 bg-transparent text-left text-[12.5px] text-ink cursor-pointer touch:min-h-11 phone:flex-wrap phone:gap-y-0.5',
         'hover:bg-selected focus-visible:bg-selected focus-visible:outline-none',
         'disabled:cursor-default disabled:hover:bg-transparent',
         disabled && !ariaCurrent && 'text-ink-3',
       )}
     >
       <Icon name={icon} size={14} className={ariaCurrent ? 'text-accent' : 'text-ink-3'} />
-      <span className="flex-1 min-w-0 truncate">{label}</span>
-      {meta && <span className="shrink-0 text-[11.5px] text-ink-3 truncate max-w-[45%]">{meta}</span>}
+      <span className="flex-1 min-w-0 truncate phone:basis-[calc(100%-22px)] phone:whitespace-normal phone:wrap-anywhere">{label}</span>
+      {meta && <span className="shrink-0 text-[11.5px] text-ink-3 truncate max-w-[45%] phone:max-w-full phone:pl-[22px] phone:whitespace-normal phone:wrap-anywhere">{meta}</span>}
     </button>
   );
 }
