@@ -1,4 +1,3 @@
-import { useState } from 'react';
 import { AGY_DEFAULT_MODEL, TESTED_AGY_RANGE, type CliInfo, type CliModel, type Settings } from '@oide/protocol';
 import { cn } from '@oide/ui';
 import { useAgy } from '../../stores/agy';
@@ -10,13 +9,14 @@ import { H1, Rd, Row, Sec, describedBy, inp, savePatch } from './ui';
 /** agy's own modes (recorded on agy 1.5.20): Manual, Edit automatically, Auto, Plan; Bypass is a launch flag. */
 const AGY_MODES = MODE_OPTIONS.map((m) => (m.value === 'auto' ? { ...m, label: 'Auto: approves edits and safe commands, asks before irreversible ones' } : m));
 
-export type AgyHealth = 'checking' | 'missing' | 'sign-in' | 'untested' | 'connected';
+export type AgyHealth = 'checking' | 'missing' | 'sign-in' | 'sign-in-checking' | 'sign-in-unknown' | 'untested' | 'connected';
 
-export function agyHealth(info: CliInfo | null, detected: boolean): AgyHealth {
+export function agyHealth(info: CliInfo | null, detected: boolean, checking = false): AgyHealth {
   if (!info) return detected ? 'missing' : 'checking';
   if (!info.found) return 'missing';
   if (info.signedIn === 'no') return 'sign-in';
   if (!info.inTestedRange) return 'untested';
+  if (info.signedIn !== 'yes') return checking ? 'sign-in-checking' : 'sign-in-unknown';
   return 'connected';
 }
 
@@ -39,33 +39,28 @@ export function agyModelGroups(models: readonly CliModel[]): Array<{ family: str
 export function AntigravitySection({ settings }: { settings: Settings }) {
   const info = useAgy((s) => s.info);
   const detected = useAgy((s) => s.detected);
-  const health = agyHealth(info, detected);
-  const [checking, setChecking] = useState(false);
+  const checking = useAgy((s) => s.checking);
+  const health = agyHealth(info, detected, checking);
   const ag = settings.antigravity;
 
-  const check = async () => {
-    setChecking(true);
-    try {
-      await useAgy.getState().detect(true);
-    } finally {
-      setChecking(false);
-    }
-  };
+  const check = () => useAgy.getState().detect(true);
   const signIn = () => useTerminals.getState().openSignIn(undefined, 'Antigravity', 'antigravity');
 
-  const tone = health === 'connected' || health === 'untested' ? 'ok' : health === 'missing' ? 'bad' : 'warn';
+  const tone = health === 'connected' || health === 'untested' ? 'ok' : health === 'missing' ? 'bad' : health === 'sign-in-checking' || health === 'sign-in-unknown' ? 'idle' : 'warn';
   const title =
     health === 'connected'
-      ? info?.signedIn === 'yes'
-        ? 'Antigravity CLI found and signed in'
-        : 'Antigravity CLI found'
+      ? 'Antigravity CLI found and signed in'
       : health === 'untested'
         ? 'Antigravity CLI found, version not tested with oIDE'
         : health === 'sign-in'
           ? 'Antigravity CLI found, not signed in'
           : health === 'missing'
             ? 'Antigravity CLI not found'
-            : 'Looking for the Antigravity CLI…';
+            : health === 'sign-in-checking'
+              ? 'Antigravity CLI found, checking sign-in…'
+              : health === 'sign-in-unknown'
+                ? 'Antigravity CLI found, sign-in not checked'
+                : 'Looking for the Antigravity CLI…';
   const models = info?.models ?? [];
   // agy says only when the quota is used up and when it resets, not how much is left.
   const quotaUntil = info?.rateLimitedUntil !== undefined && info.rateLimitedUntil > Date.now() ? info.rateLimitedUntil : undefined;
@@ -88,11 +83,12 @@ export function AntigravitySection({ settings }: { settings: Settings }) {
           tone === 'ok' && 'border-ok-line bg-ok-bg-2',
           tone === 'warn' && 'border-warn-line bg-warn-bg',
           tone === 'bad' && 'border-bad-line bg-bad-bg',
+          tone === 'idle' && 'border-line-2 bg-card',
         )}
       >
-        <span aria-hidden="true" className={cn('w-[9px] h-[9px] rounded-full', tone === 'ok' ? 'bg-ok' : tone === 'warn' ? 'bg-warn' : 'bg-bad')} />
+        <span aria-hidden="true" className={cn('w-[9px] h-[9px] rounded-full', tone === 'ok' ? 'bg-ok' : tone === 'warn' ? 'bg-warn' : tone === 'idle' ? 'bg-ink-4' : 'bg-bad')} />
         <div className="flex-1 min-w-[240px] flex flex-col gap-0.5">
-          <span className={cn('font-semibold', tone === 'ok' ? 'text-[#C9E9DA]' : tone === 'warn' ? 'text-warn' : 'text-bad-bright')}>{title}</span>
+          <span className={cn('font-semibold', tone === 'ok' ? 'text-[#C9E9DA]' : tone === 'warn' ? 'text-warn' : tone === 'idle' ? 'text-ink' : 'text-bad-bright')}>{title}</span>
           <span className={cn('font-mono text-[12px]', tone === 'ok' ? 'text-[#A8C9BA]' : 'text-ink-3')}>
             {info?.found ? `${info.path ?? 'agy'} · ${info.version ?? 'unknown version'}` : 'Install the Antigravity CLI with Google’s installer, or set its path below.'}
           </span>
@@ -111,7 +107,7 @@ export function AntigravitySection({ settings }: { settings: Settings }) {
           <button
             type="button"
             onClick={signIn}
-            className={cn('h-[30px] px-3 rounded-[7px] font-semibold text-[12.5px]', health === 'sign-in' ? 'border-0 bg-accent text-on-accent' : 'border border-ok-line bg-transparent text-[#C9E9DA]')}
+            className={cn('h-[30px] px-3 rounded-[7px] font-semibold text-[12.5px]', health === 'sign-in' ? 'border-0 bg-accent text-on-accent' : tone === 'idle' ? 'border border-line-3 bg-transparent text-ink-2' : 'border border-ok-line bg-transparent text-[#C9E9DA]')}
           >
             Sign in
           </button>
@@ -122,7 +118,7 @@ export function AntigravitySection({ settings }: { settings: Settings }) {
           disabled={checking}
           className={cn(
             'h-[30px] px-3 rounded-[7px] border bg-transparent text-[12.5px] disabled:opacity-50',
-            tone === 'ok' ? 'border-ok-line text-[#C9E9DA]' : tone === 'warn' ? 'border-warn-line text-warn' : 'border-bad-line text-bad-bright',
+            tone === 'ok' ? 'border-ok-line text-[#C9E9DA]' : tone === 'warn' ? 'border-warn-line text-warn' : tone === 'idle' ? 'border-line-3 text-ink-2' : 'border-bad-line text-bad-bright',
           )}
         >
           {checking ? 'Checking…' : 'Check again'}
