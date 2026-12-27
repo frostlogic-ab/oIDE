@@ -5,7 +5,7 @@
  */
 import { useEffect, useId, useRef, useState } from 'react';
 import { BOARD_LIMITS, CARD_IMAGE_LIMITS, parseBoard, blockersOf, cardContentHash, cardImageMarkdown, cardImageRefs, type CardImageUpload, cardIssueUrl, cardsBlockedBy, goalForCard, gateLineVerified, hasAcceptanceCriteriaHeading, latestGateComment, resolveRoles, type AgentSummary, type ArtifactMeta, type BoardCard, type BoardOp, type BoardOpResult, type BoardProperty, type BoardValueInput, type KanbanBoard } from '@oide/protocol';
-import { agentStatusMeta, Button, Checkbox, Dialog, Icon, IconButton, Select, StatusDot, Tooltip, cn } from '@oide/ui';
+import { Button, Checkbox, Dialog, Icon, IconButton, Select, StatusDot, Tooltip, cn } from '@oide/ui';
 import { OnceTip } from '../../../components/OnceTip';
 import { APPROVAL_TIPS } from '../../../lib/badgeTips';
 import { ResizableAside } from '../../../components/ResizableAside';
@@ -21,6 +21,8 @@ import { issueLabel } from './issueSync';
 import { CriteriaChecklist } from '../../Review/CriteriaChecklist';
 import { approvalText, blockerCandidates, cardChanges, chipStyle, commentAuthorLabel, withAcceptanceCriteria, type CardApproval, type CardChanges, type CardTriage, type DiffLine } from './boardModel';
 import { imageFiles, insertImageMarkdown, readCardImage, rememberCardImage, useCardImages, type PendingCardImage } from './cardImages';
+import { AgentStateText } from './AgentStateText';
+import { canOpenReview, cardAgentState } from './agentState';
 import { DeleteCardDialog } from './DeleteCardDialog';
 import { CardDesigns, designsForBuilder, useLinkableDesigns } from './CardDesigns';
 
@@ -163,11 +165,12 @@ export function CardPanel({ meta, board, card, agents, approval, onApprove, tria
           <ul className="list-none m-0 p-0 flex flex-col gap-1.5">
             {[...card.agents].reverse().map((id) => {
               const a = agents[id];
+              const state = a && cardAgentState(a);
               return (
                 <li key={id} className="flex flex-wrap items-center gap-2 min-w-0 text-[12.5px]">
-                  {a ? (
+                  {a && state ? (
                     <>
-                      <StatusDot status={a.status} />
+                      <StatusDot color={state.color} />
                       <a
                         href="#focus"
                         className="flex-1 min-w-0 truncate text-link hover:text-link-hover"
@@ -178,7 +181,14 @@ export function CardPanel({ meta, board, card, agents, approval, onApprove, tria
                       >
                         {a.title}
                       </a>
-                      <span className="text-ink-3 shrink-0">{agentStatusMeta(a.status).label}</span>
+                      <AgentStateText state={state} />
+                      {canOpenReview(a) && (
+                        <div className="basis-full pl-4">
+                          <Button size={28} icon="eye" aria-label={`Open review of ${a.title}`} onClick={() => guard(() => useRouter.getState().navigate('review', { agentId: a.id }))}>
+                            Open review
+                          </Button>
+                        </div>
+                      )}
                       {a.reviewVerdict?.criteria?.length ? (
                         // The reviewer's answer for each acceptance criterion of the card.
                         <div className="basis-full pl-4 pt-1">
