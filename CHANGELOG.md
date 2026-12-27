@@ -10,6 +10,33 @@ Conventional Commit titles of merged pull requests, in the release pull request 
 `main`. Do not add entries by hand; give your pull request a good title instead. The pipeline is
 described in [docs/wiki/pages/release-pipeline.md](docs/wiki/pages/release-pipeline.md).
 
+## [1.14.0](https://github.com/frostlogic-ab/oIDE/compare/v1.13.0...v1.14.0) (2026-12-27)
+
+
+### Added
+
+* **focus:** group the agent list by what needs you and by step ([fdcf80d](https://github.com/frostlogic-ab/oIDE/commit/fdcf80d92bacb9e54aba1f87f513d9df4cf1115f))
+* **focus:** turn the inspector's Plan tab into a Details overview ([84ced21](https://github.com/frostlogic-ab/oIDE/commit/84ced21e51362a5337bcff2eda95d1f4ea2a0d42))
+* **wall:** add the Line as a view of the Agents screen ([c7b64e7](https://github.com/frostlogic-ab/oIDE/commit/c7b64e799bf4c31c68a16d3fa725f7b4ccfc47c3))
+* **wall:** draw the river above the line, with status chips that light up agents ([4a6ede2](https://github.com/frostlogic-ab/oIDE/commit/4a6ede22363037fc949162fd35e22289e520321a))
+* **wall:** map every agent to a step and a mark on the line ([415c0a8](https://github.com/frostlogic-ab/oIDE/commit/415c0a8f2e1dcc7aa578152525ae8135e231db3b))
+* **wall:** show what landed today and how long each step takes on the Line ([fc17c64](https://github.com/frostlogic-ab/oIDE/commit/fc17c64129b80014ce36fec18f5b2e26a1a95800))
+* **web:** drive the tab the person asked in; docs for drive mode in the browser ([38e829c](https://github.com/frostlogic-ab/oIDE/commit/38e829c905845fdb50618bd8d8d7ec4d8e03de6f))
+* **web:** know which browser tabs are connected and which one was used last ([0d1f1a4](https://github.com/frostlogic-ab/oIDE/commit/0d1f1a4fb3e0e9ede59e38deabc0ad80917cab7d))
+* **web:** run the orchestrator in web mode, by typing ([a1847a3](https://github.com/frostlogic-ab/oIDE/commit/a1847a3a505462af1c688f3d7c11d041b17d1561))
+* **web:** run the speech and voice helpers in Node child processes ([52e4228](https://github.com/frostlogic-ab/oIDE/commit/52e4228d394a5575c4f4ff3b9fc3135a0511334b))
+* **web:** speak the orchestrator's replies in the browser ([5ca7b7e](https://github.com/frostlogic-ab/oIDE/commit/5ca7b7e9c261acd8ff3f0f75c0cde2d620754747))
+* **web:** the orchestrator drives one browser tab ([14ed6d9](https://github.com/frostlogic-ab/oIDE/commit/14ed6d9dc8c0f24e10ba5043c0f7e5bd2e283f0f))
+
+
+### Fixed
+
+* **git:** notice a gh sign-in without a restart ([296e775](https://github.com/frostlogic-ab/oIDE/commit/296e77539da9c4d9f5a2ecde7a7fff07943c1e70))
+* **git:** show Open PR again after a gh sign-in, and keep a good yes ([dce77a7](https://github.com/frostlogic-ab/oIDE/commit/dce77a7c7db8804102562aa62be664b40b59c4fa))
+* **voice:** check for a stop again after a line got its tab ([736cc5b](https://github.com/frostlogic-ab/oIDE/commit/736cc5b50c5a7b52f7ee35b62a8b71c052060efc))
+* **wall:** keep the whole Tiles header visible with three views in the switch ([7ed594b](https://github.com/frostlogic-ab/oIDE/commit/7ed594be0c7886a0d30bf0f9e6be15f939b8cb01))
+* **web:** a drive goes to the tab its request was asked in ([31d55cd](https://github.com/frostlogic-ab/oIDE/commit/31d55cd85101d6cb67a0e1b71f6f933010384e3a))
+
 ## [1.13.0](https://github.com/frostlogic-ab/oIDE/compare/v1.12.0...v1.13.0) (2026-12-25)
 
 
