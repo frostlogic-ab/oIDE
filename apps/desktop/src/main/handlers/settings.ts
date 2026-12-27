@@ -320,6 +320,10 @@ export const LOCALMERGE_CONFIRMED_KEY = (projectId: string) => `localmerge-confi
 
 export const NO_CHECKS_FOR_MERGE_MAIN = 'Declare checks first: oIDE merges only after they pass.';
 
+/** Why a switch from before is refused, with the setting that works: the orchestrator reads it and sends that one instead. */
+const oldLandingSwitch = (key: string, mode: LandingMode) =>
+  `${key} no longer turns this on. Set agents.landing.mode.<projectId> to "${mode}" instead (Settings › Projects › How work lands).`;
+
 /**
  * Settings › Projects › How work lands (ADR 0038 amendment "One choice per project"). Only through
  * `agents.landing.mode`: the switches from before (`openPr: 'verified'`, `localMerge.*.on: true`) are
@@ -333,11 +337,11 @@ async function confirmLanding(s: Services, ctx: MainContext, agents: unknown): P
   const out = { confirmed: [] as string[], changed: [] as LandingMode[] };
   if (!isObj(agents) || !isObj(agents.landing)) return out;
   const landing = agents.landing;
-  if (landing.openPr === 'verified') throw new IpcError('Choose Pull request under Settings › Projects › How work lands instead.', 'invalid_input');
+  if (landing.openPr === 'verified') throw new IpcError(oldLandingSwitch('agents.landing.openPr', 'pull_request'), 'invalid_input');
   if (landing.localMerge !== undefined && landing.localMerge !== null && !isObj(landing.localMerge)) throw new IpcError('Invalid settings: agents.landing.localMerge', 'invalid_input');
   const pushPatch = isObj(landing.localMerge) ? landing.localMerge : {};
   for (const v of Object.values(pushPatch)) {
-    if (isObj(v) && v.on === true) throw new IpcError('Choose Merge into main under Settings › Projects › How work lands instead.', 'invalid_input');
+    if (isObj(v) && v.on === true) throw new IpcError(oldLandingSwitch('agents.landing.localMerge.<projectId>.on', 'merge_main'), 'invalid_input');
   }
   const modePatch = landing.mode;
   if (modePatch !== undefined && modePatch !== null && !isObj(modePatch)) throw new IpcError('Invalid settings: agents.landing.mode', 'invalid_input');

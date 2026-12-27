@@ -997,7 +997,8 @@ command without one).
 - **Left out** (`ORCHESTRATOR_LEFT_OUT`, each refused `forbidden` with what to do instead): the native pickers that
   exist only for a click (`dialog.*`, `files.openDialog`), the window reporting itself (`telemetry.track`,
   `app.reportError`), every sign-in (`cli.openSignIn`, `accounts.openSignIn`, `providers.openSignIn`: hard rule 2,
-  the person signs in in the CLI's own terminal; the orchestrator shows them the place with `ui_open`), the
+  the person signs in in the CLI's own terminal; the orchestrator shows them the CLI's own section, Settings › Claude
+  Code, Antigravity or Codex, with `ui_open`; a test checks that each section a refusal names exists), the
   countdown's own buttons (`orchestrator.confirmAnswer`), the person's own channel and key (`orchestrator.send`,
   `orchestrator.setRealtimeKey`) and web mode's dialog answers (`web.dialogAnswer`). `ORCHESTRATOR_LEFT_OUT_WHEN`
   refuses a call only for some input: `projects.open` and `extensions.addFromFolder` with no path (they would only open
@@ -1007,6 +1008,13 @@ command without one).
   (`artifacts.importFiles`, attachments): the orchestrator never registers a pick, so it cannot import a file (a
   credentials file included) the person did not choose. Exports (`artifacts.export`, video export) still open their
   save dialog for the person to choose where the file goes.
+- **How work lands**: the orchestrator changes it itself with `settings.update` on `agents.landing.mode.<projectId>`:
+  `manual`, `pull_request` (a trusted project) or `merge_main` (a trusted project with declared checks; nothing lands
+  until the person has accepted them). The countdown runs as for any setting, and the first `merge_main` in a project
+  still asks in main's native dialog, Bypass or not. The switches from before (`openPr: 'verified'`,
+  `localMerge.<projectId>.on: true`) stay refused; the refusal (`confirmLanding` in `main/handlers/settings.ts`) names
+  the key and the value to send instead, so it does not send the person to Settings. Its feature file,
+  `landing-and-merge.md`, says the same, and a test keeps its key and values equal to `LandingMode`.
 - **The transcript**: each invoke is an action line in its panel (`transcript.ts`): `artifacts.boardApply` reads like
   `board_update` ("Moved *Fix header* to Approved"), and approvals, design comments (`artifacts.setPins`), settings and
   merges have their own verbs; reads (`.list`, `.get`, …) make no line. Telemetry: `orchestrator_invoke` (the
