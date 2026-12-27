@@ -15,6 +15,8 @@ guide: [agents-and-permissions.md#autopilot-agents-for-the-cards-you-approve]
 ## What it is
 The Autopilot screen (in the rail, after Source control) draws the line an approved card goes through: Approved → Dispatch → Setup → Build → the gate (Checks, then Review) → Verified → Landing → Shipped, with Needs you beside the gate and Closed beside Shipped. Each stage says who runs it (the person, Autopilot, oIDE, a builder or a reviewer agent and its CLI) and the settings that shape it. Dashed arrows are the loops: the checks or the reviewer sending work back to Build, a hand-over to the person, a landing retry.
 
+Under its heading it says whether Autopilot is on: each board with it on and its state (what starts next, or why it waits), Resume while paused, or the project's boards to open when it is off.
+
 Over a range (7 days, 30 days, a year) it shows past runs: per stage how many reached it and their median time, shading where most time goes (the bottleneck), and per loop how often it was taken ("Sent back · 7"). The Runs tab lists the runs and traces one through the line. Live agents are markers on their stage. The Changes tab lists the line's setting changes and compares the runs before and after one. Each stage's inspector edits Settings' own rows in place.
 
 Best for: finding the bottleneck ("Autopilot feels slow", "cards keep bouncing between the reviewer and the builder"), changing how agents operate and checking whether it helped.
