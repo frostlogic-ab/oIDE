@@ -293,6 +293,7 @@ export const CONFIRM_COMMANDS: Readonly<Record<string, ConfirmRule>> = {
   'settings.saveProjectPermissions': { label: "Change a project's permission rules" },
   // The other writes to a project's `.oide/` files (paths that always need a person, ADR 0035).
   'settings.saveProjectConfig': { label: "Change a project's paths that always need a person" },
+  'settings.saveProjectSetup': { label: "Change a project's worktree setup command" },
   'settings.saveProjectDesignRules': { label: "Change a project's design rules" },
   'settings.saveTechnique': { label: "Change a project's technique", when: (i) => typeof i.projectId === 'string' && i.projectId.length > 0 },
   'settings.saveCustomModel': { label: 'Save a custom model' },

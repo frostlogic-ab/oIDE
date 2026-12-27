@@ -761,7 +761,7 @@ Freefall pattern; ADR 0059 decision 8). Contract: `packages/protocol/src/orchest
   refused with no countdown in a turn the person did not start, [below](#every-command-oide_commands-and-oide_invoke)), merging, pushing, reverting a landing, discarding changes, a project's permission rules, trusting a
   project (`projects.trust` with `trusted: true`: it turns on the repository's `.oide/setup`, allow rules and project
   MCP servers; untrusting runs at once), the other writes to a project's `.oide/` files (`settings.saveProjectConfig`,
-  its paths that always need a person; `settings.saveProjectDesignRules`; `settings.saveTechnique` with a project),
+  its paths that always need a person; `settings.saveProjectSetup`, its worktree setup command; `settings.saveProjectDesignRules`; `settings.saveTechnique` with a project),
   removing an account, settings, every write to a project file (`files.write`, `create`, `rename`, `copy`, `writeImage`: the pill
   names the file, and a path that always needs a person, ADR 0035, reads "Change a protected file: .oide/…";
   `isProtectedPath`), running code (`terminal.runScript`, `terminal.write`, `checks.run`, `lsp.install`, extension

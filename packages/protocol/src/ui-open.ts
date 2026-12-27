@@ -22,7 +22,7 @@ export const UiSettingsSection = z.enum(UI_SETTINGS_SECTIONS);
 export type UiSettingsSection = z.infer<typeof UiSettingsSection>;
 
 /** Blocks of Settings to scroll to (the router's `SettingsAnchor`; a test keeps them equal). */
-export const UI_SETTINGS_ANCHORS = ['project', 'checks', 'landing', 'keep-both', 'leftovers', 'verify', 'autopilot', 'human-paths', 'agent-landing', 'orchestrator-approvals'] as const;
+export const UI_SETTINGS_ANCHORS = ['project', 'checks', 'setup', 'landing', 'keep-both', 'leftovers', 'verify', 'autopilot', 'human-paths', 'agent-landing', 'orchestrator-approvals'] as const;
 export const UiSettingsAnchor = z.enum(UI_SETTINGS_ANCHORS);
 export type UiSettingsAnchor = z.infer<typeof UiSettingsAnchor>;
 
@@ -30,6 +30,7 @@ export type UiSettingsAnchor = z.infer<typeof UiSettingsAnchor>;
 export const UI_SETTINGS_ANCHOR_SECTION: Readonly<Record<UiSettingsAnchor, UiSettingsSection>> = {
   project: 'projects',
   checks: 'projects',
+  setup: 'projects',
   landing: 'projects',
   'keep-both': 'projects',
   leftovers: 'projects',
@@ -41,7 +42,7 @@ export const UI_SETTINGS_ANCHOR_SECTION: Readonly<Record<UiSettingsAnchor, UiSet
 };
 
 /** Anchors shown once per project (Settings › Projects): they need `projectId`. */
-export const UI_PER_PROJECT_ANCHORS: ReadonlySet<UiSettingsAnchor> = new Set(['project', 'checks', 'landing', 'keep-both', 'leftovers']);
+export const UI_PER_PROJECT_ANCHORS: ReadonlySet<UiSettingsAnchor> = new Set(['project', 'checks', 'setup', 'landing', 'keep-both', 'leftovers']);
 
 /** A board card id. */
 const CardId = z.string().min(1).max(64);
