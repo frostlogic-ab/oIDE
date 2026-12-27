@@ -208,7 +208,8 @@ const LINE_SAMPLES: LineSample[] = [
   { title: 'Proofread every page', status: 'queued' },
   asks('Address autocomplete', 2, 'pnpm install'),
   asks('Partition the events table', 13, 'pnpm db:migrate --env test'),
-  asks('Order summary panel', 7, 'pnpm install'),
+  // The project of the other one, so the two share a card.
+  { ...asks('Order summary panel', 7, 'pnpm install'), projectId: 'billing-api' },
   { title: 'Coupon field', status: 'has-question', activity: ['Read CouponField.tsx'], lastMessage: 'Show it open or folded?' },
   { title: 'Shortcut for new card', status: 'turn-ended', activity: ['Edit keymap.ts +12 −3'], lastMessage: 'The shortcut works now.' },
   { title: 'Idempotency keys', status: 'error', activity: ['Bash pnpm test'], error: 'The process exited', exitCode: 1 },
@@ -230,8 +231,9 @@ const LINE_SAMPLES: LineSample[] = [
   submitted('Quieter update prompt', 6, 'reviewing', { reviewer: 'running' }),
   submitted('Drop unused extensions', 14, 'base-failing', { checks: 'failed' }),
   submitted('Focus ring on lanes', 11, 'checks-missing', { checks: 'skipped', missing: 'not-run' }),
-  submitted('Local-only status fix', 24, 'verified'),
-  submitted('Flaky Spanner test', 31, 'verified'),
+  // One project, so the two share a card.
+  { ...submitted('Local-only status fix', 24, 'verified'), projectId: 'oide' },
+  { ...submitted('Flaky Spanner test', 31, 'verified'), projectId: 'oide' },
   submitted('Protect the release folder', 18, 'needs-person'),
   { title: 'Fix 38 broken links', status: 'ready-for-review', activity: ['Submitted for review'], review: { agentId: '', summary: 'Fixed the links.', checks: [], evidence: [], submittedAt: ago(16) } },
 ];
@@ -248,7 +250,7 @@ export function lineAgents(held = false): AgentSummary[] {
   const projects = LINE_PROJECTS;
   return [...LINE_SAMPLES, ...(held ? HELD_SAMPLES : [])].map((sample, i) => {
     const id = `line-${i}`;
-    const projectId = projects[i % projects.length]!;
+    const projectId = sample.projectId ?? projects[i % projects.length]!;
     return AgentSummary.parse({
       id,
       projectId,

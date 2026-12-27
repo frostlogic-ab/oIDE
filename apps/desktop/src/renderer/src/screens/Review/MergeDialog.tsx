@@ -112,14 +112,7 @@ export function MergeDialog({ state, agentTitle, branch, target, prediction, pre
       <div className="flex flex-col gap-2.5 wrap-anywhere">
         {!isResult && needsPerson && needsPerson.count > 0 && <NeedsPersonNote info={needsPerson} />}
         {!isResult && sensitiveFiles.length > 0 && <SensitiveWarning files={sensitiveFiles} />}
-        {!isResult && prediction?.mainDirty && prediction.mainDirty.length > 0 && (
-          <div role="note" aria-label="Uncommitted changes in the main checkout" className="flex gap-2 items-start p-2.5 rounded-md border border-warn-line bg-warn-bg text-[12.5px] leading-normal text-ink-2">
-            <Icon name="warning" size={16} className="text-warn mt-px shrink-0" />
-            <span>
-              The main checkout has uncommitted changes in {plural(prediction.mainDirty.length, 'file')} ({fileList(prediction.mainDirty)}). The ones this merge touches are set aside (stashed) for the merge and put back after it.
-            </span>
-          </div>
-        )}
+        {!isResult && <MainDirtyNote files={prediction?.mainDirty} />}
         {!isResult && prediction?.status === 'unknown' && <span className="text-[12px] text-ink-3 leading-normal">{prediction.reason ?? 'oIDE could not predict conflicts.'}</span>}
         {(isResult || predicted) && (
           <>
@@ -133,6 +126,19 @@ export function MergeDialog({ state, agentTitle, branch, target, prediction, pre
         )}
       </div>
     </Dialog>
+  );
+}
+
+/** What a merge does with uncommitted changes in the main checkout. Nothing without any. */
+export function MainDirtyNote({ files }: { files: readonly string[] | undefined }) {
+  if (!files?.length) return null;
+  return (
+    <div role="note" aria-label="Uncommitted changes in the main checkout" className="flex gap-2 items-start p-2.5 rounded-md border border-warn-line bg-warn-bg text-[12.5px] leading-normal text-ink-2">
+      <Icon name="warning" size={16} className="text-warn mt-px shrink-0" />
+      <span>
+        The main checkout has uncommitted changes in {plural(files.length, 'file')} ({fileList(files)}). The ones this merge touches are set aside (stashed) for the merge and put back after it.
+      </span>
+    </div>
   );
 }
 

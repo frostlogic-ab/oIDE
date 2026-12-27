@@ -35,7 +35,7 @@ export function registerGitHandlers(router: IpcRouter, s: Services, _ctx: MainCo
   router.register('git.worktrees', ({ projectId }) => g.worktrees(projectId));
   router.register('git.overlaps', ({ projectId }) => g.overlaps(projectId));
   router.register('git.diff', ({ agentId }) => g.diff(agentId));
-  router.register('git.mergeLocal', ({ agentId }) => g.mergeLocal(agentId));
+  router.register('git.mergeLocal', ({ agentId, unread }) => g.mergeLocal(agentId, unread ? { unread } : {}));
   router.register('git.predictMerge', ({ agentId, refresh, withMainStatus }) => g.predictMerge(agentId, { refresh, withMainStatus }));
   router.register('git.askToResolve', ({ agentId, source }) => {
     // The user hands the agent its merge conflicts: the verification gate steps aside (ADR 0036).

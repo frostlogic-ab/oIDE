@@ -102,6 +102,12 @@ describe('parseActivity', () => {
 });
 
 describe('permissionView', () => {
+  it('shows a PowerShell command whole, not its cut summary', () => {
+    const command = `Get-ChildItem; ${'x'.repeat(300)}`;
+    const view = permissionView({ requestId: 'r', agentId: 'a', toolName: 'PowerShell', input: { command }, summary: 'Run Get-ChildItem…', createdAt: 1 }, []);
+    expect(view).toMatchObject({ verb: 'wants to run:', target: command });
+  });
+
   it('names the subagent and shows the command', () => {
     const a = byId['a-bridge']!;
     expect(permissionView(a.pendingPermission!, a.subagents)).toEqual({

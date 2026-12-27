@@ -96,7 +96,8 @@ const ColumnRow = memo(function ColumnRow({ agentId }: { agentId: string }) {
       id={tileDomId(agentId)}
       focused={focused}
       highlighted={highlighted}
-      light={light}
+      // An agent that just got its answer stays bright while the pointer is on the next card.
+      light={highlighted && light === 'dimmed' ? undefined : light}
       tipHint="Click to open in Focus"
       onOpen={openInFocus}
       onFocus={useWall.getState().setFocused}

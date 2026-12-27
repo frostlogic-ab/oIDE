@@ -1,9 +1,9 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { WorktreeManager, removeTree } from '@oide/git';
+import { WorktreeManager, removeTree, worktreeFingerprint } from '@oide/git';
 import type { AgentPrInfo, AgentSummary, UserMessage } from '@oide/protocol';
 import { CleanupQueue, CleanupScheduler } from '../reliability/cleanup-queue.js';
 import { FOCUS_FETCH_MS, GitService, MAX_AUTO_FIXES, WATCH_RETRY_MAX_MS, WATCH_RETRY_MS, WATCH_STABLE_MS, ciNotRunComment, ciOnlyNotRun, type WatchFn } from './git.js';
@@ -1582,6 +1582,68 @@ describe('GitService one-click git flows (real repositories)', { timeout: 60_000
     };
     return { svc, agent, bare, main, wt, created, kv, removeWorktreeOf, archiveMerged, warnings, pushFromElsewhere, onRemote };
   }
+
+  describe('mergeLocal of work nobody read (merging from the line)', () => {
+    /** The agent committed `file`, and the gate verified its worktree as it is then. */
+    async function verified(file = 'work.txt') {
+      const t = setup({ pushed: false });
+      mkdirSync(dirname(join(t.wt, file)), { recursive: true });
+      writeFileSync(join(t.wt, file), 'work\n');
+      run(t.wt, 'add', '-A');
+      run(t.wt, 'commit', '-q', '-m', 'work');
+      const fp = await worktreeFingerprint(t.wt);
+      const landing = { verified: async () => ((await worktreeFingerprint(t.wt)) === fp ? fp : undefined), needsPerson: async () => false };
+      t.svc.landing = landing;
+      const before = run(t.main, 'rev-parse', 'HEAD');
+      return { ...t, landing, refused: async (why: RegExp) => {
+        await expect(t.svc.mergeLocal('a1', { unread: true })).rejects.toThrow(why);
+        expect(run(t.main, 'rev-parse', 'HEAD')).toBe(before);
+      } };
+    }
+
+    it('merges exactly the verified commit', async () => {
+      const t = await verified();
+      const sha = run(t.wt, 'rev-parse', 'HEAD');
+      expect(await t.svc.mergeLocal('a1', { unread: true })).toMatchObject({ ok: true });
+      expect(run(t.main, 'rev-parse', 'HEAD^2')).toBe(sha);
+      expect(run(t.main, 'log', '-1', '--format=%s').trim()).toBe('Merge oide/a1 (Agent a1)');
+    });
+
+    it('refuses a worktree edited since, where Review still merges it', async () => {
+      const t = await verified();
+      writeFileSync(join(t.wt, 'work.txt'), 'edited by hand\n');
+      await t.refused(/changed since it was verified/);
+      expect(await t.svc.mergeLocal('a1')).toMatchObject({ ok: true });
+    });
+
+    it('refuses when the branch is not what the worktree has checked out', async () => {
+      const t = await verified();
+      run(t.wt, 'checkout', '-q', '--detach');
+      run(t.main, 'branch', '-f', 'oide/a1', 'main');
+      await t.refused(/changed since it was verified/);
+    });
+
+    it('refuses files that configure agents, git or MCP, also one that was renamed away', async () => {
+      await (await verified('.claude/settings.json')).refused(/configure agents, git or MCP/);
+      const t = setup({ pushed: false });
+      writeFileSync(join(t.main, '.mcp.json'), '{ "servers": {} }\n');
+      run(t.main, 'add', '-A');
+      run(t.main, 'commit', '-q', '-m', 'mcp');
+      run(t.wt, 'merge', '-q', 'main');
+      run(t.wt, 'mv', '.mcp.json', 'old.json');
+      run(t.wt, 'commit', '-q', '-m', 'move');
+      t.svc.landing = { verified: () => worktreeFingerprint(t.wt), needsPerson: async () => false };
+      await expect(t.svc.mergeLocal('a1', { unread: true })).rejects.toThrow(/configure agents, git or MCP/);
+    });
+
+    it('refuses what needs a person, and what cannot be checked', async () => {
+      const t = await verified();
+      t.svc.landing = { ...t.landing, needsPerson: async () => true };
+      await t.refused(/needs a person/);
+      t.svc.landing = undefined;
+      await t.refused(/changed since it was verified/);
+    });
+  });
 
   it('fetchBranch (Autopilot holding on main): fetches only that branch into origin/<b>; the local main stays', async () => {
     const t = setup({ pushed: false });

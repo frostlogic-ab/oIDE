@@ -1,0 +1,186 @@
+/**
+ * What waits for an answer on the line, grouped so that one click answers every agent that asks the same (the cards of
+ * `AnswerStrip.tsx`). A permission answer is a security decision: a group holds only requests that are truly the same,
+ * and each is still answered on its own (`allowAll` in ../actions.ts). Pure.
+ */
+import { ASK_USER_QUESTION_TOOL, type AgentSummary, type PermissionRequest } from '@oide/protocol';
+import { lineMarkOf, sortStep } from '../../../lib/line';
+import { isNeedsYou } from '../../../stores/agents';
+import { allowedFromTile, permissionView } from '../logic';
+
+export const MAX_CARDS = 5;
+
+/** One agent's request, as it was on screen. */
+export interface AskedRequest {
+  agentId: string;
+  request: PermissionRequest;
+}
+
+export type AskGroup =
+  /** `agents[i]` made `asked[i]`. */
+  | { kind: 'permission'; key: string; agents: AgentSummary[]; asked: AskedRequest[] }
+  /** Answered in Focus: questions, and what must be read there in full (a plan, starting an agent). */
+  | { kind: 'question'; key: string; agents: AgentSummary[] }
+  | { kind: 'stopped'; key: string; agents: AgentSummary[] }
+  /** Finished work of one project that can merge from here into `target`, oldest first. */
+  | MergeGroup
+  /** Finished work that cannot. */
+  | { kind: 'review'; key: string; agents: AgentSummary[] };
+
+export interface MergeGroup {
+  kind: 'merge';
+  key: string;
+  agents: AgentSummary[];
+  projectId: string;
+  target: string;
+}
+
+/** Input fields in which the agent only describes the call, each in its own words. They change nothing about what runs. */
+const NOTES: Readonly<Record<string, string>> = { Bash: 'description', PowerShell: 'description', run_command: 'toolSummary' };
+
+/** The same text for the same value, whatever the order of its keys. */
+function canonical(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(canonical).join()}]`;
+  if (!value || typeof value !== 'object') return JSON.stringify(value) ?? 'undefined';
+  const fields = Object.entries(value).filter(([, v]) => v !== undefined);
+  return `{${fields.sort(([x], [y]) => (x < y ? -1 : 1)).map(([k, v]) => `${JSON.stringify(k)}:${canonical(v)}`).join()}}`;
+}
+
+const slashes = (path: string): string => path.replaceAll('\\', '/');
+
+/** Two requests have the same key only when allowing one means the same as allowing the other. */
+export function requestKey(agent: Pick<AgentSummary, 'projectId' | 'worktreePath'>, { toolName, input }: Pick<PermissionRequest, 'toolName' | 'input'>): string {
+  let same = input;
+  const note = NOTES[toolName];
+  if (note && input && typeof input === 'object') {
+    const fields: Record<string, unknown> = { ...input, [note]: undefined };
+    // Codex names the folder a command runs in; the others always run it in the agent's own.
+    if (typeof fields.cwd === 'string' && slashes(fields.cwd) === slashes(agent.worktreePath ?? '')) fields.cwd = undefined;
+    same = fields;
+  }
+  return [agent.projectId, toolName, canonical(same)].join('\n');
+}
+
+/** Finished work, split by whether it can merge from the line (`useReadyWork`). */
+export interface ReadyWork {
+  merge: readonly MergeGroup[];
+  review: readonly AgentSummary[];
+}
+
+/**
+ * The cards for these agents and this finished work, the largest first, at most `MAX_CARDS`. Of the same size: merges,
+ * then requests, questions, errors, and last what only opens Review.
+ */
+export function askGroups(agents: readonly AgentSummary[], ready: ReadyWork = { merge: [], review: [] }): AskGroup[] {
+  const requests = new Map<string, Extract<AskGroup, { kind: 'permission' }>>();
+  const questions: AgentSummary[] = [];
+  const stopped: AgentSummary[] = [];
+  for (const agent of sortStep('working', agents)) {
+    const mark = lineMarkOf(agent)?.mark;
+    const request = agent.pendingPermission;
+    if (mark === 'question') questions.push(agent);
+    else if (mark === 'stopped' && agent.status === 'error' && !agent.resumeBlocked) stopped.push(agent);
+    else if (mark === 'permission' && request && !allowedFromTile(request)) questions.push(agent);
+    else if (mark === 'permission' && request) {
+      const key = requestKey(agent, request);
+      const group = requests.get(key) ?? { kind: 'permission', key, agents: [], asked: [] };
+      group.agents.push(agent);
+      group.asked.push({ agentId: agent.id, request });
+      requests.set(key, group);
+    }
+  }
+  const groups: AskGroup[] = [...ready.merge, ...requests.values()];
+  if (questions.length) groups.push({ kind: 'question', key: 'question', agents: questions });
+  if (stopped.length) groups.push({ kind: 'stopped', key: 'stopped', agents: stopped });
+  if (ready.review.length) groups.push({ kind: 'review', key: 'review', agents: [...ready.review] });
+  return groups.sort((x, y) => y.agents.length - x.agents.length).slice(0, MAX_CARDS);
+}
+
+/** How many agents wait for the person in any way, also those no card can answer (a failed gate, for one). */
+export function countWaiting(agents: readonly AgentSummary[]): number {
+  return agents.filter((a) => isNeedsYou(a) || lineMarkOf(a)?.mark === 'ready').length;
+}
+
+export interface AskText {
+  /** Before the command: "3 want", "1 wants to edit", "2 have a question". */
+  title: string;
+  /** All of what is allowed, never cut: the command, the file, the address, or the tool's whole input. */
+  target?: string;
+  /** What the answer does. */
+  next: string;
+  button: string;
+}
+
+const carryOn = (n: number): string => (n === 1 ? '1 agent carries on.' : `${n} agents carry on.`);
+
+/** "Coupon field and Order summary panel"; of more than three, the first two and how many more. */
+export function names(agents: readonly { title: string }[]): string {
+  const shown = agents.slice(0, agents.length > 3 ? 2 : 3).map((a) => a.title);
+  const rest = agents.length - shown.length;
+  const last = rest ? `${rest} more` : shown.length > 1 ? shown.pop() : undefined;
+  return shown.join(', ') + (last ? ` and ${last}` : '');
+}
+
+/** "to edit" and the file; no words for a command, which says it all. */
+function requestText(request: PermissionRequest): { does: string; target: string } {
+  const { verb, target } = permissionView(request, []);
+  const does = verb.replace(/^wants /, '').replace(/:$/, '');
+  if (does === 'to run') return { does: '', target };
+  // For any other tool the view has only a short summary, and that is not enough to allow it.
+  if (does.startsWith('to use ')) return { does, target: JSON.stringify(request.input, null, 2) ?? '' };
+  return { does, target };
+}
+
+export function askText(group: AskGroup): AskText {
+  const n = group.agents.length;
+  switch (group.kind) {
+    case 'permission': {
+      const { does, target } = requestText(group.asked[0]!.request);
+      const title = `${n} ${n === 1 ? 'wants' : 'want'}${does && ` ${does}`}`;
+      return { title, target, next: carryOn(n), button: n === 1 ? 'Allow' : n === 2 ? 'Allow for both' : `Allow for all ${n}` };
+    }
+    case 'question': {
+      const allQuestions = group.agents.every((a) => a.status !== 'needs-permission' || a.pendingPermission?.toolName === ASK_USER_QUESTION_TOOL);
+      const title = allQuestions ? `${n} ${n === 1 ? 'has' : 'have'} a question` : `${n} ${n === 1 ? 'waits' : 'wait'} for your answer`;
+      return { title, next: `${names(group.agents)}.`, button: 'Answer' };
+    }
+    case 'stopped':
+      return { title: `${n} stopped with an error`, next: carryOn(n), button: 'Resume' };
+    case 'merge':
+      return { title: `${n} ${n === 1 ? 'branch is' : 'branches are'} ready`, next: `Lands ${n} in ${group.target}.`, button: mergeLabel(n) };
+    case 'review':
+      return { title: `${n} ${n === 1 ? 'is' : 'are'} ready for review`, next: `${names(group.agents)}.`, button: 'Review' };
+  }
+}
+
+export const mergeLabel = (n: number): string => (n === 1 ? 'Merge' : `Merge all ${n}`);
+
+/** What `allowAll` did. */
+export interface AllowResult {
+  /** Agents that got their answer. */
+  allowed: string[];
+  /** The others, with the reason. `failed`: the answer did not go through; else there was nothing left to answer. */
+  missed: Array<{ title: string; why: string; failed: boolean }>;
+}
+
+const CUT = 80;
+const cut = (text: string): string => {
+  const line = text.replace(/\s+/g, ' ').trim();
+  return line.length > CUT ? `${line.slice(0, CUT - 1)}…` : line;
+};
+
+/** ". Coupon field and Shortcut: the reason. Report: another": agents with the same reason share a sentence. */
+export function reasonsText(missed: ReadonlyArray<{ title: string; why: string }>): string {
+  const reasons = new Map<string, Array<{ title: string }>>();
+  for (const m of missed) reasons.set(m.why, [...(reasons.get(m.why) ?? []), m]);
+  return [...reasons].map(([reason, agents]) => `. ${names(agents)}: ${reason.replace(/\.$/, '')}`).join('');
+}
+
+/** The toast after Allow: how many got it, and why the others did not. */
+export function allowedToast(request: PermissionRequest, { allowed, missed }: AllowResult): { message: string; level: 'success' | 'warning' | 'error' } {
+  const { does, target } = requestText(request);
+  const what = !does ? cut(target) : does === 'to edit' ? `Editing ${cut(target)}` : does === 'to fetch' ? `Fetching ${cut(target)}` : does.replace(/^to use /, '');
+  const n = allowed.length;
+  const done = n ? `${what} allowed for ${n} ${n === 1 ? 'agent' : 'agents'}` : `${what} allowed for no agent`;
+  return { message: done + reasonsText(missed), level: missed.some((m) => m.failed) ? 'error' : n ? 'success' : 'warning' };
+}
