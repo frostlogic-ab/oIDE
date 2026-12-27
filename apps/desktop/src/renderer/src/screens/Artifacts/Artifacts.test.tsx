@@ -2921,6 +2921,53 @@ describe('Folders (screen-artifacts.md › Folders)', () => {
       expect((await tile('Clients')).getAttribute('aria-pressed')).toBe('false');
     });
 
+    it('Select picks search results filed in different folders, from the root, and moves them', async () => {
+      placement = { 'a-doc': 'f-acme', 'a-board': 'f-clients' };
+      render(<ArtifactsScreen />);
+      await tile('Clients');
+      // Not the "…" of each card, which has no name in `tiles`.
+      fireEvent.change(screen.getByLabelText('Search artifacts'), { target: { value: 'e' } });
+      await waitFor(() => expect(tiles().filter(Boolean)).toEqual(['Main window v2', 'Webhook retry design', 'Session lifecycle']));
+      fireEvent.click(screen.getByRole('button', { name: 'Select' }));
+      for (const [i, t] of [/^Session lifecycle/, /^Webhook retry design/].entries()) {
+        fireEvent.click(await cardOf(t));
+        expect(within(bar()).getByRole('status').textContent).toBe(`${i + 1} artifact${i ? 's' : ''} selected`);
+      }
+      // Picking opens nothing and leaves the folder shown as it is.
+      expect(params()).toEqual({ screen: 'artifacts', params: {} });
+      fireEvent.click(within(bar()).getByRole('button', { name: 'Move to folder…' }));
+      const dialog = await screen.findByRole('dialog', { name: 'Move 2 items to a folder' });
+      fireEvent.click(within(dialog).getByRole('option', { name: 'Sprint 2' }));
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Move' }));
+      await waitFor(() => expect(screen.queryByRole('group', { name: 'Selection' })).toBeNull());
+      expect(calls('artifacts.place')).toEqual([{ ids: ['a-doc', 'a-board'], folderId: 'f-s2', via: 'menu' }]);
+      fireEvent.change(screen.getByLabelText('Search artifacts'), { target: { value: '' } });
+      await waitFor(() => expect(tiles().filter(Boolean)).toEqual(['folder:Clients', 'folder:Sprint 2', 'Main window v2']));
+    });
+
+    it('what is picked stays picked when another card becomes the first', async () => {
+      render(<ArtifactsScreen />);
+      await cardOf(/^Main window v2/);
+      fireEvent.click(screen.getByRole('button', { name: 'Select' }));
+      fireEvent.click(await cardOf(/^Session lifecycle/));
+      removed.add('a-design');
+      emit('artifacts.changed', { id: 'a-design', change: 'deleted' });
+      await waitFor(() => expect(tiles()).toEqual(['folder:Clients', 'folder:Sprint 2', 'Webhook retry design', 'Session lifecycle']));
+      expect(within(bar()).getByRole('status').textContent).toBe('1 artifact selected');
+    });
+
+    it('on a tablet the details beside the grid make way for the bar while selecting', async () => {
+      phone = false;
+      render(<ArtifactsScreen />);
+      await cardOf(/^Main window v2/);
+      expect(screen.getByRole('complementary', { name: 'Artifact details' })).toBeTruthy();
+      fireEvent.click(screen.getByRole('button', { name: 'Select' }));
+      fireEvent.click(await cardOf(/^Webhook retry design/));
+      expect(screen.queryByRole('complementary')).toBeNull();
+      fireEvent.click(within(bar()).getByRole('button', { name: 'Done' }));
+      expect(screen.getByRole('complementary', { name: 'Artifact details' })).toBeTruthy();
+    });
+
     it('with a mouse in a narrow window a click selects and a double click opens; "…" and Details are there', async () => {
       finger = false;
       render(<ArtifactsScreen />);

@@ -211,6 +211,19 @@ for (const size of SIZES) {
       await select.tap();
       await bar(page).getByRole('button', { name: 'Done' }).tap();
       await expect(bar(page)).toHaveCount(0);
+
+      // Search results filed in a folder, from the root.
+      const search = main(page).getByLabel('Search artifacts');
+      await search.fill('notes');
+      await expect(card(page, 'Weekly notes')).toBeVisible();
+      await select.tap();
+      for (const name of ['Release notes', 'Weekly notes']) await card(page, name).tap();
+      await expect(bar(page).getByRole('status')).toHaveText('2 artifacts selected');
+      await bar(page).getByRole('button', { name: 'Move to folder…' }).tap();
+      await pickFolder(page, 'Customers');
+      for (const name of ['Release notes', 'Weekly notes']) expect(await folderOf(page, name)).toBe('Customers');
+      await search.fill('');
+      await expect(grid(page).getByRole('button', { name: /^Customers, folder/ })).toBeVisible();
     });
 
     test('New artifact and Import fit; a file of the phone becomes an artifact, one too large or not allowed says why', async () => {

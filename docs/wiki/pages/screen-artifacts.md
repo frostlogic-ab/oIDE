@@ -1578,7 +1578,8 @@ By touch there is no double click, no right button and no Ctrl key, so the grid 
 - **Select** starts picking: a tap picks or drops a card or folder, each shows a tick (`PickMark`), and a bar at the lower
   edge (`SelectionBar`) says how many are picked and has **Move to folder…**, **Move to parent folder** (inside a folder),
   **Delete…** and **Done**. A long press opens no menu meanwhile. Back, Done, a finished move or delete, and
-  another folder end it. Toasts sit above the bar (`--toast-lift`).
+  another folder end it. Toasts sit above the bar (`--toast-lift`). Picking leaves the route as it is, so search results from
+  different folders can be picked together; on a tablet the detail pane is away meanwhile, as it would show another artifact.
 - **Moving** is by Move to folder… in the menu or the bar; dragging needs a mouse.
 - **Layout**: Select and + New artifact come first, then the search field (in the page, not the header), the kind tabs in one
   row that scrolls sideways, the selects, New folder and Research…. Everything is 44px high and fits 360px.

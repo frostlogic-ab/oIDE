@@ -312,8 +312,9 @@ export default function ArtifactsScreen() {
   useEffect(() => {
     if (lastPrimary.current === selectedId) return;
     lastPrimary.current = selectedId;
-    if (selectedId) pick((s) => (s.keys.includes(artifactKey(selectedId)) ? s : clear(s)));
-  }, [selectedId, pick]);
+    // Select has no primary: what is picked does not hang on the first card, which changes with any save.
+    if (selectedId && !selecting) pick((s) => (s.keys.includes(artifactKey(selectedId)) ? s : clear(s)));
+  }, [selectedId, selecting, pick]);
   /**
    * A click on a card or tile: alone, or with Ctrl/Cmd (toggle) or Shift (a range, added to with Ctrl/Cmd too). A tap opens
    * it; while Select is on, it picks it or lets it go.
@@ -330,6 +331,8 @@ export default function ArtifactsScreen() {
     const from = selection.anchor ?? (chosen.length === 1 ? chosen[0]! : null);
     const next = e.shiftKey ? range({ ...selection, anchor: from }, key, order, add, chosen) : toggle(selection, key, chosen);
     pick(() => next);
+    // Not while Select is on: with no folder in the route, a search result from another folder would move the grid there.
+    if (selecting) return;
     const primary = primaryAfter(next.keys, key, selectedId);
     if (primary && primary !== selectedId) select(primary);
   };
@@ -1245,7 +1248,7 @@ export default function ArtifactsScreen() {
           onDelete={() => setBulk({ kind: 'delete', keys: chosen })}
           onClear={() => pick(clear)}
         />
-      ) : (
+      ) : selecting ? null : (
         <DetailPane
           key={selectedId ?? 'none'}
           detail={shown}
