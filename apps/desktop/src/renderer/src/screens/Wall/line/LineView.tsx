@@ -5,14 +5,15 @@
  */
 import type { Scope } from '@oide/protocol';
 import { LINE_STEPS } from '../../../lib/line';
+import { LandedColumn } from './LandedColumn';
 import { LineColumn } from './LineColumn';
 
 export function LineView({ scope, query }: { scope: Scope; query: string }) {
   return (
     <div role="group" aria-label="The line" className="flex flex-1 min-h-0 border-t border-line-6">
-      {LINE_STEPS.map((step) => (
-        <LineColumn key={step} step={step} scope={scope} query={query} />
-      ))}
+      {LINE_STEPS.map((step) =>
+        step === 'landed' ? <LandedColumn key={step} scope={scope} query={query} /> : <LineColumn key={step} step={step} scope={scope} query={query} />,
+      )}
     </div>
   );
 }

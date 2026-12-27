@@ -1,12 +1,12 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { AgentSummary, OideBridge, PermissionRequest } from '@oide/protocol';
+import type { AgentSummary, LineRun, OideBridge, PermissionRequest } from '@oide/protocol';
 import { installFallbackBridge } from '../../../lib/bridge';
 import { keymap } from '../../../lib/keymap';
 import { LINE_MARKS, lineMarkOf, lineOrder, type LineStep } from '../../../lib/line';
 import { projects, settings } from '../../../lib/mock/fixtures';
-import { lineAgents } from '../../../lib/mock/wall';
+import { lineAgents, lineLanded, lineRuns } from '../../../lib/mock/wall';
 import { trackContextMenuOpened, trackWallView } from '../../../lib/telemetry';
 import { isNeedsYou, useAgents } from '../../../stores/agents';
 import { useProjects } from '../../../stores/projects';
@@ -18,7 +18,11 @@ import { useWall } from '../wallState';
 
 vi.mock('../../../lib/telemetry', async (orig) => ({ ...(await orig<typeof import('../../../lib/telemetry')>()), trackContextMenuOpened: vi.fn(), trackWallView: vi.fn() }));
 
+/** What main answers about the past; undefined: the read fails. */
+let past: { landed?: AgentSummary[]; runs?: LineRun[] } = {};
 const invoke = vi.fn(async (command: string, input?: unknown): Promise<unknown> => {
+  if (command === 'agents.listArchived' && past.landed) return { items: past.landed, total: past.landed.length };
+  if (command === 'autopilot.runs' && past.runs) return { runs: past.runs };
   if (command === 'agents.answerPermission') return { ok: true };
   if (command === 'scope.set') return (input as { scope: string }).scope;
   throw new Error(`[not_implemented] ${command}`);
@@ -47,6 +51,7 @@ const answers = () => invoke.mock.calls.filter(([c]) => c === 'agents.answerPerm
 let detach: () => void;
 beforeEach(() => {
   vi.clearAllMocks();
+  past = {};
   seed();
   useProjects.setState({ list: projects, loaded: true });
   useSettings.setState({ settings });
@@ -77,11 +82,6 @@ describe('The line: columns', () => {
       expect(count(name), name).toBe(`${expected.length} agents`);
     }
     expect(titles('Working').slice(0, 5)).toEqual(['Address autocomplete', 'Partition the events table', 'Order summary panel', 'Coupon field', 'Shortcut for new card']);
-  });
-
-  it('Landed today is only its heading for now', () => {
-    render(<WallScreen />);
-    expect(column('Landed today').textContent).toBe('Landed today');
   });
 
   it('an agent that moves on changes column and counts, and its row keeps the focus', () => {
@@ -153,6 +153,96 @@ describe('The line: bar', () => {
     render(<WallScreen />);
     fireEvent.click(screen.getByRole('button', { name: 'Spawn agents' }));
     expect(useRouter.getState().route).toMatchObject({ screen: 'spawn', params: { projectId: 'oide' } });
+  });
+});
+
+describe('The line: what landed and how long steps take', () => {
+  const MIN = 60_000;
+  const help = (name: string) => within(column(name)).queryByTestId('line-help')?.textContent;
+  const sentence = () => screen.queryByTestId('line-sentence')?.textContent;
+  /** The runs of what landed, and one that waits to merge for `minutes`. */
+  const waiting = (minutes: number): LineRun[] => {
+    const at = Date.now() - minutes * MIN;
+    const id = sample.find((a) => a.title === 'Local-only status fix')!.id;
+    const runs = lineRuns().filter((r) => r.outcome === 'merged' || r.agentId === id);
+    return runs.map((r) => (r.outcome === 'open' ? { ...r, steps: [{ node: 'landing', kind: 'flow', at }] } : r));
+  };
+  const renderLine = async () => {
+    render(<WallScreen />);
+    await act(async () => {});
+  };
+
+  it('lists what landed as grey rows under a count; a click opens the session in Focus', async () => {
+    past.landed = lineLanded().slice(0, 2);
+    await renderLine();
+    expect(titles('Landed today')).toEqual(['Fix the tray icon on Linux', 'Shorter tile titles']);
+    expect(count('Landed today')).toBe('2 agents');
+    // Two landings say nothing about a pace.
+    expect(help('Landed today')).toBeUndefined();
+    act(() => row('Order summary panel').focus());
+    const landed = screen.getByRole('button', { name: 'Shorter tile titles: Merged' });
+    act(() => landed.focus());
+    // Y must not answer the row that was selected before.
+    press('y');
+    expect(answers()).toEqual([]);
+    fireEvent.click(landed);
+    expect(useRouter.getState().route).toMatchObject({ screen: 'focus', params: { agentId: 'landed-1' } });
+  });
+
+  it('search and scope narrow what landed too', async () => {
+    past.landed = lineLanded();
+    await renderLine();
+    search('tray');
+    expect(titles('Landed today')).toEqual(['Fix the tray icon on Linux']);
+    expect(screen.queryByText(/No agents match/)).toBeNull();
+  });
+
+  it('keeps the line when everything has landed', async () => {
+    seed([]);
+    past = { landed: lineLanded(), runs: [] };
+    await renderLine();
+    expect(screen.queryByText('No agents yet')).toBeNull();
+    expect(titles('Landed today')).toHaveLength(12);
+    expect(sentence()).toBe('Nothing finished is waiting for you.');
+  });
+
+  it('says how long each step usually takes, and "now" when finished work waits longer', async () => {
+    past.runs = waiting(19);
+    await renderLine();
+    expect(['Working', 'Checking', 'Ready to merge'].map(help)).toEqual(['Usually 48m each', 'Usually 7m each', 'Usually 6m, now 19m']);
+    expect(sentence()).toBe('Slowest step: merging. Finished work has waited up to 19m for you.');
+    // A search does not change what waits.
+    search('zzz');
+    expect(sentence()).toContain('19m');
+  });
+
+  it('names no slowest step while the wait is a usual one', async () => {
+    past.runs = waiting(4);
+    await renderLine();
+    expect(help('Ready to merge')).toBe('Usually 6m');
+    expect(sentence()).toBe('Finished work has waited up to 4m for you.');
+  });
+
+  it('nothing finished', async () => {
+    seed(sample.filter((a) => lineMarkOf(a)?.step !== 'ready'));
+    past.runs = waiting(19);
+    await renderLine();
+    expect(help('Ready to merge')).toBe('Usually 6m');
+    expect(sentence()).toBe('Nothing finished is waiting for you.');
+  });
+
+  it.each<[string, typeof past]>([
+    ['no runs yet', { landed: [], runs: [] }],
+    ['a failed read', {}],
+  ])('%s: the line works, with no "Usually" and no waiting time', async (_, answer) => {
+    past = answer;
+    await renderLine();
+    expect(['Queued', 'Working', 'Checking', 'Ready to merge'].map(help)).toEqual(['Waits for a free slot', 'What needs you comes first', 'In checks or review', 'Not merged yet']);
+    expect(screen.queryByText(/Usually/)).toBeNull();
+    expect(sentence()).toBeUndefined();
+    expect(titles('Queued')).toHaveLength(4);
+    // Without an answer the column cannot claim that nothing landed.
+    expect(column('Landed today').textContent).toBe(answer.landed ? 'Landed today0 agents' : 'Landed today');
   });
 });
 
