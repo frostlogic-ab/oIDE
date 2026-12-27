@@ -41,18 +41,21 @@ describe('readWebConfig', () => {
     expect(c.languageServerDirs).toEqual([join(dir, 'node_modules')]);
   });
 
-  it('honours OIDE_WEB_APP_ROOT, OIDE_USER_DATA, OIDE_CLAUDE_PATH, OIDE_LOG_LEVEL and OIDE_WEB_LANGUAGE_SERVERS', () => {
+  it('honours OIDE_WEB_APP_ROOT, OIDE_USER_DATA, OIDE_CLAUDE_PATH, OIDE_AGY_PATH, OIDE_CODEX_PATH, OIDE_LOG_LEVEL and OIDE_WEB_LANGUAGE_SERVERS', () => {
     const app = join(dir, 'app');
     const c = read({
       OIDE_WEB_APP_ROOT: app,
       OIDE_USER_DATA: join(dir, 'data'),
       OIDE_CLAUDE_PATH: '/usr/bin/claude',
+      OIDE_AGY_PATH: '/usr/bin/agy',
+      OIDE_CODEX_PATH: '/usr/bin/codex',
       OIDE_LOG_LEVEL: 'debug',
       OIDE_WEB_LANGUAGE_SERVERS: [join(dir, 'ls1'), join(dir, 'ls2')].join(process.platform === 'win32' ? ';' : ':'),
     });
     expect(c.extensionsDir).toBe(join(app, 'extensions'));
     expect(c.userDataDir).toBe(join(dir, 'data'));
     expect(c.cliPath).toBe('/usr/bin/claude');
+    expect([c.agyPath, c.codexPath]).toEqual(['/usr/bin/agy', '/usr/bin/codex']);
     expect(c.logLevel).toBe('debug');
     expect(c.languageServerDirs).toEqual([join(dir, 'ls1'), join(dir, 'ls2')]);
   });

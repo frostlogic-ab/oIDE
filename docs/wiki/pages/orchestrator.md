@@ -1504,6 +1504,9 @@ On a server ([web-mode](web-mode.md), ADR 0059 and ADR 0025, amendments 2026-12-
 - **Drive mode** drives one tab, the one the person asked in, with the same banner, pause, Go on and Stop
   ([Drive or background](#drive-or-background)).
 
+Test: `apps/desktop/e2e/web-orchestrator.spec.ts`, in a real browser on the built web server
+([web-mode](web-mode.md#end-to-end-tests)).
+
 ## Voice
 
 - **Local by default**: on-device speech-to-text (`sttModel`, `sttLanguage`, push-to-talk `pushToTalk`, optional `wakeWord`; see

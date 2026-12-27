@@ -35,6 +35,9 @@ export interface WebConfig {
   languageServerDirs: string[];
   bundledIndexPath: string;
   cliPath?: string;
+  /** `OIDE_AGY_PATH` and `OIDE_CODEX_PATH`: the other CLIs' paths, as on the desktop (tests); they win over Settings. */
+  agyPath?: string;
+  codexPath?: string;
   logLevel?: string;
   /**
    * The headless Chromium that renders a design's Export › PNG / PDF (design-render.ts): `OIDE_WEB_CHROMIUM`
@@ -90,6 +93,8 @@ export function readWebConfig(env: NodeJS.ProcessEnv, serverDir: string): WebCon
     languageServerDirs: lsp,
     bundledIndexPath: join(root, 'tools', 'marketplace-index', 'bundled', 'index.json'),
     ...(env.OIDE_CLAUDE_PATH ? { cliPath: env.OIDE_CLAUDE_PATH } : {}),
+    ...(env.OIDE_AGY_PATH ? { agyPath: env.OIDE_AGY_PATH } : {}),
+    ...(env.OIDE_CODEX_PATH ? { codexPath: env.OIDE_CODEX_PATH } : {}),
     ...(env.OIDE_LOG_LEVEL ? { logLevel: env.OIDE_LOG_LEVEL } : {}),
     ...(chromiumPath ? { chromiumPath } : {}),
     chromiumNoSandbox: (env.OIDE_WEB_CHROMIUM_SANDBOX ?? '').trim().toLowerCase() === 'off',
