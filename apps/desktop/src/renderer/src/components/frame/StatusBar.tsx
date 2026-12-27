@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { DEFAULT_ACCOUNT, localLandingHoldText, providerOf, type LocalLandingStep } from '@oide/protocol';
+import { DEFAULT_ACCOUNT, localLandingHoldDetailText, providerOf, type LocalLandingStep } from '@oide/protocol';
 import { StatusDot, Tooltip } from '@oide/ui';
 import { useCli } from '../../stores/cli';
 import { countAgents, useAgents } from '../../stores/agents';
@@ -186,13 +186,14 @@ export function LandingStatus() {
   const cur = working?.current;
   const batch = working?.batch;
   const waiting = status.projects.reduce((n, p) => n + p.queued.length, 0);
-  const hold = status.projects.find((p) => p.holding && p.holding !== 'paused')?.holding;
+  const held = status.projects.find((p) => p.holding && p.holding !== 'paused');
+  const hold = held?.holding && localLandingHoldDetailText(held.holding, held.holdingDetail);
   const title = batch ? `${batch.length} together` : cur ? (byId[cur.agentId]?.title ?? 'an agent') : '';
   // The whole queue waits on the gate checking this one again with main merged in: since when.
   const since = cur?.step === 'checking' && cur.since !== undefined && !batch ? formatResetTime(cur.since) : undefined;
   const head = paused ? 'Landing paused' : 'Landing';
   const line = (step?: string) =>
-    [step && since ? `${head}: ${step}` : head, ...(step && !since ? [step] : []), `${waiting} waiting`, ...(hold && !paused ? [localLandingHoldText(hold)] : [])].join(' · ');
+    [step && since ? `${head}: ${step}` : head, ...(step && !since ? [step] : []), `${waiting} waiting`, ...(hold && !paused ? [hold] : [])].join(' · ');
   const full = line(cur ? (since ? `checking ${title} with main merged in (since ${since})` : LANDING_STEP[cur.step](title)) : undefined);
   const short = cur && !batch ? line(since ? `checking (since ${since})` : cur.step) : full;
   const tip = (
@@ -200,7 +201,7 @@ export function LandingStatus() {
       <span className="block">{full}</span>
       <span className="block mt-1 font-normal">
         Merges Verified work into main on this machine for {plural(status.projects.length, 'project')}, oldest first, after checking it again with main
-        merged in, several changes together when it can.{hold && !paused ? ` Holding: ${localLandingHoldText(hold)}.` : ''}
+        merged in, several changes together when it can.{hold && !paused ? ` Holding: ${hold}.` : ''}
         {since ? ' The queue waits until those checks answer; they go first among the checks waiting for the machine.' : ''}
       </span>
     </>

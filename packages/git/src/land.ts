@@ -68,17 +68,24 @@ async function rebasingBranch(checkout: Repo): Promise<string | undefined> {
   return undefined;
 }
 
-/** A merge, rebase, revert or cherry-pick is in progress in `checkout`. */
-export async function operationInProgress(checkout: Repo): Promise<boolean> {
+/** An unfinished git operation. `am`: `git am` stopped on a patch (it shares `rebase-apply` with rebase). */
+export type GitOperation = 'merge' | 'rebase' | 'revert' | 'cherry-pick' | 'am';
+
+/**
+ * The merge, rebase, revert, cherry-pick or `git am` in progress in `checkout`; undefined when there is none. A rebase
+ * is looked for first: while it stops on a commit it can have a CHERRY_PICK_HEAD or MERGE_HEAD of its own.
+ */
+export async function operationInProgress(checkout: Repo): Promise<GitOperation | undefined> {
   const git = toGit(checkout);
-  for (const ref of ['MERGE_HEAD', 'REVERT_HEAD', 'CHERRY_PICK_HEAD']) {
-    if (await git.test(['rev-parse', '--verify', '--quiet', ref], { env: ENV })) return true;
-  }
   for (const dir of ['rebase-merge', 'rebase-apply']) {
     const p = (await git.out(['rev-parse', '--git-path', dir], { env: ENV }).catch(() => '')).trim();
-    if (p && existsSync(isAbsolute(p) ? p : join(git.cwd, p))) return true;
+    const abs = p && (isAbsolute(p) ? p : join(git.cwd, p));
+    if (abs && existsSync(abs)) return existsSync(join(abs, 'applying')) ? 'am' : 'rebase';
   }
-  return false;
+  for (const [ref, op] of [['MERGE_HEAD', 'merge'], ['REVERT_HEAD', 'revert'], ['CHERRY_PICK_HEAD', 'cherry-pick']] as const) {
+    if (await git.test(['rev-parse', '--verify', '--quiet', ref], { env: ENV })) return op;
+  }
+  return undefined;
 }
 
 /**

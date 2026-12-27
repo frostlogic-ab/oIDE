@@ -1,4 +1,4 @@
-import { FLOW_STAGES, LANDING_STATES, LOCAL_LANDING_HOLDS, localLandingHoldText, tokenSum, type FlowGateBatches, type FlowLandings, type FlowNumbers, type FlowStage, type FlowStages, type LandingState, type UsageFlow, type UsageFlowWeek, type UsageRange, type UsageStats, type UsageStatsDay, type SubscriptionBucket, type SubscriptionUsage } from '@oide/protocol';
+import { FLOW_STAGES, LANDING_STATES, LOCAL_LANDING_HOLDS, localLandingHoldText, tokenSum, type FlowGateBatches, type FlowLandings, type FlowNumbers, type FlowStage, type FlowStages, type LandingState, type LocalLandingHold, type UsageFlow, type UsageFlowWeek, type UsageRange, type UsageStats, type UsageStatsDay, type SubscriptionBucket, type SubscriptionUsage } from '@oide/protocol';
 import { flowDuration, formatDuration, formatTokens, plural } from '../../lib/format';
 
 export { flowDuration };
@@ -285,7 +285,7 @@ export interface LandingRow {
   mostly: string;
   /** The states it spent time in, in the order a landing goes through them: the mean per landing, and the share of the whole. */
   parts: Array<{ state: LandingState; label: string; value: string; percent: number }>;
-  /** "Queue held: main has local changes 3m, paused 1m". */
+  /** "Queue held: an unfinished merge or uncommitted files in the project folder 3m, paused 1m". */
   holds?: string;
   /** "Submit to checks done: median 12m": the project's gate checks, next to its landing time. */
   checked?: string;
@@ -295,6 +295,12 @@ export interface LandingRow {
 export function landingRows(f: UsageFlow): LandingRow[] {
   return f.projects.flatMap((p) => (p.landings ? [{ ...landingRow(p.projectId ?? 'unknown', p.name, p.landings), ...(p.checkedMs ? { checked: `Submit to checks done: median ${landingDuration(p.checkedMs.median)}` } : {}) }] : []));
 }
+
+/**
+ * A hold in recorded landing times. `main_dirty` there also counts the time one agent waited because git refused to
+ * land over uncommitted files (`blocked_uncommitted`), so it must not claim an unfinished merge alone.
+ */
+const heldFor = (h: LocalLandingHold): string => (h === 'main_dirty' ? 'an unfinished merge or uncommitted files in the project folder' : localLandingHoldText(h));
 
 function landingRow(key: string, name: string, l: FlowLandings): LandingRow {
   const n = l.totalMs.n;
@@ -312,7 +318,7 @@ function landingRow(key: string, name: string, l: FlowLandings): LandingRow {
     time: `median ${landingDuration(l.totalMs.median)} · 90th percentile ${landingDuration(l.totalMs.p90)} · ${plural(n, 'landing')}`,
     mostly: `${most ? `Mostly ${most.label.toLowerCase()}: ${most.value} of ${landingDuration(sum / n)} on average · ` : ''}${runs} check ${runs === 1 ? 'run' : 'runs'} each`,
     parts: parts.map(({ ms: _ms, ...part }) => part),
-    ...(holds.length ? { holds: `Queue held: ${holds.map(({ h, ms }) => `${localLandingHoldText(h)} ${landingDuration(ms / n)}`).join(', ')}` } : {}),
+    ...(holds.length ? { holds: `Queue held: ${holds.map(({ h, ms }) => `${heldFor(h)} ${landingDuration(ms / n)}`).join(', ')}` } : {}),
   };
 }
 

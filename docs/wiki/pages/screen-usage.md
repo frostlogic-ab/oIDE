@@ -104,8 +104,9 @@ Each stage keeps its colour; none of them is a status colour. From `UsageFlow.pr
 The part of the lead time the landing queue owns ([verification](verification.md#landing-time)). One row per
 project with queue landings in the range: "median 18m · 90th percentile 42m · 12 landings", a bar split by
 state, each state with its mean per landing under it, and a line such as "Mostly checks: 14m of 18m on average
-· 1.2 check runs each · Queue held: main has local changes 2m · Submit to checks done: median 12m" (the last part from
-the project's `checkedMs`, when it has one). The states, in bar order (a state nobody was in
+· 1.2 check runs each · Queue held: an unfinished merge or uncommitted files in the project folder 2m · Submit to checks
+done: median 12m" (the last part from the project's `checkedMs`, when it has one). That hold text names both causes
+because recorded `main_dirty` time also covers work git refused to land over uncommitted files. The states, in bar order (a state nobody was in
 is left out): **Behind others** (`waiting`), **Queue held** (`holding`, by reason, Pause included), **Merging
 main in** (`updating`), **Checks** (`checking`), **Merging**, **Pushing**, **Fixes and retries** (`out`: back
 with the agent after failed checks or conflicts, or waiting to be tried again). The median and the 90th

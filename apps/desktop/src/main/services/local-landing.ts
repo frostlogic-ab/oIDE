@@ -15,7 +15,6 @@ import {
   landingBatchOf,
   landingModeOf,
   localLandingHoldDetailText,
-  localLandingHoldText,
   localLandingBehindText,
   type Settings,
 } from '@oide/protocol';
@@ -31,7 +30,7 @@ import type { LandingCheckResult } from './landing-checks.js';
  *
  * 0. the project must declare checks, accepted on this computer ("checks pass" must mean something);
  * 1. the landing target (`mainCheck`): with "and push" `<remote>/<base>` as last fetched (no remote: `no_upstream`),
- *    else the local `<base>` (held only while an operation is in progress where it is checked out). The project
+ *    else the local `<base>` (held when it does not exist, or while an operation is in progress where it is checked out). The project
  *    folder is not on the landing path: its local changes, branch or commits hold nothing;
  * 2. the agent must still be exactly the verified work, need no person and have no card in Won't do;
  * 3. the target not in the branch yet: it is merged into the worktree, and the verification gate runs again at
@@ -47,7 +46,7 @@ import type { LandingCheckResult } from './landing-checks.js';
  * Every step fails closed: anything that cannot be checked means nothing is merged. Pause stops the next
  * step at once; a step already running finishes.
  *
- * A hold explains itself: the status names its files (`main_dirty`) and since when; main.log gets one line when it
+ * A hold explains itself: the status names its cause (`holdingDetail`) and since when; main.log gets one line when it
  * starts, when its reason or files change and when it ends (never one a tick); telemetry counts it once; after
  * `HOLD_NOTIFY_MS` with Verified work waiting a person is told once.
  *
@@ -144,9 +143,9 @@ interface HoldRecord {
 function holdNextStep(reason: HoldReason): string {
   switch (reason) {
     case 'main_dirty':
-      return 'Commit, stash or discard them, and the queue goes on.';
+      return 'Once that is done, the queue goes on.';
     case 'main_not_base':
-      return 'Switch it back to the base branch, and the queue goes on.';
+      return 'Create that branch here, and the queue goes on.';
     case 'no_upstream':
       return 'Publish the branch, or turn "and push" off in Settings › Projects › How work lands.';
     case 'main_behind':
@@ -184,7 +183,7 @@ export class LocalLandingError extends Error {
 }
 
 /** The landing target: its commit and name (`origin/main`, `main`), or why the project's queue holds. */
-type MainCheck = { ok: true; head: string; ref?: string } | { ok: false; hold: LocalLandingHold; detail?: LocalLandingHoldDetail };
+type MainCheck = { ok: true; head: string; ref?: string } | { ok: false; hold: HoldReason; detail?: LocalLandingHoldDetail };
 
 /** Push on: how the checkout of the base branch followed a landing (GitService.CheckoutFollow). */
 export type CheckoutFollow = { followed: true } | { followed: false; behind: number; why: LocalLandingBehindWhy };
@@ -668,7 +667,7 @@ export class LocalLandingService {
       });
       if (!main) return;
       if (!main.ok) {
-        this.hold(projectId, main.hold === 'paused' ? 'main_dirty' : main.hold, main.detail);
+        this.hold(projectId, main.hold, main.detail);
         return;
       }
       // A refused push holds until the remote's branch moves (or push is off, or a person resumed landing).
@@ -976,8 +975,8 @@ export class LocalLandingService {
           // Right before the commit: still exactly the work the gate verified on the target as it is now.
           if (this.closed || this.cfg(projectId).on !== true || this.cfg(projectId).push !== push) return false;
           if ((await this.o.verified(a.id).catch(() => undefined)) !== fp) return false;
-          const now = await this.o.git.mainCheck(projectId, base, push).catch((): MainCheck => ({ ok: false, hold: 'main_dirty' }));
-          if (!now.ok || now.head !== head) return false;
+          const now = await this.o.git.mainCheck(projectId, base, push).catch(() => undefined);
+          if (!now?.ok || now.head !== head) return false;
           if (push) {
             this.current.set(projectId, { agentId: a.id, step: 'pushing' });
             this.emitIfChanged();
@@ -1324,18 +1323,18 @@ export class LocalLandingService {
    * `HOLD_NOTIFY_MS` with at least one agent waiting.
    */
   private hold(projectId: string, reason: HoldReason, detail?: LocalLandingHoldDetail): void {
-    const d = detail && (detail.files?.length || detail.branch) ? detail : undefined;
+    const d = detail && Object.keys(detail).length > 0 ? detail : undefined;
     const queued = this.candidates(projectId).length;
     const prev = this.holds.get(projectId);
-    const line = { project: projectId, reason, ...(d?.files ? { files: d.files, ...(d.more ? { more: d.more } : {}) } : {}), ...(d?.branch ? { branch: d.branch } : {}), queued };
+    const line = { project: projectId, reason, ...(d?.operation ? { operation: d.operation } : {}), ...(d?.files ? { files: d.files, ...(d.more ? { more: d.more } : {}) } : {}), ...(d?.branch ? { branch: d.branch } : {}), queued };
     if (!prev) {
       this.holds.set(projectId, { reason, ...(d ? { detail: d } : {}), since: this.now, notified: false });
-      this.info(`Landing hold started: ${localLandingHoldText(reason)}`, line);
+      this.info(`Landing hold started: ${localLandingHoldDetailText(reason, d)}`, line);
       this.o.track('held', { reason, queued });
     } else if (prev.reason !== reason || JSON.stringify(prev.detail ?? null) !== JSON.stringify(d ?? null)) {
       const { detail: _old, ...rest } = prev;
       this.holds.set(projectId, { ...rest, reason, ...(d ? { detail: d } : {}) });
-      this.info(`Landing hold goes on: ${localLandingHoldText(reason)}`, { ...line, was: prev.reason });
+      this.info(`Landing hold goes on: ${localLandingHoldDetailText(reason, d)}`, { ...line, was: prev.reason });
     }
     const rec = this.holds.get(projectId)!;
     if (rec.notified || queued === 0 || this.now - rec.since < HOLD_NOTIFY_MS) return;
@@ -1404,6 +1403,7 @@ export class LocalLandingService {
     const off = !this.cfg(a.projectId).on || this.o.project(a.projectId)?.trusted !== true;
     if (off ? v?.state === 'verified' : queued && this.paused) return { state: 'holding', hold: 'paused' };
     if (queued) {
+      // `main_dirty` here is only the clock's code for "blocked by uncommitted files"; no hold text is said for it.
       const hold = this.holds.get(a.projectId)?.reason ?? (this.blocked.get(a.id)?.fp === v?.fingerprint ? 'main_dirty' : undefined);
       return hold ? { state: 'holding', hold } : { state: 'waiting' };
     }
