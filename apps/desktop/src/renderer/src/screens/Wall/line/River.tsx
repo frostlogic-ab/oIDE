@@ -1,17 +1,14 @@
 import { useEffect } from 'react';
-import { useShallow } from 'zustand/react/shallow';
 import type { Scope } from '@oide/protocol';
 import { cn } from '@oide/ui';
 import { StatusMark } from '../../../components/StatusMark';
-import { LINE_MARKS, LINE_STEPS, lineMarkOf, lineParts, marksOf, type LineMark, type LinePart, type LineStep } from '../../../lib/line';
+import { LINE_STEPS, lineParts, marksOf, type LineMark, type LinePart, type LineStep } from '../../../lib/line';
 import { trackLineChipPinned } from '../../../lib/telemetry';
-import { useAgents } from '../../../stores/agents';
-import { useProjects } from '../../../stores/projects';
-import { inWallView, queryWords } from '../logic';
 import { useWall } from '../wallState';
 import { COLUMNS } from './LineColumn';
 import { RIVER_HEIGHT, RIVER_WIDTH, riverBody, riverLayer } from './riverPath';
 import { useLandedShown } from './useLineHistory';
+import { useMarkCounts } from './useMarks';
 
 /** The body's colour along the steps: level inside a step, a blend between two. */
 const STOPS: ReadonlyArray<[offset: number, className: string]> = [
@@ -40,19 +37,7 @@ const EASE = 'motion-safe:transition-[d] motion-safe:duration-300 motion-safe:ea
  * layers inside Working, the count of each step, and the status chips. Subscribes to the counts only.
  */
 export function River({ scope, query }: { scope: Scope; query: string }) {
-  const projects = useProjects((s) => s.list);
-  const words = queryWords(query);
-  const live = useAgents(
-    useShallow((s) => {
-      const count = Object.fromEntries(LINE_MARKS.map((mark) => [mark, 0])) as Record<LineMark, number>;
-      for (const id of s.order) {
-        const a = s.byId[id];
-        const at = inWallView(a, { scope, words, projects }) ? lineMarkOf(a) : undefined;
-        if (at) count[at.mark]++;
-      }
-      return count;
-    }),
-  );
+  const live = useMarkCounts(scope, query);
   // Not read yet: the river has no number there, and claims none.
   const landed = useLandedShown(scope, query)?.length;
   const of = (marks: readonly LineMark[]) => marks.reduce((sum, mark) => sum + live[mark], 0);

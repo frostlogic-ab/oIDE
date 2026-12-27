@@ -80,6 +80,7 @@ export function AgentsSection({ settings }: { settings: Settings }) {
       <Sec>Running</Sec>
       <AgentCliSetting settings={settings} />
       <NumberSetting
+        id={settingsAnchorId('max-running')}
         title="Max agents running at once"
         desc="For this whole computer: agents on every Claude Code account, Codex and Antigravity count toward one limit, however many accounts Autopilot or Spawn use. Extra agents wait in a queue on the wall. Agents you talk to in an artifact don't count."
         value={a.maxRunning}
