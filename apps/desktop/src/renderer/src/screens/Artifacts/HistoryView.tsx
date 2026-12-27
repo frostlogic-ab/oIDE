@@ -8,6 +8,7 @@
  * Above the version: **Compare with current** (Compare, this version → the current one) and
  * **Restore vN** (`artifacts.restore`, through the Viewer: the whole snapshot becomes a new
  * version). ↑ / ↓ (Home / End) in the rail and , / . anywhere in the view step through the versions.
+ * On a phone a select takes the rail's place, so the version has the whole width.
  *
  * Only kept versions are listed (artifacts keep their newest N, ADR 0051): when the oldest is past v1,
  * the rail ends with "Older versions are not kept (Settings › Artifacts keeps the newest N)", its link
@@ -15,13 +16,15 @@
  */
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import type { ArtifactMeta, ArtifactVersion } from '@oide/protocol';
-import { Badge, Button, IconButton, Kbd, Spinner, cn } from '@oide/ui';
+import { Badge, Button, IconButton, Kbd, Select, Spinner, cn } from '@oide/ui';
 import { ipcErrorMessage, oide } from '../../lib/bridge';
+import { usePhone } from '../../lib/phone';
 import { useKeymapScope } from '../../lib/useKeymap';
 import { navigate } from '../../stores/router';
 import { useSettings } from '../../stores/settings';
 import { ArtifactPreview, DesignFrame } from './Preview';
 import { adjacentVersion, isNotKeptMessage, olderVersionsGone, versionLabel, versionsKeptFor } from './model';
+import { PHONE_EDGES } from './phoneClasses';
 
 export interface HistoryViewProps {
   meta: ArtifactMeta;
@@ -97,10 +100,20 @@ export function HistoryView({ meta, versions, content, agentTitle, width, restor
   const info = versions.find((v) => v.version === selected);
   const label = info ? versionLabel(info, agentTitle) : `v${selected}`;
   const title = `${meta.title}, v${selected}`;
+  const phone = usePhone();
+  const notKept = olderVersionsGone(versions) && (
+    <p className="m-0 px-2.5 text-[11.5px] leading-snug text-ink-3" data-testid="history-not-kept">
+      Older versions are not kept (
+      <button type="button" className="p-0 border-0 bg-transparent text-link hover:underline cursor-pointer" onClick={() => navigate('settings', { section: 'artifacts' })}>
+        Settings › Artifacts
+      </button>
+      {kept === undefined ? ' keeps every version from now on' : ` keeps the newest ${kept}`})
+    </p>
+  );
 
   return (
     <div className="flex-1 min-w-0 min-h-0 flex gap-3">
-      <nav aria-label="Versions" className="w-[240px] shrink-0 min-h-0 flex flex-col gap-2">
+      {!phone && <nav aria-label="Versions" className="w-[240px] shrink-0 min-h-0 flex flex-col gap-2">
         <span className="text-[11px] font-semibold tracking-[0.08em] uppercase text-ink-3">Versions</span>
         <ol ref={rail} className="m-0 p-0 list-none flex-1 min-h-0 overflow-auto flex flex-col gap-0.5" onKeyDown={onRailKey}>
           {versions.map((v) => {
@@ -122,40 +135,46 @@ export function HistoryView({ meta, versions, content, agentTitle, width, restor
             );
           })}
         </ol>
-        {olderVersionsGone(versions) && (
-          <p className="m-0 px-2.5 text-[11.5px] leading-snug text-ink-3" data-testid="history-not-kept">
-            Older versions are not kept (
-            <button type="button" className="p-0 border-0 bg-transparent text-link hover:underline cursor-pointer" onClick={() => navigate('settings', { section: 'artifacts' })}>
-              Settings › Artifacts
-            </button>
-            {kept === undefined ? ' keeps every version from now on' : ` keeps the newest ${kept}`})
-          </p>
-        )}
+        {notKept}
         <span className="text-[11px] text-ink-3">
           <Kbd>↑</Kbd> <Kbd>↓</Kbd> or <Kbd>,</Kbd> <Kbd>.</Kbd> to step
         </span>
-      </nav>
+      </nav>}
       <div className="flex-1 min-w-0 min-h-0 flex flex-col gap-2">
-        <div className="flex items-center gap-2 flex-wrap min-h-[28px]">
+        <div className="flex items-center gap-2 phone:gap-1 flex-wrap min-h-[28px] phone:px-2 phone:pt-1">
           <IconButton icon="chevron-left" aria-label="Older version" aria-keyshortcuts="," title="Older version (,)" disabled={older === undefined} onClick={() => select(older)} />
           <IconButton icon="chevron-right" aria-label="Newer version" aria-keyshortcuts="." title="Newer version (.)" disabled={newer === undefined} onClick={() => select(newer)} />
-          <span className="text-[12.5px] text-ink truncate min-w-0" aria-live="polite" title={label}>
-            {label}
-          </span>
-          {current ? <Badge tone="ok">Current version</Badge> : <span className="text-[12px] text-ink-3 shrink-0">current is v{latest}</span>}
-          <span className="flex-1" />
+          {phone ? (
+            <Select
+              label="Version"
+              hideLabel
+              size={28}
+              value={String(selected)}
+              onChange={(e) => select(Number(e.target.value))}
+              options={versions.map((v) => ({ value: String(v.version), label: `${versionLabel(v, agentTitle)}${v.version === latest ? ' (current)' : ''}` }))}
+              containerClassName="flex-1 min-w-0"
+              className="w-full"
+            />
+          ) : (
+            <span className="text-[12.5px] text-ink truncate min-w-0" aria-live="polite" title={label}>
+              {label}
+            </span>
+          )}
+          {phone ? null : current ? <Badge tone="ok">Current version</Badge> : <span className="text-[12px] text-ink-3 shrink-0">current is v{latest}</span>}
+          {!phone && <span className="flex-1" />}
           {!current && (
             <>
-              <Button size={28} onClick={() => onCompare(selected)}>
+              <Button size={28} onClick={() => onCompare(selected)} className="phone:flex-1">
                 Compare with current
               </Button>
-              <Button size={28} variant="primary" icon="undo" onClick={() => void onRestore(selected).then((n) => n !== undefined && setSelected(n))} disabled={restoring || restoreBlocked !== undefined} title={restoreBlocked ?? `Make v${selected} the current version again (a new version: nothing is lost)`}>
+              <Button size={28} variant="primary" icon="undo" className="phone:flex-1" onClick={() => void onRestore(selected).then((n) => n !== undefined && setSelected(n))} disabled={restoring || restoreBlocked !== undefined} title={restoreBlocked ?? `Make v${selected} the current version again (a new version: nothing is lost)`}>
                 {restoring ? 'Restoring…' : `Restore v${selected}`}
               </Button>
             </>
           )}
         </div>
-        <div className="relative flex-1 min-h-0 rounded-xl border border-line-2 bg-raised overflow-hidden" data-testid="history-version">
+        {phone && notKept}
+        <div className={cn('relative flex-1 min-h-0 rounded-xl border border-line-2 bg-raised overflow-hidden', PHONE_EDGES)} data-testid="history-version">
           {failed ? (
             // Pruned while History was open (the store's "no longer kept"): a plain note, not an error.
             <div role={isNotKeptMessage(failed) ? 'status' : 'alert'} className={cn('p-4 text-[12.5px]', isNotKeptMessage(failed) ? 'text-ink-2' : 'text-bad')}>
@@ -178,7 +197,7 @@ export function HistoryView({ meta, versions, content, agentTitle, width, restor
               <Spinner label={`Loading v${selected}`} />
             </div>
           ) : (
-            <div className={cn('absolute inset-0', meta.kind === 'doc' && 'p-6')}>
+            <div className={cn('absolute inset-0', meta.kind === 'doc' && 'p-6 phone:p-0')}>
               <ArtifactPreview artifactId={meta.id} title={title} kind={meta.kind} content={text} />
             </div>
           )}

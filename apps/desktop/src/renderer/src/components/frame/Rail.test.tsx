@@ -16,7 +16,7 @@ const set = (list: AgentSummary[]) => useAgents.setState({ byId: Object.fromEntr
 beforeEach(() => {
   installFallbackBridge({ invoke: (async () => ({})) as unknown as OideBridge['invoke'], on: () => () => {}, platform: 'win32' });
   useRouter.setState({ route: { screen: 'wall', params: {} }, back: [], forward: [] });
-  useArtifactFeedback.getState().setPanelOpen(true);
+  useArtifactFeedback.setState({ panelOpen: true });
 });
 afterEach(() => {
   cleanup();
@@ -36,7 +36,7 @@ describe('Rail: the Artifacts item while an artifact agent needs you (ADR 0017, 
   });
 
   it('counts artifact agents that wait for a permission or an answer; a click opens the artifact with the prompt in its panel', () => {
-    useArtifactFeedback.getState().setPanelOpen(false);
+    useArtifactFeedback.setState({ panelOpen: false });
     set([
       agent('a-perm', 'needs-permission', { artifactId: 'art-site', workIn: 'artifact-folder' }),
       agent('a-ask', 'has-question', { artifactId: 'art-docs', workIn: 'artifact-folder' }),

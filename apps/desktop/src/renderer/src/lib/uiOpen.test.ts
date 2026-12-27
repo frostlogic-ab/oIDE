@@ -30,7 +30,7 @@ const anchorsMatch: Equal<SettingsAnchor, UiSettingsAnchor> = true;
 describe("the orchestrator's ui_open in the window (ADR 0059)", () => {
   beforeEach(() => {
     useRouter.setState({ route: { screen: 'usage', params: {} }, back: [], forward: [] });
-    useArtifactFeedback.getState().setPanelOpen(false);
+    useArtifactFeedback.setState({ panelOpen: false });
   });
 
   it('keeps its Settings sections and blocks in step with the Settings screen', () => {

@@ -54,6 +54,7 @@ import { DesignPanel, type SelectNav } from './DesignPanel';
 import { StylesTab, useDesignStyleFiles, useRulesColours, type VariableEdits } from './DesignStyles';
 import { discardDesignDrafts } from './designDrafts';
 import { useArtifactFeedback, useMarkerPins } from './feedbackStore';
+import { PHONE_EDGES } from './phoneClasses';
 import { DesignFrame, MarkdownView, type DesignSource } from './Preview';
 import { jumpToHeading } from './DocOutline';
 import { findingCounts, findingPin, pinWhere, scanDesignStyles, snippet, validVariableValue, type FeedbackPin, type FrameFit } from './model';
@@ -592,7 +593,7 @@ export function DesignCommentPreview({ meta, saved, dirty, draftRev, tool, onToo
         const pin = live.current.pins.find((x) => x.n === m.n && (x.page ?? '') === m.page);
         if (!pin) return;
         const store = useArtifactFeedback.getState();
-        store.setPanelOpen(true);
+        store.setPanelOpen(meta.id, true);
         store.focusPin(meta.id, pin.id, 'marker');
       } else if (m.type === 'oide-pins-placed') {
         if (live.current.drafting) return;
@@ -846,7 +847,7 @@ export function DesignCommentPreview({ meta, saved, dirty, draftRev, tool, onToo
       />
     )}
     <div className={cn('flex-1 min-w-0 min-h-0 flex flex-col gap-1.5', selecting && 'mr-3')}>
-      <div ref={box} className={cn('relative flex-1 min-h-0 rounded-xl border bg-raised overflow-hidden', tool && pickable ? 'border-accent' : 'border-line-2')}>
+      <div ref={box} className={cn('relative flex-1 min-h-0 rounded-xl border bg-raised overflow-hidden', PHONE_EDGES, tool && pickable ? 'border-accent' : 'border-line-2')}>
         <DesignFrame artifactId={meta.id} title={meta.title} html={saved.content} version={saved.version} reload={reloads} draft={draftRev} className="w-full h-full" frameRef={frame} onSource={setSource} width={width} onFit={fitChanged} {...(openPage ? { page: openPage, fallback: <PageNotice page={openPage} /> } : {})} />
         {assetDrag && (
           // The frame would swallow the drop: while an asset is dragged, this layer takes it.
@@ -1114,7 +1115,7 @@ export function DocCommentPreview({ meta, source, commenting, onCommenting, jump
     <div className="flex-1 min-w-0 min-h-0 flex flex-col gap-1.5">
       <div
         ref={scroller}
-        className={cn('relative flex-1 min-h-0 rounded-xl border bg-raised overflow-auto', commenting ? 'border-accent' : 'border-line-2')}
+        className={cn('relative flex-1 min-h-0 rounded-xl border bg-raised overflow-auto', PHONE_EDGES, commenting ? 'border-accent' : 'border-line-2')}
         aria-label={`Preview of ${meta.title}`}
         role="region"
       >

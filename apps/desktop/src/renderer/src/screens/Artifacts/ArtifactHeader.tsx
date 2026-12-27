@@ -15,6 +15,8 @@
  * - below 900: Plan with an agent… and Research… show their icons only;
  * - below 820: the sync line hides (Sync now's tooltip says it);
  * - below 760: Search cards becomes an icon button that opens the field.
+ *
+ * On a phone Back is its icon only and the strip wraps; `actions` holds what fits there (screen-artifacts.md › On a phone).
  */
 import type { ReactNode, Ref } from 'react';
 import { Button } from '@oide/ui';
@@ -38,9 +40,9 @@ export interface ArtifactHeaderProps {
 export function ArtifactHeader({ title, meta, metaTitle, onBack, headingRef, badge, actions, strip }: ArtifactHeaderProps) {
   return (
     <div className="@container shrink-0" data-testid="artifact-header">
-      <div className="h-14 flex items-center gap-3 px-5 border-b border-line bg-panel" data-testid="artifact-header-row">
-        <Button size={32} icon="chevron-left" onClick={onBack} className="shrink-0">
-          Artifacts
+      <div className="h-14 flex items-center gap-3 px-5 phone:gap-1.5 phone:px-1.5 border-b border-line bg-panel" data-testid="artifact-header-row">
+        <Button size={32} icon="chevron-left" onClick={onBack} className="shrink-0 phone:w-11 phone:px-0 phone:border-transparent">
+          <span className="phone:sr-only">Artifacts</span>
         </Button>
         <div className="flex-1 min-w-0 flex items-center gap-3">
           <div className="min-w-0 flex flex-col gap-0.5">
@@ -51,7 +53,7 @@ export function ArtifactHeader({ title, meta, metaTitle, onBack, headingRef, bad
               {meta}
             </span>
           </div>
-          {badge && <div className="shrink-0">{badge}</div>}
+          {badge && <div className="shrink-0 phone:sr-only">{badge}</div>}
         </div>
         <div className="shrink-0 flex items-center gap-2" data-testid="artifact-header-actions">
           {actions}
@@ -62,10 +64,10 @@ export function ArtifactHeader({ title, meta, metaTitle, onBack, headingRef, bad
   );
 }
 
-/** The thin bar under row 1: status on the left, more status and its actions on the right. Never wraps. */
+/** The thin bar under row 1: status on the left, more status and its actions on the right. Wraps on a phone only. */
 export function ArtifactHeaderStrip({ label, children }: { label: string; children: ReactNode }) {
   return (
-    <div role="group" aria-label={label} className="h-8 flex items-center gap-4 px-5 border-b border-line bg-panel text-[12px]" data-testid="artifact-header-strip">
+    <div role="group" aria-label={label} className="h-8 flex items-center gap-4 px-5 phone:h-auto phone:min-h-8 phone:flex-wrap phone:gap-x-3 phone:gap-y-0 phone:px-3 phone:py-1 border-b border-line bg-panel text-[12px]" data-testid="artifact-header-strip">
       {children}
     </div>
   );

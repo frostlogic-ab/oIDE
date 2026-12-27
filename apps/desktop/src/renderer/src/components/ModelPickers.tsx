@@ -10,7 +10,7 @@ import { useCli } from '../stores/cli';
 import { useCodex } from '../stores/codex';
 import { useSettings } from '../stores/settings';
 
-export const SELECT = 'h-7 max-w-full px-1.5 rounded-md border border-line-3 bg-chrome text-ink text-[12px] outline-none focus:border-accent disabled:opacity-50';
+export const SELECT = 'h-7 touch:min-h-11 max-w-full px-1.5 rounded-md border border-line-3 bg-chrome text-ink text-[12px] outline-none focus:border-accent disabled:opacity-50';
 export const MODEL_HINT = 'Model and effort apply from the next message.';
 
 export function ModelPickers({

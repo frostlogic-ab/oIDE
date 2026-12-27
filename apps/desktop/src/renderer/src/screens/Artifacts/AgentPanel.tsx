@@ -23,6 +23,8 @@
  * - Feedback: the preview comments (point and comment), sent to the selected conversation with
  *   "Send N to agent". Sent ones stay (Sent · v5) until that agent's next version asks Addressed in v6?
  *   (Resolve, or Reopen to send again); resolved ones hide behind Show N resolved.
+ * - On a phone the panel is one of the screen's two parts (phone.tsx): it scrolls as one column under the message box,
+ *   which stays above the keyboard, and what it asks is right above that box (usePhoneDock, as in Focus).
  * - Go to the question (feedbackStore `question`, a research record's Answer): the panel leaves a past
  *   conversation and History, shows the asking conversation at its latest message, and puts the focus where
  *   the answer goes (the question form, the permission prompt itself, or the composer), marked a moment.
@@ -107,6 +109,7 @@ import type { RowContext } from '../Focus/components/rows';
 import { Streaming } from '../Focus/components/Streaming';
 import { Transcript } from '../Focus/components/Transcript';
 import { clearDraft, getDraft, getFirstMessageDraft, setDraft, setFirstMessageDraft } from '../Focus/composerDrafts';
+import { usePhoneDock } from '../Focus/components/phoneDock';
 import { DEFAULT_SLASH_COMMANDS, MODE_LABEL, modeChoices, nextMode, type ModeChoice, type ModeOptions } from '../Focus/model/focus';
 import { enterSends } from '../../lib/enterKey';
 import { isImeComposing } from '../../lib/ime';
@@ -289,8 +292,8 @@ function PinSummary({ pin, muted, children, onShow, lost }: { pin: FeedbackPin; 
 /** How long a row opened from its marker (or the place Answer went to) stays marked. */
 const PIN_FLASH_MS = 2000;
 
-const TRAY_LINK = 'h-6 px-1.5 rounded-sm border-0 bg-transparent text-link text-[11.5px] hover:bg-raised';
-const TRAY_GROUP = 'flex items-center gap-1.5 w-full px-3 py-1.5 border-0 border-b border-line-2 bg-transparent text-left text-[11.5px] text-ink-3 hover:bg-raised';
+const TRAY_LINK = 'h-6 touch:min-h-11 px-1.5 rounded-sm border-0 bg-transparent text-link text-[11.5px] hover:bg-raised';
+const TRAY_GROUP = 'flex items-center gap-1.5 w-full touch:min-h-11 px-3 py-1.5 border-0 border-b border-line-2 bg-transparent text-left text-[11.5px] text-ink-3 hover:bg-raised';
 
 /**
  * The Feedback tray (Point and comment). Pins not sent yet, ticked to go with Send N to agent; sent
@@ -603,6 +606,8 @@ export interface AgentPanelProps {
   /** The version shown (the feedback message names it). */
   version: number;
   onCollapse: () => void;
+  /** On a phone: the agent is what the screen shows, not the artifact. */
+  shown?: boolean;
   /**
    * A board's Plan with an agent… (opens the board's PlanDialog). Given, the empty state of a board's
    * panel points whole features there, with its own button; other viewers leave it out.
@@ -624,6 +629,7 @@ export function AgentPanel({
   meta,
   version,
   onCollapse,
+  shown = true,
   onPlan,
   onResearch,
   board,
@@ -702,7 +708,7 @@ export function AgentPanel({
   ) : null;
   return (
     <PanelHeaderExtra.Provider value={meta.kind === 'design' ? <DesignRulesBar meta={meta} /> : null}>
-    <ResizableAside panel={PANELS.artifactsAgent} aria-label="Agent" className="@container relative min-h-0 flex flex-col bg-panel border-r border-line box-border">
+    <ResizableAside part={{ shown }} panel={PANELS.artifactsAgent} aria-label="Agent" className="@container relative phone:absolute min-h-0 flex flex-col bg-panel border-r border-line box-border">
       {past ? (
         <PastConversation
           key={past.id}
@@ -765,7 +771,7 @@ export function AgentPanel({
  * a "New conversation" tab while one is being written (no ×) and New conversation (disabled at the
  * cap, saying which one to end). A tab shows the conversation's title and status dot; one that waits
  * for a permission or an answer while another is selected carries the needs-you mark. Each live tab
- * ends like a Files tab closes: its × (always shown on the selected tab, on hover or focus on the
+ * ends like a Files tab closes: its × (always shown on the selected tab and by touch, on hover or focus on the
  * others; not in the arrow-key ring) or a middle click, both through `onEnd` (Stop first while it
  * works, else at once with Undo).
  */
@@ -817,7 +823,7 @@ function ConversationSwitcher({
     onSelect(ids[next]!);
   };
   return (
-    <div className="flex items-center gap-1 h-9 px-2 border-b border-line shrink-0 min-w-0">
+    <div className="flex items-center gap-1 h-9 touch:h-12 px-2 border-b border-line shrink-0 min-w-0">
       <div
         role="tablist"
         aria-label="Conversations"
@@ -832,7 +838,7 @@ function ConversationSwitcher({
             <div
               key={a.id}
               className={cn(
-                'group flex items-center min-w-0 max-w-[200px] h-7 rounded-md shrink',
+                'group flex items-center min-w-0 max-w-[200px] h-7 touch:h-11 rounded-md shrink touch:shrink-0',
                 isSelected ? 'bg-selected' : 'hover:bg-raised',
               )}
               // Middle click ends the conversation, as it closes a Files tab (mousedown is cancelled
@@ -857,7 +863,7 @@ function ConversationSwitcher({
                 title={`${a.title}: ${status}${waits && !isSelected ? ', needs you' : ''}${switchHint}`}
                 onClick={() => onSelect(a.id)}
                 className={cn(
-                  'flex items-center gap-1.5 min-w-0 h-7 pl-2 pr-1 rounded-md border-0 bg-transparent text-[12px] shrink',
+                  'flex items-center gap-1.5 min-w-0 h-7 touch:h-11 pl-2 pr-1 rounded-md border-0 bg-transparent text-[12px] shrink',
                   isSelected ? 'text-ink' : 'text-ink-3 group-hover:text-ink-2',
                   'focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent',
                 )}
@@ -891,9 +897,9 @@ function ConversationSwitcher({
                   onEnd(a);
                 }}
                 className={cn(
-                  'shrink-0 w-5 h-5 mr-1 rounded-xs border-0 bg-transparent text-ink-3 text-[13px] leading-none cursor-pointer hover:bg-raised hover:text-ink',
+                  'shrink-0 w-5 h-5 mr-1 touch:w-11 touch:h-11 touch:mr-0 touch:text-[18px] rounded-xs border-0 bg-transparent text-ink-3 text-[13px] leading-none cursor-pointer hover:bg-raised hover:text-ink',
                   'focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent',
-                  isSelected ? 'opacity-100' : 'opacity-0 group-hover:opacity-100 focus:opacity-100',
+                  isSelected ? 'opacity-100' : 'opacity-0 group-hover:opacity-100 focus:opacity-100 touch:opacity-100',
                 )}
               >
                 ×
@@ -911,7 +917,7 @@ function ConversationSwitcher({
             aria-selected
             tabIndex={0}
             title={`A new conversation: your first message starts it${switchHint}`}
-            className="flex items-center gap-1.5 shrink-0 h-7 px-2 rounded-md border-0 bg-selected text-ink text-[12px] focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"
+            className="flex items-center gap-1.5 shrink-0 h-7 touch:h-11 px-2 rounded-md border-0 bg-selected text-ink text-[12px] focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"
           >
             <Icon name="plus" size={12} />
             New conversation
@@ -995,6 +1001,7 @@ function PanelHeader({
           icon="chevron-left"
           aria-label="Hide the agent panel"
           title="Hide the agent panel"
+          className="phone:hidden"
           onClick={onCollapse}
         />
       </div>
@@ -1081,6 +1088,14 @@ function useGoToQuestion(question: QuestionRequest | null, pending: AgentSummary
   return { promptBox, composerBox, jump, marked: mark?.at };
 }
 
+/**
+ * A conversation on a phone: one column that scrolls, what the agent asks above the message box, and that box in view at
+ * the lower edge. Elsewhere the first two boxes draw nothing (`contents`), so the panel is what it was.
+ */
+const PHONE_COLUMN = 'contents phone:flex phone:flex-1 phone:min-h-0 phone:flex-col phone:overflow-x-hidden phone:overflow-y-auto phone:scroll-pb-28';
+const PHONE_ASKS = 'contents phone:flex phone:shrink-0 phone:flex-col phone:gap-2 phone:px-2 phone:pt-1 phone:pb-1';
+const PHONE_DOCK = 'phone:sticky phone:bottom-0 phone:z-20 phone:shrink-0 phone:rounded-none phone:bg-panel phone:px-2 phone:pt-1 phone:pb-2';
+
 function AgentSession({
   agent,
   meta,
@@ -1158,8 +1173,12 @@ function AgentSession({
   };
   const onSent = (m: UserMessage) => trackArtifactAgentMessage(meta.kind, 0, m.kind === 'text' || m.kind === 'command' || (m.kind === 'artifact' && !!m.note));
 
+  const sessionBox = useRef<HTMLDivElement>(null);
+  const asksBox = useRef<HTMLDivElement>(null);
+  usePhoneDock({ session: sessionBox, asks: asksBox, dock: composerBox, askId: pending?.requestId });
+
   return (
-    <>
+    <div ref={sessionBox} className={PHONE_COLUMN}>
       <PanelHeader onCollapse={onCollapse} history={history} switcher={switcher}>
         <StatusLabel status={agent.status} className="text-[11.5px] min-w-0 truncate" />
         <span className="flex-1" />
@@ -1170,7 +1189,7 @@ function AgentSession({
           onClick={() => navigate('focus', { agentId: agent.id })}
         />
       </PanelHeader>
-      <div role="group" aria-label="Agent settings" className="flex flex-wrap items-center gap-1.5 px-3 py-2 border-b border-line shrink-0">
+      <div role="group" aria-label="Agent settings" className="flex flex-wrap phone:flex-nowrap phone:overflow-x-auto phone:*:shrink-0 items-center gap-1.5 px-3 py-2 phone:py-0.5 border-b border-line shrink-0">
         <ContextRingButton
           variant="header"
           used={used}
@@ -1202,7 +1221,8 @@ function AgentSession({
         footer={<Streaming agentId={agent.id} />}
         label="Agent transcript"
       />
-      <div className="flex flex-col gap-2 px-3 pb-3 pt-1 shrink-0">
+      <div className="flex flex-col gap-2 px-3 pb-3 pt-1 shrink-0 phone:contents">
+        <div ref={asksBox} className={PHONE_ASKS}>
         {pending && (
           <div ref={promptBox} data-marked={marked === 'prompt' || undefined} className={cn('rounded-xl', marked === 'prompt' && ANSWER_MARK)}>
             <PermissionPrompt agentId={agent.id} request={pending} projectName={projectName} />
@@ -1211,7 +1231,8 @@ function AgentSession({
         {!pending && <AutoBlockedBanner agent={agent} surface="artifact_panel" />}
         <FeedbackTray artifactId={meta.id} kind={meta.kind} pins={pins} versions={versions} onSend={() => void sendFeedback()} sending={sending} {...(onCompare ? { onCompare } : {})} />
         {meta.kind === 'design' && <ExploreVariationsButton onClick={exploreVariations} />}
-        <div ref={composerBox} data-marked={marked === 'composer' || undefined} className={cn('rounded-xl', marked === 'composer' && ANSWER_MARK)}>
+        </div>
+        <div ref={composerBox} data-marked={marked === 'composer' || undefined} className={cn('rounded-xl', PHONE_DOCK, marked === 'composer' && ANSWER_MARK)}>
         <Composer
           compact
           agentId={agent.id}
@@ -1233,7 +1254,7 @@ function AgentSession({
         onCancel={() => setCompactOpen(false)}
         onConfirm={doCompact}
       />
-    </>
+    </div>
   );
 }
 
@@ -1535,10 +1556,15 @@ function StartAgent({
     trackArtifactVariants('requested', VARIATIONS_ASKED);
   };
 
+  const columnBox = useRef<HTMLDivElement>(null);
+  const asksBox = useRef<HTMLDivElement>(null);
+  const dockBox = useRef<HTMLDivElement>(null);
+  usePhoneDock({ session: columnBox, asks: asksBox, dock: dockBox, askId: undefined });
+
   return (
-    <>
+    <div ref={columnBox} className={PHONE_COLUMN}>
       <PanelHeader onCollapse={onCollapse} history={history} switcher={switcher} />
-      <div className="flex-1 min-h-0 overflow-auto px-4 py-4 flex flex-col gap-3">
+      <div className="flex-1 min-h-0 overflow-auto px-4 py-4 flex flex-col gap-3 phone:flex-auto phone:shrink-0 phone:overflow-visible">
         <p className="m-0 text-[12.5px] text-ink-2 leading-[1.55]">{research ? RESEARCH_AGENT_INTRO : AGENT_INTRO}</p>
         {research ? null : meta.kind === 'board' && plan ? (
           <BoardIntro meta={meta} board={plan.board} onPlan={plan.onPlan} {...(plan.onResearch ? { onResearch: plan.onResearch } : {})} />
@@ -1553,7 +1579,8 @@ function StartAgent({
         )}
         {meta.location === 'repo' && <UncommittedWork meta={meta} />}
       </div>
-      <div className="flex flex-col gap-2 px-3 pb-3 pt-1 shrink-0">
+      <div className="flex flex-col gap-2 px-3 pb-3 pt-1 shrink-0 phone:contents">
+        <div ref={asksBox} className={PHONE_ASKS}>
         <div role="group" aria-label="New agent settings" className="flex flex-wrap items-center gap-1.5">
           {!research && (agyFound || codexFound || provider !== 'claude') && (
             <select
@@ -1638,7 +1665,8 @@ function StartAgent({
         )}
         <FeedbackTray artifactId={meta.id} kind={meta.kind} pins={pins} versions={versions} onSend={sendFeedback} sending={busy === 'feedback'} {...(onCompare ? { onCompare } : {})} />
         {meta.kind === 'design' && <ExploreVariationsButton onClick={exploreVariations} disabled={busy !== null} />}
-        <div className="relative" {...atts.dropProps}>
+        </div>
+        <div ref={dockBox} className={cn('relative', PHONE_DOCK)} {...atts.dropProps}>
           {pickerOpen && pickFrom && (
             <ArtifactPicker
               id={pickerId}
@@ -1689,7 +1717,7 @@ function StartAgent({
                     if (canSend) sendText();
                   }
                 }}
-                className={cn(COMPACT_COMPOSER.text, 'min-w-0 resize-none border-0 outline-none bg-transparent text-ink text-[13px] leading-[20px] py-[5px] placeholder:text-ink-3 focus-visible:outline-none')}
+                className={cn(COMPACT_COMPOSER.text, 'min-w-0 resize-none phone:field-sizing-content phone:min-h-[54px] phone:max-h-[calc(var(--app-height)*0.3)] border-0 outline-none bg-transparent text-ink text-[13px] leading-[20px] touch:leading-[22px] py-[5px] placeholder:text-ink-3 focus-visible:outline-none')}
               />
               <div role="group" aria-label="Message tools" className={COMPACT_COMPOSER.tools}>
                 <AttachFileButton state={atts} disabled={busy !== null} />
@@ -1725,7 +1753,7 @@ function StartAgent({
           </div>
         </div>
       </div>
-    </>
+    </div>
   );
 }
 
