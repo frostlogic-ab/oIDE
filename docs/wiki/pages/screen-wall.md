@@ -149,6 +149,46 @@ changes are announced.
 The Wall pushes its scope one render after mount so it sits above App's global N (which opens Focus).
 The compact confirm pushes a modal scope so J/K/N/Y/D do nothing while it is open.
 
+## The line
+
+The five steps work goes through, and each agent's small status mark: one pure module, `lib/line.ts`
+(`apps/desktop/src/renderer/src/lib/line.ts`), so the line, the river, the answer cards and Focus always agree. No
+screen draws it yet; the tiles above do not use it.
+
+| Agent | Step | Mark | Text |
+|---|---|---|---|
+| `queued` | Queued | queued | Queued |
+| `starting`, `running`, `waiting-on-job` | Working | running | Starting, Running, Waiting on a job |
+| `rate-limited` | Working | running | Paused by plan limit |
+| `needs-permission` | Working | permission | Needs permission |
+| `has-question`, `turn-ended` | Working | question | Has a question, Turn ended |
+| `turn-ended` or `waiting-on-job` after Auto mode blocked an action | Working | question | Auto mode blocked an action |
+| `error`, `stopped`, `paused` | Working | stopped | Error, Stopped (or Interrupted), Paused; Over its budget |
+| at work (`starting`, `running`, `waiting-on-job`) while the gate is `fixing` | Working | failing | Fixing checks, Fixing review findings, Resolving conflicts with main |
+| submitted, gate `fixing` or `failed` | Working | failing | as above; Gate failed, Line problem |
+| submitted, gate `checking` | Checking | checks | Checking, Checks retry later |
+| submitted, gate `base-failing` | Checking | checks | Main fails this check too |
+| submitted, gate `checks-missing` | Checking | checks | Checks did not run: merge main (or what else gets them to run) |
+| submitted, its check run waits for the checks list to be accepted | Checking | checks | Checks list changed: accept it |
+| submitted, gate `reviewing` | Checking | review | In review |
+| submitted, gate `verified` | Ready to merge | ready | Verified |
+| submitted, gate `needs-person`, or paths that need a person | Ready to merge | ready | Needs a person |
+| submitted, no gate result | Ready to merge | ready | Ready for review |
+| archived, reason `merged` | Landed | landed | Merged |
+| a reviewer, an agent `onWall` leaves out, archived for another reason | none | | |
+
+- "Submitted" is `ready-for-review` or `done`. Only then does the gate decide; any other status wins over a gate
+  result. The text never says that checks passed when they did not run.
+- `lineMarkOf(agent)` gives step, mark and text; `lineStepOf(agent)` the step. A reviewer has no step because the
+  builder it reviews stands for it. Project-folder agents have one, which Autopilot's `lineNodeOf` does not give them.
+- `lineParts(step)`: the status chips. Working: running, failing checks, need permission, questions, stopped.
+  Checking: in checks, in review.
+- `sortStep(step, agents)`: Working goes permission, question, stopped, failing, running, oldest first in each; the
+  other steps go oldest first, Landed newest first.
+- `lineOrder(agents)`: what J and K walk on the line, the columns left to right and each from top to bottom, without
+  Landed.
+- A new `AgentStatus` or gate state does not compile, and fails `lib/line.test.ts`, until it has a mark.
+
 ## Data and performance
 
 - `WallScreen` subscribes to the visible id list and the counts with `useShallow`; each `AgentTile` is
