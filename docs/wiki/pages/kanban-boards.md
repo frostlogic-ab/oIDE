@@ -122,7 +122,7 @@ nothing in the file counts (SEC-26).
   card it moved there whose `cardContentHash` before the batch equals `seen[cardId]` (the screen sends
   it for each card it moves into the queue); a card changed after the screen last showed it is moved
   but not approved, and a reorder inside the queue approves nothing new. `artifacts.boardApprove { id,
-  cardId, seen }` (the Approve button; `seen` required) under the board's lock, refused unless the
+  cardId, seen }` (Approve in the open card, in the card's menu and in the Approve cards list; `seen` required) under the board's lock, refused unless the
   card is in the queue, and refused with `conflict` when the card no longer hashes to `seen`.
   `cardContentHash` is a dependency-free SHA-256 (`packages/protocol/src/sha256.ts`) shared by main
   and the renderer. No extension API, import, raw save, restore or rescan writes one, and no MCP tool but one:
@@ -160,6 +160,19 @@ nothing in the file counts (SEC-26).
   on "Approved by you", `board.not-approved` on the chip, `board.changed-since-approved` on Approve,
   `board.blocked` on the Blocked chip and `board.roles` on the first role select in Columns. A board
   without a queue role shows none of the approval tips.
+- **Approve from the board**: a queue card without a valid approval (`cardsToApprove` in `boardModel.ts`: never
+  approved, or changed since) has **Approve** in its menu (⋯ and right click); no other card has it. With Autopilot on,
+  **Approve 3 cards…** beside the [state line](autopilot.md#ui) opens **Approve cards** (`ApproveCardsDialog.tsx`):
+  exactly those cards, each with a checkbox and what its approval covers (title, description, blockers, how many linked
+  designs); one that changed since an approval says so and shows What changed since you approved it. Nothing is ticked at
+  first (**Select all** ticks every card), Approve approves the ticked ones only, and closing approves nothing.
+  - Each approval is its own `artifacts.boardApprove` with the hash of the card **as the list shows it**, never of a
+    newer copy the window holds. Main refuses a card that changed since: the list names it under "Not approved:", unticks
+    it and keeps it, and the others are still approved.
+  - A card whose new text arrives while the list is open shows that text, loses its tick and says "This card changed
+    after you opened this list, so it is not approved." It has to be ticked again.
+  - No new command and no agent path: the same user command as the Approve button. Its optional `via` (`menu`, `list`)
+    is for telemetry only (`board_card_approved`).
 - **Approved by setting** ([ADR 0037 amendment 2026-12-07](../../adr/0037-board-approvals-are-local-and-tied-to-the-card.md)):
   the one exception is the fixer card oIDE adds when main fails a check ([autopilot › Fix main on its own](autopilot.md#fix-main-on-its-own)),
   approved by the person's setting Fix main on its own while it reads as oIDE wrote it and sits in the queue. Its
@@ -827,7 +840,8 @@ wraps and nothing moves when a status comes or goes:
   agent…, **New card**, the gear for Columns and properties, and ⋯ (Sources, Autopilot readiness, Rename,
   Delete).
 - **Row 2, the status strip**: the Autopilot switch, its state line, its fix (Trust this project…, Set a
-  Queue column…, Check main again) and Ready: x of y on the left; the GitHub sync line, Sync now and the
+  Queue column…, Check main again), **Approve 3 cards…** while queue cards wait for approval
+  ([Approval by a person](#approval-by-a-person)) and Ready: x of y on the left; the GitHub sync line, Sync now and the
   flow line on the right. When the project's local merge queue holds (How work lands › Merge into main), an amber
   line after Autopilot's says why, naming the files and how much waits ("Landing holds: a merge is unfinished in the
   project folder, with conflicts in a.ts: finish or abort it · 27 waiting"), with **Show changes** (Source control on the project); nothing while it moves
