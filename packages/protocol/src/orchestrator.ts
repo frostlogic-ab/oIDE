@@ -562,6 +562,13 @@ export type OrchestratorSetRealtimeKeyInput = z.infer<typeof OrchestratorSetReal
 export const OrchestratorState = z.enum(['off', 'starting', 'idle', 'working', 'paused', 'needs-you', 'error']);
 export type OrchestratorState = z.infer<typeof OrchestratorState>;
 
+/**
+ * Why it is in the state `error`: its plan's limit (never retried by oIDE, hard rule 6), its CLI was not found, its CLI
+ * is signed out, or anything else (a crash, a launch that failed).
+ */
+export const OrchestratorStopKind = z.enum(['plan-limit', 'cli-missing', 'signed-out', 'error']);
+export type OrchestratorStopKind = z.infer<typeof OrchestratorStopKind>;
+
 export const OrchestratorStatus = z.object({
   state: OrchestratorState,
   /** Its agent, once started (its transcript). */
@@ -570,7 +577,12 @@ export const OrchestratorStatus = z.object({
   presentation: OrchestratorPresentation,
   /** Whether a key is stored for each cloud provider; never the key. */
   realtimeKeys: z.object({ 'openai-realtime': z.boolean(), 'gemini-live': z.boolean() }),
+  /** What its CLI or oIDE said when it stopped, as plain text. Only in the state `error`. */
   error: z.string().max(2000).optional(),
+  /** Only in the state `error`. */
+  stopKind: OrchestratorStopKind.optional(),
+  /** `plan-limit`: when the limit resets (epoch ms), when its CLI said so. */
+  limitResetAt: z.number().optional(),
   /**
    * The person's requests held while a turn runs (oldest first, at most `ORCHESTRATOR_WAITING_MAX`): its panel shows
    * each as their line marked waiting until it went out. A line over the limit is shown cut with "…"; it goes out whole.

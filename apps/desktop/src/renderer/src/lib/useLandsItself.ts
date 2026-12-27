@@ -4,7 +4,7 @@ import { useShallow } from 'zustand/react/shallow';
 import { landingModeOf, type AgentSummary, type LocalLandingStatus, type Project, type Settings } from '@oide/protocol';
 import { hasPendingForPr, useGit, useGitData, type ProjectGit } from '../screens/SourceControl/gitStore';
 import { useIsPast, useNow } from '../screens/Wall/actions';
-import { useAgents } from '../stores/agents';
+import { isVerifying, useAgents, waitsForChecksAccept } from '../stores/agents';
 import { useLanding } from '../stores/landing';
 import { askPrAvailable, usePrAvailabilityStore } from '../stores/prAvailability';
 import { useProjects } from '../stores/projects';
@@ -43,17 +43,36 @@ export function useLandsItself(): (agent: AgentSummary) => boolean {
   return useCallback((agent) => decide(agent, prOverdueAt(agent) <= now, { settings, projects, status, prs, git }), [settings, projects, status, prs, git, now]);
 }
 
+const known = (): Known => ({
+  settings: useSettings.getState().settings,
+  projects: useProjects.getState().list,
+  status: useLanding.getState().status,
+  prs: usePrAvailabilityStore.getState().byProject,
+  git: useGit.getState().byProject,
+});
+
+/** Work still in the gate that oIDE lands once it passes: as `decide` would answer were it Verified now. */
+function onceVerified(agent: AgentSummary): boolean {
+  if (!agent.verification || !isVerifying(agent) || waitsForChecksAccept(agent)) return false;
+  const facts = known();
+  // The merge queue takes Verified work only, so it does not have this yet: of the queue only a hold counts.
+  const status = { ...facts.status, projects: facts.status.projects.filter((p) => p.holding) };
+  return decide({ ...agent, verification: { ...agent.verification, state: 'verified' } }, false, { ...facts, status });
+}
+
 /** For one agent: renders again only when its own answer changes. */
 export function useAgentLandsItself(agent: AgentSummary): boolean {
   const overdue = useIsPast(prOverdueAt(agent));
-  const now = () =>
-    decide(agent, overdue, {
-      settings: useSettings.getState().settings,
-      projects: useProjects.getState().list,
-      status: useLanding.getState().status,
-      prs: usePrAvailabilityStore.getState().byProject,
-      git: useGit.getState().byProject,
-    });
+  return useKnown(() => decide(agent, overdue, known()));
+}
+
+/** Whether finished work needs no click to land: oIDE lands it now, or once the gate that runs on it passes. */
+export function useLandsWithoutClick(agent: AgentSummary): boolean {
+  const overdue = useIsPast(prOverdueAt(agent));
+  return useKnown(() => decide(agent, overdue, known()) || onceVerified(agent));
+}
+
+function useKnown(now: () => boolean): boolean {
   useSettings(now);
   useProjects(now);
   useLanding(now);

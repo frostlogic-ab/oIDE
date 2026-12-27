@@ -7,7 +7,7 @@ import { useLanding } from '../../stores/landing';
 import { usePrAvailabilityStore } from '../../stores/prAvailability';
 import { useProjects } from '../../stores/projects';
 import { useSettings } from '../../stores/settings';
-import { ADD_REMOTE_COMMAND, CHECKS_NOT_ACCEPTED_FOR_MERGE_MAIN, NO_CHECKS_FOR_MERGE_MAIN, ProjectLanding } from './ProjectLanding';
+import { ADD_REMOTE_COMMAND, CHECKS_NOT_ACCEPTED_FOR_MERGE_MAIN, NO_CHECKS_FOR_MERGE_MAIN, NO_REMOTE_FOR_PULL_REQUEST, ProjectLanding } from './ProjectLanding';
 
 afterEach(() => {
   cleanup();
@@ -154,8 +154,8 @@ describe('Settings › Projects › How work lands', () => {
   });
 
   describe('whether a pull request can be opened, under Pull request', () => {
-    const NO_REMOTE = { available: false, reason: 'This project has no git remote to open a pull request against.', missing: 'remote' } as const;
-    const NO_GH = { available: false, reason: 'The GitHub CLI (gh) is not installed or not signed in.', missing: 'gh' } as const;
+    const NO_REMOTE = { available: false, reason: 'This project has no git remote to open a pull request against. Add one with git remote add origin <url> in a terminal.', missing: 'remote' } as const;
+    const NO_GH = { available: false, reason: 'The GitHub CLI (gh) is not installed or not signed in. Install gh and run gh auth login in a terminal.', missing: 'gh' } as const;
 
     async function answering(answer: CommandOutput<'git.prAvailable'>, mode: 'manual' | 'pull_request' | 'merge_main' = 'manual') {
       const { invoke, real, p } = await app();
@@ -176,9 +176,11 @@ describe('Settings › Projects › How work lands', () => {
     it('without a remote, says so before it is chosen, with both ways forward', async () => {
       const { invoke, radio, described } = await answering(NO_REMOTE);
       expect(radio.checked).toBe(false);
-      expect(described()).toContain(NO_REMOTE.reason);
+      expect(described()).toContain(NO_REMOTE_FOR_PULL_REQUEST);
       expect(described()).not.toContain('Idle:');
       expect(help()?.textContent).toContain('add a remote');
+      // The command stands once, in the box: main's reason names it too.
+      expect(described()).not.toContain(ADD_REMOTE_COMMAND);
       expect(screen.getByText(ADD_REMOTE_COMMAND).tagName).toBe('CODE');
       expect(help()?.textContent).toContain('choose Merge into main, then turn off "And push main"');
       // Copy copies the exact command, and does not choose the option it stands under.
@@ -195,7 +197,7 @@ describe('Settings › Projects › How work lands', () => {
 
     it('without a remote, once chosen, says that it is idle and keeps both ways forward', async () => {
       const { described } = await answering(NO_REMOTE, 'pull_request');
-      expect(described()).toContain(`Idle: ${NO_REMOTE.reason}`);
+      expect(described()).toContain(`Idle: ${NO_REMOTE_FOR_PULL_REQUEST}`);
       expect(help()).not.toBeNull();
     });
 

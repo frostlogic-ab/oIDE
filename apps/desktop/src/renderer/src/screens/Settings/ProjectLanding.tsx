@@ -15,6 +15,9 @@ export const NO_CHECKS_FOR_MERGE_MAIN = 'Declare checks first: oIDE merges only 
 /** "Merge into main" is on, but the declared checks are not accepted on this computer: the queue holds all of it. */
 export const CHECKS_NOT_ACCEPTED_FOR_MERGE_MAIN = "Nothing lands yet: accept this project's checks";
 
+/** Why "Pull request" cannot work without a git remote. Main's own reason also names the command, which `NoRemoteHelp` shows with Copy. */
+export const NO_REMOTE_FOR_PULL_REQUEST = 'This project has no git remote to open a pull request against.';
+
 /** What to run in the project folder when the project has no git remote. */
 export const ADD_REMOTE_COMMAND = 'git remote add origin <url>';
 
@@ -82,7 +85,7 @@ export function ProjectLanding({
   const gateOff = !settings.agents.verification.checks && !settings.agents.verification.reviewer;
   // Said under Pull request before it is chosen too: without a remote or gh, it can only fail once work is finished.
   const noPr = usePrUnavailable(project.trusted ? project.id : undefined);
-  const noPrReason = noPr && `${mode === 'pull_request' ? 'Idle: ' : ''}${noPr.reason ?? 'oIDE cannot open pull requests for this project.'}`;
+  const noPrReason = noPr && `${mode === 'pull_request' ? 'Idle: ' : ''}${noPr.missing === 'remote' ? NO_REMOTE_FOR_PULL_REQUEST : (noPr.reason ?? 'oIDE cannot open pull requests for this project.')}`;
 
   const choose = async (next: LandingMode) => {
     setBusy(true);

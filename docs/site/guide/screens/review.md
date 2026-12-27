@@ -20,10 +20,15 @@ agent revises and submits again. Unsent comments can be deleted.
 
 ## Finish
 
+The large button is the way your project lands work: **Open pull request**, or **Merge into main** when
+the project is set to Merge into main or no pull request can be opened. The other one is the smaller
+button below. When oIDE will land the work itself, a line says that no click is needed.
+
 - **Open pull request** creates a PR with `gh` (title and body from the summary and checks) and opens
-  it in your browser. With an existing PR the button reads "View pull request #n". It is disabled,
-  with the reason, when `gh` is not installed or not signed in.
-- **Merge worktree into main locally** first predicts whether the merge would conflict (with
+  it in your browser. With an existing PR the button reads "View pull request #n". When no
+  pull request can be opened (`gh` missing or not signed in, or no git remote), it is disabled with the
+  reason and how to fix it.
+- **Merge into main** merges on this computer. It first predicts whether the merge would conflict (with
   `git merge-tree`, nothing is touched) and lists any uncommitted files in the main checkout. When the
   project has checks and the work is not Verified, it says why ("Its checks failed") and the button reads
   **Merge anyway**. If it
