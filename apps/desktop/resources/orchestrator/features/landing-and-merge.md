@@ -49,7 +49,7 @@ A PR or a local merge costs no agent; the local queue runs the project's checks 
 - `git.prAvailable`, `git.openPr`, `git.pushToPr`: check `gh`, open a pull request or push follow-up work; both confirmed.
 - `git.autoMergeGuard` and `git.autoMergeOff`: the base branch rules for auto-merge, and turn it off for one PR.
 - `git.mainCi`: main's last seen CI.
-- `landing.status`: what the local merge queue works on and why it holds.
+- `landing.status`: what the local merge queue works on and why it holds; `retrying` and `stopped` name Verified work whose landing failed, with the last error. `no_identity`: git has no name and email; the person runs `git config --global user.name "Your Name"` and `git config --global user.email you@example.com` on the computer oIDE runs on, as the user oIDE runs as, and landing goes on by itself.
 - `landing.pause`: pause or resume the local queue for every project.
 - `landing.retry`: after the remote refused a push, try one project's queue once more; confirmed by the person.
 - `landing.revert`: revert a merge the queue made; confirmed by the person.

@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { vi } from 'vitest';
 import { worktreeFingerprint } from '@oide/git';
 import { openStore } from '@oide/store';
 import type { AgentSummary, AgentVerification, ChecksRunCheck, LocalLandingStatus, ProjectCheck, Settings, UserMessage } from '@oide/protocol';
@@ -24,6 +25,7 @@ const dirs: string[] = [];
 const disposers: Array<() => Promise<void>> = [];
 /** Each test file that uses `setup` calls this in its `afterEach`. */
 export async function cleanUp(): Promise<void> {
+  vi.unstubAllEnvs();
   // Disposed even when a test failed, so no git process holds a folder open (Windows) when it is removed.
   for (const d of disposers.splice(0)) await d().catch(() => undefined);
   for (const d of dirs.splice(0)) {
@@ -49,7 +51,32 @@ export const configure = (cwd: string) => {
   run(cwd, 'config', 'commit.gpgsign', 'false');
 };
 
+/**
+ * A git with no identity of its own, whatever this computer has: an own global config that also stops git from making one
+ * up from the user and host name. `setIdentity` runs the two commands the hold shows. Call it before `setup`, which
+ * then takes `identity: false`.
+ */
+export function withoutGitIdentity(): { setIdentity: () => void } {
+  const home = mkdtempSync(join(tmpdir(), 'oide-landing-home-'));
+  dirs.push(home);
+  const config = join(home, 'gitconfig');
+  writeFileSync(config, '[user]\n\tuseConfigOnly = true\n');
+  vi.stubEnv('GIT_CONFIG_GLOBAL', config);
+  vi.stubEnv('GIT_CONFIG_NOSYSTEM', '1');
+  for (const k of ['GIT_AUTHOR_NAME', 'GIT_AUTHOR_EMAIL', 'GIT_COMMITTER_NAME', 'GIT_COMMITTER_EMAIL', 'EMAIL']) vi.stubEnv(k, undefined);
+  return {
+    setIdentity: () => {
+      run(home, 'config', '--global', 'user.name', 'Your Name');
+      run(home, 'config', '--global', 'user.email', 'you@example.com');
+    },
+  };
+}
+
 export interface Opts {
+  /** False: the repository's own config has no identity either once it is set up (`withoutGitIdentity`). */
+  identity?: boolean;
+  /** The queue's clock (default the real one). */
+  now?: () => number;
   on?: boolean;
   push?: boolean;
   /** Agents to start, oldest first, each committing `<id>.txt` on its own branch. */
@@ -133,6 +160,8 @@ export async function setup(opts: Opts = {}) {
     writeFileSync(join(wt, r.file), `${r.id} is editing this\n`);
     live.set(r.id, { id: r.id, projectId: 'p1', title: `Agent ${r.id}`, status: 'running', mode: 'auto', model: 'opus', workIn: 'worktree-from-main', branch: `oide/${r.id}`, baseRef: 'main', worktreePath: wt } as AgentSummary);
   }
+
+  if (opts.identity === false) for (const k of ['user.name', 'user.email']) run(main, 'config', '--unset', k);
 
   const settings = {
     agents: {
@@ -371,6 +400,7 @@ export async function setup(opts: Opts = {}) {
             return ok;
           },
         }),
+      identityMissing: (projectId) => git.identityMissing(projectId),
       targetHead: (projectId, base, push) => git.landingHead(projectId, base, push),
       checkoutBehind: (projectId, base, sha) => git.checkoutBehind(projectId, base, sha),
       revert: (projectId, sha, push, base) => git.revertLocalMerge(projectId, sha, push, base),
@@ -414,6 +444,7 @@ export async function setup(opts: Opts = {}) {
       trackedGated.push(extra?.gated);
     },
     log: { debug: () => {}, info: (msg: unknown, data: unknown) => void logs.push({ msg: String(msg), data }), warn: () => {} },
+    ...(opts.now ? { now: opts.now } : {}),
     tickMs: 0,
   });
 

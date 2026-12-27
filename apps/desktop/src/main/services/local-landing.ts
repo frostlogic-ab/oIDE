@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
-import { samePath } from '@oide/git';
+import { isMissingIdentity, samePath } from '@oide/git';
 import {
+  LOCAL_LANDING_ERROR_MAX,
   LOCAL_LANDING_TICK_MS,
   type AgentStatus,
   type AgentSummary,
@@ -10,12 +11,15 @@ import {
   type LocalLandingBehindWhy,
   type LocalLandingCheckoutBehind,
   type LocalLandingProjectStatus,
+  type LocalLandingRetry,
   type LocalLandingStatus,
   type LocalLandingStep,
+  type LocalLandingStopped,
   landingBatchOf,
   landingModeOf,
   localLandingHoldActions,
   localLandingHoldDetailText,
+  localLandingHoldFix,
   localLandingBehindText,
   type Settings,
 } from '@oide/protocol';
@@ -66,10 +70,15 @@ import type { LandingCheckResult } from './landing-checks.js';
  * lands on a later pass. Else a person asks. A send held for a reason that clears (a rate limit, the gate busy) is
  * tried again by GitService's next keep-current round.
  *
+ * Git without a name and email cannot make the merge commit: the project holds (`no_identity`) before anything is
+ * merged, and when git says so in the middle of a step (`identityFailed`). That is no failed try: the work stays queued.
+ *
  * Work skipped for a reason that clears (git refused for another reason than conflicts, an index.lock, the gate did
  * not start again with the target merged in) is tried again when the target moves or after `RETRY_BACKOFF_MS`, at
- * most `RETRY_MAX` tries per (agent, fingerprint); then it stays skipped and a person is told once. Conflicts, Needs a
- * person and Won't do stay skipped until the work changes.
+ * most `RETRY_MAX` tries per (agent, fingerprint); then it stays skipped and a person is told once. The status names it
+ * from the first failure on (`retrying`, then `stopped`), with the last error. Conflicts, Needs a person and Won't do
+ * stay skipped until the work changes (conflicts a person must send to the agent are `stopped` too). So Verified work
+ * that may land is always in one of: `current` or `batch`, `queued`, `retrying`, `stopped`.
  *
  * **Batches** (ADR 0038 amendment 2026-12-11, `o.batch`; Settings › Check up to N Verified changes together): with two
  * or more candidates, steps 3 and 4 run once for several. Each candidate, oldest first, is merged onto the one before
@@ -114,6 +123,11 @@ export type LocalLandingOutcome =
 export const RETRY_MAX = 3;
 /** Work skipped for a reason that clears is tried again after this long, or as soon as main's HEAD moves. */
 export const RETRY_BACKOFF_MS = 15 * 60_000;
+/**
+ * Git has an identity when asked, yet a step failed for want of one: not tried again sooner than this (under the
+ * queue's tick, so the next one does), whatever wakes the queue meanwhile.
+ */
+export const IDENTITY_RETRY_MS = LOCAL_LANDING_TICK_MS / 2;
 
 /**
  * Why the queue skips an agent's verified fingerprint. `tries` set: a reason that clears (tried again, up to
@@ -126,6 +140,12 @@ interface SkipRecord {
   at?: number;
   /** Main's HEAD then: a new one makes the retry due. */
   head?: string;
+  /** What went wrong the last time, shortened for the status. */
+  error?: string;
+  /** Its retry met a missing git identity, which is no try: still due. */
+  due?: boolean;
+  /** For good, over conflicts a person has to send to the agent (`error` names them). */
+  conflicts?: boolean;
 }
 
 /** A hold that has lasted this long with Verified work waiting is said once, as a warning (with Show changes). */
@@ -158,6 +178,10 @@ function holdNextStep(reason: HoldReason): string {
       return 'Declare checks in .oide/checks.json and accept them, and the queue goes on.';
     case 'push_refused':
       return 'Choose Pull request in Settings › Projects › How work lands, or Try again on the board or in Review once the remote accepts the push.';
+    case 'no_identity': {
+      const fix = localLandingHoldFix(reason)!;
+      return `${fix.text} ${fix.commands.join(' and ')}`;
+    }
   }
 }
 
@@ -321,6 +345,8 @@ export interface LocalLandingOptions {
      * `isChanged`).
      */
     land(agentId: string, o: { base: string; push: boolean; target: string; beforeMerge: () => Promise<boolean> }): Promise<LandResult>;
+    /** Git has no name and email for this project's merge commits (GitService.identityMissing). Absent: never asked. */
+    identityMissing?(projectId: string): Promise<boolean>;
     /** The landing target's commit (a retry is due once it moves); undefined when it cannot tell. */
     targetHead?(projectId: string, base: string, push: boolean): Promise<string | undefined>;
     /** Push on: how many commits of `sha` the project folder's checkout of `base` lacks (0: caught up, or not on it). */
@@ -354,6 +380,18 @@ export function baseBranchOf(a: Pick<AgentSummary, 'baseRef'>): string | undefin
 }
 
 const errText = (err: unknown) => ((err as Error)?.message || 'git gave no reason.').slice(0, 300);
+/** An error as the status shows it, in a few words: "index.lock exists", never git's advice or its command. */
+export function shortLandingError(raw: string): string {
+  const text = raw.replace(/\s+/g, ' ').trim();
+  const lock = /Unable to create '?[^']*?([^'/\\]+\.lock)'?: File exists/i.exec(text);
+  if (lock) return `${lock[1]} exists`.slice(0, LOCAL_LANDING_ERROR_MAX);
+  const bare = text
+    .replace(/^git [\w-]+ failed: /, '')
+    .replace(/^(?:fatal|error): /, '')
+    .replace(/[.\s]+$/, '');
+  if (!bare) return 'git gave no reason';
+  return bare.length > LOCAL_LANDING_ERROR_MAX ? `${bare.slice(0, LOCAL_LANDING_ERROR_MAX - 1)}…` : bare;
+}
 /** Settings files oIDE saves to the main checkout (OideFilesWritten): uncommitted, they let the queue run. */
 const OWN_SETTINGS_FILE = /(^|\/)\.oide\/(config|permissions|techniques)\.json$/;
 
@@ -380,6 +418,8 @@ export class LocalLandingService {
   private readonly pushRefused = new Map<string, string>();
   /** Push on: the project folder's checkout of the base branch stayed behind a landing (said once, in the status). */
   private readonly behind = new Map<string, LocalLandingCheckoutBehind & { sha: string }>();
+  /** Projects where a step failed for want of a git identity though git has one when asked, and when (`identityFailed`). */
+  private readonly identityFailedAt = new Map<string, number>();
   private readonly busy = new Set<string>();
   private readonly again = new Set<string>();
   /** When each agent was first seen Verified (the queue's order). */
@@ -461,6 +501,7 @@ export class LocalLandingService {
     for (const id of [...this.holds.keys()]) if (!on.has(id)) this.unhold(id);
     for (const id of [...this.pushRefused.keys()]) if (!on.has(id)) this.pushRefused.delete(id);
     for (const id of [...this.lastHead.keys()]) if (!on.has(id)) this.lastHead.delete(id);
+    for (const id of [...this.identityFailedAt.keys()]) if (!on.has(id)) this.identityFailedAt.delete(id);
     for (const id of [...this.behind.keys()]) if (!on.has(id) || this.cfg(id).push !== true) this.behind.delete(id);
     const live = new Set(this.o.agents().map((a) => a.id));
     for (const id of [...this.firstSeen.keys()]) if (!live.has(id)) this.firstSeen.delete(id);
@@ -485,6 +526,7 @@ export class LocalLandingService {
           .filter((a) => a.id !== cur?.agentId && !together?.includes(a.id))
           .map((a) => a.id)
           .slice(0, 100);
+        const { retrying, stopped } = this.notQueued(projectId, new Set([...(cur ? [cur.agentId] : []), ...(together ?? [])]));
         const hold = this.paused ? undefined : this.holds.get(projectId);
         const holding = this.paused ? 'paused' : hold?.reason;
         const behind = this.behind.get(projectId);
@@ -494,6 +536,8 @@ export class LocalLandingService {
           ...(cur ? { current: { agentId: cur.agentId, step: cur.step, ...(cur.step === 'checking' && cur.since !== undefined ? { since: cur.since } : {}) } } : {}),
           ...(together ? { batch: together } : {}),
           queued,
+          ...(retrying.length ? { retrying: retrying.slice(0, 100) } : {}),
+          ...(stopped.length ? { stopped: stopped.slice(0, 100) } : {}),
           ...(holding ? { holding } : {}),
           ...(hold ? { holdingSince: hold.since } : {}),
           ...(hold?.detail ? { holdingDetail: hold.detail } : {}),
@@ -588,10 +632,27 @@ export class LocalLandingService {
     return out.sort((x, y) => fix(x) - fix(y) || this.firstSeen.get(x.id)! - this.firstSeen.get(y.id)! || x.id.localeCompare(y.id));
   }
 
+  /** Verified work that may land but is out of the queue, and why: it waits for its next try, or the queue stopped. */
+  private notQueued(projectId: string, working: ReadonlySet<string>): { retrying: LocalLandingRetry[]; stopped: LocalLandingStopped[] } {
+    const retrying: LocalLandingRetry[] = [];
+    const stopped: LocalLandingStopped[] = [];
+    for (const a of this.o.agents()) {
+      if (a.projectId !== projectId || working.has(a.id) || !this.mayEnter(a)) continue;
+      const s = this.skipped.get(a.id);
+      if (!s || s.fp !== a.verification!.fingerprint) continue;
+      const error = s.error ?? 'git gave no reason';
+      if (s.conflicts) stopped.push({ agentId: a.id, why: 'conflicts', error });
+      else if (s.tries === undefined) continue;
+      else if (s.tries >= RETRY_MAX) stopped.push({ agentId: a.id, why: 'tries', error, tries: s.tries });
+      else if (!this.retryDue(projectId, s)) retrying.push({ agentId: a.id, error, tries: s.tries, maxTries: RETRY_MAX, nextAt: (s.at ?? 0) + RETRY_BACKOFF_MS });
+    }
+    return { retrying, stopped };
+  }
+
   /** A skip for a reason that clears, with tries left, whose backoff ran out or whose main moved since. */
   private retryDue(projectId: string, s: SkipRecord): boolean {
     if (s.tries === undefined || s.tries >= RETRY_MAX) return false;
-    if (this.now - (s.at ?? 0) >= RETRY_BACKOFF_MS) return true;
+    if (s.due || this.now - (s.at ?? 0) >= RETRY_BACKOFF_MS) return true;
     const head = this.lastHead.get(projectId);
     return head !== undefined && s.head !== undefined && head !== s.head;
   }
@@ -602,20 +663,45 @@ export class LocalLandingService {
   }
 
   /**
-   * Skipped for a reason that clears (`error`, one clause: what went wrong): tried again later, up to `RETRY_MAX`
-   * tries per fingerprint; the last failure is counted and told once.
+   * Skipped for a reason that clears (`error`, one clause: what went wrong; `cause`: git's own words in it, for the
+   * status): tried again later, up to `RETRY_MAX` tries per fingerprint; the last failure is counted and told once.
    */
-  private skipToRetry(projectId: string, a: AgentSummary, fp: string, error: string): void {
+  private skipToRetry(projectId: string, a: AgentSummary, fp: string, error: string, cause = error): void {
     const prev = this.skipped.get(a.id);
     const tries = (prev?.fp === fp && prev.tries !== undefined ? prev.tries : 0) + 1;
     const head = this.lastHead.get(projectId);
-    this.skipped.set(a.id, { fp, tries, at: this.now, ...(head ? { head } : {}) });
+    this.skipped.set(a.id, { fp, tries, at: this.now, ...(head ? { head } : {}), error: shortLandingError(cause) });
     if (tries < RETRY_MAX) {
       this.info('Landing will try again', { project: projectId, agent: a.id, tries, error });
       return;
     }
     this.o.track('failed');
     this.o.notify({ level: 'warning', message: `oIDE tried ${RETRY_MAX} times to land ${a.title} and stopped: ${error.replace(/[.\s]*$/, '.')} Merge it from Review.`, agentId: a.id });
+  }
+
+  /**
+   * A step failed because git has no name and email to commit with: the project holds, as when git is asked before
+   * (`step`). It is no try: work that was on a retry is still due, and everything stays queued.
+   */
+  private identityFailed(projectId: string, agentId?: string): void {
+    this.identityFailedAt.set(projectId, this.now);
+    const s = agentId === undefined ? undefined : this.skipped.get(agentId);
+    if (s?.tries !== undefined) this.skipped.set(agentId!, { ...s, due: true });
+    this.hold(projectId, 'no_identity');
+  }
+
+  /**
+   * Git cannot commit in this project now: it has no identity when asked, or a step said so moments ago
+   * (`IDENTITY_RETRY_MS`; it failed though git has one when asked).
+   */
+  private async noIdentity(projectId: string): Promise<boolean> {
+    if (await this.o.git.identityMissing?.(projectId).catch(() => false)) {
+      // Asking says it by itself: once git has one, landing goes on at once.
+      this.identityFailedAt.delete(projectId);
+      return true;
+    }
+    const at = this.identityFailedAt.get(projectId);
+    return at !== undefined && this.now - at < IDENTITY_RETRY_MS;
   }
 
   private async run(projectId: string): Promise<void> {
@@ -659,10 +745,12 @@ export class LocalLandingService {
     }
     if (this.behind.has(projectId)) await this.lookAtBehind(projectId);
     const passed = new Set<string>();
+    let identity = false;
     for (let i = 0; i < STEPS_MAX; i++) {
       if (!this.stillOn(projectId)) return;
       const a = this.candidates(projectId, passed)[0];
       if (!a) {
+        this.identityFailedAt.delete(projectId);
         this.unhold(projectId);
         return;
       }
@@ -693,7 +781,16 @@ export class LocalLandingService {
         }
         this.pushRefused.delete(projectId);
       }
-      this.unhold(projectId);
+      // Before anything is merged, and before a batch is built; asked once a pass (a step that fails says so itself).
+      if (!identity && (await this.noIdentity(projectId))) {
+        this.hold(projectId, 'no_identity');
+        return;
+      }
+      identity = true;
+      if (!this.stillOn(projectId)) return;
+      // A step failed for want of an identity git says it has: the hold ends once one works (`identityWorked`).
+      const trying = this.identityFailedAt.delete(projectId) && this.holds.get(projectId)?.reason === 'no_identity';
+      if (!trying) this.unhold(projectId);
       this.lastHead.set(projectId, main.head);
       // Refused over oIDE's uncommitted files, still as they were, for this same work: said once already, next one.
       const b = this.blocked.get(a.id);
@@ -703,21 +800,29 @@ export class LocalLandingService {
       }
       this.blocked.delete(a.id);
       if (this.o.batch && this.batchable(a, base)) {
-        if (await this.startBatch(this.o.batch, projectId, base, main.head, push, passed)) return;
+        if (await this.startBatch(this.o.batch, projectId, base, main.head, push, passed)) return this.identityWorked(projectId);
         if (!this.stillOn(projectId)) return;
       }
       this.noteRetry(projectId, a, main.head);
       const done = await this.land(projectId, a, base, main.head, main.ref ?? base, push, passed);
-      if (done === 'wait') return;
+      if (done === 'wait') return this.identityWorked(projectId);
     }
     this.again.add(projectId);
+  }
+
+  /** The step that was tried again under a `no_identity` hold went ahead: the hold is over (unless it failed so again). */
+  private identityWorked(projectId: string): void {
+    if (this.holds.get(projectId)?.reason === 'no_identity' && !this.identityFailedAt.has(projectId) && this.stillOn(projectId)) this.unhold(projectId);
   }
 
   /** A retry: not due again until main moves once more or the backoff runs out, whatever this try does. */
   private noteRetry(projectId: string, a: AgentSummary, head: string): void {
     const skip = this.skipped.get(a.id);
     if (!skip || skip.fp !== a.verification?.fingerprint || skip.tries === undefined) return;
-    this.skipped.set(a.id, { ...skip, at: this.now, head });
+    const { due, ...rest } = skip;
+    this.skipped.set(a.id, { ...rest, at: this.now, head });
+    // Counted when it first became due: the missing identity it met was no try.
+    if (due) return;
     this.info('Landing tries again', { project: projectId, agent: a.id, tries: skip.tries });
     this.o.track('retried');
   }
@@ -743,6 +848,8 @@ export class LocalLandingService {
     if (push && this.pushRefused.get(projectId) === main.head) return;
     const b = this.blocked.get(f.id);
     if (b && b.fp === f.verification?.fingerprint) return;
+    if ((await this.noIdentity(projectId)) || !this.stillOn(projectId) || this.current.get(projectId) !== cur) return;
+    this.identityFailedAt.delete(projectId);
     this.current.delete(projectId);
     this.lastHead.set(projectId, main.head);
     this.noteRetry(projectId, f, main.head);
@@ -760,6 +867,7 @@ export class LocalLandingService {
       if (!now) this.current.set(projectId, cur);
       // The fixer's own re-check: the queue waits on that one now.
       else if (now.agentId !== cur.agentId) this.endCurrent(projectId, cur, 'fixer_went_ahead', false);
+      this.identityWorked(projectId);
     }
   }
 
@@ -926,16 +1034,24 @@ export class LocalLandingService {
   private async updateBranch(projectId: string, a: AgentSummary, base: string, head: string, ref: string, fp: string): Promise<'wait' | 'next' | 'current'> {
     this.current.set(projectId, { agentId: a.id, step: 'updating', fromFp: fp });
     this.emitIfChanged();
-    const r = await this.o.git.mergeMainIn(a.id, base, head, ref).catch((err: unknown) => ({ ok: false, conflicts: [] as string[], merged: false, error: errText(err) }));
+    const r = await this.o.git.mergeMainIn(a.id, base, head, ref).catch((err: unknown) => ({ ok: false, conflicts: [] as string[], merged: false, error: errText(err), noIdentity: isMissingIdentity(err) }));
     if (!r.ok) {
-      this.current.delete(projectId);
       if (!r.conflicts.length) {
+        this.current.delete(projectId);
+        if (('noIdentity' in r && r.noIdentity) || (r.error && isMissingIdentity(r.error))) {
+          this.identityFailed(projectId, a.id);
+          return 'wait';
+        }
         // An error rather than conflicts (an index.lock, a file Windows held): tried again later.
-        this.skipToRetry(projectId, a, fp, `git could not merge ${base} into its branch: ${r.error ?? 'git gave no reason.'}`);
+        this.skipToRetry(projectId, a, fp, `git could not merge ${base} into its branch: ${r.error ?? 'git gave no reason.'}`, r.error);
         return 'next';
       }
       this.skipForGood(a.id, fp);
-      if (await this.sendConflicts(a, `${base} conflicts with ${a.title}'s branch (${fileList(r.conflicts)})`)) return 'next';
+      // Still the queue's current agent while they are sent: then the agent works on them, else the status says it stopped.
+      const sent = await this.sendConflicts(a, `${base} conflicts with ${a.title}'s branch (${fileList(r.conflicts)})`);
+      this.current.delete(projectId);
+      if (sent) return 'next';
+      this.skipped.set(a.id, { fp, conflicts: true, error: shortLandingError(`${base} conflicts with its branch (${fileList(r.conflicts)})`) });
       this.o.track('conflicts', { gated: false });
       this.o.notify({
         level: 'warning',
@@ -974,7 +1090,7 @@ export class LocalLandingService {
    * Land the verified work on the target (`head`) with no checkout: the merge commit built from the verified tree,
    * the target advanced as a fast-forward (pushed with "and push"), the checkout of `base` following.
    */
-  private async landOnTarget(projectId: string, a: AgentSummary, base: string, head: string, push: boolean, fp: string, passed: Set<string>): Promise<'next' | 'landed'> {
+  private async landOnTarget(projectId: string, a: AgentSummary, base: string, head: string, push: boolean, fp: string, passed: Set<string>): Promise<'wait' | 'next' | 'landed'> {
     this.current.set(projectId, { agentId: a.id, step: 'merging' });
     this.emitIfChanged();
     const mergingSince = this.now;
@@ -1004,8 +1120,12 @@ export class LocalLandingService {
         passed.add(a.id);
         return 'next';
       }
+      if (isMissingIdentity(err)) {
+        this.identityFailed(projectId, a.id);
+        return 'wait';
+      }
       // Git refused for a reason that clears (an index.lock, EBUSY): tried again later.
-      this.skipToRetry(projectId, a, fp, `git could not merge it into ${base}: ${errText(err)}`);
+      this.skipToRetry(projectId, a, fp, `git could not merge it into ${base}: ${errText(err)}`, errText(err));
       return 'next';
     }
     this.current.delete(projectId);
@@ -1107,7 +1227,8 @@ export class LocalLandingService {
 
   /**
    * Build a batch on the landing target (`head`) from the candidates, oldest first, and start its check. False when
-   * fewer than two can be checked together: the oldest goes one at a time.
+   * fewer than two can be checked together: the oldest goes one at a time. True too when git has no identity to build it
+   * with: the project holds and everything stays queued.
    */
   private async startBatch(deps: LandingBatchDeps, projectId: string, base: string, head: string, push: boolean, passed: ReadonlySet<string>): Promise<boolean> {
     const size = landingBatchOf(this.o.settings(), projectId);
@@ -1136,6 +1257,10 @@ export class LocalLandingService {
           this.oneByOne.set(a.id, fp);
           this.info('Left out of a landing batch: it conflicts', { project: projectId, agent: a.id, files: r.conflicts.length });
         } catch (err) {
+          if (isMissingIdentity(err)) {
+            this.identityFailed(projectId);
+            return true;
+          }
           if (!this.o.isChanged(err)) this.o.log?.warn('local landing: could not add work to a batch', errText(err));
         }
         ids.delete(a.id);
@@ -1265,6 +1390,12 @@ export class LocalLandingService {
       });
     } catch (err) {
       b.step = 'batch-checking';
+      if (isMissingIdentity(err)) {
+        // No fault of its members: they are queued again, and the next batch need not run its checks again (`passedBefore`).
+        this.dropBatch(projectId, b, 'abandoned');
+        this.identityFailed(projectId);
+        return false;
+      }
       // Paused meanwhile: the answer is kept, and looked at again on Resume.
       if (this.o.isChanged(err) && this.paused) return false;
       const why = this.o.isChanged(err) ? await this.batchChanged(projectId, b, true) : undefined;

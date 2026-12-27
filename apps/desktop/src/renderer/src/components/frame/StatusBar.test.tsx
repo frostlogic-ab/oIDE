@@ -286,6 +286,37 @@ describe('StatusBar', () => {
     expect(screen.getByTestId('landing-status').textContent).toBe('Landing · 2 waiting · the branch develop does not exist on this computer');
   });
 
+  it('Landing: a missing git identity with both commands in full, then a waiting retry and stopped work with the last error', () => {
+    const [a, b] = Object.keys(useAgents.getState().byId);
+    const title = (id: string) => useAgents.getState().byId[id]!.title;
+    const tip = () => {
+      const line = screen.getByTestId('landing-status');
+      fireEvent.focus(line);
+      return document.getElementById(line.getAttribute('aria-describedby')!)!;
+    };
+    useLanding.setState({ status: { paused: false, projects: [{ projectId: 'p1', push: false, queued: [a!, b!], holding: 'no_identity', holdingSince: 1 }] } });
+    render(<StatusBar />);
+    expect(screen.getByTestId('landing-status').textContent).toBe('Landing · 2 waiting · git has no name and email for its merge commits: set user.name and user.email');
+    expect(tip().textContent).toContain('on the computer oIDE runs on, as the user oIDE runs as');
+    expect([...tip().querySelectorAll('code')].map((c) => c.textContent)).toEqual(['git config --global user.name "Your Name"', 'git config --global user.email you@example.com']);
+    cleanup();
+
+    const nextAt = Date.now() + 10 * 60_000;
+    const retry = `Try 1 of 3 failed: index.lock exists. Next try ${formatResetTime(nextAt)}, or when main moves`;
+    const retrying = [{ agentId: a!, error: 'index.lock exists', tries: 1, maxTries: 3, nextAt }];
+    useLanding.setState({ status: { paused: false, projects: [{ projectId: 'p1', push: false, queued: [], retrying }] } });
+    render(<StatusBar />);
+    expect([...screen.getByTestId('landing-status').children].map((c) => c.textContent)).toEqual([`Landing · 0 waiting · ${title(a!)}: ${retry}`, `Landing · 0 waiting · ${retry}`]);
+    cleanup();
+
+    useLanding.setState({ status: { paused: false, projects: [{ projectId: 'p1', push: false, queued: [], retrying, stopped: [{ agentId: b!, why: 'tries', error: 'EBUSY', tries: 3 }] }] } });
+    render(<StatusBar />);
+    const stopped = `${title(b!)}: oIDE stopped after 3 tries: EBUSY. Merge it from Review`;
+    expect(screen.getByTestId('landing-status').children[0]!.textContent).toBe(`Landing · 0 waiting · ${stopped} (and 1 more)`);
+    expect(tip().textContent).toContain(stopped);
+    expect(tip().textContent).toContain(`${title(a!)}: ${retry}`);
+  });
+
   it('Checks shows only while a gate batch runs: how many together, and how many runs wait (ADR 0050)', () => {
     const before = useAgents.getState().byId;
     const [a] = Object.values(before);

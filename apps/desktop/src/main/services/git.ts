@@ -26,6 +26,7 @@ import {
   readPrConventions,
   mergeLocal as gitMergeLocal,
   mergeRefInto,
+  missingIdentity,
   keepBothWouldResolve,
   mergeKeepingBothSides,
   type KeepBothResult,
@@ -2898,6 +2899,11 @@ export class GitService {
       return { ok: false, hold: 'main_dirty', detail };
     }
     return { ok: true, head: sha, ref: base };
+  }
+
+  /** Local landing: git has no name and email for the merge commits it makes in this project (`missingIdentity`). */
+  async identityMissing(projectId: string): Promise<boolean> {
+    return missingIdentity(new Git({ cwd: this.project(projectId).path }));
   }
 
   /** Local landing: the landing target's commit (a retry is due once it moves); undefined when it cannot tell. */
