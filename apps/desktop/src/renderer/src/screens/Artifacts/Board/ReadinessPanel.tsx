@@ -164,6 +164,7 @@ const STATE_STYLE: Record<StationState, { icon: 'check' | 'warning' | 'minimize'
 const SETTINGS_FOR: Partial<Record<ReadinessAction['kind'], { section: string; anchor: SettingsAnchor; withProject?: boolean }>> = {
   trust: { section: 'projects', anchor: 'project', withProject: true },
   checks: { section: 'projects', anchor: 'checks', withProject: true },
+  setup: { section: 'projects', anchor: 'setup', withProject: true },
   merge: { section: 'projects', anchor: 'landing', withProject: true },
   gate: { section: 'agents', anchor: 'verify' },
   landing: { section: 'projects', anchor: 'landing', withProject: true },

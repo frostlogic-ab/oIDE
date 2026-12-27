@@ -198,6 +198,32 @@ export function registerSettingsHandlers(router: IpcRouter, s: Services, ctx: Ma
     await svc.saveProjectConfig(p.path, { humanPaths: [...new Set(humanPaths)] });
     return OK;
   });
+  // The setup command runs in every new worktree with the person's rights: a new one is confirmed here, shown whole.
+  router.register('settings.saveProjectSetup', async ({ projectId, setup }) => {
+    const writable = async () => {
+      const p = project(projectId);
+      if (!p.trusted) throw new IpcError('Trust this project before setting its setup command', 'forbidden');
+      const cur = await readOideFile(p.path, 'config');
+      if (cur.errors.length && cur.exists) throw new IpcError(`Fix .oide/config.json first: ${cur.errors.join('; ')}`, 'conflict');
+      return { p, current: cur.value.setup };
+    };
+    const { p, current } = await writable();
+    if ((setup ?? undefined) === current) return OK;
+    if (setup !== null) {
+      const ok = await confirmNative(ctx, {
+        title: 'Run this command in new worktrees?',
+        message: `oIDE will run this command in each new worktree of ${safeDialogText(p.name, { max: 80 })}, on its own, with your rights.`,
+        detail: `${safeDialogText(setup)}\n\nOnly accept a command you would run yourself.`,
+        confirmLabel: 'Save command',
+        danger: true,
+      });
+      if (!ok) throw new IpcError('The setup command was not saved.', 'forbidden');
+      // The dialog can stay open a while: the trust or the file may have changed meanwhile.
+      await writable();
+    }
+    await svc.saveProjectConfig(p.path, { setup: setup ?? undefined });
+    return OK;
+  });
   // The project's default design rules (artifacts.md › Design rules), in its main checkout's .oide/config.json.
   router.register('settings.projectDesignRules', async ({ projectId }) => {
     const p = project(projectId);

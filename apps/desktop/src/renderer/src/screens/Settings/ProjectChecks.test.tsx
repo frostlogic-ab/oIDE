@@ -3,6 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { afterEach, describe, expect, it } from 'vitest';
 import { setupMockApp } from '../SourceControl/testing';
 import { useProjects } from '../../stores/projects';
+import { settingsAnchorId, useRouter } from '../../stores/router';
 import { useSettings } from '../../stores/settings';
 import { AgentsSection } from './AgentsSection';
 import { ProjectsSection } from './OtherSections';
@@ -281,6 +282,97 @@ describe('Settings › Projects › Checks', () => {
     // Nothing is suggested either: its scripts are not even read.
     expect(screen.queryByText('oIDE found these in your project')).toBeNull();
     expect(invoke.mock.calls.filter(([c]) => c === 'scripts.list')).toHaveLength(0);
+  });
+});
+
+describe('Settings › Projects › Setup command', () => {
+  const LOCKFILE_INSTALL = 'pnpm install --frozen-lockfile --prefer-offline';
+  const field = async (name = 'billing-api') => {
+    fireEvent.click(screen.getByRole('button', { name, expanded: false }));
+    await screen.findByRole('textbox', { name: 'Setup command' });
+    return screen.getByRole('region', { name: 'Setup command' });
+  };
+  const input = (section: HTMLElement) => within(section).getByRole('textbox', { name: 'Setup command' }) as HTMLInputElement;
+  const saves = (invoke: { mock: { calls: unknown[][] } }) => invoke.mock.calls.filter(([c]) => c === 'settings.saveProjectSetup').map(([, i]) => i);
+
+  it("suggests the lockfile's install, and sets, changes and clears the command", async () => {
+    const { invoke } = await setupMockApp();
+    projectsSection();
+    const section = await field();
+    const save = () => within(section).getByRole('button', { name: 'Save setup command' }) as HTMLButtonElement;
+    expect(section.textContent).toContain('Runs once in each new worktree, for example npm install');
+    expect(section.textContent).toContain(`Without one, oIDE runs ${LOCKFILE_INSTALL} (from pnpm-lock.yaml)`);
+    expect(save().disabled).toBe(true);
+    expect(within(section).queryByRole('button', { name: 'Clear the setup command' })).toBeNull();
+
+    // The suggestion only fills the field.
+    fireEvent.click(within(section).getByRole('button', { name: 'Use this command' }));
+    expect(input(section).value).toBe(LOCKFILE_INSTALL);
+    expect(saves(invoke)).toEqual([]);
+    fireEvent.click(save());
+    await within(section).findByRole('button', { name: 'Clear the setup command' });
+    await waitFor(() => expect(save().disabled).toBe(true));
+
+    fireEvent.change(input(section), { target: { value: 'make deps ' } });
+    fireEvent.keyDown(input(section), { key: 'Enter' });
+    await waitFor(() => expect(input(section).value).toBe('make deps'));
+
+    fireEvent.click(within(section).getByRole('button', { name: 'Clear the setup command' }));
+    await waitFor(() => expect(input(section).value).toBe(''));
+    expect(saves(invoke)).toEqual([LOCKFILE_INSTALL, 'make deps', null].map((setup) => ({ projectId: 'billing-api', setup })));
+  });
+
+  it('keeps the text when the native dialog is cancelled, and the panel stays open while it is unsaved', async () => {
+    const { invoke, real } = await setupMockApp();
+    invoke.mockImplementation(async (command, i) => {
+      if (command === 'settings.saveProjectSetup') throw new Error('[forbidden] The setup command was not saved.');
+      return (await real(command, i)) as never;
+    });
+    projectsSection();
+    const section = await field();
+    fireEvent.change(input(section), { target: { value: 'make deps' } });
+    fireEvent.click(within(section).getByRole('button', { name: 'Save setup command' }));
+    await waitFor(() => expect(saves(invoke)).toHaveLength(1));
+    await waitFor(() => expect(input(section).disabled).toBe(false));
+    expect(input(section).value).toBe('make deps');
+    expect(screen.getByText('Unsaved changes')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'billing-api', expanded: true }));
+    expect(screen.getByRole('button', { name: 'billing-api', expanded: true })).toBeTruthy();
+    fireEvent.click(within(section).getByRole('button', { name: 'Discard the setup command edit' }));
+    expect(input(section).value).toBe('');
+    expect(screen.queryByText('Unsaved changes')).toBeNull();
+  });
+
+  it('shows a command written by hand with several lines, without a field that would join them', async () => {
+    const { invoke, real } = await setupMockApp();
+    invoke.mockImplementation(async (command, i) => {
+      const out = await real(command, i);
+      return (command === 'checks.forProject' ? { ...(out as object), setup: { kind: 'declared', command: 'npm ci\nnpm run build' } } : out) as never;
+    });
+    projectsSection();
+    fireEvent.click(screen.getByRole('button', { name: 'billing-api', expanded: false }));
+    const section = await screen.findByRole('region', { name: 'Setup command' });
+    expect((await within(section).findByText(/npm run build/)).textContent).toBe('npm ci\nnpm run build');
+    expect(within(section).queryByRole('textbox')).toBeNull();
+  });
+
+  it('an untrusted project has no field to save, and says why', async () => {
+    await setupMockApp();
+    const p = useProjects.getState().list[0]!;
+    render(<ProjectsSection projects={[{ ...p, trusted: false }]} errors={[]} settings={useSettings.getState().settings} />);
+    const section = screen.getByRole('region', { name: 'Setup command' });
+    expect(section.textContent).toContain('Trust this project to set a setup command');
+    expect(within(section).queryByRole('textbox')).toBeNull();
+    expect(within(section).queryByRole('button')).toBeNull();
+  });
+
+  it('opens on the field from the readiness station’s link', async () => {
+    await setupMockApp();
+    useRouter.setState({ route: { screen: 'settings', params: { section: 'projects', anchor: 'setup', projectId: 'billing-api' } }, back: [], forward: [] });
+    projectsSection();
+    expect(screen.getByRole('button', { name: 'billing-api', expanded: true })).toBeTruthy();
+    expect((await screen.findByRole('textbox', { name: 'Setup command' })).closest('section')!.id).toBe(settingsAnchorId('setup', 'billing-api'));
+    useRouter.setState({ route: { screen: 'wall', params: {} } });
   });
 });
 

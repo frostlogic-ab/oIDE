@@ -321,6 +321,7 @@ export const CONFIRM_COMMANDS: Readonly<Record<string, ConfirmRule>> = {
   'settings.saveProjectPermissions': { label: "Change a project's permission rules", ...project((n) => `Change the permission rules of ${n}`) },
   // The other writes to a project's `.oide/` files (paths that always need a person, ADR 0035).
   'settings.saveProjectConfig': { label: "Change a project's paths that always need a person", ...project((n) => `Change the paths that always need a person in ${n}`) },
+  'settings.saveProjectSetup': { label: "Change a project's worktree setup command", ...project((n, i) => `${i.setup === null ? 'Remove' : 'Change'} the worktree setup command of ${n}`) },
   'settings.saveProjectDesignRules': { label: "Change a project's design rules", ...project((n) => `Change the design rules of ${n}`) },
   'settings.saveTechnique': { label: "Change a project's technique", ...project((n) => `Change a technique of ${n}`), when: (i) => typeof i.projectId === 'string' && i.projectId.length > 0 },
   'settings.saveCustomModel': { label: 'Save a custom model' },

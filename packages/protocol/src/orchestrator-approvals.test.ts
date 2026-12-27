@@ -86,6 +86,7 @@ describe('CONFIRM_COMMANDS', () => {
     expect(confirmationFor('projects.trust', { projectId: 'p', trusted: false })).toBeUndefined();
     expect(confirmationFor('settings.saveProjectConfig', { projectId: 'p', humanPaths: [] })).toBe("Change a project's paths that always need a person");
     expect(confirmationFor('settings.saveProjectPermissions', { projectId: 'p', allow: [], ask: [], deny: [] })).toBeTruthy();
+    for (const setup of ['npm ci', null]) expect(confirmationFor('settings.saveProjectSetup', { projectId: 'p', setup })).toBe("Change a project's worktree setup command");
     expect(confirmationFor('settings.saveProjectDesignRules', { projectId: 'p', rules: null })).toBeTruthy();
     expect(confirmationFor('settings.saveTechnique', { technique: {}, projectId: 'p' })).toBe("Change a project's technique");
     expect(confirmationFor('settings.saveTechnique', { technique: {} })).toBeUndefined();
@@ -124,6 +125,8 @@ describe('the countdown says what it changes', () => {
       ['artifacts.boardApply', { id: 'b1', ops: [{ op: 'delete_card', cardId: 'c' }] }, 'Delete from the board Backlog', 'Delete from a board'],
       ['autopilot.setEnabled', { boardId: 'b1', enabled: true }, 'Switch Autopilot on for Backlog', 'Switch Autopilot on for a board'],
       ['projects.delete', { projectId: 'p1' }, 'Delete the project oide', 'Delete a project'],
+      ['settings.saveProjectSetup', { projectId: 'p1', setup: 'npm ci' }, 'Change the worktree setup command of oide', "Change a project's worktree setup command"],
+      ['settings.saveProjectSetup', { projectId: 'p1', setup: null }, 'Remove the worktree setup command of oide', "Change a project's worktree setup command"],
       ['projects.remove', { projectId: 'p1' }, 'Remove oide from oIDE', 'Remove a project from oIDE'],
     ];
     for (const [command, input, named, general] of lines) {

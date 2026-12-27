@@ -113,7 +113,7 @@ person, add-only, read leniently: entries that are not strings are dropped, not 
 `readOideFile(repo, kind)` → `{ value, exists, errors }` for `config`, `permissions`, `techniques`,
 `extensions`, `checks`; never throws (missing → defaults; bad JSON, unsupported `version` or schema errors →
 defaults + messages). `readAllOideFiles(repo)`, `writeOideFile(repo, kind, value)` (validated,
-pretty, atomic, keeps an existing `$schema` key), `parseOideFile`. Project techniques are forced to
+pretty, atomic, keeps an existing `$schema` key and, in `config.json`, keys this version does not know), `parseOideFile`. Project techniques are forced to
 `scope: 'project'`, `builtIn: false`.
 
 `OideFilesWritten` (`oide-files-written.ts`, `store.oideWrites`, shared with `SettingsService.written`): every

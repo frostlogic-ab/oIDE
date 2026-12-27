@@ -116,7 +116,10 @@ export async function readOideFile<K extends OideFileKind>(repo: string, kind: K
   return parseOideFile(kind, text);
 }
 
-/** Validate, then write pretty JSON (with `version`) atomically. A `$schema` key already in the file is kept. */
+/**
+ * Validate, then write pretty JSON (with `version`) atomically. A `$schema` key already in the file is kept, and in
+ * `config.json` so is every key this version does not know (a newer oIDE's): saving one setting never drops another.
+ */
 export async function writeOideFile<K extends OideFileKind>(repo: string, kind: K, value: z.input<(typeof OIDE_FILES)[K]['schema']>): Promise<OideFileValue<K>> {
   return (await writeOideFileText(repo, kind, value)).value;
 }
@@ -138,14 +141,17 @@ export async function writeOideFileText<K extends OideFileKind>(
   if (dirStat && !dirStat.isDirectory()) throw new Error(`${OIDE_DIR} is not a folder (a link or a file); oIDE will not write project settings through it`);
   await mkdir(dir, { recursive: true });
   const p = oideFilePath(repo, kind);
-  let schemaRef: unknown;
+  let before: Record<string, unknown> = {};
   try {
     // Same limits as readOideFile: the file being replaced may be a FIFO or a huge file.
-    schemaRef = (JSON.parse(stripBom(await readSmallRegularFile(p))) as { $schema?: unknown }).$schema;
+    const json: unknown = JSON.parse(stripBom(await readSmallRegularFile(p)));
+    if (json && typeof json === 'object' && !Array.isArray(json)) before = json as Record<string, unknown>;
   } catch {
-    schemaRef = undefined;
+    // Missing or unreadable: nothing to keep.
   }
-  const body = typeof schemaRef === 'string' ? { $schema: schemaRef, ...(parsed as object) } : parsed;
+  const { $schema: schemaRef, ...rest } = before;
+  const unknown = kind === 'config' ? Object.fromEntries(Object.entries(rest).filter(([k]) => !Object.hasOwn(schema.shape, k))) : {};
+  const body = { ...(typeof schemaRef === 'string' ? { $schema: schemaRef } : {}), ...(parsed as object), ...unknown };
   const tmp = `${p}.${process.pid}.${Date.now()}.tmp`;
   const text = JSON.stringify(body, null, 2) + '\n';
   await writeFile(tmp, text, 'utf8');
