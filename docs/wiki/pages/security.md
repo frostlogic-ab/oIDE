@@ -483,7 +483,8 @@ everything in `board.json` is untrusted text).
   approval survives that, and a new one still needs the user.
 - An approval ends when the card leaves the queue column, whoever moved it, even within one batch;
   it is tied to a sha256 of the card's title, body and blockers, so an agent's edit voids it
-  ("Changed since you approved it").
+  ("Changed since you approved it"). The card panel then shows what changed, from the board version on the approval
+  record; that version is shown only when its card hashes to the approved one, so a pulled snapshot can't fake it.
 - Only the user sets column roles (which column is the queue): `set_roles` is refused by
   `applyBoardOps` for any author but `user`, by main's `mcpArtifacts.updateBoard` and by the MCP
   server; a board an agent creates gets no roles.
