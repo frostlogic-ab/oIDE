@@ -11,7 +11,7 @@ Back leaves the screen; choosing a range or a starter pushes it, so Back restore
 Back shows the line without it and Forward selects it again; see [Runs](#runs)). It has
 no design screen in [raw/design](../raw/design/); it follows the [design system](design-system.md).
 
-Code: `apps/desktop/src/renderer/src/screens/Autopilot/` (`index.tsx`, `LineGraph.tsx`, `Inspector.tsx`, `RunsTab.tsx`, pure layout
+Code: `apps/desktop/src/renderer/src/screens/Autopilot/` (`index.tsx`, `BoardStates.tsx`, `LineGraph.tsx`, `Inspector.tsx`, `RunsTab.tsx`, pure layout
 and edge routing in `graph.ts`, past runs and live agents in `runs.ts`). The model is `lineGraph(settings, { projectId, checksCount, humanPathsCount })` from
 `packages/protocol/src/autopilot-line.ts` ([autopilot › The line as a graph](autopilot.md#the-line-as-a-graph)).
 
@@ -34,6 +34,26 @@ and edge routing in `graph.ts`, past runs and live agents in `runs.ts`). The mod
 - **Live**: the screen reads the settings store, so a change in Settings or another window redraws it at once.
   Nothing new is stored.
 
+## Is it on, and why it waits
+
+Under the heading (`BoardStates.tsx`), for the scope's project, or every project with All projects:
+
+- **On for a board**: "Autopilot is on", then one line per board with it on: the board's name, a link that opens it, and
+  its state in the board header's words (`autopilotLineFromStatus`, as the status bar's popover: "Next: <card> · waiting for
+  a free slot", "Holding: plan usage above 80%", "Nothing to start: …"), amber while it holds on something a person can act
+  on. The tooltip has the reason with its number (`autopilotLineTip`), as on the board. Held boards come first
+  (`autopilotGroups`); with All projects each line also names the project.
+- **Paused**: "Autopilot is paused on every board" with **Resume** (`autopilot.pause`, every board: the same switch as the
+  status bar's); the lines read "Paused · next: <card>".
+- **Off for every board of the scope**: "Autopilot is off for this project. Open a board to switch it on:" and the
+  project's boards (`artifacts.list`, read again on `artifacts.changed`); a click opens that board, whose header has the switch.
+  A board that belongs to no project is not offered, since Autopilot can't work on it.
+- **No board**: "Autopilot works through the cards you approve on a board." and **Create a board…** (`CreateBoard.tsx`),
+  which opens New artifact with Board chosen ([screen-artifacts](screen-artifacts.md#new-board-from-anywhere)).
+
+It reads the Autopilot store, which `autopilot.changed` keeps current, so the lines change without a reload. Until main has
+answered once (`loaded` in the store) it does not say "off"; an answer that fails says "Couldn’t read whether Autopilot is on".
+
 ## Past runs
 
 At the top: a range control (7 days, 30 days, Year) and Started by (Autopilot | Anyone). The screen loads
@@ -55,11 +75,10 @@ the controls, as on [Usage](screen-usage.md).
   thin, with no count; edges runs took that the settings no longer draw (Review's, with the reviewer turned off since)
   are drawn anyway, so no count is lost. The screen-reader edge list adds the count, or "not taken".
 - **Empty states**: no project open → "Open a project to see its line" (with Open a project…) instead of the line;
-  no runs in the range → "No Autopilot runs in the last 7 days" (30 days, the last year; "No runs" with Anyone) with
-  **Switch Autopilot on for a board…** (opens Artifacts), the line still drawn. With no board in the scope
-  (`artifacts.list`, read again on `artifacts.changed`) that button gives way to "Autopilot works through the cards you
-  approve on a board." and **Create a board…** (`CreateBoard.tsx`), which opens New artifact with Board chosen
-  ([screen-artifacts](screen-artifacts.md#new-board-from-anywhere)).
+  no runs in the range → "No Autopilot runs in the last 7 days" (30 days, the last year; "No runs" with Anyone), the line
+  still drawn. With Autopilot on for a board in the scope the reason that nothing has started follows it in full ("Plan usage
+  84%, ceiling 80%. …"; per board with several; "Nothing starts while Autopilot is paused."). There is no switch-on
+  button here: [the lines under the heading](#is-it-on-and-why-it-waits) lead to a board when Autopilot is off.
 
 ## Live agents
 
@@ -239,7 +258,7 @@ The `/autopilot` pageview, `autopilot_run_opened { outcome, rounds }` from the r
 Runs (`trackAutopilotRunOpened`; rounds as a count bucket, never its title, card or id), and `autopilot_line_setting_changed { node, setting }` from the renderer once per saved
 change in a Settings or This project part (`trackLineSetting`): the part (approved, dispatch, setup, build, checks, review, send_back, needs_you, landing) and the
 setting's name (`LINE_SETTING_KEYS` in `autopilot-line.ts`), never its value, the project, the board or a technique
-([telemetry](telemetry.md)). The account pool is counted by `pool_saved` in main. Choosing a change on the Changes tab
+([telemetry](telemetry.md)). Resume under the heading sends it too, as `dispatch` and `pause`. The account pool is counted by `pool_saved` in main. Choosing a change on the Changes tab
 sends `autopilot_line_compared` once per change: the stage it shapes and whether both sides had at least 5 runs, never
 the setting, its values, the project or when it changed.
 
@@ -250,7 +269,9 @@ past runs' counts on the edges and the unrecorded lane, the bypass around an off
 `Autopilot.test.tsx` (buttons in flow order, Review off and Overview saying so, turning the reviewer on in the store
 redraws it, Open in Settings on Checks → `verify`, Runs without past runs; with a mocked `autopilot.runs`: Build reads
 "3 runs · median 40m", Dispatch its 90th percentile too, Checks → Build "Sent back · 2", the outcomes, the overview's numbers and loops, 30 days asks
-for `30d` and Back restores 7 days, Anyone, the empty state with the line drawn, no project; live markers on Build
+for `30d` and Back restores 7 days, Anyone, the empty state with the line drawn, no project; whether Autopilot is on: off with the
+project's boards to open, on, paused with Resume, holding with its reason, a change on `autopilot.changed`, another project's
+board left out, a status that can't be read; live markers on Build
 named by title and status, moving to Checks, a click opening Focus). `RunsTab.test.tsx` (order and fields, the search,
 Review's count opening Runs through Review and its chip, a loop's count, a run the checks sent back twice tracing
 Checks → Build ×2 with its steps in order, the reasons under a Dispatch step, Esc, arrow keys and Enter, Back and Forward, Open agent on an archived run,
