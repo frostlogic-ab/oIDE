@@ -1,4 +1,4 @@
-import type { CliInfo } from '@oide/protocol';
+import { DEFAULT_ACCOUNT, type CliInfo } from '@oide/protocol';
 import type { MainContext } from '../context.js';
 import { IpcError, type IpcRouter } from '../ipc/router.js';
 import type { Services } from '../services/index.js';
@@ -50,9 +50,13 @@ export function registerProjectHandlers(router: IpcRouter, s: Services, ctx: Mai
 export function registerCliHandlers(router: IpcRouter, s: Services, ctx: MainContext): void {
   router.register('cli.detect', () => s.cli.detect());
   // Sign-in only through Anthropic's own flow: a terminal running the user's `claude`.
-  router.register('cli.openSignIn', async (size) =>
-    s.platform.terminals.create({ cwd: ctx.userDataDir, command: signInCommand(await s.cli.ensure(), ctx.platform), cols: size?.cols, rows: size?.rows }),
-  );
+  // Opening it clears an old "not signed in" of the CLI's own sign-in, which is also the default account's.
+  const claudeSignIn = async (size: { cols?: number | undefined; rows?: number | undefined } | undefined) => {
+    s.cli.signInStarted();
+    s.accounts.signInStarted(DEFAULT_ACCOUNT);
+    return s.platform.terminals.create({ cwd: ctx.userDataDir, command: signInCommand(await s.cli.ensure(), ctx.platform), cols: size?.cols, rows: size?.rows });
+  };
+  router.register('cli.openSignIn', claudeSignIn);
   // Any agent CLI (ADR 0030). `refresh` re-runs detection (Settings › Check again).
   // Without `refresh`: the current state, which includes the sign-in learned from agents since detection.
   router.register('providers.detect', async ({ provider, refresh }) => {
@@ -67,12 +71,11 @@ export function registerCliHandlers(router: IpcRouter, s: Services, ctx: MainCon
   // its first run), `codex login` (ChatGPT sign-in in the browser) or `claude`. oIDE never signs in for a CLI and
   // never reads its credentials.
   router.register('providers.openSignIn', async ({ provider, cols, rows }) => {
+    if (provider === 'claude') return claudeSignIn({ cols, rows });
     const command =
       provider === 'antigravity'
         ? signInCommand(await s.agy.ensure(), ctx.platform, 'agy')
-        : provider === 'codex'
-          ? `${signInCommand(await s.codex.ensure(), ctx.platform, 'codex')} login`
-          : signInCommand(await s.cli.ensure(), ctx.platform);
+        : `${signInCommand(await s.codex.ensure(), ctx.platform, 'codex')} login`;
     return s.platform.terminals.create({ cwd: ctx.userDataDir, command, cols, rows });
   });
 }
@@ -103,6 +106,7 @@ export function registerAccountHandlers(router: IpcRouter, s: Services, ctx: Mai
     const env = s.accounts.signInEnv(id);
     // A sign-in clears an old "not signed in" (Autopilot holds on it, ADR 0039).
     s.accounts.signInStarted(id);
+    if (id === DEFAULT_ACCOUNT) s.cli.signInStarted();
     return s.platform.terminals.create({ cwd: ctx.userDataDir, command: signInCommand(await s.cli.ensure(), ctx.platform), cols, rows, env });
   });
   router.register('accounts.usage', () => s.accounts.snapshot());

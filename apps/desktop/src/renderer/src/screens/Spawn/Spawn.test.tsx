@@ -1,18 +1,21 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
-import { AgentSummary, InstalledExtension, type AgentSpec, type OideBridge } from '@oide/protocol';
+import { AgentSummary, InstalledExtension, type AgentSpec, type CliInfo, type OideBridge } from '@oide/protocol';
 import { installFallbackBridge } from '../../lib/bridge';
 import { keymap } from '../../lib/keymap';
 import { projects, settings } from '../../lib/mock/fixtures';
 import { useAccounts } from '../../stores/accounts';
 import { useAgents } from '../../stores/agents';
+import { useCli } from '../../stores/cli';
+import { useCodex } from '../../stores/codex';
 import { useProjects } from '../../stores/projects';
 import { useRouter } from '../../stores/router';
 import { useScope } from '../../stores/scope';
 import { useSettings } from '../../stores/settings';
 import { useWall } from '../Wall/wallState';
 import { useSpawnDock } from '../../stores/spawnDock';
+import { SIGN_IN_GROUP, useTerminals } from '../../stores/terminals';
 import { useUi } from '../../stores/ui';
 import { SpawnDockTab } from '../../components/frame/SpawnDockTab';
 import SpawnScreen, { dockLabel } from './index';
@@ -57,6 +60,10 @@ beforeEach(() => {
   useScope.setState({ scope: 'all' });
   useWall.setState({ filter: 'all', focusedId: null, highlighted: {}, compactFor: null });
   useSpawnDock.setState({ docked: null });
+  useCli.setState({ info: null, detected: false, checking: false });
+  useCodex.setState({ info: null, detected: false, checking: false });
+  useAccounts.setState({ usage: [] });
+  useTerminals.setState({ sessions: {}, groups: {} });
   useRouter.setState({
     route: { screen: 'spawn', params: { projectId: 'oide', context: [{ kind: 'artifact', id: 'art-main-v2', title: 'Main window v2' }] } },
     back: [{ screen: 'wall', params: {} }],
@@ -599,5 +606,132 @@ describe('Spawn › Minimize', () => {
     expect(dockLabel('  ')).toBe('New agent');
     expect(dockLabel('First line\r\nsecond')).toBe('First line');
     expect(dockLabel('x'.repeat(100))).toHaveLength(80);
+  });
+});
+
+describe('Spawn while the chosen CLI cannot run', () => {
+  const ready: CliInfo = { found: true, path: '/claude', version: '2.1.354', inTestedRange: true, signedIn: 'yes', features: {} };
+  const missing: CliInfo = { found: false, inTestedRange: false, signedIn: 'unknown', features: {} };
+  const signedOut: CliInfo = { ...ready, signedIn: 'no' };
+  const setCli = (info: CliInfo) => act(() => useCli.setState({ info, detected: true }));
+  const notice = (name: string) => screen.queryByRole('group', { name });
+  const goal = () => screen.getByLabelText('Goal') as HTMLTextAreaElement;
+  const type = (value: string) => fireEvent.change(goal(), { target: { value } });
+  const NOT_INSTALLED = 'Claude Code is not installed';
+  const SIGNED_OUT = 'You are signed out of Claude Code';
+
+  it('says that it is not installed, takes the button and Ctrl+Enter to the notice, and goes away once it is found', async () => {
+    setCli(missing);
+    render(<SpawnScreen />);
+    // The dialog puts the focus in the goal as it opens.
+    await waitFor(() => expect(document.activeElement).toBe(goal()));
+    expect(within(notice(NOT_INSTALLED)!).getByRole('button', { name: 'Copy the Claude Code install command' })).toBeTruthy();
+    type('Add a usage panel');
+    fireEvent.click(screen.getByRole('button', { name: 'More attempts' }));
+
+    const spawn = screen.getByRole('button', { name: /Spawn 2 agents/ }) as HTMLButtonElement;
+    expect(spawn.disabled).toBe(false);
+    await act(async () => void fireEvent.click(spawn));
+    expect(document.activeElement).toBe(notice(NOT_INSTALLED));
+    goal().focus();
+    await act(async () => void fireEvent.keyDown(goal(), { key: 'Enter', ctrlKey: true }));
+    expect(document.activeElement).toBe(notice(NOT_INSTALLED));
+    expect(spawnCall()).toBeUndefined();
+
+    setCli({ ...ready, signedIn: 'unknown' });
+    expect(notice(NOT_INSTALLED)).toBeNull();
+    // Focus was on the notice: it goes on in the goal, not nowhere.
+    expect(document.activeElement).toBe(goal());
+    expect(goal().value).toBe('Add a usage panel');
+    await act(async () => void fireEvent.click(screen.getByRole('button', { name: /Spawn 2 agents/ })));
+    expect(spawnCall()).toMatchObject({ goal: 'Add a usage panel', attempts: 2 });
+  });
+
+  it('looks for a missing CLI again on Check again and when the window gets the focus back', async () => {
+    setCli(missing);
+    render(<SpawnScreen />);
+    const detections = () => invoke.mock.calls.filter(([c]) => c === 'cli.detect').length;
+    invoke.mockImplementationOnce(async () => missing);
+    await act(async () => void fireEvent.click(screen.getByRole('button', { name: 'Check again' })));
+    expect(detections()).toBe(1);
+    expect(notice(NOT_INSTALLED)).toBeTruthy();
+    invoke.mockImplementationOnce(async () => ready);
+    await act(async () => void window.dispatchEvent(new Event('focus')));
+    expect(detections()).toBe(2);
+    expect(notice(NOT_INSTALLED)).toBeNull();
+  });
+
+  it('Set path opens Settings and keeps the draft in the status bar', () => {
+    setCli(missing);
+    render(<SpawnScreen />);
+    type('Keep me');
+    fireEvent.click(screen.getByRole('button', { name: 'Set path' }));
+    expect(useRouter.getState().route).toMatchObject({ screen: 'settings', params: { section: 'cli' } });
+    expect(screen.queryByRole('dialog')).toBeNull();
+    setCli(ready);
+    act(() => useSpawnDock.getState().docked!.restore());
+    expect(goal().value).toBe('Keep me');
+    expect(notice(NOT_INSTALLED)).toBeNull();
+  });
+
+  it('signed out: Sign in opens the sign-in, Ctrl+Enter waits for it, and the draft is still there after', async () => {
+    setCli(signedOut);
+    render(<SpawnScreen />);
+    type('Add a usage panel');
+    fireEvent.click(within(notice(SIGNED_OUT)!).getByRole('button', { name: 'Sign in' }));
+    const { groups, sessions, close } = useTerminals.getState();
+    const session = sessions[groups[SIGN_IN_GROUP]!.active!]!;
+    expect(session).toMatchObject({ kind: 'signin', title: 'Claude Code' });
+    // Main forgets the old "signed out" as the sign-in opens.
+    setCli({ ...ready, signedIn: 'unknown' });
+    expect(notice(SIGNED_OUT)).toBeNull();
+    await act(async () => void fireEvent.keyDown(document.body, { key: 'Enter', ctrlKey: true }));
+    expect(spawnCall()).toBeUndefined();
+    act(() => close(session.key));
+    await act(async () => void fireEvent.keyDown(goal(), { key: 'Enter', ctrlKey: true }));
+    expect(spawnCall()).toMatchObject({ goal: 'Add a usage panel' });
+  });
+
+  it('shows nothing before detection answered or while the sign-in is not known', () => {
+    render(<SpawnScreen />);
+    expect(notice(NOT_INSTALLED)).toBeNull();
+    setCli({ ...ready, signedIn: 'unknown' });
+    expect(screen.queryByRole('button', { name: 'Sign in' })).toBeNull();
+  });
+
+  it('shows nothing with another working CLI chosen, and starts an agent on it', async () => {
+    setCli(missing);
+    useCodex.setState({ info: { ...ready, provider: 'codex', path: '/codex' }, detected: true });
+    render(<SpawnScreen />);
+    expect(notice(NOT_INSTALLED)).toBeTruthy();
+    fireEvent.click(screen.getByRole('radio', { name: 'Codex' }));
+    expect(notice(NOT_INSTALLED)).toBeNull();
+    type('Fix the login');
+    await act(async () => void fireEvent.keyDown(goal(), { key: 'Enter', ctrlKey: true }));
+    expect(spawnCall()).toMatchObject({ provider: 'codex', goal: 'Fix the login' });
+  });
+
+  it('a Codex that gets signed out after it was chosen says so', () => {
+    setCli(ready);
+    const codex: CliInfo = { ...ready, provider: 'codex', path: '/codex' };
+    useCodex.setState({ info: codex, detected: true });
+    render(<SpawnScreen />);
+    fireEvent.click(screen.getByRole('radio', { name: 'Codex' }));
+    act(() => useCodex.setState({ info: { ...codex, signedIn: 'no' } }));
+    fireEvent.click(within(notice('You are signed out of Codex')!).getByRole('button', { name: 'Sign in' }));
+    expect(Object.values(useTerminals.getState().sessions)[0]).toMatchObject({ kind: 'signin', provider: 'codex' });
+  });
+
+  it('goes by the sign-in of the chosen account', () => {
+    setCli(signedOut);
+    const s = useSettings.getState().settings!;
+    const id = 'acc-work01';
+    useSettings.setState({ settings: { ...s, accounts: { ...s.accounts, list: [{ id, label: 'Work'}], spawnDefault: id } } });
+    render(<SpawnScreen />);
+    expect((screen.getByLabelText('Account') as HTMLSelectElement).value).toBe(id);
+    expect(notice(SIGNED_OUT)).toBeNull();
+    act(() => useAccounts.setState({ usage: [{ accountId: id, label: 'Work', signedIn: 'no', windows: [], tokensToday: 0 } as never] }));
+    fireEvent.click(within(notice(SIGNED_OUT)!).getByRole('button', { name: 'Sign in' }));
+    expect(Object.values(useTerminals.getState().sessions)[0]).toMatchObject({ kind: 'signin', account: id, title: 'Work' });
   });
 });
