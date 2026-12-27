@@ -1,4 +1,5 @@
 import type { MainContext } from '../context.js';
+import { opensOwnDialog } from '../ipc/own-dialog.js';
 import type { IpcRouter } from '../ipc/router.js';
 import type { Services } from '../services/index.js';
 import { registerAgentHandlers } from './agents.js';
@@ -25,6 +26,7 @@ import { registerUpdateHandlers } from './updates.js';
 
 /** Every handler that does not need Electron directly (Electron pieces come via `services.platform`). */
 export function registerDomainHandlers(router: IpcRouter, services: Services, ctx: MainContext): void {
+  ctx.opensOwnDialog = (command, input) => opensOwnDialog(services, command, input);
   registerAppHandlers(router, services, ctx);
   registerDialogHandlers(router, services, ctx);
   registerTerminalHandlers(router, services, ctx);

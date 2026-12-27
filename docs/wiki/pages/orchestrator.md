@@ -831,6 +831,43 @@ Freefall pattern; ADR 0059 decision 8). Contract: `packages/protocol/src/orchest
   left), Cancel (Esc) and Now. The line wraps and is never cut: 120 characters take two lines, a longer one or a narrow
   window more. It shows the newest countdown; main decides when one ends.
 
+### One question, not two
+
+Some commands ask the person in main's own native dialog (`confirmNative`): accepting checks, the first "Merge into
+main" in a project, a CLI path, deleting an agent for good. A countdown before it asked the same thing twice, and a
+person who let it run out thought the step was done while the dialog waited
+([ADR 0059, amendment 2026-12-27](../../adr/0059-an-orchestrator-agent-the-person-talks-to.md)).
+
+- **`OWN_DIALOGS`** (`main/ipc/own-dialog.ts`) lists those commands, each with a test for one call. `opensOwnDialog` is
+  true only when the handler, run now, opens its dialog before it changes anything **and** the dialog tells the whole
+  change. The test shares its conditions with the handler (`acceptAsks`, `saveAsks`, `settingsUpdateAsks`, …) and changes
+  nothing. The countdown is then skipped. False, an error or a command not listed keeps it.
+- **It still holds when the command's turn comes**: the call carries the debt (`confirmOwed` in `main/security/confirm.ts`)
+  until its dialog opens. Another call's yes may answer the question first: a second schedule waits in the service's queue
+  behind the first one's dialog, which confirms schedules for this machine. A handler that finds nothing left to ask then
+  asks anyway (schedules, Autopilot, an extension's first run, `checks.save`) or refuses and saves nothing
+  (`settings.update`, `settings.saveCustomModel`, `custom.save`). So no call has neither.
+- **`settings.update`**: `execSettingsPlan` (`main/handlers/settings.ts`) lists the dialogs a patch opens and the settings
+  each one tells (`covers`). Every value the patch changes must be in one of them. "Merge into main" with Max running in
+  the same patch, a repeat of "Merge into main" (confirmed once per project) and turning something off keep the
+  countdown. The separate question about the project's checks follows the save in either case.
+- **Keep the countdown and may still open a dialog**: `custom.importSelected` (its dialog names the local commands, not
+  the remote servers beside them) and an extension's commands and actions (only its code knows whether it asks).
+- **No window**: a dialog nobody sees is no question, so the countdown decides as before (`denied-no-ui`, unless a voice
+  session says it). **Bypass all permissions** changes nothing here: the dialog asks.
+- **While any dialog of its command waits**, also one after a countdown, `OrchestratorStatus.dialog` is true
+  (`watchConfirms` in `main/security/confirm.ts` sees it open, `OrchestratorService.dialogOpened`). The panel says "Waiting
+  for your answer in the dialog" and the top bar button shows its amber badge, also after Stop: the dialog stays open. An
+  extension's own question (`ctx.ui.confirm`) is asked from its host process and is not seen here.
+- **Spoken**: the line the countdown would have had, then "Answer in the dialog." (not with Bypass on). A spoken "cancel"
+  does not answer a dialog.
+- **A no is refused**: `{ code: 'forbidden' }` with the command's own message and `DIALOG_DECLINED` (do not try again, ask
+  what they want), also for the commands that answer the window with a success (`agents.deletePermanently`,
+  `shell.openLink`). A no to the later checks question is no refusal: the mode was saved, and `say` tells it.
+- **A new dialog**: add the command to `CONFIRM_COMMANDS` as always, and to `OWN_DIALOGS` only when its dialog tells the
+  whole change. The confirmation-coverage test fails when a listed command has no native dialog, and
+  `orchestrator-commands.test.ts` runs every entry of `CONFIRM_COMMANDS`.
+
 Tests: `apps/desktop/src/main/services/orchestrator-approvals.test.ts` (an allow goes ahead only after the countdown;
 Cancel or a spoken "stop" denies; Now at once; no window denies; deny goes straight through; gone; questions),
 `packages/mcp-server/src/prompt-tools.test.ts`, `packages/protocol/src/orchestrator-approvals.test.ts` and
@@ -890,7 +927,7 @@ what the person asks at once. The switch is in Settings › Orchestrator › App
   (`SettingsProvider.orchestratorBypass`, read at every prompt), after the deny rules. Its CLI is never launched or switched
   to Bypass (`Supervisor.setMode` refuses it); `modeFor` gives `default`, so Auto mode blocks nothing before oIDE sees it.
 - **Still the person's**: AskUserQuestion, edits of protected paths (`requestTargetsProtectedPath`), sign-in, native pickers
-  and main's native confirmations. Deny rules still deny; Stop, Esc twice and taking the window from a drive still work. Other agents'
+  and main's native confirmations ([they ask on their own](#one-question-not-two)). Deny rules still deny; Stop, Esc twice and taking the window from a drive still work. Other agents'
   prompts and modes are untouched.
 - **It cannot change it itself**: `settings.update` with `orchestrator.bypassApprovals` in its patch is refused as a whole
   (`ORCHESTRATOR_LEFT_OUT_WHEN`), whatever the value and the current setting.
@@ -1023,8 +1060,8 @@ command without one).
   telemetry observers, and every event the command raises reaches the open window as usual. Bad input is answered by
   the router with the window's exact message before any countdown. A command in `CONFIRM_COMMANDS` (for its parsed
   input) runs only after the countdown; cancelled answers `{ code: 'cancelled' }`, no window or voice session
-  `{ code: 'denied-no-ui' }`, and nothing ran. Main's own native confirmations (custom models, auto-merge, a CLI path,
-  extensions turned on) still show after the countdown: the person clicks those as always. The tool answers the
+  `{ code: 'denied-no-ui' }`, and nothing ran. When main's own native dialog is certain to ask about the whole change (custom models, auto-merge, a CLI path,
+  extensions turned on), it is the only question and no countdown runs ([One question, not two](#one-question-not-two)). The tool answers the
   command's output as JSON (a long one is cut: [Long answers](#long-answers-result_read)) or `{ ok: false, error: { code, message } }` as an
   error. Pre-allowed in every CLI (`OIDE_SELF_ASKING_TOOLS`): it asks the person itself through the countdown.
 - **Short answers** (`ORCHESTRATOR_SHORT_ANSWERS`, `packages/protocol/src/orchestrator-short-answers.ts`): the commands
@@ -1076,15 +1113,15 @@ command without one).
   save dialog for the person to choose where the file goes.
 - **How work lands**: the orchestrator changes it itself with `settings.update` on `agents.landing.mode.<projectId>`:
   `manual`, `pull_request` (a trusted project) or `merge_main` (a trusted project with declared checks; nothing lands
-  until the person has accepted them). The countdown runs as for any setting, and the first `merge_main` in a project
-  still asks in main's native dialog, Bypass or not. When the checks are not accepted on this computer, the next question
+  until the person has accepted them). The countdown runs as for any setting, but the first `merge_main` in a project
+  asks only in main's native dialog, Bypass or not ([One question, not two](#one-question-not-two)). When the checks are not accepted on this computer, the next question
   follows at once, once the mode is saved: "Run these checks on agents' work?" with every command
   (`askChecksForMergeMain` in `main/handlers/settings.ts`; the dialog and the accept are `askToAcceptChecks` in
   `main/handlers/checks.ts`, shared with `checks.accept`). It is a separate yes. Declined, or the list changed while it was
   open: nothing is accepted, the mode stays, and the answer of `settings.update` has `say` beside the settings ("Nothing
   lands yet in …"), which the orchestrator tells the person. `say` is one of the fields a cut answer always keeps
   ([Large answers](mcp-server.md#large-answers-to-the-orchestrator)). Settings asks the same two questions. The switches from before (`openPr: 'verified'`,
-  `localMerge.<projectId>.on: true`) stay refused; the refusal (`confirmLanding` in `main/handlers/settings.ts`) names
+  `localMerge.<projectId>.on: true`) stay refused; the refusal (`planLanding` in `main/handlers/settings.ts`) names
   the key and the value to send instead, so it does not send the person to Settings. Its feature file,
   `landing-and-merge.md`, says the same, and a test keeps its key and values equal to `LandingMode`.
 - **The transcript**: each invoke is an action line in its panel (`transcript.ts`): `artifacts.boardApply` reads like
@@ -1662,7 +1699,7 @@ Tests: `apps/desktop/e2e/web-orchestrator.spec.ts` and `web-voice.spec.ts`, in a
 
 | Command / event | Input → output |
 | --- | --- |
-| `orchestrator.start` / `orchestrator.stop` / `orchestrator.status` | none → `OrchestratorStatus` (`state` off, starting, idle, working, paused, needs-you, error; `agentId`; `voiceMode`; `presentation`; `realtimeKeys` per provider as booleans, never the key; `waiting?`: the person's requests held for the running turn; in the state `error` also `error?`, `stopKind?` [plan-limit, cli-missing, signed-out, error] and `limitResetAt?`) |
+| `orchestrator.start` / `orchestrator.stop` / `orchestrator.status` | none → `OrchestratorStatus` (`state` off, starting, idle, working, paused, needs-you, error; `agentId`; `voiceMode`; `presentation`; `realtimeKeys` per provider as booleans, never the key; `waiting?`: the person's requests held for the running turn; in the state `error` also `error?`, `stopKind?` [plan-limit, cli-missing, signed-out, error] and `limitResetAt?`; `dialog?`: a native dialog of its command waits for the person) |
 | `orchestrator.thread` | `{ before?, limit }` (strict, 1 to 1,000 events) → `{ events, next? }`: every orchestrator agent's events, newest first; `next` is the opaque cursor of the older page, absent at the start ([one continuous thread](#one-continuous-thread)) |
 | `orchestrator.send` | `{ text, source: 'voice' \| 'text' }` (strict, 1 to 20,000 characters: `ORCHESTRATOR_SEND_MAX`) → ok. A dictation comes from main's voice service and can be longer; it is never cut ([above](#the-service-appsdesktopsrcmainservicesorchestratorts)) |
 | `orchestrator.interrupt` | `{ by: 'esc' \| 'button' }` (strict) → ok: stop speaking and end the running turn ([voice out](voice-out.md)); never starts it |

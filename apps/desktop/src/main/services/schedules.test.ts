@@ -460,7 +460,16 @@ describe('ScheduleService', () => {
     );
     expect(no.repo.count()).toBe(0);
     const o = await started(setup({ confirmed: false }));
-    await o.svc.save({ spec: specOf(), rule: { kind: 'daily', time: '02:00' } });
+    const first = { spec: specOf(), rule: { kind: 'daily' as const, time: '02:00' } };
+    // `saveAsks` and `setEnabledAsks` say beforehand whether the question comes (the orchestrator then shows no countdown).
+    const off = await o.svc.save({ ...first, enabled: false });
+    expect([o.svc.saveAsks(first), o.svc.saveAsks({ ...first, enabled: false }), o.svc.setEnabledAsks(off.id, true), o.svc.setEnabledAsks(off.id, false), o.svc.setEnabledAsks('nobody', true)]).toEqual([true, false, true, false, false]);
+    o.setTrusted(false);
+    expect([o.svc.saveAsks(first), o.svc.setEnabledAsks(off.id, true)]).toEqual([false, false]);
+    o.setTrusted(true);
+    expect(o.confirms).toHaveLength(0);
+    await o.svc.save(first);
+    expect([o.svc.saveAsks(first), o.svc.setEnabledAsks(off.id, true)]).toEqual([false, false]);
     await o.svc.save({ spec: specOf(), rule: { kind: 'weekdays', days: [1], time: '02:00' } });
     expect(o.confirms).toHaveLength(1);
     expect(o.confirms[0]).toMatchObject({

@@ -62,6 +62,9 @@ const EMPTY: never[] = [];
 /** The mark under the person's line that waits for the running turn (main holds it, `OrchestratorStatus.waiting`). */
 export const WAITING_MARK = 'waiting: read when the current step ends';
 
+/** While a native dialog of a command it ran waits: the dialog may be behind another window. */
+export const DIALOG_WAITS = 'Waiting for your answer in the dialog';
+
 /** Open what an action line names. An agent of an artifact opens in its artifact's Agent panel, as `ui_open` does. */
 function openLine(open: UiOpenRequest, failed: boolean): void {
   trackOrchestratorPanel(failed ? 'fix-link' : 'link');
@@ -87,7 +90,8 @@ export function OrchestratorPanel({ variant }: { variant: 'popover' | 'sidebar' 
   const busy = orchestratorBusy(status);
   const waiting = status?.waiting ?? EMPTY;
   const state = status?.state ?? 'off';
-  const stateLabel = state === 'error' && status?.stopKind === 'plan-limit' ? 'Plan limit reached' : STATE_LABEL[state];
+  const dialog = status?.dialog === true;
+  const stateLabel = dialog ? STATE_LABEL['needs-you'] : state === 'error' && status?.stopKind === 'plan-limit' ? 'Plan limit reached' : STATE_LABEL[state];
   const presentation: OrchestratorPresentation = next ?? status?.presentation ?? 'drive';
 
   const draft = useOrchestrator((s) => s.draft);
@@ -253,7 +257,12 @@ export function OrchestratorPanel({ variant }: { variant: 'popover' | 'sidebar' 
             <span className="text-[11px] text-ink-3">{WAITING_MARK}</span>
           </li>
         ))}
-        {busy && (
+        {/* Also after Stop: the dialog stays open until the person answers it. */}
+        {dialog ? (
+          <li className="flex items-center gap-2 text-[12px] text-warn">
+            <Spinner size={12} label="" aria-hidden /> {DIALOG_WAITS}
+          </li>
+        ) : busy && (
           <li className="flex items-center gap-2 text-[12px] text-ink-3">
             <Spinner size={12} label="" aria-hidden /> {state === 'starting' ? 'Starting…' : state === 'needs-you' ? 'Waiting for your answer…' : 'Working…'}
           </li>

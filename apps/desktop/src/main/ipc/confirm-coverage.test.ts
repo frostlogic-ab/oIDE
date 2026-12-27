@@ -3,6 +3,7 @@ import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { Commands, CONFIRM_COMMANDS } from '@oide/protocol';
+import { OWN_DIALOGS } from './own-dialog.js';
 
 /**
  * Confirmation coverage (ADR 0059, orchestrator.md › Every command): a command whose handler opens a confirmation
@@ -15,6 +16,9 @@ import { Commands, CONFIRM_COMMANDS } from '@oide/protocol';
  * - Elsewhere in main a native confirmation sits behind a service method, out of a handler's sight: each file's
  *   `confirmNative(` calls are counted against `SERVICE_CONFIRMS`, which names the commands that reach them. A new
  *   one fails here until it is added there, and its commands to `CONFIRM_COMMANDS`.
+ * - A command that may skip the countdown because its own dialog asks (`OWN_DIALOGS`, main/ipc/own-dialog.ts) must be one
+ *   of these: each command has a countdown or a proven native dialog. Which call skips it, and that none asks nothing, is
+ *   tested in services/orchestrator-commands.test.ts.
  */
 
 const MAIN = fileURLToPath(new URL('..', import.meta.url));
@@ -118,6 +122,19 @@ describe('confirmation coverage: CONFIRM_COMMANDS', () => {
         expect(Object.hasOwn(CONFIRM_COMMANDS, c), `${c} reaches a native confirmation: add it to CONFIRM_COMMANDS`).toBe(true);
       }
     }
+  });
+
+  it('lets only a command with a proven native dialog skip its countdown', () => {
+    const proven = new Set([...confirmingHandlers(), ...Object.values(SERVICE_CONFIRMS).flatMap((c) => c.commands)]);
+    const skips = Object.keys(OWN_DIALOGS);
+    expect(skips).toEqual(expect.arrayContaining(['checks.accept', 'settings.update']));
+    for (const c of skips) {
+      expect(Object.hasOwn(CONFIRM_COMMANDS, c), `${c} is not in CONFIRM_COMMANDS: it has no countdown to skip`).toBe(true);
+      expect(proven.has(c), `${c} is in OWN_DIALOGS, but nothing it runs opens a native confirmation`).toBe(true);
+    }
+    // Their dialog does not tell the whole change, or only an extension's code knows whether it asks.
+    const kept = [...proven].filter((c) => !Object.hasOwn(OWN_DIALOGS, c));
+    expect(kept.sort()).toEqual(['custom.importSelected', 'extensions.runCommand', 'extensions.runDeployTarget', 'extensions.runProjectCommand', 'extensions.runStatusAction']);
   });
 
   it('covers what the card names: delete, archive, remove a worktree, merge, land, approve, discard, Bypass, permission rules, sign out, settings', () => {

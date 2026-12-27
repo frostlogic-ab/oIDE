@@ -35,7 +35,7 @@ import { NO_PROJECT_STATE, ProjectStateName, type AgentSpec, type AgentSummary, 
 import { readOideFile, type SecretStore, type Store } from '@oide/store';
 import type { MainContext } from '../context.js';
 import { IpcError } from '../ipc/router.js';
-import { confirmNative, safeDialogText as q } from '../security/confirm.js';
+import { confirmNative, confirmOwed, safeDialogText as q } from '../security/confirm.js';
 import { ExtensionDialogs } from './extension-dialogs.js';
 import { ExtensionStatuses } from './extension-status.js';
 import { clonePanelMessage, extensionOrigin, extensionUrl, panelFrameSrc, type ExtensionUiSite } from './extension-ui.js';
@@ -149,6 +149,7 @@ export class ExtensionsService {
       project: projectRef,
       openProjects: () => o.projects.list().map((p) => ({ id: p.id, name: p.name, root: p.path, trusted: p.trusted })),
       confirm: (req) => this.confirmCustom(req),
+      confirmOwed,
       ...(platform.fetch ? { fetch: platform.fetch } : {}),
     });
     this.proxy = new McpProxy({
@@ -384,14 +385,23 @@ export class ExtensionsService {
     return this.registry.setEnabled(id, enabled, projectId);
   }
 
+  /** Unreviewed (folder or git), and not turned on from this folder before: turning it on asks. */
+  private firstRun(ext: InstalledExtension): boolean {
+    return (ext.source === 'folder' || ext.source === 'git') && this.o.store.ui.kv.get<string>(runConfirmedKey(ext.id)) !== ext.path;
+  }
+
+  /** `setEnabled` opens its question for this extension. */
+  setEnabledAsks(id: string, enabled: boolean): boolean {
+    const ext = this.registry.get(id);
+    return !!ext && enabled && this.firstRun(ext);
+  }
+
   /**
    * SEC-06 / SEC-07: the first time an unreviewed (folder or git) extension is turned on, main asks
    * natively and shows what will run. The answer is remembered for that extension and folder.
    */
   private async confirmFirstRun(ext: InstalledExtension): Promise<void> {
-    if (ext.source !== 'folder' && ext.source !== 'git') return;
-    const kv = this.o.store.ui.kv;
-    if (kv.get<string>(runConfirmedKey(ext.id)) === ext.path) return;
+    if (!this.firstRun(ext) && !confirmOwed()) return;
     const l = this.registry.resolved(ext.id);
     const runs: string[] = [];
     // SEC-31: every value from the extension is escaped, so it cannot add or hide lines in the dialog.
@@ -421,7 +431,7 @@ export class ExtensionsService {
       danger: true,
     });
     if (!ok) throw new IpcError(`${ext.displayName} was not turned on.`, 'forbidden');
-    kv.set(runConfirmedKey(ext.id), ext.path);
+    this.o.store.ui.kv.set(runConfirmedKey(ext.id), ext.path);
   }
 
   /** The native confirmation behind CustomTools (probe, stdio save, import, pre-allowed tools). */
@@ -706,13 +716,25 @@ export class ExtensionsService {
     return this.o.store.ui.kv.get<unknown>(`ext-setting:${extensionSettingKey(name, key)}`) ?? undefined;
   }
 
-  async setSetting(id: string, key: string, value: ExtensionSettingValue): Promise<void> {
+  /** The extension and the declared setting a value is for; throws when the value cannot be saved. */
+  private settingFor(id: string, key: string, value: ExtensionSettingValue) {
     const rec = this.registry.get(id);
     if (!rec) throw new IpcError(`Unknown extension ${id}`, 'not_found');
     const decl = rec.manifest.oide.contributes.settings[key];
     if (!decl) throw new IpcError(`${rec.displayName} has no setting ${key}`, 'not_found');
     if (value !== null && typeof value !== decl.type) throw new IpcError(`${key} must be a ${decl.type}`, 'invalid_input');
     if (typeof value === 'string' && value.length > 10_000) throw new IpcError(`${key} is too long`, 'invalid_input');
+    return { rec, decl };
+  }
+
+  /** `setSetting` opens its question for this value (it names an MCP server's program). Throws when it cannot be saved. */
+  setSettingAsks(id: string, key: string, value: ExtensionSettingValue): boolean {
+    const { rec } = this.settingFor(id, key, value);
+    return typeof value === 'string' && value.trim() !== '' && this.newProgram(rec, key, value) !== undefined;
+  }
+
+  async setSetting(id: string, key: string, value: ExtensionSettingValue): Promise<void> {
+    const { rec, decl } = this.settingFor(id, key, value);
     if (typeof value === 'string' && value.trim()) await this.confirmCommandSetting(rec, key, value);
     try {
       await this.hostServices.settingsSet(rec.name, key, value);
@@ -721,18 +743,25 @@ export class ExtensionsService {
     }
   }
 
+  /** The program a changed value makes agents start and the MCP servers that start it; undefined when it changes none. */
+  private newProgram(rec: InstalledExtension, key: string, value: string) {
+    const servers = Object.entries(this.registry.resolved(rec.id)?.mcpServers ?? {}).filter(([, s]) => s.commandSetting === key);
+    if (!servers.length) return undefined;
+    const cmd = commandSettingValue(value);
+    if (cmd === undefined) throw new IpcError(`${key} must be a program name or an absolute path`, 'invalid_input');
+    const cur = this.storedSetting(rec.name, key);
+    return typeof cur === 'string' && cur.trim() === cmd ? undefined : { servers, cmd };
+  }
+
   /**
    * SEC-07: a setting that names an MCP server's program (`"command": "${setting:<key>}"`) decides what every
    * new agent starts, like the CLI path. A changed, non-empty value needs a native confirmation showing it;
    * a relative path is refused (it would resolve in the agent's worktree).
    */
   private async confirmCommandSetting(rec: InstalledExtension, key: string, value: string): Promise<void> {
-    const servers = Object.entries(this.registry.resolved(rec.id)?.mcpServers ?? {}).filter(([, s]) => s.commandSetting === key);
-    if (!servers.length) return;
-    const cmd = commandSettingValue(value);
-    if (cmd === undefined) throw new IpcError(`${key} must be a program name or an absolute path`, 'invalid_input');
-    const cur = this.storedSetting(rec.name, key);
-    if (typeof cur === 'string' && cur.trim() === cmd) return;
+    const program = this.newProgram(rec, key, value);
+    if (!program) return;
+    const { servers, cmd } = program;
     const ok = await confirmNative(this.o.ctx, {
       title: 'Use this program for agents?',
       message: `Every new agent in a project where ${q(rec.displayName, { max: 80 })} is on will start this program as its MCP server ${servers.map(([n]) => `"${q(n, { max: 80 })}"`).join(', ')}.`,

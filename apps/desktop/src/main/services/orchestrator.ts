@@ -238,6 +238,9 @@ export class OrchestratorService {
   /** The person's words its CLI was sent but has not shown yet: a launch that failed holds them, and a new agent gets them. */
   private undelivered: Pending[] = [];
 
+  /** Native dialogs of its commands that wait for the person now. */
+  private dialogs = 0;
+
   constructor(private readonly d: OrchestratorDeps) {
     this.bypass = d.settings().orchestrator.bypassApprovals;
     this.context = new OrchestratorContext({
@@ -249,6 +252,16 @@ export class OrchestratorService {
       now: () => this.now(),
       ...(d.renewal ? { limits: d.renewal } : {}),
     });
+  }
+
+  /** A native dialog of a command it ran opened: its status says so until the returned function is called. */
+  dialogOpened(): () => void {
+    this.dialogs++;
+    this.publish();
+    return () => {
+      this.dialogs--;
+      this.publish();
+    };
   }
 
   /** Its agent, if it has one (its transcript). */
@@ -272,6 +285,7 @@ export class OrchestratorService {
       ...(stopKind ? { stopKind } : {}),
       ...(stopKind === 'plan-limit' && a?.rateLimitResetAt !== undefined ? { limitResetAt: a.rateLimitResetAt } : {}),
       ...(this.pending.length ? { waiting: this.pending.slice(-ORCHESTRATOR_WAITING_MAX).map((p) => shownText(p.text)) } : {}),
+      ...(this.dialogs ? { dialog: true as const } : {}),
     };
   }
 

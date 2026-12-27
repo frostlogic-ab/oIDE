@@ -6,8 +6,9 @@ import { launchWebApp, type LaunchedWebApp } from './web-app';
 /**
  * The orchestrator in web mode (wiki web-mode.md, orchestrator.md › Web mode), in a real browser on the built web
  * server: switched on in Settings, asked by typing in its panel (the fake CLI's `oide-invoke` scenario), switched on again
- * by a typed message, a countdown cancelled and one that runs out, a drive that moves the tab and one the person's click
- * pauses, and its conversation after the server restarts. `window.oide.invoke` only sets up the board and reads what a request changed.
+ * by a typed message, a countdown cancelled and one that runs out, a change that asks in its own dialog instead,
+ * a drive that moves the tab and one the person's click pauses, and its conversation after the server restarts.
+ * `window.oide.invoke` only sets up the board and the settings, and reads what a request changed.
  */
 
 let ctx: LaunchedWebApp;
@@ -152,6 +153,44 @@ test('a countdown that runs out approves the card', async () => {
   const approvals = (await invoke('artifacts.boardApprovals', { id: boardId })) as { cards: Record<string, { state: string }> };
   expect(approvals.cards[cards[APPROVED]!]?.state).toBe('approved');
   expect(await columnOf(KEPT)).toBe('Proposed');
+});
+
+test("a change that opens oIDE's own dialog asks there only, and Cancel in it is a refusal", async () => {
+  const { page } = ctx;
+  await orchestratorSettings({ presentation: 'background', confirmSeconds: 15 });
+  const flags = async () => ((await invoke('settings.get')) as { claude: { extraFlags: string } }).claude.extraFlags;
+  const before = await flags();
+  const call = `fake-invoke: ${JSON.stringify({ command: 'settings.update', input: { patch: { claude: { extraFlags: '--verbose' } } } })}`;
+  const dialog = page.getByRole('dialog', { name: 'Pass these flags to every agent?' });
+  const waits = panel().getByText('Waiting for your answer in the dialog');
+  const pills = page.getByRole('group', { name: /^Confirm: / });
+
+  await ask('Add the verbose flag.', call);
+  await expect(dialog).toBeVisible({ timeout: 60_000 });
+  await expect(waits).toBeVisible();
+  await expect(pills).toHaveCount(0);
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
+  await expect(dialog).toBeHidden();
+  await expect(waits).toBeHidden();
+  await expect((await transcript()).getByText(/Done\. settings\.update: .*did not say yes in oIDE's dialog/)).toBeVisible({ timeout: 30_000 });
+  expect(await flags()).toBe(before);
+
+  await ask('Add it after all.', call);
+  await expect(dialog).toBeVisible({ timeout: 60_000 });
+  await expect(pills).toHaveCount(0);
+  await dialog.getByRole('button', { name: 'Use these flags' }).click();
+  await expect((await transcript()).getByText('Done. settings.update: ok')).toBeVisible({ timeout: 30_000 });
+  await expect(pills).toHaveCount(0);
+  expect(await flags()).toBe('--verbose');
+
+  // Emptying them opens no dialog, so the countdown asks.
+  await ask('Take the flag away.', call.replace('--verbose', ''));
+  await expect(pills).toHaveCount(1, { timeout: 60_000 });
+  await expect(dialog).toBeHidden();
+  expect(await flags()).toBe('--verbose');
+  await pills.getByRole('button', { name: 'Cancel' }).click();
+  await expect(pills).toHaveCount(0);
+  await invoke('settings.update', { patch: { claude: { extraFlags: before } } });
 });
 
 test('drive mode moves the tab to the board, and the moved card pulses', async () => {
