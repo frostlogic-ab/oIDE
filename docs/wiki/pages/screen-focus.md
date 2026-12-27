@@ -206,7 +206,11 @@ the design's widths less the 56px rail, so a pinned orchestrator panel counts as
   open agent's row or the selected tab. Esc, the panel's × and a pick in it (an agent, a subagent, a command) close it and
   return the focus to its button; the next Esc leaves Focus. A click or focus in the session closes it too, and the focus
   stays there. J and K walk the open list; the Inspector closes when another agent opens.
-- **Raw terminal** and **Comment on plan** open the Inspector on their tab where it is hidden.
+- **Y and D answer nothing while a panel is open over the session** (`covers()`, read by `PermissionPrompt`): what is
+  allowed is what was shown. They work again once it is closed.
+- **Raw terminal** and **Comment on plan** open the Inspector on their tab where it is hidden. The shell does not take the
+  keyboard there (`TerminalTabs autoFocus`), so Esc closes the panel. Once in the shell, Esc and Tab are the shell's;
+  **F6** goes back to the tabs, and the panel says so.
 - Every session header has both buttons: lead, archived, subagent and background command.
 - Only CSS knows the layout. A panel can open when its button is visible (`checkVisibility`), so in a wide window nothing
   opens and Esc goes straight back.
@@ -533,7 +537,7 @@ menu, and a right-click over selected text left to the native menu; `model/focus
 `components/AskCard.test.tsx` (the whole Focus screen): each ask and none, Y with the exact request id, the group button (each agent its own id, once; the scope; no group for a tool `allowedFromTile` refuses), the error's reason and why it cannot resume, the merge, what the ready card may claim (skipped checks, an old or withdrawn prediction, no commits), focus after an answer, and both reasons the message field is disabled.
 
 `SidePanels.test.tsx` (the whole Focus screen): each panel opens from its button, takes the focus, closes with Esc, × or a
-pick, and gives the focus back to its button; Esc leaves Focus only after that; nothing opens in a wide window.
+pick, and gives the focus back to its button; Esc leaves Focus only after that; nothing opens in a wide window; Y and D under an open panel; the shell's focus and F6.
 
 Slash menu and attachments: `lib/slash.test.ts` (grouping, labels, scoring, filter order),
 `components/Attachments.test.tsx` (pending image preview from the tray and the Spawn context row),

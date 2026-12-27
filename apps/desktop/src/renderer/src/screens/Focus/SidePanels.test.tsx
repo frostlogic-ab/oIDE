@@ -17,6 +17,29 @@ import { useScope } from '../../stores/scope';
 import { useSettings } from '../../stores/settings';
 import FocusScreen from './index';
 
+// xterm does not run in jsdom: a stand-in with the textarea that takes the keyboard.
+vi.mock('@xterm/xterm', () => ({
+  Terminal: class {
+    cols = 80;
+    rows = 24;
+    input = document.createElement('textarea');
+    open(el: HTMLElement) {
+      this.input.setAttribute('aria-label', 'Terminal input');
+      el.append(this.input);
+    }
+    focus() {
+      this.input.focus();
+    }
+    loadAddon() {}
+    write() {}
+    dispose() {}
+    onData() {}
+    onResize() {}
+    attachCustomKeyEventHandler() {}
+  },
+}));
+vi.mock('@xterm/addon-fit', () => ({ FitAddon: class { fit() {} } }));
+
 const invoke = vi.fn(async (command: string): Promise<unknown> => (command === 'agents.goal' ? { projectId: 'oide', goal: '' } : command === 'settings.update' ? useSettings.getState().settings : []));
 installFallbackBridge({ invoke: invoke as unknown as OideBridge['invoke'], on: () => () => {}, platform: 'win32' });
 
@@ -89,6 +112,38 @@ describe('Focus: the Inspector over the session', () => {
     expect(screen.getByRole('tab', { name: 'Terminal' }).getAttribute('aria-selected')).toBe('true');
   });
 
+  it('leaves the keyboard on the tab when the shell comes up, so Esc closes the panel', async () => {
+    render(<FocusScreen />);
+    fireEvent.click(screen.getByRole('button', { name: 'Raw terminal' }));
+    await screen.findByLabelText('Terminal input');
+    // The terminal takes the focus in a timer.
+    await new Promise((done) => setTimeout(done, 20));
+    expect(document.activeElement).toBe(screen.getByRole('tab', { name: 'Terminal' }));
+    escape();
+    expect(expanded(inspectorButton())).toBe('false');
+    expect(document.activeElement).toBe(inspectorButton());
+  });
+
+  it('gives the shell its Esc, and F6 leads out of it', async () => {
+    render(<FocusScreen />);
+    fireEvent.click(screen.getByRole('button', { name: 'Raw terminal' }));
+    (await screen.findByLabelText('Terminal input')).focus();
+    escape();
+    expect(expanded(inspectorButton())).toBe('true');
+    fireEvent.keyDown(document.activeElement!, { key: 'F6' });
+    expect(document.activeElement).toBe(screen.getByRole('tab', { name: 'Terminal' }));
+    escape();
+    expect(expanded(inspectorButton())).toBe('false');
+  });
+
+  it('beside the session the shell takes the keyboard, as before', async () => {
+    wide();
+    render(<FocusScreen />);
+    fireEvent.click(screen.getByRole('button', { name: 'Raw terminal' }));
+    const input = await screen.findByLabelText('Terminal input');
+    await waitFor(() => expect(document.activeElement).toBe(input));
+  });
+
   it('is closed for another agent', () => {
     render(<FocusScreen />);
     fireEvent.click(inspectorButton());
@@ -112,6 +167,49 @@ describe('Focus: the Inspector over the session', () => {
     wide();
     escape();
     expect(route().screen).toBe('wall');
+  });
+});
+
+describe('Focus: Y and D while a panel lies over the session', () => {
+  const asking = (a: AgentSummary): AgentSummary => ({
+    ...a,
+    status: 'needs-permission',
+    pendingPermission: { requestId: `r-${a.id}`, agentId: a.id, toolName: 'Bash', input: { command: 'rm -rf build' }, summary: 'Run rm -rf build', createdAt: 1 },
+  });
+  const answers = () => invoke.mock.calls.filter(([command]) => command === 'agents.answerPermission');
+  const press = (key: string) => fireEvent.keyDown(document.activeElement!, { key });
+  /** Both ask, so J stays on an agent that asks whatever the order. */
+  const bothAsk = () => useAgents.setState({ byId: { [first.id]: asking(first), [second.id]: asking(second) } });
+
+  it('answer nothing after J in the open list, and answer again once the list is closed', async () => {
+    invoke.mockClear();
+    bothAsk();
+    render(<FocusScreen />);
+    fireEvent.click(listButton());
+    press('j');
+    expect(route().params).toEqual({ agentId: second.id });
+    expect(expanded(listButton())).toBe('true');
+    press('y');
+    press('d');
+    expect(answers()).toEqual([]);
+
+    escape();
+    press('y');
+    await waitFor(() => expect(answers()).toHaveLength(1));
+    expect(answers()[0]![1 as never]).toMatchObject({ agentId: second.id, answer: { requestId: `r-${second.id}`, behavior: 'allow' } });
+  });
+
+  it('answer nothing with the Inspector open, and do answer when it is beside the session', async () => {
+    invoke.mockClear();
+    bothAsk();
+    render(<FocusScreen />);
+    fireEvent.click(inspectorButton());
+    press('y');
+    press('d');
+    expect(answers()).toEqual([]);
+    wide();
+    press('d');
+    await waitFor(() => expect(answers()).toHaveLength(1));
   });
 });
 

@@ -25,6 +25,8 @@ export interface SidePanels {
   close(): void;
   /** The person went on in the session: closes the open panel and leaves the focus where it is. */
   leave(): void;
+  /** Whether a panel lies over the session right now, so what the agent asks may be out of sight. */
+  covers(): boolean;
 }
 
 const SidePanelsContext = createContext<SidePanels | null>(null);
@@ -50,6 +52,8 @@ export function useSidePanels(agentId: string | undefined): SidePanels {
 
   const show = useCallback((panel: SidePanel) => isShown(buttons[panel].current) && setOpen(panel), [buttons]);
   const leave = useCallback(() => setOpen(null), []);
+  // Not when the window grew meanwhile: the panel is beside the session again.
+  const covers = useCallback(() => latest.current !== null && isShown(buttons[latest.current].current), [buttons]);
   // After the next commit: picking another agent in the list draws a new header, with a new button.
   const returnTo = useRef<SidePanel | null>(null);
   const close = useCallback(() => {
@@ -69,16 +73,15 @@ export function useSidePanels(agentId: string | undefined): SidePanels {
     'focus-panel',
     {
       'view.back': () => {
-        const wasOver = open !== null && isShown(buttons[open].current);
+        const wasOver = covers();
         close();
-        // The window grew meanwhile: the panel is beside the session again, and there was nothing to close.
         return wasOver;
       },
     },
     { enabled: open !== null },
   );
 
-  return useMemo(() => ({ open, buttons, show, close, leave }), [open, buttons, show, close, leave]);
+  return useMemo(() => ({ open, buttons, show, close, leave, covers }), [open, buttons, show, close, leave, covers]);
 }
 
 /** In every session header, first in its row: opens the agent list, from where Back leaves Focus. */
