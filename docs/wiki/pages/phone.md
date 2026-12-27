@@ -79,6 +79,7 @@ const select = (item) => { …; if (isPhone()) setDetailsOpen(true); };
 - **A panel that is what people come for is no sheet.** [Source control](screen-source-control.md#on-a-phone) puts its panel above
   main in one scrolling column: a flex box around both that is `phone:flex-col phone:overflow-y-auto`, `phone:flex-none!
   phone:w-full! phone:min-w-0!` on the panel (they beat its own width), `handleClassName="phone:hidden"`.
+- Something that scrolls and holds `sr-only` text needs `relative`: that text is absolute, and otherwise makes the app itself scrollable.
 - Focus goes to the sheet, Tab stays in it, and it returns to what opened it (`lib/useSheet.ts`).
 
 ### Parts, one at a time
@@ -143,3 +144,4 @@ need their own `--output`.
 `phone-spawn.spec.ts` covers [Spawn and Save as schedule](screen-spawn.md#on-a-phone).
 `phone-artifacts.spec.ts` covers the Artifacts grid ([screen-artifacts](screen-artifacts.md#on-a-phone)).
 `phone-settings.spec.ts` covers [Settings](screen-settings.md#on-a-phone).
+`phone-autopilot.spec.ts` covers [Autopilot](screen-autopilot.md#on-a-phone).
