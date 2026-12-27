@@ -235,7 +235,7 @@ export function createMockBridge(opts: MockBridgeOptions = {}): OideBridge & { e
       .map((p) => {
         const [first, ...rest] = p.queued;
         // Every agent of the project stands in for the Verified work the hold keeps waiting.
-        if (landingHold && !landingPaused) return { ...p, queued: [...agents.values()].filter((a) => a.projectId === p.projectId).map((a) => a.id), holding: 'main_dirty' as const, holdingSince: landingHoldSince, holdingDetail: { files: ['.oide/config.json'] } };
+        if (landingHold && !landingPaused) return { ...p, queued: [...agents.values()].filter((a) => a.projectId === p.projectId).map((a) => a.id), holding: 'main_dirty' as const, holdingSince: landingHoldSince, holdingDetail: { operation: 'merge' as const, files: ['.oide/config.json'] } };
         if (landingBatch) {
           const together = [...agents.values()].filter((a) => a.projectId === p.projectId).map((a) => a.id).slice(0, 3);
           if (together.length > 1) return { ...p, current: { agentId: together[0]!, step: 'batch-checking' as const }, batch: together, queued: p.queued.filter((id) => !together.includes(id)) };

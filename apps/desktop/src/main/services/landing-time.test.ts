@@ -20,7 +20,7 @@ function setup(ids: string[], o: { push?: boolean } = {}) {
     store.agents.insert({ id, projectId: p.id, spec: { projectId: p.id, title: id, goal: 'g', strategy: { kind: 'single', lead: { model: 'opus' } } }, status: 'ready-for-review' });
     live.set(id, { id, projectId: p.id, title: id, status: 'ready-for-review', branch: `oide/${id}`, baseRef: 'main', worktreePath: `/wt/${id}`, verification } as AgentSummary);
   }
-  const g = { head: 1, hold: undefined as LocalLandingHold | undefined, mergeIn: 1, merge: 1, push: 2, reverify: true, conflicts: [] as string[], duringMerge: () => {} };
+  const g = { head: 1, hold: undefined as Exclude<LocalLandingHold, 'paused'> | undefined, mergeIn: 1, merge: 1, push: 2, reverify: true, conflicts: [] as string[], duringMerge: () => {} };
   const branchHead = new Map(ids.map((id) => [id, 1]));
   /** Main was merged in and the gate has not verified that tree yet. */
   const unchecked = new Set<string>();

@@ -390,8 +390,9 @@ the background too (`ReviewerService.recover`). Tests: `startup-cleanup.test.ts`
 - **Landing without a checkout** (`packages/git/src/land.ts`, ADR 0038 amendment 2026-12-10): `landingRemote(repo,
   base)` (`branch.<base>.remote`, else `origin`); `checkoutOf(repo, branch)` (the main checkout or worktree that has
   it checked out, from `git worktree list --porcelain -z`, or a detached one mid-rebase of it, from
-  `rebase-merge|rebase-apply/head-name`); `operationInProgress(checkout)` (MERGE_HEAD, REVERT_HEAD,
-  CHERRY_PICK_HEAD, `rebase-merge`, `rebase-apply`); `buildMergeCommit(repo, { target, pinned, message })` and
+  `rebase-merge|rebase-apply/head-name`); `operationInProgress(checkout)` (which operation is
+  unfinished, or undefined: `rebase` or `am` from `rebase-merge` / `rebase-apply`, looked at first because a stopped
+  rebase can have a CHERRY_PICK_HEAD of its own, then `merge`, `revert`, `cherry-pick` from their `*_HEAD`); `buildMergeCommit(repo, { target, pinned, message })` and
   `commitTree(repo, tree, parents, message)` (`git commit-tree`, the new commit's tree and parents read back, fail
   closed); `pushCommit(repo, remote, sha, branch)` (`git push <remote> <sha>:refs/heads/<branch>`, never forced:
   `moved` on a non-fast-forward rejection, throws with git's reason otherwise; the remote-tracking ref follows);
@@ -403,8 +404,13 @@ the background too (`ReviewerService.recover`). Tests: `startup-cleanup.test.ts`
 - **Local landing in `GitService`** ([ADR 0038](../../adr/0038-landing-policy.md#local-landing-a-merge-queue-for-verified-work);
   used by the merge queue for projects whose How work lands is "Merge into main", [verification](verification.md#local-landing-a-merge-queue-for-verified-work)):
   `landingTarget(projectId, base, push)` names what work lands on: `<remote>/<base>` with push (`no_upstream`
-  without a remote or that remote-tracking branch), else the local `<base>` (`main_dirty` only while an operation is
-  in progress where it is checked out). The project folder's own state holds nothing any more (before 2026-12-10:
+  without a remote or that remote-tracking branch), else the local `<base>`. Without push there are two
+  holds, each with a detail that names the cause: `main_dirty` only while an operation is unfinished where `<base>` is
+  checked out (`operation`, the conflicted `files` and `more`, and `folder` when that is a worktree other than the
+  project folder), "a merge is unfinished in the project folder, with conflicts in a.ts: finish or abort it"; and
+  `main_not_base` when `<base>` does not exist locally (`branch`), "the branch main does not exist on this computer".
+  The codes are older than these meanings and stay for stored states and telemetry: committing, stashing or switching
+  branch ends neither hold. The project folder's own state holds nothing any more (before 2026-12-10:
   `localMainCheck`, `fastForwardMain`, `mainHead` and `pushMain`, with carve-outs for oIDE's own files; removed).
   `landingHead` reads the target's sha for retries, `checkoutBehind(projectId, base, sha)` how far the checkout of
   `base` is behind a landing. `landCommit(agentId, { base, push, target, beforeMerge })`, under the agent's

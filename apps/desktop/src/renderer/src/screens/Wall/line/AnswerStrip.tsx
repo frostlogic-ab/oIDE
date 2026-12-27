@@ -18,7 +18,7 @@ import { MergeReadyDialog } from './MergeReadyDialog';
 import { useReadyWork } from './useReadyWork';
 
 /** A pointer click this soon (ms) after the cards moved was meant for the card that was there before: a double click, for one. */
-const SETTLE_MS = 500;
+export const SETTLE_MS = 500;
 
 /**
  * "What clears the most": what waits for an answer, one card per answer. It follows the scope and the search, as the
@@ -257,12 +257,15 @@ function onSize(el: HTMLElement, measure: () => void): () => void {
   return () => ro?.disconnect();
 }
 
+/** Whether part of the element's text is out of view, right now. */
+export const isCutOff = (el: HTMLElement): boolean => el.scrollHeight > el.clientHeight + 1;
+
 /** Whether part of the element's text is out of view. */
-function useCutOff(ref: RefObject<HTMLElement | null>, text: string | undefined): boolean {
+export function useCutOff(ref: RefObject<HTMLElement | null>, text: string | undefined): boolean {
   const [cutOff, setCutOff] = useState(false);
   useLayoutEffect(() => {
     const el = ref.current;
-    return el ? onSize(el, () => setCutOff(el.scrollHeight > el.clientHeight + 1)) : undefined;
+    return el ? onSize(el, () => setCutOff(isCutOff(el))) : undefined;
   }, [ref, text]);
   return cutOff;
 }
