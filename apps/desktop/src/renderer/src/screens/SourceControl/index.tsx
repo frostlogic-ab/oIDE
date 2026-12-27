@@ -4,7 +4,8 @@
  * lists work ready to review and heads-up warnings. Data: ./gitStore.ts. Wiki: screen-source-control.md.
  */
 import { useMemo, useState } from 'react';
-import { Button, EmptyState } from '@oide/ui';
+import { Button, EmptyState, cn } from '@oide/ui';
+import { MAIN_MIN_CLASS } from '../../lib/panels';
 import { agentsInScope, useAgents } from '../../stores/agents';
 import { useProjects } from '../../stores/projects';
 import { openNewProject } from '../../stores/newProject';
@@ -28,6 +29,8 @@ export default function SourceControlScreen() {
   const [closed, setClosed] = useState<Record<string, boolean>>({});
   const [logs, setLogs] = useState<Record<string, boolean>>({});
 
+  const [sideOpen, setSideOpen] = useState(false);
+
   const worktreeCount = projects.reduce((n, p) => n + (git[p.id]?.worktrees.length ?? 0), 0);
   const gitLoading = projects.some((p) => !git[p.id]?.loadedAt);
   const scoped = scope === 'all' ? undefined : projects[0];
@@ -35,12 +38,18 @@ export default function SourceControlScreen() {
 
   return (
     <>
-      <main className="flex-1 min-w-[360px] px-6 py-5 box-border flex flex-col gap-3.5 overflow-auto">
+      <main className={cn('flex-1 px-6 py-5 box-border flex flex-col gap-3.5 overflow-auto', MAIN_MIN_CLASS)}>
         <div className="flex items-baseline gap-3 flex-wrap">
           <h1 className="m-0 text-[18px] font-semibold">{title}</h1>
           <span className="text-[12.5px] text-ink-3">
             {projects.length} {projects.length === 1 ? 'project' : 'projects'} ·{' '}
             {gitLoading && worktreeCount === 0 ? 'loading agent worktrees…' : `${worktreeCount} agent ${worktreeCount === 1 ? 'worktree' : 'worktrees'}`}
+          </span>
+          {/* A phone has no room for the right column: this opens it over the screen. */}
+          <span className="hidden phone:flex ml-auto">
+            <Button icon="panel-right" aria-haspopup="dialog" aria-expanded={sideOpen} onClick={() => setSideOpen(true)}>
+              Needs you
+            </Button>
           </span>
         </div>
         <span className="text-[12.5px] text-ink-3 leading-normal -mt-1.5">
@@ -74,7 +83,7 @@ export default function SourceControlScreen() {
           />
         ))}
       </main>
-      <SidePanel projects={projects} git={git} agents={agents} />
+      <SidePanel projects={projects} git={git} agents={agents} open={sideOpen} onClose={() => setSideOpen(false)} />
     </>
   );
 }

@@ -1,9 +1,11 @@
 // @vitest-environment jsdom
+import { StrictMode, useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { Settings, type OideBridge } from '@oide/protocol';
 import { installFallbackBridge } from '../lib/bridge';
 import { MAIN_MIN_WIDTH, PANELS } from '../lib/panels';
+import { keymap } from '../lib/keymap';
 import { useSettings } from '../stores/settings';
 import { RESIZING_CLASS, ResizableAside } from './ResizableAside';
 
@@ -284,5 +286,176 @@ describe('ResizableAside', () => {
     expect(aside('Projects').style.width).toBe('248px');
     await drag(handle('projects sidebar'), 248, 300);
     expect(aside('Projects').style.width).toBe('300px');
+  });
+});
+
+describe('ResizableAside with `sheet`', () => {
+  let phone = true;
+  const listeners = new Set<() => void>();
+  const turn = (to: boolean) =>
+    act(() => {
+      phone = to;
+      listeners.forEach((fn) => fn());
+    });
+  let detach: () => void;
+
+  beforeEach(() => {
+    phone = true;
+    vi.stubGlobal('matchMedia', () => ({
+      get matches() {
+        return phone;
+      },
+      addEventListener: (_: string, fn: () => void) => listeners.add(fn),
+      removeEventListener: (_: string, fn: () => void) => listeners.delete(fn),
+    }));
+    detach = keymap.attach(window);
+  });
+  afterEach(async () => {
+    cleanup();
+    await noEntry();
+    detach();
+    vi.unstubAllGlobals();
+  });
+
+  function Screen({ stays = true }: { stays?: boolean }) {
+    const [open, setOpen] = useState(false);
+    return (
+      <div>
+        <main>
+          <button type="button" onClick={() => setOpen(true)}>
+            Show inspector
+          </button>
+        </main>
+        {(stays || open) && (
+          <ResizableAside panel={right} aria-label="Inspector" className="flex flex-col p-4 border-l" sheet={{ open, onClose: () => setOpen(false), title: 'The inspector' }}>
+            <textarea aria-label="Draft" />
+            <button type="button">Last</button>
+          </ResizableAside>
+        )}
+      </div>
+    );
+  }
+
+  const opener = () => screen.getByRole('button', { name: 'Show inspector' });
+  const sheet = () => screen.queryByRole('dialog', { name: 'The inspector' });
+  const draft = () => screen.getByLabelText<HTMLTextAreaElement>('Draft');
+  /** Opens it as a person does: the button has the focus. */
+  const open = async () => {
+    opener().focus();
+    fireEvent.click(opener());
+    await waitFor(() => expect(window.history.state).toMatchObject({ oideBackSteps: 1 }));
+  };
+  const noEntry = () => waitFor(() => expect(window.history.state?.oideBackSteps ?? 0).toBe(0));
+
+  it('is hidden on a phone until it opens as a dialog with a title and no resize handle', async () => {
+    const { container } = render(<Screen />);
+    expect(sheet()).toBeNull();
+    expect(container.querySelector('aside')!.className).toBe('hidden');
+    expect(screen.queryByRole('separator')).toBeNull();
+    await open();
+    expect(sheet()!.getAttribute('aria-modal')).toBe('true');
+    expect(sheet()!.style.width).toBe('');
+    expect(sheet()!.style.minWidth).toBe('');
+    expect(screen.queryByRole('separator')).toBeNull();
+    expect(document.activeElement).toBe(sheet());
+  });
+
+  it.each([
+    ['Close', () => fireEvent.click(within(sheet()!).getByRole('button', { name: 'Close' }))],
+    ['Esc', () => fireEvent.keyDown(document.activeElement!, { key: 'Escape' })],
+    ['Esc in a field', () => (draft().focus(), fireEvent.keyDown(draft(), { key: 'Escape' }))],
+    ['Esc with the focus outside', () => (act(() => (document.activeElement as HTMLElement).blur()), fireEvent.keyDown(document.body, { key: 'Escape' }))],
+    ["the browser's Back", () => window.history.back()],
+  ])('closes with %s, returns the focus and leaves no history entry', async (_, close) => {
+    render(<Screen />);
+    await open();
+    close();
+    await waitFor(() => expect(sheet()).toBeNull());
+    expect(document.activeElement).toBe(opener());
+    await noEntry();
+    // And again: nothing is left over from the first time.
+    await open();
+    fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
+    expect(sheet()).toBeNull();
+    await noEntry();
+  });
+
+  it('works for a panel that is there only while it is open, and when React runs effects twice', async () => {
+    render(
+      <StrictMode>
+        <Screen stays={false} />
+      </StrictMode>,
+    );
+    await open();
+    expect(document.activeElement).toBe(sheet());
+    window.history.back();
+    await waitFor(() => expect(sheet()).toBeNull());
+    expect(document.activeElement).toBe(opener());
+    await noEntry();
+  });
+
+  it('returns the focus to the pressed button where a tap gives it none (iPhone)', async () => {
+    render(<Screen />);
+    fireEvent.click(opener());
+    expect(document.activeElement).toBe(sheet());
+    fireEvent.click(within(sheet()!).getByRole('button', { name: 'Close' }));
+    expect(document.activeElement).toBe(opener());
+  });
+
+  it('keeps Tab inside', async () => {
+    render(<Screen />);
+    await open();
+    const [close, last] = [within(sheet()!).getByRole('button', { name: 'Close' }), within(sheet()!).getByRole('button', { name: 'Last' })];
+    fireEvent.keyDown(sheet()!, { key: 'Tab', shiftKey: true });
+    expect(document.activeElement).toBe(last);
+    fireEvent.keyDown(last, { key: 'Tab' });
+    expect(document.activeElement).toBe(close);
+    fireEvent.keyDown(close, { key: 'Tab', shiftKey: true });
+    expect(document.activeElement).toBe(last);
+  });
+
+  it('keeps the draft, its field and the focus when the phone is turned and back', async () => {
+    render(<Screen />);
+    await open();
+    const field = draft();
+    field.focus();
+    fireEvent.change(field, { target: { value: 'half a thought' } });
+
+    turn(false);
+    expect(sheet()).toBeNull();
+    expect(aside('Inspector').style.width).toBe('340px');
+    expect(handle('inspector')).toBeTruthy();
+    expect(draft()).toBe(field);
+    expect(document.activeElement).toBe(field);
+    await noEntry();
+
+    turn(true);
+    expect(sheet()).not.toBeNull();
+    expect(draft()).toBe(field);
+    expect(field.value).toBe('half a thought');
+    expect(document.activeElement).toBe(field);
+    await waitFor(() => expect(window.history.state).toMatchObject({ oideBackSteps: 1 }));
+    fireEvent.keyDown(field, { key: 'Escape' });
+    expect(document.activeElement).toBe(opener());
+    // Closed, not gone.
+    expect(draft()).toBe(field);
+  });
+
+  it('is an ordinary panel in a wide window, open or not', async () => {
+    phone = false;
+    render(<Screen />);
+    fireEvent.click(opener());
+    expect(sheet()).toBeNull();
+    expect(aside('Inspector').className).toBe('flex flex-col p-4 border-l');
+    expect(aside('Inspector').style.minWidth).toBe(`${right.min}px`);
+    await drag(handle('inspector'), 1000, 900);
+    expect(aside('Inspector').style.width).toBe('440px');
+    expect(window.history.state?.oideBackSteps).toBeUndefined();
+  });
+
+  it('without `sheet` a phone shows the panel as before', () => {
+    renderPanels();
+    expect(aside('Projects').style.minWidth).toBe(`${left.min}px`);
+    expect(handle('projects sidebar')).toBeTruthy();
   });
 });
