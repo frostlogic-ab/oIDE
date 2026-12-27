@@ -16,6 +16,7 @@ import { useRouter } from '../../../stores/router';
 import { useScope } from '../../../stores/scope';
 import { useSettings } from '../../../stores/settings';
 import WallScreen from '../index';
+import { statusDetail } from '../logic';
 import { useWall } from '../wallState';
 
 vi.mock('../../../lib/telemetry', async (orig) => ({ ...(await orig<typeof import('../../../lib/telemetry')>()), trackContextMenuOpened: vi.fn(), trackWallView: vi.fn() }));
@@ -460,8 +461,24 @@ describe('The line: rows', () => {
     const running = row('Apple Pay button');
     fireEvent.pointerEnter(running);
     expect(tip(running).className).not.toContain('hidden');
-    // Its summary has no time for when it started running, so none is shown.
-    expect(tip(running).textContent).toBe('Apple Pay button Running Editing WalletButton.tsx Click to open in Focus');
+    expect(tip(running).textContent).toBe('Apple Pay button Running · 6m Editing WalletButton.tsx Click to open in Focus');
+  });
+
+  it('a running row shows the time of its tile: since this run began, and none when that is not known', () => {
+    const MIN = 60_000;
+    const now = Date.now();
+    const base = { ...byTitle('Apple Pay button'), createdAt: now - 24 * 60 * MIN };
+    const resumed = { ...base, id: 'resumed', title: 'Resumed', runningSince: now - MIN };
+    const older = { ...base, id: 'older', title: 'Older', runningSince: undefined };
+    const fixing = { ...byTitle('Pause landing on red main'), id: 'fixing', title: 'Sent back', runningSince: now - 3 * MIN };
+    seed([resumed, older, fixing]);
+    render(<WallScreen />);
+    const time = (title: string) => (act(() => row(title).focus()), /· (\d+\w+) /.exec(tip(row(title)).textContent!)?.[1]);
+    expect(time('Resumed')).toBe('1m');
+    expect(time('Older')).toBeUndefined();
+    expect(tip(row('Older')).textContent).toContain('Older Running Editing');
+    expect(time('Sent back')).toBe('3m');
+    for (const a of [resumed, older, fixing]) expect(statusDetail(a, now)).toBe(time(a.title));
   });
 
   it.each([

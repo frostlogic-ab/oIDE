@@ -53,6 +53,9 @@ describe('LeadHeader: status, step and Next that needs you', () => {
     header({ status: 'running' }, { now: 20 * MIN });
     expect(screen.getByText('Running')).toBeTruthy();
     expect(screen.getByText('created 19m ago')).toBeTruthy();
+    cleanup();
+    header({ status: 'running', runningSince: 18 * MIN }, { now: 20 * MIN });
+    expect(screen.getByText('Running · 2m')).toBeTruthy();
   });
 
   it('keeps every action, with the step under them', () => {
@@ -64,7 +67,10 @@ describe('LeadHeader: status, step and Next that needs you', () => {
   it('an agent that is not on the line has no step, and its status stays in the meta line', () => {
     header({ reviewOf: 'b-1' });
     expect(screen.queryByRole('list', { name: 'Where it is in the line' })).toBeNull();
-    expect(screen.getByText('running 0m')).toBeTruthy();
+    expect(screen.getByText('running')).toBeTruthy();
+    cleanup();
+    header({ reviewOf: 'b-1', runningSince: 18 * MIN }, { now: 20 * MIN });
+    expect(screen.getByText('running 2m')).toBeTruthy();
   });
 
   it('offers the next agent that needs you, also on an archived one; hidden when there is none', () => {
