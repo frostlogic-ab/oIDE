@@ -8,6 +8,9 @@ const ICONS: Partial<Record<LineMark, { icon: IconName; size: number; className:
   question: { icon: 'comment', size: 11, className: 'border-warn bg-warn text-on-accent' },
   stopped: { icon: 'close', size: 11, className: 'border-bad bg-bad text-on-accent' },
   limit: { icon: 'pause', size: 10, className: 'border-warn text-warn' },
+  // Both wait for the person, so they share a mark; the column says which. Never the look of work oIDE is still on.
+  failed: { icon: 'exclamation', size: 12, className: 'border-warn bg-warn text-on-accent' },
+  unchecked: { icon: 'exclamation', size: 12, className: 'border-warn bg-warn text-on-accent' },
   failing: { icon: 'refresh', size: 10, className: 'border-bad text-bad' },
   ready: { icon: 'check', size: 12, className: 'border-review bg-review text-on-accent' },
 };
