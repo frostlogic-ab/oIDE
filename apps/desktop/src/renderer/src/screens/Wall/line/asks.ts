@@ -3,7 +3,7 @@
  * `AnswerStrip.tsx`). A permission answer is a security decision: a group holds only requests that are truly the same,
  * and each is still answered on its own (`allowAll` and `denyAll` in ../actions.ts). Pure.
  */
-import { ASK_USER_QUESTION_TOOL, type AgentSummary, type PermissionRequest } from '@oide/protocol';
+import { ASK_USER_QUESTION_TOOL, plainText, type AgentSummary, type PermissionRequest } from '@oide/protocol';
 import { formatResetTime } from '../../../lib/format';
 import { lineMarkOf, lineStepOf, sortStep } from '../../../lib/line';
 import { isNeedsYou } from '../../../stores/agents';
@@ -152,27 +152,50 @@ export function countWaiting(agents: readonly AgentSummary[], landsItself: (a: A
   return agents.filter((a) => isNeedsYou(a) || (lineStepOf(a) === 'ready' && !landsItself(a))).length;
 }
 
+/** Words, or an agent whose title is a link to it. */
+export type NextPart = string | AgentSummary;
+
 export interface AskText {
   /** Before the command: "3 want", "1 wants to edit", "2 have a question". */
   title: string;
   /** All of what is allowed, never cut: the command, the file, the address, or the tool's whole input. */
   target?: string;
-  /** What the answer does. */
-  next: string;
+  /** What went wrong, on a card for agents that stopped with the same error. */
+  error?: string;
+  /** What the answer does, and to whom. The last part is always words. */
+  next: NextPart[];
   button: string;
   /** Only on a request that can be answered from here: the button that refuses it, and in a few words what both buttons answer. */
   deny?: string;
   about?: string;
 }
 
-const carryOn = (n: number): string => (n === 1 ? '1 agent carries on.' : `${n} agents carry on.`);
-
 /** "Coupon field and Order summary panel"; of more than three, the first two and how many more. */
 export function names(agents: readonly { title: string }[]): string {
-  const shown = agents.slice(0, agents.length > 3 ? 2 : 3).map((a) => a.title);
+  return listed(agents).map((part) => (typeof part === 'string' ? part : part.title)).join('');
+}
+
+function listed<T extends { title: string }>(agents: readonly T[]): Array<T | string> {
+  const shown = agents.slice(0, agents.length > 3 ? 2 : 3);
   const rest = agents.length - shown.length;
-  const last = rest ? `${rest} more` : shown.length > 1 ? shown.pop() : undefined;
-  return shown.join(', ') + (last ? ` and ${last}` : '');
+  const parts = shown.flatMap((a, i) => (i === 0 ? [a] : [!rest && i === shown.length - 1 ? ' and ' : ', ', a]));
+  return rest ? [...parts, ` and ${rest} more`] : parts;
+}
+
+const carryOn = (agents: readonly AgentSummary[]): NextPart[] => [...listed(agents), agents.length === 1 ? ' carries on.' : ' carry on.'];
+
+const ERROR_MAX = 200;
+/** Far more than is shown: a whole log in an error is not read to its end. */
+const ERROR_READ = 4000;
+// eslint-disable-next-line no-control-regex -- terminal colours, which a CLI's stderr can have
+const COLOURS = /\u001b\[[0-9;?]*[ -/]*[@-~]/g;
+
+/** The first line that says something of the error all of them stopped with, as plain text and cut; undefined when they differ or one has none. */
+function sharedError(agents: readonly AgentSummary[]): string | undefined {
+  // Compared before the cut: two long errors can differ only at their end.
+  const lines = agents.map((a) => a.error?.slice(0, ERROR_READ).replace(COLOURS, '').split(/[\r\n\u2028\u2029]/).map((l) => plainText(l, ERROR_READ)).find(Boolean));
+  const [first] = lines;
+  return first && lines.every((l) => l === first) ? plainText(first, ERROR_MAX) : undefined;
 }
 
 /** "to edit" and the file; no words for a command, which says it all. `target` is all of what is allowed. */
@@ -192,25 +215,26 @@ export function askText(group: AskGroup): AskText {
       const { does, target } = requestText(group.asked[0]!.request);
       const title = `${n} ${n === 1 ? 'wants' : 'want'}${does && ` ${does}`}`;
       const forAll = n === 1 ? '' : n === 2 ? ' for both' : ` for all ${n}`;
-      return { title, target, next: carryOn(n), button: `Allow${forAll}`, deny: `Deny${forAll}`, about: shortRequest(group.asked[0]!.request) };
+      return { title, target, next: carryOn(group.agents), button: `Allow${forAll}`, deny: `Deny${forAll}`, about: shortRequest(group.asked[0]!.request) };
     }
     case 'question': {
       const allQuestions = group.agents.every((a) => a.status !== 'needs-permission' || a.pendingPermission?.toolName === ASK_USER_QUESTION_TOOL);
       const title = allQuestions ? `${n} ${n === 1 ? 'has' : 'have'} a question` : `${n} ${n === 1 ? 'waits' : 'wait'} for your answer`;
-      return { title, next: `${names(group.agents)}.`, button: 'Answer' };
+      return { title, next: [`${names(group.agents)}.`], button: 'Answer' };
     }
-    case 'stopped':
-      return { title: `${n} stopped with an error`, next: carryOn(n), button: 'Resume' };
+    case 'stopped': {
+      const error = sharedError(group.agents);
+      return { title: `${n} stopped with an error`, ...(error && { error }), next: carryOn(group.agents), button: 'Resume' };
+    }
     case 'limit': {
-      const who = names(group.agents);
-      if (group.canResume) return { title: `${n} waited for the plan limit`, next: `It has reset. ${who} ${n === 1 ? 'carries' : 'carry'} on.`, button: 'Resume' };
+      if (group.canResume) return { title: `${n} waited for the plan limit`, next: ['It has reset. ', ...carryOn(group.agents)], button: 'Resume' };
       const when = group.resetAt === undefined ? 'When it resets is not known.' : `Resets ${formatResetTime(group.resetAt)}.`;
-      return { title: `${n} ${n === 1 ? 'waits' : 'wait'} for the plan limit`, next: `${when} ${who}.`, button: 'Open' };
+      return { title: `${n} ${n === 1 ? 'waits' : 'wait'} for the plan limit`, next: [`${when} `, ...listed(group.agents), '.'], button: 'Open' };
     }
     case 'merge':
-      return { title: `${n} ${n === 1 ? 'branch is' : 'branches are'} ready`, next: `Lands ${n} in ${group.target}.`, button: mergeLabel(n) };
+      return { title: `${n} ${n === 1 ? 'branch is' : 'branches are'} ready`, next: [`Lands ${n} in ${group.target}.`], button: mergeLabel(n) };
     case 'review':
-      return { title: `${n} ${n === 1 ? 'is' : 'are'} ready for review`, next: `${names(group.agents)}.`, button: 'Review' };
+      return { title: `${n} ${n === 1 ? 'is' : 'are'} ready for review`, next: [`${names(group.agents)}.`], button: 'Review' };
   }
 }
 
