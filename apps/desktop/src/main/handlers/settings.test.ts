@@ -1,8 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { NotificationsPauseState } from '@oide/protocol';
+import { landingModeOf, type NotificationsPauseState } from '@oide/protocol';
 import { openStore } from '@oide/store';
 import type { MainContext } from '../context.js';
 import { IpcRouter } from '../ipc/router.js';
+import { setConfirmOverride, type ConfirmOptions } from '../security/confirm.js';
 import type { Services } from '../services/index.js';
 import { registerSettingsHandlers } from './settings.js';
 
@@ -68,5 +69,68 @@ describe('notifications.pause and notifications.resume', () => {
     }
     expect(t.pausedUntil()).toBe(0);
     expect(t.saved).toEqual([]);
+  });
+});
+
+describe('How work lands through settings.update', () => {
+  afterEach(() => setConfirmOverride(null));
+
+  /** Two trusted projects ('p1' declares checks, 'p2' none); `seen` holds every native dialog, answered `answer`. */
+  function landing(answer = true) {
+    const store = openStore(':memory:');
+    const seen: ConfirmOptions[] = [];
+    setConfirmOverride((o) => (seen.push(o), answer));
+    const services = {
+      store,
+      projects: { get: (id: string) => (['p1', 'p2'].includes(id) ? { id, name: id, trusted: true } : undefined) },
+      checks: { forProject: (id: string) => Promise.resolve({ checks: id === 'p1' ? [{ id: 'test' }] : [] }) },
+    };
+    const router = new IpcRouter();
+    registerSettingsHandlers(router, services as unknown as Services, { log: { debug() {}, warn() {}, error() {} } } as unknown as MainContext);
+    const update = async (patch: unknown) => {
+      const r = await router.dispatch({ command: 'settings.update', input: { patch } }, meta);
+      return r.ok ? undefined : r.error;
+    };
+    return { update, seen, mode: (id: string) => landingModeOf(store.settings.get(), id), landing: () => store.settings.get().agents.landing };
+  }
+
+  it.each([
+    ['openPr', { openPr: 'verified' }, 'pull_request'],
+    ['localMerge.on', { localMerge: { p1: { on: true } } }, 'merge_main'],
+  ])('refuses the old switch %s and names the key and value that work', async (_name, old, value) => {
+    const t = landing();
+    const refused = await t.update({ agents: { landing: old } });
+    expect(refused?.code).toBe('invalid_input');
+    expect(refused?.message).toContain(`Set agents.landing.mode.<projectId> to "${value}" instead`);
+    expect(refused?.message).toContain('Settings › Projects › How work lands');
+    expect(t.seen).toEqual([]);
+    expect(t.landing()).toMatchObject({ openPr: 'never', mode: {}, localMerge: {} });
+
+    // What the refusal names is accepted as it stands.
+    const [, key, named] = /Set (\S+) to "(\w+)"/.exec(refused!.message)!;
+    const patch = key!.replace('<projectId>', 'p1').split('.').reduceRight<unknown>((inner, k) => ({ [k]: inner }), named);
+    expect(await t.update(patch)).toBeUndefined();
+    expect(t.mode('p1')).toBe(value);
+  });
+
+  it('Merge into main asks in the native dialog, and Cancel changes nothing', async () => {
+    const patch = { agents: { landing: { mode: { p1: 'merge_main' } } } };
+    const no = landing(false);
+    expect(await no.update(patch)).toMatchObject({ code: 'forbidden' });
+    expect(no.seen.map((o) => o.title)).toEqual(['Merge Verified work into main in p1?']);
+    expect(no.mode('p1')).toBe('manual');
+
+    const yes = landing();
+    expect(await yes.update(patch)).toBeUndefined();
+    expect(yes.seen).toHaveLength(1);
+    expect(yes.mode('p1')).toBe('merge_main');
+  });
+
+  it('needs declared checks for merge_main only, and a known, trusted project for both modes', async () => {
+    const t = landing();
+    expect(await t.update({ agents: { landing: { mode: { p2: 'merge_main' } } } })).toMatchObject({ code: 'forbidden', message: expect.stringMatching(/Declare checks first/) });
+    expect(await t.update({ agents: { landing: { mode: { p2: 'pull_request' } } } })).toBeUndefined();
+    for (const mode of ['pull_request', 'merge_main']) expect(await t.update({ agents: { landing: { mode: { nope: mode } } } })).toMatchObject({ code: 'forbidden', message: expect.stringMatching(/trusted project/) });
+    expect(t.seen).toEqual([]);
   });
 });
