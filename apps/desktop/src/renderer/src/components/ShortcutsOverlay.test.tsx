@@ -49,7 +49,7 @@ describe('shortcutGroups', () => {
     const actions = (q: string) => shortcutGroups(km, 'wall', q).flatMap((g) => g.rows.map((r) => r.action));
     // Both by their group, Agents.
     expect(actions('next agent')).toEqual(['agent.next', 'agent.nextNeedsYou']);
-    expect(actions('next hunk')).toEqual(['review.nextHunk']);
+    expect(actions('next change')).toEqual(['review.nextHunk']);
     expect(actions('ctrl k')).toContain('commandBar.open');
     expect(actions('ctrl k')).not.toContain('agent.next');
     expect(actions('review')).toEqual(expect.arrayContaining(['review.nextFile', 'review.prevHunk']));

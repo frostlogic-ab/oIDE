@@ -1,6 +1,6 @@
 # Screen: the Wall (Mission Control)
 
-The main screen: every agent across every open project, as tiles or as [the line](#the-line). Design:
+The main screen, called Agents in the app: every agent across every open project, on [the line](#the-line) or as tiles. Design:
 [raw/design/Main.dc.html](../raw/design/Main.dc.html). Code: `apps/desktop/src/renderer/src/screens/Wall/`.
 Data: [agent-supervisor](agent-supervisor.md) (statuses, activity, context), [subagents](subagents.md)
 (chips), [desktop-shell](desktop-shell.md) (stores, keymap, mock bridge). Opened over by
@@ -30,9 +30,12 @@ the design's History), and Unarchive resumes it like any agent, so `video_export
 ## Views
 
 The switch next to the title reads **Line · Tiles · Archived (N)** (`WallView` in `wallState.ts`: `line`, `active` for
-Tiles, `archived`). Tiles is the default. The choice lasts for the session; "Go to Agents", "Search agents" and a spawn
-leave Archived for the live view the person last used (`showLive`), and never switch between Line and Tiles. A pick
-reports `wall_view_changed`. The rest of this page describes Tiles, except [The line](#the-line) and
+Tiles, `archived`). It opens on the Line, or on Tiles when that was picked last: `pickView` (`startView.ts`) keeps a pick
+of Line or Tiles in `settings.ui.agentsView` (`line` by default), and `connectStartView` applies it once, when a window has
+read the settings. Archived is never kept, and a pick in one window does not move another. "Show agents as tiles" / "Show
+agents on the line" in the command bar (`oide.wall.switchView`) switches between the two. "Go to Agents", "Search agents",
+a spawn and the orchestrator's `ui_open` leave Archived for the live view the person last used (`showLive`), and never
+switch between Line and Tiles. A pick reports `wall_view_changed`. The rest of this page describes Tiles, except [The line](#the-line) and
 [Archived agents](#archived-agents).
 
 ## Layout
@@ -289,6 +292,8 @@ then requests, questions, errors, and last finished work for Review.
   With merge cards for two projects, each names its project too.
 - **Nothing to answer**: "Nothing waits for you. The line runs on its own." Only when that is so: with a failed gate
   or an error that cannot be resumed it says how many agents wait in another way, and with a search that none of those found waits.
+- A new request or question also shows its toast on the Line (`promptOnScreen` in `stores/ui.ts`): a row has only a mark, and a
+  card says how many ask, not who. On Tiles there is none, since the tile shows the request.
 - Toasts sit above the strip while it shows (`--toast-lift`, read by `components/frame/Toasts.tsx`).
 - A click sends `wall_line_answered` ([telemetry](telemetry.md#workspace-eventsworkspacets)); each answer is a `permission_answered` as well.
 
@@ -385,21 +390,22 @@ this filter" + Show all.
 
 ## Mock fixtures
 
-`pnpm --filter @oide/desktop dev:web` shows the six canvas agents. Add `?wall=states` for queued,
+`pnpm --filter @oide/desktop dev:web` shows the six canvas agents on the Line. `&view=tiles` or `&view=line` picks the view (`?wall=states` opens on Tiles, the rest on the Line). Add `?wall=states` for queued,
 rate-limited, error, paused, waiting-on-a-job and Bypass tiles; `?wall=line` for the Line view with about 30 agents in
-every state, what landed today and the runs behind the usual times, `?wall=line-held` for it with both banners (`&view=line` opens the Line with any other mock); `?wall=empty` and `?wall=no-projects` for the empty
+every state, what landed today and the runs behind the usual times, `?wall=line-held` for it with both banners; `?wall=empty` and `?wall=no-projects` for the empty
 states (`lib/mock/wall.ts`). `agents.spawn` in the mock creates queued agents that start under
 Max running and stream activity.
 
 ## Tests
 
+`screens/Wall/startView.test.ts` (the view Agents opens on, over restarts, and with settings from before the Line),
 `screens/Wall/logic.test.ts` (summaries, activity parsing, permission view, filters, body kinds) and
 `screens/Wall/Wall.test.tsx` (jsdom: tile statuses, rate-limit/error tiles, live store updates,
 filters, Allow / Always / Deny and Y / D send the exact request id, reply, compact confirm, J / K / N /
 Enter / Esc; the tile's right-click menu (status-dependent items, Stop, Archive with Undo, Copy branch name); a subagent chip's
 right-click menu (Open and Stop subagent while it runs, no Stop once it is done, `agents.stopSubagent` with the agent and subagent ids,
 Copy name, never the tile's menu as well); artifact agents get no tile, count nowhere and are skipped by J / K / N, while a worktree agent an
-artifact agent started stays). `screens/Wall/line/LineView.test.tsx` covers the Line view: columns, counts, search, scope, rows,
+artifact agent started stays). `screens/Wall/line/LineView.test.tsx` covers the Line view: a change to one of 60 agents renders its row only, columns, counts, search, scope, rows,
 tooltip, menu, keys, notices, empty states, landed rows, usual times and the bar's sentence. `River.test.tsx` covers the picture's name, the chips, light, pin and Esc; `riverPath.test.ts` the shapes. `asks.test.ts` covers which requests are the same, the order and the limit of the cards;
 `AnswerStrip.test.tsx` each kind of card, the confirm before a merge, projects that land another way (`lib/mergeAgent.test.ts`: each reason not to merge, the order, skipped branches and the toast), `allowAll` (skipped, late and failing agents), the double click, the light and the empty texts. `screens/Wall/line/useLineHistory.test.ts`
 covers what is read and when (today's merges, pages, scope, live archive, midnight, no repeated read) and the numbers.
@@ -616,4 +622,4 @@ starts with the CLI that reviewed ("Reviewed by Antigravity", `reviewedByLine`).
 
 ## One-time teaching tips
 
-The first time they matter, one-time teaching tips ([design-system › Teaching tips](design-system.md#teaching-tips)) point at: `wall.keyboard` (filter chips: the triage keys), `wall.project-scope` (first project row: scope and right-click actions), `wall.archived` (the Archived switch), and on tiles `wall.permission`, `wall.review`, `wall.context` (the context ring past the warn level), `wall.subagents` and `wall.resume`. Tile tips are mounted on every tile; only the first copy shows.
+The first time they matter, one-time teaching tips ([design-system › Teaching tips](design-system.md#teaching-tips)) point at: `wall.keyboard` (the view switch, on the Line and Tiles: the triage keys), `wall.project-scope` (first project row: scope and right-click actions), `wall.archived` (the Archived switch), and on tiles `wall.permission`, `wall.review`, `wall.context` (the context ring past the warn level), `wall.subagents` and `wall.resume`. Tile tips are mounted on every tile; only the first copy shows.

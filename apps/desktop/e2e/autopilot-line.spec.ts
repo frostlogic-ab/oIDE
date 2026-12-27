@@ -1,7 +1,7 @@
 import { rm } from 'node:fs/promises';
 import { expect, test } from '@playwright/test';
 import { openTiles, type LaunchedApp } from './app';
-import { CARD, column, gitIn, invoker, launchLineApp, makeLineRepo, openBoard, primaryNav, setupLine, type Agent } from './autopilot-setup';
+import { CARD, column, gitIn, invoker, launchLineApp, makeLineRepo, openBoard, setupLine, type Agent } from './autopilot-setup';
 
 /**
  * The Autopilot line's happy path, as a person sees it (ADR 0039, ADR 0036, ADR 0037): real Electron

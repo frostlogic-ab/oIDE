@@ -27,8 +27,9 @@ every model call goes through the CLI you installed and signed in to.
 
 ## What it does
 
-- **The Wall**: one tile per agent with status, context ring, live activity, diff counts, inline
-  permission prompts (Y / Always / D) and replies. Press **N** to jump to the next agent that needs you.
+- **Agents**: every agent on one line, from queued to landed, with one answer for all that ask the same. Or as
+  tiles: status, context ring, live activity, diff counts, inline permission prompts (Y / Always / D) and
+  replies. Press **N** to jump to the next agent that needs you.
 - **Focus**: one agent's full transcript, its subagent tree with per-subagent transcripts, a pinned
   permission prompt, a composer with `/` commands, and an inspector (Plan, Changes, Subagents, Artifacts, Terminal).
 - **Spawn**: goal + context chips, project, agent CLI (Claude Code, Antigravity or Codex), worktree, permission
