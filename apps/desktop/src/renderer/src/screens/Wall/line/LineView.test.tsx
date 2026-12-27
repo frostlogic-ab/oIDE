@@ -464,6 +464,30 @@ describe('The line: rows', () => {
     expect(tip(running).textContent).toBe('Apple Pay button Running Editing WalletButton.tsx Click to open in Focus');
   });
 
+  it.each([
+    ['failed', 'Working', 'failed', 'Gate failed', true],
+    ['fixing', 'Working', 'failing', 'Fixing checks', false],
+    ['checks-missing', 'Checking', 'unchecked', 'Checks did not run: merge main', true],
+    ['checking', 'Checking', 'checks', 'Checking', false],
+  ] as const)('gate %s: its row in %s has the mark %s, and says why it waits only when it waits for you', (state, name, mark, text, waits) => {
+    const reason = 'Tests still fail after 3 rounds.';
+    const base = byTitle('Keep drafts on restart');
+    // The newest agent, so by age alone it would come last.
+    seed([...sample, { ...structuredClone(base), id: 'gated', title: 'Gated', createdAt: Date.now(), verification: { ...base.verification!, state, reason, fixing: state === 'fixing' ? 'checks' : undefined } }]);
+    render(<WallScreen />);
+    const r = row('Gated');
+    expect(r.querySelector('[data-mark]')?.getAttribute('data-mark')).toBe(mark);
+    expect(r.getAttribute('aria-label')).toBe(`Gated: ${text}${waits ? `. ${reason}` : ''}`);
+    act(() => r.focus());
+    expect(tip(r).textContent!.includes(`${reason} Next step: Review `)).toBe(waits);
+    const chip = document.querySelector(`[data-chip=${mark}]`)!;
+    expect(chip.getAttribute('aria-label')!.endsWith('you')).toBe(waits);
+    // Work oIDE is still on, of the same column: before it, or after.
+    const order = titles(name);
+    expect(order.indexOf('Gated') < order.indexOf(name === 'Working' ? 'Apple Pay button' : 'Keep drafts on restart')).toBe(name === 'Working' || waits);
+    if (name === 'Working') expect(order.indexOf('Gated') < order.indexOf('Pause landing on red main')).toBe(waits);
+  });
+
   it("a right-click opens the tile's menu", () => {
     render(<WallScreen />);
     fireEvent.contextMenu(row('Apple Pay button'));
