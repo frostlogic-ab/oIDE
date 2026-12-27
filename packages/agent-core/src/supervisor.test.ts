@@ -539,6 +539,10 @@ describe('Supervisor with fake-claude and the oIDE MCP server', () => {
     expect(restored!.status).toBe('turn-ended');
     expect(restored).not.toHaveProperty('jobWaitSince');
     expect(restored!.interrupted).toBeUndefined();
+    // Saved while it ran (oIDE crashed): it does not run now.
+    const [crashed] = (await harness({ extraFlags: '--fake-scenario basic' })).sup.restore([{ spec: h.sup.spec(a!.id)!, summary: { ...structuredClone(waiting), status: 'running', runningSince: 1 }, lastSeq: 1 }]);
+    expect(crashed!.status).toBe('stopped');
+    expect(crashed).not.toHaveProperty('runningSince');
     // Archived while it waits: the archived agent does not wait for a command that is gone.
     expect((await h.sup.archive(b!.id, { reason: 'archived-by-user' })).status).toBe('turn-ended');
   });

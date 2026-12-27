@@ -51,6 +51,12 @@ all three views and stays in place when the view changes. The rest of this page 
 
 ## Tile
 
+The time after `Running` is how long this run has lasted (`statusDetail`), not the agent's age: it counts from
+`AgentSummary.runningSince`, which the reducer sets each time the status becomes `running` from any other and removes when it
+stops being `running`. So a message, a resume and an answered permission request (allowed or denied) each start the time
+again: until the answer the agent stood still. Without the field (a summary stored before it) the tile says `Running` with
+no time. `Starting` has none.
+
 Header: `project · branch` (mono; `project folder` when it has no branch), status label + dot (`Running · 14m`, `Needs permission`, `Has a question`, `Turn ended`, `Waiting on a job`,
 `Ready for review`, `Paused by plan limit`, `Error`, `Queued`, …), context ring button. Title on its own full-width row; below it, a wrapping badge row (only when there is a
 badge): an "Antigravity" badge for agents on Antigravity's `agy` ([antigravity](antigravity.md)), a mode badge when the
@@ -260,9 +266,9 @@ round, see [below](#the-line-in-narrow-and-zoomed-windows).
 - **Tooltip**, on hover and keyboard focus: the title, the status with its time, what the agent asks or its latest
   activity line, and "Click to open in Focus". On the Line, finished work on the review card also says why it cannot merge there
   ("Cannot merge from the Line: would cause merge conflicts", [the reasons](#merging-from-the-line)); Focus's list, which has the same row, does not. A time shows only where the summary records when the status began:
-  `pendingPermission.createdAt`, `jobWaitSince`, the gate's start (checking) or end (failed, unchecked, ready), `review.submittedAt`
+  `pendingPermission.createdAt`, `runningSince` (the [tile](#tile)'s time, also while it fixes what the gate sent back), `jobWaitSince`, the gate's start (checking) or end (failed, unchecked, ready), `review.submittedAt`
   without a gate, the budget hit, the interruption; a plan limit shows when it resets, or did ("resets 4:00 PM", then "reset 4:00 PM"; `limitReset`), and nothing when the
-  CLI gave no time. Running has none.
+  CLI gave no time.
 - **Marks** (`components/StatusMark.tsx`): 16px with an icon for permission, question, stopped, plan limit (an amber ring with a pause sign: it stands still until the person resumes it), failed and unchecked (a filled amber circle with "!"), failing (a red ring with
   a turning arrow: the agent is on it), CI fails (a red ring with "!"), conflicts (an amber ring with a branch), fixing (an amber ring with a turning arrow),
   person (a blue ring with an eye), unverified (an empty blue ring) and ready (a filled blue circle with a check); a 10px dot for
