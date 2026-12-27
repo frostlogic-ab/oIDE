@@ -232,10 +232,54 @@ describe('readinessStations (autopilot.md › Setup)', () => {
     expect(byId(readinessStations(input({ settings: st, checks, mainCi: { projectId: 'p1', branch: 'main', state: 'green', workflows: [], holding: false } })), 'main-ci').detail).toBeUndefined();
   });
 
+  describe("Merge's action by landing mode", () => {
+    const on = { on: true, method: 'squash' as const, withoutRequiredChecks: false, holdWhileMainRed: true };
+    const merge = (mode: 'manual' | 'pull_request' | 'merge_main', over: Partial<ReadinessInput> = {}, autoMerge = false) => {
+      const st = fresh();
+      st.agents.landing.mode = { p1: mode };
+      if (autoMerge) st.agents.landing.autoMerge = { p1: on };
+      return byId(readinessStations(input({ settings: st, pr: { available: true }, ...over })), 'merge');
+    };
+
+    it('Manual: How work lands, saying to choose Pull request first', () => {
+      expect(merge('manual')).toMatchObject({
+        state: 'off',
+        text: 'Off: you merge by hand',
+        detail: 'Auto-merge needs pull requests: choose Pull request in How work lands first.',
+        action: { label: 'Choose how work lands…', do: { kind: 'landing' } },
+      });
+    });
+
+    it('Pull request: the auto-merge switch, off or on and not ready', () => {
+      const action = { label: 'Open Ask the forge to merge', do: { kind: 'merge' } };
+      expect(merge('pull_request')).toMatchObject({ state: 'off', action });
+      expect(merge('pull_request').detail).toBeUndefined();
+      const main = { base: 'main', requiredChecks: 0, requiredReviews: 0, checkedAt: 0 };
+      for (const guard of [null, { bases: [], reason: 'No gh.' }, { bases: [] }, { bases: [{ ...main, state: 'unknown' as const }] }, { bases: [{ ...main, state: 'unprotected' as const }] }])
+        expect(merge('pull_request', { guard }, true)).toMatchObject({ state: 'missing', action });
+    });
+
+    it('Merge into main: nothing to open', () => {
+      expect(merge('merge_main')).toMatchObject({ state: 'ready' });
+      expect(merge('merge_main').action).toBeUndefined();
+    });
+
+    it('an untrusted project: Settings draws neither, so Landing and Merge offer nothing and Project offers Trust', () => {
+      for (const mode of ['manual', 'pull_request', 'merge_main'] as const) {
+        const st = fresh();
+        st.agents.landing.mode = { p1: mode };
+        const s = readinessStations(input({ settings: st, project: { trusted: false } }));
+        expect(byId(s, 'landing').action).toBeUndefined();
+        expect(byId(s, 'merge').action).toBeUndefined();
+        expect(byId(s, 'project').action).toMatchObject({ do: { kind: 'trust' } });
+      }
+    });
+  });
+
   it('Merge on: needs Pull request, then a protected base branch', () => {
     const st = fresh();
     st.agents.landing.autoMerge = { p1: { on: true, method: 'squash', withoutRequiredChecks: false, holdWhileMainRed: true } };
-    expect(byId(readinessStations(input({ settings: st })), 'merge')).toMatchObject({ state: 'missing', action: { label: 'Choose Pull request…', do: { kind: 'landing' } } });
+    expect(byId(readinessStations(input({ settings: st })), 'merge')).toMatchObject({ state: 'missing', action: { label: 'Choose how work lands…', do: { kind: 'landing' } } });
     st.agents.landing.mode = { p1: 'pull_request' };
     const base = { requiredChecks: 2, requiredReviews: 0, checkedAt: 0 };
     expect(byId(readinessStations(input({ settings: st, pr: { available: true }, guard: { bases: [{ base: 'main', state: 'protected', ...base }] } })), 'merge')).toMatchObject({ state: 'ready', text: 'Auto-merge on · main protected' });
