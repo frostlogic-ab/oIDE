@@ -832,8 +832,14 @@ wraps and nothing moves when a status comes or goes:
   Queue column…, Check main again) and Ready: x of y on the left; the GitHub sync line, Sync now and the
   flow line on the right. When the project's local merge queue holds (How work lands › Merge into main), an amber
   line after Autopilot's says why, naming the files and how much waits ("Landing holds: a merge is unfinished in the
-  project folder, with conflicts in a.ts: finish or abort it · 27 waiting"), with **Show changes** (Source control on the project); nothing while it moves
-  or is paused (`LandingHoldBar.tsx`, [verification](verification.md#local-landing-a-merge-queue-for-verified-work)). The right side gives way first on a narrow header (flow line, then sync line).
+  project folder, with conflicts in a.ts: finish or abort it · 27 waiting"), with the button that fixes it; nothing while it moves
+  or is paused (`LandingHoldBar.tsx`, [verification](verification.md#local-landing-a-merge-queue-for-verified-work)).
+  `localLandingHoldActions` (protocol) gives each hold its actions, and `LandingHoldActions` draws them here and in
+  Review's landing note, so both show the same: no accepted checks: **Review and accept checks** (opens the project's
+  Checks block; Accept there still asks in the native dialog); push refused: **Try again** (`landing.retry`, this
+  project's queue once) and **Change how work lands** (the project's How work lands block); no upstream, or the base
+  branch missing on this computer: **Change how work lands**; an unfinished merge or rebase, and main behind or ahead
+  (only an older main sends those): **Show changes** (Source control on the project). A test fails for a new hold with none. The right side gives way first on a narrow header (flow line, then sync line).
   A board with no project, no source and no shipped cards shows row 1 only.
 - **Triage** (ADR 0057, with Autopilot on and Triage approved cards on): the state line says "Triaging 3 approved
   cards…" or "Triage stopped: <reason>" with **Triage again**; queue cards show **Triaging** or **Needs you**; the open

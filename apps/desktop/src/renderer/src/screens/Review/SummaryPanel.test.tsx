@@ -2,7 +2,7 @@
 import { useState } from 'react';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { AgentSummary, AgentVerification, NeedsPerson, ReviewCard, ReviewComment } from '@oide/protocol';
+import { LOCAL_LANDING_HOLDS, type AgentSummary, type AgentVerification, type NeedsPerson, type ReviewCard, type ReviewComment } from '@oide/protocol';
 import { setupMockApp } from '../SourceControl/testing';
 import { useAgents } from '../../stores/agents';
 import { useRouter } from '../../stores/router';
@@ -10,6 +10,7 @@ import { useUi } from '../../stores/ui';
 import { BaseConflictNote, PrFixHeldNote, SummaryPanel, landingNoteText, packageJsonReasonText } from './SummaryPanel';
 import { useSettings } from '../../stores/settings';
 import { useLanding } from '../../stores/landing';
+import { LandingHoldBar } from '../Artifacts/Board/LandingHoldBar';
 
 afterEach(cleanup);
 
@@ -537,6 +538,28 @@ describe('SummaryPanel: how the work lands (Settings › Projects › How work l
     expect(screen.getByTestId('landing-note').textContent).toBe('Landing holds: a merge is unfinished in the project folder, with conflicts in .oide/config.json: finish or abort it · 2 waiting Show changes');
     fireEvent.click(within(screen.getByTestId('landing-note')).getByRole('button', { name: 'Show changes' }));
     expect(useRouter.getState().route.screen).toBe('source-control');
+    act(() => useLanding.setState({ status: { paused: false, projects: [] } }));
+  });
+});
+
+describe('SummaryPanel: the landing hold’s buttons', () => {
+  it('are the same as on the board, for every hold', async () => {
+    await setupMockApp();
+    await useSettings.getState().load();
+    const agent = useAgents.getState().byId['a-webhook']!;
+    const s = useSettings.getState().settings!;
+    act(() => useSettings.setState({ settings: { ...s, agents: { ...s.agents, landing: { ...s.agents.landing, mode: { [agent.projectId]: 'merge_main' } } } } }));
+    render(
+      <>
+        <LandingHoldBar projectId={agent.projectId} />
+        <SummaryPanel agent={agent} comments={[]} onSendFeedback={async () => {}} onJump={() => {}} />
+      </>,
+    );
+    for (const holding of LOCAL_LANDING_HOLDS.filter((h) => h !== 'paused')) {
+      act(() => useLanding.setState({ status: { paused: false, projects: [{ projectId: agent.projectId, push: true, queued: [agent.id], holding }] } }));
+      const names = (id: string) => within(screen.getByTestId(id)).getAllByRole('button').map((b) => b.textContent);
+      expect(names('landing-note'), holding).toEqual(names('landing-hold'));
+    }
     act(() => useLanding.setState({ status: { paused: false, projects: [] } }));
   });
 });

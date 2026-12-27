@@ -4,7 +4,7 @@ title: Landing and merging work
 summary: How finished or Verified work reaches main: by hand, as a pull request oIDE opens, or merged into main by oIDE's local queue, with GitHub auto-merge and main CI watched.
 areas: [landing, git]
 screens: [review, settings]
-commands: [git.mergeLocal, git.predictMerge, git.askToResolve, git.openPr, git.pushToPr, git.prAvailable, git.autoMergeGuard, git.autoMergeOff, git.mainCi, landing.status, landing.pause, landing.revert]
+commands: [git.mergeLocal, git.predictMerge, git.askToResolve, git.openPr, git.pushToPr, git.prAvailable, git.autoMergeGuard, git.autoMergeOff, git.mainCi, landing.status, landing.pause, landing.retry, landing.revert]
 tools: [oide_invoke, agent_read, ui_open]
 stations: [landing, merge, main-ci]
 guide: [worktrees-and-review.md, screens/review.md]
@@ -43,4 +43,5 @@ A PR or a local merge costs no agent; the local queue runs the project's checks 
 - `git.mainCi`: main's last seen CI.
 - `landing.status`: what the local merge queue works on and why it holds.
 - `landing.pause`: pause or resume the local queue for every project.
+- `landing.retry`: after the remote refused a push, try one project's queue once more; confirmed by the person.
 - `landing.revert`: revert a merge the queue made; confirmed by the person.

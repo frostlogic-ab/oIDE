@@ -52,6 +52,8 @@ export function registerChecksHandlers(router: IpcRouter, s: Services, ctx: Main
     await c.accept(projectId, hash);
     // Work that ended "checks did not run" because they were not accepted is checked now.
     s.verification.checksAccepted(projectId);
+    // Verified work held because they were not accepted lands now, not at the queue's next look.
+    s.localLanding.poke();
     return OK;
   });
   router.register('checks.save', async ({ projectId, checks }) => {
@@ -61,6 +63,7 @@ export function registerChecksHandlers(router: IpcRouter, s: Services, ctx: Main
     if (checks.length && checksHash(checks) !== c.acceptedHash(projectId)) await confirmChecks(ctx, p.name, checks);
     const r = await c.save(projectId, checks);
     s.verification.checksAccepted(projectId);
+    s.localLanding.poke();
     return r;
   });
   router.register('checks.run', async ({ agentId }) => {
