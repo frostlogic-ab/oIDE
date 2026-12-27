@@ -1,7 +1,7 @@
 import { readFile, rename, stat, writeFile } from 'node:fs/promises';
-import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import { inflectionsFile, lexiconInflections, parseLexicon, type LexiconAccent } from './kokoro-text.js';
+import { loadSherpa } from './sherpa.js';
 
 /**
  * The Kokoro voice (voice out, ADR 0061): Kokoro-82M v1.0 through sherpa-onnx (`sherpa-onnx-node`, the engine voice in
@@ -52,7 +52,7 @@ export async function ensureInflections(paths: KokoroPaths, accent: LexiconAccen
 /** Load Kokoro for one accent's lexicon; `threads` CPU threads per line (2 keeps the rest of the computer responsive). */
 export async function loadKokoro(paths: KokoroPaths, accent: LexiconAccent, threads = 2): Promise<Synthesizer> {
   const extra = await ensureInflections(paths, accent);
-  const sherpa = createRequire(import.meta.url)('sherpa-onnx-node') as SherpaTtsModule;
+  const sherpa = loadSherpa() as SherpaTtsModule;
   const tts = await sherpa.OfflineTts.createAsync({
     model: {
       // The accent's own lexicon first: its entries win over the derived ones.

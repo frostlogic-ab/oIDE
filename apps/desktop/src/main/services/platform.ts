@@ -63,7 +63,7 @@ export interface Platform {
    */
   forkTreeDelete?: ForkDeleteHelper;
   /**
-   * Starts the speech helper (a `utilityProcess` running `out/main/stt-worker.js`, ADR 0060): the on-device Whisper
+   * Starts the speech helper (`stt-worker.js` in a `utilityProcess`, or a Node child process in web mode; ADR 0060): the on-device Whisper
    * model loads and decodes there, never in main. None = it loads in this process (plain-Node tests).
    */
   forkStt?: ForkSttHelper;
@@ -79,7 +79,7 @@ export interface Platform {
    */
   orchestratorRenewal?: Partial<RenewalLimits>;
   /**
-   * Starts the voice helper (a `utilityProcess` running `out/main/tts-worker.js`, ADR 0061): Kokoro loads once there
+   * Starts the voice helper (`tts-worker.js` in a `utilityProcess`, or a Node child process in web mode; ADR 0061): Kokoro loads once there
    * and speaks the orchestrator's lines, never in main. None = it loads in this process (plain-Node tests).
    */
   forkTts?: ForkTtsHelper;

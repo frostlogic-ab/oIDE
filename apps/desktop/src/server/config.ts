@@ -28,6 +28,9 @@ export interface WebConfig {
   runtimeFile: string;
   /** `out/server/host-process.js` (extension host code). */
   hostEntry: string;
+  /** `out/server/stt-worker.js` and `tts-worker.js` (the speech and voice helpers, main/voice). */
+  sttEntry: string;
+  ttsEntry: string;
   extensionsDir: string;
   languageServerDirs: string[];
   bundledIndexPath: string;
@@ -81,6 +84,8 @@ export function readWebConfig(env: NodeJS.ProcessEnv, serverDir: string): WebCon
     rendererDir: join(out, 'renderer'),
     runtimeFile: join(out, 'artifact-runtime', 'react-runtime.js'),
     hostEntry: join(serverDir, 'host-process.js'),
+    sttEntry: join(serverDir, 'stt-worker.js'),
+    ttsEntry: join(serverDir, 'tts-worker.js'),
     extensionsDir: join(root, 'extensions'),
     languageServerDirs: lsp,
     bundledIndexPath: join(root, 'tools', 'marketplace-index', 'bundled', 'index.json'),

@@ -1,6 +1,10 @@
-import { describe, expect, it } from 'vitest';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterAll, describe, expect, it, vi } from 'vitest';
 import type { KokoroPaths } from './kokoro.js';
-import { TtsEngine, type TtsHelper, type TtsRequest } from './tts-engine.js';
+import { isRunning, WORKER_EXEC_ARGV, workerSource } from './node-helper.testing.js';
+import { nodeTtsHelper, TtsEngine, type TtsHelper, type TtsRequest } from './tts-engine.js';
 
 const PATHS: KokoroPaths = { model: 'm', voices: 'v', tokens: 't', lexicons: { us: 'u', gb: 'g' }, dir: 'd' };
 
@@ -59,5 +63,49 @@ describe('TtsEngine (the long-lived voice helper)', () => {
     expect(h.forks).toHaveLength(2);
     expect(h.forks[1]!.requests.map((r) => r.type)).toEqual(['load', 'synthesize']);
     engine.dispose();
+  });
+});
+
+describe('nodeTtsHelper (the web server: tts-worker.ts in a real Node child process, a fake engine in it)', () => {
+  const fork = nodeTtsHelper(workerSource('tts-worker'), { execArgv: WORKER_EXEC_ARGV });
+  // The worker derives its inflections lexicon from the model's own: one word is enough.
+  const dir = mkdtempSync(join(tmpdir(), 'oide-tts-node-'));
+  const lexicon = join(dir, 'lexicon.txt');
+  writeFileSync(lexicon, 'open o p\n');
+  const paths: KokoroPaths = { ...PATHS, lexicons: { us: lexicon, gb: lexicon }, dir };
+  afterAll(() => rmSync(dir, { recursive: true, force: true }));
+
+  it('gets the samples across intact', async () => {
+    const engine = new TtsEngine({ fork });
+    try {
+      const s = await engine.synthesizer(paths, 'us');
+      for (const length of [3, 24_001, 480_000]) {
+        const out = await s.synthesize(String(length), 3, 1);
+        expect(out.samples).toBeInstanceOf(Float32Array);
+        expect(out.sampleRate).toBe(24_000);
+        const want = Float32Array.from({ length }, (_, i) => Math.sin(i));
+        expect(Buffer.from(out.samples.buffer, out.samples.byteOffset, out.samples.byteLength).equals(Buffer.from(want.buffer))).toBe(true);
+      }
+    } finally {
+      engine.dispose();
+    }
+  });
+
+  it('a helper that crashes fails only its line; the next line starts another, and dispose leaves none running', async () => {
+    const log = vi.fn();
+    const engine = new TtsEngine({ fork, log });
+    try {
+      const s = await engine.synthesizer(paths, 'us');
+      const first = (await s.synthesize('pid', 3, 1)).samples[0]!;
+      await expect(s.synthesize('crash', 3, 1)).rejects.toThrow(/voice helper exited/);
+      expect(log).toHaveBeenCalledTimes(1);
+      const second = (await s.synthesize('pid', 3, 1)).samples[0]!;
+      expect(second).not.toBe(first);
+      expect(second).not.toBe(process.pid);
+      engine.dispose();
+      await vi.waitFor(() => expect([first, second].filter(isRunning)).toEqual([]), 10_000);
+    } finally {
+      engine.dispose();
+    }
   });
 });

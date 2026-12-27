@@ -1,5 +1,6 @@
 import type { LexiconAccent } from './kokoro-text.js';
 import type { KokoroPaths, Synthesizer } from './kokoro.js';
+import { forkNodeHelper } from './node-helper.js';
 import type { SttUtilityProcessLike } from './stt-engine.js';
 
 /**
@@ -17,7 +18,8 @@ export type TtsReply = { id: number; ok: true; samples?: Float32Array; sampleRat
 export interface TtsHelper {
   postMessage(msg: TtsRequest): void;
   onMessage(cb: (msg: unknown) => void): void;
-  onExit(cb: (code: number | null) => void): void;
+  /** `reason` when there is no exit code: a signal, or why it did not start. */
+  onExit(cb: (code: number | null, reason?: string) => void): void;
   kill(): void;
 }
 export type ForkTtsHelper = () => TtsHelper;
@@ -33,6 +35,11 @@ export function utilityProcessTtsHelper(up: SttUtilityProcessLike, entry: string
       kill: () => void child.kill(),
     };
   };
+}
+
+/** Plain Node (the web server): the helper is a child process running the bundled `out/server/tts-worker.js`. */
+export function nodeTtsHelper(entry: string, opts?: { execArgv?: string[] }): ForkTtsHelper {
+  return () => forkNodeHelper<TtsRequest>(entry, opts);
 }
 
 interface Pending {
@@ -101,14 +108,14 @@ export class TtsEngine {
       } else p.reject(new Error(typeof (m as { error?: unknown }).error === 'string' ? (m as { error: string }).error : 'The voice helper failed.'));
       if (!this.pending.size) this.armIdle();
     });
-    h.onExit((code) => {
+    h.onExit((code, reason) => {
       if (this.helper !== h) return;
       this.helper = undefined;
       this.loadedKey = undefined;
-      const err = new Error(`The voice helper exited (code ${code ?? 'none'}).`);
+      const err = new Error(`The voice helper exited (${reason ?? `code ${code ?? 'none'}`}).`);
       for (const p of this.pending.values()) p.reject(err);
       this.pending.clear();
-      if (code) this.o.log?.('voice helper exited', { code });
+      if (code || reason) this.o.log?.('voice helper exited', { code, ...(reason ? { reason } : {}) });
     });
     return h;
   }

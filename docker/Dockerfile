@@ -39,7 +39,7 @@ RUN set -eux; \
     # Only the native runtime modules stay outside the bundle, at the versions the lockfile pinned.
     node -e ' \
       const v = (n) => require("/src/node_modules/" + n + "/package.json").version; \
-      const deps = { "@lydell/node-pty": v("@lydell/node-pty"), "@parcel/watcher": v("@parcel/watcher") }; \
+      const deps = { "@lydell/node-pty": v("@lydell/node-pty"), "@parcel/watcher": v("@parcel/watcher"), "sherpa-onnx-node": v("sherpa-onnx-node") }; \
       require("fs").writeFileSync("/app/package.json", JSON.stringify({ name: "oide-web", private: true, type: "module", dependencies: deps }, null, 2)); \
     '; \
     cd /app && npm install --omit=dev --no-audit --no-fund --no-package-lock
