@@ -402,3 +402,20 @@ describe('Review › Checks oIDE ran', () => {
     expect(screen.queryByRole('button', { name: 'Run checks' })).toBeNull();
   });
 });
+
+describe('Checks oIDE ran on a phone', () => {
+  it('a long result wraps under its name, and the output scrolls inside itself, no higher than part of the window', async () => {
+    await setupMockApp();
+    panel(agentWith());
+    const list = await screen.findByRole('list', { name: 'Checks oIDE ran' });
+    const detail = within(list).getByText(/Failed, then passed on a rerun/);
+    expect(detail.className).toContain('phone:whitespace-normal');
+    expect(detail.parentElement!.className).toContain('phone:flex-wrap');
+    const view = within(list).getByRole('button', { name: 'View output of Typecheck' });
+    expect(view.className).toContain('touch:min-h-11');
+    fireEvent.click(view);
+    const output = await within(list).findByLabelText('Output of Typecheck');
+    expect(output.className).toMatch(/(^| )overflow-auto( |$)/);
+    expect(output.className).toContain('phone:max-h-[calc(var(--app-height)*0.4)]');
+  });
+});

@@ -270,7 +270,11 @@ describe('usage, review, ui state', () => {
     const removed = s.review.addComment({ agentId: 'a1', path: 'src/a.ts', line: 3, side: 'old', body: 'Keep this line' }, 3);
     expect(s.review.comments('a1').map((c) => [c.line, c.side])).toEqual([[3, 'new'], [undefined, 'new'], [3, 'old']]);
     s.review.deleteComment(removed.id);
+    expect(s.review.updateComment(c1.id, 'Rename this one')).toEqual({ ...c1, body: 'Rename this one' });
+    expect(s.review.comments('a1').map((c) => c.body)).toEqual(['Rename this one', 'Why?']);
     expect(s.review.takeUnsent('a1')).toHaveLength(2);
+    // The agent has it now: too late to reword.
+    expect(s.review.updateComment(c1.id, 'Too late')).toBeUndefined();
     expect(s.review.takeUnsent('a1')).toHaveLength(0);
     expect(s.review.comments('a1').every((c) => c.sent)).toBe(true);
     expect(s.review.deleteComment(c1.id)).toBe(true);
@@ -295,7 +299,8 @@ describe('usage, review, ui state', () => {
       ['reviewer', 'blocker', 'src/a.ts', 4],
       ['reviewer', 'minor', 'src/b.ts', null],
     ]);
-    // Reviewer comments go out with the user's on Send feedback, and can be deleted before.
+    // Reviewer comments go out with the user's on Send feedback, and can be deleted before. Their words stay theirs.
+    expect(s.review.updateComment(added[0]!.id, 'Mine now')).toBeUndefined();
     expect(s.review.deleteComment(added[1]!.id)).toBe(true);
     expect(s.review.takeUnsent('a1')).toHaveLength(2);
   });

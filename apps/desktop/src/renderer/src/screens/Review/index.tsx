@@ -282,7 +282,7 @@ export default function ReviewScreen() {
 
   const breadcrumb = (
     <HeaderSlot name="title">
-      <nav aria-label="Breadcrumb" className="text-ink-3 text-[12.5px] flex gap-1.5 items-center whitespace-nowrap min-w-0">
+      <nav aria-label="Breadcrumb" className="text-ink-3 text-[12.5px] flex gap-1.5 items-center whitespace-nowrap min-w-0 phone:overflow-hidden">
         <a
           href="#source-control"
           className="text-link no-underline hover:text-link-hover"
@@ -295,8 +295,11 @@ export default function ReviewScreen() {
         </a>
         {agent && (
           <>
-            <span aria-hidden="true">/</span>
-            <span>{projectName(projects, agent.projectId)}</span>
+            {/* A phone has room for the title only. */}
+            <span aria-hidden="true" className="phone:hidden">
+              /
+            </span>
+            <span className="phone:hidden">{projectName(projects, agent.projectId)}</span>
           </>
         )}
         <span aria-hidden="true">/</span>

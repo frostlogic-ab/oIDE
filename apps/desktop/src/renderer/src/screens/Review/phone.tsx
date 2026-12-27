@@ -3,10 +3,12 @@ import { Icon, IconButton, SegmentedControl, type IconName } from '@oide/ui';
 /** What a phone shows of Review, one at a time. */
 export type ReviewPart = 'files' | 'diff' | 'summary';
 
+const LABEL = 'inline-flex items-center gap-1.5';
+
 function Count({ icon, n, what }: { icon?: IconName; n: number; what: string }) {
   if (!n) return null;
   return (
-    <span className="ml-1.5 inline-flex items-center gap-1 text-ink-3">
+    <span className="inline-flex items-center gap-1 text-ink-3">
       {icon && <Icon name={icon} size={12} />}
       <span aria-hidden="true">{n}</span>
       <span className="sr-only">
@@ -22,13 +24,29 @@ export function PartSwitch({ part, onPart, files, comments }: { part: ReviewPart
     <div className="shrink-0 px-2 py-1 border-b border-line bg-panel">
       <SegmentedControl<ReviewPart>
         label="Part of the review"
-        className="flex! *:flex-1"
+        className="flex! *:flex-auto *:px-1.5!"
         value={part}
         onChange={onPart}
         options={[
-          { value: 'files', label: <>Files<Count n={files} what="file" /></> },
+          {
+            value: 'files',
+            label: (
+              <span className={LABEL}>
+                Files
+                <Count n={files} what="file" />
+              </span>
+            ),
+          },
           { value: 'diff', label: 'Diff' },
-          { value: 'summary', label: <>Summary<Count icon="comment" n={comments} what="comment" /></> },
+          {
+            value: 'summary',
+            label: (
+              <span className={LABEL}>
+                Summary
+                <Count icon="comment" n={comments} what="comment" />
+              </span>
+            ),
+          },
         ]}
       />
     </div>
