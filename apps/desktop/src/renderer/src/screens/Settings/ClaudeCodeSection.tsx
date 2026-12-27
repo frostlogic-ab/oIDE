@@ -6,6 +6,7 @@ import { cliHealth, useCli } from '../../stores/cli';
 import { useTerminals } from '../../stores/terminals';
 import { toast } from '../../stores/ui';
 import { AccountsList } from './AccountsList';
+import { CliInstallHelp } from './CliInstallHelp';
 import { ModelsSection } from './ModelsSection';
 import { H1, Rd, Row, Sec, describedBy, inp, inpSm, outlineBtn, savePatch } from './ui';
 
@@ -93,9 +94,8 @@ function ClaudeCliTab({ settings, goModels }: { settings: Settings; goModels: ()
         <span aria-hidden="true" className={cn('w-[9px] h-[9px] rounded-full', tone === 'ok' ? 'bg-ok' : tone === 'warn' ? 'bg-warn' : tone === 'idle' ? 'bg-ink-4' : 'bg-bad')} />
         <div className="flex-1 min-w-[240px] flex flex-col gap-0.5">
           <span className={cn('font-semibold', tone === 'ok' ? 'text-[#C9E9DA]' : tone === 'warn' ? 'text-warn' : tone === 'idle' ? 'text-ink' : 'text-bad-bright')}>{title}</span>
-          <span className={cn('font-mono text-[12px]', tone === 'ok' ? 'text-[#A8C9BA]' : 'text-ink-3')}>
-            {info?.found ? `${info.path ?? 'claude'} · ${info.version ?? 'unknown version'}` : 'Install Claude Code, or set its path below.'}
-          </span>
+          {info?.found && <span className={cn('font-mono text-[12px]', tone === 'ok' ? 'text-[#A8C9BA]' : 'text-ink-3')}>{`${info.path ?? 'claude'} · ${info.version ?? 'unknown version'}`}</span>}
+          {health === 'missing' && <CliInstallHelp provider="claude" cliPath={settings.claude.cliPath} />}
           <span className={cn('text-[11.5px]', tone === 'ok' ? 'text-[#A8C9BA]' : 'text-ink-3')}>
             Tested with {TESTED_CLI_RANGE.min} – {TESTED_CLI_RANGE.max}
             {/* Learned from the first agent's init or an auth error; until then the card does not claim it. */}

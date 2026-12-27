@@ -5,6 +5,7 @@ import { formatResetIn, formatResetTime } from '../../lib/format';
 import { codexWindowLabel, liveCodexWindows } from '../../lib/planWindows';
 import { useTerminals } from '../../stores/terminals';
 import { CliPathInput, ExtraFlagsInput, MODE_OPTIONS } from './ClaudeCodeSection';
+import { CliInstallHelp } from './CliInstallHelp';
 import { H1, Rd, Row, Sec, describedBy, inp, savePatch } from './ui';
 
 /**
@@ -87,9 +88,8 @@ export function CodexSection({ settings }: { settings: Settings }) {
         <span aria-hidden="true" className={cn('w-[9px] h-[9px] rounded-full', tone === 'ok' ? 'bg-ok' : tone === 'warn' ? 'bg-warn' : tone === 'idle' ? 'bg-ink-4' : 'bg-bad')} />
         <div className="flex-1 min-w-[240px] flex flex-col gap-0.5">
           <span className={cn('font-semibold', tone === 'ok' ? 'text-[#C9E9DA]' : tone === 'warn' ? 'text-warn' : tone === 'idle' ? 'text-ink' : 'text-bad-bright')}>{title}</span>
-          <span className={cn('font-mono text-[12px]', tone === 'ok' ? 'text-[#A8C9BA]' : 'text-ink-3')}>
-            {info?.found ? `${info.path ?? 'codex'} · ${info.version ?? 'unknown version'}` : 'Install the Codex CLI with OpenAI’s installer or npm, or set its path below.'}
-          </span>
+          {info?.found && <span className={cn('font-mono text-[12px]', tone === 'ok' ? 'text-[#A8C9BA]' : 'text-ink-3')}>{`${info.path ?? 'codex'} · ${info.version ?? 'unknown version'}`}</span>}
+          {health === 'missing' && <CliInstallHelp provider="codex" cliPath={cx.cliPath} />}
           <span className={cn('text-[11.5px]', tone === 'ok' ? 'text-[#A8C9BA]' : 'text-ink-3')}>
             Tested with {TESTED_CODEX_RANGE.min} – {TESTED_CODEX_RANGE.max}
             {info?.planName ? ` · Plan: ${info.planName}` : ''}

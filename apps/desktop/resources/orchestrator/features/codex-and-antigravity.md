@@ -20,7 +20,7 @@ Use another CLI when the person asks for it, wants a second vendor's opinion on 
 ## When not to use it
 - Work in the project folder: Codex and Antigravity agents always use a worktree.
 - Presets, routed or separate subagent models, effort control, custom models and several Claude Code accounts are Claude Code only.
-- A CLI that is missing or signed out: do not try to start agents on it; show the person its Settings page.
+- A CLI that is missing or signed out: do not try to start agents on it; show the person its Settings page, which has the vendor's install command and page when the CLI is missing. oIDE does not install it.
 
 ## Needs and produces
 Needs the CLI installed and signed in by the person in the CLI itself: `codex login` for Codex, `agy` (Google sign-in on its first run) for Antigravity, `claude` or `/login` for Claude Code. oIDE never signs in for them and never reads their credentials. Models come from the CLI's own list (`agy models`, `codex debug models`) or its default. Bypass needs that CLI's own Settings › Allow Bypass, off by default for Codex and Antigravity. Produces ordinary agents on that CLI.

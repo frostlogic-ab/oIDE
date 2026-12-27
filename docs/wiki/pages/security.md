@@ -53,7 +53,7 @@ rules in [constraints](constraints.md). Where things live: [desktop-shell](deskt
   never calls Figma's API or holds a Figma token, and `test/no-credentials.test.ts` fails on the token
   header, the usual token env names or the API host in source.
   Single pages on otherwise-blocked hosts are allowed by exact host and path (any query): only
-  `git-scm.com/downloads` (New project without git), `producthunt.com/products/oide` and the invite `discord.gg/CNJC7vt9K5` (the Wall promo card), never
+  `git-scm.com/downloads` (New project without git), `antigravity.google/docs/cli` (Settings › Antigravity without `agy`), `producthunt.com/products/oide` and the invite `discord.gg/CNJC7vt9K5` (the Wall promo card), never
   the rest of Product Hunt (user content, `/r/...` redirect links) or other servers' Discord invites.
 
 ## Capture window (screenshots of the running app)
