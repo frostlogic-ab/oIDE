@@ -1,11 +1,11 @@
 import { memo, useLayoutEffect, useRef, type ReactNode } from 'react';
 import type { AgentSummary } from '@oide/protocol';
 import { Icon, Tooltip, cn, useContextMenu } from '@oide/ui';
+import { useAgentLandsItself } from '../lib/useLandsItself';
 import { agentMenuItems, agentMenuLabel, type AgentMenuSurface } from '../lib/agentMenu';
 import { placeOf, type LineMark, type LinePlace } from '../lib/line';
 import { statusTime } from '../lib/lineStatus';
 import { trackContextMenuOpened } from '../lib/telemetry';
-import { useAgentLandsItself } from '../lib/useLandsItself';
 import { useNow } from '../screens/Wall/actions';
 import { useArchiveAgent } from '../screens/Wall/components/VideoTakes';
 import { latestActivity, permissionView } from '../screens/Wall/logic';
