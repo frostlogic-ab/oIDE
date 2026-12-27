@@ -108,6 +108,17 @@ export function takesRunningSlot(x: { workIn?: string | undefined; purpose?: str
   return x?.workIn !== 'artifact-folder' || x.purpose === 'video-export';
 }
 
+/** Statuses that hold a running slot. Idle agents (has-question, turn-ended, waiting-on-job, ready-for-review) do not. */
+export const RUNNING_SLOT_STATUSES: ReadonlySet<AgentStatus> = new Set(['starting', 'running', 'needs-permission']);
+
+/**
+ * Whether this agent holds a Max running slot now, read from its summary: what the window counts. The supervisor's
+ * `runningCount` goes by the same two rules, and also knows whether the process lives.
+ */
+export function holdsRunningSlot(a: Pick<AgentSummary, 'status' | 'workIn' | 'purpose' | 'kind'>): boolean {
+  return RUNNING_SLOT_STATUSES.has(a.status) && takesRunningSlot(a);
+}
+
 /**
  * What an agent oIDE started for one job is for, when it is not an ordinary or artifact agent.
  * `video-export` (ADR 0052, wiki video-export.md): a Wall session that makes a video of the design
