@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { createElement } from 'react';
 import { cleanup, fireEvent, render } from '@testing-library/react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ModelLetterChip } from './Chip.js';
 import { Tooltip, tooltipPosition } from './Tooltip.js';
 
@@ -165,5 +165,53 @@ describe('Tooltip portal', () => {
     expect(document.body.querySelector('[role="tooltip"]')).toBeNull();
     fireEvent.pointerEnter(button);
     expect(document.body.querySelector('[role="tooltip"]')).toBeNull();
+  });
+});
+
+describe('Tooltip by touch', () => {
+  beforeEach(() => vi.stubGlobal('matchMedia', (query: string) => ({ matches: query === '(pointer: coarse)' })));
+  afterEach(() => {
+    cleanup();
+    vi.unstubAllGlobals();
+  });
+
+  const mount = (props: { showOnTap?: boolean } = {}) => {
+    const { getByRole } = render(createElement(Tooltip, { content: 'Hello', portal: true, ...props, children: createElement('button', null, 'x') }));
+    return { tip: document.body.querySelector<HTMLElement>('[role="tooltip"]')!, button: getByRole('button') };
+  };
+  /** A tap as browsers send it: the focus comes once the finger is up, and is not `:focus-visible`. */
+  const tap = (button: HTMLElement) => {
+    vi.spyOn(button, 'matches').mockImplementation((selector) => selector !== ':focus-visible');
+    const finger = { pointerType: 'touch' };
+    fireEvent.pointerEnter(button, finger);
+    fireEvent.pointerDown(button, finger);
+    fireEvent.pointerUp(button, finger);
+    fireEvent.pointerLeave(button, finger);
+    fireEvent.focus(button);
+    fireEvent.click(button);
+  };
+
+  it('a tap leaves no bubble open', () => {
+    const { tip, button } = mount();
+    tap(button);
+    expect(tip.className).toContain('hidden');
+  });
+
+  it('showOnTap: a tap shows it, a tap on it again or elsewhere closes it', () => {
+    const { tip, button } = mount({ showOnTap: true });
+    tap(button);
+    expect(tip.className).not.toContain('hidden');
+    tap(button);
+    expect(tip.className).toContain('hidden');
+    tap(button);
+    fireEvent.pointerDown(document.body);
+    expect(tip.className).toContain('hidden');
+  });
+
+  it('without portal, on touch only a visible keyboard focus shows the bubble', () => {
+    const { getByRole } = render(createElement(Tooltip, { content: 'Hello', children: createElement('button', null, 'x') }));
+    const classes = getByRole('tooltip', { hidden: true }).className.split(' ');
+    expect(classes).toEqual(expect.arrayContaining(['not-touch:group-focus-within/tip:block', 'touch:group-has-focus-visible/tip:block']));
+    expect(classes).not.toContain('group-focus-within/tip:block');
   });
 });

@@ -48,7 +48,7 @@ function release(): void {
 function fire(): void {
   const p = press;
   if (!p?.target.isConnected) return;
-  const e = new MouseEvent('contextmenu', { bubbles: true, cancelable: true, view: window, clientX: p.x, clientY: p.y, button: 2 });
+  const e = new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: p.x, clientY: p.y, button: 2 });
   sent.add(e);
   p.target.dispatchEvent(e);
   if (!e.defaultPrevented) return;

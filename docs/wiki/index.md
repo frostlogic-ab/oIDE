@@ -21,6 +21,7 @@ one file per entry (entries up to 2026-11-27 are in the frozen [log.md](log.md))
 - [pages/milestones.md](pages/milestones.md): M0 to M7 with gates and current status.
 - [pages/open-questions.md](pages/open-questions.md): open questions and risks, with defaults and findings.
 - [pages/design-system.md](pages/design-system.md): colours, type, spacing, components from the canvas.
+- [pages/phone.md](pages/phone.md): oIDE on a phone: the `phone:` and `touch:` variants, finger sizes, the visible window and the keyboard, long press menus, and how to test and take screenshots at phone size.
 
 ## Packages
 

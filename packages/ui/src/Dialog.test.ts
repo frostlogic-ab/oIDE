@@ -41,4 +41,25 @@ describe('Dialog body', () => {
     render(createElement(Dialog, { open: true, onClose: () => {}, title: 'Spawn', position: 'top' }, createElement('p', null, 'form')));
     expect(screen.getByText('form').parentElement!.className).toMatch(/\bflex-1 min-h-0\b/);
   });
+
+  it.each(['center', 'top'] as const)('%s: capped at the visible window, and only the body gives way', (position) => {
+    render(createElement(Dialog, { open: true, onClose: () => {}, title: 'Tall', description: 'More', footer, position }, createElement('p', null, 'body')));
+    const dialog = screen.getByRole('dialog');
+    // The scrim is the visible window (tokens.css, lib/viewport.ts); its padding is the room around the dialog.
+    expect(dialog.parentElement!.className).toContain('h-(--app-height)');
+    expect(dialog.className).toMatch(/\bmax-h-full\b/);
+    expect(dialog.outerHTML).not.toContain('100vh');
+    const body = screen.getByText('body').parentElement!;
+    for (const part of dialog.children) {
+      if (part === body) expect(part.className).toMatch(/\bmin-h-0\b.*\boverflow-y-auto\b/);
+      else expect(part.className).toMatch(/\bshrink-0\b/);
+    }
+  });
+
+  it('takes the full width on a phone, over its own width', () => {
+    render(createElement(Dialog, { open: true, onClose: () => {}, title: 'Wide', width: 720 }));
+    const dialog = screen.getByRole('dialog');
+    expect(dialog.style.width).toBe('720px');
+    expect(dialog.className).toContain('phone:w-full!');
+  });
 });

@@ -181,6 +181,7 @@ test.describe('by touch', () => {
     await page.setViewportSize(KEYBOARD);
     await expect(menu).toBeVisible();
     await expectInReach(menu);
+    await page.setViewportSize(PHONE);
     await touch(page, EMPTY);
     await expect(menu).toHaveCount(0);
   });
@@ -192,7 +193,7 @@ test.describe('by touch', () => {
       await page.waitForTimeout(300);
       await expect(shown).toHaveCount(0);
     }
-    await openSettings(page, 'Agents');
+    await openSettings(page, 'Projects');
     const info = page.getByRole('main').getByRole('button', { name: /^About / }).first();
     await info.tap();
     await expect(shown).toHaveCount(1);
