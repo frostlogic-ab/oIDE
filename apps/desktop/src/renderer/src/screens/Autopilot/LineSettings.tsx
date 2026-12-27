@@ -83,7 +83,7 @@ function TechniqueDefaults({ settings, onSaved }: { settings: Settings; onSaved:
             {techniques.map((t) => (
               <li key={t.id} className="flex items-center gap-2 text-[12.5px] text-ink-2">
                 <Toggle aria-label={`${t.name} on by default`} checked={t.enabledByDefault} onChange={(on) => void set(t, on)} />
-                <span className="truncate">{t.name}</span>
+                <span className="truncate phone:whitespace-normal">{t.name}</span>
               </li>
             ))}
           </ul>

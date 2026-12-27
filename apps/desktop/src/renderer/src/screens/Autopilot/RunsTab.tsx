@@ -5,9 +5,9 @@
  * timeline here, with Open agent, Open card and Review changes. The list is a listbox: arrow keys move, Enter
  * selects, Esc clears the selection and the trace.
  */
-import { useEffect, useId, useMemo, useState, type KeyboardEvent } from 'react';
+import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { LINE_RUNS_LIMIT, type AutopilotRuns, type LineNode, type LineRun } from '@oide/protocol';
-import { Button, IconButton, Icon, TextField, cn } from '@oide/ui';
+import { Button, IconButton, Icon, TextField, cn, isPhone } from '@oide/ui';
 import { invokeOr } from '../../lib/bridge';
 import { flowDuration } from '../../lib/format';
 import { trackAutopilotRunOpened } from '../../lib/telemetry';
@@ -35,6 +35,8 @@ export interface RunsTabProps {
   onClear: () => void;
   onClearThrough: () => void;
   onClearTook: () => void;
+  /** On a phone, where this tab covers the line: closes it, so the traced run shows. */
+  onShowLine?: (() => void) | undefined;
 }
 
 /** Whether each board still exists (`artifacts.list`), once a run with a card is selected; undefined until known. */
@@ -99,7 +101,7 @@ export function RunsTab(p: RunsTabProps) {
   const activeRun = runs[activeIndex];
   return (
     <div className="flex flex-col gap-3 min-h-0" onKeyDown={onKeyDown}>
-      {selected && <RunDetail run={selected} title={p.title} onClear={p.onClear} />}
+      {selected && <RunDetail run={selected} title={p.title} onClear={p.onClear} onShowLine={p.onShowLine} />}
 
       <TextField label="Search runs" hideLabel type="search" placeholder="Search by title" value={query} onChange={(e) => setQuery(e.target.value)} size={28} />
 
@@ -144,13 +146,13 @@ export function RunsTab(p: RunsTabProps) {
 
 function FilterTag({ text, onRemove }: { text: string; onRemove: () => void }) {
   return (
-    <li className="flex items-center gap-1 pl-2 pr-0.5 h-6 rounded-[6px] bg-selected text-[12px] text-ink-2">
+    <li className="flex items-center gap-1 pl-2 pr-0.5 h-6 touch:h-auto touch:min-h-11 rounded-[6px] bg-selected text-[12px] text-ink-2">
       <span>{text}</span>
       <button
         type="button"
         aria-label={`Remove the filter ${text}`}
         onClick={onRemove}
-        className="w-5 h-5 grid place-items-center rounded-[4px] bg-transparent border-0 p-0 cursor-pointer text-ink-3 hover:text-ink hover:bg-card"
+        className="w-5 h-5 touch:w-11 touch:h-11 touch:shrink-0 grid place-items-center rounded-[4px] bg-transparent border-0 p-0 cursor-pointer text-ink-3 hover:text-ink hover:bg-card"
       >
         <Icon name="close" size={12} />
       </button>
@@ -183,16 +185,16 @@ function RunOption({ id, run, selected, active, anyone, onChoose }: { id: string
       )}
     >
       <span className="flex items-baseline gap-2 min-w-0">
-        <span className="flex-1 min-w-0 truncate text-[13px] text-ink">{runTitle(run)}</span>
+        <span className="flex-1 min-w-0 truncate phone:whitespace-normal text-[13px] text-ink">{runTitle(run)}</span>
         <span data-outcome className={cn('shrink-0 text-[11.5px] font-medium', OUTCOME_TONE[run.outcome])}>
           {OUTCOME_LABEL[run.outcome]}
         </span>
       </span>
-      <span className="text-[12px] text-ink-2 tabular-nums truncate">
+      <span className="text-[12px] text-ink-2 tabular-nums truncate phone:whitespace-normal">
         {run.leadMs !== undefined ? `${flowDuration(run.leadMs)} · ` : ''}
         {roundsText(run)}
       </span>
-      <span className="text-[11.5px] text-ink-3 tabular-nums truncate">
+      <span className="text-[11.5px] text-ink-3 tabular-nums truncate phone:whitespace-normal">
         {started}
         {anyone ? ` · ${STARTER_LABEL[run.startedBy]}` : ''}
       </span>
@@ -200,7 +202,12 @@ function RunOption({ id, run, selected, active, anyone, onChoose }: { id: string
   );
 }
 
-function RunDetail({ run, title, onClear }: { run: LineRun; title: (node: LineNode) => string; onClear: () => void }) {
+function RunDetail({ run, title, onClear, onShowLine }: { run: LineRun; title: (node: LineNode) => string; onClear: () => void; onShowLine: (() => void) | undefined }) {
+  const ref = useRef<HTMLElement>(null);
+  // It opens above the list: on a phone the tapped row can be screens below it.
+  useEffect(() => {
+    if (isPhone()) ref.current?.closest('[role="tabpanel"]')?.scrollTo?.({ top: 0 });
+  }, [run.agentId]);
   const agent = useAgents((s) => s.byId[run.agentId]);
   const card = run.boardId && run.cardId ? { boardId: run.boardId, cardId: run.cardId } : undefined;
   const boards = useBoards(Boolean(card));
@@ -208,9 +215,9 @@ function RunDetail({ run, title, onClear }: { run: LineRun; title: (node: LineNo
   const waits = runWaits(run);
   const reviewable = agent && !agent.archived && Boolean(agent.worktreePath);
   return (
-    <section aria-label="Run" className="flex flex-col gap-2 pb-3 border-b border-line">
+    <section ref={ref} aria-label="Run" className="flex flex-col gap-2 pb-3 border-b border-line">
       <div className="flex items-center gap-2">
-        <h2 className="m-0 text-[15px] font-semibold text-ink flex-1 min-w-0 truncate">{runTitle(run)}</h2>
+        <h2 className="m-0 text-[15px] font-semibold text-ink flex-1 min-w-0 truncate phone:whitespace-normal">{runTitle(run)}</h2>
         <IconButton icon="close" aria-label="Clear the run" onClick={onClear} />
       </div>
       <p className="m-0 text-[12.5px] text-ink-2 tabular-nums">
@@ -218,6 +225,11 @@ function RunDetail({ run, title, onClear }: { run: LineRun; title: (node: LineNo
         {run.leadMs !== undefined ? ` · lead time ${flowDuration(run.leadMs)}` : ''} · {roundsText(run)}
       </p>
       <div className="flex flex-wrap gap-2">
+        {onShowLine && (
+          <Button size={28} variant="secondary" onClick={onShowLine}>
+            Show on the line
+          </Button>
+        )}
         <Button size={28} variant="secondary" onClick={() => navigate('focus', { agentId: run.agentId })}>
           Open agent
         </Button>

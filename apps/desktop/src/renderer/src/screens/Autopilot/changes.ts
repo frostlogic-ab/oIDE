@@ -96,7 +96,7 @@ export function compareRuns(graph: LineGraph, beforeData: AutopilotRuns, afterDa
     const b = before.edges[e.id] ?? 0;
     const a = after.edges[e.id] ?? 0;
     const { label: _l, ...rest } = e;
-    return b || a ? { ...rest, n: a, count: compareEdgeText(e, b, a) } : { ...e, n: 0 };
+    return b || a ? { ...rest, n: a, before: b, count: compareEdgeText(e, b, a) } : { ...e, n: 0 };
   };
   const edges: DrawnEdge[] = graph.edges.map(edge);
   // Edges either side took that the settings no longer draw (the reviewer turned off by the change, say) stay.
