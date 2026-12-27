@@ -120,6 +120,8 @@ import {
   versionShortLabel,
   versionsKeptFor,
   whiteboardBrief,
+  startingCodeLayout,
+  type CodeLayout,
   type DesignVariant,
   type FeedbackPin,
   type FrameFit,
@@ -636,8 +638,8 @@ export function Viewer({
     showArtifact();
   };
 
-  /** Compare's code diff: two columns or one (inline is the default where room is short: beside the Agent panel, and on a phone). */
-  const [codeLayout, setCodeLayout] = useState<CodeLayout>(() => (isPhone() || useArtifactFeedback.getState().panelOpen ? 'inline' : 'side'));
+  /** Compare's code diff: two columns or one. */
+  const [codeLayout, setCodeLayout] = useState<CodeLayout>(() => startingCodeLayout({ phone: isPhone(), panelOpen: useArtifactFeedback.getState().panelOpen }));
 
   /**
    * History's and Compare's Restore: the whole snapshot of `version` (every file, and its entry)
@@ -680,7 +682,8 @@ export function Viewer({
     setReveal(null);
     select(path);
   };
-  const filesButton = phone && multi && (
+  // Not over History and Compare: they show whole versions, and need the room.
+  const filesButton = phone && multi && (otherPath !== null || (view !== 'history' && view !== 'compare')) && (
     <Button icon="folder" aria-haspopup="dialog" onClick={() => setSheet('files')} className="shrink-0">
       Files
     </Button>
@@ -1972,7 +1975,6 @@ interface CompareProps {
 }
 
 type CompareView = 'visual' | 'code';
-export type CodeLayout = 'side' | 'inline';
 
 /** Two saved versions to render (Visual compares saved versions): a draft side becomes the latest version. */
 function servedSides(s: { from: CompareSide; to: CompareSide }, latest: number): { from: number; to: number } {
@@ -1988,6 +1990,7 @@ function servedSides(s: { from: CompareSide; to: CompareSide }, latest: number):
  */
 function Compare({ detail, draft, sides, onSides, agentTitle, visual, width, sizeControl, codeLayout, onCodeLayout, restoreBlocked, restoring, onRestore }: CompareProps) {
   const { meta, versions } = detail;
+  const phone = usePhone();
   const latest = meta.version;
   const fallback = useMemo<{ from: CompareSide; to: CompareSide }>(
     () => (draft !== null ? { from: latest, to: 'draft' } : { from: Math.max(1, latest - 1), to: latest }),
@@ -2134,25 +2137,28 @@ function Compare({ detail, draft, sides, onSides, agentTitle, visual, width, siz
             />
           </div>
         )}
-        <Select
-          label="From"
-          size={28}
-          options={options}
-          value={String(sidesShown.from)}
-          onChange={(e) => onSides({ ...sidesShown, from: parse(e.target.value) })}
-          containerClassName="min-w-[220px] phone:min-w-0 phone:flex-1 phone:gap-0.5"
-          className="phone:w-full"
-        />
-        <IconButton icon="swap" aria-label="Swap From and To" aria-keyshortcuts="X" title="Swap From and To (X)" onClick={swap} variant="outline" />
-        <Select
-          label="To"
-          size={28}
-          options={options}
-          value={String(sidesShown.to)}
-          onChange={(e) => onSides({ ...sidesShown, to: parse(e.target.value) })}
-          containerClassName="min-w-[220px] phone:min-w-0 phone:flex-1 phone:gap-0.5"
-          className="phone:w-full"
-        />
+        {/* On a phone the two versions are a row of their own, under the other buttons. */}
+        <div className="contents phone:flex phone:items-end phone:gap-2 phone:w-full phone:order-1">
+          <Select
+            label="From"
+            size={28}
+            options={options}
+            value={String(sidesShown.from)}
+            onChange={(e) => onSides({ ...sidesShown, from: parse(e.target.value) })}
+            containerClassName="min-w-[220px] phone:min-w-0 phone:flex-1 phone:gap-0.5"
+            className="phone:w-full"
+          />
+          <IconButton icon="swap" aria-label="Swap From and To" aria-keyshortcuts="X" title="Swap From and To (X)" onClick={swap} variant="outline" />
+          <Select
+            label="To"
+            size={28}
+            options={options}
+            value={String(sidesShown.to)}
+            onChange={(e) => onSides({ ...sidesShown, to: parse(e.target.value) })}
+            containerClassName="min-w-[220px] phone:min-w-0 phone:flex-1 phone:gap-0.5"
+            className="phone:w-full"
+          />
+        </div>
         <span className="flex items-center gap-1">
           <IconButton icon="chevron-left" aria-label="Both one version older" aria-keyshortcuts="," title="Both one version older (,)" disabled={!older} onClick={() => older && onSides(older)} variant="outline" />
           <IconButton icon="chevron-right" aria-label="Both one version newer" aria-keyshortcuts="." title="Both one version newer (.)" disabled={!newer} onClick={() => newer && onSides(newer)} variant="outline" />
@@ -2167,10 +2173,12 @@ function Compare({ detail, draft, sides, onSides, agentTitle, visual, width, siz
             <span role="note">Same version on both sides</span>
           ) : (
             <>
-              Comparing {name(sidesShown.from)} with {name(sidesShown.to)}
+              <span className="phone:sr-only">
+                Comparing {name(sidesShown.from)} with {name(sidesShown.to)}
+                {showDiff && stats && ' · '}
+              </span>
               {showDiff && stats && (
                 <>
-                  {' · '}
                   <DiffStat additions={stats.additions} deletions={stats.deletions} />
                   {' lines'}
                 </>
@@ -2191,11 +2199,11 @@ function Compare({ detail, draft, sides, onSides, agentTitle, visual, width, siz
             onChange={setCodeLayout}
           />
           <span className="flex items-center gap-1">
-            <Button size={28} variant="ghost" icon="arrow-up" kbd="[" aria-keyshortcuts="[" disabled={!stats?.changes} onClick={() => stepChange(-1)}>
-              Previous change
+            <Button size={28} variant="ghost" icon="arrow-up" {...(phone ? {} : { kbd: '[' })} aria-keyshortcuts="[" disabled={!stats?.changes} onClick={() => stepChange(-1)}>
+              <span className="phone:sr-only">Previous change</span>
             </Button>
-            <Button size={28} variant="ghost" icon="arrow-down" kbd="]" aria-keyshortcuts="]" disabled={!stats?.changes} onClick={() => stepChange(1)}>
-              Next change
+            <Button size={28} variant="ghost" icon="arrow-down" {...(phone ? {} : { kbd: ']' })} aria-keyshortcuts="]" disabled={!stats?.changes} onClick={() => stepChange(1)}>
+              <span className="phone:sr-only">Next change</span>
             </Button>
           </span>
           {stats && stats.changes > 0 && (

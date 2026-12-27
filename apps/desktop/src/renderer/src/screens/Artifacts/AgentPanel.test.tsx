@@ -3933,3 +3933,106 @@ describe('When Auto mode blocked an action', () => {
     expect(banner()).toBeNull();
   });
 });
+
+describe('On a phone: the artifact or its agent, one at a time', () => {
+  let narrow = true;
+  const watching = new Set<() => void>();
+  const resize = (to: 'phone' | 'wide') =>
+    act(() => {
+      narrow = to === 'phone';
+      watching.forEach((fn) => fn());
+    });
+  beforeEach(() => {
+    narrow = true;
+    // jsdom scrolls nothing.
+    Element.prototype.scrollIntoView = () => {};
+    vi.stubGlobal('matchMedia', () => ({
+      get matches() {
+        return narrow;
+      },
+      addEventListener: (_: string, fn: () => void) => watching.add(fn),
+      removeEventListener: (_: string, fn: () => void) => watching.delete(fn),
+    }));
+  });
+  afterEach(() => {
+    cleanup();
+    watching.clear();
+    vi.unstubAllGlobals();
+  });
+  const openLinked = (id: string) => {
+    useRouter.setState({ route: { screen: 'artifacts', params: { artifactId: id, open: true } }, back: [], forward: [] });
+    render(<ArtifactsScreen />);
+    return screen.findByRole('region', { name: /\(open\)/ });
+  };
+
+  const parts = () => screen.getByRole('radiogroup', { name: 'Part of the artifact' });
+  const part = (name: RegExp) => within(parts()).getByRole('radio', { name });
+  const shown = (name: RegExp) => part(name).getAttribute('aria-checked') === 'true';
+  const show = async (name: RegExp) => {
+    fireEvent.click(part(name));
+    await waitFor(() => expect(shown(name)).toBe(true));
+  };
+  const waits = {
+    status: 'needs-permission' as const,
+    pendingPermission: { requestId: 'r1', agentId: 'ag-art', toolName: 'Bash', toolUseId: 't1', input: { command: 'npx linkcheck' }, summary: 'npx linkcheck', createdAt: now },
+  };
+
+  it('opens on the artifact; a message half typed to the agent is still there after a look at the artifact', async () => {
+    await openLinked('a-doc');
+    expect(shown(/^Doc$/)).toBe(true);
+    expect(screen.queryByTestId('agent-needs-you')).toBeNull();
+    await show(/^Agent$/);
+    // The panel is a part here: nothing to collapse it with.
+    expect(panel().className).toContain('absolute inset-0');
+    const box = within(panel()).getByLabelText('Message a new agent for this artifact') as HTMLTextAreaElement;
+    fireEvent.change(box, { target: { value: 'Shorten the' } });
+    await show(/^Doc$/);
+    expect(box.isConnected).toBe(true);
+    await show(/^Agent$/);
+    expect((within(panel()).getByLabelText('Message a new agent for this artifact') as HTMLTextAreaElement).value).toBe('Shorten the');
+  });
+
+  it('marks Agent while it waits, whichever part is shown', async () => {
+    await openLinked('a-site');
+    act(() => void withAgent({ status: 'running' }));
+    expect(screen.queryByTestId('agent-needs-you')).toBeNull();
+    act(() => void withAgent(waits));
+    // An open artifact is not taken away from the person.
+    expect(shown(/^Design$/)).toBe(true);
+    expect(within(part(/^Agent, .*needs you/)).getByTestId('agent-needs-you')).toBeTruthy();
+  });
+
+  it('opens on an agent that waits, on the conversation that waits', async () => {
+    const asks = agentSummary({ id: 'ag-art', title: 'Check the links', createdAt: now - 2000, ...waits });
+    const newer = agentSummary({ id: 'newer', title: 'Rework the hero', status: 'running', createdAt: now - 1000 });
+    useAgents.setState({ byId: { [asks.id]: asks, newer }, order: [asks.id, 'newer'] });
+    await openLinked('a-site');
+    expect(shown(/^Agent/)).toBe(true);
+    expect(within(panel()).getByRole('tab', { selected: true }).textContent).toContain('Check the links');
+    expect(within(panel()).getByRole('button', { name: /Allow once/ })).toBeTruthy();
+  });
+
+  it('keeps what was chosen for the panel in a wide window', async () => {
+    useArtifactFeedback.setState({ panelOpen: false });
+    await openLinked('a-doc');
+    await show(/^Agent$/);
+    expect(useArtifactFeedback.getState().panelOpen).toBe(false);
+    resize('wide');
+    expect(screen.queryByRole('radiogroup', { name: 'Part of the artifact' })).toBeNull();
+    expect(screen.queryByRole('complementary', { name: 'Agent' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Show the agent panel' })).toBeTruthy();
+  });
+
+  it('Enter in the first message makes a new line; Send starts the agent', async () => {
+    await openLinked('a-doc');
+    await show(/^Agent$/);
+    const box = within(panel()).getByLabelText('Message a new agent for this artifact');
+    fireEvent.change(box, { target: { value: 'Shorten the intro' } });
+    // Not taken: the browser puts the new line in.
+    expect(fireEvent.keyDown(box, { key: 'Enter' })).toBe(true);
+    expect(calls('artifacts.startAgent')).toHaveLength(0);
+    startAgent = (i) => agentSummary({ status: 'running', artifactId: i.id as string });
+    fireEvent.click(within(panel()).getByRole('button', { name: 'Start the agent' }));
+    await waitFor(() => expect(calls('artifacts.startAgent')).toHaveLength(1));
+  });
+});

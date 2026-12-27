@@ -35,6 +35,7 @@ import {
   useContext,
   useEffect,
   useId,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -79,6 +80,7 @@ import {
   agentStatusMeta,
   contextFraction,
   contextTooltip,
+  isTouch,
   modelFamily,
   cn,
 } from '@oide/ui';
@@ -807,6 +809,17 @@ function ConversationSwitcher({
     // On mount only: the switcher of the newly selected conversation.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+  // By touch the tabs keep their width and scroll: the selected one is in view. Only their own box scrolls.
+  const list = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const tab = refs.current[ids.indexOf(selectedId ?? '')];
+    if (!list.current || !tab || !isTouch()) return;
+    const [b, t] = [list.current.getBoundingClientRect(), tab.getBoundingClientRect()];
+    if (t.right > b.right) list.current.scrollLeft += t.right - b.right;
+    else if (t.left < b.left) list.current.scrollLeft -= b.left - t.left;
+    // A new choice scrolls, not each render.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedId]);
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
     const at = refs.current.findIndex((b) => b !== null && b === e.target);
     if (at < 0) return;
@@ -825,6 +838,7 @@ function ConversationSwitcher({
   return (
     <div className="flex items-center gap-1 h-9 touch:h-12 px-2 border-b border-line shrink-0 min-w-0">
       <div
+        ref={list}
         role="tablist"
         aria-label="Conversations"
         onKeyDown={onKeyDown}

@@ -152,7 +152,7 @@ export function HistoryView({ meta, versions, content, agentTitle, width, restor
               value={String(selected)}
               onChange={(e) => select(Number(e.target.value))}
               options={versions.map((v) => ({ value: String(v.version), label: `${versionLabel(v, agentTitle)}${v.version === latest ? ' (current)' : ''}` }))}
-              containerClassName="flex-1 min-w-0"
+              containerClassName="flex-1 min-w-[60%]"
               className="w-full"
             />
           ) : (

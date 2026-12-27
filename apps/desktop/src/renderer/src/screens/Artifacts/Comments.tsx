@@ -101,13 +101,13 @@ function ToolToggle({ on, label, keyHint, icon, title, hintId, disabledReason, o
       title={disabledReason ?? (on ? `Stop (Esc)` : `${title} (${keyHint})`)}
       onClick={onClick}
       className={cn(
-        'h-7 px-2.5 rounded-md border text-[12px] flex items-center gap-1.5 shrink-0 disabled:opacity-50',
+        'h-7 touch:min-h-11 px-2.5 rounded-md border text-[12px] flex items-center gap-1.5 shrink-0 disabled:opacity-50',
         on ? 'border-accent bg-selected text-ink' : 'border-line-3 bg-transparent text-ink-2 hover:bg-raised',
       )}
     >
       {icon}
       {label}
-      <span aria-hidden className="text-[10.5px] text-ink-3 font-mono">
+      <span aria-hidden className="touch:hidden text-[10.5px] text-ink-3 font-mono">
         {keyHint}
       </span>
     </button>
