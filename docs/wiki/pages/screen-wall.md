@@ -660,6 +660,8 @@ ready. The tile reads `AgentSummary.verification`:
   count once per project under Needs you, and share one banner per project above the tiles (All and Needs
   you): "The checks list of <project> changed", a button per held agent, and the list with **Accept**
   (`ChecksListHeldBanners` in `components/ChecksListHeld.tsx`, `heldForChecksList` in `stores/agents.ts`).
+  A project whose checks were never accepted says so instead of "changed"
+  ([first time or changed](verification.md#first-time-or-changed)).
   A check run still in the queue waits for the accept the same way: "Checks: changed, accept them" in the steps,
   under Needs you instead of Running, in the same banner.
   Accepting runs every held gate again.

@@ -280,6 +280,18 @@ describe('ChecksService: lists and acceptance', () => {
     expect(s.agent.checksRun?.state).toBe('done');
   });
 
+  it('says whether a list was accepted before: never, then accepted, then changed', async () => {
+    const s = setup({ checks: [{ id: 'a', command: node('process.exit(0)') }] });
+    expect(await s.svc.forProject('p1')).toMatchObject({ accepted: false, acceptedBefore: false });
+    // Refused in words that claim no change.
+    await expect(s.svc.run('a1', 'manual')).rejects.toThrow("Accept this project's checks before they run.");
+    await s.accept();
+    expect(await s.svc.forProject('p1')).toMatchObject({ accepted: true, acceptedBefore: true });
+    writeChecks(s.project.path, [{ id: 'a', command: node('process.exit(1)') }]);
+    expect(await s.svc.forProject('p1')).toMatchObject({ accepted: false, acceptedBefore: true });
+    await expect(s.svc.run('a1', 'manual')).rejects.toThrow("This project's checks changed. Accept them before they run.");
+  });
+
   it('save writes .oide/checks.json in the main checkout and accepts it', async () => {
     const s = setup();
     const { hash } = await s.svc.save('p1', [{ id: 'lint', name: 'Lint', command: 'pnpm lint', timeoutSec: 600 }]);
@@ -1414,6 +1426,8 @@ describe('ChecksService: a changed list reaches the runs that wait', () => {
     writeChecks(s.project.path, NEW);
     await s.svc.forProject('p1');
     expect(s.agent.checksRun?.waiting).toBe('accept');
+    // A list was accepted before: this one changed.
+    expect(s.agent.checksRun?.firstAccept).toBeUndefined();
     writeChecks(s.project.path, OLD);
     await s.svc.forProject('p1');
     expect(ids(s.agent)).toEqual(['old']);
