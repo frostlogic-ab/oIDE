@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState, type CSSProperties, type KeyboardEv
 import { createPortal } from 'react-dom';
 import type { CliInfo } from '@oide/protocol';
 import { StatusDot, Tooltip } from '@oide/ui';
-import { cliHealth, useCli } from '../../stores/cli';
+import { cliHealth, useCli, type CliHealth } from '../../stores/cli';
 import { useAgy } from '../../stores/agy';
 import { useCodex } from '../../stores/codex';
 import { useTerminals } from '../../stores/terminals';
@@ -21,7 +21,7 @@ export interface CliEntry {
   version?: string;
   planName?: string;
   tone: Tone;
-  /** "Connected", "Signed out", "Quota used up · resets in 6 d", … */
+  /** "Connected", "Sign-in not checked", "Signed out", "Quota used up · resets in 6 d", … */
   state: string;
   /** Signed out, not found, untested version, or a used-up quota / reached limit: shows its own warn chip. */
   needsYou: boolean;
@@ -30,22 +30,43 @@ export interface CliEntry {
 
 const TONE: Record<Tone, string> = { ok: 'var(--color-ok)', warn: 'var(--color-warn)', bad: 'var(--color-bad)', idle: 'var(--color-ink-4)' };
 
+/** Found, but neither the CLI nor an agent has said yet whether it is signed in: a neutral dot, never "Connected". */
+const SIGN_IN_CHECKING = 'Checking sign-in…';
+const SIGN_IN_UNKNOWN = 'Sign-in not checked';
+
+const CLAUDE_STATE: Record<CliHealth, { tone: Tone; state: string }> = {
+  connected: { tone: 'ok', state: 'Connected' },
+  'sign-in': { tone: 'warn', state: 'Signed out' },
+  'sign-in-checking': { tone: 'idle', state: SIGN_IN_CHECKING },
+  'sign-in-unknown': { tone: 'idle', state: SIGN_IN_UNKNOWN },
+  missing: { tone: 'bad', state: 'Not found' },
+  untested: { tone: 'warn', state: 'Untested version' },
+  checking: { tone: 'idle', state: 'Checking…' },
+  unknown: { tone: 'idle', state: 'Status unknown' },
+};
+
+/** What a CLI's store holds: the last answer, whether one came, and whether a check runs now. */
+interface CliSnapshot {
+  info: CliInfo | null;
+  detected: boolean;
+  checking: boolean;
+}
+
 /** Claude Code always (it may be missing); Antigravity and Codex only once installed. */
-export function cliEntries(claude: CliInfo | null, detected: boolean, agy: CliInfo | null, codex: CliInfo | null, now: number): CliEntry[] {
-  const health = cliHealth(claude, detected);
+export function cliEntries({ info: claude, detected, checking }: CliSnapshot, agy: Omit<CliSnapshot, 'detected'>, codex: Omit<CliSnapshot, 'detected'>, now: number): CliEntry[] {
+  const health = cliHealth(claude, detected, checking);
   const list: CliEntry[] = [
     {
       id: 'claude',
       name: 'Claude Code',
       section: 'cli',
       ...(claude?.version ? { version: claude.version } : {}),
-      tone: health === 'connected' ? 'ok' : health === 'missing' ? 'bad' : health === 'checking' || health === 'unknown' ? 'idle' : 'warn',
-      state: { connected: 'Connected', 'sign-in': 'Signed out', missing: 'Not found', untested: 'Untested version', checking: 'Checking…', unknown: 'Status unknown' }[health],
+      ...CLAUDE_STATE[health],
       needsYou: health === 'sign-in' || health === 'missing' || health === 'untested',
       signedOut: health === 'sign-in',
     },
   ];
-  for (const [id, name, info, limitWord] of [
+  for (const [id, name, { info, checking: rechecking }, limitWord] of [
     ['antigravity', 'Antigravity', agy, 'Quota used up'],
     ['codex', 'Codex', codex, 'Limit reached'],
   ] as const) {
@@ -54,14 +75,25 @@ export function cliEntries(claude: CliInfo | null, detected: boolean, agy: CliIn
     const limited = until > now;
     const signedOut = !limited && info.signedIn === 'no';
     const untested = !limited && !signedOut && !info.inTestedRange;
+    const confirmed = info.signedIn === 'yes';
     list.push({
       id,
       name,
       section: id,
       ...(info.version ? { version: info.version } : {}),
       ...(info.planName ? { planName: info.planName } : {}),
-      tone: limited || signedOut || untested ? 'warn' : 'ok',
-      state: limited ? `${limitWord} · resets ${formatResetIn(until, now)}` : signedOut ? 'Signed out' : untested ? 'Untested version' : 'Connected',
+      tone: limited || signedOut || untested ? 'warn' : confirmed ? 'ok' : 'idle',
+      state: limited
+        ? `${limitWord} · resets ${formatResetIn(until, now)}`
+        : signedOut
+          ? 'Signed out'
+          : untested
+            ? 'Untested version'
+            : confirmed
+              ? 'Connected'
+              : rechecking
+                ? SIGN_IN_CHECKING
+                : SIGN_IN_UNKNOWN,
       needsYou: limited || signedOut || untested,
       signedOut,
     });
@@ -90,11 +122,14 @@ export interface StatusExtras {
 export function AgentClis({ now, extras }: { now: number; extras: StatusExtras }) {
   const claude = useCli((s) => s.info);
   const detected = useCli((s) => s.detected);
+  const claudeChecking = useCli((s) => s.checking);
   const agy = useAgy((s) => s.info);
+  const agyChecking = useAgy((s) => s.checking);
   const codex = useCodex((s) => s.info);
+  const codexChecking = useCodex((s) => s.checking);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
-  const entries = cliEntries(claude, detected, agy, codex, now);
+  const entries = cliEntries({ info: claude, detected, checking: claudeChecking }, { info: agy, checking: agyChecking }, { info: codex, checking: codexChecking }, now);
   const close = (refocus = true) => {
     setOpen(false);
     if (refocus) triggerRef.current?.focus();

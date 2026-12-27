@@ -59,6 +59,27 @@ there too, keyed `codex`. Tokens today per account come from
 account's sign-in still also updates `CliInfo.signedIn` (the status bar's "Sign in to Claude Code
 CLI"). Agents on extra accounts no longer change it.
 
+### What the CLI status says before a sign-in is known
+
+`CliInfo.signedIn` starts as `unknown` at every launch. oIDE learns it for Claude Code only from agents on the
+default account (`init` is yes, an auth error is no): finding the CLI runs `--version` and `--help`, which say
+nothing about a sign-in. So "found" is not "connected". `cliHealth` (`stores/cli.ts`), `agyHealth` and `codexHealth`
+keep them apart, for the Agent CLIs chip and popover ([desktop-shell](desktop-shell.md)) and the status cards in
+[Settings](screen-settings.md):
+
+| `signedIn` | Chip and popover | Settings card |
+| --- | --- | --- |
+| `yes` | green dot, "Connected" | green, "CLI found and signed in" |
+| `unknown`, a check runs (`checking` in the CLI's store) | neutral dot, "Checking sign-in…" | neutral, "CLI found, checking sign-in…" |
+| `unknown`, no answer | neutral dot, "Sign-in not checked" | neutral, "CLI found, sign-in not checked" |
+| `no` | amber dot, "Signed out", with Sign in | amber, "CLI found, not signed in", with Sign in |
+
+An untested version, a used-up quota and a reached limit still show first. Main pushes `cli.changed` (or
+`providers.cliChanged`) when an agent or the CLI reports, so the state changes without a reload. Unknown is not a
+problem: it shows no warn chip, and nothing that starts agents (Spawn, Autopilot's governor, the reviewer) holds on
+it; they hold only on `no`. Codex usually answers at launch (`codex login status`); Antigravity, like Claude Code,
+only once an agent runs.
+
 Numbers come only from the CLI's `rate_limit_event` ([ADR 0007](../../adr/0007-plan-usage-meters-from-rate-limit-events.md)).
 Each event names one window (`rateLimitType`) but carries every window the CLI knows in
 `unifiedWindows` (`five_hour` and `seven_day`, sometimes `seven_day_overage_included` or a per-model
