@@ -229,7 +229,8 @@ server's.
 ## Not in web mode
 
 Push to talk from another app or inside a preview, desktop notifications, links opened by the server itself (`web.openUrl` opens in every tab and popup
-blockers usually stop it; links you click work), Reveal in file manager and Open logs folder, dropping files from your computer
-onto a prompt (use Attach file, which picks on the server), grid thumbnails of designs, auto-update
+blockers usually stop it; links you click work), Reveal in file manager and Open logs folder, dropping files other than
+images from your computer onto a prompt (Attach file picks on the server; images can be dropped, pasted or picked with
+[Photo from this device](screen-focus.md#attachments)), grid thumbnails of designs, auto-update
 (rebuild the image), telemetry and crash reports (nothing is started, asked or sent), and loopback dev
 servers in the Browser preview extension (they would be the browser's localhost, not the server's).

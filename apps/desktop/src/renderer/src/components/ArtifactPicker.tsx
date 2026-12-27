@@ -1,7 +1,8 @@
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type RefObject } from 'react';
 import { MESSAGE_ARTIFACT_LIMIT, type ArtifactMeta } from '@oide/protocol';
-import { Icon } from '@oide/ui';
+import { Icon, isTouch } from '@oide/ui';
 import { invokeOr, ipcErrorMessage } from '../lib/bridge';
+import { useRoomAbove } from '../lib/roomAbove';
 
 export interface ArtifactPickerProps {
   /** The popover's id (the trigger's `aria-controls`). */
@@ -39,7 +40,8 @@ export interface ArtifactPickerProps {
  * A filter field on top, a multi-select listbox of title and kind, then Attach N and Cancel.
  * Keyboard: the filter has focus first; ArrowDown (or Tab) goes into the list, arrows move, Space
  * ticks a row, Enter attaches (on a row with nothing ticked, that row), Esc closes and returns focus
- * to the trigger. Past `max` the unticked rows are disabled and a note says why.
+ * to the trigger. Past `max` the unticked rows are disabled and a note says why. On a phone it takes the window's
+ * width and only the height above the message box, where the list scrolls.
  */
 export function ArtifactPicker({
   id,
@@ -81,10 +83,11 @@ export function ArtifactPicker({
   }, [projectId]);
 
   // Focus moves into the picker at once (the filter field) so Esc is handled here and does not
-  // fall through to the global view.back.
+  // fall through to the global view.back. By touch the picker itself takes it: a field would open the keyboard over the list.
   useEffect(() => {
-    filterRef.current?.focus();
-  }, []);
+    (isTouch() && !inline ? wrap : filterRef).current?.focus();
+  }, [inline]);
+  const maxHeight = useRoomAbove(wrap, !inline);
 
   useEffect(() => {
     if (inline) return;
@@ -178,17 +181,18 @@ export function ArtifactPicker({
           onClose(true);
         }
       }}
+      style={{ maxHeight }}
       className={
         inline
           ? `${className ?? ''} flex flex-col rounded-lg border border-line-3 bg-card focus:outline-none`
-          : `${className ?? 'absolute bottom-[calc(100%+6px)] right-10'} z-30 w-[300px] flex flex-col rounded-[10px] border border-line-3 bg-card shadow-dialog focus:outline-none`
+          : `${className ?? 'absolute bottom-[calc(100%+6px)] right-10'} z-30 w-[300px] phone:left-2 phone:right-2 phone:w-auto flex flex-col rounded-[10px] border border-line-3 bg-card shadow-dialog focus:outline-none`
       }
     >
-      <div className="px-2 pt-2 pb-1.5 border-b border-line">
+      <div className="shrink-0 px-2 pt-2 pb-1.5 border-b border-line">
         <label htmlFor={filterId} className="sr-only">
           Filter artifacts
         </label>
-        <div className="flex items-center gap-1.5 h-[28px] px-2 rounded-md border border-line-3 bg-panel focus-within:border-accent">
+        <div className="flex items-center gap-1.5 h-[28px] touch:h-11 px-2 rounded-md border border-line-3 bg-panel focus-within:border-accent">
           <Icon name="search" size={13} className="text-ink-3 shrink-0" />
           <input
             ref={filterRef}
@@ -204,11 +208,11 @@ export function ArtifactPicker({
               setActive(0);
             }}
             onKeyDown={onFilterKey}
-            className="flex-1 min-w-0 border-0 outline-none bg-transparent text-[12.5px] text-ink placeholder:text-ink-3 focus-visible:outline-none"
+            className="flex-1 min-w-0 touch:h-full border-0 outline-none bg-transparent text-[12.5px] text-ink placeholder:text-ink-3 focus-visible:outline-none"
           />
         </div>
       </div>
-      <div className="max-h-[220px] overflow-auto py-1">
+      <div className="max-h-[220px] phone:max-h-[calc(var(--app-height)*0.5)] min-h-0 overflow-auto overscroll-contain py-1">
         {error && <div className="px-3 py-2 text-[12px] text-bad">{error}</div>}
         {!all && !error && <div className="px-3 py-2 text-[12px] text-ink-3">Loading…</div>}
         {all && all.length === 0 && <div className="px-3 py-2 text-[12px] text-ink-3">No artifacts in this project yet.</div>}
@@ -232,7 +236,7 @@ export function ArtifactPicker({
                   onFocus={() => setActive(i)}
                   onClick={() => toggle(a)}
                   onKeyDown={(e) => onRowKey(e, i, a)}
-                  className={`w-full flex items-center gap-2 h-9 px-3 text-[12.5px] text-ink outline-none select-none ${off ? 'opacity-50 cursor-default' : 'cursor-pointer hover:bg-selected'} focus-visible:bg-selected`}
+                  className={`w-full flex items-center gap-2 h-9 touch:h-11 px-3 text-[12.5px] text-ink outline-none select-none ${off ? 'opacity-50 cursor-default' : 'cursor-pointer hover:bg-selected'} focus-visible:bg-selected`}
                 >
                   <span
                     aria-hidden="true"
@@ -249,15 +253,15 @@ export function ArtifactPicker({
         )}
       </div>
       {atLimit && available.length > 0 && (
-        <div id={noteId} className="px-3 py-1.5 border-t border-line text-[11.5px] text-ink-3">
+        <div id={noteId} className="shrink-0 px-3 py-1.5 border-t border-line text-[11.5px] text-ink-3">
           {limitNote ?? `Up to ${limit} artifacts per message`}
         </div>
       )}
-      <div className="flex items-center justify-end gap-2 px-2 py-2 border-t border-line">
+      <div className="shrink-0 flex items-center justify-end gap-2 px-2 py-2 border-t border-line">
         <button
           type="button"
           onClick={() => onClose(true)}
-          className="h-[28px] px-2.5 rounded-[7px] border border-line-3 bg-transparent text-ink-2 text-[12px] hover:bg-raised"
+          className="h-[28px] touch:h-11 px-2.5 touch:px-4 rounded-[7px] border border-line-3 bg-transparent text-ink-2 text-[12px] hover:bg-raised"
         >
           Cancel
         </button>
@@ -265,7 +269,7 @@ export function ArtifactPicker({
           type="button"
           disabled={picked.length === 0}
           onClick={() => attach(picked)}
-          className="h-[28px] px-2.5 rounded-[7px] border-0 bg-accent text-on-accent text-[12px] font-medium hover:brightness-110 disabled:opacity-50"
+          className="h-[28px] touch:h-11 px-2.5 touch:px-4 rounded-[7px] border-0 bg-accent text-on-accent text-[12px] font-medium hover:brightness-110 disabled:opacity-50"
         >
           {picked.length ? `${verb} ${picked.length}` : verb}
         </button>

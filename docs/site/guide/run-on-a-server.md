@@ -172,7 +172,8 @@ Voice mode**, pick one, paste the key and press **Save key**. Usage is billed to
 
 - Desktop notifications.
 - Reveal in file manager and Open logs folder.
-- Dropping files from your computer onto a prompt. Use Attach file, which picks a file on the server.
+- Dropping files other than images from your computer onto a prompt. Attach file picks a file on the server. For an image
+  on your phone or computer, use **Photo from this device** beside it.
 - Grid thumbnails of designs.
 - Automatic updates. Rebuild the image to update.
 - Telemetry and crash reports. Nothing is started, asked or sent.

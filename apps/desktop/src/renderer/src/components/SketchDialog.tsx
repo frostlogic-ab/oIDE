@@ -28,6 +28,7 @@ import { modEnterLabel } from '../lib/bridge';
 import { exportFittingSketch, nextSketchName, SKETCH_PADDING, type SketchScene } from '../lib/sketch';
 import { trackSketchAttached, trackSketchDiscarded } from '../lib/telemetry';
 import { keepKeysInEditor } from '../screens/Artifacts/SourceEditor';
+import { usePhone } from '../lib/phone';
 import type { AttachmentsState } from './Attachments';
 
 export interface SketchDialogProps {
@@ -71,6 +72,7 @@ function idle(a: AppState): boolean {
 }
 
 export default function SketchDialog({ state, editKey, surface, onClose }: SketchDialogProps) {
+  const phone = usePhone();
   const stored = editKey ? state.sketches[editKey] : undefined;
   const editing = Boolean(editKey && stored);
   // Read once: the dialog is mounted for one sketch.
@@ -173,10 +175,11 @@ export default function SketchDialog({ state, editKey, surface, onClose }: Sketc
         onClose={requestClose}
         dismissOnScrim={false}
         title={editing ? 'Edit sketch' : 'Sketch'}
-        description="Draw boxes, arrows and a few labels. It is attached as an image."
+        description={phone ? undefined : 'Draw boxes, arrows and a few labels. It is attached as an image.'}
         width="90vw"
         showClose
-        className="h-[90vh] min-w-[640px] min-h-[480px]"
+        // On a phone it covers the whole visible window, above the keyboard.
+        className="h-[90vh] min-w-[640px] min-h-[480px] phone:fixed phone:inset-x-0 phone:top-(--app-top) phone:h-(--app-height) phone:rounded-none phone:border-0"
         footer={
           <div className="flex flex-1 items-center gap-2">
             <span role={error ? 'alert' : undefined} className={`flex-1 min-w-0 text-[12px] ${error ? 'text-bad' : 'text-ink-3'}`}>
@@ -191,7 +194,7 @@ export default function SketchDialog({ state, editKey, surface, onClose }: Sketc
               onClick={() => void attach()}
               disabled={empty}
               loading={exporting}
-              kbd={modEnterLabel()}
+              kbd={phone ? undefined : modEnterLabel()}
               title={empty ? 'Draw something first.' : undefined}
               aria-keyshortcuts="Control+Enter Meta+Enter"
             >
@@ -201,7 +204,7 @@ export default function SketchDialog({ state, editKey, surface, onClose }: Sketc
         }
       >
         <div
-          className="oide-whiteboard oide-sketch relative w-full shrink-0 min-h-[320px] h-[calc(90vh-150px)] rounded-[8px] overflow-hidden border border-line-3"
+          className="oide-whiteboard oide-sketch relative w-full shrink-0 min-h-[320px] h-[calc(90vh-150px)] phone:min-h-0 phone:h-[calc(var(--app-height)-148px)] rounded-[8px] overflow-hidden border border-line-3"
           onKeyDownCapture={onCanvasKeyDownCapture}
           onKeyDown={keepKeysInEditor}
         >

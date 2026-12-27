@@ -59,4 +59,17 @@ describe('AskUserQuestion prompt', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Skip' }));
     expect(invoke).toHaveBeenCalledWith('agents.answerPermission', { agentId: 'a-1', answer: { requestId: 'perm-1', behavior: 'deny', message: SKIPPED_QUESTIONS } });
   });
+
+  it('four options and Other have a hit area for a finger; a tap on an option\'s text picks it', () => {
+    const options = ['Green', 'Amber', 'Blue', 'Red'].map((label) => ({ label, description: `About ${label}` }));
+    render(<PermissionPrompt agentId="a-1" request={{ ...request, input: { questions: [{ question: 'Which colour?', header: 'Colour', multiSelect: false, options }] } }} projectName="oide" />);
+    const radios = screen.getAllByRole('radio') as HTMLInputElement[];
+    expect(radios).toHaveLength(4);
+    for (const r of radios) expect(r.closest('label')!.className).toContain('touch:min-h-11');
+    expect(screen.getByRole('textbox', { name: 'Other' }).className).toContain('touch:h-11');
+    fireEvent.click(screen.getByText('About Blue'));
+    expect(radios.map((r) => r.checked)).toEqual([false, false, true, false]);
+    fireEvent.click(screen.getByRole('button', { name: 'Send answer' }));
+    expect(invoke).toHaveBeenCalledWith('agents.answerPermission', expect.objectContaining({ answer: expect.objectContaining({ updatedInput: { answers: { 'Which colour?': 'Blue' } } }) }));
+  });
 });

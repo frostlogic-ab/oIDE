@@ -5,6 +5,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ArtifactMeta, type OideBridge } from '@oide/protocol';
 import { installFallbackBridge } from '../lib/bridge';
+import { stubMedia } from '../lib/mediaTestHelper';
 import { ArtifactPicker } from './ArtifactPicker';
 
 const meta = (id: string, title: string, kind: ArtifactMeta['kind']) =>
@@ -15,7 +16,11 @@ const list = [meta('a-main', 'Main window', 'design'), meta('a-rfc', 'Manifest R
 beforeEach(() => {
   installFallbackBridge({ invoke: async (c: string) => (c === 'artifacts.list' ? list : []), on: () => () => {}, platform: 'win32' } as unknown as OideBridge);
 });
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
 
 function Host(props: { exclude?: string[]; max?: number; onPick?: (l: ArtifactMeta[]) => void }) {
   const [open, setOpen] = useState(false);
@@ -127,5 +132,39 @@ describe('ArtifactPicker', () => {
     expect(options()[3]!.getAttribute('aria-selected')).toBe('false');
     fireEvent.click(screen.getByRole('button', { name: 'Attach 2' }));
     expect(onPick.mock.calls[0]![0].map((a: ArtifactMeta) => a.id)).toEqual(['a-main', 'a-retry']);
+  });
+});
+
+describe('ArtifactPicker by touch', () => {
+  it('takes the focus itself, so no keyboard opens over the list; Esc and taps still work', async () => {
+    stubMedia({ phone: true, touch: true });
+    const onPick = vi.fn();
+    render(<Host onPick={onPick} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Attach artifact' }));
+    await waitFor(() => expect(options()).toHaveLength(4));
+    expect(document.activeElement).toBe(screen.getByRole('dialog', { name: 'Attach artifacts' }));
+    fireEvent.click(options()[1]!);
+    fireEvent.click(screen.getByRole('button', { name: 'Attach 1' }));
+    expect(onPick).toHaveBeenCalledWith([list[1]]);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Attach artifact' }));
+    key('Escape');
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('is no higher than the room above the message box', () => {
+    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+      return (this.id === 'picker' ? { top: -100, bottom: 240 } : { top: 44, bottom: 400 }) as DOMRect;
+    });
+    stubMedia({ phone: true, touch: true });
+    const { unmount } = render(<Host />);
+    fireEvent.click(screen.getByRole('button', { name: 'Attach artifact' }));
+    expect(screen.getByRole('dialog').style.maxHeight).toBe('188px'); // 240 - 44 - 8
+    unmount();
+    // With a mouse in a wide window nothing limits it.
+    stubMedia({});
+    render(<Host />);
+    fireEvent.click(screen.getByRole('button', { name: 'Attach artifact' }));
+    expect(screen.getByRole('dialog').style.maxHeight).toBe('');
   });
 });

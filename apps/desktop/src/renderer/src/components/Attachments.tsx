@@ -1,10 +1,11 @@
 import { lazy, Suspense, useCallback, useRef, useState, type ClipboardEvent, type DOMAttributes, type DragEvent, type SyntheticEvent } from 'react';
 import { createPortal } from 'react-dom';
-import { ATTACHMENT_LIMITS, type ImageAttachment, type MessageAttachment, type PickedAttachments, type SketchSurface } from '@oide/protocol';
+import { ATTACHMENT_LIMITS, IMAGE_MEDIA_TYPES, type ImageAttachment, type MessageAttachment, type PickedAttachments, type SketchSurface } from '@oide/protocol';
 import { Dialog, Icon, Spinner } from '@oide/ui';
 import { attachmentBytes, attachmentName, formatSize, imageSrc, isImageType, readImage, rejectedMessages, withinLimits } from '../lib/attachments';
 import { ipcErrorMessage, oide } from '../lib/bridge';
 import type { SketchScene } from '../lib/sketch';
+import { isWebMode } from '../lib/web/bridge';
 
 /** The Sketch canvas: a lazy chunk, so Excalidraw loads only when someone opens it. */
 const SketchDialog = lazy(() => import('./SketchDialog'));
@@ -19,8 +20,11 @@ export interface AttachmentsState {
   dragging: boolean;
   busy: boolean;
   add(incoming: readonly MessageAttachment[], extraErrors?: string[]): void;
-  /** Pasted or dropped files: images are read here, other files go through preload (main registers their paths). */
-  addFiles(files: readonly File[]): Promise<void>;
+  /**
+   * Pasted or dropped files: images are read here, other files go through preload (main registers their paths).
+   * `photos`: picked with Photo from this device, where anything but an image is refused with the reason.
+   */
+  addFiles(files: readonly File[], from?: 'photos'): Promise<void>;
   /** Attach file: the native multi-file picker (`dialog.pickFiles`). */
   pick(): Promise<void>;
   remove(key: string): void;
@@ -97,7 +101,7 @@ export function useAttachments({
   const fromMain = useCallback((r: PickedAttachments) => add(r.attachments, rejectedMessages(r.rejected)), [add]);
 
   const addFiles = useCallback(
-    async (files: readonly File[]) => {
+    async (files: readonly File[], from?: 'photos') => {
       if (disabled || !files.length) return;
       const gen = generation.current;
       setBusy(true);
@@ -106,9 +110,9 @@ export function useAttachments({
         const errors: string[] = [];
         const others: File[] = [];
         for (const f of files) {
-          if (isImageType(f.type)) {
+          if (from === 'photos' || isImageType(f.type)) {
             try {
-              images.push(await readImage(f));
+              images.push(await readImage(f, from === 'photos' ? 'Photo' : undefined));
             } catch (err) {
               errors.push((err as Error).message);
             }
@@ -243,9 +247,13 @@ export function useAttachments({
   };
 }
 
+const PILL = 'h-[26px] touch:h-11 touch:rounded-[22px] gap-1.5 px-2.5 rounded-[13px] border border-dashed border-line-hover text-[12px] hover:border-ink-4';
+const ICON = 'touch:w-11 touch:h-11 rounded-[7px] border border-line-3 hover:bg-raised';
+
 /**
  * Paperclip button that opens the native picker. `pill`: the Spawn context row's dashed "Attach file"
- * pill; `label` changes its text (Plan with an agent: "Add image").
+ * pill; `label` changes its text (Plan with an agent: "Add image"). In web mode that picker shows the server's
+ * files, so Photo from this device sits beside it.
  */
 export function AttachFileButton({
   state,
@@ -261,22 +269,63 @@ export function AttachFileButton({
   label?: string;
 }) {
   const common = 'shrink-0 inline-flex items-center justify-center bg-transparent text-ink-2 hover:text-ink disabled:opacity-50';
+  const look = `${common} ${variant === 'pill' ? PILL : `${ICON} ${size === 30 ? 'w-[30px] h-[30px]' : 'w-7 h-7'}`}`;
   return (
-    <button
-      type="button"
-      aria-label={variant === 'icon' ? label : undefined}
-      title="Attach file (or paste a screenshot, or drop files here)"
-      disabled={disabled || state.busy}
-      onClick={() => void state.pick()}
-      className={
-        variant === 'pill'
-          ? `${common} h-[26px] gap-1.5 px-2.5 rounded-[13px] border border-dashed border-line-hover text-[12px] hover:border-ink-4`
-          : `${common} rounded-[7px] border border-line-3 hover:bg-raised ${size === 30 ? 'w-[30px] h-[30px]' : 'w-7 h-7'}`
-      }
-    >
-      <Icon name="paperclip" size={variant === 'pill' ? 13 : 15} />
-      {variant === 'pill' && label}
-    </button>
+    <>
+      <button
+        type="button"
+        aria-label={variant === 'icon' ? label : undefined}
+        title="Attach file (or paste a screenshot, or drop files here)"
+        disabled={disabled || state.busy}
+        onClick={() => void state.pick()}
+        className={look}
+      >
+        <Icon name="paperclip" size={variant === 'pill' ? 13 : 15} />
+        {variant === 'pill' && label}
+      </button>
+      {isWebMode() && <DevicePhotoButton state={state} disabled={disabled} variant={variant} className={look} />}
+    </>
+  );
+}
+
+const PHOTO_LABEL = 'Photo from this device';
+
+/**
+ * Web mode: images from the phone or computer the browser runs on, the camera included, read in the page as a pasted
+ * image is. `accept` names the types an agent takes: an iPhone then gives its own photos (HEIC) as JPEG.
+ */
+function DevicePhotoButton({ state, disabled, variant, className }: { state: AttachmentsState; disabled?: boolean; variant: 'icon' | 'pill'; className: string }) {
+  const input = useRef<HTMLInputElement>(null);
+  return (
+    <>
+      <button
+        type="button"
+        aria-label={variant === 'icon' ? PHOTO_LABEL : undefined}
+        title={PHOTO_LABEL}
+        disabled={disabled || state.busy}
+        onClick={() => input.current?.click()}
+        className={className}
+      >
+        <Icon name="image" size={variant === 'pill' ? 13 : 15} />
+        {variant === 'pill' && PHOTO_LABEL}
+      </button>
+      <input
+        ref={input}
+        type="file"
+        accept={IMAGE_MEDIA_TYPES.join(',')}
+        multiple
+        hidden
+        aria-label={PHOTO_LABEL}
+        // Its own click, sent by the button, is not one on the host (a Wall tile opens on a click).
+        onClick={(e) => e.stopPropagation()}
+        onChange={(e) => {
+          const files = Array.from(e.target.files ?? []);
+          // The same photo can be picked again after it was removed.
+          e.target.value = '';
+          void state.addFiles(files, 'photos');
+        }}
+      />
+    </>
   );
 }
 
@@ -356,8 +405,8 @@ export function SketchButton({
           onClick={() => state.openSketch(null)}
           className={
             variant === 'pill'
-              ? `${common} h-[26px] gap-1.5 px-2.5 rounded-[13px] border border-dashed border-line-hover text-[12px] hover:border-ink-4`
-              : `${common} rounded-[7px] border border-line-3 hover:bg-raised ${size === 30 ? 'w-[30px] h-[30px]' : 'w-7 h-7'}`
+              ? `${common} ${PILL}`
+              : `${common} ${ICON} ${size === 30 ? 'w-[30px] h-[30px]' : 'w-7 h-7'}`
           }
         >
           <Icon name="pencil" size={variant === 'pill' ? 13 : 15} />
@@ -394,19 +443,19 @@ export function AttachmentTray({ state, compact = false, className }: { state: A
   return (
     <div className={`flex flex-col gap-1 min-w-0 ${className ?? ''}`}>
       {state.items.length > 0 && (
-        <ul aria-label="Attachments" className={`flex gap-1.5 min-w-0 list-none m-0 p-0 ${compact ? 'flex-nowrap overflow-x-auto' : 'flex-wrap'}`}>
+        <ul aria-label="Attachments" className={`flex gap-1.5 min-w-0 list-none m-0 p-0 ${compact ? 'flex-nowrap overflow-x-auto' : 'flex-wrap phone:flex-nowrap phone:overflow-x-auto'}`}>
           {state.items.map(({ key, attachment: a }) => {
             const name = attachmentName(a);
             const size = formatSize(attachmentBytes(a));
             const sketch = key in state.sketches;
             return (
-              <li key={key} title={a.kind === 'file' ? `${name} · ${size} · ${a.path}` : `${name} · ${size}`} className={`shrink-0 inline-flex items-center gap-1.5 rounded-[8px] border border-line-3 bg-raised pl-1 pr-0.5 ${compact ? 'h-6 max-w-[160px]' : 'h-[30px] max-w-[240px]'}`}>
+              <li key={key} title={a.kind === 'file' ? `${name} · ${size} · ${a.path}` : `${name} · ${size}`} className={`shrink-0 inline-flex items-center gap-1.5 rounded-[8px] border border-line-3 bg-raised pl-1 pr-0.5 touch:h-[46px] ${compact ? 'h-6 max-w-[160px]' : 'h-[30px] max-w-[240px]'}`}>
                 {a.kind === 'image' ? (
                   <button
                     type="button"
                     aria-label={sketch ? `Edit ${name}` : `Preview ${name}`}
                     onClick={() => (sketch ? state.openSketch(key) : preview.open(key))}
-                    className={`shrink-0 p-0 border-0 bg-transparent rounded-[4px] hover:opacity-80 ${sketch ? 'cursor-pointer' : 'cursor-zoom-in'}`}
+                    className={`shrink-0 p-0 border-0 bg-transparent rounded-[4px] hover:opacity-80 touch:h-full touch:min-w-9 touch:inline-flex touch:items-center touch:justify-center ${sketch ? 'cursor-pointer' : 'cursor-zoom-in'}`}
                   >
                     <img src={imageSrc(a)} alt="" className={`block ${compact ? 'w-4 h-4' : 'w-[22px] h-[22px]'} rounded-[4px] object-cover bg-chrome`} />
                   </button>
@@ -421,7 +470,7 @@ export function AttachmentTray({ state, compact = false, className }: { state: A
                     aria-label="Edit sketch"
                     title="Edit sketch"
                     onClick={() => state.openSketch(key)}
-                    className="shrink-0 w-5 h-5 inline-flex items-center justify-center rounded-full border-0 bg-transparent text-ink-3 hover:text-ink hover:bg-selected"
+                    className="shrink-0 w-5 h-5 touch:w-10 touch:h-full inline-flex items-center justify-center rounded-full border-0 bg-transparent text-ink-3 hover:text-ink hover:bg-selected"
                   >
                     <Icon name="pencil" size={11} />
                   </button>
@@ -430,7 +479,7 @@ export function AttachmentTray({ state, compact = false, className }: { state: A
                   type="button"
                   aria-label={`Remove ${name}`}
                   onClick={() => state.remove(key)}
-                  className="shrink-0 w-5 h-5 inline-flex items-center justify-center rounded-full border-0 bg-transparent text-ink-3 hover:text-ink hover:bg-selected"
+                  className="shrink-0 w-5 h-5 touch:w-10 touch:h-full inline-flex items-center justify-center rounded-full border-0 bg-transparent text-ink-3 hover:text-ink hover:bg-selected"
                 >
                   <Icon name="close" size={11} />
                 </button>
@@ -443,7 +492,7 @@ export function AttachmentTray({ state, compact = false, className }: { state: A
         <div role="alert" className="flex items-start gap-1.5 text-[12px] leading-[1.4] text-bad">
           <Icon name="alert-circle" size={13} className="mt-px shrink-0" />
           <span className="min-w-0 flex-1">{state.error}</span>
-          <button type="button" aria-label="Dismiss" onClick={state.dismissError} className="shrink-0 w-4 h-4 inline-flex items-center justify-center border-0 bg-transparent text-bad hover:text-ink">
+          <button type="button" aria-label="Dismiss" onClick={state.dismissError} className="shrink-0 w-4 h-4 inline-flex items-center justify-center border-0 bg-transparent text-bad hover:text-ink touch:relative touch:after:absolute touch:after:-inset-3.5">
             <Icon name="close" size={10} />
           </button>
         </div>

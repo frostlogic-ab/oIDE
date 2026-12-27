@@ -7,7 +7,9 @@ import { OnceTip } from '../../../components/OnceTip';
 import { ArtifactPicker } from '../../../components/ArtifactPicker';
 import { ipcErrorMessage, modEnterLabel, oide } from '../../../lib/bridge';
 import { insertText } from '../../../lib/slash';
+import { enterSends } from '../../../lib/enterKey';
 import { isImeComposing } from '../../../lib/ime';
+import { usePhone } from '../../../lib/phone';
 import { toast } from '../../../stores/ui';
 import { useAgent, useAgents } from '../../../stores/agents';
 import { isGateRunning } from '../../Review/verification';
@@ -37,7 +39,8 @@ export interface ComposerProps {
   onSent?(message: UserMessage): void;
   /**
    * A narrow host (the Artifacts agent panel): the text gets the full width and Attach file, Sketch,
-   * Attach artifact (icon only) and Send sit on a row beneath it.
+   * Attach artifact (icon only) and Send sit on a row beneath it. On a phone Focus has the same two rows, from one
+   * edge of the session to the other.
    */
   compact?: boolean;
 }
@@ -60,7 +63,7 @@ export const COMPACT_COMPOSER = {
 
 /**
  * "Steer this agent, or type / for commands". Enter or Ctrl/Cmd+Enter sends, Shift+Enter adds a
- * line. A leading "/" opens the CLI's command list (SlashMenu); picking inserts `/<command> ` and
+ * line; on touch Enter adds the line and Send sends (`enterSends`). A leading "/" opens the CLI's command list (SlashMenu); picking inserts `/<command> ` and
  * `/compact` asks first (confirm dialog). Screenshots paste in as images, files drop in or come from
  * Attach file; they show as chips and go with the next message. Attach artifact ticks several of
  * `artifacts.list` at once (ArtifactPicker); each shows as a removable chip and they go as one
@@ -85,6 +88,9 @@ export function Composer({ ref: handle, agentId, projectId, placeholder, command
     setDraft(agentId, next);
     setDraftState({ agentId, text: next });
   };
+  const phone = usePhone();
+  const rows = compact || phone;
+  const docked = phone && !compact;
   const [artifacts, setArtifacts] = useState<ArtifactMeta[]>([]);
   const [sending, setSending] = useState(false);
   const [pickerOpen, setPickerOpen] = useState(false);
@@ -139,7 +145,7 @@ export function Composer({ ref: handle, agentId, projectId, placeholder, command
     if (!el) return;
     el.style.height = 'auto';
     el.style.height = `${Math.min(160, el.scrollHeight)}px`;
-  }, [text]);
+  }, [text, rows]);
 
   /** Esc or a pick hands focus back to the trigger; an outside click leaves it where the user clicked. */
   const closePicker = useCallback((restoreFocus: boolean) => {
@@ -188,7 +194,7 @@ export function Composer({ ref: handle, agentId, projectId, placeholder, command
       onCycleMode();
       return;
     }
-    if (e.key === 'Enter' && !e.shiftKey) {
+    if (enterSends(e)) {
       e.preventDefault();
       void send();
     }
@@ -225,14 +231,14 @@ export function Composer({ ref: handle, agentId, projectId, placeholder, command
       <div
         ref={boxRef}
         {...(disabled ? { role: 'group', 'aria-label': disabledReason, tabIndex: -1 } : {})}
-        className={`flex flex-col gap-2 py-2 pr-2 pl-3.5 border bg-card rounded-xl outline-none ${atts.dragging ? 'border-accent' : disabled ? 'border-line-2' : 'border-line-3'}`}
+        className={`flex flex-col gap-2 border bg-card outline-none ${docked ? 'py-1.5 border-x-0 border-b-0' : 'py-2 pr-2 pl-3.5 rounded-xl'} ${atts.dragging ? 'border-accent' : disabled ? 'border-line-2' : 'border-line-3'}`}
       >
         {/* A draft hides the placeholder, which says it otherwise. */}
-        {disabled && text && <span className="text-[12px] text-ink-3">{disabledReason}</span>}
-        <AttachmentTray state={atts} className="pr-1.5" />
+        {disabled && text && <span className={`text-[12px] text-ink-3 ${docked ? 'px-3' : ''}`}>{disabledReason}</span>}
+        <AttachmentTray state={atts} className={docked ? 'px-2' : 'pr-1.5'} />
         {artifacts.length > 0 && (
           // The chips wrap; past two lines the row scrolls.
-          <ul aria-label="Attached artifacts" className="flex flex-wrap gap-1.5 max-h-[58px] overflow-y-auto pr-1.5 m-0 p-0 list-none">
+          <ul aria-label="Attached artifacts" className={`flex flex-wrap gap-1.5 max-h-[58px] overflow-y-auto m-0 p-0 list-none ${docked ? 'px-2' : 'pr-1.5'}`}>
             {artifacts.map((a) => (
               <li key={a.id} className="max-w-full min-w-0">
                 <Chip icon="artifacts" onRemove={() => setArtifacts((prev) => prev.filter((p) => p.id !== a.id))} removeLabel={`Remove ${a.title}`} className="max-w-full">
@@ -242,9 +248,9 @@ export function Composer({ ref: handle, agentId, projectId, placeholder, command
             ))}
           </ul>
         )}
-        {/* Focus: one row, the text then the controls. Compact (a narrow panel): the text takes the
+        {/* Focus: one row, the text then the controls. Compact (a narrow panel) and a phone: the text takes the
             whole width and the controls sit on a row beneath it, Send at its right end. */}
-        <div className={compact ? COMPACT_COMPOSER.rows : 'flex items-center gap-2'}>
+        <div className={rows ? COMPACT_COMPOSER.rows : 'flex items-center gap-2'}>
           <label htmlFor={inputId} className="sr-only">
             {subagentName ? `Message the lead agent about ${subagentName}` : 'Message this agent'}
           </label>
@@ -260,9 +266,9 @@ export function Composer({ ref: handle, agentId, projectId, placeholder, command
             onChange={(e) => setText(e.target.value)}
             onKeyDown={onKeyDown}
             onPaste={atts.onPaste}
-            className={`${compact ? COMPACT_COMPOSER.text : 'flex-1'} min-w-0 resize-none border-0 outline-none bg-transparent text-ink text-[13.5px] leading-[20px] py-[5px] placeholder:text-ink-3 focus-visible:outline-none`}
+            className={`${rows ? COMPACT_COMPOSER.text : 'flex-1'} ${docked ? 'box-border px-3 max-h-[calc(var(--app-height)*0.3)]' : ''} min-w-0 resize-none border-0 outline-none bg-transparent text-ink text-[13.5px] leading-[20px] touch:leading-[22px] py-[5px] placeholder:text-ink-3 focus-visible:outline-none`}
           />
-          <div role={compact ? 'group' : undefined} aria-label={compact ? 'Message tools' : undefined} className={compact ? COMPACT_COMPOSER.tools : 'contents'}>
+          <div role={rows ? 'group' : undefined} aria-label={rows ? 'Message tools' : undefined} className={rows ? `${COMPACT_COMPOSER.tools} ${docked ? 'px-2' : ''}` : 'contents'}>
             <AttachFileButton state={atts} disabled={disabled} />
             <SketchButton state={atts} surface="focus" disabled={disabled} />
             <button
@@ -273,12 +279,12 @@ export function Composer({ ref: handle, agentId, projectId, placeholder, command
               aria-controls={pickerOpen ? pickerId : undefined}
               disabled={disabled}
               onClick={() => setPickerOpen((o) => !o)}
-              aria-label={compact ? 'Attach artifact' : undefined}
-              title={compact ? 'Attach artifact' : undefined}
-              className={`h-[30px] shrink-0 rounded-[7px] border border-line-3 bg-transparent text-ink-2 text-[12px] flex items-center gap-[5px] hover:bg-raised disabled:opacity-50 ${compact ? 'w-[30px] justify-center' : 'px-2.5'}`}
+              aria-label={rows ? 'Attach artifact' : undefined}
+              title={rows ? 'Attach artifact' : undefined}
+              className={`h-[30px] shrink-0 rounded-[7px] border border-line-3 bg-transparent text-ink-2 text-[12px] flex items-center gap-[5px] hover:bg-raised disabled:opacity-50 touch:h-11 ${rows ? 'w-[30px] touch:w-11 justify-center' : 'px-2.5'}`}
             >
               <Icon name="artifacts" size={14} />
-              {!compact && 'Attach artifact'}
+              {!rows && 'Attach artifact'}
             </button>
             <button
               type="button"
@@ -286,7 +292,7 @@ export function Composer({ ref: handle, agentId, projectId, placeholder, command
               title={`Send (Enter or ${modEnterLabel()})`}
               disabled={!canSend}
               onClick={() => void send()}
-              className={`${compact ? `${COMPACT_COMPOSER.send} ` : ''}w-8 h-8 shrink-0 rounded-md border-0 bg-accent text-on-accent flex items-center justify-center hover:brightness-110 disabled:opacity-50`}
+              className={`${rows ? `${COMPACT_COMPOSER.send} ` : ''}w-8 h-8 touch:w-11 touch:h-11 shrink-0 rounded-md border-0 bg-accent text-on-accent flex items-center justify-center hover:brightness-110 disabled:opacity-50`}
             >
               <Icon name="arrow-up" size={18} />
             </button>
