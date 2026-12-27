@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
+import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode, type Ref } from 'react';
 import type { AgentSummary, PermissionMode, SubagentInfo } from '@oide/protocol';
-import { Badge, Button, ContextRing, ContextRingButton, Icon, IconButton, Menu, type MenuItem, Tooltip, contextFraction, contextPercent, contextTooltip, modelFamily, subagentStatusMeta } from '@oide/ui';
+import { Badge, Button, ContextRing, ContextRingButton, Icon, IconButton, Menu, type MenuItem, Tooltip, cn, contextFraction, contextPercent, contextTooltip, modelFamily, subagentStatusMeta } from '@oide/ui';
 import { useAgents } from '../../../stores/agents';
 import { useAgy } from '../../../stores/agy';
 import { useCodex } from '../../../stores/codex';
@@ -9,7 +9,9 @@ import { ipcErrorMessage, oide } from '../../../lib/bridge';
 import { ARCHIVE_REASON_LABEL, formatEnded } from '../../../stores/archive';
 import { canArchive, shownPr } from '../../Wall/logic';
 import { PrLink } from '../../../components/PrLink';
-import { formatTokens } from '../../../lib/format';
+import { formatDuration, formatTokens } from '../../../lib/format';
+import { lineMarkOf, type LinePlace } from '../../../lib/line';
+import { MARK_COLOR, statusTime } from '../../../lib/lineStatus';
 import type { WorktreeAction } from '../../../lib/telemetry';
 import { useRenameRequest } from '../actions';
 import { useModelLabel } from '../modelLabel';
@@ -17,6 +19,7 @@ import { MODE_LABEL, type ModeChoice, isSubagentActive, modelEffort, routeLabel,
 import { budgetTip, startedByAutopilotTip, startedByScheduleTip } from '../../../lib/badgeTips';
 // The status sets the header and the agent's right-click menu share.
 import { PAUSABLE, RERUNNABLE, RESUMABLE, STOPPABLE } from '../../../lib/agentMenu';
+import { StepTracker } from './StepTracker';
 
 const SEP = (
   <span aria-hidden="true" className="text-ink-3 shrink-0">
@@ -25,7 +28,7 @@ const SEP = (
 );
 
 /**
- * The header stays one row down to the 1100px window minimum (main is a size container, see
+ * The header's rows never wrap, down to the 1100px window minimum (main is a size container, see
  * index.tsx): below 700px of session width the title and meta truncate, secondary meta drops,
  * and Raw terminal / Pause / "Context" / "Own context" keep only their icon (the words stay as
  * the accessible name).
@@ -35,6 +38,15 @@ const NARROW_LABEL = '@max-[700px]:sr-only';
 /** Meta line: one line; items keep their size except the one marked to shrink. */
 const META = 'flex items-center gap-2 text-[12px] text-ink-3 whitespace-nowrap overflow-hidden min-w-0 py-0.5 -my-0.5 px-0.5 -mx-0.5';
 const ACTION = '!h-[30px] !rounded-[7px] shrink-0';
+
+/** The other agents that need the person, for "Next that needs you". */
+export interface NeedsYouNext {
+  count: number;
+  /** The key that does the same, as the keymap has it now. */
+  shortcut: string;
+  onNext(): void;
+  buttonRef?: Ref<HTMLButtonElement>;
+}
 
 export interface LeadHeaderProps {
   agent: AgentSummary;
@@ -46,6 +58,7 @@ export interface LeadHeaderProps {
   /** The modes the menu offers (modeChoices), in Shift+Tab order. */
   modes: readonly ModeChoice[];
   onSetMode(mode: PermissionMode): void;
+  needs?: NeedsYouNext;
   onCompact(): void;
   onRawTerminal(): void;
   onPause(): void;
@@ -210,70 +223,103 @@ function StartedBy({ id }: { id: string }) {
   );
 }
 
-export function LeadHeader({ agent, project, now, warnAt, dangerAt, modeShortcut, modes, onSetMode, onCompact, onRawTerminal, onPause, onResume, onStop, onArchive, onUnarchive, onDelete, onRename, onRunAgain, onCopyTranscript, onWorktreeAction }: LeadHeaderProps) {
+/** Title, status and "Next that needs you"; then what it is and its actions (`children`); then its step on the line. */
+function HeaderFrame({ agent, onRename, status, needs, children }: { agent: AgentSummary; onRename?(title: string): void; status: ReactNode; needs?: NeedsYouNext; children: ReactNode }) {
+  return (
+    <div className="flex flex-col gap-1.5 px-5 pt-3 pb-1 border-b border-line min-w-0">
+      <div className="flex items-center gap-2 min-w-0 h-[30px]">
+        <div className="flex-1 min-w-0 flex items-center gap-2">
+          <AgentTitle agent={agent} onRename={onRename} />
+          {status}
+        </div>
+        {needs && needs.count > 0 && (
+          <Button ref={needs.buttonRef} size={28} className={ACTION} kbd={needs.shortcut} onClick={needs.onNext}>
+            <span>
+              Next <span className={NARROW_LABEL}>that needs you</span> · {needs.count}
+            </span>
+          </Button>
+        )}
+      </div>
+      <div className="flex items-center gap-3 @max-[700px]:gap-2 min-w-0 pb-1.5">{children}</div>
+      <StepTracker agent={agent} />
+    </div>
+  );
+}
+
+/** "Needs permission · 3m" next to the title, in its colour; the time only where the summary has one. */
+function LineStatus({ place, time }: { place: LinePlace; time?: string }) {
+  const text = time ? `${place.text} · ${time}` : place.text;
+  return (
+    <span className="min-w-0 flex items-center gap-1.5 text-[12px]" style={{ color: MARK_COLOR[place.mark] }} title={text}>
+      <span aria-hidden="true" className="w-1.5 h-1.5 rounded-full shrink-0 bg-current" />
+      <span className="truncate">{text}</span>
+    </span>
+  );
+}
+
+export function LeadHeader({ agent, project, now, warnAt, dangerAt, modeShortcut, modes, onSetMode, needs, onCompact, onRawTerminal, onPause, onResume, onStop, onArchive, onUnarchive, onDelete, onRename, onRunAgain, onCopyTranscript, onWorktreeAction }: LeadHeaderProps) {
   const worktree = agent.branch ? agent.branch.split('/').pop() : undefined;
   const resumeBlocked = RESUMABLE.has(agent.status) ? agent.resumeBlocked : undefined;
   const resumable = RESUMABLE.has(agent.status) && !resumeBlocked;
   if (agent.archived) {
-    return <ArchivedHeader agent={agent} project={project} worktree={worktree} onUnarchive={onUnarchive} onDelete={onDelete} onRename={onRename} onRunAgain={onRunAgain} onCopyTranscript={onCopyTranscript} onWorktreeAction={onWorktreeAction} />;
+    return <ArchivedHeader agent={agent} project={project} worktree={worktree} needs={needs} onUnarchive={onUnarchive} onDelete={onDelete} onRename={onRename} onRunAgain={onRunAgain} onCopyTranscript={onCopyTranscript} onWorktreeAction={onWorktreeAction} />;
   }
+  const place = lineMarkOf(agent);
   return (
-    <div className={ROW}>
-      <div className="flex flex-col gap-[3px] flex-1 min-w-0">
-        <div className="flex items-center gap-1.5 min-w-0">
-          <AgentTitle agent={agent} onRename={onRename} />
-        </div>
-        <span className={META}>
-          <span className="shrink-0">{project}</span>
-          {worktree && (
-            <>
-              {SEP}
-              <span className="font-mono truncate min-w-[3ch]" title={`worktree ${worktree}`}>
-                <span className="@max-[700px]:hidden">worktree </span>
-                {worktree}
-              </span>
-            </>
-          )}
-          {agent.startedBy && (
-            <span className="contents @max-[700px]:hidden">
-              {SEP}
-              <StartedBy id={agent.startedBy} />
+    <HeaderFrame agent={agent} onRename={onRename} needs={needs} status={place && <LineStatus place={place} time={statusTime(agent, place.mark, now)} />}>
+      <span className={cn(META, 'flex-1')}>
+        <span className="shrink-0">{project}</span>
+        {worktree && (
+          <>
+            {SEP}
+            <span className="font-mono truncate min-w-[3ch]" title={`worktree ${worktree}`}>
+              <span className="@max-[700px]:hidden">worktree </span>
+              {worktree}
             </span>
-          )}
-          {agent.autopilot && (
-            <span className="contents @max-[700px]:hidden">
-              {SEP}
-              <span className="truncate min-w-[3ch]" title={[startedByAutopilotTip(agent.autopilot.cardTitle ?? agent.autopilot.cardId)[0], ...budgetTip(agent.budget)].join(' ')}>
-                Started by Autopilot{agent.autopilot.cardTitle ? ` · ${agent.autopilot.cardTitle}` : ''}
-              </span>
+          </>
+        )}
+        {agent.startedBy && (
+          <span className="contents @max-[700px]:hidden">
+            {SEP}
+            <StartedBy id={agent.startedBy} />
+          </span>
+        )}
+        {agent.autopilot && (
+          <span className="contents @max-[700px]:hidden">
+            {SEP}
+            <span className="truncate min-w-[3ch]" title={[startedByAutopilotTip(agent.autopilot.cardTitle ?? agent.autopilot.cardId)[0], ...budgetTip(agent.budget)].join(' ')}>
+              Started by Autopilot{agent.autopilot.cardTitle ? ` · ${agent.autopilot.cardTitle}` : ''}
             </span>
-          )}
-          {agent.schedule && (
-            <span className="contents @max-[700px]:hidden">
-              {SEP}
-              <span className="truncate min-w-[3ch]" title={startedByScheduleTip(agent.budget).join(' ')}>
-                Started by schedule
-              </span>
+          </span>
+        )}
+        {agent.schedule && (
+          <span className="contents @max-[700px]:hidden">
+            {SEP}
+            <span className="truncate min-w-[3ch]" title={startedByScheduleTip(agent.budget).join(' ')}>
+              Started by schedule
             </span>
-          )}
+          </span>
+        )}
+        {SEP}
+        <ModeMenu current={agent.mode} modes={modes} shortcut={modeShortcut} onSetMode={onSetMode} />
+        {/* Antigravity and Codex agents (ADR 0030, 0040): the CLI and a menu of its models (from the next turn), at every width. */}
+        {agent.provider === 'antigravity' || agent.provider === 'codex' ? (
+          <>
+            {SEP}
+            <CliModelMenu agent={agent} provider={agent.provider} />
+          </>
+        ) : (
+          <span className="contents @max-[700px]:hidden">
+            {SEP}
+            <span className="shrink-0">{modelFamily(agent.model)}</span>
+          </span>
+        )}
+        {/* Its status is next to the title. An agent that is not on the line (a reviewer) has it here. */}
+        <span className={place ? 'contents @max-[700px]:hidden' : 'contents'}>
           {SEP}
-          <ModeMenu current={agent.mode} modes={modes} shortcut={modeShortcut} onSetMode={onSetMode} />
-          {/* Antigravity and Codex agents (ADR 0030, 0040): the CLI and a menu of its models (from the next turn), at every width. */}
-          {agent.provider === 'antigravity' || agent.provider === 'codex' ? (
-            <>
-              {SEP}
-              <CliModelMenu agent={agent} provider={agent.provider} />
-            </>
-          ) : (
-            <span className="contents @max-[700px]:hidden">
-              {SEP}
-              <span className="shrink-0">{modelFamily(agent.model)}</span>
-            </span>
-          )}
-          {SEP}
-          <span className="shrink-0">{runningText(agent, now)}</span>
+          <span className="shrink-0">{place ? `created ${formatDuration(now - agent.createdAt)} ago` : runningText(agent, now)}</span>
         </span>
-      </div>
+      </span>
       <ContextRingButton
         variant="header"
         used={contextFraction(agent.contextUsed, agent.contextWindow)}
@@ -319,7 +365,7 @@ export function LeadHeader({ agent, project, now, warnAt, dangerAt, modeShortcut
         Stop
       </Button>
       <MoreMenu agent={agent} onCopyTranscript={onCopyTranscript} onWorktreeAction={onWorktreeAction} />
-    </div>
+    </HeaderFrame>
   );
 }
 
@@ -328,47 +374,49 @@ function ArchivedHeader({
   agent,
   project,
   worktree,
+  needs,
   onUnarchive,
   onDelete,
   onRename,
   onRunAgain,
   onCopyTranscript,
   onWorktreeAction,
-}: { agent: AgentSummary; project: string; worktree?: string } & Pick<LeadHeaderProps, 'onUnarchive' | 'onDelete' | 'onRename' | 'onRunAgain' | 'onCopyTranscript' | 'onWorktreeAction'>) {
+}: { agent: AgentSummary; project: string; worktree?: string } & Pick<LeadHeaderProps, 'needs' | 'onUnarchive' | 'onDelete' | 'onRename' | 'onRunAgain' | 'onCopyTranscript' | 'onWorktreeAction'>) {
   const info = agent.archived!;
   return (
-    <div className={ROW}>
-      <div className="flex flex-col gap-[3px] flex-1 min-w-0">
-        <div className="flex items-center gap-2 min-w-0">
-          <AgentTitle agent={agent} onRename={onRename} />
-          <Badge tone={info.reason === 'merged' ? 'ok' : info.reason === 'completed' ? 'review' : 'neutral'} icon="archive" className="shrink-0">
-            {ARCHIVE_REASON_LABEL[info.reason]}
-          </Badge>
-        </div>
-        <span className={META}>
-          <span className="shrink-0">{project}</span>
-          {worktree && (
-            <>
-              {SEP}
-              <span className="font-mono truncate min-w-[3ch]" title={`worktree ${worktree}`}>{worktree}</span>
-            </>
-          )}
-          {SEP}
-          <span className="shrink-0">Ended {formatEnded(info.at)}</span>
-          {info.mergeCommit && (
-            <>
-              {SEP}
-              <span className="font-mono shrink-0" title={`Merge commit ${info.mergeCommit}`}>
-                {info.mergeCommit.slice(0, 7)}
-              </span>
-            </>
-          )}
-          <span className="contents @max-[700px]:hidden">
+    <HeaderFrame
+      agent={agent}
+      onRename={onRename}
+      needs={needs}
+      status={
+        <Badge tone={info.reason === 'merged' ? 'ok' : info.reason === 'completed' ? 'review' : 'neutral'} icon="archive" className="shrink-0">
+          {ARCHIVE_REASON_LABEL[info.reason]}
+        </Badge>
+      }
+    >
+      <span className={cn(META, 'flex-1')}>
+        <span className="shrink-0">{project}</span>
+        {worktree && (
+          <>
             {SEP}
-            <span className="shrink-0">Read only</span>
-          </span>
+            <span className="font-mono truncate min-w-[3ch]" title={`worktree ${worktree}`}>{worktree}</span>
+          </>
+        )}
+        {SEP}
+        <span className="shrink-0">Ended {formatEnded(info.at)}</span>
+        {info.mergeCommit && (
+          <>
+            {SEP}
+            <span className="font-mono shrink-0" title={`Merge commit ${info.mergeCommit}`}>
+              {info.mergeCommit.slice(0, 7)}
+            </span>
+          </>
+        )}
+        <span className="contents @max-[700px]:hidden">
+          {SEP}
+          <span className="shrink-0">Read only</span>
         </span>
-      </div>
+      </span>
       {shownPr(agent) && <PrLink pr={shownPr(agent)!} className="shrink-0" />}
       {onRunAgain && (
         <Button size={28} className={ACTION} icon="refresh" onClick={onRunAgain} title="Run again: start a new agent with this goal">
@@ -382,7 +430,7 @@ function ArchivedHeader({
         <span className={NARROW_LABEL}>Delete permanently</span>
       </Button>
       <MoreMenu agent={agent} onCopyTranscript={onCopyTranscript} onWorktreeAction={onWorktreeAction} />
-    </div>
+    </HeaderFrame>
   );
 }
 

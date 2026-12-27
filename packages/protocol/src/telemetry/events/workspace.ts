@@ -45,6 +45,11 @@ export const WORKSPACE_EVENTS = {
     question: 'Is Find in transcript used in Focus, and does it find anything?',
     props: z.object({ results: CountBucket }),
   }),
+  focus_next_needs_you: def({
+    from: 'renderer',
+    question: 'Do people go from one agent that needs them to the next inside Focus, with the button or the key, and is the next one the same kind of need?',
+    props: z.object({ via: z.enum(['button', 'key']), same_kind: z.boolean() }),
+  }),
   focus_worktree_action: def({
     from: 'renderer',
     question: "Which of the Focus header's worktree actions are used (copy branch, copy path, reveal folder, open in Files)?",

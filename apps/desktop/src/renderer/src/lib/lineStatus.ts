@@ -1,0 +1,45 @@
+/** What the line's rows and the Focus header say next to an agent's status text: its colour, and how long it has had it. Pure. */
+import { isOverBudget, type AgentSummary } from '@oide/protocol';
+import { formatDuration, formatResetTime } from './format';
+import type { LineMark } from './line';
+
+/** The colour of a status where it is written out (the design's tones; `StatusMark` draws the same ones). */
+export const MARK_COLOR: Record<LineMark, string> = {
+  queued: 'var(--color-ink-3)',
+  permission: 'var(--color-warn)',
+  question: 'var(--color-warn)',
+  stopped: 'var(--color-bad)',
+  failing: 'var(--color-bad)',
+  running: 'var(--color-ok)',
+  checks: 'var(--color-ok)',
+  review: 'var(--color-ok)',
+  ready: 'var(--color-review)',
+  landed: 'var(--color-ink-3)',
+};
+
+/** How long the agent has had this status, only where its summary records when that began. */
+export function statusTime(agent: AgentSummary, mark: LineMark, now: number): string | undefined {
+  if (agent.status === 'rate-limited') return agent.rateLimitResetAt ? `resets ${formatResetTime(agent.rateLimitResetAt)}` : undefined;
+  const since = statusSince(agent, mark);
+  return since === undefined ? undefined : formatDuration(now - since);
+}
+
+function statusSince(agent: AgentSummary, mark: LineMark): number | undefined {
+  const gate = agent.verification;
+  switch (mark) {
+    case 'permission':
+      return agent.pendingPermission?.createdAt;
+    case 'running':
+      return agent.status === 'waiting-on-job' ? agent.jobWaitSince : undefined;
+    case 'stopped':
+      return isOverBudget(agent) ? agent.budget?.over?.at : agent.status === 'stopped' ? agent.interrupted?.at : undefined;
+    case 'failing':
+      return gate?.state === 'failed' ? gate.finishedAt : undefined;
+    case 'checks':
+      return gate?.state === 'checking' ? gate.startedAt : gate?.finishedAt;
+    case 'ready':
+      return gate ? gate.finishedAt : agent.review?.submittedAt;
+    default:
+      return undefined;
+  }
+}
