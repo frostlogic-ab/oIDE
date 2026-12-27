@@ -100,7 +100,7 @@ export function registerCoreCommands(): () => void {
       group: 'Go to',
       keywords: ['wall', 'mission control', 'home'],
       run: () => {
-        useWall.getState().setView('active');
+        useWall.getState().showLive();
         navigate('wall');
       },
     },
@@ -121,7 +121,7 @@ export function registerCoreCommands(): () => void {
       keywords: ['find', 'filter', 'wall', 'agents', 'title', 'branch', 'project'],
       hint: keymap.label('wall.search'),
       run: () => {
-        useWall.getState().setView('active');
+        useWall.getState().showLive();
         useWall.getState().requestSearchFocus();
         navigate('wall');
       },

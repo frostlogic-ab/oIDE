@@ -62,7 +62,7 @@ one file per entry (entries up to 2026-11-27 are in the frozen [log.md](log.md))
 
 ## Screens
 
-- [pages/screen-wall.md](pages/screen-wall.md): Mission Control wall (Main): tiles per status, inline permission / reply / review, subagent chips, compact confirm, J/K/N/Y/D keys; Archived agents, Interrupted, pull request lifecycle, reload rehydration.
+- [pages/screen-wall.md](pages/screen-wall.md): Mission Control wall (Main): tiles per status, inline permission / reply / review, subagent chips, compact confirm, J/K/N/Y/D keys; the Line view (five columns of one-line agents); Archived agents, Interrupted, pull request lifecycle, reload rehydration.
 - [pages/screen-focus.md](pages/screen-focus.md): Focus: virtualized paged transcript, subagent views by parentToolUseId, pinned permission prompt, composer with / commands and artifacts, inspector (Plan, Subagents, Changes, Artifacts, Terminal).
 - [pages/new-project.md](pages/new-project.md): New project dialog: open a folder (git init a plain one), clone (URL, owner/repo, your GitHub repos via gh; progress, cancel), new repository; SEC-08 locations, clone URL rules, first commit.
 - [pages/screen-spawn.md](pages/screen-spawn.md): Spawn agent: fields → AgentSpec, Agent CLI picker (Claude Code / Antigravity / Codex), presets and model slots, Bypass rules, CLI feature gating.

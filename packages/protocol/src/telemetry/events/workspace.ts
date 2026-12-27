@@ -55,6 +55,11 @@ export const WORKSPACE_EVENTS = {
     question: 'Do people search the Wall to find an agent, and how many tiles match?',
     props: z.object({ results: CountBucket, agents: CountBucket }),
   }),
+  wall_view_changed: def({
+    from: 'renderer',
+    question: 'Which view of the Agents screen do people pick (the Line, the tiles or Archived), and do they stay on the Line or go back to the tiles?',
+    props: z.object({ view: z.enum(['line', 'tiles', 'archived']) }),
+  }),
   notifications_snoozed: def({
     from: 'renderer',
     question: 'Do people use Do not disturb for agent notifications, and for how long?',

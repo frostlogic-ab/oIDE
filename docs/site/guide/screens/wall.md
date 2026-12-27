@@ -1,6 +1,7 @@
 # Wall
 
-The main screen: one tile per agent across every open project.
+The main screen: every agent across every open project. The switch next to the title picks the view: **Line**, **Tiles**
+(the default) or **Archived**.
 
 ## Layout
 
@@ -47,7 +48,18 @@ Focus.
 red with "/compact suggested" at the compact level (both in Settings > Agents). Clicking it asks
 "Compact this session?"; oIDE never compacts without your confirmation.
 
+## The line
+
+One short row per agent, in five columns by the step its work is in: **Queued**, **Working**, **Checking**, **Ready to
+merge** and **Landed today**. About thirty agents fit on one screen, and the counts show where work piles up. In
+Working, what needs you comes first.
+
+Point at a row, or move to it with the keyboard, to read its status and what the agent does or asks. Click it to open
+Focus; right-click it for the same menu as a tile. The picker next to the switch shows one project or all of them.
+
 ## Keys
+
+They work on tiles and on the line's rows.
 
 | Key | Action |
 | --- | --- |
