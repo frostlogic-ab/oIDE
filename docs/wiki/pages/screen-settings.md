@@ -132,7 +132,9 @@ setting looks like it belongs to the neighbouring project.
   does not count toward Max running, but the agents it starts do."
 - **Agent:** CLI (Claude Code, Codex, Antigravity; changing it also sets that CLI's default model: Sonnet, or Codex's /
   Antigravity's default), Model (Claude aliases fastest first, or the CLI's listed models; "A faster model answers
-  sooner"), Effort. They apply the next time it starts.
+  sooner"), Effort (Claude Code only, and the hint says so). A new model or effort applies from the next request; another
+  CLI starts a new session once the running turn ends, and the thread stays on screen
+  ([orchestrator](orchestrator.md#another-model-effort-or-cli)).
 - **How it works:** Drive / Background (`presentation`; the copy says "in the background" or "show me" works per
   request) and Drive speed (slow / normal / fast).
 - **Voice mode** (radios): On this computer (default), OpenAI Realtime, Gemini Live. Picking a cloud mode with no key

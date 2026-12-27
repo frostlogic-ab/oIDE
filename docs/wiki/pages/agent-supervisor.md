@@ -78,7 +78,7 @@ await sup.answerPermission(agentId, answer)  // exact pending id only; "Always" 
 await sup.setMode(agentId, mode) // control request, fallback interrupt + --resume; calls run in order per agent; the spec follows the CLI's own mode changes
 await sup.restartWhenIdle(agentId, mode) // start it again on its session, idle now or when its turn ends (the orchestrator's Bypass all permissions)
 await sup.renewSession(agentId)  // the orchestrator, idle: a new CLI session behind the same agent → { renewed: true, sessionId } or { renewed: false, reason, message }
-await sup.setModel(agentId, model, effort?) // spec + `model-changed` event at once; an idle process ends now, a working one after its turn (`relaunch`), and the next message resumes with the new --model / --effort; refused for a custom model
+await sup.setModel(agentId, model, effort?) // spec + `model-changed` event at once; an idle process ends now, a working one after its turn (`relaunch`), and the next message resumes with the new --model / --effort (the orchestrator is started again at once, `isRestarting`); refused for a custom model, and back to Codex's or agy's default
 await sup.stop / pause / resume(agentId); sup.compact(agentId); await sup.remove(agentId, { deleteWorktree })
 sup.stopSubagent(agentId, subagentId)
 await sup.stopBackgroundCommand(agentId, commandId, { waitMs? })  // one background command, not the agent (ADR 0054); undefined = not found

@@ -188,7 +188,7 @@ export function OrchestratorSection({ settings }: { settings: Settings }) {
       <Rd className="block mt-2">The orchestrator does not count toward Max running, but the agents it starts do.</Rd>
 
       <Sec>Agent</Sec>
-      <Row title="CLI" desc="The agent CLI it runs on: your own, with your own sign-in. A change applies the next time it starts.">
+      <Row title="CLI" desc="The agent CLI it runs on: your own, with your own sign-in. Another CLI starts a new session once the running turn ends; your messages stay on screen, and it is told where you were.">
         {({ titleId, descId }) => (
           <select
             aria-labelledby={titleId}
@@ -208,10 +208,10 @@ export function OrchestratorSection({ settings }: { settings: Settings }) {
           </select>
         )}
       </Row>
-      <Row title="Model" desc="A faster model answers sooner. It plans and talks; the agents it starts do the work on their own models.">
+      <Row title="Model" desc="A faster model answers sooner. It plans and talks; the agents it starts do the work on their own models. A new model applies from your next request.">
         {({ titleId, descId }) => <ModelSelect provider={o.provider} model={o.model} labelledBy={titleId} describedById={descId} />}
       </Row>
-      <Row title="Effort" desc="Lower effort answers sooner.">
+      <Row title="Effort" desc={o.provider === 'claude' ? 'Lower effort answers sooner. A new effort applies from your next request.' : `Only Claude Code takes this. ${o.provider === 'codex' ? 'Codex' : 'Antigravity'} uses its own effort.`}>
         {({ titleId, descId }) => (
           <select aria-labelledby={titleId} aria-describedby={descId} className={inp} value={o.effort} onChange={(e) => void save({ effort: e.target.value })}>
             {EFFORTS.map((e) => (
