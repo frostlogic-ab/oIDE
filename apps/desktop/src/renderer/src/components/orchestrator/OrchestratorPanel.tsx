@@ -10,6 +10,7 @@
  *   place, small separators name the days, and nothing marks a new session.
  * - Its own permission prompt or question, while one waits: answered here only (it has no tile), with no Always (it
  *   belongs to no project) and no Allow / Deny keys (beside the Wall they answer the focused tile).
+ * - After it stopped: why, and Start again (`OrchestratorStopNotice`), above the text box.
  * - A text box: the first message starts it when it is off (main's `orchestrator.send`).
  * - Stop interrupts the running turn, as does Esc twice.
  * - Show me / In the background: drive or background for the next request only.
@@ -31,6 +32,7 @@ import { openUiRequest } from '../../lib/uiOpen';
 import { trackOrchestratorPanel } from '../../lib/telemetry';
 import { useOrchestratorThread } from './thread';
 import type { TranscriptLine } from './transcript';
+import { OrchestratorStopNotice } from './OrchestratorStopNotice';
 import { PlanStepper } from './PlanStepper';
 import { VoiceSetupHost } from './VoiceSetupLine';
 import { PermissionPrompt } from '../../screens/Focus/components/PermissionPrompt';
@@ -80,6 +82,7 @@ export function OrchestratorPanel({ variant }: { variant: 'popover' | 'sidebar' 
   const busy = orchestratorBusy(status);
   const waiting = status?.waiting ?? EMPTY;
   const state = status?.state ?? 'off';
+  const stateLabel = state === 'error' && status?.stopKind === 'plan-limit' ? 'Plan limit reached' : STATE_LABEL[state];
   const presentation: OrchestratorPresentation = next ?? status?.presentation ?? 'drive';
 
   const [draft, setDraft] = useState('');
@@ -176,8 +179,8 @@ export function OrchestratorPanel({ variant }: { variant: 'popover' | 'sidebar' 
       <header className="h-11 shrink-0 flex items-center gap-2 px-3 border-b border-line">
         <Icon name="orchestrator" className="text-accent" />
         <h2 className="text-[13px] font-semibold">Orchestrator</h2>
-        <span className="flex-1 min-w-0 text-[12px] text-ink-3 truncate" title={STATE_LABEL[state]} aria-live="polite">
-          {STATE_LABEL[state]}
+        <span className="flex-1 min-w-0 text-[12px] text-ink-3 truncate" title={stateLabel} aria-live="polite">
+          {stateLabel}
         </span>
         {bypass && (
           <button
@@ -261,8 +264,18 @@ export function OrchestratorPanel({ variant }: { variant: 'popover' | 'sidebar' 
       )}
 
       <div className="shrink-0 border-t border-line p-3 flex flex-col gap-2">
-        {/* Turned on (or started by the first message): the one voice setup offer (not while a prompt waits: it needs the room), its progress and "Voice is ready". */}
-        <VoiceSetupHost offer={state !== 'off' && !pending} />
+        {/* Turned on (or started by the first message): the one voice setup offer (not while a prompt waits or the message that it stopped shows: they need the room), its progress and "Voice is ready". */}
+        <VoiceSetupHost offer={state !== 'off' && state !== 'error' && !pending} />
+        {state === 'error' && status && (
+          <OrchestratorStopNotice
+            status={status}
+            onStarted={() => inputRef.current?.focus()}
+            onSettings={() => {
+              // The popover would cover the settings it opens; a pinned panel stays.
+              if (variant === 'popover') useOrchestrator.getState().closePanel();
+            }}
+          />
+        )}
         {pausedUntil && speaks && <p className="text-[11.5px] text-ink-3 text-balance">Voice paused until {formatResetTime(pausedUntil)}. Resume from the bell in the status bar.</p>}
         <div className="flex items-center gap-2">
           <SegmentedControl
@@ -288,7 +301,7 @@ export function OrchestratorPanel({ variant }: { variant: 'popover' | 'sidebar' 
             value={draft}
             rows={2}
             aria-label="Message the orchestrator"
-            placeholder={state === 'off' ? 'Type to start the orchestrator…' : 'Ask the orchestrator…'}
+            placeholder={state === 'off' ? 'Type to start the orchestrator…' : state === 'error' ? 'Type to start it again with a message…' : 'Ask the orchestrator…'}
             onChange={(e) => setDraft(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
