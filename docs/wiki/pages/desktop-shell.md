@@ -49,6 +49,7 @@ apps/desktop/
   dev build runs beside the installed app instead of handing off to it. The single-instance lock is
   per userData folder, and a second start on the same profile opens another window in the running process. Events go to every
   window (`ctx.emit`); `ctx.emitActive` and `ctx.getWindow()` mean the window focused last.
+  `ctx.hasWindow()` says whether any is open; in [web mode](web-mode.md) it means a connected browser tab.
 - **Hardening** (`security/hardening.ts`, applied to every webContents): navigation away from the app
   and `window.open` are refused; allow-listed `https` URLs (`security/external.ts`, extend with
   `allowExternalHost(host)`) open in the system browser; `<webview>` refused; permissions denied except `clipboard-sanitized-write` (every frame) and `clipboard-read` for the app's own top-level page only (`security/permissions.ts`; the editor's right-click Paste reads through `navigator.clipboard`; artifact previews and extension panels are iframes and are refused).

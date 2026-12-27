@@ -353,6 +353,7 @@ async function start(): Promise<void> {
     agentEvents,
     roots,
     getWindow: () => windows.active(),
+    hasWindow: () => windows.active() !== null,
     openWindow: (trigger) => openAnotherWindow?.(trigger),
     log,
     onQuit: (fn, name) => quitHooks.push({ name: name ?? `hook ${quitHooks.length + 1}`, fn }),

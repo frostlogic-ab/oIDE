@@ -704,10 +704,11 @@ Freefall pattern; ADR 0059 decision 8). Contract: `packages/protocol/src/orchest
   `confirmSeconds` run out. The pill's Cancel or Esc (`orchestrator.confirmAnswer { id, action: 'cancel' }`), or a
   cancel word ("cancel", "stop", "wait", "no", `hasCancelWord`) heard on the transcript, ends it `cancelled`; Now
   (`action: 'now'`) ends it `allowed` at once. `confirm-ended { id, outcome }` follows every end. With no window
-  (`ctx.getWindow()`) and no voice session (`setVoiceSession`, set by the voice cards) it ends `denied-no-ui` at once.
+  (`ctx.hasWindow()`: a desktop window, or a connected browser tab in web mode) and no voice session (`setVoiceSession`, set by the voice cards) it ends `denied-no-ui` at once.
   While notifications are paused ([Do not disturb](desktop-shell.md)) the line is not spoken; the pill shows and a spoken
-  "cancel" works as always, but a voice session alone no longer counts: with no window it ends `denied-no-ui`, also when
-  the pause started during the countdown (checked again when it runs out).
+  "cancel" works as always, but a voice session alone no longer counts: with no window it ends `denied-no-ui`. All of
+  this is checked again when it runs out: a countdown whose last window or voice session went away meanwhile, or that a
+  pause silenced with no window, ends `denied-no-ui` instead of `allowed`.
   `orchestrator.stop` and quit cancel every countdown. Telemetry: `orchestrator_confirmation` (outcome and what for).
 - **Cancel words with no model turn**: `OrchestratorService.send` hands the person's words to `hear` first. Words
   that only cancel ("No.", "wait, wait") stop there (a bare "stop" must not end the turn that waits for the outcome);

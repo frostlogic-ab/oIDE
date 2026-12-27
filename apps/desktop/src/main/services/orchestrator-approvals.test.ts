@@ -146,6 +146,36 @@ describe('voice approvals: prompt_answer', () => {
     expect(t.tracked).toEqual([{ outcome: 'denied-no-ui', for: 'permission' }]);
   });
 
+  it('a countdown whose last window goes away ends denied-no-ui, not allowed; one with a window again is allowed', async () => {
+    const t = setup();
+    const gone = t.approvals.answer({ requestId: 'perm-1', decision: 'allow' });
+    await vi.advanceTimersByTimeAsync(2_000);
+    t.setWindow(false);
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(await gone).toEqual({ outcome: 'denied-no-ui' });
+    expect(t.answers).toEqual([['agt-1', { requestId: 'perm-1', behavior: 'deny', message: NO_UI_APPROVAL_MESSAGE }]]);
+    expect(t.events.at(-1)).toEqual({ kind: 'confirm-ended', id: t.lastConfirm().id, outcome: 'denied-no-ui' });
+    expect(t.tracked).toEqual([{ outcome: 'denied-no-ui', for: 'permission' }]);
+
+    t.setWindow(true);
+    const kept = t.confirmations.confirm({ for: 'command', label: 'Merge work' });
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(await kept).toBe('allowed');
+  });
+
+  it('when the last window goes away, a voice session still shows it until that ends too', async () => {
+    const t = setup();
+    t.confirmations.setVoiceSession(true);
+    const heard = t.confirmations.confirm({ for: 'command', label: 'Merge work' });
+    t.setWindow(false);
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(await heard).toBe('allowed');
+    const lost = t.confirmations.confirm({ for: 'command', label: 'Merge work' });
+    t.confirmations.setVoiceSession(false);
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(await lost).toBe('denied-no-ui');
+  });
+
   it('a voice session shows it with no window', async () => {
     const t = setup({ window: false });
     t.confirmations.setVoiceSession(true);

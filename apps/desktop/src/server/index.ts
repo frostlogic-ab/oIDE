@@ -59,6 +59,11 @@ async function start(): Promise<void> {
   const quitHooks: Array<{ name: string; fn: () => void | Promise<void> }> = [];
   let web: ReturnType<typeof createWebServer> | null = null;
   const emit = createEmitter(() => web?.targets() ?? [], log);
+  // Events for one window go to the browser tab used last (http.ts keeps which one that is).
+  const emitActive = createEmitter(() => {
+    const tab = web?.activeTarget();
+    return tab ? [tab] : [];
+  }, log);
   const roots = new AllowedRoots();
   roots.add(config.userDataDir, 'app-data');
 
@@ -68,9 +73,11 @@ async function start(): Promise<void> {
     appVersion: appVersion(),
     userDataDir: config.userDataDir,
     emit,
+    emitActive,
     agentEvents: createAgentEventBatcher(emit),
     roots,
     getWindow: () => null,
+    hasWindow: () => !!web?.activeTarget(),
     log,
     onQuit: (fn, name) => quitHooks.push({ name: name ?? `hook ${quitHooks.length + 1}`, fn }),
     reliability: { logs: { dir: logs.dir, channel: (n) => logs.channel(n), agent: (id) => logs.agent(id), fileLoggingOk: () => !logs.fileLoggingDisabled, redactor }, crashReports },
