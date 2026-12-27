@@ -53,7 +53,8 @@ network shares (and links or mapped drives that lead to one) are never browsed o
 Server environment: `OIDE_WEB_HOST` (default `127.0.0.1`), `OIDE_WEB_PORT` (8317), `OIDE_USER_DATA`
 (default `~/.oide-web`), `OIDE_WEB_BROWSE_ROOT`, `OIDE_WEB_START_PATH` (where pickers open),
 `OIDE_WEB_ALLOWED_HOSTS` (default on loopback: `localhost`, `127.0.0.1`, `[::1]` with the port),
-`OIDE_WEB_LANGUAGE_SERVERS`, `OIDE_WEB_APP_ROOT`, `OIDE_CLAUDE_PATH`, `OIDE_LOG_LEVEL`,
+`OIDE_WEB_LANGUAGE_SERVERS`, `OIDE_WEB_APP_ROOT`, `OIDE_CLAUDE_PATH`, `OIDE_AGY_PATH`, `OIDE_CODEX_PATH`
+(the CLIs' paths; they win over Settings), `OIDE_LOG_LEVEL`,
 `OIDE_WEB_CHROMIUM` (an absolute path to Chrome, Chromium or Edge, or `off`; default: the first usual
 install path that exists) and `OIDE_WEB_CHROMIUM_SANDBOX` (`off` adds `--no-sandbox`; default on).
 
@@ -153,6 +154,37 @@ each in its own helper process, so a crash of the native engine never stops the 
   back, its status, plans and thread are loaded again, so a missed reply shows without a reload. Drive mode moves only the
   tab the person asked in, and only input there pauses it; closing that tab ends the drive. Anyone who passes the
   proxy can use it, including its Bypass all permissions.
+
+## End-to-end tests
+
+`launchWebApp()` (`apps/desktop/e2e/web-app.ts`) is the web counterpart of `launchApp`
+([testing](testing.md#e2e-playwright-for-electron-appsdesktope2e)): it runs the built server in plain Node and opens
+its page in a real browser. From `apps/desktop`:
+
+```sh
+pnpm run build:web          # `build` makes no out/server
+pnpm exec playwright test e2e/web-orchestrator.spec.ts
+```
+
+- **Server**: `out/server/index.js` on a free loopback port with a temporary `OIDE_USER_DATA`, the fake Claude CLI, no
+  agy or Codex, no telemetry or npm lookups; `OIDE_WEB_*` of your shell is dropped. It counts as started once
+  `/_oide/health` answers; a server that ends first or takes over 60 s fails the test with its last output.
+- **Browser**: the machine's own Chrome, Chromium or Edge, headless (`findChromium`, as for the
+  [design export](#design-export); `OIDE_WEB_CHROMIUM` names another), so nothing is downloaded, in CI either.
+  `OIDE_E2E_HEADED=1` shows it. The page is handed over once its event stream is connected.
+- **What it returns**: `page`, `url`, `consoleErrors` (console errors and uncaught exceptions of every page),
+  `restart()` (closes the tab, stops the server, starts it on the same profile and opens a new tab) and `close()`
+  (stops the browser and the server and deletes the profile). Read `page` from the object each time: a restart replaces it.
+- **Stopping**: SIGTERM, and an error if the server has not ended after 20 s. Windows cannot send it, so there the
+  server and its children are ended at once: a restart there also covers a crash.
+- The `OIDE_E2E_*` switches of the desktop app do nothing here. The teaching tips are marked seen through
+  `settings.update` before the tab opens, and a test answers the server's dialogs in the page. To open a project, set
+  `OIDE_WEB_BROWSE_ROOT` and `OIDE_WEB_START_PATH` to its folder, call `projects.open` and click through the folder
+  picker and "Trust project".
+
+`web-orchestrator.spec.ts` covers the [orchestrator](orchestrator.md#web-mode): switched on in Settings, a typed request
+and its reply, a countdown cancelled and one that runs out, a drive that moves the tab, a click that pauses one, the
+conversation after a restart, and no console errors.
 
 ## Proxy details
 

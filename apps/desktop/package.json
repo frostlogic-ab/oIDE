@@ -18,7 +18,7 @@
     "web": "pnpm run build:web && node out/server/index.js",
     "preview": "electron-vite preview",
     "typecheck": "tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.web.json && tsc --noEmit -p tsconfig.e2e.json",
-    "e2e": "electron-vite build && pnpm run build:runtime && playwright test",
+    "e2e": "pnpm run build:web && playwright test",
     "dist": "electron-vite build && pnpm run build:runtime && pnpm run stage:language-servers && electron-builder --config electron-builder.yml --publish never",
     "stage:language-servers": "node ../../packages/language-servers/stage.mjs release/language-servers"
   },
