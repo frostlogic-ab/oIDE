@@ -4,6 +4,7 @@ import { registerVoiceHandlers } from '../handlers/voice.js';
 import { IpcRouter } from '../ipc/router.js';
 import type { MainContext } from '../context.js';
 import type { Services } from '../services/index.js';
+import { voiceAvailability } from './index.js';
 import { NOT_LISTENING_TITLE, PushToTalkOutcomes } from './push-to-talk-outcome.js';
 
 /** What came of a press of push-to-talk (wiki voice-in.md): one log line each, and the notification for another app. */
@@ -76,7 +77,7 @@ describe('voice.pressed', () => {
   function router(web: boolean) {
     const t = setup();
     const r = new IpcRouter({ validateOutput: true });
-    registerVoiceHandlers(r, { platform: { web }, voicePresses: t.presses } as unknown as Services, {} as MainContext);
+    registerVoiceHandlers(r, { voiceAvailable: voiceAvailability(web), voicePresses: t.presses } as unknown as Services, {} as MainContext);
     return { ...t, send: (input: unknown) => r.dispatch({ command: 'voice.pressed', input }, 'test' as never) };
   }
 

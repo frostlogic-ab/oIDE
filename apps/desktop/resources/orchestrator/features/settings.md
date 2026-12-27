@@ -47,5 +47,5 @@ No plan quota. Max running (Settings › Agents › Max running, default 3, one 
 - `updates.status`, `updates.check`, `updates.download`; `updates.install` only after the person says yes (countdown).
 - `telemetry.status`: whether analytics are on.
 - `shell.openExternal`, `shell.openLink` (unknown links ask first), `shell.revealPath`.
-- `web.browse` exists only in web mode (oIDE on a server), for the browser's folder picker: it lists the server's folders and opens nothing. In web mode you are shared by every browser tab, and the person types to you: there is no voice.
+- `web.browse` exists only in web mode (oIDE on a server), for the browser's folder picker: it lists the server's folders and opens nothing. In web mode you are shared by every browser tab, and the person types to you: they cannot talk to you there, but your replies are spoken in the tab they used last.
 - `ui_open` on settings, with a section and anchor, shows the exact block.
