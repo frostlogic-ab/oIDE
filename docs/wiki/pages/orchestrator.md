@@ -36,7 +36,7 @@ no slot, launch, attention): [agent-supervisor](agent-supervisor.md#the-orchestr
   out together, as one message, when the turn ends: not mid-turn through `sendOrHold`, where the CLI could fold them
   into the running turn, and `sendOrHold` never wakes an idle agent. A request that is only "stop" or "cancel"
   (`isOrchestratorInterrupt`) ends the running turn instead (pause, then resume: back to idle) and drops what waited.
-  `send` starts it when it is off. The words that wait are in `OrchestratorStatus.waiting` (oldest first, at most
+  `send` starts it when it is off, and a typed message turns its switch on ([below](#the-switch)). The words that wait are in `OrchestratorStatus.waiting` (oldest first, at most
   `ORCHESTRATOR_WAITING_MAX`), so its panel shows them. **No text is cut**: a [dictation](voice-in.md#long-messages) can be
   longer than `ORCHESTRATOR_SEND_MAX` (what one `orchestrator.send` over IPC takes) and goes out whole, as a message or as
   the agent's goal. Waiting requests that together pass `AGENT_GOAL_MAX` (100,000) go out in more than one turn. Only the
@@ -75,6 +75,26 @@ Tests (fake CLI): `apps/desktop/src/main/services/orchestrator.test.ts` (startin
 toward Max running while an agent it starts does; text sent mid-turn arrives in the next turn; "stop"; the session
 resumes after a restart; stop then start resumes; the nudge; the recorded background subagent run) and
 `main/handlers/orchestrator.test.ts`.
+
+### The switch
+
+Settings › Orchestrator › Orchestrator (`orchestrator.enabled`, off by default) starts and stops it (`orchestrator.start`,
+`orchestrator.stop`). Push-to-talk, the wake word, what it hears by itself (`OrchestratorHeardService`) and the start at boot all need it on.
+
+- **A typed message turns it on.** When the person's typed message reached it with the switch off, `send` turns the
+  switch on (`turnOn` in `services/core.ts`), also when it ran already, and pushes `turned-on`. The panel then says once
+  "The orchestrator is on. Turn it off in Settings.", with a link (`TurnedOnLine.tsx`). Closing the line or the panel, the
+  next message and switching it off take the line away.
+- **Only the person's typed words do.** Notices (`notify`) and messages from agents (`agent_send`, `message_agent`) never go
+  through `send`, and agents cannot run `orchestrator.send`. A dictation does not either: one can come in after the person
+  switched it off. A start that failed leaves the switch off, and so does a stop while it starts.
+- **Switched off**, it stops; the next typed message turns it on again and says so again.
+- **Voice setup follows the switch**: while it is off there is no offer, no Retry and no "Voice is ready", in the panel, in
+  Settings or aloud ([voice in](voice-in.md#setting-up-voice)).
+- **Telemetry**: `orchestrator_turned_on`.
+
+Tests: "a typed message turns the switch in Settings on" in `orchestrator.test.ts`, `VoiceSetupLine.test.tsx` (the voice lines
+and the panel's line), `voiceIn.keyboard.test.ts` (the shortcut), `OrchestratorSection.test.tsx` (the hint).
 
 ### Another model, effort or CLI
 
@@ -1510,7 +1530,7 @@ Running counts (`onWall` in `stores/agents.ts`). It is reached only here and in 
   `error`, and a typed draft stays in the text box, which then takes the focus the button had. The voice
   setup offer waits until it is gone (both would push the text box out of the panel).
 - **The text box** sends with `orchestrator.send { source: 'text' }`; when it is off or stopped, the message starts it (its
-  placeholder says so).
+  placeholder says so) and turns [its switch](#the-switch) on, which one line above the box says once.
 - **A half-written message** stays when the panel closes, is pinned or unpinned, and on every screen: the draft is in
   `stores/orchestrator.ts` (`draft`), shared by the popover and the sidebar. Opened again, the box shows the start of the
   text with the cursor at its end. Only a message that was sent leaves it (`sendDraft`): a failed send keeps it, words
@@ -1647,11 +1667,11 @@ Tests: `apps/desktop/e2e/web-orchestrator.spec.ts` and `web-voice.spec.ts`, in a
 | `orchestrator.setRealtimeKey` | `{ provider: 'openai-realtime' \| 'gemini-live', key: string \| null }` (strict) → `OrchestratorStatus` |
 | `orchestrator.confirmAnswer` | `{ id, action: 'cancel' \| 'now' }` (strict; the exact running countdown, else `not_found`) → ok |
 | `orchestrator.drive` | `{ action: 'pause' \| 'resume' \| 'stop' }` (strict; the person's controls over a drive) → ok |
-| `orchestrator.event` (push) | `status`, `reply { text, speak }`, `activity { text }` (one tool call, at most 200 characters), `confirm { id, for, label, seconds }`, `confirm-ended { id, outcome }`, `drive { state: off \| driving \| paused }`, `highlight { highlight, ms }`, `open-panel` (its desktop notification was clicked) |
+| `orchestrator.event` (push) | `status`, `reply { text, speak }`, `activity { text }` (one tool call, at most 200 characters), `confirm { id, for, label, seconds }`, `confirm-ended { id, outcome }`, `drive { state: off \| driving \| paused }`, `highlight { highlight, ms }`, `open-panel` (its desktop notification was clicked), `turned-on` (a typed message turned [the switch](#the-switch) on) |
 
 ### Telemetry
 
-`orchestrator_started`, `orchestrator_turn`, `orchestrator_notice_turn` (quiet or told), both with a bucket of how full
+`orchestrator_started`, `orchestrator_turned_on`, `orchestrator_turn`, `orchestrator_notice_turn` (quiet or told), both with a bucket of how full
 its context is, `orchestrator_session_renewed`, `orchestrator_agent_changed`, `orchestrator_invoke` (the registered command name only), `orchestrator_wish`,
 `orchestrator_confirmation` and `orchestrator_notice` (events per notice, whether Needs you was in it, how it was delivered); see [telemetry](telemetry.md#orchestrator-eventsorchestratorts). Never transcript text,
 replies, command input or the key.

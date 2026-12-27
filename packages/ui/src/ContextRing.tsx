@@ -144,7 +144,7 @@ export function ContextRingButton({
       type={type}
       aria-label={label}
       className={cn(
-        'flex items-center border rounded-full bg-transparent hover:bg-selected focus-visible:bg-selected',
+        'flex items-center border rounded-full bg-transparent hover:bg-selected focus-visible:bg-selected touch:min-h-11',
         variant === 'tile'
           ? 'h-[26px] gap-[5px] pl-[3px] pr-1.5 border-transparent hover:border-line-3 text-ink-2 text-[11px]'
           : 'h-[30px] gap-1.5 pl-[5px] pr-2.5 border-line-3 text-ink text-[12px]',

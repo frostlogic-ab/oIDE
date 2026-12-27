@@ -20,7 +20,7 @@ import {
  * - Not now: no offer again this session; the first-use offers (push-to-talk, a reply) stay as the fallback.
  * - When both are in: both engines load (`prewarm`) and the voice makes a short piece of audio nobody hears (`check`: it
  *   can load and still not speak). Then the status says ready ("Voice is ready" in the panel), and it is said aloud when
- *   replies are spoken (`announce`).
+ *   replies are spoken (`announce`). While the orchestrator is off, neither is: the window hides the line.
  * - A failure: one readable line, Set up retries. Typing to the orchestrator never waits for any of it.
  * - Cloud voice modes never offer it. Web mode does: the models go to the server.
  */
@@ -189,7 +189,8 @@ export class VoiceSetupService {
         return;
       }
       this.ready = true;
-      this.d.announce?.(VOICE_READY_LINE);
+      // Turned off while it downloaded: push-to-talk does nothing, so nothing says that voice is ready.
+      if (this.d.settings().enabled) this.d.announce?.(VOICE_READY_LINE);
     } catch (err) {
       this.error = readable(r.part, err);
       this.d.log?.('voice setup failed', (err as Error)?.message);

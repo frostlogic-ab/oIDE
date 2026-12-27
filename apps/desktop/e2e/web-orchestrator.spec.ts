@@ -5,9 +5,9 @@ import { launchWebApp, type LaunchedWebApp } from './web-app';
 
 /**
  * The orchestrator in web mode (wiki web-mode.md, orchestrator.md › Web mode), in a real browser on the built web
- * server: switched on in Settings, asked by typing in its panel (the fake CLI's `oide-invoke` scenario), a countdown
- * cancelled and one that runs out, a drive that moves the tab and one the person's click pauses, and its conversation
- * after the server restarts. `window.oide.invoke` only sets up the board and reads what a request changed.
+ * server: switched on in Settings, asked by typing in its panel (the fake CLI's `oide-invoke` scenario), switched on again
+ * by a typed message, a countdown cancelled and one that runs out, a drive that moves the tab and one the person's click
+ * pauses, and its conversation after the server restarts. `window.oide.invoke` only sets up the board and reads what a request changed.
  */
 
 let ctx: LaunchedWebApp;
@@ -101,6 +101,27 @@ test('switched on in Settings, it answers a request typed in its panel', async (
   await expect(lines.getByText('Done. projects.list: ok')).toBeVisible({ timeout: 60_000 });
 });
 
+test('switched off it stops, and a typed message turns its switch on again and says so', async () => {
+  const { page } = ctx;
+  const toggle = page.getByRole('switch', { name: 'Orchestrator', exact: true });
+  await panel().getByRole('button', { name: 'Close the orchestrator panel' }).click();
+  await expect(page.getByText(/its button is in the top bar/)).toBeHidden();
+  await toggle.click();
+  await expect(toggle).not.toBeChecked();
+  await expect(page.getByText(/its button is in the top bar/)).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Orchestrator, off' })).toBeVisible({ timeout: 30_000 });
+
+  await ask('Are you there?', 'fake-invoke: {"command":"app.info"}');
+  const line = panel().getByRole('status', { name: 'Orchestrator turned on' });
+  await expect(line).toHaveText('The orchestrator is on. Turn it off in Settings.', { timeout: 60_000 });
+  await expect(toggle).toBeChecked();
+  await expect((await transcript()).getByText('Done. app.info: ok')).toBeVisible({ timeout: 60_000 });
+  await line.getByRole('button', { name: 'Settings' }).click();
+  await expect(panel()).toBeHidden();
+  await transcript();
+  await expect(line).toBeHidden();
+});
+
 test('Cancel on the countdown: the card is not approved', async () => {
   const board = (await invoke('artifacts.create', { title: 'Web board', kind: 'board', location: 'app-data' })) as { id: string };
   boardId = board.id;
@@ -164,7 +185,7 @@ test("the person's click takes the window: it stays put, and the cards still to 
 
 test('after a restart of the server on the same profile, its conversation is there and goes on', async () => {
   await ctx.restart();
-  // It starts with the server, as the setting is on.
+  // It starts with the server: the typed message above turned the setting on.
   await expect(ctx.page.getByRole('button', { name: 'Orchestrator, ready' })).toBeVisible({ timeout: 60_000 });
   const lines = await transcript();
   await expect(lines.getByText(HELLO)).toBeVisible();
