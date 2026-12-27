@@ -61,6 +61,16 @@ export function requestKey(agent: Pick<AgentSummary, 'projectId' | 'worktreePath
   return [agent.projectId, toolName, canonical(same)].join('\n');
 }
 
+/** The agents of `agents` whose request is the same as `agent`'s, itself included; none when it must be read in full first. */
+export function askingTheSame(agent: AgentSummary, agents: readonly AgentSummary[]): AskedRequest[] {
+  const key = (a: AgentSummary): string | undefined => {
+    const request = a.pendingPermission;
+    return request && lineMarkOf(a)?.mark === 'permission' && allowedFromTile(request) ? requestKey(a, request) : undefined;
+  };
+  const own = key(agent);
+  return own === undefined ? [] : sortStep('working', agents).flatMap((a) => (key(a) === own ? [{ agentId: a.id, request: a.pendingPermission! }] : []));
+}
+
 /** Finished work, split by whether it can merge from the line (`useReadyWork`). */
 export interface ReadyWork {
   merge: readonly MergeGroup[];
@@ -121,8 +131,8 @@ export function names(agents: readonly { title: string }[]): string {
   return shown.join(', ') + (last ? ` and ${last}` : '');
 }
 
-/** "to edit" and the file; no words for a command, which says it all. */
-function requestText(request: PermissionRequest): { does: string; target: string } {
+/** "to edit" and the file; no words for a command, which says it all. `target` is all of what is allowed. */
+export function requestText(request: PermissionRequest): { does: string; target: string } {
   const { verb, target } = permissionView(request, []);
   const does = verb.replace(/^wants /, '').replace(/:$/, '');
   if (does === 'to run') return { does: '', target };
