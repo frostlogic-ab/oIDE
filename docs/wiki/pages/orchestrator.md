@@ -1454,7 +1454,8 @@ Running counts (`onWall` in `stores/agents.ts`). It is reached only here and in 
   plan's limit": never "error", and oIDE never retries it. A CLI that is missing or signed out links to that CLI's
   settings. Anything else reads "It stopped: " and the reason as one line of plain text (at most `STOP_REASON_MAX`, 160
   characters); **Show details** shows all of it. The message is `role="alert"`, goes away once the state is no longer
-  `error`, and a typed draft stays in the text box, which then takes the focus the button had.
+  `error`, and a typed draft stays in the text box, which then takes the focus the button had. The voice
+  setup offer waits until it is gone (both would push the text box out of the panel).
 - **The text box** sends with `orchestrator.send { source: 'text' }`; when it is off or stopped, the message starts it (its
   placeholder says so).
 - **Stop** (and Esc twice within a second, `ESC_TWICE_MS`, in the panel or anywhere in the window) sends
