@@ -13,7 +13,7 @@ import { isNeedsYou, onWall, waitsForChecksAccept } from '../stores/agents';
 export const LINE_STEPS = ['queued', 'working', 'checking', 'ready', 'landed'] as const;
 export type LineStep = (typeof LINE_STEPS)[number];
 
-export const LINE_MARKS = ['queued', 'permission', 'question', 'stopped', 'limit', 'failing', 'ended', 'running', 'checks', 'review', 'ready', 'landed'] as const;
+export const LINE_MARKS = ['queued', 'permission', 'question', 'stopped', 'limit', 'failed', 'failing', 'ended', 'running', 'unchecked', 'checks', 'review', 'ready', 'landed'] as const;
 export type LineMark = (typeof LINE_MARKS)[number];
 
 /** An agent's place on the line. `text` is its status in a few words, for the tooltip and the accessible name. */
@@ -21,6 +21,8 @@ export interface LinePlace {
   step: LineStep;
   mark: LineMark;
   text: string;
+  /** Why the gate handed the work to the person, in its own words; only on the marks `failed` and `unchecked`. */
+  why?: string;
 }
 
 /** Every mark belongs to one step, so an agent's step and its mark can never disagree. */
@@ -30,9 +32,11 @@ const STEP_OF: Record<LineMark, LineStep> = {
   question: 'working',
   stopped: 'working',
   limit: 'working',
+  failed: 'working',
   failing: 'working',
   ended: 'working',
   running: 'working',
+  unchecked: 'checking',
   checks: 'checking',
   review: 'checking',
   ready: 'ready',
@@ -59,13 +63,16 @@ const STATUS_MARK: Record<Exclude<AgentStatus, SettledStatus>, LineMark> = {
   error: 'stopped',
 };
 
-/** The mark of submitted work, by what the gate says. A new gate state does not compile until it has one. */
+/**
+ * The mark of submitted work, by what the gate says. A new gate state does not compile until it has one. Where the gate
+ * stopped and the person goes on (`isGateFailed`), the mark is never one of work oIDE is still on.
+ */
 const GATE_MARK: Record<AgentVerification['state'], LineMark> = {
   fixing: 'failing',
-  failed: 'failing',
+  failed: 'failed',
   checking: 'checks',
   'base-failing': 'checks',
-  'checks-missing': 'checks',
+  'checks-missing': 'unchecked',
   reviewing: 'review',
   verified: 'ready',
   'needs-person': 'ready',
@@ -104,8 +111,9 @@ export function placeOf(a: AgentSummary): LinePlace {
 /** Submitted work: the gate decides. Without a gate result it is ready to read, and the text claims nothing more. */
 function settledPlace(a: AgentSummary): LinePlace {
   const v = a.verification;
-  if (waitsForChecksAccept(a)) return place('checks', checksMissingLabel('not-accepted', a.checksRun?.firstAccept));
+  if (waitsForChecksAccept(a)) return place('unchecked', checksMissingLabel('not-accepted', a.checksRun?.firstAccept));
   const mark = v ? GATE_MARK[v.state] : 'ready';
+  if (v && (mark === 'failed' || mark === 'unchecked')) return { ...place(mark, verificationBadge(v).label), why: v.reason?.trim() || undefined };
   if (v && mark !== 'ready') return place(mark, verificationBadge(v).label);
   // Not the badge's "Checked, needs a person": the gate also ends here when its checks were skipped.
   if (needsPerson(a) || v?.state === 'needs-person') return place('ready', 'Needs a person');
@@ -128,12 +136,14 @@ export interface LinePart {
 /** The marks that have a chip. */
 export type ChipMark = Exclude<LineMark, 'queued' | 'ready' | 'landed'>;
 
+const needYou = (n: number): string => (n === 1 ? 'needs you' : 'need you');
 const questions = (n: number): string => (n === 1 ? 'question' : 'questions');
 
 const PARTS: Partial<Record<LineStep, readonly LinePart[]>> = {
   working: [
     { mark: 'running', label: () => 'running', short: () => 'running' },
     { mark: 'failing', label: () => 'failing checks', short: () => 'failing' },
+    { mark: 'failed', label: (n) => `failed, ${needYou(n)}`, short: () => 'failed' },
     { mark: 'permission', label: (n) => (n === 1 ? 'needs permission' : 'need permission'), short: () => 'permission' },
     { mark: 'question', label: questions, short: questions },
     { mark: 'stopped', label: () => 'stopped', short: () => 'stopped' },
@@ -141,6 +151,7 @@ const PARTS: Partial<Record<LineStep, readonly LinePart[]>> = {
     { mark: 'ended', label: () => 'turn ended', short: () => 'ended' },
   ],
   checking: [
+    { mark: 'unchecked', label: (n) => `not checked, ${needYou(n)}`, short: needYou },
     { mark: 'checks', label: () => 'in checks', short: () => 'checks' },
     { mark: 'review', label: () => 'in review', short: () => 'review' },
   ],
@@ -151,22 +162,24 @@ export function lineParts(step: LineStep): readonly LinePart[] {
   return PARTS[step] ?? [];
 }
 
-/** Working puts what waits for the person first, and turns that ended before work that goes on; the other steps go by age alone. */
-const WORKING_ORDER: readonly LineMark[] = ['permission', 'question', 'stopped', 'limit', 'failing', 'ended', 'running'];
-/** Focus's Needs you: as in Working, then submitted work that waits for the person. */
-const NEEDS_ORDER: readonly LineMark[] = [...WORKING_ORDER, 'checks', 'ready'];
+/** What waits for the person comes first in its step, and turns that ended before work that goes on; marks that are not here go by age alone. */
+const STEP_ORDER: readonly LineMark[] = ['permission', 'question', 'stopped', 'limit', 'failed', 'unchecked', 'failing', 'ended', 'running'];
+/** Focus's Needs you: as in the steps, then submitted work that waits for the person. */
+const NEEDS_ORDER: readonly LineMark[] = [...STEP_ORDER, 'checks', 'ready'];
+
+const rankIn = (order: readonly LineMark[], mark: LineMark): number => (order.includes(mark) ? order.indexOf(mark) : order.length);
 
 const byAge = (x: AgentSummary, y: AgentSummary): number => x.createdAt - y.createdAt || (x.id < y.id ? -1 : 1);
 
 /**
- * The agents of `agents` that are in the step, in the design's order: in Working by mark, then oldest first; landed
- * work newest first.
+ * The agents of `agents` that are in the step, in the design's order: in Working and Checking by mark, then oldest
+ * first; landed work newest first.
  */
 export function sortStep(step: LineStep, agents: readonly AgentSummary[]): AgentSummary[] {
   return agents
     .flatMap((agent) => {
       const at = lineMarkOf(agent);
-      return at?.step === step ? [{ agent, rank: WORKING_ORDER.indexOf(at.mark) }] : [];
+      return at?.step === step ? [{ agent, rank: rankIn(STEP_ORDER, at.mark) }] : [];
     })
     .sort((x, y) => x.rank - y.rank || (step === 'landed' ? landedAt(y.agent) - landedAt(x.agent) : 0) || byAge(x.agent, y.agent))
     .map((x) => x.agent);
@@ -191,7 +204,7 @@ export type LineGroup = (typeof LINE_GROUPS)[number];
  * the person (`isNeedsYou`, what N goes to) is only in `needs`, whatever its step.
  */
 export function lineGroups(agents: readonly AgentSummary[]): Array<{ group: LineGroup; agents: AgentSummary[] }> {
-  const rank = (a: AgentSummary) => NEEDS_ORDER.indexOf(placeOf(a).mark);
+  const rank = (a: AgentSummary) => rankIn(NEEDS_ORDER, placeOf(a).mark);
   const needs = agents.filter((a) => isNeedsYou(a) && lineStepOf(a) && lineStepOf(a) !== 'landed').sort((x, y) => rank(x) - rank(y) || byAge(x, y));
   const rest = agents.filter((a) => !isNeedsYou(a));
   return LINE_GROUPS.map((group) => ({ group, agents: group === 'needs' ? needs : sortStep(group, rest) })).filter((g) => g.agents.length > 0);
