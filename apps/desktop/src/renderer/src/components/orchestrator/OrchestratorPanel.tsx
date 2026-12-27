@@ -4,7 +4,7 @@
  *
  * - The active plan's stepper above the transcript (`PlanStepper`).
  * - The transcript: the person's lines, its replies, and each oIDE action as one short line linking to what it touched
- *   (routed as `ui_open` routes, `openUiRequest`). The person's words main holds while a turn runs (`status.waiting`)
+ *   (routed as `ui_open` routes, `openUiRequest`); one that failed says why under it and links to where to fix it. The person's words main holds while a turn runs (`status.waiting`)
  *   follow as their lines marked "waiting: read when the current step ends", until they went out.
  * - One continuous thread over every orchestrator agent (`thread.ts`): scrolling up loads older lines and keeps the
  *   place, small separators name the days, and nothing marks a new session.
@@ -19,7 +19,7 @@
  */
 import { Fragment, memo, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { Button, Icon, IconButton, SegmentedControl, Spinner, cn } from '@oide/ui';
-import { ESC_TWICE_MS, type OrchestratorPresentation, type OrchestratorState, type UiOpenRequest } from '@oide/protocol';
+import { actionVerbText, ESC_TWICE_MS, type OrchestratorPresentation, type OrchestratorState, type UiOpenRequest } from '@oide/protocol';
 import { formatDay, formatResetTime } from '../../lib/format';
 import { useSnoozedUntil } from '../../lib/snooze';
 import { useVoiceOutAvailable, voiceOut } from '../../lib/voice/voiceOut';
@@ -57,8 +57,8 @@ const EMPTY: never[] = [];
 export const WAITING_MARK = 'waiting: read when the current step ends';
 
 /** Open what an action line names. An agent of an artifact opens in its artifact's Agent panel, as `ui_open` does. */
-function openLine(open: UiOpenRequest): void {
-  trackOrchestratorPanel('link');
+function openLine(open: UiOpenRequest, failed: boolean): void {
+  trackOrchestratorPanel(failed ? 'fix-link' : 'link');
   if (open.to === 'agent' && !open.artifactId) {
     const artifactId = conversationArtifact(useAgents.getState().byId[open.agentId]);
     openUiRequest(artifactId ? { ...open, artifactId } : open);
@@ -350,8 +350,7 @@ const Line = memo(function Line({ line }: { line: TranscriptLine }) {
     case 'action': {
       const body = (
         <>
-          {line.state === 'failed' && 'Could not: '}
-          {line.verb}
+          {actionVerbText(line)}
           {line.name && (
             <>
               {' '}
@@ -362,21 +361,29 @@ const Line = memo(function Line({ line }: { line: TranscriptLine }) {
           {line.state === 'pending' && '…'}
         </>
       );
+      const what = line.open ? (
+        <button type="button" onClick={() => openLine(line.open!, line.state === 'failed')} className="text-left text-link hover:underline">
+          {body}
+        </button>
+      ) : (
+        <span>{body}</span>
+      );
       return (
-        <li data-line="" className={cn('flex items-center gap-1.5 text-[12px]', line.state === 'failed' ? 'text-bad' : 'text-ink-3')}>
+        <li data-line="" className={cn('flex gap-1.5 text-[12px]', line.reason ? 'items-start' : 'items-center', line.state === 'failed' ? 'text-bad' : 'text-ink-3')}>
           {line.state === 'pending' ? (
             <span aria-hidden="true" className="size-3 flex items-center justify-center">
               <span className="size-1.5 rounded-full bg-ink-3 motion-safe:animate-orch-pulse" />
             </span>
           ) : (
-            <Icon name={line.state === 'failed' ? 'alert-circle' : 'check'} size={12} className={line.state === 'done' ? 'text-ok' : undefined} />
+            <Icon name={line.state === 'failed' ? 'alert-circle' : 'check'} size={12} className={line.state === 'done' ? 'text-ok' : line.reason ? 'mt-[3px] shrink-0' : undefined} />
           )}
-          {line.open ? (
-            <button type="button" onClick={() => openLine(line.open!)} className="text-left text-link hover:underline">
-              {body}
-            </button>
+          {line.reason ? (
+            <div className="min-w-0 break-words">
+              {what}
+              <p className="mt-0.5 text-ink-3">{line.reason}</p>
+            </div>
           ) : (
-            <span>{body}</span>
+            what
           )}
         </li>
       );

@@ -186,7 +186,7 @@ describe('orchestrator transcript', () => {
       ['Moved', 'Fix header', 'to Approved', { to: 'artifact', artifactId: 'b1', cardId: 'c_1' }, 'done'],
       ['Approved', 'Fix header', undefined, { to: 'artifact', artifactId: 'b1', cardId: 'c_1' }, 'done'],
       ['Commented on', 'Backlog', undefined, { to: 'artifact', artifactId: 'b1' }, 'done'],
-      ['Changed', 'Settings', undefined, undefined, 'failed'],
+      ['Changed', 'Settings', undefined, { to: 'settings' }, 'failed'],
       ['Merged', "an agent's work", undefined, { to: 'agent', agentId: 'ag1' }, 'done'],
     ]);
   });
@@ -258,7 +258,7 @@ describe('orchestrator transcript', () => {
     expect(lines.map((l) => l.kind === 'action' && `${l.verb} ${l.name}`)).toEqual(['Created design Landing page', 'Opened Landing page']);
   });
 
-  it('marks a refused or failed action and drops its link; a call with no result yet is pending', () => {
+  it('marks a refused or failed action and drops a link to what does not exist; a call with no result yet is pending', () => {
     const lines = transcriptLines([
       ...call('a', 'mcp__oide__ui_open', { target: 'artifact', id: 'nope' }, { ok: false, reason: 'No such artifact.' }, true),
       ev('tool-use', { toolUseId: 'b', name: 'mcp__oide__artifacts_create', input: { kind: 'doc', title: 'Notes' } }),
@@ -284,10 +284,10 @@ describe('orchestrator transcript', () => {
       expect(line(['c_1'], { outcome: 'already-approved', cards: cards(['c_1', 'Fix login', 'already-approved']), say: '' })).toEqual([['Already approved', 'Fix login', { ...board, cardId: 'c_1' }, 'done']]);
     });
 
-    it('a cancelled or refused call shows as failed, with no link; one still counting down is pending', () => {
-      expect(line(['c_1'], { outcome: 'cancelled', cards: cards(['c_1', 'Fix login', 'not-approved']), say: '' })).toEqual([['Approved', 'Fix login', undefined, 'failed']]);
-      expect(line(['c_1', 'c_2'], { outcome: 'cancelled', cards: cards(['c_1', 'A', 'not-approved'], ['c_2', 'B', 'not-approved']), say: '' })).toEqual([['Approved', '2 cards', undefined, 'failed']]);
-      expect(line(['c_1'], 'Paused: the person took over the window, so it did not run.', true)).toEqual([['Approved', 'a card', undefined, 'failed']]);
+    it('a cancelled or refused call shows as failed and still links to the board; one still counting down is pending', () => {
+      expect(line(['c_1'], { outcome: 'cancelled', cards: cards(['c_1', 'Fix login', 'not-approved']), say: '' })).toEqual([['Approved', 'Fix login', { ...board, cardId: 'c_1' }, 'failed']]);
+      expect(line(['c_1', 'c_2'], { outcome: 'cancelled', cards: cards(['c_1', 'A', 'not-approved'], ['c_2', 'B', 'not-approved']), say: '' })).toEqual([['Approved', '2 cards', board, 'failed']]);
+      expect(line(['c_1'], 'Paused: the person took over the window, so it did not run.', true)).toEqual([['Approved', 'a card', { ...board, cardId: 'c_1' }, 'failed']]);
       const pending = transcriptLines([ev('tool-use', { toolUseId: 'c', name: 'mcp__oide__cards_approve', input: { boardId: 'b1', cardIds: ['c_1', 'c_2'], version: 3 } })]);
       expect(pending).toMatchObject([{ verb: 'Approved', name: '2 cards', state: 'pending' }]);
     });
