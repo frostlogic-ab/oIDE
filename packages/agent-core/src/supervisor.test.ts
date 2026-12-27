@@ -1903,6 +1903,23 @@ describe('model and effort changes, artifact agents', () => {
     expect(h.get(a!.id).effort).toBeUndefined();
   }, 30_000);
 
+  it('setModel on the orchestrator starts it again at once: idle again, and that exit is no crash', async () => {
+    const h = await harness({ extraFlags: '--fake-scenario basic' });
+    const [a] = await h.sup.spawn(spec({ kind: 'orchestrator', title: 'Orchestrator', workIn: 'artifact-folder' }));
+    const id = a!.id;
+    await status(h, id, 'turn-ended');
+    const restarting: boolean[] = [];
+    h.sup.on('event', (e) => {
+      if (e.agentId === id && e.type === 'exit') restarting.push(h.sup.isRestarting(id));
+    });
+    const sent = h.events.filter((e) => e.type === 'user-text').length;
+    await h.sup.setModel(id, 'opus', 'high');
+    await waitFor(() => h.events.some((e) => e.type === 'status' && e.status === 'starting' && e.detail === 'resume'), 10_000, 'started again');
+    await status(h, id, 'turn-ended');
+    expect(restarting).toEqual([true]);
+    expect(h.events.filter((e) => e.type === 'user-text')).toHaveLength(sent);
+  }, 30_000);
+
   it('setModel on a custom model is refused', async () => {
     const h = await harness({ extraFlags: '--fake-scenario basic', customModels: [{ id: 'm1', name: 'Local', model: 'qwen', baseUrl: 'http://localhost:1234', hasKey: false } as never] });
     const [a] = await h.sup.spawn(spec({ customModel: { id: 'm1' } }));

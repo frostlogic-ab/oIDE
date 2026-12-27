@@ -644,8 +644,9 @@ export class Supervisor {
       if (rec.restartMode !== undefined) {
         this.takeMode(rec, rec.restartMode);
         rec.restartMode = undefined;
-        rec.relaunch = false;
       }
+      // Its model and effort are read below: one picked before now needs no other launch.
+      rec.relaunch = false;
       // A process that is no longer alive but still exiting (an ACP session that could not start): let its
       // exit land first, so it cannot overwrite this launch's status or deny this launch's prompts.
       const old = rec.handle;
@@ -893,7 +894,7 @@ export class Supervisor {
     // again. Before a waiting restart, which needs a live process; the new launch takes its mode too.
     if (!this.closed && !rec.leaving && this.agents.get(rec.id) === rec && rec.reducer.summary.status === 'stopped' && rec.held.length) this.enqueueResume(rec);
     // A waiting restart goes first: its launch delivers what is held.
-    else if (rec.restartMode !== undefined) void this.relaunchIfIdle(rec);
+    else if (this.restartWaits(rec)) void this.relaunchIfIdle(rec);
     // Sent by a summary listener on the launch's last status, while `launching` still held it.
     else if (rec.handle?.alive && rec.held.length) void this.wake(rec);
     void this.pump();
@@ -1466,7 +1467,8 @@ export class Supervisor {
   /**
    * Another model or effort for the lead (Focus, the artifact agent panel). The CLI reads both only at
    * launch, so a live process ends once it is idle (now, or when its turn ends: a working turn is
-   * never cut short) and the next message resumes the session with the new flags.
+   * never cut short) and the next message resumes the session with the new flags. The orchestrator is always up: it
+   * is started again at once, so that exit is no crash (`isRestarting`).
    */
   async setModel(agentId: string, model: string, effort?: Effort): Promise<void> {
     const rec = this.require(agentId);
@@ -1501,12 +1503,19 @@ export class Supervisor {
     await this.relaunchIfIdle(rec);
   }
 
+  /** A pending relaunch starts it again at once (`restartWhenIdle`, the orchestrator's new model), not with its next message. */
+  private restartWaits(rec: AgentRecord): boolean {
+    return rec.restartMode !== undefined || (rec.relaunch === true && rec.spec.kind === 'orchestrator');
+  }
+
   private async relaunchIfIdle(rec: AgentRecord): Promise<void> {
-    if (!rec.relaunch || rec.launching || rec.restarting || !rec.handle?.alive || ACTIVE.has(rec.reducer.summary.status)) return;
+    const { status } = rec.reducer.summary;
+    if (!rec.relaunch || rec.launching || rec.restarting || !rec.handle?.alive || ACTIVE.has(status)) return;
+    const restart = this.restartWaits(rec);
     // Paused by the person: its next message (or launch) restarts it, never a pause.
-    if (rec.restartMode !== undefined && rec.reducer.summary.status === 'paused') return;
+    if (restart && status === 'paused') return;
     rec.relaunch = false;
-    if (rec.restartMode !== undefined) await this.restartProcess(rec);
+    if (restart) await this.restartProcess(rec, { errored: status === 'error' });
     else await this.killProcess(rec);
   }
 

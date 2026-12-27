@@ -17,10 +17,12 @@ import {
   providerOf,
   type AgentEvent,
   type AgentProvider,
+  type AgentSpec,
   type AgentSpecInput,
   type AgentStatus,
   type AgentSummary,
   type ContextBucket,
+  type Effort,
   type OrchestratorDriveState,
   type OrchestratorEvent,
   type OrchestratorRealtimeProvider,
@@ -62,6 +64,9 @@ import type { OrchestratorLiveState, ToldChanges } from './orchestrator-live-sta
  *   stop the speech as well as the turn.
  * - Bypass all permissions (`bypassApprovals`): the supervisor allows its own prompts and the countdowns are skipped, both
  *   read live. A change (`settingsChanged`) also restarts its CLI on its session once idle, for its mode and contract.
+ * - Another model or effort in Settings goes to the agent it has (`applyModel`): its CLI starts again on its session once
+ *   idle. Another CLI, or a model its session cannot switch to, needs a new agent (`replace`), started once idle: the
+ *   old one is stopped, the thread stays, and the person's next words go to the new one after the handover note.
  * - When its context is large, its cache cold or the topic new, its session is renewed between two turns (ADR 0066,
  *   orchestrator-context.ts). What comes meanwhile waits here, and the next message starts with the handover note. The
  *   person sees nothing: the same agent, the same thread, `idle` throughout.
@@ -86,6 +91,10 @@ const RENEWABLE: ReadonlySet<AgentStatus> = new Set(['has-question', 'turn-ended
 export interface OrchestratorSupervisor {
   list(): AgentSummary[];
   get(agentId: string): AgentSummary | undefined;
+  /** What it was started with, its model and effort kept up to date (`setModel`). */
+  spec?(agentId: string): Pick<AgentSpec, 'strategy'> | undefined;
+  /** Another model or effort for its session: now when idle, else when its turn ends. Throws when its session cannot switch to it. */
+  setModel?(agentId: string, model: string, effort?: Effort): Promise<void>;
   send(agentId: string, msg: UserMessage): void;
   /** Mid-turn to a running agent, else held until its next message; never wakes it (`now` or `held`). */
   sendOrHold(agentId: string, msg: UserMessage): 'now' | 'held';
@@ -120,7 +129,7 @@ export interface OrchestratorDeps {
   emit(e: OrchestratorEvent): void;
   /** Whether a cloud realtime key is stored, per provider (the cloud realtime card stores them). */
   realtimeKeys?(): Record<OrchestratorRealtimeProvider, boolean>;
-  track?(name: 'orchestrator_started' | 'orchestrator_turn' | 'orchestrator_notice_turn' | 'orchestrator_session_renewed', props: Record<string, unknown>): void;
+  track?(name: 'orchestrator_started' | 'orchestrator_turn' | 'orchestrator_notice_turn' | 'orchestrator_session_renewed' | 'orchestrator_agent_changed', props: Record<string, unknown>): void;
   log?(message: string, detail?: unknown): void;
   /**
    * Voice approvals: a cancel word in the person's words cancels a running countdown here, with no model turn, and a
@@ -216,6 +225,15 @@ export class OrchestratorService {
   /** Bypass all permissions as last seen (`settingsChanged` compares). */
   private bypass: boolean;
 
+  /** Its new agent is being started (`replace`): `from` is the one it takes over from. */
+  private replacing: { from: AgentSummary; done: Promise<void> } | undefined;
+  /** The agent whose session cannot switch to the model in Settings: a new one takes over. */
+  private refused: string | undefined;
+  /** The CLI, model and effort a new agent could not be started with: another choice tries again by itself. */
+  private failedWith: string | undefined;
+  /** The person's words its CLI was sent but has not shown yet: a launch that failed holds them, and a new agent gets them. */
+  private undelivered: Pending[] = [];
+
   constructor(private readonly d: OrchestratorDeps) {
     this.bypass = d.settings().orchestrator.bypassApprovals;
     this.context = new OrchestratorContext({
@@ -269,6 +287,7 @@ export class OrchestratorService {
   async stop(): Promise<OrchestratorStatus> {
     this.on = false;
     this.pending = [];
+    this.undelivered = [];
     this.turn = undefined;
     this.noticeTurn = undefined;
     this.turnOver = false;
@@ -354,7 +373,11 @@ export class OrchestratorService {
 
   /** `supervisor.on('summary')`: its state, and the words that waited go out once its turn is over. */
   onSummary(s: AgentSummary): void {
-    if (s.kind !== 'orchestrator' || s.id !== this.current()?.id) return;
+    if (s.kind !== 'orchestrator') return;
+    // The new agent that takes over, seen before its start returned: from here on its events count.
+    const from = this.replacing?.from;
+    if (from && s.id !== from.id && s.createdAt >= from.createdAt) this.agentId = s.id;
+    if (s.id !== this.current()?.id) return;
     this.lastStatus = s.status;
     // Stopped here or in Focus, or its CLI ended.
     if (ENDED.has(s.status)) this.d.clearResults?.();
@@ -372,6 +395,8 @@ export class OrchestratorService {
     if (e.type === 'exit') return this.onExit();
     if (e.type === 'session-renewed') return this.onRenewed(e.agentId);
     if (e.parentToolUseId) return;
+    // By its text: the CLI writes user lines of its own ("[Request interrupted by user]").
+    if (e.type === 'user-text' && this.undelivered.length) this.undelivered = this.undelivered.filter((p) => !e.text.includes(p.text));
     if (e.type === 'error') this.errorCode = e.code;
     else if (e.type === 'result' && !e.isError) this.errorCode = undefined;
     // A call read its context, so its cache is warm. Starting its CLI again (`init`) reads nothing.
@@ -446,7 +471,7 @@ export class OrchestratorService {
    * renewed session carries the handover note.
    */
   notify(msg: UserMessage): 'now' | 'held' | 'woke' | 'off' {
-    const a = this.on && !this.error && !this.restartTimer && !this.context.renewing ? this.current() : undefined;
+    const a = this.on && !this.error && !this.restartTimer && !this.replacing && !this.context.renewing ? this.current() : undefined;
     if (!a || ENDED.has(a.status) || a.status === 'paused' || a.status === 'queued' || a.status === 'starting' || a.status === 'rate-limited') return 'off';
     if (this.working(a)) return this.d.supervisor.sendOrHold(a.id, msg);
     // The person's words that waited go first, as their own turn; the notice rides behind them.
@@ -481,16 +506,24 @@ export class OrchestratorService {
   /**
    * Settings were saved. Bypass all permissions turned on or off: the next prompt and countdown read it by themselves; on,
    * its prompts that already wait are allowed too. Its mode and contract are read at launch, so its CLI starts again on
-   * its session, now when idle, else when its turn ends.
+   * its session, now when idle, else when its turn ends. So does another model or effort; another CLI starts a new agent
+   * then. One that is off takes them when it starts.
    */
   settingsChanged(): void {
+    if (this.closed) return;
     const settings = this.d.settings();
+    // The new agent could not be started, and the person picked something else.
+    if (this.failedWith !== undefined && this.failedWith !== agentKey(settings)) {
+      this.failedWith = undefined;
+      void this.start().catch((err: unknown) => this.d.log?.('orchestrator start failed', (err as Error).message));
+    } else if (this.on) this.takeSettings();
     const bypass = settings.orchestrator.bypassApprovals;
-    if (this.closed || bypass === this.bypass) return;
+    if (bypass === this.bypass) return;
     this.bypass = bypass;
     if (bypass) this.d.supervisor.allowOrchestratorWaiting?.();
     const a = this.current();
-    if (a) void this.d.supervisor.restartWhenIdle?.(a.id, modeFor(settings)).catch((err: unknown) => this.d.log?.('orchestrator restart failed', (err as Error).message));
+    // One about to be replaced ends anyway; the new one starts with the new mode.
+    if (a && !this.replacing && !this.replaceDue(a)) void this.d.supervisor.restartWhenIdle?.(a.id, modeFor(settings)).catch((err: unknown) => this.d.log?.('orchestrator restart failed', (err as Error).message));
   }
 
   /** Its agent was removed or archived: the next start starts another. */
@@ -533,7 +566,7 @@ export class OrchestratorService {
       ['prompt', a.status === 'needs-permission'],
       ['turn', this.working(a)],
       ['background', (a.status === 'running' && this.turnOver) || a.backgroundTasks > 0 || subagents],
-      ['not-idle', !this.on || this.error !== undefined || this.restartTimer !== undefined || (!RENEWABLE.has(a.status) && a.status !== 'running')],
+      ['not-idle', !this.on || this.replacing !== undefined || this.error !== undefined || this.restartTimer !== undefined || (!RENEWABLE.has(a.status) && a.status !== 'running')],
       ['words', this.pending.length > 0],
       ['countdown', (this.d.confirmations?.pending ?? 0) > 0],
       ['drive', (this.d.drive?.state ?? 'off') !== 'off'],
@@ -595,8 +628,13 @@ export class OrchestratorService {
     this.errorCode = undefined;
     // Load the voice now, so the first spoken line does not wait for it.
     void this.d.voice?.prewarm().catch(() => undefined);
+    if (this.replacing) return this.replacing.done;
     const a = this.current();
     if (a) {
+      // What was picked in Settings while it was off.
+      const applying = this.applyModel(a);
+      if (applying) await applying;
+      if (this.replaceDue(a) && (a.status === 'stopped' || this.replaceable(a))) return this.replace(a);
       if (ENDED.has(a.status)) {
         try {
           // A CLI that is signed out reports that and stays up, and a resume leaves a live CLI as it is. Never `stop`: it
@@ -634,7 +672,124 @@ export class OrchestratorService {
     await this.spawn();
   }
 
-  private async spawn(): Promise<void> {
+  /** The CLI, model and effort in Settings, for the agent it has: at once when idle, else when its turn ends. */
+  private takeSettings(): void {
+    const a = this.replacing ? undefined : this.current();
+    if (!a) return;
+    const applying = this.applyModel(a);
+    if (applying) void applying.then(() => this.replaceIfDue());
+    else this.replaceIfDue();
+  }
+
+  /** True when its agent has to be replaced: that starts now, or once it is idle, and nothing goes to the old one. */
+  private replaceIfDue(): boolean {
+    const a = this.on && !this.replacing ? this.current() : undefined;
+    if (!a || !this.replaceDue(a)) return false;
+    if (this.replaceable(a)) void this.replace(a);
+    return true;
+  }
+
+  /**
+   * Another model or effort for its session; undefined when there is nothing to change (or its CLI changes). A session
+   * that cannot switch to it (back to a CLI's own default, a custom model) is `refused`: a new agent takes over. Never rejects.
+   */
+  private applyModel(a: AgentSummary): Promise<void> | undefined {
+    const settings = this.d.settings();
+    const { provider, effort } = settings.orchestrator;
+    const model = modelFor(settings);
+    this.refused = undefined;
+    const lead = this.d.supervisor.spec?.(a.id)?.strategy.lead;
+    if (!lead || !this.d.supervisor.setModel || providerOf(a) !== provider || (lead.model === model && lead.effort === effort)) return undefined;
+    const change = lead.model === model ? 'effort' : 'model';
+    return this.d.supervisor.setModel(a.id, model, effort).then(
+      () => this.d.track?.('orchestrator_agent_changed', { change, provider, new_session: false, ok: true }),
+      (err: unknown) => {
+        this.d.log?.('its session cannot switch to that model; a new one takes over', (err as Error).message);
+        this.refused = a.id;
+      },
+    );
+  }
+
+  /** Settings ask for what this agent cannot become: another CLI, or a model its session cannot switch to. */
+  private replaceDue(a: AgentSummary): boolean {
+    return providerOf(a) !== this.d.settings().orchestrator.provider || this.refused === a.id;
+  }
+
+  /** No turn is cut short. Background work its turn left ends with it, so that is waited for until the person asks something. */
+  private replaceable(a: AgentSummary): boolean {
+    if (this.working(a) || a.status === 'paused' || a.status === 'stopped' || this.context.renewing) return false;
+    return this.pending.length > 0 || !this.renewalHolds(a).includes('background');
+  }
+
+  /** Start a new agent with what Settings say now and stop this one. Never rejects: a start that failed is its `error`. */
+  private replace(from: AgentSummary): Promise<void> {
+    if (this.replacing) return this.replacing.done;
+    const done = Promise.resolve()
+      .then(() => this.startReplacement(from))
+      .finally(() => {
+        this.replacing = undefined;
+        if (this.closed) return;
+        // Settings may have changed again meanwhile.
+        if (this.on) this.takeSettings();
+        this.flush();
+        this.observe();
+        this.publish();
+        this.context.changed();
+      });
+    this.replacing = { from, done };
+    return done;
+  }
+
+  /**
+   * The new agent first, so that a start that fails leaves the old one as it was. The person's words wait here until the
+   * new CLI is up and idle, never in its first message: if it cannot start, they are still here. The thread is every
+   * orchestrator agent's, so nothing of it moves.
+   */
+  private async startReplacement(from: AgentSummary): Promise<void> {
+    const settings = this.d.settings();
+    const { provider } = settings.orchestrator;
+    const change = providerOf(from) === provider ? 'model' : 'cli';
+    this.clearRestart();
+    this.error = undefined;
+    this.errorCode = undefined;
+    this.failedWith = undefined;
+    this.publish();
+    // What the old one was sent and never got; its supervisor drops them when it is stopped.
+    const undelivered = this.undelivered;
+    this.undelivered = [];
+    try {
+      await this.spawn({ replaces: true });
+    } catch (err) {
+      this.undelivered = undelivered;
+      this.error = (err as Error).message;
+      this.failedWith = agentKey(settings);
+      this.d.log?.('a new orchestrator agent could not be started', this.error);
+      this.d.track?.('orchestrator_agent_changed', { change, provider, new_session: true, ok: false });
+      return;
+    }
+    const id = this.agentId!;
+    this.d.track?.('orchestrator_agent_changed', { change, provider, new_session: true, ok: true });
+    this.d.handover?.renewed(id);
+    this.d.clearResults?.();
+    this.restarts = [];
+    this.restartNote = false;
+    this.turnOver = false;
+    this.newTopic = false;
+    this.topicUsed = undefined;
+    this.activeAt = undefined;
+    // Turned off meanwhile: the words are dropped, and the new one stays down too.
+    if (this.on) this.pending.unshift(...undelivered);
+    else await this.end(id);
+    void this.end(from.id);
+  }
+
+  private async end(agentId: string): Promise<void> {
+    if (this.closed || this.d.supervisor.get(agentId)?.status === 'stopped') return;
+    await this.d.supervisor.stop(agentId).catch((err: unknown) => this.d.log?.('stopping an orchestrator agent failed', (err as Error).message));
+  }
+
+  /** `replaces`: it takes over from another agent, so the words that wait go out after its hello, with the handover note. */
+  private async spawn(opts: { replaces?: boolean } = {}): Promise<void> {
     const projectId = this.d.homeProject();
     if (!projectId) {
       this.on = false;
@@ -643,7 +798,8 @@ export class OrchestratorService {
     const settings = this.d.settings();
     const o = settings.orchestrator;
     // Its first message is what the person said (if anything waits), so the first turn answers them.
-    const first = this.takePending();
+    const first = opts.replaces ? [] : this.takePending();
+    this.undelivered = first;
     const goal = first.length ? first.map((p) => p.text).join('\n\n') : ORCHESTRATOR_HELLO;
     const provider = o.provider;
     // A new conversation starts from the state now: only later changes are told.
@@ -664,6 +820,7 @@ export class OrchestratorService {
       })
       .catch((err: unknown) => {
         this.pending.unshift(...first);
+        this.undelivered = [];
         this.on = false;
         throw err;
       });
@@ -759,10 +916,10 @@ export class OrchestratorService {
     return batch;
   }
 
-  /** The words that waited go out as one message, once no turn runs. */
+  /** The words that waited go out as one message, once no turn runs; to a new agent when Settings ask for one (`replace`). */
   private flush(): void {
     // While its session is renewed they wait here: the supervisor would hand them over without the note.
-    if (!this.on || !this.pending.length || this.context.renewing) return;
+    if (!this.on || this.replacing || this.context.renewing || this.replaceIfDue() || !this.pending.length) return;
     const a = this.current();
     if (!a || this.working(a) || ENDED.has(a.status) || a.status === 'paused') return;
     const batch = this.takePending();
@@ -786,6 +943,8 @@ export class OrchestratorService {
     this.turnOver = false;
     // A reply still held for the voice model (voice setup) is no longer the latest: it is not spoken.
     this.d.voice?.turnStarted?.();
+    const undelivered = this.undelivered;
+    this.undelivered = [...undelivered, ...batch];
     try {
       // An idle orchestrator wakes at once (it takes no running slot); one with no process resumes its session. One
       // whose turn ended with background subagents still running reads them at once as its next turn.
@@ -797,6 +956,7 @@ export class OrchestratorService {
       this.observe();
     } catch (err) {
       this.turnOver = over;
+      this.undelivered = undelivered;
       this.pending.unshift(...batch);
       this.turn = undefined;
       this.error = (err as Error).message;
@@ -807,6 +967,7 @@ export class OrchestratorService {
   /** "stop" / "cancel": end the running turn and go back to idle; nothing that waited goes out. */
   private async interrupt(agentId: string): Promise<void> {
     this.pending = [];
+    this.undelivered = [];
     this.turn = undefined;
     this.noticeTurn = undefined;
     this.clearNudge();
@@ -862,7 +1023,7 @@ export class OrchestratorService {
   private state(a: AgentSummary | undefined): OrchestratorState {
     if (this.error) return 'error';
     if (!this.on) return 'off';
-    if (!a || this.restartTimer || this.reviving) return 'starting';
+    if (!a || this.restartTimer || this.reviving || this.replacing) return 'starting';
     switch (a.status) {
       case 'queued':
       case 'starting':
@@ -927,6 +1088,11 @@ function modelFor(settings: Settings): string {
   const { provider, model } = settings.orchestrator;
   if (provider === 'claude' || !CLAUDE_ALIASES.has(model)) return model;
   return provider === 'codex' ? (settings.codex.defaultModel ?? CODEX_DEFAULT_MODEL) : (settings.antigravity.defaultModel ?? AGY_DEFAULT_MODEL);
+}
+
+/** What its agent runs on, to tell one choice in Settings from another. */
+function agentKey(settings: Settings): string {
+  return JSON.stringify([settings.orchestrator.provider, modelFor(settings), settings.orchestrator.effort]);
 }
 
 /** One tool call as a short line: its name without the MCP prefix, and the command an `oide_invoke` runs. Never its input. */
