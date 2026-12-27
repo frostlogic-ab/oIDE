@@ -8,6 +8,8 @@
  * project or starter, on `autopilot.changed` and when an agent is archived, the previous numbers staying, dimmed,
  * meanwhile. Live agents (the agents store, `lineNodeOf`) show as markers on their stage.
  *
+ * Under the heading, whether Autopilot is on for the scope's boards, and why it waits (`BoardStates.tsx`).
+ *
  * The Runs tab (`RunsTab`) lists those runs, filtered by a stage (`through`) or an edge (`took`) from the graph; the
  * selected run (`runId`, pushed so Back and Forward step through runs) is traced on the line (`runTrace`).
  *
@@ -25,8 +27,8 @@ import { navigate, useRouter, type ScreenParams } from '../../stores/router';
 import { useScope } from '../../stores/scope';
 import { useSettings } from '../../stores/settings';
 import { changeKey, compareRuns } from './changes';
+import { BoardStates, WhyNoRuns, useOnBoards } from './BoardStates';
 import { ChangesTab, CompareBanner, useCompare, useLineChanges } from './Compare';
-import { CreateBoard } from './CreateBoard';
 import { Inspector, type InspectorTab } from './Inspector';
 import { LineGraph } from './LineGraph';
 import { isSelectableEdge } from './graph';
@@ -103,24 +105,6 @@ function useLineCounts(projectId: string | undefined, trusted: boolean) {
   return { checksCount, humanPathsCount };
 }
 
-/** Whether the scope has no board yet (`undefined` until known); again when an artifact changes. A list that can't be read is not "none". */
-function useNoBoard(projectId: string | undefined): boolean | undefined {
-  const [none, setNone] = useState<boolean | undefined>();
-  const [tick, setTick] = useState(0);
-  useEffect(() => oide.on('artifacts.changed', () => setTick((t) => t + 1)), []);
-  useEffect(() => {
-    let live = true;
-    void invokeOr('artifacts.list', { kind: 'board', ...(projectId ? { projectId } : {}) }, null).then(
-      (list) => live && setNone(list?.length === 0),
-      () => live && setNone(false),
-    );
-    return () => {
-      live = false;
-    };
-  }, [projectId, tick]);
-  return none;
-}
-
 /** One object for "no params", so the route selector returns the same value while another screen shows. */
 const NO_PARAMS: ScreenParams['autopilot'] = {};
 
@@ -136,7 +120,7 @@ export default function AutopilotScreen() {
   const projectId = scope === 'all' ? undefined : scope;
   const { checksCount, humanPathsCount } = useLineCounts(projectId, project?.trusted === true);
   const runs = useLineRuns(range, projectId, startedBy, !noProjects);
-  const noBoard = useNoBoard(projectId);
+  const onBoards = useOnBoards(projectId);
   const stats = useMemo(() => (runs.data ? lineStats(runs.data) : undefined), [runs.data]);
 
   // Live agents on their stages: the scope's branch agents at work now. They move as the store changes.
@@ -212,6 +196,11 @@ export default function AutopilotScreen() {
             {projectId ? 'The line as this project’s settings make it.' : 'The line as your settings make it; landing is set per project, so pick one to see how it lands.'}
           </span>
           {!noProjects && (
+            <div className="mt-2">
+              <BoardStates projectId={projectId} on={onBoards} />
+            </div>
+          )}
+          {!noProjects && (
             <div className="flex items-center gap-3 flex-wrap mt-2">
               <SegmentedControl label="Time range" options={RANGE_OPTIONS} value={range} onChange={(r) => view({ range: r })} variant="inset" size={28} />
               <span className="flex items-center gap-2">
@@ -239,12 +228,7 @@ export default function AutopilotScreen() {
               <span className="text-[12.5px] text-ink-2">
                 No {startedBy === 'autopilot' ? 'Autopilot ' : ''}runs in {RANGE_PHRASE[range]}
               </span>
-              {startedBy === 'autopilot' && noBoard === false && (
-                <Button size={28} variant="secondary" onClick={() => navigate('artifacts', {})}>
-                  Switch Autopilot on for a board…
-                </Button>
-              )}
-              {startedBy === 'autopilot' && noBoard && <CreateBoard projectId={projectId} />}
+              {onBoards.length > 0 && <WhyNoRuns on={onBoards} />}
             </div>
           )}
         </div>
