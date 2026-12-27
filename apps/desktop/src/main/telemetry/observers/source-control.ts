@@ -3,10 +3,13 @@ import { capOldest, type EmittedHandler, type ObserverSection } from './state.js
 
 /** Source control: merge, conflicts, PRs, pull, leftovers, discard and branches. Never paths, branch names or URLs. */
 
-/** PR state per agent (memory only), so each change is reported once; CI finished once per run. */
+/** The gate's last word and the PR state per agent (memory only), so each PR change is reported once; CI finished once per run. */
 const onSummary: EmittedHandler = (ctx, payload) => {
-  const summary = payload as { id?: string; pr?: { url: string; state: string; checks?: { state: string } } };
-  if (!summary.id || !summary.pr) return;
+  const summary = payload as { id?: string; pr?: { url: string; state: string; checks?: { state: string } }; verification?: { state: string } };
+  if (!summary.id) return;
+  ctx.state.gates.set(summary.id, !summary.verification ? 'none' : summary.verification.state === 'verified' ? 'verified' : 'not_verified');
+  capOldest(ctx.state.gates, 5000);
+  if (!summary.pr) return;
   const { prChecks, prUrls, prState } = ctx.state;
   // CI finished: reported once per run (pending → success/failure), never on first sight.
   const checks = summary.pr.checks?.state;
@@ -25,12 +28,14 @@ const onSummary: EmittedHandler = (ctx, payload) => {
 export const sourceControl: ObserverSection = {
   name: 'source-control',
   commands: {
-    'git.mergeLocal': (ctx, { output, ms }) => {
+    'git.mergeLocal': (ctx, { input, output, ms }) => {
+      const gate = ctx.state.gates.get((input as { agentId: string }).agentId);
       const o = output as { ok?: boolean; autoStash?: { restored: boolean } };
       ctx.emit('agent_merged', {
         result: o.ok ? 'merged' : 'conflicts',
         local_changes: !o.autoStash ? 'none' : o.autoStash.restored ? 'stashed_restored' : 'stashed_kept',
         ...(ms === undefined ? {} : { duration_ms: Math.min(Math.max(0, Math.round(ms)), 86_400_000) }),
+        ...(gate ? { gate } : {}),
       });
     },
     'git.predictMerge': (ctx, { output }) => {
