@@ -7,11 +7,13 @@ import { copyText } from '../Focus/actions';
 import { outlineBtn } from './ui';
 
 /**
- * How to install an agent CLI that was not found, inside the status card of its section and before its Check again:
+ * How to install an agent CLI that was not found, before the Check again of its Settings section or of `CliNotReady`:
  * the vendor's own command for the operating system oIDE (in web mode, its server) runs on, and the vendor's page.
  * oIDE never runs the installer. `cliPath`: the path set in Settings, the only place detection looks while it is set.
+ * `place`: the Settings section has the path field below this; the notice has a Set path button that leads there.
  */
-export function CliInstallHelp({ provider, cliPath }: { provider: AgentProvider; cliPath?: string | undefined }) {
+export function CliInstallHelp({ provider, cliPath, place = 'settings' }: { provider: AgentProvider; cliPath?: string | undefined; place?: 'settings' | 'notice' }) {
+  const notice = place === 'notice';
   const label = AGENT_PROVIDER_LABELS[provider];
   const { url } = AGENT_CLI_INSTALL[provider];
   const command = cliInstallCommand(provider, oide.platform);
@@ -48,10 +50,10 @@ export function CliInstallHelp({ provider, cliPath }: { provider: AgentProvider;
         {cliPath ? (
           <>
             {' '}
-            · oIDE looks only at the CLI path set below (<span className="font-mono text-[12px] [overflow-wrap:anywhere]">{cliPath}</span>). Clear it to find a new install.
+            · oIDE looks only at the CLI path set {notice ? 'in Settings' : 'below'} (<span className="font-mono text-[12px] [overflow-wrap:anywhere]">{cliPath}</span>). {notice ? 'Choose Set path to change or clear it.' : 'Clear it to find a new install.'}
           </>
         ) : (
-          ' · Already installed? Set its path below.'
+          ` · Already installed? ${notice ? 'Choose Set path.' : 'Set its path below.'}`
         )}
       </span>
     </div>

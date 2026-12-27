@@ -1,17 +1,21 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { TIP_IDS, type AgentSummary, type AgentVerification, type OideBridge, type TipId } from '@oide/protocol';
+import { TIP_IDS, type AgentSummary, type AgentVerification, type CliInfo, type OideBridge, type TipId } from '@oide/protocol';
 import { installFallbackBridge } from '../../lib/bridge';
 import { keymap } from '../../lib/keymap';
 import { agents, projects, settings } from '../../lib/mock/fixtures';
 import { useAgents } from '../../stores/agents';
+import { useAgy } from '../../stores/agy';
+import { useCli } from '../../stores/cli';
+import { useCodex } from '../../stores/codex';
 import { useLanding } from '../../stores/landing';
 import { useProjects } from '../../stores/projects';
 import { useNewProject } from '../../stores/newProject';
 import { useRouter } from '../../stores/router';
 import { useScope } from '../../stores/scope';
 import { useSettings } from '../../stores/settings';
+import { useTerminals } from '../../stores/terminals';
 import { resetTips } from '../../stores/tips';
 import WallScreen from './index';
 import { useWall } from './wallState';
@@ -1479,5 +1483,64 @@ describe('Wall and the orchestrator', () => {
     expect(screen.queryByText('Orchestrator')).toBeNull();
     const again = screen.getByRole('button', { name: /^Running · \d+$/ });
     expect(again.getAttribute('aria-label') ?? again.textContent).toBe(running);
+  });
+});
+
+describe('The empty Agents screen while no CLI can run', () => {
+  const none: CliInfo = { found: false, inTestedRange: false, signedIn: 'unknown', features: {} };
+  const works: CliInfo = { found: true, version: '1.0.0', inTestedRange: true, signedIn: 'yes', features: {} };
+  const clis = (claude: CliInfo | null, codex: CliInfo | null = none, agy: CliInfo | null = none) =>
+    act(() => {
+      useCli.setState({ info: claude, detected: claude !== null, checking: false });
+      useCodex.setState({ info: codex, detected: codex !== null, checking: false });
+      useAgy.setState({ info: agy, detected: agy !== null, checking: false });
+    });
+  const notice = (name = 'Claude Code is not installed') => screen.queryByRole('group', { name });
+  beforeEach(() => {
+    useAgents.setState({ byId: {}, order: [] });
+    useTerminals.setState({ sessions: {}, groups: {} });
+  });
+  afterEach(() => clis(null, null, null));
+
+  it.each(['active', 'line'] as const)('says that Claude Code is not installed, with the way to fix it, until a CLI works (%s)', (view) => {
+    useWall.setState({ view });
+    clis(none);
+    render(<WallScreen />);
+    expect(screen.getByText('No agents yet')).toBeTruthy();
+    fireEvent.click(within(notice()!).getByRole('button', { name: 'Set path' }));
+    expect(useRouter.getState().route).toMatchObject({ screen: 'settings', params: { section: 'cli' } });
+    clis(works);
+    expect(notice()).toBeNull();
+  });
+
+  it('signed out: offers Sign in', () => {
+    clis({ ...works, signedIn: 'no' });
+    render(<WallScreen />);
+    fireEvent.click(within(notice('You are signed out of Claude Code')!).getByRole('button', { name: 'Sign in' }));
+    expect(Object.values(useTerminals.getState().sessions)[0]).toMatchObject({ kind: 'signin', title: 'Claude Code' });
+  });
+
+  it('shows nothing while another CLI works, a sign-in is not known or a CLI is still being looked for', () => {
+    clis(none, works);
+    render(<WallScreen />);
+    expect(notice()).toBeNull();
+    clis({ ...works, signedIn: 'unknown' });
+    expect(screen.queryByRole('button', { name: 'Sign in' })).toBeNull();
+    clis(none, null);
+    expect(notice()).toBeNull();
+  });
+
+  it('names the CLI that only needs a sign-in before one that is not installed', () => {
+    clis(none, { ...works, signedIn: 'no' });
+    render(<WallScreen />);
+    expect(notice()).toBeNull();
+    expect(notice('You are signed out of Codex')).toBeTruthy();
+  });
+
+  it('shows nothing once there are agents', () => {
+    seed();
+    clis(none);
+    render(<WallScreen />);
+    expect(notice()).toBeNull();
   });
 });
