@@ -130,6 +130,8 @@ test('the message box has a row of its own, and Send is in view, also with the k
       const [field, row] = [(await box().boundingBox())!, (await tools().boundingBox())!];
       return row.y >= field.y + field.height && row.y + row.height <= size.height;
     }).toBe(true);
+    // The whole placeholder shows, also where it wraps.
+    await expect.poll(() => box().evaluate((el) => el.scrollHeight - el.clientHeight)).toBeLessThanOrEqual(0);
     for (const b of await tools().getByRole('button').all()) {
       await expectTappable(b);
       await expectFingerSize(b);

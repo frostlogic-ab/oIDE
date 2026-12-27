@@ -10,6 +10,7 @@ import { insertText } from '../../../lib/slash';
 import { enterSends } from '../../../lib/enterKey';
 import { isImeComposing } from '../../../lib/ime';
 import { usePhone } from '../../../lib/phone';
+import { onResize } from '../../../lib/roomAbove';
 import { toast } from '../../../stores/ui';
 import { useAgent, useAgents } from '../../../stores/agents';
 import { isGateRunning } from '../../Review/verification';
@@ -140,12 +141,23 @@ export function Composer({ ref: handle, agentId, projectId, placeholder, command
     clearAttachments();
   }, [agentId, clearAttachments]);
 
-  useEffect(() => {
+  const fit = () => {
     const el = ref.current;
     if (!el) return;
     el.style.height = 'auto';
     el.style.height = `${Math.min(160, el.scrollHeight)}px`;
-  }, [text, rows]);
+  };
+  useEffect(fit, [text, rows]);
+  // A phone that is turned wraps the text, or the placeholder, elsewhere.
+  useEffect(() => {
+    if (!phone) return;
+    let width = ref.current?.clientWidth;
+    return onResize([ref.current], () => {
+      if (ref.current?.clientWidth === width) return;
+      width = ref.current?.clientWidth;
+      fit();
+    });
+  }, [phone]);
 
   /** Esc or a pick hands focus back to the trigger; an outside click leaves it where the user clicked. */
   const closePicker = useCallback((restoreFocus: boolean) => {
