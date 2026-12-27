@@ -211,7 +211,7 @@ export function TeachingTip({
             onClick={onClose}
             aria-label="Close tip"
             title="Close tip"
-            className="-mt-1 -mr-1 w-6 h-6 shrink-0 flex items-center justify-center rounded-sm border-0 bg-transparent text-ink-3 hover:bg-raised hover:text-ink"
+            className="-mt-1 -mr-1 w-6 h-6 shrink-0 flex items-center justify-center rounded-sm border-0 bg-transparent text-ink-3 hover:bg-raised hover:text-ink touch:w-11 touch:h-11 touch:-mt-3 touch:-mr-3"
           >
             <Icon name="close" size={13} />
           </button>

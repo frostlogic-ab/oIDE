@@ -83,6 +83,7 @@ a lane is a 5% tint; a card mixes 7% of its column's hue into `card`. Code: `Boa
 - App frame: header 44px (`chrome`, bottom border `line`), left rail 56px (40px square items, radius 10,
   selected = `selected` bg + accent icon), status bar 26px (11.5px `ink-3`).
 - Buttons: 28px (small, 12px text) and 36px (primary, 13px text), radius 6-8, border `line-3`.
+- By touch controls are 44px high and fields have 16px text; under 700px wide the layout is the phone's: [phone](phone.md).
 - Icons: inline stroke SVG, 18px, `stroke-width: 1.7`, round caps and joins. Never emoji.
 - Status dots 6-8px circles in the status colour.
 - Sidebars are resizable: every screen's left and right asides (Wall projects and artifacts, Focus
@@ -151,6 +152,9 @@ settings store applies `settings.ui.accent` automatically. Import the tokens aft
 @import '@oide/ui/tokens.css';
 ```
 
+`tokens.css` also defines the `phone:` and `touch:` variants and the `--app-height` / `--app-top` of the visible window
+([phone](phone.md)); never size anything with `100vh`.
+
 ## Component inventory (`@oide/ui`)
 
 All components are plain React, take `className`, and follow the accessibility rules above. Status
@@ -169,7 +173,7 @@ colours come from `agentStatusMeta(status)` / `subagentStatusMeta(status)` (`lab
 | `Chip` | Spawn context chips, Agent tools tags | variants `context`, `tag`; optional remove button |
 | `FilterChip` | Wall filters "All · 6", "Needs you · 2" | `aria-pressed`; `tone="warn"` |
 | `ModelLetterChip`, `ModelLetter` | subagent chips (letter = model) | 22px pill: status dot, name, H/S/O; amber when needs-permission; tooltip with model, effort, route, status. `modelLetter(model)`, `modelFamily(model)` |
-| `SegmentedControl` | project scope, Default focus, Provider | `role="radiogroup"`, arrow keys; variants `header`, `inset` |
+| `SegmentedControl` | project scope, Default focus, Provider | `role="radiogroup"`, arrow keys; variants `header`, `inset`; by touch or on a phone it scrolls sideways inside itself when it does not fit |
 | `Tabs` | Focus inspector, Add custom, Settings presets | WAI-ARIA tabs; variants `underline`, `pill`; `tabPanelProps(idPrefix, id)` for panels |
 | `Toggle` | technique "On by default" | `role="switch"`, 34×20 track |
 | `Checkbox` | notifications, extension tools | native input with `accent-color`; `description`; variant `pill` |
@@ -179,10 +183,10 @@ colours come from `agentStatusMeta(status)` / `subagentStatusMeta(status)` (`lab
 | `Badge` | "not reviewed", "Bypass", "read only", "asks first", "edited" | tones `neutral`, `warn`, `ok`, `bad`, `review`, `accent`, `violet`, `pink`, `brown`; `icon` draws one before the label at 12px |
 | `DiffStat` | "7 files · +214 −37" | U+2212 minus |
 | `Kbd` | Ctrl K, J, K, N, Esc | tones `default`, `on-fill`, `warn` |
-| `Dialog` | Compact this session?, Spawn | `role="dialog"` + `aria-modal`, focus trap, Esc, focus restore; `position` `center` / `top`; `icon`, `footer`; both variants cap the height at the window and scroll the body, so the header and footer actions stay on screen in a short window |
-| `Menu` | dropdowns | menu button, `role="menu"`, arrow keys, Esc; `checked` makes pick-one items `menuitemradio` with a tick; `portal` renders the list in `document.body` for triggers inside clipping boxes (closes on window resize or when a box holding the trigger scrolls); pick-one menus open on the checked item; `triggerTitle` is a native hover hint; the item under the pointer or keyboard focus gets `bg-selected`; the list is as wide as its longest item (at least 180px, at most `min(28rem, 90vw)`, hints never wrap) and a label that still wraps grows its row instead of overlapping the next |
-| `ContextMenu`, `useContextMenu` | right-click menus (Files tabs and tree, Wall project rows, Wall agent tiles, sidebar agent rows, Focus agent list and Archived rows: `agentMenuItems`; subagent chips and Focus subagent rows: `subagentMenuItems`; design Canvas frames and Assets; board cards and column headers) | open it through `useContextMenu` ([Right-click menus](#right-click-menus)), not by hand. `role="menu"` at a viewport point in `document.body`, kept inside the window; entries are `MenuItem`s or `{ id, separator: true }`; first item focused, arrow keys / Home / End, Enter picks, Esc / Tab close and refocus the opener; closes on a click outside, scroll, resize or window blur; the item under the pointer or keyboard focus gets `bg-selected` |
-| `Tooltip` | `.tip` bubbles | light bubble, hover and keyboard focus, sets `aria-describedby`; `portal` renders it fixed in `document.body` for triggers inside scroll boxes (kept 8px inside the window, measured again while open; a `bottom` one goes above its trigger when there is no room below; any scroll closes it, except the one with which keyboard focus brings its trigger into view; a press closes it and the focus a click gives does not reopen it; Escape closes it wherever focus is, and still reaches other Escape handlers); `disabled` drops the bubble and `aria-describedby` but keeps the trigger mounted |
+| `Dialog` | Compact this session?, Spawn | `role="dialog"` + `aria-modal`, focus trap, Esc, focus restore; `position` `center` / `top`; `icon`, `footer`; both variants cap the height at the visible window (without a phone's keyboard) and scroll the body, so the header and footer actions stay on screen in a short window; full width on a phone |
+| `Menu` | dropdowns | menu button, `role="menu"`, arrow keys, Esc; `checked` makes pick-one items `menuitemradio` with a tick; `portal` renders the list in `document.body` for triggers inside clipping boxes (closes on window resize or when a box holding the trigger scrolls; by touch it follows the trigger instead); pick-one menus open on the checked item; `triggerTitle` is a native hover hint; the item under the pointer or keyboard focus gets `bg-selected`; the list is as wide as its longest item (at least 180px, at most `min(28rem, 90vw)`, hints never wrap) and a label that still wraps grows its row instead of overlapping the next |
+| `ContextMenu`, `useContextMenu` | right-click menus (Files tabs and tree, Wall project rows, Wall agent tiles, sidebar agent rows, Focus agent list and Archived rows: `agentMenuItems`; subagent chips and Focus subagent rows: `subagentMenuItems`; design Canvas frames and Assets; board cards and column headers) | open it through `useContextMenu` ([Right-click menus](#right-click-menus)), not by hand. `role="menu"` at a viewport point in `document.body`, kept inside the window; entries are `MenuItem`s or `{ id, separator: true }`; first item focused, arrow keys / Home / End, Enter picks, Esc / Tab close and refocus the opener; closes on a click outside, scroll, resize or window blur (by touch not on scroll or resize); scrolls when taller than the window; the item under the pointer or keyboard focus gets `bg-selected` |
+| `Tooltip` | `.tip` bubbles | light bubble, hover and keyboard focus, sets `aria-describedby`; `portal` renders it fixed in `document.body` for triggers inside scroll boxes (kept 8px inside the window, measured again while open; a `bottom` one goes above its trigger when there is no room below; any scroll closes it, except the one with which keyboard focus brings its trigger into view; a press closes it and the focus a click gives does not reopen it; Escape closes it wherever focus is, and still reaches other Escape handlers); `disabled` drops the bubble and `aria-describedby` but keeps the trigger mounted; a tap does not show it, unless `showOnTap` (with `portal`) is set for a trigger that has nothing else to do |
 | `TeachingTip` | one-time tips (coach marks) | dark card with an accent border and an arrow pointing at `anchorRef`; `placement` top / bottom / left / right, kept inside the window (the arrow still points at the anchor); title, body, × and "Got it"; Esc closes while focus is inside; non-modal (`role="dialog"`, `aria-modal="false"`), never takes focus; follows its anchor on resize, scroll and layout shifts; `z-40`, under modal dialogs. Presentational: use the app's `OnceTip` to show it once |
 | `EmptyState`, `Spinner` | empty lists, loading | `EmptyState size="compact"`: a left-aligned card block for side panels (Review); empty and disabled states say why in one sentence and offer the one action that fixes it. A disabled control that has a reason uses `aria-disabled` (stays focusable) inside a `Tooltip`. |
 
@@ -202,6 +206,7 @@ adds its id to `CONTEXT_MENU_SURFACES`. The convention:
 
 - **Keyboard too.** The Menu key or Shift+F10 on the focused row opens the same menu under it (12px in by
   default, `keyOffset` up to 24px); Esc closes it and gives focus back to the row.
+- **By touch.** A long press opens it, with nothing to add ([phone](phone.md#long-press-and-menus)); `via` is `touch` then.
 - **The row shows it.** The row keeps `bg-selected` while its menu is open.
 - **Same items as `···`.** When the row also has a visible `···` menu, both list the same actions in the
   same order (build both from one item list).

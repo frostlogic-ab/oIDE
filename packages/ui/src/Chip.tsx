@@ -36,7 +36,7 @@ export function Chip({ variant = 'context', icon, iconColor, onRemove, removeLab
           type="button"
           aria-label={removeLabel}
           onClick={onRemove}
-          className="ml-0.5 -mr-1 w-5 h-5 inline-flex items-center justify-center rounded-full text-ink-3 hover:text-ink hover:bg-raised border-0 bg-transparent"
+          className="ml-0.5 -mr-1 w-5 h-5 inline-flex items-center justify-center rounded-full text-ink-3 hover:text-ink hover:bg-raised border-0 bg-transparent touch:relative touch:after:absolute touch:after:-inset-3"
         >
           <Icon name="close" size={12} />
         </button>
@@ -62,7 +62,7 @@ export const FilterChip = forwardRef<HTMLButtonElement, FilterChipProps>(functio
       type={type}
       aria-pressed={selected}
       className={cn(
-        'h-7 px-2.5 rounded-[14px] border text-[12px] whitespace-nowrap',
+        'h-7 px-2.5 rounded-[14px] border text-[12px] whitespace-nowrap touch:min-h-11 touch:rounded-[22px]',
         selected ? 'bg-selected border-line-3' : 'bg-transparent border-line-2 hover:border-line-3',
         tone === 'warn' ? 'text-warn' : selected ? 'text-ink' : 'text-ink-2',
         className,
@@ -106,7 +106,7 @@ export function ModelLetterChip({ name, model, status, detail, detailText, class
         type={type}
         aria-label={`Subagent ${name} · ${text}`}
         className={cn(
-          'h-[22px] inline-flex items-center gap-[5px] px-[7px] rounded-[11px] border text-[11px] whitespace-nowrap box-border',
+          'h-[22px] inline-flex items-center gap-[5px] px-[7px] rounded-[11px] border text-[11px] whitespace-nowrap box-border touch:min-h-11 touch:rounded-[22px]',
           needs
             ? 'border-warn-line bg-warn-bg-2 text-warn'
             : 'border-line-4 bg-panel text-ink-2 hover:border-line-hover hover:text-ink',

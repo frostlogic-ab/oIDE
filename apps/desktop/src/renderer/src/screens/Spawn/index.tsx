@@ -483,7 +483,6 @@ export default function SpawnScreen() {
             disabled={busy}
           />
         }
-        className="max-h-[calc(100vh-80px)]!"
         footer={
           // One row: the note gives way (truncates, full text on hover) so the buttons never wrap.
           <div className="-mx-5 -my-4 px-5 py-3.5 flex-1 min-w-0 flex items-center gap-2.5 bg-panel">

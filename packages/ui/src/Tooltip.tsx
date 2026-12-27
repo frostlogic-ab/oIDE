@@ -12,6 +12,7 @@ import {
 } from 'react';
 import { createPortal } from 'react-dom';
 import { cn } from './cn.js';
+import { isTouch } from './touch.js';
 
 export type TooltipPlacement = 'top' | 'top-start' | 'top-end' | 'bottom' | 'bottom-start' | 'bottom-end';
 
@@ -34,6 +35,11 @@ export interface TooltipProps {
    * trigger stays mounted (keeps focus, a live region keeps announcing) when the tooltip comes and goes.
    */
   disabled?: boolean;
+  /**
+   * With `portal`: a tap shows the bubble until the next tap anywhere, for a trigger that has nothing else to do
+   * (an info button). Otherwise a tap never shows it: the tap is for the trigger's own action.
+   */
+  showOnTap?: boolean;
 }
 
 const PLACEMENT: Record<TooltipPlacement, string> = {
@@ -69,14 +75,15 @@ export function tooltipPosition(
 /**
  * Canvas tooltip (`.tip`): light #E6E8EB bubble, dark 12px/500 text, shown on hover and on
  * keyboard focus of the trigger. Pure CSS, no portal, unless `portal` is set; either way the
- * trigger keeps its own semantics.
+ * trigger keeps its own semantics. By touch only keyboard focus shows it (see `showOnTap`): a tap
+ * focuses the trigger too, and the bubble would stay until the next tap elsewhere.
  */
-export function Tooltip({ content, children, placement = 'top', className, anchorClassName, portal = false, disabled = false }: TooltipProps) {
+export function Tooltip({ content, children, placement = 'top', className, anchorClassName, portal = false, disabled = false, showOnTap = false }: TooltipProps) {
   const id = useId();
   const trigger = isValidElement(children) ? cloneElement(children, { 'aria-describedby': disabled ? undefined : id }) : children;
   if (portal) {
     return (
-      <PortalTooltip id={id} content={content} placement={placement} className={className} anchorClassName={anchorClassName} disabled={disabled}>
+      <PortalTooltip id={id} content={content} placement={placement} className={className} anchorClassName={anchorClassName} disabled={disabled} showOnTap={showOnTap}>
         {trigger}
       </PortalTooltip>
     );
@@ -89,7 +96,7 @@ export function Tooltip({ content, children, placement = 'top', className, ancho
         role="tooltip"
         className={cn(
           'absolute z-30 hidden',
-          !disabled && 'group-hover/tip:block group-focus-within/tip:block',
+          !disabled && 'group-hover/tip:block not-touch:group-focus-within/tip:block touch:group-has-focus-visible/tip:block',
           BUBBLE,
           PLACEMENT[placement],
           className,
@@ -108,10 +115,11 @@ interface PortalTooltipProps {
   className?: string;
   anchorClassName?: string;
   disabled: boolean;
+  showOnTap: boolean;
   children: ReactNode;
 }
 
-function PortalTooltip({ id, content, placement, className, anchorClassName, disabled, children }: PortalTooltipProps) {
+function PortalTooltip({ id, content, placement, className, anchorClassName, disabled, showOnTap, children }: PortalTooltipProps) {
   const anchor = useRef<HTMLSpanElement>(null);
   const bubble = useRef<HTMLSpanElement>(null);
   const [style, setStyle] = useState<CSSProperties | null>(null);
@@ -121,6 +129,8 @@ function PortalTooltip({ id, content, placement, className, anchorClassName, dis
   // only keyboard focus does.
   const pressed = useRef(false);
   const focusedAt = useRef(0);
+  /** Whether the bubble was open when the finger went down: that tap closes it. */
+  const wasOpen = useRef(false);
   const show = (why: 'hover' | 'focus') => {
     if (disabled) return;
     holds.current[why] = true;
@@ -174,6 +184,19 @@ function PortalTooltip({ id, content, placement, className, anchorClassName, dis
     else el.style.marginLeft = `${dx}px`;
   });
 
+  // Opened by a tap: the next one elsewhere closes it. Nothing else would (an iPhone does not focus a tapped button).
+  const open = !!style;
+  useEffect(() => {
+    if (!open || !isTouch()) return;
+    const onDown = (e: globalThis.Event) => {
+      if (anchor.current?.contains(e.target as Node)) return;
+      holds.current = { hover: false, focus: false };
+      hide();
+    };
+    document.addEventListener('pointerdown', onDown, true);
+    return () => document.removeEventListener('pointerdown', onDown, true);
+  }, [open]);
+
   // The bubble is pinned to where the trigger was: any scroll (the list, the Wall) hides it, but for the one with
   // which keyboard focus brings the trigger into view in its own scroll box.
   // Escape dismisses it wherever focus is, also when only hover opened it (WCAG 1.4.13). The event
@@ -205,15 +228,25 @@ function PortalTooltip({ id, content, placement, className, anchorClassName, dis
     <span
       ref={anchor}
       className={cn('relative inline-flex min-w-0 max-w-full', anchorClassName)}
-      onPointerEnter={() => show('hover')}
+      onPointerEnter={(e) => {
+        if (e.pointerType !== 'touch') show('hover');
+      }}
       onPointerLeave={() => {
         // A press that ends outside the trigger (and never focused it) must not swallow a later keyboard focus.
         pressed.current = false;
         release('hover');
       }}
-      onPointerDown={press}
+      onPointerDown={() => {
+        wasOpen.current = open;
+        press();
+      }}
+      onClick={() => {
+        if (showOnTap && isTouch() && !wasOpen.current) show('hover');
+      }}
       onPointerUp={() => (pressed.current = false)}
-      onFocus={() => {
+      onFocus={(e) => {
+        // A tap focuses the trigger after the finger lifted, and so does a menu that closes after a tap.
+        if (isTouch() && !e.target.matches(':focus-visible')) return;
         if (!pressed.current) show('focus');
       }}
       onBlur={() => {

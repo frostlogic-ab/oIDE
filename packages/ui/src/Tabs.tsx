@@ -73,7 +73,7 @@ export function Tabs<T extends string>({ tabs, value, onChange, label, idPrefix,
             disabled={t.disabled}
             onClick={() => onChange(t.id)}
             className={cn(
-              'whitespace-nowrap disabled:opacity-50',
+              'whitespace-nowrap disabled:opacity-50 touch:shrink-0 touch:min-w-11 touch:min-h-11',
               variant === 'underline'
                 ? cn(
                     'h-[34px] px-1.5 border-0 border-b-2 bg-transparent text-[12px]',
