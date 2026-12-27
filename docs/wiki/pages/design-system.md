@@ -92,7 +92,7 @@ a lane is a 5% tint; a card mixes 7% of its column's hue into `card`. Code: `Boa
   `ResizableAside` (`apps/desktop/src/renderer/src/components/ResizableAside.tsx`). The canvas widths
   are the defaults; each panel's min (where its content still fits) and max live in
   `src/lib/panels.ts`. The screen's main area always keeps 360px (`MAIN_MIN_WIDTH`; mains are `flex-1 min-w-[360px]`):
-  drags stop there, and a narrow window shrinks sidebars to their min first. The grab edge
+  drags stop there, and a narrow window shrinks sidebars to their min first. On a phone a panel can be a [sheet](phone.md#side-panels-are-sheets). The grab edge
   is a focusable `role="separator"` on the inner border: 6px hit area on the side without a scrollbar, a 2px accent line on hover / focus / drag,
   arrows (Shift = 64px) and Home / End from the keyboard, double-click resets, Escape cancels a drag.
   Widths persist in `settings.ui.panelWidths` (bad entries are dropped on read, never resetting `ui`); Settings › Appearance › Reset sidebar widths clears them.

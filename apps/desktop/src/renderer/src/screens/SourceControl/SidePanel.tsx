@@ -15,10 +15,15 @@ export function SidePanel({
   projects,
   git,
   agents,
+  open,
+  onClose,
 }: {
   projects: Project[];
   git: Record<string, ProjectGit>;
   agents: AgentSummary[];
+  /** On a phone, where it is a sheet: whether it shows. */
+  open: boolean;
+  onClose(): void;
 }) {
   const byId = Object.fromEntries(agents.map((a) => [a.id, a]));
   const names = Object.fromEntries(projects.map((p) => [p.id, p.name]));
@@ -30,6 +35,7 @@ export function SidePanel({
   return (
     <ResizableAside
       panel={PANELS.sourceControlSide}
+      sheet={{ open, onClose, title: 'Needs you' }}
       aria-label="Needs you"
       className="flex flex-col gap-3 px-4 py-[18px] bg-panel border-l border-line box-border overflow-auto"
     >
