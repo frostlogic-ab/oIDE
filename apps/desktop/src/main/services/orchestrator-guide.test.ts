@@ -71,8 +71,8 @@ function setup(opts: { projects?: number; trusted?: boolean; checks?: 'none' | '
     'git.readyWorktrees': (i) => ({ projectId: i.projectId, ready: 0, preparing: false }),
     'checks.forProject': () => ({ checks: opts.checks === 'accepted' ? [check] : [], trusted: true, accepted: opts.checks === 'accepted', hash: 'h', exists: opts.checks === 'accepted', errors: [], setup: { kind: 'lockfile', command: 'pnpm install', lockfile: 'pnpm-lock.yaml' } }),
     'settings.humanPaths': () => ({ builtIn: ['.github/workflows/**'], global: [], project: [], projectTrusted: true }),
-    'accounts.usage': () => [],
-    'providers.detect': () => ({ found: false }),
+    'accounts.usage': () => [{ accountId: 'default', label: 'Default', signedIn: 'yes', windows: [], tokensToday: 0 }],
+    'providers.detect': (i) => ({ found: i.provider === 'claude', signedIn: 'unknown' }),
     'autopilot.status': () => ({ paused: false, boards: [] }),
     'agents.list': () => (opts.agents ?? []).map((a) => ({ projectId: projects[0]!.id, archived: false, ...a })),
     // The Autopilot screen's own past runs, on the real store's flow events.
@@ -181,6 +181,15 @@ describe('project_status', () => {
     const answer = await svc.projectStatus(ORCH, {});
     expect(answer.status!.boards[0]!.readiness).toMatchObject({ ready: 11, total: 11 });
     expect(answer.status!.checks).toEqual({ declared: 1, accepted: true });
+  });
+
+  it("says the accounts are not ready when Claude Code's CLI is not found", async () => {
+    const { svc, create, fakes } = setup({ trusted: true, checks: 'accepted' });
+    await create('Todo backlog', 'board', serializeBoard(defaultBoard()));
+    fakes['providers.detect'] = () => ({ found: false, signedIn: 'unknown' });
+    const answer = await svc.projectStatus(ORCH, {});
+    expect(station(answer, 0, 'accounts')).toMatchObject({ state: 'missing', text: expect.stringMatching(/Claude Code CLI is not found/) });
+    expect(answer.status!.boards[0]!.readiness).toMatchObject({ ready: 10, total: 11 });
   });
 
   it('says whether Autopilot is on and paused, and null (never off) when autopilot.status could not be read', async () => {

@@ -275,14 +275,15 @@ export class OrchestratorGuideService implements OrchestratorGuideBackend {
     };
   }
 
-  /** The Accounts station's inputs: account usage and whether Codex and Antigravity are found (as the stores read them). */
+  /** The Accounts station's inputs: account usage and each agent CLI's detection (as the stores read them). */
   private async poolInfo() {
-    const [usage, codex, antigravity] = await Promise.all([
+    const [usage, claude, codex, antigravity] = await Promise.all([
       this.tryRead('accounts.usage', undefined),
+      this.tryReadNull('providers.detect', { provider: 'claude' }),
       this.tryReadNull('providers.detect', { provider: 'codex' }),
       this.tryReadNull('providers.detect', { provider: 'antigravity' }),
     ]);
-    return { usage: usage ?? [], codex, antigravity, now: this.d.now?.() ?? Date.now() };
+    return { usage: usage ?? [], claude, codex, antigravity, now: this.d.now?.() ?? Date.now() };
   }
 
   private async board(meta: ArtifactMeta): Promise<KanbanBoard | undefined> {

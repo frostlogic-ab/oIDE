@@ -501,8 +501,8 @@ export function trackLineAnswered(card: 'permission' | 'question' | 'stopped' | 
   send({ type: 'event', name: 'wall_line_answered', props: { card, agents: countBucket(agents) } });
 }
 
-/** The orchestrator's top bar button (ADR 0059): its panel opened, pinned or unpinned, Stop, an action line followed, held to talk, or scrolled back to older messages. */
-export function trackOrchestratorPanel(action: 'open' | 'pin' | 'unpin' | 'stop' | 'link' | 'push-to-talk' | 'plan-step' | 'older'): void {
+/** The orchestrator's top bar button (ADR 0059): its panel opened, pinned or unpinned, Stop, an action line followed (`fix-link`: a failed one), held to talk, or scrolled back to older messages. */
+export function trackOrchestratorPanel(action: 'open' | 'pin' | 'unpin' | 'stop' | 'link' | 'fix-link' | 'push-to-talk' | 'plan-step' | 'older'): void {
   if (!usageOn()) return;
   send({ type: 'event', name: 'orchestrator_panel', props: { action } });
 }
