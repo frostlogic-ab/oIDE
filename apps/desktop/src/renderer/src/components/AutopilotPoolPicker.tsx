@@ -30,6 +30,7 @@ async function save(patch: { pool: ReturnType<typeof poolFor>; pick: AutopilotPi
 }
 
 function memberNote(c: PoolCandidate): string {
+  if (c.state === 'cli_missing') return `${c.cli} · CLI not found`;
   if (c.signedIn === 'no') return `${c.cli} · signed out`;
   if (c.usage !== undefined) return `${c.cli} · ${pct(c.usage)} used`;
   return c.cli;
@@ -78,7 +79,7 @@ export function AutopilotPoolPicker({ settings, info, labelledBy }: { settings: 
               />
               <span className="flex flex-col min-w-0">
                 <span className="text-[13px] text-ink break-words">{c.label}</span>
-                <span className={cn('text-[12px] leading-[1.45]', c.signedIn === 'no' ? 'text-warn' : 'text-ink-3')}>{memberNote(c)}</span>
+                <span className={cn('text-[12px] leading-[1.45]', c.state === 'signed_out' || c.state === 'cli_missing' ? 'text-warn' : 'text-ink-3')}>{memberNote(c)}</span>
               </span>
             </label>
           );

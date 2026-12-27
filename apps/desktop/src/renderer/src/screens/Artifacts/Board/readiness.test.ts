@@ -5,6 +5,14 @@ import { readinessStations, readyCount, type ReadinessInput, type Station } from
 
 let n = 0;
 const NOW = 1_800_000_000_000;
+/** Claude Code found, its default account signed in: the Accounts station is ready. */
+const signedIn: NonNullable<ReadinessInput['pool']> = {
+  usage: [{ accountId: 'default', label: 'Default', signedIn: 'yes', windows: [], tokensToday: 0 }],
+  claude: { found: true, signedIn: 'yes', inTestedRange: true, features: {} },
+  codex: null,
+  antigravity: null,
+  now: NOW,
+};
 const newId = (p: string) => `${p}_${++n}`;
 
 function boardWith(cards: Array<{ title: string; column?: string; body?: string }> = []): KanbanBoard {
@@ -28,7 +36,7 @@ const input = (over: Partial<ReadinessInput> = {}): ReadinessInput => ({
   pr: undefined,
   guard: undefined,
   mainCi: { projectId: 'p1', branch: 'main', state: 'green', workflows: [{ name: 'CI', state: 'green' }], holding: false },
-  pool: { usage: [], codex: null, antigravity: null, now: NOW },
+  pool: signedIn,
   ...over,
 });
 
@@ -282,7 +290,7 @@ describe('reviewingCli', () => {
     const cli = (found: boolean, signedIn: 'yes' | 'no' | 'unknown' = 'yes', usage?: Array<{ usedPercent: number }>) => ({ found, signedIn, inTestedRange: true, features: {}, ...(usage ? { usage } : {}) });
     const win = (utilization: number) => [{ window: 'five_hour', status: 'allowed', utilization, seenAt: NOW - 1000 }];
     const usage = (accountId: string, signedIn: 'yes' | 'no' | 'unknown', u?: number) => ({ accountId, label: accountId, signedIn, windows: u === undefined ? [] : win(u), tokensToday: 0 });
-    const accounts = (settings: Settings, pool: Partial<NonNullable<ReadinessInput['pool']>> = {}) => byId(readinessStations(input({ settings, pool: { usage: [], codex: null, antigravity: null, now: NOW, ...pool } })), 'accounts');
+    const accounts = (settings: Settings, pool: Partial<NonNullable<ReadinessInput['pool']>> = {}) => byId(readinessStations(input({ settings, pool: { ...signedIn, usage: [usage('default', 'yes'), usage('acc-work', 'yes'), usage('acc-home', 'yes')], ...pool } })), 'accounts');
 
     it('one sign-in only: ready, nothing to choose', () => {
       const s = accounts(fresh(), { codex: cli(false), antigravity: cli(false) });
@@ -299,16 +307,91 @@ describe('reviewingCli', () => {
     it('a pool: the strategy over its members, with each known usage', () => {
       const settings = withPool({ accounts: two, autopilot: { pick: 'round_robin', pool: [{ provider: 'claude', account: 'acc-work' }, { provider: 'claude', account: 'acc-home' }, { provider: 'codex' }] } });
       const s = accounts(settings, { codex: cli(true, 'yes', [{ usedPercent: 12 }]), usage: [usage('acc-work', 'yes', 0.42), usage('acc-home', 'unknown')] });
-      expect(s).toMatchObject({ state: 'ready', text: 'Round robin over Work, Personal (Claude Code) and Codex', detail: 'Usage: Work 42% · Codex 12%', action: { do: { kind: 'accounts' } } });
+      expect(s).toMatchObject({ state: 'ready', text: 'Round robin over Work, Personal (Claude Code) and Codex', detail: 'Usage: Work 42% · Codex 12%. Sign-in not known until the first agent starts: Personal (Claude Code)', action: { do: { kind: 'accounts' } } });
       expect(accounts({ ...settings, agents: { ...settings.agents, autopilot: { ...settings.agents.autopilot, pick: 'least_usage' } } }, { codex: cli(true) }).text).toBe('Least usage over Work, Personal (Claude Code) and Codex');
     });
 
     it('missing when every member is signed out', () => {
       const settings = withPool({ accounts: two, autopilot: { pick: 'least_usage', pool: [{ provider: 'claude', account: 'acc-work' }, { provider: 'codex' }] } });
       const s = accounts(settings, { codex: cli(true, 'no'), usage: [usage('acc-work', 'no')] });
-      expect(s).toMatchObject({ state: 'missing', text: 'Every member is signed out: Work (Claude Code) and Codex.', action: { do: { kind: 'accounts' } } });
-      // One member still signed in: ready.
-      expect(accounts(settings, { codex: cli(true, 'yes'), usage: [usage('acc-work', 'no')] }).state).toBe('ready');
+      expect(s).toMatchObject({
+        state: 'missing',
+        text: 'None of the sign-ins Autopilot may use can start an agent. Signed out: Work (Claude Code) and Codex.',
+        action: { label: 'Sign in to Work', do: { kind: 'sign-in', provider: 'claude', account: 'acc-work', label: 'Work' } },
+        also: { label: 'Choose…', do: { kind: 'accounts' } },
+      });
+    });
+
+    it('one usable member and one signed out: ready, the other named', () => {
+      const settings = withPool({ accounts: two, autopilot: { pick: 'round_robin', pool: [{ provider: 'claude', account: 'acc-work' }, { provider: 'claude', account: 'acc-home' }] } });
+      const s = accounts(settings, { usage: [usage('acc-work', 'yes'), usage('acc-home', 'no')] });
+      expect(s).toMatchObject({ state: 'ready', text: 'Round robin over Work, Personal (Claude Code)', detail: 'Signed out: Personal (Claude Code)', action: { do: { kind: 'accounts' } } });
+      expect(s.also).toBeUndefined();
+    });
+
+    it('the only account signed out: missing, offers Sign in, and the count follows', () => {
+      const out = { ...signedIn, usage: [usage('default', 'no')] };
+      const s = accounts(fresh(), out);
+      expect(s).toMatchObject({
+        state: 'missing',
+        text: "Default (Claude Code) is signed out, so Autopilot can't start an agent.",
+        action: { label: 'Sign in', do: { kind: 'sign-in', provider: 'claude', account: 'default', label: 'Default' } },
+      });
+      // One sign-in only: nothing to choose.
+      expect(s.also).toBeUndefined();
+      const count = (pool: ReadinessInput['pool']) => readyCount(readinessStations(input({ pool }))).ready;
+      expect(count(out)).toBe(count(signedIn) - 1);
+    });
+
+    it("the only account's CLI missing: missing, leads to that CLI's settings", () => {
+      // The last known sign-in does not matter: nothing can run it.
+      const s = accounts(fresh(), { claude: cli(false) });
+      expect(s).toMatchObject({ state: 'missing', text: "The Claude Code CLI is not found, so Autopilot can't start an agent.", action: { label: 'Install…', do: { kind: 'cli', provider: 'claude' } } });
+      expect(s.also).toBeUndefined();
+      // Two accounts on the one missing CLI read the same.
+      const pool = withPool({ accounts: two, autopilot: { pick: 'round_robin', pool: [{ provider: 'claude', account: 'acc-work' }, { provider: 'claude', account: 'acc-home' }] } });
+      expect(accounts(pool, { claude: cli(false) })).toMatchObject({ state: 'missing', text: "The Claude Code CLI is not found, so Autopilot can't start an agent.", also: { do: { kind: 'accounts' } } });
+    });
+
+    it('a sign-in not known yet: neither ready nor missing; checked while a detection runs', () => {
+      const none = { usage: [usage('default', 'unknown')] };
+      const s = accounts(fresh(), none);
+      expect(s).toMatchObject({ state: 'unknown', text: 'The sign-in of Default (Claude Code) is not known until the first agent starts.' });
+      expect(s.action).toBeUndefined();
+      const checking = { state: 'loading', text: 'Checking the sign-in of Default (Claude Code)…' };
+      expect(accounts(fresh(), { ...none, checking: { claude: true } })).toMatchObject(checking);
+      // Another CLI's detection is not this one's; Claude Code's own first one is.
+      expect(accounts(fresh(), { ...none, checking: { codex: true } }).state).toBe('unknown');
+      expect(accounts(fresh(), { claude: undefined })).toMatchObject(checking);
+      // Main could not say: not called missing.
+      expect(accounts(fresh(), { claude: null }).state).toBe('unknown');
+      expect(readyCount([s])).toEqual({ ready: 0, total: 1 });
+    });
+
+    it('a pool with nothing usable and a sign-in not known yet: not known, the signed-out one named with Sign in', () => {
+      const settings = withPool({ accounts: two, autopilot: { pick: 'round_robin', pool: [{ provider: 'claude', account: 'acc-work' }, { provider: 'claude', account: 'acc-home' }] } });
+      expect(accounts(settings, { usage: [usage('acc-work', 'no')] })).toMatchObject({
+        state: 'unknown',
+        text: 'The sign-in of Personal (Claude Code) is not known until the first agent starts.',
+        detail: 'Signed out: Work (Claude Code)',
+        action: { label: 'Sign in', do: { kind: 'sign-in', account: 'acc-work' } },
+        also: { do: { kind: 'accounts' } },
+      });
+    });
+
+    it("Spawn's default: the member Autopilot would start on counts, not the other sign-ins", () => {
+      expect(accounts(withPool({ accounts: two }), { usage: [usage('default', 'yes'), usage('acc-work', 'no')] })).toMatchObject({ state: 'missing', text: "Work (Claude Code) is signed out, so Autopilot can't start an agent.", also: { do: { kind: 'accounts' } } });
+      expect(accounts(withPool({ defaultProvider: 'antigravity' }), { antigravity: cli(true, 'no') })).toMatchObject({ state: 'missing', action: { do: { kind: 'sign-in', provider: 'antigravity', label: 'Antigravity' } } });
+      // Autopilot passes over a signed-out Codex, or a CLI that is not found, for Claude Code: ready, and named.
+      const codex = withPool({ defaultProvider: 'codex' });
+      expect(accounts(codex, { codex: cli(true, 'no') })).toMatchObject({ state: 'ready', text: "Spawn's default: Default (Claude Code). 2 sign-ins available", detail: 'Signed out: Codex' });
+      expect(accounts(codex, { codex: cli(false) })).toMatchObject({ state: 'ready', detail: 'CLI not found: Codex' });
+      // Neither can start: both named, Sign in before Install.
+      expect(accounts(codex, { claude: cli(false), codex: cli(true, 'no') })).toMatchObject({
+        state: 'missing',
+        text: 'None of the sign-ins Autopilot may use can start an agent. Signed out: Codex. CLI not found: Claude Code.',
+        action: { label: 'Sign in', do: { kind: 'sign-in', provider: 'codex' } },
+      });
     });
 
     it('missing when the chosen accounts were removed or the CLIs are no longer found, saying which', () => {
@@ -317,10 +400,10 @@ describe('reviewingCli', () => {
       expect(removed).toMatchObject({ state: 'missing', text: 'Round robin has no member left: the 2 accounts you chose were removed in Settings › Claude Code › Accounts.' });
       expect(removed.detail).toContain("falls back to Spawn's default: Default (Claude Code)");
       const lost = accounts(withPool({ autopilot: { pick: 'least_usage', pool: [{ provider: 'codex' }, { provider: 'antigravity' }] } }), { codex: cli(false), antigravity: null });
-      expect(lost).toMatchObject({ state: 'missing', text: 'Least usage has no member left: Codex and Antigravity are no longer found.' });
+      expect(lost).toMatchObject({ state: 'missing', text: 'Least usage has no member left: Codex and Antigravity are no longer found.', action: { label: 'Install Codex…', do: { kind: 'cli', provider: 'codex' } }, also: { do: { kind: 'accounts' } } });
       // Some left: ready, the lost one noted.
       const partly = accounts(withPool({ accounts: two, autopilot: { pick: 'round_robin', pool: [{ provider: 'claude', account: 'acc-work' }, { provider: 'codex' }] } }));
-      expect(partly).toMatchObject({ state: 'ready', text: 'Round robin over Work (Claude Code)', detail: '1 chosen sign-in no longer available, skipped' });
+      expect(partly).toMatchObject({ state: 'ready', text: 'Round robin over Work (Claude Code)', detail: 'CLI not found: Codex' });
     });
 
     it("reads while main hasn't said which CLIs it found", () => {
