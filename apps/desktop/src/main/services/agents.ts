@@ -1049,7 +1049,7 @@ export class AgentsService {
    * checks list that is not accepted (`held`) says so once for the project, not once per agent. `quiet`:
    * nothing new to tell (gate failed work that came back when main moved and still fails the same checks).
    */
-  notifyGateEnded(agentId: string, end: { outcome: 'verified' | 'failed' | 'skipped' | 'needs-person' | 'base-failing' | 'checks-missing'; message?: string; again?: boolean; mergeOnly?: boolean; quiet?: boolean; line?: { agents: number; raised: boolean }; held?: { raised: boolean } }): void {
+  notifyGateEnded(agentId: string, end: { outcome: 'verified' | 'failed' | 'skipped' | 'needs-person' | 'base-failing' | 'checks-missing'; message?: string; again?: boolean; mergeOnly?: boolean; quiet?: boolean; line?: { agents: number; raised: boolean }; held?: { raised: boolean; first?: true } }): void {
     const s = this.supervisor.get(agentId);
     if (!s) return;
     // A failed gate counts on the app icon badge (its status did not change).
@@ -1071,7 +1071,7 @@ export class AgentsService {
       });
       return;
     }
-    // Held for the project's changed checks list: its first agent raised the one notice.
+    // Held for the project's checks list, not accepted here: its first agent raised the one notice.
     if (end.held && !end.held.raised) return;
     if (quietGateEnd(end)) return;
     if (end.again && end.outcome === 'base-failing') return;
@@ -1094,7 +1094,7 @@ export class AgentsService {
     if (end.outcome !== 'verified') this.o.ctx.emit('notify', { level: 'warning', message, agentId, kind: 'ready-for-review' });
     else if (n.readyForReview) this.o.ctx.emit('notify', { level: 'info', message, agentId, kind: 'ready-for-review' });
     if (!n.readyForReview || notificationsSnoozed(n)) return;
-    this.o.platform.notify(end.outcome === 'verified' ? `${s.title} is ready for review` : end.held ? 'The checks list changed' : `${s.title} needs you`, end.outcome === 'verified' ? 'Verified: its checks and review passed.' : message, () => {
+    this.o.platform.notify(end.outcome === 'verified' ? `${s.title} is ready for review` : end.held ? (end.held.first ? 'Checks to accept' : 'The checks list changed') : `${s.title} needs you`, end.outcome === 'verified' ? 'Verified: its checks and review passed.' : message, () => {
       const w = this.o.ctx.getWindow();
       if (w && !w.isDestroyed()) {
         if (w.isMinimized()) w.restore();
