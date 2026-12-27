@@ -46,7 +46,7 @@ describe('drive mode in the window', () => {
     expect(screen.queryByTestId('drive-banner')).toBeNull();
   });
 
-  it("the person's click, key or scroll pauses the drive; the orchestrator's own UI does not", async () => {
+  it("the person's click, key or scroll takes the window; the orchestrator's own UI does not", async () => {
     mount();
     drive('driving');
     fireEvent.pointerDown(screen.getByRole('button', { name: 'Orchestrator panel' }));
@@ -54,14 +54,14 @@ describe('drive mode in the window', () => {
     fireEvent.pointerDown(screen.getByRole('button', { name: 'A screen button' }));
     expect(invoke).toHaveBeenCalledWith('orchestrator.drive', { action: 'pause' });
     expect(useOrchestrator.getState().drive).toBe('paused');
-    expect(screen.getByRole('status').textContent).toContain('Paused: you took over');
-    // Once paused, more input sends nothing more.
+    expect(screen.getByRole('status').textContent).toContain('You have the window. It goes on in the background.');
+    // Once it is theirs, more input sends nothing more.
     fireEvent.wheel(document.body);
     fireEvent.keyDown(document.body, { key: 'a' });
     expect(invoke).toHaveBeenCalledTimes(1);
   });
 
-  it("web mode's folder and file dialogs do not pause it, as a native picker does not, Esc in them included", () => {
+  it("web mode's folder and file dialogs do not take the window, as a native picker does not, Esc in them included", () => {
     render(
       <div>
         <div data-server-dialog="">
@@ -81,7 +81,7 @@ describe('drive mode in the window', () => {
     expect(useOrchestrator.getState().drive).toBe('driving');
   });
 
-  it('a scroll or a key press pauses too', () => {
+  it('a scroll or a key press takes it too', () => {
     mount();
     drive('driving');
     fireEvent.wheel(document.body);
@@ -91,10 +91,10 @@ describe('drive mode in the window', () => {
     expect(invoke).toHaveBeenCalledTimes(2);
   });
 
-  it('Go on hands the window back; Esc twice stops the drive', () => {
+  it('Show me again hands the window back; Esc twice stops the drive', () => {
     mount();
     drive('paused');
-    fireEvent.click(screen.getByRole('button', { name: 'Go on' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Show me again' }));
     expect(invoke).toHaveBeenLastCalledWith('orchestrator.drive', { action: 'resume' });
     drive('driving');
     fireEvent.keyDown(document.body, { key: 'Escape' });
@@ -103,24 +103,48 @@ describe('drive mode in the window', () => {
     expect(invoke).toHaveBeenLastCalledWith('orchestrator.drive', { action: 'stop' });
   });
 
-  it('untrusted events (the router, a highlight) never pause it', () => {
+  it('untrusted events (the router, a highlight) never take the window', () => {
     render(<DriveBanner />);
     drive('driving');
     fireEvent.pointerDown(document.body);
     expect(invoke).not.toHaveBeenCalled();
   });
 
-  it('the button shows driving, then paused', () => {
+  it('the button shows driving, then working in the background while the person has the window', () => {
     drive('driving');
     expect(useOrchestrator.getState().drove).toBe(true);
     drive('paused');
     const { status, voice, confirms, drove, drive: d } = useOrchestrator.getState();
     expect(d).toBe('paused');
-    return import('../../stores/orchestrator').then(({ orchestratorLook }) => expect(orchestratorLook({ status, voice, confirms, drove, drive: d })).toBe('paused'));
+    return import('../../stores/orchestrator').then(({ orchestratorLook }) => expect(orchestratorLook({ status, voice, confirms, drove, drive: d })).toBe('thinking'));
   });
 });
 
 describe('the highlight', () => {
+  it('stops at once when the person takes the window: a card drawn later is neither pulsed nor scrolled to', async () => {
+    vi.useFakeTimers();
+    try {
+      useOrchestrator.getState().apply({ kind: 'drive', state: 'driving' });
+      const list = document.body.appendChild(document.createElement('ul'));
+      list.innerHTML = '<li data-card-id="c_3">On screen</li>';
+      useOrchestrator.getState().apply({ kind: 'highlight', highlight: { kind: 'card', cardId: 'c_3' }, ms: 1000 });
+      useOrchestrator.getState().apply({ kind: 'highlight', highlight: { kind: 'card', cardId: 'c_4' }, ms: 1000 });
+      const shown = list.querySelector('[data-card-id="c_3"]')!;
+      expect(shown.hasAttribute('data-drive-pulse')).toBe(true);
+      useOrchestrator.getState().apply({ kind: 'drive', state: 'paused' });
+      const late = list.appendChild(document.createElement('li'));
+      late.setAttribute('data-card-id', 'c_4');
+      late.scrollIntoView = vi.fn();
+      vi.advanceTimersByTime(200);
+      expect(shown.hasAttribute('data-drive-pulse')).toBe(false);
+      expect(late.hasAttribute('data-drive-pulse')).toBe(false);
+      expect(late.scrollIntoView).not.toHaveBeenCalled();
+      list.remove();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('pulses the card that changed, then lets it go', async () => {
     vi.useFakeTimers();
     try {

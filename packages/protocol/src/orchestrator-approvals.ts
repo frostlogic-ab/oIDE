@@ -119,8 +119,8 @@ export type CardsApproveInput = z.infer<typeof CardsApproveInput>;
 export const CardsApproveOutcome = z.enum(['approved', 'already-approved', 'not-approved', 'changed', 'cancelled', 'denied-no-ui', 'aborted']);
 export type CardsApproveOutcome = z.infer<typeof CardsApproveOutcome>;
 
-/** What telemetry counts: the outcome, or a call refused outright (`not-asked`: a turn the person did not start; `paused`: they took over the window in drive mode). */
-export const CardsApproveTracked = z.enum([...CardsApproveOutcome.options, 'not-asked', 'paused', 'refused']);
+/** What telemetry counts: the outcome, or a call refused outright (`not-asked`: a turn the person did not start). */
+export const CardsApproveTracked = z.enum([...CardsApproveOutcome.options, 'not-asked', 'refused']);
 export type CardsApproveTracked = z.infer<typeof CardsApproveTracked>;
 
 /** One card of the answer. */

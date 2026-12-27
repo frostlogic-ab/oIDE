@@ -24,6 +24,20 @@ unless the user's `init.defaultBranch` says otherwise. The commit is the user's 
 `user.name` / `user.email` configured, main refuses before creating anything (`unavailable`, reason
 `no_identity`) and the dialog shows the `git config --global` commands. oIDE never invents an identity.
 
+### Without git
+
+When git cannot be started, main answers `git_missing` from all four commands, whatever the folder is, before
+anything is created. The dialog says "oIDE needs git, and it is not installed on this computer", links to
+`git-scm.com/downloads` and, on Open folder, offers **Try again** (the same folder, no second pick) and never
+Initialize git; on the other tabs the submit button is the retry. macOS's placeholder `/usr/bin/git`, which only
+says the developer tools are missing, counts as no git.
+
+Try again needs no restart. A running program keeps the PATH it started with, so when git is not found main also
+looks where the installers put it (`gitInstallDirs`: `Git\cmd` under Program Files or the user's Programs folder
+on Windows; Homebrew, `/usr/local/bin` and MacPorts on macOS) and puts that folder first on its own PATH, so
+terminals and agents started later find git too (`adoptInstalledGit`, `packages/git/src/bin.ts`). A git
+installed anywhere else needs a restart on Windows and macOS.
+
 The location is remembered in `localStorage` (`oide.newProject.parent`), else it defaults to the folder
 that holds the first open project. Main only accepts a location picked this session or the folder that
 holds an open project, so after a restart the remembered location may be refused (`forbidden_path`):
@@ -69,7 +83,7 @@ the four commands ([telemetry](telemetry.md)). Never a path, URL, host or name.
 ## Tests
 
 `packages/protocol/src/newProject.test.ts` (names, URLs, shorthand, contract),
-`packages/git/test/clone.test.ts` (progress parser, failure kinds, a real local clone, `parseRepoList`),
+`main/services/projects.test.ts` (without git, and after it was installed), `packages/git/test/clone.test.ts` (progress parser, failure kinds, a real local clone, `parseRepoList`),
 `test/integration/new-project.test.ts` (the commands through the IPC router: picked locations, identity,
 `.gitignore`, cleanup, trust, refused URLs, the GitHub list), `components/NewProjectDialog.test.tsx`
 (the dialog), and the telemetry observer tests.

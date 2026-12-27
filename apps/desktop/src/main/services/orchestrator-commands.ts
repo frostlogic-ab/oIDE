@@ -7,8 +7,8 @@ import {
   driveDialogLabel,
   driveHighlightAfter,
   drivePlanFor,
+  exportOpensDialog,
   hasShortAnswer,
-  isReadCommand,
   listOrchestratorCommands,
   orchestratorLeftOut,
   orchestratorShortAnswer,
@@ -29,7 +29,7 @@ import {
 import IPC_SOURCE from '../../../../../packages/protocol/src/ipc.ts?raw';
 import { IpcError } from '../ipc/router.js';
 import type { ConfirmResult } from './orchestrator-approvals.js';
-import type { OrchestratorDriveService } from './orchestrator-drive.js';
+import { PICKER_WINDOW_TAKEN_REFUSAL, type OrchestratorDriveService } from './orchestrator-drive.js';
 
 /**
  * Parity with the person (ADR 0059, wiki orchestrator.md › Every command): main's side of `oide_commands` and
@@ -61,6 +61,8 @@ export interface OrchestratorCommandsDeps {
   confirm(label: string, signal?: AbortSignal): Promise<ConfirmResult>;
   /** Bypass all permissions is on: `oide_commands` marks no command with a countdown, as none runs. */
   bypass?(): boolean;
+  /** Exports ask where to save in a native dialog (default true); false on a web server, where the browser downloads them. */
+  saveDialog?(): boolean;
   /** Each command's description; defaults to the JSDoc of the bundled ipc.ts. */
   docs?(): Readonly<Record<string, string>>;
   /** A command started or wrote to this agent: the orchestrator hears every event of it (OrchestratorHandedOff). */
@@ -75,7 +77,7 @@ export interface OrchestratorCommandsDeps {
    * Drive or background (wiki orchestrator.md › Drive or background): in drive mode the window goes where the person
    * would run the command first and what changed pulses after. Unset: every call runs in the background.
    */
-  drive?: Pick<OrchestratorDriveService, 'modeFor' | 'before' | 'after' | 'dialog'>;
+  drive?: Pick<OrchestratorDriveService, 'modeFor' | 'personHasWindow' | 'before' | 'after' | 'dialog'>;
 }
 
 /** Board operations that can put a card into the queue column or change an approved one. */
@@ -160,25 +162,31 @@ export class OrchestratorCommandsService implements OrchestratorCommandsBackend 
     if (input.path !== undefined && command !== 'settings.get') return this.done(command, { ok: false, error: { code: 'invalid_input', message: `path is only for settings.get. ${command} did not run: put what it takes in input.` } });
     const mode = this.d.drive?.modeFor(input.mode) ?? 'background';
     const drive = mode === 'drive';
-    const leftOut = orchestratorLeftOut(command, undefined, drive);
+    // While the person has the window everything runs in the background, but a picker is told why it does not open.
+    const pickers = drive || this.d.drive?.personHasWindow === true;
+    const leftOut = orchestratorLeftOut(command, undefined, pickers);
     if (leftOut) return this.refused(command, leftOut);
     const parsed = Commands[command].input.safeParse(input.input);
     // Bad input: the router answers it, with the message the window gets, and runs nothing.
     if (!parsed.success) return this.done(command, await this.d.dispatch({ command, input: input.input }));
     // Left out for this input only (a call that would just open a native picker; drive mode shows it to the person).
-    const leftOutHere = orchestratorLeftOut(command, parsed.data ?? {}, drive);
+    const leftOutHere = orchestratorLeftOut(command, parsed.data ?? {}, pickers);
     if (leftOutHere) return this.refused(command, leftOutHere);
     // Only the person's own turn approves work or pauses notifications: refused before the window moves or a countdown shows.
     const fromPerson = this.d.turnFromPerson();
     const pauses = PERSON_ONLY_PAUSE.has(command) || (command === 'settings.update' && patchesNotificationsPause(parsed.data));
     if (!fromPerson && pauses) return this.done(command, { ok: false, error: { ...NOT_ASKED_PAUSE_REFUSAL } });
     if (!fromPerson && (command === 'artifacts.boardApprove' || (await this.approvesWork(command, parsed.data)))) return this.notAsked(command);
-    // Drive mode: the window goes where the person would run it (and a pause refuses it) before any countdown.
+    // Drive mode: the window goes where the person would run it before any countdown.
     const plan = drive ? drivePlanFor(command, parsed.data) : undefined;
     // Only a call that would just open a picker (`projects.open` with a path is an ordinary command).
-    const picker = drive && orchestratorLeftOut(command, parsed.data ?? {}) ? driveDialogLabel(command) : undefined;
-    const paused = picker ? this.d.drive?.dialog() : await this.d.drive?.before(mode, plan?.route, { read: isReadCommand(command) });
-    if (paused) return this.done(command, { ok: false, error: { ...paused } });
+    const picker = pickers && orchestratorLeftOut(command, parsed.data ?? {}) ? driveDialogLabel(command) : undefined;
+    if (picker) this.d.drive?.dialog();
+    else await this.d.drive?.before(mode, plan?.route);
+    // An export's save dialog neither: checked after the rest, as the person may have taken the window meanwhile.
+    const dialog = picker !== undefined || exportOpensDialog(command, parsed.data, this.d.saveDialog?.() ?? true);
+    const taken = () => dialog && this.d.drive?.personHasWindow === true;
+    if (taken()) return this.done(command, { ok: false, error: { ...PICKER_WINDOW_TAKEN_REFUSAL } });
     // A native picker in drive mode opens only after the person's countdown: the orchestrator chose to show it.
     const approves = await this.approvesWork(command, parsed.data);
     // The board may have changed while the drive rested.
@@ -187,6 +195,8 @@ export class OrchestratorCommandsService implements OrchestratorCommandsBackend 
     if (label) {
       const result = await this.d.confirm(label, signal);
       if (result !== 'allowed') return this.done(command, { ok: false, error: { ...COUNTDOWN_REFUSALS[result] } });
+      // The person went on working in the window while the countdown ran: no picker over that.
+      if (taken()) return this.done(command, { ok: false, error: { ...PICKER_WINDOW_TAKEN_REFUSAL } });
     }
     const result = await this.d.dispatch({ command, input: input.input });
     if (result.ok) for (const id of handedOffBy(command, parsed.data, result.value)) this.d.handedOff?.(id);

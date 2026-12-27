@@ -1,6 +1,7 @@
 import type { UiOpenRequest } from '@oide/protocol';
 import { openArtifactAgent } from '../screens/Artifacts/openArtifactAgent';
 import { useWall } from '../screens/Wall/wallState';
+import { useOrchestrator } from '../stores/orchestrator';
 import { navigate, type ScreenId } from '../stores/router';
 import { useScope } from '../stores/scope';
 import { oide } from './bridge';
@@ -42,7 +43,12 @@ export function openUiRequest(r: UiOpenRequest): void {
   }
 }
 
-/** Main's `ui.open` (sent to the window the user used last). */
+/**
+ * Main's `ui.open` (sent to the window the user used last). One that was on its way when the person took the window from
+ * a drive does not move it any more.
+ */
 export function connectUiOpenRequests(): () => void {
-  return oide.on('ui.open', openUiRequest);
+  return oide.on('ui.open', (r) => {
+    if (useOrchestrator.getState().drive !== 'paused') openUiRequest(r);
+  });
 }

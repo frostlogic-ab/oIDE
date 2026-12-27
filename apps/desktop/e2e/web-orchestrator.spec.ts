@@ -146,16 +146,20 @@ test('drive mode moves the tab to the board, and the moved card pulses', async (
   await expect(screen('artifacts')).toBeVisible();
 });
 
-test("the person's click pauses the drive: the cards still to move stay where they are", async () => {
+test("the person's click takes the window: it stays put, and the cards still to move are moved in the background", async () => {
   await goToWall();
   await ask('Move three cards to Approved.', ...QUEUED.map((title) => moveTo(title, 'Approved')));
   await expect(screen('artifacts')).toBeVisible({ timeout: 60_000 });
   await expect(banner()).toContainText('The orchestrator is driving');
   await ctx.page.getByRole('list', { name: 'Proposed cards' }).click({ position: { x: 2, y: 2 } });
-  await expect(banner()).toContainText('Paused: you took over');
-  await expect(banner().getByRole('button', { name: 'Go on' })).toBeVisible();
-  await expect((await transcript()).getByText(/artifacts\.boardApply: refused \(.*the person took over the window/)).toBeVisible({ timeout: 30_000 });
-  expect(await columnOf('Last move')).toBe('Proposed');
+  await expect(banner()).toContainText('You have the window. It goes on in the background.');
+  await expect(banner().getByRole('button', { name: 'Show me again' })).toBeVisible();
+  // They go where they like, and the window stays there.
+  await goToWall();
+  await expect((await transcript()).getByText('Done. artifacts.boardApply: ok | artifacts.boardApply: ok | artifacts.boardApply: ok')).toBeVisible({ timeout: 30_000 });
+  for (const title of QUEUED) expect(await columnOf(title)).toBe('Approved');
+  await expect(screen('wall')).toBeVisible();
+  await expect(banner()).toBeHidden({ timeout: 30_000 });
 });
 
 test('after a restart of the server on the same profile, its conversation is there and goes on', async () => {

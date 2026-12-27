@@ -345,6 +345,19 @@ describe('review-feedback with unmet acceptance criteria', () => {
   });
 });
 
+describe("oideNoticeText: the orchestrator's drive notice", () => {
+  const text = (state: 'paused' | 'resumed') => oideNoticeText({ kind: 'oide-notice', notice: 'drive', state });
+
+  it('the person took the window: finish in the background, without asking', () => {
+    expect(text('paused')).toContain('finish their request in the background');
+    expect(text('paused')).toContain('Do not check with them first');
+    expect(text('paused')).not.toMatch(/whether to go on|wait for their answer/);
+    expect(text('resumed')).toContain('Show me again');
+    // Read after its final reply, it says nothing more.
+    for (const state of ['paused', 'resumed'] as const) expect(text(state)).toContain('NOTHING_TO_SAY');
+  });
+});
+
 describe("oideNoticeText: the orchestrator's event notice", () => {
   const msg = {
     kind: 'oide-notice' as const,

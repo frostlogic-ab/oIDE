@@ -2,7 +2,7 @@ import { existsSync, statSync } from 'node:fs';
 import { lstat, mkdir, readdir, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
-import { Git, GitError, cloneRepo, pathKey, removeTree, samePath, type GhCli } from '@oide/git';
+import { Git, GitError, GitNotFoundError, adoptInstalledGit, cloneRepo, pathKey, removeTree, samePath, type GhCli } from '@oide/git';
 import { folderNameProblem, type CloneProgress, type GithubRepo, type Project } from '@oide/protocol';
 import type { Store } from '@oide/store';
 import type { MainContext } from '../context.js';
@@ -41,6 +41,8 @@ export class ProjectsService {
       picked?: Set<string>;
       /** The user's GitHub CLI (Clone › From GitHub); a getter because GitService owns it. */
       gh?: () => GhCli | undefined;
+      /** Where to look for a git installed since oIDE started (default `gitInstallDirs()`). */
+      gitDirs?: readonly string[];
     },
   ) {}
 
@@ -96,11 +98,10 @@ export class ProjectsService {
     if (!picked) return null;
     const abs = resolve(picked);
     if (!existsSync(abs) || !statSync(abs).isDirectory()) throw new IpcError(`Folder not found: ${abs}`, 'not_found');
-    const git = new Git({ cwd: abs });
-    if (!(await git.isRepo().catch(() => false))) {
+    if (!(await this.isRepo(abs))) {
       throw new IpcError(`${abs} is not a git repository. Initialize git there to use it as a project.`, 'not_a_repo', 'not_a_repo');
     }
-    return this.register(resolve(await git.topLevel()));
+    return this.register(resolve(await new Git({ cwd: abs }).topLevel()));
   }
 
   /**
@@ -114,11 +115,11 @@ export class ProjectsService {
     if (!this.mayOpen(path)) throw new IpcError('Choose the folder with the folder picker.', 'forbidden_path', 'forbidden_path');
     const abs = resolve(path);
     if (!existsSync(abs) || !statSync(abs).isDirectory()) throw new IpcError(`Folder not found: ${abs}`, 'not_found');
-    const git = new Git({ cwd: abs });
-    if (await git.isRepo().catch(() => false)) return (await this.open(abs))!;
+    if (await this.isRepo(abs)) return (await this.open(abs))!;
     // A broken `.git` that is not a repository: never touch it.
     if (existsSync(join(abs, '.git'))) throw new IpcError(`${abs} has a .git that git cannot read. Fix or remove it first.`, 'conflict', 'exists');
     await this.requireIdentity(abs);
+    const git = new Git({ cwd: abs });
     try {
       await this.initRepo(git, async () => {
         if (commitFiles) await git.run(['add', '-A'], { timeoutMs: 5 * 60_000 });
@@ -137,6 +138,7 @@ export class ProjectsService {
    */
   async create(parent: string, name: string, readme = true): Promise<Project> {
     const { target, existed } = await this.newTarget(parent, name);
+    await this.isRepo(dirname(target)); // Only to say so when git is missing, before anything is created.
     await this.requireIdentity(dirname(target));
     if (!existed) await mkdir(target);
     const git = new Git({ cwd: target });
@@ -168,6 +170,7 @@ export class ProjectsService {
     let existed: boolean;
     try {
       ({ target, existed } = await this.newTarget(parent, name));
+      await this.isRepo(dirname(target)); // Only to say so when git is missing.
       let last: CloneProgress | undefined;
       let lastAt = 0;
       this.o.ctx.emit('projects.cloneProgress', { phase: 'Connecting' });
@@ -231,6 +234,24 @@ export class ProjectsService {
     await this.fire(this.opened, p);
     this.emitChanged();
     return p;
+  }
+
+  /**
+   * Whether `cwd` is in a git repository. Throws `git_missing` when git is not installed: then nobody
+   * can tell, and git init would fail too. A git installed since oIDE started counts at once.
+   */
+  private async isRepo(cwd: string): Promise<boolean> {
+    // A new Git each time: it looks git up on PATH when it is made.
+    const ask = () => new Git({ cwd }).isRepo();
+    try {
+      return await ask().catch((err: unknown) => {
+        if (err instanceof GitNotFoundError && adoptInstalledGit(this.o.gitDirs)) return ask();
+        throw err;
+      });
+    } catch (err) {
+      if (err instanceof GitNotFoundError) throw new IpcError('oIDE needs git, and it is not installed on this computer. Install git, then try again.', 'git_missing', 'git_missing');
+      throw err;
+    }
   }
 
   /** `git init`, the branch name, `stage()`, then the first commit (empty when nothing is staged). */

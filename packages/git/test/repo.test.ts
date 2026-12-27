@@ -1,7 +1,8 @@
 import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
-import { Git, GitError } from '../src/git.js';
+import { gitInstallDirs } from '../src/bin.js';
+import { Git, GitError, GitNotFoundError } from '../src/git.js';
 import { parseStatusV2, status, syncState } from '../src/status.js';
 import { changedFiles, countAddedLines, diffStat, diffSummary, fileDiffs, parseNumstatZ } from '../src/diff.js';
 import { synthesizeAddedPatch } from '../src/patch.js';
@@ -28,6 +29,34 @@ describe('Git runner', () => {
     }
     expect(await git.revParse('HEAD')).toMatch(/^[0-9a-f]{40}$/);
     expect(await git.revParse('nope')).toBeUndefined();
+  });
+});
+
+describe('isRepo without a git to ask', () => {
+  it('throws GitNotFoundError when git cannot be started, and is false for a plain or missing folder', async () => {
+    const dir = tempDir();
+    await expect(new Git({ cwd: dir, gitBinary: join(dir, 'no-git') }).isRepo()).rejects.toBeInstanceOf(GitNotFoundError);
+    expect(await new Git({ cwd: dir }).isRepo()).toBe(false);
+    // Also ENOENT, but about the folder.
+    expect(await new Git({ cwd: join(dir, 'gone') }).isRepo()).toBe(false);
+  });
+
+  it.skipIf(process.platform === 'win32')("takes macOS's placeholder git for no git", async () => {
+    const dir = tempDir();
+    const bin = join(dir, 'git');
+    writeFileSync(bin, '#!/bin/sh\necho "xcode-select: note: No developer tools were found, requesting install." >&2\nexit 1\n', { mode: 0o755 });
+    await expect(new Git({ cwd: dir, gitBinary: bin }).isRepo()).rejects.toBeInstanceOf(GitNotFoundError);
+  });
+});
+
+describe('gitInstallDirs', () => {
+  it('lists the installers\' folders, absolute ones only', () => {
+    expect(gitInstallDirs({ ProgramFiles: 'C:\\Program Files', ProgramW6432: 'C:\\Program Files', LOCALAPPDATA: 'C:\\Users\\a\\AppData\\Local', 'ProgramFiles(x86)': 'rel' }, 'win32')).toEqual([
+      'C:\\Program Files\\Git\\cmd',
+      'C:\\Users\\a\\AppData\\Local\\Programs\\Git\\cmd',
+    ]);
+    expect(gitInstallDirs({}, 'darwin')).toContain('/opt/homebrew/bin');
+    expect(gitInstallDirs({}, 'linux')).toEqual([]);
   });
 });
 

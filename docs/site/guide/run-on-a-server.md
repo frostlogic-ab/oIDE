@@ -105,8 +105,8 @@ pauses it for a while.
 Browsers block sound until you click or press a key on the page. If a reply comes before that, oIDE says so:
 read that reply in the orchestrator's panel, click anywhere, and the next one is spoken.
 
-When it drives, it moves only the tab you asked in. A click, key press or scroll in that tab pauses it; press
-**Go on** or **Stop** in the banner. Other tabs stay where they are. If you close the driven tab, the rest of
+When it drives, it moves only the tab you asked in. After a click, key press or scroll in that tab, the
+tab is yours and the request goes on in the background; press **Show me again** or **Stop** in the banner. Other tabs stay where they are. If you close the driven tab, the rest of
 the request runs in the background, and your next request drives the tab you ask it in.
 
 ## Use the microphone (HTTPS)

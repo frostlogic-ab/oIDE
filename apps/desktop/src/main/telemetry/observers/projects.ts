@@ -12,7 +12,7 @@ const PROJECT_METHOD = {
 
 type AddCommand = keyof typeof PROJECT_METHOD;
 
-const ADD_FAILED_REASONS = ['not_a_repo', 'auth', 'not_found', 'network', 'exists', 'no_identity', 'forbidden_path'] as const;
+const ADD_FAILED_REASONS = ['not_a_repo', 'git_missing', 'auth', 'not_found', 'network', 'exists', 'no_identity', 'forbidden_path'] as const;
 
 // New project: how it came in only (never the path, URL or name). A cancelled clone or picker is null.
 const added: CommandHandler = (ctx, { name, input, output }) => {
