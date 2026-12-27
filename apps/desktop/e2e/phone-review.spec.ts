@@ -103,6 +103,8 @@ else { console.error('no pull requests found'); process.exit(1); }
   // The fake agent writes one-line files: a change worth reading on a phone.
   writeFileSync(join((await agentNow())!.worktreePath!, 'src', 'retry.ts'), source(true));
   await openReview();
+  // The project's checks are not accepted yet, and a notice says so over the bottom of the screen.
+  await page.getByRole('button', { name: /^Dismiss: This project has checks/ }).tap();
 });
 
 test.afterAll(async () => {
@@ -131,13 +133,10 @@ async function settle(status: string): Promise<void> {
     .toBe(status);
 }
 
-/** By Source control, in a wide window: how that looks on a phone is not this spec's. */
+/** By Source control, as a person gets there. */
 async function openReview(): Promise<void> {
-  await page.setViewportSize({ width: 1280, height: 800 });
   await page.getByRole('navigation', { name: 'Primary' }).getByRole('button', { name: 'Source control', exact: true }).tap();
   await page.getByRole('main').getByRole('link', { name: /^Review / }).tap();
-  await expect(page.getByRole('complementary', { name: 'Changed files' })).toBeVisible();
-  await page.setViewportSize(PHONE);
   await expect(part('Files')).toBeVisible();
   await expect(files().getByRole('listitem')).toHaveCount(3);
 }
