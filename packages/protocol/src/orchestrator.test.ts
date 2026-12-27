@@ -385,6 +385,7 @@ describe('orchestrator telemetry', () => {
 
   it('takes enums, buckets and a command name only, from main only', () => {
     expect(validateTelemetryEvent('orchestrator_started', { provider: 'claude', voice_mode: 'local', presentation: 'drive' }, 'main')?.props).toEqual({ provider: 'claude', voice_mode: 'local', presentation: 'drive' });
+    expect(validateTelemetryEvent('orchestrator_turned_on', { text: 'secret' }, 'main')?.props).toEqual({});
     expect(validateTelemetryEvent('orchestrator_turn', { source: 'voice', tools: '2-5', text: 'secret' }, 'main')?.props).toEqual({ source: 'voice', tools: '2-5' });
     expect(validateTelemetryEvent('orchestrator_invoke', { command: 'agents.spawn', ok: true, input: { goal: 'x' } }, 'main')?.props).toEqual({ command: 'agents.spawn', ok: true });
     expect(validateTelemetryEvent('orchestrator_invoke', { command: 'agents.list', ok: true, full: true }, 'main')?.props).toEqual({ command: 'agents.list', ok: true, full: true });

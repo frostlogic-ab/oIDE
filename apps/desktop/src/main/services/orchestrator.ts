@@ -56,6 +56,8 @@ import type { OrchestratorLiveState, ToldChanges } from './orchestrator-live-sta
  *   background subagents run counts as idle (the agent's status stays `running` until they report), so the person's
  *   words go out at once. A turn still running `ORCHESTRATOR_TURN_NUDGE_MS` after it began, with words waiting, gets one
  *   `waiting` notice mid-turn: hand off and end the turn.
+ * - The person's typed message also turns its switch in Settings on (`turnOn`), so that voice works and it comes back
+ *   after a restart of oIDE. Nothing an agent sends comes through `send`.
  * - When its CLI exits on its own, it is started again (`--resume`) and its next message carries a short note; at most
  *   `RESTART_LIMIT` times in `RESTART_WINDOW_MS`, never after a rate limit (hard rule 6).
  * - `orchestrator.event` pushes its state, each tool call as a short line and its replies.
@@ -121,6 +123,8 @@ export interface OrchestratorDeps {
   /** `AgentsService.spawnOrchestrator`: starts it in `<userData>/orchestrator/<agentId>`, with no running slot. */
   spawn(spec: AgentSpecInput & { kind: 'orchestrator' }): Promise<AgentSummary>;
   settings(): Settings;
+  /** Turn the switch in Settings › Orchestrator on (`orchestrator.enabled`). */
+  turnOn?(): void;
   /** The project it is filed under (the agents table needs one): the most recently opened. Undefined: none yet. */
   homeProject(): string | undefined;
   /** Whether oIDE found this CLI: tells a missing CLI from another launch that failed. */
@@ -129,7 +133,7 @@ export interface OrchestratorDeps {
   emit(e: OrchestratorEvent): void;
   /** Whether a cloud realtime key is stored, per provider (the cloud realtime card stores them). */
   realtimeKeys?(): Record<OrchestratorRealtimeProvider, boolean>;
-  track?(name: 'orchestrator_started' | 'orchestrator_turn' | 'orchestrator_notice_turn' | 'orchestrator_session_renewed' | 'orchestrator_agent_changed', props: Record<string, unknown>): void;
+  track?(name: 'orchestrator_started' | 'orchestrator_turned_on' | 'orchestrator_turn' | 'orchestrator_notice_turn' | 'orchestrator_session_renewed' | 'orchestrator_agent_changed', props: Record<string, unknown>): void;
   log?(message: string, detail?: unknown): void;
   /**
    * Voice approvals: a cancel word in the person's words cancels a running countdown here, with no model turn, and a
@@ -309,7 +313,7 @@ export class OrchestratorService {
   /**
    * One request from the person (a final voice transcript or the chat box), as their message. Starts it when it is
    * off. While a turn runs, the words wait for the next turn; a bare "stop" or "cancel" ends the turn instead.
-   * `tab`: the browser tab it came from (web mode).
+   * A typed one also turns the switch in Settings on. `tab`: the browser tab it came from (web mode).
    */
   async send(text: string, source: OrchestratorSource, tab?: string): Promise<void> {
     // Never cut: a long dictation can be longer than `ORCHESTRATOR_SEND_MAX`, what one `orchestrator.send` carries.
@@ -329,6 +333,9 @@ export class OrchestratorService {
       else this.dropHeldWords();
       return;
     }
+    // Read before the start: a switch the person turns off while it starts stays off. Typed words only: a dictation
+    // can come in after the person turned it off.
+    const turnOn = source === 'text' && !this.d.settings().orchestrator.enabled;
     this.d.drive?.newRequest();
     this.pending.push({ text: words, source, tab });
     if (this.turn && a && this.working(a)) this.turn.waited = true;
@@ -336,8 +343,10 @@ export class OrchestratorService {
     if (source === 'voice') this.d.voice?.ack();
     if (!a || !this.on || ENDED.has(a.status)) {
       await this.start();
+      if (turnOn) this.turnOn();
       return;
     }
+    if (turnOn) this.turnOn();
     this.flush();
     this.armNudge();
     this.publish();
@@ -547,6 +556,20 @@ export class OrchestratorService {
   }
 
   // ------------------------------------------------------------------ internals
+
+  /** The person's typed message reached it with the switch in Settings off: on now, and its panel says so once. */
+  private turnOn(): void {
+    // Stopped while it started, or another message turned it on meanwhile.
+    if (!this.on || !this.d.turnOn || this.d.settings().orchestrator.enabled) return;
+    try {
+      this.d.turnOn();
+    } catch (err) {
+      this.d.log?.('turning the orchestrator on in Settings failed', (err as Error).message);
+      return;
+    }
+    this.d.track?.('orchestrator_turned_on', {});
+    this.d.emit({ kind: 'turned-on' });
+  }
 
   private now(): number {
     return this.d.now?.() ?? Date.now();

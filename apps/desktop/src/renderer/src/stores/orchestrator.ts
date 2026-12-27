@@ -55,6 +55,8 @@ interface OrchestratorState {
   confirms: string[];
   /** The running turn moved the window (a `ui.open` arrived): the driving ring, until the turn ends. */
   drove: boolean;
+  /** A typed message turned the switch in Settings on: the panel says so until it is closed, read past (the next message) or switched off. */
+  turnedOn: boolean;
   /** Drive or background for the next request only; null keeps Settings › Orchestrator's default. */
   nextPresentation: OrchestratorPresentation | null;
   /**
@@ -75,6 +77,7 @@ interface OrchestratorState {
   setStatus(status: OrchestratorStatus): void;
   apply(e: OrchestratorEvent): void;
   noteUiOpen(): void;
+  dismissTurnedOn(): void;
   togglePanel(): void;
   openPanel(): void;
   closePanel(): void;
@@ -104,6 +107,7 @@ export const useOrchestrator = create<OrchestratorState>()((set, get) => ({
   level: 0,
   confirms: [],
   drove: false,
+  turnedOn: false,
   nextPresentation: null,
   draft: '',
   sendingDraft: false,
@@ -130,7 +134,7 @@ export const useOrchestrator = create<OrchestratorState>()((set, get) => ({
     }
   },
   drive: 'off',
-  setStatus: (status) => set({ status, ...(BUSY.has(status.state) ? {} : { drove: false }) }),
+  setStatus: (status) => set({ status, ...(BUSY.has(status.state) ? {} : { drove: false }), ...(status.state === 'off' ? { turnedOn: false } : {}) }),
   apply: (e) => {
     switch (e.kind) {
       case 'status':
@@ -148,6 +152,9 @@ export const useOrchestrator = create<OrchestratorState>()((set, get) => ({
       case 'drive':
         set({ drive: e.state, ...(e.state === 'driving' ? { drove: true } : {}) });
         return;
+      case 'turned-on':
+        set({ turnedOn: true });
+        return;
       case 'open-panel':
         get().openPanel();
         return;
@@ -164,6 +171,7 @@ export const useOrchestrator = create<OrchestratorState>()((set, get) => ({
     const state = get().status?.state;
     if (state && BUSY.has(state)) set({ drove: true });
   },
+  dismissTurnedOn: () => set({ turnedOn: false }),
   togglePanel: () => {
     const panel = get().panel;
     if (panel === 'closed') get().openPanel();
@@ -176,7 +184,7 @@ export const useOrchestrator = create<OrchestratorState>()((set, get) => ({
   },
   closePanel: () => {
     if (get().panel === 'pinned') writePinned(false);
-    set({ panel: 'closed' });
+    set({ panel: 'closed', turnedOn: false });
   },
   setPinned: (pinned) => {
     writePinned(pinned);
@@ -209,6 +217,7 @@ export const useOrchestrator = create<OrchestratorState>()((set, get) => ({
     const next = get().nextPresentation;
     // The contract honours "show me" / "in the background" for one request (orchestratorContract).
     const phrase = next && next !== status?.presentation ? (next === 'background' ? 'in the background' : 'show me') : null;
+    set({ turnedOn: false });
     try {
       await oide.invoke('orchestrator.send', { text: phrase ? `${words}\n\n(${phrase})` : words, source: 'text' });
       set({ nextPresentation: null });

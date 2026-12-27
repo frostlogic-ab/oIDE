@@ -9,8 +9,8 @@ import { useVoiceIn, VoiceInController } from './voiceIn';
  * are prototype getters, not own properties, so a handler that spreads the event loses them (it threw on every key).
  */
 
-function setup() {
-  const settings: OrchestratorSettings = { ...DEFAULT_ORCHESTRATOR_SETTINGS, enabled: true };
+function setup({ enabled = true } = {}) {
+  const settings: OrchestratorSettings = { ...DEFAULT_ORCHESTRATOR_SETTINGS, enabled };
   const sent: string[] = [];
   let next = 1;
   const invoke = vi.fn(async (command: string) => {
@@ -34,7 +34,7 @@ function setup() {
   const flush = async () => {
     for (let i = 0; i < 10; i++) await Promise.resolve();
   };
-  return { c, sent, flush, advance: (ms: number) => (t += ms) };
+  return { c, settings, sent, flush, advance: (ms: number) => (t += ms) };
 }
 
 describe('VoiceInController: real KeyboardEvents', () => {
@@ -65,5 +65,21 @@ describe('VoiceInController: real KeyboardEvents', () => {
     expect(h.c.onKey(new KeyboardEvent('keyup', { key: 'Control' }))).toBe(false);
     await h.flush();
     expect(h.sent.filter((s) => s === 'voice.close')).toHaveLength(1);
+  });
+
+  it('listens as soon as a typed message turned the orchestrator on', async () => {
+    useVoiceIn.setState({ state: 'idle', needsModel: false, declined: false, waiting: false, error: null });
+    const h = setup({ enabled: false });
+    h.c.connect();
+    await h.flush();
+    const press = () => h.c.onKey(new KeyboardEvent('keydown', { key: ' ', code: 'Space', ctrlKey: true }));
+    expect(press()).toBe(false);
+    await h.flush();
+    expect(h.sent).not.toContain('voice.open');
+    // What main saves on the person's first typed message, pushed to the window.
+    h.settings.enabled = true;
+    expect(press()).toBe(true);
+    await h.flush();
+    expect(h.sent.filter((s) => s === 'voice.open')).toHaveLength(1);
   });
 });

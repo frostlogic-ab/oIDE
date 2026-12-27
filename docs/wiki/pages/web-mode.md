@@ -201,7 +201,7 @@ pnpm exec playwright test e2e/web-voice.spec.ts
   picker and "Trust project".
 
 `web-orchestrator.spec.ts` covers the [orchestrator](orchestrator.md#web-mode): switched on in Settings, a typed request
-and its reply, a countdown cancelled and one that runs out, a drive that moves the tab, a click after which one goes on in the background, the
+and its reply, switched off and on again by a typed message, a countdown cancelled and one that runs out, a drive that moves the tab, a click after which one goes on in the background, the
 conversation after a restart, and no console errors.
 
 `server/realtime-tabs.test.ts` covers [the cloud voice](#the-cloud-voice) with two tabs and a fake provider.
