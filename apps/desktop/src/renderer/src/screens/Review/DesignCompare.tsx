@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { EVIDENCE_LIMITS, pageFromCaption, type DesignCompareMode, type ReviewDesign } from '@oide/protocol';
 import { Dialog, SegmentedControl } from '@oide/ui';
 import { ipcErrorMessage, oide } from '../../lib/bridge';
+import { usePhone } from '../../lib/phone';
 import { trackDesignCompareOpened } from '../../lib/telemetry';
 
 /** One screenshot of the review, ready to compare: its image and its pixel size. */
@@ -18,8 +19,9 @@ export interface CompareShot {
 
 type DesignImage = { state: 'loading' } | { state: 'ready'; dataBase64: string; version: number } | { state: 'missing'; message: string };
 
-const MODES = [
-  { value: 'side_by_side' as const, label: 'Side by side' },
+/** A phone has no room for two images beside each other: there the design is under the screenshot. */
+const modes = (phone: boolean) => [
+  { value: 'side_by_side' as const, label: phone ? 'One above the other' : 'Side by side' },
   { value: 'overlay' as const, label: 'Overlay' },
 ];
 
@@ -55,6 +57,7 @@ export function DesignCompareDialog({ agentId, shot, designs, onClose }: { agent
   const [designId, setDesignId] = useState(first?.id ?? '');
   const [mode, setMode] = useState<DesignCompareMode>('side_by_side');
   const [reveal, setReveal] = useState(50);
+  const phone = usePhone();
   const [image, setImage] = useState<DesignImage>({ state: 'loading' });
   const design = designs.find((d) => d.id === designId) ?? first;
   const unavailable = design ? designUnavailable(design) : 'This card links no design.';
@@ -115,7 +118,7 @@ export function DesignCompareDialog({ agentId, shot, designs, onClose }: { agent
     <Dialog open onClose={onClose} title="Compare with design" description={`${shot.name} · ${shot.width} px wide`} width="min(1200px, 92vw)" showClose>
       <div className="flex flex-col gap-3" onKeyDown={onKeyDown}>
         <div className="flex flex-wrap items-center gap-2">
-          <SegmentedControl label="Compare mode" options={MODES} value={mode} onChange={changeMode} variant="inset" />
+          <SegmentedControl label="Compare mode" options={modes(phone)} value={mode} onChange={changeMode} variant="inset" />
           {designs.length > 1 && (
             <label className="flex items-center gap-1.5 text-[12px] text-ink-3">
               Design
@@ -144,7 +147,7 @@ export function DesignCompareDialog({ agentId, shot, designs, onClose }: { agent
         </div>
 
         {mode === 'side_by_side' || !designImg ? (
-          <div className="grid grid-cols-2 gap-3 max-h-[70vh] overflow-auto" data-testid="compare-side-by-side">
+          <div className="grid grid-cols-2 phone:grid-cols-1 gap-3 max-h-[70vh] phone:max-h-none overflow-auto" data-testid="compare-side-by-side">
             <figure className="m-0 flex flex-col gap-1.5 min-w-0">
               <figcaption className={PANE_LABEL}>Built</figcaption>
               <div className="w-fit max-w-full rounded-[8px] border border-line-3 overflow-hidden bg-chrome">{builtImg}</div>
@@ -156,12 +159,12 @@ export function DesignCompareDialog({ agentId, shot, designs, onClose }: { agent
           </div>
         ) : (
           <div className="flex flex-col gap-2">
-            <label className="flex items-center gap-2 text-[12px] text-ink-3">
+            <label className="flex items-center gap-2 text-[12px] text-ink-3 touch:min-h-11">
               <span className="shrink-0">Built</span>
-              <input type="range" min={0} max={100} step={1} value={reveal} onChange={(e) => setReveal(Number(e.target.value))} aria-label="Design shown" aria-valuetext={`${reveal}% design`} className="flex-1 accent-accent" />
+              <input type="range" min={0} max={100} step={1} value={reveal} onChange={(e) => setReveal(Number(e.target.value))} aria-label="Design shown" aria-valuetext={`${reveal}% design`} className="flex-1 min-w-0 accent-accent touch:h-11" />
               <span className="shrink-0">Design</span>
             </label>
-            <div className="max-h-[70vh] overflow-auto rounded-[8px] border border-line-3 bg-chrome" data-testid="compare-overlay">
+            <div className="max-h-[70vh] phone:max-h-[calc(var(--app-height)*0.5)] overflow-auto rounded-[8px] border border-line-3 bg-chrome" data-testid="compare-overlay">
               <div className="relative w-fit max-w-full mx-auto">
                 {builtImg}
                 <div className="absolute inset-0 overflow-hidden" style={{ clipPath: `inset(0 ${100 - reveal}% 0 0)` }}>

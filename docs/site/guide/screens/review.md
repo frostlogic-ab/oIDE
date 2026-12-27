@@ -12,11 +12,16 @@ Source control, or from Focus > Changes.
   reviewer's result for each once there is one), the agent's own summary and the checks it ran (from its
   `submit_for_review` call), your feedback list, and the actions.
 
+On a phone you see one of these at a time: switch between **Files**, **Diff** and **Summary** at the top. The
+diff is always unified there. Use the buttons under it to go to the next file or change, and **···** on a file
+to copy its path or mark it as viewed.
+
 ## Feedback
 
 Click a line (or its line number) to comment: "Your comment on line N · goes to the agent". Comments
 collect until you press **Send feedback to agent**, which sends them together as one message; the
-agent revises and submits again. Unsent comments can be deleted.
+agent revises and submits again. Unsent comments can be deleted, and on a touch
+screen edited with the pencil.
 
 ## Finish
 
