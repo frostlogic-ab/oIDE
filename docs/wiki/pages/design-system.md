@@ -277,9 +277,9 @@ Each points at a spot that is easy to miss or to misread, the first time it matt
 | `wall.needs-person` | a tile's gate badge | the gate state is needs-person | paths that always need a person are never Verified on their own |
 | `wall.gate-cancelled` | Focus composer | a message stopped a running gate | the checks stopped; they run again when the agent submits |
 | `wall.started-by-autopilot` | a tile's "Started by Autopilot" badge | an Autopilot agent is on the Wall | started for a card you approved; never in Bypass, can't start other agents |
-| `focus.inspector` | Focus inspector tabs | Focus | what Plan, Subagents, Changes, Artifacts and Terminal hold |
+| `focus.inspector` | Focus inspector tabs | Focus | what Details, Subagents, Changes, Artifacts and Terminal hold |
 | `focus.composer` | Focus composer | it can send | / commands, paste or drop files, Attach artifact |
-| `focus.plan-comments` | the plan in Plan | a plan exists | select text to comment; send before it starts |
+| `focus.plan-comments` | the plan in Details | a plan exists | select text to comment; send before it starts |
 | `spawn.context` | Spawn › + Artifact, file or URL | Spawn (0.8 s, `inDialog`) | context the agent reads first; paste or drop files |
 | `spawn.work-in` | Spawn › Work in | Claude Code agents (1.2 s, `inDialog`) | own worktree vs the project folder |
 | `spawn.minimize` | Spawn › Minimize | Spawn (1.6 s, `inDialog`) | park the draft in the status bar |
