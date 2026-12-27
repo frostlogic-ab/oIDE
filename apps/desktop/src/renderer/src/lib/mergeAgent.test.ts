@@ -111,15 +111,16 @@ describe('mergeFromLine', () => {
     git = Object.fromEntries(['A', 'B', 'C'].map((id) => [`git.mergeLocal ${id}`, slowly(id)]));
     await merge('A', 'B', 'C');
     expect(calls.filter((c) => !c.startsWith('git.diff'))).toEqual(['git.predictMerge A', 'git.mergeLocal A', 'git.predictMerge B', 'git.mergeLocal B', 'git.predictMerge C', 'git.mergeLocal C', 'git.sync']);
+    expect(invoke).toHaveBeenCalledWith('git.mergeLocal', { agentId: 'A', unread: true });
     expect(invoke).toHaveBeenCalledWith('git.predictMerge', { agentId: 'B', refresh: true, withMainStatus: false });
-    expect(toasts()).toMatchObject([{ message: '2 branches merged into main. B: it conflicts in src/total.ts.', level: 'warning', action: { label: 'Push main' } }]);
+    expect(toasts()).toMatchObject([{ message: '2 branches merged into main. B: It conflicts in src/total.ts.', level: 'warning', action: { label: 'Push main' } }]);
   });
 
   it('does not try a branch that the merge before it made conflict', async () => {
     git = { 'git.predictMerge B': clean({ status: 'conflicts', files: ['src/total.ts'] }) };
     await merge('A', 'B', 'C');
     expect(merges()).toEqual(['git.mergeLocal A', 'git.mergeLocal C']);
-    expect(toasts()).toMatchObject([{ message: '2 branches merged into main. B: it would conflict in src/total.ts.', level: 'warning' }]);
+    expect(toasts()).toMatchObject([{ message: '2 branches merged into main. B: It would conflict in src/total.ts.', level: 'warning' }]);
   });
 
   it('goes on after an error, and says why', async () => {
@@ -139,13 +140,13 @@ describe('mergeFromLine', () => {
     };
     await merge('A', 'B', 'C', 'Gone');
     expect(merges()).toEqual(['git.mergeLocal A']);
-    expect(toasts()[0]!.message).toBe('1 branch merged into main. B: it is not verified now. C: it changes files that configure agents, git or MCP, so merge it in Review. Gone: it is not there any more.');
+    expect(toasts()[0]!.message).toBe('1 branch merged into main. B: It is not verified now. C: It changes files that configure agents, git or MCP, so merge it in Review. Gone: It is not there any more.');
   });
 
   it('merges nothing when the project folder is on another branch than the person confirmed, or lands another way now', async () => {
     git = { 'git.predictMerge': clean({ target: { branch: 'release', sha: 'c0ffee1' } }) };
     await merge('A');
-    expect(toasts()).toMatchObject([{ message: 'No branch merged into main. A: the project folder is on release now.', level: 'warning' }]);
+    expect(toasts()).toMatchObject([{ message: 'No branch merged into main. A: The project folder is on release now.', level: 'warning' }]);
     git = {};
     landing('merge_main');
     await merge('A');

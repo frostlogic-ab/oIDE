@@ -24,10 +24,13 @@ export type MergeOutcome =
   | { status: 'conflicts'; files: string[] }
   | { status: 'failed'; why: string };
 
-/** Merge the agent's branch into the main checkout. Never throws, and says nothing itself. */
-export async function mergeAgent(agentId: string): Promise<MergeOutcome> {
+/**
+ * Merge the agent's branch into the main checkout. Never throws, and says nothing itself. `unread`: nobody read the work,
+ * so main merges it only when it is still exactly what was Verified (`unreadCommit` in main/services/git.ts).
+ */
+export async function mergeAgent(agentId: string, { unread }: { unread?: true } = {}): Promise<MergeOutcome> {
   try {
-    const { ok, conflicts, autoStash } = await oide.invoke('git.mergeLocal', { agentId });
+    const { ok, conflicts, autoStash } = await oide.invoke('git.mergeLocal', { agentId, ...(unread ? { unread } : {}) });
     return ok ? { status: 'merged', ...(autoStash ? { autoStash } : {}) } : { status: 'conflicts', files: conflicts };
   } catch (err) {
     return { status: 'failed', why: ipcErrorMessage(err) };
@@ -62,17 +65,17 @@ export interface LineMergeFacts {
 
 /** Why work cannot merge from the line, as the toast says it. */
 const BLOCKED = {
-  'not-verified': 'it is not verified now',
-  'needs-person': 'it needs a person',
-  'project-folder': 'it has no branch of its own',
-  'pushed-elsewhere': 'it was pushed to another branch',
-  'open-pr': 'it has an open pull request',
-  'lands-another-way': 'its project does not merge by hand',
+  'not-verified': 'It is not verified now',
+  'needs-person': 'It needs a person',
+  'project-folder': 'It has no branch of its own',
+  'pushed-elsewhere': 'It was pushed to another branch',
+  'open-pr': 'It has an open pull request',
+  'lands-another-way': 'Its project does not merge by hand',
   'no-prediction': 'oIDE could not check it for conflicts',
-  'no-target': 'the project folder is on no branch',
-  conflicts: 'it would conflict',
-  'nothing-committed': 'it has no commits to merge',
-  'config-files': 'it changes files that configure agents, git or MCP, so merge it in Review',
+  'no-target': 'The project folder is on no branch',
+  conflicts: 'It would conflict',
+  'nothing-committed': 'It has no commits to merge',
+  'config-files': 'It changes files that configure agents, git or MCP, so merge it in Review',
 } as const;
 export type LineMergeBlock = keyof typeof BLOCKED;
 
@@ -115,7 +118,7 @@ export function storedFacts(agent: AgentSummary): LineMergeFacts | undefined {
   return { landing: landingModeOf(settings, agent.projectId), openPr: pr?.state === 'open' || pr?.state === 'draft' };
 }
 
-/** Whether the agent changes files that configure agents, git or MCP. */
+/** Whether the agent changes files that configure agents, git or MCP, as Review shows it. Main checks the commit it merges again. */
 export async function changesConfigFiles(agentId: string): Promise<boolean> {
   return (await oide.invoke('git.diff', { agentId })).some((f) => f.sensitive);
 }
@@ -135,9 +138,9 @@ async function blockedNow(agentId: string, target: string): Promise<{ why: strin
   const check = (git: Pick<LineMergeFacts, 'prediction' | 'configFiles'>, block: typeof lineMergeBlock): string | undefined => {
     const agent = summary();
     const facts = agent && storedFacts(agent);
-    if (!facts) return 'it is not there any more';
+    if (!facts) return 'It is not there any more';
     const blocked = block(agent, { ...facts, ...git });
-    return blocked === 'conflicts' ? `it would conflict in ${fileList(git.prediction!.files)}` : blocked && BLOCKED[blocked];
+    return blocked === 'conflicts' ? `It would conflict in ${fileList(git.prediction!.files)}` : blocked && BLOCKED[blocked];
   };
   const early = check({}, summaryBlock);
   if (early) return { why: early, failed: false };
@@ -146,7 +149,7 @@ async function blockedNow(agentId: string, target: string): Promise<{ why: strin
     const why = check({ prediction, configFiles }, lineMergeBlock);
     if (why) return { why, failed: false };
     const branch = prediction.target?.branch;
-    return branch === target ? undefined : { why: `the project folder is on ${branch} now`, failed: false };
+    return branch === target ? undefined : { why: `The project folder is on ${branch} now`, failed: false };
   } catch (err) {
     return { why: ipcErrorMessage(err), failed: true };
   }
@@ -171,11 +174,11 @@ export async function mergeFromLine(at: { projectId: string; target: string }, a
         left.push({ title, ...blocked });
         continue;
       }
-      const outcome = await mergeAgent(id);
+      const outcome = await mergeAgent(id, { unread: true });
       if (outcome.status === 'merged') {
         merged++;
         if (outcome.autoStash) stashes.push(outcome.autoStash);
-      } else if (outcome.status === 'conflicts') left.push({ title, why: outcome.files.length ? `it conflicts in ${fileList(outcome.files)}` : 'it conflicts', failed: false });
+      } else if (outcome.status === 'conflicts') left.push({ title, why: outcome.files.length ? `It conflicts in ${fileList(outcome.files)}` : 'It conflicts', failed: false });
       else left.push({ title, why: outcome.why, failed: true });
     }
     // The Wall does not keep the sync state: whether there is an upstream to push to.

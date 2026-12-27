@@ -262,7 +262,7 @@ describe('AnswerStrip: finished work', () => {
     apply(ready('Late'));
     await act(async () => void fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Merge all 3' })));
     await waitFor(() => expect(toasts()).toMatchObject([{ message: '3 branches merged into main.', level: 'success' }]));
-    expect(sent('git.mergeLocal')).toEqual([{ agentId: 'id-A' }, { agentId: 'id-B' }, { agentId: 'id-Newest' }]);
+    expect(sent('git.mergeLocal')).toEqual(['A', 'B', 'Newest'].map((t) => ({ agentId: `id-${t}`, unread: true })));
     expect(trackLineAnswered).toHaveBeenCalledExactlyOnceWith('merge', 3);
     await waitFor(() => expect(cards()).toEqual(['1 branch is readyLands 1 in main.Merge']));
   });

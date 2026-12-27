@@ -443,9 +443,11 @@ export const Commands = {
   /**
    * Merge the agent branch into the main checkout. Uncommitted main-checkout files in the way are
    * stashed and put back (`autoStash`); `restored: false` means they clashed and stay in the stash (`note` says how to get them).
+   * `unread`: nobody read the work (merging from the line), so main refuses unless it is still exactly what was Verified,
+   * needs no person and changes no file that configures agents, git or MCP.
    */
   'git.mergeLocal': cmd(
-    z.object({ agentId: Id }),
+    z.object({ agentId: Id, unread: z.boolean().optional() }),
     z.object({
       ok: z.boolean(),
       conflicts: z.array(z.string()).default([]),

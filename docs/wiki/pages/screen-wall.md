@@ -258,14 +258,16 @@ columns do, and subscribes to the counts only.
 ### What clears the most
 
 `line/AnswerStrip.tsx`, along the lower edge: what waits for an answer, one card per answer. `line/asks.ts` (pure) makes
-the groups from the agents the columns show (scope and search), the largest first, at most five; of one size requests,
-then questions, then errors.
+the groups from the agents the columns show (scope and search), the largest first, at most five; of one size merges,
+then requests, questions, errors, and last finished work for Review.
 
 | Card | Agents | Button |
 |---|---|---|
 | "3 want `pnpm install`" | The same request: same project, same tool, same input. One request is a card too | Allow, Allow for both, Allow for all 3 |
 | "2 have a question" | The question mark, and prompts `allowedFromTile` refuses: questions, plans, starting an agent. With a plan or a start among them: "2 wait for your answer" | Answer: the first one in Focus |
 | "1 stopped with an error" | Status `error` without `resumeBlocked`; not the ones paused or stopped by hand | Resume, for each of them |
+| "3 branches are ready" | Finished work of one project that can merge from here ([below](#merging-from-the-line)) | Merge, Merge all 3: a confirm first |
+| "2 are ready for review" | All other finished work, of every project | Review: opens the first one |
 
 - **The same input** (`requestKey`) is every field with its exact value. Left out is only what does not change what runs:
   the agent's own description of a shell command (`description`, agy's `toolSummary`), and a `cwd` that is the agent's own
@@ -284,10 +286,34 @@ then questions, then errors.
 - **No Undo** on Allow or Resume: the CLI already has the answer ([ADR 0067](../../adr/0067-the-line-is-a-view-of-the-agents.md)).
 - Two projects with the same request: two cards, each naming its project. The next line never says what waits behind an agent;
   oIDE cannot count that for every agent.
-- **Nothing to answer**: "Nothing waits for you. The line runs on its own." Only when that is so: with finished work, a failed gate
+  With merge cards for two projects, each names its project too.
+- **Nothing to answer**: "Nothing waits for you. The line runs on its own." Only when that is so: with a failed gate
   or an error that cannot be resumed it says how many agents wait in another way, and with a search that none of those found waits.
 - Toasts sit above the strip while it shows (`--toast-lift`, read by `components/frame/Toasts.tsx`).
 - A click sends `wall_line_answered` ([telemetry](telemetry.md#workspace-eventsworkspacets)); each answer is a `permission_answered` as well.
+
+#### Merging from the line
+
+`lib/mergeAgent.ts` holds the merge that Review and the line share (`mergeAgent`, `mergedToast`), and the rules of the line.
+
+- **What can merge** (`canMergeFromLine`, pure): Verified; needs no person; a branch of its own with commits; not pushed to another
+  branch; no open or draft pull request; the project's How work lands is Manual (a merge would race the pull requests or the merge
+  queue); `git.predictMerge` says clean, into a branch; and no changed file configures agents, git or MCP (`FileDiff.sensitive`, whose
+  warning only Review shows). What is not known counts as no. `line/useReadyWork.ts` asks git only about work the summary and the
+  settings do not rule out, and again on `git.changed`; until the first answer the strip says "Checking what can merge…".
+- **The confirm** (`line/MergeReadyDialog.tsx`) lists the titles, the branches and the target as they were on the card, and warns about
+  uncommitted changes in the main checkout. Nothing merges before its button.
+- **One after another**, oldest first (`mergeFromLine`). Right before each merge everything above is asked again with a fresh
+  prediction, because the merge before it moved main. A branch that would conflict, conflicts, fails or changed is skipped, stays as it is, and
+  the rest go on. So does everything when the main checkout is on another branch than the one confirmed. With Keep branches current on, a
+  merge can send the other branches back to their checks: those are skipped as not verified and can merge once they pass.
+- **Main has the last word**, because nobody read this work: `git.mergeLocal { unread: true }` (`unreadCommit` in
+  `main/services/git.ts`) refuses unless the worktree is still exactly what the gate verified (its fingerprint), it needs no person, and
+  git's own list of the commit's paths (both sides of a rename) has no file that configures agents, git or MCP. It merges
+  that commit, not whatever the branch points at a moment later. A merge from Review does not ask this: there a person read the diff.
+- One round per project at a time (`useLineMerges`), also when the Wall is left and opened again; the card says "Merging…".
+- **One toast at the end**: how many merged, which did not and why, the auto-stash note, and **Push** when the checkout has an upstream.
+  No Undo: `landing.revert` only knows merges the merge queue made.
 
 ### What landed and how long steps take
 
@@ -375,7 +401,7 @@ right-click menu (Open and Stop subagent while it runs, no Stop once it is done,
 Copy name, never the tile's menu as well); artifact agents get no tile, count nowhere and are skipped by J / K / N, while a worktree agent an
 artifact agent started stays). `screens/Wall/line/LineView.test.tsx` covers the Line view: columns, counts, search, scope, rows,
 tooltip, menu, keys, notices, empty states, landed rows, usual times and the bar's sentence. `River.test.tsx` covers the picture's name, the chips, light, pin and Esc; `riverPath.test.ts` the shapes. `asks.test.ts` covers which requests are the same, the order and the limit of the cards;
-`AnswerStrip.test.tsx` each kind of card, `allowAll` (skipped, late and failing agents), the double click, the light and the empty texts. `screens/Wall/line/useLineHistory.test.ts`
+`AnswerStrip.test.tsx` each kind of card, the confirm before a merge, projects that land another way (`lib/mergeAgent.test.ts`: each reason not to merge, the order, skipped branches and the toast), `allowAll` (skipped, late and failing agents), the double click, the light and the empty texts. `screens/Wall/line/useLineHistory.test.ts`
 covers what is read and when (today's merges, pages, scope, live archive, midnight, no repeated read) and the numbers.
 
 ## Archived agents
