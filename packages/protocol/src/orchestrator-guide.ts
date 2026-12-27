@@ -232,7 +232,7 @@ export function searchGuide(sections: readonly GuideSection[], search: string, l
 export interface StatusStation {
   id: string;
   name: string;
-  state: 'ready' | 'off' | 'missing' | 'waiting' | 'loading';
+  state: 'ready' | 'off' | 'missing' | 'waiting' | 'loading' | 'unknown';
   text: string;
   detail?: string;
 }
