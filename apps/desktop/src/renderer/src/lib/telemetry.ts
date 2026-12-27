@@ -53,6 +53,7 @@ import { useRouter, type Route } from '../stores/router';
 import { useSettings } from '../stores/settings';
 import { oide, setInvokeTimer } from './bridge';
 import { isBenignWindowError } from './benignErrors';
+import type { CliProblem } from './cliReady';
 import type { ChipMark } from './line';
 
 const usageOn = (): boolean => !!useSettings.getState().settings?.privacy?.usageAnalytics;
@@ -134,9 +135,14 @@ export function trackCommand(id: string, source: 'core' | 'extension' | undefine
   send({ type: 'event', name: 'command_palette_used', props: { command: id } });
 }
 
-/** The install help of a missing agent CLI (Settings › Agent CLIs) was used. */
+/** The install help of a missing agent CLI (Settings › Agent CLIs, or the notice below) was used. */
 export function trackCliInstallHelp(provider: AgentProvider, action: 'copy_command' | 'open_page'): void {
   if (usageOn()) send({ type: 'event', name: 'cli_install_help_used', props: { provider, action } });
+}
+
+/** The notice that a CLI cannot run agents (`components/CliNotReady.tsx`): its buttons, or a Spawn it stopped. */
+export function trackCliNotice(problem: CliProblem, where: 'spawn' | 'agents', action: 'sign_in' | 'set_path' | 'check_again' | 'spawn_stopped'): void {
+  if (usageOn()) send({ type: 'event', name: 'cli_notice_used', props: { provider: problem.provider, problem: problem.kind === 'missing' ? 'missing' : 'signed_out', where, action } });
 }
 
 /**
