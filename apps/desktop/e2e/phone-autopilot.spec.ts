@@ -233,6 +233,10 @@ for (const size of [PHONE, SMALL_PHONE]) {
     }
     for (const button of await line().getByRole('button').all()) await expectFingerSize(button);
 
+    // With one project in scope a stage has that project's own settings too.
+    const scope = page.getByRole('combobox', { name: 'Project scope' });
+    await scope.selectOption({ index: 1 });
+    await expect(line().locator('[data-node="landing"]')).toContainText('Manual');
     const top = (await page.locator('[data-screen="autopilot"]').boundingBox())!.y;
     for (const name of STAGES) {
       await stage(name).tap();
@@ -250,12 +254,13 @@ for (const size of [PHONE, SMALL_PHONE]) {
         await expectFingerSize(control);
       }
       await s.getByRole('tabpanel').evaluate((el) => el.scrollTo(0, 0));
-      if (['Dispatch', 'Build', 'Checks', 'Landing', 'Needs you'].includes(name)) await phoneShot(page, AREA, `stage-${name.toLowerCase().replace(' ', '-')}`);
+      if (['Approved', 'Dispatch', 'Build', 'Checks', 'Landing', 'Needs you'].includes(name)) await phoneShot(page, AREA, `stage-${name.toLowerCase().replace(' ', '-')}`);
       // Only the sheet's content scrolled, not the app around it.
       expect((await page.locator('[data-screen="autopilot"]').boundingBox())!.y).toBe(top);
       await close(s);
       await expect(s).toBeHidden();
     }
+    await scope.selectOption({ index: 0 });
   });
 }
 

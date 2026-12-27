@@ -45,11 +45,11 @@ export function ProjectAutopilotExtensions({ project, settings, onSaved }: { pro
     >
       {({ titleId, descId }) => (
         <div role="radiogroup" aria-labelledby={titleId} aria-describedby={descId} className="flex flex-col gap-2 min-w-0 max-w-full text-[13px]">
-          <label className="flex items-center gap-2 cursor-pointer">
+          <label className="flex items-center gap-2 touch:min-h-11 cursor-pointer">
             <input type="radio" name={name} className="accent-accent" checked={!saved} disabled={busy} onChange={() => void save(null)} />
             Every extension on for this project
           </label>
-          <label className="flex items-center gap-2 cursor-pointer">
+          <label className="flex items-center gap-2 touch:min-h-11 cursor-pointer">
             {/* It starts with all of them ticked, so it waits until they are known. */}
             <input type="radio" name={name} className="accent-accent" checked={!!saved} disabled={busy || (!saved && !list)} onChange={() => void save(offered.map((e) => e.id))} />
             Only these
