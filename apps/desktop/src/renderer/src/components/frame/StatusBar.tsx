@@ -6,7 +6,9 @@ import { countAgents, useAgents } from '../../stores/agents';
 import { useProjects } from '../../stores/projects';
 import { navigate } from '../../stores/router';
 import { formatResetTime, formatTokens, plural } from '../../lib/format';
+import { landingWaits } from '../../lib/landingWaits';
 import { meterWindows } from '../../lib/planWindows';
+import { LandingHoldFix } from '../LandingHoldFix';
 import { PlanUsageMeter, latestPlanUsage } from './PlanUsage';
 import { CodexUsageMeter } from './CodexUsage';
 import { AccountChip, AccountsUsage } from './AccountsUsage';
@@ -176,6 +178,8 @@ const LANDING_SHORT = 'hidden @max-[1600px]/status:inline';
  * work again with main merged in: "Landing: checking <title> with main merged in (since 22:00) · 4 waiting". Pause stops the queue's next step
  * at once; a merge or push already running finishes. On a bar under 1600px the line drops the title
  * ("Landing · checking · 2 waiting"; a batch reads "Landing · checking 3 together · 2 waiting" at any width), and it truncates when space is shorter still; the tooltip has the full line.
+ * Work that waits for its next try, or that the queue stopped landing, is on the line with its last error; the tooltip
+ * names each one, and has the commands that end a hold for a missing git identity.
  */
 export function LandingStatus() {
   const status = useLanding((s) => s.status);
@@ -188,14 +192,18 @@ export function LandingStatus() {
   const waiting = status.projects.reduce((n, p) => n + p.queued.length, 0);
   const held = status.projects.find((p) => p.holding && p.holding !== 'paused');
   const hold = held?.holding && localLandingHoldDetailText(held.holding, held.holdingDetail);
+  const waits = status.projects.flatMap((p) => landingWaits(p, paused));
+  const named = waits.map((w) => `${byId[w.agentId]?.title ?? 'an agent'}: ${w.text}`);
+  /** The first one, and how many more: `titled` false on a narrow bar. */
+  const waitLine = (titled: boolean) => (waits.length && !paused ? [`${titled ? named[0]! : waits[0]!.text}${waits.length > 1 ? ` (and ${waits.length - 1} more)` : ''}`] : []);
   const title = batch ? `${batch.length} together` : cur ? (byId[cur.agentId]?.title ?? 'an agent') : '';
   // The whole queue waits on the gate checking this one again with main merged in: since when.
   const since = cur?.step === 'checking' && cur.since !== undefined && !batch ? formatResetTime(cur.since) : undefined;
   const head = paused ? 'Landing paused' : 'Landing';
-  const line = (step?: string) =>
-    [step && since ? `${head}: ${step}` : head, ...(step && !since ? [step] : []), `${waiting} waiting`, ...(hold && !paused ? [hold] : [])].join(' · ');
-  const full = line(cur ? (since ? `checking ${title} with main merged in (since ${since})` : LANDING_STEP[cur.step](title)) : undefined);
-  const short = cur && !batch ? line(since ? `checking (since ${since})` : cur.step) : full;
+  const line = (step: string | undefined, titled: boolean) =>
+    [step && since ? `${head}: ${step}` : head, ...(step && !since ? [step] : []), `${waiting} waiting`, ...(hold && !paused ? [hold] : []), ...waitLine(titled)].join(' · ');
+  const full = line(cur ? (since ? `checking ${title} with main merged in (since ${since})` : LANDING_STEP[cur.step](title)) : undefined, true);
+  const short = cur && !batch ? line(since ? `checking (since ${since})` : cur.step, false) : waits.length ? line(batch ? LANDING_STEP[cur!.step](title) : undefined, false) : full;
   const tip = (
     <>
       <span className="block">{full}</span>
@@ -204,13 +212,19 @@ export function LandingStatus() {
         merged in, several changes together when it can.{hold && !paused ? ` Holding: ${hold}.` : ''}
         {since ? ' The queue waits until those checks answer; they go first among the checks waiting for the machine.' : ''}
       </span>
+      {!paused && <LandingHoldFix reason={held?.holding} />}
+      {named.map((w, i) => (
+        <span key={i} className="block mt-1 font-normal">
+          {w}
+        </span>
+      ))}
     </>
   );
   const toggle = () => void useLanding.getState().setPaused(!paused).catch(() => undefined);
   return (
     <div role="group" aria-label="Landing" className="h-[22px] flex items-center gap-1 min-w-0 shrink">
       <Tooltip content={tip} placement="top-end" portal className="whitespace-normal! w-max max-w-[420px]">
-        <span tabIndex={0} className={`truncate max-w-[420px] ${paused || hold ? 'text-warn' : 'text-ink-2'}`} data-testid="landing-status">
+        <span tabIndex={0} className={`truncate max-w-[420px] ${paused || hold || waits.length ? 'text-warn' : 'text-ink-2'}`} data-testid="landing-status">
           {short === full ? (
             full
           ) : (

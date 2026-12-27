@@ -98,7 +98,8 @@ The large button is the way the work lands; the other way is the smaller seconda
 - The landing note sits under the main button. While oIDE lands the work itself (`useLandsWithoutClick`: Verified and
   taken by the merge queue or landing as a pull request, or still in the gate with nothing else in the way) it adds
   "No click needed: Merge into main does it now." Work that failed, needs a person, conflicts or waits behind a hold
-  does not get it. In Pull request mode without `gh` the note is left out: it would not be true.
+  does not get it. Work out of the merge queue shows its last error and the next try, or that oIDE stopped
+  ([verification](verification.md#landing-retries)); a missing git identity shows the two commands to run. In Pull request mode without `gh` the note is left out: it would not be true.
 - Merge opens the same question first in every case ([Merge conflicts](#merge-conflicts)).
 
 Tests: `SummaryPanel.test.tsx`, a case for each mode.

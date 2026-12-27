@@ -20,7 +20,9 @@ import { Id } from './agent.js';
  *   would mean nothing, so nothing is merged;
  * - `push_refused`: the remote refused a push other than as non-fast-forward (a protected branch, no rights);
  *   nothing landed; held until the remote's branch moves, the setting changes, or a person tries again
- *   (`landing.retry`, one project) or resumes landing.
+ *   (`landing.retry`, one project) or resumes landing;
+ * - `no_identity`: git has no name and email for the merge commits. No try is counted, and the queue goes on by itself
+ *   once they are set (`localLandingHoldFix` has the commands).
  */
 /**
  * Repo artifacts' folder in the project folder (`<project>/.oide/artifacts/`, forward slashes, relative to the
@@ -29,7 +31,7 @@ import { Id } from './agent.js';
  */
 export const REPO_ARTIFACTS_FOLDER = '.oide/artifacts/';
 
-export const LOCAL_LANDING_HOLDS = ['paused', 'main_dirty', 'main_not_base', 'no_upstream', 'main_behind', 'main_ahead', 'no_checks', 'push_refused'] as const;
+export const LOCAL_LANDING_HOLDS = ['paused', 'main_dirty', 'main_not_base', 'no_upstream', 'main_behind', 'main_ahead', 'no_checks', 'push_refused', 'no_identity'] as const;
 export const LocalLandingHold = z.enum(LOCAL_LANDING_HOLDS);
 export type LocalLandingHold = z.infer<typeof LocalLandingHold>;
 
@@ -79,6 +81,33 @@ export const LocalLandingCheckoutBehind = z.object({
 });
 export type LocalLandingCheckoutBehind = z.infer<typeof LocalLandingCheckoutBehind>;
 
+/** The last error of work that waits for its next try, or that oIDE stopped trying: at most this long. */
+export const LOCAL_LANDING_ERROR_MAX = 200;
+
+/** Verified work whose landing failed for a reason that clears: tried again at `nextAt`, or sooner when main moves. */
+export const LocalLandingRetry = z.object({
+  agentId: Id,
+  /** What went wrong the last time, shortened ("index.lock exists"). */
+  error: z.string().min(1).max(LOCAL_LANDING_ERROR_MAX),
+  /** Tries that failed, of `maxTries`. */
+  tries: z.number().int().positive(),
+  maxTries: z.number().int().positive(),
+  nextAt: z.number().int().nonnegative(),
+});
+export type LocalLandingRetry = z.infer<typeof LocalLandingRetry>;
+
+/**
+ * Verified work the queue no longer lands on its own, until it changes or a person merges it. `tries`: its last try
+ * failed too (`tries` of them); `conflicts`: main conflicts with it, and a person has to ask the agent to resolve them.
+ */
+export const LocalLandingStopped = z.object({
+  agentId: Id,
+  why: z.enum(['tries', 'conflicts']),
+  error: z.string().min(1).max(LOCAL_LANDING_ERROR_MAX),
+  tries: z.number().int().positive().optional(),
+});
+export type LocalLandingStopped = z.infer<typeof LocalLandingStopped>;
+
 export const LocalLandingProjectStatus = z.object({
   projectId: Id,
   push: z.boolean(),
@@ -91,6 +120,10 @@ export const LocalLandingProjectStatus = z.object({
   batch: z.array(Id).min(2).max(LOCAL_LANDING_BATCH_MAX).optional(),
   /** Verified agents waiting their turn, oldest first (the current one, or the batch, not included). */
   queued: z.array(Id).max(100),
+  /** Verified agents out of the queue until their next try (absent: none). */
+  retrying: z.array(LocalLandingRetry).max(100).optional(),
+  /** Verified agents the queue stopped landing, and why (absent: none). */
+  stopped: z.array(LocalLandingStopped).max(100).optional(),
   holding: LocalLandingHold.optional(),
   /** When the hold began (ms since epoch); a change of reason is the same hold. Not set while paused alone. */
   holdingSince: z.number().int().nonnegative().optional(),
@@ -130,11 +163,40 @@ export function localLandingHoldText(reason: LocalLandingHold): string {
       return 'the project has no accepted checks: oIDE merges only after they pass';
     case 'push_refused':
       return 'the remote refused the push: choose Pull request, or try again once it accepts pushes';
+    case 'no_identity':
+      return 'git has no name and email for its merge commits: set user.name and user.email';
   }
 }
 
+/** What a person runs in a terminal to end a hold (absent: nothing to run), shown in full wherever the hold is. */
+export interface LocalLandingHoldFix {
+  text: string;
+  commands: readonly string[];
+}
+const IDENTITY_FIX: LocalLandingHoldFix = {
+  text: 'Run these on the computer oIDE runs on, as the user oIDE runs as. Landing then goes on by itself.',
+  commands: ['git config --global user.name "Your Name"', 'git config --global user.email you@example.com'],
+};
+export function localLandingHoldFix(reason: LocalLandingHold | undefined): LocalLandingHoldFix | undefined {
+  return reason === 'no_identity' ? IDENTITY_FIX : undefined;
+}
+
+/**
+ * Work that waits for its next try: "Try 1 of 3 failed: index.lock exists. Next try 14:35, or when main moves". `at`:
+ * `nextAt` as the reader's clock shows it; undefined while landing is paused (nothing is tried).
+ */
+export function localLandingRetryText(r: LocalLandingRetry, at: string | undefined): string {
+  return `Try ${r.tries} of ${r.maxTries} failed: ${r.error}. ${at ? `Next try ${at}, or when main moves` : 'The next try waits until landing resumes'}`;
+}
+
+/** Work the queue stopped landing: "oIDE stopped after 3 tries: index.lock exists. Merge it from Review". */
+export function localLandingStoppedText(s: LocalLandingStopped): string {
+  if (s.why === 'conflicts') return `oIDE did not merge it: ${s.error}. Ask it to resolve the conflicts from Review`;
+  return `oIDE stopped after ${s.tries ?? 1} ${s.tries === undefined || s.tries === 1 ? 'try' : 'tries'}: ${s.error}. Merge it from Review`;
+}
+
 /** What a person can do about a hold, where it shows (the board strip and Review's landing note). */
-export type LocalLandingHoldAction = 'review_checks' | 'try_again' | 'change_landing' | 'show_changes';
+export type LocalLandingHoldAction = 'review_checks' | 'try_again' | 'change_landing' | 'show_changes' | 'copy_commands';
 
 /**
  * Each hold's actions, the one that fixes it first. Every hold but `paused` (Resume in the status bar) needs one:
@@ -149,6 +211,7 @@ const HOLD_ACTIONS: Record<LocalLandingHold, readonly LocalLandingHoldAction[]> 
   main_ahead: ['show_changes'],
   no_checks: ['review_checks'],
   push_refused: ['try_again', 'change_landing'],
+  no_identity: ['copy_commands'],
 };
 
 export function localLandingHoldActions(reason: LocalLandingHold): readonly LocalLandingHoldAction[] {

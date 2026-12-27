@@ -2,13 +2,14 @@
 import { useState } from 'react';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { LOCAL_LANDING_HOLDS, type AgentSummary, type AgentVerification, type LandingMode, type NeedsPerson, type ReviewCard, type ReviewComment } from '@oide/protocol';
+import { LOCAL_LANDING_HOLDS, type AgentSummary, type AgentVerification, type LandingMode, type LocalLandingProjectStatus, type NeedsPerson, type ReviewCard, type ReviewComment } from '@oide/protocol';
 import { setupMockApp } from '../SourceControl/testing';
 import { useAgents } from '../../stores/agents';
 import { useRouter } from '../../stores/router';
 import { useUi } from '../../stores/ui';
 import { BaseConflictNote, PrFixHeldNote, SummaryPanel, landingNoteText, packageJsonReasonText } from './SummaryPanel';
 import { useSettings } from '../../stores/settings';
+import { formatResetTime } from '../../lib/format';
 import { useLanding } from '../../stores/landing';
 import { LandingHoldBar } from '../Artifacts/Board/LandingHoldBar';
 
@@ -538,6 +539,31 @@ describe('SummaryPanel: how the work lands (Settings › Projects › How work l
     expect(screen.getByTestId('landing-note').textContent).toBe('Landing holds: a merge is unfinished in the project folder, with conflicts in .oide/config.json: finish or abort it · 2 waiting Show changes');
     fireEvent.click(within(screen.getByTestId('landing-note')).getByRole('button', { name: 'Show changes' }));
     expect(useRouter.getState().route.screen).toBe('source-control');
+    act(() => useLanding.setState({ status: { paused: false, projects: [] } }));
+  });
+
+  it('a missing git identity shows both commands; work out of the queue shows its last error and what comes next', async () => {
+    await setupMockApp();
+    await useSettings.getState().load();
+    const agent = useAgents.getState().byId['a-webhook']!;
+    const s = useSettings.getState().settings!;
+    const queue = (p: Partial<LocalLandingProjectStatus>) => act(() => useLanding.setState({ status: { paused: false, projects: [{ projectId: agent.projectId, push: false, queued: [], ...p }] } }));
+    act(() => useSettings.setState({ settings: { ...s, agents: { ...s.agents, landing: { ...s.agents.landing, mode: { [agent.projectId]: 'merge_main' } } } } }));
+    queue({ queued: [agent.id, 'other'], holding: 'no_identity', holdingSince: 1 });
+    render(<SummaryPanel agent={agent} comments={[]} onSendFeedback={async () => {}} onJump={() => {}} />);
+    const note = () => screen.getByTestId('landing-note');
+    expect(note().textContent).toContain('Landing holds: git has no name and email for its merge commits');
+    expect(note().textContent).toContain('on the computer oIDE runs on, as the user oIDE runs as');
+    expect([...note().querySelectorAll('code')].map((c) => c.textContent)).toEqual(['git config --global user.name "Your Name"', 'git config --global user.email you@example.com']);
+    expect(within(note()).getAllByRole('button').map((b) => b.textContent)).toEqual(['Copy commands']);
+
+    const nextAt = Date.now() + 10 * 60_000;
+    queue({ retrying: [{ agentId: 'other', error: 'EBUSY', tries: 2, maxTries: 3, nextAt }, { agentId: agent.id, error: 'index.lock exists', tries: 1, maxTries: 3, nextAt }] });
+    expect(note().textContent).toBe(`Try 1 of 3 failed: index.lock exists. Next try ${formatResetTime(nextAt)}, or when main moves`);
+    queue({ stopped: [{ agentId: agent.id, why: 'tries', error: 'index.lock exists', tries: 3 }] });
+    expect(note().textContent).toBe('oIDE stopped after 3 tries: index.lock exists. Merge it from Review');
+    queue({ stopped: [{ agentId: agent.id, why: 'conflicts', error: 'main conflicts with its branch (a.ts)' }] });
+    expect(note().textContent).toBe('oIDE did not merge it: main conflicts with its branch (a.ts). Ask it to resolve the conflicts from Review');
     act(() => useLanding.setState({ status: { paused: false, projects: [] } }));
   });
 });

@@ -1,12 +1,12 @@
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { worktreeFingerprint } from '@oide/git';
+import { GitError, worktreeFingerprint } from '@oide/git';
 import type { AgentSummary, Settings } from '@oide/protocol';
 import { saveProjectDesignRules } from './design-rules.js';
 import { LandingChanged } from './git.js';
-import { baseBranchOf, LocalLandingService, type LandResult, type LocalLandingOptions as LocalLandingServiceOptions, type LocalLandingOutcome } from './local-landing.js';
-import { cleanUp, configure, conflictOnA1, pushFromElsewhere, run, setup, WAIT } from './local-landing-testkit.js';
+import { baseBranchOf, LocalLandingService, shortLandingError, type LandResult, type LocalLandingOptions as LocalLandingServiceOptions, type LocalLandingOutcome } from './local-landing.js';
+import { cleanUp, configure, conflictOnA1, pushFromElsewhere, run, setup, WAIT, withoutGitIdentity } from './local-landing-testkit.js';
 
 /**
  * Local landing (ADR 0038 amendments 2026-12-02 and 2026-12-10) end to end on real repositories: an origin, the
@@ -882,6 +882,48 @@ describe('LocalLandingService (local landing, ADR 0038)', { timeout: 360_000 }, 
     await t.dispose();
   });
 
+
+  it('acceptance: no git identity holds the queue before anything is merged, with no try counted; once it is set both land with no click', async () => {
+    const home = withoutGitIdentity();
+    const t = await setup({ identity: false });
+    const land = vi.spyOn(t.git, 'landCommit');
+    const mergeIn = vi.spyOn(t.git, 'mergeMainIntoBranch');
+    await t.landing.evaluate();
+    const st = t.landing.status().projects[0]!;
+    expect(st).toMatchObject({ holding: 'no_identity', queued: ['a1', 'a2'] });
+    expect([st.retrying, st.stopped]).toEqual([undefined, undefined]);
+    // The person is told at once: the status went out with the hold.
+    expect(t.statuses.at(-1)?.projects[0]?.holding).toBe('no_identity');
+    await t.landing.evaluate();
+    expect(land).not.toHaveBeenCalled();
+    expect(mergeIn).not.toHaveBeenCalled();
+    expect(t.tracked).toEqual([]);
+    expect(t.held).toEqual([{ reason: 'no_identity', queued: 2 }]);
+    expect(t.mainLog()).toEqual(['base']);
+
+    home.setIdentity();
+    await t.landing.evaluate();
+    await vi.waitFor(() => expect(t.merged).toEqual(['a1', 'a2']), WAIT);
+    await vi.waitFor(() => expect(t.tracked).toEqual(['merged', 'merged']), WAIT);
+    expect(run(t.main, 'log', '-1', '--format=%an <%ae>').trim()).toBe('Your Name <you@example.com>');
+    expect(t.landing.status().projects[0]?.holding).toBeUndefined();
+    await t.dispose();
+  });
+
+  it.each(['environment', 'repository config'])('an identity only in the %s does not hold', async (where) => {
+    withoutGitIdentity();
+    const t = await setup({ agents: ['a1'], identity: where === 'repository config' });
+    if (where === 'environment') {
+      for (const who of ['AUTHOR', 'COMMITTER']) {
+        vi.stubEnv(`GIT_${who}_NAME`, 'Env');
+        vi.stubEnv(`GIT_${who}_EMAIL`, 'env@example.com');
+      }
+    }
+    await t.landing.evaluate();
+    await vi.waitFor(() => expect(t.tracked).toEqual(['merged']), WAIT);
+    expect(t.held).toEqual([]);
+    await t.dispose();
+  });
 });
 
 describe('baseBranchOf', () => {
@@ -964,6 +1006,7 @@ describe('LocalLandingService holds explain themselves', () => {
       advance: (ms: number) => void (now += ms),
       setCheck: (c: typeof check) => void (check = c),
       setAgents: (list: AgentSummary[]) => void (agents = list),
+      agent: () => agents[0]!,
     };
   }
 
@@ -1278,9 +1321,10 @@ describe('LocalLandingService holds explain themselves', () => {
     });
     await s.landing.evaluate();
     expect(s.calls.merge).toBe(1);
-    // Not said (it will be tried again), only logged; nothing tried again at once.
+    // No warning yet (it will be tried again): the status says it. Nothing tried again at once.
     expect(s.notices).toEqual([]);
     expect(s.logs.map((l) => l.msg)).toContain('Landing will try again');
+    expect(s.landing.status().projects[0]).toMatchObject({ queued: [], retrying: [{ agentId: 'a1', error: 'index.lock exists', tries: 1, maxTries: 3, nextAt: 1_000_000 + 15 * 60_000 }] });
     await s.landing.evaluate();
     s.advance(10 * 60_000);
     await s.landing.evaluate();
@@ -1330,8 +1374,10 @@ describe('LocalLandingService holds explain themselves', () => {
         message: 'oIDE tried 3 times to land Agent a1 and stopped: git could not merge it into main: fatal: Unable to create .git/index.lock: File exists. Merge it from Review.',
       },
     ]);
-    // Not in the queue any more.
-    expect(s.landing.status().projects[0]?.queued).toEqual([]);
+    // Not in the queue any more, and the status keeps saying why until the work changes.
+    expect(s.landing.status().projects[0]).toEqual({ projectId: 'p1', push: false, queued: [], stopped: [{ agentId: 'a1', why: 'tries', error: 'index.lock exists', tries: 3 }] });
+    s.setAgents([{ ...s.agent(), verification: { ...s.agent().verification!, fingerprint: 'fp2' } } as AgentSummary]);
+    expect(s.landing.status().projects[0]).toEqual({ projectId: 'p1', push: false, queued: ['a1'] });
   });
 
   it('conflicts are not tried again: the agent stays skipped until its work changes', async () => {
@@ -1430,5 +1476,153 @@ describe('LocalLandingService holds explain themselves', () => {
     await s.landing.evaluate();
     expect(s.calls).toEqual({ mergeMainIn: [H1, H2], reverify: 3, merge: 0 });
     expect(s.notices).toHaveLength(1);
+  });
+
+  // ------------------------------------------------------------ no git identity, and where Verified work is (2026-12-27)
+
+  /** Where the status says `id` is: exactly one place for Verified work that may land. */
+  const places = (s: { landing: LocalLandingService }, id: string): string[] => {
+    const p = s.landing.status().projects[0]!;
+    return [
+      ...(p.current?.agentId === id || p.batch?.includes(id) ? ['landing'] : []),
+      ...p.queued.filter((x) => x === id).map(() => 'queued'),
+      ...(p.retrying ?? []).filter((x) => x.agentId === id && x.error).map(() => 'retrying'),
+      ...(p.stopped ?? []).filter((x) => x.agentId === id && x.error).map(() => 'stopped'),
+    ];
+  };
+
+  const IDENT = ['empty ident name', 'Please tell me who you are', 'Author identity unknown'];
+  /** As git's runner throws it: the text in stderr, where the message kept only git's last lines. */
+  const identError = (text: string) => new GitError('git commit-tree failed: Omit --global to set the identity only in this repository.', ['commit-tree'], 128, `${text}\n`, '');
+
+  it.each(IDENT)('git saying "%s" while it lands, though it had an identity when asked: the hold, no try, and it lands on a later look', async (text) => {
+    let fail = true;
+    const s = retryStub(async () => {
+      if (fail) throw identError(text);
+      return { ok: true, sha: M1, pushed: false };
+    });
+    // Whatever wakes the queue, it is not tried again at once.
+    for (let i = 0; i < 3; i++) await s.landing.evaluate();
+    expect(s.calls.merge).toBe(1);
+    expect(s.landing.status().projects[0]).toEqual({ projectId: 'p1', push: false, queued: ['a1'], holding: 'no_identity', holdingSince: 1_000_000 });
+    // Every tick tries once; it stays one hold, never a try.
+    for (let i = 0; i < 5; i++) {
+      s.advance(60_000);
+      await s.landing.evaluate();
+    }
+    expect(s.calls.merge).toBe(6);
+    expect(s.tracked).toEqual([]);
+    expect(s.held).toHaveLength(1);
+    expect(s.logs.map((l) => l.msg)).toEqual([expect.stringMatching(/^Landing hold started: git has no name and email/)]);
+    expect(s.landing.status().projects[0]).toMatchObject({ queued: ['a1'], holding: 'no_identity', holdingSince: 1_000_000 });
+    fail = false;
+    s.advance(60_000);
+    await s.landing.evaluate();
+    expect(s.tracked).toEqual(['merged']);
+    expect(s.landing.status().projects[0]).toEqual({ projectId: 'p1', push: false, queued: [] });
+  });
+
+  it.each(IDENT)('git saying "%s" while main is merged in: the same hold, whether it is thrown or returned', async (text) => {
+    for (const how of ['thrown', 'returned']) {
+      let calls = 0;
+      const s = stub({
+        verified: async () => 'fp',
+        git: {
+          mainCheck: async () => ({ ok: true, head: H1 }),
+          branchHas: async () => false,
+          mergeMainIn: async () => {
+            calls++;
+            if (how === 'thrown') throw identError(text);
+            return { ok: false, conflicts: [], merged: false, error: `${text} fatal: no` };
+          },
+        },
+      });
+      await s.landing.evaluate();
+      await s.landing.evaluate();
+      expect(calls, how).toBe(1);
+      expect(s.tracked, how).toEqual([]);
+      expect(s.landing.status().projects[0], how).toEqual({ projectId: 'p1', push: false, queued: ['a1'], holding: 'no_identity', holdingSince: 1_000_000 });
+    }
+  });
+
+  it('a retry that meets a missing identity keeps its count and stays queued', async () => {
+    let error: Error = new Error('EBUSY: resource busy or locked');
+    const s = retryStub(async () => {
+      throw error;
+    });
+    await s.landing.evaluate();
+    error = identError(IDENT[0]!);
+    s.advance(15 * 60_000);
+    await s.landing.evaluate();
+    expect(s.landing.status().projects[0]).toMatchObject({ holding: 'no_identity', queued: ['a1'] });
+    expect(places(s, 'a1')).toEqual(['queued']);
+    error = new Error('EBUSY: resource busy or locked');
+    s.advance(60_000);
+    await s.landing.evaluate();
+    expect(s.calls.merge).toBe(3);
+    // The second try that counts, not the third.
+    expect(s.landing.status().projects[0]?.retrying).toMatchObject([{ agentId: 'a1', tries: 2 }]);
+    expect(s.landing.status().projects[0]?.holding).toBeUndefined();
+    expect(s.tracked).toEqual(['retried']);
+  });
+
+  it('the ten-minute warning of a missing identity has both commands and no Show changes', async () => {
+    const s = stub({ git: { identityMissing: async () => true } });
+    s.setCheck({ ok: true, head: H1 });
+    await s.landing.evaluate();
+    s.advance(10 * 60_000);
+    await s.landing.evaluate();
+    expect(s.notices).toHaveLength(1);
+    expect(s.notices[0]!.message).toContain('git config --global user.name "Your Name"');
+    expect(s.notices[0]!.message).toContain('git config --global user.email you@example.com');
+    expect(s.notices[0]).not.toHaveProperty('showChanges');
+  });
+
+  it('acceptance: Verified work that may land is in exactly one place after each kind of failure', async () => {
+    const boom = async () => {
+      throw new Error('EBUSY: resource busy or locked');
+    };
+    const main = async () => ({ ok: true as const, head: H1 });
+    const kinds: Array<[string, Parameters<typeof stub>[0] & object, string]> = [
+      ['landing fails', { git: { land: boom } }, 'retrying'],
+      ['merging main in fails', { git: { branchHas: async () => false, mergeMainIn: boom } }, 'retrying'],
+      ['the gate does not start again', { git: { branchHas: async () => false, mergeMainIn: async () => ({ ok: true, conflicts: [], merged: true }) } }, 'retrying'],
+      ['conflicts', { git: { branchHas: async () => false, mergeMainIn: async () => ({ ok: false, conflicts: ['a.ts'], merged: false }) } }, 'stopped'],
+      ['the push is refused', { push: true, git: { land: async () => ({ ok: false, reason: 'push_refused', error: 'protected' }) } }, 'queued'],
+      ['uncommitted files are in the way', { git: { land: async () => ({ ok: false, reason: 'blocked', blockedBy: ['a.ts'] }) } }, 'queued'],
+      ['no identity', { git: { identityMissing: async () => true } }, 'queued'],
+      ['no identity, said late', { git: { land: async () => Promise.reject(identError(IDENT[0]!)) } }, 'queued'],
+    ];
+    for (const [kind, over, first] of kinds) {
+      // `verified` stops matching once main is merged in, as a real merge commit does.
+      let merged = false;
+      const mergeMainIn = over.git?.mergeMainIn;
+      const s = stub({
+        ...over,
+        verified: async () => (merged ? undefined : 'fp'),
+        git: { mainCheck: main, ...over.git, ...(mergeMainIn ? { mergeMainIn: async (...a: Parameters<typeof mergeMainIn>) => mergeMainIn(...a).then((r) => ((merged = r.merged), r)) } : {}) },
+      });
+      expect(places(s, 'a1'), `${kind}, before`).toEqual(['queued']);
+      await s.landing.evaluate();
+      expect(places(s, 'a1'), kind).toEqual([first]);
+      // Through every retry, and after the last.
+      for (let i = 0; i < 4; i++) {
+        s.advance(8 * 60_000);
+        expect(places(s, 'a1'), `${kind}, later`).toHaveLength(1);
+        await s.landing.evaluate();
+        expect(places(s, 'a1'), `${kind}, looked at again`).toHaveLength(1);
+        s.advance(8 * 60_000);
+        await s.landing.evaluate();
+      }
+      expect(places(s, 'a1'), `${kind}, in the end`).toEqual([first === 'retrying' ? 'stopped' : first]);
+    }
+  });
+
+  it('shortLandingError keeps what went wrong, not the command or git’s advice', () => {
+    expect(shortLandingError("git commit-tree failed: fatal: Unable to create '/srv/my repo/.git/index.lock': File exists.\nAnother git process seems to be running")).toBe('index.lock exists');
+    expect(shortLandingError('git merge failed: fatal: refusing to merge unrelated histories.')).toBe('refusing to merge unrelated histories');
+    expect(shortLandingError('EBUSY: resource busy or locked')).toBe('EBUSY: resource busy or locked');
+    expect(shortLandingError(' ')).toBe('git gave no reason');
+    expect(shortLandingError('x'.repeat(500))).toHaveLength(200);
   });
 });
