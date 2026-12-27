@@ -36,6 +36,7 @@ export function OrchestratorButton() {
   const panel = useOrchestrator((s) => s.panel);
   const level = useOrchestrator((s) => s.level);
   const look = useOrchestrator(orchestratorLook);
+  const limited = useOrchestrator((s) => s.status?.stopKind === 'plan-limit');
   const plan = useOrchestrator((s) => activePlan(s.plans));
   const shortcut = useSetting((s) => s.orchestrator.pushToTalk, 'Ctrl+Space');
   const voice = useVoiceAvailable();
@@ -73,9 +74,10 @@ export function OrchestratorButton() {
   };
 
   const ringed = look === 'driving' || look === 'paused';
-  const label = `Orchestrator, ${LOOK_LABEL[look]}`;
+  const lookLabel = look === 'error' && limited ? "stopped by your plan's limit" : LOOK_LABEL[look];
+  const label = `Orchestrator, ${lookLabel}`;
   // The active plan and its step (wiki orchestrator.md › Plans).
-  const tip = `Orchestrator (${LOOK_LABEL[look]}).${plan ? ` Plan: ${planProgressLine(plan)}.` : ''} Click for its chat${voice ? `; hold to talk, or hold ${shortcut}` : ''}.`;
+  const tip = `Orchestrator (${lookLabel}).${plan ? ` Plan: ${planProgressLine(plan)}.` : ''} Click for its chat${voice ? `; hold to talk, or hold ${shortcut}` : ''}.`;
 
   return (
     <div ref={wrapRef} data-orchestrator-ui="" className="relative shrink-0">

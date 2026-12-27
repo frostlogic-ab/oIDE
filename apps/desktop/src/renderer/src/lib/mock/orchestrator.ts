@@ -1,6 +1,7 @@
 /**
- * dev:web: the orchestrator (ADR 0059) for the top bar button and its panel. `?orchestrator=idle|working|confirm`
- * seeds its agent with a transcript in that state (`confirm`: its own permission prompt waits in the panel), the end of
+ * dev:web: the orchestrator (ADR 0059) for the top bar button and its panel. `?orchestrator=idle|working|confirm|stopped|limit|signed-out`
+ * seeds its agent with a transcript in that state (`confirm`: its own permission prompt waits in the panel;
+ * `stopped`, `limit` and `signed-out`: it stopped after a crash, at the plan's limit or signed out), the end of
  * a thread over several days that an earlier, archived orchestrator agent began (`orchestrator.thread`, in pages);
  * without it, it is off with no agent (the first message starts
  * it). `?orchestrator=...&panel=open|pinned` opens its panel. With an orchestrator, two kept plans; the active one
@@ -15,10 +16,18 @@ export const MOCK_ORCHESTRATOR_ID = 'a-orchestrator';
 /** The orchestrator agent before it, whose session could not come back: no summary, only its events in the thread. */
 export const MOCK_EARLIER_ORCHESTRATOR_ID = 'a-orchestrator-earlier';
 
+/** Why it stopped, for the message above the panel's text box. */
+const STOPS: Record<string, Pick<OrchestratorStatus, 'error' | 'stopKind' | 'limitResetAt'>> = {
+  stopped: { stopKind: 'error', error: `The orchestrator's CLI exited 3 times in a few minutes: Claude Code CLI exited with code 1: Error: Cannot find module 'node:sqlite'\n    at Module._resolveFilename (node:internal/modules/cjs/loader:1225:15)\n    at node:internal/main/run_main_module:28:49. Start it again when the problem is fixed.` },
+  limit: { stopKind: 'plan-limit', error: "You've hit your limit · resets in 1 hour", limitResetAt: Date.now() + 61 * 60_000 },
+  'signed-out': { stopKind: 'signed-out', error: 'Not logged in · Please run /login' },
+};
+
 export function orchestratorMockState(search: string): OrchestratorState | null {
   const v = new URLSearchParams(search).get('orchestrator');
   if (v === 'idle' || v === 'working') return v;
   if (v === 'confirm') return 'needs-you';
+  if (v && v in STOPS) return 'error';
   return null;
 }
 
@@ -34,6 +43,7 @@ export function orchestratorMockStatus(state: OrchestratorState | null): Orchest
     voiceMode: 'local',
     presentation: 'drive',
     realtimeKeys: { 'openai-realtime': false, 'gemini-live': false },
+    ...(state === 'error' ? STOPS[new URLSearchParams(location.search).get('orchestrator') ?? ''] : {}),
   };
 }
 

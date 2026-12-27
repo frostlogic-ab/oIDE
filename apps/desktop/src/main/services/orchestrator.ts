@@ -16,6 +16,7 @@ import {
   ORCHESTRATOR_WAITING_MAX,
   providerOf,
   type AgentEvent,
+  type AgentProvider,
   type AgentSpecInput,
   type AgentStatus,
   type AgentSummary,
@@ -26,6 +27,7 @@ import {
   type OrchestratorSource,
   type OrchestratorState,
   type OrchestratorStatus,
+  type OrchestratorStopKind,
   type PermissionMode,
   type Settings,
   type UserMessage,
@@ -91,7 +93,8 @@ export interface OrchestratorSupervisor {
   dropHeld?(agentId: string, match: (msg: UserMessage) => boolean): number;
   stop(agentId: string): Promise<void>;
   pause(agentId: string): Promise<void>;
-  resume(agentId: string): Promise<void>;
+  /** `byPerson`: the person asked, so one its plan limit stopped goes on too (with a new turn). */
+  resume(agentId: string, opts?: { byPerson?: boolean }): Promise<void>;
   /** Bypass all permissions was turned on: allow its own prompts that already wait. */
   allowOrchestratorWaiting?(): void;
   /** Start its CLI again on its session in `mode`: now when idle, else when its turn ends. */
@@ -109,6 +112,8 @@ export interface OrchestratorDeps {
   settings(): Settings;
   /** The project it is filed under (the agents table needs one): the most recently opened. Undefined: none yet. */
   homeProject(): string | undefined;
+  /** Whether oIDE found this CLI: tells a missing CLI from another launch that failed. */
+  cliFound?(provider: AgentProvider): boolean;
   /** Push `orchestrator.event` to the window. */
   emit(e: OrchestratorEvent): void;
   /** Whether a cloud realtime key is stored, per provider (the cloud realtime card stores them). */
@@ -166,6 +171,10 @@ export class OrchestratorService {
   private restarts: number[] = [];
   private restartTimer: ReturnType<typeof setTimeout> | undefined;
   private error: string | undefined;
+  /** The code of the last error its CLI or its launch reported (`auth`, `spawn`, …), until a turn worked or it is started again. */
+  private errorCode: string | undefined;
+  /** `doStart` ends its CLI and starts it again: `starting` throughout, never `off`. */
+  private reviving = false;
   /** The status last published for its agent: an exit compares with what it was doing before. */
   private lastStatus: AgentStatus | undefined;
   private lastState: string | undefined;
@@ -226,21 +235,28 @@ export class OrchestratorService {
   status(): OrchestratorStatus {
     const o = this.d.settings().orchestrator;
     const a = this.current();
-    const error = this.error ?? (a?.status === 'error' || a?.status === 'rate-limited' ? a.error : undefined);
+    const state = this.state(a);
+    const error = state === 'error' ? (this.error ?? a?.error) : undefined;
+    const stopKind = state === 'error' ? this.stopKind(a) : undefined;
     return {
-      state: this.state(a),
+      state,
       ...(a ? { agentId: a.id } : {}),
       voiceMode: o.voiceMode,
       presentation: o.presentation,
       realtimeKeys: this.d.realtimeKeys?.() ?? { 'openai-realtime': false, 'gemini-live': false },
       ...(error ? { error: error.slice(0, 2000) } : {}),
+      ...(stopKind ? { stopKind } : {}),
+      ...(stopKind === 'plan-limit' && a?.rateLimitResetAt !== undefined ? { limitResetAt: a.rateLimitResetAt } : {}),
       ...(this.pending.length ? { waiting: this.pending.slice(-ORCHESTRATOR_WAITING_MAX).map((p) => shownText(p.text)) } : {}),
     };
   }
 
-  /** Start it, or bring back the one it has; two calls at once start one agent. */
-  async start(): Promise<OrchestratorStatus> {
-    this.starting ??= this.doStart().finally(() => (this.starting = undefined));
+  /**
+   * Start it, or bring back the one it has; two calls at once start one agent. `byPerson`: the person asked for it
+   * (Start again, the switch in Settings). Only then does one its plan limit stopped go on (hard rule 6).
+   */
+  async start(opts: { byPerson?: boolean } = {}): Promise<OrchestratorStatus> {
+    this.starting ??= this.doStart(opts.byPerson ?? false).finally(() => (this.starting = undefined));
     await this.starting;
     return this.status();
   }
@@ -351,6 +367,8 @@ export class OrchestratorService {
     if (e.type === 'exit') return this.onExit();
     if (e.type === 'session-renewed') return this.onRenewed(e.agentId);
     if (e.parentToolUseId) return;
+    if (e.type === 'error') this.errorCode = e.code;
+    else if (e.type === 'result' && !e.isError) this.errorCode = undefined;
     // A call read its context, so its cache is warm. Starting its CLI again (`init`) reads nothing.
     if (e.type === 'assistant-text' || e.type === 'tool-use' || e.type === 'usage' || e.type === 'result') this.activeAt = this.now();
     // The CLI started a turn of its own (a background subagent's report woke it): under way again.
@@ -566,23 +584,39 @@ export class OrchestratorService {
     return found;
   }
 
-  private async doStart(): Promise<void> {
+  private async doStart(byPerson: boolean): Promise<void> {
     this.on = true;
     this.error = undefined;
+    this.errorCode = undefined;
     // Load the voice now, so the first spoken line does not wait for it.
     void this.d.voice?.prewarm().catch(() => undefined);
     const a = this.current();
     if (a) {
       if (ENDED.has(a.status)) {
         try {
+          // A CLI that is signed out reports that and stays up, and a resume leaves a live CLI as it is: end it first.
+          if (a.status === 'error') {
+            this.reviving = true;
+            await this.d.supervisor.stop(a.id);
+            // Stopped by the person meanwhile.
+            if (!this.on) return;
+          }
           await this.d.supervisor.resume(a.id);
         } catch (err) {
           // Its session cannot come back (its folder is gone): a new one takes over.
           this.d.log?.('orchestrator resume failed; starting a new one', (err as Error).message);
           this.agentId = undefined;
+          this.reviving = false;
           await this.spawn();
           return;
+        } finally {
+          this.reviving = false;
         }
+      } else if (byPerson && a.status === 'rate-limited' && !this.pending.length) {
+        // Words that wait are its next turn (`flush`); without any, it carries on with what the limit cut off.
+        this.lastReply = '';
+        this.speakTurn = true;
+        await this.d.supervisor.resume(a.id, { byPerson: true });
       }
       this.flush();
       this.publish();
@@ -737,6 +771,8 @@ export class OrchestratorService {
     this.noticeTurn = undefined;
     this.lastReply = '';
     this.speakTurn = true;
+    // An earlier send that failed is over; this one reports its own.
+    this.error = undefined;
     const over = this.turnOver;
     // Before the send: the status it publishes on the way must read as a turn under way (drive mode keeps its drive).
     this.turnOver = false;
@@ -818,7 +854,7 @@ export class OrchestratorService {
   private state(a: AgentSummary | undefined): OrchestratorState {
     if (this.error) return 'error';
     if (!this.on) return 'off';
-    if (!a || this.restartTimer) return 'starting';
+    if (!a || this.restartTimer || this.reviving) return 'starting';
     switch (a.status) {
       case 'queued':
       case 'starting':
@@ -835,6 +871,14 @@ export class OrchestratorService {
       default:
         return 'idle';
     }
+  }
+
+  /** Why it stopped, in the state `error`. */
+  private stopKind(a: AgentSummary | undefined): OrchestratorStopKind {
+    if (!this.error && a?.status === 'rate-limited') return 'plan-limit';
+    if (this.errorCode === 'auth') return 'signed-out';
+    if (this.errorCode === 'spawn' && a && this.d.cliFound?.(providerOf(a)) === false) return 'cli-missing';
+    return 'error';
   }
 
   /** Push the status when it changed. */

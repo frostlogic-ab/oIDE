@@ -48,6 +48,13 @@ no slot, launch, attention): [agent-supervisor](agent-supervisor.md#the-orchestr
 - **When its CLI exits** on its own (not stopped or paused, not a rate limit: hard rule 6), it is resumed after 2 s,
   and its next message starts with `ORCHESTRATOR_RESTART_NOTE` (then [what changed](#what-changed-since-its-last-message-mainservicesorchestrator-live-statets)). At most `RESTART_LIMIT` (3) times in 10 minutes; then
   the state is `error` until the person starts it again. At quit (`dispose`) exits are not restarted.
+- **Why it stopped** goes with the state `error`: `error` (what its CLI or oIDE said) and `stopKind`: `plan-limit` (its
+  agent is `rate-limited`; `limitResetAt` is the agent's `rateLimitResetAt`, when known), `signed-out` (the CLI reported an
+  `auth` error), `cli-missing` (the launch failed and detection did not find that CLI, `cliFound`) or `error`.
+- **Starting it again.** `start({ byPerson: true })` is the person's (`orchestrator.start`: Start again in the panel, the
+  switch in Settings). Only then does one its plan limit stopped go on, with a new turn (`supervisor.resume` with `byPerson`);
+  oIDE's own start at boot leaves it as it is (hard rule 6). A CLI that is signed out reports that and stays up, so a
+  start (or the person's next message) ends that process first and resumes the session in a new one.
 - **`orchestrator.event`**: `status` when it changes (`off`, `starting`, `idle`, `working`, `needs-you` for a
   permission prompt, `error`; drive mode's state is its own `drive` event, below), `activity` per tool call of the main thread
   (`toolLine`: the tool name without its MCP prefix, plus the registered command of an `oide_invoke`; never input),
@@ -1441,7 +1448,15 @@ Running counts (`onWall` in `stores/agents.ts`). It is reached only here and in 
 - **While notifications are paused** ([Do not disturb](desktop-shell.md)), one line above the text box: "Voice paused until
   14:30. Resume from the bell in the status bar." Text only, no button; it goes away when the pause ends
   (`useSnoozedUntil`).
-- **The text box** sends with `orchestrator.send { source: 'text' }`; when it is off, the first message starts it.
+- **After it stopped** (state `error`), a message above the text box says why, with **Start again**
+  (`OrchestratorStopNotice.tsx`). A plan limit reads "Your plan's limit is reached. It resets at 15:40." (no time when it is
+  not known; "It reset at 15:40." once it passed), the header "Plan limit reached" and the button's label "stopped by your
+  plan's limit": never "error", and oIDE never retries it. A CLI that is missing or signed out links to that CLI's
+  settings. Anything else reads "It stopped: " and the reason as one line of plain text (at most `STOP_REASON_MAX`, 160
+  characters); **Show details** shows all of it. The message is `role="alert"`, goes away once the state is no longer
+  `error`, and a typed draft stays in the text box, which then takes the focus the button had.
+- **The text box** sends with `orchestrator.send { source: 'text' }`; when it is off or stopped, the message starts it (its
+  placeholder says so).
 - **Stop** (and Esc twice within a second, `ESC_TWICE_MS`, in the panel or anywhere in the window) sends
   `orchestrator.interrupt` while a turn runs or it speaks: [voice out](voice-out.md#stopping) stops speaking and main
   ends the turn. It never starts an orchestrator that is off.
@@ -1479,7 +1494,7 @@ typing when off starts it, action lines link, Stop and Esc twice), `components/o
 (waiting words, a failed step's reason and link, its own prompts, Bypass on, voice paused, the thread: opening past hidden events, scrolling up, days, a new agent, events missed while web mode's stream was down), `stores/orchestrator.test.ts` (what is loaded again then), `lib/boot.test.ts` (the prompt's toast and Open),
 `components/orchestrator/transcript.test.ts`, `packages/protocol/src/orchestrator-transcript.test.ts` (failed steps: wording, reason, link), and
 `screens/Wall/Wall.test.tsx` (the orchestrator is not listed nor counted under Running). Telemetry:
-`orchestrator_panel`. In `pnpm dev:web`, `?orchestrator=idle|working|confirm` seeds its agent and a thread over several days and two agents
+`orchestrator_panel`. In `pnpm dev:web`, `?orchestrator=idle|working|confirm|stopped|limit|signed-out` seeds its agent and a thread over several days and two agents
 (`confirm` with a pending prompt; `lib/mock/orchestrator.ts`), `&panel=open|pinned` opens the panel and
 `&voice=listening|speaking&level=0.6` shows the circle in that voice look.
 
@@ -1559,13 +1574,13 @@ Tests: `apps/desktop/e2e/web-orchestrator.spec.ts` and `web-voice.spec.ts`, in a
 | `ORCHESTRATOR_TURN_NUDGE_MS`, `ORCHESTRATOR_WAITING_MAX`, `ORCHESTRATOR_LOOKUP_AGENT` | The nudge's delay (30 s), how many waiting requests the status lists (10), the lookup subagent's name (`oide-lookup`). |
 | `realtimeVoiceInstructions({ provider })` | The cloud realtime model's instructions: only `orchestrator_send`, never claim something is done first, no say in approvals. |
 | `ORCHESTRATOR_TOOLS`, `REALTIME_SEND_TOOL`, `ORCHESTRATOR_CANCEL_WORDS`, `ORCHESTRATOR_CONFIRM_SECONDS`, `ORCHESTRATOR_INTERRUPT_WORDS` / `isOrchestratorInterrupt` | Shared names and limits. |
-| `OrchestratorSendInput`, `OrchestratorSetRealtimeKeyInput`, `OrchestratorStatus`, `OrchestratorEvent` | IPC payloads. |
+| `OrchestratorSendInput`, `OrchestratorSetRealtimeKeyInput`, `OrchestratorStatus`, `OrchestratorStopKind`, `OrchestratorEvent` | IPC payloads. |
 
 ### IPC
 
 | Command / event | Input → output |
 | --- | --- |
-| `orchestrator.start` / `orchestrator.stop` / `orchestrator.status` | none → `OrchestratorStatus` (`state` off, starting, idle, working, paused, needs-you, error; `agentId`; `voiceMode`; `presentation`; `realtimeKeys` per provider as booleans, never the key; `waiting?`: the person's requests held for the running turn) |
+| `orchestrator.start` / `orchestrator.stop` / `orchestrator.status` | none → `OrchestratorStatus` (`state` off, starting, idle, working, paused, needs-you, error; `agentId`; `voiceMode`; `presentation`; `realtimeKeys` per provider as booleans, never the key; `waiting?`: the person's requests held for the running turn; in the state `error` also `error?`, `stopKind?` [plan-limit, cli-missing, signed-out, error] and `limitResetAt?`) |
 | `orchestrator.thread` | `{ before?, limit }` (strict, 1 to 1,000 events) → `{ events, next? }`: every orchestrator agent's events, newest first; `next` is the opaque cursor of the older page, absent at the start ([one continuous thread](#one-continuous-thread)) |
 | `orchestrator.send` | `{ text, source: 'voice' \| 'text' }` (strict, 1 to 20,000 characters: `ORCHESTRATOR_SEND_MAX`) → ok. A dictation comes from main's voice service and can be longer; it is never cut ([above](#the-service-appsdesktopsrcmainservicesorchestratorts)) |
 | `orchestrator.interrupt` | `{ by: 'esc' \| 'button' }` (strict) → ok: stop speaking and end the running turn ([voice out](voice-out.md)); never starts it |

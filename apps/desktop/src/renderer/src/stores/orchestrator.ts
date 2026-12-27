@@ -80,6 +80,8 @@ interface OrchestratorState {
   driveAction(action: 'pause' | 'resume' | 'stop'): Promise<void>;
   /** The person's typed words. Starts the orchestrator when it is off (main's `orchestrator.send`). */
   send(text: string): Promise<boolean>;
+  /** Start again, after it stopped (`OrchestratorStopNotice`). */
+  startAgain(): Promise<void>;
   /** Stop speaking and interrupt the running turn: its Stop button (`button`) or Esc twice (`esc`). */
   stop(by?: 'esc' | 'button'): Promise<void>;
   refresh(): Promise<void>;
@@ -203,6 +205,14 @@ export const useOrchestrator = create<OrchestratorState>()((set, get) => ({
     } catch (err) {
       toast(`Could not reach the orchestrator: ${ipcErrorMessage(err)}`, 'error');
       return false;
+    }
+  },
+  startAgain: async () => {
+    trackOrchestratorPanel('start-again');
+    try {
+      get().setStatus(await oide.invoke('orchestrator.start', undefined));
+    } catch (err) {
+      toast(`Could not start the orchestrator: ${ipcErrorMessage(err)}`, 'error');
     }
   },
   stop: async (by = 'button') => {

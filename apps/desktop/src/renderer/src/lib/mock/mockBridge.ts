@@ -329,7 +329,7 @@ export function createMockBridge(opts: MockBridgeOptions = {}): OideBridge & { e
     'orchestrator.status': () => ({ ...orchestratorMockStatus(orchestratorState), realtimeKeys: { ...realtimeKeys } }),
     'orchestrator.thread': (input) => orchestratorMockThread(events, input),
     // Settings › Orchestrator: on/off and the cloud voice keys (only whether one is stored, never the key).
-    'orchestrator.start': () => ({ ...orchestratorMockStatus(orchestratorState ?? 'idle'), realtimeKeys: { ...realtimeKeys } }),
+    'orchestrator.start': () => ({ ...orchestratorMockStatus(orchestratorState && orchestratorState !== 'error' ? orchestratorState : 'idle'), realtimeKeys: { ...realtimeKeys } }),
     'orchestrator.stop': () => ({ ...orchestratorMockStatus(null), realtimeKeys: { ...realtimeKeys } }),
     'orchestrator.setRealtimeKey': ({ provider, key }) => {
       realtimeKeys[provider] = key !== null;

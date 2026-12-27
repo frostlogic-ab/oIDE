@@ -405,6 +405,95 @@ describe('OrchestratorService with fake-claude (ADR 0059)', { timeout: 20_000 },
   });
 });
 
+describe('OrchestratorService: why it stopped, and starting it again', { timeout: 30_000 }, () => {
+  it('a plan limit is told apart from an error, with its reset time, and goes on only when the person starts it again', async () => {
+    const h = await harness();
+    const before = Date.now();
+    await h.svc.send('[fake-scenario:rate-limit] Open the board.', 'text');
+    const id = h.orchestrators()[0]!.id;
+    await h.statusOf(id, 'rate-limited');
+    const s = h.svc.status();
+    expect(s).toMatchObject({ state: 'error', stopKind: 'plan-limit' });
+    expect(s.limitResetAt).toBeGreaterThan(before);
+    expect(s.limitResetAt).toBe(h.sup.get(id)!.rateLimitResetAt);
+    // oIDE never retries it: not by itself, and not when oIDE starts it (at boot).
+    const sent = h.userTexts(id).length;
+    await h.svc.start();
+    await new Promise((r) => setTimeout(r, 100));
+    expect(h.userTexts(id)).toHaveLength(sent);
+    expect(h.svc.status().stopKind).toBe('plan-limit');
+
+    await h.svc.start({ byPerson: true });
+    const idle = await h.idle();
+    expect(h.userTexts(id)).toHaveLength(sent + 1);
+    expect(idle).not.toHaveProperty('error');
+    expect(idle).not.toHaveProperty('stopKind');
+    expect(idle).not.toHaveProperty('limitResetAt');
+  });
+
+  it('signed out: the CLI stays up, and Start again starts a new process on the same session', async () => {
+    const h = await harness();
+    await h.svc.send('[fake-scenario:auth] Open the board.', 'text');
+    const id = h.orchestrators()[0]!.id;
+    await h.statusOf(id, 'error');
+    expect(h.svc.status()).toMatchObject({ state: 'error', stopKind: 'signed-out', error: 'Not logged in · Please run /login' });
+    const launches = h.launches.length;
+    const from = h.pushed.length;
+    await h.svc.start({ byPerson: true });
+    expect(await h.idle()).not.toHaveProperty('stopKind');
+    expect(h.launches).toHaveLength(launches + 1);
+    expect(h.orchestrators()).toHaveLength(1);
+    // On the way it is starting, never off.
+    expect(h.pushed.slice(from).flatMap((e) => (e.kind === 'status' ? [e.status.state] : []))).not.toContain('off');
+  });
+
+  it('signed out: a typed message starts it again too, and reaches it', async () => {
+    const h = await harness();
+    await h.svc.send('[fake-scenario:auth] Open the board.', 'text');
+    const id = h.orchestrators()[0]!.id;
+    await h.statusOf(id, 'error');
+    await h.svc.send('And the Wall.', 'text');
+    await waitFor(() => h.pushed.some((e) => e.kind === 'reply' && e.text.startsWith('Resumed session')), 'the reply');
+    expect(h.userTexts(id)).toEqual(['[fake-scenario:auth] Open the board.', 'And the Wall.']);
+    await h.idle();
+  });
+
+  it('a CLI that keeps crashing is an error with its reason, and Start again starts it', async () => {
+    const h = await harness();
+    await h.svc.start();
+    const { id } = h.orchestrators()[0]!;
+    await h.idle();
+    for (let i = 0; i < 4 && h.svc.status().state !== 'error'; i++) {
+      const exits = h.events.filter((e) => e.type === 'exit').length;
+      await h.svc.send('[fake-scenario:crash] Go.', 'text');
+      await waitFor(() => h.events.filter((e) => e.type === 'exit').length > exits, 'the crash');
+      await waitFor(() => ['idle', 'error'].includes(h.svc.status().state), 'back up or given up');
+    }
+    const s = h.svc.status();
+    expect(s).toMatchObject({ state: 'error', stopKind: 'error' });
+    expect(s.error).toContain('simulated crash in fake-claude');
+    await h.svc.start({ byPerson: true });
+    expect(await h.idle()).not.toHaveProperty('error');
+    expect(h.sup.get(id)!.status).not.toBe('error');
+  });
+
+  it.each([
+    [false, 'cli-missing'],
+    [true, 'error'],
+  ] as const)('a launch that failed with the CLI found = %s is %s', async (found, stopKind) => {
+    const asked: string[] = [];
+    const h = await harness({ deps: { cliFound: (p) => (asked.push(p), found) } });
+    await h.svc.start();
+    const { id } = await h.idle().then(() => h.orchestrators()[0]!);
+    const a = h.sup.get(id)!;
+    h.svc.onEvent({ type: 'error', agentId: id, seq: 1, ts: 1, message: 'Could not start the Claude Code CLI', code: 'spawn' });
+    a.status = 'error';
+    a.error = 'Could not start the Claude Code CLI';
+    expect(h.svc.status()).toMatchObject({ state: 'error', stopKind, error: 'Could not start the Claude Code CLI' });
+    expect(asked).toContain('claude');
+  });
+});
+
 describe('OrchestratorService: Bypass all permissions', { timeout: 30_000 }, () => {
   type Harness = Awaited<ReturnType<typeof harness>>;
   const launchesOf = (h: Harness, id: string) => h.launches.filter((l) => l.agentId === id).map((l) => l.args);
