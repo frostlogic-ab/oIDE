@@ -53,6 +53,50 @@ export function checksMissingLabel(missing: AgentVerification['missing']): strin
   return `Checks did not run: ${missing === 'off' ? 'turned off' : 'merge main'}`;
 }
 
+/** Whether the project declares checks oIDE can run: `untrusted` projects never run any, so theirs are not read. */
+export type DeclaredChecks = 'declared' | 'none' | 'untrusted';
+
+/** What `mergeGate` reads. */
+export interface MergeGateFacts {
+  verification?: AgentVerification;
+  /** The last run of the project's checks on this work: all there is to go by before the gate ran. */
+  checksRun?: Pick<ChecksRun, 'state' | 'checks'>;
+  /** Undefined while not known. */
+  projectChecks?: DeclaredChecks;
+  /** The work changed after it was Verified, so it no longer is. */
+  changedSinceVerified?: boolean;
+}
+
+/**
+ * What "Merge into main?" says about the checks: a warning (`warn`) while the project has checks and the work is not
+ * Verified, a plain note when there are none to run, nothing for Verified work or while neither is known.
+ */
+export function mergeGate({ verification: v, checksRun: run, projectChecks, changedSinceVerified }: MergeGateFacts): { warn: boolean; text: string } | undefined {
+  if (projectChecks === 'none') return { warn: false, text: 'This project has no checks' };
+  if (v?.state === 'verified') return changedSinceVerified ? { warn: true, text: 'It changed after it was verified' } : undefined;
+  if (projectChecks === 'untrusted') return { warn: false, text: 'oIDE runs no checks here: this project is not trusted' };
+  if (v) return { warn: true, text: notVerifiedText(v) };
+  if (run) return { warn: true, text: runText(run) };
+  return projectChecks ? { warn: true, text: 'Its checks did not run' } : undefined;
+}
+
+/** Why work the gate looked at is not Verified, in words; the Wall badge's label where it has no sentence of its own. */
+function notVerifiedText(v: AgentVerification): string {
+  if (v.state === 'checking' && !v.retry) return 'Its checks are still running';
+  // Gate failed also covers the reviewer: only failed checks are called that.
+  if (v.state === 'failed' && v.checks === 'failed') return 'Its checks failed';
+  if (v.state === 'checks-missing') return 'Its checks did not run';
+  return verificationBadge(v).label;
+}
+
+/** The same from a run alone (Run checks in Review, with the gate off or before the first submit). */
+function runText(run: Pick<ChecksRun, 'state' | 'checks'>): string {
+  if (run.state === 'queued' || run.state === 'running') return 'Its checks are still running';
+  if (run.checks.some((c) => c.status === 'failed' || c.status === 'timed-out')) return 'Its checks failed';
+  const passed = run.state === 'done' && run.checks.length > 0 && run.checks.every((c) => c.status === 'passed' || c.status === 'flaky');
+  return passed ? 'Its checks passed, but it is not Verified' : 'Its checks did not run';
+}
+
 /** The gate is still at work (checking, reviewing, or waiting on the agent's fix): a user message stops it. */
 export function isGateRunning(v: Pick<AgentVerification, 'state'> | undefined): boolean {
   return v?.state === 'checking' || v?.state === 'reviewing' || v?.state === 'fixing';

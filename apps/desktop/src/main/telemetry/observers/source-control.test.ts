@@ -42,6 +42,20 @@ describe('source control', () => {
     ]);
   });
 
+  it('agent_merged says what the gate last said about the work, once main reported the agent', () => {
+    const { o, events } = make();
+    const merge = () => o.command('git.mergeLocal', { agentId: 'a1' }, { ok: true, conflicts: [] });
+    const v = { round: 0, maxRounds: 3, checks: 'failed' as const, reviewer: 'off' as const, startedAt: 1 };
+    merge();
+    o.emitted('agents.summary', summary({ id: 'a1' }));
+    merge();
+    o.emitted('agents.summary', summary({ id: 'a1', verification: { ...v, state: 'failed' } }));
+    merge();
+    o.emitted('agents.summary', summary({ id: 'a1', verification: { ...v, state: 'verified', checks: 'passed' } }));
+    merge();
+    expect(events.filter((e) => e.name === 'agent_merged').map((e) => (e.props as { gate?: string }).gate)).toEqual([undefined, 'none', 'not_verified', 'verified']);
+  });
+
   it('pr_opened says whether the PR already existed; View PR is counted without its URL', () => {
     const { o, events } = make();
     o.command(
