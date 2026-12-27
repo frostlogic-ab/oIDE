@@ -325,7 +325,13 @@ last whatever their size: their card clears nothing, so it never takes the place
 - **Deny** (`denyAll`) is the same with a refusal: the same checks, one answer per agent on the card with its own request id, the same
   toast ("pnpm install denied for 3 agents"). The agents carry on without it. Only permission cards have it: a plan, a
   question or a request to start an agent is refused where it can be read, in Focus. While either answer is under way both buttons do nothing.
-- **Names**: the accessible names of both say what they answer ("Deny for both: pnpm install", with the project when two cards ask the
+- **Who it is about**: the cards with Allow or Resume, and the one that waits for a plan limit, name their agents ("Coupon field, Keys and 2 more
+  carry on.": up to three titles, of more agents the first two). Each title shown is a button that opens that agent in Focus and answers
+  nothing; it is one line, cut with an ellipsis, with the whole title in its tooltip. The question and review cards name theirs as text.
+- **What went wrong** (`sharedError` in `asks.ts`): the card of agents that stopped with an error shows the first line of `summary.error` that is not
+  empty; with several agents only when that line is the same for all. The text comes from a CLI or a tool, so it is untrusted: shown as text,
+  without terminal colours, control, bidi or zero-width characters (`plainText` in `@oide/protocol`), at most 200 characters and two lines. Focus shows all of it.
+- **Names of the buttons**: the accessible names of Allow and Deny say what they answer ("Deny for both: pnpm install", with the project when two cards ask the
   same), cut when it is long; the card's title, with all of it, is their description.
 - **What is allowed is there in full**: a long command wraps, gets a wider card, and has "Show all" beside Deny while part of it is out of
   view. A tool without words of its own (an MCP tool) shows its whole input, not the summary.
@@ -345,7 +351,7 @@ last whatever their size: their card clears nothing, so it never takes the place
 - **Nothing to answer**: "Nothing waits for you. The line runs on its own." Only when that is so: with a failed gate
   or an error that cannot be resumed it says how many agents wait in another way, and with a search that none of those found waits.
 - A new request or question also shows its toast on the Line (`promptOnScreen` in `stores/ui.ts`): a row has only a mark, and a
-  card says how many ask, not who. On Tiles there is none, since the tile shows the request.
+  card names at most three of those who ask. On Tiles there is none, since the tile shows the request.
 - Toasts sit above the strip while it is at the bottom (`--toast-lift`, read by `components/frame/Toasts.tsx`).
 - A card that is partly out of view scrolls into view when the keyboard reaches it, never on a click.
 - A click sends `wall_line_answered` ([telemetry](telemetry.md#workspace-eventsworkspacets)); each answer is a `permission_answered` as well.
@@ -501,8 +507,8 @@ Enter / Esc; the tile's right-click menu (status-dependent items, Stop, Archive 
 right-click menu (Open and Stop subagent while it runs, no Stop once it is done, `agents.stopSubagent` with the agent and subagent ids,
 Copy name, never the tile's menu as well); artifact agents get no tile, count nowhere and are skipped by J / K / N, while a worktree agent an
 artifact agent started stays). `screens/Wall/line/LineView.test.tsx` covers the Line view: a change to one of 60 agents renders its row only, columns, counts, search, scope, the Projects sidebar (adding and selecting a project, clicking an agent), rows,
-tooltip, menu, keys, the dialog Y opens for a cut-off request, notices, empty states, landed rows, usual times and the bar's sentence. `River.test.tsx` covers the picture's name, the chips, light, pin and Esc; `riverPath.test.ts` the shapes. `asks.test.ts` covers which requests are the same, the order and the limit of the cards;
-`AnswerStrip.test.tsx` each kind of card, the confirm before a merge, projects that land another way (`lib/mergeAgent.test.ts`: each reason not to merge, the order, skipped branches and the toast), `allowAll` and `denyAll` (skipped, late and failing agents), the names of Allow and Deny, no Deny on plans and questions, the double click, the light and the empty texts. `screens/Wall/line/useLineHistory.test.ts`
+tooltip, menu, keys, the dialog Y opens for a cut-off request, notices, empty states, landed rows, usual times and the bar's sentence. `River.test.tsx` covers the picture's name, the chips, light, pin and Esc; `riverPath.test.ts` the shapes. `asks.test.ts` covers which requests are the same, the order and the limit of the cards, who they name and the error's first line;
+`AnswerStrip.test.tsx` each kind of card, the confirm before a merge, projects that land another way (`lib/mergeAgent.test.ts`: each reason not to merge, the order, skipped branches and the toast), `allowAll` and `denyAll` (skipped, late and failing agents), the names of Allow and Deny, the agents' names and the error, no Deny on plans and questions, the double click, the light and the empty texts. `screens/Wall/line/useLineHistory.test.ts`
 covers what is read and when (today's merges, pages, scope, live archive, midnight, no repeated read) and the numbers.
 
 ## Archived agents

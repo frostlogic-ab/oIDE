@@ -124,7 +124,9 @@ const BUTTON: Record<AskGroup['kind'], ButtonVariant> = { permission: 'warn', qu
 
 /** One answer. Hovering or focusing the card lights up its agents. */
 function Card({ group, project, settled, onMerge }: CardProps) {
-  const { title, target, next, button, deny, about } = askText(group);
+  const { title, target, error, next, button, deny, about } = askText(group);
+  const last = next.at(-1) as string;
+  const nextParts = project ? [...next.slice(0, -1), `${last.replace(/\.$/, '')} ${group.kind === 'merge' ? 'of' : 'in'} ${project}.`] : next;
   const titleId = useId();
   const [answering, setBusy] = useState(false);
   const merging = useLineMerges((s) => group.kind === 'merge' && !!s.running[group.projectId]);
@@ -205,7 +207,32 @@ function Card({ group, project, settled, onMerge }: CardProps) {
           </>
         )}
       </h3>
-      <p className="m-0 min-h-8 text-[12px] leading-4 text-ink-3 break-words">{project ? `${next.replace(/\.$/, '')} ${group.kind === 'merge' ? 'of' : 'in'} ${project}.` : next}</p>
+      {/* From a CLI or a tool: only ever text, and two lines of it. Focus has the rest. */}
+      {error && (
+        <p title={error} className="m-0 shrink-0 line-clamp-2 [overflow-wrap:anywhere] font-mono text-[11.5px] leading-4 text-bad">
+          {error}
+        </p>
+      )}
+      <p className="m-0 min-h-8 text-[12px] leading-4 text-ink-3 [overflow-wrap:anywhere]">
+        {nextParts.map((part) =>
+          typeof part === 'string' ? (
+            part
+          ) : (
+            // One line each, so long titles take no room from the buttons. A click meant for a card that has moved opens nothing.
+            <button
+              key={part.id}
+              type="button"
+              title={`Open ${part.title} in Focus`}
+              className="inline-block max-w-full truncate align-bottom p-0 border-0 bg-transparent text-link cursor-pointer hover:text-link-hover hover:underline"
+              onClick={(e) => {
+                if (e.detail === 0 || settled()) navigate('focus', { agentId: part.id });
+              }}
+            >
+              {part.title}
+            </button>
+          ),
+        )}
+      </p>
       <div className="mt-auto flex flex-wrap gap-1.5">
         <Button variant={BUTTON[group.kind]} aria-label={nameOf(button)} aria-describedby={titleId} aria-disabled={busy || undefined} className={cn(busy && 'opacity-50')} onClick={(e) => void onClick(e)}>
           {merging ? 'Merging…' : button}
