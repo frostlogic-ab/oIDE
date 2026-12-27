@@ -422,7 +422,7 @@ type ChangesSince = keyof typeof CHANGES_COPY;
  * its history) against now. `hash`: the card in that version must still hash to it, as a pull can replace a repo
  * board's snapshots. Says so when the approved text cannot be read.
  */
-function ChangesSection({ since, boardId, version, hash, board, card }: { since: ChangesSince; boardId: string; version: number | undefined; hash?: string | undefined; board: KanbanBoard; card: BoardCard }) {
+export function ChangesSection({ since, boardId, version, hash, board, card }: { since: ChangesSince; boardId: string; version: number | undefined; hash?: string | undefined; board: KanbanBoard; card: BoardCard }) {
   const [then, setThen] = useState<{ board: KanbanBoard; card: BoardCard } | null | 'gone'>(null);
   useEffect(() => {
     if (version === undefined) return setThen('gone');
