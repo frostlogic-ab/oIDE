@@ -209,7 +209,8 @@ scrolling. The page never scrolls; each column scrolls inside itself.
   need more than half the height they scroll in their own box. "No agents yet" and "Start a project" replace the columns.
 - **Columns** (`LineColumn.tsx`): Queued, Working, Checking, Ready to merge, Landed today, as wide as 1, 3, 1, 1, 1. Each
   has its heading, how many agents it shows (after scope and search), a line of help and its rows. Working flows in three
-  text columns. Landed today is only its heading until its own card fills it.
+  text columns. Landed today (`LandedColumn.tsx`) has grey rows, newest first, that open the archived session in Focus;
+  it is only its heading until that is read. When everything has landed the columns stay, instead of "No agents yet".
 - **Rows** (`LineRow.tsx`): a 26px `<button>` with the 16px `StatusMark` and the title, named "*title*: *status*". Click
   or Enter opens Focus. A right-click, the Menu key or Shift+F10 opens the tile's menu (surface `wall_line`). A row keeps
   the focus when its agent moves to another column.
@@ -222,7 +223,29 @@ scrolling. The page never scrolls; each column scrolls inside itself.
 - **Keys**: the ones in the table above. J and K walk `lineOrder`; N takes the next agent that needs you in that order.
   Y and D answer only the focused row's own request, follow `allowedFromTile`, and do nothing while a search or the scope
   hides that row. New agents light up and take the focus, as on tiles.
-- Rows carry the tile's DOM id (`tileDomId`), so N and the banners' agent buttons work in both views.
+- Rows carry the tile's DOM id (`tileDomId`), so N and the banners' agent buttons work in both views. Landed rows do not:
+  J, K and N pass them by, and one that takes the focus clears the selection, so Y and D answer nothing there.
+
+### What landed and how long steps take
+
+`line/useLineHistory.ts` reads two things in the project scope, `line/lineTimes.ts` (pure) makes the numbers. What is not
+known is not shown: a read that fails takes only its own numbers away.
+
+| On screen | Where it comes from |
+|---|---|
+| Landed today | `agents.listArchived` (pages of 200) until a page passes local midnight, reason `merged` only |
+| "4 an hour" | Landings since the first one today, over the time since then. Needs three landings and an hour; the search does not change it |
+| "Usually 48m each" | `autopilot.runs` with `range: '7d'`, `startedBy: 'any'`: per run the time in the column's stages (`steps[].ms`, all visits added up), then the median. At most the newest 200 runs. A run still in the column does not count for it. Without runs the step's own help line stays |
+| "Usually 6m, now 19m" | The same, and the oldest wait when it is longer |
+| How long finished work waits | `steps[].at` of the last step of the agent's open run, for agents in Ready to merge. No run, or one read before the agent finished: no time |
+| The sentence in the bar | `lineSentence`: "Slowest step: merging. Finished work has waited up to 19m for you." The first part only when that is longer than usual. "Nothing finished is waiting for you." with none in Ready to merge. No sentence when work waits but no run says since when. Scope only, never the search |
+
+- Stages per column: Working is `setup` and `build`; Checking `checks` and `review`; Ready to merge `landing` and
+  `needs_you`. `needs_you` counts as Working in a run whose last gate failed, and `checks` as Ready to merge in a run that
+  never had a gate: nothing checked it, it waited for the person.
+- Read when the Line opens; then, 500 ms after the last of them, when the scope changes, an agent is archived, or one
+  reaches Ready to merge (its wait begins, which only the runs know); and at local midnight, by `useNow`. Never on a timer.
+  Leaving the Line drops the numbers.
 
 ## Data and performance
 
@@ -275,7 +298,7 @@ this filter" + Show all.
 
 `pnpm --filter @oide/desktop dev:web` shows the six canvas agents. Add `?wall=states` for queued,
 rate-limited, error, paused, waiting-on-a-job and Bypass tiles; `?wall=line` for the Line view with about 30 agents in
-every state, `?wall=line-held` for it with both banners (`&view=line` opens the Line with any other mock); `?wall=empty` and `?wall=no-projects` for the empty
+every state, what landed today and the runs behind the usual times, `?wall=line-held` for it with both banners (`&view=line` opens the Line with any other mock); `?wall=empty` and `?wall=no-projects` for the empty
 states (`lib/mock/wall.ts`). `agents.spawn` in the mock creates queued agents that start under
 Max running and stream activity.
 
@@ -288,7 +311,8 @@ Enter / Esc; the tile's right-click menu (status-dependent items, Stop, Archive 
 right-click menu (Open and Stop subagent while it runs, no Stop once it is done, `agents.stopSubagent` with the agent and subagent ids,
 Copy name, never the tile's menu as well); artifact agents get no tile, count nowhere and are skipped by J / K / N, while a worktree agent an
 artifact agent started stays). `screens/Wall/line/LineView.test.tsx` covers the Line view: columns, counts, search, scope, rows,
-tooltip, menu, keys, notices and empty states.
+tooltip, menu, keys, notices, empty states, landed rows, usual times and the bar's sentence. `screens/Wall/line/useLineHistory.test.ts`
+covers what is read and when (today's merges, pages, scope, live archive, midnight, no repeated read) and the numbers.
 
 ## Archived agents
 

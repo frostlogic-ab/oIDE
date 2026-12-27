@@ -36,7 +36,9 @@ import { ProjectSidebar, openProject } from './components/ProjectSidebar';
 import { openNewProject } from '../../stores/newProject';
 import { OnceTip } from '../../components/OnceTip';
 import { useShortcutLabel } from '../../lib/useKeymap';
+import { LineSentence } from './line/LineSentence';
 import { LineView } from './line/LineView';
+import { useLineHistory } from './line/useLineHistory';
 import { allowedFromTile, filterCounts, inWallView, matchesFilter, queryWords } from './logic';
 import { useWall, type WallFilter, type WallView } from './wallState';
 
@@ -105,6 +107,10 @@ export default function WallScreen() {
   const line = view === 'line';
   const archived = view === 'archived';
   const ids = useAgents(useShallow((s) => shownAgents(s, { line, filter, scope, words, projects }).map((a) => a.id)));
+  // Landed work is archived, so `ids` never has it; the Line shows it all the same.
+  const landed = useLineHistory(useShallow((s) => (line ? (s.landed ?? []) : [])));
+  const hasLanded = landed.some((a) => scope === 'all' || a.projectId === scope);
+  const landedShown = landed.some((a) => inWallView(a, { scope, words, projects }));
   const searchRef = useRef<HTMLInputElement>(null);
   const filterRef = useRef<HTMLDivElement>(null);
   const viewRef = useRef<HTMLDivElement>(null);
@@ -177,7 +183,7 @@ export default function WallScreen() {
   const noProjects = projectsLoaded && projects.length === 0;
 
   // Search box: "/" and the "Search agents" command focus it; Esc clears the text and leaves it.
-  const searchShown = !noProjects && !archived && counts.all > 0;
+  const searchShown = !noProjects && !archived && (counts.all > 0 || hasLanded);
   const searchPending = useWall((s) => s.searchFocusPending);
   const agentsLoaded = useAgents((s) => s.loaded);
   useEffect(() => {
@@ -263,13 +269,14 @@ export default function WallScreen() {
       <main className={cn('flex-1 min-w-[360px] flex flex-col box-border', line ? 'overflow-hidden' : 'overflow-y-auto gap-3.5 px-5 py-[18px]')} aria-label="Agents">
         {/* One row while it fits: the title and the search box give way first, then the search and Spawn go to a second row. */}
         <div className={cn('flex flex-wrap items-center min-w-0 min-h-8 shrink-0', line ? 'gap-3 px-5 py-3' : 'gap-2')}>
-          <h1 className="m-0 min-w-0 basis-0 grow max-w-max truncate text-[18px] font-semibold tracking-[-0.01em]">{title}</h1>
+          <h1 className={cn('m-0 text-[18px] font-semibold tracking-[-0.01em]', line ? 'shrink-0' : 'min-w-0 basis-0 grow max-w-max truncate')}>{title}</h1>
           {!noProjects && (
             <div ref={viewRef} className="shrink-0 flex">
               <SegmentedControl label="Show agents" options={viewOptions} value={view} onChange={pickView} size={26} className="shrink-0" />
             </div>
           )}
           {line && !noProjects && <ProjectPicker />}
+          {line && !noProjects && <LineSentence scope={scope} />}
           {archived && (
             <TextField
               ref={archiveSearchRef}
@@ -339,7 +346,7 @@ export default function WallScreen() {
           // The line's page never scrolls: many notices scroll in their own box, so the columns keep their room.
           <div className="shrink-0 max-h-1/2 overflow-y-auto flex flex-col gap-2.5 px-5 pb-3 empty:hidden">
             {notices}
-            {counts.all > 0 && ids.length === 0 && words.length > 0 && noMatch}
+            {(counts.all > 0 || hasLanded) && ids.length === 0 && !landedShown && words.length > 0 && noMatch}
           </div>
         ) : (
           notices
@@ -367,7 +374,7 @@ export default function WallScreen() {
               </div>
             }
           />
-        ) : counts.all === 0 && loadError ? null : counts.all === 0 ? (
+        ) : counts.all === 0 && loadError ? null : counts.all === 0 && !hasLanded ? (
           <EmptyState
             icon="agents"
             title="No agents yet"
