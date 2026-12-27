@@ -1,18 +1,25 @@
 import { useEffect, useId, useState } from 'react';
 import { LOCAL_LANDING_BATCH_MAX, landingBatchOf, landingModeOf, localLandingHoldDetailText, type LandingMode, type Project, type Settings } from '@oide/protocol';
 import { Button, Toggle, cn } from '@oide/ui';
-import { invokeOr } from '../../lib/bridge';
 import { useLanding } from '../../stores/landing';
+import { usePrUnavailable } from '../../stores/prAvailability';
+import { copyText } from '../Focus/actions';
 import { useAcceptChecks, useProjectChecks } from '../Review/ProjectChecks';
 import { ProjectAutoMerge } from './ProjectAutoMerge';
 import type { ProjectChecksState } from './ProjectChecksEditor';
-import { Rd, Row, inp, savePatch } from './ui';
+import { Rd, Row, inp, outlineBtn, savePatch } from './ui';
 
 /** Why "Merge into main" cannot be chosen for a project without declared checks (main refuses it too). */
 export const NO_CHECKS_FOR_MERGE_MAIN = 'Declare checks first: oIDE merges only after they pass.';
 
 /** "Merge into main" is on, but the declared checks are not accepted on this computer: the queue holds all of it. */
 export const CHECKS_NOT_ACCEPTED_FOR_MERGE_MAIN = "Nothing lands yet: accept this project's checks";
+
+/** Why "Pull request" cannot work without a git remote. Main's own reason also names the command, which `NoRemoteHelp` shows with Copy. */
+export const NO_REMOTE_FOR_PULL_REQUEST = 'This project has no git remote to open a pull request against.';
+
+/** What to run in the project folder when the project has no git remote. */
+export const ADD_REMOTE_COMMAND = 'git remote add origin <url>';
 
 /** One line under each option: exactly what oIDE will do. */
 export const LANDING_OPTIONS: ReadonlyArray<{ value: LandingMode; label: string; desc: string }> = [
@@ -75,7 +82,10 @@ export function ProjectLanding({
   const notAccepted = checks !== null && !noChecks && !checks.accepted;
   // Once the checks are accepted, a "no accepted checks" hold is only the queue's last look: it looks again at once.
   const hold = held?.holding === 'no_checks' && checks !== null ? undefined : held?.holding;
-  const idle = usePullRequestIdle(mode === 'pull_request', settings);
+  const gateOff = !settings.agents.verification.checks && !settings.agents.verification.reviewer;
+  // Said under Pull request before it is chosen too: without a remote or gh, it can only fail once work is finished.
+  const noPr = usePrUnavailable(project.trusted ? project.id : undefined);
+  const noPrReason = noPr && `${mode === 'pull_request' ? 'Idle: ' : ''}${noPr.missing === 'remote' ? NO_REMOTE_FOR_PULL_REQUEST : (noPr.reason ?? 'oIDE cannot open pull requests for this project.')}`;
 
   const choose = async (next: LandingMode) => {
     setBusy(true);
@@ -113,8 +123,8 @@ export function ProjectLanding({
         <fieldset className="flex flex-col gap-2 m-0 p-0 border-0" aria-labelledby={`${groupId}-t`} aria-describedby={`${groupId}-d`}>
           {LANDING_OPTIONS.map((o) => {
             const disabled = busy || (o.value === 'merge_main' && mode !== 'merge_main' && noChecks);
-            const why = o.value === 'merge_main' && noChecks ? NO_CHECKS_FOR_MERGE_MAIN : undefined;
-            return (
+            const why = o.value === 'merge_main' && noChecks ? NO_CHECKS_FOR_MERGE_MAIN : o.value === 'pull_request' ? noPrReason : undefined;
+            const option = (
               <label key={o.value} className={cn('flex gap-2 items-start', disabled && !busy ? 'cursor-not-allowed opacity-60' : 'cursor-pointer')}>
                 <input
                   type="radio"
@@ -135,13 +145,16 @@ export function ProjectLanding({
                 </span>
               </label>
             );
+            if (o.value !== 'pull_request' || noPr?.missing !== 'remote') return option;
+            return (
+              <div key={o.value} className="flex flex-col gap-1.5">
+                {option}
+                <NoRemoteHelp />
+              </div>
+            );
           })}
         </fieldset>
-        {idle && (
-          <Rd className="text-warn" id={`${groupId}-idle`}>
-            {idle}
-          </Rd>
-        )}
+        {mode === 'pull_request' && gateOff && <Rd className="text-warn">Idle: the verification gate is off (Settings › Agents), so no work reaches Verified.</Rd>}
       </div>
       {showForge && (
         <div className="pl-6">
@@ -199,22 +212,18 @@ export function ProjectLanding({
   );
 }
 
-/** "Pull request" chosen but unable to act: the gate is off, or `gh` / a remote is missing. */
-function usePullRequestIdle(on: boolean, settings: Settings): string | undefined {
-  const gateOff = !settings.agents.verification.checks && !settings.agents.verification.reviewer;
-  const [gh, setGh] = useState<{ available: boolean; reason?: string }>();
-  useEffect(() => {
-    if (!on) return;
-    let live = true;
-    invokeOr('git.prAvailable', {}, { available: true })
-      .then((r) => live && setGh(r))
-      .catch(() => undefined);
-    return () => {
-      live = false;
-    };
-  }, [on]);
-  if (!on) return undefined;
-  if (gateOff) return 'Idle: the verification gate is off (Settings › Agents), so no work reaches Verified.';
-  if (gh && !gh.available) return `Idle: ${gh.reason ?? 'the GitHub CLI (gh) is not available.'}`;
-  return undefined;
+/** The two ways forward without a git remote. Beside the option's label, not in it: a click on Copy must not choose the option. */
+function NoRemoteHelp() {
+  return (
+    <div role="group" aria-label="Without a git remote" className="pl-[21px] flex flex-col gap-1.5 text-[12px] text-ink-2 leading-[1.45]">
+      <span>To use pull requests, add a remote: run this in the project folder, with your repository's URL.</span>
+      <div className="flex items-center gap-2 flex-wrap">
+        <code className="px-2.5 py-1.5 rounded-md border border-line-2 bg-chrome font-mono text-[12px] text-ink select-text [overflow-wrap:anywhere]">{ADD_REMOTE_COMMAND}</code>
+        <button type="button" aria-label="Copy the command that adds a remote" className={outlineBtn} onClick={() => void copyText(ADD_REMOTE_COMMAND, 'Command copied')}>
+          Copy
+        </button>
+      </div>
+      <span>Or work without one: choose Merge into main, then turn off "And push main" under it. Choosing Merge into main turns that on, and with it on nothing lands without a remote.</span>
+    </div>
+  );
 }

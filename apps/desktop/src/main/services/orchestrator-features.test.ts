@@ -1,11 +1,13 @@
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { OideMcpServer, type AgentsBackend, type AgentToolHandlers, type ArtifactsBackend } from '@oide/mcp-server';
-import { Commands, featureMapProblems, parseFeatureFile, READINESS_STATION_IDS, TELEMETRY_SCREENS, type FeatureMapRegistry } from '@oide/protocol';
+import { Commands, featureMapProblems, LANDING_MODES, landingModeOf, ORCHESTRATOR_LEFT_OUT, ORCHESTRATOR_LEFT_OUT_WHEN, parseFeatureFile, READINESS_STATION_IDS, Settings, TELEMETRY_SCREENS, type FeatureMapRegistry } from '@oide/protocol';
+import { defaultSettings } from '@oide/store';
 import { bundledGuideSources } from './orchestrator-guide.js';
 
 /**
@@ -89,6 +91,35 @@ describe('the feature map is current', () => {
     }
     expect(sources.examples).toContain('`cards_approve`');
     for (const [name, text] of [...Object.entries(sources.features), ['examples.md', sources.examples] as const]) expect(text, name).not.toContain('artifacts.boardApprove');
+  });
+
+  it('says how to change how work lands: the key and every value as the settings schema has them', () => {
+    const { meta, body } = parseFeatureFile(sources.features['landing-and-merge.md']!);
+    expect(meta.commands).toContain('settings.update');
+    const key = /The key is `([\w.]+)\.<projectId>`/.exec(body)?.[1];
+    expect(key).toBe('agents.landing.mode');
+    // The values listed under it, in the schema's own order: a new or renamed LandingMode fails here.
+    expect([...body.matchAll(/^ {2}- `(\w+)`: /gm)].map((m) => m[1])).toEqual([...LANDING_MODES]);
+    // The schema drops an unknown key, so a renamed one would read back as Manual.
+    for (const mode of LANDING_MODES) {
+      const settings = defaultSettings() as unknown as Record<string, unknown>;
+      const path = key!.split('.');
+      const parent = path.slice(0, -1).reduce((at, k) => at[k] as Record<string, unknown>, settings);
+      parent[path.at(-1)!] = { p1: mode };
+      expect(landingModeOf(Settings.parse(settings), 'p1'), mode).toBe(mode);
+    }
+    expect(body).toMatch(/`pull_request`: needs a trusted project/);
+    expect(body).toMatch(/`merge_main`: needs a trusted project with declared checks.*accepted those checks/);
+  });
+
+  it('every Settings section a refused command names is one the Settings screen has', () => {
+    const screen = readFileSync(fileURLToPath(new URL('../../renderer/src/screens/Settings/index.tsx', import.meta.url)), 'utf8');
+    const labels = [...screen.matchAll(/^ {2}\{ id: '\w+', label: '([^']+)', group: /gm)].map((m) => m[1]!);
+    expect(labels).toEqual(expect.arrayContaining(['Claude Code', 'Antigravity', 'Codex', 'Projects']));
+    const reasons = [...Object.values(ORCHESTRATOR_LEFT_OUT), ...Object.values(ORCHESTRATOR_LEFT_OUT_WHEN).map((r) => r.reason)];
+    const named = reasons.flatMap((r) => r.split('Settings › ').slice(1));
+    expect(named.length).toBeGreaterThan(5);
+    for (const text of named) expect(labels.some((l) => text.startsWith(l)), `Settings › ${text}`).toBe(true);
   });
 
   it('names only commands, tools, stations, screens and guide pages that exist, and covers every Commands area', () => {

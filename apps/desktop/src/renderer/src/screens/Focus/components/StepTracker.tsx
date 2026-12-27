@@ -8,7 +8,7 @@ const STEP_TITLE: Record<LineStep, string> = {
   queued: 'Queued',
   working: 'Working',
   checking: 'Checking',
-  ready: 'Ready to merge',
+  ready: 'Finished',
   landed: 'Landed',
 };
 

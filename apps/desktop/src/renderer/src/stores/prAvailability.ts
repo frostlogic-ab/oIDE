@@ -1,5 +1,6 @@
 import { useEffect } from 'react';
 import { create } from 'zustand';
+import type { CommandOutput } from '@oide/protocol';
 import { invokeOr, oide } from '../lib/bridge';
 
 /**
@@ -8,10 +9,7 @@ import { invokeOr, oide } from '../lib/bridge';
  * view (`gh auth login` or `git remote add` in a terminal): when a button mounts, on `git.changed`, when the
  * window gets the focus back, and when the Clone tab found gh signed in.
  */
-interface PrAvailability {
-  available: boolean;
-  reason?: string;
-}
+type PrAvailability = CommandOutput<'git.prAvailable'>;
 
 export const usePrAvailabilityStore = create<{ byProject: Record<string, PrAvailability> }>()(() => ({ byProject: {} }));
 
@@ -40,11 +38,17 @@ export function recheckPrAvailability(): void {
 /** What main said for the project, once a tile asked (undefined until then): the agent menu hides Open pull request on false. */
 export const knownPrAvailable = (projectId: string): boolean | undefined => usePrAvailabilityStore.getState().byProject[projectId]?.available;
 
-/** True until main says no. */
-export function usePrAvailable(projectId: string): boolean {
-  useEffect(() => void askPrAvailable(projectId), [projectId]);
-  return usePrAvailabilityStore((s) => s.byProject[projectId]?.available ?? true);
+/** Main's no with its reason, asked on mount; undefined while a pull request can be opened, until main answers, and without a project. */
+export function usePrUnavailable(projectId: string | undefined): PrAvailability | undefined {
+  useEffect(() => {
+    if (projectId) void askPrAvailable(projectId);
+  }, [projectId]);
+  const known = usePrAvailabilityStore((s) => (projectId ? s.byProject[projectId] : undefined));
+  return known?.available === false ? known : undefined;
 }
+
+/** True until main says no. */
+export const usePrAvailable = (projectId: string): boolean => usePrUnavailable(projectId) === undefined;
 
 /** Session-long, so the agent menu is right on screens without a tile too. */
 export function connectPrAvailability(): () => void {

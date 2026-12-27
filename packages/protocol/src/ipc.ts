@@ -552,8 +552,8 @@ export const Commands = {
     }),
   ),
   /** Whether PRs can be opened for this project (gh installed and signed in). Source control hides PR state and Review disables Open pull request when false. */
-  /** Without `projectId`: only whether `gh` is installed and signed in (Settings › Agents › landing). */
-  'git.prAvailable': cmd(z.object({ projectId: Id.optional() }), z.object({ available: z.boolean(), reason: z.string().optional() })),
+  /** Without `projectId`: only whether `gh` is installed and signed in. `missing` says which of the two a no is about: the project's git remote, or `gh`. */
+  'git.prAvailable': cmd(z.object({ projectId: Id.optional() }), z.object({ available: z.boolean(), reason: z.string().optional(), missing: z.enum(['remote', 'gh']).optional() })),
   /**
    * Main stays green (autopilot.md): the project's main CI as oIDE's last look found it, or why it is not
    * watched (untrusted, offline, no gh, no remote). Read only: the watch runs after each background fetch.

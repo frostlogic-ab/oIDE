@@ -3,7 +3,7 @@
  * plan or question first, then an error, then finished work. Nothing while the agent works on its own.
  */
 import { useEffect, useId, useMemo, useState } from 'react';
-import { budgetHeld, needsPerson, type AgentSummary, type MergePrediction } from '@oide/protocol';
+import { budgetHeld, type AgentSummary, type MergePrediction } from '@oide/protocol';
 import { Button } from '@oide/ui';
 import { oide } from '../../../lib/bridge';
 import { placeOf } from '../../../lib/line';
@@ -116,13 +116,12 @@ function Ready({ agent, onAnswered }: Pick<AskCardProps, 'agent' | 'onAnswered'>
   const [confirm, setConfirm] = useState<MergeGroup | null>(null);
 
   const place = placeOf(agent);
-  const person = needsPerson(agent) || agent.verification?.state === 'needs-person';
-  const title = group ? 'Ready to merge' : place.mark !== 'ready' ? place.text : person ? 'Needs a person' : 'Ready for review';
+  const title = group ? 'Ready to merge' : place.mark === 'ready' ? 'Ready for review' : place.text;
   const conflicts = prediction?.status === 'conflicts';
   const facts = [gateFacts(agent), !conflicts && conflictFree(prediction), checking && 'Checking whether it can merge…'].filter(Boolean).join(' ');
 
   return (
-    <section aria-labelledby={titleId} className={place.mark === 'ready' ? ASK_FRAME.review : ASK_FRAME.plain}>
+    <section aria-labelledby={titleId} className={place.step === 'ready' ? ASK_FRAME.review : ASK_FRAME.plain}>
       <h2 id={titleId} className={ASK_TITLE}>
         {title}
       </h2>

@@ -185,6 +185,9 @@ describe('ORCHESTRATOR_LEFT_OUT', () => {
 
   it('leaves out every sign-in, and a picker call with no path while the same command with a path runs', () => {
     for (const n of ['cli.openSignIn', 'accounts.openSignIn', 'providers.openSignIn']) expect(orchestratorLeftOut(n), n).toMatch(/Sign-in is the person's own/);
+    // The section that has that sign-in; `providers.openSignIn` is for any CLI.
+    for (const n of ['cli.openSignIn', 'accounts.openSignIn']) expect(orchestratorLeftOut(n), n).toContain('Show them Settings › Claude Code with ui_open');
+    for (const section of ['Claude Code', 'Antigravity', 'Codex']) expect(orchestratorLeftOut('providers.openSignIn')).toContain(`Settings › ${section}`);
     expect(orchestratorLeftOut('projects.open', {})).toMatch(/folder picker/);
     expect(orchestratorLeftOut('projects.open', { path: '  ' })).toMatch(/folder picker/);
     expect(orchestratorLeftOut('projects.open', { path: 'C:/repo' })).toBeUndefined();
