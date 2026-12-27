@@ -45,7 +45,7 @@ async function openDialog(agentId: string, v: AgentVerification | undefined = ve
   const { invoke, real } = await setupMockApp({ screen: 'review', params: { agentId } });
   setVerification(agentId, v);
   render(<ReviewScreen />);
-  fireEvent.click(await screen.findByRole('button', { name: /Merge worktree into .* locally/ }));
+  fireEvent.click(await screen.findByRole('button', { name: /^Merge into / }));
   return { invoke, real, dialog: await screen.findByRole('dialog') };
 }
 
@@ -127,7 +127,7 @@ describe('merge dialog', () => {
         ? Promise.resolve(prediction({ status: 'unknown', reason: 'oIDE could not predict conflicts: unknown option (git 2.38 or newer is needed).', mainDirty: ['README.md'] }))
         : real(command as never, input as never)) as never);
     render(<ReviewScreen />);
-    fireEvent.click(await screen.findByRole('button', { name: /Merge worktree into .* locally/ }));
+    fireEvent.click(await screen.findByRole('button', { name: /^Merge into / }));
     const dialog = await screen.findByRole('dialog');
     await waitFor(() => expect(dialog.textContent).toMatch(/git 2\.38 or newer is needed/));
     expect(dialog.textContent).toMatch(/If it conflicts, the merge stops and main stays as it was/);
@@ -144,7 +144,7 @@ describe('merge dialog', () => {
         : real(command as never, input as never)) as never);
     render(<ReviewScreen />);
     expect(await screen.findByRole('status', { name: 'Merge status: Behind main by 3 commits, would conflict in 2 files' })).toBeTruthy();
-    fireEvent.click(await screen.findByRole('button', { name: /Merge worktree into .* locally/ }));
+    fireEvent.click(await screen.findByRole('button', { name: /^Merge into / }));
     const dialog = await screen.findByRole('dialog');
     await waitFor(() => expect(dialog.textContent).toContain(blocked));
     expect(within(dialog).queryByRole('button', { name: /to resolve/ })).toBeNull();
@@ -276,7 +276,7 @@ describe('merge confirmation: work that is not Verified', () => {
     }) as never);
     const open = async () => {
       render(<ReviewScreen />);
-      fireEvent.click(await screen.findByRole('button', { name: /Merge worktree into .* locally/ }));
+      fireEvent.click(await screen.findByRole('button', { name: /^Merge into / }));
       return screen.findByRole('dialog');
     };
     const changed = await open();

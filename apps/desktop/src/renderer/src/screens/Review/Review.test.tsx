@@ -491,7 +491,7 @@ describe('Review screen', () => {
     render(<ReviewScreen />);
     const archive = await screen.findByRole('button', { name: 'Archive session' });
     expect(screen.queryByRole('button', { name: /pull request/ })).toBeNull();
-    expect(screen.queryByRole('button', { name: /Merge worktree into/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: /^Merge into / })).toBeNull();
     expect(screen.getByText(/Nothing to push: this worktree has no changes or commits against main/)).toBeTruthy();
     fireEvent.click(archive);
     await waitFor(() => expect(invoke).toHaveBeenCalledWith('agents.archive', { agentId: 'a-webhook' }));
@@ -574,7 +574,24 @@ describe('Review screen', () => {
     render(<ReviewScreen />);
     expect(await screen.findByRole('heading', { name: '8 files changed' })).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Archive session' })).toBeNull();
-    expect(screen.getByRole('button', { name: /Merge worktree into .* locally/ })).toBeTruthy();
+    expect(screen.getByRole('button', { name: /^Merge into / })).toBeTruthy();
+  });
+
+  it('without the GitHub CLI, Merge into main works and the reason is with Open pull request', async () => {
+    const { invoke, real } = await setupMockApp({ screen: 'review', params: { agentId: 'a-webhook' } });
+    const reason = 'The GitHub CLI (gh) is not installed or not signed in. Install gh and run gh auth login in a terminal.';
+    invoke.mockImplementation((async (command: string, input: unknown) => (command === 'git.prAvailable' ? { available: false, reason } : real(command as never, input as never))) as never);
+    // An earlier test gave this agent a pull request.
+    const a = useAgents.getState().byId['a-webhook']!;
+    useAgents.getState().applySummary({ ...a, pr: undefined, updatedAt: a.updatedAt + 1 });
+    render(<ReviewScreen />);
+    expect(await screen.findByText(reason)).toBeTruthy();
+    expect((screen.getByRole('button', { name: 'Open pull request' }) as HTMLButtonElement).disabled).toBe(true);
+    const merge = screen.getByRole('button', { name: 'Merge into main' }) as HTMLButtonElement;
+    expect(merge.disabled).toBe(false);
+    expect(merge.classList.contains('bg-accent')).toBe(true);
+    fireEvent.click(merge);
+    expect(await screen.findByRole('dialog', { name: 'Merge into main?' })).toBeTruthy();
   });
 });
 
@@ -595,7 +612,7 @@ describe('Review of an agent that worked in the project folder', () => {
   it('offers Push for its commits instead of Merge into <sha> or Open pull request', async () => {
     const { invoke } = await inProjectFolder({ ahead: 2, behind: 0, dirtyFiles: [], upstream: 'origin/main' });
     const push = await screen.findByRole('button', { name: 'Push 2 commits on main' });
-    expect(screen.queryByRole('button', { name: /Merge worktree into/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: /^Merge into / })).toBeNull();
     expect(screen.queryByRole('button', { name: /pull request/ })).toBeNull();
     expect(screen.getByText(/there is no worktree to merge/)).toBeTruthy();
     expect(screen.getByText('project folder')).toBeTruthy();
