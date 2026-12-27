@@ -1,7 +1,7 @@
 /**
  * What waits for an answer on the line, grouped so that one click answers every agent that asks the same (the cards of
  * `AnswerStrip.tsx`). A permission answer is a security decision: a group holds only requests that are truly the same,
- * and each is still answered on its own (`allowAll` in ../actions.ts). Pure.
+ * and each is still answered on its own (`allowAll` and `denyAll` in ../actions.ts). Pure.
  */
 import { ASK_USER_QUESTION_TOOL, type AgentSummary, type PermissionRequest } from '@oide/protocol';
 import { formatResetTime } from '../../../lib/format';
@@ -160,6 +160,9 @@ export interface AskText {
   /** What the answer does. */
   next: string;
   button: string;
+  /** Only on a request that can be answered from here: the button that refuses it, and in a few words what both buttons answer. */
+  deny?: string;
+  about?: string;
 }
 
 const carryOn = (n: number): string => (n === 1 ? '1 agent carries on.' : `${n} agents carry on.`);
@@ -188,7 +191,8 @@ export function askText(group: AskGroup): AskText {
     case 'permission': {
       const { does, target } = requestText(group.asked[0]!.request);
       const title = `${n} ${n === 1 ? 'wants' : 'want'}${does && ` ${does}`}`;
-      return { title, target, next: carryOn(n), button: n === 1 ? 'Allow' : n === 2 ? 'Allow for both' : `Allow for all ${n}` };
+      const forAll = n === 1 ? '' : n === 2 ? ' for both' : ` for all ${n}`;
+      return { title, target, next: carryOn(n), button: `Allow${forAll}`, deny: `Deny${forAll}`, about: shortRequest(group.asked[0]!.request) };
     }
     case 'question': {
       const allQuestions = group.agents.every((a) => a.status !== 'needs-permission' || a.pendingPermission?.toolName === ASK_USER_QUESTION_TOOL);
@@ -212,10 +216,10 @@ export function askText(group: AskGroup): AskText {
 
 export const mergeLabel = (n: number): string => (n === 1 ? 'Merge' : `Merge all ${n}`);
 
-/** What `allowAll` did. */
-export interface AllowResult {
+/** What `allowAll` or `denyAll` did. */
+export interface AnswerResult {
   /** Agents that got their answer. */
-  allowed: string[];
+  answered: string[];
   /** The others, with the reason. `failed`: the answer did not go through; else there was nothing left to answer. */
   missed: Array<{ title: string; why: string; failed: boolean }>;
 }
@@ -233,11 +237,15 @@ export function reasonsText(missed: ReadonlyArray<{ title: string; why: string }
   return [...reasons].map(([reason, agents]) => `. ${names(agents)}: ${reason.replace(/\.$/, '')}`).join('');
 }
 
-/** The toast after Allow: how many got it, and why the others did not. */
-export function allowedToast(request: PermissionRequest, { allowed, missed }: AllowResult): { message: string; level: 'success' | 'warning' | 'error' } {
+/** "pnpm install", "Editing src/a.ts", or the tool's name: on one line, and cut when it is long. */
+function shortRequest(request: PermissionRequest): string {
   const { does, target } = requestText(request);
-  const what = !does ? cut(target) : does === 'to edit' ? `Editing ${cut(target)}` : does === 'to fetch' ? `Fetching ${cut(target)}` : does.replace(/^to use /, '');
-  const n = allowed.length;
-  const done = n ? `${what} allowed for ${n} ${n === 1 ? 'agent' : 'agents'}` : `${what} allowed for no agent`;
+  return !does ? cut(target) : does === 'to edit' ? `Editing ${cut(target)}` : does === 'to fetch' ? `Fetching ${cut(target)}` : does.replace(/^to use /, '');
+}
+
+/** The toast after Allow or Deny: how many got it, and why the others did not. */
+export function answeredToast(request: PermissionRequest, answer: 'allow' | 'deny', { answered, missed }: AnswerResult): { message: string; level: 'success' | 'warning' | 'error' } {
+  const n = answered.length;
+  const done = `${shortRequest(request)} ${answer === 'allow' ? 'allowed' : 'denied'} for ${n || 'no'} ${n > 1 ? 'agents' : 'agent'}`;
   return { message: done + reasonsText(missed), level: missed.some((m) => m.failed) ? 'error' : n ? 'success' : 'warning' };
 }

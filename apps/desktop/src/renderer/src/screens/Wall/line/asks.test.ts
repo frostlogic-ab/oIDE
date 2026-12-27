@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { AgentSummary, PermissionRequest } from '@oide/protocol';
 import { formatResetTime } from '../../../lib/format';
 import { lineAgents } from '../../../lib/mock/wall';
-import { allowedToast, askGroups, askText, canResume, countWaiting, MAX_CARDS, requestKey } from './asks';
+import { answeredToast, askGroups, askText, canResume, countWaiting, MAX_CARDS, requestKey } from './asks';
 
 const base = lineAgents()[0]!;
 let made = 0;
@@ -62,10 +62,11 @@ describe('askGroups: which requests are the same', () => {
     expect(key('T', undefined)).not.toBe(key('T', 'undefined'));
   });
 
-  it.each(['mcp__oide__agents_start', 'ExitPlanMode', 'AskUserQuestion'])('%s never gets an Allow: it is answered in Focus', (toolName) => {
+  it.each(['mcp__oide__agents_start', 'ExitPlanMode', 'AskUserQuestion'])('%s never gets an Allow or a Deny: it is answered in Focus', (toolName) => {
     const groups = askGroups([asks({}, {}, toolName), asks({}, {}, toolName)]);
     expect(groups.map((g) => g.kind)).toEqual(['question']);
     expect(askText(groups[0]!).button).toBe('Answer');
+    expect(askText(groups[0]!).deny).toBeUndefined();
   });
 });
 
@@ -159,9 +160,9 @@ describe('askGroups: plan limits', () => {
 
 describe('askText', () => {
   it('says how many, what, and what happens next', () => {
-    expect(text(install())).toEqual({ title: '1 wants', target: 'pnpm install', next: '1 agent carries on.', button: 'Allow' });
-    expect(text(install(), install())).toMatchObject({ title: '2 want', next: '2 agents carry on.', button: 'Allow for both' });
-    expect(text(...Array.from({ length: 5 }, () => install()))).toMatchObject({ title: '5 want', next: '5 agents carry on.', button: 'Allow for all 5' });
+    expect(text(install())).toEqual({ title: '1 wants', target: 'pnpm install', next: '1 agent carries on.', button: 'Allow', deny: 'Deny', about: 'pnpm install' });
+    expect(text(install(), install())).toMatchObject({ title: '2 want', next: '2 agents carry on.', button: 'Allow for both', deny: 'Deny for both' });
+    expect(text(...Array.from({ length: 5 }, () => install()))).toMatchObject({ title: '5 want', next: '5 agents carry on.', button: 'Allow for all 5', deny: 'Deny for all 5' });
     expect(text(agent({ status: 'error' }))).toEqual({ title: '1 stopped with an error', next: '1 agent carries on.', button: 'Resume' });
   });
 
@@ -183,24 +184,32 @@ describe('askText', () => {
   });
 });
 
-describe('allowedToast', () => {
+describe('answeredToast', () => {
   const request = (command: string): PermissionRequest => asks({ command }).pendingPermission!;
 
   it('says how many got it, and names each that did not with the reason', () => {
-    expect(allowedToast(request('pnpm install'), { allowed: ['a', 'b'], missed: [] })).toEqual({ message: 'pnpm install allowed for 2 agents', level: 'success' });
+    expect(answeredToast(request('pnpm install'), 'allow', { answered: ['a', 'b'], missed: [] })).toEqual({ message: 'pnpm install allowed for 2 agents', level: 'success' });
     const missed = [
       { title: 'Coupon field', why: 'the disk is full.', failed: true },
       { title: 'Order summary', why: 'no longer asks this', failed: false },
       { title: 'Apple Pay', why: 'no longer asks this', failed: false },
     ];
-    expect(allowedToast(request('pnpm install'), { allowed: ['a'], missed })).toEqual({
+    expect(answeredToast(request('pnpm install'), 'allow', { answered: ['a'], missed })).toEqual({
       message: 'pnpm install allowed for 1 agent. Coupon field: the disk is full. Order summary and Apple Pay: no longer asks this',
       level: 'error',
     });
-    expect(allowedToast(request('pnpm install'), { allowed: [], missed: missed.slice(1, 2) }).level).toBe('warning');
+    expect(answeredToast(request('pnpm install'), 'allow', { answered: [], missed: missed.slice(1, 2) }).level).toBe('warning');
+  });
+
+  it('says denied after Deny', () => {
+    expect(answeredToast(request('pnpm install'), 'deny', { answered: ['a'], missed: [] })).toEqual({ message: 'pnpm install denied for 1 agent', level: 'success' });
+    expect(answeredToast(request('pnpm install'), 'deny', { answered: [], missed: [{ title: 'Coupon field', why: 'no longer asks this', failed: false }] })).toEqual({
+      message: 'pnpm install denied for no agent. Coupon field: no longer asks this',
+      level: 'warning',
+    });
   });
 
   it('cuts a long command', () => {
-    expect(allowedToast(request('y'.repeat(500)), { allowed: ['a'], missed: [] }).message.length).toBeLessThan(110);
+    expect(answeredToast(request('y'.repeat(500)), 'allow', { answered: ['a'], missed: [] }).message.length).toBeLessThan(110);
   });
 });
