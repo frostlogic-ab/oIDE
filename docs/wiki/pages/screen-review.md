@@ -21,7 +21,7 @@ Design: [../raw/design/Review.dc.html](../raw/design/Review.dc.html). Route `rev
 - The optional route `path` (set by clicking a changed file in the Focus Inspector's Changes tab) selects that file when Review opens. It is applied once per navigation, so picking another file afterwards sticks, and it falls back to the first file when the path is not in the diff.
 - Middle: file path, Viewed checkbox (`review.setViewed`, initial state from `review.viewed`),
   "Open in editor" (→ Files with `{ root: worktree, path }`), then the diff.
-- Right (`SummaryPanel.tsx`): status, title, `worktree <short branch> → <base>`, Agent's summary,
+- Right (`SummaryPanel.tsx`): status, title, `worktree <short branch> → <base>`, [The card](#the-card), Agent's summary,
   a **Needs a person** block (amber) when `AgentSummary.needsPerson` is set: up to five matched files
   (click → jump to the file) each with why (`humanPathReason`: "matches `<pattern>` (built in / your
   settings / this project's .oide/config.json)", "changes the scripts of package.json", "the changes
@@ -31,6 +31,29 @@ Design: [../raw/design/Review.dc.html](../raw/design/Review.dc.html). Route `rev
   and Checks the agent ran (from `AgentSummary.review`, the `submit_for_review` payload), Your
   feedback list (click → jump to file/line), Send feedback to agent, Open pull request, Merge
   worktree into main locally. Under the agent's checks sits **Checks oIDE ran** (below).
+
+## The card
+
+Work that came from a board card shows what was asked for above the agent's summary (`CardBlock.tsx`, a region
+named "The card"). The renderer asks `review.card { agentId }` (`CardChangeService.cardFor` in main) and asks again
+when that board changes. The card is the one Autopilot started the agent for (`agent.autopilot`), else the one the
+agent was found on when a person started it from a card ([kanban-boards](kanban-boards.md#board-changes-reach-the-agent)).
+
+- **Title**: a link that opens the card on its board (`CardLink` in `components/CardLink.tsx`, shared with the Board
+  row of [Focus › Details](screen-focus.md)).
+- **Acceptance criteria** as the card reads now, a plain list that says nothing about met or unmet. Once a verdict has
+  criteria, the reviewer's checklist ([Request a review](#request-a-review)) takes the list's place here and is not
+  repeated under the verdict. A card without criteria says so.
+- **The card changed**: `CardChangeNote` sits right under the block. When it names the criteria, the checklist leaves
+  its own "The card's criteria changed since this agent started" out, so it is said once.
+- **Deleted** (the card or its board): the last title oIDE knew, "This card was deleted." and no link; a verdict's
+  results stay.
+- **Not readable**: an Autopilot agent's card still opens from its mark, with "Couldn't read the card's acceptance criteria."
+- Work without a card, or whose card a person unlinked from the agent, has no block; a verdict's checklist then stays
+  under the verdict.
+
+Telemetry: `agent_card_opened { from: review | focus }` ([telemetry](telemetry.md)). Tests: `SummaryPanel.test.tsx`,
+`card-changes.test.ts`.
 
 ## Unified diff (`diff.ts`, `UnifiedDiff.tsx`)
 
@@ -336,7 +359,8 @@ verdict. The renderer asks `review.reviewerState { agentId }` and shows:
   findings by severity (blocker, major, minor), the summary, and "Changed since this review" when `changedSinceReview` is true (the branch or
   its uncommitted files moved since the reviewer read them).
 - When the work had acceptance criteria ([kanban-boards](kanban-boards.md#acceptance-criteria)), the
-  verdict has a checklist "3 of 4 criteria met" (`CriteriaChecklist.tsx`, a group named by that line):
+  verdict has a checklist "3 of 4 criteria met" (`CriteriaChecklist.tsx`, a group named by that line), shown in
+  [The card](#the-card), or with the verdict for work without a card:
   each criterion as reviewed, met (green check) or not (red cross, "Not met:" for screen readers), with
   the reviewer's note, all plain text. "The card's criteria changed since this agent started" when the
   card no longer has the criteria the builder was given. A verdict without criteria shows as before.

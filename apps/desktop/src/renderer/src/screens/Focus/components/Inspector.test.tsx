@@ -103,6 +103,14 @@ describe('Inspector › Details', () => {
     expect(within(section('Details')).queryByRole('button')).toBeNull();
   });
 
+  it('the Board link names the card it opens, and says only "Open the card" when its title is not known', async () => {
+    await open({ autopilot: CARD });
+    expect((await screen.findByRole('button', { name: 'Product Backlog' })).title).toBe('Open the card "Show a retry count"');
+    cleanup();
+    await open({ autopilot: { boardId: CARD.boardId, cardId: CARD.cardId } });
+    expect((await screen.findByRole('button', { name: 'Product Backlog' })).title).toBe('Open the card');
+  });
+
   it('an agent without a card has no Board row, and asks for no boards', async () => {
     await open();
     expect(rows().map((r) => r.split(':')[0])).toEqual(['Project', 'Runs on']);
