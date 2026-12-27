@@ -395,7 +395,8 @@ export class OrchestratorService {
     if (e.type === 'exit') return this.onExit();
     if (e.type === 'session-renewed') return this.onRenewed(e.agentId);
     if (e.parentToolUseId) return;
-    if (e.type === 'user-text' && e.origin !== 'oide') this.undelivered = [];
+    // By its text: the CLI writes user lines of its own ("[Request interrupted by user]").
+    if (e.type === 'user-text' && this.undelivered.length) this.undelivered = this.undelivered.filter((p) => !e.text.includes(p.text));
     if (e.type === 'error') this.errorCode = e.code;
     else if (e.type === 'result' && !e.isError) this.errorCode = undefined;
     // A call read its context, so its cache is warm. Starting its CLI again (`init`) reads nothing.

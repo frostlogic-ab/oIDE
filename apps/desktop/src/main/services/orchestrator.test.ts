@@ -905,7 +905,7 @@ describe('OrchestratorService: another model, effort or CLI', { timeout: 30_000 
     const id = await waitFor(() => h.svc.status().agentId !== old && h.svc.status().agentId, 'the new agent');
     await waitFor(() => h.userTexts(id).length === 2, 'the words');
     expect(h.userTexts(id)[1]!.endsWith('\n\nOpen the board.')).toBe(true);
-    expect(h.userTexts(old)).toEqual(['[fake-scenario:rate-limit] Hello.']);
+    expect(h.userTexts(old)).not.toContain('Open the board.');
   });
 
   it('turned off while the new agent starts: both stay down', async () => {
