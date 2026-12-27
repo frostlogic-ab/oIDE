@@ -2,6 +2,7 @@ import { useEffect } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import type { Scope } from '@oide/protocol';
 import { cn } from '@oide/ui';
+import { StatusMark } from '../../../components/StatusMark';
 import { LINE_MARKS, LINE_STEPS, lineMarkOf, lineParts, type LineMark, type LinePart, type LineStep } from '../../../lib/line';
 import { trackLineChipPinned } from '../../../lib/telemetry';
 import { useAgents } from '../../../stores/agents';
@@ -10,7 +11,6 @@ import { inWallView, queryWords } from '../logic';
 import { useWall } from '../wallState';
 import { COLUMNS } from './LineColumn';
 import { RIVER_HEIGHT, RIVER_WIDTH, riverBody, riverLayer } from './riverPath';
-import { StatusMark } from './StatusMark';
 import { useLandedShown } from './useLineHistory';
 
 /** The body's colour along the steps: level inside a step, a blend between two. */
@@ -127,7 +127,10 @@ function StepNumbers({ step, count, live }: { step: LineStep; count: number | un
   );
 }
 
-/** Hover or focus lights up the chip's agents, a click keeps them lit. */
+/**
+ * Hover or focus lights up the chip's agents, a click keeps them lit. The widths at which its label gets shorter leave room
+ * for every chip of the step with a two-digit count.
+ */
 function Chip({ part, count, step }: { part: LinePart; count: number; step: LineStep }) {
   const { mark } = part;
   const pinned = useWall((s) => s.pinned === mark);
@@ -153,14 +156,14 @@ function Chip({ part, count, step }: { part: LinePart; count: number; step: Line
       }}
       className={cn(
         'h-[22px] inline-flex items-center gap-[5px] border rounded-full text-[11px] text-ink-2 whitespace-nowrap hover:border-line-hover hover:bg-ground hover:text-ink',
-        working ? 'px-2 @max-[580px]:px-[7px]' : 'px-[5px]',
+        working ? 'px-2 @max-[610px]:px-[7px]' : 'px-[5px]',
         pinned ? 'border-line-hover bg-ground text-ink' : cn('border-transparent', working ? 'bg-ground/82' : 'bg-transparent'),
       )}
     >
       {working && <StatusMark mark={mark} />}
       <b className="font-semibold text-ink tabular-nums">{count}</b>
-      <span className={working ? '@max-[580px]:hidden' : '@max-[180px]:hidden'}>{part.label(count)}</span>
-      <span className={working ? 'hidden @max-[580px]:inline @max-[460px]:hidden' : 'hidden @max-[180px]:inline'}>{part.short(count)}</span>
+      <span className={working ? '@max-[588px]:hidden' : '@max-[180px]:hidden'}>{part.label(count)}</span>
+      <span className={working ? 'hidden @max-[588px]:inline @max-[520px]:hidden' : 'hidden @max-[180px]:inline'}>{part.short(count)}</span>
     </button>
   );
 }

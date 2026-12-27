@@ -7,7 +7,7 @@ import { isOverBudget, needsPerson, waitsAfterAutoBlock, type AgentStatus, type 
 import { agentStatusMeta } from '@oide/ui';
 import { checksMissingLabel, verificationBadge } from '../screens/Review/verification';
 import { tileStatusLabel } from '../screens/Wall/logic';
-import { onWall, waitsForChecksAccept } from '../stores/agents';
+import { isNeedsYou, onWall, waitsForChecksAccept } from '../stores/agents';
 
 /** The steps, in the order work goes through them (the design's columns, left to right). */
 export const LINE_STEPS = ['queued', 'working', 'checking', 'ready', 'landed'] as const;
@@ -79,8 +79,13 @@ const AUTO_BLOCKED = 'Auto mode blocked an action';
  * answer for project-folder agents and one `needs_you` for cases that sit in different steps here.
  */
 export function lineMarkOf(a: AgentSummary): LinePlace | undefined {
-  if (a.reviewOf || !onWall(a)) return undefined;
-  if (a.archived) return a.archived.reason === 'merged' ? place('landed', 'Merged') : undefined;
+  if (a.reviewOf || !onWall(a) || (a.archived && a.archived.reason !== 'merged')) return undefined;
+  return placeOf(a);
+}
+
+/** The mark and text of any agent, on the line or not: Focus also lists the open agent when it is a reviewer or archived. */
+export function placeOf(a: AgentSummary): LinePlace {
+  if (a.archived) return place('landed', a.archived.reason === 'merged' ? 'Merged' : 'Archived');
   if (a.status === 'ready-for-review' || a.status === 'done') return settledPlace(a);
 
   if (isOverBudget(a)) return place('stopped', 'Over its budget');
@@ -141,6 +146,10 @@ export function lineParts(step: LineStep): readonly LinePart[] {
 
 /** Working puts what waits for the person first; the other steps go by age alone. */
 const WORKING_ORDER: readonly LineMark[] = ['permission', 'question', 'stopped', 'failing', 'running'];
+/** Focus's Needs you: as in Working, then submitted work that waits for the person. */
+const NEEDS_ORDER: readonly LineMark[] = [...WORKING_ORDER, 'checks', 'ready'];
+
+const byAge = (x: AgentSummary, y: AgentSummary): number => x.createdAt - y.createdAt || (x.id < y.id ? -1 : 1);
 
 /**
  * The agents of `agents` that are in the step, in the design's order: in Working by mark, then oldest first; landed
@@ -152,7 +161,7 @@ export function sortStep(step: LineStep, agents: readonly AgentSummary[]): Agent
       const at = lineMarkOf(agent);
       return at?.step === step ? [{ agent, rank: WORKING_ORDER.indexOf(at.mark) }] : [];
     })
-    .sort((x, y) => x.rank - y.rank || (step === 'landed' ? landedAt(y.agent) - landedAt(x.agent) : x.agent.createdAt - y.agent.createdAt) || (x.agent.id < y.agent.id ? -1 : 1))
+    .sort((x, y) => x.rank - y.rank || (step === 'landed' ? landedAt(y.agent) - landedAt(x.agent) : 0) || byAge(x.agent, y.agent))
     .map((x) => x.agent);
 }
 
@@ -164,4 +173,19 @@ const landedAt = (a: AgentSummary): number => a.archived?.at ?? 0;
  */
 export function lineOrder(agents: readonly AgentSummary[]): AgentSummary[] {
   return LINE_STEPS.filter((step) => step !== 'landed').flatMap((step) => sortStep(step, agents));
+}
+
+/** The groups of Focus's agent list, top to bottom (the design's order). */
+export const LINE_GROUPS = ['needs', 'ready', 'working', 'checking', 'queued'] as const;
+export type LineGroup = (typeof LINE_GROUPS)[number];
+
+/**
+ * The agents of `agents` that are on the line and not landed, by group; empty groups are left out. An agent that needs
+ * the person (`isNeedsYou`, what N goes to) is only in `needs`, whatever its step.
+ */
+export function lineGroups(agents: readonly AgentSummary[]): Array<{ group: LineGroup; agents: AgentSummary[] }> {
+  const rank = (a: AgentSummary) => NEEDS_ORDER.indexOf(placeOf(a).mark);
+  const needs = agents.filter((a) => isNeedsYou(a) && lineStepOf(a) && lineStepOf(a) !== 'landed').sort((x, y) => rank(x) - rank(y) || byAge(x, y));
+  const rest = agents.filter((a) => !isNeedsYou(a));
+  return LINE_GROUPS.map((group) => ({ group, agents: group === 'needs' ? needs : sortStep(group, rest) })).filter((g) => g.agents.length > 0);
 }

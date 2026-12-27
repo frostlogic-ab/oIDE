@@ -356,6 +356,11 @@ export function lineAlarms(agents: readonly AgentSummary[]): LineAlarmView[] {
   return [...byId.values()];
 }
 
+/** How many of its subagents are at work (a queued one is not yet). */
+export function subagentsAtWork(a: Pick<AgentSummary, 'subagents'>): number {
+  return a.subagents.filter((s) => s.status === 'running' || s.status === 'needs-permission').length;
+}
+
 export function countAgents(agents: AgentSummary[]): AgentCounts {
   const c: AgentCounts = { total: agents.length, running: 0, needsYou: 0, review: 0, subagentsActive: 0 };
   const lines = new Set<string>();
@@ -363,7 +368,7 @@ export function countAgents(agents: AgentSummary[]): AgentCounts {
     if (isRunning(a)) c.running++;
     if (isNeedsYou(a) && firstOfLine(a, lines)) c.needsYou++;
     if (isReview(a)) c.review++;
-    c.subagentsActive += a.subagents.filter((s) => s.status === 'running' || s.status === 'needs-permission').length;
+    c.subagentsActive += subagentsAtWork(a);
   }
   return c;
 }

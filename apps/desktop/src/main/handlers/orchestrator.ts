@@ -32,10 +32,10 @@ function decodeCursor(cursor: string): ThreadPosition[] {
 export function registerOrchestratorHandlers(router: IpcRouter, s: Services, _ctx: MainContext): void {
   router.register('orchestrator.start', () => s.orchestrator.start());
   router.register('orchestrator.stop', () => s.orchestrator.stop());
-  router.register('orchestrator.send', async ({ text, source }) => {
+  router.register('orchestrator.send', async ({ text, source }, { tab }) => {
     // "stop" (Esc twice, the panel's Stop): the cloud realtime voice stops talking and closes too.
     if (isOrchestratorInterrupt(text)) s.voice?.realtime.closeAll();
-    await s.orchestrator.send(text, source);
+    await s.orchestrator.send(text, source, tab);
     return { ok: true as const };
   });
   router.register('orchestrator.status', () => s.orchestrator.status());
@@ -61,10 +61,11 @@ export function registerOrchestratorHandlers(router: IpcRouter, s: Services, _ct
     return { ok: true as const };
   });
   // Drive mode: the person's own input pauses it (the window sends it), Go on resumes, Stop or Esc twice ends it.
-  router.register('orchestrator.drive', async ({ action }) => {
-    if (action === 'pause') s.drive.pause();
-    else if (action === 'resume') s.drive.resume();
-    else await s.drive.stop();
+  // In web mode only the driven tab's count.
+  router.register('orchestrator.drive', async ({ action }, { tab }) => {
+    if (action === 'pause') s.drive.pause(tab);
+    else if (action === 'resume') s.drive.resume(tab);
+    else await s.drive.stop(tab);
     return { ok: true as const };
   });
   // Settings › Orchestrator › Voice mode: the key is written only to the secrets store and never logged or returned.

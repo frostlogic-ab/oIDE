@@ -121,7 +121,7 @@ export interface OrchestratorDeps {
    */
   confirmations?: Pick<ConfirmationService, 'hear' | 'cancelAll'> & { readonly pending?: number };
   /** Drive or background: each request from the person starts in the default mode; a turn's end ends the drive. */
-  drive?: { newRequest(): void; turnEnded(): void; readonly state?: OrchestratorDriveState };
+  drive?: { newRequest(): void; requestStarted?(tab: string | undefined): void; turnEnded(): void; readonly state?: OrchestratorDriveState };
   /** What it was last told of Autopilot and the line's settings: what changed since goes before the person's next words. */
   liveState?: Pick<OrchestratorLiveState, 'started' | 'changes'>;
   /** The routine events it was not woken for (`OrchestratorHeardService.kept`): they go before the person's next words too. */
@@ -149,6 +149,8 @@ const shownText = (text: string) => (text.length > ORCHESTRATOR_SEND_MAX ? `${te
 interface Pending {
   text: string;
   source: OrchestratorSource;
+  /** Web mode: the browser tab it was asked in, which drive mode moves for it. */
+  tab?: string | undefined;
 }
 
 export class OrchestratorService {
@@ -267,8 +269,9 @@ export class OrchestratorService {
   /**
    * One request from the person (a final voice transcript or the chat box), as their message. Starts it when it is
    * off. While a turn runs, the words wait for the next turn; a bare "stop" or "cancel" ends the turn instead.
+   * `tab`: the browser tab it came from (web mode).
    */
-  async send(text: string, source: OrchestratorSource): Promise<void> {
+  async send(text: string, source: OrchestratorSource, tab?: string): Promise<void> {
     // Never cut: a long dictation can be longer than `ORCHESTRATOR_SEND_MAX`, what one `orchestrator.send` carries.
     const words = text.trim();
     if (!words) return;
@@ -287,7 +290,7 @@ export class OrchestratorService {
       return;
     }
     this.d.drive?.newRequest();
-    this.pending.push({ text: words, source });
+    this.pending.push({ text: words, source, tab });
     if (this.turn && a && this.working(a)) this.turn.waited = true;
     // Heard: a short earcon before the model answers.
     if (source === 'voice') this.d.voice?.ack();
@@ -698,7 +701,8 @@ export class OrchestratorService {
 
   /**
    * The words that go out next, whole: as many of the waiting requests as one message (or a first message, the agent's
-   * goal) holds. Any left over wait for the turn after it.
+   * goal) holds. Any left over wait for the turn after it. Their request starts now: drive mode moves the tab the last
+   * of them was asked in.
    */
   private takePending(): Pending[] {
     let size = 0;
@@ -708,7 +712,9 @@ export class OrchestratorService {
       if (n > 0 && size > AGENT_GOAL_MAX) break;
       n++;
     }
-    return this.pending.splice(0, n);
+    const batch = this.pending.splice(0, n);
+    if (batch.length) this.d.drive?.requestStarted?.(batch[batch.length - 1]!.tab);
+    return batch;
   }
 
   /** The words that waited go out as one message, once no turn runs. */

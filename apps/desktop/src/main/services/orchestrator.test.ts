@@ -209,6 +209,22 @@ describe('OrchestratorService with fake-claude (ADR 0059)', { timeout: 20_000 },
     ]);
   });
 
+  it('web mode: drive mode is told the tab of each request as its turn starts, not while it waits', async () => {
+    const calls: string[] = [];
+    const drive = { newRequest: () => calls.push('asked'), requestStarted: (tab: string | undefined) => calls.push(`started ${tab}`), turnEnded: () => undefined };
+    const h = await harness({ deps: { drive } });
+    // The first request is its first message; the second waits for that turn.
+    await h.svc.send('[fake-scenario:slow] Open the board.', 'text', 'tab-a');
+    await h.statusOf(h.orchestrators()[0]!.id, 'running');
+    await h.svc.send('And the Wall.', 'text', 'tab-b');
+    expect(calls).toEqual(['asked', 'started tab-a', 'asked']);
+    await waitFor(() => calls.length === 4, 'the second request to start');
+    expect(calls[3]).toBe('started tab-b');
+    await h.idle();
+    await h.svc.send('Thanks.', 'voice');
+    expect(calls.slice(4)).toEqual(['asked', 'started undefined']);
+  });
+
   it('a dictation longer than one orchestrator.send reaches it whole: as its first message, as a message, and after a turn', async () => {
     const h = await harness();
     /** 15 minutes at a fast pace: over ORCHESTRATOR_SEND_MAX, with its own last word. */

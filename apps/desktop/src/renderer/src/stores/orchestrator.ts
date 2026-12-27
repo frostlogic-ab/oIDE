@@ -11,7 +11,7 @@ import type { AgentSummary, OrchestratorDriveState, OrchestratorEvent, Orchestra
 import { pulseHighlight } from '../lib/drive';
 import { ipcErrorMessage, oide } from '../lib/bridge';
 import { trackOrchestratorPanel } from '../lib/telemetry';
-import { onWebResumed } from '../lib/web/bridge';
+import { onWebConnectionChange, onWebResumed } from '../lib/web/bridge';
 import { voiceIn } from '../lib/voice/voiceIn';
 import { useAgents } from './agents';
 import { toast } from './ui';
@@ -266,7 +266,7 @@ const MISSED_END_GRACE_MS = 1_000;
 
 /**
  * Subscribe to main's orchestrator pushes and load its status. In web mode it loads again each time a dropped event
- * stream is back, with the agents list (its own waiting prompt); the open panel's thread does so itself (thread.ts).
+ * stream is back (the drop itself ended a drive of this tab), with the agents list (its own waiting prompt); the open panel's thread does so itself (thread.ts).
  */
 export function connectOrchestrator(): () => void {
   /** When each running countdown is over: its `confirm-ended` may be among the missed events. */
@@ -279,6 +279,10 @@ export function connectOrchestrator(): () => void {
       useOrchestrator.getState().apply(e);
     }),
     oide.on('ui.open', () => useOrchestrator.getState().noteUiOpen()),
+    // The server ends a drive when the driven tab disconnects, and can no longer tell this one.
+    onWebConnectionChange((s) => {
+      if (s !== 'live') useOrchestrator.setState({ drive: 'off', drove: false });
+    }),
     onWebResumed(() => {
       void useOrchestrator.getState().refresh();
       void useOrchestrator.getState().loadPlans();

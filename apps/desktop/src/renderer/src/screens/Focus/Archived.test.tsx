@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AgentEvent, AgentSummary, type OideBridge } from '@oide/protocol';
 import { installFallbackBridge } from '../../lib/bridge';
@@ -79,7 +79,11 @@ describe('Focus on an archived agent', () => {
     render(<FocusScreen />);
     expect(await screen.findByRole('heading', { name: 'Status bar usage meters' })).toBeTruthy();
     expect(invoke).toHaveBeenCalledWith('agents.getArchived', { agentId: 'arc-1' });
-    expect(screen.getAllByText('Merged').length).toBe(2); // archive reason and PR state
+    expect(within(screen.getByRole('main')).getAllByText('Merged').length).toBe(2); // archive reason and PR state
+    // The list has it as the open agent, outside the groups: it is not work on the line any more.
+    const list = screen.getByRole('complementary', { name: 'Other agents' });
+    expect(within(list).getByRole('button', { name: 'Status bar usage meters: Merged' }).getAttribute('aria-current')).toBe('true');
+    expect(within(list).queryAllByRole('heading')).toEqual([]);
     expect(screen.getByText('4f9c2a1')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'View pull request #42 (merged)' })).toBeTruthy();
     expect(screen.getByText(/This agent is archived; its transcript is read-only/)).toBeTruthy();

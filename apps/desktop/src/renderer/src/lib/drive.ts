@@ -11,6 +11,9 @@ import { settingsAnchorId } from '../stores/router';
 /** Inside these the person talks to or answers the orchestrator: no pause (its button, panel, countdown pill, banner). */
 export const ORCHESTRATOR_UI = '[data-orchestrator-ui]';
 
+/** Web mode's folder, file and confirmation dialogs: native windows on the desktop, so input there is no take-over either. */
+export const SERVER_DIALOG = '[data-server-dialog]';
+
 /** Two Esc presses within this long stop the drive (the panel's Esc twice uses the same window). */
 export const ESC_TWICE_MS = 800;
 
@@ -90,13 +93,15 @@ export function watchPersonInput(target: Window, h: DriveInputHandlers): () => v
   const now = h.now ?? Date.now;
   const trusted = h.trusted ?? ((e: Event) => e.isTrusted);
   let lastEsc = -Infinity;
-  const ours = (e: Event) => e.target instanceof Element && e.target.closest(ORCHESTRATOR_UI) !== null;
+  const inside = (e: Event, selector: string) => e.target instanceof Element && e.target.closest(selector) !== null;
+  const ours = (e: Event) => inside(e, ORCHESTRATOR_UI) || inside(e, SERVER_DIALOG);
   const onInput = (e: Event) => {
     if (!trusted(e) || ours(e)) return;
     h.pause();
   };
   const onKey = (e: KeyboardEvent) => {
-    if (!trusted(e)) return;
+    // Esc in a server dialog only closes it; in the orchestrator's own UI it still counts.
+    if (!trusted(e) || inside(e, SERVER_DIALOG)) return;
     if (e.key === 'Escape') {
       const t = now();
       if (t - lastEsc <= ESC_TWICE_MS) {

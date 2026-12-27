@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { AgentStatus, AgentSummary, AgentVerification, ArchiveReason, lineNodeOf, type LineNode } from '@oide/protocol';
-import { LINE_MARKS, LINE_STEPS, lineMarkOf, lineOrder, lineParts, lineStepOf, sortStep, type LineMark, type LineStep } from './line';
+import { LINE_MARKS, LINE_STEPS, lineGroups, lineMarkOf, lineOrder, lineParts, lineStepOf, sortStep, type LineMark, type LineStep } from './line';
+import { isNeedsYou } from '../stores/agents';
 
 type GateState = AgentVerification['state'];
 const GATE_STATES = AgentVerification.shape.state.options;
@@ -219,5 +220,27 @@ describe('order', () => {
     expect(ids(lineOrder(agents))).toEqual(walk);
     expect(ids(lineOrder([...agents].reverse()))).toEqual(walk);
     expect(LINE_STEPS).toEqual(['queued', 'working', 'checking', 'ready', 'landed']);
+  });
+
+  it("groups for Focus: what needs the person first and only there, then by step, without empty groups", () => {
+    const more = [
+      ...agents,
+      at('gate-failed', 2, { status: 'ready-for-review', verification: gate('failed') }),
+      at('checks-missing', 1, { status: 'ready-for-review', verification: gate('checks-missing') }),
+      at('limited', 1, { status: 'rate-limited' }),
+      at('ended', 1, { status: 'turn-ended' }),
+      at('paused', 2, { status: 'paused' }),
+    ];
+    const groups = lineGroups(more).map((g) => [g.group, ids(g.agents)]);
+    expect(groups).toEqual([
+      ['needs', ['permission-old', 'permission-new', 'question', 'stopped', 'gate-failed', 'limited', 'checks-missing']],
+      ['ready', ['ready-old', 'ready-new']],
+      ['working', ['ended', 'paused', 'failing', 'running-old', 'running-new']],
+      ['checking', ['checks-old', 'review', 'checks-new']],
+      ['queued', ['queued-a', 'queued-b']],
+    ]);
+    expect(lineGroups(more).flatMap((g) => g.agents).filter(isNeedsYou)).toEqual(lineGroups(more)[0]!.agents);
+    expect(lineGroups([at('only', 1, { status: 'queued' })]).map((g) => g.group)).toEqual(['queued']);
+    expect(lineGroups([])).toEqual([]);
   });
 });

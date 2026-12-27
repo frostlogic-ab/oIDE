@@ -13,7 +13,7 @@ guide: [screens/focus.md, agents-and-permissions.md]
 # The Focus screen
 
 ## What it is
-Focus shows one agent in depth. On the left, a mini Wall (agents that need permission first, then other agents that need you, then ready for review, then running). In the middle, the header (project, worktree, permission mode, model, running time, context ring, Raw terminal, Pause or Resume, Stop), the transcript (messages, grouped tool calls with inline diffs, subagent cards, turn results, rate limits), the pinned permission prompt and the composer (slash commands, attach an artifact, sketch). On the right, the Inspector: Plan (todo list, changed files), Subagents, Changes (the diff, with a link to Review), Artifacts and a Terminal in the agent's worktree. Extensions can add tabs such as Browser preview.
+Focus shows one agent in depth. On the left, the other agents, one line each, grouped as Needs you, Ready to merge, Working, Checking and Queued with counts. In the middle, the header (project, worktree, permission mode, model, running time, context ring, Raw terminal, Pause or Resume, Stop), the transcript (messages, grouped tool calls with inline diffs, subagent cards, turn results, rate limits), the pinned permission prompt and the composer (slash commands, attach an artifact, sketch). On the right, the Inspector: Plan (todo list, changed files), Subagents, Changes (the diff, with a link to Review), Artifacts and a Terminal in the agent's worktree. Extensions can add tabs such as Browser preview.
 
 It is best when the person wants to watch or steer one agent closely: follow its reasoning, see exactly what a subagent did, read a failing command's output, or work in its worktree's terminal.
 

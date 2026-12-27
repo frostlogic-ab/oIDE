@@ -1,13 +1,13 @@
 import type { AgentSummary, Scope } from '@oide/protocol';
 import { Tooltip, cn } from '@oide/ui';
+import { ROW_LIGHT } from '../../../components/rowLight';
+import { StatusMark } from '../../../components/StatusMark';
 import { formatDuration } from '../../../lib/format';
 import { navigate } from '../../../stores/router';
 import { useNow } from '../actions';
 import { rowLight, useWall } from '../wallState';
 import { StepColumn } from './LineColumn';
 import { landedPace } from './lineTimes';
-import { ROW_LIGHT } from './rowLight';
-import { StatusMark } from './StatusMark';
 import { useLandedShown, useLineHistory } from './useLineHistory';
 
 /** What merged today, newest first. Only its heading until that is known. */

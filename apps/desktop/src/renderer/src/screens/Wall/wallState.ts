@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import type { RowLight } from '../../components/rowLight';
 import type { ChipMark, LineMark } from '../../lib/line';
 
 /**
@@ -95,7 +96,7 @@ export const useWall = create<WallState>()((set, get) => ({
 }));
 
 /** Whether an agent's row is lit or dimmed; undefined while no group is lit. */
-export function rowLight(s: Pick<WallState, 'pointed' | 'pinned'>, agentId: string, mark: LineMark): 'lit' | 'dimmed' | undefined {
+export function rowLight(s: Pick<WallState, 'pointed' | 'pinned'>, agentId: string, mark: LineMark): RowLight | undefined {
   const group = s.pointed ?? s.pinned;
   if (group === null) return undefined;
   return (typeof group === 'string' ? group === mark : group.includes(agentId)) ? 'lit' : 'dimmed';

@@ -6,7 +6,7 @@ import { AGY_DEFAULT_MODEL, CODEX_DEFAULT_MODEL, ToolUseOrigins, type AgentDrive
 import { Git, WorktreeManager, baseMergedInFiles, changedFiles as gitChangedFiles, commit as gitCommit, diffSince as gitDiffSince, isInside, mergedInOnly, onlyBaseMergedIn, resolvedBaseMerge, resolveTool, samePath, setRepoTrustResolver, status as gitStatus, worktreeFingerprint, type GhCli } from '@oide/git';
 import { ArtifactWriteConflict, OideMcpServer, type ArtifactsBackend as McpArtifactsBackend } from '@oide/mcp-server';
 import { z } from 'zod';
-import { forgeAutoMergeOn, landingModeOf, notificationsPausedUntil, migrateLandingModes, appVersionValue, FLOW_CHECKS_HASH_LENGTH, shortCliVersion, BOARD_OIDE_AUTHOR, BOARD_OIDE_AUTHOR_NAME, BoardPlanError, BoardTriageError, boardDesignLinkActions, boardOpsArea, checkPlanningOps, checkTriageOps, resolveRoles, triageNeedsPersonComment, planProposal, type ProposalPlan, type ProposedBy, type BoardPlanRefusal, type BoardTriageRefusal, countBucket, durationBucket, landingTotalMs, DEFAULT_ACCOUNT, newAgentAccountId, reachCommands, parseBoard, PERMISSION_MODE_LABELS, autopilotAccountText, providerOf, resolveModel, resolveStrategy, serializeBoard, takesRunningSlot, isArtifactConversation, type UiOpenRequest, type AgentArtifactFileInput, type ArtifactMeta, type BoardOp, type AgentProvider, type ModelStrategy, type PermissionMode, checkProposedTriageOps, type BoardTriageScope, PROPOSED_TRIAGE_NO_VERDICT } from '@oide/protocol';
+import { forgeAutoMergeOn, landingModeOf, notificationsPausedUntil, migrateLandingModes, appVersionValue, FLOW_CHECKS_HASH_LENGTH, shortCliVersion, BOARD_OIDE_AUTHOR, BOARD_OIDE_AUTHOR_NAME, BoardPlanError, BoardTriageError, boardDesignLinkActions, boardOpsArea, checkPlanningOps, checkTriageOps, resolveRoles, triageNeedsPersonComment, planProposal, type ProposalPlan, type ProposedBy, type BoardPlanRefusal, type BoardTriageRefusal, countBucket, durationBucket, landingTotalMs, DEFAULT_ACCOUNT, newAgentAccountId, reachCommands, parseBoard, PERMISSION_MODE_LABELS, autopilotAccountText, providerOf, resolveModel, resolveStrategy, serializeBoard, takesRunningSlot, isArtifactConversation, type AgentArtifactFileInput, type ArtifactMeta, type BoardOp, type AgentProvider, type ModelStrategy, type PermissionMode, checkProposedTriageOps, type BoardTriageScope, PROPOSED_TRIAGE_NO_VERDICT } from '@oide/protocol';
 import { ArtifactError, ArtifactFolderError, ArtifactStore, SqliteSecretStore, secretKeys, type ArtifactFoldersRepo, openStore, readOideFile, type Store } from '@oide/store';
 import type { MainContext } from '../context.js';
 import { CleanupQueue, CleanupScheduler, isLockedFileError, isRetryableDeleteError } from '../reliability/cleanup-queue.js';
@@ -19,6 +19,7 @@ import { OrchestratorService } from './orchestrator.js';
 import { createVoiceIn, createVoiceOut, PushToTalkOutcomes, VoiceSetupService, type VoiceInSetup, type VoiceOutSetup } from '../voice/index.js';
 import { OrchestratorAgentsService } from './orchestrator-agents.js';
 import { OrchestratorCommandsService } from './orchestrator-commands.js';
+import { DriveWindow } from './drive-window.js';
 import { OrchestratorDriveService } from './orchestrator-drive.js';
 import { OrchestratorGuideService } from './orchestrator-guide.js';
 import { OrchestratorPlansService } from './orchestrator-plans.js';
@@ -846,30 +847,21 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
   // Drive or background (ADR 0059): drive mode routes the window before each orchestrator command and pulses what
   // changed; the person's own input pauses it. The orchestrator service is made later (its notices and Stop).
   const orchestratorLate: { current?: OrchestratorService } = {};
-  const showWindow = (request: UiOpenRequest): boolean => {
-    if (!ctx.hasWindow()) return false;
-    // A browser tab (web mode) has no window to raise: it only gets the event.
-    const w = ctx.getWindow();
-    if (w?.isMinimized()) w.restore();
-    w?.focus();
-    return (ctx.emitActive ?? ctx.emit)('ui.open', request);
-  };
+  const driveWindow = new DriveWindow(ctx);
   const drive = new OrchestratorDriveService({
     settings: () => settings.get().orchestrator,
     show: (request) => {
-      if (request.to !== 'agent') return showWindow(request);
+      if (request.to !== 'agent') return driveWindow.show(request);
       // An agent opens in Focus, or an artifact conversation in its artifact's Agent panel; never the orchestrator.
       const a = late.agents?.supervisor.get(request.agentId);
       if (!a || late.agents?.supervisor.spec(request.agentId)?.kind === 'orchestrator') return false;
-      return showWindow({ to: 'agent', agentId: a.id, ...(a.artifactId && isArtifactConversation(a) ? { artifactId: a.artifactId } : {}) });
+      return driveWindow.show({ to: 'agent', agentId: a.id, ...(a.artifactId && isArtifactConversation(a) ? { artifactId: a.artifactId } : {}) });
     },
-    focus: () => {
-      const w = ctx.getWindow();
-      if (!w || w.isDestroyed()) return;
-      if (w.isMinimized()) w.restore();
-      w.focus();
-    },
-    emit: (e) => ctx.emit('orchestrator.event', e),
+    focus: () => driveWindow.focus(),
+    emit: (e) => driveWindow.emit(e),
+    hold: (onGone, asked) => driveWindow.hold(onGone, asked),
+    release: () => driveWindow.release(),
+    isDriven: (tab) => driveWindow.isDriven(tab),
     notify: (msg) => void orchestratorLate.current?.notify(msg),
     interrupt: async () => {
       // Drive mode's Stop (or Esc twice on its banner): stop speaking and end the running turn, as the panel's Stop.
@@ -1051,7 +1043,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
             },
             // Background mode, or the person has the window (drive paused): the window stays.
             refuse: () => drive.open(drive.modeFor(input.mode)),
-            show: showWindow,
+            show: (request) => driveWindow.show(request),
             // The target kind and outcome only: never an id.
             track: (target, outcome) => void ctx.telemetry?.service.track('orchestrator_ui_open', { target, outcome }),
           },
