@@ -373,6 +373,12 @@ export function trackNewBoardOpened(from: 'command_bar' | 'autopilot'): void {
   send({ type: 'event', name: 'new_board_opened', props: { from } });
 }
 
+/** An agent's card opened on its board, from Review's card or Focus's Board row. Never the board or the card. */
+export function trackAgentCardOpened(from: 'review' | 'focus'): void {
+  if (!usageOn()) return;
+  send({ type: 'event', name: 'agent_card_opened', props: { from } });
+}
+
 /** A setting change compared before and after on the Autopilot line: the stage it shapes and whether both sides had enough runs. Never the setting or its values. */
 export function trackLineCompared(stage: LineNode, enough: boolean): void {
   if (!usageOn()) return;

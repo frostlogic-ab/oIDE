@@ -107,19 +107,21 @@ export function River({ scope, query }: { scope: Scope; query: string }) {
 }
 
 /**
- * The widths of Working at which its chips give way (see `Chip`). The plan limit's chip is a sixth, and is there only while a
- * limit holds an agent: the others then get shorter earlier.
+ * The widths of Working at which its chips give way (see `Chip`). The chips of a plan limit and of turns that ended are there
+ * only while they have agents: the others then get shorter earlier.
  */
 const ROOM = {
-  five: { gap: '@max-[190px]:gap-0', chip: '@max-[610px]:px-[7px] @max-[190px]:px-px @max-[190px]:gap-px', label: '@max-[588px]:hidden', short: '@max-[588px]:inline @max-[520px]:hidden', running: '@max-[240px]:hidden', failing: '' },
-  six: { gap: '@max-[262px]:gap-0', chip: '@max-[722px]:px-[7px] @max-[262px]:px-px @max-[262px]:gap-px', label: '@max-[704px]:hidden', short: '@max-[704px]:inline @max-[608px]:hidden', running: '@max-[335px]:hidden', failing: '@max-[180px]:hidden' },
+  five: { gap: '@max-[190px]:gap-0', chip: '@max-[610px]:px-[7px] @max-[190px]:px-px @max-[190px]:gap-px', label: '@max-[588px]:hidden', short: '@max-[588px]:inline @max-[520px]:hidden', running: '@max-[240px]:hidden', ended: '', failing: '' },
+  limit: { gap: '@max-[262px]:gap-0', chip: '@max-[722px]:px-[7px] @max-[262px]:px-px @max-[262px]:gap-px', label: '@max-[704px]:hidden', short: '@max-[704px]:inline @max-[608px]:hidden', running: '@max-[335px]:hidden', ended: '', failing: '@max-[180px]:hidden' },
+  ended: { gap: '@max-[190px]:gap-0', chip: '@max-[734px]:px-[7px] @max-[190px]:px-px @max-[190px]:gap-px', label: '@max-[716px]:hidden', short: '@max-[716px]:inline @max-[620px]:hidden', running: '@max-[335px]:hidden', ended: '@max-[262px]:hidden', failing: '' },
+  both: { gap: '@max-[262px]:gap-0', chip: '@max-[850px]:px-[5px] @max-[262px]:px-px @max-[262px]:gap-px', label: '@max-[825px]:hidden', short: '@max-[825px]:inline @max-[676px]:hidden', running: '@max-[394px]:hidden', ended: '@max-[335px]:hidden', failing: '@max-[180px]:hidden' },
 };
 
 /** A step's count, and its chips below it. The width of this box decides how much the chips say. */
 function StepNumbers({ step, count, live }: { step: LineStep; count: number | undefined; live: Record<LineMark, number> }) {
   const working = step === 'working';
   const parts = lineParts(step).filter((p) => live[p.mark] > 0);
-  const room = live.limit > 0 ? ROOM.six : ROOM.five;
+  const room = ROOM[live.limit > 0 ? (live.ended > 0 ? 'both' : 'limit') : live.ended > 0 ? 'ended' : 'five'];
   return (
     <div className={cn('@container relative min-w-0 basis-0 flex flex-col items-center', working ? 'grow-3 pt-3.5 gap-[7px] @max-[705px]/wall:pt-3 @max-[705px]/wall:gap-1' : 'grow justify-center')}>
       {/* The picture's name has the counts, in words. */}
@@ -140,7 +142,7 @@ function StepNumbers({ step, count, live }: { step: LineStep; count: number | un
 /**
  * Hover or focus lights up the chip's agents, a click keeps them lit. The widths at which its label gets shorter leave room
  * for every chip of the step with a two-digit count. Narrow, a chip is its mark and number: Checking's have no mark, so they
- * go, and Running's gives way when they would not all fit. Beside the Projects sidebar in a zoomed window the others
+ * go, and Running's, then Turn ended's, give way when they would not all fit. Beside the Projects sidebar in a zoomed window the others
  * close up, so they do not reach the counts of the steps next to Working; with a plan limit Failing's gives way there too.
  */
 function Chip({ part, count, step, room }: { part: LinePart; count: number; step: LineStep; room: (typeof ROOM)['five'] }) {
@@ -170,6 +172,7 @@ function Chip({ part, count, step, room }: { part: LinePart; count: number; step
         'h-[22px] inline-flex items-center gap-[5px] border rounded-full text-[11px] text-ink-2 whitespace-nowrap hover:border-line-hover hover:bg-ground hover:text-ink',
         working ? `px-2 @max-[705px]/wall:h-5 @max-[705px]/wall:px-[5px] @max-[705px]/wall:gap-[3px] ${room.chip}` : 'px-[5px]',
         mark === 'running' && room.running,
+        mark === 'ended' && room.ended,
         mark === 'failing' && room.failing,
         pinned ? 'border-line-hover bg-ground text-ink' : cn('border-transparent', working ? 'bg-ground/82' : 'bg-transparent'),
       )}

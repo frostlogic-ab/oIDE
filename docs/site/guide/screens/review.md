@@ -8,7 +8,8 @@ Source control, or from Focus > Changes.
 - **Changed files** on the left with `+/-` totals. A check marks files you marked as viewed. Toggle
   **Unified** or **Split** view.
 - **The diff** in the middle, with **Viewed** and **Open in editor** (opens the agent's copy in Files).
-- **Summary** on the right: the agent's own summary and the checks it ran (from its
+- **Summary** on the right: the card the work came from, as a link, with its acceptance criteria (and the
+  reviewer's result for each once there is one), the agent's own summary and the checks it ran (from its
   `submit_for_review` call), your feedback list, and the actions.
 
 ## Feedback
