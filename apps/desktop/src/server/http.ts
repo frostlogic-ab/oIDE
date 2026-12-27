@@ -371,6 +371,8 @@ export function createWebServer(o: WebServerOptions): WebServer {
       return json(res, status, { ok: false, error: { message: status === 413 ? 'Request too large' : 'Malformed request', code: 'bad_request' } });
     }
     const tab = tabId(req.headers['x-oide-tab']);
+    // Asking the orchestrator is a use: a tab reports input only every few seconds, and its drive goes to who asked.
+    if (tab && (request as { command?: unknown } | null)?.command === 'orchestrator.send') tabUsed(tab);
     const result = await o.router.dispatch(request, { senderId: 1, frameUrl: 'oide-web:', ...(tab ? { tab } : {}) });
     const command = request && typeof request === 'object' ? (request as { command?: unknown }).command : undefined;
     json(res, 200, result.ok ? { ok: true, value: webOutput(command, result.value, frameKey) } : result);

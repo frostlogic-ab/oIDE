@@ -152,4 +152,6 @@ server as on the desktop, and it starts with the server when the setting is on.
   The orchestrator itself still cannot change that setting or answer oIDE's own dialogs (`web.dialogAnswer`).
 - **A countdown needs a connected tab.** With none it ends `denied-no-ui`, as with no window on the desktop.
 - **Voice is not there yet.** The server reports it unavailable, so the button offers no push to talk and Settings ›
-  Orchestrator says so in one line. The drive banner, with the person's own input pausing a drive, is also still to come.
+  Orchestrator says so in one line. Drive mode holds one tab per drive,
+  the one the person asked in: only it moves, shows the banner and can pause. When it disconnects the drive ends, and the
+  rest of the request runs in the background.

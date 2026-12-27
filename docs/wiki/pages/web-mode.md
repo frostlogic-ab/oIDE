@@ -124,7 +124,10 @@ off in the browser** (every `voice.*` and `voiceOut.*` command answers `unavaila
   most recently used one still connected takes over, and a tab that reconnects with the same id keeps its place. A
   missing or malformed id (not 8 to 64 of `A-Z a-z 0-9 _ -`) only means the tab ranks after the used ones.
   `ctx.emit` reaches every tab; `ctx.emitActive` (events for one window) reaches only that tab and returns false when
-  none is connected. `ctx.hasWindow()` is true while a tab is connected; `ctx.getWindow()` is always null here.
+  none is connected. `ctx.activeTab()` gives that tab to keep (`BrowserTab`: its id, its own `emit`, `onGone`), one object per
+  open stream, for what must stay in one tab: the orchestrator's [drive](orchestrator.md#drive-or-background). Each command
+  carries its tab's id too (`x-oide-tab` on `/_oide/invoke`, `InvokeMeta.tab`), and `orchestrator.send` counts as a use of
+  the tab. A tab that connects again while its old stream still looks open ends the old one. `ctx.hasWindow()` is true while a tab is connected; `ctx.getWindow()` is always null here.
 - `server/dialogs.ts` (`WebDialogBroker`): `web.dialog` to every tab, first valid `web.dialogAnswer`
   wins, `web.dialogClosed` to the rest. No tab, 15 minutes without an answer, or quitting = Cancel.
   `setConfirmOverride` routes every `confirmNative` (already sanitized, SEC-31) through it.
@@ -145,7 +148,8 @@ off in the browser** (every `voice.*` and `voiceOut.*` command answers `unavaila
   counts too: the reload asks for the password). `onWebResumed` runs when a dropped stream is back.
 - The [orchestrator](orchestrator.md#web-mode) runs on the server, one for all tabs, by typing. `server/index.ts` makes the
   router and sets `ctx.invoke` before the services, as it can start inside `createCoreServices`. When a dropped stream is
-  back, its status, plans and thread are loaded again, so a missed reply shows without a reload. Anyone who passes the
+  back, its status, plans and thread are loaded again, so a missed reply shows without a reload. Drive mode moves only the
+  tab the person asked in, and only input there pauses it; closing that tab ends the drive. Anyone who passes the
   proxy can use it, including its Bypass all permissions.
 
 ## Proxy details
@@ -161,6 +165,5 @@ server's.
 Voice (its [helpers](#speech-and-voice-helpers) are ready on the server, the browser part is not built), desktop notifications, links opened by the server itself (`web.openUrl` opens in every tab and popup
 blockers usually stop it; links you click work), Reveal in file manager and Open logs folder, dropping files from your computer
 onto a prompt (use Attach file, which picks on the server), grid thumbnails of designs, auto-update
-(rebuild the image), telemetry and crash reports (nothing is started, asked or sent), the orchestrator's
-drive banner, and loopback dev
+(rebuild the image), telemetry and crash reports (nothing is started, asked or sent), and loopback dev
 servers in the Browser preview extension (they would be the browser's localhost, not the server's).

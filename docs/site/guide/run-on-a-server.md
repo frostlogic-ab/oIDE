@@ -96,10 +96,13 @@ orchestrator, shared by every tab: everyone sees the same conversation and the s
 can press **Cancel** or **Now**. Keep a tab open while it works: with none, a step that needs a countdown is
 refused. It starts again with the server and goes on with the same conversation.
 
+When it drives, it moves only the tab you asked in. A click, key press or scroll in that tab pauses it; press
+**Go on** or **Stop** in the banner. Other tabs stay where they are. If you close the driven tab, the rest of
+the request runs in the background, and your next request drives the tab you use then.
+
 ## Not available in web mode
 
 - Talking to the orchestrator by voice. Type to it instead.
-- The orchestrator's banner while it drives. Your own clicks do not pause it; press **Stop** in its panel.
 - Desktop notifications.
 - Reveal in file manager and Open logs folder.
 - Dropping files from your computer onto a prompt. Use Attach file, which picks a file on the server.

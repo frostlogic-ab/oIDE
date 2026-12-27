@@ -70,7 +70,8 @@ beforeEach(async () => {
     interrupt: async () => void interrupted++,
     sleep: async () => resting(),
   });
-  registerOrchestratorHandlers(router, { drive } as unknown as Services, {} as MainContext);
+  const orchestrator = { send: async () => drive.newRequest() };
+  registerOrchestratorHandlers(router, { drive, orchestrator } as unknown as Services, {} as MainContext);
   await new Promise<void>((ok) => web.server.listen(0, '127.0.0.1', ok));
   base = `http://127.0.0.1:${(web.server.address() as AddressInfo).port}`;
 });
@@ -108,6 +109,7 @@ async function openTab(id: string) {
     got,
     ended: () => ended,
     use: () => fetch(`${base}/_oide/tab`, { method: 'POST', headers }),
+    ask: () => fetch(`${base}/_oide/invoke`, { method: 'POST', headers, body: JSON.stringify({ command: 'orchestrator.send', input: { text: 'Open the board', source: 'text' } }) }),
     input: async (action: 'pause' | 'resume' | 'stop') => {
       const r = await fetch(`${base}/_oide/invoke`, { method: 'POST', headers, body: JSON.stringify({ command: 'orchestrator.drive', input: { action } }) });
       expect(await r.json()).toEqual({ ok: true, value: { ok: true } });
@@ -147,6 +149,17 @@ describe('drive mode with two browser tabs', () => {
     await command(BOARD);
     await expect.poll(() => b.got).toEqual(['driving', 'open artifact', 'highlight']);
     expect(a.got).toHaveLength(6);
+  });
+
+  it('drives the tab the person asked in, also when the other one reported its use later', async () => {
+    const a = await openTab(A);
+    const b = await openTab(B);
+    await a.use();
+    await b.use();
+    expect((await a.ask()).status).toBe(200);
+    await command(BOARD);
+    await expect.poll(() => a.got).toEqual(['driving', 'open artifact', 'highlight']);
+    expect(b.got).toEqual([]);
   });
 
   it("the other tab's input neither pauses, resumes nor stops the drive; the driven tab's does", async () => {
