@@ -16,13 +16,13 @@ and the Security and Settings screen pages once written.
   copy is taken with `VACUUM INTO <file>.v<old>.<ts>.bak` (last 3 kept). A database newer than the
   build is refused. `transaction()` nests with savepoints.
 - `openStore(file)` / `createStore(database)` → `Store { database, projects, agents, subagents,
-  events, usage, review, ui, extensions, customServers, settings, close() }`. Main opens
+  events, usage, review, ui, extensions, customServers, settings, vault, close() }` (`close` also locks the Vault). Main opens
   `<userData>/oide.db` once at startup.
 - Every row read back is validated with the protocol Zod schemas (or the store's own for
   store-only shapes). Events that no longer validate read back as `{ type: 'unknown', rawType }`
   so a timeline never breaks.
 
-## Tables (migration 1, plus 2: `review_comments.side`, 3: archived agents, 4: daily usage rollup, 5: reviewer comments, 6: flow events, 7: schedules, 8: `checks_flaky` flow events, 12: `flow_events.landing`, 14: `checks_done` and `gate_batch` flow events with `flow_events.gate_batch`, 16: `slot_wait`, `review_done` and `asked` flow events, 17: plan usage samples, 18: `sent_back` flow events, 19: `flow_events.dispatch`)
+## Tables (migration 1, plus 2: `review_comments.side`, 3: archived agents, 4: daily usage rollup, 5: reviewer comments, 6: flow events, 7: schedules, 8: `checks_flaky` flow events, 12: `flow_events.landing`, 14: `checks_done` and `gate_batch` flow events with `flow_events.gate_batch`, 16: `slot_wait`, `review_done` and `asked` flow events, 17: plan usage samples, 18: `sent_back` flow events, 19: `flow_events.dispatch`, 20: the Vault's tables)
 
 | Table | Contents | Repository |
 | --- | --- | --- |
@@ -44,6 +44,7 @@ and the Security and Settings screen pages once written.
 | `extensions` | `InstalledExtension` JSON | `ExtensionsRepo`: `list`, `get`, `byName`, `upsert`, `remove` |
 | `custom_servers` | `CustomServer` JSON saved to "My settings" | `CustomServersRepo` (same API) |
 | `secrets` | key, ciphertext BLOB | `SqliteSecretStore` |
+| `vault_header`, `vault_entries`, `vault_grants`, `vault_log` | the Vault (migration 20, [vault](vault.md)): one readable header row (JSON: key parameters, salts, the wrapped vault key); every other row is a random id or a sequence number and one encrypted BLOB. Nothing uses `vault_grants` and `vault_log` yet | `VaultStore` (`store.vault`) |
 
 ### Events
 
@@ -152,6 +153,9 @@ app fills from Electron `safeStorage` (writes refused when encryption is unavail
 `MemorySecretStore` for tests. Keys are namespaced and validated: `model:<id>`, `ext:<name>:<key>`,
 `mcp:<server>:token`, `mcp:<server>:env:<VAR>` (`secretKeys.*` helpers, `deletePrefix`). Claude
 credentials are never stored; the namespaces leave no slot for them.
+
+The [Vault](vault.md) is separate: `SecretStore`'s key is in the OS keychain or, on a server, in a file that agents
+can read; the Vault's is never on disk unwrapped.
 
 ## Credential guard
 
