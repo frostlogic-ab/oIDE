@@ -26,6 +26,27 @@ export interface CliEntry {
   /** Signed out, not found, untested version, or a used-up quota / reached limit: shows its own warn chip. */
   needsYou: boolean;
   signedOut: boolean;
+  /** When a used-up quota or reached limit resets, and what its agents do until then. */
+  limit?: string;
+}
+
+/** The agent CLIs of this computer as the status bar and the phone's Status sheet list them. */
+export function useCliEntries(now: number): CliEntry[] {
+  const info = useCli((s) => s.info);
+  const detected = useCli((s) => s.detected);
+  const checking = useCli((s) => s.checking);
+  const agy = useAgy((s) => s.info);
+  const agyChecking = useAgy((s) => s.checking);
+  const codex = useCodex((s) => s.info);
+  const codexChecking = useCodex((s) => s.checking);
+  return cliEntries({ info, detected, checking }, { info: agy, checking: agyChecking }, { info: codex, checking: codexChecking }, now);
+}
+
+function limitText(id: 'antigravity' | 'codex', info: CliInfo, until: number, now: number): string {
+  const resets = `It resets ${formatResetIn(until, now)} (${formatResetTime(until, now)}).`;
+  return id === 'antigravity'
+    ? `${info.planName ? `${info.planName}: ` : ''}quota used up. ${resets} Antigravity agents wait; oIDE does not retry.`
+    : `Codex usage limit reached. ${resets} Codex agents wait; oIDE does not retry.`;
 }
 
 const TONE: Record<Tone, string> = { ok: 'var(--color-ok)', warn: 'var(--color-warn)', bad: 'var(--color-bad)', idle: 'var(--color-ink-4)' };
@@ -96,6 +117,7 @@ export function cliEntries({ info: claude, detected, checking }: CliSnapshot, ag
                 : SIGN_IN_UNKNOWN,
       needsYou: limited || signedOut || untested,
       signedOut,
+      ...(limited ? { limit: limitText(id, info, until, now) } : {}),
     });
   }
   return list;
@@ -121,15 +143,11 @@ export interface StatusExtras {
  */
 export function AgentClis({ now, extras }: { now: number; extras: StatusExtras }) {
   const claude = useCli((s) => s.info);
-  const detected = useCli((s) => s.detected);
-  const claudeChecking = useCli((s) => s.checking);
   const agy = useAgy((s) => s.info);
-  const agyChecking = useAgy((s) => s.checking);
   const codex = useCodex((s) => s.info);
-  const codexChecking = useCodex((s) => s.checking);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
-  const entries = cliEntries({ info: claude, detected, checking: claudeChecking }, { info: agy, checking: agyChecking }, { info: codex, checking: codexChecking }, now);
+  const entries = useCliEntries(now);
   const close = (refocus = true) => {
     setOpen(false);
     if (refocus) triggerRef.current?.focus();
@@ -196,12 +214,8 @@ function CliProblem({ entry, now, claude, agy, codex }: { entry: CliEntry; now: 
   const info = entry.id === 'antigravity' ? agy : codex;
   const until = info?.rateLimitedUntil ?? 0;
   if (until > now) {
-    const content =
-      entry.id === 'antigravity'
-        ? `${info?.planName ? `${info.planName}: ` : ''}quota used up. It resets ${formatResetIn(until, now)} (${formatResetTime(until, now)}). Antigravity agents wait; oIDE does not retry.`
-        : `Codex usage limit reached. It resets ${formatResetIn(until, now)} (${formatResetTime(until, now)}). Codex agents wait; oIDE does not retry.`;
     return (
-      <Tooltip content={content} placement="top-start" portal>
+      <Tooltip content={entry.limit} placement="top-start" portal>
         <button type="button" onClick={() => navigate('settings', { section: entry.section })} className={`${WARN_CHIP} text-warn`}>
           {dot}
           {entry.id === 'antigravity' ? 'Antigravity quota used up' : 'Codex limit reached'} · resets {formatResetIn(until, now)}
@@ -225,7 +239,42 @@ function CliProblem({ entry, now, claude, agy, codex }: { entry: CliEntry; now: 
   );
 }
 
-const LINK = 'shrink-0 bg-transparent border-0 p-0 text-link hover:text-link-hover hover:underline cursor-pointer text-[12px] whitespace-nowrap';
+const LINK = 'shrink-0 bg-transparent border-0 p-0 text-link hover:text-link-hover hover:underline cursor-pointer text-[12px] whitespace-nowrap touch:min-h-11 touch:px-1.5';
+
+/** Each CLI with its version, state and plan, Sign in when it is signed out, and its Settings section. `act` runs first (closes what shows them). */
+export function CliRows({ entries, act }: { entries: CliEntry[]; act: (fn: () => void) => () => void }) {
+  const openSignIn = useTerminals((s) => s.openSignIn);
+  return (
+    <ul className="m-0 py-1 px-0 list-none">
+      {entries.map((e) => (
+        <li key={e.id} className="flex items-center gap-2 px-3 py-1.5" data-testid="cli-row">
+          <StatusDot color={TONE[e.tone]} size={7} />
+          <span className="flex-1 min-w-0 flex flex-col">
+            <span className="flex items-baseline gap-1.5 min-w-0">
+              <span className="text-ink">{e.name}</span>
+              {e.version && <span className="font-mono text-[11px] text-ink-3">{e.version}</span>}
+            </span>
+            <span className={`truncate phone:whitespace-normal text-[11.5px] ${e.needsYou ? 'text-warn' : 'text-ink-3'}`}>
+              {e.state}
+              {e.planName ? ` · ${e.id === 'codex' ? `Plan: ${e.planName}` : e.planName}` : ''}
+            </span>
+            {e.limit && <span className="hidden phone:block text-[11.5px] text-ink-3">{e.limit}</span>}
+          </span>
+          {e.signedOut && (
+            <button type="button" data-cli-item className={LINK} onClick={act(() => (e.id === 'claude' ? openSignIn() : openSignIn(undefined, e.name, e.id)))} aria-label={`Sign in to ${e.name}`}>
+              Sign in
+            </button>
+          )}
+          <button type="button" data-cli-item className={LINK} onClick={act(() => navigate('settings', { section: e.section }))} aria-label={`Open Settings › ${e.name}`}>
+            Settings
+          </button>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+const POPOVER_WIDTH = 360;
 
 /**
  * Each agent CLI with its version, state and plan, a Sign in link when it is signed out, and its Settings
@@ -233,12 +282,11 @@ const LINK = 'shrink-0 bg-transparent border-0 p-0 text-link hover:text-link-hov
  * End and Tab move between the controls, Esc closes back to the chip.
  */
 function CliPopover({ triggerRef, entries, extras, onClose }: { triggerRef: RefObject<HTMLButtonElement | null>; entries: CliEntry[]; extras: StatusExtras; onClose: (refocus?: boolean) => void }) {
-  const openSignIn = useTerminals((s) => s.openSignIn);
   const ref = useRef<HTMLDivElement>(null);
   const headingId = useId();
   const place = (): CSSProperties => {
     const r = triggerRef.current?.getBoundingClientRect();
-    return r ? { bottom: window.innerHeight - r.top + 4, left: Math.max(8, r.left) } : { bottom: 30, left: 8 };
+    return r ? { bottom: window.innerHeight - r.top + 4, left: Math.max(8, Math.min(r.left, window.innerWidth - POPOVER_WIDTH - 8)) } : { bottom: 30, left: 8 };
   };
   const [pos, setPos] = useState<CSSProperties>(place);
   const items = () => [...(ref.current?.querySelectorAll<HTMLElement>('[data-cli-item]') ?? [])];
@@ -294,31 +342,7 @@ function CliPopover({ triggerRef, entries, extras, onClose }: { triggerRef: RefO
           Agent CLIs
         </span>
       </div>
-      <ul className="m-0 py-1 px-0 list-none">
-        {entries.map((e) => (
-          <li key={e.id} className="flex items-center gap-2 px-3 py-1.5" data-testid="cli-row">
-            <StatusDot color={TONE[e.tone]} size={7} />
-            <span className="flex-1 min-w-0 flex flex-col">
-              <span className="flex items-baseline gap-1.5 min-w-0">
-                <span className="text-ink">{e.name}</span>
-                {e.version && <span className="font-mono text-[11px] text-ink-3">{e.version}</span>}
-              </span>
-              <span className={`truncate text-[11.5px] ${e.needsYou ? 'text-warn' : 'text-ink-3'}`}>
-                {e.state}
-                {e.planName ? ` · ${e.id === 'codex' ? `Plan: ${e.planName}` : e.planName}` : ''}
-              </span>
-            </span>
-            {e.signedOut && (
-              <button type="button" data-cli-item className={LINK} onClick={act(() => (e.id === 'claude' ? openSignIn() : openSignIn(undefined, e.name, e.id)))} aria-label={`Sign in to ${e.name}`}>
-                Sign in
-              </button>
-            )}
-            <button type="button" data-cli-item className={LINK} onClick={act(() => navigate('settings', { section: e.section }))} aria-label={`Open Settings › ${e.name}`}>
-              Settings
-            </button>
-          </li>
-        ))}
-      </ul>
+      <CliRows entries={entries} act={act} />
       <Footer extras={extras} act={act} />
     </div>,
     document.body,

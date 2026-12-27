@@ -1,11 +1,15 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { AgentSummary, type OideBridge } from '@oide/protocol';
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { AgentSummary, ExtensionManifest, InstalledExtension, type OideBridge } from '@oide/protocol';
 import { installFallbackBridge } from '../../lib/bridge';
+import { stubMedia } from '../../lib/mediaTestHelper';
+import { useExtensions } from '../../extensions/store';
 import { useAgents } from '../../stores/agents';
 import { useRouter } from '../../stores/router';
 import { useArtifactFeedback } from '../../screens/Artifacts/feedbackStore';
+import { useCli } from '../../stores/cli';
+import { PhoneNav } from './PhoneNav';
 import { Rail } from './Rail';
 
 const now = Date.now();
@@ -20,6 +24,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
+  vi.unstubAllGlobals();
   delete (window as { oide?: unknown }).oide;
 });
 
@@ -70,5 +75,87 @@ describe('Rail: Autopilot', () => {
     expect(within(nav()).getByRole('button', { name: 'Autopilot' }).getAttribute('aria-current')).toBe('page');
     act(() => useRouter.getState().goBack());
     expect(useRouter.getState().route.screen).toBe('wall');
+  });
+});
+
+describe('PhoneNav: the rail of a phone', () => {
+  // The browser-history entry of a closed sheet is settled in a task of its own (lib/backStep.ts): let it run while there is a window.
+  afterAll(() => new Promise<void>((done) => setTimeout(done, 0)));
+  const board = InstalledExtension.parse({
+    id: 'planner',
+    name: 'planner',
+    version: '1.0.0',
+    displayName: 'Release planner',
+    source: 'builtin',
+    path: '/x/planner',
+    enabledGlobally: true,
+    manifest: ExtensionManifest.parse({
+      name: 'planner',
+      version: '1.0.0',
+      oide: { engine: '^1.0.0', displayName: 'Release planner', contributes: { panels: [{ id: 'board', title: 'Releases', entry: 'dist/b.html', location: 'screen' }] } },
+    }),
+  });
+  const claude = (signedIn: 'yes' | 'no') => useCli.setState({ detected: true, info: { found: true, inTestedRange: true, version: '2.1.281', signedIn, features: {} } });
+  const tabs = () => within(nav()).getAllByRole('button').map((b) => b.getAttribute('aria-label'));
+  const openMore = () => {
+    fireEvent.click(within(nav()).getByRole('button', { name: /^More/ }));
+    return screen.getByRole('dialog', { name: 'More' });
+  };
+
+  beforeEach(() => {
+    stubMedia({ phone: true, touch: true });
+    set([]);
+    claude('yes');
+    useExtensions.setState({ installed: [board], loaded: true });
+  });
+  afterEach(() => {
+    useExtensions.setState({ installed: [] });
+    useCli.setState({ detected: false, info: null });
+  });
+
+  it('has the four main screens and More, and marks the current one', () => {
+    render(<PhoneNav active="source-control" />);
+    expect(tabs()).toEqual(['Agents', 'Artifacts', 'Source control', 'Autopilot', 'More']);
+    expect(nav().querySelectorAll('[aria-current]')).toHaveLength(1);
+    expect(within(nav()).getByRole('button', { name: 'Source control' }).getAttribute('aria-current')).toBe('page');
+    fireEvent.click(within(nav()).getByRole('button', { name: 'Autopilot' }));
+    expect(useRouter.getState().route).toEqual({ screen: 'autopilot', params: {} });
+  });
+
+  it('More lists the other screens by name, extension screens included; a tap opens one and closes the sheet', () => {
+    render(<PhoneNav active="agents" />);
+    const names = within(openMore()).getAllByRole('button').map((b) => b.textContent);
+    expect(names.filter(Boolean)).toEqual(['Files', 'Marketplace', 'Settings', 'RReleasesRelease planner', 'StatusAgent CLIs, plan usage, Autopilot, notifications']);
+    fireEvent.click(screen.getByRole('button', { name: /Releases/ }));
+    expect(useRouter.getState().route).toEqual({ screen: 'extension', params: { extension: 'planner', panelId: 'board' } });
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('a screen that is in More marks More on the bar and its own row in the sheet', () => {
+    useRouter.setState({ route: { screen: 'extension', params: { extension: 'planner', panelId: 'board' } } });
+    render(<PhoneNav active="extension" />);
+    expect(within(nav()).getByRole('button', { name: 'More' }).getAttribute('aria-current')).toBe('true');
+    const marked = openMore().querySelectorAll('[aria-current]');
+    expect([...marked].map((m) => m.textContent)).toEqual([expect.stringContaining('Releases')]);
+  });
+
+  it('keeps the count of artifact agents that wait, and opens the first one', () => {
+    set([agent('a-perm', 'needs-permission', { artifactId: 'art-site', workIn: 'artifact-folder' })]);
+    render(<PhoneNav active="agents" />);
+    const item = within(nav()).getByRole('button', { name: 'Artifacts: an artifact agent needs you' });
+    expect(within(item).getByTestId('rail-artifacts-needs').textContent).toBe('1');
+    fireEvent.click(item);
+    expect(useRouter.getState().route).toEqual({ screen: 'artifacts', params: { artifactId: 'art-site', open: true } });
+  });
+
+  it('a dot on More while something in Status needs the person; More says what, and Status opens from there', () => {
+    render(<PhoneNav active="agents" />);
+    expect(screen.queryByTestId('more-needs')).toBeNull();
+    act(() => claude('no'));
+    expect(screen.getByTestId('more-needs')).toBeTruthy();
+    expect(within(nav()).getByRole('button', { name: 'More: something in Status needs you' })).toBeTruthy();
+    fireEvent.click(within(openMore()).getByRole('button', { name: /^Status/ }));
+    expect(screen.queryByRole('dialog', { name: 'More' })).toBeNull();
+    expect(screen.getByRole('dialog', { name: 'Status' }).textContent).toContain('Signed out');
   });
 });

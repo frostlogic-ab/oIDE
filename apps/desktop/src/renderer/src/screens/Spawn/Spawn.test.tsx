@@ -475,6 +475,76 @@ describe('Spawn', () => {
   });
 });
 
+describe('Spawn › On a phone', () => {
+  const matchMedia = (matches: boolean) => vi.stubGlobal('matchMedia', () => ({ matches, addEventListener: () => {}, removeEventListener: () => {} }));
+  const dialog = (name: string) => screen.queryByRole('dialog', { name });
+  const type = (goal: string) => fireEvent.change(screen.getByLabelText('Goal'), { target: { value: goal } });
+  /** The history steps settle in tasks of their own (lib/backStep.ts). */
+  const settled = () => act(() => new Promise((r) => setTimeout(r, 30)));
+  const back = async () => {
+    window.history.back();
+    await settled();
+  };
+  beforeEach(() => matchMedia(true));
+  afterEach(async () => {
+    cleanup();
+    await settled();
+    vi.unstubAllGlobals();
+  });
+
+  it('Back asks before typed text is lost, then closes the question and not Spawn', async () => {
+    render(<SpawnScreen />);
+    type('Fix the login test');
+    await settled();
+    await back();
+    expect(dialog('Discard this agent?')).toBeTruthy();
+    await back();
+    expect(dialog('Discard this agent?')).toBeNull();
+    expect((screen.getByLabelText('Goal') as HTMLTextAreaElement).value).toBe('Fix the login test');
+    expect(useRouter.getState().route.screen).toBe('spawn');
+  });
+
+  it('Back closes the schedule dialog first, and Spawn at once when there is nothing to lose', async () => {
+    render(<SpawnScreen />);
+    type('Fix the login test');
+    fireEvent.click(screen.getByRole('button', { name: 'Save as schedule…' }));
+    expect(dialog('Save as schedule')).toBeTruthy();
+    await settled();
+    await back();
+    expect(dialog('Save as schedule')).toBeNull();
+    expect(dialog('Discard this agent?')).toBeNull();
+    type('');
+    await back();
+    expect(useRouter.getState().route.screen).toBe('wall');
+  });
+
+  it('takes no history step in a wide window with a mouse', async () => {
+    matchMedia(false);
+    render(<SpawnScreen />);
+    await settled();
+    expect((window.history.state as { oideBackSteps?: number } | null)?.oideBackSteps ?? 0).toBe(0);
+  });
+
+  it('covers the visible window, with Spawn agent on a row of its own and no key hints by touch', () => {
+    render(<SpawnScreen />);
+    expect(dialog('Spawn an agent')!.className).toContain('phone:h-(--app-height)');
+    const spawn = screen.getByRole('button', { name: /Spawn agent/ });
+    expect(spawn.className).toMatch(/phone:order-first.*phone:basis-96/);
+    expect(spawn.querySelector('kbd')!.className).toContain('touch:hidden');
+    expect(screen.getByText(/^Shift \+ Tab/).className).toContain('touch:hidden');
+  });
+
+  it('puts the modes in one column and the presets in two, as before at other widths', () => {
+    render(<SpawnScreen />);
+    const modes = screen.getByRole('radiogroup', { name: 'Mode' });
+    const presets = screen.getByRole('radiogroup', { name: 'Models' });
+    expect(modes.className).toContain('phone:grid-cols-1');
+    expect(presets.className).toContain('phone:grid-cols-2');
+    expect(modes.style.getPropertyValue('--cards')).toBe('repeat(5, minmax(0, 1fr))');
+    expect(presets.style.getPropertyValue('--cards')).toBe('repeat(4, minmax(0, 1fr))');
+  });
+});
+
 describe('Spawn › Minimize', () => {
   /** What AppFrame's SpawnHost and the status bar do: keep Spawn mounted while docked, show the tab. */
   function Host() {

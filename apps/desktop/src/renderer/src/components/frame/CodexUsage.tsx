@@ -21,7 +21,7 @@ export function codexMeterWindows(usage: CliInfo['usage'], now: number): CodexWi
   return live.filter((u) => keep.has(u));
 }
 
-const pctOf = (u: CodexWindow): number => Math.round(Math.min(100, Math.max(0, u.usedPercent)));
+export const codexPct = (u: CodexWindow): number => Math.round(Math.min(100, Math.max(0, u.usedPercent)));
 
 /**
  * Status-bar meter of the Codex plan (ADR 0040): the usage windows Codex itself reported
@@ -35,7 +35,7 @@ export function CodexUsageMeter({ info, now }: { info: CliInfo | null; now: numb
   if (!meters.length) return null;
   const lines = [
     ...(info.planName ? [`Codex plan: ${info.planName}`] : []),
-    ...all.map((u) => `${codexWindowLabel(u.windowMinutes)}: ${pctOf(u)}% used${u.resetsAt !== undefined ? ` · resets ${formatResetWhen(u.resetsAt, now)}` : ''}`),
+    ...all.map((u) => `${codexWindowLabel(u.windowMinutes)}: ${codexPct(u)}% used${u.resetsAt !== undefined ? ` · resets ${formatResetWhen(u.resetsAt, now)}` : ''}`),
     'Reported by the Codex CLI',
   ];
   return (
@@ -55,7 +55,7 @@ export function CodexUsageMeter({ info, now }: { info: CliInfo | null; now: numb
       <button
         type="button"
         onClick={() => navigate('settings', { section: 'codex' })}
-        aria-label={`Codex plan usage: ${meters.map((u) => `${codexWindowLabel(u.windowMinutes)} ${pctOf(u)}%`).join(', ')}`}
+        aria-label={`Codex plan usage: ${meters.map((u) => `${codexWindowLabel(u.windowMinutes)} ${codexPct(u)}%`).join(', ')}`}
         className="h-[22px] flex items-center gap-1.5 px-2 border-0 rounded-[5px] bg-transparent text-ink-3 text-[11.5px] hover:bg-selected hover:text-ink focus-visible:bg-selected"
       >
         <span aria-hidden="true">Codex</span>
@@ -67,10 +67,10 @@ export function CodexUsageMeter({ info, now }: { info: CliInfo | null; now: numb
               </span>
             )}
             <span aria-hidden="true" className="w-10 h-[5px] rounded-[3px] bg-line-2 inline-block overflow-hidden">
-              <span className="block h-[5px]" style={{ width: `${pctOf(u)}%`, background: u.usedPercent >= 60 ? 'var(--color-warn)' : 'var(--color-accent)' }} />
+              <span className="block h-[5px]" style={{ width: `${codexPct(u)}%`, background: u.usedPercent >= 60 ? 'var(--color-warn)' : 'var(--color-accent)' }} />
             </span>
             <span aria-hidden="true" className="text-ink">
-              {pctOf(u)}%
+              {codexPct(u)}%
             </span>
           </Fragment>
         ))}

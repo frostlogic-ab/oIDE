@@ -84,6 +84,27 @@ attempts or attachments: every run is one agent in a new worktree from main), to
 closes Spawn. Ctrl+Enter while the rule dialog is open does not spawn. Main refuses untrusted projects; the first schedule switched on asks in a native dialog. See
 [schedules](schedules.md).
 
+## On a phone
+
+What `phone:` (narrow window) and `touch:` (finger) mean, and the shared rules: [phone](phone.md). At 1280px with a mouse
+nothing here applies.
+
+- **The dialog is the screen.** It covers the visible window, above the keyboard. **Spawn agent** has a row of its own at full
+  width in the footer, over Cancel and Save as schedule…; in a phone turned sideways the three share one row. The note "Runs …"
+  is not shown. By touch there are no key hints (Ctrl+Enter, Shift+Tab).
+- **The goal comes first**, five lines high. By touch it grows with the text, up to half the window, as there is no edge to
+  drag. Enter makes a new line. Only the "not installed" or "signed out" notice stands above it.
+- **Columns** (`CardRadioGroup` `phoneColumns`): Project, Work in, Account, Mode and How agents pick models in one, the model
+  presets in two, each with its explanation. A model row is name, models, effort under each other; the models wrap, so custom
+  ones show without scrolling sideways.
+- **Finger sizes**: context chips and attachments are 44px high, and a long name is cut at the window's edge. The path or link in
+  Add context has a row of its own over Add and Cancel.
+- **The browser's Back** (`useBackStep`, by touch or in a narrow window) closes what is on top: the discard question, the schedule
+  dialog, then Spawn, which asks first when something was typed. Under Sign in and Sketch, which have their own buttons, it does
+  nothing.
+- **Save as schedule** (and Edit in Settings) has one padding, the three rules side by side at 360px, days in rows of four, and
+  its buttons in the footer, in view above the keyboard.
+
 ## Rules
 
 - **Antigravity** ([ADR 0030](../../adr/0030-agent-cli-providers-and-antigravity-over-acp.md)): never the project
@@ -127,7 +148,7 @@ section without `mcp-config`.
 ## Keeping what the user typed
 - The Spawn dialog does not close on a scrim click (`dismissOnScrim={false}`); Esc and Cancel still close it.
 - Closing it (Esc, ×, Cancel) or following its Edit presets, Find more in Marketplace or Settings links asks "Discard this agent?" (Keep editing / Discard) when the user typed a goal, added context beyond what the route pre-filled, or attached files; with nothing to lose it closes at once. Ctrl/Cmd+Enter is ignored while that confirm is open.
-- **Minimize** (the − button next to ×) docks the dialog as a tab in the status bar
+- **Minimize** (the − button next to ×) docks the dialog as a tab in the status bar (on a phone a chip above the bottom bar)
   (`components/frame/SpawnDockTab.tsx`, `stores/spawnDock.ts`) and goes back to the screen the user came
   from (never to another Spawn route), so they can take screenshots, copy code or open artifacts while
   writing the goal. `AppFrame`'s `SpawnHost` renders the Spawn screen outside the per-route subtree, so it
@@ -168,6 +189,10 @@ sends `provider`, the picked agy slug as a single strategy, no account or custom
 disabled and left when switching; a Work in error (project folder held anyway) focuses Work in, described by its error; Settings › Agents › Agent CLI for new agents preselects Antigravity with its
 default model; `buildSpec` checks Bypass against Settings › Antigravity, refuses the project folder, sends
 `default` for agy's own model, and ignores a removed Claude Code account.
+
+On a phone, `Spawn.test.tsx`, `SpawnCodex.test.tsx`, `SpawnAntigravity.test.tsx` and `ContextChips.test.tsx` cover Back, the columns
+and a draft that keeps its CLI, model and mode over Minimize. `e2e/phone-spawn.spec.ts` does it by tapping, at 390 × 844, 360 × 800
+and 420px high: every option for each CLI, context, Minimize and Back, a schedule made and changed, agents started.
 
 ## One-time teaching tips
 

@@ -15,7 +15,8 @@ const TEXT: Record<Exclude<WebConnectionState, 'connecting' | 'live'>, { message
 
 /**
  * Web mode only (ADR 0025): what the event stream is doing, with a Reload button. The page never
- * reloads by itself, so unsaved editor buffers, drafts and prompts are never thrown away.
+ * reloads by itself, so unsaved editor buffers, drafts and prompts are never thrown away. On a phone it is full width, in
+ * the column of BottomLines.tsx.
  */
 export function WebConnectionBanner() {
   const [state, setState] = useState<WebConnectionState>(webConnectionState);
@@ -45,11 +46,11 @@ export function WebConnectionBanner() {
     <div
       role="status"
       className={cn(
-        'fixed left-1/2 -translate-x-1/2 bottom-[38px] z-50 flex items-center gap-3 rounded-lg border px-3 py-2 text-[12.5px] shadow-lg bg-card',
+        'fixed left-1/2 -translate-x-1/2 bottom-[38px] z-50 flex items-center gap-3 rounded-lg border px-3 py-2 text-[12.5px] shadow-lg bg-card phone:relative phone:left-0 phone:bottom-0 phone:translate-x-0 phone:w-full phone:box-border phone:shrink-0 phone:pointer-events-auto',
         t.tone === 'warn' ? 'border-warn text-ink' : 'border-review text-ink',
       )}
     >
-      <span>{t.message}</span>
+      <span className="phone:flex-1 phone:min-w-0">{t.message}</span>
       {t.reload && (
         <Button variant="primary" onClick={() => location.reload()}>
           Reload

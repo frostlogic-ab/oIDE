@@ -19,7 +19,8 @@ const LEVEL: Readonly<
  * Toasts: dark raised cards in the app's own palette (ADR 0022; the canvas drew a light pill).
  * Bottom-left, just right of the rail and above the status bar, so they never sit over a screen's
  * action column (Review's Merge / Open pull request, tile buttons, the Focus composer). A screen with buttons along its
- * lower edge lifts them with `--toast-lift` (the line's answer cards). At most 3
+ * lower edge lifts them with `--toast-lift` (the line's answer cards). On a phone they take the full width, in the column
+ * of BottomLines.tsx, their buttons under the text. At most 3
  * (stores/ui.ts `MAX_TOASTS`); info and success leave after 5 s, warnings after 10 s, errors stay
  * until dismissed. A toast with a second answer drops Dismiss (×) only when it times out: a sticky
  * one keeps it after its buttons, so closing it is never the same as answering. Hover or focus holds a toast. The region is polite; errors announce assertively
@@ -32,7 +33,7 @@ export function Toasts() {
   const release = useUi((s) => s.releaseToast);
   return (
     <div
-      className="fixed left-[calc(var(--spacing-rail)+16px)] bottom-[calc(var(--spacing-status)+12px+var(--toast-lift,0px))] z-40 flex flex-col items-start gap-2 pointer-events-none"
+      className="fixed left-[calc(var(--spacing-rail)+16px)] bottom-[calc(var(--spacing-status)+12px+var(--toast-lift,0px))] z-40 flex flex-col items-start gap-2 pointer-events-none phone:z-[46] phone:relative phone:left-0 phone:bottom-0 phone:w-full phone:min-h-0 phone:items-stretch phone:overflow-y-auto"
       aria-live="polite"
       aria-label="Notifications"
       role="region"
@@ -52,7 +53,7 @@ export function Toasts() {
               if (!e.currentTarget.contains(e.relatedTarget as Node | null)) release(t.id);
             }}
             className={cn(
-              'pointer-events-auto flex items-start gap-2.5 min-w-[280px] max-w-[480px] py-2 pr-2 pl-3',
+              'pointer-events-auto flex items-start gap-2.5 min-w-[280px] max-w-[480px] py-2 pr-2 pl-3 phone:flex-wrap phone:shrink-0 phone:min-w-0 phone:max-w-none',
               'rounded-lg border bg-raised text-ink text-[12.5px] shadow-toast motion-safe:animate-toast-in',
               look.border,
             )}
@@ -60,14 +61,14 @@ export function Toasts() {
             <span className={cn('h-7 flex items-center shrink-0', look.tone)}>
               <Icon name={look.icon} size={16} title={look.label} />
             </span>
-            <span className="flex-1 min-w-0 py-[5.5px] leading-[17px] break-words">
+            <span className="flex-1 phone:basis-[60%] min-w-0 py-[5.5px] leading-[17px] break-words">
               {t.message}
               {(t.count ?? 1) > 1 && (
                 <span className="ml-1.5 px-1 rounded-xs bg-line-2 font-mono text-[11px] text-ink-3 align-[1px]">×{t.count}</span>
               )}
             </span>
             {(t.action || t.secondary) && (
-              <span className="flex items-center gap-1.5 shrink-0">
+              <span className="flex items-center gap-1.5 shrink-0 phone:order-last phone:w-full phone:justify-end">
                 {t.action && (
                   <button
                     type="button"

@@ -23,12 +23,12 @@ export default function ExtensionScreen() {
       className="flex-1 min-w-0 min-h-0 flex flex-col bg-panel"
     >
       <HeaderSlot name="title">
-        <span className="flex items-center gap-1.5 text-[12.5px] whitespace-nowrap">
-          <span className="text-ink-3">{panel?.displayName ?? 'Extension'}</span>
-          <span aria-hidden="true" className="text-ink-4">
+        <span className="flex items-center gap-1.5 text-[12.5px] whitespace-nowrap min-w-0">
+          <span className="text-ink-3 phone:hidden">{panel?.displayName ?? 'Extension'}</span>
+          <span aria-hidden="true" className="text-ink-4 phone:hidden">
             /
           </span>
-          <span className="text-ink">{panel?.title ?? 'Panel'}</span>
+          <span className="text-ink phone:truncate">{panel?.title ?? 'Panel'}</span>
         </span>
       </HeaderSlot>
       {panel ? (
