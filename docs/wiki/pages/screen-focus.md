@@ -15,9 +15,9 @@ Route: `focus { agentId, subagentId?, commandId? }` (`commandId`: a [background 
 
 | File | What it does |
 | --- | --- |
-| `index.tsx` | Screen: route → agent, keymap scope `focus` (J / K / N, Esc → Wall, Shift+Tab mode when nothing is focused), `FocusBody` (keyed by agent id): rows, row context, compact dialog, stop-subagent state, polite `aria-live` for new assistant text |
+| `index.tsx` | Screen: route → agent, keymap scope `focus` (J / K / N, Esc → the Agents screen, Shift+Tab mode when nothing is focused), the agent list, `useStops` (subagent and command stops), `FocusBody` (keyed by agent id): rows, row context, compact dialog, polite `aria-live` for new assistant text |
 | `model/transcript.ts` | Pure event → row mapping (`buildRows`), `eventsFor` / `groupByParent` (subagent filtering by `parentToolUseId`), tool labels/meta, `lineDiff` / `toolDiff`, `subagentSteps`, `subagentFiles`, `reportedSlashCommands` |
-| `model/focus.ts` | Agent list order and lines, `modeChoices` (the header mode menu: every mode in cycle order, Bypass disabled with its reason unless Settings allow it; project-folder agents too, ADR 0043), `nextMode` (Shift+Tab cycle over the enabled ones), `composeMessage` (composer → `UserMessage`), permission copy, subagent status text, token share, timeline geometry, routing line |
+| `model/focus.ts` | `modeChoices` (the header mode menu: every mode in cycle order, Bypass disabled with its reason unless Settings allow it; project-folder agents too, ADR 0043), `nextMode` (Shift+Tab cycle over the enabled ones), `composeMessage` (composer → `UserMessage`), permission copy, subagent status text, token share, timeline geometry, routing line |
 | `model/history.ts` | `useFocusHistory`: the transcript's own log for the agent on screen = `agents.events` pages (500, older pages on scroll-up via `beforeSeq`) merged with the store's live tail. Separate from the store because the store's tail is capped at 2000 and would drop scrolled-back history |
 | `model/ui.ts` | Expanded/collapsed state (subagent cards, tool output, thinking, long diffs) outside the rows, so it survives virtualization |
 | `components/Transcript.tsx` | `@tanstack/react-virtual` list with measured rows; sticks to the bottom until the user scrolls up ("Jump to latest"); top reach loads the previous page and keeps position |
@@ -27,7 +27,7 @@ Route: `focus { agentId, subagentId?, commandId? }` (`commandId`: a [background 
 | `components/TakeScenes.tsx` | [Step through a take's scenes](#step-through-a-takes-scenes): `SceneStrip` (chips, Previous / Next scene), `ScenesView` (a row per scene with its frame, copy, narration, screen and comment box), `useSceneFrames` (each scene's middle frame from a hidden second `<video>`) |
 | `components/Streaming.tsx` | "Writing…" from `partial` deltas: listens to `agents.batch` itself (partials are not stored), flushes once per frame, re-renders only itself |
 | `components/Markdown.tsx` | `marked` → DOMPurify (no style/iframe/img/forms) → cached HTML; links open via `shell.openLink` (http/https; main confirms a site off the allow-list first, see [security](security.md#window-hardening)); a refused link shows a toast |
-| `components/AgentList.tsx` | Mini wall: needs permission first, then other needs-you, review, running (an agent waiting on a job ranks with these; its second line reads "Waiting on *job*" in the dim tone, or "Waiting on a background job · 1m 5s" when no command is listed); current agent shows its lead + subagent tree, then its [background commands](#background-commands) (finished ones in a "Finished" disclosure). Right-click a card, or the Menu key / Shift+F10 on it, for the agent's menu (`agentMenuItems`, surface `focus_agent_list`; the Wall tile's, see [screen-wall](screen-wall.md)), so another agent can be stopped or archived without leaving the one on screen (Focus stays on it). The current agent's card is a focusable `<div>` so the Menu key reaches it; Compact goes straight out here (no dialog). **Right-click a subagent row** (or the Menu key / Shift+F10) for its menu (`subagentMenuItems`, shared with the Wall's subagent chips): Open subagent; Stop subagent while it is active (the header's `stopSub`, so the header's button turns into "Stopping at next tool call…" too, and the item shows that, disabled, once sent); Copy name. `context_menu_opened` surface `subagent` |
+| `components/AgentList.tsx` | [The agent list](#the-agent-list): the agents on the line as one-line rows (shared `components/LineRow.tsx` and `StatusMark.tsx`), grouped by what needs you and by step; the open agent shows its lead + subagent tree, then its [background commands](#background-commands) |
 | `components/BackgroundCommand.tsx` | One background command's view (`BackgroundCommandView`: command, folder, started at, timeout countdown, status, exit code, output tail, Stop) and the shared `StopCommandDialog` |
 | `lib/background.ts` (renderer, shared with the Wall) | Background command helpers: label, status colour and text, elapsed / timeout left, running vs finished split, tool use id → command id |
 | `components/SessionHeader.tsx` | Lead header (project, worktree, "started by <agent>" for an agent another agent started (`AgentSummary.startedBy`, ADR 0027; hidden below 700px), mode menu (any mode at any time, e.g. Plan → Manual → Auto or Bypass; portalled `Menu` so the clipping meta line does not cut it; a streaming transcript does not close it; Bypass offered to project-folder agents too (ADR 0043); Allow Bypass and Auto follow the agent's own CLI, ADR 0030), model (for Antigravity agents "Antigravity ·" and a menu of agy's models, switched live with `agents.setModel`), running time, context ring → compact, Raw terminal, Pause/Resume, Run again (error / stopped), Archive, More actions, Stop; the title is renamable: pencil or double-click, see [Header extras](#header-extras)) and subagent header (breadcrumb, model/effort/route/status/tokens, own context ring, Stop subagent) |
@@ -103,6 +103,37 @@ Subagent view = events whose `parentToolUseId` is the subagent's Task id, betwee
 "Task from the lead agent") and the closing note or its report. Messages typed there go to the lead,
 prefixed `About the subagent "<name>":`.
 
+## The agent list
+
+The line at hand (design: the Focus list of the oIDE Design), 216px wide and resizable. About thirty agents fit where six
+cards did.
+
+- **Groups**, top to bottom: Needs you, Ready to merge, Working, Checking, Queued, each with its count ("Needs you · 3").
+  Empty groups are not shown; landed work and reviewers are not listed. `lineGroups` in `lib/line.ts` decides both
+  ([screen-wall › The line](screen-wall.md#the-line)). An agent that needs you (`isNeedsYou`: the same agents N goes to)
+  is only under Needs you, whatever its step. A turn that ended, a pause and a stop do not count as needing you anywhere in
+  oIDE, so they lead Working.
+- **Rows** are the line's (`LineRow`): 26px, mark and title; the status and what it does now are in the tooltip and the
+  status in the accessible name. The open agent has `aria-current`. Another agent with subagents at work (running or
+  waiting for a permission) shows how many. Click or Enter opens an agent; on the open one it goes back to its lead.
+- **The open agent's tree** hangs under its row: lead, subagents, [background commands](#background-commands). An open agent
+  outside the project scope is listed in its group; one that is not on the line (a reviewer, an archived session, an
+  artifact's agent) is a row above the groups.
+- **Menus** (right-click, the Menu key or Shift+F10). An agent's row: the agent's menu (`agentMenuItems`, surface
+  `focus_agent_list`; the Wall tile's, see [screen-wall](screen-wall.md)), so another agent can be stopped or archived
+  without leaving this one; Compact goes straight out here (no dialog). A subagent's row: `subagentMenuItems`, shared with
+  the Wall's chips: Open subagent; Stop subagent while it is active (the header's `stopSub`, so the header's button turns
+  into "Stopping at next tool call…" too, and the item shows that, disabled, once sent); Copy name (surface `subagent`). A
+  command's row: `commandMenuItems`: Open command; Stop command… while it runs (asks first); Copy command (surface
+  `background_command`).
+- **Keys**: J and K walk the groups from top to bottom and wrap; N takes the next under Needs you. The open row scrolls into
+  view, and the keyboard focus goes along when it was on a row.
+- **An agent that changes group keeps its row**: the list is one flat `<ul>` with the headings in it, keyed by agent, so
+  React moves the row with its focus, open menu and tree. The list is outside `FocusBody`, so it keeps its scroll position
+  from agent to agent.
+- **Back** (the button, or Esc) returns to the view of the Agents screen the person left (`useWall.view` stays as it was).
+  The button reads "The line" when that is the Line, else "Back to wall".
+
 ## Background commands
 
 Commands the agent left running (`AgentSummary.backgroundCommands`, ADR 0054: Claude Code's Bash
@@ -113,7 +144,7 @@ Commands the agent left running (`AgentSummary.backgroundCommands`, ADR 0054: Cl
   icon, status dot, its description or the start of its command, elapsed time (only running rows tick, each on
   its own once-a-second clock). Finished ones (done, failed, timed out, stopped) fade and fold into a
   "Finished" disclosure, which stays open while one of them is on screen. Rows are buttons with
-  `aria-current`.
+  `aria-current` and a right-click menu (Open, Stop while running, Copy).
 - **Command view** (route `commandId`; an id the agent does not have falls back to the lead view): breadcrumb
   back to the lead, the label as the heading, status text and timeout countdown; the full command, the agent's
   working folder (the summary has no per-command cwd), started at, running for, timeout, status, exit code once
@@ -286,8 +317,8 @@ scrubbing (`components/TakeScenes.tsx`, wired in `TakePlayer`). Without scenes (
   Pause / "Context" show only their icon with the words kept as accessible names); subagent cards
   stay one row ("Subagent" and "routed as" drop, the name truncates); the permission prompt puts its
   text above one row of buttons.
-- Agent list titles wrap to two lines (canvas: "Getting-started rewrite"); the list scrolls and the
-  J / K / N hints stay pinned at the bottom.
+- The agent list is the oIDE Design's one-line rows, not the canvas's cards; the project, context meter and second line went
+  with the cards (the tooltip, the header). The J / K / N hints, which the design leaves out, stay pinned at the bottom.
 - A subagent id the agent does not have falls back to the lead view (the route is replaced); so does a background command id.
 - The lead header adds the model family ("Opus"), which the brief asks for and the canvas omits.
 - The routing line is derived from the tiers seen ("Opus leads and routes each task. Simple goes to Haiku,
@@ -410,10 +441,10 @@ A pretend shell answers `terminal.*`; `scripts.list` returns six pnpm scripts an
 ## Tests
 
 `model/transcript.test.ts` (row mapping, Read merge, the recorded image Read giving no user row, `readImagePath`, subagent cards and filtering, steps, diff,
-5k events < 200 ms), `model/focus.test.ts` (composer shapes, mode cycle, list order, token share,
+5k events < 200 ms), `model/focus.test.ts` (composer shapes, mode cycle, token share,
 timeline, history merge), `Focus.test.tsx` (jsdom: permission answers use the exact id, Y/D once,
 composer sends text / command / artifact, suggested actions above the composer (Review diff, Open PR only once the work waits for review), composer drafts (kept across agent switches and remounts, cleared by a successful send, kept on failure, dropped with the agent), /compact asks, queued disables, Shift+Tab and the header mode menu → `agents.setMode`,
-subagent view and Stop subagent, a subagent row's right-click menu (no Stop once done; Stop marks the header's button), background commands (sidebar rows and Finished disclosure, the command view with output and Stop through the confirm, a finished one's exit code and no Stop, a failed Stop's error, the Subagents tab section and count, unknown id), compact confirm, J and Esc, the queued goal card: shows and saves an edited goal,
+subagent view and Stop subagent, a subagent row's right-click menu (no Stop once done; Stop marks the header's button), background commands (sidebar rows and Finished disclosure, the command view with output and Stop through the confirm, a finished one's exit code and no Stop, a failed Stop's error, the Subagents tab section and count, unknown id, a command row's menu), the agent list (groups and counts, scope and the open agent off the line, J and K order and scrolling, focus kept on a row and in the tree when an agent changes group, subagent counts), Back and Esc from each view, compact confirm, the queued goal card: shows and saves an edited goal,
 Esc cancels, a `conflict` closes the editor, an open edit survives switching agents and is dropped with a toast
 when the agent starts, model picker, paused before it started, not offered once it ran or for a reviewer). Virtualized rows do not render in jsdom;
 the Playwright check covers them. `components/CaptureShot.test.tsx` (capture screenshots; an image Read shows its

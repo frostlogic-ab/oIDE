@@ -17,6 +17,8 @@ import { clearDraft, getDraft, resetDrafts } from './composerDrafts';
 import { PermissionPrompt } from './components/PermissionPrompt';
 import { resetGoalDrafts } from './components/QueuedGoal';
 import { useUi } from '../../stores/ui';
+import WallScreen from '../Wall/index';
+import { useWall } from '../Wall/wallState';
 import { useRenameRequest } from './actions';
 import FocusScreen from './index';
 
@@ -632,7 +634,7 @@ describe('Focus agent list: the agent menu', () => {
   const other = AgentSummary.parse({ ...bridge, id: 'a-other', title: 'Other agent', status: 'stopped', pendingPermission: undefined, subagents: [], createdAt: bridge.createdAt + 1 });
   const list = () => screen.getByRole('complementary', { name: 'Other agents' });
 
-  it('archives another agent from its card and stays on the current one', async () => {
+  it('archives another agent from its row and stays on the current one', async () => {
     useAgents.setState({ byId: { [bridge.id]: bridge, [other.id]: other }, order: [bridge.id, other.id] });
     const impl = invoke.getMockImplementation()!;
     invoke.mockImplementation(async (command: string, input?: unknown) =>
@@ -652,15 +654,161 @@ describe('Focus agent list: the agent menu', () => {
     }
   });
 
-  it("the current agent's card is focusable and the Menu key opens its menu", async () => {
+  it("the Menu key on the current agent's row opens its menu", async () => {
     render(<FocusScreen />);
-    const card = list().querySelector('div[aria-current="true"]') as HTMLElement;
-    expect(card.tabIndex).toBe(0);
-    card.focus();
-    fireEvent.keyDown(card, { key: 'ContextMenu' });
+    const row = within(list()).getByRole('button', { name: /^Wire the Claude Code CLI bridge: / });
+    expect(row.getAttribute('aria-current')).toBe('true');
+    row.focus();
+    fireEvent.keyDown(row, { key: 'ContextMenu' });
     const menu = screen.getByRole('menu', { name: 'Actions for Wire the Claude Code CLI bridge' });
     fireEvent.click(within(menu).getByRole('menuitem', { name: 'Stop' }));
     await waitFor(() => expect(calls('agents.stop')).toEqual([{ agentId: 'a-bridge' }]));
+  });
+});
+
+describe('Focus agent list: the line by group', () => {
+  const at = (id: string, createdAt: number, patch: Partial<AgentSummary>) => AgentSummary.parse({ ...bridge, id, title: id, status: 'running', pendingPermission: undefined, subagents: [], createdAt, ...patch });
+  const gate = (state: AgentVerification['state']): AgentVerification => ({ state, round: 0, maxRounds: 3, checks: 'passed', reviewer: 'off', startedAt: 1 });
+  const line = [
+    at('queued', 1, { status: 'queued' }),
+    at('checking', 2, { status: 'ready-for-review', verification: gate('checking') }),
+    at('run-new', 4, {}),
+    at('run-old', 3, { subagents: [1, 2, 3].map((n) => ({ ...bridge.subagents[1]!, id: `s${n}`, agentId: 'run-old', status: n === 3 ? ('done' as const) : ('running' as const) })) }),
+    at('verified', 5, { status: 'ready-for-review', verification: gate('verified') }),
+    at('gate-failed', 6, { status: 'ready-for-review', verification: gate('failed') }),
+    at('asks', 7, { status: 'has-question' }),
+    at('reviewer', 8, { reviewOf: 'checking' }),
+  ];
+  const walk = ['asks', 'gate-failed', 'verified', 'run-old', 'run-new', 'checking', 'queued'];
+  const seed = (agents: AgentSummary[]) => useAgents.setState({ byId: Object.fromEntries(agents.map((a) => [a.id, a])), order: agents.map((a) => a.id) });
+  const open = (agentId: string) => useRouter.setState({ route: { screen: 'focus', params: { agentId } }, back: [], forward: [] });
+  const list = () => screen.getByRole('complementary', { name: 'Other agents' });
+  const rows = () => [...list().querySelectorAll<HTMLElement>('[data-agent-id]')];
+  const row = (id: string) => list().querySelector<HTMLElement>(`[data-agent-id="${id}"]`)!;
+  const openId = () => (useRouter.getState().route.params as { agentId: string }).agentId;
+  const update = (id: string, patch: Partial<AgentSummary>) => act(() => useAgents.getState().applySummary({ ...useAgents.getState().byId[id]!, ...patch }));
+  /** The list read top to bottom: each heading with the rows under it. */
+  const read = () => {
+    const out: Array<[string, string[]]> = [];
+    for (const el of list().querySelectorAll<HTMLElement>('h2, [data-agent-id]')) {
+      if (el.tagName === 'H2') out.push([el.textContent!, []]);
+      else (out.at(-1) ?? (out.push(['', []]), out[0]!))[1].push(el.dataset.agentId!);
+    }
+    return out;
+  };
+  beforeEach(() => {
+    seed(line);
+    open('run-old');
+  });
+
+  it('groups by what needs you and by step with counts, each agent once, and leaves empty groups out', () => {
+    render(<FocusScreen />);
+    expect(read()).toEqual([
+      ['Needs you · 2', ['asks', 'gate-failed']],
+      ['Ready to merge · 1', ['verified']],
+      ['Working · 2', ['run-old', 'run-new']],
+      ['Checking · 1', ['checking']],
+      ['Queued · 1', ['queued']],
+    ]);
+    expect(rows().filter((r) => r.getAttribute('aria-current')).map((r) => r.dataset.agentId)).toEqual(['run-old']);
+    expect(row('gate-failed').getAttribute('aria-label')).toBe('gate-failed: Gate failed');
+    update('queued', { status: 'running' });
+    update('checking', { verification: gate('verified') });
+    expect(read().map(([heading]) => heading)).toEqual(['Needs you · 2', 'Ready to merge · 2', 'Working · 3']);
+  });
+
+  it('keeps to the project scope, but lists the open agent when it is outside it or not on the line', () => {
+    useAgents.setState({ byId: { ...useAgents.getState().byId, queued: at('queued', 1, { status: 'queued', projectId: 'billing-api' }) } });
+    useScope.setState({ scope: 'billing-api' });
+    render(<FocusScreen />);
+    expect(read()).toEqual([
+      ['Working · 1', ['run-old']],
+      ['Queued · 1', ['queued']],
+    ]);
+    act(() => open('reviewer'));
+    expect(read()).toEqual([
+      ['', ['reviewer']],
+      ['Queued · 1', ['queued']],
+    ]);
+  });
+
+  it('J and K walk the groups from top to bottom and wrap, and the open row scrolls into view', () => {
+    const scrolled: Array<string | undefined> = [];
+    Element.prototype.scrollIntoView = function (this: HTMLElement) {
+      scrolled.push(this.dataset.agentId);
+    };
+    try {
+      open('asks');
+      render(<FocusScreen />);
+      const press = (key: string) => (fireEvent.keyDown(document.activeElement ?? window, { key }), openId());
+      expect(walk.map(() => press('j'))).toEqual([...walk.slice(1), 'asks']);
+      expect(scrolled.at(-1)).toBe('asks');
+      expect(walk.map(() => press('k'))).toEqual([...walk].reverse());
+      act(() => row('verified').focus());
+      expect(press('j')).toBe('gate-failed');
+      expect(scrolled.at(-1)).toBe('gate-failed');
+      // The keyboard was on a row, so it goes along to the open one.
+      expect(document.activeElement).toBe(row('gate-failed'));
+    } finally {
+      delete (Element.prototype as Partial<Element>).scrollIntoView;
+    }
+  });
+
+  it('an agent that changes group keeps the keyboard focus on its row, and in its tree', () => {
+    render(<FocusScreen />);
+    act(() => row('run-new').focus());
+    update('run-new', { status: 'has-question' });
+    expect(read()[0]).toEqual(['Needs you · 3', ['run-new', 'asks', 'gate-failed']]);
+    expect(document.activeElement).toBe(row('run-new'));
+    update('run-new', { status: 'ready-for-review', verification: gate('checking') });
+    expect(read().find(([h]) => h.startsWith('Checking'))).toEqual(['Checking · 2', ['checking', 'run-new']]);
+    expect(document.activeElement).toBe(row('run-new'));
+
+    const lead = within(list()).getByRole('button', { name: /^Lead agent/ });
+    act(() => lead.focus());
+    update('run-old', { status: 'has-question' });
+    expect(read()[0]![1]).toContain('run-old');
+    expect(document.activeElement).toBe(lead);
+    expect(lead.isConnected).toBe(true);
+  });
+
+  it('counts the subagents at work on the other agents; the open one shows its tree', () => {
+    open('asks');
+    render(<FocusScreen />);
+    expect(within(row('run-old')).getByTestId('subagents-at-work').textContent).toBe('2');
+    expect(row('run-old').getAttribute('aria-label')).toBe('run-old: Running, 2 subagents at work');
+    expect(screen.getAllByTestId('subagents-at-work')).toHaveLength(1);
+    fireEvent.click(row('run-old'));
+    expect(openId()).toBe('run-old');
+    expect(screen.queryByTestId('subagents-at-work')).toBeNull();
+    expect(row('run-old').closest('li')!.contains(screen.getByRole('group', { name: 'Lead agent, its subagents and background commands' }))).toBe(true);
+  });
+});
+
+describe('Focus: Back goes to the view of the Agents screen the person came from', () => {
+  function App() {
+    return useRouter((s) => s.route.screen) === 'wall' ? <WallScreen /> : <FocusScreen />;
+  }
+  afterEach(() => useWall.setState(useWall.getInitialState()));
+  const shown = () => screen.getByRole('radiogroup', { name: 'Show agents' }).querySelector('[aria-checked="true"]')!.textContent;
+
+  it.each([
+    ['line', 'Line', 'The line'],
+    ['active', 'Tiles', 'Back to wall'],
+    ['archived', 'Archived', 'Back to wall'],
+  ] as const)('%s: Back and Esc', (view, name, label) => {
+    useWall.setState({ view });
+    useRouter.setState({ route: { screen: 'wall', params: {} }, back: [], forward: [] });
+    render(<App />);
+    for (const leave of [() => fireEvent.click(screen.getByRole('button', { name: new RegExp(`^${label}`) })), () => fireEvent.keyDown(window, { key: 'Escape' })]) {
+      if (view === 'line') fireEvent.click(screen.getByRole('button', { name: /^Wire the Claude Code CLI bridge: / }));
+      else act(() => useRouter.getState().navigate('focus', { agentId: bridge.id }));
+      expect(screen.getByRole('heading', { level: 1, name: bridge.title })).toBeTruthy();
+      expect(screen.getByRole('button', { name: new RegExp(`^${label}`) })).toBeTruthy();
+      leave();
+      expect(useRouter.getState().route.screen).toBe('wall');
+      expect(shown()).toMatch(new RegExp(`^${name}`));
+    }
   });
 });
 
@@ -709,6 +857,25 @@ describe('Focus: background commands (ADR 0054)', () => {
     const dialog = screen.getByRole('dialog', { name: 'Stop this command? The agent keeps running.' });
     expect(calls('agents.stopBackgroundCommand')).toHaveLength(0);
     fireEvent.click(within(dialog).getByRole('button', { name: 'Stop command' }));
+    await waitFor(() => expect(calls('agents.stopBackgroundCommand')).toEqual([{ agentId: 'a-bridge', commandId: 'bg-dev' }]));
+  });
+
+  it('a command row has a right-click menu: it opens the command, and stops it after the confirm while it runs', async () => {
+    render(<FocusScreen />);
+    const items = () => within(screen.getByRole('menu')).getAllByRole('menuitem').map((b) => b.textContent);
+    const pick = (name: string) => fireEvent.click(within(screen.getByRole('menu')).getByRole('menuitem', { name }));
+    fireEvent.click(within(tree()).getByRole('button', { name: /Finished/ }));
+    fireEvent.contextMenu(within(tree()).getByRole('button', { name: /^pnpm test --run/ }));
+    expect(items()).toEqual(['Open command', 'Copy command']);
+    pick('Open command');
+    expect(useRouter.getState().route).toEqual({ screen: 'focus', params: { agentId: 'a-bridge', commandId: 'bg-test' } });
+
+    fireEvent.contextMenu(within(tree()).getByRole('button', { name: /^Start the dev server/ }));
+    expect(screen.getByRole('menu', { name: 'Actions for background command Start the dev server' })).toBeTruthy();
+    expect(items()).toEqual(['Open command', 'Stop command…', 'Copy command']);
+    pick('Stop command…');
+    expect(calls('agents.stopBackgroundCommand')).toHaveLength(0);
+    fireEvent.click(within(screen.getByRole('dialog', { name: 'Stop this command? The agent keeps running.' })).getByRole('button', { name: 'Stop command' }));
     await waitFor(() => expect(calls('agents.stopBackgroundCommand')).toEqual([{ agentId: 'a-bridge', commandId: 'bg-dev' }]));
   });
 

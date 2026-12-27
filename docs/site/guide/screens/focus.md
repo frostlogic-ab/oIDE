@@ -9,8 +9,10 @@ command bar.
 
 ## Agent list
 
-A mini Wall on the left: agents that need permission first, then other agents that need you, then
-those ready for review, then running ones. The current agent shows its lead and subagent tree.
+Your other agents on the left, one line each, in groups with a count: **Needs you**, **Ready to merge**,
+**Working**, **Checking** and **Queued**. The open agent shows its lead, subagents and background commands;
+right-click one for its menu. **J** and **K** walk the list. **Esc** goes back to the view of the Agents screen
+you came from.
 
 ## Header
 
