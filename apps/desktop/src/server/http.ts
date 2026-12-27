@@ -17,7 +17,8 @@ import { EXTENSION_SCHEME, resolveExtensionUrl, type ExtensionUiLookup } from '.
  *
  *   GET  /                          the React app (out/renderer) with a per-run session token
  *   POST /_oide/invoke              one `window.oide.invoke` call → IpcRouter.dispatch (same Zod contract)
- *   GET  /_oide/events?token=…      Server-Sent Events: every main → renderer event
+ *   GET  /_oide/events?token=…&tab=…   Server-Sent Events: every main → renderer event, for the tab with that id
+ *   POST /_oide/tab                 the tab in the `x-oide-tab` header got focus or the person's input
  *   GET  /_frame/<key>/artifact/<id>/…   what `oide-artifact://<id>/…` serves in the desktop app
  *   GET  /_frame/<key>/ext/<origin>/…    what `oide-ext://<origin>/…` serves
  *
@@ -62,6 +63,8 @@ export interface WebServer {
   server: Server;
   /** Event targets for main's emitter (one per connected tab). */
   targets(): EventTarget[];
+  /** The connected tab the person used last, or null when none is connected. */
+  activeTarget(): EventTarget | null;
   clientCount(): number;
   token: string;
   /** Close every event stream (shutdown). */
@@ -73,6 +76,10 @@ export const MAX_INVOKE_BYTES = 48 * 1024 * 1024;
 /** An event stream this far behind (a stalled tab) is dropped; the tab reconnects and reloads. */
 const MAX_BUFFERED = 32 * 1024 * 1024;
 const HEARTBEAT_MS = 20_000;
+/** A tab's id: random, made by the page on each load (renderer lib/web/bridge.ts). Anything else counts as no id. */
+const TAB_ID = /^[A-Za-z0-9_-]{8,64}$/;
+/** Tab ids whose last use is remembered, so a tab that reconnects keeps its place. */
+const MAX_TAB_USES = 500;
 
 const STATIC_MIME: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
@@ -174,6 +181,10 @@ function sameToken(a: unknown, token: string): boolean {
   return x.length === y.length && timingSafeEqual(x, y);
 }
 
+function tabId(v: unknown): string | undefined {
+  return typeof v === 'string' && TAB_ID.test(v) ? v : undefined;
+}
+
 /**
  * The host the browser addressed: the `Host` header only. `X-Forwarded-Host` is never trusted: a page
  * that reached this server through DNS rebinding is same-origin and may set that header itself.
@@ -221,7 +232,11 @@ export function createWebServer(o: WebServerOptions): WebServer {
   const instance = randomBytes(8).toString('hex');
   const frameKey = o.frameKey ?? randomBytes(16).toString('hex');
   const framePrefix = `/_frame/${frameKey}/`;
-  const clients = new Set<ServerResponse>();
+  /** Every open event stream, oldest first, with its tab's id (undefined: the page sent none, or a malformed one). */
+  const clients = new Map<ServerResponse, string | undefined>();
+  /** Tab id → when it was last used (a counter), least recently used first. Kept while a tab is away. */
+  const tabUses = new Map<string, number>();
+  let useCount = 0;
   let indexHtml: Promise<string> | null = null;
   const loadIndex = () => (indexHtml ??= readFile(resolve(o.rendererDir, 'index.html'), 'utf8').then((h) => webIndexHtml(h, token, o.platform, { designExport: !!o.designExport })));
 
@@ -243,6 +258,35 @@ export function createWebServer(o: WebServerOptions): WebServer {
     },
   });
 
+  const tabUsed = (id: string) => {
+    tabUses.delete(id);
+    tabUses.set(id, ++useCount);
+    if (tabUses.size > MAX_TAB_USES) tabUses.delete(tabUses.keys().next().value!);
+  };
+
+  /** The open stream of the tab used last. Tabs never used come after the others; a tie goes to the newest stream. */
+  const activeClient = (): ServerResponse | null => {
+    let best: ServerResponse | null = null;
+    let bestUse = -1;
+    for (const [res, id] of clients) {
+      if (res.destroyed || res.writableEnded) continue;
+      const use = (id && tabUses.get(id)) || 0;
+      if (use < bestUse) continue;
+      best = res;
+      bestUse = use;
+    }
+    return best;
+  };
+
+  const onTabUsed = (req: IncomingMessage, res: ServerResponse) => {
+    if (req.method !== 'POST') return send(res, 405, 'Method not allowed', { allow: 'POST' });
+    if (!sameToken(req.headers['x-oide-token'], token) || !isSameOrigin(req)) return send(res, 403, 'Forbidden');
+    const id = tabId(req.headers['x-oide-tab']);
+    if (id) tabUsed(id);
+    res.writeHead(204, { ...BASE_HEADERS, 'cache-control': 'no-store' });
+    res.end();
+  };
+
   const onEvents = (req: IncomingMessage, res: ServerResponse, url: URL) => {
     if (!sameToken(url.searchParams.get('token'), token)) return send(res, 403, 'Forbidden');
     if (!isSameOrigin(req)) return send(res, 403, 'Forbidden');
@@ -259,7 +303,7 @@ export function createWebServer(o: WebServerOptions): WebServer {
     res.write('retry: 2000\n\n');
     // The ids of the dialogs still open: a tab drops any it shows that closed while it was away.
     writeEvent(res, { instance, dialogs: o.openDialogs().map((d) => d.id) }, 'hello');
-    clients.add(res);
+    clients.set(res, tabId(url.searchParams.get('tab')));
     for (const d of o.openDialogs()) writeEvent(res, { event: 'web.dialog', payload: d });
     const beat = setInterval(() => {
       if (!res.destroyed) res.write(': ping\n\n');
@@ -331,6 +375,7 @@ export function createWebServer(o: WebServerOptions): WebServer {
       if (path === '/_oide/health') return json(res, 200, { ok: true });
       if (o.allowedHosts && !o.allowedHosts.includes(requestHost(req))) return send(res, 421, 'Unknown host');
       if (path === '/_oide/invoke') return onInvoke(req, res);
+      if (path === '/_oide/tab') return onTabUsed(req, res);
       if (req.method !== 'GET' && req.method !== 'HEAD') return send(res, 405, 'Method not allowed', { allow: 'GET, HEAD' });
       if (path === '/_oide/events') return onEvents(req, res, url);
       // The raw (still percent-encoded) path: the scheme resolvers decode it themselves.
@@ -364,10 +409,14 @@ export function createWebServer(o: WebServerOptions): WebServer {
   return {
     server,
     token,
-    targets: () => [...clients].map(target),
+    targets: () => [...clients.keys()].map(target),
+    activeTarget: () => {
+      const res = activeClient();
+      return res && target(res);
+    },
     clientCount: () => clients.size,
     closeClients: () => {
-      for (const c of clients) c.end();
+      for (const c of clients.keys()) c.end();
       clients.clear();
     },
   };

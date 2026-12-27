@@ -839,10 +839,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     seconds: () => settings.get().orchestrator.confirmSeconds,
     bypass: () => settings.get().orchestrator.bypassApprovals,
     paused,
-    hasWindow: () => {
-      const w = ctx.getWindow();
-      return !!w && !w.isDestroyed();
-    },
+    hasWindow: () => ctx.hasWindow(),
     // The outcome and what it was for only: never the prompt, the label or an id.
     track: (props) => void ctx.telemetry?.service.track('orchestrator_confirmation', props),
   });
@@ -850,10 +847,11 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
   // changed; the person's own input pauses it. The orchestrator service is made later (its notices and Stop).
   const orchestratorLate: { current?: OrchestratorService } = {};
   const showWindow = (request: UiOpenRequest): boolean => {
+    if (!ctx.hasWindow()) return false;
+    // A browser tab (web mode) has no window to raise: it only gets the event.
     const w = ctx.getWindow();
-    if (!w || w.isDestroyed()) return false;
-    if (w.isMinimized()) w.restore();
-    w.focus();
+    if (w?.isMinimized()) w.restore();
+    w?.focus();
     return (ctx.emitActive ?? ctx.emit)('ui.open', request);
   };
   const drive = new OrchestratorDriveService({

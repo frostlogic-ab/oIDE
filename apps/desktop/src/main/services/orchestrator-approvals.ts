@@ -31,7 +31,8 @@ import {
  * A countdown (`ConfirmationService.confirm`) pushes `orchestrator.event` `confirm` (the window shows the pill and the
  * voice says the same line) and goes ahead when `confirmSeconds` run out. The pill's Cancel or Esc, or a cancel word
  * heard on the transcript (`hear`, matched here without a model turn), ends it `cancelled`; Now ends it `allowed` at
- * once. With no window and no voice session to show it, it ends `denied-no-ui` without waiting. While notifications are
+ * once. With no window and no voice session to show it, it ends `denied-no-ui` without waiting; when they went away
+ * while it ran, it ends `denied-no-ui` instead of `allowed`. While notifications are
  * paused (Do not disturb) the line is not spoken, so only a window shows it. While the person has
  * Bypass all permissions on (`bypassApprovals`), none runs: it is `allowed` at once, with no pill, line or window.
  */
@@ -43,7 +44,7 @@ export interface ConfirmationDeps {
   emit(e: OrchestratorEvent): void;
   /** Settings › Orchestrator `confirmSeconds`. */
   seconds(): number;
-  /** True while an oIDE window is open. */
+  /** True while an oIDE window is open (web mode: while a browser tab is connected). */
   hasWindow(): boolean;
   /** Settings › Orchestrator `bypassApprovals`, read at every step: true skips the countdown. Unset: off. */
   bypass?(): boolean;
@@ -85,7 +86,7 @@ export class ConfirmationService {
       this.d.track?.({ outcome: 'skipped', for: req.for });
       return Promise.resolve('allowed');
     }
-    if (!this.d.hasWindow() && (!this.voice || this.d.paused?.())) {
+    if (!this.presentable()) {
       this.d.track?.({ outcome: 'denied-no-ui', for: req.for });
       return Promise.resolve('denied-no-ui');
     }
@@ -104,12 +105,18 @@ export class ConfirmationService {
         if (result !== 'aborted') this.d.track?.({ outcome: result, for: req.for });
         resolve(result);
       };
-      // A pause that started meanwhile cut the spoken line: with no window either, nobody saw or heard it.
-      const timer = setTimeout(() => finish(this.d.paused?.() && !this.d.hasWindow() ? 'denied-no-ui' : 'allowed'), seconds * 1000);
+      // Asked again at the end: the last window (or browser tab) may have gone, the voice session ended or a pause cut
+      // the spoken line meanwhile, and then nobody could see, hear or cancel it.
+      const timer = setTimeout(() => finish(this.presentable() ? 'allowed' : 'denied-no-ui'), seconds * 1000);
       this.open.set(id, { for: req.for, timer, finish });
       req.signal?.addEventListener('abort', onAbort, { once: true });
       this.d.emit({ kind: 'confirm', id, for: req.for, label, seconds });
     });
+  }
+
+  /** Someone can see the pill (a window or browser tab is open) or hear the line (a voice session, not paused). */
+  private presentable(): boolean {
+    return this.d.hasWindow() || (this.voice && !this.d.paused?.());
   }
 
   /** The pill: Cancel (or Esc) or Now, for the exact open countdown id. False when no such countdown runs. */
