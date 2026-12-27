@@ -7,6 +7,12 @@ import { def } from '../define.js';
 
 /** Kanban boards, board planning, proposed cards and issue sync. */
 export const BOARD_EVENTS = {
+  new_board_opened: def({
+    from: 'renderer',
+    question:
+      "Do people find their way to a first board: do they open New artifact with Board chosen from the Command bar (New board…) or from the Autopilot screen without one (Create a board…)? Compare with `artifact_created` of kind board. Never the project or the title.",
+    props: z.object({ from: z.enum(['command_bar', 'autopilot']) }),
+  }),
   issues_synced: def({
     from: 'main',
     question:

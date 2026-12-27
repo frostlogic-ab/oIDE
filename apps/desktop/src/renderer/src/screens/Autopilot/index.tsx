@@ -26,6 +26,7 @@ import { useScope } from '../../stores/scope';
 import { useSettings } from '../../stores/settings';
 import { changeKey, compareRuns } from './changes';
 import { ChangesTab, CompareBanner, useCompare, useLineChanges } from './Compare';
+import { CreateBoard } from './CreateBoard';
 import { Inspector, type InspectorTab } from './Inspector';
 import { LineGraph } from './LineGraph';
 import { isSelectableEdge } from './graph';
@@ -102,6 +103,24 @@ function useLineCounts(projectId: string | undefined, trusted: boolean) {
   return { checksCount, humanPathsCount };
 }
 
+/** Whether the scope has no board yet (`undefined` until known); again when an artifact changes. A list that can't be read is not "none". */
+function useNoBoard(projectId: string | undefined): boolean | undefined {
+  const [none, setNone] = useState<boolean | undefined>();
+  const [tick, setTick] = useState(0);
+  useEffect(() => oide.on('artifacts.changed', () => setTick((t) => t + 1)), []);
+  useEffect(() => {
+    let live = true;
+    void invokeOr('artifacts.list', { kind: 'board', ...(projectId ? { projectId } : {}) }, null).then(
+      (list) => live && setNone(list?.length === 0),
+      () => live && setNone(false),
+    );
+    return () => {
+      live = false;
+    };
+  }, [projectId, tick]);
+  return none;
+}
+
 /** One object for "no params", so the route selector returns the same value while another screen shows. */
 const NO_PARAMS: ScreenParams['autopilot'] = {};
 
@@ -117,6 +136,7 @@ export default function AutopilotScreen() {
   const projectId = scope === 'all' ? undefined : scope;
   const { checksCount, humanPathsCount } = useLineCounts(projectId, project?.trusted === true);
   const runs = useLineRuns(range, projectId, startedBy, !noProjects);
+  const noBoard = useNoBoard(projectId);
   const stats = useMemo(() => (runs.data ? lineStats(runs.data) : undefined), [runs.data]);
 
   // Live agents on their stages: the scope's branch agents at work now. They move as the store changes.
@@ -219,11 +239,12 @@ export default function AutopilotScreen() {
               <span className="text-[12.5px] text-ink-2">
                 No {startedBy === 'autopilot' ? 'Autopilot ' : ''}runs in {RANGE_PHRASE[range]}
               </span>
-              {startedBy === 'autopilot' && (
+              {startedBy === 'autopilot' && noBoard === false && (
                 <Button size={28} variant="secondary" onClick={() => navigate('artifacts', {})}>
                   Switch Autopilot on for a board…
                 </Button>
               )}
+              {startedBy === 'autopilot' && noBoard && <CreateBoard projectId={projectId} />}
             </div>
           )}
         </div>
