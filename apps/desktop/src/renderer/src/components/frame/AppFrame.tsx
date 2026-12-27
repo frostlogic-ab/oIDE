@@ -14,7 +14,6 @@ import { SignInDialog } from '../terminal/SignInDialog';
 import { OrchestratorPanel } from '../orchestrator/OrchestratorPanel';
 import { DriveBanner } from '../orchestrator/DriveBanner';
 import { useOrchestrator } from '../../stores/orchestrator';
-import { isWebMode } from '../../lib/web/bridge';
 
 /**
  * The app frame from the canvas: 44px header, 56px rail, screen, 26px status bar. Screens fill
@@ -45,7 +44,7 @@ export function AppFrame() {
             </Suspense>
           </ScreenErrorBoundary>
           {/* Drive mode: "The orchestrator is driving · Stop" over the top of the content area. */}
-          {!isWebMode() && <DriveBanner />}
+          <DriveBanner />
         </div>
         <OrchestratorSidebar />
       </div>

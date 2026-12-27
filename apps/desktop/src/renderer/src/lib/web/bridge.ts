@@ -6,7 +6,7 @@ import { Commands, Events, type IpcResult, type OideBridge } from '@oide/protoco
  * EventSource (/_oide/events). The session token comes from the page the server rendered
  * (`<meta name="oide-web">`); another site cannot read it, so it cannot call the server.
  *
- * Each page load has a random tab id, sent with the event stream and (POST /_oide/tab) when the tab gets
+ * Each page load has a random tab id, sent with the event stream, each command and (POST /_oide/tab) when the tab gets
  * focus or the person's input: the server sends events meant for one window to the tab used last.
  *
  * What the browser does itself: `shell.openExternal` and the server's `web.openUrl` open a new tab;
@@ -170,7 +170,7 @@ export function createWebBridge(marker: WebMarker, opts: { fetch?: typeof fetch;
     try {
       res = await doFetch('/_oide/invoke', {
         method: 'POST',
-        headers: { 'content-type': 'application/json', 'x-oide-token': marker.token },
+        headers: { 'content-type': 'application/json', 'x-oide-token': marker.token, 'x-oide-tab': tabId },
         body: JSON.stringify({ command, input }),
         credentials: 'same-origin',
         cache: 'no-store',

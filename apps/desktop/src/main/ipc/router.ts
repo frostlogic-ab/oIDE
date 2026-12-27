@@ -18,6 +18,8 @@ export interface InvokeMeta {
   senderId: number;
   /** URL of the frame that sent the request. */
   frameUrl: string;
+  /** Web mode: the id of the browser tab that sent it (server/http.ts). */
+  tab?: string;
 }
 
 /** The sender of a command the orchestrator runs through `oide_invoke` (ADR 0059): no window sent it. */
