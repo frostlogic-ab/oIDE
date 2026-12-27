@@ -225,6 +225,41 @@ test.describe('on a phone', () => {
   });
 });
 
+test('a field that saves when it loses the focus is saved by leaving with Back, and kept when the phone is turned', async () => {
+  const ctx = await launch(true);
+  const { page } = ctx;
+  const saved = async () => ((await invoker(page)('settings.get', undefined)) as { orchestrator: { confirmSeconds: number } }).orchestrator.confirmSeconds;
+  const countdown = page.getByRole('spinbutton', { name: 'Countdown' });
+  try {
+    for (const [seconds, leave] of [
+      [9, () => page.goBack()],
+      [11, () => back(page).tap()],
+      [13, () => rail(page, 'Agents').tap()],
+    ] as const) {
+      await openList(page);
+      await openSection(page, 'Orchestrator');
+      await expect.poll(() => steps(page)).toBe(1);
+      await countdown.fill(String(seconds));
+      await expect(countdown).toBeFocused();
+      await leave();
+      await expect(countdown).toHaveCount(0);
+      await expect.poll(saved).toBe(seconds);
+    }
+
+    await page.setViewportSize({ width: 844, height: 390 });
+    await rail(page, 'Settings').tap();
+    const flags = page.getByRole('textbox', { name: 'Extra CLI flags' });
+    await flags.fill('--verbose');
+    await page.setViewportSize(PHONE);
+    await expect(title(page, 'Claude Code')).toBeVisible();
+    await expect(flags).toHaveValue('--verbose');
+    await expect(flags).toBeFocused();
+    expect(ctx.consoleErrors).toEqual([]);
+  } finally {
+    await ctx.close();
+  }
+});
+
 test('with a mouse at 1280px it is the two columns it was, the list at its saved width', async () => {
   const ctx = await launch(false);
   const { page } = ctx;

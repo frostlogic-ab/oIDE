@@ -579,6 +579,39 @@ describe('Settings on a phone', () => {
     await waitFor(() => expect(updates()).toContainEqual({ agents: { maxRunning: 5 } }));
   });
 
+  it.each([
+    ["the browser's Back", () => window.history.back()],
+    ['the Back button, which takes no focus on an iPhone', () => fireEvent.click(back())],
+    ['a tap on another screen', () => act(() => useRouter.getState().navigate('wall'))],
+  ])('saves a field that saves when it loses the focus, left with %s', async (_, leave) => {
+    show({ section: 'orchestrator' });
+    await steps(1);
+    const field = screen.getByRole('spinbutton', { name: 'Countdown' });
+    field.focus();
+    fireEvent.change(field, { target: { value: '9' } });
+    expect(updates()).toEqual([]);
+    leave();
+    await waitFor(() => expect(updates()).toEqual([{ orchestrator: { confirmSeconds: 9 } }]));
+  });
+
+  it('turned to portrait with no section in the route, it keeps the section shown and what is being typed', async () => {
+    phone = false;
+    show({});
+    const field = screen.getByRole<HTMLInputElement>('textbox', { name: 'Extra CLI flags' });
+    field.focus();
+    fireEvent.change(field, { target: { value: '--verbose' } });
+    turn(true);
+    expect(screen.getByRole('textbox', { name: 'Extra CLI flags' })).toBe(field);
+    expect(field.value).toBe('--verbose');
+    expect(document.activeElement).toBe(field);
+    expect(title().textContent).toBe('Claude Code');
+    expect(params()).toEqual({ section: 'cli' });
+    await steps(1);
+    fireEvent.click(back());
+    expect(screen.queryByRole('main')).toBeNull();
+    await waitFor(() => expect(updates()).toHaveLength(1));
+  });
+
   it('turned to landscape it shows both, and keeps the section and the field in use', async () => {
     show({ section: 'agents' });
     const field = screen.getByRole('spinbutton', { name: 'Max agents running at once' });

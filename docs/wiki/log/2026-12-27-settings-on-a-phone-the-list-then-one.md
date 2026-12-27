@@ -6,6 +6,7 @@ to one setting opens its section with that setting in view. Rows put a control b
 fields, buttons and pills of Settings are 44px high on touch. The desktop is unchanged.
 
 - A linked section goes Back to the list, not to the screen the link was on: the same as from the list.
+- A field that saves when it loses the focus is saved when the section is left with the browser's Back too.
 - No new telemetry event: screen views already carry the section.
 - Tried in Chromium with touch, not on a real iPhone or Android phone.
 

@@ -10,7 +10,7 @@ import { useBackStep } from '../../lib/backStep';
 import { invokeOr } from '../../lib/bridge';
 import { matchesWords, queryWords } from '../../lib/search';
 import { useProjects } from '../../stores/projects';
-import { extensionSettingsId, settingsAnchorId, useRouter } from '../../stores/router';
+import { extensionSettingsId, settingsAnchorId, useRouter, type Route } from '../../stores/router';
 import { useSettings } from '../../stores/settings';
 import { AgentsSection } from './AgentsSection';
 import { AntigravitySection } from './AntigravitySection';
@@ -86,6 +86,13 @@ function eachFrame(look: (last: boolean) => boolean): () => void {
   return () => cancelAnimationFrame(frame);
 }
 
+/** Whether going from one route to the other takes the section shown away. Without a section it is Claude Code, or the list on a phone. */
+function leavesSection(from: Route, to: Route): boolean {
+  if (from.screen !== 'settings' || to.screen !== 'settings') return from.screen !== to.screen;
+  const [was, is] = [from.params.section, to.params.section];
+  return was !== is && !(was === undefined && is === 'cli');
+}
+
 /** How long a row found by a search keeps its accent outline. */
 export const FOUND_MS = 1600;
 
@@ -114,10 +121,17 @@ export default function SettingsScreen() {
 
   // A phone has room for one: the list, until the route names a section or a block of one.
   const phone = usePhone();
-  const listOnly = phone && !isSection(param) && !anchor && !extension;
+  const named = isSection(param) || Boolean(anchor) || Boolean(extension);
+  // Both columns were showing until now: a phone that is turned keeps the section, and the route then names it.
+  const wasWide = useRef(false);
+  const listOnly = phone && !named && !wasWide.current;
   const sectionOnly = phone && !listOnly;
   const toList = () => useRouter.getState().replace('settings', {});
   useBackStep(sectionOnly, toList);
+  useEffect(() => {
+    if (phone && wasWide.current && !named) useRouter.getState().replace('settings', { section });
+    wasWide.current = !phone;
+  }, [phone, named, section]);
 
   const settings = useSettings((s) => s.settings);
   const projects = useProjects((s) => s.list);
@@ -127,6 +141,17 @@ export default function SettingsScreen() {
   const mainRef = useRef<HTMLElement>(null);
   const navRef = useRef<HTMLElement>(null);
   const titleRef = useRef<HTMLHeadingElement>(null);
+  // Many fields save when they lose the focus, and React tells a field it removes nothing. The browser's Back moves no focus,
+  // nor does a tap on an iPhone, so a field in use gives it up here, before the section goes.
+  useEffect(
+    () =>
+      useRouter.subscribe((now, before) => {
+        const at = document.activeElement;
+        if (!(at instanceof HTMLInputElement || at instanceof HTMLTextAreaElement) || !mainRef.current?.contains(at)) return;
+        if (now.route !== before.route && leavesSection(before.route, now.route)) at.blur();
+      }),
+    [],
+  );
   /** Open a section from the nav; with a search, also land on the row it found there. */
   const choose = (id: SectionId) => {
     const words = queryWords(query);

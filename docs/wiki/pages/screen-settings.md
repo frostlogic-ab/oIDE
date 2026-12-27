@@ -44,7 +44,10 @@ In a window narrower than 700px ([phone](phone.md)) Settings shows one of its tw
 - **Back**, the browser's too (`useBackStep`), returns to the list, also from a link that opened the section directly. The list
   stays mounted, so its search is still there, and the focus returns to the section's button. Opening a section moves the focus to its
   name, or to the block or found row it opens on.
-- **Turned** to a wide window it shows both columns again, with the same mounted section: what is being typed stays.
+- **A field in use is saved on the way out.** Many fields save when they lose the focus, but the browser's Back moves no focus, nor does
+  a tap on an iPhone. So when the route leaves the section (`leavesSection`), the field gives up the focus first, and saves.
+- **Turned** to a wide window it shows both columns again, with the same mounted section: what is being typed stays. Turned back it
+  keeps the section that was showing, also Claude Code when the route named none (the route then names it).
 
 `ui.tsx`, for every section and the Autopilot screen:
 
@@ -341,7 +344,7 @@ other action, Esc cancels, Tab is not recorded (Shift+Tab is), Esc on Save still
 `{ agents: { maxRunning: 5 } }` and refuses 99 with `aria-invalid`; adding a custom model sends the key
 to `settings.saveCustomModel`, then "Key stored" shows and the key is nowhere in the DOM; an empty form
 does not save. On a phone: the list alone, a section and Back (the button and the browser's), a link to one setting, a search result,
-a saved change, and turning the phone. `AgentsSection.test.tsx` taps a help text open and closed.
+a saved change, a field in use saved by Back, and turning the phone both ways. `AgentsSection.test.tsx` taps a help text open and closed.
 
 `e2e/phone-settings.spec.ts` (the built web app, touch): at 390 and 360px every section opens and is left, every help text of Settings
 opens inside the window, a search result, the orchestrator's "Bypass on" link and a saved setting; at 1280px the two columns with
