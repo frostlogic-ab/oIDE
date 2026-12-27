@@ -42,13 +42,15 @@ export function useProjectChecks(projectId: string | undefined, trusted?: boolea
 }
 
 /**
- * "This project's checks changed": the list in the main checkout is not the one a person accepted on
- * this computer (or none was ever accepted), so oIDE does not run it. Lists every command; Accept
- * asks main, which confirms in a native dialog and refuses when the file changed meanwhile.
+ * The list in the main checkout is not accepted on this computer, so oIDE does not run it: "This project
+ * has checks…" when none ever was (`acceptedBefore` false), "This project's checks changed" when another
+ * one was. Lists every command; Accept asks main, which confirms in a native dialog and refuses when the
+ * file changed meanwhile.
  */
 export function ChecksAcceptBanner({ projectId, info, onAccepted }: { projectId: string; info: ProjectChecksInfo; onAccepted(): void | Promise<void> }) {
   const [busy, setBusy] = useState(false);
   if (!info.trusted || info.checks.length === 0 || info.accepted) return null;
+  const first = info.acceptedBefore === false;
   const accept = async () => {
     setBusy(true);
     try {
@@ -65,11 +67,13 @@ export function ChecksAcceptBanner({ projectId, info, onAccepted }: { projectId:
   return (
     <div role="region" aria-label="Checks to accept" className="flex flex-col gap-2 p-3 rounded-lg border border-warn-line bg-warn-bg text-[12.5px] leading-[1.45]">
       <span className="flex items-center gap-1.5 font-semibold text-warn">
-        <Icon name="alert-circle" size={15} />
-        This project's checks changed
+        <Icon name="alert-circle" size={15} className="shrink-0" />
+        {first ? "This project has checks. oIDE runs them on agents' work once you accept them." : "This project's checks changed"}
       </span>
       <span className="text-ink-2">
-        oIDE runs these commands in agent worktrees only once you accept them on this computer. Read them first: they run with your permissions.
+        {first
+          ? 'You accept them once on this computer. Read the commands first: they run with your permissions.'
+          : 'oIDE runs these commands in agent worktrees only once you accept them on this computer. Read them first: they run with your permissions.'}
       </span>
       <ul className="list-none m-0 p-0 flex flex-col gap-1.5">
         {info.checks.map((c) => (

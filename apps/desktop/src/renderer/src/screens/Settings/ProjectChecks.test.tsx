@@ -157,11 +157,25 @@ describe('Settings › Projects › Checks', () => {
     expect(within(suggested).queryByRole('button', { name: /Add Lint/ })).toBeNull();
   });
 
+  it('says a list changed only when one was accepted before', async () => {
+    const { invoke, real } = await setupMockApp();
+    invoke.mockImplementation(async (command, input) => {
+      const out = await real(command, input);
+      return (command === 'checks.forProject' ? { ...(out as object), acceptedBefore: true } : out) as never;
+    });
+    projectsSection();
+    const section = (await checksOf('docs-site')).closest('section')!;
+    expect(within(within(section).getByRole('region', { name: 'Checks to accept' })).getByText("This project's checks changed")).toBeTruthy();
+  });
+
   it('shows the accept banner for a list not accepted on this computer', async () => {
     const { invoke } = await setupMockApp();
     projectsSection();
     const section = (await checksOf('docs-site')).closest('section')!;
     const banner = within(section).getByRole('region', { name: 'Checks to accept' });
+    // Never accepted here: the first time, not a change.
+    expect(within(banner).getByText("This project has checks. oIDE runs them on agents' work once you accept them.")).toBeTruthy();
+    expect(section.textContent).not.toMatch(/changed/i);
     fireEvent.click(within(banner).getByRole('button', { name: 'Accept' }));
     await waitFor(() => expect(invoke).toHaveBeenCalledWith('checks.accept', expect.objectContaining({ projectId: 'docs-site' })));
     await waitFor(() => expect(within(section).queryByRole('region', { name: 'Checks to accept' })).toBeNull());

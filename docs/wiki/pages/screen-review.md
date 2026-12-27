@@ -209,7 +209,8 @@ The summary panel block under "Checks the agent ran" (the agent's claim) shows w
   that left) and the stacked commit, for the group that passed and for the batch that failed. While it goes on: "Being
   checked together with 2 others", "Finding which change failed", or "Waiting up to 2 min for more submissions…". Dev
   mock: `?checks=batch-done&review=a-webhook` (and `?checks=batch` for the Wall and the status bar).
-- The accept banner "This project's checks changed" lists the commands with **Accept**
+- The accept banner ("This project has checks. oIDE runs them on agents' work once you accept them." the
+  first time, "This project's checks changed" [after an accept](verification.md#first-time-or-changed)) lists the commands with **Accept**
   (`checks.accept`); nothing runs until it is accepted. Untrusted project: a line says checks need a
   trusted project, linking to Settings. No checks declared (trusted project): a compact `EmptyState`
   "Declare your check commands and oIDE runs them on every submit." with **Declare checks…**
