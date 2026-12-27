@@ -47,6 +47,15 @@ describe('ApprovalPill', () => {
     expect(ring().getAttribute('aria-valuenow')).toBe('0');
   });
 
+  it('shows a line of 120 characters in full: it wraps and is never cut', () => {
+    const label = `Merge ${'Fix the login page '.repeat(6)}`.slice(0, 119) + '!';
+    expect(label).toHaveLength(120);
+    render(<ApprovalPill label={label} seconds={5} onCancel={vi.fn()} onNow={vi.fn()} />);
+    const line = screen.getByText(label);
+    expect(line.textContent).toBe(label);
+    expect(line.className).not.toMatch(/truncate|line-clamp|nowrap|overflow-hidden/);
+  });
+
   it('Cancel cancels, once', () => {
     const { onCancel, onNow } = pill();
     fireEvent.click(screen.getByRole('button', { name: /Cancel/ }));
@@ -111,11 +120,11 @@ describe('ApprovalPillHost', () => {
     expect(invoke).toHaveBeenCalledWith('orchestrator.confirmAnswer', { id: 'confirm-1', action: 'now' });
     expect(screen.queryByRole('group')).toBeNull();
 
-    push({ kind: 'confirm', id: 'confirm-2', for: 'command', label: 'Delete an artifact', seconds: 3 });
+    push({ kind: 'confirm', id: 'confirm-2', for: 'command', label: 'Delete Landing page', seconds: 3 });
     fireEvent.keyDown(document.body, { key: 'Escape' });
     expect(invoke).toHaveBeenLastCalledWith('orchestrator.confirmAnswer', { id: 'confirm-2', action: 'cancel' });
 
-    push({ kind: 'confirm', id: 'confirm-3', for: 'command', label: 'Merge work', seconds: 3 });
+    push({ kind: 'confirm', id: 'confirm-3', for: 'command', label: 'Merge Fix login into main', seconds: 3 });
     push({ kind: 'confirm-ended', id: 'confirm-3', outcome: 'allowed' });
     expect(screen.queryByRole('group')).toBeNull();
   });
@@ -123,9 +132,9 @@ describe('ApprovalPillHost', () => {
   it('goes when the store takes away a countdown whose end was missed, and only then', () => {
     const { push } = bridge();
     act(() => useOrchestrator.setState({ confirms: ['confirm-1'] }));
-    push({ kind: 'confirm', id: 'confirm-1', for: 'command', label: 'Merge work', seconds: 3 });
+    push({ kind: 'confirm', id: 'confirm-1', for: 'command', label: 'Merge Fix login into main', seconds: 3 });
     act(() => useOrchestrator.setState({ confirms: ['confirm-1', 'confirm-2'] }));
-    expect(screen.getByRole('group', { name: /Merge work/ })).toBeTruthy();
+    expect(screen.getByRole('group', { name: /Merge Fix login into main/ })).toBeTruthy();
     act(() => useOrchestrator.setState({ confirms: ['confirm-2'] }));
     expect(screen.queryByRole('group')).toBeNull();
     act(() => useOrchestrator.setState({ confirms: [] }));

@@ -23,6 +23,9 @@ const TICK_MS = 100;
 /** Right offset (px) under the orchestrator's button: left of its 400px panel or 380px sidebar when one shows. */
 const PILL_RIGHT: Record<OrchestratorPanelMode, number> = { closed: 12, open: 424, pinned: 392 };
 
+/** Room (px) the pill keeps from the window's left edge to its own right edge, so a wrapped line stays a few lines tall. */
+const PILL_MIN_ROOM = 480;
+
 export interface ApprovalPillProps {
   /** What goes ahead ("Allow Run npm test for Fix the login"). */
   label: string;
@@ -76,8 +79,9 @@ export function ApprovalPill({ label, seconds, onCancel, onNow, now = Date.now }
       aria-label={`Confirm: ${label}`}
       data-orchestrator-ui=""
       // Near the orchestrator's top bar button (right of the header), left of its panel while that is open or pinned.
-      style={{ right: PILL_RIGHT[panel] }}
-      className="fixed top-[52px] z-50 flex items-center gap-3 max-w-[min(640px,calc(100vw-32px))] rounded-[10px] border border-warn bg-card pl-2 pr-2 py-1.5 shadow-lg text-[13px] text-ink"
+      // A window too narrow for both keeps room for the line, over the panel.
+      style={{ right: panel === 'closed' ? PILL_RIGHT.closed : `min(${PILL_RIGHT[panel]}px, max(${PILL_RIGHT.closed}px, calc(100vw - ${PILL_MIN_ROOM}px)))` }}
+      className="fixed top-[52px] z-50 flex items-center gap-3 max-w-[min(720px,calc(100vw-32px))] rounded-[10px] border border-warn bg-card pl-2 pr-2 py-1.5 shadow-lg text-[13px] text-ink"
     >
       <div
         role="progressbar"
@@ -105,9 +109,8 @@ export function ApprovalPill({ label, seconds, onCancel, onNow, now = Date.now }
         </svg>
         <span className="absolute inset-0 flex items-center justify-center font-mono text-[11px] text-ink-2">{shown}</span>
       </div>
-      <span className="min-w-0 truncate" title={label}>
-        {label}
-      </span>
+      {/* Never cut: 120 characters fit two lines here, and a longer line or a narrow window takes the lines it needs. */}
+      <span className="min-w-0 leading-snug [overflow-wrap:anywhere]">{label}</span>
       <div className="flex shrink-0 items-center gap-1.5">
         <Button variant="secondary" kbd="Esc" onClick={() => answer(onCancel)}>
           Cancel

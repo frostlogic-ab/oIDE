@@ -110,6 +110,90 @@ describe('CONFIRM_COMMANDS', () => {
   });
 });
 
+describe('the countdown says what it changes', () => {
+  const names: Record<string, string> = { 'agent:a1': 'Fix login', 'artifact:d1': 'Landing page', 'artifact:b1': 'Backlog', 'project:p1': 'oide' };
+  const nameOf = (target: string, id: string) => names[`${target}:${id}`];
+  const change = (patch: unknown) => confirmationFor('settings.update', { patch }, nameOf);
+
+  it('names the agent, artifact or project, and keeps the general line for an unknown id', () => {
+    const lines: Array<[string, Record<string, unknown>, string, string]> = [
+      ['git.mergeLocal', { agentId: 'a1' }, 'Merge Fix login into main', 'Merge work'],
+      ['agents.remove', { agentId: 'a1', deleteWorktree: true }, 'Remove Fix login and its worktree', 'Remove an agent and its worktree'],
+      ['agents.remove', { agentId: 'a1', deleteWorktree: false }, 'Remove Fix login', 'Remove an agent and its worktree'],
+      ['artifacts.delete', { id: 'd1' }, 'Delete Landing page', 'Delete an artifact'],
+      ['artifacts.boardApply', { id: 'b1', ops: [{ op: 'delete_card', cardId: 'c' }] }, 'Delete from the board Backlog', 'Delete from a board'],
+      ['autopilot.setEnabled', { boardId: 'b1', enabled: true }, 'Switch Autopilot on for Backlog', 'Switch Autopilot on for a board'],
+      ['projects.delete', { projectId: 'p1' }, 'Delete the project oide', 'Delete a project'],
+      ['projects.remove', { projectId: 'p1' }, 'Remove oide from oIDE', 'Remove a project from oIDE'],
+    ];
+    for (const [command, input, named, general] of lines) {
+      expect(confirmationFor(command, input, nameOf), command).toBe(named);
+      expect(confirmationFor(command, input, () => undefined), command).toBe(general);
+      expect(confirmationFor(command, input), command).toBe(general);
+    }
+  });
+
+  it('every target is looked up by a key its command takes', () => {
+    for (const [name, rule] of Object.entries(CONFIRM_COMMANDS)) {
+      if (!rule.about) continue;
+      const input = Commands[name as keyof typeof Commands].input as unknown as { shape: Record<string, unknown> };
+      expect(Object.keys(input.shape), name).toContain(rule.about.key);
+      expect(rule.about.line('X1', {}), name).toContain('X1');
+    }
+  });
+
+  it('a title is made one safe, short line; one with nothing left counts as unknown', () => {
+    const merge = (title: string) => confirmationFor('git.mergeLocal', { agentId: 'a' }, () => title);
+    expect(merge('Fix\n\u202elogin\u200b\t page')).toBe('Merge Fix login page into main');
+    expect(merge('x'.repeat(200))).toBe(`Merge ${'x'.repeat(79)}… into main`);
+    expect(merge(' \u200b\n')).toBe('Merge work');
+  });
+
+  it('names one setting and its new value', () => {
+    expect(change({ agents: { maxRunning: 5 } })).toBe('Change Max running to 5');
+    expect(change({ agents: { autopilot: { usageCeiling: 0.7 } } })).toBe('Change Usage ceiling to 70%');
+    expect(change({ orchestrator: { confirmSeconds: 9 } })).toBe('Change Countdown to 9 seconds');
+    expect(change({ orchestrator: { speakReplies: false } })).toBe('Turn off Speak replies');
+    expect(change({ agents: { verification: { reviewer: true } } })).toBe('Turn on Reviewer');
+    expect(change({ claude: { defaultMode: 'bypassPermissions' } })).toBe('Change Claude Code default mode to Bypass');
+    expect(change({ keybindings: { 'wall.open': ['Ctrl+K'] } })).toBe('Change Shortcut for wall.open to Ctrl+K');
+    expect(change({ agents: { maxRunning: null } })).toBe('Reset Max running to default');
+    expect(change({ agents: null })).toBe('Reset Agents settings to default');
+    expect(change({ agents: { notifications: { snoozedUntil: 0 } } })).toBe('Change Do not disturb to off');
+  });
+
+  it("names the project of a project's own setting", () => {
+    expect(change({ agents: { landing: { mode: { p1: 'merge_main' } } } })).toBe('Change How work lands in oide to merge into main');
+    expect(change({ agents: { landing: { localMerge: { p1: { push: true } } } } })).toBe('Turn on Push main after each merge in oide');
+    expect(change({ agents: { landing: { mode: { gone: 'manual' } } } })).toBe('Change How work lands for a project to manual');
+  });
+
+  it('lists several settings, and says how many more when they do not fit', () => {
+    expect(change({ agents: { maxRunning: 5, verification: { reviewer: true } }, claude: { extraFlags: '--x' } })).toBe('Change 3 settings: Max running: 5, Reviewer: on, Claude Code extra CLI flags');
+    const many = change({ permissions: { humanPaths: [], defaults: { shell: 'allow' } }, orchestrator: Object.fromEntries(['enabled', 'wakeWord', 'speakReplies', 'announceEvents', 'startOnPartial', 'confirmSeconds', 'tapPauseMs', 'effort', 'model', 'voiceMode', 'sttLanguage', 'driveSpeed'].map((k) => [k, null])) })!;
+    expect(many).toMatch(/^Change 14 settings: .* and \d+ more$/);
+    expect(many.length).toBeLessThanOrEqual(CONFIRM_LABEL_MAX);
+  });
+
+  it('never shows a text that may hold a secret: the name only', () => {
+    const secret = 'sk-live-123';
+    expect(change({ claude: { extraFlags: `--api-key ${secret}` } })).toBe('Change Claude Code extra CLI flags');
+    expect(change({ orchestrator: { apiKey: secret } })).toBe('Change Orchestrator api key');
+    for (const patch of [
+      { models: { custom: [{ id: 'm', name: 'Mine', extraEnv: { API_KEY: secret } }] } },
+      { permissions: { alwaysAllowed: [`Bash(curl -H "Authorization: ${secret}")`] } },
+      { agents: { maxRunning: { token: secret } } },
+      { apiKey: secret, agents: { maxRunning: 5 } },
+      { somethingNew: [secret] },
+    ])
+      expect(change(patch), JSON.stringify(patch)).not.toContain(secret);
+  });
+
+  it('a patch that names no setting keeps the general line', () => {
+    for (const patch of [{}, undefined, 'x']) expect(change(patch)).toBe('Change settings');
+  });
+});
+
 describe('boardApplyApproval: an orchestrator batch that approves work (ADR 0037)', () => {
   /** The default board (queue: Approved) with one card in Proposed and one in Approved. */
   const board = (): KanbanBoard => {
