@@ -1762,6 +1762,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     supervisor: agents.supervisor,
     spawn: (spec) => agents.spawnOrchestrator(spec),
     settings: () => settings.get(),
+    turnOn: () => void settings.update({ orchestrator: { enabled: true } }),
     homeProject: () => projects.list()[0]?.id,
     cliFound: (provider) => (provider === 'codex' ? codex : provider === 'antigravity' ? agy : cli).current().found,
     emit: (e) => ctx.emit('orchestrator.event', e.kind === 'reply' && e.speak && realtimeVoice.current?.relay(e.text) ? { ...e, speak: false } : e),
