@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
-import type { GhCli } from '../../packages/git/src/index.js';
+import { GhCli } from '../../packages/git/src/index.js';
 import { cleanup, git, makeRepo, startHarness, tempDir, type Harness } from './harness.js';
 
 /**
@@ -219,6 +219,18 @@ describe('projects.githubRepos', () => {
     const r = await h2.call('projects.githubRepos', undefined);
     expect(r.available).toBe(false);
     expect(r.reason).toMatch(/gh auth login/);
+  });
+
+  it('notices a gh sign-in the next time the list is opened, and so do pull requests', async () => {
+    let signedIn = false;
+    const gh = new GhCli({
+      run: async (args) => ({ stdout: args[0] === 'repo' ? '[]' : '', stderr: '', code: args[0] === 'auth' && !signedIn ? 1 : 0 }),
+    });
+    const h = await harness({ gh });
+    expect((await h.call('projects.githubRepos', undefined)).available).toBe(false);
+    signedIn = true;
+    expect(await h.call('projects.githubRepos', undefined)).toEqual({ available: true, repos: [] });
+    expect(await h.call('git.prAvailable', {})).toEqual({ available: true });
   });
 });
 

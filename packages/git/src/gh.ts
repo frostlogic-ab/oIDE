@@ -98,10 +98,15 @@ export interface GhRun {
 }
 type Run = GhRun;
 
+/** How long "gh is missing or signed out" is trusted before `available()` asks gh again. */
+export const GH_UNAVAILABLE_TTL_MS = 15_000;
+
 export class GhCli {
   private readonly bin: string;
   private readonly timeoutMs: number;
-  private availableCache: Promise<boolean> | undefined;
+  /** The last answer of `available()`; `until` is set once gh said no. */
+  private availableCache: { ok: Promise<boolean>; until?: number } | undefined;
+  private readonly now: () => number;
   /** gh rejected one of EXTRA_FIELDS (older gh): PR lookups go without CI checks or mergeability. */
   private noRollup = false;
   /** gh rejected `autoMergeRequest` (older gh): PR lookups say nothing about auto-merge. */
@@ -113,12 +118,13 @@ export class GhCli {
   /** Arguments put before every command (tests: `node fake-gh.mjs`). */
   private readonly prefix: string[];
 
-  /** `run`: test seam that stands in for the gh process; `ghArgs`: arguments put before every command. */
-  constructor(opts: { ghBinary?: string; ghArgs?: string[]; timeoutMs?: number; run?: (args: string[], cwd?: string) => Promise<GhRun> } = {}) {
+  /** `run`: test seam that stands in for the gh process; `ghArgs`: arguments put before every command; `now`: test clock. */
+  constructor(opts: { ghBinary?: string; ghArgs?: string[]; timeoutMs?: number; run?: (args: string[], cwd?: string) => Promise<GhRun>; now?: () => number } = {}) {
     this.bin = opts.ghBinary ?? resolveTool('gh');
     this.prefix = opts.ghArgs ?? [];
     this.timeoutMs = opts.timeoutMs ?? 30_000;
     this.runner = opts.run;
+    this.now = opts.now ?? Date.now;
   }
 
   private run(args: string[], cwd?: string): Promise<Run> {
@@ -142,17 +148,31 @@ export class GhCli {
     });
   }
 
-  /** True when `gh` is installed and signed in. Cached; call `refresh()` after the user signs in. */
+  /**
+   * True when `gh` is installed and signed in. Yes is cached for the run; no only for
+   * GH_UNAVAILABLE_TTL_MS, because the user signs in from a terminal and nothing tells oIDE.
+   */
   available(): Promise<boolean> {
-    this.availableCache ??= (async () => {
-      const v = await this.run(['--version']);
-      if (v.code !== 0) return false;
-      const auth = await this.run(['auth', 'status']);
-      return auth.code === 0;
-    })();
-    return this.availableCache;
+    const hit = this.availableCache;
+    if (hit && (hit.until === undefined || this.now() < hit.until)) return hit.ok;
+    const entry: { ok: Promise<boolean>; until?: number } = {
+      ok: this.askAvailable().then((ok) => {
+        if (!ok) entry.until = this.now() + GH_UNAVAILABLE_TTL_MS;
+        return ok;
+      }),
+    };
+    this.availableCache = entry;
+    return entry.ok;
   }
 
+  private async askAvailable(): Promise<boolean> {
+    const v = await this.run(['--version']);
+    if (v.code !== 0) return false;
+    const auth = await this.run(['auth', 'status']);
+    return auth.code === 0;
+  }
+
+  /** Forget the cached answer, so the next `available()` asks gh. */
   refresh(): void {
     this.availableCache = undefined;
   }

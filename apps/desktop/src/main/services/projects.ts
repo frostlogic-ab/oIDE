@@ -205,6 +205,8 @@ export class ProjectsService {
   async githubRepos(): Promise<{ available: boolean; reason?: string; repos: GithubRepo[] }> {
     const gh = this.o.gh?.();
     if (!gh) return { available: false, reason: 'The GitHub CLI is not available.', repos: [] };
+    // Asked when the Clone tab opens: the user may have signed in to gh a moment ago.
+    gh.refresh();
     try {
       const repos = await gh.listRepos();
       if (!repos) return { available: false, reason: 'Install the GitHub CLI (gh) and run `gh auth login` to pick from your repositories.', repos: [] };

@@ -58,7 +58,8 @@ the SSH form.
   empty folder that was already there, only what was put in it. One clone runs at a time (`conflict`).
 - **GitHub list** comes from the user's own `gh repo list` (never its token); the clone URL follows
   `gh config get git_protocol` (https by default, ssh when set). Without `gh` or a login the dialog shows
-  a one-line hint instead of the list.
+  a one-line hint instead of the list. Each opening of the Clone tab asks gh again
+  (`GhCli.refresh()`), so signing in and reopening it is enough.
 
 ## Telemetry
 

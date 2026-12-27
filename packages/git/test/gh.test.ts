@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { GhCli, ISSUE_LIST_MAX, RUN_LOG_MAX, cleanLog, MAX_FAILING, MERGE_METHODS, actionsJobIds, parseAutoMerge, parseBranchRulesets, parseIssueList, parsePrView, parseProtection, parseRepoUrl, parseRunJobs, sortCiFailures, summarizeChecks, type RunJob } from '../src/gh.js';
+import { GH_UNAVAILABLE_TTL_MS, GhCli, ISSUE_LIST_MAX, RUN_LOG_MAX, cleanLog, MAX_FAILING, MERGE_METHODS, actionsJobIds, parseAutoMerge, parseBranchRulesets, parseIssueList, parsePrView, parseProtection, parseRepoUrl, parseRunJobs, sortCiFailures, summarizeChecks, type RunJob } from '../src/gh.js';
 
 /** CI checks on a PR (`statusCheckRollup` from `gh pr view --json`), counted for the tile's CI indicator. */
 
@@ -70,6 +70,48 @@ describe('failed checks by name and PR mergeability (PR auto-fix)', () => {
     const v = { state: 'OPEN', number: 3, url: 'https://github.com/o/r/pull/3', mergeable: 'CONFLICTING', headRefOid: 'ABCDEF1234567890ABCDEF1234567890ABCDEF12', baseRefName: 'main' };
     expect(parsePrView(JSON.stringify(v))).toEqual({ state: 'open', number: 3, url: v.url, mergeable: 'conflicting', headSha: 'abcdef1234567890abcdef1234567890abcdef12', baseBranch: 'main' });
     expect(parsePrView(JSON.stringify({ ...v, mergeable: 'WHATEVER', headRefOid: 'not-a-sha', baseRefName: '' }))).toEqual({ state: 'open', number: 3, url: v.url });
+  });
+});
+
+describe('available', () => {
+  function signIn(signedIn: boolean) {
+    const s = { signedIn, now: 1000, asked: 0 };
+    const gh = new GhCli({
+      now: () => s.now,
+      run: async (args) => {
+        if (args[0] === 'auth') s.asked++;
+        return { stdout: '', stderr: '', code: args[0] === 'auth' && !s.signedIn ? 1 : 0 };
+      },
+    });
+    return { s, gh };
+  }
+
+  it('asks again after a while when signed out, so a sign-in is noticed without a restart', async () => {
+    const { s, gh } = signIn(false);
+    expect(await gh.available()).toBe(false);
+    s.signedIn = true;
+    s.now += GH_UNAVAILABLE_TTL_MS - 1;
+    expect(await gh.available()).toBe(false);
+    expect(s.asked).toBe(1);
+    s.now += 1;
+    expect(await gh.available()).toBe(true);
+    expect(s.asked).toBe(2);
+  });
+
+  it('keeps a yes, and shares one question between callers', async () => {
+    const { s, gh } = signIn(true);
+    expect(await Promise.all([gh.available(), gh.available()])).toEqual([true, true]);
+    s.now += GH_UNAVAILABLE_TTL_MS * 100;
+    expect(await gh.available()).toBe(true);
+    expect(s.asked).toBe(1);
+  });
+
+  it('refresh() asks again at once', async () => {
+    const { s, gh } = signIn(false);
+    expect(await gh.available()).toBe(false);
+    s.signedIn = true;
+    gh.refresh();
+    expect(await gh.available()).toBe(true);
   });
 });
 
