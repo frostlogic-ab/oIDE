@@ -4,18 +4,18 @@ import { Icon, Spinner, cn } from '@oide/ui';
 import { RowLiveContext, RowView, type RowContext, type RowLive, type StableRowContext, type ViewRow } from './rows';
 import { FindBar, useFindHighlights, useTranscriptFind } from './TranscriptFind';
 
-/**
- * Virtualized transcript (@tanstack/react-virtual, measured rows). Sticks to the bottom while the
- * user is there; scrolling up pauses it and shows "Jump to latest". Reaching the top asks for the
- * previous page (`onLoadOlder`) and keeps the scroll position when it lands. Ctrl/Cmd+F opens Find
- * in transcript (TranscriptFind.tsx); going to a match pauses the tail-following like a scroll-up.
- */
 /** What the header asks of the transcript. */
 export interface TranscriptHandle {
   /** Opens Find in transcript, or goes back to its field. */
   find(): void;
 }
 
+/**
+ * Virtualized transcript (@tanstack/react-virtual, measured rows). Sticks to the bottom while the
+ * user is there; scrolling up pauses it and shows "Jump to latest". Reaching the top asks for the
+ * previous page (`onLoadOlder`) and keeps the scroll position when it lands. Ctrl/Cmd+F opens Find
+ * in transcript (TranscriptFind.tsx); going to a match pauses the tail-following like a scroll-up.
+ */
 export interface TranscriptProps {
   ref?: Ref<TranscriptHandle>;
   rows: ViewRow[];

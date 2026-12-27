@@ -53,7 +53,7 @@
 @media (width < 700px) {
   .oide-md-chat { padding: 0; }
   .oide-md-chat table { display: block; width: max-content; max-width: 100%; overflow-x: auto; }
-  .oide-md-chat th, .oide-md-chat td { min-width: 72px; }
+  .oide-md-chat th, .oide-md-chat td { min-width: 104px; }
   .oide-md-chat :is(th, td), .oide-md-chat :is(th, td) code { overflow-wrap: normal; }
 }
 

@@ -107,14 +107,14 @@ async function expectHeader(name: string, action: string | null, items: string[]
     }
     await expect(more()).toBeInViewport({ ratio: 1 });
     await expectFingerSize(more());
-    await shot( name);
+    await shot(name);
     await more().tap();
     const labels = menu().getByRole('menuitem').locator('span:nth-of-type(1)');
     await expect(labels).toHaveText(items);
     for (const i of await menu().getByRole('menuitem').all()) await expectFingerSize(i);
     await expectInReach(menu());
     await menu().evaluate((el) => el.scrollTo(0, 0));
-    await shot( `${name}-more`);
+    await shot(`${name}-more`);
     await page.keyboard.press('Escape');
     await expect(menu()).toHaveCount(0);
   }
@@ -296,7 +296,7 @@ test('the inspector and the agent list fill the phone, with rows for a finger an
       await inspector().getByRole('tab', { name: tab }).tap();
       await expectInReach(inspector());
       for (const b of await inspector().getByRole('button').all()) await expectFingerSize(b);
-      await shot( `inspector-${String(tab).replace(/\W/g, '').toLowerCase()}`);
+      await shot(`inspector-${String(tab).replace(/\W/g, '').toLowerCase()}`);
     }
     await expect(inspector().locator('kbd:visible')).toHaveCount(0);
     await inspector().getByRole('button', { name: 'Close the inspector' }).tap();

@@ -683,8 +683,8 @@ function ReviewCard({ summary, checks, onOpen }: { summary: string; checks: Arra
               <span aria-hidden="true" className={c.status === 'passed' ? 'text-ok' : c.status === 'failed' ? 'text-bad' : 'text-warn'}>
                 ●
               </span>
-              <span className="min-w-0 wrap-anywhere text-ink-2">{c.name}</span>
-              {c.detail && <span className="min-w-0 wrap-anywhere text-ink-3">· {c.detail}</span>}
+              <span className="phone:shrink-0 phone:max-w-[45%] phone:wrap-anywhere text-ink-2">{c.name}</span>
+              {c.detail && <span className="phone:min-w-0 phone:wrap-anywhere text-ink-3">· {c.detail}</span>}
               <span className="sr-only">({c.status})</span>
             </li>
           ))}
