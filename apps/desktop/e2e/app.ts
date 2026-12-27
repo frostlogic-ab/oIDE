@@ -85,3 +85,17 @@ export async function openTiles(page: Page): Promise<void> {
   await tiles.click();
   await expect(tiles).toBeChecked();
 }
+
+/**
+ * In Focus: opens Review from the Inspector's Changes. In a narrow window the Inspector is hidden behind the header's
+ * Inspector button, which opens it over the session; in a wide one it is already beside it, and there is no button.
+ */
+export async function reviewAllChanges(page: Page): Promise<void> {
+  const changes = page.getByRole('tab', { name: 'Changes' });
+  const inspector = page.getByRole('button', { name: 'Inspector', exact: true });
+  // Focus is on screen once either shows.
+  await expect(changes.or(inspector).first()).toBeVisible();
+  if (!(await changes.isVisible())) await inspector.click();
+  await changes.click();
+  await page.getByRole('button', { name: 'Review all changes' }).click();
+}
