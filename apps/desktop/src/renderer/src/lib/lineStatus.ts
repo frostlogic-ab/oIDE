@@ -10,9 +10,11 @@ export const MARK_COLOR: Record<LineMark, string> = {
   question: 'var(--color-warn)',
   stopped: 'var(--color-bad)',
   limit: 'var(--color-warn)',
+  failed: 'var(--color-warn)',
   failing: 'var(--color-bad)',
   ended: 'var(--color-ink-3)',
   running: 'var(--color-ok)',
+  unchecked: 'var(--color-warn)',
   checks: 'var(--color-ok)',
   review: 'var(--color-ok)',
   ready: 'var(--color-review)',
@@ -41,8 +43,11 @@ function statusSince(agent: AgentSummary, mark: LineMark): number | undefined {
       return agent.status === 'waiting-on-job' ? agent.jobWaitSince : undefined;
     case 'stopped':
       return isOverBudget(agent) ? agent.budget?.over?.at : agent.status === 'stopped' ? agent.interrupted?.at : undefined;
-    case 'failing':
-      return gate?.state === 'failed' ? gate.finishedAt : undefined;
+    case 'failed':
+      return gate?.finishedAt;
+    case 'unchecked':
+      // Without an end, its check run waits for the checks list to be accepted.
+      return gate?.finishedAt ?? gate?.startedAt;
     case 'checks':
       return gate?.state === 'checking' ? gate.startedAt : gate?.finishedAt;
     case 'ready':

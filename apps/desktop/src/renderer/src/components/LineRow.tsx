@@ -15,7 +15,7 @@ import { ROW_LIGHT, type RowLight } from './rowLight';
 import { StatusMark } from './StatusMark';
 
 /** Marks that ask for a look: their titles are the brightest. */
-const BRIGHT: ReadonlySet<LineMark> = new Set<LineMark>(['permission', 'question', 'stopped', 'limit', 'failing']);
+const BRIGHT: ReadonlySet<LineMark> = new Set<LineMark>(['permission', 'question', 'stopped', 'limit', 'failed', 'failing', 'unchecked']);
 
 /**
  * The agent whose row had DOM focus as it was removed, until the end of that render. On the line, an agent that moves to
@@ -81,7 +81,7 @@ export const LineRow = memo(function LineRow({ agent, surface, onOpen, onFocus, 
           data-highlighted={highlighted || undefined}
           data-light={light}
           aria-current={current || undefined}
-          aria-label={`${agent.title}: ${place.text}${limit ? `, ${limit}` : ''}${subs && `, ${subs}`}`}
+          aria-label={`${agent.title}: ${place.text}${limit ? `, ${limit}` : ''}${subs && `, ${subs}`}${place.why ? `. ${place.why}` : ''}`}
           onClick={() => onOpen(agent.id)}
           onFocus={() => onFocus?.(agent.id)}
           {...menu.bind()}
@@ -124,6 +124,8 @@ function RowTip({ agent, place, subs, hint }: { agent: AgentSummary; place: Line
         {place.text}
         {time && ` · ${time}`}{' '}
       </span>
+      {place.why && <span className="break-words">{place.why} </span>}
+      {(place.mark === 'failed' || place.mark === 'unchecked') && <span>Next step: Review </span>}
       {doing && (
         <span data-request={asks?.requestId} className={cn('line-clamp-4 break-words', asks && 'whitespace-pre-wrap')}>
           {doing}{' '}
