@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { AgentProvider } from '../../agent.js';
 import { UpdateChannel, UpdateInstallTrigger, WhatsNewClose } from '../../updates.js';
 import { WindowOpenTrigger } from '../../windows.js';
 import { AppMenuItem } from '../../menu.js';
@@ -101,6 +102,11 @@ export const APP_EVENTS = {
     from: 'main',
     question: 'Which settings do people change? (The key only, never the value.)',
     props: z.object({ key: z.enum(TELEMETRY_SETTING_KEYS) }),
+  }),
+  cli_install_help_used: def({
+    from: 'renderer',
+    question: "When an agent CLI is missing, do people use the install help in Settings (copy the command, open the vendor's page), and for which CLI?",
+    props: z.object({ provider: AgentProvider, action: z.enum(['copy_command', 'open_page']) }),
   }),
   cli_unknown_event: def({
     from: 'main',
