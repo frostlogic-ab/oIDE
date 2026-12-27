@@ -148,3 +148,8 @@ function subscribe(cb: () => void): () => void {
 export function useNow(): number {
   return useSyncExternalStore(subscribe, () => now);
 }
+
+/** Whether this time has passed, on the same clock; renders again only when that changes. */
+export function useIsPast(ts: number | undefined): boolean {
+  return useSyncExternalStore(subscribe, () => ts !== undefined && ts <= now);
+}

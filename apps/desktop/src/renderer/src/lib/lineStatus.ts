@@ -9,6 +9,7 @@ export const MARK_COLOR: Record<LineMark, string> = {
   permission: 'var(--color-warn)',
   question: 'var(--color-warn)',
   stopped: 'var(--color-bad)',
+  limit: 'var(--color-warn)',
   failing: 'var(--color-bad)',
   running: 'var(--color-ok)',
   checks: 'var(--color-ok)',
@@ -17,9 +18,15 @@ export const MARK_COLOR: Record<LineMark, string> = {
   landed: 'var(--color-ink-3)',
 };
 
+/** When the plan limit resets, or did (`past`), of an agent that waits for it; undefined when the CLI gave no time. */
+export function limitReset(agent: AgentSummary, past: boolean): string | undefined {
+  if (agent.status !== 'rate-limited' || !agent.rateLimitResetAt) return undefined;
+  return `${past ? 'reset' : 'resets'} ${formatResetTime(agent.rateLimitResetAt)}`;
+}
+
 /** How long the agent has had this status, only where its summary records when that began. */
 export function statusTime(agent: AgentSummary, mark: LineMark, now: number): string | undefined {
-  if (agent.status === 'rate-limited') return agent.rateLimitResetAt ? `resets ${formatResetTime(agent.rateLimitResetAt)}` : undefined;
+  if (agent.status === 'rate-limited') return limitReset(agent, (agent.rateLimitResetAt ?? 0) <= now);
   const since = statusSince(agent, mark);
   return since === undefined ? undefined : formatDuration(now - since);
 }

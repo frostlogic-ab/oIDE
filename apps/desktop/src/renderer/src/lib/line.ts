@@ -13,7 +13,7 @@ import { isNeedsYou, onWall, waitsForChecksAccept } from '../stores/agents';
 export const LINE_STEPS = ['queued', 'working', 'checking', 'ready', 'landed'] as const;
 export type LineStep = (typeof LINE_STEPS)[number];
 
-export const LINE_MARKS = ['queued', 'permission', 'question', 'stopped', 'failing', 'running', 'checks', 'review', 'ready', 'landed'] as const;
+export const LINE_MARKS = ['queued', 'permission', 'question', 'stopped', 'limit', 'failing', 'running', 'checks', 'review', 'ready', 'landed'] as const;
 export type LineMark = (typeof LINE_MARKS)[number];
 
 /** An agent's place on the line. `text` is its status in a few words, for the tooltip and the accessible name. */
@@ -29,6 +29,7 @@ const STEP_OF: Record<LineMark, LineStep> = {
   permission: 'working',
   question: 'working',
   stopped: 'working',
+  limit: 'working',
   failing: 'working',
   running: 'working',
   checks: 'checking',
@@ -46,7 +47,8 @@ const STATUS_MARK: Record<Exclude<AgentStatus, SettledStatus>, LineMark> = {
   starting: 'running',
   running: 'running',
   'waiting-on-job': 'running',
-  'rate-limited': 'running',
+  // oIDE never resumes it on its own, so it stands still until the person does.
+  'rate-limited': 'limit',
   'needs-permission': 'permission',
   'has-question': 'question',
   'turn-ended': 'question',
@@ -91,8 +93,9 @@ export function placeOf(a: AgentSummary): LinePlace {
   if (isOverBudget(a)) return place('stopped', 'Over its budget');
   if (a.status !== 'has-question' && waitsAfterAutoBlock(a)) return place('question', AUTO_BLOCKED);
   const mark = STATUS_MARK[a.status];
-  // At work on what the gate sent back. A plan limit holds that work too, and is the more useful thing to say.
-  if (mark === 'running' && a.status !== 'rate-limited' && a.verification?.state === 'fixing') return place('failing', verificationBadge(a.verification).label);
+  if (mark === 'limit') return place(mark, 'Waits for the plan limit');
+  // At work on what the gate sent back.
+  if (mark === 'running' && a.verification?.state === 'fixing') return place('failing', verificationBadge(a.verification).label);
   return place(mark, tileStatusLabel(a, agentStatusMeta(a.status).label));
 }
 
@@ -132,6 +135,7 @@ const PARTS: Partial<Record<LineStep, readonly LinePart[]>> = {
     { mark: 'permission', label: (n) => (n === 1 ? 'needs permission' : 'need permission'), short: () => 'permission' },
     { mark: 'question', label: questions, short: questions },
     { mark: 'stopped', label: () => 'stopped', short: () => 'stopped' },
+    { mark: 'limit', label: () => 'plan limit', short: () => 'limit' },
   ],
   checking: [
     { mark: 'checks', label: () => 'in checks', short: () => 'checks' },
@@ -145,7 +149,7 @@ export function lineParts(step: LineStep): readonly LinePart[] {
 }
 
 /** Working puts what waits for the person first; the other steps go by age alone. */
-const WORKING_ORDER: readonly LineMark[] = ['permission', 'question', 'stopped', 'failing', 'running'];
+const WORKING_ORDER: readonly LineMark[] = ['permission', 'question', 'stopped', 'limit', 'failing', 'running'];
 /** Focus's Needs you: as in Working, then submitted work that waits for the person. */
 const NEEDS_ORDER: readonly LineMark[] = [...WORKING_ORDER, 'checks', 'ready'];
 

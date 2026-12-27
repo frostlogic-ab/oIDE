@@ -250,12 +250,22 @@ linked design (`lib/mock/compareDemo.ts`); add `&click=Compare with design: <cap
 - **Predict before merging.** Opening "Merge into main?" calls `git.predictMerge { agentId, refresh:
   true, withMainStatus: true }` (main: `git merge-tree --write-tree` between the main checkout's HEAD
   and the agent branch, no checkout touched; see [git-worktrees](git-worktrees.md#merge-overlaps-remote-prs-commit)).
-  - Clean: "It merges cleanly into main @ abc1234." Primary: Merge.
+  - Clean: "Puts this work into main on this computer. It merges cleanly." Primary: Merge. The git command
+    is a detail under it: "Runs git merge --no-ff <branch> in the main checkout, on main @ abc1234."
   - Conflicts: "Merging will conflict in 3 files: a.ts, b.ts, c.ts and 1 more.", the file list (binary
     and submodule files badged), primary **Ask agent to resolve**, secondary **Merge anyway** (which
     still stops and aborts as before). The button label is fixed (agent titles are free text and
     pushed the footer out of the dialog); the note above it and the button tooltip name the agent.
-  - Unknown (git older than 2.38): the reason, and Merge stays the action.
+  - Unknown (git older than 2.38): the reason, "If it conflicts, the merge stops and main stays as it was.",
+    and Merge stays the action.
+  - **Not Verified** (2026-12-27; `mergeGate` in `verification.ts`): when the project has checks and the work
+    is not Verified, an amber note comes first and the button reads **Merge anyway**; merging stays possible.
+    "Its checks failed", "Its checks are still running", "Its checks did not run"; any other state uses its Wall
+    badge's label (In review, Fixing checks, Checked, needs a person, Main fails this check too; Gate failed when
+    only the review failed). Work changed since it was Verified says "It changed after it was verified". When the
+    gate never looked at the work, the last run of Run checks says it ("Its checks passed, but it is not Verified").
+    A project without checks gets a neutral "This project has no checks" (an untrusted one: "oIDE runs no checks
+    here: this project is not trusted") and Merge. Not shown when the merge would conflict or stopped on conflicts.
   - Uncommitted files in the main checkout are listed up front ("The ones this merge touches are set
     aside (stashed) for the merge and put back after it."). Merge recovers on its own (2026-11-25:
     "oIDE should automatically recover by stashing, merging and then unstashing"): `git.mergeLocal`
