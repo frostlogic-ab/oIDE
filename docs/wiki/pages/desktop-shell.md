@@ -33,7 +33,8 @@ apps/desktop/
     src/main.tsx, App.tsx      fonts, keymap attach, mock bridge in dev browser, store boot
     src/components/frame/      AppFrame, Header, HeaderSlot, Rail, StatusBar, CommandBar, Toasts, OrchestratorButton
     src/components/orchestrator/  the orchestrator's panel and its transcript model
-    src/components/ResizableAside.tsx  resizable sidebars (drag / keyboard, widths in settings.ui.panelWidths)
+    src/components/ResizableAside.tsx  resizable sidebars (drag / keyboard, widths in settings.ui.panelWidths); sheets on a phone
+    src/lib/{useSheet,backStep}.ts  a sheet's focus and keys; the browser's Back closes what is open (phone.md)
     src/screens/<Name>/        one folder per screen; registry.tsx lists them
     src/stores/                router, agents, projects, scope, settings, cli, ui
     src/lib/                   bridge, keymap, useKeymap, commands, coreCommands, boot, format, panels, mock/

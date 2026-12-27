@@ -51,6 +51,12 @@ all three views and stays in place when the view changes. The rest of this page 
 
 ## Tile
 
+The time after `Running` is how long this run has lasted (`statusDetail`), not the agent's age: it counts from
+`AgentSummary.runningSince`, which the reducer sets each time the status becomes `running` from any other and removes when it
+stops being `running`. So a message, a resume and an answered permission request (allowed or denied) each start the time
+again: until the answer the agent stood still. Without the field (a summary stored before it) the tile says `Running` with
+no time. `Starting` has none.
+
 Header: `project · branch` (mono; `project folder` when it has no branch), status label + dot (`Running · 14m`, `Needs permission`, `Has a question`, `Turn ended`, `Waiting on a job`,
 `Ready for review`, `Paused by plan limit`, `Error`, `Queued`, …), context ring button. Title on its own full-width row; below it, a wrapping badge row (only when there is a
 badge): an "Antigravity" badge for agents on Antigravity's `agy` ([antigravity](antigravity.md)), a mode badge when the
@@ -256,10 +262,11 @@ round, see [below](#the-line-in-narrow-and-zoomed-windows).
 - **Work the gate handed to you** (failed, unchecked) has the gate's reason in the row's name and tooltip, and the tooltip says
   "Next step: Review".
 - **Tooltip**, on hover and keyboard focus: the title, the status with its time, what the agent asks or its latest
-  activity line, and "Click to open in Focus". A time shows only where the summary records when the status began:
-  `pendingPermission.createdAt`, `jobWaitSince`, the gate's start (checking) or end (failed, unchecked, ready), `review.submittedAt`
+  activity line, and "Click to open in Focus". On the Line, finished work on the review card also says why it cannot merge there
+  ("Cannot merge from the Line: would cause merge conflicts", [the reasons](#merging-from-the-line)); Focus's list, which has the same row, does not. A time shows only where the summary records when the status began:
+  `pendingPermission.createdAt`, `runningSince` (the [tile](#tile)'s time, also while it fixes what the gate sent back), `jobWaitSince`, the gate's start (checking) or end (failed, unchecked, ready), `review.submittedAt`
   without a gate, the budget hit, the interruption; a plan limit shows when it resets, or did ("resets 4:00 PM", then "reset 4:00 PM"; `limitReset`), and nothing when the
-  CLI gave no time. Running has none.
+  CLI gave no time.
 - **Marks** (`components/StatusMark.tsx`): 16px with an icon for permission, question, stopped, plan limit (an amber ring with a pause sign: it stands still until the person resumes it), failed and unchecked (a filled amber circle with "!"), failing (a red ring with
   a turning arrow: the agent is on it), CI fails (a red ring with "!"), conflicts (an amber ring with a branch), fixing (an amber ring with a turning arrow),
   person (a blue ring with an eye), unverified (an empty blue ring) and ready (a filled blue circle with a check); a 10px dot for
@@ -301,9 +308,12 @@ columns do, and subscribes to the counts only.
 ### What clears the most
 
 `line/AnswerStrip.tsx`, along the lower edge: what waits for an answer, one card per answer. `line/asks.ts` (pure) makes
-the groups from the agents the columns show (scope and search), the largest first, at most five; of one size merges,
+the groups from the agents the columns show (scope and search), the largest first; of one size merges,
 then requests, questions, errors, plan limits that have reset, and finished work for Review. Plan limits that have not reset come
 last whatever their size: their card clears nothing, so it never takes the place of one that does.
+
+The strip shows five cards (`MAX_CARDS`). When there are more it ends with **"and 2 more"**, a button that shows them all and then reads "Show
+fewer". It sits beside the row of cards, not in it, so a row that scrolls sideways never hides it. The second click of a double click does nothing.
 
 | Card | Agents | Button |
 |---|---|---|
@@ -313,7 +323,7 @@ last whatever their size: their card clears nothing, so it never takes the place
 | "2 waited for the plan limit" | Status `rate-limited` without `resumeBlocked`, whose `rateLimitResetAt` has passed | Resume, for each of them |
 | "2 wait for the plan limit" | The same before the reset, a card per reset time ("Resets 4:00 PM."), and one for those without a time ("When it resets is not known.") | Open: the first one in Focus. Never Resume |
 | "3 branches are ready" | Finished work of one project that can merge from here ([below](#merging-from-the-line)) | Merge, Merge all 3: a confirm first |
-| "2 are ready for review" | All other finished work that waits for the person ([not what oIDE lands](#work-oide-lands-on-its-own)), of every project | Review: opens the first one |
+| "2 are ready for review" | All other finished work that waits for the person ([not what oIDE lands](#work-oide-lands-on-its-own)), of every project, with [why it cannot merge from here](#merging-from-the-line) | Review: opens the first one |
 
 - **The same input** (`requestKey`) is every field with its exact value. Left out is only what does not change what runs:
   the agent's own description of a shell command (`description`, agy's `toolSummary`), and a `cwd` that is the agent's own
@@ -328,6 +338,8 @@ last whatever their size: their card clears nothing, so it never takes the place
 - **Who it is about**: the cards with Allow or Resume, and the one that waits for a plan limit, name their agents ("Coupon field, Keys and 2 more
   carry on.": up to three titles, of more agents the first two). Each title shown is a button that opens that agent in Focus and answers
   nothing; it is one line, cut with an ellipsis, with the whole title in its tooltip. The question and review cards name theirs as text.
+- **Why it needs Review**: the review card has a line per reason ("Fix login: changes in files that always need a person."). Work with the same reason
+  shares its line, with a count ("Coupon field and Keys (2): not verified by oIDE."; of more than three, the first two titles). Many lines scroll inside the card.
 - **What went wrong** (`sharedError` in `asks.ts`): the card of agents that stopped with an error shows the first line of `summary.error` that is not
   empty; with several agents only when that line is the same for all. The text comes from a CLI or a tool, so it is untrusted: shown as text,
   without terminal colours, control, bidi or zero-width characters (`plainText` in `@oide/protocol`), at most 200 characters and two lines. Focus shows all of it.
@@ -349,12 +361,16 @@ last whatever their size: their card clears nothing, so it never takes the place
   oIDE cannot count that for every agent.
   With merge cards for two projects, each names its project too.
 - **Nothing to answer**: "Nothing waits for you. The line runs on its own." Only when that is so: with a failed gate
-  or an error that cannot be resumed it says how many agents wait in another way, and with a search that none of those found waits.
+  or an error that cannot be resumed it says what the agents wait for ("No request or question to answer. 2 failed their checks, 1 was not
+  checked.", `waitText` in `asks.ts`), and with a search that none of those found waits. The reasons are in the order of the rows
+  (`waitingAgents`), and **Show them** selects the first of those rows, focuses it and scrolls to it (`focusTile`, as J, K and N do).
+- **Keyboard**: "and N more" and "Show them" are ordinary buttons in the tab order after the cards. When one of them goes away while it has the focus, the
+  focus goes to the strip, as after an answer.
 - A new request or question also shows its toast on the Line (`promptOnScreen` in `stores/ui.ts`): a row has only a mark, and a
   card names at most three of those who ask. On Tiles there is none, since the tile shows the request.
 - Toasts sit above the strip while it is at the bottom (`--toast-lift`, read by `components/frame/Toasts.tsx`).
 - A card that is partly out of view scrolls into view when the keyboard reaches it, never on a click.
-- A click sends `wall_line_answered` ([telemetry](telemetry.md#workspace-eventsworkspacets)); each answer is a `permission_answered` as well.
+- A click sends `wall_line_answered` ([telemetry](telemetry.md#workspace-eventsworkspacets)); each answer is a `permission_answered` as well. "and N more" and Show them send `wall_line_rest_shown`.
 
 #### Merging from the line
 
@@ -365,6 +381,10 @@ last whatever their size: their card clears nothing, so it never takes the place
   queue); `git.predictMerge` says clean, into a branch; and no changed file configures agents, git or MCP (`FileDiff.sensitive`, whose
   warning only Review shows). What is not known counts as no. `line/useReadyWork.ts` asks git only about work the summary and the
   settings do not rule out, and again on `git.changed`; until the first answer the strip says "Checking what can merge…".
+- **Why it cannot** (`lineMergeBlock`, the first reason that applies): `LINE_MERGE_BLOCKS` lists every reason and `BLOCKED` beside it has its
+  text, one map for the review card, the row's tooltip and the toast. The texts read the same after one title or several.
+  `useReadyWork` keeps the reason with each piece of work; the strip hands them to the rows (`useNotMerging`), so git is asked once.
+  Changed files that could not be read have their own reason, and are not called files that configure agents.
 - **The confirm** (`line/MergeReadyDialog.tsx`) lists the titles, the branches and the target as they were on the card, and warns about
   uncommitted changes in the main checkout. Nothing merges before its button.
 - **One after another**, oldest first (`mergeFromLine`). Right before each merge everything above is asked again with a fresh
@@ -386,7 +406,7 @@ In a project whose How work lands is Pull request or Merge into main, Verified w
 
 - Its row stays in Finished and is counted there. Its tooltip and accessible name say "Verified, lands on its own", also in
   [Focus's agent list](screen-focus.md#the-agent-list).
-- It is on no card, not in "N agents wait for you in another way", and not in the time finished work has waited for you.
+- It is on no card, not among the agents the strip says wait for you, and not in the time finished work has waited for you.
 - What still waits for the person in such a project: work that is not Verified or needs a person; in the project folder, or pushed
   to another branch; with conflicts; and any work in a project that is not trusted.
 - Merge into main: also all work while the queue holds (Pause too), and work the queue is not going to land now
@@ -507,8 +527,8 @@ Enter / Esc; the tile's right-click menu (status-dependent items, Stop, Archive 
 right-click menu (Open and Stop subagent while it runs, no Stop once it is done, `agents.stopSubagent` with the agent and subagent ids,
 Copy name, never the tile's menu as well); artifact agents get no tile, count nowhere and are skipped by J / K / N, while a worktree agent an
 artifact agent started stays). `screens/Wall/line/LineView.test.tsx` covers the Line view: a change to one of 60 agents renders its row only, columns, counts, search, scope, the Projects sidebar (adding and selecting a project, clicking an agent), rows,
-tooltip, menu, keys, the dialog Y opens for a cut-off request, notices, empty states, landed rows, usual times and the bar's sentence. `River.test.tsx` covers the picture's name, the chips, light, pin and Esc; `riverPath.test.ts` the shapes. `asks.test.ts` covers which requests are the same, the order and the limit of the cards, who they name and the error's first line;
-`AnswerStrip.test.tsx` each kind of card, the confirm before a merge, projects that land another way (`lib/mergeAgent.test.ts`: each reason not to merge, the order, skipped branches and the toast), `allowAll` and `denyAll` (skipped, late and failing agents), the names of Allow and Deny, the agents' names and the error, no Deny on plans and questions, the double click, the light and the empty texts. `screens/Wall/line/useLineHistory.test.ts`
+tooltip, menu, keys, the dialog Y opens for a cut-off request, notices, empty states, landed rows, usual times and the bar's sentence. `River.test.tsx` covers the picture's name, the chips, light, pin and Esc; `riverPath.test.ts` the shapes. `asks.test.ts` covers which requests are the same, the order of the cards, who they name, the error's first line, and what the agents wait for that no card can answer;
+`AnswerStrip.test.tsx` each kind of card, the confirm before a merge, projects that land another way (`lib/mergeAgent.test.ts`: each reason not to merge and its text, the order, skipped branches and the toast), the reasons on the review card and in the tooltip, `allowAll` and `denyAll` (skipped, late and failing agents), the names of Allow and Deny, the agents' names and the error, no Deny on plans and questions, the double click, the light, the empty texts, "and N more" and Show them (also by keyboard). `screens/Wall/line/useLineHistory.test.ts`
 covers what is read and when (today's merges, pages, scope, live archive, midnight, no repeated read) and the numbers.
 
 ## Archived agents

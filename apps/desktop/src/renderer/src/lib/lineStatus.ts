@@ -45,7 +45,8 @@ function statusSince(agent: AgentSummary, mark: LineMark): number | undefined {
     case 'permission':
       return agent.pendingPermission?.createdAt;
     case 'running':
-      return agent.status === 'waiting-on-job' ? agent.jobWaitSince : undefined;
+    case 'failing':
+      return agent.status === 'waiting-on-job' ? agent.jobWaitSince : agent.runningSince;
     case 'stopped':
       return isOverBudget(agent) ? agent.budget?.over?.at : agent.status === 'stopped' ? agent.interrupted?.at : undefined;
     case 'failed':

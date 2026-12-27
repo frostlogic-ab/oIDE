@@ -1785,6 +1785,11 @@ export const AgentSummary = z.object({
   backgroundCommands: z.array(BackgroundCommandInfo).default([]),
   /** Only while `waiting-on-job`: since when (its turn ended with a background command still running). */
   jobWaitSince: z.number().optional(),
+  /**
+   * Only while `running`: when this run began, the last time the status became `running` from any other. A permission
+   * prompt ends a run, so its answer starts a new one. Absent on summaries stored before.
+   */
+  runningSince: z.number().optional(),
   /** Archived agents only (Archived view); never set on the Wall. */
   archived: AgentArchiveInfo.optional(),
   /** Stopped by an oIDE restart or crash while working (see AgentInterruption). */

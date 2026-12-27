@@ -51,6 +51,44 @@ the height left above them, so their list scrolls instead of leaving the window.
 **Dialogs.** `Dialog` fits the visible window: title and footer always show, the body scrolls. On `phone:` it takes the full
 width, 8px from the edges, whatever its `width` or its minimum size. Sketch covers the whole visible window. Put the actions in `footer`, not at the end of the body.
 
+## Side panels are sheets
+
+A panel (`ResizableAside`) has a minimum width that a phone does not have. With its `sheet` prop it is, on a phone only, a sheet
+over the screen area (between top bar, navigation and status bar): full width, a title, a 44px Close, its own scrolling, no
+resize handle. Closed, it is hidden and stays mounted. Without the prop the panel is what it always was. Source control is the
+example:
+
+```tsx
+const [sideOpen, setSideOpen] = useState(false);
+
+<main className={cn('flex-1 px-6 py-5', MAIN_MIN_CLASS)}>
+  {/* Only a phone needs a way in: elsewhere the panel is beside main. */}
+  <span className="hidden phone:flex">
+    <Button aria-haspopup="dialog" aria-expanded={sideOpen} onClick={() => setSideOpen(true)}>Needs you</Button>
+  </span>
+</main>
+<ResizableAside panel={PANELS.sourceControlSide} aria-label="Needs you" className="flex flex-col gap-3 px-4"
+  sheet={{ open: sideOpen, onClose: () => setSideOpen(false), title: 'Needs you' }}>
+```
+
+- **The screen owns `open`.** Close, Esc and Back only call `onClose`. A panel that exists only while something is picked (a
+  board's card) passes `open: true` and is unmounted by `onClose`.
+- **`MAIN_MIN_CLASS`** (`lib/panels.ts`) replaces `min-w-[360px]` on the screen's `<main>` and lifts it on a phone. Use it once
+  every panel of the screen is a sheet: beside a panel that stays, main would shrink to nothing.
+- **Never mount a panel twice**, one for the phone and one for the desktop: a draft would be lost when the phone is turned
+  (844px wide is not `phone:`). `ResizableAside` keeps the same elements. So pass `sheet` always, not only on a phone.
+- With `sheet` the content sits in one more box. On a phone that box has your `className` and scrolls; elsewhere it is
+  `display: contents`. Classes that pick direct children of the `<aside>` (`*:`, `[&>…]`) do not reach them.
+- Focus goes to the sheet, Tab stays in it, and it returns to what opened it (`lib/useSheet.ts`).
+
+**Back closes what is open.** The router keeps its routes in memory, so the browser's Back leaves oIDE. `useBackStep(open, close)`
+(`lib/backStep.ts`) gives whatever is open an entry of its own in the browser's history: Back, or Android's back gesture, calls
+`close`, and closing it another way takes the entry away. A sheet has it already. Use it for other things that cover a phone's
+screen (a section of Settings, an open card), and never call `history.pushState` yourself. A `Dialog` is no back step: Back
+closes the sheet under it.
+
+Focus is the exception: its agent list and Inspector have their own overlays ([screen-focus](screen-focus.md)).
+
 ## Long press and menus
 
 A long press (about half a second without moving) opens the right-click menu. `useContextMenu` turns it on
@@ -91,3 +129,4 @@ need their own `--output`.
 
 `phone-controls.spec.ts` covers the shared parts, and their desktop sizes with a mouse. From `apps/desktop`, after
 `pnpm run build:web`: `pnpm exec playwright test e2e/phone-controls.spec.ts`.
+`phone-sheets.spec.ts` covers sheets and Back on Source control, and its panel at 1280px.

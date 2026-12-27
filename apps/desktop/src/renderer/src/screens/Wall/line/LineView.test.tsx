@@ -16,6 +16,7 @@ import { useRouter } from '../../../stores/router';
 import { useScope } from '../../../stores/scope';
 import { useSettings } from '../../../stores/settings';
 import WallScreen from '../index';
+import { statusDetail } from '../logic';
 import { useWall } from '../wallState';
 
 vi.mock('../../../lib/telemetry', async (orig) => ({ ...(await orig<typeof import('../../../lib/telemetry')>()), trackContextMenuOpened: vi.fn(), trackWallView: vi.fn() }));
@@ -377,15 +378,15 @@ describe('The line: work oIDE lands on its own', () => {
 
   it.each(['merge_main', 'pull_request'] as const)('%s: work that needs a person still waits for you', async (mode) => {
     await show(mode, VERIFIED, PERSON);
-    expect(cards()).toEqual([`1 is ready for review${PERSON}.Review`]);
+    expect(cards()).toEqual([`1 is ready for review${PERSON}: waiting for a person.Review`]);
     expect(sentence()).toContain('up to 5m for you.');
     expect(row(PERSON).getAttribute('aria-label')).toBe(`${PERSON}: Needs a person`);
   });
 
   it('pull_request: a pull request that is stuck, or was never opened, waits for you', async () => {
     await show('pull_request', VERIFIED);
-    const waits = (text = 'Verified') => {
-      expect(cards()).toEqual([`1 is ready for review${VERIFIED}.Review`]);
+    const waits = (text = 'Verified', why = 'already in an open pull request') => {
+      expect(cards()).toEqual([`1 is ready for review${VERIFIED}: ${why}.Review`]);
       expect(sentence()).toContain('up to 19m for you.');
       expect(row(VERIFIED).getAttribute('aria-label')).toBe(`${VERIFIED}: ${text}`);
     };
@@ -400,7 +401,7 @@ describe('The line: work oIDE lands on its own', () => {
     waits('Conflicts with its base');
     // Verified long ago, as after a switch from Manual or when opening it failed.
     update(VERIFIED, { pr: undefined });
-    waits();
+    waits('Verified', 'the project lands work by pull request or merge queue');
     update(VERIFIED, { verification: { ...byTitle(VERIFIED).verification!, finishedAt: Date.now() } });
     lands();
   });
@@ -413,7 +414,7 @@ describe('The line: work oIDE lands on its own', () => {
       expect(row(VERIFIED).getAttribute('aria-label')).toContain('lands on its own');
       act(() => void vi.advanceTimersByTime(3 * MIN));
       expect(row(VERIFIED).getAttribute('aria-label')).toBe(`${VERIFIED}: Verified`);
-      expect(cards()).toEqual([`1 is ready for review${VERIFIED}.Review`]);
+      expect(cards()).toEqual([`1 is ready for review${VERIFIED}: the project lands work by pull request or merge queue.Review`]);
     } finally {
       cleanup();
       vi.useRealTimers();
@@ -422,7 +423,7 @@ describe('The line: work oIDE lands on its own', () => {
 
   it('manual: all of it waits for you', async () => {
     await show('manual', VERIFIED, PERSON);
-    expect(cards()).toEqual([`2 are ready for review${VERIFIED} and ${PERSON}.Review`]);
+    expect(cards()).toEqual([`2 are ready for review${VERIFIED}: oIDE could not check for conflicts.\n${PERSON}: waiting for a person.Review`]);
     expect(sentence()).toContain('up to 19m for you.');
     expect(row(VERIFIED).getAttribute('aria-label')).toBe(`${VERIFIED}: Verified`);
   });
@@ -431,7 +432,7 @@ describe('The line: work oIDE lands on its own', () => {
     await show('merge_main', VERIFIED);
     for (const stuck of [{ holding: 'push_refused' as const }, { queued: [] }]) {
       queue(stuck);
-      expect(cards()).toEqual([`1 is ready for review${VERIFIED}.Review`]);
+      expect(cards()).toEqual([`1 is ready for review${VERIFIED}: the project lands work by pull request or merge queue.Review`]);
       expect(sentence()).toContain('up to 19m for you.');
       expect(row(VERIFIED).getAttribute('aria-label')).toBe(`${VERIFIED}: Verified`);
       queue({});
@@ -460,8 +461,24 @@ describe('The line: rows', () => {
     const running = row('Apple Pay button');
     fireEvent.pointerEnter(running);
     expect(tip(running).className).not.toContain('hidden');
-    // Its summary has no time for when it started running, so none is shown.
-    expect(tip(running).textContent).toBe('Apple Pay button Running Editing WalletButton.tsx Click to open in Focus');
+    expect(tip(running).textContent).toBe('Apple Pay button Running · 6m Editing WalletButton.tsx Click to open in Focus');
+  });
+
+  it('a running row shows the time of its tile: since this run began, and none when that is not known', () => {
+    const MIN = 60_000;
+    const now = Date.now();
+    const base = { ...byTitle('Apple Pay button'), createdAt: now - 24 * 60 * MIN };
+    const resumed = { ...base, id: 'resumed', title: 'Resumed', runningSince: now - MIN };
+    const older = { ...base, id: 'older', title: 'Older', runningSince: undefined };
+    const fixing = { ...byTitle('Pause landing on red main'), id: 'fixing', title: 'Sent back', runningSince: now - 3 * MIN };
+    seed([resumed, older, fixing]);
+    render(<WallScreen />);
+    const time = (title: string) => (act(() => row(title).focus()), /· (\d+\w+) /.exec(tip(row(title)).textContent!)?.[1]);
+    expect(time('Resumed')).toBe('1m');
+    expect(time('Older')).toBeUndefined();
+    expect(tip(row('Older')).textContent).toContain('Older Running Editing');
+    expect(time('Sent back')).toBe('3m');
+    for (const a of [resumed, older, fixing]) expect(statusDetail(a, now)).toBe(time(a.title));
   });
 
   it.each([

@@ -385,10 +385,9 @@ export function stoppedForText(s: NonNullable<AgentSummary['stoppedFor']>): stri
   return s.reason === 'card-deleted' ? 'Card deleted' : `Card moved to ${s.column ?? 'a done column'}`;
 }
 
-/** Text after the status label: "Running · 14m", "Paused by plan limit". */
+/** Text after the status label: "Running · 14m", since this run began; none when the summary does not say when. */
 export function statusDetail(a: AgentSummary, now: number): string | undefined {
-  if (a.status === 'running' || a.status === 'starting') return formatDuration(now - a.createdAt);
-  return undefined;
+  return a.status === 'running' && a.runningSince !== undefined ? formatDuration(now - a.runningSince) : undefined;
 }
 
 /** Status words for the per-tile aria-live region. */

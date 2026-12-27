@@ -1,6 +1,8 @@
 import { useEffect, useId, useRef, useState, type ComponentPropsWithoutRef, type CSSProperties, type KeyboardEvent, type PointerEvent } from 'react';
-import { cn } from '@oide/ui';
+import { IconButton, cn } from '@oide/ui';
 import { MAIN_MIN_WIDTH, clampPanelWidth, dragPanelWidth, keyPanelWidth, type PanelSpec } from '../lib/panels';
+import { usePhone } from '../lib/phone';
+import { useSheet } from '../lib/useSheet';
 import { useSettings } from '../stores/settings';
 
 /** Keyboard resizing saves once the keys stop for this long. */
@@ -250,28 +252,68 @@ export function ResizeHandle({ panel, className }: { panel: PanelWidth; classNam
   );
 }
 
+/** What a panel is on a phone (docs/wiki/pages/phone.md): closed, or a sheet over the whole screen area. */
+export interface PanelSheet {
+  open: boolean;
+  /** Close, Esc and the browser's Back call it; the screen then sets `open` to false. */
+  onClose(): void;
+  /** In the sheet's header, and its accessible name. */
+  title: string;
+}
+
 type AsideProps = Omit<ComponentPropsWithoutRef<'aside'>, 'style'> & {
   panel: PanelSpec;
   style?: CSSProperties;
   /** Extra classes for the handle (e.g. hide it with the sidebar at small widths). */
   handleClassName?: string;
+  /** Pass it always or never: it adds a box around the content. Without it a phone shows the panel beside the main area. */
+  sheet?: PanelSheet;
 };
 
 /**
  * An `<aside>` sidebar the user can resize by dragging its inner edge. The width is saved to
  * `settings.ui.panelWidths` and comes back after a restart. When the window is too narrow for
  * everything it shrinks (down to `min`) once the main area is at its own minimum.
+ *
+ * With `sheet`, on a phone it is a full-width sheet over the screen instead, or hidden. The content is the same
+ * mounted elements either way, so a draft in it survives closing the sheet and turning the phone.
  */
-export function ResizableAside({ panel: spec, style, handleClassName, id, children, ...rest }: AsideProps) {
+export function ResizableAside({ panel: spec, style, handleClassName, id, children, sheet, className, onKeyDown, ...rest }: AsideProps) {
   const autoId = useId();
   const asideId = id ?? `panel-${autoId}`;
+  const titleId = useId();
   const panel = usePanelWidth(spec, asideId);
+  const ref = useRef<HTMLElement>(null);
+  const phone = usePhone() && sheet !== undefined;
+  const over = phone && sheet.open;
+  const onSheetKeyDown = useSheet(ref, over, () => sheet?.onClose());
   const aside = (
-    <aside {...rest} id={asideId} data-panel={spec.id} style={{ ...style, flex: `0 1 ${panel.width}px`, width: panel.width, minWidth: spec.min }}>
-      {children}
+    <aside
+      {...rest}
+      {...(over ? { role: 'dialog', 'aria-modal': true, 'aria-label': undefined, 'aria-labelledby': titleId, tabIndex: -1 } : {})}
+      ref={ref}
+      id={asideId}
+      data-panel={spec.id}
+      onKeyDown={(e) => {
+        onKeyDown?.(e);
+        onSheetKeyDown(e);
+      }}
+      className={over ? 'absolute inset-0 z-30 flex flex-col bg-panel outline-none' : phone ? 'hidden' : className}
+      style={phone ? style : { ...style, flex: `0 1 ${panel.width}px`, width: panel.width, minWidth: spec.min }}
+    >
+      {over && (
+        <div className="shrink-0 flex items-center gap-2 pl-4 pr-1 py-0.5 border-b border-line">
+          <h2 id={titleId} className="m-0 flex-1 min-w-0 truncate text-[15px] font-semibold">
+            {sheet.title}
+          </h2>
+          <IconButton icon="close" aria-label="Close" title="Close (Esc)" className="min-w-11 min-h-11" onClick={sheet.onClose} />
+        </div>
+      )}
+      {/* One box in every layout, or the content would be mounted again. Beside the main area it draws nothing itself. */}
+      {sheet ? <div className={phone ? cn(className, 'flex-1 min-h-0 border-0! overflow-y-auto!') : 'contents'}>{children}</div> : children}
     </aside>
   );
-  const handle = <ResizeHandle panel={panel} className={handleClassName} />;
+  const handle = phone ? null : <ResizeHandle panel={panel} className={handleClassName} />;
   return spec.side === 'left' ? (
     <>
       {aside}

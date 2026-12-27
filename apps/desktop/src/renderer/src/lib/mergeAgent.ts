@@ -59,29 +59,52 @@ export interface LineMergeFacts {
   /** Source control saw an open pull request of its branch (the summary's own is read as well). */
   openPr?: boolean;
   prediction?: MergePrediction;
-  /** Whether it changes files that configure agents, git or MCP (`FileDiff.sensitive`). */
+  /** Whether it changes files that configure agents, git or MCP (`FileDiff.sensitive`); undefined when that is not known. */
   configFiles?: boolean;
 }
 
-/** Why work cannot merge from the line, as the toast says it. */
-const BLOCKED = {
-  'not-verified': 'It is not verified now',
-  'needs-person': 'It needs a person',
-  'project-folder': 'It has no branch of its own',
-  'pushed-elsewhere': 'It was pushed to another branch',
-  'open-pr': 'It has an open pull request',
-  'lands-another-way': 'Its project does not merge by hand',
-  'no-prediction': 'oIDE could not check it for conflicts',
-  'no-target': 'The project folder is on no branch',
-  conflicts: 'It would conflict',
-  'nothing-committed': 'It has no commits to merge',
-  'config-files': 'It changes files that configure agents, git or MCP, so merge it in Review',
-} as const;
-export type LineMergeBlock = keyof typeof BLOCKED;
+/** Every reason `lineMergeBlock` can give. */
+export const LINE_MERGE_BLOCKS = [
+  'not-verified',
+  'guarded-files',
+  'needs-person',
+  'project-folder',
+  'pushed-elsewhere',
+  'open-pr',
+  'lands-another-way',
+  'no-prediction',
+  'no-target',
+  'conflicts',
+  'nothing-committed',
+  'config-files',
+  'files-unread',
+] as const;
+export type LineMergeBlock = (typeof LINE_MERGE_BLOCKS)[number];
+
+/**
+ * Why work cannot merge from the line, as the review card, the row's tooltip and the toast say it. Each comes after the
+ * title of one agent or of several ("A and B: not verified by oIDE"), so it reads the same for both.
+ */
+export const BLOCKED: Readonly<Record<LineMergeBlock, string>> = {
+  'not-verified': 'not verified by oIDE',
+  'guarded-files': 'changes in files that always need a person',
+  'needs-person': 'waiting for a person',
+  'project-folder': 'made in the project folder, with no branch to merge',
+  'pushed-elsewhere': 'already pushed to another branch',
+  'open-pr': 'already in an open pull request',
+  'lands-another-way': 'the project lands work by pull request or merge queue',
+  'no-prediction': 'oIDE could not check for conflicts',
+  'no-target': 'the project folder is on no branch to merge into',
+  conflicts: 'would cause merge conflicts',
+  'nothing-committed': 'no commits to merge',
+  'config-files': 'changes in files that configure agents, git or MCP',
+  'files-unread': 'oIDE could not check which files changed',
+};
 
 /** The part of `lineMergeBlock` that needs no git: what the summary and the settings say. */
 export function summaryBlock(agent: AgentSummary, { landing, openPr }: LineMergeFacts): LineMergeBlock | undefined {
-  if (needsPerson(agent) || agent.verification?.state === 'needs-person' || isNeedsYou(agent)) return 'needs-person';
+  if (needsPerson(agent)) return 'guarded-files';
+  if (agent.verification?.state === 'needs-person' || isNeedsYou(agent)) return 'needs-person';
   if (lineStepOf(agent) !== 'ready' || agent.verification?.state !== 'verified') return 'not-verified';
   if (worksInProjectFolder(agent) || !agent.branch) return 'project-folder';
   if (agent.pushedTo) return 'pushed-elsewhere';
@@ -149,9 +172,9 @@ export function lineMergeBlock(agent: AgentSummary, facts: LineMergeFacts): Line
   if (!prediction.target?.branch) return 'no-target';
   // The prediction sees commits only: it says nothing about work that is not committed yet.
   if (prediction.ahead === 0) return 'nothing-committed';
-  // Not known counts as yes: Review shows the files.
-  if (configFiles !== false) return 'config-files';
-  return undefined;
+  // Review shows the files.
+  if (configFiles === undefined) return 'files-unread';
+  return configFiles ? 'config-files' : undefined;
 }
 
 /** Whether one click on the line may merge this work, unread. Everything else goes through Review. */
@@ -189,7 +212,7 @@ async function blockedNow(agentId: string, target: string): Promise<{ why: strin
     const facts = agent && storedFacts(agent);
     if (!facts) return 'It is not there any more';
     const blocked = block(agent, { ...facts, ...git });
-    return blocked === 'conflicts' && git.prediction?.files.length ? `It would conflict in ${fileList(git.prediction.files)}` : blocked && BLOCKED[blocked];
+    return blocked === 'conflicts' && git.prediction?.files.length ? `would conflict in ${fileList(git.prediction.files)}` : blocked && BLOCKED[blocked];
   };
   const early = check({}, summaryBlock);
   if (early) return { why: early, failed: false };
