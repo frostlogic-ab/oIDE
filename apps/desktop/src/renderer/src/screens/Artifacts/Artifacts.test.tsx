@@ -2834,6 +2834,113 @@ describe('Folders (screen-artifacts.md › Folders)', () => {
     });
   });
 
+  describe('On a phone (screen-artifacts.md › On a phone)', () => {
+    /** The window is narrow, the pointer a finger. */
+    let phone = true;
+    let finger = true;
+    const calls = (name: string) => invoke.mock.calls.filter(([c]) => c === name).map(([, input]) => input);
+    const params = () => useRouter.getState().route;
+    const more = (name: string) => screen.findByRole('button', { name: `Actions for ${name}` });
+    const menuItem = (name: RegExp) => within(screen.getByRole('menu')).getByRole('menuitem', { name });
+    const bar = () => screen.getByRole('group', { name: 'Selection' });
+    beforeEach(() => {
+      phone = finger = true;
+      placement = {};
+      vi.stubGlobal('matchMedia', (query: string) => ({ matches: query.includes('coarse') ? finger : query.includes('700px') ? phone : false, addEventListener: () => {}, removeEventListener: () => {} }));
+    });
+    afterEach(() => {
+      cleanup();
+      vi.unstubAllGlobals();
+    });
+
+    it('a tap opens an artifact and a folder', async () => {
+      render(<ArtifactsScreen />);
+      const doc = await cardOf(/^Webhook retry design/);
+      // No card looks selected: a phone shows no details beside the grid.
+      expect(within(grid()).getAllByRole('button').some((b) => b.getAttribute('aria-pressed') === 'true')).toBe(false);
+      fireEvent.click(await tile('Clients'));
+      expect(params()).toEqual({ screen: 'artifacts', params: { folderId: 'f-clients' } });
+      act(() => useRouter.getState().goBack());
+      expect(doc.isConnected).toBe(false);
+      fireEvent.click(await cardOf(/^Webhook retry design/));
+      expect(params()).toEqual({ screen: 'artifacts', params: { artifactId: 'a-doc', open: true } });
+      expect(await screen.findByRole('region', { name: /Webhook retry design \(open\)/ })).toBeTruthy();
+    });
+
+    it('"…" has the right-click menu and Details, which opens the details as a sheet', async () => {
+      render(<ArtifactsScreen />);
+      expect(screen.queryByRole('dialog')).toBeNull();
+      fireEvent.click(await more('Webhook retry design'));
+      const names = within(screen.getByRole('menu')).getAllByRole('menuitem').map((m) => m.textContent);
+      expect(names).toEqual(['Open', 'Details', 'Give to an agent…', 'Rename…F2', 'Move to folder…', 'Move to Personal…', 'Copy artifact id', 'Delete…Del']);
+      fireEvent.click(menuItem(/^Details/));
+      const sheet = await screen.findByRole('dialog', { name: 'Details' });
+      expect(await within(sheet).findByRole('heading', { name: 'Webhook retry design', level: 2 })).toBeTruthy();
+      expect(within(sheet).getByRole('heading', { name: 'History' })).toBeTruthy();
+      expect(within(sheet).getByRole('link', { name: 'Give to an agent' })).toBeTruthy();
+      expect(params()).toEqual({ screen: 'artifacts', params: { artifactId: 'a-doc' } });
+      fireEvent.click(within(sheet).getByRole('button', { name: 'Close' }));
+      expect(screen.queryByRole('dialog')).toBeNull();
+
+      fireEvent.click(await more('the folder Clients'));
+      expect(within(screen.getByRole('menu')).getAllByRole('menuitem').map((m) => m.textContent)).toEqual(['Open', 'New folder inside', 'RenameF2', 'Move to folder…', 'Delete folder…Del']);
+      expect(params()).toEqual({ screen: 'artifacts', params: { artifactId: 'a-doc' } });
+    });
+
+    it('Select picks by tapping, and its bar moves them all in one call; Done ends it', async () => {
+      render(<ArtifactsScreen />);
+      await cardOf(/^Main window v2/);
+      fireEvent.click(screen.getByRole('button', { name: 'Select' }));
+      const move = () => within(bar()).getByRole('button', { name: 'Move to folder…' }) as HTMLButtonElement;
+      expect(move().disabled).toBe(true);
+      expect(screen.queryByRole('button', { name: /^Actions for/ })).toBeNull();
+      for (const t of [/^Session lifecycle/, /^Main window v2/, /^Webhook retry design/]) fireEvent.click(await cardOf(t));
+      fireEvent.click(await tile('Clients'));
+      expect(within(bar()).getByRole('status').textContent).toBe('3 artifacts, 1 folder selected');
+      fireEvent.click(await tile('Clients'));
+      expect(within(bar()).getByRole('status').textContent).toBe('3 artifacts selected');
+      expect(useRouter.getState().route.params).not.toHaveProperty('open');
+      // Neither a long press nor a tap beside the cards loses the selection.
+      fireEvent.contextMenu(await cardOf(/^Main window v2/));
+      expect(screen.queryByRole('menu')).toBeNull();
+      fireEvent.click(screen.getByRole('main'));
+      fireEvent.click(move());
+      const dialog = await screen.findByRole('dialog', { name: 'Move 3 items to a folder' });
+      fireEvent.click(within(dialog).getByRole('option', { name: 'Sprint 2' }));
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Move' }));
+      await waitFor(() => expect(screen.queryByRole('group', { name: 'Selection' })).toBeNull());
+      expect(calls('artifacts.place')).toEqual([{ ids: ['a-design', 'a-doc', 'a-board'], folderId: 'f-s2', via: 'menu' }]);
+
+      fireEvent.click(screen.getByRole('button', { name: 'Select' }));
+      fireEvent.click(await tile('Clients'));
+      fireEvent.click(within(bar()).getByRole('button', { name: 'Done' }));
+      expect(screen.queryByRole('group', { name: 'Selection' })).toBeNull();
+      expect((await tile('Clients')).getAttribute('aria-pressed')).toBe('false');
+    });
+
+    it('with a mouse in a narrow window a click selects and a double click opens; "…" and Details are there', async () => {
+      finger = false;
+      render(<ArtifactsScreen />);
+      const doc = await cardOf(/^Webhook retry design/);
+      fireEvent.click(doc);
+      expect(doc.getAttribute('aria-pressed')).toBe('true');
+      expect(params()).toEqual({ screen: 'artifacts', params: { artifactId: 'a-doc' } });
+      expect(await more('Webhook retry design')).toBeTruthy();
+      fireEvent.doubleClick(doc);
+      expect(params()).toEqual({ screen: 'artifacts', params: { artifactId: 'a-doc', open: true } });
+    });
+
+    it('with a mouse in a wide window there is no "…", no Select and no Details in the menu', async () => {
+      phone = finger = false;
+      render(<ArtifactsScreen />);
+      const doc = await cardOf(/^Webhook retry design/);
+      expect(screen.queryByRole('button', { name: /^Actions for/ })).toBeNull();
+      expect(screen.queryByRole('button', { name: 'Select' })).toBeNull();
+      fireEvent.contextMenu(doc);
+      expect(within(screen.getByRole('menu')).queryByRole('menuitem', { name: 'Details' })).toBeNull();
+    });
+  });
+
   describe('Selecting several (screen-artifacts.md › Folders › Selecting several)', () => {
     const calls = (name: string) => invoke.mock.calls.filter(([c]) => c === name).map(([, input]) => input);
     const picked = () =>

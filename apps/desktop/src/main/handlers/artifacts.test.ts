@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it, vi } from 'vitest';
@@ -68,6 +68,36 @@ function setup() {
 }
 
 const agent = (over: Partial<AgentSummary>): AgentSummary => ({ id: 'agt-1', title: 'Design helper', status: 'ready-for-review', ...over }) as AgentSummary;
+
+describe('artifacts.importFiles with files the page sent (web mode)', () => {
+  const b64 = (s: string) => Buffer.from(s).toString('base64');
+  const leftovers = () => readdirSync(tmpdir()).filter((n) => n.startsWith('oide-upload-')).length;
+
+  it('makes the artifact from their names and content, and keeps no temporary file', async () => {
+    const { artifacts, call } = setup();
+    const before = leftovers();
+    const one = await call('artifacts.importFiles', { uploads: [{ name: 'My ideas.md', dataBase64: b64('# Ideas') }] });
+    expect(one).toMatchObject({ ok: true, value: { kind: 'doc', title: 'My ideas', location: 'app-data' } });
+    const site = await call('artifacts.importFiles', { title: 'Site', uploads: [{ name: 'index.html', dataBase64: b64('<!doctype html><p>hi</p>') }, { name: 'site.css', dataBase64: b64('p{}') }] });
+    expect(site).toMatchObject({ ok: true, value: { kind: 'design', entry: 'index.html', fileCount: 2 } });
+    expect(await artifacts.readFile((site as { value: { id: string } }).value.id, 'site.css')).toMatchObject({ data: 'p{}' });
+    expect(leftovers()).toBe(before);
+  });
+
+  it('refuses paths, reserved and repeated names, files over 10 MB, a folder beside them, and what no artifact opens', async () => {
+    const { artifacts, call, failures } = setup();
+    const refused = async (input: object) => expect(await call('artifacts.importFiles', input)).toMatchObject({ ok: false, error: { code: 'invalid_input' } });
+    for (const name of ['../x.md', 'a/b.md', '/etc/x.md', 'C:\\x.md', 'artifact.json', '']) await refused({ uploads: [{ name, dataBase64: b64('# x') }] });
+    await refused({ uploads: [{ name: 'a.md', dataBase64: b64('x') }, { name: 'A.md', dataBase64: b64('y') }] });
+    await refused({ uploads: [{ name: 'a.md', dataBase64: 'not base64!' }] });
+    await refused({ uploads: [{ name: 'a.md', dataBase64: Buffer.alloc(10 * 1024 * 1024 + 3, 'a').toString('base64') }] });
+    await refused({ folderPath: '/x', uploads: [{ name: 'a.md', dataBase64: b64('x') }] });
+    await refused({ uploads: [] });
+    await refused({ uploads: [{ name: 'tool.bin', dataBase64: b64('\u0000') }] });
+    expect(failures.at(-1)).toMatchObject({ reason: 'wrong_kind' });
+    expect(await artifacts.list({})).toEqual([]);
+  });
+});
 
 describe('artifacts.move', () => {
   it('moves a Personal artifact into the repository: the meta says repo, its folder is a root, and files and previews read the new folder', async () => {

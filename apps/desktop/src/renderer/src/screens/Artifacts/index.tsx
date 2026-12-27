@@ -15,8 +15,10 @@
  * also from the Menu key and Shift+F10; F2 renames and Delete asks to delete the focused card or tile.
  * Selecting several (screen-artifacts.md › Folders › Selecting several, selection.ts): Ctrl/Cmd-click, Shift-click and
  * Ctrl/Cmd+A pick cards and tiles; the detail pane then sums them up, and a drag, Move to folder… or Delete… takes them all.
+ * On touch and on a phone (screen-artifacts.md › On a phone): a tap opens a card or tile, "…" has its menu with Details (the
+ * detail pane as a sheet), and Select picks several by tapping, with a bar of what can be done with them (SelectionBar).
  */
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEvent } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEvent, type MouseEvent } from 'react';
 import { ARTIFACT_FOLDER_LIMITS, type AgentSummary, type ArtifactFolder, type ArtifactFolders, type ArtifactMeta, type ArtifactUse, type ArtifactVersion, type CommandOutput } from '@oide/protocol';
 import { Badge, Button, EmptyState, Icon, IconButton, LinkButton, Spinner, StatusDot, agentStatusMeta, cn, isContextMenuKey, useContextMenu, type ContextMenuEntry } from '@oide/ui';
 import { HeaderSlot } from '../../components/frame/HeaderSlot';
@@ -93,8 +95,10 @@ import {
   type KindTab,
 } from './model';
 import './artifacts.css';
-import { ResizableAside } from '../../components/ResizableAside';
-import { PANELS } from '../../lib/panels';
+import { ResizableAside, type PanelSheet } from '../../components/ResizableAside';
+import { MAIN_MIN_CLASS, PANELS } from '../../lib/panels';
+import { useBackStep } from '../../lib/backStep';
+import { usePhone, useTouch } from '../../lib/phone';
 
 type Detail = CommandOutput<'artifacts.get'>;
 type OpenAs = { mode?: ViewerMode; compare?: { from: CompareSide; to: CompareSide } };
@@ -245,6 +249,19 @@ export default function ArtifactsScreen() {
   const pick = useCallback((f: (s: Selection) => Selection) => setSelection((s) => f(inView(s, viewRef.current))), []);
   // Dropped for good on a view change, so going back to the earlier view does not bring it back.
   useEffect(() => setSelection((s) => inView(s, view)), [view]);
+  // A finger has no double click, right click or Ctrl; a phone has no room for the detail pane beside the grid.
+  const touch = useTouch();
+  const phone = usePhone();
+  const handheld = touch || phone;
+  /** Select (touch, phone): a tap picks instead of opening, until Done, a finished action or another folder. */
+  const [selecting, setSelecting] = useState(false);
+  const endSelecting = useCallback(() => {
+    setSelecting(false);
+    pick(clear);
+  }, [pick]);
+  useBackStep(selecting, endSelecting);
+  /** The artifact whose details are open as a sheet (a phone only; elsewhere they are beside the grid). */
+  const [detailsFor, setDetailsFor] = useState<string | null>(null);
   /** The folder whose name is in inline rename (New folder). */
   const [renamingFolder, setRenamingFolder] = useState<string | null>(null);
   /** New folder inside (a tile's menu) steps into that folder: the new tile opens in rename there. */
@@ -256,6 +273,7 @@ export default function ArtifactsScreen() {
     pendingRename.current = null;
     pick((s) => (made ? selectOnly(s, folderKey(made)) : clear(s)));
     setRenamingFolder(made);
+    setSelecting(false);
   }, [folderId, pick]);
   // A route to a folder deleted since (Back to it, another window): the root, without an error.
   const routeFolderGone = Boolean(routeFolder) && foldersLoaded && !folders.some((f) => f.id === routeFolder);
@@ -284,8 +302,8 @@ export default function ArtifactsScreen() {
   /** The grid's items in the order shown: folder tiles, then cards. */
   const order = useMemo(() => [...subfolders.map((f) => folderKey(f.id)), ...visible.map((a) => artifactKey(a.id))], [subfolders, visible]);
   const picked = visibleKeys(selection.keys, order);
-  /** What is shown selected: the items picked, else the primary card. */
-  const chosen = picked.length ? picked : selectedId && visible.some((a) => a.id === selectedId) ? [artifactKey(selectedId)] : [];
+  /** What is shown selected: the items picked, else the primary card (not where its details are not beside the grid). */
+  const chosen = picked.length ? picked : !selecting && !(touch && phone) && selectedId && visible.some((a) => a.id === selectedId) ? [artifactKey(selectedId)] : [];
   const chosenSet = new Set(chosen);
   const multi = chosen.length > 1;
   // The primary changed elsewhere (Show in folder, a new artifact, a delete): a selection without it is dropped.
@@ -295,10 +313,14 @@ export default function ArtifactsScreen() {
     lastPrimary.current = selectedId;
     if (selectedId) pick((s) => (s.keys.includes(artifactKey(selectedId)) ? s : clear(s)));
   }, [selectedId, pick]);
-  /** A click on a card or tile: alone, or with Ctrl/Cmd (toggle) or Shift (a range, added to with Ctrl/Cmd too). */
+  /**
+   * A click on a card or tile: alone, or with Ctrl/Cmd (toggle) or Shift (a range, added to with Ctrl/Cmd too). A tap opens
+   * it; while Select is on, it picks it or lets it go.
+   */
   const clickItem = (key: ItemKey, e: { ctrlKey: boolean; metaKey: boolean; shiftKey: boolean }) => {
-    const add = e.ctrlKey || e.metaKey;
+    const add = selecting || e.ctrlKey || e.metaKey;
     if (!add && !e.shiftKey) {
+      if (touch) return key.startsWith('a:') ? openCard(key.slice(2)) : goToFolder(key.slice(2));
       pick((s) => selectOnly(s, key));
       if (key.startsWith('a:')) select(key.slice(2));
       return;
@@ -320,8 +342,14 @@ export default function ArtifactsScreen() {
     setOpenAs(o ? { ...o, id } : null);
     navigate('artifacts', { artifactId: id, open: true, ...(folderId ? { folderId } : {}) });
   };
+  /** From the grid: the card is the one selected when the viewer closes. */
+  const openCard = (id: string) => {
+    select(id);
+    openViewer(id);
+  };
   useEffect(() => {
     if (!routeOpen) setOpenAs(null);
+    else setDetailsFor(null);
   }, [routeOpen]);
   /** Meta from main (a retrieval started or was cancelled, a new entry): a new version reloads. */
   const applyMeta = (m: ArtifactMeta) => {
@@ -467,6 +495,7 @@ export default function ArtifactsScreen() {
         goToFolder(parent);
         return;
       }
+      setSelecting(false);
       pick((s) => selectOnly(s, folderKey(made.id)));
       setRenamingFolder(made.id);
     } catch (err) {
@@ -546,7 +575,7 @@ export default function ArtifactsScreen() {
       return;
     }
     if (via === 'menu') {
-      pick(clear);
+      endSelecting();
       // The primary card left the folder shown: the grid stays here, as for one artifact.
       if (selectedId && moves.artifacts.includes(selectedId) && target !== folderId) useRouter.getState().replace('artifacts', artifactGrid(undefined, folderId).params);
     }
@@ -669,6 +698,18 @@ export default function ArtifactsScreen() {
     const at = folderOfArtifact(a.id);
     return [
       { id: 'open', label: 'Open', onSelect: () => openViewer(a.id) },
+      ...(handheld
+        ? [
+            {
+              id: 'details',
+              label: 'Details',
+              onSelect: () => {
+                select(a.id);
+                setDetailsFor(a.id);
+              },
+            },
+          ]
+        : []),
       { id: 'give', label: 'Give to an agent…', onSelect: () => giveToAgent(a) },
       { id: 'sep-edit', separator: true },
       { id: 'rename', label: 'Rename…', hint: 'F2', onSelect: () => askRename(a) },
@@ -805,7 +846,7 @@ export default function ArtifactsScreen() {
       void reloadList();
     }
     setBulk(null);
-    pick(clear);
+    endSelecting();
     if (deleted.length || plan.skipped.length) toast(deleteResult(deleted, plan.skipped.map((a) => a.title)), plan.skipped.length ? 'warning' : 'success', plan.skipped.length ? { duration: 10000 } : undefined);
     if (failures.length) toast(`Couldn't delete ${failures.join(', ')}`, 'error');
     if (selectedId && gone.has(selectedId)) {
@@ -857,10 +898,10 @@ export default function ArtifactsScreen() {
     if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'a') {
       e.preventDefault();
       pick((s) => selectAll(s, order));
-    } else if (e.key === 'Escape' && selection.keys.length) {
+    } else if (e.key === 'Escape' && (selecting || selection.keys.length)) {
       e.preventDefault();
       e.stopPropagation();
-      pick(clear);
+      endSelecting();
     }
   };
 
@@ -869,8 +910,22 @@ export default function ArtifactsScreen() {
     setDropped(r);
     setDialog('new');
   }, dialog !== null || newRequest !== null);
-  /** A card's or tile's drag: the whole selection when it is one of several selected. */
+  /** A card's or tile's drag: the whole selection when it is one of several selected. A finger's long press is the menu. */
   const dragOf = (key: ItemKey, title: string) => (inMulti(key) ? drag.source(itemsOf(chosen), `${chosen.length} items`) : drag.source(itemsOf([key]), title));
+  /** A long press while selecting opens no menu: the bar has what can be done. */
+  const noMenu = (e: MouseEvent<Element>) => {
+    e.preventDefault();
+    e.stopPropagation();
+  };
+  /** What lies over the right end of a card or tile: "…", or while selecting whether it is picked. */
+  const corner = (key: ItemKey, name: string, open: (button: Element) => void, className: string) =>
+    selecting ? (
+      <PickMark on={chosenSet.has(key)} className={className} />
+    ) : (
+      handheld && <IconButton icon="more" iconSize={20} aria-label={`Actions for ${name}`} aria-haspopup="menu" className={cn('absolute min-w-11 min-h-11 text-ink-2', className)} onClick={(e) => open(e.currentTarget)} />
+    );
+  /** The bar under the grid: while selecting, and for several picked on a phone, where no pane is beside the grid. */
+  const bar = selecting || (phone && multi);
   // The folder shown takes a drop too (a drag that opened it by hovering lands here); not while searching.
   const here = searching ? null : drag.target('here', folderId);
   const mainDrop = {
@@ -946,40 +1001,60 @@ export default function ArtifactsScreen() {
     );
   }
 
+  // In the header; a phone's has no room for it.
+  const search = (
+    <label className="flex items-center gap-1.5 h-7 phone:w-full touch:h-11 box-border px-2.5 rounded-md border border-line-3 bg-card text-ink-3 focus-within:border-accent">
+      <Icon name="search" size={14} />
+      <span className="sr-only">Search artifacts</span>
+      <input type="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search artifacts" className="w-[180px] phone:w-full touch:h-11 touch:-my-px min-w-0 bg-transparent border-0 outline-none text-ink text-[12.5px] placeholder:text-ink-3" />
+    </label>
+  );
+
+  const newButton = (
+    <Button size={32} variant="primary" className="rounded-md px-3.5 phone:grow" onClick={() => setDialog('new')}>
+      + New artifact
+    </Button>
+  );
+
   return (
     <>
-      <HeaderSlot name="actions">
-          <label className="flex items-center gap-1.5 h-7 px-2.5 rounded-md border border-line-3 bg-card text-ink-3 focus-within:border-accent">
-            <Icon name="search" size={14} />
-            <span className="sr-only">Search artifacts</span>
-            <input type="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search artifacts" className="w-[180px] bg-transparent border-0 outline-none text-ink text-[12.5px] placeholder:text-ink-3" />
-          </label>
-      </HeaderSlot>
+      {!phone && <HeaderSlot name="actions">{search}</HeaderSlot>}
       <main
         {...mainDrop}
         onContextMenu={(e) => onEmptySpace(e) && gridMenu.bind().onContextMenu(e)}
         onKeyDown={gridKey}
-        onClick={(e) => onEmptySpace(e) && !e.ctrlKey && !e.metaKey && !e.shiftKey && pick(clear)}
+        onClick={(e) => onEmptySpace(e) && !selecting && !e.ctrlKey && !e.metaKey && !e.shiftKey && pick(clear)}
         data-drop-over={here?.over ? 'true' : undefined}
-        className={cn('relative flex-1 min-w-[360px] overflow-auto flex flex-col gap-4 px-5 py-[18px] box-border', dragging && 'outline-2 outline-dashed outline-accent -outline-offset-4', here?.over && 'outline-2 outline-accent -outline-offset-4')}
+        className={cn('relative flex-1 overflow-auto flex flex-col gap-4 phone:gap-3 px-5 phone:px-3 pt-[18px] phone:pt-3 box-border', bar ? 'pb-0' : 'pb-[18px]', MAIN_MIN_CLASS, dragging && 'outline-2 outline-dashed outline-accent -outline-offset-4', here?.over && 'outline-2 outline-accent -outline-offset-4')}
       >
         {dragging && (
           <div aria-hidden="true" className="absolute inset-4 z-10 rounded-xl bg-ground/80 flex items-center justify-center text-[13px] text-ink pointer-events-none">
             Drop files to make an artifact of them, or screenshots to start a design
           </div>
         )}
-        <div className="flex items-center gap-3 flex-wrap">
-          <h1 className="m-0 text-[18px] font-semibold">Artifacts</h1>
+        <div className="flex items-center gap-3 phone:gap-2 flex-wrap">
+          {/* A phone's top bar already says Artifacts. */}
+          <h1 className="m-0 phone:sr-only text-[18px] font-semibold">Artifacts</h1>
+          {handheld && (selecting || order.length > 0) && (
+            <Button size={32} icon="check" className={cn('rounded-md phone:grow', selecting && 'bg-selected')} aria-pressed={selecting} onClick={() => {
+                pick(clear);
+                setSelecting(!selecting);
+              }}>
+              Select
+            </Button>
+          )}
+          {phone && newButton}
+          {phone && search}
           <KindTabs value={kind} counts={tabCounts} onChange={setKind} />
-          <div className="flex-1" />
-          <label htmlFor="aproj" className="text-[12px] text-ink-3">
+          <div className="flex-1 phone:hidden" />
+          <label htmlFor="aproj" className="phone:sr-only text-[12px] text-ink-3">
             Project
           </label>
           <select
             id="aproj"
             value={scope}
             onChange={(e) => void setScope(e.target.value)}
-            className="h-[30px] px-2 rounded-md border border-line-3 bg-card text-ink text-[12.5px] outline-none focus:border-accent"
+            className="h-[30px] touch:h-11 phone:grow phone:basis-[40%] phone:min-w-0 px-2 rounded-md border border-line-3 bg-card text-ink text-[12.5px] outline-none focus:border-accent"
           >
             <option value="all">All projects</option>
             {projects.map((p) => (
@@ -988,14 +1063,14 @@ export default function ArtifactsScreen() {
               </option>
             ))}
           </select>
-          <label htmlFor="asort" className="text-[12px] text-ink-3">
+          <label htmlFor="asort" className="phone:sr-only text-[12px] text-ink-3">
             Sort
           </label>
           <select
             id="asort"
             value={sort}
             onChange={(e) => isArtifactSort(e.target.value) && useArtifactsView.getState().setSort(e.target.value)}
-            className="h-[30px] px-2 rounded-md border border-line-3 bg-card text-ink text-[12.5px] outline-none focus:border-accent"
+            className="h-[30px] touch:h-11 phone:grow phone:basis-[40%] phone:min-w-0 px-2 rounded-md border border-line-3 bg-card text-ink text-[12.5px] outline-none focus:border-accent"
           >
             {ARTIFACT_SORTS.map((o) => (
               <option key={o.id} value={o.id}>
@@ -1003,20 +1078,18 @@ export default function ArtifactsScreen() {
               </option>
             ))}
           </select>
-          <Button size={32} icon="folder-plus" className="rounded-md px-3" onClick={() => void newFolder()}>
+          <Button size={32} icon="folder-plus" className="rounded-md px-3 phone:px-2 phone:grow" onClick={() => void newFolder()}>
             New folder
           </Button>
           <Button
             size={32}
             icon="research"
-            className="rounded-md px-3"
+            className="rounded-md px-3 phone:px-2 phone:grow"
             onClick={() => openResearch({ source: 'artifacts', projectId: scope === 'all' ? undefined : scope, folderId: searching ? undefined : folderId })}
           >
             Research…
           </Button>
-          <Button size={32} variant="primary" className="rounded-md px-3.5" onClick={() => setDialog('new')}>
-            + New artifact
-          </Button>
+          {!phone && newButton}
         </div>
         {(folderId || searching || folders.length > 0) && (
           <FolderBreadcrumb path={path} searching={searching} onGo={goToFolder} dropFor={(id) => drag.target(`crumb:${id ?? ''}`, id, true)} menuFor={(f) => folderMenu.bind(f)} />
@@ -1052,7 +1125,7 @@ export default function ArtifactsScreen() {
           />
         ) : visible.length === 0 && subfolders.length === 0 ? (
           folderId && !searching && artifactsIn(folderId, list, placement, folders).length === 0 ? (
-            <EmptyState icon="folder" title="This folder is empty." description="Drag artifacts here or create one." className="flex-1" />
+            <EmptyState icon="folder" title="This folder is empty." description={touch ? 'Move artifacts here from their menu, or create one.' : 'Drag artifacts here or create one.'} className="flex-1" />
           ) : (
             <EmptyState
               icon="artifacts"
@@ -1066,23 +1139,27 @@ export default function ArtifactsScreen() {
             {subfolders.length > 0 && (
               <div role="group" aria-label="Folders" className="grid gap-3 grid-cols-[repeat(auto-fill,minmax(220px,1fr))]">
                 {subfolders.map((f) => (
-                  <FolderTile
-                    key={f.id}
-                    folder={f}
-                    count={countIn(f.id, placement, matching, folders)}
-                    selected={chosenSet.has(folderKey(f.id))}
-                    renaming={renamingFolder === f.id}
-                    // A right-click or the Menu key on one of several selected keeps them; on another, it alone.
-                    onSelect={(e) => (e ? clickItem(folderKey(f.id), e) : inMulti(folderKey(f.id)) || pick((s) => selectOnly(s, folderKey(f.id))))}
-                    onOpen={() => goToFolder(f.id)}
-                    onRename={(name) => renameFolder(f.id, name)}
-                    onCancelRename={() => setRenamingFolder(null)}
-                    menu={folderMenu.bind(f)}
-                    onRenameKey={() => setRenamingFolder(f.id)}
-                    onDeleteKey={() => (inMulti(folderKey(f.id)) ? setBulk({ kind: 'delete', keys: chosen }) : setFolderDialog({ kind: 'delete-folder', id: f.id }))}
-                    drag={dragOf(folderKey(f.id), f.name)}
-                    drop={drag.target(`folder:${f.id}`, f.id, true)}
-                  />
+                  <div key={f.id} className="relative grid grid-cols-[minmax(0,1fr)]">
+                    <FolderTile
+                      folder={f}
+                      count={countIn(f.id, placement, matching, folders)}
+                      selected={chosenSet.has(folderKey(f.id))}
+                      renaming={renamingFolder === f.id}
+                      // A right-click or the Menu key on one of several selected keeps them; on another, it alone.
+                      onSelect={(e) => (e ? clickItem(folderKey(f.id), e) : inMulti(folderKey(f.id)) || selecting || pick((s) => selectOnly(s, folderKey(f.id))))}
+                      onOpen={() => goToFolder(f.id)}
+                      onRename={(name) => renameFolder(f.id, name)}
+                      onCancelRename={() => setRenamingFolder(null)}
+                      menu={selecting ? { ...folderMenu.bind(f), onContextMenu: noMenu } : folderMenu.bind(f)}
+                      onRenameKey={() => setRenamingFolder(f.id)}
+                      onDeleteKey={() => (inMulti(folderKey(f.id)) ? setBulk({ kind: 'delete', keys: chosen }) : setFolderDialog({ kind: 'delete-folder', id: f.id }))}
+                      drag={touch || selecting ? undefined : dragOf(folderKey(f.id), f.name)}
+                      roomRight={handheld}
+                      selecting={selecting}
+                      drop={drag.target(`folder:${f.id}`, f.id, true)}
+                    />
+                    {renamingFolder !== f.id && corner(folderKey(f.id), `the folder ${f.name}`, (b) => folderMenu.openFrom(b, f), 'right-0.5 inset-y-0 my-auto')}
+                  </div>
                 ))}
               </div>
             )}
@@ -1094,60 +1171,71 @@ export default function ArtifactsScreen() {
                   // A search result says which folder it is in.
                   const where = searching ? folderLabel(folders, placement[a.id]) : '';
                   return (
-                    <button
-                      key={a.id}
-                      type="button"
-                      aria-pressed={sel}
-                      aria-selected={sel}
-                      onClick={(e) => clickItem(artifactKey(a.id), e)}
-                      onDoubleClick={() => {
-                        select(a.id);
-                        openViewer(a.id);
-                      }}
-                      onContextMenu={(e) => {
-                        e.stopPropagation();
-                        cardMenu.bind(a).onContextMenu(e);
-                      }}
-                      onKeyDown={(e) => cardKey(e, a)}
-                      {...(searching ? {} : dragOf(artifactKey(a.id), a.title))}
-                      className={cn('flex flex-col p-0 rounded-xl border overflow-hidden text-left text-ink', sel ? 'border-accent bg-selected' : 'border-line-2 bg-card hover:border-line-hover')}
-                    >
-                      <ArtifactThumbnail meta={a} placeholder={<KindThumb kind={a.kind} />} className="h-[120px] w-full bg-raised box-border" />
-                      <div className="flex flex-col gap-[3px] px-3 py-2.5 w-full box-border">
-                        <span className="flex items-center gap-1.5 min-w-0">
-                          <span className="font-semibold truncate" title={a.title}>{a.title}</span>
-                          {marks.has(a.id) && <AgentMark mark={marks.get(a.id)!} />}
-                          {hasDraft.has(a.id) && <Badge tone="warn">Unsaved</Badge>}
-                        </span>
-                        <span className="text-[12px] text-ink-3">
-                          <ArtifactKindBadge meta={a} /> · {placeLabel(a, a.projectId ? projectName(a.projectId) : '')}
-                          {where && (
-                            <>
-                              {' · '}
-                              <span className="text-ink-2" title={`In ${where}`}>
-                                {where}
-                              </span>
-                            </>
+                    <div key={a.id} className="relative grid grid-cols-[minmax(0,1fr)]">
+                      <button
+                        type="button"
+                        aria-pressed={sel}
+                        aria-selected={sel}
+                        onClick={(e) => clickItem(artifactKey(a.id), e)}
+                        onDoubleClick={() => selecting || openCard(a.id)}
+                        onContextMenu={(e) => {
+                          if (selecting) return noMenu(e);
+                          e.stopPropagation();
+                          cardMenu.bind(a).onContextMenu(e);
+                        }}
+                        onKeyDown={(e) => cardKey(e, a)}
+                        {...(searching || touch || selecting ? {} : dragOf(artifactKey(a.id), a.title))}
+                        className={cn('flex flex-col p-0 rounded-xl border overflow-hidden text-left text-ink', sel ? 'border-accent bg-selected' : 'border-line-2 bg-card hover:border-line-hover')}
+                      >
+                        <ArtifactThumbnail meta={a} placeholder={<KindThumb kind={a.kind} />} className="h-[120px] w-full bg-raised box-border" />
+                        <div className={cn('flex flex-col gap-[3px] px-3 py-2.5 w-full box-border', handheld && 'pr-12')}>
+                          <span className="flex items-center gap-1.5 min-w-0">
+                            <span className="font-semibold truncate" title={a.title}>{a.title}</span>
+                            {marks.has(a.id) && <AgentMark mark={marks.get(a.id)!} />}
+                            {hasDraft.has(a.id) && <Badge tone="warn">Unsaved</Badge>}
+                          </span>
+                          <span className="text-[12px] text-ink-3">
+                            <ArtifactKindBadge meta={a} /> · {placeLabel(a, a.projectId ? projectName(a.projectId) : '')}
+                            {where && (
+                              <>
+                                {' · '}
+                                <span className="text-ink-2" title={`In ${where}`}>
+                                  {where}
+                                </span>
+                              </>
+                            )}
+                          </span>
+                          {retrievalLine(a) ? (
+                            <RetrievalCardLine meta={a} />
+                          ) : a.brokenImport ? (
+                            <BrokenImportBadge />
+                          ) : (
+                            <span className={cn('text-[11.5px]', line.live ? 'text-ok' : 'text-ink-3')}>{line.text}</span>
                           )}
-                        </span>
-                        {retrievalLine(a) ? (
-                          <RetrievalCardLine meta={a} />
-                        ) : a.brokenImport ? (
-                          <BrokenImportBadge />
-                        ) : (
-                          <span className={cn('text-[11.5px]', line.live ? 'text-ok' : 'text-ink-3')}>{line.text}</span>
-                        )}
-                      </div>
-                    </button>
+                        </div>
+                      </button>
+                      {corner(artifactKey(a.id), a.title, (b) => cardMenu.openFrom(b, a), 'right-0.5 top-[122px]')}
+                    </div>
                   );
                 })}
               </div>
             )}
           </div>
         )}
+        {bar && (
+          <SelectionBar
+            summary={selectionSummary(itemsOf(chosen))}
+            none={chosen.length === 0}
+            canMoveUp={upFrom !== undefined}
+            onMove={() => setBulk({ kind: 'move', keys: chosen })}
+            onMoveUp={() => moveSelectionUp(chosen)}
+            onDelete={() => setBulk({ kind: 'delete', keys: chosen })}
+            onDone={endSelecting}
+          />
+        )}
       </main>
 
-      {multi ? (
+      {multi && !bar ? (
         <SelectionPane
           summary={selectionSummary(itemsOf(chosen))}
           canMoveUp={upFrom !== undefined}
@@ -1161,6 +1249,7 @@ export default function ArtifactsScreen() {
           key={selectedId ?? 'none'}
           detail={shown}
           selected={Boolean(selectedId)}
+          sheet={{ open: detailsFor !== null && detailsFor === selectedId, onClose: () => setDetailsFor(null), title: 'Details' }}
           projectName={projectName}
           agentTitle={(id) => agents[id]?.title}
           agentStatus={(id) => agents[id]?.status}
@@ -1270,7 +1359,7 @@ function KindTabs({ value, counts, onChange }: { value: KindTab; counts: Record<
     refs.current[n]?.focus();
   };
   return (
-    <div role="tablist" aria-label="Type" className="flex gap-1.5 flex-wrap" onKeyDown={onKeyDown}>
+    <div role="tablist" aria-label="Type" className="flex gap-1.5 flex-wrap phone:flex-nowrap phone:w-full phone:overflow-x-auto phone:[scrollbar-width:none]" onKeyDown={onKeyDown}>
       {KIND_TABS.map((t, i) => {
         const on = t.id === value;
         return (
@@ -1285,12 +1374,50 @@ function KindTabs({ value, counts, onChange }: { value: KindTab; counts: Record<
             aria-controls="artifact-grid"
             tabIndex={on ? 0 : -1}
             onClick={() => onChange(t.id)}
-            className={cn('h-7 px-3 rounded-[14px] border text-[12px]', on ? 'border-line-3 bg-selected text-ink' : 'border-line-2 bg-transparent text-ink-2 hover:bg-raised')}
+            className={cn('h-7 touch:h-11 phone:shrink-0 px-3 rounded-[14px] touch:rounded-[22px] border text-[12px]', on ? 'border-line-3 bg-selected text-ink' : 'border-line-2 bg-transparent text-ink-2 hover:bg-raised')}
           >
             {t.label} <span className={on ? 'text-ink-2' : 'text-ink-3'}>{counts[t.id]}</span>
           </button>
         );
       })}
+    </div>
+  );
+}
+
+/** Whether a card or tile is picked while Select is on. Its button says so with `aria-pressed`. */
+function PickMark({ on, className }: { on: boolean; className: string }) {
+  return (
+    <span aria-hidden="true" className={cn('absolute w-11 h-11 flex items-center justify-center pointer-events-none', className)}>
+      <span className={cn('w-[22px] h-[22px] rounded-full border box-border flex items-center justify-center', on ? 'bg-accent border-accent text-on-accent' : 'border-line-hover bg-card')}>{on && <Icon name="check" size={14} />}</span>
+    </span>
+  );
+}
+
+/** Select on touch and on a phone: how much is picked, what can be done with it, and Done. It stays at the bottom of the screen. */
+function SelectionBar({ summary, none, canMoveUp, onMove, onMoveUp, onDelete, onDone }: { summary: string; none: boolean; canMoveUp: boolean; onMove: () => void; onMoveUp: () => void; onDelete: () => void; onDone: () => void }) {
+  return (
+    <div role="group" aria-label="Selection" className="sticky bottom-0 z-10 mt-auto -mx-5 phone:-mx-3 px-5 phone:px-3 py-2 flex flex-col gap-2 border-t border-line-3 bg-panel">
+      <div className="flex items-center gap-2">
+        <span role="status" className="flex-1 min-w-0 text-[13px] font-semibold">
+          {none ? 'Tap what you want to select.' : summary}
+        </span>
+        <Button size={32} variant="primary" className="rounded-md" onClick={onDone}>
+          Done
+        </Button>
+      </div>
+      <div className="flex gap-2 flex-wrap">
+        <Button size={32} icon="folder" className="rounded-md phone:grow" disabled={none} onClick={onMove}>
+          Move to folder…
+        </Button>
+        {canMoveUp && (
+          <Button size={32} icon="arrow-up" className="rounded-md phone:grow" disabled={none} onClick={onMoveUp}>
+            Move to parent folder
+          </Button>
+        )}
+        <Button size={32} variant="danger" icon="trash" className="rounded-md phone:grow" disabled={none} onClick={onDelete}>
+          Delete…
+        </Button>
+      </div>
     </div>
   );
 }
@@ -1341,15 +1468,19 @@ interface DetailPaneProps {
   onOpenArtifact: (id: string) => void;
 }
 
-function DetailPane({ detail, selected, ...rest }: DetailPaneProps) {
-  if (!detail) {
-    return (
-      <ResizableAside panel={PANELS.artifactsDetails} aria-label="Artifact details" className="flex flex-col items-center justify-center gap-3 px-4 py-[18px] bg-panel border-l border-line box-border text-[12.5px] text-ink-3">
-        {selected ? <Spinner /> : 'Select an artifact to see it here.'}
-      </ResizableAside>
-    );
-  }
-  return <DetailContent detail={detail} {...rest} />;
+/** The detail pane, on a phone a sheet. One aside while loading and after, so the sheet stays open when the detail arrives. */
+function DetailPane({ detail, selected, sheet, ...rest }: DetailPaneProps & { sheet: PanelSheet }) {
+  const base = 'px-4 py-[18px] bg-panel border-l border-line box-border';
+  return (
+    <ResizableAside
+      panel={PANELS.artifactsDetails}
+      aria-label="Artifact details"
+      sheet={sheet}
+      className={cn('flex flex-col', base, detail ? 'min-h-0 overflow-auto gap-3.5' : 'items-center justify-center gap-3 text-[12.5px] text-ink-3')}
+    >
+      {detail ? <DetailContent detail={detail} {...rest} /> : selected ? <Spinner /> : 'Select an artifact to see it here.'}
+    </ResizableAside>
+  );
 }
 
 function DetailContent({ detail, projectName, agentTitle, agentStatus, onOpen, onRestored, onMeta, onReplaced, onRename, onDelete, artifactTitle, onOpenArtifact }: Omit<DetailPaneProps, 'detail' | 'selected'> & { detail: Detail }) {
@@ -1404,7 +1535,7 @@ function DetailContent({ detail, projectName, agentTitle, agentStatus, onOpen, o
   };
 
   return (
-    <ResizableAside panel={PANELS.artifactsDetails} aria-label="Artifact details" className="min-h-0 overflow-auto flex flex-col gap-3.5 px-4 py-[18px] bg-panel border-l border-line box-border">
+    <>
       {meta.brokenImport ? (
         <FixImportPanel meta={meta} actions={retrieval} onReplaced={onReplaced} onDelete={onDelete} />
       ) : noFiles ? (
@@ -1528,7 +1659,7 @@ function DetailContent({ detail, projectName, agentTitle, agentStatus, onOpen, o
                   e.preventDefault();
                   navigate('focus', { agentId: u.agentId });
                 }}
-                className="flex items-center gap-2 px-2.5 py-2 rounded-md bg-card border border-line-2 text-ink no-underline hover:border-line-hover hover:text-ink"
+                className="flex items-center gap-2 touch:min-h-11 px-2.5 py-2 rounded-md bg-card border border-line-2 text-ink no-underline hover:border-line-hover hover:text-ink"
               >
                 <span className="w-[7px] h-[7px] rounded-full shrink-0" style={{ background: color }} aria-hidden="true" />
                 <span className="flex-1 truncate">{agentTitle(u.agentId) ?? u.agentId}</span>
@@ -1548,7 +1679,7 @@ function DetailContent({ detail, projectName, agentTitle, agentStatus, onOpen, o
             <button
               type="button"
               onClick={() => onOpen({ mode: 'compare', compare: { from: viewing?.version ?? meta.version - 1, to: meta.version } })}
-              className="bg-transparent border-0 p-0 text-[12px] text-link hover:text-link-hover"
+              className="touch:min-h-11 bg-transparent border-0 p-0 text-[12px] text-link hover:text-link-hover"
             >
               Compare versions
             </button>
@@ -1566,7 +1697,7 @@ function DetailContent({ detail, projectName, agentTitle, agentStatus, onOpen, o
                   onClick={() => void viewVersion(v)}
                   aria-current={on ? 'true' : undefined}
                   title={current ? 'Current version' : `View v${v.version}`}
-                  className={cn('w-full text-left bg-transparent border-0 px-0 py-0.5 text-[12.5px] hover:text-ink', on ? 'text-ink font-medium' : 'text-ink-2')}
+                  className={cn('w-full touch:min-h-11 text-left bg-transparent border-0 px-0 py-0.5 text-[12.5px] hover:text-ink', on ? 'text-ink font-medium' : 'text-ink-2')}
                 >
                   {versionLabel(v, agentTitle)}
                 </button>
@@ -1579,6 +1710,6 @@ function DetailContent({ detail, projectName, agentTitle, agentStatus, onOpen, o
           restore it.
         </OnceTip>
       </section>
-    </ResizableAside>
+    </>
   );
 }

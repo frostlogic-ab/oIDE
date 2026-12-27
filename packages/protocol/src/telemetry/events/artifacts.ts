@@ -20,9 +20,9 @@ export const ARTIFACT_EVENTS = {
   artifact_imported: def({
     from: 'main',
     question:
-      'How do people bring artifacts in (a link with pasted content, one exported file, several files, a folder), which kinds, and how many are React?',
+      'How do people bring artifacts in (a link with pasted content, one exported file, several files, a folder, files of the phone or computer the browser runs on), which kinds, and how many are React?',
     props: z.object({
-      source: z.enum(['link_content', 'file', 'files', 'folder']),
+      source: z.enum(['link_content', 'file', 'files', 'folder', 'device']),
       kind: ArtifactKind,
       linked: z.boolean(),
       format: z.enum(['html', 'react', 'svg', 'markdown', 'excalidraw', 'kanban']),

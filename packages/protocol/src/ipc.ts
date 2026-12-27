@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { AGENT_GOAL_MAX, AgentProvider, AgentSpec, BackgroundCommandInfo, BackgroundStopResult, AgentStatus, AgentSummary, ContextChip, Effort, GitRef, Id, LineRerunSkip, MESSAGE_ARTIFACT_LIMIT, MessageAttachments, ModelSlot, ModelStrategy, PermissionAnswer, PermissionMode, ReadImage, UserMessage } from './agent.js';
-import { ARTIFACT_EXPORT_LIMITS, ArtifactCreatedFrom, ArtifactExportFormat, ArtifactExportMime, ArtifactExportScale, ArtifactFile, ArtifactFileContent, ArtifactHost, ArtifactHostScope, ArtifactKind, ArtifactMeta, ArtifactPath, ArtifactRepoState, ArtifactUse, ArtifactVersion, ARTIFACT_LIMITS, DesignRules, DesignRulesInfo, DesignRulesOptions, DesignRulesSource, IMPORT_NEEDS_CONTENT } from './artifacts.js';
+import { ARTIFACT_EXPORT_LIMITS, ArtifactCreatedFrom, ArtifactExportFormat, ArtifactExportMime, ArtifactExportScale, ArtifactFile, ArtifactFileContent, ArtifactHost, ArtifactHostScope, ArtifactKind, ArtifactMeta, ArtifactPath, ArtifactRepoState, ArtifactUploads, ArtifactUse, ArtifactVersion, ARTIFACT_LIMITS, DesignRules, DesignRulesInfo, DesignRulesOptions, DesignRulesSource, IMPORT_NEEDS_CONTENT } from './artifacts.js';
 // Point and comment pins (kept per artifact in ui_state): its own line, so the list above merges cleanly.
 import { ArtifactPins } from './artifacts.js';
 // Design panel direct edits (artifacts.applyDesignEdits): its own line too.
@@ -1685,13 +1685,15 @@ export const Commands = {
   /**
    * New artifact from files the user picked (`dialog.pickArtifactFiles`), dropped, or a folder picked
    * there with `folder: true` (its files, recursively, keeping relative paths). Main accepts only paths
-   * picked or dropped in this session. The kind and entry follow the files unless given.
+   * picked or dropped in this session. `uploads`: files of the device the browser runs on (web mode), by
+   * name and content, instead of or beside the picked ones; the same limits. The kind and entry follow the files unless given.
    */
   'artifacts.importFiles': cmd(
     z
       .object({
         filePaths: z.array(z.string().min(1).max(4096)).max(ARTIFACT_LIMITS.files).default([]),
         folderPath: z.string().min(1).max(4096).optional(),
+        uploads: ArtifactUploads.optional(),
         entry: ArtifactPath.optional(),
         url: z.string().url().max(2048).optional(),
         title: z.string().max(200).optional(),
@@ -1699,7 +1701,7 @@ export const Commands = {
         projectId: Id.optional(),
         location: z.enum(['repo', 'app-data']).default('app-data'),
       })
-      .refine((i) => i.filePaths.length > 0 || !!i.folderPath, { message: 'Pick files or a folder.' }),
+      .refine((i) => i.filePaths.length > 0 || !!i.folderPath || !!i.uploads?.length, { message: 'Pick files or a folder.' }),
     ArtifactMeta,
   ),
 

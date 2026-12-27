@@ -173,11 +173,13 @@ describe('artifacts', () => {
     o.command('artifacts.importFiles', { filePaths: ['C:\\ACME\\a.html', 'C:\\ACME\\b.png'], url: 'https://claude.ai/artifact/SecretId' }, { kind: 'design', entry: 'a.html', fileCount: 2, title: 'Secret' });
     o.command('artifacts.importFiles', { filePaths: [], folderPath: 'C:\\ACME\\site' }, { kind: 'design', entry: 'project/Main.jsx', fileCount: 30 });
     o.command('artifacts.importFiles', { filePaths: [], folderPath: 'C:\\ACME\\notes' }, { kind: 'doc', entry: 'notes/Secret.md', fileCount: 1 });
+    o.command('artifacts.importFiles', { filePaths: [], uploads: [{ name: 'Secret.md', dataBase64: 'aGk=' }] }, { kind: 'doc', entry: 'doc.md', fileCount: 1 });
     o.command('artifacts.importFiles', { filePaths: ['C:\\ACME\\x'] }, { kind: 'bogus' });
     expect(events).toEqual([
       { name: 'artifact_imported', props: { source: 'files', kind: 'design', linked: true, format: 'html', files: '2-5' } },
       { name: 'artifact_imported', props: { source: 'folder', kind: 'design', linked: false, format: 'react', files: '21-100' } },
       { name: 'artifact_imported', props: { source: 'folder', kind: 'doc', linked: false, format: 'markdown', files: '1' } },
+      { name: 'artifact_imported', props: { source: 'device', kind: 'doc', linked: false, format: 'markdown', files: '1' } },
     ]);
     expect(JSON.stringify(events)).not.toMatch(/ACME|Secret|claude|Main/);
   });

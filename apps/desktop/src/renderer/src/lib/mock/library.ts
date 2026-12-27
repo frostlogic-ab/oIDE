@@ -1734,7 +1734,7 @@ function createHandlers(ctx: LibraryMockContext): ParsedHandlers {
       writeVersion(a, set, nextEntry, 'user', note ?? 'Edited by you');
       return a.meta;
     },
-    'artifacts.importFiles': ({ filePaths, folderPath, entry, url, title, kind, projectId, location }) => {
+    'artifacts.importFiles': ({ filePaths, folderPath, uploads, entry, url, title, kind, projectId, location }) => {
       if (url) {
         const info = classifyDesignLink(url);
         if (!info.ok) fail('invalid_input', info.reason);
@@ -1746,6 +1746,7 @@ function createHandlers(ctx: LibraryMockContext): ParsedHandlers {
         const name = fp.split(/[\\/]/).pop() ?? 'file';
         set[name] = sampleFile(name);
       }
+      for (const f of uploads ?? []) set[f.name] = { encoding: 'base64', data: f.dataBase64 };
       const names = Object.keys(set);
       const k: ArtifactKind = kind ?? (names.some((n) => /\.(html?|jsx|tsx|svg|css)$/i.test(n)) ? 'design' : names.some((n) => /\.excalidraw$/i.test(n)) ? 'whiteboard' : names.every((n) => /\.(png|jpe?g|gif|webp)$/i.test(n)) ? 'design' : 'doc');
       const pick = entry ?? names.find((n) => /^index\.html?$/i.test(n)) ?? names.find((n) => (k === 'design' ? /\.(html?|jsx|tsx)$/i : k === 'doc' ? /\.md$/i : /\.excalidraw$/i).test(n)) ?? names[0]!;
