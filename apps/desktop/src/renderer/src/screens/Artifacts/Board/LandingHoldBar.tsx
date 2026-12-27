@@ -1,7 +1,7 @@
 /**
  * The board header strip's landing hold (ADR 0038 amendment 2026-12-02): when the project's merge queue holds,
- * it says why, names the files and how much waits ("Landing holds: main has local changes in
- * .oide/config.json · 27 waiting"), in amber, with Show changes (Source control on the main checkout). Nothing
+ * it says why, names the files and how much waits ("Landing holds: a merge is unfinished in the project
+ * folder, with conflicts in a.ts: finish or abort it · 27 waiting"), in amber, with Show changes (Source control on the main checkout). Nothing
  * while the queue moves, is paused (the status bar says so), or the project does not merge into main.
  */
 import { localLandingHoldLine, type LocalLandingHold } from '@oide/protocol';
