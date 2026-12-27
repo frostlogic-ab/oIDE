@@ -127,7 +127,7 @@ section without `mcp-config`.
 ## Keeping what the user typed
 - The Spawn dialog does not close on a scrim click (`dismissOnScrim={false}`); Esc and Cancel still close it.
 - Closing it (Esc, ×, Cancel) or following its Edit presets, Find more in Marketplace or Settings links asks "Discard this agent?" (Keep editing / Discard) when the user typed a goal, added context beyond what the route pre-filled, or attached files; with nothing to lose it closes at once. Ctrl/Cmd+Enter is ignored while that confirm is open.
-- **Minimize** (the − button next to ×) docks the dialog as a tab in the status bar
+- **Minimize** (the − button next to ×) docks the dialog as a tab in the status bar (on a phone a chip above the bottom bar)
   (`components/frame/SpawnDockTab.tsx`, `stores/spawnDock.ts`) and goes back to the screen the user came
   from (never to another Spawn route), so they can take screenshots, copy code or open artifacts while
   writing the goal. `AppFrame`'s `SpawnHost` renders the Spawn screen outside the per-route subtree, so it

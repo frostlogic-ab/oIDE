@@ -31,7 +31,7 @@ apps/desktop/
   src/renderer/
     index.html                 CSP meta injected at build (%OIDE_CSP%)
     src/main.tsx, App.tsx      fonts, keymap attach, mock bridge in dev browser, store boot
-    src/components/frame/      AppFrame, Header, HeaderSlot, Rail, StatusBar, CommandBar, Toasts, OrchestratorButton
+    src/components/frame/      AppFrame, Header, HeaderSlot, Rail, StatusBar, CommandBar, Toasts, OrchestratorButton; on a phone PhoneNav, StatusSheet, BottomLines (phone.md)
     src/components/orchestrator/  the orchestrator's panel and its transcript model
     src/components/ResizableAside.tsx  resizable sidebars (drag / keyboard, widths in settings.ui.panelWidths); sheets on a phone
     src/lib/{useSheet,backStep}.ts  a sheet's focus and keys; the browser's Back closes what is open (phone.md)
@@ -336,14 +336,17 @@ non-error goes first. `notify` carries an optional `kind` (`needs-permission`, `
 `agent-error`, `has-question`, `turn-ended`) and `requestId`: one toast per agent and kind, and `retireStaleToasts` (subscribed to the
 agents store) removes a needs-permission toast as soon as that prompt resolves, and a ready-for-review,
 has-question or turn-ended toast when the agent works again. Needs-permission, has-question and turn-ended toasts are not shown for the
-agent already on screen (its Focus, or its tile when Agents shows the tiles; a row on the Line does not show the request). The region is `aria-live="polite"`; errors are `role="alert"`.
+agent already on screen (its Focus, or its tile when Agents shows the tiles; a row on the Line does not show the request). On a phone they take the full width above the
+bottom bar, in one column with the connection banner and the voice lines ([phone](phone.md#the-frame)). The region is `aria-live="polite"`; errors are `role="alert"`.
 
 ### Screens and the frame
 
-`AppFrame` = 44px `Header`, 56px `Rail`, the screen, 26px `StatusBar`, plus `CommandBar` and `Toasts`.
+`AppFrame` = 44px `Header`, 56px `Rail`, the screen, 26px `StatusBar`, plus `CommandBar`; `App` adds `Toasts` with the other
+lines at the bottom (`BottomLines`). In a window under 700 px a bar at the bottom takes the place of the rail and the status bar, whose parts are in
+More › Status ([phone](phone.md#the-frame)).
 On first launch (and only then) the rail's Settings button gets a one-time teaching tip, `OnceTip`
 `settings.intro` ("Make oIDE yours": go to Settings to configure your coding CLI and customize oIDE),
-1.5 s after the window settles, after any first-run dialog, never while Settings is open; see
+1.5 s after the window settles, after any first-run dialog, never while Settings is open (on a phone it points at More); see
 [design-system](design-system.md#teaching-tips).
 `screens/registry.tsx` describes each screen: `title`, which `rail` item is current, the header kind
 (`command`: command-bar trigger, Wall/Focus; no agent counters, the Wall shows those; `title`: screen title), `scopeSwitcher`
@@ -362,8 +365,8 @@ slowly), listening (one open circle that grows with the microphone level), think
 driving (a green ring around it), paused (a dashed ring, still), an amber badge while a confirmation waits and a red one
 after an error. A click opens its panel under it; the panel's pin turns it into a right sidebar beside every screen
 (`AppFrame`'s `OrchestratorSidebar`, remembered in `localStorage`). Holding the button is push-to-talk, in web mode too. On touch devices the
-[microphone button](voice-in.md#the-microphone-button) stands left of it. In a window under 700 px the project switcher, the title and the actions
-slot shrink and scroll, so both buttons stay in view. The status bar shows the
+[microphone button](voice-in.md#the-microphone-button) stands left of it. In a window under 700 px the command bar is an icon, the
+project switcher a select, and the title and the actions slot shrink, so both buttons stay in view ([phone](phone.md#the-frame)). The status bar shows the
 Session and Week plan meters of the account (`AccountChip` in `components/frame/AccountsUsage.tsx`, from
 main's per-account windows, see [claude-accounts](claude-accounts.md)); hovering lists each window with its
 reset time and countdown. Before main has a window it falls back to a single meter
@@ -380,10 +383,10 @@ nothing aloud either: what it is saying stops at once ([voice out](voice-out.md#
 show in the panel. One check for all of it: `notificationsPausedUntil` (`packages/protocol/src/settings.ts`). The menu opens
 upward (`Menu side="top"`). While the orchestrator is on (`settings.orchestrator.enabled`) the menu says so with one disabled
 line: "Also silences the orchestrator" under the choices, or "Pop-ups and orchestrator voice paused until 14:30" under
-Resume. The orchestrator's panel shows "Voice paused until 14:30. Resume from the bell in the status bar." (text, no
+Resume. The orchestrator's panel shows "Voice paused until 14:30. Resume from the bell in the status bar." (on a phone "Resume in More › Status."; text, no
 button). Both read `useSnoozedUntil` (`lib/snooze.ts`), which re-renders them when the pause ends. Command bar: "Pause
 notifications for 1 hour" / "Resume notifications", also found by "voice", "orchestrator" and "speech". The bell and
-that command are the only pause controls in the window.
+that command are the only pause controls in the window (on a phone: Status and that command).
 
 **Keyboard shortcuts overlay** (`components/ShortcutsOverlay.tsx`, `lib/shortcuts.ts`): `?` (`shortcuts.show`,
 default `?`, rebindable; a single punctuation key matches by the character typed, Shift ignored, so `/` and `?` work on QWERTZ, AZERTY and Nordic layouts too; this also applies to extension `keybinding`s: `ctrl+shift+/` now means `Ctrl+/`, so extensions should bind the character typed, e.g. `ctrl+?`) outside text fields, editors and terminals, or the command bar's "Keyboard
@@ -403,7 +406,7 @@ Sessions, worktrees, active subagents and open projects are counted from the liv
 Extension UI lives in `src/extensions/` ([extensions](extensions.md#ui-contributions)): the
 `extension` screen (`screens/Extension`, params `{ extension, panelId }`) shows a full-screen panel;
 the rail lists those panels under the top group (`ExtensionRailItems`, a letter tile each, rail id
-`extension`); Focus's inspector adds a tab per inspector panel; `connectExtensions()` (boot) keeps
+`extension`; on a phone More lists them by name); Focus's inspector adds a tab per inspector panel; `connectExtensions()` (boot) keeps
 `useExtensions` (installed list, host state, panel requests) current, runs the panel bridge and
 applies theme tokens.
 

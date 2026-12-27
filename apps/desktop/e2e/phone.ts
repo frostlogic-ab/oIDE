@@ -4,18 +4,19 @@ import { expect, type Locator, type Page } from '@playwright/test';
 
 /** Helpers for specs at phone size (wiki phone.md): open the page with `launchWebApp(env, { phone: true })`. */
 
+const ON_BAR = ['Agents', 'Artifacts', 'Source control', 'Autopilot'];
+
 /**
  * Opens a screen from the bottom bar, or from its More sheet where the others are ("Files", "Marketplace", "Settings", an
  * extension panel's title). With the rail of a wide window it presses the button there.
  */
 export async function goToScreen(page: Page, name: string): Promise<void> {
-  const nav = page.getByRole('navigation', { name: 'Primary' });
-  const more = nav.getByRole('button', { name: /^More/ });
-  const onBar = nav.getByRole('button', { name: new RegExp(`^${name}($|:)`) });
+  const item = (label: string) => page.getByRole('navigation', { name: 'Primary' }).getByRole('button', { name: new RegExp(`^${label}($|:)`, 'i') });
+  // By the window's width, not by what shows now: right after a resize that is still the bar or rail of before.
   // The rail calls Marketplace "Extension marketplace".
-  if (!(await more.isVisible())) return nav.getByRole('button', { name: new RegExp(`^(Extension )?${name}($|:)`, 'i') }).click();
-  if (await onBar.isVisible()) return onBar.tap();
-  await more.tap();
+  if (page.viewportSize()!.width >= 700) return item(`(Extension )?${name}`).click();
+  if (ON_BAR.includes(name)) return item(name).tap();
+  await item('More').tap();
   await page.getByRole('dialog', { name: 'More' }).getByRole('button', { name: new RegExp(`^${name}`) }).tap();
 }
 
