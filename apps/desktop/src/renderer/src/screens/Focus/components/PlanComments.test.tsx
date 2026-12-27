@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { AgentSummary, type OideBridge } from '@oide/protocol';
 import { installFallbackBridge } from '../../../lib/bridge';
+import { stubMedia } from '../../../lib/mediaTestHelper';
 import { passageOf, rangeAt } from '../model/planSelection';
 import { usePlanComments } from '../planComments';
 import { PlanWithComments } from './PlanComments';
@@ -42,8 +43,8 @@ afterEach(() => {
   window.getSelection()?.removeAllRanges();
 });
 
-/** Select `text` (inside one text node) in the rendered plan and release the mouse. */
-function select(text: string) {
+/** Select `text` (inside one text node) in the rendered plan and release the mouse; by touch no mouse event follows. */
+function select(text: string, by: 'mouse' | 'touch' = 'mouse') {
   const md = document.querySelector('.oide-md')!;
   const walker = document.createTreeWalker(md, NodeFilter.SHOW_TEXT);
   for (let n = walker.nextNode(); n; n = walker.nextNode()) {
@@ -55,7 +56,8 @@ function select(text: string) {
     const sel = window.getSelection()!;
     sel.removeAllRanges();
     sel.addRange(r);
-    fireEvent.mouseUp(md);
+    if (by === 'mouse') fireEvent.mouseUp(md);
+    else fireEvent(document, new Event('selectionchange'));
     return;
   }
   throw new Error(`"${text}" is not in the plan`);
@@ -157,5 +159,36 @@ describe('PlanWithComments', () => {
     expect(screen.queryByRole('region', { name: 'Your comments on the plan' })).toBeNull();
     act(() => rerender(<PlanWithComments agent={agent()} plan={`${PLAN}\n- Ship it`} />));
     expect(screen.getByText('On an earlier version of the plan')).toBeTruthy();
+  });
+});
+
+describe('PlanWithComments by touch', () => {
+  beforeEach(() => stubMedia({ phone: true, touch: true }));
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('offers Comment once the selection rests, at the lower edge of the panel, and sends the comment', async () => {
+    render(<PlanWithComments agent={agent()} plan={PLAN} />);
+    expect(screen.getByText('Press and hold text in the plan to comment on it.')).toBeTruthy();
+    // The handles still move: the last selection counts.
+    select('Add the', 'touch');
+    select('parser', 'touch');
+    expect(screen.queryByRole('button', { name: 'Comment' })).toBeNull();
+    const button = await screen.findByRole('button', { name: 'Comment' });
+    expect(button.parentElement!.className).toContain('sticky bottom-0');
+    fireEvent.click(button);
+    const form = screen.getByRole('dialog', { name: 'Comment on the plan' });
+    fireEvent.change(within(form).getByLabelText('What should change here?'), { target: { value: 'Reuse the tokenizer.' } });
+    fireEvent.click(within(form).getByRole('button', { name: 'Add comment' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Send 1 comment' }));
+    await waitFor(() => expect(invoke).toHaveBeenCalledWith('agents.send', { agentId: 'ag-1', message: { kind: 'plan-feedback', comments: [{ quote: 'parser', body: 'Reuse the tokenizer.' }] } }));
+  });
+
+  it('takes Comment away with the selection', async () => {
+    render(<PlanWithComments agent={agent()} plan={PLAN} />);
+    select('parser', 'touch');
+    await screen.findByRole('button', { name: 'Comment' });
+    window.getSelection()!.removeAllRanges();
+    fireEvent(document, new Event('selectionchange'));
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Comment' })).toBeNull());
   });
 });

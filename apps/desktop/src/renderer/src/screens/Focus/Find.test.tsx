@@ -4,6 +4,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { AgentEvent, AgentSummary, type AgentEventDraft, type OideBridge } from '@oide/protocol';
 import { installFallbackBridge } from '../../lib/bridge';
 import { keymap } from '../../lib/keymap';
+import { stubMedia } from '../../lib/mediaTestHelper';
 import { trackTranscriptFind } from '../../lib/telemetry';
 import { projects, settings } from '../../lib/mock/fixtures';
 import { useAgents } from '../../stores/agents';
@@ -196,5 +197,36 @@ describe('Find in transcript', () => {
     await waitFor(() => expect(calls('agents.events')).toContainEqual({ agentId: ID, limit: 500, beforeSeq: 100 }));
     await waitFor(() => expect(count()).toBe('2 of 2'));
     expect(screen.queryByText('Searching loaded messages')).toBeNull();
+  });
+
+  it('on a phone: opens from More, goes to the next hit and closes by tapping, and gives the focus back', async () => {
+    stubMedia({ phone: true, touch: true });
+    try {
+      await open();
+      const more = screen.getByRole('button', { name: 'More actions' });
+      const find = () => {
+        fireEvent.click(more);
+        fireEvent.click(screen.getByRole('menuitem', { name: 'Find in transcript' }));
+      };
+      find();
+      expect(document.activeElement).toBe(findInput());
+      fireEvent.change(findInput()!, { target: { value: 'needle' } });
+      expect(count()).toBe('2 of 3');
+      fireEvent.click(screen.getByRole('button', { name: 'Next match' }));
+      expect(count()).toBe('3 of 3');
+      expect(document.querySelector('[data-find="current"]')?.textContent).toContain('row 36 has the Needle');
+      fireEvent.click(screen.getByRole('button', { name: 'Previous match' }));
+      expect(count()).toBe('2 of 3');
+      // Picked again with the bar open: back to its field, the search kept.
+      find();
+      expect(document.activeElement).toBe(findInput());
+      expect(findInput()!.value).toBe('needle');
+      fireEvent.click(screen.getByRole('button', { name: 'Close find' }));
+      expect(findInput()).toBeNull();
+      expect(document.activeElement).not.toBe(document.body);
+      expect(trackTranscriptFind).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });
