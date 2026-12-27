@@ -102,7 +102,7 @@ export function placeOf(a: AgentSummary): LinePlace {
 /** Submitted work: the gate decides. Without a gate result it is ready to read, and the text claims nothing more. */
 function settledPlace(a: AgentSummary): LinePlace {
   const v = a.verification;
-  if (waitsForChecksAccept(a)) return place('checks', checksMissingLabel('not-accepted'));
+  if (waitsForChecksAccept(a)) return place('checks', checksMissingLabel('not-accepted', a.checksRun?.firstAccept));
   const mark = v ? GATE_MARK[v.state] : 'ready';
   if (v && mark !== 'ready') return place(mark, verificationBadge(v).label);
   // Not the badge's "Checked, needs a person": the gate also ends here when its checks were skipped.

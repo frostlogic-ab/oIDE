@@ -117,6 +117,7 @@ export function checksHandlers({ agents, updateAgent, getProjects }: ChecksMockD
         checks,
         trusted: p.trusted,
         accepted: checks.length === 0 || accepted.get(projectId) === hash,
+        acceptedBefore: accepted.has(projectId),
         hash,
         exists: lists.has(projectId),
         errors: [],

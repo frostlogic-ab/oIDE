@@ -81,9 +81,11 @@ through `needsPerson(summary)` ([ADR 0035](../../adr/0035-paths-that-always-need
 - **Accepted by a person, on this machine.** oIDE keeps a sha256 of the accepted list (canonical JSON
   of `id`, `name`, `command`, `timeoutSec`, `rerunFiles.command` and `.report` when set, and `relatedFiles.command` when set, in order; the
   accept dialog lists all three commands) per project in its database (`ui_state` key
-  `checks:accepted:<projectId>`). Checks run only while the current list's hash equals it. A new or
-  changed file (a pull, a merged PR) shows "This project's checks changed" in Review and Settings,
-  with the commands and **Accept** (`checks.accept { projectId, hash }`). Saving from Settings ›
+  `checks:accepted:<projectId>`). Checks run only while the current list's hash equals it. A list
+  that is not accepted shows a banner in Review and Settings: the first time (no list of the project was
+  ever accepted here, `acceptedBefore: false`) "This project has checks. oIDE runs them on agents' work once
+  you accept them.", and after a change (a pull, a merged PR) "This project's checks changed"
+  ([the words for both](#first-time-or-changed)). Both come with the commands and **Accept** (`checks.accept { projectId, hash }`). Saving from Settings ›
   Projects › Checks writes the file (trusted projects only) and accepts it. Either way the person
   confirms in a native dialog in main that lists the commands (skipped when saving an unchanged
   or empty list).
@@ -111,8 +113,8 @@ oIDE gates its own agents. The repository declares three checks in `.oide/checks
 - `test/oide-own-checks.test.ts` keeps both files valid and in step with the root `package.json`
   scripts: a bad file reads as "no checks" and would quietly turn the gate off.
 - **Accept once per machine.** The list runs only after a person accepts it: Review (or Settings ›
-  Projects › Checks) shows "This project's checks changed" with **Accept**. Do this again whenever
-  the file changes on `main`.
+  Projects › Checks) shows "This project has checks…" with **Accept**. Do this again whenever
+  the file changes on `main` ("This project's checks changed").
 - `.oide/**` is a built-in [path that always needs a person](human-paths.md), so a change to these
   files (including the one that added them) ends `needs-person` instead of landing by itself.
 - **`package.json` and the checks.** The checks call root scripts (`pnpm test:check`, `pnpm typecheck`,
@@ -455,7 +457,7 @@ for that alarm. Main moving also brings held work back, but does not help when t
 
 ### IPC (all Zod-validated in main)
 
-`checks.forProject { projectId }` → `{ checks, trusted, accepted, hash, exists, errors }`,
+`checks.forProject { projectId }` → `{ checks, trusted, accepted, acceptedBefore, hash, exists, errors }`,
 `checks.accept { projectId, hash }`, `checks.save { projectId, checks }`, `checks.run { agentId }`,
 `verification.rerunLine { lineId }`, `checks.cancel { agentId }`, `checks.output { agentId, checkId }`, `checks.setupOutput { agentId }` (the
 [setup before the checks](#dependencies-before-checks)), `checks.changed { agentId }`.
@@ -979,9 +981,10 @@ checks on main minutes before, the branch was older than that, and a reviewer pa
 PR opened and merged. Now a project that declares checks (`checks.forProject` → `declared`) is never
 Verified without them:
 
-- **When.** The checks would not run (`checksPlan` in `services/verification.ts`): the list changed
-  (on the default branch or in the main checkout) and nobody accepted it here: `missing: 'not-accepted'`,
-  reason "The checks list changed: accept it in Review › Project checks…"; the file cannot be read or
+- **When.** The checks would not run (`checksPlan` in `services/verification.ts`): the list is new or
+  changed (on the default branch or in the main checkout) and nobody accepted it here: `missing: 'not-accepted'`,
+  reason "The checks list changed: accept it in Review › Project checks…", or "This project has checks that
+  nobody accepted on this computer yet: …" with `firstAccept` ([first time or changed](#first-time-or-changed)); the file cannot be read or
   parsed, or git failed reading it, or oIDE could not read the list at all: `'unreadable'`, "Checks file
   unreadable (…)"; Settings › Agents turns checks off: `'off'`; `ChecksService.run` refused to start:
   `'not-run'` (a refusal asks the plan again, so a list that changed meanwhile says `not-accepted`). The
@@ -1023,6 +1026,26 @@ longer matched the one accepted on this machine, and the oIDE build running then
   fingerprint ("Its checks did not run before; oIDE runs them now."). Accepting the project's checks in
   Settings or Review (`checks.accept`, `checks.save`) runs them at once on work that waited for that
   (`VerificationService.checksAccepted`).
+
+### First time or changed
+
+A person who never accepted a list of the project has seen nothing change, so nothing says it did.
+`checks.forProject` answers `acceptedBefore` (an accepted hash is stored for the project, `acceptedHash`);
+the gate and a waiting run carry the same as `firstAccept: true` on `AgentVerification` (with
+`missing: 'not-accepted'`) and `ChecksRun` (with `waiting: 'accept'`), so the Wall and Review need no other call.
+Accepting is the same for both: `checks.accept` and its native confirmation with every command.
+
+| Where | First time | Changed after an accept |
+| --- | --- | --- |
+| Banner (Review, Settings, Wall) | This project has checks. oIDE runs them on agents' work once you accept them. | This project's checks changed |
+| Badge and Verification headline | Checks not accepted yet: accept them | Checks list changed: accept it |
+| Gate's reason and notice | This project has checks that nobody accepted on this computer yet: accept them… | The checks list changed: accept it… |
+| Desktop notification | Checks to accept | The checks list changed |
+| Wall's banner for held agents | &lt;project&gt; has checks nobody accepted yet. | The checks list of &lt;project&gt; changed. |
+| Waiting run: tile line | Checks not accepted yet: accept them | Checks changed: accept them |
+| Waiting run: the gate's step | Not accepted yet, accept them | Changed, accept them |
+
+A run only enters the queue with an accepted list, so a waiting run is in practice always the second case.
 
 ### A changed list reaches waiting work
 
@@ -1536,6 +1559,7 @@ only:
 | `fixing` | while `fixing`: `checks` or `review` |
 | `reason` | why a step was skipped or the gate failed; written by oIDE, no repository text |
 | `missing` | `checks-missing` only: `not-accepted`, `unreadable`, `off` or `not-run` |
+| `firstAccept` | with `not-accepted`: no list of the project was ever accepted here ([first time or changed](#first-time-or-changed)) |
 | `fingerprint` | `verified`, `base-failing` and `checks-missing` |
 | `base` | `{ sha, failing }`: the merge-base the failed checks ran on and the names of those that fail there too (`base-failing`, or a send-back where some did) |
 | `mainRetry` | on `failed` (and `base-failing`), only when the failure was not the branch's: `cause` (`no-change`, `environment`, `line`, `base-failing`), the failed check ids, `mainSha` (the head it was last tried on) and `again` (a plan limit or a restart stopped the retry: try the same head again); on a retry's `checking` / `reviewing`, the failure it checks again ([comes back when main moves](#gate-failed-work-comes-back-when-main-moves)) |
@@ -1699,7 +1723,7 @@ that sends the conflicts with main before the checks posts "Conflicts with main 
 
 - Wall ([screen-wall](screen-wall.md#verification-gate)): badges Checking, In review, Fixing checks /
   Fixing review findings, Verified, Gate failed, and "Checks did not run: merge main" (or "Checks list
-  changed: accept it", "Checks file unreadable", "Checks did not run: turned off", by `missing`); while
+  changed: accept it", "Checks not accepted yet: accept them", "Checks file unreadable", "Checks did not run: turned off", by `missing`); while
   checking or reviewing the tile counts under Running, a failed gate and checks that did not run under
   Needs you (a project's changed list once, with its banner).
 - Review ([screen-review](screen-review.md#verification)): the Verification block with the steps, the

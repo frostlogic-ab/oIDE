@@ -37,7 +37,7 @@ export function verificationBadge(v: AgentVerification): VerificationBadge {
     case 'base-failing':
       return { label: mainFailsLabel(v), tone: 'neutral' };
     case 'checks-missing':
-      return { label: checksMissingLabel(v.missing), tone: 'warn' };
+      return { label: checksMissingLabel(v.missing, v.firstAccept), tone: 'warn' };
   }
 }
 
@@ -46,9 +46,9 @@ export function mainFailsLabel(v: Pick<AgentVerification, 'base'>): string {
   return (v.base?.failing.length ?? 1) > 1 ? 'Main fails these checks too' : 'Main fails this check too';
 }
 
-/** "Checks did not run: merge main" (or what else gets them to run): never Verified (ADR 0036). */
-export function checksMissingLabel(missing: AgentVerification['missing']): string {
-  if (missing === 'not-accepted') return 'Checks list changed: accept it';
+/** "Checks did not run: merge main" (or what else gets them to run): never Verified (ADR 0036). `firstAccept`: no list was ever accepted here. */
+export function checksMissingLabel(missing: AgentVerification['missing'], firstAccept = false): string {
+  if (missing === 'not-accepted') return firstAccept ? 'Checks not accepted yet: accept them' : 'Checks list changed: accept it';
   if (missing === 'unreadable') return 'Checks file unreadable';
   return `Checks did not run: ${missing === 'off' ? 'turned off' : 'merge main'}`;
 }
@@ -133,20 +133,20 @@ export function retryIn(at: number, now: number): string {
 
 /**
  * The two steps of a pass with their outcome: Checks (passed…) and Review (pass, off…). With the agent's
- * check run: "changed, accept them" while the project's changed list waits for a person, "waiting for the machine" while the run waits for room, "retry when the machine is quiet, within 2 min" after a failure
+ * check run: "changed, accept them" while the project's changed list waits for a person ("not accepted yet, accept them" when none ever was), "waiting for the machine" while the run waits for room, "retry when the machine is quiet, within 2 min" after a failure
  * that looked like the machine (wiki verification.md › Overloaded machine). In a gate batch (ADR 0050): "together with
  * 3 others", "waiting up to 2 min for more submissions", "finding which change failed".
  */
 export function verificationSteps(
   v: Pick<AgentVerification, 'checks' | 'reviewer' | 'retry'>,
-  run?: Pick<ChecksRun, 'state' | 'waiting' | 'waitingUntil' | 'together' | 'failedBatch'>,
+  run?: Pick<ChecksRun, 'state' | 'waiting' | 'firstAccept' | 'waitingUntil' | 'together' | 'failedBatch'>,
   now = Date.now(),
 ): Array<{ name: 'Checks' | 'Review'; text: string; tone: StepTone }> {
   const batch = v.checks === 'running' ? gateBatchStepText(run, now) : undefined;
   const checks = batch
     ? { text: batch, tone: run?.state === 'queued' ? ('muted' as const) : ('running' as const) }
     : v.checks === 'running' && run?.state === 'queued' && run.waiting === 'accept'
-      ? { text: 'changed, accept them', tone: 'warn' as const }
+      ? { text: run.firstAccept ? 'not accepted yet, accept them' : 'changed, accept them', tone: 'warn' as const }
       : v.checks === 'running' && run?.state === 'queued' && run.waiting === 'machine'
       ? { text: 'waiting for the machine', tone: 'muted' as const }
       : v.checks === 'pending' && v.retry

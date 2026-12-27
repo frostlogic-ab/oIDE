@@ -278,7 +278,7 @@ export async function setup(opts: Opts = {}) {
   /** The project's accepted checks (`setChecks` changes them, as a person accepting a new list would). */
   let checksList: ProjectCheck[] = [{ id: 'test', name: 'pnpm test', command: 'pnpm test', timeoutSec: 60 }];
   const setChecks = (list: ProjectCheck[]) => void (checksList = list);
-  const listInfo = () => ({ checks: checksList, accepted: true, trusted: true, hash: checksHash(checksList), exists: true, errors: [], declared: true });
+  const listInfo = () => ({ checks: checksList, accepted: true, acceptedBefore: true, trusted: true, hash: checksHash(checksList), exists: true, errors: [], declared: true });
   const trees = opts.trees ? new CheckedTrees({ kv: kvApi, project: () => project, setup: async () => undefined }) : undefined;
   /** Gate batches: the trees their one check ran on (the agents' files there). */
   const gateTrees: string[][] = [];
