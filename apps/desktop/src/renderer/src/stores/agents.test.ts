@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
+import { placeOf } from '../lib/line';
 import { agents as fixtureAgents } from '../lib/mock/fixtures';
 import type { AgentVerification } from '@oide/protocol';
-import { agentsInScope, artifactAgentMarks, artifactAgentWaits, countAgents, heldForChecksList, isGateFailed, lineAlarms, isNeedsYou, isReview, isRunning, isVerifying, MAX_EVENTS_PER_AGENT, needsAPerson, nextNeedsYou, stepAgent, useAgents } from './agents';
+import { agentsInScope, artifactAgentMarks, artifactAgentWaits, countAgents, heldForChecksList, isGateFailed, lineAlarms, isNeedsYou, isReview, isRunning, isVerifying, MAX_EVENTS_PER_AGENT, needsAPerson, nextNeedOfKind, nextNeedsYou, stepAgent, useAgents } from './agents';
 
 describe('agent selectors (design fixtures)', () => {
   const byId = Object.fromEntries(fixtureAgents.map((a) => [a.id, a]));
@@ -33,6 +34,41 @@ describe('agent selectors (design fixtures)', () => {
     expect(nextNeedsYou(fixtureAgents)?.id).toBe('a-bridge');
     expect(nextNeedsYou(fixtureAgents, 'a-bridge')?.id).toBe('a-invoice');
     expect(nextNeedsYou(fixtureAgents, 'a-invoice')?.id).toBe('a-bridge');
+  });
+
+  describe("nextNeedOfKind: Focus's N", () => {
+    const at = (id: string, patch: object) => ({ ...byId['a-docs']!, id, ...patch });
+    const p1 = at('p1', { status: 'needs-permission' });
+    const p2 = at('p2', { status: 'needs-permission' });
+    const q1 = at('q1', { status: 'has-question' });
+    const q2 = at('q2', { status: 'has-question' });
+    const e1 = at('e1', { status: 'error' });
+    const busy = at('busy', { status: 'running' });
+    const list = [p1, p2, q1, q2, e1, busy];
+    const next = (agents: typeof list, id: string | undefined, kind?: string) => nextNeedOfKind(agents, id, kind, (a) => placeOf(a).mark)?.id;
+
+    it('the same kind comes first, wrapping around within it', () => {
+      expect(next(list, 'p1', 'permission')).toBe('p2');
+      expect(next(list, 'p2', 'permission')).toBe('p1');
+      expect(next(list, 'q2', 'question')).toBe('q1');
+    });
+
+    it('an answered agent needs nothing any more: still on to the same kind', () => {
+      expect(next([p1, q2, e1, { ...q1, status: 'running' }], 'q1', 'question')).toBe('q2');
+    });
+
+    it('then the other kinds, in the order of the list and wrapping around', () => {
+      expect(next([p1, q1, e1, busy], 'q1', 'question')).toBe('e1');
+      expect(next([p1, q1, e1, busy], 'e1', 'stopped')).toBe('p1');
+      expect(next(list, 'busy')).toBe('p1');
+      expect(next(list, undefined)).toBe('p1');
+    });
+
+    it('none left: never the open agent itself', () => {
+      expect(next([q1, busy], 'q1', 'question')).toBeUndefined();
+      expect(next([busy], 'busy')).toBeUndefined();
+      expect(next([], undefined)).toBeUndefined();
+    });
   });
 
   describe('the verification gate (ADR 0036)', () => {

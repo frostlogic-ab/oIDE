@@ -13,7 +13,7 @@ import { goalEditable, type AgentSummary, type PermissionMode, type SubagentInfo
 import { Button, EmptyState, contextFraction } from '@oide/ui';
 import { ipcErrorMessage, oide } from '../../lib/bridge';
 import { useKeymapScope, useShortcutLabel } from '../../lib/useKeymap';
-import { INTERRUPTED_PERMISSION_NOTE, nextNeedsYou, stepAgent, useAgent, useAgentsInScope } from '../../stores/agents';
+import { INTERRUPTED_PERMISSION_NOTE, isNeedsYou, nextNeedOfKind, stepAgent, useAgent, useAgentsInScope } from '../../stores/agents';
 import { deleteAgentPermanently, unarchiveAgent, useArchive } from '../../stores/archive';
 import { useCli } from '../../stores/cli';
 import { projectName as nameOf, useProjects } from '../../stores/projects';
@@ -32,11 +32,12 @@ import { Composer } from './components/Composer';
 import { Inspector, type InspectorTab } from './components/Inspector';
 import { BackgroundCommandView, StopCommandDialog, type CommandStopState } from './components/BackgroundCommand';
 import { commandLabel, commandsByToolUse } from '../../lib/background';
-import { lineGroups } from '../../lib/line';
+import { lineGroups, placeOf, type LineMark } from '../../lib/line';
+import { trackFocusNextNeedsYou } from '../../lib/telemetry';
 import { PermissionPrompt } from './components/PermissionPrompt';
 import { QueuedGoal } from './components/QueuedGoal';
 import type { RowContext, ViewRow } from './components/rows';
-import { LeadHeader, SubagentHeader } from './components/SessionHeader';
+import { LeadHeader, SubagentHeader, type NeedsYouNext } from './components/SessionHeader';
 import { Streaming } from './components/Streaming';
 import { SuggestedActions } from './components/SuggestedActions';
 import { isVideoExport, VIDEO_REPLY_PLACEHOLDER } from '../Wall/logic';
@@ -91,6 +92,19 @@ export default function FocusScreen() {
   }, [inScope, agent]);
   /** What J, K and N walk: the list from top to bottom. */
   const list = useMemo(() => groups.flatMap((g) => g.agents), [groups]);
+  const othersNeed = useMemo(() => list.filter((a) => a.id !== agentId && isNeedsYou(a)).length, [list, agentId]);
+  // What the open agent needed last. It stays after the answer, so N goes on to the next one of the same kind.
+  const lastNeed = useRef<{ id: string; mark: LineMark } | undefined>(undefined);
+  useEffect(() => {
+    if (agent && isNeedsYou(agent)) lastNeed.current = { id: agent.id, mark: placeOf(agent).mark };
+  }, [agent]);
+  // The header starts afresh per agent, so the keyboard focus goes along to the next one's button.
+  const nextButton = useRef<HTMLButtonElement>(null);
+  const focusNextButton = useRef(false);
+  useEffect(() => {
+    if (focusNextButton.current) nextButton.current?.focus();
+    focusNextButton.current = false;
+  }, [agentId]);
   const projects = useProjects((s) => s.list);
   const projectName = useCallback((id: string) => nameOf(projects, id), [projects]);
   const warnAt = useSetting((s) => s.agents.contextWarnAt, undefined);
@@ -140,10 +154,19 @@ export default function FocusScreen() {
     if (currentMode) setMode(nextMode(currentMode, { allowBypass, hasAuto: autoOk, cliLabel }));
   }, [currentMode, setMode, allowBypass, autoOk, cliLabel]);
 
+  const goNextNeed = (via: 'button' | 'key') => {
+    const kind = lastNeed.current?.id === agentId ? lastNeed.current?.mark : undefined;
+    const next = nextNeedOfKind(list, agentId, kind, (a) => placeOf(a).mark);
+    if (!next) return;
+    focusNextButton.current = via === 'button';
+    trackFocusNextNeedsYou(via, placeOf(next).mark === kind);
+    selectAgent(next.id);
+  };
+
   useKeymapScope('focus', {
     'agent.next': () => go(stepAgent(list, agentId, 1)),
     'agent.prev': () => go(stepAgent(list, agentId, -1)),
-    'agent.nextNeedsYou': () => go(nextNeedsYou(list, agentId)),
+    'agent.nextNeedsYou': () => goNextNeed('key'),
     'view.back': back,
     // Shift+Tab cycles the mode only when nothing has focus; otherwise it moves focus back as usual.
     // In the composer it is handled by the composer itself (as in the CLI).
@@ -201,6 +224,7 @@ export default function FocusScreen() {
         warnAt={warnAt}
         dangerAt={dangerAt}
         labels={labels}
+        needs={{ count: othersNeed, shortcut: labels.needs, onNext: () => goNextNeed('button'), buttonRef: nextButton }}
         onSelectSub={selectSub}
         onSelectCommand={selectCommand}
         onBack={back}
@@ -289,6 +313,7 @@ interface BodyProps {
   warnAt?: number;
   dangerAt?: number;
   labels: { next: string; prev: string; needs: string; back: string; mode: string };
+  needs: NeedsYouNext;
   onSelectSub(id: string | undefined): void;
   onSelectCommand(id: string): void;
   onBack(): void;
@@ -297,7 +322,7 @@ interface BodyProps {
   onSetMode(mode: PermissionMode): void;
 }
 
-function FocusBody({ agent, subagentId, commandId, stops, projectName, warnAt, dangerAt, labels, onSelectSub, onSelectCommand, onBack, onCycleMode, modes, onSetMode }: BodyProps) {
+function FocusBody({ agent, subagentId, commandId, stops, projectName, warnAt, dangerAt, labels, needs, onSelectSub, onSelectCommand, onBack, onCycleMode, modes, onSetMode }: BodyProps) {
   useTranscriptHistory(agent.id);
   const projectTrusted = useProjects((s) => s.list.find((p) => p.id === agent.projectId)?.trusted);
   const events = useFocusHistory((s) => s.events);
@@ -399,6 +424,7 @@ function FocusBody({ agent, subagentId, commandId, stops, projectName, warnAt, d
             modeShortcut={labels.mode}
             modes={modes}
             onSetMode={onSetMode}
+            needs={needs}
             onCompact={() => setCompactOpen(true)}
             onRawTerminal={() => setTab('term')}
             onPause={() => act('agents.pause')}

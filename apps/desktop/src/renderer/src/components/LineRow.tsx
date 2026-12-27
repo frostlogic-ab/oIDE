@@ -1,9 +1,9 @@
 import { memo, useLayoutEffect, useRef, type ReactNode } from 'react';
-import { isOverBudget, type AgentSummary } from '@oide/protocol';
+import type { AgentSummary } from '@oide/protocol';
 import { Icon, Tooltip, cn, useContextMenu } from '@oide/ui';
 import { agentMenuItems, agentMenuLabel, type AgentMenuSurface } from '../lib/agentMenu';
-import { formatDuration, formatResetTime } from '../lib/format';
 import { placeOf, type LineMark, type LinePlace } from '../lib/line';
+import { statusTime } from '../lib/lineStatus';
 import { trackContextMenuOpened } from '../lib/telemetry';
 import { useNow } from '../screens/Wall/actions';
 import { useArchiveAgent } from '../screens/Wall/components/VideoTakes';
@@ -130,31 +130,4 @@ function doingNow(agent: AgentSummary): string {
   if (agent.status !== 'needs-permission' || !agent.pendingPermission) return latestActivity(agent);
   const { subagent, verb, target } = permissionView(agent.pendingPermission, agent.subagents);
   return `${subagent ? `Subagent ${subagent} ${verb}` : verb[0]!.toUpperCase() + verb.slice(1)} ${target}`;
-}
-
-/** How long the agent has had this status, only where its summary records when that began. */
-function statusTime(agent: AgentSummary, mark: LineMark, now: number): string | undefined {
-  if (agent.status === 'rate-limited') return agent.rateLimitResetAt ? `resets ${formatResetTime(agent.rateLimitResetAt)}` : undefined;
-  const since = statusSince(agent, mark);
-  return since === undefined ? undefined : formatDuration(now - since);
-}
-
-function statusSince(agent: AgentSummary, mark: LineMark): number | undefined {
-  const gate = agent.verification;
-  switch (mark) {
-    case 'permission':
-      return agent.pendingPermission?.createdAt;
-    case 'running':
-      return agent.status === 'waiting-on-job' ? agent.jobWaitSince : undefined;
-    case 'stopped':
-      return isOverBudget(agent) ? agent.budget?.over?.at : agent.status === 'stopped' ? agent.interrupted?.at : undefined;
-    case 'failing':
-      return gate?.state === 'failed' ? gate.finishedAt : undefined;
-    case 'checks':
-      return gate?.state === 'checking' ? gate.startedAt : gate?.finishedAt;
-    case 'ready':
-      return gate ? gate.finishedAt : agent.review?.submittedAt;
-    default:
-      return undefined;
-  }
 }

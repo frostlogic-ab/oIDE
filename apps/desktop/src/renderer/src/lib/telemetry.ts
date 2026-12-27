@@ -438,6 +438,12 @@ export function trackTranscriptFind(results: number): void {
   send({ type: 'event', name: 'focus_transcript_find', props: { results: countBucket(results) } });
 }
 
+/** Focus › N or "Next that needs you": how, and whether it went on to the same kind of need. */
+export function trackFocusNextNeedsYou(via: 'button' | 'key', sameKind: boolean): void {
+  if (!usageOn()) return;
+  send({ type: 'event', name: 'focus_next_needs_you', props: { via, same_kind: sameKind } });
+}
+
 export type WorktreeAction = 'copy-branch' | 'copy-path' | 'reveal' | 'open-files';
 
 /** Focus header › worktree menu: which action only. */
