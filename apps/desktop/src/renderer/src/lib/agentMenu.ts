@@ -22,7 +22,7 @@ export const STOPPABLE: ReadonlySet<AgentStatus> = new Set<AgentStatus>(['runnin
 export const RERUNNABLE: ReadonlySet<AgentStatus> = new Set<AgentStatus>(['error', 'stopped']);
 
 /** The surfaces an agent menu opens on (a subset of the `context_menu_opened` surfaces). */
-export type AgentMenuSurface = Extract<ContextMenuSurface, 'wall_tile' | 'wall_sidebar_agent' | 'focus_agent_list' | 'wall_archived'>;
+export type AgentMenuSurface = Extract<ContextMenuSurface, 'wall_tile' | 'wall_line' | 'wall_sidebar_agent' | 'focus_agent_list' | 'wall_archived'>;
 
 export interface AgentMenuOptions {
   surface: AgentMenuSurface;
@@ -104,8 +104,8 @@ export function agentMenuItems(agent: AgentSummary, { surface, archive }: AgentM
   }
   if (STOPPABLE.has(agent.status)) items.push({ id: 'stop', label: 'Stop', icon: 'stop', danger: true, onSelect: () => void stopAgent(agent.id) });
   if (agent.status !== 'queued' && agent.status !== 'starting') {
-    // The Wall (its tiles and sidebar rows) asks first, like the tile's context ring; elsewhere /compact goes straight out.
-    const asks = surface === 'wall_tile' || surface === 'wall_sidebar_agent';
+    // The Wall (its tiles, line rows and sidebar rows) asks first, like the tile's context ring; elsewhere /compact goes straight out.
+    const asks = surface === 'wall_tile' || surface === 'wall_line' || surface === 'wall_sidebar_agent';
     const compact = asks ? () => useWall.getState().openCompact(agent.id) : () => void compactAgent(agent.id, agent.title);
     items.push({ id: 'compact', label: asks ? 'Compact…' : 'Compact', icon: 'collapse-all', onSelect: compact });
   }

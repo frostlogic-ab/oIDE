@@ -49,6 +49,8 @@ const BUBBLE = 'pointer-events-none whitespace-nowrap px-2.5 py-[7px] rounded-[7
 const GAP = 6;
 /** A portalled bubble keeps this far from the window's edges (px). */
 const EDGE = 8;
+/** Focus brings a trigger into view with a scroll right after it: within this time (ms) the bubble follows instead of closing. */
+const FOCUS_SCROLL_MS = 200;
 
 /** Fixed-position style for a portalled bubble next to `rect`, in viewport coordinates. */
 export function tooltipPosition(
@@ -118,9 +120,11 @@ function PortalTooltip({ id, content, placement, className, anchorClassName, dis
   // A press (click, drag) closes the bubble, and the focus it gives the trigger does not reopen it:
   // only keyboard focus does.
   const pressed = useRef(false);
+  const focusedAt = useRef(0);
   const show = (why: 'hover' | 'focus') => {
     if (disabled) return;
     holds.current[why] = true;
+    if (why === 'focus') focusedAt.current = performance.now();
     const rect = anchor.current?.getBoundingClientRect();
     if (rect) setStyle(tooltipPosition(rect, placement, window.innerWidth));
   };
@@ -140,6 +144,7 @@ function PortalTooltip({ id, content, placement, className, anchorClassName, dis
     if (disabled) setStyle(null);
   }, [disabled]);
 
+  // A bubble under its trigger that would run past the window's bottom goes above it, when there is room.
   // Kept inside the window: a wide bubble near the right (or left) edge slides back in. Measured after
   // every render while open, so content that changes while it shows is measured again. A bubble placed
   // by `right` (the -end placements) moves through its right margin, the others through the left one.
@@ -148,6 +153,18 @@ function PortalTooltip({ id, content, placement, className, anchorClassName, dis
     if (!style || !el) return;
     el.style.marginLeft = '';
     el.style.marginRight = '';
+    const trigger = anchor.current?.getBoundingClientRect();
+    if (trigger && placement.startsWith('bottom')) {
+      const put = ({ top, transform }: CSSProperties) => {
+        el.style.top = `${top}px`;
+        el.style.transform = String(transform);
+      };
+      put(style);
+      const { bottom, height } = el.getBoundingClientRect();
+      if (bottom > window.innerHeight - EDGE && trigger.top - GAP - height >= EDGE) {
+        put(tooltipPosition(trigger, placement.replace('bottom', 'top') as TooltipPlacement, window.innerWidth));
+      }
+    }
     const r = el.getBoundingClientRect();
     const max = window.innerWidth - EDGE;
     let dx = r.right > max ? max - r.right : 0;
@@ -157,7 +174,8 @@ function PortalTooltip({ id, content, placement, className, anchorClassName, dis
     else el.style.marginLeft = `${dx}px`;
   });
 
-  // The bubble is pinned to where the trigger was: any scroll (the list, the Wall) hides it.
+  // The bubble is pinned to where the trigger was: any scroll (the list, the Wall) hides it, but for the one with
+  // which keyboard focus brings the trigger into view in its own scroll box.
   // Escape dismisses it wherever focus is, also when only hover opened it (WCAG 1.4.13). The event
   // goes on: the Wall's or a dialog's own Escape still runs.
   useEffect(() => {
@@ -167,15 +185,21 @@ function PortalTooltip({ id, content, placement, className, anchorClassName, dis
       holds.current = { hover: false, focus: false };
       hide();
     };
-    window.addEventListener('scroll', hide, { capture: true, passive: true });
+    const onScroll = (e: globalThis.Event) => {
+      const box = e.target instanceof Element && anchor.current && e.target.contains(anchor.current) ? anchor.current : undefined;
+      if (box && holds.current.focus && performance.now() - focusedAt.current < FOCUS_SCROLL_MS) {
+        setStyle(tooltipPosition(box.getBoundingClientRect(), placement, window.innerWidth));
+      } else hide();
+    };
+    window.addEventListener('scroll', onScroll, { capture: true, passive: true });
     window.addEventListener('resize', hide);
     window.addEventListener('keydown', onKey, true);
     return () => {
-      window.removeEventListener('scroll', hide, { capture: true });
+      window.removeEventListener('scroll', onScroll, { capture: true });
       window.removeEventListener('resize', hide);
       window.removeEventListener('keydown', onKey, true);
     };
-  }, [style]);
+  }, [style, placement]);
 
   return (
     <span

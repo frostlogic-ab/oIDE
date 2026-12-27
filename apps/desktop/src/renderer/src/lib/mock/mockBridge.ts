@@ -36,7 +36,8 @@ import { focusDiffs, focusEvents, focusHandlers, patchFocusAgent, startFocusDemo
 import { libraryHandlers, mockTriage, seedLibrarySettings } from './library';
 import { createScmHandlers } from './scm';
 import { mockSubscriptionUsage, mockUsageStats } from './usage';
-import { seedAgents, seedArchived, seedArtifactConversations, seedLiveArtifactConversations, seedProjects, seedVideoEvents, seedVideoSessions, wallHandlers, wallMockMode } from './wall';
+import { useWall } from '../../screens/Wall/wallState';
+import { opensOnLine, seedAgents, seedArchived, seedArtifactConversations, seedLiveArtifactConversations, seedProjects, seedVideoEvents, seedVideoSessions, wallHandlers, wallMockMode } from './wall';
 import { MOCK_EARLIER_ORCHESTRATOR_ID, MOCK_ORCHESTRATOR_ID, orchestratorMockPlans, orchestratorMockState, orchestratorMockStatus, orchestratorMockThread, seedEarlierOrchestrator, seedOrchestrator, shortcutMockStatus } from './orchestrator';
 import { voiceSetupMock } from './voiceSetup';
 
@@ -51,8 +52,9 @@ export interface MockBridgeOptions {
 
 export function createMockBridge(opts: MockBridgeOptions = {}): OideBridge & { emit: <K extends EventName>(e: K, p: EventPayload<K>) => void } {
   const listeners = new Map<string, Set<Listener>>();
-  // `?wall=states|empty|no-projects` in the dev URL switches the Wall fixtures (see ./wall.ts).
+  // `?wall=states|line|line-held|empty|no-projects` in the dev URL switches the Wall fixtures (see ./wall.ts).
   const wallMode = wallMockMode();
+  if (opensOnLine()) useWall.getState().setView('line');
   const agents = new Map<string, AgentSummary>(seedAgents(fx.agents, wallMode).map((a) => [a.id, structuredClone(patchFocusAgent(a))]));
   for (const a of seedLiveArtifactConversations(typeof location !== 'undefined' ? location.search : '')) agents.set(a.id, a);
   for (const a of seedVideoSessions(typeof location !== 'undefined' ? location.search : '')) agents.set(a.id, a);
