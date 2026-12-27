@@ -9,6 +9,7 @@ import { connectAgy } from '../stores/agy';
 import { connectCodex } from '../stores/codex';
 import { connectExtensionHosts } from '../stores/extensionHosts';
 import { connectProjects, useProjects } from '../stores/projects';
+import { connectPrAvailability } from '../stores/prAvailability';
 import { connectScope, useScope } from '../stores/scope';
 import { connectSettings, useSettings } from '../stores/settings';
 import { artifactReportOnScreen, connectNotifications, dismissPromptToasts, promptOnScreen, retireStaleToasts, type ToastView } from '../stores/ui';
@@ -134,6 +135,7 @@ export function startStores(): () => void {
     connectAccounts(),
     connectAutopilot(),
     connectLanding(),
+    connectPrAvailability(),
     connectSchedules(),
     connectExtensionHosts(),
     connectNotifications(

@@ -59,7 +59,7 @@ the SSH form.
 - **GitHub list** comes from the user's own `gh repo list` (never its token); the clone URL follows
   `gh config get git_protocol` (https by default, ssh when set). Without `gh` or a login the dialog shows
   a one-line hint instead of the list. Each opening of the Clone tab asks gh again
-  (`GhCli.refresh()`), so signing in and reopening it is enough.
+  after a no (`GhCli.refresh()`), so signing in and reopening it is enough.
 
 ## Telemetry
 

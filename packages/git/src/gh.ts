@@ -172,9 +172,12 @@ export class GhCli {
     return auth.code === 0;
   }
 
-  /** Forget the cached answer, so the next `available()` asks gh. */
+  /**
+   * Forget a cached no, so the next `available()` asks gh. A yes is kept: `gh auth status` also fails
+   * when GitHub cannot be reached, and that must not turn a signed-in gh into a signed-out one.
+   */
   refresh(): void {
-    this.availableCache = undefined;
+    if (this.availableCache?.until !== undefined) this.availableCache = undefined;
   }
 
   /**

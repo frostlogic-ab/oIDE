@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { cloneUrlProblem, folderNameProblem, normalizeCloneInput, repoNameFromUrl, type CloneProgress, type GithubRepo, type Project } from '@oide/protocol';
 import { Badge, Button, Checkbox, Dialog, Icon, Spinner, Tabs, TextField, cn, tabPanelProps } from '@oide/ui';
 import { ipcErrorCode, ipcErrorMessage, oide } from '../lib/bridge';
+import { recheckPrAvailability } from '../stores/prAvailability';
 import { useProjects } from '../stores/projects';
 import { defaultParent, joinPath, rememberParent, useNewProject, type NewProjectTab } from '../stores/newProject';
 import { toast } from '../stores/ui';
@@ -373,7 +374,11 @@ function GithubRepos({ onPick, disabled, selected }: { onPick: (r: GithubRepo) =
     let live = true;
     oide
       .invoke('projects.githubRepos', undefined)
-      .then((r) => live && setState(r.available ? { status: 'ready', repos: r.repos } : { status: 'unavailable', ...(r.reason ? { reason: r.reason } : {}) }))
+      .then((r) => {
+        // gh works: a project whose Open PR was hidden for a missing sign-in may show it now.
+        if (r.available) recheckPrAvailability();
+        if (live) setState(r.available ? { status: 'ready', repos: r.repos } : { status: 'unavailable', ...(r.reason ? { reason: r.reason } : {}) });
+      })
       .catch(() => live && setState({ status: 'unavailable' }));
     return () => {
       live = false;

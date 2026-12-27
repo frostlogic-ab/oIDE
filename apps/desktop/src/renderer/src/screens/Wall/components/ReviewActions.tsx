@@ -3,10 +3,10 @@
  * to the PR. Shared by the Wall tile's footer and the suggestions above the Focus composer, so both
  * offer the same buttons under the same conditions.
  */
-import { useEffect, useState, type ReactNode, type Ref } from 'react';
+import { useState, type ReactNode, type Ref } from 'react';
 import type { AgentSummary } from '@oide/protocol';
 import { Button, LinkButton, type ButtonVariant } from '@oide/ui';
-import { invokeOr } from '../../../lib/bridge';
+import { usePrAvailable } from '../../../stores/prAvailability';
 import { navigate } from '../../../stores/router';
 import { CommitArtifactButton, useKnownRepoState } from '../../../components/ArtifactCommit';
 import { PrButton } from '../../../components/PrLink';
@@ -81,33 +81,10 @@ export function CommitArtifactAction({ agent }: { agent: AgentSummary }) {
   return <CommitArtifactButton artifactId={agent.artifactId} agentId={agent.id} title={agent.title} state={state} />;
 }
 
-/** `git.prAvailable` per project, cached for the session (hidden when gh is missing or signed out). */
-const prAvailability = new Map<string, Promise<{ available: boolean; reason?: string }>>();
-const prAvailabilityKnown = new Map<string, boolean>();
-/** What `git.prAvailable` said for the project, once a tile asked (undefined until then): the agent menu hides Open pull request on false. */
-export const knownPrAvailable = (projectId: string): boolean | undefined => prAvailabilityKnown.get(projectId);
-function usePrAvailable(projectId: string): { available: boolean; reason?: string } {
-  const [state, setState] = useState<{ available: boolean; reason?: string }>({ available: true });
-  useEffect(() => {
-    let cancelled = false;
-    let p = prAvailability.get(projectId);
-    if (!p) {
-      p = invokeOr('git.prAvailable', { projectId }, { available: true }).catch(() => ({ available: true }));
-      void p.then((r) => prAvailabilityKnown.set(projectId, r.available));
-      prAvailability.set(projectId, p);
-    }
-    void p.then((r) => !cancelled && setState(r));
-    return () => {
-      cancelled = true;
-    };
-  }, [projectId]);
-  return state;
-}
-
 function OpenPrButton({ agent }: { agent: AgentSummary }) {
   const [busy, setBusy] = useState(false);
-  const pr = usePrAvailable(agent.projectId);
-  if (!pr.available) return null;
+  const available = usePrAvailable(agent.projectId);
+  if (!available) return null;
   return (
     <Button
       variant="review-outline"

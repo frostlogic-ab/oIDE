@@ -53,7 +53,8 @@ Open in Focus; Review (ready for review); Rename… (opens Focus with the title 
 `useRenameRequest`, which the header takes once as it mounts); Resume (paused, stopped, error, rate-limited;
 disabled with the reason when `resumeBlocked`) or Pause (running, starting, needs permission; disabled while
 queued); Stop; Compact… (asks first, like the context ring); Open pull request (ready for review with no PR, as
-the footer's Open PR, hidden once `git.prAvailable` said no); Run again (error, stopped); then Copy transcript as
+the footer's Open PR, hidden while `git.prAvailable` says no: `stores/prAvailability.ts` keeps a yes for the session and asks
+again after a no when a tile mounts, on `git.changed`, on window focus and when the Clone tab found gh signed in); Run again (error, stopped); then Copy transcript as
 Markdown, Copy branch name, Copy worktree path, Reveal worktree folder, Open worktree in Files; then Archive
 (`canArchive`, with the Undo toast; a video export session asks first through `useArchiveAgent`). The status sets
 (`RESUMABLE`, `PAUSABLE`, `STOPPABLE`, `RERUNNABLE`) live next to the builder and the Focus header imports them.

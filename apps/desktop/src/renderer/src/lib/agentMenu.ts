@@ -7,10 +7,10 @@ import type { AgentStatus, AgentSummary, ContextMenuSurface } from '@oide/protoc
 import type { ContextMenuEntry, MenuItem } from '@oide/ui';
 import { copyTranscript, runAgain, useRenameRequest, worktreeAction } from '../screens/Focus/actions';
 import { compactAgent, openPullRequest, pauseAgent, resumeAgent, stopAgent } from '../screens/Wall/actions';
-import { knownPrAvailable } from '../screens/Wall/components/ReviewActions';
 import { canArchive, shownPr, worksInProjectFolder } from '../screens/Wall/logic';
 import { useWall } from '../screens/Wall/wallState';
 import { archiveAgent, deleteAgentPermanently, unarchiveAgent } from '../stores/archive';
+import { knownPrAvailable } from '../stores/prAvailability';
 import { navigate } from '../stores/router';
 
 /** Statuses where Resume means something (also the Focus header's Resume button). */

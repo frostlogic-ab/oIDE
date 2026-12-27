@@ -508,7 +508,7 @@ the background too (`ReviewerService.recover`). Tests: `startup-cleanup.test.ts`
   instead of counting as a gh failure (no backoff, no warning).
 - `new GhCli({ ghBinary?, ghArgs? })`: `available()` (installed and `gh auth status` ok; a yes is
   cached for the run, a no for 15 s (`GH_UNAVAILABLE_TTL_MS`), so a sign-in in a terminal is noticed
-  without a restart; `refresh()` forgets the answer at once),
+  without a restart; `refresh()` forgets a no at once and keeps a yes, as `gh auth status` also fails offline),
   `prView(cwd, branch)` → `{ state: open|draft|closed|merged, number, url }` or `undefined`,
   `prCreate(cwd, { title, body, base, head, draft })`. Everything is `undefined` when gh is missing
   or signed out, so the UI hides PR state. `ghArgs` go before every command (tests run

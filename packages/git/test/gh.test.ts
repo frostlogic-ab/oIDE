@@ -113,6 +113,15 @@ describe('available', () => {
     gh.refresh();
     expect(await gh.available()).toBe(true);
   });
+
+  it('refresh() keeps a yes: gh auth status also fails when offline', async () => {
+    const { s, gh } = signIn(true);
+    expect(await gh.available()).toBe(true);
+    s.signedIn = false;
+    gh.refresh();
+    expect(await gh.available()).toBe(true);
+    expect(s.asked).toBe(1);
+  });
 });
 
 describe('issues through the user gh (kanban-boards.md › Sources)', () => {

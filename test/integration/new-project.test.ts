@@ -232,6 +232,18 @@ describe('projects.githubRepos', () => {
     expect(await h.call('projects.githubRepos', undefined)).toEqual({ available: true, repos: [] });
     expect(await h.call('git.prAvailable', {})).toEqual({ available: true });
   });
+
+  it('says the network error when a signed-in gh is offline, and pull requests stay available', async () => {
+    let online = true;
+    const gh = new GhCli({
+      run: async (args) => (online || args[0] === '--version' ? { stdout: args[0] === 'repo' ? '[]' : '', stderr: '', code: 0 } : { stdout: '', stderr: 'error connecting to api.github.com', code: 1 }),
+    });
+    const h = await harness({ gh });
+    expect((await h.call('projects.githubRepos', undefined)).available).toBe(true);
+    online = false;
+    expect((await h.call('projects.githubRepos', undefined)).reason).toBe('gh repo list failed: error connecting to api.github.com');
+    expect(await h.call('git.prAvailable', {})).toEqual({ available: true });
+  });
 });
 
 function makeRepoPath(): string {
