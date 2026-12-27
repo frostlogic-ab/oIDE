@@ -91,7 +91,7 @@ it always was. Hide `<main>` with `visibility: hidden`, not `hidden`: it keeps i
 **Back closes what is open.** The router keeps its routes in memory, so the browser's Back leaves oIDE. `useBackStep(open, close)`
 (`lib/backStep.ts`) gives whatever is open an entry of its own in the browser's history: Back, or Android's back gesture, calls
 `close`, and closing it another way takes the entry away. A sheet has it already. Use it for other things that cover a phone's
-screen (a section of Settings, an open card), and never call `history.pushState` yourself. A `Dialog` is no back step: Back
+screen ([a section of Settings](screen-settings.md#on-a-phone), an open card), and never call `history.pushState` yourself. A `Dialog` is no back step: Back
 closes the sheet under it. [Spawn](screen-spawn.md#on-a-phone) is one, because it covers the whole phone and holds typed text.
 
 Focus is the exception: its agent list and Inspector have their own overlays ([screen-focus](screen-focus.md)).
@@ -140,3 +140,4 @@ need their own `--output`.
 `phone-source-control.spec.ts` covers [Source control](screen-source-control.md#on-a-phone), `phone-review.spec.ts`
 [Review](screen-review.md#on-a-phone).
 `phone-spawn.spec.ts` covers [Spawn and Save as schedule](screen-spawn.md#on-a-phone).
+`phone-settings.spec.ts` covers [Settings](screen-settings.md#on-a-phone).

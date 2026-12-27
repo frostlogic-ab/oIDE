@@ -2,12 +2,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { Settings, reviewedByLine, type CliInfo, type OideBridge } from '@oide/protocol';
+import { TOUCH_QUERY } from '@oide/ui';
 import { installFallbackBridge } from '../../lib/bridge';
 import { useAgy } from '../../stores/agy';
 import { useCodex } from '../../stores/codex';
 import { useCli } from '../../stores/cli';
 import { useSettings } from '../../stores/settings';
 import { AgentsSection, movedReviewerOrder, reviewerCliOptions } from './AgentsSection';
+import { CompactRows } from './ui';
 
 /** Settings › Agents › Verify work before review › Reviewer (cross-vendor review). */
 
@@ -151,5 +153,39 @@ describe('Settings › Agents: the rows shared with the Autopilot screen (autopi
     render(<AgentsSection settings={current} />);
     const heading = screen.getByRole('heading', { name: 'Landing' });
     expect(heading.id).toBe('settings-agent-landing');
+  });
+});
+
+describe('Settings › Agents: help texts by touch', () => {
+  beforeEach(() => vi.stubGlobal('matchMedia', (query: string) => ({ matches: query === TOUCH_QUERY, addEventListener: () => undefined, removeEventListener: () => undefined })));
+  afterEach(() => vi.unstubAllGlobals());
+
+  /** What a finger sends, without the focus: an iPhone gives a tapped button none. */
+  const tap = (el: Element) => {
+    fireEvent.pointerDown(el, { pointerType: 'touch' });
+    fireEvent.pointerUp(el, { pointerType: 'touch' });
+    fireEvent.click(el);
+  };
+
+  it('a tap on the "i" shows the text; a second one, or one elsewhere, closes it', () => {
+    // Compact, as on the Autopilot screen: every row's description is behind its "i".
+    render(
+      <CompactRows value={true}>
+        <AgentsSection settings={current} />
+      </CompactRows>,
+    );
+    const info = screen.getByRole('button', { name: 'About Tokens per card' });
+    const text = document.getElementById(info.getAttribute('aria-describedby')!)!;
+    const shown = () => text.hasAttribute('data-open');
+    expect(text.textContent).not.toBe('');
+    expect(shown()).toBe(false);
+    tap(info);
+    expect(shown()).toBe(true);
+    tap(info);
+    expect(shown()).toBe(false);
+    tap(info);
+    expect(shown()).toBe(true);
+    tap(document.body);
+    expect(shown()).toBe(false);
   });
 });
