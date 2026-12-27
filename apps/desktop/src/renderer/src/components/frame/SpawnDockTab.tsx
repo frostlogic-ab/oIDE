@@ -26,7 +26,7 @@ export function SpawnDockTab() {
         role="group"
         aria-label="Minimized Spawn an agent"
         data-testid="spawn-dock-tab"
-        className="h-[22px] min-w-0 max-w-[320px] phone:h-11 phone:max-w-none shrink flex items-center rounded-[5px] phone:rounded-md border border-line-3 bg-card text-ink-2"
+        className="h-[22px] min-w-0 max-w-[320px] phone:h-[46px] phone:max-w-none shrink flex items-center rounded-[5px] phone:rounded-md border border-line-3 bg-card text-ink-2"
       >
         <button
           ref={restoreRef}

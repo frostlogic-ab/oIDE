@@ -4,6 +4,21 @@ import { expect, type Locator, type Page } from '@playwright/test';
 
 /** Helpers for specs at phone size (wiki phone.md): open the page with `launchWebApp(env, { phone: true })`. */
 
+/**
+ * Opens a screen from the bottom bar, or from its More sheet where the others are ("Files", "Marketplace", "Settings", an
+ * extension panel's title). With the rail of a wide window it presses the button there.
+ */
+export async function goToScreen(page: Page, name: string): Promise<void> {
+  const nav = page.getByRole('navigation', { name: 'Primary' });
+  const more = nav.getByRole('button', { name: /^More/ });
+  const onBar = nav.getByRole('button', { name: new RegExp(`^${name}($|:)`) });
+  // The rail calls Marketplace "Extension marketplace".
+  if (!(await more.isVisible())) return nav.getByRole('button', { name: new RegExp(`^(Extension )?${name}($|:)`, 'i') }).click();
+  if (await onBar.isVisible()) return onBar.tap();
+  await more.tap();
+  await page.getByRole('dialog', { name: 'More' }).getByRole('button', { name: new RegExp(`^${name}`) }).tap();
+}
+
 const OUT = resolve(import.meta.dirname, '../test-results/phone');
 
 /**

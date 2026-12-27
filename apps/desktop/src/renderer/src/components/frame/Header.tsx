@@ -52,7 +52,7 @@ export function Header({ def }: { def: ScreenDef }) {
         </>
       )}
 
-      <div ref={actionsRef} className="flex items-center gap-2 phone:min-w-0 phone:overflow-x-auto phone:[scrollbar-width:none] empty:hidden" />
+      <div ref={actionsRef} className="flex items-center gap-2 phone:self-start phone:h-11 phone:min-w-0 phone:overflow-x-auto phone:[scrollbar-width:none] empty:hidden" />
 
       {/* Part of the header itself (not a screen's slot), so the orchestrator is reachable on every screen. */}
       {touch && <MicButton className="self-start" />}
