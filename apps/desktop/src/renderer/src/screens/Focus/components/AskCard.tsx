@@ -16,7 +16,7 @@ import { toast } from '../../../stores/ui';
 import { LandingNote } from '../../Review/SummaryPanel';
 import { allowAll, resumeAgent } from '../../Wall/actions';
 import { PrActions, ReviewDiffLink } from '../../Wall/components/ReviewActions';
-import { allowedToast, askingTheSame, requestText, type MergeGroup } from '../../Wall/line/asks';
+import { answeredToast, askingTheSame, requestText, type MergeGroup } from '../../Wall/line/asks';
 import { MergeReadyDialog } from '../../Wall/line/MergeReadyDialog';
 import { useReadyWork } from '../../Wall/line/useReadyWork';
 import { tileBodyKind } from '../../Wall/logic';
@@ -54,9 +54,9 @@ function Permission({ agent, ...prompt }: Omit<AskCardProps, 'inSubagent'>) {
           allow: async () => {
             trackFocusAskAnswered('allow-all', same.length);
             const result = await allowAll(same);
-            const { message, level } = allowedToast(request, result);
+            const { message, level } = answeredToast(request, 'allow', result);
             toast(message, level);
-            return result.allowed.includes(agent.id);
+            return result.answered.includes(agent.id);
           },
         }
       : undefined;

@@ -507,10 +507,10 @@ export function trackLineChipPinned(chip: ChipMark): void {
   send({ type: 'event', name: 'wall_line_chip_pinned', props: { chip } });
 }
 
-/** An answer card on the line was clicked: its kind and how many agents it stood for (bucketed). Never the command. */
-export function trackLineAnswered(card: 'permission' | 'question' | 'stopped' | 'limit' | 'merge' | 'review', agents: number): void {
+/** An answer card on the line was clicked: its kind and how many agents it stood for (bucketed), and for a permission whether it was allowed or denied. Never the command. */
+export function trackLineAnswered(card: 'permission' | 'question' | 'stopped' | 'limit' | 'merge' | 'review', agents: number, answer?: 'allow' | 'deny'): void {
   if (!usageOn()) return;
-  send({ type: 'event', name: 'wall_line_answered', props: { card, agents: countBucket(agents) } });
+  send({ type: 'event', name: 'wall_line_answered', props: { card, agents: countBucket(agents), ...(answer && { answer }) } });
 }
 
 /** The orchestrator's top bar button (ADR 0059): its panel opened, pinned or unpinned, Stop, an action line followed (`fix-link`: a failed one), held to talk, or scrolled back to older messages. */
