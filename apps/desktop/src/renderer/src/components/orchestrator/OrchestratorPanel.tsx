@@ -11,7 +11,8 @@
  * - Its own permission prompt or question, while one waits: answered here only (it has no tile), with no Always (it
  *   belongs to no project) and no Allow / Deny keys (beside the Wall they answer the focused tile).
  * - After it stopped: why, and Start again (`OrchestratorStopNotice`), above the text box.
- * - A text box: the first message starts it when it is off (main's `orchestrator.send`).
+ * - A text box: the first message starts it when it is off (main's `orchestrator.send`). Beside it the microphone
+ *   button, where voice is available (`MicButton`).
  * - Stop interrupts the running turn, as does Esc twice.
  * - Show me / In the background: drive or background for the next request only.
  * - "Bypass on" in the header while Settings › Orchestrator › Bypass all permissions is on (ADR 0063); it opens that setting.
@@ -32,6 +33,7 @@ import { openUiRequest } from '../../lib/uiOpen';
 import { trackOrchestratorPanel } from '../../lib/telemetry';
 import { useOrchestratorThread } from './thread';
 import type { TranscriptLine } from './transcript';
+import { MicButton } from './MicButton';
 import { OrchestratorStopNotice } from './OrchestratorStopNotice';
 import { PlanStepper } from './PlanStepper';
 import { VoiceSetupHost } from './VoiceSetupLine';
@@ -171,7 +173,7 @@ export function OrchestratorPanel({ variant }: { variant: 'popover' | 'sidebar' 
       className={cn(
         'flex flex-col min-h-0 bg-panel text-ink',
         variant === 'popover'
-          ? 'absolute right-0 top-[calc(100%+8px)] z-50 w-[400px] h-[min(560px,calc(100vh-110px))] rounded-[10px] border border-line-3 shadow-dialog'
+          ? 'absolute right-0 top-[calc(100%+8px)] z-50 w-[400px] max-w-[calc(100vw-16px)] h-[min(560px,calc(100vh-110px))] rounded-[10px] border border-line-3 shadow-dialog'
           : 'w-[380px] shrink-0 border-l border-line',
       )}
     >
@@ -310,6 +312,7 @@ export function OrchestratorPanel({ variant }: { variant: 'popover' | 'sidebar' 
             }}
             className="flex-1 min-w-0 resize-none rounded-md bg-card border border-line-2 px-2.5 py-2 text-[13px] text-ink placeholder:text-ink-4 focus:border-accent outline-none"
           />
+          <MicButton />
           <IconButton icon="arrow-up" variant="accent" size={32} aria-label="Send" title="Send (Enter)" disabled={sending || !draft.trim()} onClick={send} />
         </div>
       </div>

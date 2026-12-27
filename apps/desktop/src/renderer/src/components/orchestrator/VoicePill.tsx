@@ -10,26 +10,31 @@ import { connectVoiceIn, useVoiceIn, voiceIn, type VoiceInView } from '../../lib
 import { connectRealtimeVoice } from '../../lib/voice/realtimeVoice';
 import { toast } from '../../stores/ui';
 import { useVoiceSetup } from '../../lib/voice/voiceSetup';
+import { isTouchDevice, useTouchDevice } from '../../lib/touch';
+import { navigate } from '../../stores/router';
+import { MicIcon } from './MicButton';
 
 /**
  * Voice in (ADR 0060, wiki voice-in.md): the line at the bottom of the window while the person talks to the
  * orchestrator. It shows that the microphone opens, the last words heard (and after 30 s for how long the person has been
- * talking) or why it does not listen, what became of a long message that did not go as planned, offers the speech
+ * talking), with Send and Cancel, or why it does not listen, what became of a long message that did not go as planned, offers the speech
  * model download the first time (its size stated), the download's progress, which microphone listens while the chosen
  * one is not connected, and a small "listening for Hey oIDE" mark while the wake word keeps the microphone open.
  */
 
-function MicIcon({ className = '' }: { className?: string }) {
-  return (
-    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" className={`shrink-0 ${className}`}>
-      <rect x="9" y="3" width="6" height="11" rx="3" />
-      <path d="M5 11a7 7 0 0 0 14 0" />
-      <path d="M12 18v3" />
-    </svg>
-  );
-}
+/** `w-max`: placed from the middle, it would otherwise get at most half of a phone's width. */
+const SHELL = 'fixed left-1/2 -translate-x-1/2 bottom-[38px] z-50 flex items-center gap-3 w-max max-w-[min(640px,calc(100vw-32px))] rounded-[10px] border bg-card px-3 py-1.5 shadow-lg text-[13px] text-ink';
 
-const SHELL = 'fixed left-1/2 -translate-x-1/2 bottom-[38px] z-50 flex items-center gap-3 max-w-[min(640px,calc(100vw-32px))] rounded-[10px] border bg-card px-3 py-1.5 shadow-lg text-[13px] text-ink';
+/** The pill's buttons: a finger needs 44 px. */
+const TAP = 'shrink-0 pointer-coarse:min-h-11';
+
+/** A long line beside buttons: in a narrow window the buttons go under it. */
+const WRAPS = 'max-[700px]:flex-wrap';
+const LONG = 'min-w-0 max-[700px]:grow max-[700px]:basis-[calc(100%-26px)]';
+const BUTTONS = 'flex shrink-0 items-center gap-1.5 max-[700px]:ml-auto';
+
+/** The lines whose reason is fixed in Settings › Orchestrator. */
+const FIXED_IN_SETTINGS: readonly string[] = [VOICE_PRESS_LINES.off, VOICE_PRESS_LINES['needs-model'], VOICE_PRESS_LINES['not-set-up']];
 
 /** How long the line about another microphone stays. */
 export const MIC_NOTICE_MS = 10_000;
@@ -38,6 +43,12 @@ export const MIC_NOTICE_MS = 10_000;
 function MicNotice({ text }: { text: string | null }) {
   return text ? <span className="block text-[12px] text-warn">{text}</span> : null;
 }
+
+/**
+ * What a screen reader is told of a press. The same element from "Opening the microphone…" to the end, so that it hears
+ * each change, and without the buttons, so that it does not read them again with every word.
+ */
+const LIVE = 'flex min-w-0 items-center gap-3';
 
 /** How long the lines about the last message (`VOICE_NOTICE_LINES`) stay once it no longer listens. */
 export const NOTICE_MS = 10_000;
@@ -74,6 +85,14 @@ export interface VoicePillProps {
   onCancelDownload(): void;
   onDismiss(): void;
   onDismissError(): void;
+  /** End what a press started, and send it. */
+  onSend(): void;
+  /** Drop what a press started, also while the microphone still opens. */
+  onCancel(): void;
+  /** Settings › Orchestrator, for the lines that are fixed there. */
+  onSettings(): void;
+  /** A touch device: no line names a key. */
+  touch?: boolean;
   /** Voice setup runs: its own line (panel, Settings) shows the progress, so this pill does not repeat it. */
   setup?: boolean;
   /** Web mode: speech is turned into text on the oIDE server, not on this computer. */
@@ -81,7 +100,7 @@ export interface VoicePillProps {
 }
 
 /** The pill itself (what it shows comes from `useVoiceIn`). */
-export function VoicePill({ view, shortcut, onDownload, onCancelDownload, onDismiss, onDismissError, setup = false, web = false }: VoicePillProps) {
+export function VoicePill({ view, shortcut, onDownload, onCancelDownload, onDismiss, onDismissError, onSend, onCancel, onSettings, touch = false, setup = false, web = false }: VoicePillProps) {
   const { model } = view;
   // What came of the last press shows before a download's progress.
   const press = view.opening || view.state === 'listening' || !!view.error;
@@ -105,7 +124,7 @@ export function VoicePill({ view, shortcut, onDownload, onCancelDownload, onDism
         <div className="h-1 w-24 shrink-0 overflow-hidden rounded-full bg-line-3" aria-hidden="true">
           <div className="h-full bg-accent" style={{ width: `${pct}%` }} />
         </div>
-        <Button variant="secondary" onClick={onCancelDownload}>
+        <Button variant="secondary" className={TAP} onClick={onCancelDownload}>
           Cancel
         </Button>
       </div>
@@ -113,17 +132,17 @@ export function VoicePill({ view, shortcut, onDownload, onCancelDownload, onDism
   }
   if (view.needsModel && model) {
     return (
-      <div role="dialog" aria-label="Download the speech model" data-orchestrator-ui="" className={`${SHELL} border-line-2`}>
+      <div role="dialog" aria-label="Download the speech model" data-orchestrator-ui="" className={`${SHELL} ${WRAPS} border-line-2`}>
         <MicIcon className="text-ink-3" />
-        <span className="min-w-0">
+        <span className={LONG}>
           Voice needs the {web ? 'speech model' : 'on-device speech model'} {model.label} ({formatModelSize(model.bytes)}, downloaded once from Hugging Face{web && ' to your oIDE server'}).{' '}
           {web ? 'What you say is turned into text on that server and is not stored.' : 'What you say never leaves this computer.'}
         </span>
-        <div className="flex shrink-0 items-center gap-1.5">
-          <Button variant="secondary" onClick={onDismiss}>
+        <div className={BUTTONS}>
+          <Button variant="secondary" className={TAP} onClick={onDismiss}>
             Not now
           </Button>
-          <Button variant="primary" onClick={onDownload}>
+          <Button variant="primary" className={TAP} onClick={onDownload}>
             Download
           </Button>
         </div>
@@ -132,47 +151,76 @@ export function VoicePill({ view, shortcut, onDownload, onCancelDownload, onDism
   }
   if (view.error) {
     return (
-      <div role="alert" data-orchestrator-ui="" className={`${SHELL} border-bad-line`}>
+      <div role="alert" data-orchestrator-ui="" className={`${SHELL} ${WRAPS} border-bad-line`}>
         <MicIcon className="text-bad" />
-        <span className="min-w-0">{view.error}</span>
-        <Button variant="secondary" onClick={onDismissError}>
-          Dismiss
-        </Button>
+        <span className={LONG}>{view.error}</span>
+        <div className={BUTTONS}>
+          {FIXED_IN_SETTINGS.includes(view.error) && (
+            <Button variant="primary" className={TAP} onClick={onSettings}>
+              Open Settings
+            </Button>
+          )}
+          <Button variant="secondary" className={TAP} onClick={onDismissError}>
+            Dismiss
+          </Button>
+        </div>
       </div>
     );
   }
   if (view.opening) {
     return (
-      <div role="status" aria-live="polite" aria-label="Voice" data-orchestrator-ui="" className={`${SHELL} border-line-2`}>
-        <MicIcon className="text-ink-3" />
-        <span className="min-w-0 truncate text-ink-3">Opening the microphone…</span>
-        <span className="shrink-0 text-[11.5px] text-ink-4">Esc cancels · {shortcut}</span>
+      <div data-orchestrator-ui="" className={`${SHELL} border-line-2`}>
+        <div role="status" aria-live="polite" aria-label="Voice" className={LIVE}>
+          <MicIcon className="text-ink-3" />
+          <span className="min-w-0 truncate text-ink-3">Opening the microphone…</span>
+          {!touch && <span className="shrink-0 text-[11.5px] text-ink-4">Esc cancels · {shortcut}</span>}
+        </div>
+        <Button variant="secondary" className={TAP} onClick={onCancel}>
+          Cancel
+        </Button>
       </div>
     );
   }
   if (view.state === 'listening' || view.state === 'transcribing') {
     const text = lastWords(view.partial) || (view.state === 'transcribing' ? 'Working it out…' : 'Listening…');
     return (
-      <div role="status" aria-live="polite" aria-label="Voice" data-orchestrator-ui="" className={`${SHELL} border-accent`}>
-        <span className="relative flex shrink-0 items-center justify-center text-accent">
-          <MicIcon />
-        </span>
-        <div className="h-3 w-1 shrink-0 overflow-hidden rounded-full bg-line-3" aria-hidden="true">
-          <div className="w-full bg-accent" style={{ height: `${Math.round(Math.min(1, view.level * 2.5) * 100)}%`, marginTop: 'auto' }} />
+      <div data-orchestrator-ui="" className={`${SHELL} border-accent`}>
+        <div role="status" aria-live="polite" aria-label="Voice" className={LIVE}>
+          <span className="relative flex shrink-0 items-center justify-center text-accent">
+            <MicIcon />
+          </span>
+          <div data-testid="voice-level" className="flex h-4 w-1.5 shrink-0 items-end overflow-hidden rounded-full bg-line-3" aria-hidden="true">
+            <div className="w-full bg-accent" style={{ height: `${Math.round(Math.min(1, view.level * 2.5) * 100)}%` }} />
+          </div>
+          <span className="min-w-0">
+            <MicNotice text={view.micNotice} />
+            <Notices notices={view.notices} />
+            <span dir="rtl" className={`block truncate text-left ${view.partial ? 'text-ink' : 'text-ink-3'}`}>
+              <bdi dir="ltr">{text}</bdi>
+            </span>
+          </span>
+          {view.spoken > 0 && (
+            <span role="timer" aria-live="off" aria-label="Time spoken" className="shrink-0 font-mono text-[11.5px] text-ink-3">
+              {spokenTime(view.spoken)}
+            </span>
+          )}
+          {!touch && (
+            <span className="shrink-0 text-[11.5px] text-ink-4">{view.pressSends && view.state === 'listening' ? `${shortcut} sends · Esc cancels` : `Esc cancels · ${shortcut}`}</span>
+          )}
         </div>
-        <span className="min-w-0">
-          <MicNotice text={view.micNotice} />
-          <Notices notices={view.notices} />
-          <span dir="rtl" className={`block truncate text-left ${view.partial ? 'text-ink' : 'text-ink-3'}`}>
-            <bdi dir="ltr">{text}</bdi>
-          </span>
-        </span>
-        {view.spoken > 0 && (
-          <span role="timer" aria-live="off" aria-label="Time spoken" className="shrink-0 font-mono text-[11.5px] text-ink-3">
-            {spokenTime(view.spoken)}
-          </span>
+        {/* Not for the wake word's request: it ends at a pause. */}
+        {view.pressed && (
+          <div className="flex shrink-0 items-center gap-1.5">
+            {view.state === 'listening' && (
+              <Button variant="primary" className={TAP} onClick={onSend}>
+                Send
+              </Button>
+            )}
+            <Button variant="secondary" className={TAP} onClick={onCancel}>
+              Cancel
+            </Button>
+          </div>
         )}
-        <span className="shrink-0 text-[11.5px] text-ink-4">{view.pressSends && view.state === 'listening' ? `${shortcut} sends · Esc cancels` : `Esc cancels · ${shortcut}`}</span>
       </div>
     );
   }
@@ -212,6 +260,7 @@ export function VoicePillHost() {
   const setup = useVoiceSetup((s) => !!s.status?.download);
   const orchestrator = useSettings((s) => s.settings?.orchestrator ?? null);
   const web = isWebMode();
+  const touch = useTouchDevice();
   // In web mode the browser's system, not the server's (main.tsx).
   const isMac = web ? keymap.mac : oide.platform === 'darwin';
 
@@ -234,6 +283,12 @@ export function VoicePillHost() {
       if (web) voiceIn?.disconnected();
     };
     window.addEventListener('pagehide', onPageHide);
+    // A phone: another app came in front, or the screen was locked. A page in the background must not go on listening.
+    const onVisibility = () => {
+      if (document.visibilityState !== 'hidden') void voiceIn?.comeBack();
+      else if (isTouchDevice()) voiceIn?.leave();
+    };
+    document.addEventListener('visibilitychange', onVisibility);
     // The cloud realtime voice's speech, barge-in and fallback toast (main holds the connection).
     const offRealtime = connectRealtimeVoice({
       bridge: oide,
@@ -267,6 +322,7 @@ export function VoicePillHost() {
       window.removeEventListener('blur', onBlur);
       window.removeEventListener('focus', onFocus);
       window.removeEventListener('pagehide', onPageHide);
+      document.removeEventListener('visibilitychange', onVisibility);
       offConnection();
       off();
       offRealtime();
@@ -340,11 +396,20 @@ export function VoicePillHost() {
       view={view}
       setup={setup}
       web={web}
+      touch={touch}
       shortcut={comboLabel(orchestrator?.pushToTalk ?? 'Ctrl+Space', isMac)}
       onDownload={() => void voiceIn?.downloadModel().catch((err: unknown) => useVoiceIn.setState({ error: String((err as Error).message) }))}
       onCancelDownload={() => void voiceIn?.cancelDownload()}
       onDismiss={() => voiceIn?.dismissModelPrompt()}
       onDismissError={() => useVoiceIn.setState({ error: null })}
+      onSend={() => voiceIn?.send()}
+      onCancel={() => voiceIn?.cancel()}
+      onSettings={() => {
+        useVoiceIn.setState({ error: null });
+        // The panel under the button would cover the settings it opens; a pinned one stays.
+        if (useOrchestrator.getState().panel === 'open') useOrchestrator.getState().closePanel();
+        navigate('settings', { section: 'orchestrator' });
+      }}
     />
   );
 }

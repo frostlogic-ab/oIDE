@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DEFAULT_ORCHESTRATOR_SETTINGS, VOICE_PRESS_LINES, VOICE_PRESS_LINES_WEB, type OrchestratorSettings, type VoiceEvent, type VoiceModelStatus } from '@oide/protocol';
 import type { ListedMicrophone } from './chooseMicrophone';
 import type { MicrophoneStream } from './microphone';
-import { MIC_DISCONNECTED, MIC_NOT_OPENED, MIC_OPEN_MS, MIC_REOPEN_MS, MIC_STILL_OPENING, OPENED_TOO_LATE, OPENING_MAX_MS, OTHER_TAB_LISTENS, TAP_MS, useVoiceIn, VOICE_NOT_SET_UP, VoiceInController, WAKE_STOPPED } from './voiceIn';
+import { LEFT_THE_PAGE, MIC_DISCONNECTED, MIC_NOT_OPENED, MIC_OPEN_MS, MIC_REOPEN_MS, MIC_STILL_OPENING, OPENED_TOO_LATE, OPENING_MAX_MS, OTHER_TAB_LISTENS, TAP_MS, useVoiceIn, VOICE_NOT_SET_UP, VoiceInController, WAKE_STOPPED } from './voiceIn';
 import { connectionLost, VOICE_LOST, VOICE_MAYBE_LOST } from '../web/voiceQueue';
 
 /**
@@ -125,7 +125,7 @@ function setup(o: { settings?: Partial<OrchestratorSettings>; /** False: setting
   };
 }
 
-beforeEach(() => useVoiceIn.setState({ state: 'idle', opening: false, partial: '', pressSends: false, spoken: 0, notices: [], last: null, level: 0, model: null, needsModel: false, declined: false, waiting: false, error: null, micNotice: null }));
+beforeEach(() => useVoiceIn.setState({ state: 'idle', opening: false, pressed: false, partial: '', pressSends: false, spoken: 0, notices: [], last: null, level: 0, model: null, needsModel: false, declined: false, waiting: false, error: null, micNotice: null }));
 afterEach(() => vi.useRealTimers());
 
 describe('VoiceInController: keys pressed in an iframe (main sends them)', () => {
@@ -491,7 +491,7 @@ describe('VoiceInController: a press while the last request is being transcribed
     h.advance(1000);
     h.c.push(false);
     await h.flush();
-    expect(view().state).toBe('listening');
+    expect(view().state).toBe('transcribing');
     h.hang();
     h.c.push(true);
     lateEvents(h);
@@ -1372,7 +1372,7 @@ describe('VoiceInController: web mode', () => {
     expect(useVoiceIn.getState().error).toBeNull();
     for (const down of [true, false]) h.c.push(down);
     await h.flush();
-    expect(useVoiceIn.getState()).toMatchObject({ state: 'idle', opening: false, error: 'The browser allows the microphone only over HTTPS or on localhost.' });
+    expect(useVoiceIn.getState()).toMatchObject({ state: 'idle', opening: false, error: VOICE_PRESS_LINES['mic-needs-https'] });
     expect(pressed(h)).toEqual(['mic-needs-https']);
     expect(h.openMicrophone).not.toHaveBeenCalled();
     expect(h.sent('voice.open')).toEqual([]);
@@ -1559,5 +1559,154 @@ describe('VoiceInController: web mode', () => {
     await h.flush();
     expect(h.sent('voice.audio')).toEqual([]);
     expect(closes(h)).toEqual([{ sessionId: 'v1', cancel: true }]);
+  });
+});
+
+describe('VoiceInController: the microphone button', () => {
+  const view = () => useVoiceIn.getState();
+  const pressed = (h: ReturnType<typeof setup>) => h.sent('voice.pressed').map((x) => x.input);
+  const ready = async (o: Parameters<typeof setup>[0] = {}) => {
+    const h = setup(o);
+    h.c.connect();
+    await h.flush();
+    return h;
+  };
+  const listening = async (o: Parameters<typeof setup>[0] = {}) => {
+    const h = await ready(o);
+    h.c.tap();
+    await h.flush();
+    return h;
+  };
+
+  it('one tap listens with no hold, and the pause ends it as for a tapped shortcut', async () => {
+    const h = await ready();
+    h.c.tap();
+    expect(view()).toMatchObject({ opening: true, pressed: true });
+    await h.flush();
+    expect(h.sent('voice.open')).toEqual([{ command: 'voice.open', input: { trigger: 'toggle' } }]);
+    expect(view()).toMatchObject({ state: 'listening', opening: false, pressed: true, pressSends: false });
+    expect(pressed(h)).toEqual([{ source: 'button', outcome: 'listening' }]);
+    // No key is down: losing the focus ends nothing.
+    h.c.push(false);
+    expect(h.open.size).toBe(1);
+    h.emit({ kind: 'closed', sessionId: 'v1', reason: 'ended' });
+    await h.flush();
+    expect(h.open.size).toBe(0);
+    expect(h.sent('voice.close')).toHaveLength(0);
+  });
+
+  it('"When I press again" counts for the button too', async () => {
+    await listening({ settings: { tapSend: 'press' } });
+    expect(view().pressSends).toBe(true);
+  });
+
+  it.each(['tap', 'send'] as const)('%s ends it and sends it once, and the view says so at once', async (how) => {
+    const h = await listening();
+    h.c[how]();
+    expect(view().state).toBe('transcribing');
+    h.c.send();
+    await h.flush();
+    expect(h.sent('voice.close')).toEqual([{ command: 'voice.close', input: { sessionId: 'v1', cancel: false } }]);
+    expect(h.sent('voice.open')).toHaveLength(1);
+    expect(h.open.size).toBe(0);
+    expect(pressed(h).at(-1)).toEqual({ source: 'button', outcome: 'ended' });
+  });
+
+  it('Send never starts to listen', async () => {
+    const h = await ready();
+    h.c.send();
+    await h.flush();
+    expect(h.sent('voice.open')).toHaveLength(0);
+    expect(pressed(h)).toEqual([]);
+  });
+
+  it('Cancel drops it, also while the microphone still opens', async () => {
+    const h = await listening();
+    h.c.cancel();
+    expect(view()).toMatchObject({ state: 'idle', opening: false });
+    await h.flush();
+    expect(h.sent('voice.close')).toEqual([{ command: 'voice.close', input: { sessionId: 'v1', cancel: true } }]);
+
+    h.hang();
+    h.c.tap();
+    await h.flush();
+    expect(view().opening).toBe(true);
+    h.c.cancel();
+    expect(view().opening).toBe(false);
+    await h.answer();
+    expect(h.open.size).toBe(0);
+    expect(h.sent('voice.open')).toHaveLength(1);
+  });
+
+  it('without HTTPS it only says so', async () => {
+    const h = await listening({ web: true, needsHttps: true });
+    expect(view()).toMatchObject({ opening: false, error: VOICE_PRESS_LINES['mic-needs-https'] });
+    expect(VOICE_PRESS_LINES['mic-needs-https']).toContain('https://');
+    expect(h.opened).not.toHaveBeenCalled();
+    expect(pressed(h)).toEqual([{ source: 'button', outcome: 'mic-needs-https' }]);
+  });
+});
+
+describe('VoiceInController: a touch device leaves the page', () => {
+  const view = () => useVoiceIn.getState();
+  async function left(o: Parameters<typeof setup>[0], before: (h: ReturnType<typeof setup>) => void | Promise<void>) {
+    const h = setup(o);
+    h.c.connect();
+    await h.flush();
+    await before(h);
+    await h.flush();
+    h.c.leave();
+    // At once: the page may be frozen before anything answers.
+    expect(h.open.size).toBe(0);
+    await h.flush();
+    return h;
+  }
+
+  it('closes the microphone, drops what was said and says so', async () => {
+    const h = await left({}, (x) => x.c.tap());
+    expect(h.sent('voice.close')).toEqual([{ command: 'voice.close', input: { sessionId: 'v1', cancel: true } }]);
+    await h.c.comeBack();
+    expect(view()).toMatchObject({ state: 'idle', error: LEFT_THE_PAGE });
+    expect(h.open.size).toBe(0);
+  });
+
+  it('while the microphone still opens: it is closed when it comes', async () => {
+    const h = await left({}, (x) => {
+      x.hang();
+      x.c.tap();
+    });
+    await h.answer();
+    expect(h.open.size).toBe(0);
+    expect(h.sent('voice.open')).toHaveLength(0);
+    expect(view().error).toBe(LEFT_THE_PAGE);
+    expect(h.sent('voice.pressed').map((x) => x.input)).toEqual([{ source: 'button', outcome: 'cancelled' }]);
+  });
+
+  it('a request that was complete is still sent', async () => {
+    const h = await left({}, async (x) => {
+      x.c.tap();
+      await x.flush();
+      x.emit({ kind: 'state', sessionId: 'v1', state: 'transcribing' });
+    });
+    expect(h.sent('voice.close')).toEqual([{ command: 'voice.close', input: { sessionId: 'v1', cancel: false } }]);
+    expect(view().error).toBeNull();
+  });
+
+  it('the wake word stops quietly, does not start in the background, and is back on return', async () => {
+    const h = await left({ settings: { wakeWord: true } }, () => undefined);
+    expect(h.sent('voice.open')).toHaveLength(1);
+    expect(view().error).toBeNull();
+    await h.c.syncWake();
+    expect(h.sent('voice.open')).toHaveLength(1);
+    await h.c.comeBack();
+    expect(h.sent('voice.open')).toHaveLength(2);
+    expect(h.open.size).toBe(1);
+  });
+
+  it('with the wake word on, the line about the dropped request stays when it listens again', async () => {
+    const h = await left({ settings: { wakeWord: true } }, (x) => x.c.tap());
+    await h.c.comeBack();
+    expect(h.open.size).toBe(1);
+    expect(view()).toMatchObject({ state: 'spotting', pressed: false, error: LEFT_THE_PAGE });
   });
 });

@@ -274,8 +274,8 @@ export const VOICE_PRESS_LINES: Readonly<Record<VoicePressFailure, string>> = {
   'mic-blocked': 'oIDE may not use the microphone. Allow it in your system settings, then try again.',
   'no-mic': 'No microphone was found.',
   'mic-not-opened': 'The microphone did not open. Check that it is connected, or pick another in Settings › Orchestrator.',
-  'mic-needs-https': 'The browser allows the microphone only over HTTPS or on localhost.',
-  'released-early': 'The microphone was still opening. Hold the key until you see Listening.',
+  'mic-needs-https': 'The browser allows the microphone only over HTTPS or on localhost. Open oIDE at an https:// address to talk to it.',
+  'released-early': 'The microphone was still opening. Hold until you see Listening.',
   'no-window': 'No oIDE window is open. Open oIDE, then press again.',
   failed: 'Voice could not start. Try again.',
 };
