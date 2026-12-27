@@ -104,7 +104,7 @@ describe('Settings nav grouped by agent CLI', () => {
 describe('Settings › Antigravity', () => {
   it('shows agy’s path and version, and Sign in opens a terminal running agy', () => {
     open('antigravity');
-    expect(screen.getByText('Antigravity CLI found')).toBeTruthy();
+    expect(screen.getByText('Antigravity CLI found, sign-in not checked')).toBeTruthy();
     expect(screen.getByText('C:\\agy\\agy.exe · 1.5.20')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Sign in' }));
     const s = Object.values(useTerminals.getState().sessions).find((x) => x.kind === 'signin');
@@ -168,7 +168,9 @@ describe('Antigravity helpers', () => {
     expect(agyHealth(null, true)).toBe('missing');
     expect(agyHealth({ ...agyInfo, signedIn: 'no' }, true)).toBe('sign-in');
     expect(agyHealth({ ...agyInfo, inTestedRange: false }, true)).toBe('untested');
-    expect(agyHealth(agyInfo, true)).toBe('connected');
+    expect(agyHealth(agyInfo, true)).toBe('sign-in-unknown');
+    expect(agyHealth(agyInfo, true, true)).toBe('sign-in-checking');
+    expect(agyHealth({ ...agyInfo, signedIn: 'yes' }, true, true)).toBe('connected');
   });
 
   it('groups agy models by family', () => {

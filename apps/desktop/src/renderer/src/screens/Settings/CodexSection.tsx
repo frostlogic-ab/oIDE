@@ -1,4 +1,3 @@
-import { useState } from 'react';
 import { CODEX_DEFAULT_MODEL, TESTED_CODEX_RANGE, type CliInfo, type Settings } from '@oide/protocol';
 import { cn } from '@oide/ui';
 import { useCodex } from '../../stores/codex';
@@ -20,13 +19,14 @@ const CODEX_MODES = MODE_OPTIONS.map((m) =>
       : m,
 );
 
-export type CodexHealth = 'checking' | 'missing' | 'sign-in' | 'untested' | 'connected';
+export type CodexHealth = 'checking' | 'missing' | 'sign-in' | 'sign-in-checking' | 'sign-in-unknown' | 'untested' | 'connected';
 
-export function codexHealth(info: CliInfo | null, detected: boolean): CodexHealth {
+export function codexHealth(info: CliInfo | null, detected: boolean, checking = false): CodexHealth {
   if (!info) return detected ? 'missing' : 'checking';
   if (!info.found) return 'missing';
   if (info.signedIn === 'no') return 'sign-in';
   if (!info.inTestedRange) return 'untested';
+  if (info.signedIn !== 'yes') return checking ? 'sign-in-checking' : 'sign-in-unknown';
   return 'connected';
 }
 
@@ -39,33 +39,28 @@ export { codexWindowLabel };
 export function CodexSection({ settings }: { settings: Settings }) {
   const info = useCodex((s) => s.info);
   const detected = useCodex((s) => s.detected);
-  const health = codexHealth(info, detected);
-  const [checking, setChecking] = useState(false);
+  const checking = useCodex((s) => s.checking);
+  const health = codexHealth(info, detected, checking);
   const cx = settings.codex;
 
-  const check = async () => {
-    setChecking(true);
-    try {
-      await useCodex.getState().detect(true);
-    } finally {
-      setChecking(false);
-    }
-  };
+  const check = () => useCodex.getState().detect(true);
   const signIn = () => useTerminals.getState().openSignIn(undefined, 'Codex', 'codex');
 
-  const tone = health === 'connected' || health === 'untested' ? 'ok' : health === 'missing' ? 'bad' : 'warn';
+  const tone = health === 'connected' || health === 'untested' ? 'ok' : health === 'missing' ? 'bad' : health === 'sign-in-checking' || health === 'sign-in-unknown' ? 'idle' : 'warn';
   const title =
     health === 'connected'
-      ? info?.signedIn === 'yes'
-        ? 'Codex CLI found and signed in'
-        : 'Codex CLI found'
+      ? 'Codex CLI found and signed in'
       : health === 'untested'
         ? 'Codex CLI found, version not tested with oIDE'
         : health === 'sign-in'
           ? 'Codex CLI found, not signed in'
           : health === 'missing'
             ? 'Codex CLI not found'
-            : 'Looking for the Codex CLI…';
+            : health === 'sign-in-checking'
+              ? 'Codex CLI found, checking sign-in…'
+              : health === 'sign-in-unknown'
+                ? 'Codex CLI found, sign-in not checked'
+                : 'Looking for the Codex CLI…';
   const models = info?.models ?? [];
   const quotaUntil = info?.rateLimitedUntil !== undefined && info.rateLimitedUntil > Date.now() ? info.rateLimitedUntil : undefined;
   const modes = CODEX_MODES.filter((m) => m.value !== 'bypassPermissions' || cx.allowBypass || cx.defaultMode === 'bypassPermissions');
@@ -86,11 +81,12 @@ export function CodexSection({ settings }: { settings: Settings }) {
           tone === 'ok' && 'border-ok-line bg-ok-bg-2',
           tone === 'warn' && 'border-warn-line bg-warn-bg',
           tone === 'bad' && 'border-bad-line bg-bad-bg',
+          tone === 'idle' && 'border-line-2 bg-card',
         )}
       >
-        <span aria-hidden="true" className={cn('w-[9px] h-[9px] rounded-full', tone === 'ok' ? 'bg-ok' : tone === 'warn' ? 'bg-warn' : 'bg-bad')} />
+        <span aria-hidden="true" className={cn('w-[9px] h-[9px] rounded-full', tone === 'ok' ? 'bg-ok' : tone === 'warn' ? 'bg-warn' : tone === 'idle' ? 'bg-ink-4' : 'bg-bad')} />
         <div className="flex-1 min-w-[240px] flex flex-col gap-0.5">
-          <span className={cn('font-semibold', tone === 'ok' ? 'text-[#C9E9DA]' : tone === 'warn' ? 'text-warn' : 'text-bad-bright')}>{title}</span>
+          <span className={cn('font-semibold', tone === 'ok' ? 'text-[#C9E9DA]' : tone === 'warn' ? 'text-warn' : tone === 'idle' ? 'text-ink' : 'text-bad-bright')}>{title}</span>
           <span className={cn('font-mono text-[12px]', tone === 'ok' ? 'text-[#A8C9BA]' : 'text-ink-3')}>
             {info?.found ? `${info.path ?? 'codex'} · ${info.version ?? 'unknown version'}` : 'Install the Codex CLI with OpenAI’s installer or npm, or set its path below.'}
           </span>
@@ -114,7 +110,7 @@ export function CodexSection({ settings }: { settings: Settings }) {
           <button
             type="button"
             onClick={signIn}
-            className={cn('h-[30px] px-3 rounded-[7px] font-semibold text-[12.5px]', health === 'sign-in' ? 'border-0 bg-accent text-on-accent' : 'border border-ok-line bg-transparent text-[#C9E9DA]')}
+            className={cn('h-[30px] px-3 rounded-[7px] font-semibold text-[12.5px]', health === 'sign-in' ? 'border-0 bg-accent text-on-accent' : tone === 'idle' ? 'border border-line-3 bg-transparent text-ink-2' : 'border border-ok-line bg-transparent text-[#C9E9DA]')}
           >
             Sign in
           </button>
@@ -125,7 +121,7 @@ export function CodexSection({ settings }: { settings: Settings }) {
           disabled={checking}
           className={cn(
             'h-[30px] px-3 rounded-[7px] border bg-transparent text-[12.5px] disabled:opacity-50',
-            tone === 'ok' ? 'border-ok-line text-[#C9E9DA]' : tone === 'warn' ? 'border-warn-line text-warn' : 'border-bad-line text-bad-bright',
+            tone === 'ok' ? 'border-ok-line text-[#C9E9DA]' : tone === 'warn' ? 'border-warn-line text-warn' : tone === 'idle' ? 'border-line-3 text-ink-2' : 'border-bad-line text-bad-bright',
           )}
         >
           {checking ? 'Checking…' : 'Check again'}

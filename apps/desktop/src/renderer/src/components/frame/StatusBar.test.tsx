@@ -712,6 +712,74 @@ describe('StatusBar: one Agent CLIs chip, and what gives way on a narrow bar', (
     expect(screen.getByTestId('cli-status').textContent).toBe('Claude Code');
   });
 
+  /** The popover's rows, each with its text and the colour of its dot. */
+  const cliRows = () => within(screen.getByRole('dialog', { name: 'Agent CLIs' })).getAllByTestId('cli-row');
+  const green = (el: HTMLElement) => el.innerHTML.includes('var(--color-ok)');
+
+  it('found with the sign-in unknown: a neutral dot and "Sign-in not checked" for all three, never Connected, and no warn chip', () => {
+    useCli.setState({ info: claude({ signedIn: 'unknown' }), detected: true });
+    useAgy.setState({ info: agy({ signedIn: 'unknown' }), detected: true });
+    useCodex.setState({ info: codex({ signedIn: 'unknown' }), detected: true });
+    render(<StatusBar />);
+    const chip = screen.getByTestId('cli-status');
+    expect(green(chip)).toBe(false);
+    expect(warnChips()).toEqual([]);
+    expect(document.getElementById(chip.getAttribute('aria-describedby')!)!.textContent).toBe(
+      'Claude Code: sign-in not checkedAntigravity: sign-in not checkedCodex: sign-in not checkedClick for versions and settings.',
+    );
+    fireEvent.click(chip);
+    expect(cliRows().map((r) => r.textContent)).toEqual([
+      'Claude Code2.1.325Sign-in not checkedSettings',
+      'Antigravity1.5.20Sign-in not checkedSettings',
+      'Codex0.172.0Sign-in not checked · Plan: plusSettings',
+    ]);
+    expect(cliRows().some(green)).toBe(false);
+  });
+
+  it('turns to Connected, or to Signed out with Sign in, when main pushes the sign-in (no reload)', () => {
+    useCli.setState({ info: claude({ signedIn: 'unknown' }), detected: true });
+    render(<StatusBar />);
+    const chip = screen.getByTestId('cli-status');
+    fireEvent.click(chip);
+    expect(cliRows()[0]!.textContent).toContain('Sign-in not checked');
+    act(() => useCli.getState().apply(claude({ signedIn: 'yes' })));
+    expect(cliRows()[0]!.textContent).toContain('Connected');
+    expect(green(chip)).toBe(true);
+    act(() => useCli.getState().apply(claude({ signedIn: 'no' })));
+    expect(cliRows()[0]!.textContent).toContain('Signed out');
+    expect(green(chip)).toBe(false);
+    expect(warnChips().map((b) => b.textContent)).toEqual(['Sign in to Claude Code CLI']);
+  });
+
+  it('says "Checking sign-in…" while a check runs, and goes back when no answer comes; a confirmed sign-in stays Connected', async () => {
+    const unknown = { claude: claude({ signedIn: 'unknown' }), antigravity: agy({ signedIn: 'unknown' }), codex: codex() };
+    useCli.setState({ info: unknown.claude, detected: true });
+    useAgy.setState({ info: unknown.antigravity, detected: true });
+    useCodex.setState({ info: unknown.codex, detected: true });
+    render(<StatusBar />);
+    fireEvent.click(screen.getByTestId('cli-status'));
+    const answers: Array<() => void> = [];
+    for (const info of [unknown.claude, unknown.antigravity, unknown.codex]) invoke.mockImplementationOnce(() => new Promise((r) => answers.push(() => r(info))));
+    let checks: Promise<unknown> = Promise.resolve();
+    act(() => {
+      checks = Promise.all([useCli.getState().detect(), useAgy.getState().detect(true), useCodex.getState().detect(true)]);
+    });
+    const states = () => cliRows().map((r) => /Checking sign-in…|Sign-in not checked|Connected/.exec(r.textContent!)?.[0]);
+    expect(states()).toEqual(['Checking sign-in…', 'Checking sign-in…', 'Connected']);
+    expect(cliRows().map(green)).toEqual([false, false, true]);
+    await act(async () => {
+      answers.forEach((a) => a());
+      await checks;
+    });
+    expect(states()).toEqual(['Sign-in not checked', 'Sign-in not checked', 'Connected']);
+    // A check that fails ends too.
+    invoke.mockImplementationOnce(async () => {
+      throw new Error('[internal] no answer');
+    });
+    await act(async () => void (await useCli.getState().detect().catch(() => undefined)));
+    expect(states()[0]).toBe('Sign-in not checked');
+  });
+
   it('Claude Code signed out, not found or untested: its own chip beside the summary, with the action it had', () => {
     useCli.setState({ info: claude({ signedIn: 'no' }), detected: true });
     const first = render(<StatusBar />);
