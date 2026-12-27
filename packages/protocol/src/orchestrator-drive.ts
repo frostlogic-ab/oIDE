@@ -1,5 +1,5 @@
-import { lineStageOfPatch } from './autopilot-line.js';
-import type { DriveHighlight, UiOpenRequest, UiSettingsAnchor, UiSettingsSection } from './ui-open.js';
+import { lineStageOfPatch, settingsPatchLeaves } from './autopilot-line.js';
+import { UI_SETTINGS_ANCHOR_SECTION, type DriveHighlight, type UiOpenRequest, type UiSettingsAnchor, type UiSettingsSection } from './ui-open.js';
 import { UsageRange } from './usage.js';
 
 /**
@@ -94,6 +94,62 @@ export function lineSettingsPlan(patch: unknown): DrivePlan | undefined {
     route: { to: 'autopilot', ...(first.node ? { node: first.node } : { edge: first.edge! }), ...(first.projectId ? { projectId: first.projectId } : {}) },
     highlight: { kind: 'setting', setting: first.setting },
   };
+}
+
+/** Settings kept per project (`<path>.<projectId>`) → their block in Settings › Projects. */
+const PROJECT_SETTING_ANCHORS: Readonly<Record<string, UiSettingsAnchor>> = {
+  'agents.landing.mode': 'landing',
+  'agents.landing.localMerge': 'landing',
+  'agents.landing.batch': 'landing',
+  'agents.landing.autoMerge': 'landing',
+  'agents.landing.keepBoth': 'keep-both',
+  'agents.verification.gateBatch': 'checks',
+  'agents.autopilot.models': 'project',
+  'agents.autopilot.extensions': 'project',
+  'agents.worktrees.pool': 'project',
+};
+
+/** The other settings that have a block of their own to scroll to; the first path a setting is, or is inside of. */
+const SETTING_ANCHORS: ReadonlyArray<readonly [path: string, anchor: UiSettingsAnchor]> = [
+  ['agents.landing', 'agent-landing'],
+  ['agents.autoFixPrs', 'agent-landing'],
+  ['agents.verification', 'verify'],
+  ['agents.autopilot', 'autopilot'],
+  ['permissions.humanPaths', 'human-paths'],
+  ['orchestrator.bypassApprovals', 'orchestrator-approvals'],
+];
+
+type SettingsPlace = Extract<UiOpenRequest, { to: 'settings' }>;
+
+/** The block of Settings that holds the setting at `path`, or its section when it has no block. */
+function settingPlace(path: string): SettingsPlace | undefined {
+  for (const [own, anchor] of Object.entries(PROJECT_SETTING_ANCHORS)) {
+    if (path !== own && !path.startsWith(`${own}.`)) continue;
+    const projectId = str(path.slice(own.length + 1).split('.')[0]);
+    return projectId ? { to: 'settings', section: 'projects', anchor, projectId } : { to: 'settings', section: 'projects' };
+  }
+  const anchor = SETTING_ANCHORS.find(([own]) => path === own || path.startsWith(`${own}.`))?.[1];
+  if (anchor) return { to: 'settings', section: UI_SETTINGS_ANCHOR_SECTION[anchor], anchor };
+  const key = path.split('.')[0]!;
+  return Object.hasOwn(SETTINGS_KEY_SECTION, key) ? { to: 'settings', section: SETTINGS_KEY_SECTION[key]! } : undefined;
+}
+
+/**
+ * Where in Settings the person makes the change `command` asked for: what the panel links to when it was refused. Always
+ * Settings, also for a setting the Autopilot line shows. A patch of several settings opens the first one with a block of
+ * its own. Undefined for a command that is not about a setting or a project.
+ */
+export function settingsPlaceOf(command: string, input: unknown): SettingsPlace | undefined {
+  const i = obj(input);
+  if (command === 'settings.update') {
+    const places = settingsPatchLeaves(i.patch).flatMap((l) => settingPlace(l.path) ?? []);
+    return places.find((p) => p.anchor) ?? places[0] ?? { to: 'settings' };
+  }
+  const projectId = str(i.projectId);
+  if (projectId && command.startsWith('checks.')) return { to: 'settings', section: 'projects', anchor: 'checks', projectId };
+  if (projectId && command.startsWith('projects.')) return { to: 'settings', section: 'projects', anchor: 'project', projectId };
+  const route = drivePlanFor(command, input)?.route;
+  return route?.to === 'settings' ? route : undefined;
 }
 
 /** Where drive mode takes the window before `command` runs with `input` (already parsed), or undefined: stay. */
