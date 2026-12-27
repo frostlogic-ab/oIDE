@@ -107,9 +107,16 @@ board is a file an agent can edit in its branch and a teammate's copy arrives by
 nothing in the file counts (SEC-26).
 
 - **Record** (`BoardApprovals` in `packages/store/src/board-approvals.ts`, `ui_state` key
-  `boardapproval:<boardId>`): per card `{ columnId, contentHash, approvedAt }`. `contentHash` is the
+  `boardapproval:<boardId>`): per card `{ columnId, contentHash, approvedAt, approvedVersion?, approvedHash? }`. `contentHash` is the
   sha256 of `cardApprovalContent(card)` (title, body, blockers and, when it has any, the linked designs
   ([Designs](#designs)); not properties or comments). A card without designs hashes as it did before designs.
+- **Where the approved text is**: `approvedVersion` is a board version that shows the card as the person approved
+  it, `approvedHash` the `cardContentHash` of the card in it. Set by an approval (a move into the queue, Approve),
+  moved on by the person's own edit that keeps the approval, and by any new board version while the card still
+  hashes to `approvedHash` (boards save a version for every change and old ones are removed, ADR 0051). Triage's
+  edits leave it, so it always shows what the person approved. Main sets both, never `board.json`. The window shows
+  that version only when the card in it hashes to `approvedHash`: a repo board's `.versions/` arrive by `git pull`
+  too. Records from older builds have neither (they get them at the next board version if the card is unchanged).
 - **Written** by main only, in the user's path, for what the user saw: `artifacts.boardApply { id,
   ops, seen? }` (author `user`) approves a card the batch added into the queue column, or an existing
   card it moved there whose `cardContentHash` before the batch equals `seen[cardId]` (the screen sends
@@ -134,11 +141,15 @@ nothing in the file counts (SEC-26).
   (the title, body or blockers changed since: "Changed since you approved it"), `none`.
   `ArtifactStore.boardApprovalOf(id, cardId)` and `consumeBoardApproval(id, cardId)` (under the
   board's lock, only an `approved` one, never a `changed` one, and with `seen` only while the card
-  still hashes to it) are what [Autopilot dispatch](autopilot.md) uses. `artifacts.boardApprovals { id } → { cards: { [cardId]: { at, state } } }`
+  still hashes to it) are what [Autopilot dispatch](autopilot.md) uses. `artifacts.boardApprovals { id } → { cards: { [cardId]: { at, state, approvedVersion?, approvedHash? } } }`
   lists the queue's cards that have one (with `triage` when Autopilot triage touched it). Approvals are never shown to agents.
 - **UI**: in the queue column, a **Not approved** (or **Changed since approved**) chip on cards
   without a valid approval; the card panel says "Approved by you · <date>", "Not approved by a
-  person" or "Changed since you approved it" with **Approve**. A card in a column without a role (a
+  person" or "Changed since you approved it" with **Approve**. Right above a changed card's Approve, **What
+  changed since you approved it** (`ChangesSection` in `CardPanel.tsx`, the same view as What triage changed)
+  lists the title, the description as a line diff, the blockers added and removed, and how many linked designs
+  came or went, from `approvedVersion` against now. When there is no version, it is no longer kept or its card does
+  not match, it says that the earlier text is not available. Approving again clears it. A card in a column without a role (a
   backlog) shows "Not in <Queue>, so no agent picks it up." with **Move to <Queue>** (tooltip: "Moves this
   card to <Queue>, which approves it for an agent."), the same user move as the Column select, so it
   approves the card as it was on screen (an Approve that could not be pressed read as broken); cards
