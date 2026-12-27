@@ -8,7 +8,7 @@
  * search box · Artifacts / Marketplace teasers. Archived shows finished, merged and discarded agents as a list.
  * Line (./line/LineView.tsx, ADR 0067): one row per agent in five columns, with a project picker in the bar as well.
  * Keys, on tiles and rows alike: J / K move between agents, N jumps to the next one that needs you, / searches, Enter
- * opens Focus, Y / D answer the focused agent's permission prompt, Esc unpins a status chip of the line, then clears the selection.
+ * opens Focus, Y / D answer the focused agent's permission prompt (Y first shows all of one that is cut off), Esc unpins a status chip of the line, then clears the selection.
  *
  * Re-render budget: this component subscribes to the visible id list and the counts (both
  * shallow-compared), so an activity line on one agent re-renders only that agent's tile.
@@ -31,10 +31,12 @@ import { AgentTile, tileDomId } from './components/AgentTile';
 import { ArchivedList } from './components/ArchivedList';
 import { ArtifactsAside } from './components/ArtifactsAside';
 import { CompactDialog } from './components/CompactDialog';
+import { openOnTile, WholeRequestDialog } from './components/WholeRequest';
 import { ChecksListHeldBanners } from './components/ChecksListHeld';
 import { LineAlarmBanners } from './components/LineAlarms';
 import { ProjectSidebar, openProject } from './components/ProjectSidebar';
 import { openNewProject } from '../../stores/newProject';
+import { tipShowsAll } from '../../components/LineRow';
 import { OnceTip } from '../../components/OnceTip';
 import { useShortcutLabel } from '../../lib/useKeymap';
 import { LineSentence } from './line/LineSentence';
@@ -42,7 +44,7 @@ import { LineView } from './line/LineView';
 import { useLineHistory } from './line/useLineHistory';
 import { allowedFromTile, filterCounts, inWallView, matchesFilter, queryWords } from './logic';
 import { pickView } from './startView';
-import { useWall, type WallFilter, type WallView } from './wallState';
+import { seenOf, useWall, type WallFilter, type WallView } from './wallState';
 
 /** Wait this long after the last keystroke before counting a search as used. */
 const SEARCH_TRACK_MS = 1500;
@@ -162,7 +164,7 @@ export default function WallScreen() {
     'agent.nextNeedsYou': () => {
       jumpToNextNeedsYou();
     },
-    'permission.allow': () => answerFocused('allow'),
+    'permission.allow': (e) => answerFocused('allow', e.repeat),
     'permission.deny': () => answerFocused('deny'),
     'view.back': () => {
       if (line && useWall.getState().pinned) return useWall.setState({ pinned: null, pointed: null });
@@ -403,6 +405,7 @@ export default function WallScreen() {
       </AgentsMain>
       {!line && <ArtifactsAside />}
       <CompactDialog />
+      <WholeRequestDialog />
       <OnceTip id="wall.keyboard" anchorRef={viewRef} when={!archived && counts.all >= 2} placement="bottom" width={300} title="Triage from the keyboard">
         {keys.next} / {keys.prev} move between agents, {keys.needs} jumps to the next one that needs you, {keys.allow} / {keys.deny}{' '}
         allow or deny its request, Enter opens it. Press {keys.help} for every shortcut.
@@ -468,14 +471,21 @@ function ProjectPicker() {
   );
 }
 
-function answerFocused(choice: 'allow' | 'deny'): boolean | void {
-  const { focusedId: id, view } = useWall.getState();
+/**
+ * Y and D. Y allows only a request whose whole text is, or was, on screen; otherwise it shows all of it, and the next Y
+ * allows. `held`: the key repeats, which must not turn the first press into the second.
+ */
+function answerFocused(choice: 'allow' | 'deny', held = false): boolean | void {
+  const { focusedId: id, view, read } = useWall.getState();
   // On the line, only for a row that is there to see: a search or another project can hide the focused one.
-  if (view === 'line' && !visibleAgents().some((a) => a.id === id)) return false;
+  if ((view === 'line' || choice === 'allow') && !visibleAgents().some((a) => a.id === id)) return false;
   const agent = id ? useAgents.getState().byId[id] : undefined;
   const req = agent?.status === 'needs-permission' ? agent.pendingPermission : undefined;
   if (!agent || !req) return false;
   // An agent start is allowed only where its whole goal is shown (ADR 0027).
   if (choice === 'allow' && !allowedFromTile(req)) return false;
+  if (held) return;
+  if (choice === 'allow' && view === 'line' && !tipShowsAll(document.getElementById(tileDomId(agent.id)), req.requestId)) return read({ agentId: agent.id, requestId: req.requestId });
+  if (choice === 'allow' && view !== 'line' && !seenOf(useWall.getState(), agent.id, req.requestId)) return openOnTile(agent.id, req.requestId);
   void answerPermission(agent.id, req, choice);
 }

@@ -5,6 +5,7 @@ import { Button, cn, type ButtonVariant } from '@oide/ui';
 import { lineMarkOf, sortStep } from '../../../lib/line';
 import { mergeFromLine, useLineMerges } from '../../../lib/mergeAgent';
 import { trackLineAnswered } from '../../../lib/telemetry';
+import { useLandsItself, useOwnLandingLoader } from '../../../lib/useLandsItself';
 import { useAgents } from '../../../stores/agents';
 import { projectName, useProjects } from '../../../stores/projects';
 import { navigate } from '../../../stores/router';
@@ -17,7 +18,7 @@ import { MergeReadyDialog } from './MergeReadyDialog';
 import { useReadyWork } from './useReadyWork';
 
 /** A pointer click this soon (ms) after the cards moved was meant for the card that was there before: a double click, for one. */
-const SETTLE_MS = 500;
+export const SETTLE_MS = 500;
 
 /**
  * "What clears the most": what waits for an answer, one card per answer. It follows the scope and the search, as the
@@ -29,7 +30,9 @@ export function AnswerStrip({ scope, query }: { scope: Scope; query: string }) {
   const inView = (s: Pick<ReturnType<typeof useAgents.getState>, 'byId' | 'order'>) => s.order.map((id) => s.byId[id]).filter((a) => inWallView(a, { scope, words, projects }));
   // Agents at work change all the time; the cards need only the ones that wait.
   const waiting = useAgents(useShallow((s) => sortStep('working', inView(s)).filter((a) => WAITS.has(lineMarkOf(a)!.mark))));
-  const others = useAgents((s) => (s.loaded ? countWaiting(inView(s)) : undefined));
+  useOwnLandingLoader();
+  const landsItself = useLandsItself();
+  const others = useAgents((s) => (s.loaded ? countWaiting(inView(s), landsItself) : undefined));
   const ready = useReadyWork(useAgents(useShallow((s) => sortStep('ready', inView(s)))));
   // A plan limit resets without an event: the clock turns its card into one with Resume. It never resumes by itself.
   const now = useNow();
@@ -254,12 +257,15 @@ function onSize(el: HTMLElement, measure: () => void): () => void {
   return () => ro?.disconnect();
 }
 
+/** Whether part of the element's text is out of view, right now. */
+export const isCutOff = (el: HTMLElement): boolean => el.scrollHeight > el.clientHeight + 1;
+
 /** Whether part of the element's text is out of view. */
-function useCutOff(ref: RefObject<HTMLElement | null>, text: string | undefined): boolean {
+export function useCutOff(ref: RefObject<HTMLElement | null>, text: string | undefined): boolean {
   const [cutOff, setCutOff] = useState(false);
   useLayoutEffect(() => {
     const el = ref.current;
-    return el ? onSize(el, () => setCutOff(el.scrollHeight > el.clientHeight + 1)) : undefined;
+    return el ? onSize(el, () => setCutOff(isCutOff(el))) : undefined;
   }, [ref, text]);
   return cutOff;
 }

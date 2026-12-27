@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { AgentSummary, LineRun, OideBridge, PermissionRequest } from '@oide/protocol';
+import type { AgentSummary, LandingMode, LineRun, LocalLandingStatus, OideBridge, PermissionRequest } from '@oide/protocol';
 import { installFallbackBridge } from '../../../lib/bridge';
 import { keymap } from '../../../lib/keymap';
 import { LINE_MARKS, lineMarkOf, lineOrder, placeOf, type LineStep } from '../../../lib/line';
@@ -9,6 +9,7 @@ import { projects, settings } from '../../../lib/mock/fixtures';
 import { lineAgents, lineLanded, lineRuns } from '../../../lib/mock/wall';
 import { trackContextMenuOpened, trackWallView } from '../../../lib/telemetry';
 import { isNeedsYou, useAgents } from '../../../stores/agents';
+import { useLanding } from '../../../stores/landing';
 import { useNewProject } from '../../../stores/newProject';
 import { useProjects } from '../../../stores/projects';
 import { useRouter } from '../../../stores/router';
@@ -63,8 +64,9 @@ beforeEach(() => {
   seed();
   useProjects.setState({ list: projects, loaded: true });
   useSettings.setState({ settings });
+  useLanding.setState({ status: { paused: false, projects: [] } });
   useScope.setState({ scope: 'all' });
-  useWall.setState({ view: 'line', lastLive: 'line', filter: 'all', query: '', searchFocusPending: false, focusedId: null, highlighted: {}, pointed: null, pinned: null, compactFor: null });
+  useWall.setState({ view: 'line', lastLive: 'line', filter: 'all', query: '', searchFocusPending: false, focusedId: null, highlighted: {}, pointed: null, pinned: null, compactFor: null, seen: {}, reading: null });
   useRouter.setState({ route: { screen: 'wall', params: {} }, back: [], forward: [] });
   detach = keymap.attach(window);
 });
@@ -341,6 +343,104 @@ describe('The line: what landed and how long steps take', () => {
   });
 });
 
+describe('The line: work oIDE lands on its own', () => {
+  const MIN = 60_000;
+  const VERIFIED = 'Local-only status fix';
+  const PERSON = 'Protect the release folder';
+  const OPEN = { number: 1, url: 'https://example.com/1', state: 'open' as const };
+  const ids = (...names: string[]) => names.map((t) => sample.find((a) => a.title === t)!.id);
+  const landing = (mode: LandingMode) => useSettings.setState({ settings: { ...settings, agents: { ...settings.agents, landing: { ...settings.agents.landing, mode: { oide: mode } } } } });
+  const queue = (project: Partial<LocalLandingStatus['projects'][number]>) =>
+    act(() => useLanding.setState({ status: { paused: false, projects: [{ projectId: 'oide', push: true, queued: ids(VERIFIED), ...project }] } }));
+  const cards = () => within(screen.getByTestId('answer-strip')).getAllByRole('listitem').map((c) => c.textContent);
+  const sentence = () => screen.queryByTestId('line-sentence')?.textContent;
+  /** Only finished work, all of one project: Verified waits for 19 minutes, what needs a person for 5. */
+  const show = async (mode: LandingMode, ...names: string[]) => {
+    landing(mode);
+    // As pull requests: open, with nothing in its way.
+    const pr = mode === 'pull_request' ? { pr: OPEN } : {};
+    seed(sample.filter((a) => names.includes(a.title)).map((a) => ({ ...a, projectId: 'oide', ...pr })));
+    past.runs = names.map((t) => ({ ...lineRuns()[0]!, agentId: ids(t)[0]!, outcome: 'open', steps: [{ node: 'landing', kind: 'flow', at: Date.now() - (t === VERIFIED ? 19 : 5) * MIN }] }));
+    render(<WallScreen />);
+    await act(async () => {});
+  };
+
+  it.each(['merge_main', 'pull_request'] as const)('%s: Verified work waits for nobody, and its row says so', async (mode) => {
+    await show(mode, VERIFIED);
+    expect(cards()).toEqual(['Nothing waits for you. The line runs on its own.']);
+    expect(sentence()).toBe('Nothing finished is waiting for you.');
+    expect(titles('Ready to merge')).toEqual([VERIFIED]);
+    expect(row(VERIFIED).getAttribute('aria-label')).toBe(`${VERIFIED}: Verified, lands on its own`);
+    act(() => row(VERIFIED).focus());
+    expect(tip(row(VERIFIED)).textContent).toContain('Verified, lands on its own');
+  });
+
+  it.each(['merge_main', 'pull_request'] as const)('%s: work that needs a person still waits for you', async (mode) => {
+    await show(mode, VERIFIED, PERSON);
+    expect(cards()).toEqual([`1 is ready for review${PERSON}.Review`]);
+    expect(sentence()).toContain('up to 5m for you.');
+    expect(row(PERSON).getAttribute('aria-label')).toBe(`${PERSON}: Needs a person`);
+  });
+
+  it('pull_request: a pull request that is stuck, or was never opened, waits for you', async () => {
+    await show('pull_request', VERIFIED);
+    const waits = () => {
+      expect(cards()).toEqual([`1 is ready for review${VERIFIED}.Review`]);
+      expect(sentence()).toContain('up to 19m for you.');
+      expect(row(VERIFIED).getAttribute('aria-label')).toBe(`${VERIFIED}: Verified`);
+    };
+    const lands = () => {
+      expect(cards()).toEqual(['Nothing waits for you. The line runs on its own.']);
+      expect(row(VERIFIED).getAttribute('aria-label')).toBe(`${VERIFIED}: Verified, lands on its own`);
+    };
+    lands();
+    update(VERIFIED, { pr: { ...OPEN, checks: { state: 'failure', total: 1, completed: 1, failed: 1 } } });
+    waits();
+    update(VERIFIED, { pr: { ...OPEN, mergeable: 'conflicting' } });
+    waits();
+    // Verified long ago, as after a switch from Manual or when opening it failed.
+    update(VERIFIED, { pr: undefined });
+    waits();
+    update(VERIFIED, { verification: { ...byTitle(VERIFIED).verification!, finishedAt: Date.now() } });
+    lands();
+  });
+
+  it('pull_request: stops saying so by itself when no pull request was opened', async () => {
+    vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
+    try {
+      await show('pull_request', VERIFIED);
+      update(VERIFIED, { pr: undefined, verification: { ...byTitle(VERIFIED).verification!, finishedAt: Date.now() } });
+      expect(row(VERIFIED).getAttribute('aria-label')).toContain('lands on its own');
+      act(() => void vi.advanceTimersByTime(3 * MIN));
+      expect(row(VERIFIED).getAttribute('aria-label')).toBe(`${VERIFIED}: Verified`);
+      expect(cards()).toEqual([`1 is ready for review${VERIFIED}.Review`]);
+    } finally {
+      cleanup();
+      vi.useRealTimers();
+    }
+  });
+
+  it('manual: all of it waits for you', async () => {
+    await show('manual', VERIFIED, PERSON);
+    expect(cards()).toEqual([`2 are ready for review${VERIFIED} and ${PERSON}.Review`]);
+    expect(sentence()).toContain('up to 19m for you.');
+    expect(row(VERIFIED).getAttribute('aria-label')).toBe(`${VERIFIED}: Verified`);
+  });
+
+  it('merge_main: what the queue holds, or passed over, waits for you until it goes on', async () => {
+    await show('merge_main', VERIFIED);
+    for (const stuck of [{ holding: 'push_refused' as const }, { queued: [] }]) {
+      queue(stuck);
+      expect(cards()).toEqual([`1 is ready for review${VERIFIED}.Review`]);
+      expect(sentence()).toContain('up to 19m for you.');
+      expect(row(VERIFIED).getAttribute('aria-label')).toBe(`${VERIFIED}: Verified`);
+      queue({});
+      expect(cards()).toEqual(['Nothing waits for you. The line runs on its own.']);
+      expect(row(VERIFIED).getAttribute('aria-label')).toBe(`${VERIFIED}: Verified, lands on its own`);
+    }
+  });
+});
+
 describe('The line: rows', () => {
   it('a row is a button named by its title and status, and a click opens Focus', () => {
     render(<WallScreen />);
@@ -487,6 +587,73 @@ describe('The line: keys', () => {
     act(() => (document.activeElement as HTMLElement | null)?.blur());
     press('y');
     expect(answers()).toEqual([]);
+  });
+});
+
+describe('The line: Y on a request the tooltip cuts off', () => {
+  const TITLE = 'Order summary panel';
+  const LONG = `${'pnpm test && '.repeat(40)}rm -rf ./tmp`;
+  const ask = (requestId: string, command = LONG) => update(TITLE, { pendingPermission: { ...byTitle(TITLE).pendingPermission!, requestId, input: { command } } });
+  const dialog = () => screen.queryByRole('dialog', { name: TITLE });
+  const whole = () => within(dialog()!).getByRole('region', { name: 'All of what it asks for' });
+  const answered = (requestId: string, behavior: string) => [{ agentId: byTitle(TITLE).id, answer: { requestId, behavior } }];
+
+  beforeEach(() => {
+    // jsdom has no layout: text longer than about four lines of a tooltip overflows.
+    vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockImplementation(function (this: HTMLElement) {
+      return (this.textContent?.length ?? 0) > 160 ? 300 : 0;
+    });
+  });
+  afterEach(() => vi.restoreAllMocks());
+
+  it('the first Y shows all of it in a dialog, a held Y does nothing more, and the next Y allows', async () => {
+    render(<WallScreen />);
+    ask('perm-long');
+    act(() => row(TITLE).focus());
+    press('y');
+    expect(whole().textContent).toBe(LONG);
+    await waitFor(() => expect(document.activeElement).toBe(whole()));
+    act(() => void fireEvent.keyDown(document.activeElement!, { key: 'y', repeat: true }));
+    expect(answers()).toEqual([]);
+    await act(async () => press('y'));
+    expect(answers()).toMatchObject(answered('perm-long', 'allow'));
+    expect(dialog()).toBeNull();
+    expect(focusedTitle()).toBe(TITLE);
+  });
+
+  it('D denies at once, and Deny is in the dialog too', async () => {
+    render(<WallScreen />);
+    ask('perm-long');
+    act(() => row(TITLE).focus());
+    await act(async () => press('d'));
+    expect(answers()).toMatchObject(answered('perm-long', 'deny'));
+    invoke.mockClear();
+    press('y');
+    await act(async () => void fireEvent.click(within(dialog()!).getByRole('button', { name: /^Deny/ })));
+    expect(answers()).toMatchObject(answered('perm-long', 'deny'));
+  });
+
+  it('a new request closes the dialog and starts unseen', () => {
+    render(<WallScreen />);
+    ask('perm-long');
+    act(() => row(TITLE).focus());
+    press('y');
+    ask('perm-next', `${LONG} --force`);
+    expect(dialog()).toBeNull();
+    act(() => row(TITLE).focus());
+    press('y');
+    expect(whole().textContent).toBe(`${LONG} --force`);
+    expect(answers()).toEqual([]);
+  });
+
+  it('a short request whose tooltip is closed is shown first too', () => {
+    render(<WallScreen />);
+    act(() => row(TITLE).focus());
+    // Any scroll closes the tooltip; the row stays selected.
+    act(() => void fireEvent.scroll(window));
+    press('y');
+    expect(answers()).toEqual([]);
+    expect(dialog()).toBeTruthy();
   });
 });
 
