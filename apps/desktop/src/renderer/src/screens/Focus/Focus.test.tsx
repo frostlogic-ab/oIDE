@@ -705,7 +705,7 @@ describe('Focus agent list: the line by group', () => {
     render(<FocusScreen />);
     expect(read()).toEqual([
       ['Needs you · 2', ['asks', 'gate-failed']],
-      ['Ready to merge · 1', ['verified']],
+      ['Finished · 1', ['verified']],
       ['Working · 2', ['run-old', 'run-new']],
       ['Checking · 1', ['checking']],
       ['Queued · 1', ['queued']],
@@ -714,7 +714,7 @@ describe('Focus agent list: the line by group', () => {
     expect(row('gate-failed').getAttribute('aria-label')).toBe('gate-failed: Gate failed');
     update('queued', { status: 'running' });
     update('checking', { verification: gate('verified') });
-    expect(read().map(([heading]) => heading)).toEqual(['Needs you · 2', 'Ready to merge · 2', 'Working · 3']);
+    expect(read().map(([heading]) => heading)).toEqual(['Needs you · 2', 'Finished · 2', 'Working · 3']);
   });
 
   it('keeps to the project scope, but lists the open agent when it is outside it or not on the line', () => {

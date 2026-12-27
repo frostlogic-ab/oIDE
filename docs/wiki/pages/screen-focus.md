@@ -113,7 +113,7 @@ prefixed `About the subagent "<name>":`.
 The line at hand (design: the Focus list of the oIDE Design), 216px wide and resizable. About thirty agents fit where six
 cards did.
 
-- **Groups**, top to bottom: Needs you, Ready to merge, Working, Checking, Queued, each with its count ("Needs you · 3").
+- **Groups**, top to bottom: Needs you, Finished, Working, Checking, Queued, each with its count ("Needs you · 3").
   Empty groups are not shown; landed work and reviewers are not listed. `lineGroups` in `lib/line.ts` decides both
   ([screen-wall › The line](screen-wall.md#the-line)). An agent that needs you (`isNeedsYou`: the same agents N goes to)
   is only under Needs you, whatever its step. A turn that ended, a pause and a stop do not count as needing you anywhere in
@@ -172,7 +172,7 @@ Commands the agent left running (`AgentSummary.backgroundCommands`, ADR 0054: Cl
 Added 2026-12-27 (design: the Focus header of the oIDE Design). The header has three rows: title, status and **Next that
 needs you**; what the agent is and its actions; its step on the line. They wrap only where the session is [the only column](#narrow-and-zoomed-windows).
 
-- **Step** (`StepTracker`): Queued, Working, Checking, Ready to merge, Landed, an ordered list from `lineMarkOf`
+- **Step** (`StepTracker`): Queued, Working, Checking, Finished, Landed, an ordered list from `lineMarkOf`
   ([screen-wall › The line](screen-wall.md#the-line)). A done step is green with a check and reads "(done)"; the current one
   is bold in its status colour with `aria-current="step"`; a later one is grey and reads "(not reached yet)". Work that was
   sent back is in Working again, so Checking is not done. Not shown for an agent that is not on the line (a reviewer, an
@@ -232,7 +232,7 @@ stopped for its card, worktree recreated, queued goal) stay above it.
    the budget note's Continue is the only way to resume.
 3. **Finished work.** *Ready to merge* with **Merge** when `canMergeFromLine` allows it: the same confirm dialog and
    `mergeFromLine` as [the line](screen-wall.md#what-clears-the-most), which checks everything again. Otherwise Review diff,
-   Open PR and Push as on the Wall tile, under what the work waits for ("Ready for review", "Needs a person", "In review",
+   Open PR and Push as on the Wall tile, under what the work waits for ("Ready for review", "CI fails", "Conflicts with main", "Needs a person", "In review",
    "Gate failed", …), with how the project lands it (Review's `LandingNote`).
    The card says only what is known: "Checks passed", "Review passed" or "Checks and review passed" from the gate's own steps
    once it is done, "No checks ran" when they were skipped, and "No conflicts with main" only from a `git.predictMerge`
