@@ -411,7 +411,9 @@ voice setup work as here, with these differences:
 
 Turning the orchestrator on is the only setup step (`main/voice/voice-setup.ts`, `VoiceSetupService`).
 
-- **One offer.** Once the orchestrator is on (Settings › Orchestrator's switch, or the first message in its panel) with
+- **Only while [its switch](orchestrator.md#the-switch) is on.** Off, push-to-talk does nothing, so there is no offer, no
+  Retry and no "Voice is ready" (also not aloud); only a download under way still shows, with Cancel.
+- **One offer.** Once the orchestrator is on (Settings › Orchestrator's switch, or the first typed message, which turns it on) with
   the local voice mode and either model missing, the panel and the line under the switch in Settings show "Set up
   voice: speech recognition and speech, about 315 MB, downloaded once. Typing works now." with Set up and Not now
   (`VoiceSetupLine`). The size is what is missing, from `STT_MODELS[sttModel]` plus `KOKORO_MODEL`

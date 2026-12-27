@@ -11,8 +11,8 @@
  * - Its own permission prompt or question, while one waits: answered here only (it has no tile), with no Always (it
  *   belongs to no project) and no Allow / Deny keys (beside the Wall they answer the focused tile).
  * - After it stopped: why, and Start again (`OrchestratorStopNotice`), above the text box.
- * - A text box: the first message starts it when it is off (main's `orchestrator.send`). Beside it the microphone
- *   button, where voice is available (`MicButton`).
+ * - A text box: the first message starts it when it is off (main's `orchestrator.send`) and turns its switch in Settings
+ *   on; one line says so once (`TurnedOnLine`). Beside it the microphone button, where voice is available (`MicButton`).
  * - Stop interrupts the running turn, as does Esc twice.
  * - Show me / In the background: drive or background for the next request only.
  * - "Bypass on" in the header while Settings › Orchestrator › Bypass all permissions is on (ADR 0063); it opens that setting.
@@ -36,6 +36,7 @@ import type { TranscriptLine } from './transcript';
 import { MicButton } from './MicButton';
 import { OrchestratorStopNotice } from './OrchestratorStopNotice';
 import { PlanStepper } from './PlanStepper';
+import { TurnedOnLine } from './TurnedOnLine';
 import { VoiceSetupHost } from './VoiceSetupLine';
 import { PermissionPrompt } from '../../screens/Focus/components/PermissionPrompt';
 import { useNow } from '../../screens/Wall/actions';
@@ -265,7 +266,8 @@ export function OrchestratorPanel({ variant }: { variant: 'popover' | 'sidebar' 
       )}
 
       <div className="shrink-0 border-t border-line p-3 flex flex-col gap-2">
-        {/* Turned on (or started by the first message): the one voice setup offer (not while a prompt waits or the message that it stopped shows: they need the room), its progress and "Voice is ready". */}
+        {state !== 'error' && <TurnedOnLine popover={variant === 'popover'} />}
+        {/* Its switch on (by the person or their first message): the one voice setup offer (not while a prompt waits or the message that it stopped shows: they need the room), its progress and "Voice is ready". */}
         <VoiceSetupHost offer={state !== 'off' && state !== 'error' && !pending} />
         {state === 'error' && status && (
           <OrchestratorStopNotice

@@ -11,12 +11,15 @@ import { useSettings } from '../../stores/settings';
  * Voice setup (wiki voice-in.md › Setting up voice): the one line in the orchestrator panel and under the switch in
  * Settings › Orchestrator. The offer (Set up, Not now) with the size of what is missing, from the model tables; then
  * one progress line with combined bytes and Cancel; a failure as one readable line with Retry; and "Voice is ready".
- * Typing to the orchestrator works through all of it.
+ * Typing to the orchestrator works through all of it. While its switch in Settings is off, push-to-talk does nothing: then
+ * only a download under way shows.
  */
 
 export interface VoiceSetupLineProps {
   status: VoiceSetupStatus;
-  /** Show the offer (the orchestrator is on); the progress, error and ready lines show whenever they apply. */
+  /** The orchestrator's switch in Settings is on. Off: no offer, no Retry and no "Voice is ready". */
+  on: boolean;
+  /** There is room for the offer; the progress, error and ready lines do not wait for it. */
   offer: boolean;
   /** The push-to-talk shortcut's label ("Ctrl Space"), for the ready line. */
   shortcut: string;
@@ -38,10 +41,12 @@ const PART_LABEL = { stt: 'speech recognition', tts: 'speech' } as const;
 /** What the line shows (null: nothing), pure for tests. */
 export function voiceSetupLine(
   status: VoiceSetupStatus,
+  on: boolean,
   offer: boolean,
 ): 'download' | 'error' | 'ready' | 'offer' | null {
   if (!status.available) return null;
   if (status.download) return 'download';
+  if (!on) return null;
   if (status.error) return 'error';
   if (status.ready) return 'ready';
   if (offer && status.offer) return 'offer';
@@ -50,6 +55,7 @@ export function voiceSetupLine(
 
 export function VoiceSetupLine({
   status,
+  on,
   offer,
   shortcut,
   web = false,
@@ -61,7 +67,7 @@ export function VoiceSetupLine({
   onDismiss,
   className,
 }: VoiceSetupLineProps) {
-  const what = voiceSetupLine(status, offer);
+  const what = voiceSetupLine(status, on, offer);
   if (!what) return null;
   const box = cn(
     'flex items-center gap-2.5 rounded-lg border px-3 py-2 text-[12.5px] leading-[1.45]',
@@ -143,10 +149,11 @@ export function VoiceSetupLine({
   }
 }
 
-/** The line, connected to main's voice setup (`useVoiceSetup`). */
-export function VoiceSetupHost({ offer, className }: { offer: boolean; className?: string }) {
+/** The line, connected to main's voice setup (`useVoiceSetup`) and the switch in Settings. */
+export function VoiceSetupHost({ offer = true, className }: { offer?: boolean; className?: string }) {
   const status = useVoiceSetup((s) => s.status);
   const pushToTalk = useSettings((s) => s.settings?.orchestrator.pushToTalk ?? 'Ctrl+Space');
+  const on = useSettings((s) => s.settings?.orchestrator.enabled ?? false);
   const touch = useTouch();
   if (!status) return null;
   const v = useVoiceSetup.getState();
@@ -154,6 +161,7 @@ export function VoiceSetupHost({ offer, className }: { offer: boolean; className
   return (
     <VoiceSetupLine
       status={status}
+      on={on}
       offer={offer}
       shortcut={comboLabel(pushToTalk, keymap.mac)}
       web={web}
