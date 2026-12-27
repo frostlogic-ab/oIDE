@@ -134,6 +134,19 @@ describe('Settings › Projects › How work lands', () => {
       await waitFor(() => expect(onSaved).toHaveBeenCalledWith('checks_accept'));
     });
 
+    it('accepted elsewhere (the question after Merge into main, or the orchestrator): the message goes by itself', async () => {
+      const { bridge, invoke, real, p } = await app();
+      let accepted = false;
+      invoke.mockImplementation(async (command, input) =>
+        (command === 'checks.forProject' ? { checks: [{ id: 'test', name: 'Tests', command: 'pnpm test', timeoutSec: 600 }], trusted: true, accepted, hash: 'h1', exists: true, errors: [] } : real(command, input)) as never,
+      );
+      render(<ProjectLanding project={p} settings={withMode(useSettings.getState().settings!, p.id, 'merge_main')} />);
+      expect(await screen.findByText(CHECKS_NOT_ACCEPTED_FOR_MERGE_MAIN)).toBeTruthy();
+      accepted = true;
+      act(() => bridge.emit('checks.listChanged', { projectId: p.id }));
+      await waitFor(() => expect(screen.queryByText(CHECKS_NOT_ACCEPTED_FOR_MERGE_MAIN)).toBeNull());
+    });
+
     it('cancelling the confirmation leaves the message and accepts nothing', async () => {
       const { onSaved, reads } = await notAccepted(() => {
         throw new Error('[forbidden] The checks were not accepted.');

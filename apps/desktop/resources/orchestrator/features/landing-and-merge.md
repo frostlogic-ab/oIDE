@@ -4,7 +4,7 @@ title: Landing and merging work
 summary: How finished or Verified work reaches main: by hand, as a pull request oIDE opens, or merged into main by oIDE's local queue, with GitHub auto-merge and main CI watched.
 areas: [landing, git]
 screens: [review, settings]
-commands: [settings.get, settings.update, git.mergeLocal, git.predictMerge, git.askToResolve, git.openPr, git.pushToPr, git.prAvailable, git.autoMergeGuard, git.autoMergeOff, git.mainCi, landing.status, landing.pause, landing.retry, landing.revert]
+commands: [settings.get, settings.update, checks.accept, git.mergeLocal, git.predictMerge, git.askToResolve, git.openPr, git.pushToPr, git.prAvailable, git.autoMergeGuard, git.autoMergeOff, git.mainCi, landing.status, landing.pause, landing.retry, landing.revert]
 tools: [oide_invoke, agent_read, ui_open]
 stations: [landing, merge, main-ci]
 guide: [worktrees-and-review.md, screens/review.md]
@@ -40,6 +40,7 @@ A PR or a local merge costs no agent; the local queue runs the project's checks 
   - `pull_request`: needs a trusted project.
   - `merge_main`: needs a trusted project with declared checks, or it is refused. Nothing lands until the person has also accepted those checks on this computer.
   The change has the usual countdown. The first time a project gets `merge_main`, oIDE also asks the person in its own dialog, with Bypass all permissions on too: tell them to answer it. If they cancel, nothing changed.
+  When the checks are not accepted yet, a second dialog follows at once: "Run these checks on agents' work?", with every command. Tell the person beforehand that there are two questions. If they decline the second, the mode stays on and the answer has `say`: nothing lands yet. Then say that, never that it is done; `checks.accept` asks again when they want it.
 - To also push after each merge, set `agents.landing.localMerge.<projectId>.push` to true; oIDE's dialog asks for that too. The older switches `agents.landing.openPr` and `agents.landing.localMerge.<projectId>.on` are refused.
 - `settings.get` with the `path` 'agents.landing.mode': the choice per project now; a project not listed is `manual`.
 - `git.predictMerge`: would merging this agent's branch conflict.

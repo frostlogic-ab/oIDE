@@ -32,7 +32,8 @@ export const useSettings = create<SettingsState>()((set) => ({
     }
   },
   update: async (patch) => {
-    const settings = await oide.invoke('settings.update', { patch });
+    // `say` is main's word to the person (the orchestrator speaks it; the screens show the same state), not a setting.
+    const { say: _say, ...settings } = await oide.invoke('settings.update', { patch });
     set({ settings });
     applyAccent(settings);
     return settings;
