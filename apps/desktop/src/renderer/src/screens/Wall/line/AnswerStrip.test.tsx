@@ -7,7 +7,7 @@ import { keymap } from '../../../lib/keymap';
 import { formatResetTime } from '../../../lib/format';
 import { projects, settings } from '../../../lib/mock/fixtures';
 import { lineAgents } from '../../../lib/mock/wall';
-import { trackLineAnswered } from '../../../lib/telemetry';
+import { trackLineAnswered, trackLineRestShown } from '../../../lib/telemetry';
 import { useAgents } from '../../../stores/agents';
 import { useMergePredictions } from '../../../stores/mergePrediction';
 import { useProjects } from '../../../stores/projects';
@@ -21,7 +21,7 @@ import { useWall } from '../wallState';
 import { useGit } from '../../SourceControl/gitStore';
 import { askGroups, type AskedRequest } from './asks';
 
-vi.mock('../../../lib/telemetry', async (orig) => ({ ...(await orig<typeof import('../../../lib/telemetry')>()), trackLineAnswered: vi.fn() }));
+vi.mock('../../../lib/telemetry', async (orig) => ({ ...(await orig<typeof import('../../../lib/telemetry')>()), trackLineAnswered: vi.fn(), trackLineRestShown: vi.fn() }));
 
 /** Agents whose answer or resume main refuses, with what it says. */
 let refuses: Record<string, string> = {};
@@ -82,6 +82,13 @@ const light = (value: 'lit' | 'dimmed') => [...document.querySelectorAll(`[data-
 const toasts = () => useUi.getState().toasts;
 const click = async (name: string, init?: MouseEventInit) => {
   await act(async () => void fireEvent.click(button(name), init));
+};
+/** Enter on a button: the browser makes it a click without a pointer. */
+const press = async (name: string) => {
+  const b = button(name) as HTMLButtonElement;
+  expect([b.tagName, b.tabIndex, b.disabled]).toEqual(['BUTTON', 0, false]);
+  act(() => b.focus());
+  await click(name, { detail: 0 });
 };
 
 let detach: () => void;
@@ -487,9 +494,76 @@ describe('AnswerStrip: nothing to answer', () => {
   it('does not say so while something waits that no card can answer, or a search hides the rest', () => {
     seed(ready('A', { verification: { ...ready('A').verification!, state: 'failed' } }), agent('Busy'));
     render(<WallScreen />);
-    expect(cards()).toEqual(['No request or question to answer. 1 agent waits for you in another way.']);
+    expect(cards()).toEqual(['No request or question to answer. 1 could not be verified.Show them']);
     act(() => useWall.getState().setQuery('Busy'));
     expect(cards()).toEqual(['None of the agents you searched for waits for you.']);
+    expect(within(strip()).queryAllByRole('button')).toEqual([]);
+  });
+
+  const failed = (title: string) => ready(title, { verification: { ...ready(title).verification!, state: 'failed', checks: 'failed' } });
+  const row = (title: string) => screen.getByRole('button', { name: new RegExp(`^${title}: `) });
+
+  it('Show them selects and scrolls to the first row that waits, also by keyboard', async () => {
+    const scrolled: Element[] = [];
+    HTMLElement.prototype.scrollIntoView = function (this: HTMLElement) {
+      scrolled.push(this);
+    };
+    try {
+      seed(agent('Lost', { status: 'rate-limited', resumeBlocked: 'gone', createdAt: 9e12 }), agent('Busy'), failed('Second'), failed('First'), agent('Queued', { status: 'queued' }));
+      apply({ ...useAgents.getState().byId['id-First']!, createdAt: 0 });
+      render(<WallScreen />);
+      expect(cards()).toEqual(['No request or question to answer. 1 hit the plan limit and cannot be resumed, 2 failed their checks.Show them']);
+      act(() => useAgents.getState().remove('id-Lost'));
+      expect(cards()).toEqual(['No request or question to answer. 2 failed their checks.Show them']);
+      await press('Show them');
+      expect(useWall.getState().focusedId).toBe('id-First');
+      expect(document.activeElement).toBe(row('First'));
+      expect(scrolled.at(-1)).toBe(row('First'));
+      expect(trackLineRestShown).toHaveBeenCalledExactlyOnceWith('rows', 2);
+    } finally {
+      delete (HTMLElement.prototype as Partial<HTMLElement>).scrollIntoView;
+    }
+  });
+});
+
+describe('AnswerStrip: more cards than fit', () => {
+  const seven = () => seed(...Array.from({ length: 7 }, (_, i) => asks(`A${i}`, `cmd ${i}`)));
+  const commands = () => [...strip().querySelectorAll('code')].map((c) => c.textContent);
+
+  it('shows five of seven and says "and 2 more", which shows the other two', async () => {
+    seven();
+    render(<WallScreen />);
+    expect(commands()).toEqual(['cmd 0', 'cmd 1', 'cmd 2', 'cmd 3', 'cmd 4']);
+    expect(button('and 2 more').getAttribute('aria-expanded')).toBe('false');
+    await click('and 2 more', { detail: 1 });
+    expect(commands()).toEqual(['cmd 0', 'cmd 1', 'cmd 2', 'cmd 3', 'cmd 4', 'cmd 5', 'cmd 6']);
+    expect(trackLineRestShown).toHaveBeenCalledExactlyOnceWith('cards', 2);
+    // The second click of a double click does not hide them again.
+    await click('Show fewer', { detail: 2 });
+    expect(commands()).toHaveLength(7);
+    await click('Show fewer', { detail: 1 });
+    expect(commands()).toHaveLength(5);
+    expect(answers()).toEqual([]);
+  });
+
+  it('works by keyboard: the focus stays on the button, and in the strip once it goes away', async () => {
+    seven();
+    render(<WallScreen />);
+    await press('and 2 more');
+    expect(commands()).toHaveLength(7);
+    expect(document.activeElement).toBe(button('Show fewer'));
+    apply(agent('A0'));
+    apply(agent('A1'));
+    expect(commands()).toHaveLength(5);
+    expect(within(strip()).queryByRole('button', { name: /more|fewer/ })).toBeNull();
+    expect(document.activeElement).toBe(strip());
+  });
+
+  it('says nothing of more when all of them fit', () => {
+    seed(...Array.from({ length: 5 }, (_, i) => asks(`A${i}`, `cmd ${i}`)));
+    render(<WallScreen />);
+    expect(commands()).toHaveLength(5);
+    expect(within(strip()).queryByRole('button', { name: /more/ })).toBeNull();
   });
 });
 
@@ -557,4 +631,9 @@ it.each(['permission', 'limit', 'merge', 'review'])('the usage event takes the k
   const refused = { card: 'permission', agents: '1', answer: 'deny' };
   expect(validateTelemetryEvent('wall_line_answered', refused, 'renderer')).toEqual({ name: 'wall_line_answered', props: refused });
   expect(validateTelemetryEvent('wall_line_answered', { ...refused, answer: 'pnpm install' }, 'renderer')).toBeNull();
+});
+
+it('the usage event for what the strip left out takes which of the two and a count bucket, nothing else', () => {
+  for (const what of ['cards', 'rows']) expect(validateTelemetryEvent('wall_line_rest_shown', { what, count: '2-5' }, 'renderer')).toEqual({ name: 'wall_line_rest_shown', props: { what, count: '2-5' } });
+  expect(validateTelemetryEvent('wall_line_rest_shown', { what: 'Coupon field', count: '1' }, 'renderer')).toBeNull();
 });
