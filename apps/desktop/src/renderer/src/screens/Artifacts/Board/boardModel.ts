@@ -173,6 +173,16 @@ export function triageStateOf(a: CardApproval | null | undefined, triageOn: bool
   return a.triage?.verdict ?? 'pending';
 }
 
+/**
+ * The cards in the queue column that no person's approval covers (never approved, or changed since), in board order:
+ * the ones with Approve in their menu, and the list of the Approve cards dialog. None while approvals load (null).
+ */
+export function cardsToApprove(board: KanbanBoard, approvals: Record<string, CardApproval> | null): BoardCard[] {
+  const queue = resolveRoles(board).queue;
+  if (!queue || !approvals) return [];
+  return board.cards.filter((c) => c.column === queue && approvals[c.id]?.state !== 'approved');
+}
+
 /** The title main gives a proposed-cards triage (`boardTriageTitle(n, 'proposed')`: "Triage: 3 proposed cards"). */
 const PROPOSED_TRIAGE_TITLE = /^Triage: \d+ proposed cards?$/;
 

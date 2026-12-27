@@ -11,7 +11,7 @@ import { toast } from '../../stores/ui';
 
 import { useAgents } from '../../stores/agents';
 import { permissionAnswer, type PermissionChoice } from '../Focus/model/focus';
-import { requestKey, type AllowResult, type AskedRequest } from './line/asks';
+import { requestKey, type AnswerResult, type AskedRequest } from './line/asks';
 import { allowedFromTile } from './logic';
 
 export type { PermissionChoice };
@@ -34,12 +34,18 @@ export function answerPermission(agentId: string, req: Pick<PermissionRequest, '
 
 const NO_LONGER_ASKS = 'no longer asks this';
 
+/** Allow once for each of the requests the person saw (`answerAll`). */
+export const allowAll = (asked: readonly AskedRequest[]): Promise<AnswerResult> => answerAll(asked, 'allow');
+
+/** Deny for each of the requests the person saw (`answerAll`). */
+export const denyAll = (asked: readonly AskedRequest[]): Promise<AnswerResult> => answerAll(asked, 'deny');
+
 /**
- * Allow once for each of the requests the person saw, each with its own request id. One that was answered or changed since
- * is skipped, and one that fails does not stop the others. Toasts nothing: the result says what happened.
+ * The same answer for each of these requests, each with its own request id. One that was answered or changed since is
+ * skipped, and one that fails does not stop the others. Toasts nothing: the result says what happened.
  */
-export async function allowAll(asked: readonly AskedRequest[]): Promise<AllowResult> {
-  const result: AllowResult = { allowed: [], missed: [] };
+async function answerAll(asked: readonly AskedRequest[], choice: 'allow' | 'deny'): Promise<AnswerResult> {
+  const result: AnswerResult = { answered: [], missed: [] };
   await Promise.all(
     asked.map(async ({ agentId, request }) => {
       const agent = useAgents.getState().byId[agentId];
@@ -50,8 +56,8 @@ export async function allowAll(asked: readonly AskedRequest[]): Promise<AllowRes
         return;
       }
       try {
-        await oide.invoke('agents.answerPermission', { agentId, answer: permissionAnswer(request, 'allow') });
-        result.allowed.push(agentId);
+        await oide.invoke('agents.answerPermission', { agentId, answer: permissionAnswer(request, choice) });
+        result.answered.push(agentId);
       } catch (err) {
         // Main no longer has the request: someone answered it a moment ago.
         const gone = ipcErrorCode(err) === 'not_found';

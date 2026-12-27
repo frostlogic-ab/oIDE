@@ -94,11 +94,15 @@ describe('artifacts', () => {
     o.command('artifacts.boardApply', { id: 'b1', ops: [{ op: 'set_roles', queue: 'Secret column' }] }, {});
     o.command('artifacts.boardApply', { id: 'b1', ops: [{ op: 'update_card', cardId: 'c_secret', blockedBy: ['c_other'] }] }, {});
     o.command('artifacts.boardApprove', { id: 'b1', cardId: 'c_secret', seen: { title: 'Secret', body: 'Secret' } }, { at: 1 });
+    for (const via of ['menu', 'list', 'Secret']) o.command('artifacts.boardApprove', { id: 'b1', cardId: 'c_secret', seen: 'x', via }, { at: 1 });
     expect(events).toEqual([
       { name: 'board_changed', props: { by: 'user', area: 'cards', ops: '1' } },
       { name: 'board_card_approved', props: { via: 'move', cards: '1' } },
       { name: 'board_changed', props: { by: 'user', area: 'roles', ops: '1' } },
       { name: 'board_changed', props: { by: 'user', area: 'blockers', ops: '1' } },
+      { name: 'board_card_approved', props: { via: 'button', cards: '1' } },
+      { name: 'board_card_approved', props: { via: 'menu', cards: '1' } },
+      { name: 'board_card_approved', props: { via: 'list', cards: '1' } },
       { name: 'board_card_approved', props: { via: 'button', cards: '1' } },
     ]);
     expect(JSON.stringify(events)).not.toMatch(/Secret|c_secret|c_other|b1/);

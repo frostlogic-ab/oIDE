@@ -632,6 +632,8 @@ No MCP tool, extension API or file reaches these ([security](security.md#autopil
   2 blocked · 1 has an agent", an empty queue as "Nothing to start: approve cards into <Queue>". With triage on,
   `untriaged` and `needsPerson` count too: "2 approved cards wait for triage", "1 card needs you after triage", or
   "Nothing to start: 2 wait for triage · 1 needs you after triage · 3 not approved".
+- **Approve 3 cards…** beside the line, whatever it says, while Autopilot is on and queue cards have no valid approval:
+  opens the list that approves them ([kanban-boards › Approval by a person](kanban-boards.md#approval-by-a-person)).
 - **Triage** (ADR 0057; only while Settings › Agents › Autopilot › Triage approved cards is on: off, the line never
   mentions triage, whatever main last sent): while approved cards wait for a verdict (`holding: 'triaging'`) the
   line reads "Triaging 3 approved cards…" (tooltip: `AUTOPILOT_HOLD_TIPS.triaging`). With a `triageProblem` and

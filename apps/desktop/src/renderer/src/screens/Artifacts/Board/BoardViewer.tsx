@@ -9,7 +9,7 @@
  * changes the board, `artifacts.changed` reloads `detail` and the board follows.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { applyBoardOps, cardContentHash, parseBoard, resolveRoles, serializeBoard, type AgentSummary, type ArtifactMeta, type ResearchSource, type BoardOp, type CardImageUpload, type BoardOpResult, type BoardPlanSource, type CommandOutput, type KanbanBoard } from '@oide/protocol';
+import { applyBoardOps, cardContentHash, parseBoard, resolveRoles, serializeBoard, type AgentSummary, type ArtifactMeta, type ResearchSource, type BoardCard, type BoardOp, type CardImageUpload, type BoardOpResult, type BoardPlanSource, type CommandOutput, type KanbanBoard } from '@oide/protocol';
 import { Button, Dialog, Icon, IconButton, Menu, Tooltip } from '@oide/ui';
 import { ipcErrorMessage, oide } from '../../../lib/bridge';
 import { boardFlowLine, plural } from '../../../lib/format';
@@ -22,9 +22,10 @@ import { AgentPanel, AgentPanelStrip } from '../AgentPanel';
 import { ArtifactHeader, ArtifactHeaderStrip } from '../ArtifactHeader';
 import { useArtifactFeedback } from '../feedbackStore';
 import { authorLabel, relativeTime } from '../model';
+import { ApproveCardsDialog } from './ApproveCardsDialog';
 import { AutopilotBar } from './AutopilotBar';
 import { LandingHoldBar } from './LandingHoldBar';
-import { approvalsAfterUserMove, filterCards, liveProposedTriage, type CardApproval } from './boardModel';
+import { approvalsAfterUserMove, cardsToApprove, filterCards, liveProposedTriage, type CardApproval } from './boardModel';
 import { BoardSettings } from './BoardSettings';
 import { BoardView } from './BoardView';
 import { CardPanel } from './CardPanel';
@@ -174,25 +175,41 @@ export function BoardViewer({ detail, projectName, onClose, onSaved, onRename, o
       live = false;
     };
   }, [meta.id, meta.version, flowTick]);
+  /**
+   * Approves `card` as the person read it (main refuses it when it changed since), or throws the refusal.
+   * `ready`: Approve as it is (ADR 0057): the card triage sent back is approved with the verdict ready.
+   */
+  const approveShown = useCallback(
+    async (card: BoardCard, via: 'button' | 'menu' | 'list', ready = false): Promise<void> => {
+      try {
+        const out = await oide.invoke('artifacts.boardApprove', { id: meta.id, cardId: card.id, seen: cardContentHash(card), ...(via !== 'button' ? { via } : {}), ...(ready ? { ready: true as const } : {}) });
+        approvalsSeq.current++;
+        setApprovals((a) => ({ ...(a ?? {}), [card.id]: { at: out.at, state: 'approved', ...(ready ? { triage: { at: out.at, verdict: 'ready' as const, approvedVersion: meta.version } } : {}) } }));
+      } catch (err) {
+        void loadApprovals();
+        throw err;
+      }
+    },
+    [meta.id, meta.version, loadApprovals],
+  );
   const approve = useCallback(
-    /** `ready`: Approve as it is (ADR 0057): the card triage sent back is approved with the verdict ready. */
-    async (cardId: string, ready = false): Promise<boolean> => {
+    async (cardId: string, ready = false, via: 'button' | 'menu' = 'button'): Promise<boolean> => {
       // What the user is looking at: main refuses if the card changed since.
       const seenCard = ('board' in saved ? saved.board : null)?.cards.find((c) => c.id === cardId);
       try {
         if (!seenCard) throw new Error('The card is not saved yet.');
-        const out = await oide.invoke('artifacts.boardApprove', { id: meta.id, cardId, seen: cardContentHash(seenCard), ...(ready ? { ready: true as const } : {}) });
-        approvalsSeq.current++;
-        setApprovals((a) => ({ ...(a ?? {}), [cardId]: { at: out.at, state: 'approved', ...(ready ? { triage: { at: out.at, verdict: 'ready' as const, approvedVersion: meta.version } } : {}) } }));
+        await approveShown(seenCard, via, ready);
         return true;
       } catch (err) {
         toast(`Couldn't approve the card: ${ipcErrorMessage(err)}`, 'error');
-        void loadApprovals();
         return false;
       }
     },
-    [meta.id, meta.version, saved, loadApprovals],
+    [saved, approveShown],
   );
+  /** The queue cards that wait for the person's approval, as saved: "Approve 3 cards…" beside the Autopilot line, and its dialog. */
+  const toApprove = useMemo(() => ('board' in saved ? cardsToApprove(saved.board, approvals) : []), [saved, approvals]);
+  const [approving, setApproving] = useState(false);
 
   const apply = useCallback(
     /** `extra.images`: screenshots pasted into a card's description, saved with the batch that shows them. */
@@ -366,7 +383,7 @@ export function BoardViewer({ detail, projectName, onClose, onSaved, onRename, o
         strip={
           showStrip && (
             <ArtifactHeaderStrip label="Board status">
-              {meta.projectId && <AutopilotBar meta={meta} board={'board' in saved ? saved.board : null} onOpenSettings={() => setSettings('columns')} readiness={readiness.stations} onOpenReadiness={openReadiness} />}
+              {meta.projectId && <AutopilotBar meta={meta} board={'board' in saved ? saved.board : null} onOpenSettings={() => setSettings('columns')} readiness={readiness.stations} onOpenReadiness={openReadiness} toApprove={toApprove.length} onApproveCards={() => setApproving(true)} />}
               {meta.projectId && <LandingHoldBar projectId={meta.projectId} />}
               {/* The Autopilot side keeps its width; this side takes what is left (basis 0), so its lines give way
                   first: the flow line, then the sync line. Sync now (and the flow icon) always keep their room. */}
@@ -404,6 +421,7 @@ export function BoardViewer({ detail, projectName, onClose, onSaved, onRename, o
               triageOn={triageOn}
               planTriage={planTriage}
               onOpenCard={goTo}
+              onApprove={(id) => approve(id, false, 'menu')}
               apply={apply}
               announce={announce}
             />
@@ -503,6 +521,9 @@ export function BoardViewer({ detail, projectName, onClose, onSaved, onRename, o
           onClose={() => setResearching(false)}
           {...(onResearchStarted ? { onStarted: onResearchStarted } : {})}
         />
+      )}
+      {approving && 'board' in saved && approvals && (
+        <ApproveCardsDialog boardId={meta.id} board={saved.board} cards={toApprove} approvals={approvals} onApprove={(c) => approveShown(c, 'list')} announce={announce} onClose={() => setApproving(false)} />
       )}
       {closedCards.length > 0 && <StopAgentsDialog boardId={meta.id} items={closedCards} onClose={(done) => setClosedCards((list) => list.filter((c) => !done.some((d) => d.cardId === c.cardId)))} />}
       {settings && board && (
