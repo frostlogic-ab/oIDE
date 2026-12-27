@@ -173,8 +173,10 @@ jobs:
       - name: Install
         run: pnpm install --frozen-lockfile
 
-      - name: Build desktop
-        run: pnpm --filter @oide/desktop build
+      # `build` plus the web server (out/server, under a second more), which e2e/web-orchestrator.spec.ts opens in the
+      # runner's own Chrome or Chromium: nothing to install.
+      - name: Build desktop and web server
+        run: pnpm --filter @oide/desktop run build:web
 
       - name: E2E (Playwright for Electron, Linux under xvfb)
         if: runner.os == 'Linux'
