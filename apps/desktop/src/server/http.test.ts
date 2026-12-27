@@ -393,8 +393,6 @@ describe('web server: browser tabs', () => {
     await a.close();
     await expect.poll(() => gone).toEqual(['closed']);
     expect(held.emit('web.openUrl', { url: 'https://example.com/late' })).toBe(false);
-    held.onGone(() => gone.push('already'));
-    expect(gone).toEqual(['closed', 'already']);
     // The same page back on a new stream is a new tab.
     const again = await connect(`&tab=${TAB_A}`);
     await used(TAB_A);

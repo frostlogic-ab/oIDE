@@ -616,6 +616,19 @@ results arrive as transcript lines and spoken one-liners.
   without a path) is opened for the person, after the countdown ("Open a folder picker for you"), with the window
   brought forward; the contract tells it to say what to pick first. Never the CLI picker (a picked CLI skips its
   confirmation) or attachments. In the background they stay left out.
+- **In a browser** ([web mode](#web-mode)) one tab is driven for the whole drive (`DriveWindow`, `main/services/drive-window.ts`,
+  on `ctx.activeTab`): the tab the request was asked in, whoever uses another tab meanwhile. `orchestrator.send` carries the
+  tab's id, it waits with the words (`Pending.tab`) and becomes the drive's when their turn starts (`requestStarted`). A
+  request with no tab (voice), or whose tab closed before the drive began, drives the tab used last. Only the driven tab
+  gets `ui.open`, `drive` and `highlight`, so no other tab moves, shows the banner or watches its person's input, and
+  main ignores `orchestrator.drive` from any other tab (`InvokeMeta.tab`). A pause keeps the tab; the end of the drive lets
+  it go. A tab cannot be brought to the front: one in the background routes there, and nothing says it was focused.
+  - **The driven tab disconnects** (closed, reloaded, connection lost): the drive ends. The rest of the request runs in the
+    background, `ui_open` says why (`DRIVEN_TAB_GONE_REASON`), and no other tab is taken over. If the drive was paused,
+    drive-mode changes stay refused instead. The person's next request drives the tab it is asked in. The tab itself drops
+    its banner as soon as its stream does (`onWebConnectionChange` in `stores/orchestrator.ts`).
+  - **Pickers** show as the server's folder and file dialogs (`components/WebDialogs.tsx`), in every tab like all of them.
+    Input in one (`[data-server-dialog]`), Esc included, does not pause the drive, as with a native picker.
 - **Background** never routes or highlights: no `ui.open`, no `drive` event, and a pause has nothing to pause.
 - Telemetry: `orchestrator_drive` (pause, resume, stop) and `orchestrator_invoke`'s `mode`.
 
@@ -626,7 +639,9 @@ the request's mode win over the default; Stop; pickers), `packages/protocol/src/
 map), `components/orchestrator/DriveBanner.test.tsx` (banner, input pauses but not the orchestrator's own UI, Esc twice,
 the pulse), `packages/mcp-server/src/ui-open.test.ts` (`set_presentation`, `mode`) and
 `apps/desktop/e2e/orchestrator-drive.spec.ts` (the window on the Wall goes to the board, the banner shows, the moved
-card pulses; the fake CLI's `oide-invoke` scenario). In `pnpm dev:web`, `?orchestrator=working&drive=driving|paused`
+card pulses; the fake CLI's `oide-invoke` scenario). `apps/desktop/src/server/drive-tabs.test.ts` drives real event
+streams of the web server: two tabs, input from each, the driven tab closed while driving and while paused, a reconnect,
+background. In `pnpm dev:web`, `?orchestrator=working&drive=driving|paused`
 shows the banner.
 
 ## The Autopilot line
@@ -1473,7 +1488,7 @@ typing when off starts it, action lines link, Stop and Esc twice), `components/o
 
 On a server ([web-mode](web-mode.md), ADR 0059 and ADR 0025, amendments 2026-12-27) the same service runs. The person types; replies are spoken:
 
-- **One orchestrator per server**, shared by every tab: `orchestrator.event` and its agent's events go to all of them, so
+- **One orchestrator per server**, shared by every tab: `orchestrator.event` (but a drive's) and its agent's events go to all of them, so
   the conversation, plans and countdowns are live everywhere, and any tab can type, Stop, Cancel or press Now. Anyone who
   passes the proxy can use it, Bypass all permissions included.
 - **It starts with the server** when the setting is on and resumes its session. `server/index.ts` makes the router and sets
@@ -1486,8 +1501,8 @@ On a server ([web-mode](web-mode.md), ADR 0059 and ADR 0025, amendments 2026-12-
 - **No listening yet**: `voiceSetup.status` reports `available: false`, and `useVoiceAvailable` (`lib/voice/voiceSetup.ts`) is
   what the window asks. The button then has no push to talk, in its tooltip either, and holding it is a click; Settings
   shows one line in place of Voice mode and Listening. Reporting voice available turns them all back on.
-- **Drive mode** moves the tab used last, but the drive banner is not shown there yet, so the person's own input does not
-  pause it. Stop in the panel does.
+- **Drive mode** drives one tab, the one the person asked in, with the same banner, pause, Go on and Stop
+  ([Drive or background](#drive-or-background)).
 
 ## Voice
 

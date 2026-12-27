@@ -104,10 +104,13 @@ pauses it for a while.
 Browsers block sound until you click or press a key on the page. If a reply comes before that, oIDE says so:
 read that reply in the orchestrator's panel, click anywhere, and the next one is spoken.
 
+When it drives, it moves only the tab you asked in. A click, key press or scroll in that tab pauses it; press
+**Go on** or **Stop** in the banner. Other tabs stay where they are. If you close the driven tab, the rest of
+the request runs in the background, and your next request drives the tab you ask it in.
+
 ## Not available in web mode
 
 - Talking to the orchestrator with your microphone. Type to it instead; it can speak its replies.
-- The orchestrator's banner while it drives. Your own clicks do not pause it; press **Stop** in its panel.
 - Desktop notifications.
 - Reveal in file manager and Open logs folder.
 - Dropping files from your computer onto a prompt. Use Attach file, which picks a file on the server.
