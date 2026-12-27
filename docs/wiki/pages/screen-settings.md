@@ -32,6 +32,28 @@ panel opens on "And push main").
 `settings.loadErrors` (bad JSON or schema errors in the settings document or a project's `.oide/*.json`)
 shows as an amber banner at the top of every section, and per project under Projects.
 
+## On a phone
+
+In a window narrower than 700px ([phone](phone.md)) Settings shows one of its two columns at a time (`usePhone()` in `index.tsx`).
+
+- **The list** when the route names no section: full width, with its search, 44px rows for a finger and nothing marked current. The
+  route `settings {}` is the list here and Claude Code on the desktop, so a tap on Settings in the rail leads back to the list.
+- **One section** when the route names a section, an anchor or an extension: full width, 16px side margins, under a bar with
+  Back ("Back to all settings") and the section's name. The bar stands above what scrolls, so an anchor's block is never under it.
+  The section's own heading (`H1` in `ui.tsx`) is not shown, and Claude Code › Models is named Claude Code.
+- **Back**, the browser's too (`useBackStep`), returns to the list, also from a link that opened the section directly. The list
+  stays mounted, so its search is still there, and the focus returns to the section's button. Opening a section moves the focus to its
+  name, or to the block or found row it opens on.
+- **Turned** to a wide window it shows both columns again, with the same mounted section: what is being typed stays.
+
+`ui.tsx`, for every section and the Autopilot screen:
+
+- `Row`: the control stands beside the text when the text keeps 180px (a switch does), else below it, and is never wider than the row.
+- `InfoTip`: a tap opens the text, a second one or one elsewhere closes it; the hit area is 44px. The text stays inside the window.
+- `inp`, `outlineBtn` and `Pills` are 44px high on touch, and pills wrap. The tabs are the kit's `Tabs`: 44px, they scroll or wrap.
+
+Forms and tables inside the sections that need more width than a phone has are a card of their own. With a mouse at 1280px nothing differs.
+
 ## Sections and data
 
 | Section | Controls | IPC |
@@ -318,7 +340,12 @@ other action, Esc cancels, Tab is not recorded (Shift+Tab is), Esc on Save still
 `Settings.test.tsx` (jsdom): Allow Bypass sends `{ claude: { allowBypass: false } }`; max running sends
 `{ agents: { maxRunning: 5 } }` and refuses 99 with `aria-invalid`; adding a custom model sends the key
 to `settings.saveCustomModel`, then "Key stored" shows and the key is nowhere in the DOM; an empty form
-does not save.
+does not save. On a phone: the list alone, a section and Back (the button and the browser's), a link to one setting, a search result,
+a saved change, and turning the phone. `AgentsSection.test.tsx` taps a help text open and closed.
+
+`e2e/phone-settings.spec.ts` (the built web app, touch): at 390 and 360px every section opens and is left, every help text of Settings
+opens inside the window, a search result, the orchestrator's "Bypass on" link and a saved setting; at 1280px the two columns with
+the list's saved width. Its pictures go to `test-results/phone/settings`.
 
 `ProjectLeftovers.test.tsx` (jsdom, mock bridge): nothing is read until Show; rows show agent, last commit, merged state and size; live-agent and open-PR rows have no buttons; an unmerged delete names its commits and sends the tip it showed; a merged clean branch goes on the click; bulk actions confirm and skip blocked and dirty rows; unmounting stops the size loop (an in-flight load or delete sets no state once the block is gone, so no `window is not defined` after jsdom teardown).
 

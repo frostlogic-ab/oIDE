@@ -2,9 +2,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { BUILTIN_HUMAN_PATHS, CustomModel, Settings, type CliInfo, type OideBridge } from '@oide/protocol';
+import { PHONE_QUERY } from '@oide/ui';
 import { installFallbackBridge } from '../../lib/bridge';
 import { builtInPresets, builtInTechniques, seedLibrarySettings } from '../../lib/mock/library';
-import { useRouter } from '../../stores/router';
+import { useRouter, type ScreenParams } from '../../stores/router';
 import { useSettings } from '../../stores/settings';
 import { useProjects } from '../../stores/projects';
 import { useCli } from '../../stores/cli';
@@ -482,6 +483,114 @@ describe('Settings / Search settings', () => {
     await frames(70);
     expect(scrolled).toEqual([]);
     expect(document.activeElement?.hasAttribute('data-settings-row')).toBe(false);
+  });
+});
+
+describe('Settings on a phone', () => {
+  let phone = true;
+  const listeners = new Set<() => void>();
+  const turn = (to: boolean) =>
+    act(() => {
+      phone = to;
+      listeners.forEach((fn) => fn());
+    });
+  beforeEach(() => {
+    phone = true;
+    Element.prototype.scrollIntoView = () => undefined;
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      get matches() {
+        return query === PHONE_QUERY && phone;
+      },
+      addEventListener: (_: string, fn: () => void) => listeners.add(fn),
+      removeEventListener: (_: string, fn: () => void) => listeners.delete(fn),
+    }));
+  });
+  afterEach(async () => {
+    cleanup();
+    await steps(0);
+    vi.unstubAllGlobals();
+  });
+
+  const show = (params: ScreenParams['settings']) => {
+    act(() => useRouter.setState({ route: { screen: 'settings', params }, back: [], forward: [] }));
+    return render(<SettingsScreen />);
+  };
+  const steps = (n: number) => waitFor(() => expect((window.history.state as { oideBackSteps?: number } | null)?.oideBackSteps ?? 0).toBe(n));
+  const params = () => useRouter.getState().route.params;
+  const list = () => screen.getByRole('complementary', { name: 'Settings sections' });
+  const item = (name: string) => within(list()).getByRole('button', { name });
+  const back = () => screen.getByRole('button', { name: 'Back to all settings' });
+  const title = () => screen.getAllByRole('heading', { level: 1 })[0]!;
+
+  it('opens on the list alone, with nothing marked current; a section opens in its place and Back returns to it', async () => {
+    show({});
+    expect(screen.queryByRole('main')).toBeNull();
+    expect(list().className.split(' ')).not.toContain('hidden');
+    expect(list().querySelector('[aria-current]')).toBeNull();
+
+    fireEvent.click(item('Appearance'));
+    expect(params()).toEqual({ section: 'look' });
+    expect(list().className.split(' ')).toContain('hidden');
+    expect(title().textContent).toBe('Appearance');
+    expect(document.activeElement).toBe(title());
+    await steps(1);
+
+    fireEvent.click(back());
+    expect(params()).toEqual({});
+    expect(screen.queryByRole('main')).toBeNull();
+    expect(document.activeElement).toBe(item('Appearance'));
+    await steps(0);
+  });
+
+  it("the browser's Back returns to the list, from a linked section too", async () => {
+    show({ section: 'models' });
+    // A tab of Claude Code: named after it, and its button gets the focus.
+    expect(title().textContent).toBe('Claude Code');
+    await steps(1);
+    window.history.back();
+    await waitFor(() => expect(screen.queryByRole('main')).toBeNull());
+    expect(params()).toEqual({});
+    expect(document.activeElement).toBe(item('Claude Code'));
+    await steps(0);
+  });
+
+  it('a link to one setting opens its section and focuses it', async () => {
+    show({ section: 'orchestrator', anchor: 'orchestrator-approvals' });
+    await waitFor(() => expect(document.activeElement?.id).toBe('settings-orchestrator-approvals'));
+    expect(params()).toEqual({ section: 'orchestrator' });
+    expect(title().textContent).toBe('Orchestrator');
+  });
+
+  it('a search result opens its section on the row it found, and the search is still there after Back', async () => {
+    show({});
+    const search = () => screen.getByLabelText<HTMLInputElement>('Search settings');
+    // Claude Code is what the desktop shows without a section: found from the list it opens too.
+    fireEvent.change(search(), { target: { value: 'bypass' } });
+    fireEvent.click(item('Claude Code'));
+    await waitFor(() => expect(document.activeElement?.hasAttribute('data-found')).toBe(true));
+    expect(document.activeElement?.textContent).toMatch(/Bypass/);
+    fireEvent.click(back());
+    expect(search().value).toBe('bypass');
+  });
+
+  it('saves a setting as the desktop does', async () => {
+    show({ section: 'agents' });
+    fireEvent.change(screen.getByRole('spinbutton', { name: 'Max agents running at once' }), { target: { value: '5' } });
+    await waitFor(() => expect(updates()).toContainEqual({ agents: { maxRunning: 5 } }));
+  });
+
+  it('turned to landscape it shows both, and keeps the section and the field in use', async () => {
+    show({ section: 'agents' });
+    const field = screen.getByRole('spinbutton', { name: 'Max agents running at once' });
+    field.focus();
+    turn(false);
+    expect(list().className.split(' ')).not.toContain('hidden');
+    expect(screen.queryByRole('button', { name: 'Back to all settings' })).toBeNull();
+    await steps(0);
+    turn(true);
+    expect(screen.getByRole('spinbutton', { name: 'Max agents running at once' })).toBe(field);
+    expect(document.activeElement).toBe(field);
+    await steps(1);
   });
 });
 

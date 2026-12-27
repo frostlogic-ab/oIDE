@@ -81,7 +81,7 @@ const [sideOpen, setSideOpen] = useState(false);
 **Back closes what is open.** The router keeps its routes in memory, so the browser's Back leaves oIDE. `useBackStep(open, close)`
 (`lib/backStep.ts`) gives whatever is open an entry of its own in the browser's history: Back, or Android's back gesture, calls
 `close`, and closing it another way takes the entry away. A sheet has it already. Use it for other things that cover a phone's
-screen (a section of Settings, an open card), and never call `history.pushState` yourself. A `Dialog` is no back step: Back
+screen ([a section of Settings](screen-settings.md#on-a-phone), an open card), and never call `history.pushState` yourself. A `Dialog` is no back step: Back
 closes the sheet under it.
 
 Focus is the exception: its agent list and Inspector have their own overlays ([screen-focus](screen-focus.md)).
@@ -126,4 +126,4 @@ need their own `--output`.
 
 `phone-controls.spec.ts` covers the shared parts, and their desktop sizes with a mouse. From `apps/desktop`, after
 `pnpm run build:web`: `pnpm exec playwright test e2e/phone-controls.spec.ts`.
-`phone-sheets.spec.ts` covers sheets and Back on Source control, and its panel at 1280px.
+`phone-sheets.spec.ts` covers sheets and Back on Source control, and its panel at 1280px. `phone-settings.spec.ts` covers Settings.

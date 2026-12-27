@@ -1,11 +1,12 @@
 /**
  * Settings (docs/wiki/raw/design/Settings.dc.html). Section list on the left, one section on the
- * right. Every control saves on change through `settings.update` (deep-merge patch) or the
+ * right; on a phone one of the two at a time, at full width. Every control saves on change through `settings.update` (deep-merge patch) or the
  * section's own IPC command; see docs/wiki/pages/screen-settings.md.
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { FocusPreset, Technique } from '@oide/protocol';
-import { Spinner, cn } from '@oide/ui';
+import { Icon, IconButton, Spinner, cn } from '@oide/ui';
+import { useBackStep } from '../../lib/backStep';
 import { invokeOr } from '../../lib/bridge';
 import { matchesWords, queryWords } from '../../lib/search';
 import { useProjects } from '../../stores/projects';
@@ -25,7 +26,8 @@ import { TechniquesSection } from './TechniquesSection';
 import { UpdatesSection } from './UpdatesSection';
 import { ExtensionSettingsSection } from '../../extensions/ExtensionSettingsSection';
 import { ResizableAside } from '../../components/ResizableAside';
-import { PANELS } from '../../lib/panels';
+import { MAIN_MIN_CLASS, PANELS } from '../../lib/panels';
+import { usePhone } from '../../lib/phone';
 
 export type SectionId = 'cli' | 'models' | 'antigravity' | 'codex' | 'agents' | 'orchestrator' | 'tech' | 'perms' | 'projects' | 'artifacts' | 'ext' | 'keys' | 'look' | 'editor' | 'privacy' | 'updates' | 'diag';
 export interface LoadError {
@@ -110,12 +112,21 @@ export default function SettingsScreen() {
   const anchorProject = route.screen === 'settings' ? route.params.projectId : undefined;
   const extension = route.screen === 'settings' ? route.params.extension : undefined;
 
+  // A phone has room for one: the list, until the route names a section or a block of one.
+  const phone = usePhone();
+  const listOnly = phone && !isSection(param) && !anchor && !extension;
+  const sectionOnly = phone && !listOnly;
+  const toList = () => useRouter.getState().replace('settings', {});
+  useBackStep(sectionOnly, toList);
+
   const settings = useSettings((s) => s.settings);
   const projects = useProjects((s) => s.list);
   const [query, setQuery] = useState('');
   // A section chosen from a search: the words to look for in its rows once it has drawn them.
   const [find, setFind] = useState<{ section: SectionId; words: string[] } | null>(null);
   const mainRef = useRef<HTMLElement>(null);
+  const navRef = useRef<HTMLElement>(null);
+  const titleRef = useRef<HTMLHeadingElement>(null);
   /** Open a section from the nav; with a search, also land on the row it found there. */
   const choose = (id: SectionId) => {
     const words = queryWords(query);
@@ -189,6 +200,21 @@ export default function SettingsScreen() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [find, section, !settings]);
 
+  // On a phone the pressed control goes away with its view: the focus moves to the section's name, and back to the
+  // section's button in the list. A block or a found row takes it later (above), and a field in use keeps it (phone turned).
+  const left = useRef<SectionId | null>(null);
+  useEffect(() => {
+    if (sectionOnly) {
+      left.current = section;
+      if (!mainRef.current?.contains(document.activeElement)) titleRef.current?.focus({ preventScroll: true });
+    } else if (listOnly && left.current) {
+      const id = left.current;
+      left.current = null;
+      const button = (of: SectionId | undefined) => navRef.current?.querySelector<HTMLElement>(`[data-section="${of}"]`);
+      (button(id) ?? button(SECTIONS.find((s) => s.id === id)?.parent))?.focus();
+    }
+  }, [sectionOnly, listOnly, section]);
+
   // Without a query the nav lists top-level sections; a search also finds tabs (Claude Code › Models).
   // Every word of the query must appear in the section's name or keywords, in any order (`lib/search`).
   const visible = useMemo(() => {
@@ -197,11 +223,17 @@ export default function SettingsScreen() {
     return SECTIONS.filter((s) => matchesWords([s.label, s.keywords], words));
   }, [query]);
   const current = SECTIONS.find((s) => s.id === section);
-  const isCurrent = (id: SectionId) => id === section || (!query.trim() && current?.parent === id);
+  const isCurrent = (id: SectionId) => !listOnly && (id === section || (!query.trim() && current?.parent === id));
 
   return (
     <div className="flex-1 min-w-0 flex min-h-0">
-      <ResizableAside panel={PANELS.settingsSections} aria-label="Settings sections" className="flex flex-col gap-0.5 px-2.5 py-3.5 bg-panel border-r border-line box-border overflow-y-auto">
+      <ResizableAside
+        panel={PANELS.settingsSections}
+        aria-label="Settings sections"
+        // On a phone the list fills the screen (the important classes beat the saved width) or is hidden, still mounted: the search stays.
+        className={cn(sectionOnly ? 'hidden' : 'flex flex-col', 'gap-0.5 px-2.5 py-3.5 bg-panel border-r border-line box-border overflow-y-auto phone:flex-1! phone:w-auto! phone:min-w-0! phone:border-r-0')}
+        handleClassName="phone:hidden"
+      >
         <label htmlFor="sset" className="sr-only">
           Search settings
         </label>
@@ -214,9 +246,9 @@ export default function SettingsScreen() {
           onKeyDown={(e) => {
             if (e.key === 'Enter' && visible[0]) choose(visible[0].id);
           }}
-          className="h-[34px] px-2.5 mb-2.5 rounded-md border border-line-3 bg-card text-ink text-[13px] outline-none focus:border-accent placeholder:text-ink-3"
+          className="h-[34px] touch:min-h-11 px-2.5 mb-2.5 rounded-md border border-line-3 bg-card text-ink text-[13px] outline-none focus:border-accent placeholder:text-ink-3"
         />
-        <nav aria-label="Settings" className="flex flex-col gap-0.5">
+        <nav ref={navRef} aria-label="Settings" className="flex flex-col gap-0.5">
           {SECTION_GROUPS.map((g) => {
             const items = visible.filter((s) => s.group === g.id);
             if (!items.length) return null;
@@ -229,11 +261,13 @@ export default function SettingsScreen() {
                   <button
                     key={s.id}
                     type="button"
+                    data-section={s.id}
                     aria-current={isCurrent(s.id) ? 'page' : undefined}
                     onClick={() => choose(s.id)}
-                    className={cn('h-8 px-2.5 border-0 rounded-[7px] text-left text-[13px]', isCurrent(s.id) ? 'bg-selected text-ink' : 'bg-transparent text-ink-2 hover:bg-raised')}
+                    className={cn('h-8 touch:min-h-11 px-2.5 border-0 rounded-[7px] text-left text-[13px] phone:flex phone:items-center phone:justify-between phone:gap-2 phone:text-[14px]', isCurrent(s.id) ? 'bg-selected text-ink' : 'bg-transparent text-ink-2 hover:bg-raised')}
                   >
                     {s.label}
+                    {phone && <Icon name="chevron-right" size={14} className="shrink-0 text-ink-3" />}
                   </button>
                 ))}
               </div>
@@ -247,48 +281,62 @@ export default function SettingsScreen() {
         </span>
       </ResizableAside>
 
-      <main ref={mainRef} data-settings-section={section} className="flex-1 min-w-[360px] overflow-y-auto px-8 py-[22px] box-border">
-        <div className="max-w-[760px] flex flex-col">
-          {loadErrors.length > 0 && <LoadErrorsBanner errors={loadErrors} projects={projects.map((p) => ({ id: p.id, name: p.name }))} />}
-          {!settings ? (
-            <div className="flex items-center gap-2 text-ink-3 text-[12.5px] py-10">
-              <Spinner /> Loading settings…
+      {/* One box in every layout, or a turned phone would mount the section again. Beside the list it draws nothing itself. */}
+      <div className={phone ? cn('flex-1 min-w-0 min-h-0 flex-col', listOnly ? 'hidden' : 'flex') : 'contents'}>
+        {sectionOnly && (
+          <div className="shrink-0 flex items-center gap-1 pl-1 pr-4 py-0.5 border-b border-line bg-panel">
+            <IconButton icon="chevron-left" aria-label="Back to all settings" title="Back to all settings" className="min-w-11 min-h-11" onClick={toList} />
+            {/* The section's own heading (`H1` in ui.tsx) is not shown on a phone. */}
+            <h1 ref={titleRef} tabIndex={-1} className="m-0 flex-1 min-w-0 truncate text-[15px] font-semibold outline-none">
+              {(SECTIONS.find((s) => s.id === current?.parent) ?? current)?.label}
+            </h1>
+          </div>
+        )}
+        {!listOnly && (
+          <main ref={mainRef} data-settings-section={section} className={cn('flex-1 overflow-y-auto px-8 py-[22px] phone:px-4 phone:py-4 box-border', MAIN_MIN_CLASS)}>
+            <div className="max-w-[760px] flex flex-col">
+              {loadErrors.length > 0 && <LoadErrorsBanner errors={loadErrors} projects={projects.map((p) => ({ id: p.id, name: p.name }))} />}
+              {!settings ? (
+                <div className="flex items-center gap-2 text-ink-3 text-[12.5px] py-10">
+                  <Spinner /> Loading settings…
+                </div>
+              ) : section === 'cli' || section === 'models' ? (
+                <ClaudeCodeSection settings={settings} tab={section} onTab={(t) => go(t)} builtIns={builtIns?.presets ?? null} />
+              ) : section === 'antigravity' ? (
+                <AntigravitySection settings={settings} />
+              ) : section === 'codex' ? (
+                <CodexSection settings={settings} />
+              ) : section === 'agents' ? (
+                <AgentsSection settings={settings} />
+              ) : section === 'orchestrator' ? (
+                <OrchestratorSection settings={settings} />
+              ) : section === 'tech' ? (
+                <TechniquesSection projects={projects} builtIns={builtIns?.techniques ?? null} />
+              ) : section === 'perms' ? (
+                <PermissionsSection settings={settings} projects={projects} {...(anchorProject ? { initialProjectId: anchorProject } : {})} />
+              ) : section === 'projects' ? (
+                <ProjectsSection projects={projects} errors={loadErrors} settings={settings} />
+              ) : section === 'artifacts' ? (
+                <ArtifactsSection settings={settings} />
+              ) : section === 'ext' ? (
+                <ExtensionSettingsSection />
+              ) : section === 'keys' ? (
+                <KeysSection />
+              ) : section === 'look' ? (
+                <AppearanceSection settings={settings} />
+              ) : section === 'editor' ? (
+                <EditorSection settings={settings} />
+              ) : section === 'updates' ? (
+                <UpdatesSection settings={settings} />
+              ) : section === 'diag' ? (
+                <DiagnosticsSection />
+              ) : (
+                <PrivacySection settings={settings} />
+              )}
             </div>
-          ) : section === 'cli' || section === 'models' ? (
-            <ClaudeCodeSection settings={settings} tab={section} onTab={(t) => go(t)} builtIns={builtIns?.presets ?? null} />
-          ) : section === 'antigravity' ? (
-            <AntigravitySection settings={settings} />
-          ) : section === 'codex' ? (
-            <CodexSection settings={settings} />
-          ) : section === 'agents' ? (
-            <AgentsSection settings={settings} />
-          ) : section === 'orchestrator' ? (
-            <OrchestratorSection settings={settings} />
-          ) : section === 'tech' ? (
-            <TechniquesSection projects={projects} builtIns={builtIns?.techniques ?? null} />
-          ) : section === 'perms' ? (
-            <PermissionsSection settings={settings} projects={projects} {...(anchorProject ? { initialProjectId: anchorProject } : {})} />
-          ) : section === 'projects' ? (
-            <ProjectsSection projects={projects} errors={loadErrors} settings={settings} />
-          ) : section === 'artifacts' ? (
-            <ArtifactsSection settings={settings} />
-          ) : section === 'ext' ? (
-            <ExtensionSettingsSection />
-          ) : section === 'keys' ? (
-            <KeysSection />
-          ) : section === 'look' ? (
-            <AppearanceSection settings={settings} />
-          ) : section === 'editor' ? (
-            <EditorSection settings={settings} />
-          ) : section === 'updates' ? (
-            <UpdatesSection settings={settings} />
-          ) : section === 'diag' ? (
-            <DiagnosticsSection />
-          ) : (
-            <PrivacySection settings={settings} />
-          )}
-        </div>
-      </main>
+          </main>
+        )}
+      </div>
     </div>
   );
 }

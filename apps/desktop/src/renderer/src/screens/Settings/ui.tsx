@@ -9,7 +9,7 @@ import { useSettings } from '../../stores/settings';
 import { toast } from '../../stores/ui';
 
 /** `.inp`: 34px, radius 8, line-3 border, card fill. */
-export const inp = 'h-[34px] px-2.5 rounded-md border border-line-3 bg-card text-ink text-[13px] outline-none focus:border-accent box-border min-w-0 placeholder:text-ink-3 disabled:opacity-50';
+export const inp = 'h-[34px] touch:min-h-11 px-2.5 rounded-md border border-line-3 bg-card text-ink text-[13px] outline-none focus:border-accent box-border min-w-0 placeholder:text-ink-3 disabled:opacity-50';
 /**
  * `.inp` at 12px. Not `cn(inp, 'text-[12px]')`: `cn` does not merge classes, and Tailwind emits
  * `text-[13px]` after `text-[12px]`, so the 13px would win.
@@ -18,10 +18,11 @@ export const inpSm = inp.replace('text-[13px]', 'text-[12px]');
 export const inpInvalid = '!border-bad';
 /** Small outline button (h30/32 in the design). */
 export const outlineBtn =
-  'inline-flex items-center justify-center h-[30px] px-3 rounded-[7px] border border-line-3 bg-transparent text-ink text-[12.5px] hover:bg-raised disabled:opacity-50 whitespace-nowrap';
+  'inline-flex items-center justify-center h-[30px] touch:min-h-11 touch:min-w-11 px-3 rounded-[7px] border border-line-3 bg-transparent text-ink text-[12.5px] hover:bg-raised disabled:opacity-50 whitespace-nowrap';
 
+/** A section's heading. On a phone the bar with the Back button names the section instead (index.tsx). */
 export function H1({ children }: { children: ReactNode }) {
-  return <h1 className="m-0 mb-1.5 text-[20px] font-semibold">{children}</h1>;
+  return <h1 className="phone:hidden m-0 mb-1.5 text-[20px] font-semibold">{children}</h1>;
 }
 
 export function Rd({ children, className, id, 'data-row-label': rowLabel }: { children: ReactNode; className?: string; id?: string; 'data-row-label'?: boolean }) {
@@ -68,7 +69,7 @@ export function GroupHeading({ children, id, info, infoLabel }: { children: Reac
 /**
  * An info button (stroke "i") whose shared tooltip holds the full explanation of a setting whose
  * description is cut to one line. Keyboard-reachable: Tab focuses it and the tooltip shows on focus.
- * By touch a tap shows it.
+ * By touch a tap shows it, and a second one or a tap elsewhere closes it; 44px around it take the tap.
  */
 export function InfoTip({ label, children }: { label: string; children: ReactNode }) {
   return (
@@ -93,7 +94,8 @@ export const CompactRows = createContext(false);
 /**
  * One settings row: title + description on the left, the control on the right. `control` receives
  * the ids to wire `aria-labelledby` / `aria-describedby`. `info`: the full explanation, behind an
- * info tooltip next to the title, when `desc` is the one-line version.
+ * info tooltip next to the title, when `desc` is the one-line version. On a phone a control that does not fit beside
+ * the text goes below it, and is never wider than the row.
  */
 export function Row({
   id,
@@ -136,14 +138,15 @@ export function Row({
       tabIndex={-1}
       className={cn(
         'flex items-center border-b border-line-6 flex-wrap scroll-mt-4 rounded-md outline-hidden',
-        compact ? 'gap-x-3 gap-y-2 py-2.5' : 'gap-4 py-3.5',
+        compact ? 'gap-x-3 gap-y-2 py-2.5' : 'gap-4 py-3.5 phone:gap-y-2.5',
+        'phone:*:max-w-full',
         // Landed on by Search settings: the accent outline for a moment (index.tsx `FOUND_MS`), fading
         // out unless the person prefers reduced motion.
         'outline-offset-2 transition-[outline-color] duration-500 motion-reduce:transition-none data-found:outline-2 data-found:outline-solid data-found:outline-accent',
         className,
       )}
     >
-      <div className={cn('flex-1 flex flex-col gap-[3px]', compact ? 'min-w-[150px]' : 'min-w-[260px]')}>
+      <div className={cn('flex-1 flex flex-col gap-[3px]', compact ? 'min-w-[150px]' : 'min-w-[260px] phone:min-w-[180px]')}>
         {info ? (
           <span className="flex items-center gap-1.5">
             {titleEl}
@@ -204,7 +207,7 @@ export function Pills<T extends string>({
     <div
       role="radiogroup"
       aria-label={label}
-      className="inline-flex flex-wrap gap-1 p-[3px] rounded-md bg-chrome border border-line-2"
+      className="inline-flex flex-wrap gap-1 p-[3px] phone:max-w-full rounded-md bg-chrome border border-line-2"
       onKeyDown={(e) => {
         if (e.key === 'ArrowRight' || e.key === 'ArrowDown') {
           e.preventDefault();
@@ -226,7 +229,7 @@ export function Pills<T extends string>({
             tabIndex={on || (value === undefined && o === options[0]) ? 0 : -1}
             onClick={() => onChange(o.value)}
             className={cn(
-              'border-0 rounded-sm px-3 whitespace-nowrap',
+              'border-0 rounded-sm px-3 whitespace-nowrap touch:min-h-11 touch:min-w-11 phone:max-w-full phone:whitespace-normal',
               size === 26 ? 'h-[26px] text-[12px]' : 'h-7 text-[12.5px]',
               on ? 'bg-selected text-ink font-semibold' : 'bg-transparent text-ink-3 hover:text-ink-2',
             )}
