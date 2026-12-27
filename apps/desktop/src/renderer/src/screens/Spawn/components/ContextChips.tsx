@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState, type ReactNode, type RefObject } from 'react';
 import type { ContextChip } from '@oide/protocol';
-import { Button, Chip, SegmentedControl, fieldClass } from '@oide/ui';
+import { Button, Chip, SegmentedControl, cn, fieldClass } from '@oide/ui';
 import { AttachFileButton, SketchButton, useImagePreview, type AttachmentsState } from '../../../components/Attachments';
 import { attachmentBytes, attachmentName, formatSize, imageSrc } from '../../../lib/attachments';
 import { ArtifactPicker } from '../../../components/ArtifactPicker';
@@ -11,6 +11,9 @@ import { OnceTip } from '../../../components/OnceTip';
 const CONTEXT_TIP_DELAY_MS = 800;
 
 type Kind = ContextChip['kind'];
+
+/** By touch a chip is as high as a finger, as the buttons beside it; a long name never leaves a phone's window. */
+const CHIP = 'touch:h-11 touch:px-3 touch:rounded-[22px] phone:max-w-full';
 
 export function chipLabel(c: ContextChip): string {
   if (c.kind === 'artifact') return c.title;
@@ -87,9 +90,9 @@ export function ContextChips({
             iconColor={c.kind === 'artifact' ? 'var(--color-link)' : undefined}
             onRemove={() => onChange(value.filter((v) => chipKey(v) !== chipKey(c)))}
             removeLabel={`Remove ${chipLabel(c)}`}
-            className={c.kind === 'file' ? 'font-mono text-[11.5px]!' : undefined}
+            className={cn(CHIP, c.kind === 'file' && 'font-mono text-[11.5px]!')}
           >
-            {chipLabel(c)}
+            <span className="phone:truncate">{chipLabel(c)}</span>
           </Chip>
         ))}
         {attachments?.items.map(({ key, attachment: a }) => {
@@ -97,14 +100,14 @@ export function ContextChips({
           // A sketch's thumbnail reopens the Sketch canvas (Edit sketch) instead of the preview.
           const sketch = key in attachments.sketches;
           return (
-            <Chip key={key} icon={a.kind === 'file' ? 'file' : undefined} onRemove={() => attachments.remove(key)} removeLabel={`Remove ${name}`} title={a.kind === 'file' ? a.path : name} className="max-w-[240px]">
+            <Chip key={key} icon={a.kind === 'file' ? 'file' : undefined} onRemove={() => attachments.remove(key)} removeLabel={`Remove ${name}`} title={a.kind === 'file' ? a.path : name} className={cn(CHIP, 'max-w-[240px]')}>
               {a.kind === 'image' ? (
                 <button
                   type="button"
                   aria-label={sketch ? `Edit ${name}` : `Preview ${name}`}
                   title={sketch ? 'Edit sketch' : undefined}
                   onClick={() => (sketch ? attachments.openSketch(key) : preview.open(key))}
-                  className={`inline-flex items-center gap-1.5 min-w-0 p-0 border-0 bg-transparent text-inherit hover:text-link ${sketch ? 'cursor-pointer' : 'cursor-zoom-in'}`}
+                  className={`inline-flex items-center gap-1.5 min-w-0 touch:min-h-11 p-0 border-0 bg-transparent text-inherit hover:text-link ${sketch ? 'cursor-pointer' : 'cursor-zoom-in'}`}
                 >
                   <img src={imageSrc(a)} alt="" className="w-4 h-4 rounded-[3px] object-cover" />
                   <span className="truncate">{name}</span>
@@ -125,7 +128,7 @@ export function ContextChips({
           aria-disabled={full || undefined}
           aria-describedby={full ? limitId : undefined}
           onClick={() => !full && setAdding((a) => !a)}
-          className={`h-[26px] px-2.5 rounded-[13px] border border-dashed border-line-hover bg-transparent text-ink-2 text-[12px] ${full ? 'opacity-50 cursor-default' : 'hover:text-ink hover:border-ink-4'}`}
+          className={`h-[26px] touch:h-11 px-2.5 rounded-[13px] touch:rounded-[22px] border border-dashed border-line-hover bg-transparent text-ink-2 text-[12px] ${full ? 'opacity-50 cursor-default' : 'hover:text-ink hover:border-ink-4'}`}
         >
           {addLabel(kinds)}
         </button>
@@ -280,7 +283,7 @@ function AddContext({
           onClose={onCancel}
         />
       ) : (
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 phone:flex-wrap phone:justify-end">
           <label htmlFor={id} className="sr-only">
             {kind === 'file' ? 'File path in the project' : 'URL'}
           </label>
@@ -296,7 +299,7 @@ function AddContext({
             }}
             placeholder={kind === 'file' ? 'src/shell/StatusBar.tsx' : 'https://…'}
             aria-invalid={error ? true : undefined}
-            className={fieldClass(34, 'chrome', Boolean(error), kind === 'file' ? 'flex-1 font-mono text-[12.5px]!' : 'flex-1')}
+            className={fieldClass(34, 'chrome', Boolean(error), cn('flex-1 phone:basis-full', kind === 'file' && 'font-mono text-[12.5px]!'))}
           />
           <Button size={32} variant="primary" onClick={submit}>
             Add

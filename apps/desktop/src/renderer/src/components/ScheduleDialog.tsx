@@ -38,7 +38,7 @@ const KIND_OPTIONS: Array<{ value: Kind; label: string }> = [
 const SCHEDULE_MODES: PermissionMode[] = ['default', 'acceptEdits', 'plan', 'auto'];
 
 const inp =
-  'h-[34px] px-2.5 rounded-md border border-line-3 bg-card text-ink text-[13px] outline-none focus:border-accent box-border min-w-0';
+  'h-[34px] px-2.5 rounded-md border border-line-3 bg-card text-ink text-[13px] outline-none focus:border-accent box-border min-w-0 touch:min-h-11';
 const LBL = 'text-[12px] font-semibold text-ink-2';
 
 export interface ScheduleEdit {
@@ -88,6 +88,7 @@ export function ScheduleDialog({
   const goalId = useId();
   const modeId = useId();
   const noteId = useId();
+  const formId = useId();
 
   useEffect(() => {
     if (!open) return;
@@ -142,9 +143,22 @@ export function ScheduleDialog({
       position="center"
       showClose
       description={<span id={noteId}>Each run is a new agent in its own worktree, on your plan.</span>}
+      footer={
+        // The actions stay in view above the keyboard while the form scrolls. The padding lines them up with it.
+        <div className="flex justify-end gap-2 flex-1 px-5 pt-1.5 pb-4 phone:p-0 phone:*:flex-1">
+          <Button size={32} onClick={onClose} disabled={busy}>
+            Cancel
+          </Button>
+          <Button size={32} variant="primary" type="submit" form={formId} disabled={busy || !!ruleError || !!goalError}>
+            {busy ? 'Saving…' : saveLabel}
+          </Button>
+        </div>
+      }
     >
       <form
-        className="flex flex-col gap-4 px-5 py-4"
+        id={formId}
+        // The dialog has a padding of its own: on a phone that one is enough.
+        className="flex flex-col gap-4 px-5 pt-4 phone:p-0"
         onSubmit={(e) => {
           e.preventDefault();
           void save();
@@ -173,7 +187,7 @@ export function ScheduleDialog({
               id={modeId}
               value={mode}
               onChange={(e) => setMode(e.target.value as PermissionMode)}
-              className={cn(inp, 'w-56')}
+              className={cn(inp, 'w-56 phone:w-full')}
             >
               {SCHEDULE_MODES.map((m) => (
                 <option key={m} value={m}>
@@ -187,6 +201,8 @@ export function ScheduleDialog({
           label="When it runs"
           variant="inset"
           size={28}
+          // The three share a phone's width, so none has to be scrolled to.
+          className="phone:flex phone:*:flex-auto phone:*:px-1.5"
           options={KIND_OPTIONS}
           value={kind}
           onChange={setKind}
@@ -196,7 +212,7 @@ export function ScheduleDialog({
             <legend id={daysId} className={cn(LBL, 'mb-1.5')}>
               Days
             </legend>
-            <div className="flex flex-wrap gap-1.5">
+            <div className="flex flex-wrap gap-1.5 phone:grid phone:grid-cols-4">
               {DAYS.map((d) => {
                 const on = days.includes(d.day);
                 return (
@@ -207,7 +223,7 @@ export function ScheduleDialog({
                     aria-label={d.long}
                     onClick={() => setDays(on ? days.filter((x) => x !== d.day) : [...days, d.day])}
                     className={cn(
-                      'h-[30px] min-w-[44px] px-2 rounded-md border text-[12.5px]',
+                      'h-[30px] min-w-[44px] px-2 rounded-md border text-[12.5px] touch:min-h-11',
                       on
                         ? 'border-accent bg-selected text-ink'
                         : 'border-line-3 bg-transparent text-ink-3 hover:text-ink',
@@ -230,7 +246,7 @@ export function ScheduleDialog({
               type="time"
               value={time}
               onChange={(e) => setTime(e.target.value)}
-              className={cn(inp, 'w-28 font-mono')}
+              className={cn(inp, 'w-28 touch:w-36 font-mono')}
               required
             />
             <span className="text-[12px] text-ink-3">local time</span>
@@ -264,14 +280,6 @@ export function ScheduleDialog({
             {error}
           </p>
         )}
-        <div className="flex justify-end gap-2 pt-1">
-          <Button size={32} onClick={onClose} disabled={busy}>
-            Cancel
-          </Button>
-          <Button size={32} variant="primary" type="submit" disabled={busy || !!ruleError || !!goalError}>
-            {busy ? 'Saving…' : saveLabel}
-          </Button>
-        </div>
       </form>
     </Dialog>
   );

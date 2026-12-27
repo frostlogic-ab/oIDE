@@ -381,6 +381,8 @@ the card matches every spec.
   Close, Esc and the browser's Back do to it and to the history, a turned phone, and the panel at 1280px with a mouse.
 - `phone-source-control.spec.ts` ([screen-source-control](screen-source-control.md#on-a-phone)): two projects with an agent's worktree
   each, by tapping only: Review, ···, Pull, a commit of chosen files with the keyboard open, branches, revert, a diverged branch.
+- `phone-spawn.spec.ts` ([screen-spawn](screen-spawn.md#on-a-phone)): one project, the fake Claude CLI and the agy and Codex
+  replayers, by tapping only: every option for each CLI, context, Minimize and Back, a schedule made and changed, agents started.
 - `smoke.spec.ts`: window and web preferences, isolation and CSP, error codes over real IPC, rail
   navigation by `aria-current`, Ctrl+K.
 - **Agents opens on the Line.** A spec that needs a tile (its prompt, badges or buttons) calls
