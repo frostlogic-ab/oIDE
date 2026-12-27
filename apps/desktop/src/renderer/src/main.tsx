@@ -9,6 +9,7 @@ import './styles/app.css';
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { App } from './App';
+import { followBackSteps } from './lib/backStep';
 import { installFallbackBridge, oide } from './lib/bridge';
 import { keymap } from './lib/keymap';
 import { followVisualViewport } from './lib/viewport';
@@ -242,6 +243,7 @@ async function boot() {
   keymap.setPlatform(isWebMode() ? /Mac|iPhone|iPad/i.test(navigator.platform) : oide.platform === 'darwin');
   keymap.attach(window);
   followVisualViewport();
+  followBackSteps();
 
   const root = document.getElementById('root');
   if (!root) throw new Error('#root missing');
