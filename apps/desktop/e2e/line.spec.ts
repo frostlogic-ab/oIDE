@@ -64,7 +64,7 @@ test('Agents opens on the line: two agents that ask the same are allowed with on
   // One card for both, and one click.
   const strip = page.getByRole('region', { name: 'What clears the most' });
   const card = strip.getByRole('listitem').filter({ hasText: '2 want npm test' });
-  await expect(card).toContainText('2 agents carry on.');
+  await expect(card).toContainText('Coupon field and Order summary carry on.');
   await card.getByRole('button', { name: 'Allow for both' }).click();
   await expect(card).toHaveCount(0);
   await expect(toasts.getByText(/needs permission/)).toHaveCount(0);

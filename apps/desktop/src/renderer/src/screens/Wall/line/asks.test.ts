@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { AgentSummary, PermissionRequest } from '@oide/protocol';
 import { formatResetTime } from '../../../lib/format';
 import { lineAgents } from '../../../lib/mock/wall';
-import { answeredToast, askGroups, askText, canResume, countWaiting, MAX_CARDS, requestKey } from './asks';
+import { answeredToast, askGroups, askText, canResume, countWaiting, MAX_CARDS, requestKey, type AskGroup } from './asks';
 
 const base = lineAgents()[0]!;
 let made = 0;
@@ -16,7 +16,12 @@ const asks = (input: unknown, patch: Partial<AgentSummary> = {}, toolName = 'Bas
 };
 const install = (patch?: Partial<AgentSummary>) => asks({ command: 'pnpm install' }, patch);
 const sizes = (agents: AgentSummary[]) => askGroups(agents).map((g) => g.agents.length);
-const text = (...agents: AgentSummary[]) => askText(askGroups(agents)[0]!);
+/** The card's text, with what comes next as it reads. */
+const read = (group: AskGroup) => {
+  const { next, ...rest } = askText(group);
+  return { ...rest, next: next.map((part) => (typeof part === 'string' ? part : part.title)).join('') };
+};
+const text = (...agents: AgentSummary[]) => read(askGroups(agents)[0]!);
 
 describe('askGroups: which requests are the same', () => {
   it('groups the same command in the same project, each agent with its own request', () => {
@@ -123,7 +128,7 @@ describe('askGroups: plan limits', () => {
   const limited = (title: string, resetAt?: number, patch: Partial<AgentSummary> = {}) => agent({ title, status: 'rate-limited', rateLimitResetAt: resetAt, ...patch });
   const cards = (agents: AgentSummary[], now = NOW) =>
     askGroups(agents, undefined, now).map((g) => {
-      const { title, next, button } = askText(g);
+      const { title, next, button } = read(g);
       return [title, next, button];
     });
 
@@ -159,11 +164,43 @@ describe('askGroups: plan limits', () => {
 });
 
 describe('askText', () => {
-  it('says how many, what, and what happens next', () => {
-    expect(text(install())).toEqual({ title: '1 wants', target: 'pnpm install', next: '1 agent carries on.', button: 'Allow', deny: 'Deny', about: 'pnpm install' });
-    expect(text(install(), install())).toMatchObject({ title: '2 want', next: '2 agents carry on.', button: 'Allow for both', deny: 'Deny for both' });
-    expect(text(...Array.from({ length: 5 }, () => install()))).toMatchObject({ title: '5 want', next: '5 agents carry on.', button: 'Allow for all 5', deny: 'Deny for all 5' });
-    expect(text(agent({ status: 'error' }))).toEqual({ title: '1 stopped with an error', next: '1 agent carries on.', button: 'Resume' });
+  it('says how many, what, and who carries on', () => {
+    const named = (n: number, make = install) => [...'ABCDE'].slice(0, n).map((title) => make({ title }));
+    expect(text(...named(1))).toEqual({ title: '1 wants', target: 'pnpm install', next: 'A carries on.', button: 'Allow', deny: 'Deny', about: 'pnpm install' });
+    expect(text(...named(2))).toMatchObject({ title: '2 want', next: 'A and B carry on.', button: 'Allow for both', deny: 'Deny for both' });
+    expect(text(...named(3))).toMatchObject({ next: 'A, B and C carry on.' });
+    expect(text(...named(5))).toMatchObject({ title: '5 want', next: 'A, B and 3 more carry on.', button: 'Allow for all 5', deny: 'Deny for all 5' });
+    const failed = (patch?: Partial<AgentSummary>) => agent({ status: 'error', ...patch });
+    expect(text(...named(1, failed))).toEqual({ title: '1 stopped with an error', next: 'A carries on.', button: 'Resume' });
+    expect(text(...named(4, failed))).toMatchObject({ next: 'A, B and 2 more carry on.' });
+  });
+
+  it('each title shown is its agent, also when two have the same title', () => {
+    const agents = [install({ title: 'Same' }), install({ title: 'Same' })];
+    expect(askText(askGroups(agents)[0]!).next).toEqual([agents[0], ' and ', agents[1], ' carry on.']);
+  });
+
+  describe('the error', () => {
+    const error = (...errors: Array<string | undefined>) => text(...errors.map((e) => agent({ status: 'error', error: e }))).error;
+
+    it('is the first line that says something', () => {
+      expect(error('\n  \r\nAPI Error: 401 · Please run /login\n    at main.js:1')).toBe('API Error: 401 · Please run /login');
+      expect(error(' \n ')).toBeUndefined();
+      expect(error(undefined)).toBeUndefined();
+    });
+
+    it('of several agents shows only when they share it', () => {
+      expect(error('No session\nat a.js', 'No session\nat b.js')).toBe('No session');
+      expect(error('No session', 'Disk full')).toBeUndefined();
+      expect(error('No session', undefined)).toBeUndefined();
+      const long = 'x'.repeat(300);
+      expect(error(`${long} a`, `${long} b`)).toBeUndefined();
+    });
+
+    it('is plain text of a safe length', () => {
+      expect(error('\u001b[31mfailed\u001b[0m\u0007 \u202eexe.txt\u200b')).toBe('failed exe.txt');
+      expect(error('x'.repeat(100_000))).toBe(`${'x'.repeat(199)}…`);
+    });
   });
 
   it('questions name their agents, and a plan is not called a question', () => {
