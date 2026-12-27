@@ -81,7 +81,7 @@ export function RevertDialog({
     >
       <fieldset className="m-0 p-0 border-0 flex flex-col gap-1.5 min-w-0">
         <legend className="text-[12px] font-semibold text-ink-2 mb-1.5 p-0">Files to revert</legend>
-        <div className="flex flex-col gap-1 max-h-[220px] overflow-auto">
+        <div className="flex flex-col gap-1 max-h-[220px] overflow-auto phone:max-h-none phone:overflow-visible">
           {files.map((f) => (
             <Checkbox
               key={f}

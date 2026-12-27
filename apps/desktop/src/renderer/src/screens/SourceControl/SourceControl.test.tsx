@@ -9,9 +9,12 @@ import { SyncState } from '@oide/protocol';
 import { DivergedDialog, openDiverged } from './DivergedDialog';
 import { useGit } from './gitStore';
 import { baseLabel, commitAuthor, divergedCopy, isDiverged, isDivergedPullError, isPushRejectedError, prView, statusView, syncView } from './model';
-import { setupMockApp } from './testing';
+import { setupMockApp, stubPhone } from './testing';
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
 
 describe('Source control screen', () => {
   it('shows one card per project, and scope switching filters them', async () => {
@@ -125,6 +128,42 @@ describe('Source control screen', () => {
     expect(invoke).toHaveBeenCalledWith('git.discard', { projectId: 'oide', files: undefined });
     await waitFor(() => expect(within(oide).queryByText(/uncommitted file/)).toBeNull());
     expect(screen.queryByRole('dialog', { name: 'Revert changes on main?' })).toBeNull();
+  });
+});
+
+describe('Source control on a phone', () => {
+  const follows = (a: Element, b: Element) => Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
+
+  it('has what needs you before the projects, without a button that opens it; a wide window has it after', async () => {
+    stubPhone();
+    await setupMockApp({ screen: 'source-control', params: {} });
+    render(<SourceControlScreen />);
+    await screen.findByText('Two worktrees change the same file');
+    const side = screen.getByRole('complementary', { name: 'Needs you' });
+    expect(follows(side, screen.getByRole('main'))).toBe(true);
+    expect(within(side).getAllByRole('heading')[0]!.textContent).toBe('Ready to review');
+    expect(screen.queryByRole('button', { name: 'Needs you' })).toBeNull();
+
+    cleanup();
+    vi.unstubAllGlobals();
+    render(<SourceControlScreen />);
+    expect(follows(screen.getByRole('main'), screen.getByRole('complementary', { name: 'Needs you' }))).toBe(true);
+  });
+
+  it('opens Review from "Ready to review" and from a worktree', async () => {
+    stubPhone();
+    await setupMockApp({ screen: 'source-control', params: {} });
+    render(<SourceControlScreen />);
+    const side = screen.getByRole('complementary', { name: 'Needs you' });
+    const ready = within(side).getAllByRole('link').find((l) => l.getAttribute('href')!.startsWith('#review/'))!;
+    fireEvent.click(ready);
+    const agentId = ready.getAttribute('href')!.replace('#review/', '');
+    expect(useRouter.getState().route).toMatchObject({ screen: 'review', params: { agentId } });
+
+    act(() => useRouter.setState({ route: { screen: 'source-control', params: {} } }));
+    const inRow = (await within(screen.getByRole('main')).findAllByRole('link', { name: /^Review / }))[0]!;
+    fireEvent.click(inRow);
+    expect(useRouter.getState().route).toMatchObject({ screen: 'review', params: { agentId: inRow.getAttribute('href')!.replace('#review/', '') } });
   });
 });
 
