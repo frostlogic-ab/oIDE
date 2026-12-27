@@ -58,6 +58,7 @@ const invoke = vi.fn(async (command: string, input: unknown): Promise<unknown> =
       };
     }
     case 'cli.detect':
+    case 'providers.detect':
       return claudeInfo;
     case 'shell.openExternal':
       return { ok: true };
@@ -191,6 +192,17 @@ describe('Settings screen', () => {
     act(() => useCli.setState({ checking: false }));
     cli('yes');
     expect(screen.getByText('CLI found and signed in')).toBeTruthy();
+  });
+
+  it('Check again after a sign-in shows "not checked" instead of "not signed in"', async () => {
+    act(() => useCli.setState({ detected: true, info: { ...claudeInfo, signedIn: 'no' } }));
+    open('cli');
+    expect(screen.getByText('CLI found, not signed in')).toBeTruthy();
+    invoke.mockClear();
+    invoke.mockImplementationOnce(async () => ({ ...claudeInfo, signedIn: 'unknown' }));
+    await act(async () => void fireEvent.click(screen.getByRole('button', { name: 'Check again' })));
+    expect(invoke.mock.calls[0]).toEqual(['providers.detect', { provider: 'claude', refresh: true }]);
+    expect(screen.getByText('CLI found, sign-in not checked')).toBeTruthy();
   });
 
   it('Allow Bypass toggle saves { claude: { allowBypass } }', async () => {

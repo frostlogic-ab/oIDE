@@ -1,4 +1,5 @@
 import { Suspense, lazy } from 'react';
+import { DEFAULT_ACCOUNT } from '@oide/protocol';
 import { Button, Dialog, Spinner } from '@oide/ui';
 import { useAccounts } from '../../stores/accounts';
 import { useAgy } from '../../stores/agy';
@@ -29,7 +30,8 @@ export function SignInDialog() {
     useTerminals.getState().close(session.key);
     if (agy) void useAgy.getState().detect(true);
     else if (codex) void useCodex.getState().detect(true);
-    else void useCli.getState().detect();
+    // An extra account has its own sign-in: closing its dialog says nothing about the CLI's own.
+    else void useCli.getState().detect(!session.account || session.account === DEFAULT_ACCOUNT);
     void useAccounts.getState().refresh();
   };
   const exited = session.status === 'exited' || session.status === 'error';

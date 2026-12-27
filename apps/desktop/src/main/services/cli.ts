@@ -78,6 +78,16 @@ export class CliService {
   }
 
   /**
+   * The person asked to check the CLI's own sign-in again (closing its sign-in dialog, Settings › Check again): an old
+   * "not signed in" goes back to `unknown`, then the CLI is detected. An auth error during the detection still wins.
+   * Plain `detect()` keeps a `no`: a window that loads is not a sign-in.
+   */
+  recheck(): Promise<CliInfo> {
+    this.signInStarted();
+    return this.detect();
+  }
+
+  /**
    * An agent started with the bare alias `family` reported the model the CLI ran. Every turn starts with an `init`,
    * so only another id or CLI version is stored and sent. All accounts share one CLI: the last report wins.
    */
