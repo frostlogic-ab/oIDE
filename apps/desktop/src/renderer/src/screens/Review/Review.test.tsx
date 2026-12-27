@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { pageFromCaption, Settings, TIP_IDS, type AgentSummary, type AgentVerification, type FileDiff, type TipId } from '@oide/protocol';
 import { setupMockApp } from '../SourceControl/testing';
 import { useAgents } from '../../stores/agents';
@@ -888,5 +888,202 @@ describe('gateNotApplying (Review › Verification reasons)', () => {
     expect(gateNotApplying({ workIn: 'worktree-from-main', branch: 'oide/x' }, { trusted: true }, on)).toBeUndefined();
     // Trust not known yet: no claim about it.
     expect(gateNotApplying(branch, undefined, on)).toBeUndefined();
+  });
+});
+
+describe('Review on a phone', () => {
+  let phone = true;
+  const listeners = new Set<() => void>();
+  const turn = (to: boolean) =>
+    act(() => {
+      phone = to;
+      listeners.forEach((fn) => fn());
+    });
+  beforeEach(() => {
+    phone = true;
+    // jsdom scrolls nothing.
+    Element.prototype.scrollIntoView = () => {};
+    vi.stubGlobal('matchMedia', () => ({
+      get matches() {
+        return phone;
+      },
+      addEventListener: (_: string, fn: () => void) => listeners.add(fn),
+      removeEventListener: (_: string, fn: () => void) => listeners.delete(fn),
+    }));
+  });
+  afterEach(() => {
+    cleanup();
+    listeners.clear();
+    vi.unstubAllGlobals();
+  });
+
+  const part = (name: 'Files' | 'Diff' | 'Summary') => within(screen.getByRole('radiogroup', { name: 'Part of the review' })).getByRole('radio', { name: new RegExp(`^${name}`) });
+  const inList = (path: string) => within(screen.getByRole('list', { name: 'Files' })).getByTitle(path);
+  const box = () => screen.getByLabelText('Comment for the agent') as HTMLTextAreaElement;
+  const file = () => screen.getByRole('main').querySelector('h2')!.textContent;
+  async function open(params: { path?: string } = {}) {
+    const app = await setupMockApp({ screen: 'review', params: { agentId: 'a-webhook', ...params } });
+    render(<ReviewScreen />);
+    await screen.findByTitle('src/webhooks/handler.ts');
+    return app;
+  }
+
+  it('shows one part at a time, with the number of files and comments on the switch; a file opens in Diff', async () => {
+    await open();
+    expect(part('Files').textContent).toContain('8 files');
+    expect(part('Summary').textContent).toContain('1 comment');
+    expect(part('Files').getAttribute('aria-checked')).toBe('true');
+    expect(screen.queryByRole('main')).toBeNull();
+    expect(screen.queryByRole('complementary', { name: 'Review summary' })).toBeNull();
+    // Nothing to drag, and no split view to pick.
+    expect(screen.queryByRole('separator')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Split' })).toBeNull();
+
+    fireEvent.click(inList('src/webhooks/handler.ts'));
+    expect(part('Diff').getAttribute('aria-checked')).toBe('true');
+    expect(file()).toBe('src/webhooks/handler.ts');
+    expect(screen.queryByRole('complementary', { name: 'Changed files' })).toBeNull();
+    fireEvent.click(part('Summary'));
+    expect(screen.getByRole('complementary', { name: 'Review summary' })).toBeTruthy();
+    expect(screen.queryByRole('main')).toBeNull();
+  });
+
+  it('opens on the diff when the route names a file, and a comment in Summary leads to its line', async () => {
+    await open({ path: 'src/webhooks/handler.ts' });
+    await waitFor(() => expect(part('Diff').getAttribute('aria-checked')).toBe('true'));
+    expect(file()).toBe('src/webhooks/handler.ts');
+    fireEvent.click(part('Summary'));
+    fireEvent.click(screen.getByRole('button', { name: /^retry\.ts:12/ }));
+    expect(part('Diff').getAttribute('aria-checked')).toBe('true');
+    expect(file()).toBe('src/webhooks/retry.ts');
+  });
+
+  it('keeps the comment that is being written, and the same diff, while the parts are switched', async () => {
+    await open();
+    fireEvent.click(inList('src/webhooks/retry.ts'));
+    fireEvent.click(screen.getByRole('button', { name: 'Comment on line 7' }));
+    fireEvent.change(box(), { target: { value: 'half a thought' } });
+    const field = box();
+    const diff = screen.getByRole('region', { name: 'Changes in src/webhooks/retry.ts' });
+    // The box is under the diff, not in it.
+    expect(diff.contains(field)).toBe(false);
+    fireEvent.click(part('Summary'));
+    fireEvent.click(part('Files'));
+    // The file that is open already: back to where it was.
+    fireEvent.click(inList('src/webhooks/retry.ts'));
+    expect(box()).toBe(field);
+    expect(box().value).toBe('half a thought');
+    expect(screen.getByRole('region', { name: 'Changes in src/webhooks/retry.ts' })).toBe(diff);
+    // Turned to a wide window: the text comes along.
+    turn(false);
+    expect(box().value).toBe('half a thought');
+    expect(screen.getByRole('region', { name: 'Changes in src/webhooks/retry.ts' }).contains(box())).toBe(true);
+  });
+
+  it('Cancel asks before it throws text away; without text it just closes', async () => {
+    await open({ path: 'src/webhooks/retry.ts' });
+    fireEvent.click(await screen.findByRole('button', { name: 'Comment on line 7' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(screen.queryByLabelText('Comment for the agent')).toBeNull();
+    expect(screen.queryByRole('dialog')).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Comment on line 7' }));
+    fireEvent.change(box(), { target: { value: 'half a thought' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    const ask = screen.getByRole('dialog', { name: 'Throw this comment away?' });
+    fireEvent.click(within(ask).getByRole('button', { name: 'Keep writing' }));
+    expect(box().value).toBe('half a thought');
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Throw away' }));
+    expect(screen.queryByLabelText('Comment for the agent')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Comment on line 7' })).toBeTruthy();
+  });
+
+  it('a comment that is not sent can be reworded, and removed', async () => {
+    const { invoke } = await open({ path: 'src/webhooks/retry.ts' });
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit comment' }));
+    expect(box().value).toBe("Add jitter so retries from many events don't line up.");
+    // Unchanged text is nothing to lose.
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Edit comment' }));
+    fireEvent.change(box(), { target: { value: 'Add jitter' } });
+    fireEvent.keyDown(box(), { key: 'Escape' });
+    expect(screen.getByRole('note', { name: 'Your comment on line 12' }).textContent).toContain('edit not saved');
+    fireEvent.click(screen.getByRole('button', { name: 'Edit comment' }));
+    expect(box().value).toBe('Add jitter');
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(invoke).toHaveBeenCalledWith('review.updateComment', { commentId: 'rc-1', body: 'Add jitter' }));
+    await waitFor(() => expect(screen.getByRole('note', { name: 'Your comment on line 12' }).textContent).toMatch(/not sent yetAdd jitter$/));
+    expect(screen.queryByLabelText('Comment for the agent')).toBeNull();
+    expect(part('Summary').textContent).toContain('1 comment');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Delete comment' }));
+    await waitFor(() => expect(screen.queryByRole('note')).toBeNull());
+  });
+
+  it('steps through the changes across files, and through the files', async () => {
+    const { invoke, real } = await setupMockApp({ screen: 'review', params: { agentId: 'a-webhook' } });
+    const patch = (n: number) => Array.from({ length: n }, (_, i) => `@@ -${i * 20 + 1},1 +${i * 20 + 1},1 @@\n-a${i}\n+b${i}`).join('\n') + '\n';
+    const diffs: FileDiff[] = [
+      { path: 'one.ts', status: 'modified', additions: 2, deletions: 2, binary: false, patch: patch(2) },
+      { path: 'logo.png', status: 'added', additions: 0, deletions: 0, binary: true, patch: '' },
+      { path: 'two.ts', status: 'modified', additions: 3, deletions: 3, binary: false, patch: patch(3) },
+    ];
+    invoke.mockImplementation(async (command, input) => (command === 'git.diff' ? (diffs as never) : real(command, input as never)));
+    render(<ReviewScreen />);
+    fireEvent.click(await within(await screen.findByRole('list', { name: 'Files' })).findByTitle('one.ts'));
+    const bar = screen.getByRole('group', { name: 'Go through the changes' });
+    const press = (name: string) => fireEvent.click(within(bar).getByRole('button', { name }));
+    const at = () => `${file()} ${/Change \d+\/\d+|No changes/.exec(bar.textContent!)![0]}`;
+    expect(at()).toBe('one.ts Change 1/2');
+    expect(within(bar).getByRole('button', { name: 'Previous change' })).toHaveProperty('disabled', true);
+    const seen = [];
+    for (let i = 0; i < 5; i++) {
+      press('Next change');
+      seen.push(at());
+    }
+    expect(seen).toEqual(['one.ts Change 2/2', 'logo.png (new file) No changes', 'two.ts Change 1/3', 'two.ts Change 2/3', 'two.ts Change 3/3']);
+    expect(within(bar).getByRole('button', { name: 'Next change' })).toHaveProperty('disabled', true);
+    const back = [];
+    for (let i = 0; i < 4; i++) {
+      press('Previous change');
+      back.push(at());
+    }
+    expect(back).toEqual(['two.ts Change 2/3', 'two.ts Change 1/3', 'logo.png (new file) No changes', 'one.ts Change 2/2']);
+    press('Next file');
+    expect(file()).toContain('logo.png');
+    press('Previous file');
+    expect(file()).toBe('one.ts');
+  });
+
+  it("a file's … has its right-click menu", async () => {
+    const { invoke } = await open();
+    fireEvent.click(screen.getByRole('button', { name: 'More for src/webhooks/handler.ts' }));
+    const menu = screen.getByRole('menu', { name: 'Actions for src/webhooks/handler.ts' });
+    expect(within(menu).getAllByRole('menuitem').map((i) => i.textContent)).toEqual(['Open in Files', 'Copy relative path', 'Copy full path', expect.any(String), 'Mark as viewed']);
+    fireEvent.click(within(menu).getByRole('menuitem', { name: 'Mark as viewed' }));
+    await waitFor(() => expect(invoke).toHaveBeenCalledWith('review.setViewed', { agentId: 'a-webhook', path: 'src/webhooks/handler.ts', viewed: true }));
+  });
+
+  it('shows the unified diff and keeps the split choice for a wide window', async () => {
+    phone = false;
+    await open();
+    fireEvent.click(screen.getByRole('button', { name: 'Split' }));
+    expect(screen.queryByRole('region', { name: /^Changes in/ })).toBeNull();
+    turn(true);
+    fireEvent.click(inList('src/webhooks/retry.ts'));
+    expect(screen.getByRole('region', { name: 'Changes in src/webhooks/retry.ts' })).toBeTruthy();
+    // Going to a comment does not touch the choice either.
+    fireEvent.click(part('Summary'));
+    fireEvent.click(screen.getByRole('button', { name: /^retry\.ts:12/ }));
+    turn(false);
+    expect(screen.getByRole('button', { name: 'Split' }).getAttribute('aria-pressed')).toBe('true');
+    expect(screen.queryByRole('region', { name: /^Changes in/ })).toBeNull();
+    // Beside each other again, with their handles.
+    expect(screen.queryByRole('radiogroup', { name: 'Part of the review' })).toBeNull();
+    expect(screen.getAllByRole('separator')).toHaveLength(2);
+    expect(screen.getByRole('complementary', { name: 'Review summary' })).toBeTruthy();
   });
 });

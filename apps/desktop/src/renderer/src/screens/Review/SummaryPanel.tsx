@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState } from 'react';
-import { Button, Icon, agentStatusMeta } from '@oide/ui';
+import { Button, Icon, agentStatusMeta, isTouch } from '@oide/ui';
 import { baseConflictHeldLine, designMismatch, designVerdictLine, followUpLine, landingModeOf, needsPerson, prFixHeldLine, resolutionLine, reviewedByLine, unmetCriteria, type AgentSummary, type LandingMode, type CheckResult, type CommandOutput, type HumanPathMatch, type ReviewComment, type ReviewDesignVerdict, type WorktreeInfo } from '@oide/protocol';
 import { ipcErrorMessage, oide } from '../../lib/bridge';
 import { mergeAgent, mergedToast } from '../../lib/mergeAgent';
@@ -133,10 +133,12 @@ export interface SummaryPanelProps {
    * nothing to push or merge, so the panel offers Archive instead of Open pull request / Merge.
    */
   nothingToPush?: boolean;
+  /** On a phone: Summary is the part of Review that shows. */
+  shown?: boolean;
 }
 
 /** Right column of Review: status, title, worktree → base, agent's summary and checks, feedback, decisions. */
-export function SummaryPanel({ agent, worktree, comments, prAvailable, prReason, onSendFeedback, onJump, sensitiveFiles = [], nothingToPush = false }: SummaryPanelProps) {
+export function SummaryPanel({ agent, worktree, comments, prAvailable, prReason, onSendFeedback, onJump, sensitiveFiles = [], nothingToPush = false, shown = true }: SummaryPanelProps) {
   const meta = agentStatusMeta(agent.status);
   const card = useReviewCard(agent);
   const branch = worktree?.branch ?? agent.branch ?? '';
@@ -325,86 +327,94 @@ export function SummaryPanel({ agent, worktree, comments, prAvailable, prReason,
   return (
     <ResizableAside
       panel={PANELS.reviewSummary}
+      part={{ shown }}
       aria-label="Review summary"
-      className="flex flex-col gap-3.5 p-4 bg-panel border-l border-line box-border overflow-auto"
+      className="flex flex-col gap-3.5 phone:gap-0 p-4 phone:p-0 bg-panel border-l border-line box-border overflow-auto phone:overflow-hidden"
     >
-      <div className="flex flex-col gap-1.5">
-        <span className="text-[11px] font-semibold flex items-center gap-1.5" style={{ color: meta.color }}>
-          <span aria-hidden="true" className="w-[7px] h-[7px] rounded-full" style={{ background: meta.color }} />
-          {isVerifying(agent) ? 'Verifying' : meta.label}
-        </span>
-        <h1 className="m-0 text-[16px] font-semibold">{agent.title}</h1>
-        {branch && !inProjectFolder && (
-          <span className="font-mono text-[11.5px] text-ink-3">
-            worktree {shortBranch(branch)} → {base}
+      {/* On a phone this scrolls and the main actions stay under it; elsewhere the whole panel scrolls as one. */}
+      <div className="contents phone:flex phone:flex-col phone:gap-3.5 phone:flex-1 phone:min-h-0 phone:overflow-y-auto phone:p-4 phone:wrap-anywhere">
+        <div className="flex flex-col gap-1.5">
+          <span className="text-[11px] font-semibold flex items-center gap-1.5" style={{ color: meta.color }}>
+            <span aria-hidden="true" className="w-[7px] h-[7px] rounded-full" style={{ background: meta.color }} />
+            {isVerifying(agent) ? 'Verifying' : meta.label}
           </span>
+          <h1 className="m-0 text-[16px] font-semibold">{agent.title}</h1>
+          {branch && !inProjectFolder && (
+            <span className="font-mono text-[11.5px] text-ink-3">
+              worktree {shortBranch(branch)} → {base}
+            </span>
+          )}
+          {inProjectFolder && <span className="font-mono text-[11.5px] text-ink-3">project folder</span>}
+        </div>
+
+        <CardBlock agent={agent} card={card} />
+
+        <CardChangeNote agent={agent} />
+
+        <div className="flex flex-col gap-1.5 p-3 rounded-lg bg-card border border-line-2 leading-normal">
+          <h2 className="m-0 text-[12px] font-semibold text-ink-2">Agent's summary</h2>
+          <span className="text-ink-2">{agent.review?.summary ?? "The agent hasn't submitted this for review yet. You can still read the diff and leave feedback."}</span>
+        </div>
+
+        <BudgetNote agent={agent} />
+
+        {needsPerson(agent) && <NeedsPersonBlock info={agent.needsPerson!} onJump={onJump} />}
+
+        {agent.review && (
+          <div className="flex flex-col gap-2">
+            <h2 className={`m-0 ${SECTION_LABEL}`}>Checks the agent ran</h2>
+            {agent.review.checks.length === 0 && <span className="text-[12.5px] text-ink-3">No checks reported.</span>}
+            <ul className="list-none m-0 p-0 flex flex-col gap-2">
+              {agent.review.checks.map((c, i) => (
+                <CheckRow key={`${c.name}-${i}`} c={c} />
+              ))}
+            </ul>
+          </div>
         )}
-        {inProjectFolder && <span className="font-mono text-[11.5px] text-ink-3">project folder</span>}
-      </div>
 
-      <CardBlock agent={agent} card={card} />
+        <EvidenceBlock agent={agent} />
 
-      <CardChangeNote agent={agent} />
+        <KeptBothNote agent={agent} />
 
-      <div className="flex flex-col gap-1.5 p-3 rounded-lg bg-card border border-line-2 leading-normal">
-        <h2 className="m-0 text-[12px] font-semibold text-ink-2">Agent's summary</h2>
-        <span className="text-ink-2">{agent.review?.summary ?? "The agent hasn't submitted this for review yet. You can still read the diff and leave feedback."}</span>
-      </div>
+        <VerificationSection agent={agent} changed={changedSinceVerified} />
 
-      <BudgetNote agent={agent} />
+        <MeasuredChecks agent={agent} />
 
-      {needsPerson(agent) && <NeedsPersonBlock info={agent.needsPerson!} onJump={onJump} />}
+        {!agent.reviewOf && <ReviewerSection agent={agent} criteriaHere={card !== 'loading' && !hasCardBlock(agent, card)} />}
 
-      {agent.review && (
-        <div className="flex flex-col gap-2">
-          <h2 className={`m-0 ${SECTION_LABEL}`}>Checks the agent ran</h2>
-          {agent.review.checks.length === 0 && <span className="text-[12.5px] text-ink-3">No checks reported.</span>}
-          <ul className="list-none m-0 p-0 flex flex-col gap-2">
-            {agent.review.checks.map((c, i) => (
-              <CheckRow key={`${c.name}-${i}`} c={c} />
+        <div className="flex flex-col gap-1.5">
+          <h2 className={`m-0 ${SECTION_LABEL}`}>
+            Your feedback · {comments.length} {comments.length === 1 ? 'comment' : 'comments'}
+          </h2>
+          {comments.length === 0 && <span className="text-[12.5px] text-ink-3">{isTouch() ? 'Tap' : 'Click'} a line in the diff to comment on it.</span>}
+          <ul className="list-none m-0 p-0 flex flex-col gap-1">
+            {comments.map((c) => (
+              <li key={c.id} className="min-w-0">
+                <button
+                  type="button"
+                  onClick={() => onJump(c.path, c.line, c.side)}
+                  className={`w-full text-left bg-transparent border-0 p-0 text-[12.5px] truncate cursor-pointer hover:text-ink touch:min-h-11 ${c.sent ? 'text-ink-3' : 'text-ink-2'}`}
+                  title={c.body}
+                >
+                  {c.author === 'reviewer' ? `Reviewer${c.severity ? ` (${c.severity})` : ''} · ` : ''}
+                  {baseName(c.path)}
+                  {c.line !== undefined ? (c.side === 'old' ? ` (removed line ${c.line})` : `:${c.line}`) : ''} · {c.body}
+                  {c.sent ? ' (sent)' : ''}
+                </button>
+              </li>
             ))}
           </ul>
         </div>
-      )}
 
-      <EvidenceBlock agent={agent} />
-
-      <KeptBothNote agent={agent} />
-
-      <VerificationSection agent={agent} changed={changedSinceVerified} />
-
-      <MeasuredChecks agent={agent} />
-
-      {!agent.reviewOf && <ReviewerSection agent={agent} criteriaHere={card !== 'loading' && !hasCardBlock(agent, card)} />}
-
-      <div className="flex flex-col gap-1.5">
-        <h2 className={`m-0 ${SECTION_LABEL}`}>
-          Your feedback · {comments.length} {comments.length === 1 ? 'comment' : 'comments'}
-        </h2>
-        {comments.length === 0 && <span className="text-[12.5px] text-ink-3">Click a line in the diff to comment on it.</span>}
-        <ul className="list-none m-0 p-0 flex flex-col gap-1">
-          {comments.map((c) => (
-            <li key={c.id} className="min-w-0">
-              <button
-                type="button"
-                onClick={() => onJump(c.path, c.line, c.side)}
-                className={`w-full text-left bg-transparent border-0 p-0 text-[12.5px] truncate cursor-pointer hover:text-ink ${c.sent ? 'text-ink-3' : 'text-ink-2'}`}
-                title={c.body}
-              >
-                {c.author === 'reviewer' ? `Reviewer${c.severity ? ` (${c.severity})` : ''} · ` : ''}
-                {baseName(c.path)}
-                {c.line !== undefined ? (c.side === 'old' ? ` (removed line ${c.line})` : `:${c.line}`) : ''} · {c.body}
-                {c.sent ? ' (sent)' : ''}
-              </button>
-            </li>
-          ))}
-        </ul>
+        <div className="flex-1" />
+        <DeployActions agent={agent} />
+        {sensitiveFiles.length > 0 && <SensitiveWarning files={sensitiveFiles} onJump={onJump} />}
       </div>
-
-      <div className="flex-1" />
-      <DeployActions agent={agent} />
-      {sensitiveFiles.length > 0 && <SensitiveWarning files={sensitiveFiles} onJump={onJump} />}
-      <div className="flex flex-col gap-2">
+      <div
+        role="group"
+        aria-label="Decide"
+        className="flex flex-col gap-2 phone:shrink-0 phone:max-h-[60%] phone:overflow-y-auto phone:px-4 phone:py-2.5 phone:border-t phone:border-line"
+      >
         <Button ref={sendRef} variant="secondary" size={36} className="rounded-md" disabled={sendState === 'busy' || (pending.length === 0 && unmetToSend === 0 && designToSend === 0)} onClick={() => void send()}>
           {sendLabel}
         </Button>
@@ -564,7 +574,7 @@ function NeedsPersonBlock({ info, onJump }: { info: NonNullable<AgentSummary['ne
         {info.sample.map((m, i) => (
           <li key={`${m.path}-${i}`} className="min-w-0 flex flex-col">
             {m.path && m.source !== 'unreadable' ? (
-              <button type="button" onClick={() => onJump(m.path)} className="bg-transparent border-0 p-0 text-left font-mono text-[12px] text-ink cursor-pointer hover:underline break-all">
+              <button type="button" onClick={() => onJump(m.path)} className="bg-transparent border-0 p-0 text-left font-mono text-[12px] text-ink cursor-pointer hover:underline break-all touch:min-h-11">
                 {m.path}
               </button>
             ) : m.path ? (
