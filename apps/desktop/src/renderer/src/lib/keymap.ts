@@ -89,6 +89,8 @@ export interface KeyEventLike {
   target: EventTarget | null;
   defaultPrevented?: boolean;
   isComposing?: boolean;
+  /** The key is held down. */
+  repeat?: boolean;
   preventDefault(): void;
 }
 

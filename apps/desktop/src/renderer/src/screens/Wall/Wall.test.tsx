@@ -53,7 +53,7 @@ function seed() {
   useProjects.setState({ list: projects, loaded: true });
   useSettings.setState({ settings });
   useScope.setState({ scope: 'all' });
-  useWall.setState({ view: 'active', filter: 'all', query: '', searchFocusPending: false, focusedId: null, highlighted: {}, compactFor: null });
+  useWall.setState({ view: 'active', filter: 'all', query: '', searchFocusPending: false, focusedId: null, highlighted: {}, compactFor: null, seen: {}, reading: null });
   useRouter.setState({ route: { screen: 'wall', params: {} }, back: [], forward: [] });
 }
 
@@ -363,6 +363,107 @@ describe('Wall tile: paths that always need a person', () => {
     flag('a-webhook', { needsPerson: { count: 1, sample: [{ path: '', pattern: 'unusual path', source: 'unreadable' }], submittedAt: 1 } });
     render(<WallScreen />);
     expect(tipOf(within(tile('a-webhook')).getByText('Needs a person'))).toMatch(/^1 changed file always needs a person's review\. /);
+  });
+});
+
+describe('a request that is cut off on its tile', () => {
+  const LONG = `${'pnpm test && '.repeat(40)}rm -rf ./tmp`;
+  const t = () => within(tile('a-bridge'));
+  const ask = (requestId: string, command = LONG, patch: object = {}) =>
+    act(() => {
+      const a = useAgents.getState().byId['a-bridge']!;
+      useAgents.getState().applySummary({ ...a, pendingPermission: { ...a.pendingPermission!, requestId, input: { command }, ...patch } });
+    });
+  const answered = () => invoke.mock.calls.filter(([c]) => c === 'agents.answerPermission').map(([, i]) => i);
+  const allow = (requestId: string) => ({ agentId: 'a-bridge', answer: { requestId, behavior: 'allow', always: false } });
+  const buttons = () => ['Show all', 'Allow once', 'Always in oide', 'Deny'].filter((name) => t().queryByRole('button', { name: new RegExp(`^${name}`) }));
+  const whole = () => t().queryByRole('region', { name: 'All of what it asks for' });
+  let now = 10_000;
+
+  beforeEach(() => {
+    // jsdom has no layout: text longer than about four lines of a tile overflows.
+    vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockImplementation(function (this: HTMLElement) {
+      return (this.textContent?.length ?? 0) > 160 ? 300 : 0;
+    });
+    vi.spyOn(performance, 'now').mockImplementation(() => now);
+  });
+  afterEach(() => vi.restoreAllMocks());
+
+  it('a short command is there in full, with Allow once beside it', () => {
+    render(<WallScreen />);
+    expect(t().getByText('npm install node-pty')).toBeTruthy();
+    expect(buttons()).toEqual(['Allow once', 'Always in oide', 'Deny']);
+  });
+
+  it('offers Show all and Deny; after Show all the whole text has the focus and can be allowed', async () => {
+    render(<WallScreen />);
+    ask('perm-long');
+    expect(buttons()).toEqual(['Show all', 'Deny']);
+    fireEvent.click(t().getByRole('button', { name: 'Show all' }), { detail: 1 });
+    expect(whole()!.textContent).toBe(LONG);
+    expect(whole()!.tabIndex).toBe(0);
+    await waitFor(() => expect(document.activeElement).toBe(whole()));
+    expect(buttons()).toEqual(['Allow once', 'Always in oide', 'Deny']);
+    // The second click of a double click lands on Allow once.
+    fireEvent.click(t().getByRole('button', { name: /^Allow once/ }), { detail: 2 });
+    expect(answered()).toEqual([]);
+    now += 600;
+    await act(async () => void fireEvent.click(t().getByRole('button', { name: /^Allow once/ }), { detail: 1 }));
+    expect(answered()).toEqual([allow('perm-long')]);
+    // Selecting text in it does not open the agent.
+    fireEvent.click(whole()!);
+    expect(useRouter.getState().route.screen).toBe('wall');
+  });
+
+  it('can be denied without showing all of it', async () => {
+    render(<WallScreen />);
+    ask('perm-long');
+    await act(async () => void fireEvent.click(t().getByRole('button', { name: 'Deny' })));
+    expect(answered()).toMatchObject([{ answer: { requestId: 'perm-long', behavior: 'deny' } }]);
+  });
+
+  it('the first Y shows all of it, a held Y does nothing more, and the next Y allows', async () => {
+    render(<WallScreen />);
+    ask('perm-long');
+    act(() => tile('a-bridge').focus());
+    press('y');
+    expect(whole()!.textContent).toBe(LONG);
+    act(() => void fireEvent.keyDown(document.activeElement!, { key: 'y', repeat: true }));
+    expect(answered()).toEqual([]);
+    await waitFor(() => expect(document.activeElement).toBe(whole()));
+    await act(async () => press('y'));
+    expect(answered()).toEqual([allow('perm-long')]);
+  });
+
+  it('a new request starts unseen, and the keyboard stays on the tile', async () => {
+    render(<WallScreen />);
+    ask('perm-long');
+    act(() => tile('a-bridge').focus());
+    press('y');
+    await waitFor(() => expect(document.activeElement).toBe(whole()));
+    ask('perm-next', `${LONG} --force`);
+    expect(whole()).toBeNull();
+    expect(buttons()).toEqual(['Show all', 'Deny']);
+    await waitFor(() => expect(document.activeElement).toBe(tile('a-bridge')));
+    press('y');
+    expect(answered()).toEqual([]);
+  });
+
+  it('Y does not allow for a tile the filter hides', () => {
+    render(<WallScreen />);
+    act(() => tile('a-bridge').focus());
+    act(() => useWall.setState({ filter: 'review' }));
+    press('y');
+    expect(answered()).toEqual([]);
+  });
+
+  it('a tool without words of its own shows its whole input, not the short summary', () => {
+    render(<WallScreen />);
+    ask('perm-mcp', '', { toolName: 'mcp__db__drop', input: { table: 'users' }, summary: 'Use drop (db)' });
+    expect(tile('a-bridge').textContent).toContain('"table": "users"');
+    expect(buttons()).toContain('Allow once');
+    ask('perm-mcp-2', '', { toolName: 'mcp__db__drop', input: { sql: LONG }, summary: 'Use drop (db)' });
+    expect(buttons()).toEqual(['Show all', 'Deny']);
   });
 });
 
