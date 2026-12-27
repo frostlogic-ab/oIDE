@@ -99,7 +99,8 @@ and the other is dropped.
 - It does not click the row, select text or start a drag. Moving more than 10px (a scroll), a second finger or a short tap
   opens nothing.
 - Fields, Monaco (`.monaco-editor`) and Excalidraw (`.excalidraw`) keep their own long press.
-- A long press is invisible: whatever only a right-click menu offers also needs a visible way in (`···`).
+- A long press is invisible: whatever only a right-click menu offers also needs a visible way in (`···`):
+  `useContextMenu().openFrom(button, target)` opens the same menu under a button (the Artifacts grid).
 - By touch a menu stays open when the page scrolls or resizes (opening it closes the keyboard, which does both); a finger
   that goes down outside closes it. `Menu` and `ContextMenu` stay inside the window and scroll when they are taller.
 - Telemetry: `context_menu_opened` has `via: touch`.
@@ -130,3 +131,4 @@ need their own `--output`.
 `phone-controls.spec.ts` covers the shared parts, and their desktop sizes with a mouse. From `apps/desktop`, after
 `pnpm run build:web`: `pnpm exec playwright test e2e/phone-controls.spec.ts`.
 `phone-sheets.spec.ts` covers sheets and Back on Source control, and its panel at 1280px.
+`phone-artifacts.spec.ts` covers the Artifacts grid ([screen-artifacts](screen-artifacts.md#on-a-phone)).

@@ -98,6 +98,7 @@ import './artifacts.css';
 import { ResizableAside, type PanelSheet } from '../../components/ResizableAside';
 import { MAIN_MIN_CLASS, PANELS } from '../../lib/panels';
 import { useBackStep } from '../../lib/backStep';
+import { onResize } from '../../lib/roomAbove';
 import { usePhone, useTouch } from '../../lib/phone';
 
 type Detail = CommandOutput<'artifacts.get'>;
@@ -1395,8 +1396,20 @@ function PickMark({ on, className }: { on: boolean; className: string }) {
 
 /** Select on touch and on a phone: how much is picked, what can be done with it, and Done. It stays at the bottom of the screen. */
 function SelectionBar({ summary, none, canMoveUp, onMove, onMoveUp, onDelete, onDone }: { summary: string; none: boolean; canMoveUp: boolean; onMove: () => void; onMoveUp: () => void; onDelete: () => void; onDone: () => void }) {
+  const bar = useRef<HTMLDivElement>(null);
+  // Toasts sit at the lower left (components/frame/Toasts.tsx): above the bar, not on its buttons.
+  useLayoutEffect(() => {
+    const el = bar.current;
+    if (!el) return;
+    const root = document.documentElement.style;
+    const stop = onResize([el], () => root.setProperty('--toast-lift', `${el.offsetHeight}px`));
+    return () => {
+      stop();
+      root.removeProperty('--toast-lift');
+    };
+  }, []);
   return (
-    <div role="group" aria-label="Selection" className="sticky bottom-0 z-10 mt-auto -mx-5 phone:-mx-3 px-5 phone:px-3 py-2 flex flex-col gap-2 border-t border-line-3 bg-panel">
+    <div ref={bar} role="group" aria-label="Selection" className="sticky bottom-0 z-10 mt-auto -mx-5 phone:-mx-3 px-5 phone:px-3 py-2 flex flex-col gap-2 border-t border-line-3 bg-panel">
       <div className="flex items-center gap-2">
         <span role="status" className="flex-1 min-w-0 text-[13px] font-semibold">
           {none ? 'Tap what you want to select.' : summary}

@@ -2913,7 +2913,10 @@ describe('Folders (screen-artifacts.md › Folders)', () => {
 
       fireEvent.click(screen.getByRole('button', { name: 'Select' }));
       fireEvent.click(await tile('Clients'));
+      // Toasts keep clear of the bar while it is there.
+      expect(document.documentElement.style.getPropertyValue('--toast-lift')).toMatch(/px$/);
       fireEvent.click(within(bar()).getByRole('button', { name: 'Done' }));
+      expect(document.documentElement.style.getPropertyValue('--toast-lift')).toBe('');
       expect(screen.queryByRole('group', { name: 'Selection' })).toBeNull();
       expect((await tile('Clients')).getAttribute('aria-pressed')).toBe('false');
     });

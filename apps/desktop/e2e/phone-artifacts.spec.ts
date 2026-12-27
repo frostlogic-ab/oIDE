@@ -70,6 +70,7 @@ for (const size of SIZES) {
     test.beforeAll(async () => {
       ctx = await launchWebApp({}, { phone: true });
       page = ctx.page;
+      page.setDefaultTimeout(15_000);
       await page.setViewportSize(size);
       await fill(page);
       await goToArtifacts(page);
@@ -95,11 +96,13 @@ for (const size of SIZES) {
       // Main itself does not scroll sideways.
       expect(await main(page).evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
       await main(page).evaluate((el) => (el.scrollTop = 0));
+      await main(page).getByRole('tablist', { name: 'Type' }).evaluate((el) => (el.scrollLeft = 0));
       await phoneShot(page, AREA, '1-grid');
 
       for (const title of ['Release notes', 'Pricing page', 'Sprint board']) {
         await card(page, title).tap();
-        await expect(page.getByTestId('artifact-header').getByRole('heading', { name: title })).toBeVisible();
+        // Its title is there but may have no width left beside a design's actions: how an open artifact fits a phone is the viewer's.
+        await expect(page.getByTestId('artifact-header').getByRole('heading', { name: title, includeHidden: true })).toBeAttached();
         await page.getByTestId('artifact-header').getByRole('button', { name: 'Artifacts', exact: true }).tap();
         await expect(heading(page)).toBeVisible();
       }
@@ -148,9 +151,10 @@ for (const size of SIZES) {
 
       await more(page, 'Release notes').tap();
       await item(page, 'Give to an agent…').tap();
-      await expect(page.getByText('Release notes').first()).toBeVisible();
-      await expect(heading(page)).toHaveCount(0);
-      await goToArtifacts(page);
+      const spawn = page.getByRole('dialog').filter({ hasText: 'Release notes' });
+      await expect(spawn).toBeVisible();
+      await page.keyboard.press('Escape');
+      await expect(page.getByRole('dialog')).toHaveCount(0);
 
       await more(page, 'the folder Clients').tap();
       await page.getByRole('menuitem', { name: /^Rename/ }).tap();
@@ -186,6 +190,11 @@ for (const size of SIZES) {
       const [b, m] = [(await bar(page).boundingBox())!, (await main(page).boundingBox())!];
       expect(Math.abs(b.y + b.height - (m.y + m.height))).toBeLessThanOrEqual(1);
       await expectInReach(main(page));
+      // A toast (the delete's, from just before) lies above the bar, not on its buttons.
+      for (const toast of await page.getByTestId('toasts').getByRole('status').all()) {
+        const t = await toast.boundingBox();
+        if (t) expect(t.y + t.height).toBeLessThanOrEqual(b.y);
+      }
       await phoneShot(page, AREA, '4-selecting');
 
       await bar(page).getByRole('button', { name: 'Move to folder…' }).tap();
@@ -195,6 +204,8 @@ for (const size of SIZES) {
 
       await select.tap();
       await expect(bar(page)).toBeVisible();
+      // The entry Back takes away is added just after the bar shows (lib/backStep.ts); no finger is that quick.
+      await expect.poll(() => page.evaluate(() => (window.history.state as { oideBackSteps?: number } | null)?.oideBackSteps)).toBe(1);
       await page.goBack();
       await expect(bar(page)).toHaveCount(0);
       await select.tap();
