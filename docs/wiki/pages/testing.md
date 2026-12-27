@@ -377,8 +377,10 @@ the card matches every spec.
   `launchWebApp(env, { phone: true })` (390 × 844, touch, mobile). Finger sizes and field text of the shared controls, dialogs
   with the keyboard's room gone, a long press, tooltips after a tap, and the desktop sizes with a mouse at 1280px. The helpers
   for every phone spec are in `e2e/phone.ts`; its screenshots in `test-results/phone/` are gone at the next Playwright run.
-- `phone-sheets.spec.ts` ([phone](phone.md#side-panels-are-sheets)): the same setup; a side panel as a sheet on Source control, what
+- `phone-sheets.spec.ts` ([phone](phone.md#side-panels-are-sheets)): the same setup; the Marketplace's details as a sheet, what
   Close, Esc and the browser's Back do to it and to the history, a turned phone, and the panel at 1280px with a mouse.
+- `phone-source-control.spec.ts` ([screen-source-control](screen-source-control.md#on-a-phone)): two projects with an agent's worktree
+  each, by tapping only: Review, ···, Pull, a commit of chosen files with the keyboard open, branches, revert, a diverged branch.
 - `smoke.spec.ts`: window and web preferences, isolation and CSP, error codes over real IPC, rail
   navigation by `aria-current`, Ctrl+K.
 - **Agents opens on the Line.** A spec that needs a tile (its prompt, badges or buttons) calls

@@ -135,7 +135,7 @@ export function DivergedDialog() {
           </>
         }
       >
-        <ul aria-label="Conflicting files" className="m-0 p-0 list-none flex flex-col gap-1 max-h-[220px] overflow-auto">
+        <ul aria-label="Conflicting files" className="m-0 p-0 list-none flex flex-col gap-1 max-h-[220px] overflow-auto phone:max-h-none phone:overflow-visible">
           {conflicts.map((f) => (
             <li key={f} className="font-mono text-[12px] text-ink-2 break-all">
               {f}
@@ -182,7 +182,7 @@ export function DivergedDialog() {
       <fieldset className="m-0 p-0 border-0 flex flex-col gap-2.5">
         <legend className="text-[12px] font-semibold text-ink-2 mb-2 p-0">How to combine them</legend>
         {options.map((o) => (
-          <label key={o.v} className="flex items-start gap-2 text-[13px] cursor-pointer">
+          <label key={o.v} className="flex items-start gap-2 text-[13px] cursor-pointer touch:min-h-11 phone:wrap-anywhere">
             <input
               type="radio"
               name={name}
@@ -200,7 +200,7 @@ export function DivergedDialog() {
         ))}
       </fieldset>
       <div className="mt-3.5">
-        <Checkbox checked={push} disabled={busy} onChange={setPush} label={`Push to ${upstream} when done`} />
+        <Checkbox checked={push} disabled={busy} onChange={setPush} label={<span className="phone:wrap-anywhere">Push to {upstream} when done</span>} />
       </div>
       {dirty > 0 && (
         <p className="mt-3 mb-0 text-[12px] text-ink-3">

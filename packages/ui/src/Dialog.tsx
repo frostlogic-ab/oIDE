@@ -136,7 +136,7 @@ export function Dialog({
             <div className="flex items-center gap-3 shrink-0">
               {icon}
               <div className="flex flex-col gap-[3px] flex-1 min-w-0">
-                <h2 id={titleId} className="m-0 text-[15px] font-semibold">
+                <h2 id={titleId} className="m-0 text-[15px] font-semibold phone:wrap-anywhere">
                   {title}
                 </h2>
                 {description && (

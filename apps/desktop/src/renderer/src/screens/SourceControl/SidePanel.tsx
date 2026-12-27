@@ -10,20 +10,15 @@ import { PANELS } from '../../lib/panels';
 
 const SECTION_LABEL = 'text-[11px] font-semibold tracking-[0.08em] uppercase text-ink-3';
 
-/** Right column of Source control: Ready to review, Heads-up (overlaps, unpushed commits). */
+/** Right column of Source control, the top of the page on a phone: Ready to review, Heads-up (overlaps, unpushed commits). */
 export function SidePanel({
   projects,
   git,
   agents,
-  open,
-  onClose,
 }: {
   projects: Project[];
   git: Record<string, ProjectGit>;
   agents: AgentSummary[];
-  /** On a phone, where it is a sheet: whether it shows. */
-  open: boolean;
-  onClose(): void;
 }) {
   const byId = Object.fromEntries(agents.map((a) => [a.id, a]));
   const names = Object.fromEntries(projects.map((p) => [p.id, p.name]));
@@ -35,9 +30,10 @@ export function SidePanel({
   return (
     <ResizableAside
       panel={PANELS.sourceControlSide}
-      sheet={{ open, onClose, title: 'Needs you' }}
+      handleClassName="phone:hidden"
       aria-label="Needs you"
-      className="flex flex-col gap-3 px-4 py-[18px] bg-panel border-l border-line box-border overflow-auto"
+      // `!` beats the panel's own width: on a phone it is as wide as the page and scrolls with it.
+      className="flex flex-col gap-3 px-4 py-[18px] bg-panel border-l border-line box-border overflow-auto phone:flex-none! phone:w-full! phone:min-w-0! phone:overflow-visible phone:px-3 phone:py-4 phone:border-l-0 phone:border-b phone:wrap-anywhere"
     >
       <h2 className={`m-0 ${SECTION_LABEL}`}>Ready to review</h2>
       {ready.length === 0 && <span className="text-[12px] text-ink-3">Nothing is waiting for your review.</span>}
@@ -73,8 +69,8 @@ export function SidePanel({
         <UnpushedCard key={p.id} project={p} n={git[p.id]?.sync?.ahead ?? 0} branch={git[p.id]?.sync?.branch ?? 'main'} />
       ))}
 
-      <div className="flex-1" />
-      <span className="text-[12px] text-ink-3 leading-normal">Project scope is shared: picking a project here also scopes the agent wall and Files.</span>
+      <div className="flex-1 phone:hidden" />
+      <span className="phone:hidden text-[12px] text-ink-3 leading-normal">Project scope is shared: picking a project here also scopes the agent wall and Files.</span>
     </ResizableAside>
   );
 }

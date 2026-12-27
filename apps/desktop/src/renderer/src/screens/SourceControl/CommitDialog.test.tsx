@@ -60,6 +60,26 @@ describe('CommitDialog', () => {
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
+  it('commits only the files that stay ticked, and says how many', async () => {
+    const { invoke, real } = await setupMockApp();
+    invoke.mockImplementation(((command: string, input: never) => (command === 'git.commit' ? Promise.resolve(commit) : real(command as never, input))) as never);
+    render(dialog(() => {}));
+    fireEvent.change(screen.getByRole('textbox', { name: 'Commit message' }), { target: { value: 'Fix it' } });
+    fireEvent.click(screen.getByRole('checkbox', { name: 'b.ts' }));
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Commit 1 of 2' }));
+    });
+    expect(invoke).toHaveBeenCalledWith('git.commit', { projectId: 'oide', message: 'Fix it', files: ['a.ts'] });
+  });
+
+  it('has its actions outside the part that scrolls, so the keyboard cannot push Commit out of view', async () => {
+    await setupMockApp();
+    render(dialog(() => {}));
+    const scroller = screen.getByRole('textbox', { name: 'Commit message' }).closest('.overflow-y-auto')!;
+    expect(scroller.contains(screen.getByRole('checkbox', { name: 'b.ts' }))).toBe(true);
+    expect(scroller.contains(screen.getByRole('button', { name: 'Commit' }))).toBe(false);
+  });
+
   it('keeps a typed message when closed and reopened', async () => {
     await setupMockApp();
     const { rerender } = render(dialog(() => {}));
