@@ -1,6 +1,7 @@
 import { createElement, useCallback, useEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactElement } from 'react';
 import { ContextMenu, type ContextMenuEntry } from './ContextMenu.js';
 import { isTouchContextMenu, watchLongPress } from './longPress.js';
+import { isTouch } from './touch.js';
 
 /** How a right-click menu was opened: the pointer (right click), a finger (long press) or the keyboard (Menu key, Shift+F10). */
 export type ContextMenuVia = 'pointer' | 'touch' | 'key';
@@ -25,6 +26,8 @@ export interface UseContextMenu<T> {
   target: T | undefined;
   /** Right click or a long press opens the menu at the pointer; the Menu key or Shift+F10 opens it under the element. */
   bind: (target?: T) => ContextMenuBinding;
+  /** A visible "…" button opens the same menu under itself: `onClick={(e) => cm.openFrom(e.currentTarget, row)}`. */
+  openFrom: (button: Element, target?: T) => void;
   /** Closes the menu. */
   close: () => void;
   /** The `<ContextMenu>` while open, else null. Items and label may depend on the target. */
@@ -71,6 +74,11 @@ export function useContextMenu<T = undefined>(options: UseContextMenuOptions<T> 
     },
   });
 
+  const openFrom = (button: Element, target?: T) => {
+    const b = button.getBoundingClientRect();
+    show({ x: b.left, y: b.bottom }, target, isTouch() ? 'touch' : 'pointer');
+  };
+
   const menu: UseContextMenu<T>['menu'] = (items, label) => {
     if (!state) return null;
     return createElement(ContextMenu, {
@@ -81,5 +89,5 @@ export function useContextMenu<T = undefined>(options: UseContextMenuOptions<T> 
     });
   };
 
-  return { open: !!state, target: state?.target, bind, close, menu };
+  return { open: !!state, target: state?.target, bind, openFrom, close, menu };
 }

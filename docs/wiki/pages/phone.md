@@ -81,6 +81,13 @@ const select = (item) => { …; if (isPhone()) setDetailsOpen(true); };
   phone:w-full! phone:min-w-0!` on the panel (they beat its own width), `handleClassName="phone:hidden"`.
 - Focus goes to the sheet, Tab stays in it, and it returns to what opened it (`lib/useSheet.ts`).
 
+### Parts, one at a time
+
+When every panel is what people come for, and all of them do not fit in one column, a phone shows one at a time with a switch
+([Review](screen-review.md#on-a-phone): Files, Diff, Summary). `ResizableAside` takes `part={{ shown }}` for that: on a phone it
+fills the nearest positioned box while shown and is `hidden` otherwise, always mounted, without a handle; elsewhere it is the panel
+it always was. Hide `<main>` with `visibility: hidden`, not `hidden`: it keeps its scroll place.
+
 **Back closes what is open.** The router keeps its routes in memory, so the browser's Back leaves oIDE. `useBackStep(open, close)`
 (`lib/backStep.ts`) gives whatever is open an entry of its own in the browser's history: Back, or Android's back gesture, calls
 `close`, and closing it another way takes the entry away. A sheet has it already. Use it for other things that cover a phone's
@@ -130,4 +137,5 @@ need their own `--output`.
 `phone-controls.spec.ts` covers the shared parts, and their desktop sizes with a mouse. From `apps/desktop`, after
 `pnpm run build:web`: `pnpm exec playwright test e2e/phone-controls.spec.ts`.
 `phone-sheets.spec.ts` covers sheets and Back on the Marketplace's details, and that panel at 1280px.
-`phone-source-control.spec.ts` covers [Source control](screen-source-control.md#on-a-phone).
+`phone-source-control.spec.ts` covers [Source control](screen-source-control.md#on-a-phone), `phone-review.spec.ts`
+[Review](screen-review.md#on-a-phone).

@@ -154,6 +154,11 @@ export function registerReviewHandlers(router: IpcRouter, s: Services, _ctx: Mai
     s.agents.require(agentId);
     return r.addComment({ agentId, path, ...(line !== undefined ? { line, side } : {}), body });
   });
+  router.register('review.updateComment', ({ commentId, body }) => {
+    const c = r.updateComment(commentId, body);
+    if (!c) throw new IpcError('This comment was already sent or deleted.', 'not_found');
+    return c;
+  });
   router.register('review.deleteComment', ({ commentId }) => {
     if (!r.deleteComment(commentId)) throw new IpcError(`Unknown comment ${commentId}`, 'not_found');
     return OK;

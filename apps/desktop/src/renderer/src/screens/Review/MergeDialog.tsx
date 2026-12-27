@@ -179,7 +179,7 @@ function ConflictList({ files, prediction }: { files: string[]; prediction?: Mer
     <ul aria-label="Conflicted files" className="list-none m-0 p-0 flex flex-col gap-1 max-h-[180px] overflow-auto">
       {files.map((f) => (
         <li key={f} className="flex items-center gap-2 min-w-0">
-          <span className="font-mono text-[12px] text-bad-bright truncate" title={f}>
+          <span className="font-mono text-[12px] text-bad-bright truncate phone:whitespace-normal" title={f}>
             {f}
           </span>
           {binary.has(f) && <Badge tone="warn">binary</Badge>}
@@ -234,7 +234,7 @@ export function SensitiveWarning({ files, onJump }: { files: Array<{ path: strin
         {files.map((f) => (
           <li key={f.path} className="min-w-0">
             {onJump ? (
-              <button type="button" onClick={() => onJump(f.path)} className="bg-transparent border-0 p-0 text-left font-mono text-[12px] text-ink cursor-pointer hover:underline" title={f.reason}>
+              <button type="button" onClick={() => onJump(f.path)} className="bg-transparent border-0 p-0 text-left font-mono text-[12px] text-ink cursor-pointer hover:underline touch:min-h-11" title={f.reason}>
                 {f.path}
               </button>
             ) : (

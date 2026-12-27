@@ -4,7 +4,7 @@ title: The Review screen
 summary: Read an agent's diff file by file, comment on lines, send the comments back as feedback, see checks, evidence screenshots and an optional reviewer's verdict.
 areas: [review]
 screens: [review]
-commands: [git.diff, review.comments, review.addComment, review.deleteComment, review.sendFeedback, review.setViewed, review.viewed, review.evidence, review.card, review.designs, review.designShot, review.requestReview, review.reviewerState]
+commands: [git.diff, review.comments, review.addComment, review.updateComment, review.deleteComment, review.sendFeedback, review.setViewed, review.viewed, review.evidence, review.card, review.designs, review.designShot, review.requestReview, review.reviewerState]
 tools: [oide_invoke, agent_read, agent_send, ui_open]
 stations: []
 guide: [screens/review.md, worktrees-and-review.md]
@@ -35,7 +35,7 @@ Reading is free. Send feedback wakes the agent: a Max running slot (default 3, o
 
 ## How to drive it
 - `git.diff`: the agent's changes, file by file.
-- `review.comments`, `review.addComment`, `review.deleteComment`: read and write line comments.
+- `review.comments`, `review.addComment`, `review.updateComment` (reword one not sent yet), `review.deleteComment`: read and write line comments.
 - `review.sendFeedback`: send the comments (and an optional note) as the agent's next message.
 - `review.viewed` and `review.setViewed`: which files were marked as viewed.
 - `review.evidence`: one screenshot from the agent's evidence.

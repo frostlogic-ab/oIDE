@@ -316,7 +316,7 @@ function RunRow({ agentId, check: c, load }: { agentId: string; check: ChecksRun
 
   return (
     <li className="flex flex-col gap-1.5 min-w-0">
-      <div className={`flex gap-2 items-center min-w-0 ${STATUS[c.status].className}`}>
+      <div className={`flex phone:flex-wrap gap-2 phone:gap-y-0 items-center min-w-0 ${STATUS[c.status].className}`}>
         <StatusIcon status={c.status} />
         <span className="min-w-0 truncate" title={c.name}>
           {c.name}
@@ -326,11 +326,11 @@ function RunRow({ agentId, check: c, load }: { agentId: string; check: ChecksRun
             Flaky
           </Badge>
         )}
-        {detail.length > 0 && <span className="text-ink-3 text-[12px] whitespace-nowrap">· {detail.join(' · ')}</span>}
+        {detail.length > 0 && <span className="text-ink-3 text-[12px] whitespace-nowrap phone:whitespace-normal">· {detail.join(' · ')}</span>}
         {finished && (
           <button
             type="button"
-            className="ml-auto shrink-0 bg-transparent border-0 p-0 text-link hover:text-link-hover hover:underline text-[12px] cursor-pointer"
+            className="ml-auto shrink-0 bg-transparent border-0 p-0 text-link hover:text-link-hover hover:underline text-[12px] cursor-pointer touch:min-h-11"
             aria-expanded={output !== null}
             aria-controls={outputId}
             aria-label={`${output ? 'Hide' : 'View'} output of ${c.name}`}
@@ -382,7 +382,7 @@ function OutputBlock({ name, heading, out }: { name: string; heading?: string; o
       <pre
         tabIndex={0}
         aria-label={heading ? `Output of ${name}, ${heading.toLowerCase()}` : `Output of ${name}`}
-        className="m-0 p-2.5 rounded-md bg-chrome border border-line-2 font-mono text-[11.5px] leading-[1.5] text-ink-2 whitespace-pre-wrap break-all max-h-[320px] overflow-auto"
+        className="m-0 p-2.5 rounded-md bg-chrome border border-line-2 font-mono text-[11.5px] leading-[1.5] text-ink-2 whitespace-pre-wrap break-all max-h-[320px] phone:max-h-[calc(var(--app-height)*0.4)] overflow-auto"
       >
         {out.text || '(no output)'}
       </pre>
