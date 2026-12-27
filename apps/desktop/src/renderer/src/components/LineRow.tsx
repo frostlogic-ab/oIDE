@@ -15,7 +15,7 @@ import { ROW_LIGHT, type RowLight } from './rowLight';
 import { StatusMark } from './StatusMark';
 
 /** Marks that ask for a look: their titles are the brightest. */
-const BRIGHT: ReadonlySet<LineMark> = new Set<LineMark>(['permission', 'question', 'stopped', 'limit', 'failed', 'failing', 'unchecked']);
+const BRIGHT: ReadonlySet<LineMark> = new Set<LineMark>(['permission', 'question', 'stopped', 'limit', 'failed', 'failing', 'unchecked', 'ci', 'conflicts']);
 
 /**
  * The agent whose row had DOM focus as it was removed, until the end of that render. On the line, an agent that moves to

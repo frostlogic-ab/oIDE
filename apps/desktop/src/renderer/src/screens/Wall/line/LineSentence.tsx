@@ -7,7 +7,7 @@ import { useNow } from '../actions';
 import { lineSentence, readyWait, usualTimes } from './lineTimes';
 import { useLineHistory, useLineHistoryLoader, useLineRuns } from './useLineHistory';
 
-/** The oldest wait for the person in Ready to merge, over the whole scope: a search does not change it. */
+/** The oldest wait for the person in Finished, over the whole scope: a search does not change it. */
 export function useReadyWait(scope: Scope): { ready: number; waitMs: number | undefined } {
   const runs = useLineRuns(scope);
   const landsItself = useLandsItself();
