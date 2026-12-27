@@ -19,6 +19,9 @@ const STOP_MS = 20_000;
 /** How much of the server's output a failed start quotes. */
 const OUTPUT_TAIL = 4_000;
 
+/** An iPhone 14's window, in Chromium: `(pointer: coarse)`, touch events and the page's own viewport tag. */
+const PHONE = { viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, hasTouch: true, isMobile: true };
+
 export interface LaunchedWebApp {
   /** The tab. `restart` replaces it, so read it from here each time. */
   page: Page;
@@ -40,9 +43,13 @@ export interface LaunchedWebApp {
  * browser is the machine's own Chrome, Chromium or Edge (`findChromium`; `OIDE_WEB_CHROMIUM` picks another): Playwright
  * downloads none. `extraEnv` adds or replaces variables of the server, `browserArgs` adds switches of the browser, and
  * `hosts` are more names the server answers to, on its own port (the browser finds them with `--host-resolver-rules`).
+ * `phone` opens the page as a phone does: 390 × 844, a finger as the pointer, the mobile viewport (helpers in phone.ts).
  * `OIDE_E2E_HEADED=1` shows the browser.
  */
-export async function launchWebApp(extraEnv: Record<string, string> = {}, { browserArgs = [], hosts = [] }: { browserArgs?: string[]; hosts?: string[] } = {}): Promise<LaunchedWebApp> {
+export async function launchWebApp(
+  extraEnv: Record<string, string> = {},
+  { browserArgs = [], hosts = [], phone = false }: { browserArgs?: string[]; hosts?: string[]; phone?: boolean } = {},
+): Promise<LaunchedWebApp> {
   if (!existsSync(serverEntry)) throw new Error(`No web server at ${serverEntry}. Run \`pnpm run build:web\` in apps/desktop first.`);
   const executablePath = findChromium(process.env.OIDE_WEB_CHROMIUM, process.platform);
   if (!executablePath) throw new Error('No Chrome, Chromium or Edge on this machine. Install one, or set OIDE_WEB_CHROMIUM to its path.');
@@ -54,7 +61,7 @@ export async function launchWebApp(extraEnv: Record<string, string> = {}, { brow
   let browser: Browser | undefined;
 
   const openPage = async (url: string, beside?: Page): Promise<Page> => {
-    const context = beside?.context() ?? (await browser!.newContext({ viewport: { width: 1440, height: 900 } }));
+    const context = beside?.context() ?? (await browser!.newContext(phone ? PHONE : { viewport: { width: 1440, height: 900 } }));
     const page = await context.newPage();
     page.on('console', (msg) => {
       if (msg.type() === 'error') consoleErrors.push(`${msg.text()} (${msg.location().url})`);

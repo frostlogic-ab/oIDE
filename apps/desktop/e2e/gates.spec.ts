@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, delimiter, join } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
-import { FAKE_CLAUDE, launchApp, openTiles, type LaunchedApp } from './app';
+import { FAKE_CLAUDE, launchApp, openTiles, reviewAllChanges, type LaunchedApp } from './app';
 
 /**
  * Milestone gates, the UI-visible part (the full flows run in plain Node in test/gates/*). Real
@@ -146,7 +146,10 @@ test('M6: a doc artifact written by an agent appears in Artifacts with "Agents u
   const tile = page.locator(`article[data-agent-id="${agent!.id}"]`);
   const prompt = tile.getByRole('group', { name: /^Permission:/ });
   await expect(prompt).toBeVisible({ timeout: 30_000 });
-  await prompt.getByRole('button', { name: /Allow once/ }).click();
+  // Its input is longer than the tile's four lines, so Allow once comes only after Show all. Enter, not a click: a click
+  // within 500 ms of Show all does nothing, so that a double click allows nothing.
+  await prompt.getByRole('button', { name: 'Show all' }).click();
+  await prompt.getByRole('button', { name: /Allow once/ }).press('Enter');
   await settle(page, agent!.id, 'turn-ended');
 
   await rail(page).getByRole('button', { name: 'Artifacts' }).click();
@@ -207,8 +210,7 @@ test('M3: Review lists the agent commit and its uncommitted change', async () =>
     .locator(`article[data-agent-id="${agent!.id}"]`)
     .getByRole('heading', { name: 'E2E committer' })
     .click();
-  await page.getByRole('tab', { name: 'Changes' }).click();
-  await page.getByRole('button', { name: 'Review all changes' }).click();
+  await reviewAllChanges(page);
   const files = page
     .getByRole('complementary', { name: 'Changed files' })
     .getByRole('list', { name: 'Files' });

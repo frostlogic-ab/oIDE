@@ -8,6 +8,13 @@
  */
 @source "./";
 
+/*
+ * Phone and finger (docs/wiki/pages/phone.md). `phone:` is a narrow window: size and layout follow it. `touch:` is
+ * a finger as the main pointer: hit areas follow it. touch.ts holds the same two queries for code.
+ */
+@custom-variant phone (@media (width < 700px));
+@custom-variant touch (@media (pointer: coarse));
+
 @theme {
   --color-*: initial;
 
@@ -183,10 +190,23 @@
 }
 
 @layer base {
+  /* The visible window: without the browser's bars and, on touch, without the keyboard (the desktop app's
+     lib/viewport.ts keeps both up to date there). Full-window boxes and height limits use these, never `100vh`. */
+  :root {
+    --app-height: 100dvh;
+    --app-top: 0px;
+  }
   html,
   body,
   #root {
     height: 100%;
+  }
+  @media (pointer: coarse) {
+    #root {
+      position: relative;
+      top: var(--app-top);
+      height: var(--app-height);
+    }
   }
   /* The canvas never sets a line height, so its text runs at the font's `normal` (Inter ≈ 1.21).
      Tailwind's preflight sets 1.5; reset it. Multi-line copy sets its own leading
@@ -231,6 +251,22 @@
     scrollbar-color: #343a44 transparent;
     scrollbar-width: thin;
   }
+  /* An iPhone zooms the page when a field with text under 16px gets the focus. It holds for every field, whatever classes
+     it has: between `!important` rules the earlier layer wins, so this one beats a `text-[13px]!` utility too.
+     Monaco and Excalidraw size their own fields to the text they lie on. */
+  @media (pointer: coarse) {
+    :is(input, select, textarea):not(:is(.monaco-editor, .excalidraw) *) {
+      font-size: 16px !important;
+    }
+  }
+}
+
+/* The finger that opened a menu is still down (longPress.ts): it selects nothing and previews no link. */
+html.oide-long-press,
+html.oide-long-press * {
+  -webkit-touch-callout: none !important;
+  -webkit-user-select: none !important;
+  user-select: none !important;
 }
 
 @utility ico {

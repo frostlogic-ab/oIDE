@@ -102,8 +102,8 @@ export const WORKSPACE_EVENTS = {
   }),
   context_menu_opened: def({
     from: 'renderer',
-    question: 'Do people use right-click menus, on which surfaces, and do they open them with the pointer or the keyboard (Menu key, Shift+F10)?',
-    props: z.object({ surface: z.enum(CONTEXT_MENU_SURFACES), via: z.enum(['pointer', 'key']) }),
+    question: 'Do people use right-click menus, on which surfaces, and do they open them with the pointer, a long press or the keyboard (Menu key, Shift+F10)?',
+    props: z.object({ surface: z.enum(CONTEXT_MENU_SURFACES), via: z.enum(['pointer', 'touch', 'key']) }),
   }),
   spawn_dock_used: def({
     from: 'renderer',
