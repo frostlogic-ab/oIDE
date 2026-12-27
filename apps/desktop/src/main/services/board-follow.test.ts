@@ -621,6 +621,12 @@ describe('BoardFollowService: re-verify lines, round 2 of the review', () => {
     expect(t.card().comments).toHaveLength(n);
   });
 
+  it('held work Verified after "Run their checks again": a line, so the pin no longer says Gate failed', async () => {
+    const t = await onCard({ ...verified, state: 'failed' as const, checks: 'failed' as const, reason: 'Held.' });
+    await end(t, { ...verified, finishedAt: 3000 }, 'verified', { trigger: 'line_rerun' });
+    expect(latestGateComment(t.card())?.line).toBe('Checked again on request · Verified · checks 4/4');
+  });
+
   it('checks-missing work Verified on its own: a line, so the pin no longer says Checks did not run', async () => {
     const missing = { ...verified, state: 'checks-missing' as const, checks: 'skipped' as const, reason: 'The checks list changed: accept it in Review.' };
     const t = await onCard(missing);

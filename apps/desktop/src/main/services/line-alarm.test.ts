@@ -38,4 +38,13 @@ describe('LineAlarms', () => {
     l.forget('a1');
     expect(l.note('a2', 'p1', ['x.test.ts'], 2)).toBeUndefined();
   });
+
+  it('renew: held work that runs again after the hour (or a restart) keeps its alarm until it passes', () => {
+    const l = new LineAlarms();
+    const late = LINE_WINDOW_MS * 2;
+    l.renew('L1', 'p1', [{ agentId: 'a1', files: ['x.test.ts'] }, { agentId: 'a2', files: ['x.test.ts'] }], late);
+    expect(l.note('a1', 'p1', ['x.test.ts'], late + 1)).toMatchObject({ id: 'L1', raised: false, agents: expect.arrayContaining(['a1', 'a2']) });
+    l.forget('a1');
+    expect(l.note('a2', 'p1', ['x.test.ts'], late + 2)).toBeUndefined();
+  });
 });

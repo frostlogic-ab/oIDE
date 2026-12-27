@@ -276,6 +276,7 @@ export const CONFIRM_COMMANDS: Readonly<Record<string, ConfirmRule>> = {
   // Running code: a script, the checks, a language server's installer, an extension's command or deploy action.
   'terminal.runScript': { label: 'Run a script in a terminal' },
   'checks.run': { label: "Run a project's checks" },
+  'verification.rerunLine': { label: "Run held agents' checks again" },
   'lsp.install': { label: 'Install a language server' },
   'extensions.runCommand': { label: 'Run an extension command' },
   'extensions.runDeployTarget': { label: "Run an extension's deploy action" },
