@@ -1,7 +1,7 @@
 import type { ProjectCheck } from '@oide/protocol';
 import type { MainContext } from '../context.js';
 import { IpcError, type IpcRouter } from '../ipc/router.js';
-import { confirmNative, safeDialogText } from '../security/confirm.js';
+import { confirmNative, confirmOwed, safeDialogText } from '../security/confirm.js';
 import { checksHash } from '../services/checks.js';
 import type { Services } from '../services/index.js';
 
@@ -90,7 +90,7 @@ export function registerChecksHandlers(router: IpcRouter, s: Services, ctx: Main
   router.register('checks.save', async ({ projectId, checks }) => {
     const p = s.projects.require(projectId);
     if (!p.trusted) throw new IpcError('Checks run only in trusted projects. Trust the project first.', 'forbidden');
-    if (saveRunsNew(s, projectId, checks)) await confirmChecks(ctx, p.name, checks);
+    if (saveRunsNew(s, projectId, checks) || confirmOwed()) await confirmChecks(ctx, p.name, checks);
     const r = await c.save(projectId, checks);
     checksInForce(s, ctx, projectId);
     return r;

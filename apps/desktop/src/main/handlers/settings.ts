@@ -7,7 +7,7 @@ import { BUILTIN_PRESETS, BUILTIN_TECHNIQUES, readOideFile } from '@oide/store';
 import { ZodError } from 'zod';
 import type { MainContext } from '../context.js';
 import { IpcError, type IpcRouter } from '../ipc/router.js';
-import { confirmNative, dialogOrigin, safeDialogText, type ConfirmOptions } from '../security/confirm.js';
+import { confirmNative, confirmOwed, dialogOrigin, safeDialogText, type ConfirmOptions } from '../security/confirm.js';
 import { boundModelKey, deleteModelKey, hasBoundKey, modelBinding, storeModelKey } from '../security/model-keys.js';
 import type { Services } from '../services/index.js';
 import { usageStats } from '../services/usage-stats.js';
@@ -161,7 +161,7 @@ export function registerSettingsHandlers(router: IpcRouter, s: Services, ctx: Ma
   // SEC-28: denied extraEnv names are refused, and a changed endpoint, provider or env needs a
   // native confirmation in main (confirmExecSettings).
   router.register('settings.saveCustomModel', async ({ model, apiKey }) => {
-    await confirmExecSettings(s, ctx, { models: { custom: [model] } });
+    await confirmExecSettings(s, ctx, { models: { custom: [model] } }, (plan) => plan.questions.length > 0);
     const prev = svc.get().models.custom.find((m) => m.id === model.id);
     if (apiKey !== undefined && apiKey !== '') {
       try {
@@ -309,8 +309,10 @@ export function registerSettingsHandlers(router: IpcRouter, s: Services, ctx: Ma
  * user:password part, the dialog shows its origin in full, and every value is escaped
  * (`safeDialogText`), so a crafted value cannot add lines or push the origin out of view.
  */
-export async function confirmExecSettings(s: Services, ctx: MainContext, patch: Record<string, unknown>): Promise<() => void> {
+export async function confirmExecSettings(s: Services, ctx: MainContext, patch: Record<string, unknown>, asksEnough: (plan: SettingsPlan) => boolean = (plan) => tellsAll(s, patch, plan)): Promise<() => void> {
   const plan = await execSettingsPlan(s, patch);
+  // Its countdown was skipped for these dialogs: what they no longer tell (confirmed or picked meanwhile) is not saved unasked.
+  if (confirmOwed() && !asksEnough(plan)) throw new IpcError('The settings changed meanwhile, so nothing was saved. Try again.', 'conflict');
   for (const key of plan.picked) s.pickedCli.delete(key);
   for (const q of plan.questions) if (!(await confirmNative(ctx, q.ask))) throw new IpcError(q.refused, 'forbidden');
   // Recorded only once the patch was saved: a refused or invalid save asks again next time.
@@ -356,7 +358,8 @@ async function execSettingsPlan(s: Services, patch: Record<string, unknown>): Pr
     const c = section as { cliPath?: unknown; extraFlags?: unknown };
     if (typeof c.cliPath === 'string' && c.cliPath.trim() && c.cliPath !== cur.cliPath) {
       const picked = pathKey(resolve(c.cliPath));
-      if (s.pickedCli.has(picked)) plan.picked.push(picked);
+      // Once: a second CLI in the same patch does not share the pick.
+      if (s.pickedCli.has(picked) && !plan.picked.includes(picked)) plan.picked.push(picked);
       else
         plan.questions.push({
           ask: {
@@ -393,8 +396,12 @@ async function execSettingsPlan(s: Services, patch: Record<string, unknown>): Pr
  * where it was confirmed before) makes it false. Throws for a patch that is refused.
  */
 export async function settingsUpdateAsks(s: Services, { patch }: { patch: Record<string, unknown> }): Promise<boolean> {
-  const { questions } = await execSettingsPlan(s, patch);
-  if (!questions.length) return false;
+  const plan = await execSettingsPlan(s, patch);
+  return plan.questions.length > 0 && tellsAll(s, patch, plan);
+}
+
+/** Every value the patch changes is told in one of the plan's dialogs. */
+function tellsAll(s: Services, patch: Record<string, unknown>, { questions }: SettingsPlan): boolean {
   const told = new Set(questions.flatMap((q) => q.covers));
   const now = new Map(settingsPatchLeaves(s.store.settings.get()).map((l) => [l.path, l.value]));
   return settingsPatchLeaves(patch).every((l) => told.has(l.path) || (now.has(l.path) && isDeepStrictEqual(l.value, now.get(l.path))));

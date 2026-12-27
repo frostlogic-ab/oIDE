@@ -201,6 +201,8 @@ miss the dialog, and being asked twice teaches people to click through questions
 - **Certain means two things**: the handler would open its dialog now, before it changes anything, and the dialog tells the
   person every change of the call. A settings patch that also changes something its dialog does not name counts down.
 - **In any doubt the countdown stays.** No command runs with neither question; a test runs every entry of `CONFIRM_COMMANDS`.
+- **The promise holds until the dialog opens.** If its question was answered meanwhile by another call (two first schedules
+  at once), the command asks anyway or is refused; it never goes ahead because its countdown was skipped.
 - **With no window** to show the dialog, the countdown rule of Decision 8 applies as before.
 - **A no in the dialog is a refusal** to the orchestrator, as a cancelled countdown is, and its panel says when a dialog waits.
 

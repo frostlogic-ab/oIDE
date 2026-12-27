@@ -23,6 +23,7 @@ import { DISPATCH_WAITS_KV_KEY } from './dispatch-waits.js';
 import type { GhWorkflowRun, RunJob } from '@oide/git';
 import { openStore, type SecretStore } from '@oide/store';
 import type { MainContext } from '../context.js';
+import { watchConfirms } from '../security/confirm.js';
 import { BaseChecksService, type BaseChecksGit, type MainFailing } from './base-checks.js';
 import { ExtensionsService } from './extensions.js';
 import type { MainCiFailure } from './main-ci.js';
@@ -1040,6 +1041,10 @@ describe('AutopilotService (ADR 0039)', () => {
     await h.svc.setEnabled('board-1', true);
     expect(h.confirms).toHaveLength(1);
     expect(h.events.filter((e) => e.name === 'autopilot_toggled').map((e) => e.props)).toEqual([{ enabled: true }, { enabled: false }, { enabled: true }]);
+    // Confirmed meanwhile, but this call showed no countdown because it was certain to ask: it asks.
+    await h.svc.setEnabled('board-1', false);
+    await watchConfirms(() => () => undefined, () => h.svc.setEnabled('board-1', true), true);
+    expect(h.confirms).toHaveLength(2);
 
     const noQueue = harness();
     noQueue.edit([{ op: 'set_roles', queue: null }]);

@@ -175,6 +175,17 @@ describe('CustomTools.save', () => {
     expect(await save(server({ transport: { kind: 'stdio', command: 'uvx', args: [] } }))).toBe(true);
   });
 
+  it('a save that showed no other question, and whose own was answered meanwhile, saves nothing', async () => {
+    const repo = memoryCustomRepo();
+    let owed = true;
+    const tools = new CustomTools({ repo, secrets: memorySecrets(), openExternal: () => undefined, project: () => undefined, confirm: () => ((owed = false), true), confirmOwed: () => owed });
+    const server = CustomServer.parse({ id: 's1', name: 'one', route: 'command', transport: { kind: 'stdio', command: 'npx', args: [] }, savedTo: 'my-settings' });
+    await tools.save(server);
+    owed = true;
+    await expect(tools.save({ ...server, name: 'two' })).rejects.toThrow(/changed meanwhile/);
+    expect([...repo.items.values()].map((s) => s.name)).toEqual(['one']);
+  });
+
   it('writes remote servers in the standard http format', () => {
     const s = CustomServer.parse({ id: 'r', name: 'wiki', route: 'url', transport: { kind: 'http', url: 'https://wiki.example/mcp', auth: 'header' }, savedTo: 'project-mcp-json' });
     expect(mcpJsonEntry(s)).toEqual({ type: 'http', url: 'https://wiki.example/mcp', headers: { Authorization: '${WIKI_TOKEN}' } });

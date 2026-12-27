@@ -61,6 +61,7 @@ import {
   type TelemetryEventName,
   type TelemetryEventProps,
 } from '@oide/protocol';
+import { confirmOwed } from '../security/confirm.js';
 import { cardFiles, foldPath, pickLeastOverlapping, type OverlapPick } from './card-files.js';
 import { DispatchWaits, dispatchWaitReason, waitedMost, type WaitingCard } from './dispatch-waits.js';
 import { AccountGovernor, accountKeyOf, codexUtilization } from './governor.js';
@@ -626,7 +627,7 @@ export class AutopilotService {
     }
     if (was) return this.status(boardId, true);
     const { meta, projectId, queueColumn } = await this.canSwitchOn(boardId);
-    if (!this.state.confirmed.includes(boardId)) {
+    if (!this.state.confirmed.includes(boardId) || confirmOwed()) {
       const s = this.d.settings();
       const pool = this.pool();
       const { mode } = await this.startPlan(projectId, pool.members[0]!);

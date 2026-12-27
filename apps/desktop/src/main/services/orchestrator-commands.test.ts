@@ -1,9 +1,10 @@
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { z } from 'zod';
-import { afterAll, afterEach, describe, expect, it } from 'vitest';
-import { cardContentHash, Commands, CONFIRM_COMMANDS, confirmationFor, landingModeOf, resolveRoles, type ProjectCheck, type CommandName, type IpcResult, type DriveNotice, type OrchestratorEvent, type OrchestratorPresentation, type UiOpenRequest } from '@oide/protocol';
+import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
+import { cardContentHash, Commands, CONFIRM_COMMANDS, confirmationFor, landingModeOf, resolveRoles, type ProjectCheck, type Schedule, type CommandName, type IpcResult, type DriveNotice, type OrchestratorEvent, type OrchestratorPresentation, type UiOpenRequest } from '@oide/protocol';
+import { pathKey } from '@oide/git';
 import { ArtifactStore, openStore } from '@oide/store';
 import type { MainContext } from '../context.js';
 import { registerAgentHandlers } from '../handlers/agents.js';
@@ -11,6 +12,7 @@ import { registerArtifactHandlers } from '../handlers/artifacts.js';
 import { registerChecksHandlers } from '../handlers/checks.js';
 import { registerGitHandlers } from '../handlers/git.js';
 import { registerAutopilotHandlers } from '../handlers/autopilot.js';
+import { registerScheduleHandlers } from '../handlers/schedules.js';
 import { registerSettingsHandlers } from '../handlers/settings.js';
 import { OWN_DIALOGS, opensOwnDialog } from '../ipc/own-dialog.js';
 import { IpcError, IpcRouter, ORCHESTRATOR_SENDER } from '../ipc/router.js';
@@ -22,6 +24,7 @@ import { checksHash } from './checks.js';
 import type { Services } from './index.js';
 import { ConfirmationService } from './orchestrator-approvals.js';
 import { bundledCommandDocs, DIALOG_DECLINED, NOT_ASKED_INVOKE_REFUSAL, NOT_ASKED_PAUSE_REFUSAL, OrchestratorCommandsService } from './orchestrator-commands.js';
+import { ScheduleService } from './schedules.js';
 import { OrchestratorDriveService, PICKER_WINDOW_TAKEN_REFUSAL, WINDOW_TAKEN_UI_OPEN_REASON } from './orchestrator-drive.js';
 
 const dirs: string[] = [];
@@ -984,7 +987,7 @@ describe('oide_invoke: one question, not two', () => {
    * The real settings, checks and agents handlers, their real dialogs (`answers`: the person's, by title; else yes) and
    * the real countdown, answered with Now. `log` holds both kinds of question and every change, in order.
    */
-  function ask(opts: { answers?: Record<string, boolean>; accepted?: boolean; window?: boolean; bypass?: boolean; countdown?: 'now' | 'cancel' } = {}) {
+  function ask(opts: { answers?: Record<string, boolean>; accepted?: boolean; window?: boolean; bypass?: boolean; countdown?: 'now' | 'cancel'; meanwhile?: (s: Services) => void; answer?: () => Promise<boolean> } = {}) {
     const db = openStore(':memory:');
     if (opts.bypass) db.settings.update({ orchestrator: { bypassApprovals: true } });
     const log: string[] = [];
@@ -994,7 +997,7 @@ describe('oide_invoke: one question, not two', () => {
       expect(waiting).toBe(1);
       log.push(`dialog: ${o.title}`);
       seen.push(o);
-      return opts.answers?.[o.title] ?? true;
+      return opts.answer?.() ?? opts.answers?.[o.title] ?? true;
     });
     let accepted = opts.accepted ? checksHash(LIST) : undefined;
     const p = { id: 'p1', name: 'demo', path: tempDir('oide-orch-once-'), trusted: true };
@@ -1020,10 +1023,34 @@ describe('oide_invoke: one question, not two', () => {
       agents: { supervisor: { get: (id: string) => (id === 'agt-1' ? { id, title: 'Fix login' } : undefined) }, deletePermanently: async () => void log.push('deleted') },
     } as unknown as Services;
     const ctx = { log: { debug() {}, warn() {}, error() {} }, emit: () => {} } as unknown as MainContext;
+    // In memory: the store's own needs a project row, and this project has a fixed id.
+    const rows = new Map<string, Schedule>();
+    const schedules = new ScheduleService({
+      repo: {
+        list: () => [...rows.values()],
+        get: (id) => rows.get(id),
+        put: (x) => {
+          const saved: Schedule = { ...x, id: x.id ?? `sch-${rows.size + 1}` };
+          rows.set(saved.id, saved);
+          return saved;
+        },
+        remove: (id) => rows.delete(id),
+        count: () => rows.size,
+      },
+      kv: db.ui.kv,
+      project: (id) => (id === p.id ? p : undefined),
+      agents: () => [],
+      governor: { check: () => ({}) },
+      spawn: async () => [],
+      confirmFirst: (info) => confirmNative(ctx, { title: `Switch on ${info.label}?`, message: '', confirmLabel: 'Switch on' }),
+      emit: () => {},
+    });
+    Object.assign(s, { schedules });
     const router = new IpcRouter();
     registerSettingsHandlers(router, s, ctx);
     registerChecksHandlers(router, s, ctx);
     registerAgentHandlers(router, s, ctx);
+    registerScheduleHandlers(router, s, ctx);
     router.register('shell.openLink', ({ url }) => openLink(url, { confirm: (o) => confirmNative(ctx, o), open: () => void log.push('opened') }));
     const said: string[] = [];
     const confirmations: ConfirmationService = new ConfirmationService({
@@ -1042,7 +1069,11 @@ describe('oide_invoke: one question, not two', () => {
       dispatch: (request) => router.dispatch(request, ORCHESTRATOR_SENDER),
       confirm: (label, signal) => confirmations.confirm({ for: 'command', label, ...(signal ? { signal } : {}) }),
       // As in core.
-      opensOwnDialog: async (command, input) => (await opensOwnDialog(s, command, input)) && (opts.window ?? true),
+      opensOwnDialog: async (command, input) => {
+        const opens = (await opensOwnDialog(s, command, input)) && (opts.window ?? true);
+        opts.meanwhile?.(s);
+        return opens;
+      },
       asksInDialog: (label) => void said.push(label),
       dialogOpened: () => {
         waiting++;
@@ -1050,7 +1081,7 @@ describe('oide_invoke: one question, not two', () => {
       },
     });
     const invoke = (command: CommandName, input: unknown, signal?: AbortSignal) => svc.invoke(ORCH, { command, input }, signal);
-    return { db, log, said, seen, invoke, waiting: () => waiting, update: (patch: unknown) => invoke('settings.update', { patch }), mode: () => landingModeOf(db.settings.get(), 'p1') };
+    return { db, log, said, seen, invoke, schedules, waiting: () => waiting, update: (patch: unknown) => invoke('settings.update', { patch }), mode: () => landingModeOf(db.settings.get(), 'p1') };
   }
   const landing = (patch: Record<string, unknown>) => ({ agents: { landing: patch } });
   const mergeMain = landing({ mode: { p1: 'merge_main' } });
@@ -1179,6 +1210,94 @@ describe('oide_invoke: one question, not two', () => {
     const t = ask({ bypass: true, accepted: true });
     expect((await t.update(mergeMain)).ok).toBe(true);
     expect(t.log).toEqual([`dialog: ${MERGE}`]);
+  });
+
+  describe('what made the dialog certain changes before the command runs', () => {
+    const schedule = (goal: string, over: Record<string, unknown> = {}) => ({
+      spec: { projectId: 'p1', title: goal, goal, mode: 'auto', strategy: { kind: 'single', lead: { model: 'sonnet' } } },
+      rule: { kind: 'daily', time: '02:00' },
+      enabled: true,
+      ...over,
+    });
+    /** The person's answers, given one by one while the dialogs are open. */
+    function held() {
+      const open: Array<(ok: boolean) => void> = [];
+      const t = ask({ answer: () => new Promise<boolean>((r) => void open.push(r)) });
+      const answer = async (n: number, ok: boolean) => {
+        await vi.waitFor(() => expect(open).toHaveLength(n));
+        // Time for the other call to be decided and wait in the queue behind this dialog.
+        await new Promise((r) => setTimeout(r, 20));
+        open[n - 1]!(ok);
+      };
+      return { ...t, answer };
+    }
+
+    it('two schedules saved at once: the second asks too, after the yes to the first', async () => {
+      const t = held();
+      const a = t.invoke('schedules.save', schedule('A'));
+      const b = t.invoke('schedules.save', schedule('B'));
+      await t.answer(1, true);
+      await t.answer(2, false);
+      expect(await a).toMatchObject({ ok: true });
+      expect(await b).toEqual(refused('The schedule was not switched on.'));
+      expect(t.log).toEqual(['dialog: Switch on A?', 'dialog: Switch on B?']);
+      expect(t.schedules.list().map((x) => x.spec.goal)).toEqual(['A']);
+      // Confirmed on this machine now, and nothing waits: the countdown asks.
+      await t.invoke('schedules.save', schedule('C'));
+      expect(t.log.slice(2)).toEqual(['countdown']);
+    });
+
+    it("the first dialog is the person's own, from the window: a schedule switched on meanwhile still asks", async () => {
+      const t = held();
+      const off = await t.schedules.save(schedule('B', { enabled: false }) as never);
+      setConfirmOverride(async () => {
+        t.log.push('window');
+        setConfirmOverride(() => {
+          t.log.push('dialog');
+          return false;
+        });
+        await new Promise((r) => setTimeout(r, 20));
+        return true;
+      });
+      const a = t.schedules.save(schedule('A') as never);
+      const b = t.invoke('schedules.setEnabled', { id: off.id, enabled: true });
+      expect((await a).enabled).toBe(true);
+      expect(await b).toMatchObject({ ok: false, error: { code: 'forbidden' } });
+      expect(t.log).toEqual(['window', 'dialog']);
+      expect(t.schedules.list().find((x) => x.id === off.id)?.enabled).toBe(false);
+    });
+
+    it('an edit of a schedule switched on meanwhile still asks', async () => {
+      const t = held();
+      const off = await t.schedules.save(schedule('A', { enabled: false }) as never);
+      const a = t.invoke('schedules.setEnabled', { id: off.id, enabled: true });
+      const b = t.invoke('schedules.save', { ...schedule('Other work'), id: off.id });
+      await t.answer(1, true);
+      await t.answer(2, false);
+      expect(await a).toMatchObject({ ok: true });
+      expect(await b).toMatchObject({ ok: false });
+      expect(t.schedules.list()[0]?.spec.goal).toBe('A');
+    });
+
+    it('checks accepted meanwhile: saving them still asks', async () => {
+      const t = ask({ meanwhile: (s) => void s.checks.accept('p1', checksHash(LIST)) });
+      expect((await t.invoke('checks.save', { projectId: 'p1', checks: LIST })).ok).toBe(true);
+      expect(t.log).toEqual(['accepted', `dialog: ${CHECKS}`, 'saved']);
+    });
+
+    it('a settings patch its dialogs no longer tell is refused, and nothing is saved', async () => {
+      const t = ask({ meanwhile: (s) => void s.pickedCli.add(pathKey(resolve('/opt/claude'))) });
+      expect(await t.update({ claude: { cliPath: '/opt/claude' } })).toMatchObject({ ok: false, error: { code: 'conflict' } });
+      expect(t.log).toEqual([]);
+      expect(t.db.settings.get().claude.cliPath).not.toBe('/opt/claude');
+    });
+
+    it('a custom model beside another one is saved after its dialog', async () => {
+      const t = ask();
+      t.db.settings.update({ models: { custom: [model({ id: 'm2' })] as never } });
+      expect(await t.invoke('settings.saveCustomModel', { model: model() })).toMatchObject({ ok: true });
+      expect(t.log).toEqual([expect.stringMatching(/^dialog: /)]);
+    });
   });
 
   it('a call cancelled before its dialog opened runs nothing', async () => {

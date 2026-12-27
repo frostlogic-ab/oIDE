@@ -218,7 +218,8 @@ export class OrchestratorCommandsService implements OrchestratorCommandsBackend 
     if (approves && !fromPerson) return this.notAsked(command);
     const label = picker ?? approves ?? confirmationFor(command, parsed.data, this.nameOf);
     // Asked last, right before it runs: what the dialog depends on may have changed while the drive rested.
-    if (label && !picker && !approves && (await this.d.opensOwnDialog?.(command, parsed.data))) {
+    const ownDialog = label !== undefined && !picker && !approves && (await this.d.opensOwnDialog?.(command, parsed.data)) === true;
+    if (label && ownDialog) {
       if (signal?.aborted) return this.done(command, { ok: false, error: { ...COUNTDOWN_REFUSALS.aborted } });
       this.d.asksInDialog?.(label);
     } else if (label) {
@@ -227,15 +228,15 @@ export class OrchestratorCommandsService implements OrchestratorCommandsBackend 
       // The person went on working in the window while the countdown ran: no picker over that.
       if (taken()) return this.done(command, { ok: false, error: { ...PICKER_WINDOW_TAKEN_REFUSAL } });
     }
-    const result = await this.run(command, input.input);
+    const result = await this.run(command, input.input, ownDialog);
     if (result.ok) for (const id of handedOffBy(command, parsed.data, result.value)) this.d.handedOff?.(id);
     if (result.ok && plan) await this.d.drive?.after(mode, driveHighlightAfter(plan, command, result.value));
     const answer: IpcResult<unknown> = result.ok ? { ok: true, value: await this.answer(command, input, parsed.data, result.value) } : result;
     return this.done(command, answer, this.d.drive ? mode : undefined, input.full === true && hasShortAnswer(command));
   }
 
-  /** Runs it through the router, and reports a no in a native dialog it opened as refused. */
-  private async run(command: CommandName, input: unknown): Promise<IpcResult<unknown>> {
+  /** Runs it through the router, and reports a no in a native dialog it opened as refused. `owed`: no countdown ran, so it must ask. */
+  private async run(command: CommandName, input: unknown, owed: boolean): Promise<IpcResult<unknown>> {
     let declined = false;
     let over = false;
     const watch = () => {
@@ -247,7 +248,7 @@ export class OrchestratorCommandsService implements OrchestratorCommandsBackend 
         answered?.(ok);
       };
     };
-    const r = await watchConfirms(watch, () => this.d.dispatch({ command, input }));
+    const r = await watchConfirms(watch, () => this.d.dispatch({ command, input }), owed);
     over = true;
     if (!declined) return r;
     // A no to a later question (the checks, after Merge into main was saved) leaves a success: its output says so.

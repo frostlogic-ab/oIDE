@@ -19,6 +19,7 @@ import {
   type TelemetryEventName,
   type TelemetryEventProps,
 } from '@oide/protocol';
+import { confirmOwed } from '../security/confirm.js';
 import { accountKeyOf, type GovernorVerdict } from './governor.js';
 
 /**
@@ -243,7 +244,8 @@ export class ScheduleService {
 
   /** The first schedule switched on, on this machine: the person says yes once. */
   private async confirmOnce(s: Pick<Schedule, 'spec' | 'rule'> & Partial<Schedule>): Promise<void> {
-    if (this.confirmed) return;
+    // Read when its turn comes: another schedule's yes may have come while this one waited, its countdown skipped.
+    if (this.confirmed && !confirmOwed()) return;
     const ok = await this.d.confirmFirst({
       mode: s.spec.mode,
       label: scheduleLabel(s.spec.goal),
@@ -272,7 +274,7 @@ export class ScheduleService {
       if (input.id && !old) throw new ScheduleError('That schedule no longer exists.', 'not_found');
       if (!old && this.d.repo.count() >= SCHEDULES_MAX)
         throw new ScheduleError(`At most ${SCHEDULES_MAX} schedules. Delete one first.`, 'conflict');
-      if (input.enabled && !old?.enabled) await this.confirmOnce(input);
+      if (input.enabled && (!old?.enabled || confirmOwed())) await this.confirmOnce(input);
       if (this.disposed) throw new ScheduleError('oIDE is closing.', 'conflict');
       const now = this.now;
       // A new rule, or switched on: its times count from now.

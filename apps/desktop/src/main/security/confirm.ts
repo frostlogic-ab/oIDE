@@ -104,18 +104,35 @@ export function setConfirmOverride(fn: ConfirmFn | null): void {
 /** Told when a confirmation opens; the function it returns is told the answer. */
 export type ConfirmWatch = () => (ok: boolean) => void;
 
-const watching = new AsyncLocalStorage<ConfirmWatch>();
+const watching = new AsyncLocalStorage<{ watch: ConfirmWatch; owed: boolean }>();
 
 /**
  * Runs `run` and tells `watch` of every confirmation it opens, however deep in the services: the orchestrator's
  * `oide_invoke` shows that a dialog waits, and reports a no as refused. It changes no answer.
+ * `owed`: the countdown was skipped because this call opens a dialog; `confirmOwed` is true until it does.
  */
-export function watchConfirms<T>(watch: ConfirmWatch, run: () => Promise<T>): Promise<T> {
-  return watching.run(watch, run);
+export async function watchConfirms<T>(watch: ConfirmWatch, run: () => Promise<T>, owed = false): Promise<T> {
+  const call = { watch, owed };
+  try {
+    return await watching.run(call, run);
+  } finally {
+    call.owed = false;
+  }
+}
+
+/**
+ * This call skipped its countdown for a dialog that has not opened yet. What made the dialog certain may have changed since
+ * (another call's yes, while this one waited its turn): code that finds its question already answered checks this right
+ * before it goes ahead, and asks anyway or refuses. Never true for the person's own calls.
+ */
+export function confirmOwed(): boolean {
+  return watching.getStore()?.owed === true;
 }
 
 export async function confirmNative(ctx: MainContext, opts: ConfirmOptions): Promise<boolean> {
-  const answered = watching.getStore()?.();
+  const call = watching.getStore();
+  if (call) call.owed = false;
+  const answered = call?.watch();
   let ok = false;
   try {
     ok = await ask(ctx, sanitize(opts));

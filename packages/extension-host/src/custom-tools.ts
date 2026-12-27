@@ -285,6 +285,8 @@ export interface CustomToolsOptions {
    * pre-allowed. Resolve false (or throw) to refuse. Omitted: no confirmation (package tests).
    */
   confirm?(req: ConfirmRequest): MaybePromise<boolean>;
+  /** The caller showed no question of its own because this call was certain to ask, and it has not yet. */
+  confirmOwed?(): boolean;
   now?: () => number;
   /** Resolve a project id to its folder (for `.mcp.json`). */
   project(projectId: string): MaybePromise<ProjectRef | undefined>;
@@ -391,6 +393,8 @@ export class CustomTools {
   async save(input: CustomServer, secrets: Record<string, string> = {}): Promise<CustomServer> {
     const { server, prev, question } = await this.saveQuestion(input, secrets);
     if (question) await this.ask({ kind: 'save', servers: [question] });
+    // Its question was answered meanwhile (the same command, probed): not saved unasked.
+    else if (this.o.confirmOwed?.()) throw new Error('This server changed meanwhile, so it was not saved. Try again.');
     const t = server.transport;
     if (t.kind === 'stdio') this.probed.delete(commandKey(t.command, t.args));
     return this.saveConfirmed(server, secrets, prev);

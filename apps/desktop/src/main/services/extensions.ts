@@ -35,7 +35,7 @@ import { NO_PROJECT_STATE, ProjectStateName, type AgentSpec, type AgentSummary, 
 import { readOideFile, type SecretStore, type Store } from '@oide/store';
 import type { MainContext } from '../context.js';
 import { IpcError } from '../ipc/router.js';
-import { confirmNative, safeDialogText as q } from '../security/confirm.js';
+import { confirmNative, confirmOwed, safeDialogText as q } from '../security/confirm.js';
 import { ExtensionDialogs } from './extension-dialogs.js';
 import { ExtensionStatuses } from './extension-status.js';
 import { clonePanelMessage, extensionOrigin, extensionUrl, panelFrameSrc, type ExtensionUiSite } from './extension-ui.js';
@@ -149,6 +149,7 @@ export class ExtensionsService {
       project: projectRef,
       openProjects: () => o.projects.list().map((p) => ({ id: p.id, name: p.name, root: p.path, trusted: p.trusted })),
       confirm: (req) => this.confirmCustom(req),
+      confirmOwed,
       ...(platform.fetch ? { fetch: platform.fetch } : {}),
     });
     this.proxy = new McpProxy({
@@ -400,7 +401,7 @@ export class ExtensionsService {
    * natively and shows what will run. The answer is remembered for that extension and folder.
    */
   private async confirmFirstRun(ext: InstalledExtension): Promise<void> {
-    if (!this.firstRun(ext)) return;
+    if (!this.firstRun(ext) && !confirmOwed()) return;
     const l = this.registry.resolved(ext.id);
     const runs: string[] = [];
     // SEC-31: every value from the extension is escaped, so it cannot add or hide lines in the dialog.

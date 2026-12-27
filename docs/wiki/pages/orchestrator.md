@@ -841,7 +841,12 @@ person who let it run out thought the step was done while the dialog waited
 - **`OWN_DIALOGS`** (`main/ipc/own-dialog.ts`) lists those commands, each with a test for one call. `opensOwnDialog` is
   true only when the handler, run now, opens its dialog before it changes anything **and** the dialog tells the whole
   change. The test shares its conditions with the handler (`acceptAsks`, `saveAsks`, `settingsUpdateAsks`, …) and changes
-  nothing. The countdown is then skipped. False, an error or a command not listed keeps it, so no call has neither.
+  nothing. The countdown is then skipped. False, an error or a command not listed keeps it.
+- **It still holds when the command's turn comes**: the call carries the debt (`confirmOwed` in `main/security/confirm.ts`)
+  until its dialog opens. Another call's yes may answer the question first: a second schedule waits in the service's queue
+  behind the first one's dialog, which confirms schedules for this machine. A handler that finds nothing left to ask then
+  asks anyway (schedules, Autopilot, an extension's first run, `checks.save`) or refuses and saves nothing
+  (`settings.update`, `settings.saveCustomModel`, `custom.save`). So no call has neither.
 - **`settings.update`**: `execSettingsPlan` (`main/handlers/settings.ts`) lists the dialogs a patch opens and the settings
   each one tells (`covers`). Every value the patch changes must be in one of them. "Merge into main" with Max running in
   the same patch, a repeat of "Merge into main" (confirmed once per project) and turning something off keep the
