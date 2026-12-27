@@ -269,7 +269,8 @@ describe('AnswerStrip: finished work', () => {
 
   it.each(['merge_main', 'pull_request'] as const)('a project that lands by %s gets no card: oIDE lands it', async (mode) => {
     landing(mode);
-    seed(ready('A'), ready('B'));
+    const pr = mode === 'pull_request' ? { pr: { number: 1, url: 'https://example.com/1', state: 'open' as const } } : {};
+    seed(ready('A', pr), ready('B', pr));
     await show();
     expect(cards()).toEqual(['Nothing waits for you. The line runs on its own.']);
     expect(sent('git.predictMerge')).toEqual([]);

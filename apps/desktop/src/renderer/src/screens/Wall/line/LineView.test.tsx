@@ -347,6 +347,7 @@ describe('The line: work oIDE lands on its own', () => {
   const MIN = 60_000;
   const VERIFIED = 'Local-only status fix';
   const PERSON = 'Protect the release folder';
+  const OPEN = { number: 1, url: 'https://example.com/1', state: 'open' as const };
   const ids = (...names: string[]) => names.map((t) => sample.find((a) => a.title === t)!.id);
   const landing = (mode: LandingMode) => useSettings.setState({ settings: { ...settings, agents: { ...settings.agents, landing: { ...settings.agents.landing, mode: { oide: mode } } } } });
   const queue = (project: Partial<LocalLandingStatus['projects'][number]>) =>
@@ -356,7 +357,9 @@ describe('The line: work oIDE lands on its own', () => {
   /** Only finished work, all of one project: Verified waits for 19 minutes, what needs a person for 5. */
   const show = async (mode: LandingMode, ...names: string[]) => {
     landing(mode);
-    seed(sample.filter((a) => names.includes(a.title)).map((a) => ({ ...a, projectId: 'oide' })));
+    // As pull requests: open, with nothing in its way.
+    const pr = mode === 'pull_request' ? { pr: OPEN } : {};
+    seed(sample.filter((a) => names.includes(a.title)).map((a) => ({ ...a, projectId: 'oide', ...pr })));
     past.runs = names.map((t) => ({ ...lineRuns()[0]!, agentId: ids(t)[0]!, outcome: 'open', steps: [{ node: 'landing', kind: 'flow', at: Date.now() - (t === VERIFIED ? 19 : 5) * MIN }] }));
     render(<WallScreen />);
     await act(async () => {});
@@ -377,6 +380,44 @@ describe('The line: work oIDE lands on its own', () => {
     expect(cards()).toEqual([`1 is ready for review${PERSON}.Review`]);
     expect(sentence()).toContain('up to 5m for you.');
     expect(row(PERSON).getAttribute('aria-label')).toBe(`${PERSON}: Needs a person`);
+  });
+
+  it('pull_request: a pull request that is stuck, or was never opened, waits for you', async () => {
+    await show('pull_request', VERIFIED);
+    const waits = () => {
+      expect(cards()).toEqual([`1 is ready for review${VERIFIED}.Review`]);
+      expect(sentence()).toContain('up to 19m for you.');
+      expect(row(VERIFIED).getAttribute('aria-label')).toBe(`${VERIFIED}: Verified`);
+    };
+    const lands = () => {
+      expect(cards()).toEqual(['Nothing waits for you. The line runs on its own.']);
+      expect(row(VERIFIED).getAttribute('aria-label')).toBe(`${VERIFIED}: Verified, lands on its own`);
+    };
+    lands();
+    update(VERIFIED, { pr: { ...OPEN, checks: { state: 'failure', total: 1, completed: 1, failed: 1 } } });
+    waits();
+    update(VERIFIED, { pr: { ...OPEN, mergeable: 'conflicting' } });
+    waits();
+    // Verified long ago, as after a switch from Manual or when opening it failed.
+    update(VERIFIED, { pr: undefined });
+    waits();
+    update(VERIFIED, { verification: { ...byTitle(VERIFIED).verification!, finishedAt: Date.now() } });
+    lands();
+  });
+
+  it('pull_request: stops saying so by itself when no pull request was opened', async () => {
+    vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
+    try {
+      await show('pull_request', VERIFIED);
+      update(VERIFIED, { pr: undefined, verification: { ...byTitle(VERIFIED).verification!, finishedAt: Date.now() } });
+      expect(row(VERIFIED).getAttribute('aria-label')).toContain('lands on its own');
+      act(() => void vi.advanceTimersByTime(3 * MIN));
+      expect(row(VERIFIED).getAttribute('aria-label')).toBe(`${VERIFIED}: Verified`);
+      expect(cards()).toEqual([`1 is ready for review${VERIFIED}.Review`]);
+    } finally {
+      cleanup();
+      vi.useRealTimers();
+    }
   });
 
   it('manual: all of it waits for you', async () => {

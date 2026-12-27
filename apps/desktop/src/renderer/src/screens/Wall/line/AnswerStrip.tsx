@@ -5,7 +5,7 @@ import { Button, cn, type ButtonVariant } from '@oide/ui';
 import { lineMarkOf, sortStep } from '../../../lib/line';
 import { mergeFromLine, useLineMerges } from '../../../lib/mergeAgent';
 import { trackLineAnswered } from '../../../lib/telemetry';
-import { useLandsItself } from '../../../lib/useLandsItself';
+import { useLandsItself, useOwnLandingLoader } from '../../../lib/useLandsItself';
 import { useAgents } from '../../../stores/agents';
 import { projectName, useProjects } from '../../../stores/projects';
 import { navigate } from '../../../stores/router';
@@ -30,6 +30,7 @@ export function AnswerStrip({ scope, query }: { scope: Scope; query: string }) {
   const inView = (s: Pick<ReturnType<typeof useAgents.getState>, 'byId' | 'order'>) => s.order.map((id) => s.byId[id]).filter((a) => inWallView(a, { scope, words, projects }));
   // Agents at work change all the time; the cards need only the ones that wait.
   const waiting = useAgents(useShallow((s) => sortStep('working', inView(s)).filter((a) => WAITS.has(lineMarkOf(a)!.mark))));
+  useOwnLandingLoader();
   const landsItself = useLandsItself();
   const others = useAgents((s) => (s.loaded ? countWaiting(inView(s), landsItself) : undefined));
   const ready = useReadyWork(useAgents(useShallow((s) => sortStep('ready', inView(s)))));

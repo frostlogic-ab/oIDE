@@ -99,22 +99,42 @@ export interface OwnLandingFacts {
   queue?: LocalLandingProjectStatus | undefined;
   /** False: no pull request can be opened (no `gh`, or no remote). */
   prAvailable?: boolean | undefined;
+  /** `prOverdueAt` has passed. */
+  prOverdue: boolean;
+  /** Its worktree has work its pull request lacks, as far as source control knows. */
+  unpushed?: boolean | undefined;
 }
+
+/** Longer than it takes to push a branch and open its pull request. */
+export const PR_OPENS_WITHIN_MS = 2 * 60_000;
+
+/** Main opens (or pushes to) the pull request once, right when the work is Verified: after this it did not, and will not. */
+export const prOverdueAt = (agent: AgentSummary): number => (agent.verification?.finishedAt ?? 0) + PR_OPENS_WITHIN_MS;
 
 /**
  * Whether oIDE lands this finished work without the person: it is Verified, and its project's merge queue or pull
- * requests take it. No when the queue holds or passed it over (then it is not in the queue), or it conflicts: that waits
- * for the person.
+ * requests take it. No when the queue holds or passed it over (then it is not in the queue), it conflicts, or its pull
+ * request is missing or stuck: that waits for the person.
  */
-export function landsItself(agent: AgentSummary, { landing, trusted, queue, prAvailable }: OwnLandingFacts): boolean {
+export function landsItself(agent: AgentSummary, { landing, trusted, queue, ...pr }: OwnLandingFacts): boolean {
   if (landing === 'manual' || !trusted) return false;
   const block = summaryBlock(agent, { landing });
   if (block !== 'lands-another-way' && block !== 'open-pr') return false;
   if (agent.mergeConflict || agent.baseConflict || agent.prFixHeld) return false;
-  // A pull request a person closed is not opened again.
-  if (landing === 'pull_request') return prAvailable !== false && agent.pr?.state !== 'closed' && agent.pr?.state !== 'merged';
+  if (landing === 'pull_request') return landsByPr(agent, pr);
   if (!queue) return true;
   return !queue.holding && (queue.current?.agentId === agent.id || queue.batch?.includes(agent.id) === true || queue.queued.includes(agent.id));
+}
+
+/** Its pull request is about to be opened, or is open and nothing on the forge or in the worktree holds it up. */
+function landsByPr({ pr, prFix }: AgentSummary, { prAvailable, prOverdue, unpushed }: Pick<OwnLandingFacts, 'prAvailable' | 'prOverdue' | 'unpushed'>): boolean {
+  if (prAvailable === false) return false;
+  if (!pr) return !prOverdue;
+  // One a person closed is not opened again, and only a person makes a draft ready.
+  if (pr.state !== 'open') return false;
+  // Fixed by the agent; oIDE pushes it.
+  if (prFix) return true;
+  return pr.checks?.state !== 'failure' && pr.mergeable !== 'conflicting' && !(unpushed && prOverdue);
 }
 
 export function lineMergeBlock(agent: AgentSummary, facts: LineMergeFacts): LineMergeBlock | undefined {

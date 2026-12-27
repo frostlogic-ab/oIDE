@@ -332,11 +332,15 @@ In a project whose How work lands is Pull request or Merge into main, Verified w
   [Focus's agent list](screen-focus.md#the-agent-list).
 - It is on no card, not in "N agents wait for you in another way", and not in the time finished work has waited for you.
 - What still waits for the person in such a project: work that is not Verified or needs a person; in the project folder, or pushed
-  to another branch; with conflicts, or a pull request that a person closed; and any work in a project that is not trusted.
+  to another branch; with conflicts; and any work in a project that is not trusted.
 - Merge into main: also all work while the queue holds (Pause too), and work the queue is not going to land now
   (`landing.changed` lists it neither as current, in the batch nor as queued). A landing that failed is tried again after 15
   minutes; until then the work counts as waiting. Before main has told the queue's state, the setting alone decides.
-- Pull request: also all work when no pull request can be opened (`git.prAvailable`: no `gh`, or no remote). Without the forge's
+- Pull request: main opens it, or pushes to it, once, right when the work is Verified, and does not try again. So work without a
+  pull request lands on its own only for 2 minutes after that (`PR_OPENS_WITHIN_MS`); then it waits, for example when opening failed or the
+  project was switched from Manual later. An open one waits when its CI failed or it conflicts and no fix is on its way (`prFix`), or
+  when the worktree still has work it lacks after those 2 minutes (`hasPendingForPr`; `useOwnLandingLoader` loads it on the Line).
+  A draft, one a person closed, and all work when none can be opened (`git.prAvailable`: no `gh`, or no remote) wait too. Without the forge's
   auto-merge oIDE opens the pull request and a person merges it on the forge; the Line does not count that as waiting.
 
 ### What landed and how long steps take
