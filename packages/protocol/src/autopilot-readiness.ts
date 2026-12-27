@@ -9,8 +9,8 @@
  * ready: off is a choice, not a fault.
  */
 import type { AccountUsage } from './accounts.js';
-import { accountKeys, accountLabel, DEFAULT_ACCOUNT, tightestWindow } from './accounts.js';
-import { AGENT_PROVIDER_LABELS } from './agent.js';
+import { accountKeys, accountLabel, DEFAULT_ACCOUNT, tightestWindow, type AccountKey } from './accounts.js';
+import { AGENT_PROVIDER_LABELS, type AgentProvider } from './agent.js';
 import { reviewingCli } from './autopilot-line.js';
 import { poolMemberKey, poolMembers, spawnDefaultMember, type AutopilotPick, type PoolCliFound, type PoolMember } from './autopilot-pool.js';
 import { acceptanceCriteria, resolveRoles, type KanbanBoard } from './board.js';
@@ -45,14 +45,21 @@ export function slowCheckHint(check: Pick<ProjectCheck, 'rerunFiles'>, typicalMs
 
 /**
  * What the pool needs beyond the settings. `codex` / `antigravity`: `undefined` while detection has not
- * answered, `null` when there is no answer (counts as not found).
+ * answered, `null` when there is no answer (counts as not found). `claude`: the same, but no answer is not known:
+ * Claude Code is always a candidate, so it is never called missing on a failed read.
  */
 export interface PoolInfo {
   usage: readonly AccountUsage[];
+  claude: CliInfo | null | undefined;
   codex: CliInfo | null | undefined;
   antigravity: CliInfo | null | undefined;
+  /** The CLIs a detection runs for now: a sign-in that is not known reads as being checked. */
+  checking?: Partial<Record<AgentProvider, boolean>>;
   now: number;
 }
+
+/** Whether a sign-in can start an agent: its CLI was found and it is signed in, or what is in the way. */
+export type PoolMemberState = 'usable' | 'signed_out' | 'cli_missing' | 'checking' | 'unknown';
 
 /** One sign-in a person can put in the pool. */
 export interface PoolCandidate {
@@ -64,6 +71,7 @@ export interface PoolCandidate {
   /** "Claude Code", "Codex", "Antigravity". */
   cli: string;
   signedIn: 'yes' | 'no' | 'unknown';
+  state: PoolMemberState;
   /** The tightest plan window's share, 0..1, when known. */
   usage?: number;
 }
@@ -80,20 +88,30 @@ function codexUsage(info: CliInfo, now: number): number | undefined {
   return live.length ? Math.max(...live.map((w) => w.usedPercent)) / 100 : undefined;
 }
 
+/** A sign-in's state from its CLI's detection and what is known of the sign-in. */
+function memberState(cli: CliInfo | null | undefined, signedIn: PoolCandidate['signedIn'], checking: boolean | undefined): PoolMemberState {
+  if (cli?.found === false) return 'cli_missing';
+  if (signedIn === 'no') return 'signed_out';
+  if (cli === undefined) return 'checking';
+  if (cli && signedIn === 'yes') return 'usable';
+  return checking ? 'checking' : 'unknown';
+}
+
 /** Every sign-in the pool can hold, in pool order: the Claude Code accounts (default first), then Codex and Antigravity when found. */
 export function poolCandidates(settings: Pick<Settings, 'accounts'>, info: PoolInfo): PoolCandidate[] {
   const out: PoolCandidate[] = accountKeys(settings.accounts).map((account) => {
     const u = info.usage.find((x) => x.accountId === account);
     const member: PoolMember = { provider: 'claude', account };
     const usage = u ? tightestWindow(u.windows, info.now)?.utilization : undefined;
-    return { member, key: poolMemberKey(member), label: accountLabel(settings.accounts, account) ?? account, cli: AGENT_PROVIDER_LABELS.claude, signedIn: u?.signedIn ?? 'unknown', ...(usage !== undefined ? { usage } : {}) };
+    const signedIn = u?.signedIn ?? 'unknown';
+    return { member, key: poolMemberKey(member), label: accountLabel(settings.accounts, account) ?? account, cli: AGENT_PROVIDER_LABELS.claude, signedIn, state: memberState(info.claude, signedIn, info.checking?.claude), ...(usage !== undefined ? { usage } : {}) };
   });
   if (info.codex?.found) {
     const usage = codexUsage(info.codex, info.now);
-    out.push({ member: { provider: 'codex' }, key: 'codex', label: AGENT_PROVIDER_LABELS.codex, cli: AGENT_PROVIDER_LABELS.codex, signedIn: info.codex.signedIn, ...(usage !== undefined ? { usage } : {}) });
+    out.push({ member: { provider: 'codex' }, key: 'codex', label: AGENT_PROVIDER_LABELS.codex, cli: AGENT_PROVIDER_LABELS.codex, signedIn: info.codex.signedIn, state: memberState(info.codex, info.codex.signedIn, info.checking?.codex), ...(usage !== undefined ? { usage } : {}) });
   }
   if (info.antigravity?.found) {
-    out.push({ member: { provider: 'antigravity' }, key: 'antigravity', label: AGENT_PROVIDER_LABELS.antigravity, cli: AGENT_PROVIDER_LABELS.antigravity, signedIn: info.antigravity.signedIn });
+    out.push({ member: { provider: 'antigravity' }, key: 'antigravity', label: AGENT_PROVIDER_LABELS.antigravity, cli: AGENT_PROVIDER_LABELS.antigravity, signedIn: info.antigravity.signedIn, state: memberState(info.antigravity, info.antigravity.signedIn, info.checking?.antigravity) });
   }
   return out;
 }
@@ -126,9 +144,10 @@ export const READINESS_STATION_IDS = ['project', 'board', 'cards', 'checks', 'ga
 export type StationId = (typeof READINESS_STATION_IDS)[number];
 /**
  * `ready`: set; `off`: an optional station the person left off (counts as ready); `missing`: needs the
- * person; `waiting`: depends on an earlier station that is missing; `loading`: main has not answered yet.
+ * person; `waiting`: depends on an earlier station that is missing; `loading`: main has not answered yet;
+ * `unknown`: nothing says yet whether it is ready (a sign-in no agent has used), which is no fault.
  */
-export type StationState = 'ready' | 'off' | 'missing' | 'waiting' | 'loading';
+export type StationState = 'ready' | 'off' | 'missing' | 'waiting' | 'loading' | 'unknown';
 
 /** What a station's action does. Every one opens the place a person changes it; `accept-checks` asks main, which confirms natively. */
 export type ReadinessAction =
@@ -143,6 +162,10 @@ export type ReadinessAction =
   | { kind: 'merge' }
   /** Opens the pool picker inline on the Accounts station (the one exception to "opens the place"). */
   | { kind: 'accounts' }
+  /** Opens the CLI's own sign-in in a terminal (hard rule 2); `account` for Claude Code only. */
+  | { kind: 'sign-in'; provider: AgentProvider; account?: AccountKey; label: string }
+  /** Opens the CLI's settings: how to install it, and its path. */
+  | { kind: 'cli'; provider: AgentProvider }
   | { kind: 'limits' };
 
 export interface Station {
@@ -155,7 +178,14 @@ export interface Station {
   detail?: string;
   /** A hint under it (warm worktrees under a slow setup; a slow check without a rerun of failing test files). */
   hint?: string;
-  action?: { label: string; do: ReadinessAction };
+  action?: StationAction;
+  /** A second action beside it (Accounts: Choose… next to Sign in). */
+  also?: StationAction;
+}
+
+export interface StationAction {
+  label: string;
+  do: ReadinessAction;
 }
 
 export type ChecksInfo = CommandOutput<'checks.forProject'>;
@@ -179,7 +209,7 @@ export interface ReadinessInput {
   guard: AutoMergeGuard | null | undefined;
   /** Main stays green: the project's main CI as main last saw it (`git.mainCi`). */
   mainCi: MainCiInfo | null | undefined;
-  /** Accounts: the Claude Code accounts' usage and which other CLIs were found (`undefined` while detecting). */
+  /** Accounts: the Claude Code accounts' usage and which CLIs were found (`undefined` while detecting). */
   pool?: PoolInfo | undefined;
   /** Warm worktrees: how many wait for the next agents, and whether one is being prepared. */
   readyWorktrees?: ReadyWorktrees | null;
@@ -318,67 +348,132 @@ export function readinessStations(input: ReadinessInput): Station[] {
   return out;
 }
 
+/** A chosen CLI that was not found: no candidate for the picker, but the station names it. */
+function lostCli(provider: Exclude<AgentProvider, 'claude'>): PoolCandidate {
+  const name = AGENT_PROVIDER_LABELS[provider];
+  return { member: { provider }, key: provider, label: name, cli: name, signedIn: 'unknown', state: 'cli_missing' };
+}
+
+/** Each CLI once: "Claude Code and Codex". */
+function clisOf(cs: readonly PoolCandidate[]): string[] {
+  return [...new Set(cs.map((c) => c.cli))];
+}
+
+/** Why some sign-ins can't start an agent (or may not), one phrase per state: "Signed out: Work (Claude Code)". */
+function stateNotes(cs: readonly PoolCandidate[]): string[] {
+  const of = (state: PoolMemberState) => cs.filter((c) => c.state === state);
+  const [out, missing, checking, unknown] = [of('signed_out'), of('cli_missing'), of('checking'), of('unknown')];
+  return [
+    ...(out.length ? [`Signed out: ${describeMembers(out)}`] : []),
+    ...(missing.length ? [`CLI not found: ${listing(clisOf(missing))}`] : []),
+    ...(checking.length ? [`Checking the sign-in: ${describeMembers(checking)}`] : []),
+    ...(unknown.length ? [`Sign-in not known until the first agent starts: ${describeMembers(unknown)}`] : []),
+  ];
+}
+
+/** The action that makes one of these usable: Sign in to the first one signed out, else Install the first missing CLI. */
+function fixAction(cs: readonly PoolCandidate[]): StationAction | undefined {
+  const out = cs.filter((c) => c.state === 'signed_out');
+  const first = out[0];
+  if (first) {
+    const { provider, account } = first.member;
+    return { label: out.length === 1 ? 'Sign in' : `Sign in to ${first.label}`, do: { kind: 'sign-in', provider, ...(account ? { account } : {}), label: first.label } };
+  }
+  const missing = cs.filter((c) => c.state === 'cli_missing');
+  if (!missing[0]) return undefined;
+  return { label: clisOf(missing).length === 1 ? 'Install…' : `Install ${missing[0].cli}…`, do: { kind: 'cli', provider: missing[0].member.provider } };
+}
+
 /**
- * Accounts: which agent CLIs and Claude Code accounts Autopilot starts on, and how it picks (the account
- * pool, `agents.autopilot.pool` / `pick`). One sign-in only reads ready with nothing to choose; with more
- * the action opens the picker inline. A saved pool reads missing when it fell back to Spawn's default
- * (its accounts were removed, its CLIs are no longer found) or when every member is signed out.
+ * The station while none of the sign-ins Autopilot may use is known to be usable: `loading` while one is being
+ * checked, `unknown` while a sign-in waits for its first agent (it does not hold Autopilot), else `missing`.
+ */
+function notUsable(cs: readonly PoolCandidate[]): Pick<Station, 'state' | 'text' | 'detail'> {
+  const checking = cs.filter((c) => c.state === 'checking');
+  const unknown = cs.filter((c) => c.state === 'unknown');
+  const open = checking.length ? checking : unknown;
+  if (open.length) {
+    const rest = stateNotes(cs.filter((c) => !open.includes(c))).join('. ');
+    return {
+      state: checking.length ? 'loading' : 'unknown',
+      text: checking.length ? `Checking the sign-in of ${describeMembers(open)}…` : `The sign-in of ${describeMembers(open)} is not known until the first agent starts.`,
+      ...(rest ? { detail: rest } : {}),
+    };
+  }
+  const only = cs.length === 1 ? cs[0] : undefined;
+  const clis = clisOf(cs);
+  const noneFound = cs.every((c) => c.state === 'cli_missing');
+  if (noneFound && clis.length === 1) return { state: 'missing', text: `The ${clis[0]} CLI is not found, so Autopilot can't start an agent.` };
+  if (only) return { state: 'missing', text: `${candidateName(only)} is signed out, so Autopilot can't start an agent.` };
+  return { state: 'missing', text: `None of the sign-ins Autopilot may use can start an agent. ${stateNotes(cs).join('. ')}.` };
+}
+
+/**
+ * Accounts: which agent CLIs and Claude Code accounts Autopilot starts on, how it picks (the account pool,
+ * `agents.autopilot.pool` / `pick`), and whether they can start an agent. Ready with at least one usable sign-in, the
+ * others named; missing when none is, with Sign in or Install; a sign-in not known yet is neither (`notUsable`).
+ * With more than one sign-in Choose… opens the picker inline. A saved pool also reads missing when it fell back to
+ * Spawn's default (its accounts were removed, its CLIs are no longer found).
  */
 export function accountsStation(settings: Settings, info: PoolInfo): Station {
   const base = { id: 'accounts', name: 'Accounts' } as const;
-  if (info.codex === undefined || info.antigravity === undefined) return loading('accounts', 'Accounts');
+  if (info.codex === undefined || info.antigravity === undefined) return { ...loading('accounts', 'Accounts'), text: 'Checking the agent CLIs…' };
   const found = poolFound(info);
   const candidates = poolCandidates(settings, info);
   const byKey = new Map(candidates.map((c) => [c.key, c] as const));
-  const choose = { label: 'Choose…', do: { kind: 'accounts' } } as const;
+  const choose: StationAction = { label: 'Choose…', do: { kind: 'accounts' } };
+  /** The fix first, Choose… beside it when there is something to choose. */
+  const actions = (fix: StationAction | undefined, canChoose: boolean): Pick<Station, 'action' | 'also'> =>
+    fix ? { action: fix, ...(canChoose ? { also: choose } : {}) } : canChoose ? { action: choose } : {};
   const { pool, pick } = settings.agents.autopilot;
-  const spawnDefault = byKey.get(poolMemberKey(spawnDefaultMember(settings, found)));
+  // The member Autopilot would start on: main passes over a Codex that says it is signed out (core.ts `codexFound`).
+  const starts = byKey.get(poolMemberKey(spawnDefaultMember(settings, { ...found, codex: found.codex && info.codex?.signedIn !== 'no' })));
 
   if (pick !== 'spawn_default' && pool?.length) {
     const members = poolMembers(settings, found);
     const kept = new Set(members.map(poolMemberKey));
     const known = new Set<string>(accountKeys(settings.accounts));
     const removed = pool.filter((m) => m.provider === 'claude' && !known.has(m.account ?? DEFAULT_ACCOUNT)).length;
-    const lostClis = [...new Set(pool.filter((m) => m.provider !== 'claude' && !found[m.provider]).map((m) => AGENT_PROVIDER_LABELS[m.provider]))];
+    const lost = pool.flatMap((m) => (m.provider !== 'claude' && !found[m.provider] ? [lostCli(m.provider)] : []));
     const fellBack = !pool.some((m) => kept.has(poolMemberKey(m)));
     if (fellBack) {
       const why = [
         ...(removed ? [`${removed === 1 ? 'the account you chose was' : `the ${removed} accounts you chose were`} removed in Settings › Claude Code › Accounts`] : []),
-        ...(lostClis.length ? [`${listing(lostClis)} ${lostClis.length === 1 ? 'is' : 'are'} no longer found`] : []),
+        ...(lost.length ? [`${listing(clisOf(lost))} ${lost.length === 1 ? 'is' : 'are'} no longer found`] : []),
       ];
       return {
         ...base,
         state: 'missing',
         text: `${PICK_LABELS[pick]} has no member left: ${listing(why)}.`,
-        detail: `Autopilot falls back to Spawn's default${spawnDefault ? `: ${candidateName(spawnDefault)}` : ''}. Choose again, or use Spawn's default.`,
-        action: choose,
+        detail: `Autopilot falls back to Spawn's default${starts ? `: ${candidateName(starts)}` : ''}. Choose again, or use Spawn's default.`,
+        ...actions(fixAction(lost), true),
       };
     }
     const shown = members.map((m) => byKey.get(poolMemberKey(m))).filter((c): c is PoolCandidate => !!c);
-    if (shown.length && shown.every((c) => c.signedIn === 'no')) {
-      return {
-        ...base,
-        state: 'missing',
-        text: `Every member is signed out: ${describeMembers(shown)}.`,
-        detail: 'Sign in again (Settings › Claude Code › Accounts, or in the CLI), or choose other sign-ins.',
-        action: choose,
-      };
+    const all = [...shown, ...lost];
+    const gone = removed ? [`${plural(removed, 'chosen account')} removed, skipped`] : [];
+    if (!all.some((c) => c.state === 'usable')) {
+      const st = notUsable(all);
+      const detail = [...(st.detail ? [st.detail] : []), ...gone].join('. ');
+      return { ...base, ...st, ...(detail ? { detail } : {}), ...actions(fixAction(all), true) };
     }
     const usage = shown.filter((c) => c.usage !== undefined).map((c) => `${c.label} ${pct(c.usage!)}`);
-    const dropped = removed + lostClis.length;
-    const detail = [...(usage.length ? [`Usage: ${usage.join(' · ')}`] : []), ...(dropped ? [`${plural(dropped, 'chosen sign-in')} no longer available, skipped`] : [])].join('. ');
+    const detail = [...(usage.length ? [`Usage: ${usage.join(' · ')}`] : []), ...stateNotes(all), ...gone].join('. ');
     return { ...base, state: 'ready', text: `${PICK_LABELS[pick]} over ${describeMembers(shown)}`, ...(detail ? { detail } : {}), action: choose };
   }
 
-  if (candidates.length <= 1) {
-    const only = candidates[0];
-    return { ...base, state: 'ready', text: only ? `${only.cli} · ${only.label}: the only sign-in` : 'The only sign-in' };
-  }
+  // Spawn's default: the member Autopilot would start on, after Spawn's own CLI when that one is passed over for it.
+  const wanted = settings.spawn.defaultProvider;
+  const passedOver = wanted !== 'claude' && starts?.member.provider !== wanted ? (byKey.get(wanted) ?? lostCli(wanted)) : undefined;
+  const counted = [...(passedOver ? [passedOver] : []), ...(starts ? [starts] : [])];
+  const several = candidates.length > 1;
+  if (starts?.state !== 'usable') return { ...base, ...notUsable(counted), ...actions(fixAction(counted), several) };
   return {
     ...base,
     state: 'ready',
-    text: `Spawn's default: ${spawnDefault ? candidateName(spawnDefault) : AGENT_PROVIDER_LABELS.claude}. ${candidates.length} sign-ins available`,
-    action: choose,
+    text: several ? `Spawn's default: ${candidateName(starts)}. ${candidates.length} sign-ins available` : `${starts.cli} · ${starts.label}: the only sign-in`,
+    ...(passedOver ? { detail: stateNotes([passedOver]).join('. ') } : {}),
+    ...actions(undefined, several),
   };
 }
 
