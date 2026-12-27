@@ -1,12 +1,12 @@
 # Wall
 
-The main screen: every agent across every open project. The switch next to the title picks the view: **Line**, **Tiles**
-(the default) or **Archived**.
+The main screen: every agent across every open project. The switch next to the title picks the view: **Line**
+(the default), **Tiles** or **Archived**. The Projects sidebar is on the left in all three.
 
 ## Layout
 
 - **Projects sidebar.** "All projects" and each open project with its agent count, then one row per
-  agent with a status dot (click to select its tile). The + opens the **New project** dialog (open a folder, clone a repository, or create a new one). Clicking a project sets
+  agent with a status dot (click to select its tile, or its row on the line). The + opens the **New project** dialog (open a folder, clone a repository, or create a new one). Clicking a project sets
   the shared scope. An icon on a project's row means an extension is working on it (spinner), needs you
   (amber) or failed (red). Hover it to read why; click it to open **Settings › Extensions**. Right-click a
   project for its menu: a new agent, git, a terminal, and what extensions add. With
@@ -55,7 +55,8 @@ merge** and **Landed today**. About thirty agents fit on one screen, and the cou
 Working, what needs you comes first.
 
 Point at a row, or move to it with the keyboard, to read its status and what the agent does or asks. Click it to open
-Focus; right-click it for the same menu as a tile. The picker next to the switch shows one project or all of them.
+Focus; right-click it for the same menu as a tile. The Projects sidebar works as it does on
+Tiles: + adds a project, and a click on a project shows only its agents. The picker next to the switch does the same.
 
 ## Keys
 

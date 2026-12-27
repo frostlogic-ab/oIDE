@@ -35,14 +35,15 @@ of Line or Tiles in `settings.ui.agentsView` (`line` by default), and `connectSt
 read the settings. Archived is never kept, and a pick in one window does not move another. "Show agents as tiles" / "Show
 agents on the line" in the command bar (`oide.wall.switchView`) switches between the two. "Go to Agents", "Search agents",
 a spawn and the orchestrator's `ui_open` leave Archived for the live view the person last used (`showLive`), and never
-switch between Line and Tiles. A pick reports `wall_view_changed`. The rest of this page describes Tiles, except [The line](#the-line) and
+switch between Line and Tiles. A pick reports `wall_view_changed`. The Projects sidebar is beside
+all three views and stays in place when the view changes. The rest of this page describes Tiles, except [The line](#the-line) and
 [Archived agents](#archived-agents).
 
 ## Layout
 
 | Part | What it shows | Source |
 | --- | --- | --- |
-| Projects sidebar (248px) | "All projects" + each project with its agent count and, when its main checkout is behind its upstream after the background fetch, an amber **Pull N** button (`git.pull` with `from: 'sidebar'`, fast-forward only; a toast says what was pulled or why git refused; when the checkout also has unpushed commits it opens the rebase-or-merge dialog instead, see [screen-source-control](screen-source-control.md); sync state from `useSyncStates`, one `git.sync` per project, refreshed on `git.changed`), and an icon while an extension works on it, needs the person or failed there (`ProjectStatusIcon`, [extensions](extensions.md#status-ctx-status)); agent rows with status dot (click selects the tile); New project (+, opens the [New project](new-project.md) dialog); Legend. **Right click on a project** (or the Menu key / Shift+F10 on it) opens its context menu (`ProjectMenu.tsx`, `ContextMenu` from `@oide/ui`): New agent… (Spawn on the project); Fetch, Pull (count behind), Commit… (the Source control Commit dialog with the main checkout's uncommitted files; off when there are none), Push (count ahead), Open in Source control; Open terminal (a shell in the project folder, Files terminal panel), Reveal in File Explorer / Finder, Copy path; **Remove from oIDE…** (`projects.remove`: the folder stays; asks first only when the project has agents, which go with it, their worktree folders kept) and **Remove & delete folder…** (`projects.delete`: the user types the project name, main checks it again, removes the project with its agents *and their worktrees*, then moves the folder to the Recycle Bin / Trash; never a filesystem root or the home folder; the dialog lists uncommitted files and unpushed commits; if only the trash step fails, a warning says so and the project stays removed) | `useProjects`, `useAgents`; "All projects" and project headers set the shared scope (`useScope.setScope`), so they double as the project scope switcher for Files and Source control |
+| Projects sidebar (248px) | "All projects" + each project with its agent count and, when its main checkout is behind its upstream after the background fetch, an amber **Pull N** button (`git.pull` with `from: 'sidebar'`, fast-forward only; a toast says what was pulled or why git refused; when the checkout also has unpushed commits it opens the rebase-or-merge dialog instead, see [screen-source-control](screen-source-control.md); sync state from `useSyncStates`, one `git.sync` per project, refreshed on `git.changed`), and an icon while an extension works on it, needs the person or failed there (`ProjectStatusIcon`, [extensions](extensions.md#status-ctx-status)); agent rows with status dot (click selects the tile, or the row on the Line, and first shows what a search, a chip or the scope hides; on the Line a reviewer, which has no row, selects its builder's); New project (+, opens the [New project](new-project.md) dialog); Legend. **Right click on a project** (or the Menu key / Shift+F10 on it) opens its context menu (`ProjectMenu.tsx`, `ContextMenu` from `@oide/ui`): New agent… (Spawn on the project); Fetch, Pull (count behind), Commit… (the Source control Commit dialog with the main checkout's uncommitted files; off when there are none), Push (count ahead), Open in Source control; Open terminal (a shell in the project folder, Files terminal panel), Reveal in File Explorer / Finder, Copy path; **Remove from oIDE…** (`projects.remove`: the folder stays; asks first only when the project has agents, which go with it, their worktree folders kept) and **Remove & delete folder…** (`projects.delete`: the user types the project name, main checks it again, removes the project with its agents *and their worktrees*, then moves the folder to the Recycle Bin / Trash; never a filesystem root or the home folder; the dialog lists uncommitted files and unpushed commits; if only the trash step fails, a warning says so and the project stays removed) | `useProjects`, `useAgents`; "All projects" and project headers set the shared scope (`useScope.setScope`), so they double as the project scope switcher for Files and Source control |
 | Header row | "All agents" or the project name; filter chips All / Needs you / Running / Review with counts; **Search agents** (Line and Tiles, with agents only: title, branch, project name and latest activity line, case-insensitive, every word must match in any order, `-` and `_` read as spaces (`lib/search.ts`, shared with Settings, board cards and the Marketplace); combines with the chips and scope, the chip counts ignore it; query in `wallState.ts`, cleared by Spawn; `matchesQuery` in `logic.ts`; no match → "No agents match …" with Clear search; `wall_search_used` 1.5 s after typing stops, once per distinct query per visit); Spawn agent | counts from `filterCounts()` over agents in scope |
 | Tile grid | `repeat(auto-fill, minmax(300px, 1fr))`, gap 12 | one `AgentTile` per visible id |
 | Artifacts aside (280px, hidden under 1280px) | three newest artifacts in scope with 72px thumbnails (design snapshots, doc excerpts) (the shared `ArtifactThumbnail` from the Artifacts screen; the stylised kind blocks until it loads or when there is nothing to show), "used by N agents" / "being written now"; the promo card (`PromoCard.tsx`): oIDE's own promos, not ads, rotating in queue order every 30 minutes on wall-clock slots (every window and restart agree), with dots to switch by hand until the next slot. Queue: Marketplace (Browse extensions), Find us on Product Hunt (the website's "Find us on" badge drawn inline, no request to Product Hunt; opens `producthunt.com/products/oide` in the browser), Join our Discord (Discord's logo drawn inline; opens oIDE's invite `discord.gg/CNJC7vt9K5` in the browser). Add a promo by adding to `PROMOS` and to the `wall_promo_clicked` enum in [telemetry](telemetry.md) | `artifacts.list`, `artifacts.uses` (reloads on `artifacts.changed`) |
@@ -210,8 +211,8 @@ scrolling. The page does not scroll; each column scrolls inside itself. In a nar
 round, see [below](#the-line-in-narrow-and-zoomed-windows).
 
 - **Bar** (`Wall/index.tsx`, shared with the other views): "The line", the view switch, a project picker (all or one, the
-  shared scope the sidebar sets in Tiles), Search agents, Spawn agents. No Projects sidebar, Artifacts aside or filter
-  chips; the chip picked in Tiles does not apply.
+  shared scope the sidebar sets, so the two always agree), Search agents, Spawn agents. The Projects sidebar is on the left as
+  on Tiles. No Artifacts aside or filter chips; the chip picked in Tiles does not apply.
 - **Above the columns**: the load error, `LineAlarmBanners`, `ChecksListHeldBanners` and "No agents match …". When they
   need more than half the height they scroll in their own box. "No agents yet" and "Start a project" replace the columns.
 - **Columns** (`LineColumn.tsx`): Queued, Working, Checking, Ready to merge, Landed today, as wide as 1, 3, 1, 1, 1. Each
@@ -400,13 +401,16 @@ Max running and stream activity.
 
 ### The line in narrow and zoomed windows
 
-Added 2026-12-27 (design: the 760px layout of the oIDE Design). At 200% zoom a 1100px window has room for 550px. When the
-screen is at most 704px wide (a 760px window less the rail; `@max-[705px]/wall`, a container query on the box around the
-Line's `<main>`), the page scrolls as a whole and stacks:
+Added 2026-12-27 (design: the 760px layout of the oIDE Design). At 200% zoom a 1100px window has room for 550px. The box
+around the Line's `<main>` has what the rail and the Projects sidebar leave, and at least 360px (`MAIN_MIN_WIDTH`), so a
+small window shrinks the sidebar to its 200px first. Where even that does not fit (1100px at 200%: 494px beside the rail),
+the Line takes what is left, 294px, and is not cut off as Tiles is. When the box is at most 704px wide
+(`@max-[705px]/wall`, a container query; a window of about 1008px with the default sidebar), the page scrolls as a whole
+and stacks:
 
 - The bar wraps, its sentence last on a line of its own; notices show in full.
 - The river is 84px high. A chip is its mark and number. Checking's chips have no mark, so they go; Running's goes when
-  Working is under 240px wide (a window of about 610px).
+  Working is at most 240px wide (a box of 560px), and at 190px (a box of about 440px) the other four close up.
 - The answer cards come next, a row of 210px cards that scrolls sideways.
 - The columns stack below, each with its heading and help on one line and its rows in two text columns.
 
@@ -423,7 +427,7 @@ filters, Allow / Always / Deny and Y / D send the exact request id, reply, compa
 Enter / Esc; the tile's right-click menu (status-dependent items, Stop, Archive with Undo, Copy branch name); a subagent chip's
 right-click menu (Open and Stop subagent while it runs, no Stop once it is done, `agents.stopSubagent` with the agent and subagent ids,
 Copy name, never the tile's menu as well); artifact agents get no tile, count nowhere and are skipped by J / K / N, while a worktree agent an
-artifact agent started stays). `screens/Wall/line/LineView.test.tsx` covers the Line view: a change to one of 60 agents renders its row only, columns, counts, search, scope, rows,
+artifact agent started stays). `screens/Wall/line/LineView.test.tsx` covers the Line view: a change to one of 60 agents renders its row only, columns, counts, search, scope, the Projects sidebar (adding and selecting a project, clicking an agent), rows,
 tooltip, menu, keys, notices, empty states, landed rows, usual times and the bar's sentence. `River.test.tsx` covers the picture's name, the chips, light, pin and Esc; `riverPath.test.ts` the shapes. `asks.test.ts` covers which requests are the same, the order and the limit of the cards;
 `AnswerStrip.test.tsx` each kind of card, the confirm before a merge, projects that land another way (`lib/mergeAgent.test.ts`: each reason not to merge, the order, skipped branches and the toast), `allowAll` (skipped, late and failing agents), the double click, the light and the empty texts. `screens/Wall/line/useLineHistory.test.ts`
 covers what is read and when (today's merges, pages, scope, live archive, midnight, no repeated read) and the numbers.

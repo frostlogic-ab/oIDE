@@ -136,6 +136,26 @@ describe('ResizableAside', () => {
     expect(aside('Projects').style.width).toBe(`${1200 - 500 - MAIN_MIN_WIDTH}px`);
   });
 
+  it('counts a box around <main> as the main area, not as another sidebar (the line on the Wall)', async () => {
+    const { container } = render(
+      <div style={{ display: 'flex' }}>
+        <ResizableAside panel={left} aria-label="Projects">
+          projects
+        </ResizableAside>
+        <div data-testid="box">
+          <main>main</main>
+        </div>
+      </div>,
+    );
+    const rect = (w: number) => () => ({ width: w, height: 0, top: 0, left: 0, right: w, bottom: 0, x: 0, y: 0, toJSON: () => ({}) });
+    // A 1440px window less the 56px rail.
+    Object.defineProperty(container.firstElementChild, 'clientWidth', { configurable: true, value: 1384 });
+    aside('Projects').getBoundingClientRect = rect(248);
+    screen.getByTestId('box').getBoundingClientRect = rect(1384 - 248);
+    await drag(handle('projects sidebar'), 248, 400);
+    expect(current.ui.panelWidths).toEqual({ 'wall.projects': 400 });
+  });
+
   it('starts a drag from the width the sidebar really has when the window shrank it', async () => {
     useSettings.setState({ settings: { ...current, ui: { ...current.ui, panelWidths: { 'focus.inspector': 700 } } } });
     renderPanels();

@@ -74,8 +74,8 @@ export async function launchApp(extraEnv: Record<string, string> = {}, opts: { u
 }
 
 /**
- * Agents, on Tiles: for what only a tile shows (its prompt, badges and buttons, the Projects sidebar). Agents opens on the
- * Line. Needs an open project: without one there is no switch. The app keeps the choice, also over a reload.
+ * Agents, on Tiles: for what only a tile shows (its prompt, badges and buttons). Agents opens on the Line. The
+ * Projects sidebar is beside both. Needs an open project: without one there is no switch. The app keeps the choice, also over a reload.
  */
 export async function openTiles(page: Page): Promise<void> {
   await page.getByRole('navigation', { name: 'Primary' }).getByRole('button', { name: 'Agents' }).click();

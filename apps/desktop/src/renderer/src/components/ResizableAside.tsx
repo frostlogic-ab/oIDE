@@ -32,7 +32,8 @@ function measure(spec: PanelSpec, asideId: string, width: number): { start: numb
   if (el && parent && parent.clientWidth > 0) {
     let others = 0;
     for (const c of Array.from(parent.children)) {
-      if (c !== el && c.tagName !== 'MAIN') others += c.getBoundingClientRect().width;
+      // The main area is `<main>`, or a box around it (the Wall's line).
+      if (c !== el && c.tagName !== 'MAIN' && !c.querySelector('main')) others += c.getBoundingClientRect().width;
     }
     max = Math.min(spec.max, Math.max(spec.min, Math.floor(parent.clientWidth - others - MAIN_MIN_WIDTH)));
   }
