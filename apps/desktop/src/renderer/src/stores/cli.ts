@@ -5,12 +5,18 @@ import { invokeOr, oide } from '../lib/bridge';
 /** Claude Code CLI health (found, version, signed in) and usage counters for the status bar. */
 export type UsageSummary = CommandOutput<'usage.summary'>;
 
-export type CliHealth = 'checking' | 'unknown' | 'connected' | 'sign-in' | 'missing' | 'untested';
+/**
+ * `connected` only once the CLI or an agent confirmed the sign-in. Found but not confirmed yet is `sign-in-checking`
+ * while a check runs, else `sign-in-unknown`: neither says anything is wrong, so neither may block starting an agent.
+ */
+export type CliHealth = 'checking' | 'unknown' | 'connected' | 'sign-in' | 'sign-in-checking' | 'sign-in-unknown' | 'missing' | 'untested';
 
 interface CliState {
   info: CliInfo | null;
   /** True once detection answered (or main has no CLI service yet). */
   detected: boolean;
+  /** A detection this window asked for is running. */
+  checking: boolean;
   usage: UsageSummary | null;
   detect(): Promise<void>;
   refreshUsage(): Promise<void>;
@@ -21,9 +27,15 @@ interface CliState {
 export const useCli = create<CliState>()((set) => ({
   info: null,
   detected: false,
+  checking: false,
   usage: null,
   detect: async () => {
-    set({ info: await invokeOr('cli.detect', undefined, null), detected: true });
+    set({ checking: true });
+    try {
+      set({ info: await invokeOr('cli.detect', undefined, null), detected: true });
+    } finally {
+      set({ checking: false });
+    }
   },
   refreshUsage: async () => {
     set({ usage: await invokeOr('usage.summary', undefined, null) });
@@ -31,11 +43,12 @@ export const useCli = create<CliState>()((set) => ({
   apply: (info) => set({ info, detected: true }),
 }));
 
-export function cliHealth(info: CliInfo | null, detected = true): CliHealth {
+export function cliHealth(info: CliInfo | null, detected = true, checking = false): CliHealth {
   if (!info) return detected ? 'unknown' : 'checking';
   if (!info.found) return 'missing';
   if (info.signedIn === 'no') return 'sign-in';
   if (!info.inTestedRange) return 'untested';
+  if (info.signedIn !== 'yes') return checking ? 'sign-in-checking' : 'sign-in-unknown';
   return 'connected';
 }
 

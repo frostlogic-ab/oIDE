@@ -7,6 +7,7 @@ import { keymap } from '../../lib/keymap';
 import { projects, settings } from '../../lib/mock/fixtures';
 import { useAgents } from '../../stores/agents';
 import { useAgy } from '../../stores/agy';
+import { useCli } from '../../stores/cli';
 import { useCodex } from '../../stores/codex';
 import { useProjects } from '../../stores/projects';
 import { useRouter } from '../../stores/router';
@@ -87,6 +88,27 @@ describe('Spawn › Agent CLI › Codex', () => {
     });
     expect(spawned()).toMatchObject({ provider: 'codex', strategy: { kind: 'single', lead: { model: 'gpt-5.6-terra' } }, workIn: 'worktree-from-main' });
     expect(spawned()!.accountId).toBeUndefined();
+  });
+
+  it('a sign-in not known yet blocks no start, on any CLI', async () => {
+    const unknown = { found: true, inTestedRange: true, signedIn: 'unknown' as const, features: {} };
+    useCli.setState({ info: { ...unknown, version: '2.1.325' }, detected: true });
+    useAgy.setState({ info: { ...unknown, provider: 'antigravity', version: '1.5.20' }, detected: true });
+    useCodex.setState({ info: { ...codex, signedIn: 'unknown' }, detected: true });
+    for (const [name, provider] of [['Claude Code', 'claude'], ['Antigravity', 'antigravity'], ['Codex', 'codex']] as const) {
+      invoke.mockClear();
+      useRouter.setState({ route: { screen: 'spawn', params: { projectId: 'oide' } } });
+      render(<SpawnScreen />);
+      fireEvent.click(screen.getByRole('radio', { name }));
+      fireEvent.change(screen.getByLabelText('Goal'), { target: { value: 'Fix the login test.' } });
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: /Spawn agent/ }));
+      });
+      expect(spawned()?.provider ?? 'claude').toBe(provider);
+      expect(spawned()?.goal).toBe('Fix the login test.');
+      cleanup();
+    }
+    useCli.setState({ info: null, detected: false });
   });
 
   it('starts on Codex when Settings › Agents picks it, with Settings › Codex’s mode and model', () => {

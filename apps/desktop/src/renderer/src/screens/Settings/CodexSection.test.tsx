@@ -120,6 +120,8 @@ describe('codexHealth and codexWindowLabel', () => {
     expect(codexHealth(null, true)).toBe('missing');
     expect(codexHealth({ ...codexInfo, inTestedRange: false }, true)).toBe('untested');
     expect(codexHealth(codexInfo, true)).toBe('connected');
+    expect(codexHealth({ ...codexInfo, signedIn: 'unknown' }, true)).toBe('sign-in-unknown');
+    expect(codexHealth({ ...codexInfo, signedIn: 'unknown' }, true, true)).toBe('sign-in-checking');
   });
   it('names usage windows as people say them', () => {
     expect(codexWindowLabel(43200)).toBe('30 days');
