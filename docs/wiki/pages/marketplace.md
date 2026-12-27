@@ -124,7 +124,7 @@ All distribution names live in one module, `packages/protocol/src/distribution.t
 | `builtinTarballUrl(name, version)` | `oide-builtin:<name>@<version>` | the "tarball" of built-in entries in `bundled/index.json`: never a download URL, never npm |
 
 - **Setting a remote index** goes through `settings.update`, and main asks natively first
-  (`confirmMarketplaceIndex` in `handlers/settings.ts`): https only, no `user:password@`, the dialog shows
+  (`planMarketplaceIndex` in `handlers/settings.ts`): https only, no `user:password@`, the dialog shows
   the origin in full. Declining keeps the old value (IPC `forbidden`); clearing needs no confirmation.
 - **Built-ins** (`@oide/ext-*`) are `source: builtin` in the bundled index, with `oide-builtin:` URLs;
   `install()` refuses them, `checkUpdates()` skips them, and a remote index cannot override them. The

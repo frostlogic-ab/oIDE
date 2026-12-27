@@ -39,8 +39,8 @@ A PR or a local merge costs no agent; the local queue runs the project's checks 
   - `manual`: nothing lands without a click. Needs nothing.
   - `pull_request`: needs a trusted project.
   - `merge_main`: needs a trusted project with declared checks, or it is refused. Nothing lands until the person has also accepted those checks on this computer.
-  The change has the usual countdown. The first time a project gets `merge_main`, oIDE also asks the person in its own dialog, with Bypass all permissions on too: tell them to answer it. If they cancel, nothing changed.
-  When the checks are not accepted yet, a second dialog follows at once: "Run these checks on agents' work?", with every command. Tell the person beforehand that there are two questions. If they decline the second, the mode stays on and the answer has `say`: nothing lands yet. Then say that, never that it is done; `checks.accept` asks again when they want it.
+  The change has the usual countdown. The first time a project gets `merge_main`, oIDE asks the person in its own dialog instead, with Bypass all permissions on too: tell them to answer it. If they cancel, nothing changed.
+  When the checks are not accepted yet, a second dialog follows at once: "Run these checks on agents' work?", with every command. Tell the person beforehand that this one comes too. If they decline the second, the mode stays on and the answer has `say`: nothing lands yet. Then say that, never that it is done; `checks.accept` asks again when they want it.
 - To also push after each merge, set `agents.landing.localMerge.<projectId>.push` to true; oIDE's dialog asks for that too. The older switches `agents.landing.openPr` and `agents.landing.localMerge.<projectId>.on` are refused.
 - `settings.get` with the `path` 'agents.landing.mode': the choice per project now; a project not listed is `manual`.
 - `git.predictMerge`: would merging this agent's branch conflict.

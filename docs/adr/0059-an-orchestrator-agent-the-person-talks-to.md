@@ -189,3 +189,20 @@ One click to look at something stopped a request several times over. Now:
   A later turn of the same request does not move it.
 - **To stop it**, the person presses Stop or Esc twice, or says "stop". Looking around is no longer a way to stop it: the
   accepted cost is that a step may run just after a click that was meant to hold it back.
+
+## Amendment 2026-12-27: one question, not two
+
+Decision 8 put a countdown before every command in `CONFIRM_COMMANDS`, also before those that then ask in main's own native
+dialog. The person was asked twice about one thing: whoever let the countdown run out believed the step was done and could
+miss the dialog, and being asked twice teaches people to click through questions. Now:
+
+- **The native dialog is the only question when it is certain.** It is the stronger one: it shows the whole change, it waits,
+  and its default is Cancel. Main decides this per call, from the command, its input and the state it depends on.
+- **Certain means two things**: the handler would open its dialog now, before it changes anything, and the dialog tells the
+  person every change of the call. A settings patch that also changes something its dialog does not name counts down.
+- **In any doubt the countdown stays.** No command runs with neither question; a test runs every entry of `CONFIRM_COMMANDS`.
+- **With no window** to show the dialog, the countdown rule of Decision 8 applies as before.
+- **A no in the dialog is a refusal** to the orchestrator, as a cancelled countdown is, and its panel says when a dialog waits.
+
+The accepted cost: a spoken "cancel" stops a countdown but does not answer a dialog, so for these commands the person clicks.
+They had to click before too, after the countdown.

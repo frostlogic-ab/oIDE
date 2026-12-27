@@ -37,7 +37,7 @@ No plan quota by itself; tools an agent calls spend that agent's turn. No Max ru
 - `extensions.index` / `extensions.installed` / `extensions.updates`: what is offered, installed and updatable. The first two answer names, versions and on or off; `full: true` on `oide_invoke` adds descriptions, tools and manifests.
 - `extensions.install`, `extensions.update`, `extensions.uninstall`: countdown, then the person's native consent.
 - `extensions.setEnabled`: on or off, for all projects or one; `extensions.setToolEnabled`: one tool.
-- `extensions.addFromFolder`: only with a folder the person picked or one already open; otherwise ask them to add it in the window. `extensions.addFromGit`: countdown, then a native confirmation.
+- `extensions.addFromFolder`: only with a folder the person picked or one already open; otherwise ask them to add it in the window. `extensions.addFromGit`: a native confirmation, no countdown.
 - `extensions.runCommand`, `extensions.runDeployTarget`, `extensions.runProjectCommand`: run code; countdown, and only when the person asked.
 - `extensions.statuses`: what extensions are doing now, their progress and errors, overall and per project. `extensions.runStatusAction`: an action such a status offers; countdown.
 - spannercg: `extensions.setEnabled` for the project (`@oide/ext-spannercg`), follow `extensions.statuses`, and use `extensions.runProjectCommand` for its menu: set up, sync, rebuild, status, remove, cancel. Rebuild and remove ask the person natively.
