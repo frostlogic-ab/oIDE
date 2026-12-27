@@ -27,8 +27,8 @@ export type AskGroup =
   | LimitGroup
   /** Finished work of one project that can merge from here into `target`, oldest first. */
   | MergeGroup
-  /** Finished work that cannot. */
-  | { kind: 'review'; key: string; agents: AgentSummary[] };
+  /** Finished work that cannot: `why[i]` says why `agents[i]` does not. */
+  | { kind: 'review'; key: string; agents: AgentSummary[]; why: string[] };
 
 /** Agents the plan limit holds: all whose limit has reset (`canResume`), or those that wait for the same reset. */
 export interface LimitGroup {
@@ -84,10 +84,16 @@ export function askingTheSame(agent: AgentSummary, agents: readonly AgentSummary
   return own === undefined ? [] : sortStep('working', agents).flatMap((a) => (key(a) === own ? [{ agentId: a.id, request: a.pendingPermission! }] : []));
 }
 
+/** Finished work that only Review can take, and why it cannot merge from the line (`BLOCKED` in lib/mergeAgent.ts). */
+export interface ReviewWork {
+  agent: AgentSummary;
+  why: string;
+}
+
 /** Finished work that waits for the person, split by whether it can merge from the line (`useReadyWork`). */
 export interface ReadyWork {
   merge: readonly MergeGroup[];
-  review: readonly AgentSummary[];
+  review: readonly ReviewWork[];
 }
 
 /** Whether Resume on a card may resume this agent: it stopped with an error, or its plan limit is known to have reset (hard rule 6). */
@@ -144,7 +150,7 @@ export function askGroups(agents: readonly AgentSummary[], ready: ReadyWork = { 
   if (questions.length) groups.push({ kind: 'question', key: 'question', agents: questions });
   if (stopped.length) groups.push({ kind: 'stopped', key: 'stopped', agents: stopped });
   groups.push(...limitGroups(limited, now));
-  if (ready.review.length) groups.push({ kind: 'review', key: 'review', agents: [...ready.review] });
+  if (ready.review.length) groups.push({ kind: 'review', key: 'review', agents: ready.review.map((r) => r.agent), why: ready.review.map((r) => r.why) });
   return groups.sort((x, y) => onlyWaits(x) - onlyWaits(y) || y.agents.length - x.agents.length);
 }
 
@@ -212,7 +218,7 @@ export interface AskText {
   target?: string;
   /** What went wrong, on a card for agents that stopped with the same error. */
   error?: string;
-  /** What the answer does, and to whom. The last part is always words. */
+  /** What the answer does, and to whom; for Review a line per reason. The last part is always words. */
   next: NextPart[];
   button: string;
   /** Only on a request that can be answered from here: the button that refuses it, and in a few words what both buttons answer. */
@@ -284,9 +290,15 @@ export function askText(group: AskGroup): AskText {
     case 'merge':
       return { title: `${n} ${n === 1 ? 'branch is' : 'branches are'} ready`, next: [`Lands ${n} in ${group.target}.`], button: mergeLabel(n) };
     case 'review':
-      return { title: `${n} ${n === 1 ? 'is' : 'are'} ready for review`, next: [`${names(group.agents)}.`], button: 'Review' };
+      return { title: `${n} ${n === 1 ? 'is' : 'are'} ready for review`, next: [reviewLines(group.agents.map((a, i) => ({ title: a.title, why: group.why[i]! })))], button: 'Review' };
   }
 }
+
+/** "Fix login: the reason", a line per reason; agents that share one share its line: "Coupon field and Keys (2): the reason". */
+const reviewLines = (work: ReadonlyArray<{ title: string; why: string }>): string =>
+  byReason(work)
+    .map(([why, agents]) => `${names(agents)}${agents.length > 1 ? ` (${agents.length})` : ''}: ${why}.`)
+    .join('\n');
 
 export const mergeLabel = (n: number): string => (n === 1 ? 'Merge' : `Merge all ${n}`);
 
@@ -304,11 +316,16 @@ const cut = (text: string): string => {
   return line.length > CUT ? `${line.slice(0, CUT - 1)}…` : line;
 };
 
+/** Those with the same reason together, in the order of the first of each. */
+function byReason<T extends { why: string }>(items: readonly T[]): Array<[why: string, items: T[]]> {
+  const reasons = new Map<string, T[]>();
+  for (const item of items) reasons.set(item.why, [...(reasons.get(item.why) ?? []), item]);
+  return [...reasons];
+}
+
 /** ". Coupon field and Shortcut: the reason. Report: another": agents with the same reason share a sentence. */
 export function reasonsText(missed: ReadonlyArray<{ title: string; why: string }>): string {
-  const reasons = new Map<string, Array<{ title: string }>>();
-  for (const m of missed) reasons.set(m.why, [...(reasons.get(m.why) ?? []), m]);
-  return [...reasons].map(([reason, agents]) => `. ${names(agents)}: ${reason.replace(/\.$/, '')}`).join('');
+  return byReason(missed).map(([reason, agents]) => `. ${names(agents)}: ${reason.replace(/\.$/, '')}`).join('');
 }
 
 /** "pnpm install", "Editing src/a.ts", or the tool's name: on one line, and cut when it is long. */

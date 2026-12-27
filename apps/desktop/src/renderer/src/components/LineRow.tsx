@@ -39,6 +39,8 @@ export interface LineRowProps {
   light?: RowLight;
   /** Its subagents at work, as a small number at the end of the row. */
   subagents?: number;
+  /** Why this finished work cannot merge from the line, for the tooltip (the line). */
+  notMerging?: string;
   /** The tooltip's last line: what a click does. */
   tipHint?: string;
   /** Under the row, inside its list item (Focus: the open agent's subagents and commands). */
@@ -49,7 +51,7 @@ export interface LineRowProps {
  * One agent as a line: a 26px button with its mark and title, on the line (Wall) and in Focus's agent list. A
  * right-click, or the Menu key / Shift+F10, opens the agent's menu.
  */
-export const LineRow = memo(function LineRow({ agent, surface, onOpen, onFocus, id, current, focused, highlighted, light, subagents = 0, tipHint, children }: LineRowProps) {
+export const LineRow = memo(function LineRow({ agent, surface, onOpen, onFocus, id, current, focused, highlighted, light, subagents = 0, notMerging, tipHint, children }: LineRowProps) {
   const at = placeOf(agent);
   const place = useAgentLandsItself(agent) ? { ...at, text: `${at.text}, lands on its own` } : at;
   const ref = useRef<HTMLButtonElement>(null);
@@ -70,7 +72,7 @@ export const LineRow = memo(function LineRow({ agent, surface, onOpen, onFocus, 
 
   return (
     <li className="break-inside-avoid">
-      <Tooltip portal placement="bottom-start" anchorClassName="flex w-full" className="max-w-[280px] whitespace-normal font-normal" content={<RowTip agent={agent} place={place} subs={subs} hint={tipHint} />}>
+      <Tooltip portal placement="bottom-start" anchorClassName="flex w-full" className="max-w-[280px] whitespace-normal font-normal" content={<RowTip agent={agent} place={place} subs={subs} notMerging={notMerging} hint={tipHint} />}>
         <button
           ref={ref}
           type="button"
@@ -111,7 +113,7 @@ export const LineRow = memo(function LineRow({ agent, surface, onOpen, onFocus, 
   );
 });
 
-function RowTip({ agent, place, subs, hint }: { agent: AgentSummary; place: LinePlace; subs: string; hint?: string }) {
+function RowTip({ agent, place, subs, notMerging, hint }: { agent: AgentSummary; place: LinePlace; subs: string; notMerging?: string; hint?: string }) {
   const now = useNow();
   const time = statusTime(agent, place.mark, now);
   const asks = agent.status === 'needs-permission' ? agent.pendingPermission : undefined;
@@ -126,6 +128,7 @@ function RowTip({ agent, place, subs, hint }: { agent: AgentSummary; place: Line
       </span>
       {place.why && <span className="break-words">{place.why} </span>}
       {(place.mark === 'failed' || place.mark === 'unchecked') && <span>Next step: Review </span>}
+      {notMerging && <span>Cannot merge from the Line: {notMerging} </span>}
       {doing && (
         <span data-request={asks?.requestId} className={cn('line-clamp-4 break-words', asks && 'whitespace-pre-wrap')}>
           {doing}{' '}
