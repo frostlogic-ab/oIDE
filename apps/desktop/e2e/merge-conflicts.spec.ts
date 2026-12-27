@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
-import { FAKE_CLAUDE, launchApp, openTiles, type LaunchedApp } from './app';
+import { FAKE_CLAUDE, launchApp, openTiles, reviewAllChanges, type LaunchedApp } from './app';
 
 /**
  * Merge conflicts go back to the agent, as the user sees it: real Electron main + renderer with
@@ -67,8 +67,7 @@ async function settle(page: Page, id: string, status: string): Promise<void> {
 async function openReview(page: Page, id: string, title: string) {
   await openTiles(page);
   await page.locator(`article[data-agent-id="${id}"]`).getByRole('heading', { name: title }).click();
-  await page.getByRole('tab', { name: 'Changes' }).click();
-  await page.getByRole('button', { name: 'Review all changes' }).click();
+  await reviewAllChanges(page);
 }
 
 test('a predicted conflict goes back to the agent, which resolves it; then the merge is predicted clean', async () => {

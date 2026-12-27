@@ -382,6 +382,9 @@ the card matches every spec.
 - **Agents opens on the Line.** A spec that needs a tile (its prompt, badges or buttons) calls
   `openTiles(page)` from `e2e/app.ts` once a project is open; the app keeps that view over a reload.
   The Projects sidebar is beside every view and names each agent too, so look for a row inside its column (`region`), not on the page.
+- **Focus hides its Inspector in a narrow window** ([screen-focus](screen-focus.md)). A spec that goes from Focus to Review
+  calls `reviewAllChanges(page)` from `e2e/app.ts`: it opens the Inspector with its button when it is hidden, then Changes
+  and "Review all changes".
 - `line.spec.ts`: Agents opens on the Line, two agents ask for the same command and are toasted, one click on "Allow for
   both" lets both submit, a row opens Focus and Back returns to the Line; Tiles is there after a restart.
 - `agents.spec.ts`: `projects.open({ path })` at the IPC level (the native picker can't be driven),
