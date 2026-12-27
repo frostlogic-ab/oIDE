@@ -1,12 +1,15 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { BranchList } from '@oide/protocol';
 import SourceControlScreen from './index';
 import { branchGroups, newBranchName } from './BranchDialog';
-import { setupMockApp } from './testing';
+import { setupMockApp, stubPhone } from './testing';
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
 
 async function openSwitcher() {
   const oide = await screen.findByRole('region', { name: 'oide' });
@@ -64,6 +67,19 @@ describe('Switch branch (Source control branch chip)', () => {
     });
     expect(invoke).toHaveBeenCalledWith('git.switchBranch', { projectId: 'oide', branch: 'feature-new-thing', source: 'new' });
     expect(await within(oide).findByRole('button', { name: 'Switch branch in oide, now on feature-new-thing' })).toBeTruthy();
+  });
+
+  it('focuses the filter with a mouse, and not by touch: the keyboard would open over the list', async () => {
+    await setupMockApp({ screen: 'source-control', params: {} });
+    render(<SourceControlScreen />);
+    const { dialog } = await openSwitcher();
+    await waitFor(() => expect(document.activeElement).toBe(within(dialog).getByRole('textbox', { name: 'Find or create a branch' })));
+
+    cleanup();
+    stubPhone();
+    render(<SourceControlScreen />);
+    const { dialog: byTouch } = await openSwitcher();
+    await waitFor(() => expect(document.activeElement).toBe(within(byTouch).getByRole('button', { name: 'Cancel' })));
   });
 
   it('keeps the dialog open with git\'s reason when the switch fails', async () => {

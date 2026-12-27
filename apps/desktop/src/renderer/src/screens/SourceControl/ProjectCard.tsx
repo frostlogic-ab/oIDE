@@ -54,18 +54,18 @@ export function ProjectCard({ project, git, agents, open, onToggle, logOpen, onT
           aria-expanded={open}
           aria-controls={bodyId}
           onClick={onToggle}
-          className="flex items-center gap-2 border-0 bg-transparent text-ink p-0 text-[14px] font-semibold cursor-pointer"
+          className="flex items-center gap-2 border-0 bg-transparent text-ink p-0 text-[14px] font-semibold cursor-pointer touch:min-h-11 phone:w-full phone:text-left phone:wrap-anywhere"
         >
           <span aria-hidden="true" className="text-ink-3 text-[11px] w-2.5">
             {open ? '▾' : '▸'}
           </span>
           <Icon name="folder" size={16} className="text-ink-3" />
-          {project.name}
+          <span className="min-w-0">{project.name}</span>
         </button>
-        <span className="font-mono text-[11.5px] text-ink-3 truncate min-w-0" title={project.path}>
+        <span className="font-mono text-[11.5px] text-ink-3 truncate min-w-0 phone:w-full phone:-mt-3 phone:whitespace-normal phone:wrap-anywhere" title={project.path}>
           {displayPath(project.path)}
         </span>
-        <div className="flex-1" />
+        <div className="flex-1 phone:hidden" />
         {git.loading && !git.loadedAt && <Spinner size={12} label={`Loading ${project.name}`} />}
         {/* The branch chip switches the main checkout's branch (local, remote or a new one). */}
         <button
@@ -75,10 +75,10 @@ export function ProjectCard({ project, git, agents, open, onToggle, logOpen, onT
           aria-haspopup="dialog"
           aria-label={`Switch branch in ${project.name}, now on ${branch}`}
           title="Switch branch"
-          className="flex items-center gap-1 font-mono text-[11.5px] px-2 py-0.5 rounded-sm bg-selected text-ink-2 border border-transparent cursor-pointer hover:border-line-3 hover:text-ink focus-visible:border-accent focus-visible:outline-none disabled:cursor-default disabled:hover:border-transparent disabled:hover:text-ink-2 max-w-[260px]"
+          className="flex items-center gap-1 font-mono text-[11.5px] px-2 py-0.5 rounded-sm bg-selected text-ink-2 border border-transparent cursor-pointer hover:border-line-3 hover:text-ink focus-visible:border-accent focus-visible:outline-none disabled:cursor-default disabled:hover:border-transparent disabled:hover:text-ink-2 max-w-[260px] touch:min-h-11 phone:max-w-full phone:text-left"
         >
           <Icon name="branch" size={12} className="text-ink-3 shrink-0" />
-          <span className="truncate">{branch}</span>
+          <span className="truncate phone:whitespace-normal phone:wrap-anywhere">{branch}</span>
           <span aria-hidden="true" className="text-ink-3 text-[10px]">
             ▾
           </span>
@@ -142,7 +142,7 @@ export function ProjectCard({ project, git, agents, open, onToggle, logOpen, onT
           {dirty.length > 0 && (
             <div className="flex items-center gap-2.5 px-3.5 py-2.5 border-t border-line-6 flex-wrap">
               <span aria-hidden="true" className="w-2 h-2 rounded-full border-[1.5px] border-ink-2 box-border shrink-0" />
-              <span className="flex-1 min-w-[220px]">
+              <span className="flex-1 min-w-[220px] phone:min-w-0 phone:basis-[calc(100%-20px)] phone:wrap-anywhere">
                 <b className="font-semibold">Your changes on {branch}</b> <span className="text-ink-3 text-[12px]">· {localChangesLabel(dirty)}</span>
               </span>
               <Button variant="secondary" size={28} onClick={() => setRevertOpen(true)} aria-haspopup="dialog" aria-label={`Revert changes on ${branch} in ${project.name}`}>
@@ -171,7 +171,7 @@ export function ProjectCard({ project, git, agents, open, onToggle, logOpen, onT
             onClick={onToggleLog}
             aria-expanded={logOpen}
             aria-controls={logId}
-            className="flex items-center gap-1.5 px-3.5 py-[9px] border-0 border-t border-solid border-line-6 bg-transparent text-ink-3 text-[12px] text-left cursor-pointer hover:text-ink"
+            className="flex items-center gap-1.5 px-3.5 py-[9px] border-0 border-t border-solid border-line-6 bg-transparent text-ink-3 text-[12px] text-left cursor-pointer hover:text-ink touch:min-h-11 phone:wrap-anywhere"
           >
             <span aria-hidden="true" className="text-[11px] w-2.5">
               {logOpen ? '▾' : '▸'}
@@ -184,7 +184,7 @@ export function ProjectCard({ project, git, agents, open, onToggle, logOpen, onT
               {git.log.map((c) => (
                 <li key={c.sha} className="flex items-center gap-2.5 py-[5px] text-[12px] text-ink-2 flex-wrap">
                   <span className="font-mono text-ink-3 text-[11px]">{c.sha.slice(0, 7)}</span>
-                  <span className="flex-1 min-w-[200px]">{c.message}</span>
+                  <span className="flex-1 min-w-[200px] phone:wrap-anywhere">{c.message}</span>
                   <span className="text-ink-3">
                     {commitAuthor(c)} · <time dateTime={new Date(c.ts).toISOString()}>{timeAgo(c.ts)}</time>
                   </span>
@@ -283,6 +283,7 @@ function WorktreeRow({
   return (
     // A fixed grid (one row at any width): the name column takes what is left and truncates;
     // the status, diff and PR columns narrow below 1280px instead of pushing Review onto a new line.
+    // On a phone it wraps and cuts nothing: name and status; branch; changes and PR; Review and ···. What fits shares a line.
     <li
       {...rowMenu}
       className={cn(
@@ -291,14 +292,15 @@ function WorktreeRow({
         showPr
           ? 'grid-cols-[8px_minmax(0,1fr)_120px_130px_110px_auto] max-[1279px]:grid-cols-[8px_minmax(0,1fr)_100px_118px_84px_auto]'
           : 'grid-cols-[8px_minmax(0,1fr)_120px_130px_auto] max-[1279px]:grid-cols-[8px_minmax(0,1fr)_100px_118px_auto]',
+        'phone:relative phone:flex phone:flex-wrap phone:gap-y-1.5 phone:pl-[34px] phone:py-3',
       )}
     >
-      <span aria-hidden="true" className="w-2 h-2 rounded-full shrink-0" style={{ background: status.color }} />
-      <div className="min-w-0 flex flex-col gap-0.5">
+      <span aria-hidden="true" className="w-2 h-2 rounded-full shrink-0 phone:absolute phone:left-3.5 phone:top-4" style={{ background: status.color }} />
+      <div className="min-w-0 flex flex-col gap-0.5 phone:contents">
         {agent ? (
           <a
             href={`#focus/${agent.id}`}
-            className="text-ink no-underline font-medium hover:text-link-hover truncate"
+            className="text-ink no-underline font-medium hover:text-link-hover truncate phone:flex-auto phone:max-w-full phone:whitespace-normal phone:overflow-visible phone:wrap-anywhere touch:relative touch:after:absolute touch:after:inset-x-0 touch:after:-inset-y-3.5"
             title={name}
             onClick={(e) => {
               e.preventDefault();
@@ -308,16 +310,16 @@ function WorktreeRow({
             {name}
           </a>
         ) : (
-          <span className="text-ink font-medium truncate" title={name}>{name}</span>
+          <span className="text-ink font-medium truncate phone:flex-auto phone:max-w-full phone:whitespace-normal phone:wrap-anywhere" title={name}>{name}</span>
         )}
-        <span className="font-mono text-[11px] text-ink-3 truncate" title={`${w.branch} · ${baseLabel(w)}`}>
+        <span className="font-mono text-[11px] text-ink-3 truncate phone:order-1 phone:w-full phone:whitespace-normal phone:wrap-anywhere" title={`${w.branch} · ${baseLabel(w)}`}>
           {w.branch} · {baseLabel(w)}
         </span>
       </div>
       <span className="text-[12px] truncate" style={{ color: status.color }} title={status.label}>
         {status.label}
       </span>
-      <span className="font-mono text-[11.5px] text-ink-3 whitespace-nowrap overflow-hidden">
+      <span className="font-mono text-[11.5px] text-ink-3 whitespace-nowrap overflow-hidden phone:order-1">
         {diff ? (
           <>
             {diff.files} {diff.files === 1 ? 'file' : 'files'}
@@ -335,7 +337,7 @@ function WorktreeRow({
         )}
       </span>
       {showPr && (
-        <span className="text-[12px] truncate" style={{ color: pr.color }}>
+        <span className="text-[12px] truncate phone:order-1" style={{ color: pr.color }}>
           {w.pr?.url ? (
             <a href={w.pr.url} style={{ color: pr.color }} className="no-underline hover:underline" onClick={(e) => (e.preventDefault(), openPrPage(w.pr!.url!))}>
               {pr.label}
@@ -345,7 +347,7 @@ function WorktreeRow({
           )}
         </span>
       )}
-      <div ref={actionsRef} className="flex gap-1.5 justify-self-end">
+      <div ref={actionsRef} className="flex gap-1.5 justify-self-end phone:order-1 phone:ml-auto">
         {w.agentId ? (
           <LinkButton
             href={`#review/${w.agentId}`}
@@ -365,7 +367,7 @@ function WorktreeRow({
             Review
           </button>
         )}
-        <Menu label={`More actions for ${name}`} trigger={<span aria-hidden="true">···</span>} items={items} align="end" portal />
+        <Menu label={`More actions for ${name}`} trigger={<span aria-hidden="true">···</span>} items={items} align="end" portal triggerClassName="touch:justify-center" />
       </div>
       <OnceTip id="source-control.worktrees" anchorRef={actionsRef} when={!!w.agentId && !w.orphaned} placement="left" title="One worktree per agent">
         Each row is an agent's own branch in its own folder. Review shows what it changed; right-click or ··· to copy its

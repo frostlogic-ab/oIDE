@@ -6,7 +6,7 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { MARKETPLACE_CATEGORIES, type CustomServer, type ExtensionUpdate, type InstalledExtension, type MarketplaceEntry, type Project } from '@oide/protocol';
-import { Badge, Button, Dialog, EmptyState, Icon, Spinner, cn } from '@oide/ui';
+import { Badge, Button, Dialog, EmptyState, Icon, Spinner, cn, isPhone } from '@oide/ui';
 import { invokeOr, ipcErrorMessage, oide } from '../../lib/bridge';
 import { useProjects } from '../../stores/projects';
 import { useRouter } from '../../stores/router';
@@ -113,6 +113,8 @@ export default function MarketplaceScreen() {
   const [consent, setConsent] = useState<Consent | null>(null);
   const [confirmRemove, setConfirmRemove] = useState<ListItem | null>(null);
   const [busy, setBusy] = useState(false);
+  /** On a phone, where the details are a sheet: whether it shows. */
+  const [detailsOpen, setDetailsOpen] = useState(false);
 
   const items = useMemo(() => buildItems(data.index, data.installed, data.custom, data.updates), [data]);
   const visible = useMemo(() => filterItems(items, cat, query, sort), [items, cat, query, sort]);
@@ -129,7 +131,10 @@ export default function MarketplaceScreen() {
     return byRoute ?? shown[0] ?? null;
   }, [items, shown, routeExt]);
 
-  const select = (item: ListItem) => replace('marketplace', { extension: item.key });
+  const select = (item: ListItem) => {
+    replace('marketplace', { extension: item.key });
+    if (isPhone()) setDetailsOpen(true);
+  };
 
   const run = async (fn: () => Promise<unknown>, ok?: string) => {
     setBusy(true);
@@ -317,7 +322,7 @@ export default function MarketplaceScreen() {
       </main>
 
       {/* Detail */}
-      <ResizableAside panel={PANELS.marketplaceDetails} aria-label="Extension details" className="flex flex-col gap-4 px-4 py-[18px] bg-panel border-l border-line box-border overflow-auto">
+      <ResizableAside panel={PANELS.marketplaceDetails} sheet={{ open: detailsOpen, onClose: () => setDetailsOpen(false), title: 'Extension details' }} aria-label="Extension details" className="flex flex-col gap-4 px-4 py-[18px] bg-panel border-l border-line box-border overflow-auto">
         {selected ? (
           <Detail
             item={selected}

@@ -24,3 +24,8 @@ export async function setupMockApp(route?: Route) {
   if (route) useRouter.setState({ route, back: [], forward: [] });
   return { bridge, invoke, real };
 }
+
+/** The window of a phone under a finger: `phone:`, `touch:` and their code counterparts all match. Undo with `vi.unstubAllGlobals()`. */
+export function stubPhone(): void {
+  vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener: () => {}, removeEventListener: () => {} }));
+}
