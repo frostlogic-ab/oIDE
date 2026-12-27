@@ -97,6 +97,8 @@ function setup(opts: { presentation?: OrchestratorPresentation; window?: boolean
   const notices: DriveNotice[] = [];
   const waits: number[] = [];
   let interrupted = 0;
+  // What the person does while the window rests on a route (or a pulse), once.
+  let resting: (() => void) | undefined;
   const drive = opts.presentation
     ? new OrchestratorDriveService({
         settings: () => ({ presentation: opts.presentation!, driveSpeed: 'fast' }),
@@ -110,7 +112,12 @@ function setup(opts: { presentation?: OrchestratorPresentation; window?: boolean
         interrupt: async () => {
           interrupted++;
         },
-        sleep: async (ms) => void waits.push(ms),
+        sleep: async (ms) => {
+          waits.push(ms);
+          const act = resting;
+          resting = undefined;
+          act?.();
+        },
       })
     : undefined;
   // Whose words started the running turn: the person's, unless a test says one of oIDE's notices woke it.
@@ -144,7 +151,7 @@ function setup(opts: { presentation?: OrchestratorPresentation; window?: boolean
     expect(confirmations.answer(pill.id, action)).toBe(true);
     return pill;
   };
-  return { db, project, artifacts, router, svc, turn, dispatched, sent, merged, tracked, pills, answer, confirmations, drive, routes, driveEvents, notices, waits, interrupted: () => interrupted };
+  return { db, project, artifacts, router, svc, turn, dispatched, sent, merged, tracked, pills, answer, confirmations, drive, routes, driveEvents, notices, waits, whileResting: (act: () => void) => void (resting = act), interrupted: () => interrupted };
 }
 
 /** A board with a card in its first column, added in the background; the card id and the second column's name. */
@@ -757,10 +764,12 @@ describe('drive or background', () => {
     const t = setup({ presentation: 'drive' });
     const { board, cardId, second } = await boardWithCard(t);
     // The person clicks while the window rests on the board, before the move.
-    const run = t.svc.invoke(ORCH, { command: 'artifacts.boardApply', input: { id: board.id, ops: [{ op: 'move_card', cardId, column: second }] } });
-    await expect.poll(() => t.routes.length).toBe(1);
-    expect(t.drive!.pause()).toBe(true);
-    expect((await run).ok).toBe(true);
+    t.dispatched.length = 0;
+    t.whileResting(() => {
+      expect(t.dispatched).not.toContain('artifacts.boardApply');
+      expect(t.drive!.pause()).toBe(true);
+    });
+    expect((await t.svc.invoke(ORCH, { command: 'artifacts.boardApply', input: { id: board.id, ops: [{ op: 'move_card', cardId, column: second }] } })).ok).toBe(true);
     expect(await columnOf(t, board.id, cardId)).toBe(second);
     expect(t.driveEvents).toEqual([{ kind: 'drive', state: 'driving' }, { kind: 'drive', state: 'paused' }]);
   });
@@ -826,12 +835,8 @@ describe('drive or background', () => {
           await t.drive!.before('drive', { to: 'screen', screen: 'wall' });
           expect(t.drive!.pause()).toBe(true);
         }
-        const run = t.svc.invoke(ORCH, { command, input: { id: design.id, ...input } });
-        if (when === 'resting') {
-          await expect.poll(() => t.routes.length).toBe(1);
-          expect(t.drive!.pause()).toBe(true);
-        }
-        expect(await run, `${when} ${command}`).toEqual({ ok: false, error: { ...PICKER_WINDOW_TAKEN_REFUSAL } });
+        if (when === 'resting') t.whileResting(() => expect(t.drive!.pause()).toBe(true));
+        expect(await t.svc.invoke(ORCH, { command, input: { id: design.id, ...input } }), `${when} ${command}`).toEqual({ ok: false, error: { ...PICKER_WINDOW_TAKEN_REFUSAL } });
         expect(t.dispatched).toEqual([]);
         expect(t.routes).toHaveLength(1);
       }
