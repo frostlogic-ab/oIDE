@@ -306,7 +306,14 @@ export function createMockBridge(opts: MockBridgeOptions = {}): OideBridge & { e
     'app.cleanupHolders': () => ({ supported: false, holders: [] }),
     'app.reportError': () => ({ ok: true as const }),
     'cli.detect': () => (clisParam === 'missing' ? { ...fx.cli, found: false, signedIn: 'unknown' as const } : clisParam === 'signed-out' ? { ...fx.cli, signedIn: 'no' as const } : fx.cli),
-    'providers.detect': ({ provider }) => (provider === 'claude' ? fx.cli : providerInfo(provider)),
+    'providers.detect': ({ provider, refresh }) =>
+      provider !== 'claude'
+        ? providerInfo(provider)
+        : clisParam === 'missing'
+          ? { ...fx.cli, found: false, signedIn: 'unknown' as const }
+          : clisParam === 'signed-out'
+            ? { ...fx.cli, signedIn: refresh ? ('unknown' as const) : ('no' as const) }
+            : fx.cli,
     'projects.list': () => projectList,
     // Remove / Remove & delete (Projects sidebar › right click): no folder to trash in a browser.
     'projects.remove': ({ projectId }) => {

@@ -14,7 +14,7 @@ vi.mock('./TerminalView', () => ({
 const invoke = vi.fn(async (command: string): Promise<unknown> => {
   if (command === 'terminal.kill') return { ok: true };
   if (command === 'accounts.usage') return [];
-  if (command === 'cli.detect') return null;
+  if (command === 'cli.detect' || command === 'providers.detect') return null;
   throw new Error(`[not_implemented] ${command}`);
 });
 
@@ -47,6 +47,28 @@ describe('SignInDialog', () => {
     expect(invoke).toHaveBeenCalledWith('cli.detect', undefined);
     expect(useTerminals.getState().sessions[key]).toBeUndefined();
     expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  const closeAfter = async (...args: Parameters<ReturnType<typeof useTerminals.getState>['openSignIn']>) => {
+    render(<SignInDialog />);
+    act(() => void useTerminals.getState().openSignIn(...args));
+    await act(async () => void fireEvent.click(screen.getByRole('button', { name: 'Close' })));
+    return invoke.mock.calls.filter(([c]) => c === 'cli.detect' || c === 'providers.detect');
+  };
+
+  it.each([
+    ["the CLI's own sign-in", []],
+    ['the default account', ['default', 'Default']],
+  ] as const)('checks the sign-in again after %s', async (_name, args) => {
+    expect(await closeAfter(...args)).toEqual([['providers.detect', { provider: 'claude', refresh: true }]]);
+  });
+
+  it("only detects after an extra account's sign-in, so the CLI's own state is kept", async () => {
+    expect(await closeAfter('acc-work01', 'Work')).toEqual([['cli.detect', undefined]]);
+  });
+
+  it.each(['antigravity', 'codex'] as const)('checks %s again after its sign-in', async (provider) => {
+    expect(await closeAfter(undefined, provider, provider)).toEqual([['providers.detect', { provider, refresh: true }]]);
   });
 
   it('keeps Escape for claude instead of closing', async () => {
